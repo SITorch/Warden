@@ -3,6 +3,7 @@
 //! This mirrors `bpf/warden.h` byte-for-byte. If you change one, change the
 //! other; the `assert_abi_size` test pins the size so drift fails the build.
 
+use serde::Serialize;
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::os::linux::fs::MetadataExt;
 
@@ -35,6 +36,10 @@ pub enum Kind {
     Access = 12,
     ConnectResult = 13,
     Flow = 14,
+    /// Verified before/after credential state from commit_creds().
+    CredState = 15,
+    /// A set*id LSM fixup ATTEMPT or its RESULT. Never a success claim.
+    CredAttempt = 16,
 }
 
 impl Kind {
@@ -54,6 +59,8 @@ impl Kind {
             12 => Some(Kind::Access),
             13 => Some(Kind::ConnectResult),
             14 => Some(Kind::Flow),
+            15 => Some(Kind::CredState),
+            16 => Some(Kind::CredAttempt),
             _ => None,
         }
     }
@@ -62,7 +69,7 @@ impl Kind {
     /// (W2K-14) are indexed by the discriminant, so this list is what lets the
     /// loader name a slot instead of printing an index — and what lets a test
     /// assert that every kind userspace can decode has a counter slot.
-    pub const ALL: [Kind; 14] = [
+    pub const ALL: [Kind; 16] = [
         Kind::Exec,
         Kind::Signal,
         Kind::Ptrace,
@@ -77,6 +84,8 @@ impl Kind {
         Kind::Access,
         Kind::ConnectResult,
         Kind::Flow,
+        Kind::CredState,
+        Kind::CredAttempt,
     ];
 
     /// Short stable name for journals and reports. Never derived from `Debug`, so
@@ -97,6 +106,8 @@ impl Kind {
             Kind::Access => "access",
             Kind::ConnectResult => "connect_result",
             Kind::Flow => "flow",
+            Kind::CredState => "cred_state",
+            Kind::CredAttempt => "cred_attempt",
         }
     }
 }
@@ -314,6 +325,13 @@ impl SignalDelivery {
 /// -EPERM (armed + unauthorised + guarded intent); clear ⇒ a shadow would-deny.
 pub const WARDEN_ACCESS_DENIED: u32 = 0x100;
 
+/// Observation-only ACCESS record: the inode was classified as sensitive and the
+/// policy's deny_intents were empty. The access was ALLOWED; this bit exists so
+/// detection never masquerades as enforcement.
+pub const WARDEN_ACCESS_OBSERVED: u32 = 0x200;
+/// ACCESS only: the matched policy's ALLOW_ROOT bit. It changes no verdict.
+pub const WARDEN_ACCESS_ALLOW_ROOT: u32 = 0x400;
+
 /// The CONNECT/LISTEN `aux2` packing — must match `WARDEN_NET_*` in warden.h.
 /// Family sits in bits 0..15, the socket's `sk_protocol` in bits 16..23, and for
 /// CONNECT_RESULT only the outcome in bits 24..31.
@@ -530,6 +548,253 @@ impl CredChange {
     }
 }
 
+// ── extended credential telemetry (append-only kinds 15 and 16) ───────────
+// These structs mirror the packed snapshots in bpf/warden.h byte-for-byte.
+// Userspace copies them out of `RawEvent.filename`, checks the version, and
+// rejects anything unknown instead of interpreting stale bytes.
+
+pub const WARDEN_CRED_SNAPSHOT_VERSION: u32 = 1;
+
+/// Wire lengths mirrored from `bpf/warden.h`. The C side carries compile-time
+/// static asserts; these constants make the Rust decoder reject short buffers
+/// at the same boundary instead of relying on the last successful field read.
+pub const WARDEN_CRED_SNAPSHOT_LEN: usize = 192;
+pub const WARDEN_CRED_ATTEMPT_LEN: usize = 64;
+
+pub const WARDEN_CRED_CHANGE_UID: u32 = 0x001;
+pub const WARDEN_CRED_CHANGE_GID: u32 = 0x002;
+pub const WARDEN_CRED_CHANGE_EUID: u32 = 0x004;
+pub const WARDEN_CRED_CHANGE_SUID: u32 = 0x008;
+pub const WARDEN_CRED_CHANGE_FSUID: u32 = 0x010;
+pub const WARDEN_CRED_CHANGE_EGID: u32 = 0x020;
+pub const WARDEN_CRED_CHANGE_SGID: u32 = 0x040;
+pub const WARDEN_CRED_CHANGE_FSGID: u32 = 0x080;
+pub const WARDEN_CRED_CHANGE_CAPS: u32 = 0x100;
+pub const WARDEN_CRED_CHANGE_SECUREBITS: u32 = 0x200;
+pub const WARDEN_CRED_CHANGE_NS: u32 = 0x400;
+pub const WARDEN_CRED_CHANGE_NSUPP: u32 = 0x800;
+
+/// Capability sets are indexed in the same order the kernel writes them:
+/// effective, permitted, inheritable, bounding, ambient.
+pub const CAP_SET_EFFECTIVE: usize = 0;
+pub const CAP_SET_PERMITTED: usize = 1;
+pub const CAP_SET_INHERITABLE: usize = 2;
+pub const CAP_SET_BOUNDING: usize = 3;
+pub const CAP_SET_AMBIENT: usize = 4;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct IdQuad {
+    pub uid: u32,
+    pub euid: u32,
+    pub suid: u32,
+    pub fsuid: u32,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct GidQuad {
+    pub gid: u32,
+    pub egid: u32,
+    pub sgid: u32,
+    pub fsgid: u32,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct CredSnapshot {
+    pub version: u32,
+    pub change_mask: u32,
+    pub old_uids: IdQuad,
+    pub new_uids: IdQuad,
+    pub old_gids: GidQuad,
+    pub new_gids: GidQuad,
+    /// [effective, permitted, inheritable, bounding, ambient] before/after.
+    pub old_caps: [u64; 5],
+    pub new_caps: [u64; 5],
+    pub old_securebits: u32,
+    pub new_securebits: u32,
+    pub old_nsupp: u32,
+    pub new_nsupp: u32,
+    pub user_ns_inum: u64,
+    pub parent_user_ns_inum: u64,
+    /// The kernel thread that committed the change. The Finding's ProcessInfo
+    /// stays process-level (`actor_pid`); this is the correlation key for a
+    /// set*id LSM attempt from the same thread.
+    pub thread_id: u32,
+}
+
+fn rd_u32(b: &[u8], off: usize) -> Option<u32> {
+    let a = b.get(off..off + 4)?;
+    Some(u32::from_ne_bytes([a[0], a[1], a[2], a[3]]))
+}
+
+fn rd_u64(b: &[u8], off: usize) -> Option<u64> {
+    let a = b.get(off..off + 8)?;
+    Some(u64::from_ne_bytes([
+        a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7],
+    ]))
+}
+
+impl CredSnapshot {
+    /// Decode the fixed kernel snapshot. Layout offsets are the C struct's
+    /// natural alignment: 18 u32 words (version..new_fsgid), then 10 u64 words,
+    /// then 4 u32 words, then two u64 namespace inodes.
+    pub fn from_bytes(b: &[u8]) -> Option<Self> {
+        if b.len() < WARDEN_CRED_SNAPSHOT_LEN {
+            return None;
+        }
+        let w = |i: usize| rd_u32(b, i * 4);
+        let version = w(0)?;
+        if version != WARDEN_CRED_SNAPSHOT_VERSION {
+            return None;
+        }
+        let change_mask = w(1)?;
+        let old_uids = IdQuad {
+            uid: w(2)?,
+            euid: w(3)?,
+            suid: w(4)?,
+            fsuid: w(5)?,
+        };
+        let new_uids = IdQuad {
+            uid: w(6)?,
+            euid: w(7)?,
+            suid: w(8)?,
+            fsuid: w(9)?,
+        };
+        let old_gids = GidQuad {
+            gid: w(10)?,
+            egid: w(11)?,
+            sgid: w(12)?,
+            fsgid: w(13)?,
+        };
+        let new_gids = GidQuad {
+            gid: w(14)?,
+            egid: w(15)?,
+            sgid: w(16)?,
+            fsgid: w(17)?,
+        };
+        let mut old_caps = [0u64; 5];
+        for (i, c) in old_caps.iter_mut().enumerate() {
+            *c = rd_u64(b, 72 + i * 8)?;
+        }
+        let mut new_caps = [0u64; 5];
+        for (i, c) in new_caps.iter_mut().enumerate() {
+            *c = rd_u64(b, 112 + i * 8)?;
+        }
+        let old_securebits = rd_u32(b, 152)?;
+        let new_securebits = rd_u32(b, 156)?;
+        let old_nsupp = rd_u32(b, 160)?;
+        let new_nsupp = rd_u32(b, 164)?;
+        let user_ns_inum = rd_u64(b, 168)?;
+        let parent_user_ns_inum = rd_u64(b, 176)?;
+        let thread_id = rd_u32(b, 184)?;
+        Some(Self {
+            version,
+            change_mask,
+            old_uids,
+            new_uids,
+            old_gids,
+            new_gids,
+            old_caps,
+            new_caps,
+            old_securebits,
+            new_securebits,
+            old_nsupp,
+            new_nsupp,
+            user_ns_inum,
+            parent_user_ns_inum,
+            thread_id,
+        })
+    }
+
+    /// Capability bits present in a set after the transition but absent before.
+    pub fn gained_in(&self, set: usize) -> u64 {
+        self.new_caps[set] & !self.old_caps[set]
+    }
+}
+
+pub const WARDEN_CRED_ATTEMPT_ENTRY: u32 = 1;
+pub const WARDEN_CRED_ATTEMPT_RESULT: u32 = 2;
+pub const WARDEN_CRED_ATTEMPT_SETUID: u32 = 1;
+pub const WARDEN_CRED_ATTEMPT_SETGID: u32 = 2;
+pub const WARDEN_CRED_ATTEMPT_SETGROUPS: u32 = 3;
+
+#[derive(Debug, Clone)]
+pub struct CredAttempt {
+    pub phase: u32,
+    pub hook: u32,
+    pub flags: u32,
+    /// 0 on ENTRY; the LSM check's signed return on RESULT.
+    pub ret: i32,
+    pub new_uids: IdQuad,
+    pub new_gids: GidQuad,
+    pub new_cap_eff: u64,
+    pub ngroups: u32,
+    /// (u32)bpf_get_current_pid_tgid(): the same key the kernel used for the
+    /// pending-attempt stash, so correlation never infers a thread from a pid.
+    pub thread_id: u32,
+}
+
+impl CredAttempt {
+    /// Packed attempt record: 4 header words, 8 ID words, one cap word, two tail
+    /// words. Abort on an unknown phase/hook rather than guessing semantics.
+    pub fn from_bytes(b: &[u8]) -> Option<Self> {
+        if b.len() < WARDEN_CRED_ATTEMPT_LEN {
+            return None;
+        }
+        let phase = rd_u32(b, 0)?;
+        let hook = rd_u32(b, 4)?;
+        if !matches!(
+            phase,
+            WARDEN_CRED_ATTEMPT_ENTRY | WARDEN_CRED_ATTEMPT_RESULT
+        ) || !matches!(
+            hook,
+            WARDEN_CRED_ATTEMPT_SETUID | WARDEN_CRED_ATTEMPT_SETGID | WARDEN_CRED_ATTEMPT_SETGROUPS
+        ) {
+            return None;
+        }
+        let flags = rd_u32(b, 8)?;
+        let ret = rd_u32(b, 12)? as i32;
+        let new_uids = IdQuad {
+            uid: rd_u32(b, 16)?,
+            euid: rd_u32(b, 20)?,
+            suid: rd_u32(b, 24)?,
+            fsuid: rd_u32(b, 28)?,
+        };
+        let new_gids = GidQuad {
+            gid: rd_u32(b, 32)?,
+            egid: rd_u32(b, 36)?,
+            sgid: rd_u32(b, 40)?,
+            fsgid: rd_u32(b, 44)?,
+        };
+        Some(Self {
+            phase,
+            hook,
+            flags,
+            ret,
+            new_uids,
+            new_gids,
+            new_cap_eff: rd_u64(b, 48)?,
+            ngroups: rd_u32(b, 56)?,
+            thread_id: rd_u32(b, 60)?,
+        })
+    }
+
+    pub fn phase_str(&self) -> &'static str {
+        if self.phase == WARDEN_CRED_ATTEMPT_ENTRY {
+            "lsm_check_entered"
+        } else {
+            "lsm_check_result"
+        }
+    }
+
+    pub fn hook_str(&self) -> &'static str {
+        match self.hook {
+            WARDEN_CRED_ATTEMPT_SETUID => "setuid_family",
+            WARDEN_CRED_ATTEMPT_SETGID => "setgid_family",
+            _ => "setgroups",
+        }
+    }
+}
+
 /// ACCESS only: an unauthorised touch of a guarded inode, seen at a BPF-LSM hook.
 /// Folded out of the raw `aux`/`aux2`/`cap_old`/`cap_new`/`target_pid` overloads
 /// during decode so the detector reasons about a named access, not wire slots.
@@ -545,9 +810,15 @@ pub struct AccessInfo {
     pub hook: AccessHook,
     pub intent: u32,
     pub denied: bool,
+    /// True for a metadata-classified sensitive inode observed WITHOUT denial.
+    pub observed: bool,
     pub dev: u64,
     pub ino: u64,
     pub authorized_uid: u32,
+    /// True when the matched policy explicitly allows uid 0. Stamped by the
+    /// kernel from the policy flags; it never changes whether an access is
+    /// observed or denied.
+    pub allow_root: bool,
 }
 
 impl AccessInfo {
@@ -657,8 +928,12 @@ pub struct Event {
     /// for every other kind, because those two slots mean something else there
     /// (a victim tgid, a capability mask, an inode device). See [`FlowInfo`].
     pub flow: Option<FlowInfo>,
-    /// CREDS only: the privilege transition. None for every other kind.
+    /// CREDS only: the legacy privilege transition. None for every other kind.
     pub creds: Option<CredChange>,
+    /// CRED_STATE only: the verified before/after credential snapshot.
+    pub cred_state: Option<CredSnapshot>,
+    /// CRED_ATTEMPT only: a set*id LSM check entry or result.
+    pub cred_attempt: Option<CredAttempt>,
     /// BPFLOAD only: the `bpf_prog_type` of the program being loaded, folded out
     /// of `aux2`. Lets the detector separate a stealth-capable implant (kprobe /
     /// tracepoint / xdp / lsm) from the benign resource filters the init system
@@ -812,6 +1087,18 @@ impl RawEvent {
         } else {
             None
         };
+        // An unknown packed version is a malformed record: reject it rather than
+        // interpret bytes written by a differently-shaped producer.
+        let cred_state = if kind == Kind::CredState {
+            Some(CredSnapshot::from_bytes(&raw.filename)?)
+        } else {
+            None
+        };
+        let cred_attempt = if kind == Kind::CredAttempt {
+            Some(CredAttempt::from_bytes(&raw.filename)?)
+        } else {
+            None
+        };
         // BPFLOAD carries the program type in aux2 (see warden.h); fold it out so
         // the detector reasons about a named program kind, not a raw wire slot.
         let bpf_prog_type = if kind == Kind::BpfLoad {
@@ -868,9 +1155,11 @@ impl RawEvent {
                 hook,
                 intent: raw.aux2 & 0xF,
                 denied: raw.aux2 & WARDEN_ACCESS_DENIED != 0,
+                observed: raw.aux2 & WARDEN_ACCESS_OBSERVED != 0,
                 dev: raw.cap_old,
                 ino: raw.cap_new,
                 authorized_uid: raw.target_pid,
+                allow_root: raw.aux2 & WARDEN_ACCESS_ALLOW_ROOT != 0,
             })
         } else {
             None
@@ -899,6 +1188,8 @@ impl RawEvent {
             connect_outcome,
             flow,
             creds,
+            cred_state,
+            cred_attempt,
             bpf_prog_type,
             actor_exe_file,
             access,
@@ -914,6 +1205,23 @@ impl RawEvent {
 pub fn exe_of(pid: u32) -> Option<String> {
     let link = std::fs::read_link(format!("/proc/{pid}/exe")).ok()?;
     Some(link.to_string_lossy().into_owned())
+}
+
+/// The user namespace the AGENT itself runs in, as the kernel numbers it.
+///
+/// An euid of 0 means host root only when the credential's `user_ns` is this
+/// namespace (or an ancestor the operator can prove is host scope). The BPF
+/// snapshot reports inode numbers, never a host/container verdict, so this is
+/// the userspace half of that comparison. `None` means /proc could not answer —
+/// in which case the detector must say "scope unknown" rather than "host root".
+pub fn current_user_ns_inum() -> Option<u64> {
+    static CURRENT: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
+    *CURRENT.get_or_init(|| {
+        std::fs::symlink_metadata("/proc/self/ns/user")
+            .ok()
+            .map(|m| m.st_ino())
+            .filter(|ino| *ino != 0)
+    })
 }
 
 /// Read a process's cgroup path from /proc, for app-cgroup attribution.
@@ -1159,56 +1467,71 @@ pub fn signal_name(sig: u32) -> String {
     named.to_string()
 }
 
+/// The bit position of a named capability, or `None` for an unknown name.
+/// Shared with config validation so a misspelled sensitive-capability rule is
+/// refused rather than turning into a zero mask that reads clean.
+pub fn cap_bit(name: &str) -> Option<u32> {
+    cap_name_table()
+        .iter()
+        .position(|n| *n == name)
+        .map(|i| i as u32)
+}
+
+fn cap_name_table() -> &'static [&'static str; 41] {
+    // Indexed by capability number (bit position). Kept in sync with
+    // include/uapi/linux/capability.h; index = the CAP_* value.
+    &CAP_NAMES
+}
+
+const CAP_NAMES: [&str; 41] = [
+    "CAP_CHOWN",              // 0
+    "CAP_DAC_OVERRIDE",       // 1
+    "CAP_DAC_READ_SEARCH",    // 2
+    "CAP_FOWNER",             // 3
+    "CAP_FSETID",             // 4
+    "CAP_KILL",               // 5
+    "CAP_SETGID",             // 6
+    "CAP_SETUID",             // 7
+    "CAP_SETPCAP",            // 8
+    "CAP_LINUX_IMMUTABLE",    // 9
+    "CAP_NET_BIND_SERVICE",   // 10
+    "CAP_NET_BROADCAST",      // 11
+    "CAP_NET_ADMIN",          // 12
+    "CAP_NET_RAW",            // 13
+    "CAP_IPC_LOCK",           // 14
+    "CAP_IPC_OWNER",          // 15
+    "CAP_SYS_MODULE",         // 16
+    "CAP_SYS_RAWIO",          // 17
+    "CAP_SYS_CHROOT",         // 18
+    "CAP_SYS_PTRACE",         // 19
+    "CAP_SYS_PACCT",          // 20
+    "CAP_SYS_ADMIN",          // 21
+    "CAP_SYS_BOOT",           // 22
+    "CAP_SYS_NICE",           // 23
+    "CAP_SYS_RESOURCE",       // 24
+    "CAP_SYS_TIME",           // 25
+    "CAP_SYS_TTY_CONFIG",     // 26
+    "CAP_MKNOD",              // 27
+    "CAP_LEASE",              // 28
+    "CAP_AUDIT_WRITE",        // 29
+    "CAP_AUDIT_CONTROL",      // 30
+    "CAP_SETFCAP",            // 31
+    "CAP_MAC_OVERRIDE",       // 32
+    "CAP_MAC_ADMIN",          // 33
+    "CAP_SYSLOG",             // 34
+    "CAP_WAKE_ALARM",         // 35
+    "CAP_BLOCK_SUSPEND",      // 36
+    "CAP_AUDIT_READ",         // 37
+    "CAP_PERFMON",            // 38
+    "CAP_BPF",                // 39
+    "CAP_CHECKPOINT_RESTORE", // 40
+];
+
 /// Render a capability bitmask as the names of the bits set, for readable
 /// evidence ("CAP_SYS_ADMIN|CAP_NET_ADMIN"). Names track the kernel's
 /// `linux/capability.h` bit positions; a bit we don't have a name for (a newer
 /// kernel's capability) is rendered as "CAP_<n>" so nothing is silently dropped.
 pub fn cap_names(mask: u64) -> String {
-    // Indexed by capability number (bit position). Kept in sync with
-    // include/uapi/linux/capability.h; index = the CAP_* value.
-    const CAP_NAMES: [&str; 41] = [
-        "CAP_CHOWN",              // 0
-        "CAP_DAC_OVERRIDE",       // 1
-        "CAP_DAC_READ_SEARCH",    // 2
-        "CAP_FOWNER",             // 3
-        "CAP_FSETID",             // 4
-        "CAP_KILL",               // 5
-        "CAP_SETGID",             // 6
-        "CAP_SETUID",             // 7
-        "CAP_SETPCAP",            // 8
-        "CAP_LINUX_IMMUTABLE",    // 9
-        "CAP_NET_BIND_SERVICE",   // 10
-        "CAP_NET_BROADCAST",      // 11
-        "CAP_NET_ADMIN",          // 12
-        "CAP_NET_RAW",            // 13
-        "CAP_IPC_LOCK",           // 14
-        "CAP_IPC_OWNER",          // 15
-        "CAP_SYS_MODULE",         // 16
-        "CAP_SYS_RAWIO",          // 17
-        "CAP_SYS_CHROOT",         // 18
-        "CAP_SYS_PTRACE",         // 19
-        "CAP_SYS_PACCT",          // 20
-        "CAP_SYS_ADMIN",          // 21
-        "CAP_SYS_BOOT",           // 22
-        "CAP_SYS_NICE",           // 23
-        "CAP_SYS_RESOURCE",       // 24
-        "CAP_SYS_TIME",           // 25
-        "CAP_SYS_TTY_CONFIG",     // 26
-        "CAP_MKNOD",              // 27
-        "CAP_LEASE",              // 28
-        "CAP_AUDIT_WRITE",        // 29
-        "CAP_AUDIT_CONTROL",      // 30
-        "CAP_SETFCAP",            // 31
-        "CAP_MAC_OVERRIDE",       // 32
-        "CAP_MAC_ADMIN",          // 33
-        "CAP_SYSLOG",             // 34
-        "CAP_WAKE_ALARM",         // 35
-        "CAP_BLOCK_SUSPEND",      // 36
-        "CAP_AUDIT_READ",         // 37
-        "CAP_PERFMON",            // 38
-        "CAP_BPF",                // 39
-        "CAP_CHECKPOINT_RESTORE", // 40
-    ];
     if mask == 0 {
         return String::new();
     }
@@ -1290,6 +1613,47 @@ mod tests {
         // hidden padding on either side. If this fails, the C struct and the Rust
         // mirror have drifted.
         assert_eq!(std::mem::size_of::<RawEvent>(), 344);
+
+        // The two append-only credential records live in `filename`, so their
+        // packed widths are part of the decoder's ABI even though Rust does not
+        // have a struct with those exact bytes. This standalone repository's BPF
+        // object does not emit those records, so only the decoder-side constants
+        // are pinned here; the C static asserts belong to the builds that ship
+        // the matching credential probes.
+        assert_eq!(WARDEN_CRED_SNAPSHOT_LEN, 192);
+        assert_eq!(WARDEN_CRED_ATTEMPT_LEN, 64);
+    }
+
+    #[test]
+    fn credential_records_reject_unknown_versions_phases_hooks_and_short_buffers() {
+        let mut snap = vec![0u8; WARDEN_CRED_SNAPSHOT_LEN];
+        snap[0..4].copy_from_slice(&(WARDEN_CRED_SNAPSHOT_VERSION + 1).to_ne_bytes());
+        assert!(
+            CredSnapshot::from_bytes(&snap).is_none(),
+            "unknown snapshot version"
+        );
+
+        let mut snap = vec![0u8; WARDEN_CRED_SNAPSHOT_LEN];
+        snap[0..4].copy_from_slice(&WARDEN_CRED_SNAPSHOT_VERSION.to_ne_bytes());
+        assert!(CredSnapshot::from_bytes(&snap).is_some());
+        assert!(
+            CredSnapshot::from_bytes(&snap[..WARDEN_CRED_SNAPSHOT_LEN - 1]).is_none(),
+            "a truncated snapshot must not decode from its last readable field"
+        );
+
+        let mut attempt = vec![0u8; WARDEN_CRED_ATTEMPT_LEN];
+        attempt[0..4].copy_from_slice(&3u32.to_ne_bytes());
+        attempt[4..8].copy_from_slice(&WARDEN_CRED_ATTEMPT_SETUID.to_ne_bytes());
+        assert!(CredAttempt::from_bytes(&attempt).is_none(), "unknown phase");
+
+        let mut attempt = vec![0u8; WARDEN_CRED_ATTEMPT_LEN];
+        attempt[0..4].copy_from_slice(&WARDEN_CRED_ATTEMPT_ENTRY.to_ne_bytes());
+        attempt[4..8].copy_from_slice(&9u32.to_ne_bytes());
+        assert!(CredAttempt::from_bytes(&attempt).is_none(), "unknown hook");
+        assert!(
+            CredAttempt::from_bytes(&attempt[..WARDEN_CRED_ATTEMPT_LEN - 1]).is_none(),
+            "a truncated attempt must not decode from its last readable field"
+        );
     }
 
     #[test]
@@ -2519,12 +2883,12 @@ mod tests {
 
     #[test]
     fn a_decodable_record_keeps_every_scalar_and_folds_exactly_as_documented() {
-        let valid_kinds: [u32; 14] = Kind::ALL
+        let valid_kinds: [u32; 16] = Kind::ALL
             .iter()
             .map(|k| *k as u32)
             .collect::<Vec<_>>()
             .try_into()
-            .expect("Kind::ALL has fourteen entries");
+            .expect("Kind::ALL has sixteen entries");
         for i in 0..ARB_ITERS {
             let mut a = crate::arb::Arb::new(ARB_SEED + 7 * i as u64);
             let mut raw = zeroed_raw();
@@ -2563,6 +2927,24 @@ mod tests {
             a.fill(&mut raw.daddr);
             a.fill(&mut raw.comm);
             a.fill(&mut raw.filename);
+            if kind == Kind::CredState as u32 {
+                // The packed snapshot has a version gate; an arbitrary first word
+                // would make most of the accept-path corpus undecodable.
+                raw.filename[0..4].copy_from_slice(&WARDEN_CRED_SNAPSHOT_VERSION.to_ne_bytes());
+            }
+            if kind == Kind::CredAttempt as u32 {
+                // Same for the attempt's phase and hook gates. Randomise the rest
+                // of the fixed-size record so the fold still exercises real bytes.
+                let phase = [WARDEN_CRED_ATTEMPT_ENTRY, WARDEN_CRED_ATTEMPT_RESULT]
+                    [a.u32_below(2) as usize];
+                let hook = [
+                    WARDEN_CRED_ATTEMPT_SETUID,
+                    WARDEN_CRED_ATTEMPT_SETGID,
+                    WARDEN_CRED_ATTEMPT_SETGROUPS,
+                ][a.u32_below(3) as usize];
+                raw.filename[0..4].copy_from_slice(&phase.to_ne_bytes());
+                raw.filename[4..8].copy_from_slice(&hook.to_ne_bytes());
+            }
             // The wire always NUL-terminates a name; a field full of random bytes
             // with no NUL at all is the *other* edge, so both appear here.
             if a.boolean() {
@@ -2602,6 +2984,45 @@ mod tests {
                 assert_eq!(acc.dev, raw.cap_old, "iteration {i}");
                 assert_eq!(acc.ino, raw.cap_new, "iteration {i}");
                 assert_eq!(acc.authorized_uid, raw.target_pid, "iteration {i}");
+            }
+            if kind == Kind::CredState as u32 {
+                let s = e
+                    .cred_state
+                    .as_ref()
+                    .expect("iteration {i}: a state record must fold");
+                assert_eq!(s.version, WARDEN_CRED_SNAPSHOT_VERSION, "iteration {i}");
+                assert_eq!(
+                    s.change_mask,
+                    u32::from_ne_bytes(raw.filename[4..8].try_into().unwrap())
+                );
+                assert_eq!(
+                    s.thread_id,
+                    u32::from_ne_bytes(raw.filename[184..188].try_into().unwrap())
+                );
+                assert!(e.cred_attempt.is_none(), "iteration {i}");
+            }
+            if kind == Kind::CredAttempt as u32 {
+                let t = e
+                    .cred_attempt
+                    .as_ref()
+                    .expect("iteration {i}: an attempt must fold");
+                assert_eq!(
+                    t.phase,
+                    u32::from_ne_bytes(raw.filename[0..4].try_into().unwrap())
+                );
+                assert_eq!(
+                    t.hook,
+                    u32::from_ne_bytes(raw.filename[4..8].try_into().unwrap())
+                );
+                assert_eq!(
+                    t.ret,
+                    u32::from_ne_bytes(raw.filename[12..16].try_into().unwrap()) as i32
+                );
+                assert_eq!(
+                    t.thread_id,
+                    u32::from_ne_bytes(raw.filename[60..64].try_into().unwrap())
+                );
+                assert!(e.cred_state.is_none(), "iteration {i}");
             }
             if kind == Kind::BpfLoad as u32 {
                 assert_eq!(e.bpf_prog_type, Some(raw.aux2), "iteration {i}");

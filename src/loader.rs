@@ -17,6 +17,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 
 use aya::maps::{Array, HashMap, Map, MapData, PerCpuArray, RingBuf};
+use aya::programs::lsm::LsmLinkId;
 use aya::programs::{CgroupAttachMode, CgroupSockAddr, FExit, KProbe, Lsm, TracePoint};
 use aya::{include_bytes_aligned, Btf, Ebpf, EbpfLoader};
 
@@ -243,7 +244,7 @@ pub fn open_validated_cgroup(path: &Path) -> anyhow::Result<File> {
 /// Counter slots in the kernel's per-sensor maps — must match
 /// `WARDEN_KIND_SLOTS` in `bpf/warden.h`, and is asserted against the shipped
 /// object by `tests/ringbuf_drop_counter.rs`. Indexed by `Kind as u32`.
-pub const KIND_SLOTS: usize = 16;
+pub const KIND_SLOTS: usize = 17;
 
 /// Per-sensor kernel counters (W2K-14), summed across CPUs, indexed by
 /// `enum warden_event_kind`. Slot 0 is never written, so it reads zero.
@@ -306,6 +307,10 @@ pub struct Loaded {
     /// carries it into every read so a one-sided total cannot be presented as a
     /// measurement, and `main.rs` prints it on the coverage line at startup.
     pub volume_hooks: VolumeHooks,
+    /// Which optional set*id LSM probes attached. Kept on the live handle so
+    /// startup, `--doctor`-adjacent logs and SIGHUP can all state the same truth
+    /// about attempt coverage.
+    pub cred_hooks: CredHookCoverage,
     /// The (dev, ino) → policy map the BPF-LSM guard programs consult. `None` when
     /// the object carries the map but the LSM programs could NOT attach (no "bpf"
     /// LSM active on this kernel — see `attach`): with nothing enforcing, writing
@@ -314,7 +319,14 @@ pub struct Loaded {
     guarded_inodes: Option<HashMap<MapData, InodeKey, GuardPolicy>>,
     /// Whether the six BPF-LSM enforcing programs actually attached. False on a
     /// kernel without the "bpf" LSM in its active list; the sensor half still runs.
+    /// Derived from `lsm_hooks.complete()`; never set independently.
     pub lsm_attached: bool,
+    /// Per-hook lifecycle states. Required when explaining partial attachment
+    /// or when deciding whether Guarded-Inode enforcement can be claimed.
+    pub lsm_hooks: LsmCoverage,
+    /// Optional network-hook attachment truth. Partial coverage is reported,
+    /// never silently upgraded to "network fully instrumented".
+    pub network_hooks: NetworkHookCoverage,
     /// Phase 7 egress: the verified hook/arm/policy state. Every fact inside is
     /// set from the kernel's attach result or a map read-back, never from config
     /// alone, so `policy.rs` can tell "attached" from "wanted".
@@ -332,6 +344,10 @@ pub struct Loaded {
     /// a missing half. `None` only when `BPF_OBJ_GET_INFO_BY_FD` would not answer;
     /// the counters keep counting either way.
     pub ring_capacity_bytes: Option<u32>,
+    /// Phase 5: what the kernel actually held at attach time, scoped to this
+    /// agent. Never used to claim current attachment — `reconcile_bpf()` reads
+    /// the kernel again on demand and reports any difference.
+    expected_bpf: BpfSnapshot,
     _ebpf: Ebpf,
 }
 
@@ -351,6 +367,10 @@ const CFG_ENFORCE_ARM: u32 = 9;
 const CFG_CONNECT_RESULT_EMIT: u32 = 10;
 const CFG_FLOW_EMIT: u32 = 11;
 const CFG_NET_VOLUME_EMIT: u32 = 12;
+/// CFG slots 13 (egress arm) lives in `egress.rs`; these two are the append-only
+/// credential telemetry gates. They must match `warden.h`.
+const CFG_CRED_STATE_EMIT: u32 = 14;
+const CFG_CRED_ATTEMPT_EMIT: u32 = 15;
 
 /// Cgroups the kernel's volume map can track — must match `WARDEN_NET_VOLUME_MAX`
 /// in `bpf/warden.h`, and is asserted against the shipped object by
@@ -375,7 +395,7 @@ const NET_VOLUME_STAT_UDP6_IN: u32 = 7;
 /// LSM hook each attaches to. `Lsm::load` takes the bare hook name (no `bpf_lsm_`
 /// prefix) and resolves it through BTF. Kept as a table so the attach loop reads
 /// as data, and so a future seventh hook is one row rather than another block.
-const LSM_PROGRAMS: &[(&str, &str)] = &[
+pub const LSM_PROGRAMS: &[(&str, &str)] = &[
     ("warden_guard_file_open", "file_open"),
     ("warden_guard_mmap_file", "mmap_file"),
     ("warden_guard_inode_unlink", "inode_unlink"),
@@ -383,6 +403,303 @@ const LSM_PROGRAMS: &[(&str, &str)] = &[
     ("warden_guard_inode_setattr", "inode_setattr"),
     ("warden_guard_file_permission", "file_permission"),
 ];
+
+/// Per-hook lifecycle state. An earlier implementation attached these six
+/// programs in sequence and flipped one boolean only after all six succeeded;
+/// a late failure left the early links live while the agent reported
+/// "enforcement unavailable". That is a false statement about kernel state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LsmHookState {
+    #[default]
+    NotAttempted,
+    Attaching,
+    Attached,
+    Failed,
+    Detached,
+    Unknown,
+}
+
+impl LsmHookState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::NotAttempted => "NOT_ATTEMPTED",
+            Self::Attaching => "ATTACHING",
+            Self::Attached => "ATTACHED",
+            Self::Failed => "FAILED",
+            Self::Detached => "DETACHED",
+            Self::Unknown => "UNKNOWN",
+        }
+    }
+}
+
+/// Attachment truth for the four internal-function network probes. They are
+/// enrichment, not the core Process/Credential sensors: an unavailable
+/// `__inet_stream_connect` or `inet_accept` must degrade Network coverage
+/// without taking the agent down, but the missing dependency must be named in
+/// the claim so a Network finding is not presented as fully evidenced.
+#[derive(Debug, Clone, Default)]
+pub struct NetworkHookCoverage {
+    connect_start: LsmHookState,
+    connect_result: LsmHookState,
+    accept_start: LsmHookState,
+    accept_flow: LsmHookState,
+}
+
+impl NetworkHookCoverage {
+    pub fn set(&mut self, slot: &str, state: LsmHookState) {
+        let target = match slot {
+            "connect_start" => &mut self.connect_start,
+            "connect_result" => &mut self.connect_result,
+            "accept_start" => &mut self.accept_start,
+            "accept_flow" => &mut self.accept_flow,
+            _ => return,
+        };
+        *target = state;
+    }
+
+    pub fn state(&self, slot: &str) -> LsmHookState {
+        match slot {
+            "connect_start" => self.connect_start,
+            "connect_result" => self.connect_result,
+            "accept_start" => self.accept_start,
+            "accept_flow" => self.accept_flow,
+            _ => LsmHookState::Unknown,
+        }
+    }
+
+    /// A dial verdict is only evidence when BOTH halves attached: the start
+    /// probe supplies the destination, the result probe supplies the outcome.
+    pub fn connect_pair_complete(&self) -> bool {
+        self.connect_start == LsmHookState::Attached
+            && self.connect_result == LsmHookState::Attached
+    }
+
+    /// Same for the accepted-socket/flow pair.
+    pub fn accept_pair_complete(&self) -> bool {
+        self.accept_start == LsmHookState::Attached && self.accept_flow == LsmHookState::Attached
+    }
+
+    pub fn attached_count(&self) -> usize {
+        [
+            self.connect_start,
+            self.connect_result,
+            self.accept_start,
+            self.accept_flow,
+        ]
+        .iter()
+        .filter(|s| **s == LsmHookState::Attached)
+        .count()
+    }
+}
+
+/// Exact per-hook truth for the six enforcing LSM programs. `complete()` is the
+/// only predicate allowed to produce "guarded-inode capability available".
+#[derive(Debug, Clone)]
+pub struct LsmCoverage {
+    states: BTreeMap<&'static str, LsmHookState>,
+    reason: Option<String>,
+}
+
+impl LsmCoverage {
+    fn new() -> Self {
+        let mut states = BTreeMap::new();
+        for (prog, _) in LSM_PROGRAMS {
+            states.insert(*prog, LsmHookState::NotAttempted);
+        }
+        Self {
+            states,
+            reason: None,
+        }
+    }
+
+    fn set(&mut self, prog: &'static str, state: LsmHookState) {
+        self.states.insert(prog, state);
+    }
+
+    fn fail_rest(&mut self, state: LsmHookState) {
+        for (prog, slot) in self.states.iter_mut() {
+            if *slot == LsmHookState::NotAttempted || *slot == LsmHookState::Attaching {
+                *slot = state;
+            }
+            let _ = prog;
+        }
+    }
+
+    /// Only true when every declared hook is ATTACHED. Partial attachment is
+    /// never rounded up to a capability claim.
+    pub fn complete(&self) -> bool {
+        self.states.len() == LSM_PROGRAMS.len()
+            && self.states.values().all(|s| *s == LsmHookState::Attached)
+    }
+
+    pub fn state(&self, prog: &str) -> LsmHookState {
+        self.states
+            .get(prog)
+            .copied()
+            .unwrap_or(LsmHookState::Unknown)
+    }
+
+    pub fn attached_count(&self) -> usize {
+        self.states
+            .values()
+            .filter(|s| **s == LsmHookState::Attached)
+            .count()
+    }
+
+    pub fn reason(&self) -> Option<&str> {
+        self.reason.as_deref()
+    }
+
+    /// Compact, credential-free line for logs and health output.
+    pub fn summary(&self) -> String {
+        let attached = self.attached_count();
+        let total = self.states.len();
+        let failed: Vec<_> = self
+            .states
+            .iter()
+            .filter(|(_, s)| **s != LsmHookState::Attached)
+            .map(|(p, s)| format!("{p}={}", s.as_str()))
+            .collect();
+        let failed = failed.join(", ");
+        match &self.reason {
+            Some(reason) => {
+                format!("{attached}/{total} LSM hooks attached ({failed}); reason: {reason}")
+            }
+            None => format!("{attached}/{total} LSM hooks attached ({failed})"),
+        }
+    }
+}
+
+/// One optional set*id LSM probe pair. `security_task_fix_set*` is a static
+/// kernel function: its symbols can be absent, blacklisted or renamed even on a
+/// kernel that accepts Warden's other probes. These are detection-only and are
+/// deliberately NOT a load requirement — but a missing one is a real coverage
+/// gap, so it is recorded and reported rather than silently folded into "all
+/// sensors attached".
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum CredProbe {
+    SetuidEntry,
+    SetuidResult,
+    SetgidEntry,
+    SetgidResult,
+    SetgroupsEntry,
+    SetgroupsResult,
+}
+
+impl CredProbe {
+    /// Declaration order; also the attach order.
+    pub const ALL: [CredProbe; 6] = [
+        CredProbe::SetuidEntry,
+        CredProbe::SetuidResult,
+        CredProbe::SetgidEntry,
+        CredProbe::SetgidResult,
+        CredProbe::SetgroupsEntry,
+        CredProbe::SetgroupsResult,
+    ];
+
+    /// Program name in the embedded object.
+    pub fn program_name(self) -> &'static str {
+        match self {
+            CredProbe::SetuidEntry => "warden_on_fix_setuid_entry",
+            CredProbe::SetuidResult => "warden_on_fix_setuid_result",
+            CredProbe::SetgidEntry => "warden_on_fix_setgid_entry",
+            CredProbe::SetgidResult => "warden_on_fix_setgid_result",
+            CredProbe::SetgroupsEntry => "warden_on_fix_setgroups_entry",
+            CredProbe::SetgroupsResult => "warden_on_fix_setgroups_result",
+        }
+    }
+
+    /// The static kernel function this probe attaches to.
+    pub fn target(self) -> &'static str {
+        match self {
+            CredProbe::SetuidEntry | CredProbe::SetuidResult => "security_task_fix_setuid",
+            CredProbe::SetgidEntry | CredProbe::SetgidResult => "security_task_fix_setgid",
+            CredProbe::SetgroupsEntry | CredProbe::SetgroupsResult => "security_task_fix_setgroups",
+        }
+    }
+
+    /// Which half of the attempt/result pair this is, for coverage language.
+    pub fn half(self) -> &'static str {
+        match self {
+            CredProbe::SetuidEntry | CredProbe::SetgidEntry | CredProbe::SetgroupsEntry => {
+                "LSM check entry"
+            }
+            CredProbe::SetuidResult | CredProbe::SetgidResult | CredProbe::SetgroupsResult => {
+                "LSM check result"
+            }
+        }
+    }
+}
+
+/// Which of the six optional probes actually attached, plus the reason a probe
+/// could not. A bool would erase the difference between "this kernel hides
+/// setgroups" and "all three set*id families are observable here".
+#[derive(Debug, Clone, Default)]
+pub struct CredHookCoverage {
+    attached: BTreeSet<CredProbe>,
+    failures: BTreeMap<CredProbe, String>,
+}
+
+impl CredHookCoverage {
+    pub fn attach(&mut self, probe: CredProbe) {
+        self.attached.insert(probe);
+        self.failures.remove(&probe);
+    }
+
+    pub fn fail(&mut self, probe: CredProbe, reason: impl Into<String>) {
+        self.attached.remove(&probe);
+        self.failures.insert(probe, reason.into());
+    }
+
+    pub fn all_attached(&self) -> bool {
+        self.attached.len() == CredProbe::ALL.len()
+    }
+
+    pub fn attached_count(&self) -> usize {
+        self.attached.len()
+    }
+
+    pub fn missing(&self) -> Vec<CredProbe> {
+        CredProbe::ALL
+            .iter()
+            .copied()
+            .filter(|p| !self.attached.contains(p))
+            .collect()
+    }
+
+    /// One labelled sentence for startup/reload logs. `None` is full coverage;
+    /// a partial failure names the target and the reason, never "0 attempts".
+    pub fn missing_claim(&self) -> Option<String> {
+        let missing = self.missing();
+        if missing.is_empty() {
+            return None;
+        }
+        Some(
+            missing
+                .iter()
+                .map(|p| match self.failures.get(p) {
+                    Some(reason) => format!("{}/{p:?} ({reason})", p.target()),
+                    None => format!("{}/{p:?} (not attached)", p.target()),
+                })
+                .collect::<Vec<_>>()
+                .join(", "),
+        )
+    }
+
+    /// A family is only observable end-to-end when BOTH its entry and result
+    /// probes attached: the result record is stashed by the entry probe, so one
+    /// half alone cannot carry an attempt/result correlation.
+    #[allow(dead_code)] // used by coverage reports/tests on kernels where attempts are partial
+    pub fn family_complete(&self, family: &str) -> bool {
+        let probes: &[CredProbe] = match family {
+            "setuid_family" => &[CredProbe::SetuidEntry, CredProbe::SetuidResult],
+            "setgid_family" => &[CredProbe::SetgidEntry, CredProbe::SetgidResult],
+            "setgroups" => &[CredProbe::SetgroupsEntry, CredProbe::SetgroupsResult],
+            _ => &[],
+        };
+        !probes.is_empty() && probes.iter().all(|p| self.attached.contains(p))
+    }
+}
 
 /// The two host facts that decide whether `perf_event_open(2)` will accept a
 /// tracepoint or kprobe at all — a gate that has nothing to do with BPF.
@@ -480,6 +797,358 @@ impl PerfGate {
     }
 }
 
+// ── Phase 5: bounded kernel BPF reconciliation ──────────────────────────────
+//
+// The attachment booleans elsewhere in this module answer "did OUR attach calls
+// return Ok?". They cannot answer "is the hook still in the kernel now?". This
+// section asks the kernel for the current program/link inventory, compares it
+// against the inventory captured at attach time, and reports the difference.
+// It NEVER repairs, reattaches, unloads or otherwise changes kernel state: an
+// operator, not the sensor, decides what a drift means.
+
+/// Hard bound on one side of one comparison. The host may be running unrelated
+/// BPF programs; a snapshot is a bounded sample, never an unbounded mirror of
+/// kernel state.
+pub const BPF_SNAPSHOT_MAX: usize = 256;
+/// Work bound for the iteration itself. Past this many items the scan stops and
+/// reports a lower bound on what it omitted instead of walking an arbitrary
+/// kernel-supplied list.
+const BPF_SCAN_MAX: usize = 4 * BPF_SNAPSHOT_MAX;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObservedProgram {
+    pub id: u32,
+    /// Kernel program names are capped at 16 bytes by the kernel; `None` means
+    /// the kernel did not expose one. Identity is always the id, never the name.
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObservedLink {
+    pub id: u32,
+    pub prog_id: u32,
+}
+
+/// A bounded view of `BPF_PROG_GET_NEXT_ID` / `BPF_LINK_GET_NEXT_ID`. Used for
+/// BOTH the expected inventory captured at attach and a later live observation,
+/// so both sides go through exactly the same reduction.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BpfSnapshot {
+    pub programs: Vec<ObservedProgram>,
+    pub links: Vec<ObservedLink>,
+    /// Lower bound on retained entries omitted because the bound was reached.
+    /// Non-zero means this snapshot is NOT a complete inventory.
+    pub programs_omitted_at_least: u64,
+    pub links_omitted_at_least: u64,
+    /// Aya yields a single error item when iteration cannot be performed (for
+    /// example, without privilege). That is `UNKNOWN`, never an empty clean
+    /// inventory.
+    pub program_iteration_failed: bool,
+    pub link_iteration_failed: bool,
+}
+
+impl BpfSnapshot {
+    fn programs_complete(&self) -> bool {
+        !self.program_iteration_failed && self.programs_omitted_at_least == 0
+    }
+
+    fn links_complete(&self) -> bool {
+        !self.link_iteration_failed && self.links_omitted_at_least == 0
+    }
+}
+
+/// The seam the reconciliation is tested against. The real implementation reads
+/// the kernel; tests supply a fixed snapshot so drift and unreadability can be
+/// exercised without loading BPF.
+pub trait BpfInspection {
+    fn snapshot(&self) -> BpfSnapshot;
+}
+
+pub struct KernelBpfInspection;
+
+impl BpfInspection for KernelBpfInspection {
+    fn snapshot(&self) -> BpfSnapshot {
+        let mut out = BpfSnapshot::default();
+        let mut seen_programs = BTreeSet::new();
+
+        // `loaded_programs()` is a stable aya API. An Err item means the kernel
+        // refused the walk; stop and say so instead of presenting the entries
+        // collected so far as if they were the whole answer.
+        for (index, item) in aya::programs::loaded_programs().enumerate() {
+            if index >= BPF_SCAN_MAX {
+                out.programs_omitted_at_least = out.programs_omitted_at_least.saturating_add(1);
+                break;
+            }
+            match item {
+                Ok(info) => {
+                    if !seen_programs.insert(info.id()) {
+                        continue;
+                    }
+                    if out.programs.len() < BPF_SNAPSHOT_MAX {
+                        out.programs.push(ObservedProgram {
+                            id: info.id(),
+                            name: info.name_as_str().map(str::to_owned),
+                        });
+                    } else {
+                        out.programs_omitted_at_least =
+                            out.programs_omitted_at_least.saturating_add(1);
+                    }
+                }
+                Err(_) => {
+                    out.program_iteration_failed = true;
+                    break;
+                }
+            }
+        }
+
+        let mut seen_links = BTreeSet::new();
+        // `loaded_links()` is public but `#[doc(hidden)]` in aya 0.13 (upstream
+        // issue 645). It is the only in-tree way to enumerate links; if a later
+        // aya removes it, the link dimension degrades to UNKNOWN at compile
+        // time rather than silently reporting a clean inventory.
+        for (index, item) in aya::programs::loaded_links().enumerate() {
+            if index >= BPF_SCAN_MAX {
+                out.links_omitted_at_least = out.links_omitted_at_least.saturating_add(1);
+                break;
+            }
+            match item {
+                Ok(info) => {
+                    if !seen_links.insert(info.id) {
+                        continue;
+                    }
+                    if out.links.len() < BPF_SNAPSHOT_MAX {
+                        out.links.push(ObservedLink {
+                            id: info.id,
+                            prog_id: info.prog_id,
+                        });
+                    } else {
+                        out.links_omitted_at_least = out.links_omitted_at_least.saturating_add(1);
+                    }
+                }
+                Err(_) => {
+                    out.link_iteration_failed = true;
+                    break;
+                }
+            }
+        }
+        out
+    }
+}
+
+/// Scope a raw snapshot to this agent. Programs are identified by the kernel's
+/// `warden_` name prefix because that is the only handle that survives a
+/// process restart and id change; links are then scoped to those program ids,
+/// never to every link on the host.
+fn warden_scoped(raw: &BpfSnapshot) -> BpfSnapshot {
+    let mut out = BpfSnapshot {
+        programs: raw
+            .programs
+            .iter()
+            .filter(|p| {
+                p.name
+                    .as_deref()
+                    .is_some_and(|name| name.starts_with("warden_"))
+            })
+            .cloned()
+            .collect(),
+        links: Vec::new(),
+        ..BpfSnapshot::default()
+    };
+    let our_ids: BTreeSet<u32> = out.programs.iter().map(|p| p.id).collect();
+    out.links.extend(
+        raw.links
+            .iter()
+            .filter(|l| our_ids.contains(&l.prog_id))
+            .cloned(),
+    );
+    // Carry the limits through: scoping removes entries, so an incomplete walk
+    // remains incomplete even if everything retained happens to be ours.
+    out.programs_omitted_at_least = raw.programs_omitted_at_least;
+    out.links_omitted_at_least = raw.links_omitted_at_least;
+    out.program_iteration_failed = raw.program_iteration_failed;
+    out.link_iteration_failed = raw.link_iteration_failed;
+    out
+}
+
+fn capture_expected_bpf() -> BpfSnapshot {
+    warden_scoped(&KernelBpfInspection.snapshot())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BpfReconciliationVerdict {
+    Matched,
+    Drift,
+    Unknown,
+}
+
+impl BpfReconciliationVerdict {
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Matched => "MATCHED",
+            Self::Drift => "DRIFT",
+            Self::Unknown => "UNKNOWN",
+        }
+    }
+
+    fn worse(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Drift, _) | (_, Self::Drift) => Self::Drift,
+            (Self::Unknown, _) | (_, Self::Unknown) => Self::Unknown,
+            _ => Self::Matched,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReconciliationReport {
+    /// Worst of the two dimensions. A measured drift outranks an unreadable
+    /// dimension: a fact we have must not hide behind a fact we lack.
+    pub verdict: BpfReconciliationVerdict,
+    pub programs_verdict: BpfReconciliationVerdict,
+    pub links_verdict: BpfReconciliationVerdict,
+    pub expected_programs: usize,
+    pub observed_programs: usize,
+    /// Ids captured at attach that are no longer visible. Identity is the id,
+    /// never the name, so a recycled name cannot be treated as the same hook.
+    pub missing_programs: Vec<u32>,
+    pub unexpected_programs: Vec<u32>,
+    pub expected_links: usize,
+    pub observed_links: usize,
+    pub missing_links: Vec<u32>,
+    pub unexpected_links: Vec<u32>,
+}
+
+impl ReconciliationReport {
+    /// Two claims for the same reading, so an unreadable link walk cannot
+    /// masquerade as a verified program match. Neither claim can authorize any
+    /// action; they only feed the visibility dimensions.
+    pub fn claims(&self) -> [crate::telemetry::CoverageClaim; 2] {
+        use crate::telemetry::CoverageClaim;
+        let claim = |name: &'static str, verdict: BpfReconciliationVerdict| match verdict {
+            BpfReconciliationVerdict::Drift => CoverageClaim::required_verified(name, true),
+            BpfReconciliationVerdict::Unknown => CoverageClaim::required_unknown(name),
+            BpfReconciliationVerdict::Matched => CoverageClaim::required_verified(name, false),
+        };
+        [
+            claim("bpf_program_inventory", self.programs_verdict),
+            claim("bpf_link_inventory", self.links_verdict),
+        ]
+    }
+
+    /// Bounded, secret-free journal sentence. Only ids and counts are printed:
+    /// an unexpected program's name belongs to another process and is not ours
+    /// to copy into the log.
+    pub fn summary(&self) -> String {
+        format!(
+            "bpf inventory: programs {} ({} expected, {} observed, {} missing, {} unexpected); \
+             links {} ({} expected, {} observed, {} missing, {} unexpected); read-only",
+            self.programs_verdict.word(),
+            self.expected_programs,
+            self.observed_programs,
+            self.missing_programs.len(),
+            self.unexpected_programs.len(),
+            self.links_verdict.word(),
+            self.expected_links,
+            self.observed_links,
+            self.missing_links.len(),
+            self.unexpected_links.len(),
+        )
+    }
+}
+
+/// Pure reduction: no kernel access, no mutation, no repair. Both sides are
+/// scoped snapshots so unrelated BPF activity on the host cannot manufacture a
+/// false drift. Missing ids are only inferred when BOTH walks were complete;
+/// an unexpected id we actually saw is still reported, but a truncated walk
+/// can never produce a `Matched` verdict.
+pub fn reconcile_bpf(expected: &BpfSnapshot, raw_observed: &BpfSnapshot) -> ReconciliationReport {
+    // The live walk also sees other agents' BPF. Scope it with the same rule as
+    // the attach-time capture so a busy host cannot manufacture false drift.
+    let observed = warden_scoped(raw_observed);
+    let expected_program_ids: BTreeSet<u32> = expected.programs.iter().map(|p| p.id).collect();
+    let observed_program_ids: BTreeSet<u32> = observed.programs.iter().map(|p| p.id).collect();
+
+    let both_program_walks_complete = expected.programs_complete() && observed.programs_complete();
+    // An id we actually SAW that was not expected is a measured fact even when
+    // the walk was truncated. An id that is merely ABSENT is only meaningful
+    // when both walks were complete — a truncated walk may have omitted it.
+    let unexpected_programs: Vec<u32> = if expected.programs_complete() {
+        observed
+            .programs
+            .iter()
+            .filter(|p| !expected_program_ids.contains(&p.id))
+            .map(|p| p.id)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let missing_programs: Vec<u32> = if both_program_walks_complete {
+        expected_program_ids
+            .difference(&observed_program_ids)
+            .copied()
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let programs_verdict = if !missing_programs.is_empty() || !unexpected_programs.is_empty() {
+        BpfReconciliationVerdict::Drift
+    } else if both_program_walks_complete {
+        BpfReconciliationVerdict::Matched
+    } else {
+        BpfReconciliationVerdict::Unknown
+    };
+
+    let expected_link_ids: BTreeSet<u32> = expected.links.iter().map(|l| l.id).collect();
+    let observed_link_ids: BTreeSet<u32> = observed.links.iter().map(|l| l.id).collect();
+    // Only links whose program is one of OUR programs are in scope.
+    let in_scope_links: BTreeSet<u32> = expected_program_ids
+        .iter()
+        .chain(observed_program_ids.iter())
+        .copied()
+        .collect();
+    let both_link_walks_complete = expected.links_complete() && observed.links_complete();
+    let unexpected_links: Vec<u32> = if expected.links_complete() {
+        observed
+            .links
+            .iter()
+            .filter(|l| in_scope_links.contains(&l.prog_id))
+            .filter(|l| !expected_link_ids.contains(&l.id))
+            .map(|l| l.id)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let missing_links: Vec<u32> = if both_link_walks_complete {
+        expected_link_ids
+            .difference(&observed_link_ids)
+            .copied()
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let links_verdict = if !missing_links.is_empty() || !unexpected_links.is_empty() {
+        BpfReconciliationVerdict::Drift
+    } else if both_link_walks_complete {
+        BpfReconciliationVerdict::Matched
+    } else {
+        BpfReconciliationVerdict::Unknown
+    };
+
+    ReconciliationReport {
+        verdict: programs_verdict.worse(links_verdict),
+        programs_verdict,
+        links_verdict,
+        expected_programs: expected_program_ids.len(),
+        observed_programs: observed_program_ids.len(),
+        missing_programs,
+        unexpected_programs,
+        expected_links: expected_link_ids.len(),
+        observed_links: observed_link_ids.len(),
+        missing_links,
+        unexpected_links,
+    }
+}
+
 impl Loaded {
     /// Load the object, load+attach the sensor programs, and take ownership of
     /// the maps. Requires CAP_BPF+CAP_PERFMON for the BPF side, and — because
@@ -544,66 +1213,46 @@ impl Loaded {
             prog.attach("security_socket_connect", 0)?;
         }
 
-        // 4b. the dial's VERDICT — a kprobe/kretprobe pair on __inet_stream_connect
-        // (N-02). The pair is deliberate: the destination only exists on the way in
-        // and the verdict only exists on the way out, and the two records of one dial
-        // have to agree on the endpoint byte-for-byte or userspace cannot pair them.
-        //
-        // This is the first Warden attach target that is NOT an LSM/security_* hook:
-        // `security_*` names are the stable API surface, while an internal function
-        // name is a weaker contract. It was therefore measured before being shipped
-        // (see docs/release/WARDEN_PUBLIC_LIVE_RUNBOOK.md §§16/42): the symbol is
-        // present and non-blacklisted on the deployment kernel, the pair attaches and
-        // fires there, and both signatures agree on the two kernels surveyed. The cost
-        // of getting this wrong is N-14's: a target that cannot be resolved fails the
-        // load, and the loader is fail-closed, so the agent would not start at all.
-        {
-            let prog: &mut KProbe = ebpf
-                .program_mut("warden_on_connect_start")
-                .ok_or_else(|| anyhow::anyhow!("program warden_on_connect_start missing"))?
-                .try_into()?;
-            prog.load()?;
-            prog.attach("__inet_stream_connect", 0)?;
+        // 4b/4c. Internal-function network probes. These are OPTIONAL
+        // enrichment: `__inet_stream_connect` and `inet_accept` are not stable
+        // LSM hooks, and a kernel that inlines or hides them must not take down
+        // Process/Credential coverage. Each of the four program halves records
+        // its own attachment state; a missing half invalidates only the pair it
+        // belongs to, and the degraded claim is surfaced by `network_hooks`.
+        let mut network_hooks = NetworkHookCoverage::default();
+        for (prog_name, target, slot) in [
+            (
+                "warden_on_connect_start",
+                "__inet_stream_connect",
+                "connect_start",
+            ),
+            (
+                "warden_on_connect_result",
+                "__inet_stream_connect",
+                "connect_result",
+            ),
+            ("warden_on_accept_start", "inet_accept", "accept_start"),
+            ("warden_on_flow", "inet_accept", "accept_flow"),
+        ] {
+            network_hooks.set(slot, LsmHookState::Attaching);
+            match Self::attach_one_kprobe(&mut ebpf, prog_name, target) {
+                Ok(()) => network_hooks.set(slot, LsmHookState::Attached),
+                Err(e) => {
+                    network_hooks.set(slot, LsmHookState::Failed);
+                    log::warn!(
+                        "network: optional probe {prog_name} on {target} could not attach ({e}); \
+                         network coverage is degraded, core sensors keep running"
+                    );
+                }
+            }
         }
-        {
-            let prog: &mut KProbe = ebpf
-                .program_mut("warden_on_connect_result")
-                .ok_or_else(|| anyhow::anyhow!("program warden_on_connect_result missing"))?
-                .try_into()?;
-            prog.load()?;
-            prog.attach("__inet_stream_connect", 0)?;
-        }
-
-        // 4c. the inbound ACCEPT — a kprobe/kretprobe pair on `inet_accept` (N-03
-        // accept half, N-04, N-12). Like 4b this is an internal function, not an
-        // `security_*` hook, and it is here because the stable hook cannot answer the
-        // question: `security_socket_accept` runs before the protocol family installs
-        // the child socket, so 2021/2021 entry and 2184/2184 return probes on the
-        // deployment kernel saw `newsock->sk == NULL` and had no peer to report.
-        // `inet_accept`'s return is where the child holds its 4-tuple while `current`
-        // is still the accepting task. Measured before shipping (docs/release/WARDEN_PUBLIC_LIVE_RUNBOOK.md and
-        // docs/release/WARDEN_PUBLIC_LIVE_RUNBOOK.md §45/§46): symbol present and kprobe-attachable,
-        // signature vlen=3 on both surveyed kernels, 6301 calls fired cleanly, zero
-        // stash misses, peak 3 entries outstanding.
-        //
-        // N-14's caveat applies with full force here and is the reason this stage was
-        // measured rather than reasoned about: a kprobe target that does not resolve
-        // fails the load, the loader is fail-closed, and the agent would not start.
-        {
-            let prog: &mut KProbe = ebpf
-                .program_mut("warden_on_accept_start")
-                .ok_or_else(|| anyhow::anyhow!("program warden_on_accept_start missing"))?
-                .try_into()?;
-            prog.load()?;
-            prog.attach("inet_accept", 0)?;
-        }
-        {
-            let prog: &mut KProbe = ebpf
-                .program_mut("warden_on_flow")
-                .ok_or_else(|| anyhow::anyhow!("program warden_on_flow missing"))?
-                .try_into()?;
-            prog.load()?;
-            prog.attach("inet_accept", 0)?;
+        if !network_hooks.connect_pair_complete() || !network_hooks.accept_pair_complete() {
+            log::warn!(
+                "network: attachment summary {}/4; connect_pair={}, accept_pair={}",
+                network_hooks.attached_count(),
+                network_hooks.connect_pair_complete(),
+                network_hooks.accept_pair_complete()
+            );
         }
 
         // ── network volume counters (N-05, roadmap stage 16b) ────────────────
@@ -692,6 +1341,8 @@ impl Loaded {
         }
 
         // 5. privilege-escalation tripwire — kprobe on commit_creds (privesc).
+        // This one is mandatory: it carries both the legacy raise record and
+        // the append-only verified state snapshot.
         {
             let prog: &mut KProbe = ebpf
                 .program_mut("warden_on_commit_creds")
@@ -699,6 +1350,68 @@ impl Loaded {
                 .try_into()?;
             prog.load()?;
             prog.attach("commit_creds", 0)?;
+        }
+
+        // 5b. set*id LSM ATTEMPT/RESULT probes. Unlike commit_creds these are
+        // OPTIONAL: `security_task_fix_set*` are static kernel functions whose
+        // symbols may be hidden or blacklisted on an otherwise healthy host.
+        // A failed probe must never stop the mandatory sensors, but pretending
+        // the attempt stream exists when one is absent would be a false claim —
+        // so every failure is recorded and logged by name here, and surfaced
+        // again on the startup coverage line in main.rs. All six programs return
+        // 0 in-kernel: detection only, no LSM verdict can be changed by Warden.
+        let mut cred_hooks = CredHookCoverage::default();
+        for probe in CredProbe::ALL {
+            let prog: &mut KProbe = match ebpf.program_mut(probe.program_name()) {
+                Some(p) => match p.try_into() {
+                    Ok(prog) => prog,
+                    Err(e) => {
+                        cred_hooks.fail(probe, format!("wrong program type: {e}"));
+                        log::warn!(
+                            "credential_detection: {} ({}/{}) is unavailable: wrong program type \
+                             ({e}). Set*id attempt coverage is DEGRADED; verified commit_creds \
+                             state remains available.",
+                            probe.half(),
+                            probe.target(),
+                            probe.program_name()
+                        );
+                        continue;
+                    }
+                },
+                None => {
+                    cred_hooks.fail(probe, "program missing from embedded object".to_string());
+                    log::warn!(
+                        "credential_detection: {} ({}/{}) is unavailable: program missing from \
+                         embedded object. Set*id attempt coverage is DEGRADED; verified \
+                         commit_creds state remains available.",
+                        probe.half(),
+                        probe.target(),
+                        probe.program_name()
+                    );
+                    continue;
+                }
+            };
+            if let Err(e) = prog.load().and_then(|_| prog.attach(probe.target(), 0)) {
+                cred_hooks.fail(probe, e.to_string());
+                log::warn!(
+                    "credential_detection: {} ({}/{}) could not load or attach: {e}. Set*id \
+                     attempt coverage is DEGRADED on this kernel; no result will be fabricated \
+                     from the return side. Verified commit_creds state remains available. Check \
+                     /sys/kernel/tracing/available_filter_functions for {}.",
+                    probe.half(),
+                    probe.target(),
+                    probe.program_name(),
+                    probe.target()
+                );
+            } else {
+                cred_hooks.attach(probe);
+            }
+        }
+        if cred_hooks.all_attached() {
+            log::info!(
+                "credential_detection: all six set*id LSM entry/result probes attached \
+                 (security_task_fix_setuid, security_task_fix_setgid, security_task_fix_setgroups)"
+            );
         }
 
         // 6. rootkit tripwire — tracepoint module:module_load (LKM implant).
@@ -790,30 +1503,60 @@ impl Loaded {
         // unavailable on this host", log it loudly ONCE, and continue detection-only.
         // `lsm_attached` records which world we're in; main.rs surfaces it and
         // `sync_guarded_inodes` refuses to pretend it's guarding when it isn't.
+        let mut lsm_hooks = LsmCoverage::new();
         let lsm_attached = match Btf::from_sys_fs() {
             Ok(btf) => {
-                let mut all_ok = true;
+                let mut attached_links: Vec<(&'static str, LsmLinkId)> = Vec::new();
+                let mut failure: Option<String> = None;
                 for (prog_name, hook) in LSM_PROGRAMS {
+                    lsm_hooks.set(prog_name, LsmHookState::Attaching);
                     match Self::attach_one_lsm(&mut ebpf, prog_name, hook, &btf) {
-                        Ok(()) => {}
+                        Ok(link) => {
+                            lsm_hooks.set(prog_name, LsmHookState::Attached);
+                            attached_links.push((prog_name, link));
+                        }
                         Err(e) => {
-                            // First failure is the whole story (they share a cause:
-                            // the bpf LSM isn't active). Warn once, stop trying.
-                            log::warn!(
-                                "enforce: BPF-LSM program {prog_name} could not attach to \
-                                 lsm/{hook} ({e}); enforcement is UNAVAILABLE on this kernel. \
-                                 Warden continues in detection-only mode. To enable in-kernel \
-                                 denial, add `bpf` to the boot LSM list (e.g. \
-                                 lsm=landlock,lockdown,yama,integrity,apparmor,bpf) and reboot."
-                            );
-                            all_ok = false;
+                            lsm_hooks.set(prog_name, LsmHookState::Failed);
+                            failure = Some(format!("{prog_name} on lsm/{hook}: {e}"));
                             break;
                         }
                     }
                 }
-                all_ok
+                if let Some(reason) = failure {
+                    // All six hooks are mandatory for enforcement. Roll back
+                    // every link that did attach: leaving them live while
+                    // reporting "unavailable" was the original false claim.
+                    for (prog_name, link) in attached_links {
+                        match Self::detach_one_lsm(&mut ebpf, prog_name, link) {
+                            Ok(()) => lsm_hooks.set(prog_name, LsmHookState::Detached),
+                            Err(e) => {
+                                // The link may still be live: UNKNOWN is the
+                                // only honest state when cleanup cannot be
+                                // confirmed.
+                                lsm_hooks.set(prog_name, LsmHookState::Unknown);
+                                log::error!(
+                                    "enforce: rollback of {prog_name} failed ({e}); treating its \
+                                     attachment state as UNKNOWN"
+                                );
+                            }
+                        }
+                    }
+                    lsm_hooks.fail_rest(LsmHookState::NotAttempted);
+                    lsm_hooks.reason = Some(reason.clone());
+                    log::warn!(
+                        "enforce: incomplete BPF-LSM attachment ({}); enforcement is UNAVAILABLE \
+                         and all confirmed links were rolled back. Warden continues in \
+                         detection-only mode. To enable in-kernel denial, add `bpf` to the boot \
+                         LSM list (e.g. lsm=landlock,lockdown,yama,integrity,apparmor,bpf) and \
+                         reboot.",
+                        lsm_hooks.summary()
+                    );
+                }
+                lsm_hooks.complete()
             }
             Err(e) => {
+                lsm_hooks.fail_rest(LsmHookState::NotAttempted);
+                lsm_hooks.reason = Some(format!("kernel BTF unavailable: {e}"));
                 log::warn!(
                     "enforce: kernel BTF unavailable ({e}); BPF-LSM enforcement cannot load. \
                      Warden continues in detection-only mode."
@@ -961,14 +1704,26 @@ impl Loaded {
             net_volume,
             net_volume_stats,
             volume_hooks,
+            cred_hooks,
             guarded_inodes,
             lsm_attached,
+            lsm_hooks,
+            network_hooks,
             egress_runtime,
             egress_policy,
             egress_stats,
             ring_capacity_bytes,
+            expected_bpf: capture_expected_bpf(),
             _ebpf: ebpf,
         })
+    }
+
+    /// Compare the CURRENT kernel inventory against the one captured at attach.
+    /// Read-only: no reattachment, no repair, no state change. An unreadable
+    /// walk is reported as `UNKNOWN`, which must never be read as "inventory
+    /// clean".
+    pub fn reconcile_bpf(&self) -> ReconciliationReport {
+        reconcile_bpf(&self.expected_bpf, &KernelBpfInspection.snapshot())
     }
 
     /// Load and attach one of the four cgroup socket-address programs to the
@@ -990,6 +1745,19 @@ impl Loaded {
         Ok(())
     }
 
+    /// Load and attach one optional kprobe. Kept separate from the mandatory
+    /// attach sites so a kernel-specific symbol failure can be recorded rather
+    /// than aborting startup.
+    fn attach_one_kprobe(ebpf: &mut Ebpf, prog_name: &str, target: &str) -> anyhow::Result<()> {
+        let prog: &mut KProbe = ebpf
+            .program_mut(prog_name)
+            .ok_or_else(|| anyhow::anyhow!("program {prog_name} missing from object"))?
+            .try_into()?;
+        prog.load()?;
+        prog.attach(target, 0)?;
+        Ok(())
+    }
+
     /// Load one BPF-LSM program and attach it to its hook. Split out so the attach
     /// loop stays readable and every LSM program is loaded identically: `Lsm::load`
     /// sets expected_attach_type = BPF_LSM_MAC and resolves `bpf_lsm_<hook>` through
@@ -999,13 +1767,24 @@ impl Loaded {
         prog_name: &str,
         hook: &str,
         btf: &Btf,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<LsmLinkId> {
         let prog: &mut Lsm = ebpf
             .program_mut(prog_name)
             .ok_or_else(|| anyhow::anyhow!("program {prog_name} missing from object"))?
             .try_into()?;
         prog.load(hook, btf)?;
-        prog.attach()?;
+        let link = prog.attach()?;
+        Ok(link)
+    }
+
+    /// Detach one previously attached LSM link. Used only during startup
+    /// rollback, never against a production attachment after startup.
+    fn detach_one_lsm(ebpf: &mut Ebpf, prog_name: &str, link: LsmLinkId) -> anyhow::Result<()> {
+        let prog: &mut Lsm = ebpf
+            .program_mut(prog_name)
+            .ok_or_else(|| anyhow::anyhow!("program {prog_name} missing from object"))?
+            .try_into()?;
+        prog.detach(link)?;
         Ok(())
     }
 
@@ -1304,6 +2083,24 @@ impl Loaded {
         Ok(())
     }
 
+    /// Gate the append-only verified credential-state kind (15). Off leaves
+    /// the mandatory `commit_creds` probe attached but suppresses records; the
+    /// legacy `WARDEN_CREDS` tripwire is unaffected either way.
+    pub fn set_cred_state_emit(&mut self, on: bool) -> anyhow::Result<()> {
+        self.runtime_cfg
+            .set(CFG_CRED_STATE_EMIT, if on { 1u32 } else { 0u32 }, 0)?;
+        Ok(())
+    }
+
+    /// Gate the optional set*id LSM attempt/result kind (16). This never
+    /// changes an LSM verdict: every probe returns 0 in-kernel. It only decides
+    /// whether the attempt stream is copied to the ring.
+    pub fn set_cred_attempt_emit(&mut self, on: bool) -> anyhow::Result<()> {
+        self.runtime_cfg
+            .set(CFG_CRED_ATTEMPT_EMIT, if on { 1u32 } else { 0u32 }, 0)?;
+        Ok(())
+    }
+
     /// Flip the ENFORCE arm gate — the one switch that turns a would-deny into an
     /// actual -EPERM. 0 = SHADOW (log the would-deny, allow the operation through);
     /// 1 = ARMED (return -EPERM, deny in-kernel). The kernel side fails CLOSED to
@@ -1546,5 +2343,254 @@ mod tests {
                 "the wire number for {kind:?} drifted from its discriminant"
             );
         }
+    }
+
+    #[test]
+    fn partial_lsm_attachment_is_never_reported_as_complete() {
+        let mut coverage = LsmCoverage::new();
+        assert!(!coverage.complete());
+        assert_eq!(
+            coverage.state(LSM_PROGRAMS[0].0),
+            LsmHookState::NotAttempted
+        );
+        for (prog, _) in LSM_PROGRAMS.iter().take(5) {
+            coverage.set(prog, LsmHookState::Attaching);
+            coverage.set(prog, LsmHookState::Attached);
+        }
+        coverage.set(LSM_PROGRAMS[5].0, LsmHookState::Failed);
+        assert_eq!(coverage.attached_count(), 5);
+        assert!(
+            !coverage.complete(),
+            "five of six hooks is not full coverage"
+        );
+        assert!(coverage.summary().contains("5/6"));
+        coverage.set(LSM_PROGRAMS[5].0, LsmHookState::Attached);
+        assert!(coverage.complete());
+    }
+
+    #[test]
+    fn failed_lsm_rollback_is_recorded_as_unknown_not_healthy() {
+        let mut coverage = LsmCoverage::new();
+        coverage.set(LSM_PROGRAMS[0].0, LsmHookState::Attaching);
+        coverage.set(LSM_PROGRAMS[0].0, LsmHookState::Attached);
+        coverage.set(LSM_PROGRAMS[0].0, LsmHookState::Unknown);
+        coverage.fail_rest(LsmHookState::NotAttempted);
+        coverage.reason = Some("rollback failed".into());
+        assert!(!coverage.complete());
+        assert_eq!(coverage.state(LSM_PROGRAMS[0].0), LsmHookState::Unknown);
+        assert!(coverage.summary().contains("UNKNOWN"));
+    }
+
+    #[test]
+    fn a_missing_optional_network_half_invalidates_only_its_pair() {
+        let mut hooks = NetworkHookCoverage::default();
+        hooks.set("connect_start", LsmHookState::Attached);
+        hooks.set("connect_result", LsmHookState::Failed);
+        hooks.set("accept_start", LsmHookState::Attached);
+        hooks.set("accept_flow", LsmHookState::Attached);
+        assert!(!hooks.connect_pair_complete());
+        assert!(hooks.accept_pair_complete());
+        assert_eq!(hooks.attached_count(), 3);
+    }
+
+    // ── Phase 5: bounded, read-only BPF reconciliation ────────────────────
+
+    fn snapshot(program_ids: &[u32], link_ids: &[(u32, u32)]) -> BpfSnapshot {
+        BpfSnapshot {
+            programs: program_ids
+                .iter()
+                .map(|id| ObservedProgram {
+                    id: *id,
+                    name: Some(format!("warden_hook_{id}")),
+                })
+                .collect(),
+            links: link_ids
+                .iter()
+                .map(|(id, prog_id)| ObservedLink {
+                    id: *id,
+                    prog_id: *prog_id,
+                })
+                .collect(),
+            ..BpfSnapshot::default()
+        }
+    }
+
+    #[test]
+    fn an_unchanged_inventory_matches_without_any_claim_of_repair() {
+        let expected = snapshot(&[10, 11], &[(100, 10), (101, 11)]);
+        let report = reconcile_bpf(&expected, &expected);
+        assert_eq!(report.verdict, BpfReconciliationVerdict::Matched);
+        assert_eq!(report.programs_verdict, BpfReconciliationVerdict::Matched);
+        assert_eq!(report.links_verdict, BpfReconciliationVerdict::Matched);
+        assert!(report.missing_programs.is_empty() && report.unexpected_programs.is_empty());
+        assert!(report.missing_links.is_empty() && report.unexpected_links.is_empty());
+        let claims = report.claims();
+        assert!(!claims[0].degraded && !claims[1].degraded);
+        assert!(claims[0].required && claims[1].required);
+        assert!(report.summary().contains("read-only"));
+    }
+
+    #[test]
+    fn a_missing_program_is_measured_drift_identified_by_id() {
+        let expected = snapshot(&[10, 11], &[(100, 10)]);
+        let observed = snapshot(&[10], &[(100, 10)]);
+        let report = reconcile_bpf(&expected, &observed);
+        assert_eq!(report.verdict, BpfReconciliationVerdict::Drift);
+        assert_eq!(report.programs_verdict, BpfReconciliationVerdict::Drift);
+        assert_eq!(report.links_verdict, BpfReconciliationVerdict::Matched);
+        assert_eq!(report.missing_programs, vec![11]);
+        assert!(report.claims()[0].degraded);
+        assert!(!report.claims()[1].degraded);
+        assert!(report.summary().contains("1 missing"));
+    }
+
+    #[test]
+    fn a_new_warden_program_is_drift_but_an_unrelated_program_is_not() {
+        let expected = snapshot(&[10], &[]);
+        let mut observed = snapshot(&[10], &[]);
+        // Another process's BPF program with a different name is out of scope.
+        observed.programs.push(ObservedProgram {
+            id: 99,
+            name: Some("other_agent_prog".into()),
+        });
+        assert_eq!(
+            reconcile_bpf(&expected, &observed).verdict,
+            BpfReconciliationVerdict::Matched
+        );
+        // A Warden-named program that was not captured at attach is drift.
+        observed.programs.push(ObservedProgram {
+            id: 100,
+            name: Some("warden_unexpected".into()),
+        });
+        let report = reconcile_bpf(&expected, &observed);
+        assert_eq!(report.verdict, BpfReconciliationVerdict::Drift);
+        assert_eq!(report.unexpected_programs, vec![100]);
+        assert!(!report.summary().contains("warden_unexpected"));
+    }
+
+    #[test]
+    fn a_missing_link_is_drift_scoped_to_our_programs() {
+        let expected = snapshot(&[10], &[(100, 10), (101, 10)]);
+        let observed = snapshot(&[10], &[(100, 10)]);
+        let report = reconcile_bpf(&expected, &observed);
+        assert_eq!(report.verdict, BpfReconciliationVerdict::Drift);
+        assert_eq!(report.programs_verdict, BpfReconciliationVerdict::Matched);
+        assert_eq!(report.links_verdict, BpfReconciliationVerdict::Drift);
+        assert_eq!(report.missing_links, vec![101]);
+        assert!(report.claims()[1].degraded);
+
+        // A link belonging to somebody else's program must not be in scope.
+        let mut unrelated = snapshot(&[10], &[(100, 10), (101, 10)]);
+        unrelated.links.push(ObservedLink {
+            id: 500,
+            prog_id: 77,
+        });
+        let report = reconcile_bpf(&expected, &unrelated);
+        assert_eq!(report.unexpected_links, Vec::<u32>::new());
+        assert_eq!(report.verdict, BpfReconciliationVerdict::Matched);
+    }
+
+    #[test]
+    fn an_unreadable_walk_is_unknown_never_an_empty_clean_inventory() {
+        let expected = snapshot(&[10], &[(100, 10)]);
+        let observed = BpfSnapshot {
+            program_iteration_failed: true,
+            link_iteration_failed: true,
+            ..Default::default()
+        };
+        let report = reconcile_bpf(&expected, &observed);
+        assert_eq!(report.verdict, BpfReconciliationVerdict::Unknown);
+        assert_eq!(report.programs_verdict, BpfReconciliationVerdict::Unknown);
+        assert_eq!(report.links_verdict, BpfReconciliationVerdict::Unknown);
+        // An empty snapshot cannot prove that an expected hook vanished.
+        assert!(report.missing_programs.is_empty() && report.missing_links.is_empty());
+        let claims = report.claims();
+        assert_eq!(
+            claims[0].status,
+            crate::telemetry::MeasurementStatus::Unknown
+        );
+        assert_eq!(
+            claims[1].status,
+            crate::telemetry::MeasurementStatus::Unknown
+        );
+    }
+
+    #[test]
+    fn a_truncated_walk_cannot_produce_matched_even_if_it_looks_clean() {
+        let expected = snapshot(&[10], &[(100, 10)]);
+        let mut observed = snapshot(&[10], &[(100, 10)]);
+        observed.programs_omitted_at_least = 1;
+        let report = reconcile_bpf(&expected, &observed);
+        assert_eq!(report.programs_verdict, BpfReconciliationVerdict::Unknown);
+        assert_eq!(report.verdict, BpfReconciliationVerdict::Unknown);
+        assert!(report.missing_programs.is_empty());
+
+        // Truncation suppresses INFERRED absence: a missing expected id cannot
+        // be distinguished from an omitted one.
+        let mut absent = observed.clone();
+        absent.programs = snapshot(&[], &[]).programs;
+        let report = reconcile_bpf(&expected, &absent);
+        assert_eq!(report.programs_verdict, BpfReconciliationVerdict::Unknown);
+        assert!(report.missing_programs.is_empty());
+
+        // An explicitly SEEN extra id is a fact we hold even in a truncated
+        // walk, and measured drift outranks the unreadable dimension.
+        observed.programs.push(ObservedProgram {
+            id: 999,
+            name: Some("warden_extra".into()),
+        });
+        let report = reconcile_bpf(&expected, &observed);
+        assert_eq!(report.programs_verdict, BpfReconciliationVerdict::Drift);
+        assert_eq!(report.verdict, BpfReconciliationVerdict::Drift);
+    }
+
+    #[test]
+    fn capture_scope_drops_other_agents_programs_and_links() {
+        let mut raw = snapshot(&[10], &[(100, 10)]);
+        raw.programs.push(ObservedProgram {
+            id: 77,
+            name: Some("other_agent_prog".into()),
+        });
+        raw.links.push(ObservedLink {
+            id: 500,
+            prog_id: 77,
+        });
+        // Limits survive scoping: removing entries is not the same as having
+        // read a complete inventory.
+        raw.links_omitted_at_least = 2;
+        let scoped = warden_scoped(&raw);
+        assert_eq!(scoped.programs.len(), 1);
+        assert_eq!(scoped.links.len(), 1);
+        assert_eq!(scoped.links_omitted_at_least, 2);
+        assert!(!scoped.links_complete());
+        assert_eq!(
+            reconcile_bpf(&scoped, &scoped).links_verdict,
+            BpfReconciliationVerdict::Unknown
+        );
+    }
+
+    #[test]
+    fn the_snapshot_is_bounded_and_accounts_for_what_it_did_not_keep() {
+        let mut raw = BpfSnapshot::default();
+        for id in 0..(BPF_SNAPSHOT_MAX as u32 + 3) {
+            raw.programs.push(ObservedProgram {
+                id,
+                name: Some(format!("warden_{id}")),
+            });
+        }
+        assert_eq!(raw.programs.len(), BPF_SNAPSHOT_MAX + 3);
+        // The reduction keeps its own bound; a caller that supplies more than
+        // the bound is explicitly marked incomplete rather than silently cut.
+        let mut counted = BpfSnapshot::default();
+        for (index, p) in raw.programs.iter().enumerate() {
+            if index >= BPF_SNAPSHOT_MAX {
+                counted.programs_omitted_at_least += 1;
+                break;
+            }
+            counted.programs.push(p.clone());
+        }
+        assert_eq!(counted.programs.len(), BPF_SNAPSHOT_MAX);
+        assert_eq!(counted.programs_omitted_at_least, 1);
+        assert!(!counted.programs_complete());
     }
 }

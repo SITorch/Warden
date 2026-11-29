@@ -1,0 +1,66 @@
+warning: associated functions `required_unsupported`, `disabled`, and `blind` are never used
+   --> src/telemetry.rs:339:12
+    |
+286 | impl CoverageClaim {
+    | ------------------ associated functions in this implementation
+...
+339 |     pub fn required_unsupported(name: &'static str) -> Self {
+    |            ^^^^^^^^^^^^^^^^^^^^
+...
+346 |     pub fn disabled(name: &'static str) -> Self {
+    |            ^^^^^^^^
+...
+353 |     pub fn blind(name: &'static str) -> Self {
+    |            ^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `warden` (bin "warden" test) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.10s
+     Running unittests src/main.rs (target/debug/deps/warden-a9b840875448bf36)
+
+running 41 tests
+test bridge::tests::a_400_without_a_usable_errors_list_is_a_plain_refusal ... ok
+test bridge::tests::a_client_is_not_built_with_an_injected_api_key ... ok
+test bridge::tests::a_failed_conversion_ships_no_kernel_lineage_and_does_not_mislabel_the_event ... ok
+test bridge::tests::a_finding_weaker_than_its_evidence_stays_unresolved ... ok
+test bridge::tests::a_failed_lookup_is_reported_as_unavailable_not_as_no_addresses ... ok
+test bridge::tests::a_finding_without_a_kernel_event_is_labelled_agent_observed ... ok
+test bridge::tests::a_finding_without_a_second_evidence_source_is_not_claimed_as_measured ... ok
+test bridge::tests::a_kernel_stamped_finding_ships_both_clocks_without_substituting_them ... ok
+test bridge::tests::a_refused_uplink_is_cached_and_re_refused_rather_than_re_resolved_per_finding ... ok
+test bridge::tests::a_saturated_resolver_gate_fails_closed_instead_of_stacking_stalls ... ok
+test bridge::tests::a_publicly_routable_answer_is_refused_at_the_address_the_request_would_use ... ok
+test bridge::tests::a_time_namespace_offset_is_detected_before_any_conversion ... ok
+test bridge::tests::accepts_https_only_with_complete_mtls_material ... ok
+test bridge::tests::an_attested_public_path_and_every_trusted_shape_still_resolve ... ok
+test bridge::tests::an_impossible_monotonic_stamp_is_not_converted_to_wall_time ... ok
+test bridge::tests::a_slow_resolver_is_a_timeout_not_a_clean_or_empty_answer ... ok
+test bridge::tests::bracketed_samples_reject_broken_clock_readings_and_report_drift ... ok
+test bridge::tests::defaults_port_80_and_root_path ... ok
+test bridge::tests::disagreement_or_a_second_anchor_is_unresolved_not_zero ... ok
+test bridge::tests::any_bytes_a_peer_sends_produce_a_verdict_and_never_a_panic ... ok
+test bridge::tests::every_verdict_the_responder_can_return_rides_the_envelope ... ok
+test bridge::tests::ip_literal_targets_ignore_an_sni_override ... ok
+test bridge::tests::ipv4_and_hostname_urls_keep_the_old_host_header_shape ... ok
+test bridge::tests::one_shared_measured_anchor_is_a_cross_subsystem_match ... ok
+test bridge::tests::only_named_indices_in_the_batch_become_rejected_records ... ok
+test bridge::tests::parses_bracketed_ipv6_with_and_without_a_port ... ok
+test bridge::tests::parses_per_index_rejections_from_a_400_body ... ok
+test bridge::tests::parses_plain_http_url ... ok
+test bridge::tests::parses_status_line ... ok
+test bridge::tests::rejects_https_without_mtls_material_loudly ... ok
+test bridge::tests::rejects_malformed_ipv6_and_ports_loudly ... ok
+test bridge::tests::rejects_non_http_scheme ... ok
+test bridge::tests::request_head_refuses_an_injected_host_without_echoing_the_key ... ok
+test bridge::tests::request_head_refuses_an_injected_key_and_a_bad_path ... ok
+test bridge::tests::status_classification_matches_the_retry_contract ... ok
+test bridge::tests::the_envelope_carries_the_event_id ... ok
+test bridge::tests::the_envelope_is_versioned_and_carries_a_secret_free_health_snapshot ... ok
+test bridge::tests::the_envelope_says_whether_enforcement_was_ever_on_the_table ... ok
+test bridge::tests::the_host_header_brackets_ipv6_but_the_socket_does_not ... ok
+test bridge::tests::the_refusal_reaches_the_caller_as_a_transient_outcome ... ok
+test bridge::tests::every_status_the_wire_can_carry_gets_exactly_one_retry_verdict ... ok
+
+test result: ok. 41 passed; 0 failed; 0 ignored; 0 measured; 723 filtered out; finished in 0.10s
+

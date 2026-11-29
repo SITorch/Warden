@@ -31,11 +31,14 @@ mod hmac;
 mod loader;
 mod net_snap;
 mod net_vol;
+mod network_intel;
+mod persistence;
 mod policy;
 mod procscan;
 mod resources;
 mod respond;
 mod safe_log;
+mod secure_fs;
 mod telemetry;
 mod tls;
 
@@ -826,6 +829,26 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
              and reboot) to arm enforcement."
         );
     }
+    // Per-hook truth, not just one boolean. These lines are DEBUG because the
+    // actionable WARN above and the telemetry claim carry the state machine;
+    // they exist so an operator can name the exact hook that did not attach.
+    for (prog, _) in loader::LSM_PROGRAMS {
+        log::debug!("lsm hook {prog}: {}", loaded.lsm_hooks.state(prog).as_str());
+    }
+    if let Some(reason) = loaded.lsm_hooks.reason() {
+        log::debug!("lsm attachment reason: {reason}");
+    }
+    for slot in [
+        "connect_start",
+        "connect_result",
+        "accept_start",
+        "accept_flow",
+    ] {
+        log::debug!(
+            "network probe {slot}: {}",
+            loaded.network_hooks.state(slot).as_str()
+        );
+    }
 
     // Seed the sensor emit gates and the protected set from policy.
     loaded.set_exec_emit(true)?;
@@ -879,6 +902,34 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
     // would-denies without blocking. Arming is the deliberate, config-driven flip.
     loaded.set_access_emit(true)?;
     loaded.set_enforce_arm(cfg.enforce.arm)?;
+    // Append-only credential telemetry. Both gates are derived from the report-
+    // only section; neither can arm a response or alter a credential. The
+    // legacy WARDEN_CREDS gate is intentionally untouched — its emit decision
+    // remains the unchanged kernel raise filter.
+    let mut cred_state_emit =
+        cfg.credential_detection.enabled && cfg.credential_detection.state_emit;
+    let mut cred_attempt_emit =
+        cfg.credential_detection.enabled && cfg.credential_detection.attempt_emit;
+    loaded.set_cred_state_emit(cred_state_emit)?;
+    loaded.set_cred_attempt_emit(cred_attempt_emit)?;
+    // The six set*id probes are optional but their absence is a real coverage
+    // gap. Say it once at startup with the exact kernel symbol and reason; the
+    // detector never fabricates an attempt/result from a missing entry probe.
+    match loaded.cred_hooks.missing_claim() {
+        Some(missing) => log::warn!(
+            "credential_detection: set*id attempt coverage DEGRADED ({}/6 probes attached): {}. \
+             Verified commit_creds state remains available; no_new_privs is not observable from \
+             the available BTF and is never claimed.",
+            loaded.cred_hooks.attached_count(),
+            missing
+        ),
+        None => log::info!(
+            "credential_detection: all six set*id LSM probes attached; commit_creds state gate={}, \
+             attempt gate={}, no_new_privs remains unobservable (no claim made)",
+            yes_no(cred_state_emit),
+            yes_no(cred_attempt_emit)
+        ),
+    }
 
     // Phase 7: seed the egress arm gate and install the exact deny rules. Both
     // are gated on `[egress].enabled`: with it off, no hook is attached, the arm
@@ -922,18 +973,30 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
     // Resolve the guarded-files policy to (dev, ino) → guard policy and push it
     // into the kernel map. Best-effort per path (a missing file is skipped with a
     // warning inside resolve). A no-op when the LSM layer isn't attached.
-    let guarded = guard::resolve(&cfg.enforce.guarded_files);
+    // Sensitive files share the inode map but install observe_intents with a
+    // zero deny mask. They add no new denial path; the observation branch in
+    // `detect.rs` is deliberately separate from shadow/would-deny findings.
+    let guarded = guard::resolve_with(&cfg.enforce.guarded_files, &cfg.sensitive_files.files);
+    let observed_inodes = guarded.values().filter(|p| p.observe_intents != 0).count();
     let g = loaded.sync_guarded_inodes(&guarded)?;
     if loaded.lsm_attached {
         log::info!(
-            "enforce: guarding {} inode(s); arm={} ({})",
+            "enforce: guarding {} inode(s); arm={} ({}); observing {} sensitive inode(s) \
+             metadata-only (no denial)",
             g,
             cfg.enforce.arm,
             if cfg.enforce.arm {
                 "ARMED — denials return -EPERM"
             } else {
                 "SHADOW — would-denies logged, allowed through"
-            }
+            },
+            observed_inodes
+        );
+    } else if !cfg.sensitive_files.files.is_empty() {
+        log::warn!(
+            "credential_detection: {} sensitive file(s) configured but BPF-LSM is not attached; \
+             no inode observation will occur until the `bpf` LSM is active",
+            cfg.sensitive_files.files.len()
         );
     }
 
@@ -1043,6 +1106,14 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
     // first tick cover everything since load, which is the honest first reading.
     let mut last_drops = 0u64;
     let mut last_received = 0u64;
+    // Phase 3: decode failures are counted as a delta for the same reason —
+    // a lifetime total turned into "3 rejected events every tick" would be a
+    // false statement about the current window.
+    let mut last_undecodable = 0u64;
+    // Phase 4: incomplete `/proc` attributions are cumulative too. The tick
+    // reports the delta so a past enrichment failure is not presented as one
+    // happening now; the counter itself is always available in-process.
+    let mut last_enrichment_failed = 0u64;
     // W-05: the delivery-loss counter is cumulative for the same reason, so the
     // tick reports the delta and the lifetime total separately rather than
     // repeating one cumulative number until it stops meaning anything.
@@ -1073,6 +1144,12 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                     let fresh_egress_cgroup_path = fresh.egress.cgroup_path.clone();
                     // …and the W2K-13 cache window, for the same reason.
                     let fresh_enrich_cache_ms = fresh.runtime.enrich_cache_ms;
+                    // Credential gates are plain map slots, so SIGHUP applies
+                    // them completely. Capture before `fresh` is moved below.
+                    let fresh_cred_state_emit =
+                        fresh.credential_detection.enabled && fresh.credential_detection.state_emit;
+                    let fresh_cred_attempt_emit = fresh.credential_detection.enabled
+                        && fresh.credential_detection.attempt_emit;
                     // W2K-25: the anchoring policy lives on the responder, which
                     // is rebuilt further down — capture it before `fresh` is
                     // moved into the new Detector.
@@ -1136,10 +1213,36 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                             );
                         }
                     }
-                    let guarded = guard::resolve(&fresh.enforce.guarded_files);
+                    let guarded = guard::resolve_with(
+                        &fresh.enforce.guarded_files,
+                        &fresh.sensitive_files.files,
+                    );
+                    let observed_inodes =
+                        guarded.values().filter(|p| p.observe_intents != 0).count();
                     let g = loaded.sync_guarded_inodes(&guarded)?;
                     if loaded.lsm_attached {
-                        log::info!("SIGHUP: guarding {} inode(s); arm={}", g, fresh_arm);
+                        log::info!(
+                            "SIGHUP: guarding {} inode(s); arm={}; observing {} sensitive inode(s) \
+                             metadata-only (no denial)",
+                            g,
+                            fresh_arm,
+                            observed_inodes
+                        );
+                    }
+                    if fresh_cred_state_emit != cred_state_emit
+                        || fresh_cred_attempt_emit != cred_attempt_emit
+                    {
+                        loaded.set_cred_state_emit(fresh_cred_state_emit)?;
+                        loaded.set_cred_attempt_emit(fresh_cred_attempt_emit)?;
+                        log::warn!(
+                            "SIGHUP: credential emit gates {} → {}, {} → {}, applied now",
+                            yes_no(cred_state_emit),
+                            yes_no(fresh_cred_state_emit),
+                            yes_no(cred_attempt_emit),
+                            yes_no(fresh_cred_attempt_emit)
+                        );
+                        cred_state_emit = fresh_cred_state_emit;
+                        cred_attempt_emit = fresh_cred_attempt_emit;
                     }
                     // W2K-31: the volume gate is one map slot, so — unlike `[bridge]`
                     // — a reload can apply it completely. It has to be WRITTEN, though:
@@ -1302,7 +1405,10 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
             // keep pointing at the old, now-unlinked inode and silently guard
             // nothing. Re-running resolve() each tick is what makes protection track
             // the file's CURRENT inode within one PROTECT_REFRESH of it changing.
-            let guarded = guard::resolve(&detector.config().enforce.guarded_files);
+            let guarded = guard::resolve_with(
+                &detector.config().enforce.guarded_files,
+                &detector.config().sensitive_files.files,
+            );
             loaded.sync_guarded_inodes(&guarded)?;
             last_refresh = Instant::now();
 
@@ -1440,16 +1546,85 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                     // declared blind spots are included, so a clean ring never
                     // reads as full coverage. Debug level: the journal already
                     // has the actionable lines; this is the machine summary.
+                    // Only the counters that exist are measured. The remaining
+                    // pipeline stages stay `None`/UNKNOWN; a missing counter is
+                    // never rounded down to zero. Delivery and decode numbers
+                    // are deltas over this window so a past failure does not
+                    // read as a failure happening now.
+                    let delivery_now = deliverer.as_ref().map(|d| d.stats());
+                    let enrichment_now = detector.enrichment_counts().2;
+                    let pipeline = telemetry::PipelineCounters::measured(
+                        Some(stats.undecodable.saturating_sub(last_undecodable)),
+                        Some(enrichment_now.saturating_sub(last_enrichment_failed)),
+                        delivery_now.map(|s| {
+                            s.queue_full
+                                .saturating_sub(last_delivery.map_or(0, |p| p.queue_full))
+                        }),
+                        delivery_now.map(|s| {
+                            s.spool_failed
+                                .saturating_sub(last_delivery.map_or(0, |p| p.spool_failed))
+                        }),
+                        delivery_now.map(|s| {
+                            s.quarantined
+                                .saturating_sub(last_delivery.map_or(0, |p| p.quarantined))
+                        }),
+                        delivery_now.map(|s| {
+                            s.replay_failed
+                                .saturating_sub(last_delivery.map_or(0, |p| p.replay_failed))
+                        }),
+                    );
+                    let lost_now = delivery_now.map_or(0, |s| {
+                        s.dropped
+                            .saturating_sub(last_delivery.map_or(0, |p| p.dropped))
+                    });
+                    // Sensor attachment is a fact about this process's loaded
+                    // object, not an inference from a quiet ring. It joins the
+                    // reduction below with its own claim. Phase 5 adds a
+                    // read-only kernel inventory comparison: it can say DRIFT
+                    // or UNKNOWN, but it never reattaches or repairs anything.
+                    let (observed_tamper, findings_from_tamper) = detector.visibility_counts();
+                    log::debug!(
+                        "visibility: {observed_tamper} tamper-shaped kernel event(s) observed, \
+                         {findings_from_tamper} finding(s) emitted; an exemption is a verdict, \
+                         never an erased observation"
+                    );
+                    let reconciliation = loaded.reconcile_bpf();
+                    if reconciliation.verdict != loader::BpfReconciliationVerdict::Matched {
+                        log::warn!("{}", reconciliation.summary());
+                    }
+                    let mut sensor_claims = vec![
+                        telemetry::CoverageClaim::verified(
+                            "lsm_hook_attachment",
+                            !loaded.lsm_hooks.complete(),
+                        ),
+                        telemetry::CoverageClaim::verified(
+                            "network_hook_attachment",
+                            !(loaded.network_hooks.connect_pair_complete()
+                                && loaded.network_hooks.accept_pair_complete()),
+                        ),
+                        telemetry::CoverageClaim::verified("tamper_shaped_observation", false),
+                    ];
+                    sensor_claims.extend(reconciliation.claims());
                     let live = telemetry::TelemetryReport::live(
                         telemetry::RingLoss::observed(
                             total,
                             counters.submitted.iter().sum::<u64>(),
                         ),
-                        telemetry::PipelineCounters::unknown(),
-                        last_delivery.is_some_and(|p| p.dropped > 0),
+                        pipeline,
+                        lost_now > 0,
                         false,
+                        &sensor_claims,
                     );
-                    log::debug!("warden telemetry state: {}", live.state.word());
+                    last_undecodable = stats.undecodable;
+                    last_enrichment_failed = enrichment_now;
+                    log::debug!(
+                        "warden telemetry state: {} (op={}, coverage={}, confidence={}, maintenance={})",
+                        live.state.word(),
+                        live.dimensions.operational_health.word(),
+                        live.dimensions.coverage_completeness.word(),
+                        live.dimensions.measurement_confidence.word(),
+                        live.dimensions.maintenance_state.word(),
+                    );
                     // Phase 5: the same reading travels with every finding
                     // enqueued from here on. A clean ring still reports the
                     // declared blind spots, so the platform never reads a
@@ -1735,33 +1910,42 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                     netns
                 );
             }
-            let Some(finding) = detector.judge(&event) else {
-                continue;
-            };
-            stats.findings += 1;
+            // One event can produce a normal finding, a persistence-lifecycle
+            // finding, both, or neither. Drain the tracker unconditionally —
+            // an early `continue` here would strand a chain advance that the
+            // ordinary judges intentionally do not report.
+            // Phase 5: one seam, one fixed order. The detector owns the
+            // primary verdict and the two bounded supplemental trackers; this
+            // call drains all of them through the same `Finding` stream so no
+            // branch can be skipped and no signal is judged a second time.
+            let findings = detector.judge_and_drain(&event);
 
-            let action = responder.act(&finding, &protected);
-            // Enqueue first so the local line can carry the same stable event id
-            // as the remote envelope. The journal gets an allowlisted summary;
-            // `Finding.summary`/`detail` remain in the remote record only.
-            let event_id = deliverer.as_ref().map(|d| d.enqueue(&finding, action));
-            if log_throttle.admit(
-                finding.process.pid,
-                finding.event_type_str(),
-                Instant::now(),
-            ) {
-                log::warn!(
-                    "{}",
-                    safe_log::FindingLog::new(
-                        event_id.as_deref(),
-                        finding.severity_str(),
-                        finding.event_type_str(),
-                        action.as_str(),
-                        finding.process.pid,
-                    )
-                );
-            } else {
-                stats.suppressed_logs += 1;
+            for finding in findings {
+                stats.findings += 1;
+
+                let action = responder.act(&finding, &protected);
+                // Enqueue first so the local line can carry the same stable event id
+                // as the remote envelope. The journal gets an allowlisted summary;
+                // `Finding.summary`/`detail` remain in the remote record only.
+                let event_id = deliverer.as_ref().map(|d| d.enqueue(&finding, action));
+                if log_throttle.admit(
+                    finding.process.pid,
+                    finding.event_type_str(),
+                    Instant::now(),
+                ) {
+                    log::warn!(
+                        "{}",
+                        safe_log::FindingLog::new(
+                            event_id.as_deref(),
+                            finding.severity_str(),
+                            finding.event_type_str(),
+                            action.as_str(),
+                            finding.process.pid,
+                        )
+                    );
+                } else {
+                    stats.suppressed_logs += 1;
+                }
             }
         }
     }
@@ -2578,6 +2762,7 @@ impl Args {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
 
     fn bridge(toml_src: &str) -> config::Bridge {
         toml::from_str(toml_src).unwrap()
@@ -2798,8 +2983,11 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("warden.toml");
 
-        // Clean: every key is read -> strict passes.
+        // Clean: every key is read -> strict passes. The fixture is a real
+        // policy file, so it gets the owner-only mode the trusted loader
+        // requires; the test is about unread keys, not permissive files.
         std::fs::write(&path, "mode = \"observe\"\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
         let clean = config::Config::load(&path).unwrap();
         assert!(clean.unread_keys.is_empty());
         enforce_strict_config(&clean).expect("a fully-read config must pass --check --strict");

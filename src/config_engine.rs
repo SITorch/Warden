@@ -15,8 +15,8 @@
 //! * no generated profile silently arms killing, in-kernel denial or cgroup
 //!   egress enforcement.
 
-use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Write};
+use std::fs::{self, File};
+use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -101,6 +101,7 @@ pub fn profile_docs() -> Vec<ProfileDoc> {
                 "observe mode",
                 "core exec/file/module/mount/persistence detection",
                 "protected-pid signal/ptrace detection",
+                "report-only credential audit stream (verified states + optional set*id attempts)",
                 "journal telemetry",
             ],
             disabled_features: vec![
@@ -110,6 +111,7 @@ pub fn profile_docs() -> Vec<ProfileDoc> {
                 "BPF-LSM armed denial",
                 "egress enforcement",
                 "local kill responders",
+                "invented sensitive-file paths (the operator names them; deny mask stays zero)",
             ],
             required_capabilities: vec![
                 "BPF program load and attach for the core sensors",
@@ -130,6 +132,7 @@ pub fn profile_docs() -> Vec<ProfileDoc> {
                 "bounded C2 cadence analytics",
                 "periodic /proc socket snapshot",
                 "cgroup volume counters when the host proves compatible",
+                "report-only credential audit stream with best-effort optional set*id probes",
             ],
             disabled_features: vec![
                 "BPF-LSM armed denial",
@@ -142,7 +145,7 @@ pub fn profile_docs() -> Vec<ProfileDoc> {
             ],
             privilege_requirements: "same as essential; no extra privilege is taken by the pull paths",
             resource_implications: "adds a bounded /proc walk and six kernel map reads per volume tick",
-            operational_risks: "C2 findings are suspicion with confidence, never proof of compromise",
+            operational_risks: "C2 findings are suspicion with confidence, never proof of compromise; no_new_privs is unobservable and optional set*id probes can be absent (DEGRADED), while sensitive-file observation costs hot-path work only where the operator names paths",
             enforcement_behavior: "mode=observe; every responder off; enforcement layers remain shadow/off",
             degradation_behavior: "volume counters are left off with a reason when BTF/hooks do not match; other features continue",
             recommended_use_cases: "ordinary servers and workstations after a short observation period",
@@ -154,6 +157,7 @@ pub fn profile_docs() -> Vec<ProfileDoc> {
                 "everything in balanced",
                 "all expert rule knobs serialized into the generated TOML",
                 "explicit app-cgroup guidance for egress/listen judgement",
+                "explicit credential-audit gates, capability risk list and executable-context toggle",
             ],
             disabled_features: vec![
                 "BPF-LSM armed denial",
@@ -178,6 +182,7 @@ pub fn profile_docs() -> Vec<ProfileDoc> {
                 "everything in advanced",
                 "BPF-LSM readiness reported when the active LSM list includes bpf",
                 "all bounded C2 and network telemetry the host supports",
+                "credential audit stream with metadata-only sensitive-file observation available",
             ],
             disabled_features: vec![
                 "local kill responders (explicit operator opt-in required)",
@@ -608,8 +613,23 @@ pub fn generate(profile: ProfileName, caps: &HostCapabilities) -> anyhow::Result
     cfg.enforce.arm = false;
     cfg.egress.enabled = false;
     cfg.egress.arm = false;
+    // The credential audit stream is observation only and stays on in every
+    // profile: it emits no response intent and never touches the legacy CREDS
+    // gate. Sensitive-file paths are NOT invented — observation has a hot-path
+    // cost and only an operator can name the files that matter.
+    cfg.credential_detection.enabled = true;
+    cfg.credential_detection.state_emit = true;
+    cfg.credential_detection.attempt_emit = true;
+    cfg.credential_detection.app_only = true;
+    cfg.credential_detection.executable_context = true;
+    cfg.credential_detection.report_expected_plumbing = true;
+    cfg.sensitive_files.files.clear();
     notes.push(
         "no kill responder, guarded-file denial or cgroup egress denial is armed; opt in only after observing clean findings"
+            .into(),
+    );
+    notes.push(
+        "credential audit stream is report-only with optional set*id probes; no sensitive-file paths are invented, and no_new_privs is not observable"
             .into(),
     );
     if profile == ProfileName::Hardened {
@@ -702,12 +722,18 @@ pub fn validate_file(
     let mut diagnostics = Vec::new();
     let mut capability_notes = Vec::new();
     let (cfg, loaded, declared, mode_bits) = match path {
-        Some(p) => match fs::read_to_string(p) {
-            Ok(text) => {
+        Some(p) => match crate::secure_fs::read_trusted_text_with_metadata(
+            p,
+            crate::secure_fs::TrustPolicy::audit(),
+        ) {
+            Ok((text, meta)) => {
                 let declared = declared_schema_version(&text).unwrap_or(LEGACY_SCHEMA_VERSION);
                 match toml::from_str::<Config>(&text) {
                     Ok(cfg) => {
-                        let mode_bits = fs::metadata(p).map(|m| m.permissions().mode()).ok();
+                        // Mode comes from the descriptor that produced `text`,
+                        // never from a second path lookup that could name a
+                        // different inode by the time the diagnostic is read.
+                        let mode_bits = Some(meta.permissions().mode());
                         let unread = unread_keys(&cfg, &text);
                         (Some(cfg), unread, declared, mode_bits)
                     }
@@ -830,6 +856,23 @@ pub fn validate_file(
                     .into(),
             suggested_correction:
                 "name the application cgroup, or explicitly set the app_only flags to false".into(),
+        });
+    }
+    if cfg.app.cgroup_contains.is_empty()
+        && cfg.credential_detection.enabled
+        && cfg.credential_detection.app_only
+    {
+        diagnostics.push(Diagnostic {
+            severity: DiagnosticSeverity::Warning,
+            field: "credential_detection.app_only".into(),
+            problem: "credential audit is app-scoped but no application cgroup matcher is named"
+                .into(),
+            security_consequence:
+                "cred_state/cred_attempt records are read then discarded; a quiet credential audit is not clean"
+                    .into(),
+            suggested_correction:
+                "name [app].cgroup_contains, or set credential_detection.app_only=false deliberately"
+                    .into(),
         });
     }
     if cfg.mode == Mode::Enforce
@@ -960,6 +1003,19 @@ pub fn plan(
     } else {
         disabled.push("six-hook per-cgroup volume counters".into());
     }
+    if cfg.credential_detection.enabled {
+        enabled.push("report-only credential audit stream (cred_state + cred_attempt)".into());
+    } else {
+        disabled.push("report-only credential audit stream".into());
+    }
+    if !cfg.sensitive_files.files.is_empty() {
+        enabled.push(format!(
+            "metadata-only observation of {} named sensitive file(s)",
+            cfg.sensitive_files.files.len()
+        ));
+    } else {
+        disabled.push("sensitive-file metadata observation (no paths named)".into());
+    }
     if cfg.enforce.arm {
         enabled.push("BPF-LSM guarded-file denial".into());
     } else {
@@ -983,7 +1039,14 @@ pub fn plan(
     ];
     if cfg.app.cgroup_contains.is_empty() {
         risks.push("empty app cgroup matchers make app-only egress/listen findings silent".into());
+        if cfg.credential_detection.enabled && cfg.credential_detection.app_only {
+            risks.push("empty app cgroup matchers make the credential audit stream silent".into());
+        }
     }
+    risks.push(
+        "optional set*id probes can be absent on this kernel (DEGRADED); no_new_privs is not observable"
+            .into(),
+    );
     if cfg.mode == Mode::Enforce {
         risks.push("mode=enforce permits individually enabled responders to act".into());
     }
@@ -998,6 +1061,11 @@ pub fn plan(
             format!("C2 analytics = {}", yes_no(cfg.c2_rules.enabled)),
             format!("socket snapshot = {}", yes_no(cfg.network_snapshot.enabled)),
             format!("volume counters = {}", yes_no(cfg.net_volume.enabled)),
+            format!("credential audit = {}", yes_no(cfg.credential_detection.enabled)),
+            format!("credential state emit = {}", yes_no(cfg.credential_detection.state_emit)),
+            format!("credential attempt emit = {}", yes_no(cfg.credential_detection.attempt_emit)),
+            format!("credential app_only = {}", yes_no(cfg.credential_detection.app_only)),
+            format!("sensitive files named = {}", cfg.sensitive_files.files.len()),
             format!("BPF-LSM arm = {}", yes_no(cfg.enforce.arm)),
             format!("cgroup egress = {}", yes_no(cfg.egress.enabled)),
         ],
@@ -1571,33 +1639,26 @@ fn backup_file(path: &Path, suffix: &str) -> anyhow::Result<PathBuf> {
 }
 
 fn atomic_write(path: &Path, bytes: &[u8], mode: u32) -> anyhow::Result<()> {
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let tmp = PathBuf::from(format!(
-        "{}.tmp.m16.{}.{}",
-        path.display(),
-        std::process::id(),
-        stamp
-    ));
-    let result = (|| -> anyhow::Result<()> {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&tmp)
-            .with_context(|| format!("creating temporary file {}", tmp.display()))?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        drop(file);
-        fs::set_permissions(&tmp, fs::Permissions::from_mode(mode))?;
-        fs::rename(&tmp, path).with_context(|| format!("replacing {}", path.display()))?;
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    result
+    // Shared descriptor-aware writer: O_EXCL|O_NOFOLLOW temp in the same
+    // directory, fchmod on the descriptor, renameat against the held dirfd.
+    // Previously this used a predictable `<path>.tmp.m16.<pid>.<stamp>` and
+    // chmod-by-path, both of which are racy against a local attacker.
+    //
+    // A migration/rollback that inherits a loose mode must not publish that
+    // looseness again: tightening to 0600 is the safe direction and preserves
+    // the daemon's ability to load the file it just wrote.
+    let mode = if mode & 0o022 != 0 {
+        log::warn!(
+            "{}: tightened inherited mode {:04o} to 0600 while publishing policy",
+            path.display(),
+            mode
+        );
+        0o600
+    } else {
+        mode
+    };
+    crate::secure_fs::atomic_write(path, bytes, mode, crate::secure_fs::TrustPolicy::config())
+        .map(|_| ())
 }
 
 /// Non-cryptographic content fingerprint, used only to answer "did this file
@@ -1661,6 +1722,12 @@ mod tests {
             assert!(!generated.config.egress.enabled);
             assert!(!generated.config.egress.arm);
             assert!(!generated.config.respond.kill_reverse_shell);
+            assert!(generated.config.credential_detection.enabled);
+            assert!(generated.config.credential_detection.state_emit);
+            assert!(generated.config.credential_detection.attempt_emit);
+            assert!(generated.config.sensitive_files.files.is_empty());
+            assert!(generated.toml.contains("[credential_detection]"));
+            assert!(generated.toml.contains("[sensitive_files]"));
             assert!(generated.toml.contains("schema_version = 1"));
             let reparsed: Config = toml::from_str(&generated.toml).unwrap();
             reparsed.validate().unwrap();

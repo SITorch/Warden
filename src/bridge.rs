@@ -22,9 +22,12 @@
 //! actually configured, and it is what makes "the drain loop is never blocked
 //! for longer than N ms" a statement with a number in it.
 
+use std::fmt;
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
+use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::config::{classify_ip, Bridge, UplinkTarget};
@@ -35,6 +38,45 @@ use crate::tls::{TlsContext, TlsStream};
 
 /// A response larger than this is not read; we only want the status line.
 const MAX_RESPONSE: usize = 8192;
+
+// Phase 7: config-derived bytes that go into the request head are bounded and
+// checked before use. The limit itself is not a security boundary — the byte
+// check is — but it keeps a malformed configuration from producing an
+// arbitrarily long request line or header.
+const MAX_REQUEST_PATH_BYTES: usize = 4096;
+const MAX_HEADER_VALUE_BYTES: usize = 1024;
+/// At most this many resolver lookups may be outstanding for one client. A
+/// stalled OS resolver is accounted for, not replaced by an unbounded stream of
+/// detached threads: once the gate is full, later attempts fail fast and
+/// explicitly instead of adding another stall.
+const MAX_DNS_INFLIGHT: usize = 2;
+
+/// Refuse bytes that could end the request line/header or smuggle a new one.
+/// The error deliberately names the FIELD and offset only: neither the value
+/// nor `api_key` is ever echoed into a log or an `anyhow` message.
+fn reject_control_or_space(
+    value: &str,
+    field: &'static str,
+    max_bytes: usize,
+) -> anyhow::Result<()> {
+    if value.is_empty() {
+        anyhow::bail!("{field} is empty");
+    }
+    if value.len() > max_bytes {
+        anyhow::bail!("{field} exceeds the {max_bytes}-byte bound");
+    }
+    if let Some(offset) = value.bytes().position(|b| b <= b' ' || b == 0x7f) {
+        anyhow::bail!("{field} contains a forbidden control/space byte at offset {offset}");
+    }
+    Ok(())
+}
+
+fn validate_request_target(path: &str) -> anyhow::Result<()> {
+    if !path.starts_with('/') {
+        anyhow::bail!("bridge.url path must start with '/'");
+    }
+    reject_control_or_space(path, "bridge.url path", MAX_REQUEST_PATH_BYTES)
+}
 
 /// Version of the host-finding JSON envelope. Sentinel stores it as-is and
 /// tolerates both an absent value (a sensor older than this field) and an
@@ -338,6 +380,12 @@ impl Target {
         if host.is_empty() {
             anyhow::bail!("empty host in bridge.url: {url}");
         }
+        // Phase 7: refuse injection at configuration time as well as at the
+        // request seam below. `url` is operator-controlled and may contain a
+        // literal CR/LF in a TOML string; neither value may be interpolated
+        // into an HTTP request without this check.
+        validate_request_target(path)?;
+        reject_control_or_space(&host_header, "bridge.url host", MAX_HEADER_VALUE_BYTES)?;
         Ok(Target {
             host,
             host_header,
@@ -507,6 +555,75 @@ pub fn envelope(host: &str, event_id: &str, f: &Finding, action: Action) -> serd
     envelope_with_health(host, event_id, f, action, &SensorHealth::unknown())
 }
 
+/// Cross-subsystem identity verdict for ONE finding. A finding's top-level
+/// `process` block is built by one subsystem (the detector); its `detail` may
+/// carry evidence built by another (persistence, network intel). They must name
+/// the same `(pid, kernel start time)`. This is a read-only consistency check —
+/// it never repairs, "upgrades" an unknown anchor to a number, or turns a pid
+/// into an identity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IdentityConsistency {
+    /// Every retained row agrees with the finding's measured kernel anchor.
+    Measured,
+    /// Anything less: missing anchor, disagreement, or a second pid/anchor.
+    Unresolved,
+    /// This finding carries no cross-subsystem evidence block to compare.
+    NotApplicable,
+}
+
+impl IdentityConsistency {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Measured => "measured",
+            Self::Unresolved => "unresolved",
+            Self::NotApplicable => "not_applicable",
+        }
+    }
+}
+
+fn numeric_field(value: &serde_json::Value, key: &str) -> Option<u64> {
+    value.get(key).and_then(serde_json::Value::as_u64)
+}
+
+pub fn identity_consistency(f: &Finding) -> IdentityConsistency {
+    // Only the persistence lifecycle currently embeds a second copy of actor
+    // identity. A finding with no such block has nothing to cross-check, and
+    // "not applicable" must not be read as "measured".
+    let Some(persistence) = f.detail.get("persistence") else {
+        return IdentityConsistency::NotApplicable;
+    };
+    let (Some(actors), Some(evidence)) = (
+        persistence
+            .get("actors")
+            .and_then(serde_json::Value::as_array),
+        persistence
+            .get("evidence")
+            .and_then(serde_json::Value::as_array),
+    ) else {
+        return IdentityConsistency::Unresolved;
+    };
+    if actors.is_empty() || evidence.is_empty() {
+        return IdentityConsistency::Unresolved;
+    }
+    let Some(anchor) = f.process.starttime else {
+        // The finding is weaker than evidence that already has an anchor.
+        return IdentityConsistency::Unresolved;
+    };
+    let pid = u64::from(f.process.pid);
+    let actors_agree = actors.iter().all(|a| {
+        numeric_field(a, "pid") == Some(pid) && numeric_field(a, "starttime") == Some(anchor)
+    });
+    let evidence_agrees = evidence.iter().all(|e| {
+        numeric_field(e, "actor_pid") == Some(pid)
+            && numeric_field(e, "actor_starttime") == Some(anchor)
+    });
+    if actors_agree && evidence_agrees {
+        IdentityConsistency::Measured
+    } else {
+        IdentityConsistency::Unresolved
+    }
+}
+
 pub fn envelope_with_health(
     host: &str,
     event_id: &str,
@@ -566,12 +683,68 @@ pub fn envelope_with_health(
         "severity": f.severity,
         "summary": f.summary,
         "process": f.process,
+        "identity_consistency": identity_consistency(f).as_str(),
         "target_pid": f.target_pid,
         "action": action.as_str(),
         "enforcement_requested": f.wants_kill,
         "sensor_health": health,
         "detail": f.detail,
     })
+}
+
+/// The one resolver seam. Production uses the OS resolver; tests can supply a
+/// slow or failing lookup without touching `/etc/resolv.conf` or the network.
+/// No second networking stack is introduced: the answer is still one
+/// `SocketAddr` fed to the existing `TcpStream` path.
+trait DnsResolver: Send + Sync {
+    fn lookup(&self, host: &str, port: u16) -> io::Result<SocketAddr>;
+}
+
+struct SystemDnsResolver;
+
+impl DnsResolver for SystemDnsResolver {
+    fn lookup(&self, host: &str, port: u16) -> io::Result<SocketAddr> {
+        (host, port)
+            .to_socket_addrs()?
+            .next()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "resolved to no addresses"))
+    }
+}
+
+/// Why one resolution did not produce an address. Each arm is a distinct fact:
+/// a timeout is NOT an empty answer and a saturated gate is NOT a clean
+/// resolution. `post_body` turns all three into a transient outcome, so the
+/// record is kept locally rather than being shipped to an unproven address.
+#[derive(Debug)]
+enum ResolveFailure {
+    Timeout(u64),
+    Unavailable(String),
+    Refused(String),
+}
+
+impl fmt::Display for ResolveFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Timeout(ms) => {
+                write!(f, "resolver did not answer within timeout_ms={ms}")
+            }
+            Self::Unavailable(reason) => write!(f, "resolver unavailable: {reason}"),
+            Self::Refused(reason) => write!(f, "{reason}"),
+        }
+    }
+}
+
+impl std::error::Error for ResolveFailure {}
+
+/// One reserved DNS slot. It is moved into the lookup thread, so a stalled
+/// lookup holds its slot until the OS answers; the caller's timeout cannot
+/// release it early and permit an unbounded second stall.
+struct DnsSlot(Arc<AtomicUsize>);
+
+impl Drop for DnsSlot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
 }
 
 pub struct BridgeClient {
@@ -593,11 +766,22 @@ pub struct BridgeClient {
     /// about the answer, so re-asking cannot change it, and per-finding lookups
     /// during a DNS incident are exactly what this field exists to prevent.
     resolved: Mutex<Option<SocketAddr>>,
+    /// Phase 7: the resolver is called off the delivery thread and waited for
+    /// with the attempt's own deadline. The seam makes that wait testable.
+    resolver: Arc<dyn DnsResolver>,
+    /// Phase 7: outstanding bounded lookups. A stalled OS resolver consumes a
+    /// slot until it answers; above the cap, attempts fail closed immediately.
+    dns_inflight: Arc<AtomicUsize>,
 }
 
 impl BridgeClient {
     pub fn new(cfg: Bridge) -> anyhow::Result<Self> {
         let target = Target::parse(&cfg.url, cfg.mtls_enabled())?;
+        // The API key is a header value too. Refuse CRLF/control bytes here so
+        // a bad configuration stops at startup, and again in `request_head()` in
+        // case a client is constructed by a test or future caller that bypasses
+        // this constructor. Neither check includes the key in its error.
+        reject_control_or_space(&cfg.api_key, "api_key", MAX_HEADER_VALUE_BYTES)?;
         let tls = if cfg.mtls_enabled() {
             Some(TlsContext::new(
                 cfg.tls_ca_file.as_ref().expect("validated above"),
@@ -612,6 +796,8 @@ impl BridgeClient {
             target,
             tls,
             resolved: Mutex::new(None),
+            resolver: Arc::new(SystemDnsResolver),
+            dns_inflight: Arc::new(AtomicUsize::new(0)),
         })
     }
 
@@ -630,40 +816,47 @@ impl BridgeClient {
         *self.resolved.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
+    /// Test-facing wrapper with the full configured attempt budget. Production
+    /// delivery calls [`Self::resolve_within`] with the time actually left so a
+    /// slow resolver cannot consume the whole budget before the socket is even
+    /// opened.
+    #[cfg(test)]
     fn resolve(&self) -> anyhow::Result<SocketAddr> {
-        let addr = match self.cached() {
-            Some(a) => a,
-            None => {
-                let addr = (self.target.host.as_str(), self.target.port)
-                    .to_socket_addrs()?
-                    .next()
-                    .ok_or_else(|| anyhow::anyhow!("bridge host resolved to no addresses"))?;
-                *self.resolved.lock().unwrap_or_else(|e| e.into_inner()) = Some(addr);
-                addr
+        self.resolve_within(self.timeout())
+            .map_err(|e| anyhow::anyhow!("{e}"))
+    }
+
+    fn reserve_dns_slot(&self) -> Result<DnsSlot, ResolveFailure> {
+        let mut current = self.dns_inflight.load(Ordering::Acquire);
+        loop {
+            if current >= MAX_DNS_INFLIGHT {
+                return Err(ResolveFailure::Unavailable(format!(
+                    "resolver gate saturated at {MAX_DNS_INFLIGHT} bounded lookup(s)"
+                )));
             }
-        };
-        // W2K-28: the gate at the address this request would actually be sent to.
-        //
-        // `validate()` refuses a publicly routable IP literal and
-        // `config::resolve_uplink_names` refuses a NAME whose startup answer is
-        // publicly routable — but both judge an answer from a moment that is not
-        // the moment the request goes out. Records move, a name can have a public
-        // and a private record, and a cached address is dropped and re-resolved
-        // after a connect failure. So the classification is re-made here, against
-        // the address that is about to receive `X-API-Key` and this finding's
-        // command line, executable path and pid in the clear.
-        //
-        // The refusal is an `Err`, which `post_body` turns into a transient outcome:
-        // the finding stays on the host — queued, then spooled — instead of leaving
-        // it. Losing the uplink is survivable; the alternative was sending the
-        // evidence to a path nobody attested. The address is cached BEFORE this
-        // check on purpose: a refused uplink must not pay a fresh DNS lookup for
-        // every finding, which is the stall this cache exists to prevent.
+            match self.dns_inflight.compare_exchange_weak(
+                current,
+                current + 1,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => {
+                    return Ok(DnsSlot(Arc::clone(&self.dns_inflight)));
+                }
+                Err(seen) => current = seen,
+            }
+        }
+    }
+
+    /// W2K-28's gate at the address this request would actually be sent to.
+    /// Unchanged in meaning, but now expressed as a typed failure so an
+    /// unreadable/timeout answer can never be mistaken for a clean one.
+    fn check_uplink(&self, addr: SocketAddr) -> Result<SocketAddr, ResolveFailure> {
         if self.tls.is_none()
             && classify_ip(addr.ip()) == UplinkTarget::Public
             && !self.cfg.allow_public_plaintext
         {
-            anyhow::bail!(
+            return Err(ResolveFailure::Refused(format!(
                 "{} resolves to {addr}, a PUBLICLY ROUTABLE address, and this is cleartext HTTP: \
                  not sending, because the request carries `X-API-Key` plus this finding's \
                  command line, executable path and pid unencrypted. Repoint bridge.url at your \
@@ -671,9 +864,54 @@ impl BridgeClient {
                  bridge.allow_public_plaintext = true to attest that the path is protected by \
                  something Warden cannot see.",
                 self.target.host
-            );
+            )));
         }
         Ok(addr)
+    }
+
+    /// Resolve at most one address within `budget`. std's OS resolver has no
+    /// deadline parameter, so it runs on a bounded worker: this caller waits
+    /// only `budget`, and a lookup that outlives the budget keeps its slot until
+    /// it finishes instead of spawning an unbounded replacement per finding.
+    /// A timeout, a saturated gate, or an unparseable answer is an explicit
+    /// `ResolveFailure`, never an empty clean inventory of addresses.
+    fn resolve_within(&self, budget: Duration) -> Result<SocketAddr, ResolveFailure> {
+        if let Some(addr) = self.cached() {
+            return self.check_uplink(addr);
+        }
+        if budget.is_zero() {
+            return Err(ResolveFailure::Timeout(0));
+        }
+
+        let slot = self.reserve_dns_slot()?;
+        let (tx, rx) = mpsc::channel();
+        let resolver = Arc::clone(&self.resolver);
+        let host = self.target.host.clone();
+        let port = self.target.port;
+        thread::spawn(move || {
+            let answer = resolver.lookup(&host, port);
+            let _ = tx.send(answer);
+            // The slot drops only when the OS actually answers. A caller that
+            // timed out cannot release it and start another hidden stall.
+            drop(slot);
+        });
+
+        let addr = match rx.recv_timeout(budget) {
+            Ok(Ok(addr)) => addr,
+            Ok(Err(err)) => return Err(ResolveFailure::Unavailable(err.to_string())),
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                return Err(ResolveFailure::Timeout(budget.as_millis() as u64));
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(ResolveFailure::Unavailable(
+                    "resolver worker exited without an answer".to_string(),
+                ));
+            }
+        };
+        // Cached BEFORE the uplink gate, exactly as before: a refused answer
+        // must not cause a fresh lookup for every finding during a DNS incident.
+        *self.resolved.lock().unwrap_or_else(|e| e.into_inner()) = Some(addr);
+        self.check_uplink(addr)
     }
 
     /// How much of the attempt budget is left, or `None` if it is spent.
@@ -780,10 +1018,19 @@ impl BridgeClient {
 
     /// Build the request head. Extracted from `post_body` so the `Host:` line —
     /// the one place where the bracketed/unbracketed split matters — can be
-    /// tested without opening a socket. Never log the returned string: it
-    /// carries `X-API-Key`.
-    fn request_head(&self, len: usize) -> String {
-        format!(
+    /// tested without opening a socket. Every interpolated value is checked
+    /// here, so a CR/LF/control byte cannot turn configuration (including the
+    /// secret key) into extra headers. The returned string is never logged; the
+    /// error names only the offending field and byte offset.
+    fn request_head(&self, len: usize) -> anyhow::Result<String> {
+        validate_request_target(&self.target.path)?;
+        reject_control_or_space(
+            &self.target.host_header,
+            "bridge.url host",
+            MAX_HEADER_VALUE_BYTES,
+        )?;
+        reject_control_or_space(&self.cfg.api_key, "api_key", MAX_HEADER_VALUE_BYTES)?;
+        Ok(format!(
             "POST {path} HTTP/1.1\r\n\
              Host: {host}\r\n\
              X-API-Key: {key}\r\n\
@@ -794,14 +1041,22 @@ impl BridgeClient {
             path = self.target.path,
             host = self.target.host_header,
             key = self.cfg.api_key,
-        )
+        ))
     }
 
     fn post_body(&self, body: &[u8], label: &str) -> Attempt {
         let started = Instant::now();
         let budget_ms = self.cfg.timeout_ms;
 
-        let addr = match self.resolve() {
+        // Phase 7: resolution is inside the same end-to-end budget as the rest
+        // of the attempt. The worker is bounded, so a stalled OS resolver can
+        // hold at most one slot until it answers; the caller returns at the
+        // deadline with an explicit retry reason instead of hanging the drain
+        // loop or caching an empty answer as "clean".
+        let Some(dns_budget) = self.remaining(started) else {
+            return Attempt::Retry(format!("timeout_ms={budget_ms} spent before resolving"));
+        };
+        let addr = match self.resolve_within(dns_budget) {
             Ok(a) => a,
             Err(e) => return Attempt::Retry(format!("resolving {}: {e}", self.target.host)),
         };
@@ -845,7 +1100,12 @@ impl BridgeClient {
             None => Stream::Plain(tcp),
         };
 
-        let req = self.request_head(body.len());
+        let req = match self.request_head(body.len()) {
+            Ok(head) => head,
+            // Unsafe config is permanent: replaying the same poisoned bytes
+            // later cannot fix them, and the error never contains the key.
+            Err(e) => return Attempt::Refused(format!("unsafe bridge request config: {e}")),
+        };
         // A partial write leaves the peer with a truncated request, so it counts
         // as a transient failure — the far side may have seen nothing at all.
         if let Err(e) = stream
@@ -1116,7 +1376,7 @@ mod tests {
         ))
         .unwrap_or_else(|_| panic!("canary bridge config must parse"));
         let client = BridgeClient::new(cfg).expect("loopback client");
-        let head = client.request_head(2);
+        let head = client.request_head(2).expect("safe request head");
         assert!(head.contains(KEY_CANARY), "request head must carry the key");
 
         let safe = crate::safe_log::redact_secrets(&head);
@@ -1150,7 +1410,7 @@ mod tests {
         let client = BridgeClient::new(cfg).expect("v6 client");
         assert_eq!(client.target.host, "::1");
         assert_eq!(client.target.host_header, "[::1]");
-        let head = client.request_head(2);
+        let head = client.request_head(2).expect("safe request head");
         // The head carries X-API-Key. Assert only on the safe Host/request-line
         // slices; never print the whole head in a failure message.
         assert!(
@@ -1165,6 +1425,63 @@ mod tests {
             head.starts_with("POST /api/ HTTP/1.1\r\n"),
             "request line must use the parsed path"
         );
+    }
+
+    #[test]
+    fn request_head_refuses_an_injected_host_without_echoing_the_key() {
+        const SECRET: &str = "SENTINEL_PHASE7_TEST_SECRET";
+        let mut cfg = bridge_cfg("http://127.0.0.1:9099/api/", "");
+        cfg.api_key = SECRET.to_string();
+        let client = client_at(cfg, "127.0.0.1\r\nX-Injected: yes");
+
+        let err = client
+            .request_head(2)
+            .expect_err("a CR/LF in the host must not become another header");
+        let msg = err.to_string();
+        assert!(msg.contains("bridge.url host"), "{msg}");
+        assert!(
+            !msg.contains(SECRET),
+            "the secret leaked into an error: {msg}"
+        );
+        assert!(!msg.contains("X-Injected"), "the value leaked: {msg}");
+    }
+
+    #[test]
+    fn request_head_refuses_an_injected_key_and_a_bad_path() {
+        let mut cfg = bridge_cfg("http://127.0.0.1:9099/api/", "");
+        cfg.api_key = "k\r\nX-Injected: yes".to_string();
+        let client = client_at(cfg, "127.0.0.1");
+
+        let err = client
+            .request_head(2)
+            .expect_err("a CR/LF in the API key must not become another header");
+        let msg = err.to_string();
+        assert!(msg.contains("api_key"), "{msg}");
+        assert!(!msg.contains("X-Injected"), "the value leaked: {msg}");
+
+        for bad in [
+            "http://127.0.0.1/a\r\nX-Injected: 1",
+            "http://127.0.0.1/a b",
+            "http://127.0.0.1/a\u{7f}",
+        ] {
+            assert!(
+                Target::parse(bad, false).is_err(),
+                "{bad:?} must be refused"
+            );
+        }
+        assert!(Target::parse("http://127.0.0.1/a%20b", false).is_ok());
+    }
+
+    #[test]
+    fn a_client_is_not_built_with_an_injected_api_key() {
+        let mut cfg = bridge_cfg("http://127.0.0.1:9099/api/", "");
+        cfg.api_key = "k\nX-Injected: yes".to_string();
+        let err = BridgeClient::new(cfg)
+            .err()
+            .expect("unsafe config must fail at startup");
+        let msg = err.to_string();
+        assert!(msg.contains("api_key"), "{msg}");
+        assert!(!msg.contains("X-Injected"), "the value leaked: {msg}");
     }
 
     #[test]
@@ -1211,7 +1528,11 @@ mod tests {
     /// Used only to feed the address classifier numeric v6 literals without
     /// going through a resolver; the URL-shape side of W2K-40 is pinned by the
     /// `parses_*` tests below, which call `Target::parse` itself.
-    fn client_at(cfg: Bridge, host: &str) -> BridgeClient {
+    fn client_with_resolver(
+        cfg: Bridge,
+        host: &str,
+        resolver: Arc<dyn DnsResolver>,
+    ) -> BridgeClient {
         BridgeClient {
             cfg,
             target: Target {
@@ -1222,7 +1543,13 @@ mod tests {
             },
             tls: None,
             resolved: Mutex::new(None),
+            resolver,
+            dns_inflight: Arc::new(AtomicUsize::new(0)),
         }
+    }
+
+    fn client_at(cfg: Bridge, host: &str) -> BridgeClient {
+        client_with_resolver(cfg, host, Arc::new(SystemDnsResolver))
     }
 
     #[test]
@@ -1277,6 +1604,80 @@ mod tests {
             }
             other => panic!("a refused send must be transient, got {other:?}"),
         }
+    }
+
+    /// A resolver that never answers inside the test's budget. It is not a
+    /// second network stack: it occupies the same `DnsResolver` seam and hands
+    /// the worker thread a value only after the caller has already timed out.
+    struct SlowDnsResolver(Duration);
+
+    impl DnsResolver for SlowDnsResolver {
+        fn lookup(&self, _host: &str, _port: u16) -> io::Result<SocketAddr> {
+            thread::sleep(self.0);
+            Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "slow resolver eventually had no answer",
+            ))
+        }
+    }
+
+    #[test]
+    fn a_slow_resolver_is_a_timeout_not_a_clean_or_empty_answer() {
+        let mut client = BridgeClient::new(bridge_cfg(
+            "http://slow.invalid:9099/api/",
+            "timeout_ms = 20",
+        ))
+        .expect("client");
+        client.resolver = Arc::new(SlowDnsResolver(Duration::from_millis(250)));
+
+        match client.post_body(b"{}", "phase7-dns-timeout") {
+            Attempt::Retry(reason) => {
+                assert!(reason.contains("timeout_ms="), "{reason}");
+                assert!(reason.contains("did not answer within"), "{reason}");
+                assert!(reason.contains("resolving slow.invalid"), "{reason}");
+            }
+            other => panic!("a stalled resolver must be retried, got {other:?}"),
+        }
+        assert!(
+            client.cached().is_none(),
+            "a timeout must never be cached as a resolved address"
+        );
+    }
+
+    #[test]
+    fn a_failed_lookup_is_reported_as_unavailable_not_as_no_addresses() {
+        let mut client =
+            BridgeClient::new(bridge_cfg("http://slow.invalid:9099/api/", "")).expect("client");
+        client.resolver = Arc::new(SlowDnsResolver(Duration::ZERO));
+
+        match client.post_body(b"{}", "phase7-dns-failure") {
+            Attempt::Retry(reason) => {
+                assert!(
+                    reason.contains("slow resolver eventually had no answer"),
+                    "{reason}"
+                );
+                assert!(reason.contains("resolving slow.invalid"), "{reason}");
+            }
+            other => panic!("an unreadable lookup must be retried, got {other:?}"),
+        }
+        assert!(client.cached().is_none());
+    }
+
+    #[test]
+    fn a_saturated_resolver_gate_fails_closed_instead_of_stacking_stalls() {
+        let mut client =
+            BridgeClient::new(bridge_cfg("http://slow.invalid:9099/api/", "")).expect("client");
+        client.resolver = Arc::new(SlowDnsResolver(Duration::from_millis(250)));
+        client
+            .dns_inflight
+            .store(MAX_DNS_INFLIGHT, Ordering::SeqCst);
+
+        let err = client
+            .resolve_within(Duration::from_millis(20))
+            .expect_err("a full gate must not silently start another lookup");
+        assert!(matches!(err, ResolveFailure::Unavailable(_)), "{err:?}");
+        assert!(err.to_string().contains("saturated"), "{err}");
+        assert!(client.cached().is_none());
     }
 
     #[test]
@@ -1764,7 +2165,7 @@ mod tests {
     /// The mapping from a verdict to its wire word, written out here rather than
     /// read from `Action::as_str`, because that is the point of the test: two
     /// independent statements of the mapping, compared. Change one spelling of a
-    /// word and this goes red; add an eighth `Action` variant and the match below
+    /// word and this goes red; add another `Action` variant and the match below
     /// stops compiling until the new verdict has a name an analyst can grep for.
     fn the_word_this_verdict_sends(action: Action) -> &'static str {
         match action {
@@ -1775,6 +2176,7 @@ mod tests {
             Action::Failed => "failed",
             Action::Unverifiable => "unverifiable",
             Action::Unproven => "unproven",
+            Action::NotApplied => "not-applied",
         }
     }
 
@@ -1792,6 +2194,7 @@ mod tests {
             Action::Failed,
             Action::Unverifiable,
             Action::Unproven,
+            Action::NotApplied,
         ] {
             let env = envelope("web-01", "id", &finding(true), action);
             assert_eq!(
@@ -1842,6 +2245,12 @@ mod tests {
 
         let degraded = crate::telemetry::SensorHealth {
             state: "DEGRADED",
+            dimensions: crate::telemetry::VisibilityDimensions {
+                operational_health: crate::telemetry::OperationalHealth::Degraded,
+                coverage_completeness: crate::telemetry::CoverageCompleteness::PartiallyUnsupported,
+                measurement_confidence: crate::telemetry::MeasurementConfidence::Verified,
+                maintenance_state: crate::telemetry::MaintenanceState::Inactive,
+            },
             ring_loss: "VERIFIED",
             loss_rate: Some(0.26),
             source: "live ring counters and declared blind spots",
@@ -1858,5 +2267,64 @@ mod tests {
         for needle in ["api_key", "api-key", "API-Key", "X-API-Key"] {
             assert!(!wire.contains(needle), "{needle} leaked into the envelope");
         }
+    }
+
+    fn chained_finding(pid: u32, anchor: Option<u64>) -> Finding {
+        let mut f = finding(false);
+        f.process.pid = pid;
+        f.process.starttime = anchor;
+        f.detail = serde_json::json!({
+            "persistence": {
+                "actors": [{ "pid": pid, "starttime": anchor }],
+                "evidence": [{ "actor_pid": pid, "actor_starttime": anchor }],
+            }
+        });
+        f
+    }
+
+    #[test]
+    fn one_shared_measured_anchor_is_a_cross_subsystem_match() {
+        let f = chained_finding(4242, Some(98765));
+        assert_eq!(identity_consistency(&f), IdentityConsistency::Measured);
+        let env = envelope("web-01", "id", &f, Action::Observed);
+        assert_eq!(env["identity_consistency"], "measured");
+    }
+
+    #[test]
+    fn a_finding_weaker_than_its_evidence_stays_unresolved() {
+        // The old persistence finding hard-coded `starttime: None` while its
+        // own evidence carried a measured anchor. That must be named, not
+        // silently repaired by the checker.
+        let f = chained_finding(4242, None);
+        assert_eq!(identity_consistency(&f), IdentityConsistency::Unresolved);
+        let env = envelope("web-01", "id", &f, Action::Observed);
+        assert_eq!(env["identity_consistency"], "unresolved");
+        assert!(env["process"]["starttime"].is_null());
+    }
+
+    #[test]
+    fn disagreement_or_a_second_anchor_is_unresolved_not_zero() {
+        let mut f = chained_finding(4242, Some(100));
+        f.detail["persistence"]["evidence"][0]["actor_starttime"] = serde_json::json!(200);
+        assert_eq!(identity_consistency(&f), IdentityConsistency::Unresolved);
+
+        let mut f = chained_finding(4242, Some(100));
+        f.detail["persistence"]["actors"]
+            .as_array_mut()
+            .expect("actors is an array")
+            .push(serde_json::json!({
+                "pid": 4242,
+                "starttime": 200
+            }));
+        assert_eq!(identity_consistency(&f), IdentityConsistency::Unresolved);
+        assert_eq!(f.process.starttime, Some(100)); // the check never mutates
+    }
+
+    #[test]
+    fn a_finding_without_a_second_evidence_source_is_not_claimed_as_measured() {
+        let f = finding(false);
+        assert_eq!(identity_consistency(&f), IdentityConsistency::NotApplicable);
+        let env = envelope("web-01", "id", &f, Action::Observed);
+        assert_eq!(env["identity_consistency"], "not_applicable");
     }
 }

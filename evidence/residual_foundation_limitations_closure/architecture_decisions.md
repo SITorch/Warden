@@ -1,0 +1,22 @@
+# Architecture Decisions
+
+Decisions were constrained to extend existing engines. No duplicate identity,
+telemetry, config, spool, loader, detector or correlation engine was introduced,
+and no second runtime was created.
+
+| # | Decision | Rationale | Effect |
+|---|----------|-----------|--------|
+| AD-01 | Actor merge requires `(Some(a), Some(b)) => a == b`. Every other combination is unresolved and separate. | A missing measured anchor is not evidence of identity; promoting it from another row would turn `UNKNOWN` into a fact. | PID reuse and unknown→measured→unknown chains no longer merge. |
+| AD-02 | Per-record `actor_starttime: Option<u64>` with `#[serde(default)]`. | Provenance belongs to the observation, not to the aggregate; old rows must deserialize to `None`, never `0`. | Backward-compatible JSON; no invented zero anchor. |
+| AD-03 | `ENOENT` is the only confirmed absence; every other stat error propagates. | An unreadable target is `UNKNOWN`, not absent; treating `EACCES` as absence is a false clean result. | Trusted read/append and atomic write fail closed with explicit "target state is UNKNOWN" context. |
+| AD-04 | Typed `WriteOutcome { PublishedDurable, PublishedUnconfirmed }`; post-rename parent-fsync failure is success with a caveat. | The bytes are already published; replaying them would duplicate evidence. | No blind replay; durability uncertainty is reported, not hidden. |
+| AD-05 | Metadata (`fchmod`) before the file `sync_all()` that claims to make it durable; bounded temp-name collisions that never unlink another writer's temp. | The sync must cover the metadata it claims to make durable; `EEXIST` temp names are not ours to remove. | Ordered, crash-safe publication and concurrency-safe temp handling. |
+| AD-06 | Keep legacy aggregate `TelemetryState` and add four independent dimensions. | SENTINEL wire compatibility; operational health and coverage completeness are different facts and must not be averaged. | `UNKNOWN` never becomes `HEALTHY`; degraded and blind can be visible simultaneously. |
+| AD-07 | Aggregate priority: `critical` → measured `degraded` → declared gap → `unknown` → `healthy`; cap-less stays `PARTIALLY_BLIND`. | A measured sensor failure is stronger than a declared coverage gap; an unmeasured state is not clean. | Corrected the previous masking assertion; explicit dimension fields added. |
+| AD-08 | Unavailable pipeline stages remain `None`; only in-process counters become `Some`; periodic telemetry uses deltas since the last tick. | A lifetime total is not the current window, and a missing counter is not a zero measurement. | Pressure/replay detail is visible without inventing measurements. |
+| AD-09 | Kernel BPF reconciliation is read-only and id-based; names only scope to `warden_`. | A kernel id is the identity of a program/link; a name is not. Other agents' BPF must not create false drift. | No reattach/repair/unload; `UNKNOWN` on iteration errors, measured `DRIFT` on seen unexpected ids. |
+| AD-10 | A measured anchor is shared with a finding only when every retained actor and evidence record agrees. | A finding may never be stronger than its weakest provenance link. | Cross-subsystem identity is visibility only; no mutation and no enforcement change. |
+| AD-11 | Validate every config-derived request-head byte before interpolation; errors name field and offset only. | CR/LF/control bytes can smuggle headers; the API key is a secret and must never appear in an error. | Injection refused at parse, client construction and request seam; unsafe head is `Attempt::Refused`. |
+| AD-12 | Bounded resolver seam with `MAX_DNS_INFLIGHT = 2` and the attempt's remaining `timeout_ms` as the wait budget. | std's resolver has no deadline; an unbounded thread per finding would hide a DNS incident behind detached stalls. | Timeout/unavailable/saturation are explicit, never cached as a clean address. |
+| AD-13 | `Action::NotApplied` / `"not-applied"` when an unanchored `kill(2)` fallback has no pidfd proof. | A bare pid is a number, not a name; the finding must be preserved without an irreversible action. | Finding still enqueued; `enforcement_requested = true` but `action != killed`; no new authority. |
+| AD-14 | Extend in place; do not touch dependencies, lockfile, licensing, systemd capabilities, config schema defaults or SENTINEL. | Campaign scope forbids duplicating engines and granting production/enforcement authority. | Syscall surface and hard ceilings unchanged; observe mode and anchored-identity default preserved. |

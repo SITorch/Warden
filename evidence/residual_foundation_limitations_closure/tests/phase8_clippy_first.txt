@@ -1,0 +1,219 @@
+warning: unused config key `net.timeout` in `/home/anonymous/.cargo/config.toml`
+    Checking warden v0.1.0 (/home/anonymous/Desktop/Project/Warden)
+error: method `resolve` is never used
+   --> src/bridge.rs:823:8
+    |
+777 | impl BridgeClient {
+    | ----------------- method in this implementation
+...
+823 |     fn resolve(&self) -> anyhow::Result<SocketAddr> {
+    |        ^^^^^^^
+    |
+    = note: `-D dead-code` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[expect(dead_code)]` or `#[allow(dead_code)]`
+
+error: variants `Active` and `Expired` are never constructed
+   --> src/telemetry.rs:187:5
+    |
+185 | pub enum MaintenanceState {
+    |          ---------------- variants in this enum
+186 |     Inactive,
+187 |     Active,
+    |     ^^^^^^
+188 |     Expired,
+    |     ^^^^^^^
+    |
+    = note: `MaintenanceState` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+error: struct `MaintenanceWindow` is never constructed
+   --> src/telemetry.rs:195:12
+    |
+195 | pub struct MaintenanceWindow {
+    |            ^^^^^^^^^^^^^^^^^
+
+error: method `state_at` is never used
+   --> src/telemetry.rs:201:12
+    |
+200 | impl MaintenanceWindow {
+    | ---------------------- method in this implementation
+201 |     pub fn state_at(&self, now_ns: u64) -> MaintenanceState {
+    |            ^^^^^^^^
+
+error: associated functions `required_unsupported`, `disabled`, `blind`, and `recovering` are never used
+   --> src/telemetry.rs:339:12
+    |
+286 | impl CoverageClaim {
+    | ------------------ associated functions in this implementation
+...
+339 |     pub fn required_unsupported(name: &'static str) -> Self {
+    |            ^^^^^^^^^^^^^^^^^^^^
+...
+346 |     pub fn disabled(name: &'static str) -> Self {
+    |            ^^^^^^^^
+...
+353 |     pub fn blind(name: &'static str) -> Self {
+    |            ^^^^^
+...
+361 |     pub fn recovering(name: &'static str) -> Self {
+    |            ^^^^^^^^^^
+
+error: associated functions `required_unsupported`, `disabled`, and `blind` are never used
+   --> src/telemetry.rs:339:12
+    |
+286 | impl CoverageClaim {
+    | ------------------ associated functions in this implementation
+...
+339 |     pub fn required_unsupported(name: &'static str) -> Self {
+    |            ^^^^^^^^^^^^^^^^^^^^
+...
+346 |     pub fn disabled(name: &'static str) -> Self {
+    |            ^^^^^^^^
+...
+353 |     pub fn blind(name: &'static str) -> Self {
+    |            ^^^^^
+    |
+    = note: `-D dead-code` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[expect(dead_code)]` or `#[allow(dead_code)]`
+
+error: match expression looks like `matches!` macro
+   --> src/respond.rs:479:5
+    |
+479 | /     match (outcome, fallback_reason) {
+480 | |         (IdentityOutcome::Unproven, Some(_)) => false,
+481 | |         _ => true,
+482 | |     }
+    | |_____^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.95.0/index.html#match_like_matches_macro
+    = note: `-D clippy::match-like-matches-macro` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::match_like_matches_macro)]`
+help: use `matches!` directly
+    |
+479 -     match (outcome, fallback_reason) {
+480 -         (IdentityOutcome::Unproven, Some(_)) => false,
+481 -         _ => true,
+482 -     }
+479 +     !matches!((outcome, fallback_reason), (IdentityOutcome::Unproven, Some(_)))
+    |
+
+error: you seem to be trying to use `match` for destructuring a single pattern. Consider using `if let`
+   --> src/secure_fs.rs:305:5
+    |
+305 | /     match stat_in_dir(dir.as_raw_fd(), &name).with_context(|| {
+306 | |         format!(
+307 | |             "statting {} before trusted read (target state is UNKNOWN)",
+308 | |             path.display()
+...   |
+323 | |         None => {} // confirmed absent; the descriptor-aware open reports ENOENT
+324 | |     }
+    | |_____^
+    |
+    = note: you might want to preserve the comments from inside the `match`
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.95.0/index.html#single_match
+    = note: `-D clippy::single-match` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::single_match)]`
+help: try
+    |
+305 ~     if let Some(st) = stat_in_dir(dir.as_raw_fd(), &name).with_context(|| {
+306 +         format!(
+307 +             "statting {} before trusted read (target state is UNKNOWN)",
+308 +             path.display()
+309 +         )
+310 +     })? {
+311 +         let kind = st.st_mode & libc::S_IFMT;
+312 +         if kind == libc::S_IFLNK {
+313 +             bail!(
+314 +                 "{}: refusing to read through a final-component symlink",
+315 +                 path.display()
+316 +             );
+317 +         }
+318 +         if kind != libc::S_IFREG {
+319 +             bail!("{}: {} is not a regular file", path.display(), policy.label);
+320 +         }
+321 +     }
+    |
+
+error: you seem to be trying to use `match` for destructuring a single pattern. Consider using `if let`
+   --> src/secure_fs.rs:343:5
+    |
+343 | /     match stat_in_dir(dir.as_raw_fd(), &name).with_context(|| {
+344 | |         format!(
+345 | |             "statting {} before trusted append (target state is UNKNOWN)",
+346 | |             path.display()
+...   |
+361 | |         None => {} // confirmed absent; the descriptor-aware open reports ENOENT
+362 | |     }
+    | |_____^
+    |
+    = note: you might want to preserve the comments from inside the `match`
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.95.0/index.html#single_match
+help: try
+    |
+343 ~     if let Some(st) = stat_in_dir(dir.as_raw_fd(), &name).with_context(|| {
+344 +         format!(
+345 +             "statting {} before trusted append (target state is UNKNOWN)",
+346 +             path.display()
+347 +         )
+348 +     })? {
+349 +         let kind = st.st_mode & libc::S_IFMT;
+350 +         if kind == libc::S_IFLNK {
+351 +             bail!(
+352 +                 "{}: refusing to append through a final-component symlink",
+353 +                 path.display()
+354 +             );
+355 +         }
+356 +         if kind != libc::S_IFREG {
+357 +             bail!("{}: append target is not a regular file", path.display());
+358 +         }
+359 +     }
+    |
+
+error: this `if` has identical blocks
+   --> src/telemetry.rs:430:23
+    |
+430 |       } else if unknown {
+    |  _______________________^
+431 | |         OperationalHealth::Unknown
+432 | |     } else if claims.is_empty() {
+    | |_____^
+    |
+note: same as this
+   --> src/telemetry.rs:432:33
+    |
+432 |       } else if claims.is_empty() {
+    |  _________________________________^
+433 | |         OperationalHealth::Unknown
+434 | |     } else {
+    | |_____^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.95.0/index.html#if_same_then_else
+    = note: `-D clippy::if-same-then-else` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::if_same_then_else)]`
+
+error: could not compile `warden` (bin "warden") due to 9 previous errors
+warning: build failed, waiting for other jobs to finish...
+error: field assignment outside of initializer for an instance created with Default::default()
+    --> src/loader.rs:2497:9
+     |
+2497 |         observed.program_iteration_failed = true;
+     |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+     |
+note: consider initializing the variable with `loader::BpfSnapshot { program_iteration_failed: true, link_iteration_failed: true, ..Default::default() }` and removing relevant reassignments
+    --> src/loader.rs:2496:9
+     |
+2496 |         let mut observed = BpfSnapshot::default();
+     |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.95.0/index.html#field_reassign_with_default
+     = note: `-D clippy::field-reassign-with-default` implied by `-D warnings`
+     = help: to override `-D warnings` add `#[allow(clippy::field_reassign_with_default)]`
+
+error: very complex type used. Consider factoring parts into `type` definitions
+   --> src/secure_fs.rs:802:20
+    |
+802 |         let cases: [(&str, fn(&mut Faults)); 4] = [
+    |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.95.0/index.html#type_complexity
+    = note: `-D clippy::type-complexity` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::type_complexity)]`
+
+error: could not compile `warden` (bin "warden" test) due to 7 previous errors

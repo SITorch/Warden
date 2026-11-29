@@ -130,6 +130,17 @@ struct Counters {
     spool_rewrite_failures: AtomicU64,
     /// Written durably to the spool.
     spooled: AtomicU64,
+    /// Attempts to persist a finding to the durable spool that failed. A
+    /// subset of `dropped`: the operator can now say "the disk path failed"
+    /// rather than only "a finding was lost somewhere".
+    spool_failed: AtomicU64,
+    /// The bounded in-memory channel was full, so the record bypassed memory
+    /// and went straight to the durable spool. This is NOT a loss, but it IS a
+    /// measured pressure signal that must not be read as a quiet pipeline.
+    queue_full: AtomicU64,
+    /// Durable records that could not be replayed to Sentinel on an attempt.
+    /// They remain on disk (or are dead-lettered), never silently forgotten.
+    replay_failed: AtomicU64,
     /// LOST. Full spool, failed spool write, unserializable finding, or a dead
     /// sender thread. Every one of these is logged when it happens.
     dropped: AtomicU64,
@@ -154,6 +165,10 @@ pub struct DeliveryStats {
     /// events, not losses: reported so health output can never imply silence.
     pub spool_rewrite_failures: u64,
     pub spooled: u64,
+    /// Durable-storage failures; distinct from a remote delivery failure.
+    pub spool_failed: u64,
+    pub queue_full: u64,
+    pub replay_failed: u64,
     pub dropped: u64,
     pub queue_depth: u64,
     pub pending_on_disk: u64,
@@ -176,25 +191,30 @@ impl DeliveryStats {
         let lost = self.dropped.saturating_sub(prev.dropped);
         let quarantined = self.quarantined.saturating_sub(prev.quarantined);
         let isolated = self.isolated.saturating_sub(prev.isolated);
-        if lost == 0 && quarantined == 0 && isolated == 0 {
+        let queue_full = self.queue_full.saturating_sub(prev.queue_full);
+        let replay_failed = self.replay_failed.saturating_sub(prev.replay_failed);
+        if lost == 0 && quarantined == 0 && isolated == 0 && queue_full == 0 && replay_failed == 0 {
             return None;
         }
         let severity = if lost > 0 {
             Severity::Critical
-        } else if quarantined > 0 {
+        } else if quarantined > 0 || replay_failed > 0 {
             Severity::High
         } else {
             Severity::Medium
         };
         let summary = format!(
             "warden uplink degraded: {lost} finding(s) LOST, {quarantined} dead-lettered, \
-             {isolated} batch(es) isolated since the last report"
+             {isolated} batch(es) isolated, {replay_failed} durable record(s) failed to replay, \
+             {queue_full} bypass(es) to disk from a full queue since the last report"
         );
         let detail = serde_json::json!({
             "kind": "self_observability",
             "lost_since_last_report": lost,
             "quarantined_since_last_report": quarantined,
             "isolated_since_last_report": isolated,
+            "queue_full_since_last_report": queue_full,
+            "replay_failed_since_last_report": replay_failed,
             "pending_on_disk": self.pending_on_disk,
             "spool_bytes": self.spool_bytes,
             "total_lost": self.dropped,
@@ -231,8 +251,9 @@ impl DeliveryStats {
         format!(
             "{} produced, {} delivered ({} replayed from disk), {} attempt(s) failed transiently, \
              {} refused permanently, {} batch(es) isolated ({} dead-lettered at 0600), \
-              {} spool rewrite failure(s) rolled back (nothing lost), {} spooled, \
-             {} LOST, {} in memory, {} waiting on disk ({} bytes)",
+             {} spool rewrite failure(s) rolled back (nothing lost), {} spooled, \
+             {} queue-full bypass(es), {} failed replay(s), {} LOST, {} in memory, \
+             {} waiting on disk ({} bytes)",
             self.produced,
             self.delivered,
             self.replayed,
@@ -242,6 +263,8 @@ impl DeliveryStats {
             self.quarantined,
             self.spool_rewrite_failures,
             self.spooled,
+            self.queue_full,
+            self.replay_failed,
             self.dropped,
             self.queue_depth,
             self.pending_on_disk,
@@ -284,11 +307,6 @@ struct Spool {
     /// cap exists to bound disk, so it has to be the disk number.
     file_bytes: u64,
     max_bytes: u64,
-    /// Test-only deterministic fault injection. It is per-Spool, not global, so
-    /// tests run in parallel without affecting one another. Production builds
-    /// have neither the field nor any of the injection branches.
-    #[cfg(test)]
-    rewrite_fault: Option<RewriteFault>,
 }
 
 /// A deterministic failure injected into one pre-publication rewrite step.
@@ -308,12 +326,6 @@ enum RewriteFaultStage {
     Rename,
 }
 
-#[cfg(test)]
-#[derive(Clone, Copy, Debug)]
-struct RewriteFault {
-    stage: RewriteFaultStage,
-}
-
 impl Spool {
     fn open(path: &Path, max_bytes: u64) -> anyhow::Result<Self> {
         if let Some(dir) = path.parent() {
@@ -324,26 +336,21 @@ impl Spool {
                     .create(dir)?;
             }
         }
-        let file = OpenOptions::new()
-            .read(true)
-            .append(true)
-            .create(true)
-            .mode(0o600)
-            .open(path)?;
-
-        // Enforce 0600 on an existing file too, not just at creation: this file
-        // holds command lines, executable paths and pids, and a file left by an
-        // earlier run under a looser umask — or created by hand — would be a
-        // readable record of every process the host found interesting.
-        let mode = file.metadata()?.permissions().mode() & 0o777;
-        if mode != 0o600 {
-            log::warn!(
-                "bridge: spool {} was mode {mode:o}; tightening to 600 — it holds command lines \
-                 and paths",
-                path.display()
-            );
-            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+        // Descriptor-aware open: the parent is held open, the final component
+        // is opened O_NOFOLLOW (openat2 where available), and the opened inode
+        // is checked for type/owner/mode before any evidence is read. A loose
+        // inherited mode is repaired through the descriptor, preserving the
+        // historical tightening behavior without a path-based chmod race.
+        if !path.exists() {
+            crate::secure_fs::atomic_write(
+                path,
+                b"",
+                0o600,
+                crate::secure_fs::TrustPolicy::spool(),
+            )?;
         }
+        let file =
+            crate::secure_fs::open_trusted_append(path, crate::secure_fs::TrustPolicy::spool())?;
 
         let mut queued = VecDeque::new();
         let mut skipped = 0usize;
@@ -378,8 +385,6 @@ impl Spool {
             delivered: 0,
             file_bytes,
             max_bytes,
-            #[cfg(test)]
-            rewrite_fault: None,
         })
     }
 
@@ -474,169 +479,68 @@ impl Spool {
         Ok(())
     }
 
+    /// Map the historical F04 rewrite fault stages onto the real writer seams
+    /// in `secure_fs`. The spool no longer has its own predictable `.tmp` file;
+    /// `atomic_write()` owns the exclusive temporary inode and its cleanup.
     #[cfg(test)]
     fn inject_rewrite_fault(&mut self, stage: RewriteFaultStage) {
-        self.rewrite_fault = Some(RewriteFault { stage });
+        use crate::secure_fs::{set_test_write_fault, TestWriteFault};
+        let fault = match stage {
+            RewriteFaultStage::TempCreate => TestWriteFault::TempCreate,
+            RewriteFaultStage::TempPermissions => TestWriteFault::TempPermissions,
+            RewriteFaultStage::TempWrite { .. } => TestWriteFault::TempWrite,
+            RewriteFaultStage::TempSync => TestWriteFault::TempSync,
+            // The shared writer has no separate pre-rename handle-open step;
+            // a rename failure exercises the same rollback assertion.
+            RewriteFaultStage::TempHandle | RewriteFaultStage::Rename => TestWriteFault::Rename,
+        };
+        set_test_write_fault(Some(fault));
     }
 
     #[cfg(test)]
     fn clear_rewrite_fault(&mut self) {
-        self.rewrite_fault = None;
-    }
-
-    #[cfg(test)]
-    fn fault_at(&self, stage: RewriteFaultStage) -> std::io::Result<()> {
-        if self
-            .rewrite_fault
-            .map(|fault| fault.stage == stage)
-            .unwrap_or(false)
-        {
-            let kind = match stage {
-                RewriteFaultStage::TempCreate | RewriteFaultStage::TempHandle => {
-                    std::io::ErrorKind::AlreadyExists
-                }
-                RewriteFaultStage::TempPermissions | RewriteFaultStage::Rename => {
-                    std::io::ErrorKind::PermissionDenied
-                }
-                RewriteFaultStage::TempSync => std::io::ErrorKind::Other,
-                RewriteFaultStage::TempWrite { .. } => std::io::ErrorKind::UnexpectedEof,
-            };
-            return Err(std::io::Error::new(
-                kind,
-                format!("injected rewrite fault at {stage:?}"),
-            ));
-        }
-        Ok(())
-    }
-
-    #[cfg(test)]
-    fn write_tmp_chunk(
-        &self,
-        out: &mut File,
-        chunk: &[u8],
-        bytes: &mut u64,
-    ) -> std::io::Result<()> {
-        if let Some(fault) = self.rewrite_fault {
-            if let RewriteFaultStage::TempWrite { after_bytes, kind } = fault.stage {
-                let remaining = after_bytes.saturating_sub(*bytes);
-                if remaining <= chunk.len() as u64 {
-                    // Write a deterministic partial record, then fail. The
-                    // published spool is untouched; only the scratch file can
-                    // be torn, and it is discarded on the error path.
-                    let n = remaining as usize;
-                    out.write_all(&chunk[..n])?;
-                    *bytes += n as u64;
-                    return Err(std::io::Error::new(
-                        kind,
-                        "injected spool rewrite write failure",
-                    ));
-                }
-            }
-        }
-        out.write_all(chunk)?;
-        *bytes += chunk.len() as u64;
-        Ok(())
-    }
-
-    fn discard_rewrite_tmp(path: &Path) {
-        // Only ever remove the scratch name. A directory left by a failure
-        // injection (or by a damaged host) is isolated rather than deleted.
-        if let Ok(meta) = std::fs::symlink_metadata(path) {
-            if meta.file_type().is_file() {
-                let _ = std::fs::remove_file(path);
-            }
-        }
+        crate::secure_fs::set_test_write_fault(None);
     }
 
     /// Rewrite the file with exactly the records still in `queued`, atomically.
     /// Shared by `compact` (drop the delivered prefix) and `drop_front_indices`
     /// (drop findings Sentinel named in a 400 — they are dead-lettered instead).
     fn rewrite(&mut self) -> std::io::Result<()> {
-        let mut tmp = self.path.clone().into_os_string();
-        tmp.push(".tmp");
-        let tmp = PathBuf::from(tmp);
-
-        // Every fallible operation happens before publication. Once rename has
-        // succeeded only the in-memory assignment remains, so a rewrite error
-        // can never pair a rolled-back queue with a changed durable file.
-        let result = (|| -> std::io::Result<(File, u64)> {
-            #[cfg(test)]
-            {
-                self.fault_at(RewriteFaultStage::TempCreate)?;
-            }
-            let mut out = OpenOptions::new()
-                .write(true)
-                .create(true)
-                .truncate(true)
-                .mode(0o600)
-                .open(&tmp)?;
-            // `.mode(0o600)` only applies at creation. Tighten a stale scratch
-            // file too, before any finding bytes are written to it.
-            std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
-            #[cfg(test)]
-            {
-                self.fault_at(RewriteFaultStage::TempPermissions)?;
-            }
-            let mut bytes = 0u64;
-            for rec in &self.queued {
-                #[cfg(test)]
-                {
-                    self.write_tmp_chunk(&mut out, &rec.body, &mut bytes)?;
-                    self.write_tmp_chunk(&mut out, b"\n", &mut bytes)?;
-                }
-                #[cfg(not(test))]
-                {
-                    out.write_all(&rec.body)?;
-                    out.write_all(b"\n")?;
-                    bytes += rec.body.len() as u64 + 1;
-                }
-            }
-            // fsync the new file before the rename, so the rename can never
-            // publish a name whose contents are not yet on the platter.
-            #[cfg(test)]
-            {
-                self.fault_at(RewriteFaultStage::TempSync)?;
-            }
-            out.sync_all()?;
-            // Open the replacement handle while the file still has its
-            // temporary name. After the rename there is no fallible operation
-            // left: every error happens before publication, so a failed
-            // rewrite can never leave the spool file changed while the caller
-            // rolls back the queue.
-            #[cfg(test)]
-            {
-                self.fault_at(RewriteFaultStage::TempHandle)?;
-            }
-            let file = OpenOptions::new().read(true).append(true).open(&tmp)?;
-            drop(out);
-            #[cfg(test)]
-            {
-                self.fault_at(RewriteFaultStage::Rename)?;
-            }
-            std::fs::rename(&tmp, &self.path)?;
-            // Best-effort directory fsync: without it the rename itself can be
-            // lost on a crash. Cheap, and the failure mode is only "one extra
-            // redelivery", which the event id absorbs.
-            if let Some(dir) = self.path.parent() {
-                if let Ok(d) = File::open(dir) {
-                    let _ = d.sync_all();
-                }
-            }
-            Ok((file, bytes))
-        })();
-
-        match result {
-            Ok((file, bytes)) => {
-                self.file = file;
-                self.file_bytes = bytes;
-                self.delivered = 0;
-                Ok(())
-            }
-            Err(e) => {
-                Self::discard_rewrite_tmp(&tmp);
-                Err(e)
-            }
+        // The previous rewrite used `<spool>.tmp` with truncate + chmod by
+        // path: predictable, symlink-following, and racy against a local
+        // attacker. The shared writer creates an exclusive temporary in the
+        // same directory and publishes it with renameat() after fsync.
+        let mut bytes = 0u64;
+        let mut body = Vec::new();
+        for rec in &self.queued {
+            body.extend_from_slice(&rec.body);
+            body.push(b'\n');
+            bytes += rec.body.len() as u64 + 1;
         }
+        // A `PublishedUnconfirmed` outcome is a successful rename whose
+        // directory sync did not confirm. It is deliberately NOT retried here:
+        // rewriting the spool again would duplicate or drop records. The shared
+        // writer logs the exact durability caveat.
+        let outcome = crate::secure_fs::atomic_write(
+            &self.path,
+            &body,
+            0o600,
+            crate::secure_fs::TrustPolicy::spool(),
+        )
+        .map_err(|e| std::io::Error::other(format!("secure spool rewrite failed: {e:#}")))?;
+        debug_assert!(outcome.is_published());
+
+        // Re-open through the same descriptor-aware path: the old handle points
+        // at the now-unlinked inode, and writes through it would grow a file
+        // nothing can ever read.
+        self.file = crate::secure_fs::open_trusted_append(
+            &self.path,
+            crate::secure_fs::TrustPolicy::spool(),
+        )
+        .map_err(|e| std::io::Error::other(format!("reopening rewritten spool: {e:#}")))?;
+        self.file_bytes = bytes;
+        self.delivered = 0;
+        Ok(())
     }
 
     /// Rewrite the file with only the undelivered records, atomically.
@@ -1060,6 +964,7 @@ impl Deliverer {
             // The queue is the shock absorber; the spool is the floor. Overflow
             // is not a loss, it is skipping memory and going to disk.
             Err(TrySendError::Full(rec)) => {
+                self.counters.queue_full.fetch_add(1, Ordering::Relaxed);
                 log::debug!(
                     "bridge: queue full; {} goes to the spool instead of waiting in memory",
                     rec.event_id
@@ -1094,6 +999,9 @@ impl Deliverer {
             quarantined: self.counters.quarantined.load(Ordering::Relaxed),
             spool_rewrite_failures: self.counters.spool_rewrite_failures.load(Ordering::Relaxed),
             spooled: self.counters.spooled.load(Ordering::Relaxed),
+            spool_failed: self.counters.spool_failed.load(Ordering::Relaxed),
+            queue_full: self.counters.queue_full.load(Ordering::Relaxed),
+            replay_failed: self.counters.replay_failed.load(Ordering::Relaxed),
             dropped: self.counters.dropped.load(Ordering::Relaxed),
             queue_depth: q.saturating_sub(t),
             pending_on_disk: self.counters.pending_on_disk.load(Ordering::Relaxed),
@@ -1209,6 +1117,7 @@ fn spool_one(spool: &Arc<Mutex<Spool>>, c: &Counters, rec: Record) {
             refresh_gauges(c, &s);
         }
         Err(SpoolError::Full) => {
+            c.spool_failed.fetch_add(1, Ordering::Relaxed);
             let n = c.dropped.fetch_add(1, Ordering::Relaxed) + 1;
             if n == 1 || n.is_multiple_of(DROP_LOG_EVERY) {
                 log::error!(
@@ -1222,6 +1131,7 @@ fn spool_one(spool: &Arc<Mutex<Spool>>, c: &Counters, rec: Record) {
             }
         }
         Err(SpoolError::Io(e)) => {
+            c.spool_failed.fetch_add(1, Ordering::Relaxed);
             let n = c.dropped.fetch_add(1, Ordering::Relaxed) + 1;
             if n == 1 || n.is_multiple_of(DROP_LOG_EVERY) {
                 log::error!(
@@ -1536,6 +1446,8 @@ fn worker(
                                 let written = quarantine_records(cfg, &refused, &c);
                                 lock(&spool).pop_delivered_n(spooled_n);
                                 c.permanent.fetch_add(n, Ordering::Relaxed);
+                                c.replay_failed
+                                    .fetch_add(spooled_n as u64, Ordering::Relaxed);
                                 log::error!(
                                     "bridge: a batch of {n} finding(s) starting at {} was REFUSED \
                                      ({e}); {written} dead-lettered to {} for operator review. Not \
@@ -1559,6 +1471,8 @@ fn worker(
                                     continue;
                                 }
                                 c.transient.fetch_add(1, Ordering::Relaxed);
+                                c.replay_failed
+                                    .fetch_add(spooled_n as u64, Ordering::Relaxed);
                                 if survivors.len() > 1 && survivors.len() / 2 < batch_cap {
                                     batch_cap = (survivors.len() / 2).max(1);
                                 }
@@ -1575,6 +1489,8 @@ fn worker(
                             }
                             Outcome::Transient(e) => {
                                 c.transient.fetch_add(1, Ordering::Relaxed);
+                                c.replay_failed
+                                    .fetch_add(spooled_n as u64, Ordering::Relaxed);
                                 if n > 1 && (n as usize) / 2 < batch_cap {
                                     batch_cap = (n as usize / 2).max(1);
                                     log::warn!(
@@ -1928,6 +1844,7 @@ mod tests {
             crate::telemetry::PipelineCounters::unknown(),
             false,
             false,
+            &[],
         ));
         d.enqueue(&finding(), Action::Observed);
         d.enqueue(&finding(), Action::Observed);
@@ -1939,10 +1856,19 @@ mod tests {
             let env: serde_json::Value = serde_json::from_str(line).unwrap();
             assert_eq!(env["schema_version"], bridge::HOST_FINDING_SCHEMA_VERSION);
             assert_eq!(env["agent_id"], "test-host");
-            // Ranking is CRITICAL > PARTIALLY_BLIND > DEGRADED: the declared
-            // blind spots outrank the measured ring loss, so the wire cannot
-            // imply full coverage just because a counter was readable.
-            assert_eq!(env["sensor_health"]["state"], "PARTIALLY_BLIND");
+            // The old ranking put PARTIALLY_BLIND above a measured DEGRADED,
+            // which let a declared gap mask a real loss. The aggregate now says
+            // DEGRADED, while the declared gap stays visible in its own
+            // dimension — the wire cannot imply full coverage either way.
+            assert_eq!(env["sensor_health"]["state"], "DEGRADED");
+            assert_eq!(
+                env["sensor_health"]["dimensions"]["operational_health"],
+                "DEGRADED"
+            );
+            assert_eq!(
+                env["sensor_health"]["dimensions"]["coverage_completeness"],
+                "PARTIALLY_UNSUPPORTED"
+            );
             assert_eq!(env["sensor_health"]["ring_loss"], "VERIFIED");
             assert!(
                 !line.contains("api_key"),
@@ -2632,6 +2558,9 @@ mod tests {
             quarantined: 0,
             spool_rewrite_failures: 0,
             spooled: 2,
+            spool_failed: 0,
+            queue_full: 0,
+            replay_failed: 0,
             dropped: 0,
             queue_depth: 0,
             pending_on_disk: 2,
@@ -2672,6 +2601,32 @@ mod tests {
             Severity::Medium
         );
 
+        // Durable records that failed to replay are HIGH, and a full-queue
+        // bypass is MEDIUM. Neither is a LOSS: the detail must say so plainly
+        // instead of folding pressure into the loss counter.
+        let replay = DeliveryStats {
+            replay_failed: 2,
+            ..base
+        };
+        let f = replay
+            .self_finding(&base)
+            .expect("replay failure is visible");
+        assert_eq!(f.severity, Severity::High);
+        assert_eq!(f.detail["replay_failed_since_last_report"], 2);
+        assert_eq!(f.detail["lost_since_last_report"], 0);
+        assert!(!f.wants_kill);
+
+        let pressure = DeliveryStats {
+            queue_full: 5,
+            ..base
+        };
+        let f = pressure
+            .self_finding(&base)
+            .expect("queue pressure is visible");
+        assert_eq!(f.severity, Severity::Medium);
+        assert_eq!(f.detail["queue_full_since_last_report"], 5);
+        assert_eq!(f.detail["lost_since_last_report"], 0);
+
         // Cumulative totals in the detail are echoed for context, but the
         // DELTA is what decides severity — repeating a lifetime total every
         // tick would keep the alarm at Critical forever.
@@ -2691,6 +2646,9 @@ mod tests {
             quarantined: 1,
             spool_rewrite_failures: 3,
             spooled: 2,
+            spool_failed: 0,
+            queue_full: 0,
+            replay_failed: 0,
             dropped: 0,
             queue_depth: 0,
             pending_on_disk: 2,
@@ -2832,9 +2790,9 @@ mod tests {
                 .unwrap();
         }
         let before = std::fs::read_to_string(&spool_path).unwrap();
-        // A directory at the rewrite temp path makes the rewrite fail before any
-        // file is replaced: the in-memory queue must not lose those rows either.
-        std::fs::create_dir(format!("{}.tmp", spool_path.display())).unwrap();
+        // Inject a writer fault: the rewrite fails before any file is replaced,
+        // so the in-memory queue must not lose those rows either.
+        spool.inject_rewrite_fault(RewriteFaultStage::TempCreate);
         assert!(spool.drop_front_indices(&[1, 3]).is_err());
         let ids: Vec<String> = spool.queued.iter().map(|r| r.event_id.clone()).collect();
         assert_eq!(ids, vec!["e0", "e1", "e2", "e3", "e4"]);
@@ -2895,7 +2853,7 @@ mod tests {
             body: br#"{"event_id":"c0"}"#.to_vec(),
         };
         batch.push(channel.clone());
-        std::fs::create_dir(format!("{}.tmp", cfg.spool_path.display())).unwrap();
+        lock(&spool).inject_rewrite_fault(RewriteFaultStage::TempCreate);
         let rejected = vec![1usize, 3]
             .into_iter()
             .map(|index| RejectedRecord {
@@ -3597,5 +3555,46 @@ mod tests {
         assert_eq!(v["enforcement_requested"], true);
         d.shutdown();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_symlinked_spool_is_refused_instead_of_overwriting_its_target() {
+        let dir = temp_dir("spool-symlink");
+        let victim = dir.join("victim.jsonl");
+        std::fs::write(&victim, b"do not touch\n").unwrap();
+        let spool_path = dir.join("bridge_spool.jsonl");
+        std::os::unix::fs::symlink(&victim, &spool_path).unwrap();
+
+        // `exists()` is true through the link, so the normal first-open path
+        // reaches the descriptor check and refuses it.
+        assert!(Spool::open(&spool_path, 1 << 20).is_err());
+        assert_eq!(std::fs::read(&victim).unwrap(), b"do not touch\n");
+    }
+
+    #[test]
+    fn a_directory_in_place_of_the_spool_is_not_opened_as_a_file() {
+        let dir = temp_dir("spool-directory");
+        let spool_path = dir.join("bridge_spool.jsonl");
+        std::fs::create_dir(&spool_path).unwrap();
+        assert!(Spool::open(&spool_path, 1 << 20).is_err());
+    }
+
+    #[test]
+    fn rewrite_never_leaves_a_predictable_temporary_file_behind() {
+        let dir = temp_dir("spool-tmp");
+        let path = dir.join("bridge_spool.jsonl");
+        let mut spool = Spool::open(&path, 1 << 20).unwrap();
+        for id in ["a", "b"] {
+            spool.append(record(id)).unwrap();
+        }
+        spool.pop_delivered_n(2);
+        spool.rewrite().unwrap();
+        let leftovers: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().contains(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "rewrite left a predictable temp file");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "");
     }
 }

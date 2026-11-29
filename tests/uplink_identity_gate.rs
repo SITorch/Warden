@@ -13,11 +13,11 @@
 //! not matter for the assertion — `.invalid` is the RFC 6761 TLD that must never
 //! resolve, and a loopback literal must not be looked up at all.
 
+use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
 
 /// Run `warden --check` on a throwaway config and return (exit code, all output).
 fn check(config: &str) -> (i32, String) {
-    let dir = std::env::temp_dir();
     let stem = format!(
         "warden-uplink-gate-{}-{}",
         std::process::id(),
@@ -25,12 +25,21 @@ fn check(config: &str) -> (i32, String) {
             .bytes()
             .fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(b as u64))
     );
-    let path = dir.join(format!("{stem}.toml"));
-    let spool = dir.join(format!("{stem}.spool.jsonl"));
+    // The trusted loader refuses a world-writable parent. `/tmp` itself is 1777,
+    // so give each case a private 0700 directory; the fixture models a real
+    // install layout instead of relaxing the loader's policy for the test.
+    let dir = std::env::temp_dir().join(&stem);
+    std::fs::create_dir_all(&dir).expect("creating the private fixture directory");
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))
+        .expect("private permissions on the fixture directory");
+    let path = dir.join("warden.toml");
+    let spool = dir.join("warden.spool.jsonl");
     // The spool is created by `--check` itself; keep it beside the throwaway config
     // so the test never touches /var/lib or a real StateDirectory.
     std::fs::write(&path, config.replace("{SPOOL}", &spool.to_string_lossy()))
         .expect("writing the throwaway config");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
+        .expect("private permissions on the throwaway config");
 
     let out = Command::new(env!("CARGO_BIN_EXE_warden"))
         .args(["--config", &path.to_string_lossy(), "--check"])
@@ -38,6 +47,7 @@ fn check(config: &str) -> (i32, String) {
         .expect("running warden --check");
     let _ = std::fs::remove_file(&path);
     let _ = std::fs::remove_file(&spool);
+    let _ = std::fs::remove_dir(&dir);
     (
         out.status.code().unwrap_or(-1),
         format!(

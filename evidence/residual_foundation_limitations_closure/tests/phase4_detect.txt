@@ -1,0 +1,204 @@
+warning: associated functions `required_unsupported`, `disabled`, and `blind` are never used
+   --> src/telemetry.rs:339:12
+    |
+286 | impl CoverageClaim {
+    | ------------------ associated functions in this implementation
+...
+339 |     pub fn required_unsupported(name: &'static str) -> Self {
+    |            ^^^^^^^^^^^^^^^^^^^^
+...
+346 |     pub fn disabled(name: &'static str) -> Self {
+    |            ^^^^^^^^
+...
+353 |     pub fn blind(name: &'static str) -> Self {
+    |            ^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `warden` (bin "warden" test) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.13s
+     Running unittests src/main.rs (target/debug/deps/warden-a9b840875448bf36)
+
+running 179 tests
+test detect::tests::a_benign_prog_type_load_is_silent_whoever_loads_it ... ok
+test detect::tests::a_benign_reader_proc_read_is_silent ... ok
+test detect::tests::a_binary_executed_from_its_installed_path_is_not_staged ... ok
+test detect::tests::a_bind_mount_of_a_watched_host_path_is_a_finding ... ok
+test detect::tests::a_borrowed_service_name_gets_no_demotion_without_the_number ... ok
+test detect::tests::a_bpf_load_by_an_allowlisted_loader_is_silent ... ok
+test detect::tests::a_bpf_load_by_an_unknown_loader_is_critical ... ok
+test detect::tests::a_cached_secret_cmdline_never_reaches_a_credential_finding ... ok
+test detect::tests::a_cached_actor_costs_one_proc_read_per_event_instead_of_four ... ok
+test detect::tests::a_configured_ignore_prefix_can_be_extended ... ok
+test detect::tests::a_contained_actor_cannot_hide_a_host_bind_behind_proc_self_fd ... ok
+test detect::tests::a_class_whose_actor_may_name_no_sender_never_gets_the_self_termination_pass ... ok
+test detect::tests::a_container_runtime_read_is_silent_but_only_by_exact_path ... ok
+test detect::tests::a_denied_destination_is_a_critical_observe_only_finding ... ok
+test detect::tests::a_fileless_shell_is_reported_as_fileless ... ok
+test detect::tests::a_forged_comm_does_not_authorize_a_bpf_load ... ok
+test detect::tests::a_forged_privilege_comm_does_not_hide_the_raise ... ok
+test detect::tests::a_forged_snap_named_unit_is_not_allowlisted_past ... ok
+test detect::tests::a_full_cache_is_bounded_rather_than_growing ... ok
+test detect::tests::a_listener_on_a_sanctioned_service_port_is_silent ... ok
+test detect::tests::a_listener_outside_the_app_cgroup_is_silent ... ok
+test detect::tests::a_live_loader_wearing_an_allowlisted_name_is_a_finding ... ok
+test detect::tests::a_load_whose_exe_could_not_be_read_falls_back_to_the_name_and_says_so ... ok
+test detect::tests::a_loopback_listener_is_silent_when_loopback_is_allowed ... ok
+test detect::tests::a_missing_tracepoint_path_still_judges_on_the_resolved_exe ... ok
+test detect::tests::a_modification_burst_from_one_actor_is_critical ... ok
+test detect::tests::a_non_bind_mount_is_judged_when_bind_only_is_off ... ok
+test detect::tests::a_non_bind_mount_of_a_watched_source_is_silent_by_default ... ok
+test detect::tests::a_non_persistence_create_produces_no_lifecycle_finding ... ok
+test detect::tests::a_nonallowlisted_module_still_fires_untainted ... ok
+test detect::tests::a_number_the_kernel_would_not_act_on_is_recorded_at_info ... ok
+test detect::tests::a_parent_reaping_its_own_child_is_not_a_takedown ... ok
+test detect::tests::a_persistence_write_fires_for_any_actor_ignoring_app_cgroup ... ok
+test detect::tests::a_pinned_privilege_exe_authorizes_a_raise_whatever_its_name ... ok
+test detect::tests::a_pinned_privilege_exe_matches_a_deleted_binary ... ok
+test detect::tests::a_pinned_reader_path_silences_a_read_whatever_it_is_called ... ok
+test detect::tests::a_process_that_aimed_a_lethal_signal_at_itself_is_not_an_attack ... ok
+test detect::tests::a_ptrace_attach_on_the_protected_pid_is_high ... ok
+test detect::tests::a_readable_exe_decides_first_and_the_kernel_inode_cannot_overrule_it ... ok
+test detect::tests::a_readable_exe_that_is_not_authorised_is_not_rescued_by_a_matching_inode ... ok
+test detect::tests::a_reader_inside_the_application_cgroup_is_the_app_poking_a_neighbour ... ok
+test detect::tests::a_real_autostart_desktop_file_still_fires ... ok
+test detect::tests::a_real_destination_still_fires_after_the_unconnected_filter ... ok
+test detect::tests::a_real_host_bind_still_fires_after_boundary_matching ... ok
+test detect::tests::a_record_with_no_transport_claim_yields_json_null_never_a_guess ... ok
+test detect::tests::a_recycled_pid_misses_because_the_key_carries_its_start_time ... ok
+test detect::tests::a_recycled_pid_taken_over_by_a_protected_process_still_fires ... ok
+test detect::tests::a_recycled_target_pid_is_not_reported_as_a_takedown ... ok
+test detect::tests::a_rejected_attempt_is_reported_without_claiming_a_commit ... ok
+test detect::tests::a_rename_into_a_ransom_extension_is_critical ... ok
+test detect::tests::a_renamed_copy_from_tmp_is_flagged_by_where_it_came_from ... ok
+test detect::tests::a_routine_rename_is_silent ... ok
+test detect::tests::a_runtime_module_load_is_critical_by_default ... ok
+test detect::tests::a_contained_actor_keeps_the_exemption_for_staging_roots ... ok
+test detect::tests::a_shadow_would_deny_access_is_a_medium_finding ... ok
+test detect::tests::a_shell_keeps_its_name_after_the_deleted_suffix_is_stripped ... ok
+test detect::tests::a_shell_named_only_by_its_path_is_still_a_shell ... ok
+test detect::tests::a_spoofed_scanner_comm_does_not_silence_a_read ... ok
+test detect::tests::a_stock_boot_module_is_silent_by_default ... ok
+test detect::tests::a_target_with_the_recorded_start_time_is_still_a_takedown ... ok
+test detect::tests::a_verified_reader_outside_the_app_cgroup_is_routine_observation ... ok
+test detect::tests::a_watched_name_fires_for_any_actor_even_outside_the_app ... ok
+test detect::tests::a_vanished_target_is_never_silenced ... ok
+test detect::tests::a_whole_dev_or_raw_device_bind_still_fires ... ok
+test detect::tests::a_write_into_a_persistence_dir_is_critical_by_default ... ok
+test detect::tests::a_zero_window_pays_the_reads_it_always_paid ... ok
+test detect::tests::allowed_port_is_silent_regardless_of_host ... ok
+test detect::tests::allowlisted_destination_is_silent ... ok
+test detect::tests::an_access_event_without_decoded_info_is_silent ... ok
+test detect::tests::an_allowlist_that_resolves_to_no_file_gives_the_kernel_inode_no_verdict ... ok
+test detect::tests::an_allowlisted_module_is_silent ... ok
+test detect::tests::an_allowlisted_mount_source_is_silent ... ok
+test detect::tests::an_allowlisted_name_but_tainted_module_still_fires ... ok
+test detect::tests::an_allowlisted_name_does_not_clear_a_load_whose_kernel_named_file_is_not_authorised ... ok
+test detect::tests::an_allowlisted_persistence_path_is_silent ... ok
+test detect::tests::an_allowlisted_runtime_is_not_reported_as_staged ... ok
+test detect::tests::an_app_listener_on_an_unexpected_port_is_a_high_backdoor_finding ... ok
+test detect::tests::an_approved_attempt_correlates_only_with_the_same_thread ... ok
+test detect::tests::an_armed_guarded_access_denial_is_a_high_finding ... ok
+test detect::tests::an_attach_from_a_verified_reader_is_high_and_never_called_observation ... ok
+test detect::tests::an_attributed_but_silent_tamper_event_is_still_counted_as_observed ... ok
+test detect::tests::an_empty_bpf_watch_prog_types_disables_the_type_gate ... ok
+test detect::tests::an_empty_loader_list_gives_the_kernel_inode_nothing_to_be_against ... ok
+test detect::tests::an_empty_mount_source_is_silent ... ok
+test detect::tests::an_empty_mount_watch_list_disables_the_verdict ... ok
+test detect::tests::an_empty_persistence_dir_list_disables_the_verdict ... ok
+test detect::tests::an_empty_prefix_list_disables_the_staging_rule ... ok
+test detect::tests::an_empty_service_path_is_silent ... ok
+test detect::tests::an_entry_record_is_an_attempt_not_a_commitment ... ok
+test detect::tests::an_exe_on_allow_loader_exes_authorizes_the_load_whatever_its_name ... ok
+test detect::tests::an_exec_always_refetches_because_the_key_cannot_see_the_swap ... ok
+test detect::tests::an_incomplete_proc_attribution_is_counted_not_silently_accepted ... ok
+test detect::tests::an_indirection_to_an_unwatched_path_stays_silent ... ok
+test detect::tests::an_innocent_name_installed_in_a_system_path_stays_silent ... ok
+test detect::tests::an_ordinary_file_create_outside_persistence_dirs_is_silent ... ok
+test detect::tests::an_outside_actor_keeps_the_sandbox_prefix_exemption ... ok
+test detect::tests::an_unconfigured_app_cgroup_demotes_no_reader ... ok
+test detect::tests::an_unconnected_socket_is_not_egress ... ok
+test detect::tests::an_unknown_actor_proc_read_surfaces_at_medium ... ok
+test detect::tests::an_unknown_module_severity_falls_back_to_critical ... ok
+test detect::tests::an_unreadable_prog_type_fails_toward_surfacing ... ok
+test detect::tests::an_unreadable_reader_identity_is_not_evidence_of_good_behaviour ... ok
+test detect::tests::an_unreadable_start_time_caches_nothing ... ok
+test detect::tests::an_unresolvable_proc_indirection_from_a_contained_actor_fires ... ok
+test detect::tests::an_unwatched_mount_source_is_silent ... ok
+test detect::tests::an_xdg_autostart_generator_leaf_is_silent ... ok
+test detect::tests::app_egress_only_silences_non_app_actors ... ok
+test detect::tests::app_files_only_silences_non_app_actors_for_extension_and_burst ... ok
+test detect::tests::app_privesc_only_silences_non_app_actors ... ok
+test detect::tests::bare_ip_allowlist_matches_any_port ... ok
+test detect::tests::boundary_matching_rejects_sibling_directories ... ok
+test detect::tests::bpf_severity_is_configurable_and_falls_back_to_critical ... ok
+test detect::tests::capability_gain_can_be_disabled_while_root_still_fires ... ok
+test detect::tests::capability_gain_without_root_is_high ... ok
+test detect::tests::credential_state_finding_is_committed_report_only_and_metadata_only ... ok
+test detect::tests::deny_rules_override_an_allowlisted_port_but_not_an_unspecified_address ... ok
+test detect::tests::disabling_app_egress_only_flags_any_actor ... ok
+test detect::tests::disabling_app_privesc_only_flags_any_actor ... ok
+test detect::tests::every_implant_capable_prog_type_by_an_unknown_loader_fires ... ok
+test detect::tests::every_judged_finding_inherits_the_kernels_event_timestamp ... ok
+test detect::tests::executing_a_registered_artifact_advances_the_chain ... ok
+test detect::tests::expected_privilege_daemons_are_silent ... ok
+test detect::tests::has_path_prefix_respects_component_boundaries ... ok
+test detect::tests::loopback_egress_is_silent_by_default ... ok
+test detect::tests::loopback_is_recognised_across_the_whole_block ... ok
+test detect::tests::module_severity_ceiling_is_configurable ... ok
+test detect::tests::mount_allow_actor_exes_is_configurable_and_boundary_safe ... ok
+test detect::tests::mount_raw_disk_and_socket_fire_even_for_allowlisted_exe ... ok
+test detect::tests::mount_suppression_rejects_spoofed_comm ... ok
+test detect::tests::name_and_executable_agreement_is_a_truth_table ... ok
+test detect::tests::network_intel_is_drained_from_the_existing_judge_path ... ok
+test detect::tests::new_network_implant_prog_types_fire_for_unknown_loader ... ok
+test detect::tests::no_app_cgroup_keeps_the_new_credential_stream_quiet ... ok
+test detect::tests::non_shell_exec_in_the_app_cgroup_is_silent ... ok
+test detect::tests::only_a_loader_the_kernel_says_is_gone_is_carried_by_its_name ... ok
+test detect::tests::only_the_freeze_and_resume_numbers_are_inert ... ok
+test detect::tests::other_watched_binds_are_unaffected_by_the_pseudo_device_allowlist ... ok
+test detect::tests::persistence_match_requires_component_boundary ... ok
+test detect::tests::persistence_match_requires_the_component_to_end_where_the_pattern_does ... ok
+test detect::tests::phase4_a_regular_beacon_produces_one_confidence_bearing_no_kill_finding ... ok
+test detect::tests::phase4_ring_loss_weakens_the_finding_confidence ... ok
+test detect::tests::pid_zero_names_no_task_and_is_never_called_init ... ok
+test detect::tests::plain_shell_with_no_app_cgroup_is_silent ... ok
+test detect::tests::prefix_matching_stops_at_the_directory_boundary ... ok
+test detect::tests::sandbox_construction_bind_mounts_are_silent ... ok
+test detect::tests::sensitive_file_observation_is_not_a_denial ... ok
+test detect::tests::a_zero_burst_threshold_disables_the_burst_rule ... ok
+test detect::tests::shell_inside_the_app_cgroup_is_flagged_high ... ok
+test detect::tests::splits_ipv4_and_ipv6_destinations ... ok
+test detect::tests::service_severity_is_configurable_and_falls_back_to_critical ... ok
+test detect::tests::the_allowlist_is_never_matched_against_comm ... ok
+test detect::tests::stale_ops_age_out_of_the_burst_window ... ok
+test detect::tests::the_consolidated_drain_matches_the_three_existing_branches ... ok
+test detect::tests::the_delivery_class_names_the_call_without_softening_an_outside_attack ... ok
+test detect::tests::the_docker_socket_bind_is_a_finding ... ok
+test detect::tests::the_egress_finding_carries_the_transport_the_kernel_reported ... ok
+test detect::tests::the_exe_allowlist_suppresses_only_the_path_it_names ... ok
+test detect::tests::the_file_the_kernel_named_authorises_a_load_whose_loader_is_already_gone ... ok
+test detect::tests::the_guardian_reading_its_own_protected_pids_is_silent ... ok
+test detect::tests::the_lifecycle_finding_is_distinct_from_the_artifact_create_finding ... ok
+test detect::tests::the_burst_map_forgets_actors_whose_ops_have_all_aged_out ... ok
+test detect::tests::the_privatedevices_pseudo_device_binds_are_silent ... ok
+test detect::tests::the_pseudo_device_allowlist_is_case_insensitive ... ok
+test detect::tests::the_pseudo_device_allowlist_is_exact_not_a_prefix ... ok
+test detect::tests::the_reload_pass_applies_only_to_the_target_whose_handlers_we_can_state ... ok
+test detect::tests::the_resolved_exe_catches_a_shell_hiding_behind_an_innocent_name ... ok
+test detect::tests::the_resolved_path_outranks_comm_in_the_reported_identity ... ok
+test detect::tests::the_responders_arm_list_is_exactly_the_five_numbers_it_has_always_been ... ok
+test detect::tests::the_service_manager_tearing_down_its_unit_is_not_a_takedown ... ok
+test detect::tests::the_staging_rule_never_arms_the_responder_even_when_kills_are_enabled ... ok
+test detect::tests::the_staging_rule_stays_quiet_without_an_app_cgroup ... ok
+test detect::tests::the_verdict_keys_travel_flat_and_bounded ... ok
+test detect::tests::the_window_ages_an_entry_out_instead_of_keeping_it_forever ... ok
+test detect::tests::uid_to_root_inside_the_app_is_critical ... ok
+test detect::tests::uid_zero_in_another_user_namespace_is_not_labelled_host_root ... ok
+test detect::tests::unlisted_egress_from_the_app_is_flagged_high ... ok
+test detect::tests::verdict_and_dial_are_correlated_by_the_detector_not_by_a_second_engine ... ok
+test detect::tests::watch_overlaps_source_matches_both_directions ... ok
+test detect::tests::the_pid_table_answers_alive_and_gone_without_proc ... ok
+
+test result: ok. 179 passed; 0 failed; 0 ignored; 0 measured; 561 filtered out; finished in 0.67s
+

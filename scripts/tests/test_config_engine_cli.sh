@@ -7,6 +7,9 @@ BIN="${1:-$(cd "$(dirname "$0")/../.." && pwd)/target/debug/warden}"
 [[ -x "$BIN" ]] || { echo "missing warden binary: $BIN" >&2; exit 1; }
 WORK="$(mktemp -d /tmp/warden-m16-config-cli.XXXXXXXX)"
 trap 'rm -rf "$WORK"' EXIT
+# The trusted config loader refuses group/world-writable files. Fixtures are
+# throwaway private files, so create them 0600 rather than relaxing the policy.
+umask 077
 
 "$BIN" --profile-list --config-json >"$WORK/profiles.json"
 grep -q '"schema": "warden.profile-catalog.v1"' "$WORK/profiles.json"

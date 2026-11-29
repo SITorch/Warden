@@ -1,0 +1,54 @@
+   Compiling warden v0.1.0 (/home/anonymous/Desktop/Project/Warden)
+warning: associated functions `required_unsupported`, `disabled`, and `blind` are never used
+   --> src/telemetry.rs:339:12
+    |
+286 | impl CoverageClaim {
+    | ------------------ associated functions in this implementation
+...
+339 |     pub fn required_unsupported(name: &'static str) -> Self {
+    |            ^^^^^^^^^^^^^^^^^^^^
+...
+346 |     pub fn disabled(name: &'static str) -> Self {
+    |            ^^^^^^^^
+...
+353 |     pub fn blind(name: &'static str) -> Self {
+    |            ^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `warden` (bin "warden" test) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4.53s
+     Running unittests src/main.rs (target/debug/deps/warden-a9b840875448bf36)
+
+running 28 tests
+test deliver::tests::a_batch_request_carries_every_envelope_in_order ... ok
+test deliver::tests::a_directory_in_place_of_the_spool_is_not_opened_as_a_file ... ok
+test deliver::tests::a_full_spool_of_already_delivered_records_still_accepts_a_new_one ... ok
+test deliver::tests::a_burst_larger_than_the_queue_is_spooled_without_loss_or_duplication ... ok
+test deliver::tests::a_named_400_dead_letters_only_the_bad_finding_and_delivers_the_rest ... ok
+test deliver::tests::a_recovered_collector_gets_the_backlog_once_in_order ... ok
+test deliver::tests::a_restart_delivers_the_recovered_spool_in_produced_order ... ok
+test deliver::tests::a_single_record_is_not_wrapped_in_a_batch ... ok
+test deliver::tests::a_spool_line_is_a_record_only_if_its_id_and_bytes_are_intact ... ok
+test deliver::tests::a_permanent_rejection_is_not_retried ... ok
+test deliver::tests::a_symlinked_spool_is_refused_instead_of_overwriting_its_target ... ok
+test deliver::tests::a_torn_line_from_a_crash_is_skipped_not_delivered ... ok
+test deliver::tests::a_spooled_record_keeps_its_verdict_through_the_outage ... ok
+test deliver::tests::an_over_long_host_cannot_push_the_id_past_sentinel_s_column ... ok
+test deliver::tests::an_unreachable_endpoint_spools_durably_and_survives_a_restart ... ok
+test deliver::tests::compaction_reclaims_the_file_and_never_loses_an_undelivered_record ... ok
+test deliver::tests::compaction_waits_until_most_of_the_file_is_dead ... ok
+test deliver::tests::drop_front_indices_removes_only_the_named_spool_rows ... ok
+test deliver::tests::event_ids_do_not_repeat_within_a_process ... ok
+test deliver::tests::recovery_keeps_every_whole_line_that_sits_around_arbitrary_garbage ... ok
+test deliver::tests::replay_moves_dead_letters_back_to_the_spool_and_archives_the_file ... ok
+test deliver::tests::rewrite_never_leaves_a_predictable_temporary_file_behind ... ok
+test deliver::tests::self_findings_report_only_a_change_and_never_ask_for_a_kill ... ok
+test deliver::tests::spooled_envelopes_carry_the_live_health_and_never_the_api_key ... ok
+test deliver::tests::a_transient_failure_is_buffered_and_retried_rather_than_dropped ... ok
+test deliver::tests::the_spool_is_readable_only_by_its_owner ... ok
+test deliver::tests::the_spool_survives_a_full_cap_by_refusing_the_newest_and_saying_so ... ok
+test deliver::tests::the_delivered_record_says_what_the_responder_did ... ok
+
+test result: ok. 28 passed; 0 failed; 0 ignored; 0 measured; 712 filtered out; finished in 0.96s
+

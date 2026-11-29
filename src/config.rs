@@ -76,9 +76,20 @@ pub struct Config {
     #[serde(default)]
     pub c2_rules: C2Rules,
 
-    /// credential-based detection (T5 privilege escalation).
+    /// credential-based detection (T5 privilege escalation). The legacy raise
+    /// judge and its responder gate are deliberately unchanged here.
     #[serde(default)]
     pub cred_rules: CredRules,
+
+    /// Append-only credential STATE and set*id ATTEMPT telemetry, with bounded
+    /// correlation. Report-only: no responder is consulted from this section.
+    #[serde(default)]
+    pub credential_detection: CredentialDetection,
+
+    /// Metadata-only sensitive-file observation. These policies add NO denial
+    /// and never read file contents.
+    #[serde(default)]
+    pub sensitive_files: SensitiveFiles,
 
     /// ptrace-of-protected-pid detection (T7/T8 inspect / inject).
     #[serde(default)]
@@ -712,6 +723,141 @@ impl Default for CredRules {
     }
 }
 
+/// Report-only credential-transition telemetry. Every setting here is a
+/// detection/observability decision; none can kill, deny, or change credentials.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CredentialDetection {
+    /// Master switch for the two append-only kinds and their judges. Off writes
+    /// zero to both kernel emit gates; the legacy `WARDEN_CREDS` path stays as it
+    /// was. Default on because this section is observation only.
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+
+    /// Emit verified before/after credential snapshots from `commit_creds` for
+    /// EVERY tracked change, including drops and saved-ID-only changes.
+    #[serde(default = "default_true")]
+    pub state_emit: bool,
+
+    /// Emit set*id LSM entry/result attempts from the six optional probes.
+    #[serde(default = "default_true")]
+    pub attempt_emit: bool,
+
+    /// Scope the new judges to the application cgroup, mirroring
+    /// `cred_rules.app_privesc_only`. Unlike that legacy rule, "no app cgroup
+    /// configured" still yields no finding rather than judging every login.
+    #[serde(default = "default_true")]
+    pub app_only: bool,
+
+    /// How long an attempt RESULT may precede a committed STATE and still be
+    /// reported as correlated on the state finding. Correlation uses the kernel
+    /// thread id carried in both records; it never infers a thread from a pid.
+    #[serde(default = "default_attempt_correlation_window_secs")]
+    pub attempt_correlation_window_secs: u64,
+
+    /// Bound on the number of `(pid, thread id)` attempt keys retained. The
+    /// oldest key is evicted once this is reached, so a churning host cannot
+    /// grow the detector without bound.
+    #[serde(default = "default_attempt_max_threads")]
+    pub attempt_max_threads: usize,
+
+    /// Capability names treated as high-risk when newly granted. Unknown names
+    /// are rejected by `validate`, not silently ignored: a typo here would make
+    /// the risk column read clean when it should be loud.
+    #[serde(default = "default_sensitive_capabilities")]
+    pub sensitive_capabilities: Vec<String>,
+
+    /// Stat the executed binary (mode bits + presence of the `security.capability`
+    /// xattr) when judging a credential transition. Only booleans are reported;
+    /// no file bytes, xattr values, hashes or key material are read or shipped.
+    #[serde(default = "default_true")]
+    pub executable_context: bool,
+
+    /// Do not silence routine `sudo`/`su`/`sshd` transitions: tag them as
+    /// expected plumbing and report at lower severity. The legacy judge keeps
+    /// suppressing them; this is the audit stream that makes "sudo outside a
+    /// maintenance window" visible without changing that behaviour.
+    #[serde(default = "default_true")]
+    pub report_expected_plumbing: bool,
+}
+
+impl Default for CredentialDetection {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            state_emit: true,
+            attempt_emit: true,
+            app_only: true,
+            attempt_correlation_window_secs: default_attempt_correlation_window_secs(),
+            attempt_max_threads: default_attempt_max_threads(),
+            sensitive_capabilities: default_sensitive_capabilities(),
+            executable_context: true,
+            report_expected_plumbing: true,
+        }
+    }
+}
+
+fn default_attempt_correlation_window_secs() -> u64 {
+    5
+}
+
+fn default_attempt_max_threads() -> usize {
+    4096
+}
+
+fn default_sensitive_capabilities() -> Vec<String> {
+    [
+        "CAP_CHOWN",
+        "CAP_DAC_OVERRIDE",
+        "CAP_DAC_READ_SEARCH",
+        "CAP_FOWNER",
+        "CAP_SETGID",
+        "CAP_SETUID",
+        "CAP_SYS_MODULE",
+        "CAP_SYS_RAWIO",
+        "CAP_SYS_PTRACE",
+        "CAP_SYS_ADMIN",
+        "CAP_SETFCAP",
+        "CAP_SYSLOG",
+        "CAP_PERFMON",
+        "CAP_BPF",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect()
+}
+
+/// A file whose accesses are OBSERVED for credential-recon detection. These
+/// entries are resolved to `(dev, ino)` and installed in the same kernel map as
+/// guarded files, but with `deny_intents = 0` always: no actor, not even root,
+/// can be denied by a sensitive-file rule. Only metadata is emitted.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SensitiveFile {
+    /// Absolute path to classify. Re-resolved on every refresh tick like a
+    /// guarded file, so a rewritten secret file does not leave the old inode
+    /// watched while the new one is invisible.
+    pub path: String,
+    /// Access intents to observe: "read", "write", "exec". Unknown words are
+    /// refused by `validate`, not silently dropped.
+    #[serde(default = "default_sensitive_intents")]
+    pub intents: Vec<String>,
+    /// Operator label for the finding, e.g. "password database". Never a path
+    /// guess from file contents; the kernel supplies only (dev, ino).
+    #[serde(default)]
+    pub label: String,
+}
+
+fn default_sensitive_intents() -> Vec<String> {
+    vec!["read".into(), "write".into()]
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SensitiveFiles {
+    /// Empty by default: observation has a cost on the open/mmap/setattr hot
+    /// path, so the operator names the files worth watching.
+    #[serde(default)]
+    pub files: Vec<SensitiveFile>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PtraceRules {
     /// Actor comms whose ptrace of the protected process is routine /proc
@@ -1336,6 +1482,24 @@ pub const WARDEN_INTENT_WRITE: u32 = 0x2;
 pub const WARDEN_INTENT_EXEC: u32 = 0x4;
 /// warden_guard_policy.flags bit — mirror of WARDEN_GUARD_ALLOW_ROOT in warden.h.
 pub const WARDEN_GUARD_ALLOW_ROOT: u32 = 0x1;
+
+impl SensitiveFile {
+    /// The `intents` string list turned into the kernel's WARDEN_INTENT_* mask.
+    /// Strict validation runs before this, so an unknown word cannot be here;
+    /// still fail closed to zero rather than invent an intent.
+    pub fn intent_mask(&self) -> u32 {
+        let mut m = 0u32;
+        for word in &self.intents {
+            match word.trim().to_ascii_lowercase().as_str() {
+                "read" | "r" => m |= WARDEN_INTENT_READ,
+                "write" | "w" => m |= WARDEN_INTENT_WRITE,
+                "exec" | "x" | "execute" => m |= WARDEN_INTENT_EXEC,
+                _ => {}
+            }
+        }
+        m
+    }
+}
 
 impl GuardedFile {
     /// The `deny` string list turned into the kernel's WARDEN_INTENT_* mask.
@@ -2300,8 +2464,15 @@ fn diff_unread(written: &toml::Value, read: &toml::Value, path: &str, out: &mut 
 
 impl Config {
     pub fn load(path: &Path) -> anyhow::Result<Self> {
-        let text = std::fs::read_to_string(path)
-            .map_err(|e| anyhow::anyhow!("reading config {}: {e}", path.display()))?;
+        // The daemon's real loading path must apply the same descriptor-aware
+        // integrity checks as the management/code-engine path. A path lookup
+        // followed by `read_to_string` let a final-component symlink or a
+        // group-writable file silently become policy; `read_trusted_text`
+        // resolves the parent once, opens with O_NOFOLLOW/openat2, and checks
+        // the *opened* inode's type, owner and mode.
+        let text =
+            crate::secure_fs::read_trusted_text(path, crate::secure_fs::TrustPolicy::config())
+                .map_err(|e| anyhow::anyhow!("reading config {}: {e:#}", path.display()))?;
         let cfg: Config = toml::from_str(&text)
             .map_err(|e| anyhow::anyhow!("parsing config {}: {e}", path.display()))?;
         cfg.validate()
@@ -2354,6 +2525,59 @@ impl Config {
                      allow_root = true if root really is the authorised toucher.",
                     g.path
                 );
+            }
+        }
+
+        // Credential telemetry is report-only, but a misspelled capability name
+        // would make the risk column read clean while the operator believed it
+        // was armed. Reject the document instead of guessing a bit position.
+        if self.credential_detection.enabled {
+            for (index, name) in self
+                .credential_detection
+                .sensitive_capabilities
+                .iter()
+                .enumerate()
+            {
+                if crate::events::cap_bit(name).is_none() {
+                    anyhow::bail!(
+                        "credential_detection.sensitive_capabilities[{index}] ({name:?}) is not a \
+                         known Linux capability. Use a CAP_* name such as CAP_SYS_ADMIN, or \
+                         remove the entry; an unknown name would silently lower the risk score."
+                    );
+                }
+            }
+        }
+
+        // A sensitive-file rule must name a real absolute path and at least one
+        // valid intent. The kernel map has no permission to read file contents:
+        // only the mask and the (dev, ino) identity are ever sent to BPF.
+        for (index, s) in self.sensitive_files.files.iter().enumerate() {
+            if s.path.trim().is_empty() || !s.path.starts_with('/') || s.path == "/" {
+                anyhow::bail!(
+                    "sensitive_files.files[{index}].path ({:?}) is not an absolute file path: \
+                     it is stat()ed to a (dev, ino) key, so '/' or a relative path cannot name a \
+                     usable sensitive file.",
+                    s.path
+                );
+            }
+            if s.intents.is_empty() {
+                anyhow::bail!(
+                    "sensitive_files.files[{index}].intents is empty: the rule would install a \
+                     zero observation mask and watch nothing while reading as configured."
+                );
+            }
+            for (word_index, word) in s.intents.iter().enumerate() {
+                let intent = word.trim().to_ascii_lowercase();
+                if !matches!(
+                    intent.as_str(),
+                    "read" | "r" | "write" | "w" | "exec" | "x" | "execute"
+                ) {
+                    anyhow::bail!(
+                        "sensitive_files.files[{index}].intents[{word_index}] ({word:?}) is not a \
+                         known access intent. Use read, write or exec; unknown words are refused \
+                         rather than silently widening or narrowing observation."
+                    );
+                }
             }
         }
 
@@ -2729,6 +2953,8 @@ impl Config {
             network_rules: NetworkRules::default(),
             c2_rules: C2Rules::default(),
             cred_rules: CredRules::default(),
+            credential_detection: CredentialDetection::default(),
+            sensitive_files: SensitiveFiles::default(),
             ptrace_rules: PtraceRules::default(),
             module_rules: ModuleRules::default(),
             file_rules: FileRules::default(),
@@ -2862,6 +3088,94 @@ authorized_uid = 991
         assert_eq!(g.authorized_uid, 991);
         assert_eq!(g.deny_mask(), WARDEN_INTENT_READ | WARDEN_INTENT_WRITE);
         assert_eq!(g.flags(), 0); // allow_root off → no ALLOW_ROOT bit
+    }
+
+    #[test]
+    fn credential_detection_and_sensitive_files_default_to_safe_report_only_values() {
+        // A config that omits both new tables must still get the audit stream on
+        // (it cannot kill or deny) and NO sensitive paths (observation has a cost
+        // and a default must not invent secrets worth watching).
+        let cfg: Config = toml::from_str("mode = \"observe\"\n").unwrap();
+        assert!(cfg.credential_detection.enabled);
+        assert!(cfg.credential_detection.state_emit);
+        assert!(cfg.credential_detection.attempt_emit);
+        assert!(cfg.credential_detection.app_only);
+        assert!(cfg.credential_detection.executable_context);
+        assert!(cfg.credential_detection.report_expected_plumbing);
+        assert!(!cfg.credential_detection.sensitive_capabilities.is_empty());
+        assert!(cfg.sensitive_files.files.is_empty());
+        cfg.validate().unwrap();
+    }
+
+    #[test]
+    fn unknown_capability_names_are_refused_only_when_the_audit_is_enabled() {
+        let make = |enabled: bool| {
+            format!(
+                "mode = \"observe\"\n[credential_detection]\nenabled = {enabled}\n\
+                 sensitive_capabilities = [\"CAP_SYS_ADMIN\", \"CAP_NOT_A_CAP\"]\n"
+            )
+        };
+        let err = toml::from_str::<Config>(&make(true))
+            .unwrap()
+            .validate()
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("sensitive_capabilities[1]"), "{err}");
+        assert!(err.contains("CAP_NOT_A_CAP"), "{err}");
+
+        // When the whole stream is off, a stale name cannot lower any risk score,
+        // so the document is accepted rather than blocking an otherwise valid policy.
+        toml::from_str::<Config>(&make(false))
+            .unwrap()
+            .validate()
+            .unwrap();
+    }
+
+    #[test]
+    fn sensitive_files_require_an_absolute_path_and_a_real_intent() {
+        for body in [
+            "[sensitive_files]\nfiles = []\n",
+            "[[sensitive_files.files]]\npath = \"/etc/shadow\"\nintents = [\"read\", \"w\", \"execute\"]\nlabel = \"password database\"\n",
+        ] {
+            toml::from_str::<Config>(&format!("mode = \"observe\"\n{body}"))
+                .unwrap()
+                .validate()
+                .unwrap();
+        }
+        let good: Config = toml::from_str(
+            "mode = \"observe\"\n[[sensitive_files.files]]\npath = \"/etc/shadow\"\nintents = [\"read\", \"w\"]\n",
+        )
+        .unwrap();
+        assert_eq!(
+            good.sensitive_files.files[0].intent_mask(),
+            WARDEN_INTENT_READ | WARDEN_INTENT_WRITE
+        );
+
+        for (body, fragment) in [
+            (
+                "[[sensitive_files.files]]\npath = \"relative\"\nintents = [\"read\"]\n",
+                "files[0].path",
+            ),
+            (
+                "[[sensitive_files.files]]\npath = \"/\"\nintents = [\"read\"]\n",
+                "files[0].path",
+            ),
+            (
+                "[[sensitive_files.files]]\npath = \"/etc/shadow\"\nintents = []\n",
+                "files[0].intents is empty",
+            ),
+            (
+                "[[sensitive_files.files]]\npath = \"/etc/shadow\"\nintents = [\"delete\"]\n",
+                "files[0].intents[0]",
+            ),
+        ] {
+            let err = toml::from_str::<Config>(&format!("mode = \"observe\"\n{body}"))
+                .unwrap()
+                .validate()
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains(fragment), "{err}");
+        }
     }
 
     #[test]
@@ -4055,6 +4369,9 @@ deny = ["read", "write", "exec"]
             "[respond]\nkill_reverse_shell = false\nspool_path = \"/tmp/moved.jsonl\"\n",
         )
         .expect("write the test's own config");
+        // A trusted policy file must not be group-writable; this fixture still
+        // tests the unread-key audit, not permissive file handling.
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
         let cfg = Config::load(&path).expect("an unread key must not refuse the config");
         assert_eq!(cfg.unread_keys, vec!["respond.spool_path".to_string()]);
         let _ = std::fs::remove_dir_all(&dir);
@@ -4314,6 +4631,78 @@ deny = ["read", "write", "exec"]
         assert!(line.contains("MUTUAL TLS"), "{line}");
         assert!(!line.contains("SENTINEL_TEST_CREDENTIAL"), "{line}");
         assert!(!line.contains("key.pem"), "{line}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn io_test_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "warden-config-io-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        dir
+    }
+
+    #[test]
+    fn config_load_rejects_a_final_component_symlink() {
+        let dir = io_test_dir("symlink");
+        let real = dir.join("real.toml");
+        std::fs::write(&real, toml::to_string(&Config::safe_default()).unwrap()).unwrap();
+        let link = dir.join("warden.toml");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        assert!(Config::load(&link).is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn config_load_rejects_group_writable_policy() {
+        let dir = io_test_dir("mode");
+        let path = dir.join("warden.toml");
+        std::fs::write(&path, toml::to_string(&Config::safe_default()).unwrap()).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o664)).unwrap();
+        assert!(Config::load(&path).is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_legitimate_atomic_reload_remains_loadable() {
+        let dir = io_test_dir("reload");
+        let path = dir.join("warden.toml");
+        crate::secure_fs::atomic_write(
+            &path,
+            toml::to_string(&Config::safe_default()).unwrap().as_bytes(),
+            0o600,
+            crate::secure_fs::TrustPolicy::config(),
+        )
+        .unwrap();
+        assert!(Config::load(&path).is_ok());
+        let mut changed = Config::safe_default();
+        changed.runtime.enrich_cache_ms += 1;
+        crate::secure_fs::atomic_write(
+            &path,
+            toml::to_string(&changed).unwrap().as_bytes(),
+            0o600,
+            crate::secure_fs::TrustPolicy::config(),
+        )
+        .unwrap();
+        let loaded = Config::load(&path).unwrap();
+        assert_eq!(
+            loaded.runtime.enrich_cache_ms,
+            changed.runtime.enrich_cache_ms
+        );
+        assert_eq!(
+            std::fs::read_dir(&dir)
+                .unwrap()
+                .filter(Result::is_ok)
+                .count(),
+            1,
+            "no temporary update file should survive a legitimate reload"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 }

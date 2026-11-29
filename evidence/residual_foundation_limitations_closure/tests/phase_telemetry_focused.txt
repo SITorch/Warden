@@ -1,0 +1,46 @@
+warning: associated functions `required_unsupported`, `disabled`, and `blind` are never used
+   --> src/telemetry.rs:339:12
+    |
+286 | impl CoverageClaim {
+    | ------------------ associated functions in this implementation
+...
+339 |     pub fn required_unsupported(name: &'static str) -> Self {
+    |            ^^^^^^^^^^^^^^^^^^^^
+...
+346 |     pub fn disabled(name: &'static str) -> Self {
+    |            ^^^^^^^^
+...
+353 |     pub fn blind(name: &'static str) -> Self {
+    |            ^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `warden` (bin "warden" test) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.08s
+     Running unittests src/main.rs (target/debug/deps/warden-a9b840875448bf36)
+
+running 21 tests
+test telemetry::tests::a_degraded_sensor_and_a_declared_gap_are_both_visible ... ok
+test telemetry::tests::a_declared_blind_spot_is_partially_blind_even_with_clean_counters ... ok
+test telemetry::tests::a_required_unmeasured_sensor_reduces_coverage_to_blind ... ok
+test telemetry::tests::a_partially_measured_pipeline_never_invents_zeroes ... ok
+test telemetry::tests::all_clean_readable_claims_are_healthy ... ok
+test telemetry::tests::an_empty_check_is_unknown_not_healthy ... ok
+test telemetry::tests::an_expired_maintenance_window_is_reported_expired ... ok
+test telemetry::tests::an_unreadable_counter_never_becomes_healthy ... ok
+test telemetry::tests::cap_less_report_is_never_healthy ... ok
+test telemetry::tests::degraded_and_critical_claims_escalate ... ok
+test telemetry::tests::every_measured_pipeline_stage_is_counted_and_missing_stages_stay_none ... ok
+test telemetry::tests::live_report_with_a_deaf_loss_counter_is_critical ... ok
+test telemetry::tests::credential_coverage_gaps_are_named_and_published_in_both_views ... ok
+test telemetry::tests::observed_ring_loss_computes_a_rate_and_flags_degradation ... ok
+test telemetry::tests::phase5_sensor_health_is_unknown_until_measured_and_never_carries_a_secret ... ok
+test telemetry::tests::network_intelligence_limits_are_named_and_published_in_both_views ... ok
+test telemetry::tests::real_sensor_claims_join_the_same_reduction_as_the_counters ... ok
+test telemetry::tests::sensor_health_carries_dimensions_but_no_secret ... ok
+test telemetry::tests::ring_loss_finding_is_a_no_kill_self_signal_without_secrets ... ok
+test telemetry::tests::unknown_ring_loss_has_no_numbers_and_no_rate ... ok
+test telemetry::tests::with_claim_overrides_keeps_maintenance_and_updates_every_dimension ... ok
+
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 727 filtered out; finished in 0.00s
+
