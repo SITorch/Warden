@@ -1,0 +1,41 @@
+$ CARGO_TARGET_DIR=$CARGO_TARGET_DIR cargo test --offline --locked --bin warden persistence
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.30s
+     Running unittests src/main.rs ($CARGO_TARGET_DIR/debug/deps/warden-a9b840875448bf36)
+
+running 31 tests
+test detect::tests::a_non_persistence_create_produces_no_lifecycle_finding ... ok
+test detect::tests::a_measured_persistence_chain_carries_its_anchor_into_the_finding ... ok
+test detect::tests::a_persistence_write_fires_for_any_actor_ignoring_app_cgroup ... ok
+test detect::tests::an_allowlisted_persistence_path_is_silent ... ok
+test detect::tests::a_write_into_a_persistence_dir_is_critical_by_default ... ok
+test detect::tests::an_empty_persistence_dir_list_disables_the_verdict ... ok
+test detect::tests::an_ordinary_file_create_outside_persistence_dirs_is_silent ... ok
+test detect::tests::an_unresolved_persistence_chain_never_invents_an_anchor ... ok
+test detect::tests::persistence_lifecycle_reaches_network_intel_with_a_measured_identity ... ok
+test detect::tests::persistence_match_requires_component_boundary ... ok
+test detect::tests::persistence_match_requires_the_component_to_end_where_the_pattern_does ... ok
+test network_intel::tests::persistence_execution_then_dial_is_a_lifecycle_cross_domain_marker ... ok
+test persistence::tests::a_path_ladder_suffix_is_marked_as_truncated ... ok
+test persistence::tests::a_recycled_pid_after_artifact_expiry_does_not_inherit_evidence ... ok
+test persistence::tests::a_recycled_pid_creates_a_new_actor_identity_not_an_inherited_one ... ok
+test persistence::tests::a_unit_is_created_then_wired_then_activated_then_executed ... ok
+test persistence::tests::an_ambiguous_leaf_is_not_attributed ... ok
+test persistence::tests::an_unrelated_exec_does_not_advance_the_chain ... ok
+test persistence::tests::classifier_recognizes_specific_load_paths_but_not_ordinary_files ... ok
+test persistence::tests::cross_event_attribution_is_measured_only_with_one_known_anchor ... ok
+test persistence::tests::evidence_identity_round_trips_and_old_records_default_to_unresolved ... ok
+test persistence::tests::expired_artifacts_are_pruned_before_new_observations ... ok
+test persistence::tests::mixed_or_missing_anchors_are_never_promoted_to_a_number ... ok
+test persistence::tests::one_measured_anchor_is_safe_to_share_with_the_finding ... ok
+test persistence::tests::package_provenance_downgrades_only_low_sensitivity_packaged_paths ... ok
+test persistence::tests::repeated_same_measured_identity_is_one_actor_but_each_evidence_is_kept ... ok
+test persistence::tests::serialized_findings_carry_metadata_only ... ok
+test persistence::tests::the_actor_relation_never_joins_unknown_to_measured ... ok
+test persistence::tests::two_distinct_measured_actors_are_never_merged_even_with_unknown_between ... ok
+test persistence::tests::unknown_then_measured_then_unknown_are_three_separate_actors ... ok
+test persistence::tests::artifacts_and_pending_findings_are_bounded_and_loss_is_reported ... ok
+
+test result: ok. 31 passed; 0 failed; 0 ignored; 0 measured; 758 filtered out; finished in 0.12s
+
+EXIT=0

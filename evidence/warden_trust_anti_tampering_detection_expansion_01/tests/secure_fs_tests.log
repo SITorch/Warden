@@ -1,0 +1,27 @@
+$ CARGO_TARGET_DIR=$CARGO_TARGET_DIR cargo test --offline --locked --bin warden secure_fs
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.19s
+     Running unittests src/main.rs ($CARGO_TARGET_DIR/debug/deps/warden-a9b840875448bf36)
+
+running 17 tests
+test secure_fs::tests::a_directory_sync_failure_after_rename_is_published_but_unconfirmed ... ok
+test secure_fs::tests::a_directory_sync_failure_is_not_silently_published_as_durable ... ok
+test secure_fs::tests::a_loose_inherited_dead_letter_is_tightened_through_the_opened_inode ... ok
+test secure_fs::tests::a_final_component_symlink_is_rejected_for_reads ... ok
+test secure_fs::tests::a_missing_parent_component_is_not_reported_as_a_symlink ... ok
+test secure_fs::tests::a_symlinked_parent_directory_is_refused_by_the_secure_walk ... ok
+test secure_fs::tests::archive_rename_never_overwrites_an_existing_inode ... ok
+test secure_fs::tests::atomic_write_is_exclusive_crash_safe_and_rejects_symlinks ... ok
+test secure_fs::tests::audit_policy_reports_a_loose_mode_but_never_follows_a_final_symlink ... ok
+test secure_fs::tests::descriptor_relative_append_creates_a_private_file_in_the_held_directory ... ok
+test secure_fs::tests::concurrent_writers_leave_one_complete_file ... ok
+test secure_fs::tests::read_in_refuses_a_final_component_symlink ... ok
+test secure_fs::tests::stat_errors_are_not_confused_with_confirmed_absence ... ok
+test secure_fs::tests::pre_write_failures_are_not_published_and_leave_no_temp ... ok
+test secure_fs::tests::temporary_name_collision_never_unlinks_an_unrelated_inode ... ok
+test secure_fs::tests::unsafe_modes_and_wrong_types_are_rejected ... ok
+test secure_fs::tests::symlink_and_fifo_replacement_targets_are_rejected_before_any_temp_file ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 772 filtered out; finished in 0.01s
+
+EXIT=0

@@ -1,0 +1,116 @@
+$ $CARGO_TARGET_DIR/debug/warden --health --json
+
+{
+  "claims": [
+    {
+      "claim": "build",
+      "detail": "warden 0.1.0, eBPF object 1322264 bytes (fnv-1a fafa3da70f8a08c8), this command runs from \"$CARGO_TARGET_DIR/debug/warden\". VERIFIED of the binary printing this line only: it names the object COMPILED INTO IT, not the one a running agent loaded — that claim is `cannot see/attached programs` below.",
+      "status": "VERIFIED"
+    },
+    {
+      "claim": "process",
+      "detail": "no entry in /proc is named \"warden\" except this command (pid 140917). ABSENT means \"among the entries /proc shows THIS user\": a /proc mounted with `hidepid=` hides other users' directories from the listing itself, and a unit whose ExecStart runs this binary under another name is invisible here too, so this line is never proof that nothing is running. Nothing is loaded, nothing is judged; 0 other same-named process(es) on this host were excluded because they are commands, not the daemon.",
+      "status": "ABSENT"
+    },
+    {
+      "claim": "cannot see/attached programs",
+      "detail": "Which of the sensor programs and the six `lsm/*` enforcing programs are attached, and whether BPF-LSM took at all. `--doctor` says which functions THIS kernel has; only a `bpf()` syscall (`BPF_PROG_GET_NEXT_ID` / `BPF_OBJ_GET_INFO_BY_FD`) says what this agent attached, and that needs CAP_BPF — exactly the privilege this command is built not to take. So a running agent's attach set is UNVERIFIED from here, always: a line that read \"sensors up\" would be a fabrication, and the absence of such a line is the honest answer.",
+      "status": "UNVERIFIED"
+    },
+    {
+      "claim": "cannot see/ring buffer",
+      "detail": "The capacity the kernel actually built and the per-sensor drop/submitted counters (W-02, W2K-14): both are map reads. The journal line the event loop prints every PROTECT_REFRESH carries them, so where to look is the journal — which this command does not read.",
+      "status": "UNVERIFIED"
+    },
+    {
+      "claim": "cannot see/volume totals",
+      "detail": "The per-cgroup send/recv totals (N-05), the hooks' attached-or-not state and BTF ABI rejections, the per-hook fexit invocation counts, the refused-bump count and the sampler's previous-read deltas: all of them are kernel map reads or this agent's own memory. `net_vol::coverage_line` and the tick line are the statements the agent makes about them and they live in the journal, not here.",
+      "status": "UNVERIFIED"
+    },
+    {
+      "claim": "cannot see/protected pid set",
+      "detail": "The kernel's `protected_pids` map. Re-running `procscan::resolve_protected` in THIS process would answer a different question: with `protect_self` it inserts `std::process::id()`, i.e. the pid of whoever is reading (140917), so its output would be this command's view of the file rather than the agent's map — and \"what the file says\" is already what `--check` and `--explain` are for.",
+      "status": "UNVERIFIED"
+    },
+    {
+      "claim": "cannot see/the policy in the agent's memory",
+      "detail": "What `Detector::new(cfg)` is holding after any number of SIGHUPs. There is no status path: the daemon reads the file at start and on reload and keeps the result in process memory. The file's CURRENT text is reported above, and \"the two agree\" is only ever implied by the freshness line — never claimed.",
+      "status": "UNVERIFIED"
+    },
+    {
+      "claim": "cannot see/what the agent logged",
+      "detail": "Findings raised, journal lines suppressed by the 10 s throttle, bridge spool depth, heartbeat beats. Those are journald's records and files under the service's own StateDirectory (mode 0700); this command spawns no `journalctl` and does not walk a root-owned directory it was not given. An operator who wants them asks journald.",
+      "status": "UNVERIFIED"
+    },
+    {
+      "claim": "cannot see/the unit's own state",
+      "detail": "`ActiveState`, `NRestarts`, `ExecMainPID`, and whether the process reported here is the one systemd thinks it started. All of that is on the bus, and a health command that talked to systemd would be a second control channel — the roadmap's rule is that control happens by SIGHUP and nowhere else.",
+      "status": "UNSUPPORTED"
+    },
+    {
+      "claim": "cannot see/another uid's process",
+      "detail": "Every /proc/<pid>/{exe,fd} link of a process owned by another uid needs PTRACE_MODE_READ, and whole entries disappear under a `hidepid=` mount, so a root-owned agent is described here only by the fields that stay world-readable: comm, cmdline, status, stat, cgroup, task/*/comm. The limit is this command's privilege level, not the agent's — run it as the service's own uid and the same lines come back with more of them filled in.",
+      "status": "UNAVAILABLE"
+    },
+    {
+      "claim": "cannot see/sockets outside Warden's namespace",
+      "detail": "Sockets in another network namespace — every container's — are invisible to a pull path run from an unprivileged process, so \"what is listening\" is not a question --health answers about anyone but the agent's own netns. `--socket-snapshot` is the command that answers it, and its own report names what it cannot see there.",
+      "status": "UNAVAILABLE"
+    },
+    {
+      "claim": "what this did NOT do",
+      "detail": "No `bpf()` syscall, no map opened, nothing attached, nothing loaded, no capability taken, no signal sent, no file written, no subprocess spawned. It listed /proc, read each candidate's comm, argv and status, and for the one process it chose also its exe link, its task/*/comm, its fd/2 and the config path its own argv names. Five commands load nothing: `--version` names THIS BUILD, and four answer four different questions — `--check` = what the FILE says, `--doctor` = what this KERNEL could do, `--explain` = what this config would have said about an event that is not happening, `--health` = what a RUNNING agent can be seen to be from /proc. Only the last is about a process that is up right now, and none of the five measures detection.",
+      "status": "VERIFIED"
+    }
+  ],
+  "schema": "warden.health.v1",
+  "telemetry": {
+    "declared_blind_spots": [
+      "egress enforcement: optional cgroup2 gate only; no full-host deny and no claim without verified hooks and an armed map",
+      "DNS payload metadata: no DNS event source in the local pipeline",
+      "unconnected UDP flow: inet_accept is stream-only",
+      "other network namespaces: /proc/net snapshot is host-namespace only",
+      "no_new_privs: no field in the available BTF/vmlinux.h; no finding claims it",
+      "set*id probes: six optional static-symbol kprobe/kretprobe pairs; absence is DEGRADED, never a clean bill of attempt coverage",
+      "mode changes: no standalone chmod/setattr sensor; SUID/SGID and file-capability xattr presence are context on a committed credential transition only",
+      "network intel: no DNS query names, TLS SNI/certificates, application payloads, encrypted content, or per-flow byte counts",
+      "network intel: connect attempts, verdicts, accepted flows and listeners are distinct observations; a missing verdict is unconfirmed, not established",
+      "network intel: proxy/bridge and preparation-to-egress findings are temporal co-occurrence, not proof of forwarded packets or transmitted file content",
+      "network intel: full Linux socket coverage is unsupported; cross-event joins require pid + kernel starttime and shared-socket ambiguity is reported"
+    ],
+    "dimensions": {
+      "coverage_completeness": "PARTIALLY_UNSUPPORTED",
+      "maintenance_state": "INACTIVE",
+      "measurement_confidence": "UNKNOWN",
+      "operational_health": "UNKNOWN"
+    },
+    "pipeline": {
+      "decode_rejected": null,
+      "enrichment_failed": null,
+      "quarantined": null,
+      "queue_full": null,
+      "replay_failed": null,
+      "spool_failed": null,
+      "status": "UNKNOWN"
+    },
+    "ring_loss": {
+      "drops": null,
+      "loss_rate": null,
+      "note": "live ring-buffer counters need bpf()/CAP_BPF; this process does not take them",
+      "status": "UNKNOWN",
+      "submitted": null
+    },
+    "state": "PARTIALLY_BLIND"
+  },
+  "totals": {
+    "by_status": {
+      "ABSENT": 1,
+      "UNAVAILABLE": 2,
+      "UNSUPPORTED": 1,
+      "UNVERIFIED": 6,
+      "VERIFIED": 2
+    },
+    "claims": 12
+  }
+}
+EXIT=0

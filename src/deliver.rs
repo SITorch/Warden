@@ -50,9 +50,8 @@
 //! healthy path.
 
 use std::collections::VecDeque;
-use std::fs::{File, OpenOptions};
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::fs::File;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender, TrySendError};
@@ -60,7 +59,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use anyhow::Context;
+use anyhow::{anyhow, Context};
 
 use crate::bridge::{self, BridgeClient, Outcome, Record, RejectedRecord};
 use crate::config::Bridge;
@@ -328,29 +327,20 @@ enum RewriteFaultStage {
 
 impl Spool {
     fn open(path: &Path, max_bytes: u64) -> anyhow::Result<Self> {
-        if let Some(dir) = path.parent() {
-            if !dir.as_os_str().is_empty() {
-                std::fs::DirBuilder::new()
-                    .recursive(true)
-                    .mode(0o700)
-                    .create(dir)?;
-            }
-        }
-        // Descriptor-aware open: the parent is held open, the final component
-        // is opened O_NOFOLLOW (openat2 where available), and the opened inode
-        // is checked for type/owner/mode before any evidence is read. A loose
-        // inherited mode is repaired through the descriptor, preserving the
-        // historical tightening behavior without a path-based chmod race.
-        if !path.exists() {
-            crate::secure_fs::atomic_write(
-                path,
-                b"",
-                0o600,
-                crate::secure_fs::TrustPolicy::spool(),
-            )?;
-        }
-        let file =
-            crate::secure_fs::open_trusted_append(path, crate::secure_fs::TrustPolicy::spool())?;
+        // Phase 2 trust hardening: create/validate the parent once, hold its
+        // descriptor, and open the final component relative to it. A symlink
+        // swapped into any parent component after this point cannot redirect
+        // the spool. The same descriptor is used by `rewrite` when a delivery
+        // or a rejection forces the durable file to be republished.
+        let dir = crate::secure_fs::ensure_secure_parent_dir(
+            path,
+            crate::secure_fs::TrustPolicy::spool(),
+        )?;
+        let file = crate::secure_fs::open_trusted_append_in(
+            &dir,
+            path,
+            crate::secure_fs::TrustPolicy::spool(),
+        )?;
 
         let mut queued = VecDeque::new();
         let mut skipped = 0usize;
@@ -533,7 +523,15 @@ impl Spool {
         // Re-open through the same descriptor-aware path: the old handle points
         // at the now-unlinked inode, and writes through it would grow a file
         // nothing can ever read.
-        self.file = crate::secure_fs::open_trusted_append(
+        let dir = crate::secure_fs::ensure_secure_parent_dir(
+            &self.path,
+            crate::secure_fs::TrustPolicy::spool(),
+        )
+        .map_err(|e| {
+            std::io::Error::other(format!("opening spool directory after rewrite: {e:#}"))
+        })?;
+        self.file = crate::secure_fs::open_trusted_append_in(
+            &dir,
             &self.path,
             crate::secure_fs::TrustPolicy::spool(),
         )
@@ -603,24 +601,20 @@ struct Quarantine {
 
 impl Quarantine {
     fn open(path: &Path) -> anyhow::Result<Self> {
-        if let Some(dir) = path.parent() {
-            if !dir.as_os_str().is_empty() {
-                std::fs::DirBuilder::new()
-                    .recursive(true)
-                    .mode(0o700)
-                    .create(dir)?;
-            }
-        }
-        let file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .read(true)
-            .mode(0o600)
-            .open(path)
-            .with_context(|| format!("opening quarantine {}", path.display()))?;
-        // A pre-existing file must not stay world-readable just because it was
-        // created by an older build or by hand.
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+        // The dead-letter file is evidence: refuse a symlinked parent, a
+        // symlinked final component, a wrong owner, or a group/world-writable
+        // file. A loose mode inherited from an older build is tightened through
+        // the opened descriptor, never by chmod-by-path.
+        let dir = crate::secure_fs::ensure_secure_parent_dir(
+            path,
+            crate::secure_fs::TrustPolicy::quarantine(),
+        )?;
+        let file = crate::secure_fs::open_trusted_append_in(
+            &dir,
+            path,
+            crate::secure_fs::TrustPolicy::quarantine(),
+        )
+        .with_context(|| format!("opening quarantine {}", path.display()))?;
         let bytes = file.metadata()?.len();
         Ok(Self {
             path: path.to_path_buf(),
@@ -755,15 +749,40 @@ fn quarantine_records(cfg: &Bridge, rejected: &[RejectedRecord], c: &Counters) -
 /// Warden must be STOPPED: the running sender holds the spool file handle and
 /// an in-memory image of its contents, so appending underneath it would
 /// desynchronise the two. The CLI says so; this function never stops a service.
+///
+/// Phase 2 trust model: both the spool and the dead-letter file are opened
+/// through held 0700 directory descriptors with `O_NOFOLLOW`; the archive
+/// rename uses `renameat2(RENAME_NOREPLACE)` so an existing `.replayed.*` file
+/// is never overwritten, and the directory is fsynced afterwards. If any row
+/// could not be appended to the spool, the source is deliberately left in
+/// place for another attempt. This is still an operator-run, report-only
+/// replay: nothing here changes a service or a policy.
 pub fn replay_quarantine(
     spool_path: &Path,
     quarantine_path: &Path,
 ) -> anyhow::Result<(usize, usize)> {
-    let text = std::fs::read_to_string(quarantine_path)
+    // Open the replay source once through a held directory descriptor. The
+    // same descriptor performs the archive rename, so a symlink swapped into
+    // the parent between read and archive cannot redirect either operation.
+    let qdir = crate::secure_fs::ensure_secure_parent_dir(
+        quarantine_path,
+        crate::secure_fs::TrustPolicy::quarantine(),
+    )?;
+    let mut source = crate::secure_fs::open_trusted_read_in(
+        &qdir,
+        quarantine_path,
+        crate::secure_fs::TrustPolicy::quarantine(),
+    )
+    .with_context(|| format!("reading {}", quarantine_path.display()))?;
+    let mut text = String::new();
+    source
+        .read_to_string(&mut text)
         .with_context(|| format!("reading {}", quarantine_path.display()))?;
+
     let mut spool = Spool::open(spool_path, REPLAY_SPOOL_CAP)?;
     let mut replayed = 0;
     let mut skipped = 0;
+    let mut queue_failures = 0;
     for line in text.lines() {
         let parsed: serde_json::Value = match serde_json::from_str(line) {
             Ok(v) => v,
@@ -791,15 +810,34 @@ pub fn replay_quarantine(
         match spool.append(Record { event_id, body }) {
             Ok(()) => replayed += 1,
             Err(e) => {
-                log::warn!("replay: could not queue a finding ({e:?})");
+                log::warn!("replay: could not queue a finding ({e:?}); the dead-letter file is NOT archived");
                 skipped += 1;
+                queue_failures += 1;
             }
         }
     }
     spool.sync()?;
-    let mut archived = quarantine_path.as_os_str().to_os_string();
-    archived.push(format!(".replayed.{}", now_secs()));
-    std::fs::rename(quarantine_path, PathBuf::from(archived))?;
+    if queue_failures > 0 {
+        anyhow::bail!(
+            "{queue_failures} dead-lettered finding(s) could not be queued for replay; \
+             {} were replayed but {} remain available for a retry",
+            replayed,
+            skipped
+        );
+    }
+
+    let source_name = quarantine_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| anyhow!("quarantine path has no UTF-8 final component"))?;
+    let archived = format!("{source_name}.replayed.{}", now_secs());
+    crate::secure_fs::rename_no_replace_in_dir(&qdir, source_name, &archived)?;
+    crate::secure_fs::sync_directory(&qdir).with_context(|| {
+        format!(
+            "archive rename of {source_name} published but directory sync failed; \
+             durability is UNCONFIRMED and replay must not be assumed complete"
+        )
+    })?;
     Ok((replayed, skipped))
 }
 
@@ -1562,8 +1600,10 @@ fn worker(
 mod tests {
     use super::*;
     use crate::detect::{Finding, FindingType, ProcessInfo, Severity};
+    use std::fs::OpenOptions;
     use std::io::Read;
     use std::net::TcpListener;
+    use std::os::unix::fs::{symlink, PermissionsExt};
 
     fn temp_dir(tag: &str) -> PathBuf {
         static N: AtomicU64 = AtomicU64::new(0);
@@ -3596,5 +3636,64 @@ mod tests {
             .collect();
         assert!(leftovers.is_empty(), "rewrite left a predictable temp file");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "");
+    }
+
+    /// A symlinked dead-letter path must not let an operator replay command
+    /// read an unrelated file and then rename the link itself into an archive.
+    #[test]
+    fn replay_refuses_a_final_component_symlink_and_creates_no_spool() {
+        let dir = temp_dir("replay-symlink");
+        let real = dir.join("real.jsonl");
+        std::fs::write(&real, b"not a dead letter\n").unwrap();
+        let dead = dir.join("dead.jsonl");
+        symlink(&real, &dead).unwrap();
+        let spool = dir.join("bridge_spool.jsonl");
+
+        let err = replay_quarantine(&spool, &dead).unwrap_err();
+        assert!(
+            format!("{err:?}").contains("final-component symlink"),
+            "{err:?}"
+        );
+        assert_eq!(std::fs::read(&real).unwrap(), b"not a dead letter\n");
+        assert!(
+            !spool.exists(),
+            "nothing should be queued from a refused source"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The archive name is a timestamp; an existing archive is evidence and is
+    /// never overwritten. The source must remain for a later, differently
+    /// named replay attempt.
+    #[test]
+    fn replay_refuses_to_overwrite_an_existing_archive() {
+        let dir = temp_dir("replay-archive-collision");
+        let spool_path = dir.join("bridge_spool.jsonl");
+        let dead = dir.join("bridge_quarantine.jsonl");
+        let line = serde_json::json!({
+            "quarantined_at": 1, "event_id": "collision", "index": 0,
+            "reason": "x", "finding": {"event_id": "collision"},
+        })
+        .to_string();
+        std::fs::write(&dead, format!("{line}\n")).unwrap();
+
+        let now = now_secs() as i64;
+        for delta in -2..=2 {
+            let name = format!(
+                "bridge_quarantine.jsonl.replayed.{}",
+                (now + delta).max(0) as u64
+            );
+            std::fs::write(dir.join(name), b"existing audit record\n").unwrap();
+        }
+        let before = std::fs::read(&dead).unwrap();
+
+        assert!(replay_quarantine(&spool_path, &dead).is_err());
+        assert_eq!(std::fs::read(&dead).unwrap(), before);
+        assert_eq!(
+            std::fs::read(dir.join(format!("bridge_quarantine.jsonl.replayed.{now}"))).unwrap(),
+            b"existing audit record\n",
+            "the pre-existing archive must remain untouched"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -1,0 +1,72 @@
+Source change inventory
+Campaign: WARDEN-TRUST-ANTI-TAMPERING-DETECTION-EXPANSION-01
+Capture state: before handover staging; all campaign additions were untracked.
+
+Tracked source diff (numstat: added deleted path):
+3	9	Warden/Cargo.toml
+283	4	Warden/src/config.rs
+150	51	Warden/src/deliver.rs
+212	10	Warden/src/detect.rs
+514	46	Warden/src/loader.rs
+30	4	Warden/src/main.rs
+76	1	Warden/src/network_intel.rs
+372	11	Warden/src/secure_fs.rs
+
+Cargo.lock diff names (expected empty):
+
+
+Campaign documentation and evidence (untracked at capture):
+?? Warden/docs/security/WARDEN_ADVANCED_ANTI_TAMPERING.md
+?? Warden/docs/security/WARDEN_ADVANCED_DETECTION_GAP_MATRIX.md
+?? Warden/docs/security/WARDEN_BPF_LINK_MAP_RECONCILIATION.md
+?? Warden/docs/security/WARDEN_CROSS_DOMAIN_ATTACK_CHAIN_INTELLIGENCE.md
+?? Warden/docs/security/WARDEN_INDEPENDENT_SENSOR_HEALTH.md
+?? Warden/docs/security/WARDEN_PERSISTENCE_MODIFICATION_INTELLIGENCE.md
+?? Warden/docs/security/WARDEN_QUARANTINE_REPLAY_TRUST_MODEL.md
+?? Warden/docs/security/WARDEN_SELF_PROTECTION_COVERAGE.md
+?? Warden/docs/security/WARDEN_TRUST_ANTI_TAMPERING_DETECTION_BASELINE.md
+?? Warden/docs/security/WARDEN_TRUST_ANTI_TAMPERING_DETECTION_FINAL_REPORT.md
+?? Warden/evidence/warden_trust_anti_tampering_detection_expansion_01/anti_tampering/config_integrity.md
+?? Warden/evidence/warden_trust_anti_tampering_detection_expansion_01/baseline/baseline_all_targets_test.log
+?? Warden/evidence/warden_trust_anti_tampering_detection_expansion_01/baseline/baseline_all_targets_test_fresh_target.log
+?? Warden/evidence/warden_trust_anti_tampering_detection_expansion_01/baseline/source_counts.txt
+?? Warden/evidence/warden_trust_anti_tampering_detection_expansion_01/baseline/source_identity.txt
+?? Warden/evidence/warden_trust_anti_tampering_detection_expansion_01/baseline/source_inventory.tsv
+?? Warden/evidence/warden_trust_anti_tampering_detection_expansion_01/baseline/source_reconciliation.txt
+?? Warden/evidence/warden_trust_anti_tampering_detection_expansion_01/baseline/test_target_inventory.tsv
+?? Warden/evidence/warden_trust_anti_tampering_detection_expansion_01/baseline/toolchain.txt
+?? Warden/evidence/warden_trust_anti_tampering_detection_expansion_01/bpf/structural_checks.log
+?? Warden/evidence/warden_trust_anti_tampering_detection_expansion_01/design/change_map.md
+?? Warden/evidence/warden_trust_anti_tampering_detection_expansion_01/design/generate_evidence_manifest.py
+?? Warden/evidence/warden_trust_anti_tampering_detection_expansion_01/detection/cross_domain_chain.md
+?? Warden/evidence/warden_trust_anti_tampering_detection_expansion_01/filesystem/trust_boundary_changes.md
+?? Warden/evidence/warden_trust_anti_tampering_detection_expansion_01/final/SHA-256SUMS
+?? Warden/evidence/warden_trust_anti_tampering_detection_expansion_01/final/evidence_index.md
+?? Warden/evidence/warden_trust_anti_tampering_detection_expansion_01/final/git_actions_attestation.txt
+?? Warden/evidence/warden_trust_anti_tampering_detection_expansion_01/final/manifest_verification.txt
+?? Warden/evidence/warden_trust_anti_tampering_detection_expansion_01/final/source_change_inventory.txt
+?? Warden/evidence/warden_trust_anti_tampering_detection_expansion_01/final/verification_summary.md
+?? Warden/evidence/warden_trust_anti_tampering_detection_expansion_01/limitations/limitations.md
+?? Warden/evidence/warden_trust_anti_tampering_detection_expansion_01/research/source_grounded_inventory.md
+?? Warden/evidence/warden_trust_anti_tampering_detection_expansion_01/telemetry/cli_check.txt
+?? Warden/evidence/warden_trust_anti_tampering_detection_expansion_01/telemetry/cli_doctor.txt
+?? Warden/evidence/warden_trust_anti_tampering_detection_expansion_01/telemetry/cli_explain_access.txt
+?? Warden/evidence/warden_trust_anti_tampering_detection_expansion_01/telemetry/cli_plan.txt
+?? Warden/evidence/warden_trust_anti_tampering_detection_expansion_01/telemetry/cli_self_test.txt
+?? Warden/evidence/warden_trust_anti_tampering_detection_expansion_01/telemetry/cli_validate.txt
+?? Warden/evidence/warden_trust_anti_tampering_detection_expansion_01/telemetry/health_json.json
+?? Warden/evidence/warden_trust_anti_tampering_detection_expansion_01/telemetry/health_text.txt
+?? Warden/evidence/warden_trust_anti_tampering_detection_expansion_01/telemetry/phase3_source_refs.md
+?? Warden/evidence/warden_trust_anti_tampering_detection_expansion_01/tests/all_targets_check.log
+?? Warden/evidence/warden_trust_anti_tampering_detection_expansion_01/tests/all_targets_clippy.log
+?? Warden/evidence/warden_trust_anti_tampering_detection_expansion_01/tests/all_targets_test.log
+?? Warden/evidence/warden_trust_anti_tampering_detection_expansion_01/tests/config_integrity_tests.log
+?? Warden/evidence/warden_trust_anti_tampering_detection_expansion_01/tests/config_load_tests.log
+?? Warden/evidence/warden_trust_anti_tampering_detection_expansion_01/tests/deliver_tests.log
+?? Warden/evidence/warden_trust_anti_tampering_detection_expansion_01/tests/detect_tests.log
+?? Warden/evidence/warden_trust_anti_tampering_detection_expansion_01/tests/fmt_check.log
+?? Warden/evidence/warden_trust_anti_tampering_detection_expansion_01/tests/loader_tests.log
+?? Warden/evidence/warden_trust_anti_tampering_detection_expansion_01/tests/network_intel_tests.log
+?? Warden/evidence/warden_trust_anti_tampering_detection_expansion_01/tests/persistence_tests.log
+?? Warden/evidence/warden_trust_anti_tampering_detection_expansion_01/tests/release_build.log
+?? Warden/evidence/warden_trust_anti_tampering_detection_expansion_01/tests/secure_fs_tests.log

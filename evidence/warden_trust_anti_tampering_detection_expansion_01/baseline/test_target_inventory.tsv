@@ -1,0 +1,15 @@
+target_kind	target_name	src_path
+bin	warden	$REPO_ROOT/Warden/src/main.rs
+test	accept_flow_abi	$REPO_ROOT/Warden/tests/accept_flow_abi.rs
+test	capability_matrix	$REPO_ROOT/Warden/tests/capability_matrix.rs
+test	connect_outcome_abi	$REPO_ROOT/Warden/tests/connect_outcome_abi.rs
+test	embedded_object_is_the_shipped_object	$REPO_ROOT/Warden/tests/embedded_object_is_the_shipped_object.rs
+test	net_volume_abi	$REPO_ROOT/Warden/tests/net_volume_abi.rs
+test	network_abi	$REPO_ROOT/Warden/tests/network_abi.rs
+test	network_coverage_matrix	$REPO_ROOT/Warden/tests/network_coverage_matrix.rs
+test	preopened_fd_guard	$REPO_ROOT/Warden/tests/preopened_fd_guard.rs
+test	ring_size_override	$REPO_ROOT/Warden/tests/ring_size_override.rs
+test	ringbuf_drop_counter	$REPO_ROOT/Warden/tests/ringbuf_drop_counter.rs
+test	shipped_unit_reaches_failed	$REPO_ROOT/Warden/tests/shipped_unit_reaches_failed.rs
+test	signal_delivery_abi	$REPO_ROOT/Warden/tests/signal_delivery_abi.rs
+test	uplink_identity_gate	$REPO_ROOT/Warden/tests/uplink_identity_gate.rs

@@ -107,7 +107,16 @@ impl Signal {
 #[serde(rename_all = "snake_case")]
 pub(crate) enum PrepKind {
     SensitiveFileObserved,
+    /// ACCESS carried the kernel's write intent on a configured sensitive inode.
+    /// This is an observed intent, NOT a confirmed content modification.
+    SensitiveFileWriteIntent,
     PersistenceArtifact,
+    /// A persistence chain reached activation configuration or an activation
+    /// daemon exec. The identity anchor is measured; the claim is still only
+    /// activation-class behaviour, not proof that the artifact executed.
+    PersistenceActivation,
+    /// A persistence artifact was observed being executed inside its window.
+    PersistenceExecution,
     ShellExec,
 }
 
@@ -115,7 +124,23 @@ impl PrepKind {
     fn as_str(self) -> &'static str {
         match self {
             PrepKind::SensitiveFileObserved => "sensitive_file_observed",
+            PrepKind::SensitiveFileWriteIntent => "sensitive_file_write_intent",
             PrepKind::PersistenceArtifact => "persistence_artifact",
+            PrepKind::PersistenceActivation => "persistence_activation",
+            PrepKind::PersistenceExecution => "persistence_execution",
+            PrepKind::ShellExec => "shell_exec",
+        }
+    }
+
+    /// Whether this marker came from a bounded persistence lifecycle chain.
+    fn domain(self) -> &'static str {
+        match self {
+            PrepKind::PersistenceArtifact
+            | PrepKind::PersistenceActivation
+            | PrepKind::PersistenceExecution => "persistence_lifecycle",
+            PrepKind::SensitiveFileObserved | PrepKind::SensitiveFileWriteIntent => {
+                "sensitive_file"
+            }
             PrepKind::ShellExec => "shell_exec",
         }
     }
@@ -491,7 +516,9 @@ impl NetworkIntelTracker {
             "connect_result" => self.on_verdict(obs),
             "flow" => self.on_flow(obs),
             "listen" => self.on_listen(obs),
-            "exec" | "file" | "service" | "access_observed" => self.on_prep(obs),
+            "exec" | "file" | "service" | "access_observed" | "persistence_chain" => {
+                self.on_prep(obs)
+            }
             _ => {}
         }
         self.enforce_actor_cap();
@@ -735,11 +762,19 @@ impl NetworkIntelTracker {
                     serde_json::json!({
                         "reason": "cross_domain_temporal_correlation",
                         "preparation_signal": kind.as_str(),
+                        "preparation_domain": kind.domain(),
                         "preparation_ts_ns": at,
                         "dial_ts_ns": obs.ts_ns,
                         "destination": obs.dest,
                         "dest_port": port,
+                        "identity_key": "pid and kernel start time",
                         "claim": "same identity and time window; no proof the observed file was transmitted",
+                        "not_claimed": [
+                            "file contents read",
+                            "network payload inspected",
+                            "data exfiltration confirmed",
+                            "enforcement requested"
+                        ],
                     }),
                 ),
                 format!("prep:{:?}", kind),
@@ -1435,6 +1470,46 @@ mod tests {
             .find(|e| e.signal == Signal::PreparationToEgress)
             .unwrap();
         assert_eq!(e.detail["preparation_signal"], "sensitive_file_observed");
+        assert!(e.detail["claim"].as_str().unwrap().contains("no proof"));
+    }
+
+    #[test]
+    fn sensitive_file_write_intent_then_dial_names_intent_not_confirmed_modification() {
+        let mut t = NetworkIntelTracker::new();
+        let mut prep = obs("access_observed", 190, Some(901), 7_000);
+        prep.prep = Some(PrepKind::SensitiveFileWriteIntent);
+        t.observe(&prep);
+        t.observe(&dial(190, Some(901), 7_100, "203.0.113.41:4444"));
+        let events = t.drain();
+        let e = events
+            .iter()
+            .find(|e| e.signal == Signal::PreparationToEgress)
+            .unwrap();
+        assert_eq!(
+            e.detail["preparation_signal"],
+            "sensitive_file_write_intent"
+        );
+        assert_eq!(e.detail["preparation_domain"], "sensitive_file");
+        assert_eq!(e.detail["identity_key"], "pid and kernel start time");
+        assert!(e.detail["not_claimed"]
+            .as_array()
+            .is_some_and(|a| !a.is_empty()));
+    }
+
+    #[test]
+    fn persistence_execution_then_dial_is_a_lifecycle_cross_domain_marker() {
+        let mut t = NetworkIntelTracker::new();
+        let mut prep = obs("persistence_chain", 191, Some(902), 8_000);
+        prep.prep = Some(PrepKind::PersistenceExecution);
+        t.observe(&prep);
+        t.observe(&dial(191, Some(902), 8_100, "203.0.113.42:4444"));
+        let events = t.drain();
+        let e = events
+            .iter()
+            .find(|e| e.signal == Signal::PreparationToEgress)
+            .unwrap();
+        assert_eq!(e.detail["preparation_signal"], "persistence_execution");
+        assert_eq!(e.detail["preparation_domain"], "persistence_lifecycle");
         assert!(e.detail["claim"].as_str().unwrap().contains("no proof"));
     }
 

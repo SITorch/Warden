@@ -1,0 +1,5 @@
+$ CARGO_TARGET_DIR=$CARGO_TARGET_DIR cargo build --offline --locked --release --bin warden
+
+   Compiling warden v0.1.0 ($REPO_ROOT/Warden)
+    Finished `release` profile [optimized] target(s) in 4m 38s
+EXIT=0

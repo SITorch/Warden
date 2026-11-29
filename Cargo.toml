@@ -15,6 +15,9 @@ license = "GPL-2.0-only"
 # terminated at the deployment edge (reverse proxy/tunnel), as elsewhere here.
 [dependencies]
 aya = "0.13"
+# Direct use added for the read-only expected-map manifest in `src/loader.rs`.
+# This is the same aya-obj crate aya already links; it adds no new lock entry.
+aya-obj = "0.2"
 anyhow = "1"
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }
@@ -27,15 +30,6 @@ env_logger = "0.11"
 [[bin]]
 name = "warden"
 path = "src/main.rs"
-
-# Test-only. Dev-dependencies are not linked into `--release`, so the shipped
-# binary's tree above is unchanged. `aya-obj` is the same parser aya itself uses
-# at load time (already in the lock file as aya's own dependency), which is what
-# lets `tests/ringbuf_drop_counter.rs` assert the W-02 map contract against the
-# very object the binary embeds — a comment claiming a counter cannot fail, that
-# test can.
-[dev-dependencies]
-aya-obj = "0.2"
 
 [profile.release]
 opt-level = 3

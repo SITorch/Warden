@@ -7,7 +7,7 @@
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
 use std::net::{IpAddr, ToSocketAddrs};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
 use crate::egress::EgressDeny;
 use crate::resources::ResourceBudget;
@@ -2462,7 +2462,162 @@ fn diff_unread(written: &toml::Value, read: &toml::Value, path: &str, out: &mut 
     }
 }
 
+/// Read-only observation of the policy file's integrity. Produced for
+/// anti-tampering findings without reading a single byte of configuration
+/// content: a credential or a shell snippet in a malformed file must not be
+/// copied into Sentinel because someone changed its mode or swapped a link.
+#[derive(Debug, Clone, Serialize)]
+pub struct ConfigIntegrityObservation {
+    pub path: String,
+    /// `OBSERVED` when the opened inode was measured, or when a specific
+    /// refusal was classified. `UNKNOWN` when the error did not map to a
+    /// known category — never silently "clean".
+    pub evidence: &'static str,
+    pub refusal: Option<&'static str>,
+    pub mode_octal: Option<String>,
+    pub uid: Option<u32>,
+    pub owner_matches_agent: Option<bool>,
+    pub group_world_writable: Option<bool>,
+    pub file_contents_read: bool,
+}
+
+impl ConfigIntegrityObservation {
+    /// A finding is warranted when a measured property is loose, when the
+    /// trusted open refused the file, or when the refusal could not be
+    /// classified. Absence of a refusal alone is not proof of integrity; an
+    /// `UNKNOWN` observation is a coverage gap that must be reported, never a
+    /// silently clean policy file.
+    pub fn degraded(&self) -> bool {
+        self.evidence == "UNKNOWN"
+            || self.refusal.is_some()
+            || self.owner_matches_agent == Some(false)
+            || self.group_world_writable == Some(true)
+    }
+}
+
+/// Classify a failed trusted-parent walk without treating every error as a
+/// symlink. The `io::Error` carried in the anyhow chain is checked first; only
+/// a specific `ELOOP` is named as a symlink. Unmapped failures keep `UNKNOWN`
+/// evidence so they remain reportable without claiming a cause.
+fn classify_parent_open_error(err: &anyhow::Error) -> (&'static str, Option<&'static str>) {
+    let text = format!("{err:?}");
+    // O_DIRECTORY can turn an O_NOFOLLOW symlink into ENOTDIR, so the explicit
+    // pre-open check is the authoritative symlink signal.
+    if text.contains("symlink component is refused") {
+        return ("OBSERVED", Some("symlink_in_parent_directory"));
+    }
+    if let Some(code) = err
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<std::io::Error>())
+        .and_then(std::io::Error::raw_os_error)
+    {
+        match code {
+            libc::ELOOP => return ("OBSERVED", Some("symlink_in_parent_directory")),
+            libc::ENOENT => return ("OBSERVED", Some("missing_parent_directory")),
+            libc::EACCES | libc::EPERM => {
+                return ("OBSERVED", Some("parent_directory_permission_denied"))
+            }
+            _ => {}
+        }
+    }
+    if text.contains("parent directory mode") && text.contains("world writable") {
+        ("OBSERVED", Some("world_writable_parent_directory"))
+    } else if text.contains("parent directory uid") {
+        ("OBSERVED", Some("wrong_parent_owner"))
+    } else {
+        ("UNKNOWN", None)
+    }
+}
+
 impl Config {
+    /// Phase 5 anti-tampering seam. Opens the file through the existing
+    /// descriptor-aware audit policy and stats the *opened* inode. The audit
+    /// policy deliberately reports a loose mode rather than refusing the read,
+    /// so the observation can name the exact mode an operator must repair.
+    pub fn inspect_integrity(path: &Path) -> ConfigIntegrityObservation {
+        let dir =
+            crate::secure_fs::open_secure_parent(path, crate::secure_fs::TrustPolicy::audit())
+                .map_err(|err| {
+                    let (evidence, refusal) = classify_parent_open_error(&err);
+                    ConfigIntegrityObservation {
+                        path: path.display().to_string(),
+                        evidence,
+                        refusal,
+                        mode_octal: None,
+                        uid: None,
+                        owner_matches_agent: None,
+                        group_world_writable: None,
+                        file_contents_read: false,
+                    }
+                });
+        let dir = match dir {
+            Ok(dir) => dir,
+            Err(obs) => return obs,
+        };
+        match crate::secure_fs::open_trusted_read_in(
+            &dir,
+            path,
+            crate::secure_fs::TrustPolicy::audit(),
+        ) {
+            Ok(file) => {
+                let meta = file.metadata();
+                match meta {
+                    Ok(meta) => {
+                        let mode = meta.permissions().mode() & 0o7777;
+                        ConfigIntegrityObservation {
+                            path: path.display().to_string(),
+                            evidence: "OBSERVED",
+                            refusal: None,
+                            mode_octal: Some(format!("{mode:04o}")),
+                            uid: Some(meta.uid()),
+                            owner_matches_agent: Some(meta.uid() == unsafe { libc::geteuid() }),
+                            group_world_writable: Some(mode & 0o022 != 0),
+                            file_contents_read: false,
+                        }
+                    }
+                    Err(_) => ConfigIntegrityObservation {
+                        path: path.display().to_string(),
+                        evidence: "UNKNOWN",
+                        refusal: Some("opened inode could not be stated"),
+                        mode_octal: None,
+                        uid: None,
+                        owner_matches_agent: None,
+                        group_world_writable: None,
+                        file_contents_read: false,
+                    },
+                }
+            }
+            Err(err) => {
+                let text = format!("{err:?}");
+                let refusal = if text.contains("final-component symlink") {
+                    Some("final-component symlink")
+                } else if text.contains("uid") {
+                    Some("wrong owner")
+                } else if text.contains("world writable") {
+                    Some("world-writable parent directory")
+                } else if text.contains("regular file") || text.contains("not a directory") {
+                    Some("not a regular file")
+                } else {
+                    None
+                };
+                ConfigIntegrityObservation {
+                    path: path.display().to_string(),
+                    evidence: if refusal.is_some() {
+                        "OBSERVED"
+                    } else {
+                        "UNKNOWN"
+                    },
+                    refusal,
+                    mode_octal: None,
+                    uid: None,
+                    owner_matches_agent: None,
+                    group_world_writable: None,
+                    file_contents_read: false,
+                }
+            }
+        }
+    }
+
     pub fn load(path: &Path) -> anyhow::Result<Self> {
         // The daemon's real loading path must apply the same descriptor-aware
         // integrity checks as the management/code-engine path. A path lookup
@@ -2470,9 +2625,20 @@ impl Config {
         // group-writable file silently become policy; `read_trusted_text`
         // resolves the parent once, opens with O_NOFOLLOW/openat2, and checks
         // the *opened* inode's type, owner and mode.
-        let text =
-            crate::secure_fs::read_trusted_text(path, crate::secure_fs::TrustPolicy::config())
-                .map_err(|e| anyhow::anyhow!("reading config {}: {e:#}", path.display()))?;
+        // Hold the parent directory descriptor for the whole load. A symlink in
+        // any ancestor is refused instead of silently redirecting policy to a
+        // different inode; every later check uses this same descriptor.
+        let dir =
+            crate::secure_fs::open_secure_parent(path, crate::secure_fs::TrustPolicy::config())
+                .map_err(|e| {
+                    anyhow::anyhow!("opening config directory for {}: {e:#}", path.display())
+                })?;
+        let text = crate::secure_fs::read_trusted_text_in(
+            &dir,
+            path,
+            crate::secure_fs::TrustPolicy::config(),
+        )
+        .map_err(|e| anyhow::anyhow!("reading config {}: {e:#}", path.display()))?;
         let cfg: Config = toml::from_str(&text)
             .map_err(|e| anyhow::anyhow!("parsing config {}: {e}", path.display()))?;
         cfg.validate()
@@ -4703,6 +4869,119 @@ deny = ["read", "write", "exec"]
             1,
             "no temporary update file should survive a legitimate reload"
         );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn config_load_refuses_a_symlinked_parent_directory() {
+        let dir = temp_dir("config-parent-link");
+        let real = dir.join("real");
+        std::fs::create_dir_all(&real).unwrap();
+        let link = dir.join("linked");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let path = link.join("warden.toml");
+        std::fs::write(&path, b"schema_version = 1\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+        let err = Config::load(&path).unwrap_err();
+        assert!(
+            format!("{err:?}").contains("symlink"),
+            "an ancestor symlink must be named, not followed: {err:?}"
+        );
+        let obs = Config::inspect_integrity(&path);
+        assert!(obs.degraded());
+        assert_eq!(obs.refusal, Some("symlink_in_parent_directory"));
+        assert!(!obs.file_contents_read);
+        let finding = crate::detect::Detector::config_integrity_finding(&obs);
+        assert!(!finding.wants_kill);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn integrity_observation_names_a_missing_parent_without_guessing_a_symlink() {
+        let dir = temp_dir("config-parent-missing");
+        let path = dir.join("absent").join("warden.toml");
+
+        let obs = Config::inspect_integrity(&path);
+        assert!(obs.degraded());
+        assert_eq!(obs.evidence, "OBSERVED");
+        assert_eq!(obs.refusal, Some("missing_parent_directory"));
+        assert_ne!(obs.refusal, Some("symlink_in_parent_directory"));
+        assert!(!obs.file_contents_read);
+        let finding = crate::detect::Detector::config_integrity_finding(&obs);
+        assert!(!finding.wants_kill);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn integrity_observation_reports_an_unclassified_parent_failure() {
+        let dir = temp_dir("config-parent-not-a-directory");
+        let blocker = dir.join("blocker");
+        std::fs::write(&blocker, b"this is a file, not a directory\n").unwrap();
+        let path = blocker.join("warden.toml");
+
+        let obs = Config::inspect_integrity(&path);
+        assert!(
+            obs.degraded(),
+            "an unclassified refusal must be reported, not treated as clean"
+        );
+        assert_eq!(obs.evidence, "UNKNOWN");
+        assert_eq!(obs.refusal, None);
+        assert!(!obs.file_contents_read);
+        let finding = crate::detect::Detector::config_integrity_finding(&obs);
+        assert!(!finding.wants_kill);
+        assert!(finding.summary.contains("DEGRADED"));
+        assert!(finding.summary.contains("UNKNOWN"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn integrity_observation_names_a_loose_mode_without_copying_config_content() {
+        let dir = io_test_dir("integrity-mode");
+        let path = dir.join("warden.toml");
+        std::fs::write(
+            &path,
+            b"api_key = \"SENTINEL_TEST_CREDENTIAL_DO_NOT_COPY\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o664)).unwrap();
+
+        let observed = Config::inspect_integrity(&path);
+        assert!(observed.degraded());
+        assert_eq!(observed.mode_octal.as_deref(), Some("0664"));
+        assert_eq!(observed.group_world_writable, Some(true));
+        assert!(!observed.file_contents_read);
+
+        let finding = crate::detect::Detector::config_integrity_finding(&observed);
+        assert!(!finding.wants_kill);
+        assert_eq!(
+            finding.event_type.as_str(),
+            crate::detect::FindingType::SelfTamper.as_str()
+        );
+        let wire = serde_json::to_string(&finding).unwrap();
+        assert!(
+            !wire.contains("SENTINEL_TEST_CREDENTIAL_DO_NOT_COPY"),
+            "an integrity finding must never carry a policy secret"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn integrity_observation_refuses_a_final_component_symlink() {
+        let dir = io_test_dir("integrity-link");
+        let real = dir.join("real.toml");
+        std::fs::write(&real, b"schema_version = 1\n").unwrap();
+        let link = dir.join("warden.toml");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+
+        let observed = Config::inspect_integrity(&link);
+        assert!(observed.degraded());
+        assert_eq!(observed.refusal, Some("final-component symlink"));
+        assert_eq!(observed.evidence, "OBSERVED");
+        assert!(!observed.file_contents_read);
+        let finding = crate::detect::Detector::config_integrity_finding(&observed);
+        assert!(!finding.wants_kill);
+        assert!(finding.summary.contains("REFUSED"));
         let _ = std::fs::remove_dir_all(dir);
     }
 }

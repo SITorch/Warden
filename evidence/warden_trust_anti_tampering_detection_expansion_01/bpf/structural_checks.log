@@ -1,0 +1,115 @@
+$ CARGO_TARGET_DIR=$CARGO_TARGET_DIR cargo test --offline --locked --test embedded_object_is_the_shipped_object --test accept_flow_abi --test connect_outcome_abi --test net_volume_abi --test network_abi --test signal_delivery_abi --test preopened_fd_guard --test capability_matrix --test network_coverage_matrix --test ringbuf_drop_counter
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.54s
+     Running tests/accept_flow_abi.rs ($CARGO_TARGET_DIR/debug/deps/accept_flow_abi-d8c72377c08a33f9)
+
+running 7 tests
+test a_flow_is_recorded_only_for_an_accept_the_kernel_finished ... ok
+test an_accepted_flow_is_journal_only_by_decision_not_by_omission ... ok
+test the_decoder_reads_exactly_the_slots_the_kernel_wrote ... ok
+test the_flow_kind_and_its_gate_mean_the_same_number_everywhere ... ok
+test the_pair_is_attached_where_the_child_socket_exists_not_at_the_lsm_gate ... ok
+test the_stash_is_drained_before_anything_can_short_circuit_it ... ok
+test no_co_re_relocation_is_resolved_against_a_type_this_object_invents ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running tests/capability_matrix.rs ($CARGO_TARGET_DIR/debug/deps/capability_matrix-dc190f7e2771f447)
+
+running 4 tests
+test every_shipped_program_is_named_in_the_readme ... ok
+test the_docs_say_the_cgroup_egress_hooks_are_optional_and_shadow_by_default ... ok
+test the_shipped_program_set_is_exactly_the_documented_thirty_eight ... ok
+test the_only_cgroup_hooks_are_the_four_documented_phase7_egress_programs ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/connect_outcome_abi.rs ($CARGO_TARGET_DIR/debug/deps/connect_outcome_abi-c18bef44dd01b33f)
+
+running 6 tests
+test every_outcome_number_means_the_same_thing_on_both_sides ... ok
+test the_attempt_and_the_verdict_agree_on_the_endpoint_and_the_task ... ok
+test the_conn_state_mapping_names_only_states_this_hook_can_prove ... ok
+test the_kernel_emits_only_for_a_verdict_it_actually_knows ... ok
+test the_stash_is_drained_even_when_the_sensor_has_been_muted ... ok
+test a_verdict_record_is_read_by_someone ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/embedded_object_is_the_shipped_object.rs ($CARGO_TARGET_DIR/debug/deps/embedded_object_is_the_shipped_object-dbabc97480cb6f29)
+
+running 1 test
+test the_embedded_object_is_byte_for_byte_the_object_on_disk ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests/net_volume_abi.rs ($CARGO_TARGET_DIR/debug/deps/net_volume_abi-1e7b6a55892125f1)
+
+running 8 tests
+test the_embedded_object_carries_the_volume_map_at_the_size_both_sides_agree_on ... ok
+test the_volume_gate_is_rewritten_on_reload_from_the_value_the_kernel_actually_holds ... ok
+test the_volume_gate_slot_is_inside_the_config_array_the_kernel_reads ... ok
+test the_volume_hooks_argument_lists_match_the_kernels_own_btf_prototypes ... ok
+test the_volume_map_is_accompanied_by_its_own_denominator ... ok
+test the_volume_sensor_adds_programs_without_touching_the_record_abi ... ok
+test udp_receive_charges_bytes_the_caller_could_actually_receive ... ok
+test the_six_volume_programs_are_present_and_named_for_their_attach_targets ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.68s
+
+     Running tests/network_abi.rs ($CARGO_TARGET_DIR/debug/deps/network_abi-351c602dbb6d34b7)
+
+running 7 tests
+test an_unreadable_socket_costs_the_claim_not_the_record ... ok
+test a_zero_transport_byte_is_absence_and_is_never_relabelled ... ok
+test both_sides_use_the_kernels_address_family_numbers ... ok
+test every_network_program_stamps_the_same_layout_from_the_socket ... ok
+test the_packing_is_the_same_numbers_on_both_sides_of_the_abi ... ok
+test the_transport_labels_are_the_platforms_existing_flow_vocabulary ... ok
+test the_finding_reports_the_claim_and_the_absence_distinctly ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/network_coverage_matrix.rs ($CARGO_TARGET_DIR/debug/deps/network_coverage_matrix-e044833358762bec)
+
+running 7 tests
+test no_packet_level_hook_sneaks_in ... ok
+test the_coverage_document_carries_every_limitation_it_claims ... ok
+test the_documented_datagram_gaps_are_closed_and_dns_is_still_absent ... ok
+test the_documented_network_programs_are_the_ones_that_ship ... ok
+test the_event_header_exposes_the_family_proto_and_verdict_bits ... ok
+test only_the_documented_cgroup_egress_hooks_ship_and_they_are_gated ... ok
+test vendored_docs_match_the_repository_mirrors_when_present ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/preopened_fd_guard.rs ($CARGO_TARGET_DIR/debug/deps/preopened_fd_guard-a2bc7738f3c8cbef)
+
+running 4 tests
+test a_preopened_fd_loses_write_access_when_the_guard_is_armed ... ignored, privileged BPF-LSM qualification: run via scripts/test-privileged.sh in a disposable VM
+test the_dev_encoding_matches_the_loader ... ok
+test the_permission_hook_and_its_loader_row_ship ... ok
+test the_privileged_runtime_test_is_excluded_from_the_default_suite ... ok
+
+test result: ok. 3 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/ringbuf_drop_counter.rs ($CARGO_TARGET_DIR/debug/deps/ringbuf_drop_counter-88b1c5efe20fc0f1)
+
+running 3 tests
+test the_embedded_object_carries_the_submitted_counter_too ... ok
+test the_embedded_object_carries_the_drop_counter ... ok
+test the_ring_the_counter_counts_for_is_still_the_ring ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running tests/signal_delivery_abi.rs ($CARGO_TARGET_DIR/debug/deps/signal_delivery_abi-1ea62b001aa1d7b2)
+
+running 4 tests
+test the_header_records_that_kernel_generated_signals_never_reach_this_hook ... ok
+test the_kernel_maps_si_code_to_the_class_without_silencing_anything ... ok
+test the_field_layout_is_the_same_on_both_sides_of_the_abi ... ok
+test the_self_directed_rule_is_corroborated_and_the_attack_path_is_unchanged ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+EXIT=0
