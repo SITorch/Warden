@@ -1607,6 +1607,7 @@ fn json_from_lines(lines: &[String]) -> serde_json::Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
 
     // PRQ-01: the redactor must cover every TOML string form a parse error can
     // quote, not just double-quoted api_key values. Over-redaction is acceptable;
@@ -2143,6 +2144,9 @@ mod tests {
             "mode = \"observe\"\n[bridge]\nurl = \"http://127.0.0.1:9/x\"\napi_key = \"k\"\n",
         )
         .unwrap();
+        // The daemon now reads policy through its trusted descriptor path, so
+        // a fixture that models a real config must also model a safe mode.
+        std::fs::set_permissions(&good, std::fs::Permissions::from_mode(0o600)).unwrap();
         match read_disk_config(good.to_str().unwrap()) {
             Reading::Seen(info) => {
                 assert!(info.parses, "{}", info.error);

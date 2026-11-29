@@ -420,9 +420,33 @@ fn a_verdict_record_is_read_by_someone() {
         "the journal line stopped reporting the platform's vocabulary, which is the \
          reason this stage exists"
     );
+    // The pair is now attempted through the optional-probe table so one hidden
+    // symbol degrades that half honestly instead of preventing startup. Both
+    // halves must still be declared on __inet_stream_connect and must go through
+    // the per-hook attach seam; otherwise the sensor can be loaded and idle.
+    let loader_flat: String = LOADER.chars().filter(|c| !c.is_whitespace()).collect();
+    for attempt in [
+        // rustfmt keeps these two tuples multi-line, so each has a trailing
+        // comma inside the tuple; normalising whitespace preserves that comma.
+        "(\"warden_on_connect_start\",\"__inet_stream_connect\",\"connect_start\",)",
+        "(\"warden_on_connect_result\",\"__inet_stream_connect\",\"connect_result\",)",
+    ] {
+        assert!(
+            loader_flat.contains(attempt),
+            "the outcome pair no longer attempts both halves on __inet_stream_connect \
+             ({attempt} is missing)"
+        );
+    }
+    assert_eq!(
+        LOADER.matches("\"__inet_stream_connect\"").count(),
+        2,
+        "exactly two connect verdict halves must be declared; a missing half leaves the \
+         outcome idle and an extra one would attach twice"
+    );
     assert!(
-        LOADER.contains("prog.attach(\"__inet_stream_connect\", 0)?;"),
-        "the outcome pair is no longer attached — the sensor would be loaded and idle"
+        LOADER.contains("Self::attach_one_kprobe(&mut ebpf, prog_name, target)"),
+        "optional connect probes must use the degrading attach seam so a missing symbol \
+         is a recorded coverage gap, not a failed agent"
     );
     // The judge's arm is the documented refusal, not an omission: a missing arm is a
     // compile error today and a silent gap the day somebody adds a wildcard.

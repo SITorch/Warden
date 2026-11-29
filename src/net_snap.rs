@@ -2435,6 +2435,8 @@ mod tests {
             connect_outcome: None,
             flow: None,
             creds: None,
+            cred_state: None,
+            cred_attempt: None,
             bpf_prog_type: None,
             access: None,
             signal_from_parent: false,

@@ -1,0 +1,35 @@
+warning: associated functions `required_unsupported`, `disabled`, and `blind` are never used
+   --> src/telemetry.rs:339:12
+    |
+286 | impl CoverageClaim {
+    | ------------------ associated functions in this implementation
+...
+339 |     pub fn required_unsupported(name: &'static str) -> Self {
+    |            ^^^^^^^^^^^^^^^^^^^^
+...
+346 |     pub fn disabled(name: &'static str) -> Self {
+    |            ^^^^^^^^
+...
+353 |     pub fn blind(name: &'static str) -> Self {
+    |            ^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `warden` (bin "warden" test) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.08s
+     Running unittests src/main.rs (target/debug/deps/warden-a9b840875448bf36)
+
+running 10 tests
+test secure_fs::tests::a_directory_sync_failure_after_rename_is_published_but_unconfirmed ... ok
+test secure_fs::tests::a_final_component_symlink_is_rejected_for_reads ... ok
+test secure_fs::tests::atomic_write_is_exclusive_crash_safe_and_rejects_symlinks ... ok
+test secure_fs::tests::audit_policy_reports_a_loose_mode_but_never_follows_a_final_symlink ... ok
+test secure_fs::tests::concurrent_writers_leave_one_complete_file ... ok
+test secure_fs::tests::pre_write_failures_are_not_published_and_leave_no_temp ... ok
+test secure_fs::tests::symlink_and_fifo_replacement_targets_are_rejected_before_any_temp_file ... ok
+test secure_fs::tests::stat_errors_are_not_confused_with_confirmed_absence ... ok
+test secure_fs::tests::temporary_name_collision_never_unlinks_an_unrelated_inode ... ok
+test secure_fs::tests::unsafe_modes_and_wrong_types_are_rejected ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 738 filtered out; finished in 0.00s
+

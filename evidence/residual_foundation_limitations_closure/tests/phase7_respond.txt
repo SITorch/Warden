@@ -1,0 +1,53 @@
+warning: associated functions `required_unsupported`, `disabled`, and `blind` are never used
+   --> src/telemetry.rs:339:12
+    |
+286 | impl CoverageClaim {
+    | ------------------ associated functions in this implementation
+...
+339 |     pub fn required_unsupported(name: &'static str) -> Self {
+    |            ^^^^^^^^^^^^^^^^^^^^
+...
+346 |     pub fn disabled(name: &'static str) -> Self {
+    |            ^^^^^^^^
+...
+353 |     pub fn blind(name: &'static str) -> Self {
+    |            ^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `warden` (bin "warden" test) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.08s
+     Running unittests src/main.rs (target/debug/deps/warden-a9b840875448bf36)
+
+running 28 tests
+test respond::tests::a_hidden_target_yields_unverifiable_not_failed ... ok
+test respond::tests::a_pid_that_is_already_gone_reports_failed_not_identity_changed ... ok
+test respond::tests::a_live_protected_pid_is_still_refused ... ok
+test respond::tests::a_pid_that_matches_its_recorded_identity_is_killed ... ok
+test respond::tests::a_pid_that_no_longer_matches_its_recorded_identity_is_not_killed ... ok
+test respond::tests::a_reaped_target_is_not_delivered_to_kill_via ... ok
+test respond::tests::an_unanchored_kill_fallback_is_refused_when_no_pidfd_exists ... ok
+test respond::tests::an_unanchored_target_is_not_signalled_by_default ... ok
+test respond::tests::an_unreadable_proc_is_never_worded_as_an_exited_process ... ok
+test respond::tests::enforce_kills_a_real_offender ... ok
+test respond::tests::enforce_without_wants_kill_is_observed ... ok
+test respond::tests::not_applied_is_a_distinct_wire_word_and_not_a_successful_kill ... ok
+test respond::tests::observe_mode_leaves_a_real_offender_running ... ok
+test respond::tests::observe_mode_never_kills ... ok
+test respond::tests::only_the_handle_can_turn_enoent_into_an_exit ... ok
+test respond::tests::pidfd_open_keeps_the_errno_that_explains_its_failure ... ok
+test respond::tests::refuses_init ... ok
+test respond::tests::refuses_protected ... ok
+test respond::tests::refuses_self ... ok
+test respond::tests::the_handle_answers_alive_then_dead_for_the_same_process ... ok
+test respond::tests::the_handle_is_opened_before_the_identity_is_read ... ok
+test respond::tests::the_hidepid_enoent_is_not_an_exit ... ignored, needs a hidepid=2 /proc and a foreign-uid target; run on the lab VM
+test respond::tests::the_identity_table_answers_every_combination_once ... ok
+test respond::tests::the_opt_in_still_delivers_the_unanchored_kill ... ok
+test respond::tests::the_refusal_sentence_names_which_file_the_operator_must_fix ... ok
+test respond::tests::the_withheld_sentence_points_at_the_key_that_changes_it ... ok
+test respond::tests::unproven_and_refused_are_not_the_same_word ... ok
+test respond::tests::a_recycled_pid_does_not_inherit_protection ... ok
+
+test result: ok. 27 passed; 0 failed; 1 ignored; 0 measured; 736 filtered out; finished in 0.01s
+

@@ -58,6 +58,12 @@ pub enum Action {
     /// This word means "we could not name the target", and an operator reading a
     /// monitor built on `refused` would be told the wrong thing.
     Unproven,
+    /// Enforcement was requested, but the one proof that could bind a bare pid
+    /// to this finding was missing: no pidfd, and no recorded start time. The
+    /// finding is preserved and shipped with this action; no signal was sent.
+    /// Phase 7 refuses the `kill(2)` fallback in that shape rather than turning
+    /// a weak identity into an irreversible self-inflicted outage.
+    NotApplied,
 }
 
 impl Action {
@@ -70,6 +76,7 @@ impl Action {
             Action::Failed => "failed",
             Action::Unverifiable => "unverifiable",
             Action::Unproven => "unproven",
+            Action::NotApplied => "not-applied",
         }
     }
 }
@@ -272,6 +279,25 @@ impl Responder {
                     close_pidfd(pidfd);
                     return Action::Unproven;
                 }
+                // Phase 7: the opt-in is a policy choice, not proof. With a
+                // pidfd, the handle still binds the signal to one kernel task;
+                // without one, `kill(2)` would race the bare number after a
+                // check that never had an anchor. Refuse that fallback, keep
+                // the finding, and say so on the same wire as every other
+                // enforcement verdict.
+                if !fallback_proof_sufficient(IdentityOutcome::Unproven, fallback_reason) {
+                    log::error!(
+                        "ENFORCEMENT NOT APPLIED: kill(pid {pid}) ({}) was requested with no \
+                         recorded identity and no pidfd (errno {}). The kill(2) fallback is \
+                         refused even though respond.require_anchored_identity = false: a bare \
+                         number is not a name. The finding is preserved and reported; no signal \
+                         was sent.",
+                        f.process.comm,
+                        fallback_reason.unwrap_or(0)
+                    );
+                    close_pidfd(pidfd);
+                    return Action::NotApplied;
+                }
                 log::warn!(
                     "pid {pid} ({}) cannot be identity-checked: /proc was unreadable at event \
                      time, so this signal cannot be proven to reach the process the event named. \
@@ -441,6 +467,21 @@ fn identity_outcome(
             IdentityOutcome::Unverifiable
         }
     }
+}
+
+/// Phase 7: may the legacy `kill(2)` fallback carry this identity verdict?
+///
+/// Only the unanchored case needs a handle. A measured `Match` has the kernel
+/// start time from the event compared with `/proc` now, which is the proof the
+/// responder already used before pidfd existed; `Recycled`, `Exited` and
+/// `Unverifiable` all return before any signal. `Unproven` has no anchor at
+/// all, so without a pidfd there is nothing left that binds the number to the
+/// finding — the fallback must be refused, not merely logged.
+fn fallback_proof_sufficient(outcome: IdentityOutcome, fallback_reason: Option<i32>) -> bool {
+    !matches!(
+        (outcome, fallback_reason),
+        (IdentityOutcome::Unproven, Some(_))
+    )
 }
 
 /// Why a refusal happened, in the operator's terms. The shapes of
@@ -1252,6 +1293,36 @@ mod tests {
         // monitor that counts only `refused` must not merge the two.
         assert_ne!(Action::Unproven, Action::Refused);
         assert_eq!(Action::Unproven.as_str(), "unproven");
+    }
+
+    #[test]
+    fn an_unanchored_kill_fallback_is_refused_when_no_pidfd_exists() {
+        // Phase 7's proof gate, as a table: an unproven identity may reach the
+        // legacy `kill(2)` path ONLY with a live handle. ENOSYS/EPERM/EACCES
+        // from pidfd_open are not proof; they are the downgrade being refused.
+        for errno in [libc::ENOSYS, libc::EPERM, libc::EACCES] {
+            assert!(
+                !fallback_proof_sufficient(IdentityOutcome::Unproven, Some(errno)),
+                "errno {errno} must not turn a bare pid into authority"
+            );
+        }
+        assert!(fallback_proof_sufficient(IdentityOutcome::Unproven, None));
+        // A measured anchor remains enough for the documented compatibility
+        // fallback; this change does not expand enforcement anywhere else.
+        assert!(fallback_proof_sufficient(
+            IdentityOutcome::Match,
+            Some(libc::ENOSYS)
+        ));
+    }
+
+    #[test]
+    fn not_applied_is_a_distinct_wire_word_and_not_a_successful_kill() {
+        // The finding is still shipped through the ordinary enqueue path in
+        // main.rs; this is the verdict that accompanies it, so "no signal" can
+        // never be read as "killed" from either the journal or Sentinel.
+        assert_ne!(Action::NotApplied, Action::Killed);
+        assert_ne!(Action::NotApplied, Action::Unproven);
+        assert_eq!(Action::NotApplied.as_str(), "not-applied");
     }
 
     #[test]

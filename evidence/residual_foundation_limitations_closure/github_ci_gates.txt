@@ -1,0 +1,59 @@
+GitHub CI gate rehearsal for branch warden/residual-foundation-closure
+Base: 82e3169d585dce196c0c177635eb1f3a5b56a482 (SITorch/Warden main)
+
+Commands were run from the standalone repository root. CARGO_TARGET_DIR was set
+to /home/anonymous/warden-gh-target so the test binary is not under /tmp;
+/tmp is an untrusted executable prefix in this build, which would otherwise
+produce three false staging-rule failures in detect::tests. GitHub runners use
+their normal workspace and are not affected by that local path artifact.
+
+1. cargo fmt --all -- --check
+   exit 0
+
+2. cargo check --all-targets --locked --offline
+   exit 0
+
+3. cargo test --locked --offline
+   exit 0
+   bin warden:        810 passed, 0 failed, 1 ignored
+   integration tests: 7 + 4 + 6 + 1 + 8 + 7 + 7 + 3 + 2 + 3 + 7 + 4 + 4 passed,
+                      0 failed, 1 ignored (pre-existing live-VM case)
+
+4. cargo clippy --all-targets --all-features --locked --offline -- -D warnings
+   exit 0
+
+5. cargo build --release --locked --offline
+   exit 0
+
+6. make bpf
+   exit 0
+   git diff --exit-code -- bpf/warden.bpf.o bpf/.built-from
+   exit 0 ("bpf object is current")
+
+7. Strict configuration validation (both shipped configs)
+   warden --config-validate --strict --config config/warden.example.toml  exit 0
+   warden --config-validate --strict --config config/warden.toml          exit 0
+
+8. bash scripts/tests/test_config_engine_cli.sh <debug binary>
+   exit 0 after the 0600 fixture-umask fix
+
+9. bash scripts/tests/test_install_wizard.sh <debug binary>
+   exit 0
+
+10. Privileged test remains skipped
+    cargo test --test preopened_fd_guard -- --list contains the expected test
+    bash scripts/test-privileged.sh returns 77 (SKIP, not PASS)
+
+11. SBOM verification
+    docs/release/warden_alpha1.spdx.json SHA-256:
+      8ce721ef5682bee00616de315227634b790b1389417b088170b1e76ede18b1f6
+    SPDX-2.3, 79 packages, 78 relationships
+    scripts/check_sbom_identity.py exit 0
+    python3 -m unittest discover -s scripts/tests -p test_sbom_identity.py
+      10 tests OK
+
+Not replayed locally: cargo audit and cargo deny (dependency/lock files were not
+changed; those jobs run on GitHub with their pinned tooling).
+
+Verdict: all source, test, static, config, installer, BPF-integrity and SBOM
+gates rehearsed locally are green. No kernel/live qualification was executed.

@@ -1,0 +1,42 @@
+warning: associated functions `required_unsupported`, `disabled`, and `blind` are never used
+   --> src/telemetry.rs:339:12
+    |
+286 | impl CoverageClaim {
+    | ------------------ associated functions in this implementation
+...
+339 |     pub fn required_unsupported(name: &'static str) -> Self {
+    |            ^^^^^^^^^^^^^^^^^^^^
+...
+346 |     pub fn disabled(name: &'static str) -> Self {
+    |            ^^^^^^^^
+...
+353 |     pub fn blind(name: &'static str) -> Self {
+    |            ^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `warden` (bin "warden" test) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.14s
+     Running unittests src/main.rs (target/debug/deps/warden-a9b840875448bf36)
+
+running 17 tests
+test loader::tests::a_missing_link_is_drift_scoped_to_our_programs ... ok
+test loader::tests::a_missing_optional_network_half_invalidates_only_its_pair ... ok
+test loader::tests::a_missing_program_is_measured_drift_identified_by_id ... ok
+test loader::tests::a_new_warden_program_is_drift_but_an_unrelated_program_is_not ... ok
+test loader::tests::a_truncated_walk_cannot_produce_matched_even_if_it_looks_clean ... ok
+test loader::tests::an_unchanged_inventory_matches_without_any_claim_of_repair ... ok
+test loader::tests::an_unreadable_walk_is_unknown_never_an_empty_clean_inventory ... ok
+test loader::tests::capture_scope_drops_other_agents_programs_and_links ... ok
+test loader::tests::every_decodable_kind_has_a_counter_slot ... ok
+test loader::tests::failed_lsm_rollback_is_recorded_as_unknown_not_healthy ... ok
+test loader::tests::partial_lsm_attachment_is_never_reported_as_complete ... ok
+test loader::tests::the_gate_reads_this_host_and_refuses_exactly_when_the_kernel_would ... ok
+test loader::tests::the_perf_gate_refuses_only_when_both_facts_agree ... ok
+test loader::tests::the_refusal_sentence_names_the_knob_the_capability_and_both_remedies ... ok
+test loader::tests::the_snapshot_is_bounded_and_accounts_for_what_it_did_not_keep ... ok
+test loader::tests::the_unused_slot_is_never_reported_as_a_sensor ... ok
+test loader::tests::the_worst_dropping_sensor_is_named ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 731 filtered out; finished in 0.01s
+

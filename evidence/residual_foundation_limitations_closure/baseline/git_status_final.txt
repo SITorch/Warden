@@ -1,0 +1,88 @@
+ M DESIGN.md
+ M README.md
+ M bpf/.built-from
+ M bpf/warden.bpf.c
+ M bpf/warden.bpf.o
+ M bpf/warden.h
+ M config/warden.example.toml
+ M config/warden.toml
+ M docs/release/PRQ_00_REPOSITORY_BASELINE.md
+ M docs/security/WARDEN_NEXT_GEN_FINAL_REPORT.md
+ M docs/security/warden_coverage_matrix.md
+ M docs/security/warden_threat_model.md
+ M scripts/LIVE_VALIDATION.md
+ M src/bridge.rs
+ M src/config.rs
+ M src/config_engine.rs
+ M src/deliver.rs
+ M src/detect.rs
+ M src/events.rs
+ M src/explain.rs
+ M src/guard.rs
+ M src/health.rs
+ M src/loader.rs
+ M src/main.rs
+ M src/net_snap.rs
+ M src/respond.rs
+ M src/telemetry.rs
+ M tests/accept_flow_abi.rs
+ M tests/capability_matrix.rs
+ M tests/connect_outcome_abi.rs
+ M tests/embedded_object_is_the_shipped_object.rs
+ M tests/net_volume_abi.rs
+ M tests/ringbuf_drop_counter.rs
+ M tests/signal_delivery_abi.rs
+ M tests/uplink_identity_gate.rs
+ M ../docs/security/warden_coverage_matrix.md
+ M ../ml_lab/experiments/snie_cross_dataset_failure_forensic_and_iterative_remediation_01/scripts/f02_semantics_shift_and_model.py
+?? Warden/
+?? docs/security/WARDEN_DEEP_NETWORK_INTELLIGENCE_FINAL_REPORT.md
+?? docs/security/WARDEN_DETECTION_COVERAGE_RECONCILIATION.md
+?? docs/security/WARDEN_FOUNDATION_TRUST_AND_ADVANCED_SECURITY_MATURITY_FINAL_REPORT.md
+?? docs/security/WARDEN_PERSISTENCE_FINAL_REPORT.md
+?? docs/security/WARDEN_PRIVILEGE_CREDENTIAL_DETECTION_FINAL_REPORT.md
+?? docs/security/WARDEN_RUNTIME_HARDENING_ASSESSMENT.md
+?? docs/security/WARDEN_SENSOR_CAPABILITY_MATRIX.md
+?? docs/security/WARDEN_TELEMETRY_PIPELINE_ACCOUNTING.md
+?? docs/security/WARDEN_TRUST_AND_VISIBILITY_ARCHITECTURE.md
+?? evidence/credential_detection/
+?? evidence/foundation_trust_advanced_security/
+?? evidence/network_intelligence/
+?? evidence/persistence/
+?? evidence/residual_foundation_limitations_closure/
+?? src/network_intel.rs
+?? src/persistence.rs
+?? src/secure_fs.rs
+?? ../ml_lab/experiments/snie_autonomous_data_to_training_and_model_qualification_01/
+?? ../ml_lab/experiments/snie_autonomous_raw_pcap_to_training_readiness_01/
+?? ../ml_lab/experiments/snie_cross_dataset_failure_forensic_and_iterative_remediation_01/MANIFEST.txt
+?? ../ml_lab/experiments/snie_cross_dataset_failure_forensic_and_iterative_remediation_01/SHA256SUMS
+?? ../ml_lab/experiments/snie_cross_dataset_failure_forensic_and_iterative_remediation_01/candidates/
+?? ../ml_lab/experiments/snie_cross_dataset_failure_forensic_and_iterative_remediation_01/checkpoints/
+?? ../ml_lab/experiments/snie_cross_dataset_failure_forensic_and_iterative_remediation_01/evidence/f02_semantics_shift_model.json
+?? ../ml_lab/experiments/snie_cross_dataset_failure_forensic_and_iterative_remediation_01/evidence/f03_v2_regression_dev_validation.json
+?? ../ml_lab/experiments/snie_cross_dataset_failure_forensic_and_iterative_remediation_01/final_results.json
+?? ../ml_lab/experiments/snie_cross_dataset_failure_forensic_and_iterative_remediation_01/reports/CANONICAL_FEATURE_FORENSICS.md
+?? ../ml_lab/experiments/snie_cross_dataset_failure_forensic_and_iterative_remediation_01/reports/DEVELOPMENT_VALIDATION_REPORT.md
+?? ../ml_lab/experiments/snie_cross_dataset_failure_forensic_and_iterative_remediation_01/reports/DOMAIN_SHIFT_REPORT.md
+?? ../ml_lab/experiments/snie_cross_dataset_failure_forensic_and_iterative_remediation_01/reports/EXTERNAL_EVALUATION_READINESS.md
+?? ../ml_lab/experiments/snie_cross_dataset_failure_forensic_and_iterative_remediation_01/reports/FEATURE_DISTRIBUTION_REPORT.md
+?? ../ml_lab/experiments/snie_cross_dataset_failure_forensic_and_iterative_remediation_01/reports/FINAL_REPORT.md
+?? ../ml_lab/experiments/snie_cross_dataset_failure_forensic_and_iterative_remediation_01/reports/HYPOTHESIS_REGISTRY.md
+?? ../ml_lab/experiments/snie_cross_dataset_failure_forensic_and_iterative_remediation_01/reports/LABEL_SEMANTICS_REPORT.md
+?? ../ml_lab/experiments/snie_cross_dataset_failure_forensic_and_iterative_remediation_01/reports/MODEL_BEHAVIOR_FORENSICS.md
+?? ../ml_lab/experiments/snie_cross_dataset_failure_forensic_and_iterative_remediation_01/reports/PREPROCESSING_PARITY_REPORT.md
+?? ../ml_lab/experiments/snie_cross_dataset_failure_forensic_and_iterative_remediation_01/reports/PRIOR_ANCHOR_REHASH.md
+?? ../ml_lab/experiments/snie_cross_dataset_failure_forensic_and_iterative_remediation_01/reports/REGRESSION_REPORT.md
+?? ../ml_lab/experiments/snie_cross_dataset_failure_forensic_and_iterative_remediation_01/reports/REMEDIATION_LOG.md
+?? ../ml_lab/experiments/snie_cross_dataset_failure_forensic_and_iterative_remediation_01/reports/ROOT_CAUSE_LEDGER.md
+?? ../ml_lab/experiments/snie_cross_dataset_failure_forensic_and_iterative_remediation_01/reports/SANITIZED_EVIDENCE_REPORT.md
+?? ../ml_lab/experiments/snie_cross_dataset_failure_forensic_and_iterative_remediation_01/reports/SECRET_SCAN_REPORT.md
+?? ../ml_lab/experiments/snie_cross_dataset_failure_forensic_and_iterative_remediation_01/reports/SPLIT_AND_CAPTURE_FORENSICS.md
+?? ../ml_lab/experiments/snie_cross_dataset_failure_forensic_and_iterative_remediation_01/reports/TIMESTAMP_IDENTITY_FORENSICS.md
+?? ../ml_lab/experiments/snie_cross_dataset_failure_forensic_and_iterative_remediation_01/scripts/f03_v2_regression_and_dev_validation.py
+?? ../ml_lab/experiments/snie_cross_dataset_failure_forensic_and_iterative_remediation_01/tests/
+?? ../ml_lab/experiments/snie_ctu_idseval_6_semantic_compatibility_and_holdout_recovery_01/
+?? ../ml_lab/experiments/snie_flow_semantic_harmonization_and_fresh_holdout_qualification_01/
+?? ../ml_lab/experiments/snie_fresh_holdout_acquisition_and_acceptance_protocol_01/
+?? ../ml_lab/experiments/snie_frozen_candidate_forensic_and_independent_validation_readiness_01/

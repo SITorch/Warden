@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::os::linux::fs::MetadataExt;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
-use crate::config::GuardedFile;
+use crate::config::{GuardedFile, SensitiveFile, WARDEN_GUARD_ALLOW_ROOT};
 
 /// Wire-identical to `struct warden_inode_key` in warden.h: the (dev, ino) the
 /// kernel matches an accessed inode against. `#[repr(C)]` + `aya::Pod` let aya
@@ -36,16 +36,17 @@ pub struct InodeKey {
 unsafe impl aya::Pod for InodeKey {}
 
 /// Wire-identical to `struct warden_guard_policy` in warden.h: the per-inode
-/// policy the kernel enforces. `authorized_uid` is the sole uid allowed the denied
-/// intents; `deny_intents` is a WARDEN_INTENT_* mask; `flags` carries WARDEN_GUARD_*
-/// bits. `_pad` keeps the value 8-byte-sized and matches the C struct's trailing pad.
+/// policy the kernel consults. `authorized_uid` / `deny_intents` / `flags` are the
+/// unchanged enforcement fields. `observe_intents` is a separate WARDEN_INTENT_*
+/// mask that emits metadata-only ACCESS records for ANY actor and NEVER denies:
+/// a sensitive-file rule sets only this mask.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GuardPolicy {
     pub authorized_uid: u32,
     pub deny_intents: u32,
     pub flags: u32,
-    pub _pad: u32,
+    pub observe_intents: u32,
 }
 
 // SAFETY: repr(C), fixed-size (four u32s = 16 bytes), all-integer, no invalid bit
@@ -107,18 +108,31 @@ pub fn to_kernel_dev(st_dev: u64) -> u64 {
 /// Returned map is ordered (BTreeMap) purely for deterministic reconciliation and
 /// testable output. The (dev, ino) tuple is the key; `loader.rs` turns it into an
 /// `InodeKey` when it writes the kernel map.
+#[allow(dead_code)] // legacy entry point kept for callers and tests; main uses resolve_with
 pub fn resolve(files: &[GuardedFile]) -> BTreeMap<(u64, u64), GuardPolicy> {
+    resolve_with(files, &[])
+}
+
+/// Resolve BOTH enforcement policies and metadata-only sensitive-file policies
+/// into one kernel map. A sensitive entry with the same `(dev, ino)` as a guarded
+/// entry MERGES its observe mask into that entry instead of replacing the deny
+/// policy: observation must never weaken or create enforcement.
+pub fn resolve_with(
+    files: &[GuardedFile],
+    sensitive: &[SensitiveFile],
+) -> BTreeMap<(u64, u64), GuardPolicy> {
     let mut out: BTreeMap<(u64, u64), GuardPolicy> = BTreeMap::new();
     for g in files {
         let meta = match std::fs::metadata(&g.path) {
             Ok(m) => {
                 // Resolved again: if it was missing on an earlier tick, a later
                 // disappearance is a new event worth a new warning.
-                warned(&WARNED_MISSING).remove(&g.path);
+                warned(&WARNED_MISSING).remove(&format!("enforce:{}", g.path));
                 m
             }
             Err(e) => {
-                if warned(&WARNED_MISSING).insert(g.path.clone()) {
+                let key = format!("enforce:{}", g.path);
+                if warned(&WARNED_MISSING).insert(key) {
                     log::warn!(
                         "enforce: guarded file {:?} could not be resolved ({e}); not guarding it",
                         g.path
@@ -133,14 +147,14 @@ pub fn resolve(files: &[GuardedFile]) -> BTreeMap<(u64, u64), GuardPolicy> {
             authorized_uid: g.authorized_uid,
             deny_intents: g.deny_mask(),
             flags: g.flags(),
-            _pad: 0,
+            observe_intents: 0,
         };
         // A guarded file that denies NOTHING (empty/unknown deny list) can never
         // block and only adds hot-path lookups; warn but still install it so its
         // shadow records surface (an operator may be probing what an access looks
         // like before choosing a deny mask).
         if policy.deny_intents == 0 {
-            if warned(&WARNED_EMPTY_DENY).insert(g.path.clone()) {
+            if warned(&WARNED_EMPTY_DENY).insert(format!("enforce:{}", g.path)) {
                 log::warn!(
                     "enforce: guarded file {:?} has an empty deny mask — it will emit \
                      access records but never deny; set `deny = [\"read\",\"write\"]`",
@@ -148,7 +162,7 @@ pub fn resolve(files: &[GuardedFile]) -> BTreeMap<(u64, u64), GuardPolicy> {
                 );
             }
         } else {
-            warned(&WARNED_EMPTY_DENY).remove(&g.path);
+            warned(&WARNED_EMPTY_DENY).remove(&format!("enforce:{}", g.path));
         }
         if out.insert((dev, ino), policy).is_some() {
             log::warn!(
@@ -158,13 +172,54 @@ pub fn resolve(files: &[GuardedFile]) -> BTreeMap<(u64, u64), GuardPolicy> {
             );
         }
     }
+
+    // Sensitive files are OBSERVE-ONLY by construction: deny_intents stays 0 and
+    // ALLOW_ROOT is set so the authorized-actor short circuit cannot suppress an
+    // observation. No value from this loop can produce a -EPERM in the kernel.
+    for s in sensitive {
+        let meta = match std::fs::metadata(&s.path) {
+            Ok(m) => {
+                warned(&WARNED_MISSING).remove(&format!("sensitive:{}", s.path));
+                m
+            }
+            Err(e) => {
+                let key = format!("sensitive:{}", s.path);
+                if warned(&WARNED_MISSING).insert(key) {
+                    log::warn!(
+                        "credential_detection: sensitive file {:?} could not be resolved ({e}); \
+                         no access will be observed for it",
+                        s.path
+                    );
+                }
+                continue;
+            }
+        };
+        let key = (to_kernel_dev(meta.st_dev()), meta.st_ino());
+        let observe_intents = s.intent_mask();
+        match out.get_mut(&key) {
+            Some(policy) => policy.observe_intents |= observe_intents,
+            None => {
+                out.insert(
+                    key,
+                    GuardPolicy {
+                        authorized_uid: 0,
+                        deny_intents: 0, // never denied by a sensitive-file rule
+                        flags: WARDEN_GUARD_ALLOW_ROOT,
+                        observe_intents,
+                    },
+                );
+            }
+        }
+    }
     out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{WARDEN_GUARD_ALLOW_ROOT, WARDEN_INTENT_READ, WARDEN_INTENT_WRITE};
+    use crate::config::{
+        WARDEN_GUARD_ALLOW_ROOT, WARDEN_INTENT_EXEC, WARDEN_INTENT_READ, WARDEN_INTENT_WRITE,
+    };
 
     #[test]
     fn abi_struct_sizes_match_the_c_contract() {
@@ -235,5 +290,61 @@ mod tests {
         assert_eq!(pol.authorized_uid, 991);
         assert_eq!(pol.deny_intents, WARDEN_INTENT_READ | WARDEN_INTENT_WRITE);
         assert_eq!(pol.flags, WARDEN_GUARD_ALLOW_ROOT);
+        assert_eq!(pol.observe_intents, 0);
+    }
+
+    #[test]
+    fn sensitive_files_are_observed_without_any_denial() {
+        let dir = std::env::temp_dir();
+        let path = dir.join(format!("warden-sensitive-test-{}", std::process::id()));
+        std::fs::write(&path, b"metadata only").unwrap();
+        let meta = std::fs::metadata(&path).unwrap();
+        let key = (to_kernel_dev(meta.st_dev()), meta.st_ino());
+
+        let resolved = resolve_with(
+            &[],
+            &[SensitiveFile {
+                path: path.to_string_lossy().into_owned(),
+                intents: vec!["read".into(), "exec".into()],
+                label: "test".into(),
+            }],
+        );
+        std::fs::remove_file(&path).ok();
+
+        let policy = resolved.get(&key).expect("sensitive inode installed");
+        assert_eq!(policy.deny_intents, 0, "sensitive policy must never deny");
+        assert_eq!(
+            policy.observe_intents,
+            WARDEN_INTENT_READ | WARDEN_INTENT_EXEC
+        );
+    }
+
+    #[test]
+    fn sensitive_and_deny_policies_on_one_inode_merge_without_losing_denial() {
+        let dir = std::env::temp_dir();
+        let path = dir.join(format!("warden-both-test-{}", std::process::id()));
+        std::fs::write(&path, b"x").unwrap();
+        let meta = std::fs::metadata(&path).unwrap();
+        let key = (to_kernel_dev(meta.st_dev()), meta.st_ino());
+
+        let resolved = resolve_with(
+            &[GuardedFile {
+                path: path.to_string_lossy().into_owned(),
+                authorized_uid: 991,
+                deny: vec!["write".into()],
+                allow_root: false,
+            }],
+            &[SensitiveFile {
+                path: path.to_string_lossy().into_owned(),
+                intents: vec!["read".into()],
+                label: "test".into(),
+            }],
+        );
+        std::fs::remove_file(&path).ok();
+
+        let policy = resolved.get(&key).expect("merged inode installed");
+        assert_eq!(policy.deny_intents, WARDEN_INTENT_WRITE);
+        assert_eq!(policy.observe_intents, WARDEN_INTENT_READ);
+        assert_eq!(policy.authorized_uid, 991);
     }
 }

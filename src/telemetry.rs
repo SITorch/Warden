@@ -28,6 +28,64 @@ use serde::Serialize;
 
 use crate::detect::{Finding, FindingType, ProcessInfo, Severity};
 
+// Stable identifiers for the credential-coverage gaps. They are kept as
+// constants so the unit tests can pin the claim names that the aggregate state
+// machine actually reduces, not just the prose shown to an operator.
+const NO_NEW_PRIVS_CLAIM: &str = "no_new_privs_observation";
+const SETID_PROBE_CLAIM: &str = "setid_probe_coverage";
+const STANDALONE_MODE_CHANGE_CLAIM: &str = "standalone_mode_change_observation";
+const CREDENTIAL_COVERAGE_CLAIMS: [&str; 3] = [
+    NO_NEW_PRIVS_CLAIM,
+    SETID_PROBE_CLAIM,
+    STANDALONE_MODE_CHANGE_CLAIM,
+];
+
+// Stable identifiers for the network-intelligence limits. The focused tracker
+// publishes the same unsupported inputs in every `endpoint:network_intel`
+// finding; these names make the aggregate health view pin them too, so a quiet
+// ring cannot be read as DNS/TLS/payload or full-socket coverage.
+const NETWORK_INTEL_DNS_CLAIM: &str = "network_intel_dns_query_names";
+const NETWORK_INTEL_TLS_CLAIM: &str = "network_intel_tls_sni_and_certificates";
+const NETWORK_INTEL_PAYLOAD_CLAIM: &str = "network_intel_application_payloads";
+const NETWORK_INTEL_ENCRYPTED_CLAIM: &str = "network_intel_encrypted_content";
+const NETWORK_INTEL_FLOW_BYTES_CLAIM: &str = "network_intel_per_flow_byte_counts";
+const NETWORK_INTEL_SOCKET_COVERAGE_CLAIM: &str = "network_intel_full_linux_socket_coverage";
+const NETWORK_INTEL_COVERAGE_CLAIMS: [&str; 6] = [
+    NETWORK_INTEL_DNS_CLAIM,
+    NETWORK_INTEL_TLS_CLAIM,
+    NETWORK_INTEL_PAYLOAD_CLAIM,
+    NETWORK_INTEL_ENCRYPTED_CLAIM,
+    NETWORK_INTEL_FLOW_BYTES_CLAIM,
+    NETWORK_INTEL_SOCKET_COVERAGE_CLAIM,
+];
+
+// Operator-facing wording of the same gaps. Both the live and cap-less
+// telemetry views publish these, because a healthy ring or a quiet host does
+// not make an unobservable field, an absent static symbol, or a missing chmod
+// sensor observable.
+const CREDENTIAL_BLIND_SPOTS: [&str; 3] = [
+    "no_new_privs: no field in the available BTF/vmlinux.h; no finding claims it",
+    "set*id probes: six optional static-symbol kprobe/kretprobe pairs; absence is \
+     DEGRADED, never a clean bill of attempt coverage",
+    "mode changes: no standalone chmod/setattr sensor; SUID/SGID and file-capability \
+     xattr presence are context on a committed credential transition only",
+];
+
+// The same honest boundary is published by `network_intel.rs` on every finding
+// and by both telemetry views here. A listener finding is a bind observation,
+// not a reachability probe; a relay finding is co-occurrence, not forwarding
+// proof; a missing verdict is unknown, never an established connection.
+const NETWORK_INTEL_BLIND_SPOTS: [&str; 4] = [
+    "network intel: no DNS query names, TLS SNI/certificates, application payloads, \
+     encrypted content, or per-flow byte counts",
+    "network intel: connect attempts, verdicts, accepted flows and listeners are \
+     distinct observations; a missing verdict is unconfirmed, not established",
+    "network intel: proxy/bridge and preparation-to-egress findings are temporal \
+     co-occurrence, not proof of forwarded packets or transmitted file content",
+    "network intel: full Linux socket coverage is unsupported; cross-event joins \
+     require pid + kernel starttime and shared-socket ambiguity is reported",
+];
+
 /// The aggregate trust state of a sensor's telemetry. Ordered by severity in
 /// [`TelemetryState::from_claims`], not derived by `Ord` — the ranking is a
 /// security decision and is pinned by tests.
@@ -84,6 +142,137 @@ impl MeasurementStatus {
     }
 }
 
+/// Operational health: is the runtime that IS available working correctly?
+/// This is deliberately independent of what the environment lets WARDEN see.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum OperationalHealth {
+    Healthy,
+    Degraded,
+    Critical,
+    Unknown,
+    Recovering,
+}
+
+/// Coverage completeness: what can this deployment observe at all? An optional
+/// unsupported capability cannot repair an operational degradation, and a
+/// degraded sensor cannot be hidden behind a declared blind spot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum CoverageCompleteness {
+    Complete,
+    PartiallyUnsupported,
+    PartiallyDisabled,
+    Blind,
+    Unknown,
+}
+
+/// Evidence quality behind the reported state. `Unverified` is used when no
+/// claim was actually measured; it is never a synonym for `Verified`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum MeasurementConfidence {
+    Verified,
+    Unknown,
+    Unsupported,
+    Unverified,
+}
+
+/// Authorized maintenance is a separate dimension: it never implies healthy
+/// sensors, and an expired window must be reported as expired, not active.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum MaintenanceState {
+    Inactive,
+    // The two non-default states are part of the wire vocabulary and are
+    // exercised by the TTL tests; no production caller currenty grants a
+    // maintenance window, so they are intentionally not constructed in the
+    // production binary.
+    #[allow(dead_code)]
+    Active,
+    #[allow(dead_code)]
+    Expired,
+}
+
+/// A bounded maintenance authorization. `None` expiry means no authorization
+/// was granted; a past expiry is reported as `Expired` rather than silently
+/// remaining active for the life of the process.
+// A complete TTL vocabulary is kept even though the shipped binary never opens
+// a maintenance window: the state is on the wire, and the expiry rule must be
+// testable rather than re-derived by a future caller.
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MaintenanceWindow {
+    pub started_at_ns: u64,
+    pub expires_at_ns: Option<u64>,
+}
+
+impl MaintenanceWindow {
+    #[allow(dead_code)]
+    pub fn state_at(&self, now_ns: u64) -> MaintenanceState {
+        match self.expires_at_ns {
+            None => MaintenanceState::Inactive,
+            Some(expires) if now_ns < expires => MaintenanceState::Active,
+            Some(_) => MaintenanceState::Expired,
+        }
+    }
+}
+
+/// The three independent trust dimensions plus maintenance. Reported together
+/// so two simultaneous limitations are both visible.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct VisibilityDimensions {
+    pub operational_health: OperationalHealth,
+    pub coverage_completeness: CoverageCompleteness,
+    pub measurement_confidence: MeasurementConfidence,
+    pub maintenance_state: MaintenanceState,
+}
+
+impl OperationalHealth {
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Healthy => "HEALTHY",
+            Self::Degraded => "DEGRADED",
+            Self::Critical => "CRITICAL",
+            Self::Unknown => "UNKNOWN",
+            Self::Recovering => "RECOVERING",
+        }
+    }
+}
+
+impl CoverageCompleteness {
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Complete => "COMPLETE",
+            Self::PartiallyUnsupported => "PARTIALLY_UNSUPPORTED",
+            Self::PartiallyDisabled => "PARTIALLY_DISABLED",
+            Self::Blind => "BLIND",
+            Self::Unknown => "UNKNOWN",
+        }
+    }
+}
+
+impl MeasurementConfidence {
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Verified => "VERIFIED",
+            Self::Unknown => "UNKNOWN",
+            Self::Unsupported => "UNSUPPORTED",
+            Self::Unverified => "UNVERIFIED",
+        }
+    }
+}
+
+impl MaintenanceState {
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Inactive => "INACTIVE",
+            Self::Active => "ACTIVE",
+            Self::Expired => "EXPIRED",
+        }
+    }
+}
+
 /// One input to [`TelemetryState::from_claims`].
 #[derive(Debug, Clone, Copy)]
 pub struct CoverageClaim {
@@ -94,58 +283,121 @@ pub struct CoverageClaim {
     pub degraded: bool,
     /// A degraded *critical* claim escalates all the way to `Critical`.
     pub critical: bool,
+    /// This sensor is mandatory for its domain. Its absence reduces coverage
+    /// for every domain that depends on it; an optional gap does not.
+    pub required: bool,
+    /// Coverage was intentionally switched off by configuration, not lost.
+    pub disabled: bool,
+    /// There is no observation source at all for this domain.
+    pub blind: bool,
+    /// A previously degraded stage is verified to be recovering.
+    pub recovering: bool,
 }
 
 impl CoverageClaim {
+    fn base(name: &'static str, status: MeasurementStatus) -> Self {
+        Self {
+            name,
+            status,
+            degraded: false,
+            critical: false,
+            required: false,
+            disabled: false,
+            blind: false,
+            recovering: false,
+        }
+    }
+
     pub fn verified(name: &'static str, degraded: bool) -> Self {
         Self {
-            name,
-            status: MeasurementStatus::Verified,
             degraded,
-            critical: false,
+            ..Self::base(name, MeasurementStatus::Verified)
         }
     }
+
+    /// A required sensor that was measured. A degraded reading here reduces
+    /// both operational health and coverage of every dependent domain.
+    pub fn required_verified(name: &'static str, degraded: bool) -> Self {
+        Self {
+            required: true,
+            ..Self::verified(name, degraded)
+        }
+    }
+
     pub fn critical(name: &'static str, degraded: bool) -> Self {
         Self {
-            name,
-            status: MeasurementStatus::Verified,
-            degraded,
             critical: true,
+            required: true,
+            ..Self::verified(name, degraded)
         }
     }
+
     pub fn unknown(name: &'static str) -> Self {
+        Self::base(name, MeasurementStatus::Unknown)
+    }
+
+    pub fn required_unknown(name: &'static str) -> Self {
         Self {
-            name,
-            status: MeasurementStatus::Unknown,
-            degraded: false,
-            critical: false,
+            required: true,
+            ..Self::unknown(name)
         }
     }
+
     pub fn unsupported(name: &'static str) -> Self {
+        Self::base(name, MeasurementStatus::Unsupported)
+    }
+
+    #[allow(dead_code)]
+    pub fn required_unsupported(name: &'static str) -> Self {
         Self {
-            name,
-            status: MeasurementStatus::Unsupported,
-            degraded: false,
-            critical: false,
+            required: true,
+            ..Self::unsupported(name)
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn disabled(name: &'static str) -> Self {
+        Self {
+            disabled: true,
+            ..Self::base(name, MeasurementStatus::Verified)
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn blind(name: &'static str) -> Self {
+        Self {
+            blind: true,
+            required: true,
+            ..Self::base(name, MeasurementStatus::Unsupported)
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn recovering(name: &'static str) -> Self {
+        Self {
+            recovering: true,
+            ..Self::base(name, MeasurementStatus::Verified)
         }
     }
 }
 
-/// Reduce a set of measured/unmeasurable claims to one state.
-///
-/// Priority (highest first): a degraded critical claim → `Critical`; any
-/// declared unsupported capability → `PartiallyBlind`; any degraded verified
-/// claim → `Degraded`; any unreadable claim → `Unknown`; otherwise `Healthy`.
-/// An empty input is `Unknown`, never `Healthy`: "I did not check" is not a
-/// clean bill of health.
-pub fn state_from_claims(claims: &[CoverageClaim]) -> TelemetryState {
-    if claims.is_empty() {
-        return TelemetryState::Unknown;
-    }
+/// Reduce claims to all independent trust dimensions at once. A single
+/// ordered enum cannot represent "degraded operation AND optional unsupported
+/// capability" without hiding one of the two facts, so each dimension is
+/// computed from the same claims separately.
+pub fn visibility_dimensions(
+    claims: &[CoverageClaim],
+    maintenance: MaintenanceState,
+) -> VisibilityDimensions {
     let mut critical = false;
     let mut degraded = false;
-    let mut unsupported = false;
+    let mut recovering = false;
     let mut unknown = false;
+    let mut unsupported = false;
+    let mut required_unsupported = false;
+    let mut disabled = false;
+    let mut blind = false;
+
     for c in claims {
         match c.status {
             MeasurementStatus::Verified if c.degraded && c.critical => {
@@ -156,25 +408,116 @@ pub fn state_from_claims(claims: &[CoverageClaim]) -> TelemetryState {
                 log::debug!("telemetry claim is degraded: {}", c.name);
                 degraded = true;
             }
-            MeasurementStatus::Verified if !c.degraded => {}
-            // Guard exhaustiveness is not inferred across arms, so keep an
-            // explicit fall-through for any future Verified combination.
+            MeasurementStatus::Verified if c.recovering => {
+                log::debug!("telemetry claim is recovering: {}", c.name);
+                recovering = true;
+            }
             MeasurementStatus::Verified => {}
-            MeasurementStatus::Unsupported => unsupported = true,
-            MeasurementStatus::Unknown => unknown = true,
+            MeasurementStatus::Unknown => {
+                log::debug!("telemetry claim is unreadable: {}", c.name);
+                unknown = true;
+                if c.required {
+                    blind = true;
+                }
+            }
+            MeasurementStatus::Unsupported => {
+                log::debug!("telemetry claim is unsupported: {}", c.name);
+                unsupported = true;
+                if c.required || c.blind {
+                    required_unsupported = true;
+                }
+                if c.blind {
+                    blind = true;
+                }
+            }
+        }
+        if c.disabled {
+            disabled = true;
         }
     }
-    if critical {
-        TelemetryState::Critical
-    } else if unsupported {
-        TelemetryState::PartiallyBlind
+
+    let operational_health = if critical {
+        OperationalHealth::Critical
     } else if degraded {
-        TelemetryState::Degraded
-    } else if unknown {
-        TelemetryState::Unknown
+        OperationalHealth::Degraded
+    } else if recovering {
+        OperationalHealth::Recovering
+    } else if unknown || claims.is_empty() {
+        // "No claims" is not a clean bill of health either.
+        OperationalHealth::Unknown
     } else {
-        TelemetryState::Healthy
+        OperationalHealth::Healthy
+    };
+
+    let coverage_completeness = if blind || required_unsupported {
+        CoverageCompleteness::Blind
+    } else if disabled {
+        CoverageCompleteness::PartiallyDisabled
+    } else if unsupported {
+        CoverageCompleteness::PartiallyUnsupported
+    } else if claims.is_empty() || unknown {
+        CoverageCompleteness::Unknown
+    } else {
+        // Every claim was actually measured and none declared a gap. Coverage
+        // here means "of the declared claim set", never of the whole host.
+        CoverageCompleteness::Complete
+    };
+
+    let measurement_confidence = if unknown {
+        MeasurementConfidence::Unknown
+    } else if unsupported {
+        MeasurementConfidence::Unsupported
+    } else if claims.is_empty() {
+        MeasurementConfidence::Unverified
+    } else {
+        MeasurementConfidence::Verified
+    };
+
+    VisibilityDimensions {
+        operational_health,
+        coverage_completeness,
+        measurement_confidence,
+        maintenance_state: maintenance,
     }
+}
+
+/// Legacy aggregate state kept for wire compatibility. Priority:
+/// `critical` → measured `degraded` → declared gap → `unknown` → `healthy`.
+///
+/// The one deliberate change from the historical order is that a MEASURED
+/// degradation now outranks a declared blind spot. Previously an optional
+/// unsupported capability masked a failing sensor, which is the exact
+/// conflation this campaign closes. A declared gap still outranks `Unknown`, so
+/// a cap-less view remains `PARTIALLY_BLIND` rather than silently becoming
+/// `UNKNOWN`; `Unknown` still never becomes `HEALTHY`.
+pub fn state_from_claims(claims: &[CoverageClaim]) -> TelemetryState {
+    if claims.is_empty() {
+        return TelemetryState::Unknown;
+    }
+    let dims = visibility_dimensions(claims, MaintenanceState::Inactive);
+    if dims.operational_health == OperationalHealth::Critical {
+        return TelemetryState::Critical;
+    }
+    if matches!(
+        dims.operational_health,
+        OperationalHealth::Degraded | OperationalHealth::Recovering
+    ) {
+        return TelemetryState::Degraded;
+    }
+    if matches!(
+        dims.coverage_completeness,
+        CoverageCompleteness::Blind
+            | CoverageCompleteness::PartiallyUnsupported
+            | CoverageCompleteness::PartiallyDisabled
+    ) {
+        return TelemetryState::PartiallyBlind;
+    }
+    if dims.operational_health == OperationalHealth::Unknown
+        || dims.measurement_confidence == MeasurementConfidence::Unknown
+    {
+        return TelemetryState::Unknown;
+    }
+    TelemetryState::Healthy
 }
 
 /// The ring-buffer loss measurement, as seen by whoever can read the kernel
@@ -236,10 +579,8 @@ impl RingLoss {
 
     pub fn claim(&self) -> CoverageClaim {
         CoverageClaim {
-            name: "ring_loss",
-            status: self.status,
             degraded: self.is_degraded(0.0),
-            critical: false,
+            ..CoverageClaim::base("ring_loss", self.status)
         }
     }
 }
@@ -272,14 +613,68 @@ impl PipelineCounters {
         }
     }
 
+    /// Live measurements. Only the stages that actually have a counter are
+    /// filled; every other field stays `None`/UNKNOWN rather than becoming a
+    /// reassuring zero. A partially measured pipeline is still Verified for
+    /// the stages that spoke, and the missing stages remain explicitly
+    /// unmeasured to the reader of this struct.
+    pub fn measured(
+        decode_rejected: Option<u64>,
+        enrichment_failed: Option<u64>,
+        queue_full: Option<u64>,
+        spool_failed: Option<u64>,
+        quarantined: Option<u64>,
+        replay_failed: Option<u64>,
+    ) -> Self {
+        // A stage that has no counter stays `None`. Only stages that actually
+        // spoke make this a Verified measurement; `any` is about availability,
+        // never about a zero value implying health.
+        let any = [
+            decode_rejected,
+            enrichment_failed,
+            queue_full,
+            spool_failed,
+            quarantined,
+            replay_failed,
+        ]
+        .into_iter()
+        .flatten()
+        .next()
+        .is_some();
+        Self {
+            status: if any {
+                MeasurementStatus::Verified
+            } else {
+                MeasurementStatus::Unknown
+            },
+            decode_rejected,
+            enrichment_failed,
+            queue_full,
+            spool_failed,
+            quarantined,
+            replay_failed,
+        }
+    }
+
     pub fn claim(&self) -> CoverageClaim {
+        // A counter that reported loss is a degraded measurement, not a clean
+        // one. Fields that were never measured stay `None` and are NEVER summed
+        // as zero: `status` records whether any stage spoke at all.
+        let degraded = self.status == MeasurementStatus::Verified
+            && [
+                self.decode_rejected,
+                self.enrichment_failed,
+                self.queue_full,
+                self.spool_failed,
+                self.quarantined,
+                self.replay_failed,
+            ]
+            .into_iter()
+            .flatten()
+            .any(|n| n > 0);
         CoverageClaim {
-            name: "pipeline_counters",
-            status: self.status,
-            // These are operational counters; the component that can read them
-            // decides whether they are degraded. An UNKNOWN set is never a pass.
-            degraded: false,
-            critical: false,
+            degraded,
+            ..CoverageClaim::base("pipeline_counters", self.status)
         }
     }
 }
@@ -288,7 +683,10 @@ impl PipelineCounters {
 /// the JSON schema is stable while individual measurements evolve.
 #[derive(Debug, Clone, Serialize)]
 pub struct TelemetryReport {
+    /// Conserved legacy aggregate for existing SENTINEL consumers.
     pub state: TelemetryState,
+    /// Independent dimensions. Present alongside `state`, never instead of it.
+    pub dimensions: VisibilityDimensions,
     pub ring_loss: RingLoss,
     pub pipeline: PipelineCounters,
     /// What the sensor knows it cannot see, even when its counters are clean.
@@ -302,13 +700,15 @@ impl TelemetryReport {
     pub fn cap_less() -> Self {
         let ring_loss = RingLoss::unknown();
         let pipeline = PipelineCounters::unknown();
-        let blind_spots = vec![
+        let mut blind_spots = vec![
             "egress enforcement: optional cgroup2 gate only; no full-host deny \
              and no claim without verified hooks and an armed map",
             "DNS payload metadata: no DNS event source in the local pipeline",
             "unconnected UDP flow: inet_accept is stream-only",
             "other network namespaces: /proc/net snapshot is host-namespace only",
         ];
+        blind_spots.extend(CREDENTIAL_BLIND_SPOTS);
+        blind_spots.extend(NETWORK_INTEL_BLIND_SPOTS);
         let mut claims = vec![
             ring_loss.claim(),
             pipeline.claim(),
@@ -317,9 +717,21 @@ impl TelemetryReport {
             CoverageClaim::unknown("ipv6_datagram_volume_live_bump"),
         ];
         claims.extend(blind_spots.iter().map(|n| CoverageClaim::unsupported(n)));
+        claims.extend(
+            CREDENTIAL_COVERAGE_CLAIMS
+                .iter()
+                .map(|n| CoverageClaim::unsupported(n)),
+        );
+        claims.extend(
+            NETWORK_INTEL_COVERAGE_CLAIMS
+                .iter()
+                .map(|n| CoverageClaim::unsupported(n)),
+        );
         let state = state_from_claims(&claims);
+        let dimensions = visibility_dimensions(&claims, MaintenanceState::Inactive);
         Self {
             state,
+            dimensions,
             ring_loss,
             pipeline,
             declared_blind_spots: blind_spots,
@@ -349,7 +761,11 @@ impl TelemetryReport {
                 .map(|n| CoverageClaim::unsupported(n)),
         );
         claims.extend(extra.iter().copied());
+        // Maintenance authorization is orthogonal to sensor readings; keep the
+        // window the caller set rather than silently resetting it to Inactive.
+        let maintenance = self.dimensions.maintenance_state;
         self.state = state_from_claims(&claims);
+        self.dimensions = visibility_dimensions(&claims, maintenance);
         self
     }
 
@@ -358,6 +774,7 @@ impl TelemetryReport {
         pipeline: PipelineCounters,
         delivery_degraded: bool,
         ring_counter_unreadable: bool,
+        extra_claims: &[CoverageClaim],
     ) -> Self {
         let mut claims = vec![
             ring_loss.claim(),
@@ -370,16 +787,50 @@ impl TelemetryReport {
         // make DNS payload observation exist.
         claims.push(CoverageClaim::unsupported("full_host_egress_enforcement"));
         claims.push(CoverageClaim::unsupported("dns_payload"));
+        // Persistence lifecycle correlation is bounded and path-shape based:
+        // it does not parse file contents, see symlink enablement, or observe
+        // every Linux boot/login mechanism. A quiet tracker is not full coverage.
+        claims.push(CoverageClaim::unsupported(
+            "full_linux_persistence_coverage",
+        ));
+        // Credential telemetry is append-only and honest about what it cannot
+        // see: `no_new_privs` has no field in the available BTF, the six set*id
+        // static symbols may be absent, and file mode changes have no standalone
+        // sensor (SUID/SGID bits are context on a committed transition only).
+        claims.extend(
+            CREDENTIAL_COVERAGE_CLAIMS
+                .iter()
+                .map(|n| CoverageClaim::unsupported(n)),
+        );
+        // Bounded network intelligence reuses the decoded connect/verdict/flow/
+        // listen events. It is metadata-only and must not imply DNS, TLS,
+        // payload, per-flow bytes, or complete socket visibility.
+        claims.extend(
+            NETWORK_INTEL_COVERAGE_CLAIMS
+                .iter()
+                .map(|n| CoverageClaim::unsupported(n)),
+        );
+        // Real sensor attachment facts, supplied by the caller that owns the
+        // loader handle. They join the SAME reduction as the counters, so an
+        // incomplete LSM attachment cannot be averaged away by a clean ring.
+        claims.extend(extra_claims.iter().copied());
         let state = state_from_claims(&claims);
+        let dimensions = visibility_dimensions(&claims, MaintenanceState::Inactive);
+        let mut declared_blind_spots = vec![
+            "egress enforcement: optional cgroup2 gate only; no full-host deny \
+             and no claim without verified hooks and an armed map",
+            "DNS payload metadata: no DNS event source in the local pipeline",
+            "full Linux persistence: bounded path-shape lifecycle only; no content parsing, \
+             symlink enablement, rename-into-path installs, or exhaustive boot/login coverage",
+        ];
+        declared_blind_spots.extend(CREDENTIAL_BLIND_SPOTS);
+        declared_blind_spots.extend(NETWORK_INTEL_BLIND_SPOTS);
         Self {
             state,
+            dimensions,
             ring_loss,
             pipeline,
-            declared_blind_spots: vec![
-                "egress enforcement: optional cgroup2 gate only; no full-host deny \
-                 and no claim without verified hooks and an armed map",
-                "DNS payload metadata: no DNS event source in the local pipeline",
-            ],
+            declared_blind_spots,
         }
     }
 }
@@ -392,6 +843,10 @@ impl TelemetryReport {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SensorHealth {
     pub state: &'static str,
+    /// Independent trust dimensions travel with the legacy word. A consumer
+    /// can therefore see "degraded operation" and "declared blind spot" at the
+    /// same time instead of one hiding the other.
+    pub dimensions: VisibilityDimensions,
     pub ring_loss: &'static str,
     /// `None` means "not measured", which must not be read as zero loss.
     pub loss_rate: Option<f64>,
@@ -400,10 +855,17 @@ pub struct SensorHealth {
 
 impl SensorHealth {
     /// The honest value before the first live measurement (and for any old
-    /// spooled record replayed after an upgrade).
+    /// spooled record replayed after an upgrade). No claim was checked, so
+    /// measurement confidence is `UNVERIFIED`, not `VERIFIED` or a zero.
     pub fn unknown() -> Self {
         Self {
             state: TelemetryState::Unknown.word(),
+            dimensions: VisibilityDimensions {
+                operational_health: OperationalHealth::Unknown,
+                coverage_completeness: CoverageCompleteness::Unknown,
+                measurement_confidence: MeasurementConfidence::Unverified,
+                maintenance_state: MaintenanceState::Inactive,
+            },
             ring_loss: MeasurementStatus::Unknown.word(),
             loss_rate: None,
             source: "no live measurement in this process",
@@ -417,6 +879,7 @@ impl SensorHealth {
     pub fn from_report(report: &TelemetryReport) -> Self {
         Self {
             state: report.state.word(),
+            dimensions: report.dimensions,
             ring_loss: report.ring_loss.status.word(),
             loss_rate: report.ring_loss.loss_rate,
             source: "live ring counters and declared blind spots",
@@ -577,12 +1040,107 @@ mod tests {
     }
 
     #[test]
+    fn credential_coverage_gaps_are_named_and_published_in_both_views() {
+        // The aggregate names are pinned: these are the reduction inputs, not
+        // just friendly prose that can drift away from the state machine.
+        assert_eq!(
+            state_from_claims(&[CoverageClaim::unsupported(NO_NEW_PRIVS_CLAIM)]),
+            TelemetryState::PartiallyBlind
+        );
+        assert_eq!(
+            state_from_claims(&[CoverageClaim::unsupported(SETID_PROBE_CLAIM)]),
+            TelemetryState::PartiallyBlind
+        );
+        assert_eq!(
+            state_from_claims(&[CoverageClaim::unsupported(STANDALONE_MODE_CHANGE_CLAIM)]),
+            TelemetryState::PartiallyBlind
+        );
+
+        let cap_less = TelemetryReport::cap_less();
+        let live = TelemetryReport::live(
+            RingLoss::observed(0, 100),
+            PipelineCounters::unknown(),
+            false,
+            false,
+            &[],
+        );
+        assert_eq!(cap_less.state, TelemetryState::PartiallyBlind);
+        assert_eq!(live.state, TelemetryState::PartiallyBlind);
+
+        for text in CREDENTIAL_BLIND_SPOTS {
+            assert!(cap_less.declared_blind_spots.contains(&text));
+            assert!(live.declared_blind_spots.contains(&text));
+        }
+
+        // Wire text must carry the limits, not merely the aggregate word: a
+        // consumer reading `--health --json` cannot otherwise tell which
+        // credential claim is missing.
+        let cap_json = serde_json::to_string(&cap_less).unwrap();
+        let live_json = serde_json::to_string(&live).unwrap();
+        for needle in [
+            "no_new_privs",
+            "set*id probes",
+            "standalone chmod/setattr",
+            "SUID/SGID",
+        ] {
+            assert!(cap_json.contains(needle), "cap-less view omitted {needle}");
+            assert!(live_json.contains(needle), "live view omitted {needle}");
+        }
+    }
+
+    #[test]
+    fn network_intelligence_limits_are_named_and_published_in_both_views() {
+        // Each stable claim is a real reduction input: one declared gap is
+        // enough to keep the aggregate out of HEALTHY.
+        for name in NETWORK_INTEL_COVERAGE_CLAIMS {
+            assert_eq!(
+                state_from_claims(&[CoverageClaim::unsupported(name)]),
+                TelemetryState::PartiallyBlind,
+                "{name} did not reduce to a partial-blind state"
+            );
+        }
+
+        let cap_less = TelemetryReport::cap_less();
+        let live = TelemetryReport::live(
+            RingLoss::observed(0, 100),
+            PipelineCounters::unknown(),
+            false,
+            false,
+            &[],
+        );
+        assert_eq!(cap_less.state, TelemetryState::PartiallyBlind);
+        assert_eq!(live.state, TelemetryState::PartiallyBlind);
+
+        for text in NETWORK_INTEL_BLIND_SPOTS {
+            assert!(cap_less.declared_blind_spots.contains(&text));
+            assert!(live.declared_blind_spots.contains(&text));
+        }
+
+        // The wire text must carry the limits, not merely a PARTIALLY_BLIND
+        // aggregate that could be blamed on any other declared gap.
+        let cap_json = serde_json::to_string(&cap_less).unwrap();
+        let live_json = serde_json::to_string(&live).unwrap();
+        for needle in [
+            "DNS query names",
+            "TLS SNI/certificates",
+            "application payloads",
+            "per-flow byte counts",
+            "pid + kernel starttime",
+            "co-occurrence",
+        ] {
+            assert!(cap_json.contains(needle), "cap-less view omitted {needle}");
+            assert!(live_json.contains(needle), "live view omitted {needle}");
+        }
+    }
+
+    #[test]
     fn live_report_with_a_deaf_loss_counter_is_critical() {
         let report = TelemetryReport::live(
             RingLoss::unknown(),
             PipelineCounters::unknown(),
             false,
             true,
+            &[],
         );
         assert_eq!(report.state, TelemetryState::Critical);
     }
@@ -598,6 +1156,7 @@ mod tests {
             PipelineCounters::unknown(),
             false,
             false,
+            &[],
         ));
         assert_ne!(live.state, "HEALTHY", "declared blind spots stay visible");
         assert_eq!(live.ring_loss, "VERIFIED");
@@ -607,6 +1166,7 @@ mod tests {
             PipelineCounters::unknown(),
             false,
             true,
+            &[],
         ));
         assert_eq!(deaf.state, "CRITICAL");
         assert!(deaf.loss_rate.is_none());
@@ -628,5 +1188,201 @@ mod tests {
         let wire = serde_json::to_string(&f).unwrap();
         assert!(!wire.contains("api_key"));
         assert!(!wire.contains("X-API-Key"));
+    }
+
+    #[test]
+    fn a_partially_measured_pipeline_never_invents_zeroes() {
+        let measured = PipelineCounters::measured(Some(0), None, None, Some(2), None, None);
+        let claim = measured.claim();
+        assert_eq!(claim.status, MeasurementStatus::Verified);
+        assert!(claim.degraded, "a spool failure is a degraded measurement");
+        assert!(measured.enrichment_failed.is_none());
+        assert!(measured.quarantined.is_none());
+        assert!(measured.replay_failed.is_none());
+        let unknown = PipelineCounters::unknown().claim();
+        assert_eq!(unknown.status, MeasurementStatus::Unknown);
+        assert!(
+            !unknown.degraded,
+            "unmeasured is not degraded, it is UNKNOWN"
+        );
+    }
+
+    #[test]
+    fn every_measured_pipeline_stage_is_counted_and_missing_stages_stay_none() {
+        let p = PipelineCounters::measured(Some(1), Some(2), Some(3), Some(4), Some(5), Some(6));
+        assert_eq!(p.status, MeasurementStatus::Verified);
+        assert_eq!(p.decode_rejected, Some(1));
+        assert_eq!(p.enrichment_failed, Some(2));
+        assert_eq!(p.queue_full, Some(3));
+        assert_eq!(p.spool_failed, Some(4));
+        assert_eq!(p.quarantined, Some(5));
+        assert_eq!(p.replay_failed, Some(6));
+        assert!(p.claim().degraded, "measured pressure is not clean");
+
+        // No stage spoke: this is UNKNOWN, not six zeroes that sum to healthy.
+        let none = PipelineCounters::measured(None, None, None, None, None, None);
+        assert_eq!(none.status, MeasurementStatus::Unknown);
+        assert!(!none.claim().degraded);
+        assert!(none.enrichment_failed.is_none());
+        assert!(none.queue_full.is_none());
+        assert!(none.replay_failed.is_none());
+    }
+
+    #[test]
+    fn real_sensor_claims_join_the_same_reduction_as_the_counters() {
+        let baseline = TelemetryReport::live(
+            RingLoss::observed(0, 100),
+            PipelineCounters::unknown(),
+            false,
+            false,
+            &[],
+        );
+        let with_degraded_hook = TelemetryReport::live(
+            RingLoss::observed(0, 100),
+            PipelineCounters::unknown(),
+            false,
+            false,
+            &[CoverageClaim::verified("lsm_hook_attachment", true)],
+        );
+        // This assertion used to require the two states to be EQUAL: the
+        // declared blind spots masked a real degraded attachment. That was the
+        // conflation. A measured degradation must now be visible in both the
+        // legacy word and its own dimension.
+        assert_ne!(baseline.state, with_degraded_hook.state);
+        assert_eq!(baseline.state, TelemetryState::PartiallyBlind);
+        assert_eq!(with_degraded_hook.state, TelemetryState::Degraded);
+        assert_eq!(
+            baseline.dimensions.operational_health,
+            OperationalHealth::Unknown,
+            "unmeasured pipeline must not be reported healthy"
+        );
+        assert_eq!(
+            with_degraded_hook.dimensions.operational_health,
+            OperationalHealth::Degraded
+        );
+        // The blind spot did not disappear just because operation degraded.
+        assert_eq!(
+            with_degraded_hook.dimensions.coverage_completeness,
+            CoverageCompleteness::PartiallyUnsupported
+        );
+        assert_eq!(
+            with_degraded_hook.dimensions.measurement_confidence,
+            MeasurementConfidence::Unknown
+        );
+        let degraded = TelemetryReport::live(
+            RingLoss::observed(0, 100),
+            PipelineCounters::unknown(),
+            false,
+            false,
+            &[CoverageClaim::verified("network_hook_attachment", true)],
+        );
+        assert_ne!(degraded.state, TelemetryState::Healthy);
+        assert_eq!(
+            degraded.dimensions.operational_health,
+            OperationalHealth::Degraded
+        );
+    }
+
+    #[test]
+    fn a_degraded_sensor_and_a_declared_gap_are_both_visible() {
+        // One ordered word cannot carry two simultaneous limitations. The
+        // dimensions must not collapse into a single worst-case value.
+        let dims = visibility_dimensions(
+            &[
+                CoverageClaim::verified("delivery", true),
+                CoverageClaim::unsupported("dns_payload"),
+            ],
+            MaintenanceState::Inactive,
+        );
+        assert_eq!(dims.operational_health, OperationalHealth::Degraded);
+        assert_eq!(
+            dims.coverage_completeness,
+            CoverageCompleteness::PartiallyUnsupported
+        );
+        assert_eq!(
+            state_from_claims(&[
+                CoverageClaim::verified("delivery", true),
+                CoverageClaim::unsupported("dns_payload"),
+            ]),
+            TelemetryState::Degraded
+        );
+    }
+
+    #[test]
+    fn a_required_unmeasured_sensor_reduces_coverage_to_blind() {
+        let dims = visibility_dimensions(
+            &[
+                CoverageClaim::required_verified("ring", false),
+                CoverageClaim::required_unknown("lsm_hook_attachment"),
+            ],
+            MaintenanceState::Inactive,
+        );
+        assert_eq!(dims.operational_health, OperationalHealth::Unknown);
+        assert_eq!(dims.coverage_completeness, CoverageCompleteness::Blind);
+        assert_eq!(dims.measurement_confidence, MeasurementConfidence::Unknown);
+    }
+
+    #[test]
+    fn an_expired_maintenance_window_is_reported_expired() {
+        let window = MaintenanceWindow {
+            started_at_ns: 100,
+            expires_at_ns: Some(200),
+        };
+        assert_eq!(window.state_at(150), MaintenanceState::Active);
+        assert_eq!(window.state_at(200), MaintenanceState::Expired);
+        assert_eq!(window.state_at(u64::MAX), MaintenanceState::Expired);
+        let unbounded = MaintenanceWindow {
+            started_at_ns: 100,
+            expires_at_ns: None,
+        };
+        assert_eq!(unbounded.state_at(u64::MAX), MaintenanceState::Inactive);
+    }
+
+    #[test]
+    fn with_claim_overrides_keeps_maintenance_and_updates_every_dimension() {
+        let mut report = TelemetryReport::cap_less()
+            .with_claim_overrides(&[CoverageClaim::recovering("queue_backlog")]);
+        report.dimensions.maintenance_state = MaintenanceState::Active;
+        let updated = report.with_claim_overrides(&[
+            CoverageClaim::recovering("queue_backlog"),
+            CoverageClaim::required_verified("delivery", false),
+        ]);
+        assert_eq!(
+            updated.dimensions.maintenance_state,
+            MaintenanceState::Active
+        );
+        assert_eq!(
+            updated.dimensions.operational_health,
+            OperationalHealth::Recovering
+        );
+        assert_eq!(
+            updated.dimensions.coverage_completeness,
+            CoverageCompleteness::PartiallyUnsupported
+        );
+    }
+
+    #[test]
+    fn sensor_health_carries_dimensions_but_no_secret() {
+        let health = SensorHealth::from_report(&TelemetryReport::live(
+            RingLoss::observed(26, 74),
+            PipelineCounters::unknown(),
+            false,
+            false,
+            &[],
+        ));
+        assert_eq!(
+            health.dimensions.operational_health,
+            OperationalHealth::Degraded
+        );
+        assert_eq!(
+            health.dimensions.coverage_completeness,
+            CoverageCompleteness::PartiallyUnsupported
+        );
+        let wire = serde_json::to_string(&health).unwrap();
+        assert!(wire.contains("DEGRADED"));
+        assert!(wire.contains("PARTIALLY_UNSUPPORTED"));
+        for needle in ["api_key", "secret", "token", "cmdline"] {
+            assert!(!wire.contains(needle), "{needle} leaked into sensor health");
+        }
     }
 }

@@ -8,13 +8,28 @@
 use crate::c2::{C2Tracker, ConnectSample};
 use crate::config::Config;
 use crate::events::{
-    cap_names, cgroup_of, cmdline_of, exe_of, pidfd_liveness, signal_name, starttime_of, Event,
-    ExeIdentity, FileOp, Kind, Liveness, Protocol, ServiceOp, SignalDelivery, TASK_COMM_LEN,
+    cap_bit, cap_names, cgroup_of, cmdline_of, current_user_ns_inum, exe_of, pidfd_liveness,
+    signal_name, starttime_of, CredAttempt, CredSnapshot, Event, ExeIdentity, FileOp, Kind,
+    Liveness, Protocol, ServiceOp, SignalDelivery, CAP_SET_AMBIENT, CAP_SET_BOUNDING,
+    CAP_SET_EFFECTIVE, CAP_SET_INHERITABLE, CAP_SET_PERMITTED, TASK_COMM_LEN,
+    WARDEN_CRED_ATTEMPT_ENTRY, WARDEN_CRED_ATTEMPT_RESULT, WARDEN_CRED_CHANGE_CAPS,
+    WARDEN_CRED_CHANGE_EGID, WARDEN_CRED_CHANGE_EUID, WARDEN_CRED_CHANGE_FSGID,
+    WARDEN_CRED_CHANGE_FSUID, WARDEN_CRED_CHANGE_GID, WARDEN_CRED_CHANGE_NS,
+    WARDEN_CRED_CHANGE_NSUPP, WARDEN_CRED_CHANGE_SECUREBITS, WARDEN_CRED_CHANGE_SGID,
+    WARDEN_CRED_CHANGE_SUID, WARDEN_CRED_CHANGE_UID,
+};
+use crate::network_intel::{
+    NetworkIntelEvent, NetworkIntelTracker, Observation as NetworkObservation, PrepKind,
+};
+use crate::persistence::{
+    package_write_is_low_risk, Observation, PersistenceEvent, PersistenceTracker,
 };
 use crate::procscan::{ProcIdentity, Protected};
 use serde::Serialize;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
+use std::ffi::CString;
+use std::os::unix::fs::MetadataExt;
 use std::time::{Duration, Instant};
 /// Severity ladder — mirrors the strings Sentinel's host-ingest expects.
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq, PartialOrd, Ord)]
@@ -74,6 +89,19 @@ pub enum FindingType {
     /// for the platform's own operational picture, and carries no kill intent.
     #[serde(rename = "endpoint:self_degraded")]
     SelfDegraded,
+    /// Bounded persistence lifecycle correlation: an artifact advanced from
+    /// creation to enablement, activation, or execution. Not a kill request.
+    #[serde(rename = "endpoint:persistence_chain")]
+    PersistenceChain,
+    /// Metadata-only observation of a configured sensitive file. This is NOT
+    /// an access-denied event: nothing was blocked, and no file content, key
+    /// material or environment was read to produce it.
+    #[serde(rename = "endpoint:sensitive_file_observed")]
+    SensitiveFileObserved,
+    /// Bounded network lifecycle/discovery/exposure/relay correlation. A focused
+    /// metadata-only observation, never a verdict and never a kill request.
+    #[serde(rename = "endpoint:network_intel")]
+    NetworkIntel,
 }
 
 impl FindingType {
@@ -92,6 +120,9 @@ impl FindingType {
             FindingType::MountEscape => "endpoint:mount",
             FindingType::AccessDenied => "endpoint:access_denied",
             FindingType::SelfDegraded => "endpoint:self_degraded",
+            FindingType::PersistenceChain => "endpoint:persistence_chain",
+            FindingType::SensitiveFileObserved => "endpoint:sensitive_file_observed",
+            FindingType::NetworkIntel => "endpoint:network_intel",
         }
     }
 }
@@ -204,6 +235,125 @@ impl From<&ProcessInfo> for CachedProc {
     }
 }
 
+/// One set*id LSM attempt retained for bounded correlation with a later
+/// `commit_creds` state. Keyed by `(process id, kernel thread id)`; the kernel
+/// stamped both independently, so nothing here infers a thread from a pid.
+#[derive(Debug, Clone)]
+struct AttemptEvidence {
+    attempt: CredAttempt,
+    ts_ns: u64,
+}
+
+/// Metadata about the executable that backed a credential transition. Only
+/// booleans/availability travel into a finding: no file bytes, extended
+/// attribute values, hashes or key material are read.
+#[derive(Debug, Clone, Default, Serialize)]
+struct ExecContext {
+    /// The executable could be stat()ed. `false` for a deleted binary or a
+    /// `/proc` entry that disappeared before the judge ran.
+    stat_available: bool,
+    /// Mode bit S_ISUID was set on the executable.
+    setuid_bit: bool,
+    /// Mode bit S_ISGID was set on the executable.
+    setgid_bit: bool,
+    /// `security.capability` xattr exists. `None` means the kernel would not
+    /// say (not that the capability set is empty) — never reported as "no".
+    file_capability_xattr: Option<bool>,
+}
+
+/// Stat an executable for the SUID/SGID/file-capability context of a
+/// credential transition. Deliberately reads no content: `metadata()` gives the
+/// mode bits, and `getxattr(..., NULL, 0)` asks only for the attribute's SIZE.
+fn executable_context(path: Option<&str>, enabled: bool) -> ExecContext {
+    let mut out = ExecContext::default();
+    let (Some(path), true) = (path, enabled) else {
+        return out;
+    };
+    let Ok(meta) = std::fs::metadata(path) else {
+        return out;
+    };
+    out.stat_available = true;
+    let mode = meta.mode();
+    out.setuid_bit = mode & 0o4000 != 0;
+    out.setgid_bit = mode & 0o2000 != 0;
+    let (Ok(name), Ok(c_path)) = (CString::new("security.capability"), CString::new(path)) else {
+        return out;
+    };
+    // SAFETY: `name` and `c_path` are live NUL-terminated C strings; a NULL
+    // value pointer with size 0 asks only for the attribute length. We never
+    // allocate a buffer, never read the value, and inspect only return/errno.
+    let size = unsafe { libc::getxattr(c_path.as_ptr(), name.as_ptr(), std::ptr::null_mut(), 0) };
+    out.file_capability_xattr = match size {
+        n if n >= 0 => Some(true),
+        _ => match std::io::Error::last_os_error().raw_os_error() {
+            Some(libc::ENODATA) => Some(false),
+            _ => None,
+        },
+    };
+    out
+}
+
+/// Which capability names the operator marked as high-risk, as a bitmask.
+fn sensitive_cap_mask(names: &[String]) -> u64 {
+    names
+        .iter()
+        .filter_map(|name| cap_bit(name).map(|bit| 1u64 << bit))
+        .fold(0u64, |a, b| a | b)
+}
+
+/// Named fields of a packed credential change mask. Unknown bits are rendered
+/// numerically, so a newer kernel's field cannot masquerade as "no change".
+fn change_mask_names(mask: u32) -> Vec<String> {
+    const FIELDS: [(u32, &str); 10] = [
+        (WARDEN_CRED_CHANGE_UID, "uid"),
+        (WARDEN_CRED_CHANGE_GID, "gid"),
+        (WARDEN_CRED_CHANGE_EUID, "euid"),
+        (WARDEN_CRED_CHANGE_SUID, "suid"),
+        (WARDEN_CRED_CHANGE_FSUID, "fsuid"),
+        (WARDEN_CRED_CHANGE_EGID, "egid"),
+        (WARDEN_CRED_CHANGE_SGID, "sgid"),
+        (WARDEN_CRED_CHANGE_FSGID, "fsgid"),
+        (WARDEN_CRED_CHANGE_CAPS, "capabilities"),
+        (WARDEN_CRED_CHANGE_SECUREBITS, "securebits"),
+    ];
+    let mut out: Vec<String> = FIELDS
+        .iter()
+        .filter(|(bit, _)| mask & bit != 0)
+        .map(|(_, name)| (*name).to_string())
+        .collect();
+    if mask & WARDEN_CRED_CHANGE_NS != 0 {
+        out.push("user_namespace".into());
+    }
+    if mask & WARDEN_CRED_CHANGE_NSUPP != 0 {
+        out.push("supplementary_groups".into());
+    }
+    let known = FIELDS.iter().fold(0u32, |m, (bit, _)| m | bit)
+        | WARDEN_CRED_CHANGE_NS
+        | WARDEN_CRED_CHANGE_NSUPP;
+    let unknown = mask & !known;
+    if unknown != 0 {
+        out.push(format!("unknown_bits:{unknown:#x}"));
+    }
+    out
+}
+
+/// How the snapshot's user namespace relates to the agent's own. UID 0 in a
+/// different user namespace is NOT host root, so the judge uses this to cap
+/// both severity and the words it is willing to put in a finding.
+fn namespace_scope(snapshot: &CredSnapshot, agent_ns: Option<u64>) -> (String, bool) {
+    let initial = snapshot.user_ns_inum != 0
+        && (snapshot.parent_user_ns_inum == 0
+            || snapshot.parent_user_ns_inum == snapshot.user_ns_inum);
+    let scope = match (agent_ns, snapshot.user_ns_inum) {
+        (None, 0) => "unknown",
+        (None, _) => "numerically_reported_scope_unknown",
+        (Some(_agent), 0) => "unknown",
+        (Some(agent), ns) if ns == agent => "same_namespace_as_agent",
+        _ => "different_user_namespace",
+    };
+    (scope.to_string(), initial)
+}
+
 /// What `--explain` hands in place of the three `/proc` reads.
 ///
 /// The shape is deliberately identical to the three fields of `CachedProc` and
@@ -229,8 +379,24 @@ pub(crate) struct FabricatedEvidence {
 /// and an explaining run must not trip it by accident.
 pub(crate) const IMPOSSIBLE_PID: u32 = u32::MAX;
 
+/// Phase 4 self-visibility. A kernel tripwire can observe a tamper-shaped
+/// event and userspace can still decide it was benign (a supervisor reaping a
+/// child, a verified reader, an inert signal). Before this ledger, "no finding"
+/// was indistinguishable from "no event": the platform saw a quiet host either
+/// way. These are counters, not a second detector or a second rule set — every
+/// number is taken at the single `Detector::judge` dispatch point, so no judge
+/// can be counted twice and no exemption can erase the observation.
+#[derive(Debug, Default)]
+pub(crate) struct VisibilityLedger {
+    observed_tamper_shaped: Cell<u64>,
+    findings_from_tamper_shaped: Cell<u64>,
+}
+
 pub struct Detector {
     cfg: Config,
+    /// See [`VisibilityLedger`]. Bounded by the counter width and never used as
+    /// evidence of a specific attack — only of what the sensor actually saw.
+    visibility: VisibilityLedger,
     /// Per-actor sliding window of recent destructive-file-op timestamps (ns),
     /// for the behavioural ransomware (mass-modification) rule. Keyed by actor
     /// pid. Interior-mutable because `judge` takes `&self` — the event loop is
@@ -246,6 +412,11 @@ pub struct Detector {
     enrich_fetches: Cell<u64>,
     /// Events whose evidence came from `proc_evidence` rather than from `/proc`.
     enrich_hits: Cell<u64>,
+    /// Fetches that returned an incomplete attribution: no kernel start-time
+    /// anchor, or no executable path. This is a MEASURED failure count, not an
+    /// inference from silence — an unreadable `/proc` is reported here instead
+    /// of quietly producing a finding with no identity.
+    enrich_failed: Cell<u64>,
     /// This process's own pid. The proc scanner reads /proc/<pid> of every
     /// protected process to keep its identity table fresh, and each read raises
     /// `security_ptrace_access_check`; without this the guardian reports *itself*
@@ -284,6 +455,19 @@ pub struct Detector {
     /// observe-only finding. The daemon sets this from the *kernel-verified*
     /// runtime state after startup and every SIGHUP; config alone never does.
     egress_preflight: Cell<Option<crate::policy::Preflight>>,
+    /// Bounded persistence-lifecycle state. Interior-mutable like the other
+    /// trackers: `judge` takes `&self`, and the event loop is single-threaded.
+    /// Findings produced here are drained separately by `main.rs`, because one
+    /// kernel event can advance the chain even when the normal judge stays silent.
+    persistence: RefCell<PersistenceTracker>,
+    /// Bounded network intelligence: lifecycle, discovery shape, exposure,
+    /// relay ambiguity and cross-domain correlation over the same events.
+    network_intel: RefCell<NetworkIntelTracker>,
+    /// Bounded set*id RESULT evidence retained for correlation with a later
+    /// verified `commit_creds` state. Keyed by BOTH the process-level actor pid
+    /// and the kernel thread id carried in the packed records; no key is ever
+    /// derived by guessing a thread from a pid.
+    cred_attempts: RefCell<HashMap<(u32, u32), AttemptEvidence>>,
 }
 
 impl Finding {
@@ -535,16 +719,51 @@ impl Detector {
         let c2 = C2Tracker::new(cfg.c2_rules.clone());
         Self {
             cfg,
+            visibility: VisibilityLedger::default(),
             file_bursts: RefCell::new(HashMap::new()),
             proc_evidence: RefCell::new(HashMap::new()),
             enrich_fetches: Cell::new(0),
             enrich_hits: Cell::new(0),
+            enrich_failed: Cell::new(0),
             self_pid: std::process::id(),
             protected: RefCell::new(Protected::default()),
             fabricated: None,
             c2: RefCell::new(c2),
             c2_ring_loss: Cell::new(None),
             egress_preflight: Cell::new(None),
+            persistence: RefCell::new(PersistenceTracker::new()),
+            network_intel: RefCell::new(NetworkIntelTracker::new()),
+            cred_attempts: RefCell::new(HashMap::new()),
+        }
+    }
+
+    /// `(tamper-shaped events observed, findings emitted from them)` since
+    /// start, saturating rather than wrapping. Used by the periodic telemetry
+    /// line so a benign exemption cannot masquerade as an absent sensor.
+    pub fn visibility_counts(&self) -> (u64, u64) {
+        (
+            self.visibility.observed_tamper_shaped.get(),
+            self.visibility.findings_from_tamper_shaped.get(),
+        )
+    }
+
+    /// `(fetches, cache hits, incomplete fetches)` since start. Every number is
+    /// measured by this process; an unimplemented stage would stay `None` at
+    /// the telemetry boundary rather than being reported as a zero here.
+    pub fn enrichment_counts(&self) -> (u64, u64, u64) {
+        (
+            self.enrich_fetches.get(),
+            self.enrich_hits.get(),
+            self.enrich_failed.get(),
+        )
+    }
+
+    /// An attribution is complete only when BOTH the kernel identity anchor and
+    /// the executable path were read. Either missing value is a real enrichment
+    /// failure and must be counted, never silently accepted as "unattributed".
+    fn note_enrichment_completeness(&self, proc: &ProcessInfo) {
+        if proc.starttime.is_none() || proc.exe.is_none() {
+            self.enrich_failed.set(self.enrich_failed.get() + 1);
         }
     }
 
@@ -711,7 +930,7 @@ impl Detector {
     /// increment of `enrich_fetches`, which is what the tests measure.
     fn read_actor(&self, e: &Event, starttime: Option<u64>) -> ProcessInfo {
         self.enrich_fetches.set(self.enrich_fetches.get() + 1);
-        ProcessInfo {
+        let proc = ProcessInfo {
             pid: e.actor_pid,
             ppid: e.actor_ppid,
             uid: e.actor_uid,
@@ -720,7 +939,41 @@ impl Detector {
             cmdline: cmdline_of(e.actor_pid),
             cgroup: cgroup_of(e.actor_pid),
             starttime,
-        }
+        };
+        self.note_enrichment_completeness(&proc);
+        proc
+    }
+
+    /// Process-level attribution for the credential audit stream and sensitive
+    /// file observations. Deliberately NEVER calls `cmdline_of`: argv routinely
+    /// carries passwords, tokens and shell snippets, and none of these rules
+    /// needs it. The executable path and cgroup are metadata, and start time is
+    /// the pid-recycling anchor; no file content is read here.
+    fn enrich_metadata(&self, e: &Event) -> ProcessInfo {
+        let (exe, cgroup, starttime) = match self.fabricated.as_ref() {
+            Some(f) => (f.exe.clone(), f.cgroup.clone(), None),
+            None => (
+                exe_of(e.actor_pid),
+                cgroup_of(e.actor_pid),
+                starttime_of(e.actor_pid),
+            ),
+        };
+        let proc = ProcessInfo {
+            pid: e.actor_pid,
+            ppid: e.actor_ppid,
+            uid: e.actor_uid,
+            comm: e.comm.clone(),
+            exe,
+            // Not `None` by omission: asserted by the privacy tests. A finding
+            // from these kinds must not carry a process's arguments.
+            cmdline: None,
+            cgroup,
+            starttime,
+        };
+        // This path deliberately never reads argv, so `cmdline: None` is NOT a
+        // failure; a missing anchor or exe still is.
+        self.note_enrichment_completeness(&proc);
+        proc
     }
 
     /// Cached evidence for this exact process image, if the window has not
@@ -834,6 +1087,24 @@ impl Detector {
     /// a routine non-shell exec, or a shell outside the app cgroup when we have
     /// an app cgroup configured).
     pub fn judge(&self, e: &Event) -> Option<Finding> {
+        // Phase 4: count the observation BEFORE any judge applies an exemption.
+        // The kinds named here are the kernel's self-protection tripwires:
+        // signals and ptrace against the protected set, BPF loads, guarded-file
+        // accesses and service-manager lifecycle events. A returned `None` is a
+        // verdict ("benign in context"), never evidence that the hook stayed
+        // quiet. Counting at dispatch keeps this a ledger, not a second engine.
+        let tamper_shaped = matches!(
+            e.kind,
+            Kind::Signal | Kind::Ptrace | Kind::BpfLoad | Kind::Access | Kind::Service
+        );
+        if tamper_shaped {
+            self.visibility.observed_tamper_shaped.set(
+                self.visibility
+                    .observed_tamper_shaped
+                    .get()
+                    .saturating_add(1),
+            );
+        }
         // Single anchoring point for the kernel's own event time. Every
         // per-kind judge builds a Finding from this Event; stamping here means
         // no judge can forget the timestamp, and a finding synthesised without
@@ -874,11 +1145,309 @@ impl Detector {
             Kind::BpfLoad => self.judge_bpf(e),
             Kind::Mount => self.judge_mount(e),
             Kind::Access => self.judge_access(e),
+            Kind::CredState => self.judge_cred_state(e),
+            Kind::CredAttempt => self.judge_cred_attempt(e),
         };
+        // Lifecycle correlation runs for every decoded event of the three
+        // kinds that can advance a persistence chain, including events the
+        // normal judges deliberately leave alone. Its findings are queued and
+        // drained by main.rs rather than returned from this function, because
+        // one event can both produce a normal finding and advance a chain.
+        self.observe_persistence(e);
+        // Network intelligence runs for every kind it can learn from, including
+        // verdicts and accepts the ordinary judges deliberately leave silent.
+        // Its findings are queued and drained by main.rs so one event can yield
+        // a normal finding, a persistence finding, and a network finding.
+        self.observe_network_intel(e);
+        if tamper_shaped && judged.is_some() {
+            self.visibility.findings_from_tamper_shaped.set(
+                self.visibility
+                    .findings_from_tamper_shaped
+                    .get()
+                    .saturating_add(1),
+            );
+        }
         judged.map(|mut f| {
             f.source_ts_ns = e.ts_ns;
             f
         })
+    }
+
+    /// Feed one decoded event into the bounded persistence tracker. Uses only
+    /// the process identity `enrich` already provides; no new proc reads are
+    /// issued for SERVICE/EXEC (they enrich anyway), and FILE events only
+    /// enrich when a tracked artifact has a matching leaf.
+    fn observe_persistence(&self, e: &Event) {
+        let (source, operation, path, peer_path) = match e.kind {
+            Kind::Service => (
+                "service",
+                ServiceOp::from_u32(e.aux)
+                    .map(|o| o.as_str())
+                    .unwrap_or("create"),
+                e.filename.as_str(),
+                "",
+            ),
+            Kind::File => {
+                if !self
+                    .persistence
+                    .borrow()
+                    .has_leaf_candidate(basename(&e.filename))
+                {
+                    return;
+                }
+                (
+                    "file",
+                    FileOp::from_u32(e.aux)
+                        .map(|o| o.as_str())
+                        .unwrap_or("modify"),
+                    e.filename.as_str(),
+                    "",
+                )
+            }
+            Kind::Exec => ("exec", "exec", "", e.filename.as_str()),
+            _ => return,
+        };
+        let proc = self.enrich(e);
+        let obs = Observation {
+            ts_ns: e.ts_ns,
+            source,
+            operation,
+            actor_pid: proc.pid,
+            actor_starttime: proc.starttime,
+            actor_uid: proc.uid,
+            actor_comm: proc.comm.as_str(),
+            actor_exe: proc.exe.as_deref().unwrap_or(""),
+            actor_cgroup: proc.cgroup.as_deref().unwrap_or(""),
+            path,
+            peer_path,
+        };
+        self.persistence.borrow_mut().observe(&obs);
+    }
+
+    /// Take the lifecycle findings queued since the last drain and render them
+    /// through the *same* `Finding` type the rest of the detector emits. Report
+    /// only: killing the writer cannot un-plant an artifact.
+    pub(crate) fn drain_persistence(&self) -> Vec<Finding> {
+        self.persistence
+            .borrow_mut()
+            .drain()
+            .into_iter()
+            .map(|p| self.persistence_finding(p))
+            .collect()
+    }
+
+    /// Feed one decoded event into the bounded network-intelligence tracker.
+    /// The process identity comes from the same `/proc` cache the other judges
+    /// use; no second scanner, socket reader, or config engine is involved.
+    fn observe_network_intel(&self, e: &Event) {
+        let source = match e.kind {
+            Kind::Connect => "connect",
+            Kind::ConnectResult => "connect_result",
+            Kind::Flow => "flow",
+            Kind::Listen => "listen",
+            Kind::Exec => "exec",
+            Kind::File => "file",
+            Kind::Service => "service",
+            Kind::Access => "access_observed",
+            _ => return,
+        };
+        // Cross-domain markers are derived from evidence the existing judges
+        // already classify: a shell identity match, a persistence-shaped path,
+        // or an ACCESS record the kernel stamped as observed (not denied).
+        let prep = match e.kind {
+            Kind::Exec => self.shell_identity(e, None).map(|_| PrepKind::ShellExec),
+            Kind::File | Kind::Service => crate::persistence::classify_artifact(&e.filename)
+                .map(|_| PrepKind::PersistenceArtifact),
+            Kind::Access => e
+                .access
+                .as_ref()
+                .is_some_and(|a| a.observed && !a.denied)
+                .then_some(PrepKind::SensitiveFileObserved),
+            _ => None,
+        };
+        let is_net = matches!(
+            e.kind,
+            Kind::Connect | Kind::ConnectResult | Kind::Flow | Kind::Listen
+        );
+        if !is_net && prep.is_none() {
+            return;
+        }
+        let proc = self.enrich(e);
+        let shell_label = if is_net || e.kind == Kind::Exec {
+            self.shell_identity(e, proc.exe.as_deref())
+                .map(|(label, _)| label.to_string())
+        } else {
+            None
+        };
+        let (ip, port) = split_ip_port(e.dest.as_deref().unwrap_or(""));
+        let port_allowlisted =
+            port.is_some_and(|p| self.cfg.network_rules.allow_ports.contains(&p));
+        let dest_allowlisted = e.dest.as_ref().is_some_and(|d| {
+            self.cfg
+                .network_rules
+                .egress_allow
+                .iter()
+                .any(|allowed| allowed == d || ip.as_ref().is_some_and(|b| allowed == b))
+        });
+        let obs = NetworkObservation {
+            ts_ns: e.ts_ns,
+            source,
+            pid: proc.pid,
+            starttime: proc.starttime,
+            uid: proc.uid,
+            comm: proc.comm.as_str(),
+            exe: proc.exe.as_deref(),
+            cgroup: proc.cgroup.as_deref(),
+            dest: e.dest.as_deref(),
+            protocol: e.protocol.map(|p| p.as_str()),
+            outcome: e.connect_outcome.map(|o| o.as_str()),
+            flow_local_port: e.flow.map(|f| f.local_port),
+            flow_netns_ino: e.flow.map(|f| f.netns_ino),
+            shell_match: shell_label.as_deref(),
+            port_allowlisted,
+            dest_allowlisted,
+            loopback_allowed: self.cfg.network_rules.allow_loopback,
+            prep,
+        };
+        self.network_intel.borrow_mut().observe(&obs);
+    }
+
+    /// Drain focused network findings and render them through the same `Finding`
+    /// type as every other rule. Report-only: none of these signals can become
+    /// a kill request, and none of them claims content-level visibility.
+    pub(crate) fn drain_network_intel(&self) -> Vec<Finding> {
+        self.network_intel
+            .borrow_mut()
+            .drain()
+            .into_iter()
+            .map(|n| self.network_intel_finding(n))
+            .collect()
+    }
+
+    /// Phase 5: the ONE seam through which an event's findings leave the
+    /// detector. Ordering is fixed — primary judge, persistence lifecycle,
+    /// network intelligence — so a downstream accumulator cannot accidentally
+    /// drop one branch on an early continue or apply a response twice. This
+    /// consolidates delivery of findings; it does not add a detector, a
+    /// correlation engine, or a second copy of any rule.
+    pub(crate) fn judge_and_drain(&self, e: &Event) -> Vec<Finding> {
+        let mut out = Vec::with_capacity(2);
+        if let Some(f) = self.judge(e) {
+            out.push(f);
+        }
+        out.extend(self.drain_persistence());
+        out.extend(self.drain_network_intel());
+        out
+    }
+
+    fn network_intel_finding(&self, n: NetworkIntelEvent) -> Finding {
+        let severity = match n.severity_level {
+            0 => Severity::Info,
+            1 => Severity::Low,
+            2 => Severity::Medium,
+            _ => Severity::High,
+        };
+        let mut detail = serde_json::to_value(&n).unwrap_or_else(
+            |_| serde_json::json!({"error": "network_intel_detail_unserializable"}),
+        );
+        // Flatten the signal-specific fields into the Finding's detail object so
+        // `reason`, `outcome`, `bind_scope` and friends sit alongside `signal` —
+        // the same shape the rest of this detector's findings use.
+        if let Some(inner) = detail.get("detail").cloned() {
+            if let (Some(obj), Some(inner_obj)) = (detail.as_object_mut(), inner.as_object()) {
+                for (key, value) in inner_obj {
+                    obj.insert(key.clone(), value.clone());
+                }
+                obj.remove("detail");
+            }
+        }
+        let summary = n.summary.clone();
+        let source_ts_ns = n.source_ts_ns;
+        let actor = n.actor;
+        Finding {
+            event_type: FindingType::NetworkIntel,
+            severity,
+            summary,
+            source_ts_ns,
+            process: ProcessInfo {
+                pid: actor.pid,
+                ppid: 0,
+                uid: actor.uid,
+                comm: actor.comm,
+                exe: actor.exe,
+                cmdline: None,
+                cgroup: actor.cgroup,
+                starttime: actor.starttime,
+            },
+            target_pid: None,
+            wants_kill: false,
+            detail,
+        }
+    }
+
+    fn persistence_finding(&self, p: PersistenceEvent) -> Finding {
+        let level = p.severity_level;
+        let severity = match level {
+            1 => Severity::Low,
+            2 => Severity::Medium,
+            3 => Severity::High,
+            _ => Severity::Critical,
+        };
+        let stage = p.stage.as_str();
+        let mechanism = p.mechanism.as_str();
+        // Cross-subsystem identity: the finding's process block and the
+        // lifecycle evidence must name the SAME kernel task. This used to be
+        // hard-coded to `None` even when every retained record carried one
+        // measured start time, which made the finding weaker than its own
+        // evidence. When the chain is unresolved it stays unresolved here too.
+        let anchor = crate::persistence::measured_actor_anchor(&p);
+        let detail = serde_json::to_value(&p)
+            .unwrap_or_else(|_| serde_json::json!({"error": "persistence_detail_unserializable"}));
+        let mut finding = Finding {
+            event_type: FindingType::PersistenceChain,
+            severity,
+            summary: format!(
+                "persistence chain {stage}: {} ({mechanism}, {} confidence)",
+                p.path, p.confidence
+            ),
+            source_ts_ns: p.source_ts_ns,
+            process: crate::detect::ProcessInfo {
+                pid: p.actors.first().map(|a| a.pid).unwrap_or(0),
+                ppid: 0,
+                uid: p.actors.first().map(|a| a.uid).unwrap_or(0),
+                comm: p
+                    .actors
+                    .first()
+                    .map(|a| a.comm.clone())
+                    .unwrap_or_else(|| "unknown".to_string()),
+                exe: p.actors.first().map(|a| a.exe.clone()),
+                cmdline: None,
+                cgroup: p.actors.first().map(|a| a.cgroup.clone()),
+                starttime: anchor,
+            },
+            target_pid: None,
+            wants_kill: false,
+            detail: serde_json::json!({
+                "reason": "persistence_lifecycle",
+                "stage": stage,
+                "mechanism": mechanism,
+                "role": p.role.as_str(),
+                "path": p.path,
+                "confidence": p.confidence,
+                "persistence": detail,
+            }),
+        };
+        // One authority for the verdict, shared with the wire envelope, so the
+        // finding's own detail and what Sentinel sees cannot disagree.
+        let consistency = crate::bridge::identity_consistency(&finding);
+        if let Some(obj) = finding.detail.as_object_mut() {
+            obj.insert(
+                "identity_consistency".to_string(),
+                serde_json::json!(consistency.as_str()),
+            );
+        }
+        finding.source_ts_ns = p.source_ts_ns;
+        finding
     }
 
     /// Which identity, if any, names a shell or scripting host.
@@ -1773,6 +2342,365 @@ impl Detector {
         })
     }
 
+    /// Is the actor the kind of binary whose job is to change credentials?
+    /// This is evidence for TAGKING the new audit stream, never for suppressing
+    /// the legacy `judge_creds` path. The executable (operator-pinned, or a comm
+    /// that agrees with the readable executable) is required so a process that
+    /// calls itself `sudo` cannot silently downgrade its own audit record.
+    fn expected_privilege_actor(&self, proc: &ProcessInfo) -> bool {
+        let rules = &self.cfg.cred_rules;
+        let exe = proc.exe.as_deref();
+        let comm_expected = rules
+            .expected_privilege_comms
+            .iter()
+            .any(|c| c == &proc.comm);
+        let exe_pinned = exe.is_some_and(|path| {
+            rules
+                .expected_privilege_exes
+                .iter()
+                .any(|allowed| allowed == exe_identity(path))
+        });
+        exe_pinned || (comm_expected && name_agrees_with_exe(&proc.comm, exe))
+    }
+
+    /// Is this actor inside the new stream's configured scope? The legacy rule
+    /// treats "no app cgroup configured" as judge-everything; the new audit
+    /// stream does not, because without an app identity every login on the box
+    /// would become an audit finding. Silence here is a scope decision, not a
+    /// claim that nothing happened.
+    fn in_credential_scope(&self, proc: &ProcessInfo) -> bool {
+        if !self.cfg.credential_detection.app_only {
+            return true;
+        }
+        !self.cfg.app.cgroup_contains.is_empty() && self.actor_in_app_cgroup(proc)
+    }
+
+    /// Retain a set*id RESULT as bounded evidence for a later committed state.
+    /// The key is exactly `(actor pid, kernel thread id)` from the two records;
+    /// only the pid comes from the shared `Event`, and it is never used alone.
+    fn remember_credential_attempt(&self, e: &Event, a: &CredAttempt) {
+        let rules = &self.cfg.credential_detection;
+        let window_ns = rules
+            .attempt_correlation_window_secs
+            .saturating_mul(1_000_000_000);
+        let mut attempts = self.cred_attempts.borrow_mut();
+        attempts.retain(|_, v| e.ts_ns.saturating_sub(v.ts_ns) <= window_ns);
+        attempts.insert(
+            (e.actor_pid, a.thread_id),
+            AttemptEvidence {
+                attempt: a.clone(),
+                ts_ns: e.ts_ns,
+            },
+        );
+        // A zero limit would otherwise mean "keep one"; honour an operator who
+        // asked for no retention as a one-slot key rather than panicking or
+        // growing forever.
+        let max = rules.attempt_max_threads.max(1);
+        if attempts.len() > max {
+            let oldest = attempts
+                .iter()
+                .min_by_key(|(_, v)| v.ts_ns)
+                .map(|(key, _)| *key);
+            if let Some(key) = oldest {
+                attempts.remove(&key);
+            }
+        }
+    }
+
+    /// Consume RESULT records that precede this committed state on the SAME
+    /// thread. Matching requires both halves of the key and the configured
+    /// time window. Consumption prevents one attempt from being claimed by
+    /// every later state change; an unmatched attempt ages out on the next
+    /// insertion or state judgement.
+    fn correlated_credential_attempts(&self, e: &Event, thread_id: u32) -> Vec<serde_json::Value> {
+        let window_ns = self
+            .cfg
+            .credential_detection
+            .attempt_correlation_window_secs
+            .saturating_mul(1_000_000_000);
+        let mut attempts = self.cred_attempts.borrow_mut();
+        attempts.retain(|_, v| e.ts_ns.saturating_sub(v.ts_ns) <= window_ns);
+        let mut keys: Vec<(u32, u32)> = attempts
+            .iter()
+            .filter(|((pid, tid), v)| {
+                *pid == e.actor_pid
+                    && *tid == thread_id
+                    && v.attempt.phase == WARDEN_CRED_ATTEMPT_RESULT
+                    && e.ts_ns >= v.ts_ns
+            })
+            .map(|(key, _)| *key)
+            .collect();
+        keys.sort_by_key(|key| attempts.get(key).map(|v| v.ts_ns).unwrap_or_default());
+        keys.into_iter()
+            .filter_map(|key| attempts.remove(&key))
+            .map(|v| {
+                serde_json::json!({
+                    "hook": v.attempt.hook_str(),
+                    "flags": v.attempt.flags,
+                    "lsm_return": v.attempt.ret,
+                    "lsm_approved": v.attempt.ret >= 0,
+                    "thread_id": v.attempt.thread_id,
+                    "result_to_state_ns": e.ts_ns.saturating_sub(v.ts_ns),
+                })
+            })
+            .collect()
+    }
+
+    /// Judge a verified `commit_creds` state change. This is the audit stream:
+    /// it reports drops, saved-ID-only changes and capability-set narrowing as
+    /// well as raises, and it never consults the responder. The word "verified"
+    /// is literal — these are before/after values read from the credentials the
+    /// kernel was about to install, not a syscall's requested arguments.
+    fn judge_cred_state(&self, e: &Event) -> Option<Finding> {
+        let rules = &self.cfg.credential_detection;
+        if !rules.enabled || !rules.state_emit {
+            return None;
+        }
+        let snap = e.cred_state.as_ref()?;
+        let proc = self.enrich_metadata(e);
+        if !self.in_credential_scope(&proc) {
+            return None;
+        }
+        let agent_ns = current_user_ns_inum();
+        let (scope, appears_initial) = namespace_scope(snap, agent_ns);
+        let same_scope_as_agent = scope == "same_namespace_as_agent";
+        // Deliberately no "host root" claim: an agent in a container may itself
+        // be in a non-initial user namespace, and UID 0 there is not host root.
+        let root_in_agent_scope = snap.new_uids.euid == 0 && snap.old_uids.euid != 0;
+        let sensitive_mask = sensitive_cap_mask(&rules.sensitive_capabilities);
+        let gained = |set: usize| snap.gained_in(set);
+        let gained_eff = gained(CAP_SET_EFFECTIVE);
+        let gained_per = gained(CAP_SET_PERMITTED);
+        let gained_inh = gained(CAP_SET_INHERITABLE);
+        let gained_bset = gained(CAP_SET_BOUNDING);
+        let gained_amb = gained(CAP_SET_AMBIENT);
+        let sensitive_eff = cap_names(gained_eff & sensitive_mask);
+        let sensitive_per = cap_names(gained_per & sensitive_mask);
+        let sensitive_amb = cap_names(gained_amb & sensitive_mask);
+        let any_sensitive =
+            !(sensitive_eff.is_empty() && sensitive_per.is_empty() && sensitive_amb.is_empty());
+        let nsupp_gained = snap.new_nsupp > snap.old_nsupp;
+        let securebits_changed = snap.old_securebits != snap.new_securebits;
+        let ns_changed = snap.change_mask & WARDEN_CRED_CHANGE_NS != 0;
+        let expected = rules.report_expected_plumbing && self.expected_privilege_actor(&proc);
+        let exec_ctx = executable_context(proc.exe.as_deref(), rules.executable_context);
+        let attempts = self.correlated_credential_attempts(e, snap.thread_id);
+
+        let mut severity = if root_in_agent_scope && same_scope_as_agent {
+            Severity::Critical
+        } else if root_in_agent_scope || any_sensitive {
+            Severity::High
+        } else if gained_eff != 0
+            || gained_per != 0
+            || gained_amb != 0
+            || nsupp_gained
+            || securebits_changed
+            || ns_changed
+        {
+            Severity::Medium
+        } else {
+            // Drops, saved/filesystem-ID-only changes and inherited/bounding
+            // narrowing are still part of the audit trail, but they are not an
+            // escalation on their own.
+            Severity::Low
+        };
+        if expected {
+            // Routine sudo/su/sshd plumbing stays visible in the new stream,
+            // but at the bottom of the ladder. The legacy judge still drops it
+            // entirely; this branch changes no enforcement behaviour.
+            severity = Severity::Low;
+        }
+
+        let transition = if root_in_agent_scope {
+            if same_scope_as_agent {
+                "euid became 0 in the agent's user namespace"
+            } else {
+                "euid became 0 in a different user namespace"
+            }
+        } else if any_sensitive {
+            "sensitive capability granted"
+        } else if gained_eff != 0 || gained_per != 0 || gained_amb != 0 {
+            "capability set widened"
+        } else if ns_changed {
+            "credential scope changed"
+        } else if nsupp_gained {
+            "supplementary groups added"
+        } else if securebits_changed {
+            "securebits changed"
+        } else {
+            "credential state adjusted"
+        };
+        let summary = format!(
+            "verified credential state change: pid {} ({}) {transition}; \
+             kernel thread {} (process-level actor pid {}); scope={scope}",
+            proc.pid, proc.comm, snap.thread_id, proc.pid
+        );
+
+        Some(Finding {
+            source_ts_ns: 0,
+            event_type: FindingType::PrivilegeChange,
+            severity,
+            summary,
+            detail: serde_json::json!({
+                "reason": "credential_state_committed",
+                "snapshot_version": snap.version,
+                "committed": true,
+                "report_only": true,
+                "change_mask": change_mask_names(snap.change_mask),
+                "change_mask_bits": format!("{:#x}", snap.change_mask),
+                "thread_id": snap.thread_id,
+                "thread_id_scope": "kernel thread that committed the change; not the process pid",
+                "uid_before": snap.old_uids,
+                "uid_after": snap.new_uids,
+                "gid_before": snap.old_gids,
+                "gid_after": snap.new_gids,
+                "capability_sets_before": {
+                    "effective": format!("{:#018x}", snap.old_caps[CAP_SET_EFFECTIVE]),
+                    "permitted": format!("{:#018x}", snap.old_caps[CAP_SET_PERMITTED]),
+                    "inheritable": format!("{:#018x}", snap.old_caps[CAP_SET_INHERITABLE]),
+                    "bounding": format!("{:#018x}", snap.old_caps[CAP_SET_BOUNDING]),
+                    "ambient": format!("{:#018x}", snap.old_caps[CAP_SET_AMBIENT]),
+                },
+                "capability_sets_after": {
+                    "effective": format!("{:#018x}", snap.new_caps[CAP_SET_EFFECTIVE]),
+                    "permitted": format!("{:#018x}", snap.new_caps[CAP_SET_PERMITTED]),
+                    "inheritable": format!("{:#018x}", snap.new_caps[CAP_SET_INHERITABLE]),
+                    "bounding": format!("{:#018x}", snap.new_caps[CAP_SET_BOUNDING]),
+                    "ambient": format!("{:#018x}", snap.new_caps[CAP_SET_AMBIENT]),
+                },
+                "gained_capabilities": {
+                    "effective": cap_names(gained_eff),
+                    "permitted": cap_names(gained_per),
+                    "inheritable": cap_names(gained_inh),
+                    "bounding": cap_names(gained_bset),
+                    "ambient": cap_names(gained_amb),
+                },
+                "sensitive_capabilities_gained": {
+                    "effective": sensitive_eff,
+                    "permitted": sensitive_per,
+                    "ambient": sensitive_amb,
+                },
+                "securebits_before": snap.old_securebits,
+                "securebits_after": snap.new_securebits,
+                "supplementary_groups_before": snap.old_nsupp,
+                "supplementary_groups_after": snap.new_nsupp,
+                "user_namespace": {
+                    "scope": scope,
+                    "user_ns_inum": snap.user_ns_inum,
+                    "parent_user_ns_inum": snap.parent_user_ns_inum,
+                    "agent_user_ns_inum": agent_ns,
+                    "appears_initial": appears_initial,
+                    "same_scope_as_agent": same_scope_as_agent,
+                    "host_root_claim": false,
+                },
+                "executable_context": exec_ctx,
+                "correlated_attempts": attempts,
+                "attempt_is_commitment": false,
+                "expected_privilege_plumbing": expected,
+                "no_new_privs": "not observable from the available BTF/vmlinux.h; no claim made",
+                "privacy": {
+                    "cmdline": null,
+                    "file_contents_read": false,
+                    "xattr_values_read": false,
+                },
+            }),
+            process: proc,
+            target_pid: None,
+            wants_kill: false,
+        })
+    }
+
+    /// Judge a set*id LSM attempt. An ENTRY is an attempt only; a RESULT is the
+    /// LSM's verdict on that attempt, NOT proof the syscall succeeded or that
+    /// `commit_creds` installed anything. A committed state is reported only by
+    /// [`Self::judge_cred_state`], correlated on `(actor pid, thread id)`.
+    fn judge_cred_attempt(&self, e: &Event) -> Option<Finding> {
+        let rules = &self.cfg.credential_detection;
+        if !rules.enabled || !rules.attempt_emit {
+            return None;
+        }
+        let a = e.cred_attempt.as_ref()?;
+        let proc = self.enrich_metadata(e);
+        if !self.in_credential_scope(&proc) {
+            return None;
+        }
+        if a.phase == WARDEN_CRED_ATTEMPT_RESULT {
+            self.remember_credential_attempt(e, a);
+            // An approved LSM check is too common to deserve its own finding;
+            // its value is the correlation evidence it contributes to a later
+            // verified state. A REJECTED check is a distinct attempt outcome
+            // worth reporting even though no transition was committed.
+            if a.ret >= 0 {
+                return None;
+            }
+        }
+        let expected = rules.report_expected_plumbing && self.expected_privilege_actor(&proc);
+        let sensitive =
+            cap_names(a.new_cap_eff & sensitive_cap_mask(&rules.sensitive_capabilities));
+        let requested_root = a.new_uids.euid == 0 && e.actor_uid != 0;
+        let rejected = a.phase == WARDEN_CRED_ATTEMPT_RESULT && a.ret < 0;
+        let mut severity = if rejected {
+            Severity::Medium
+        } else if requested_root || !sensitive.is_empty() {
+            Severity::Low
+        } else {
+            Severity::Info
+        };
+        if expected {
+            severity = Severity::Info;
+        }
+        let outcome = match a.phase {
+            WARDEN_CRED_ATTEMPT_ENTRY => {
+                "LSM check entered; no credential change committed by this record".to_string()
+            }
+            _ if a.ret < 0 => format!(
+                "LSM check rejected the proposed credential change ({})",
+                a.ret
+            ),
+            _ => "LSM check approved the proposal; no credential change committed by this record"
+                .to_string(),
+        };
+        Some(Finding {
+            source_ts_ns: 0,
+            event_type: FindingType::PrivilegeChange,
+            severity,
+            summary: format!(
+                "set*id attempt: pid {} ({}) {} via {}; thread {} — {outcome}",
+                proc.pid,
+                proc.comm,
+                a.phase_str(),
+                a.hook_str(),
+                a.thread_id
+            ),
+            detail: serde_json::json!({
+                "reason": if rejected { "setid_attempt_rejected" } else { "setid_attempt_observed" },
+                "committed": false,
+                "report_only": true,
+                "phase": a.phase_str(),
+                "hook": a.hook_str(),
+                "flags": a.flags,
+                "lsm_return": if a.phase == WARDEN_CRED_ATTEMPT_RESULT { Some(a.ret) } else { None },
+                "lsm_approved": a.phase == WARDEN_CRED_ATTEMPT_RESULT && a.ret >= 0,
+                "requested_uids": a.new_uids,
+                "requested_gids": a.new_gids,
+                "requested_effective_caps": format!("{:#018x}", a.new_cap_eff),
+                "sensitive_caps_requested": sensitive,
+                "supplementary_groups_requested": a.ngroups,
+                "thread_id": a.thread_id,
+                "thread_id_scope": "kernel thread that entered the LSM check; not the process pid",
+                "correlation_rule": "same actor pid AND same thread id AND within the configured window",
+                "expected_privilege_plumbing": expected,
+                "privacy": {
+                    "cmdline": null,
+                    "file_contents_read": false,
+                },
+            }),
+            process: proc,
+            target_pid: None,
+            wants_kill: false,
+        })
+    }
+
     /// Judge a kernel-module load. A module runs in ring 0 with total authority —
     /// the classic rootkit vector — so on a locked-down host every runtime load is
     /// interesting. This is a pure allowlist decision, mirroring egress: the
@@ -2039,7 +2967,18 @@ impl Detector {
         }
 
         let proc = self.enrich(e);
-        let severity = parse_severity(&rules.severity).unwrap_or(Severity::Critical);
+        let mut severity = parse_severity(&rules.severity).unwrap_or(Severity::Critical);
+        // Provenance is a narrow downgrade, never a silence: a package manager
+        // installing into a *packaged* system unit location is routine. An
+        // identical write under /etc, or by any other actor, keeps full severity.
+        // We key on the kernel-reported executable identity, not a forgeable
+        // filename fragment.
+        let provenance = package_write_is_low_risk(proc.exe.as_deref().unwrap_or(""), &path);
+        let mut severity_reason = "configured_severity";
+        if provenance && severity > Severity::Medium {
+            severity = Severity::Medium;
+            severity_reason = "system_package_manager_provenance";
+        }
         // The kernel stamps which create chokepoint fired in `aux`; render it the
         // same way `judge_file` renders its FileOp, rather than assuming "create".
         let op_str = ServiceOp::from_u32(e.aux)
@@ -2058,6 +2997,8 @@ impl Detector {
                 "operation": op_str,
                 "path": path,
                 "in_app_cgroup": self.actor_in_app_cgroup(&proc),
+                "severity_reason": severity_reason,
+                "provenance": if provenance { "system_package_manager" } else { "unattributed" },
             }),
             process: proc,
             target_pid: None,
@@ -2547,6 +3488,59 @@ impl Detector {
     /// if it's somehow absent (a malformed record), there is nothing to judge.
     fn judge_access(&self, e: &Event) -> Option<Finding> {
         let a = e.access.as_ref()?;
+
+        // A sensitive-file observation is a DIFFERENT claim from a would-deny.
+        // The kernel stamped WARDEN_ACCESS_OBSERVED only when the matched policy
+        // had no denied intent for this actor; access was allowed and nothing
+        // was blocked. It is metadata-only: the BPF program never sees file
+        // contents and the judge never reads argv. Keep this branch ahead of
+        // the legacy denied/shadow branch so an observation can never be
+        // mislabelled as an access-denied finding.
+        if a.observed && !a.denied {
+            let proc = self.enrich_metadata(e);
+            let authorized = proc.uid == a.authorized_uid || a.allow_root;
+            let severity = if authorized {
+                Severity::Low
+            } else {
+                Severity::Medium
+            };
+            return Some(Finding {
+                source_ts_ns: 0,
+                event_type: FindingType::SensitiveFileObserved,
+                severity,
+                summary: format!(
+                    "sensitive-file access observed (NOT denied): pid {} ({}) uid {} {} a \
+                     configured sensitive inode (dev={}, ino={}); authorized uid is {}",
+                    proc.pid,
+                    proc.comm,
+                    proc.uid,
+                    a.hook.as_str(),
+                    a.dev,
+                    a.ino,
+                    a.authorized_uid
+                ),
+                detail: serde_json::json!({
+                    "reason": "sensitive_file_observed",
+                    "observed": true,
+                    "denied": false,
+                    "semantics": "access was allowed; this is observation, not enforcement",
+                    "hook": a.hook.as_str(),
+                    "intent": a.intent_str(),
+                    "guarded_dev": a.dev,
+                    "guarded_ino": a.ino,
+                    "authorized_uid": a.authorized_uid,
+                    "actor_uid": proc.uid,
+                    "allow_root_policy": a.allow_root,
+                    "metadata_only": true,
+                    "file_contents_read": false,
+                    "privacy": { "cmdline": null },
+                }),
+                process: proc,
+                target_pid: None,
+                wants_kill: false,
+            });
+        }
+
         let proc = self.enrich(e);
 
         // An armed denial is High: it is a confirmed, unauthorised touch of a
@@ -2707,7 +3701,7 @@ pub(crate) fn split_ip_port(dest: &str) -> (Option<String>, Option<u16>) {
 /// a listener), so it names a local state rather than somewhere the process
 /// dialled. Parsing rather than string matching keeps the zero spellings
 /// (`::0`, `0:0:0:0:0:0:0:0`, `::ffff:0.0.0.0`) in one place.
-fn is_unspecified_addr(ip: &str) -> bool {
+pub(crate) fn is_unspecified_addr(ip: &str) -> bool {
     if let Ok(v4) = ip.parse::<std::net::Ipv4Addr>() {
         return v4.is_unspecified();
     }
@@ -2721,7 +3715,7 @@ fn is_unspecified_addr(ip: &str) -> bool {
 }
 
 /// Is this address loopback? Covers the whole 127.0.0.0/8 block and IPv6 ::1.
-fn is_loopback(ip: &str) -> bool {
+pub(crate) fn is_loopback(ip: &str) -> bool {
     if let Ok(v4) = ip.parse::<std::net::Ipv4Addr>() {
         return v4.is_loopback();
     }
@@ -2740,7 +3734,7 @@ fn is_loopback(ip: &str) -> bool {
 /// component: a prefix ending in `/` already carries its own boundary, and a
 /// prefix ending in `-` (e.g. systemd's `namespace-`) is meant to match the
 /// `namespace-<rand>` directory family. Both inputs are expected pre-lowercased.
-fn has_path_prefix(path: &str, prefix: &str) -> bool {
+pub(crate) fn has_path_prefix(path: &str, prefix: &str) -> bool {
     if prefix.is_empty() {
         return false;
     }
@@ -2811,7 +3805,7 @@ fn is_proc_indirection(source_l: &str) -> bool {
 /// that begins MID-component, which is what made the xdg generator's
 /// `app-<id>@autostart.service` leaf trip the "autostart" rule (the token sits
 /// inside the filename, not at a boundary). Both inputs expected pre-lowercased.
-fn persistence_match(path: &str, pattern: &str) -> bool {
+pub(crate) fn persistence_match(path: &str, pattern: &str) -> bool {
     if pattern.is_empty() || pattern.len() > path.len() {
         return false;
     }
@@ -2843,7 +3837,10 @@ mod tests {
         NetworkRules, ServiceRules, MAX_ENRICH_CACHE_MS,
     };
     use crate::events::{
-        AccessHook, AccessInfo, CredChange, FileOp, Kind, WARDEN_INTENT_READ, WARDEN_INTENT_WRITE,
+        cap_bit, current_user_ns_inum, AccessHook, AccessInfo, CredAttempt, CredChange,
+        CredSnapshot, FileOp, GidQuad, IdQuad, Kind, WARDEN_CRED_ATTEMPT_ENTRY,
+        WARDEN_CRED_ATTEMPT_RESULT, WARDEN_CRED_ATTEMPT_SETUID, WARDEN_INTENT_READ,
+        WARDEN_INTENT_WRITE,
     };
 
     /// A connect Event from `pid`, destined for `dest`, tagged as inside the app
@@ -2864,6 +3861,8 @@ mod tests {
             connect_outcome: None,
             flow: None,
             creds: None,
+            cred_state: None,
+            cred_attempt: None,
             bpf_prog_type: None,
             access: None,
             signal_from_parent: false,
@@ -2891,6 +3890,8 @@ mod tests {
             connect_outcome: None,
             flow: None,
             creds: None,
+            cred_state: None,
+            cred_attempt: None,
             bpf_prog_type: None,
             access: None,
             signal_from_parent: false,
@@ -2926,6 +3927,8 @@ mod tests {
                 cap_old,
                 cap_new,
             }),
+            cred_state: None,
+            cred_attempt: None,
             bpf_prog_type: None,
             access: None,
             signal_from_parent: false,
@@ -2993,6 +3996,8 @@ mod tests {
             connect_outcome: None,
             flow: None,
             creds: None,
+            cred_state: None,
+            cred_attempt: None,
             bpf_prog_type: None,
             access: None,
             signal_from_parent: false,
@@ -3989,6 +4994,8 @@ mod tests {
             connect_outcome: None,
             flow: None,
             creds: None,
+            cred_state: None,
+            cred_attempt: None,
             bpf_prog_type: None,
             access: None,
             signal_from_parent: false,
@@ -4071,6 +5078,8 @@ mod tests {
             connect_outcome: None,
             flow: None,
             creds: None,
+            cred_state: None,
+            cred_attempt: None,
             bpf_prog_type: None,
             access: None,
             signal_from_parent: false,
@@ -4253,6 +5262,8 @@ mod tests {
             connect_outcome: None,
             flow: None,
             creds: None,
+            cred_state: None,
+            cred_attempt: None,
             bpf_prog_type: None,
             access: None,
             signal_from_parent: false,
@@ -4276,6 +5287,154 @@ mod tests {
         assert_eq!(f.detail["reason"], "persistence_dir");
         assert_eq!(f.detail["operation"], "create");
         assert_eq!(f.detail["path"], "/etc/systemd/system/evil.service");
+    }
+
+    #[test]
+    fn the_lifecycle_finding_is_distinct_from_the_artifact_create_finding() {
+        let det = Detector::new(Config::safe_default());
+        let normal = det
+            .judge(&service_event(4242, "/etc/systemd/system/evil.service"))
+            .expect("the artifact create still raises the existing NewService finding");
+        let chained = det.drain_persistence();
+
+        assert!(matches!(normal.event_type, FindingType::NewService));
+        assert_eq!(chained.len(), 1);
+        let f = &chained[0];
+        assert!(matches!(f.event_type, FindingType::PersistenceChain));
+        assert_eq!(f.event_type_str(), "endpoint:persistence_chain");
+        assert!(!f.wants_kill); // detection only, never a kill request
+        assert_eq!(f.detail["stage"], "created");
+        assert_eq!(f.detail["mechanism"], "systemd_unit");
+        assert_eq!(f.detail["persistence"]["role"], "unit_definition");
+        assert_eq!(f.detail["persistence"]["matched_rule"], "systemd_unit_dir");
+    }
+
+    #[test]
+    fn a_measured_persistence_chain_carries_its_anchor_into_the_finding() {
+        let det = Detector::new(Config::safe_default());
+        let anchor = 77_777u64;
+        let evidence = crate::persistence::EvidenceRecord {
+            ts_ns: 1_000,
+            source: "service".to_string(),
+            operation: "create".to_string(),
+            actor_pid: 4242,
+            actor_exe: "/usr/bin/sh".to_string(),
+            actor_starttime: Some(anchor),
+        };
+        let actor = crate::persistence::ActorRecord {
+            pid: 4242,
+            starttime: Some(anchor),
+            uid: 0,
+            comm: "sh".to_string(),
+            exe: "/usr/bin/sh".to_string(),
+            cgroup: "system.slice".to_string(),
+        };
+        let event = crate::persistence::PersistenceEvent {
+            source_ts_ns: 1_000,
+            stage: crate::persistence::LifecycleStage::Created,
+            mechanism: crate::persistence::Mechanism::SystemdUnit,
+            role: crate::persistence::ArtifactRole::UnitDefinition,
+            path: "/etc/systemd/system/evil.service".to_string(),
+            severity_level: 3,
+            confidence: "high",
+            attribution_confidence: "measured",
+            chain: vec!["created"],
+            evidence: vec![evidence],
+            actors: vec![actor],
+            matched_rule: "systemd_unit_dir",
+            rationale: "unit definition in a boot directory",
+            first_seen_ns: 1_000,
+            last_seen_ns: 1_000,
+            evicted_artifacts: 0,
+            dropped_findings: 0,
+            truncated_path_ladder: false,
+        };
+        let f = det.persistence_finding(event);
+        assert_eq!(
+            f.process.starttime,
+            Some(anchor),
+            "the finding must not be weaker than its own measured evidence"
+        );
+        assert_eq!(f.detail["identity_consistency"], "measured");
+        assert_eq!(
+            crate::bridge::identity_consistency(&f),
+            crate::bridge::IdentityConsistency::Measured
+        );
+        assert!(
+            !f.wants_kill,
+            "cross-subsystem visibility adds no authority"
+        );
+    }
+
+    #[test]
+    fn an_unresolved_persistence_chain_never_invents_an_anchor() {
+        let det = Detector::new(Config::safe_default());
+        let evidence = crate::persistence::EvidenceRecord {
+            ts_ns: 1_000,
+            source: "service".to_string(),
+            operation: "create".to_string(),
+            actor_pid: 4242,
+            actor_exe: "/usr/bin/sh".to_string(),
+            actor_starttime: None,
+        };
+        let actor = crate::persistence::ActorRecord {
+            pid: 4242,
+            starttime: None,
+            uid: 0,
+            comm: "sh".to_string(),
+            exe: "/usr/bin/sh".to_string(),
+            cgroup: "system.slice".to_string(),
+        };
+        let event = crate::persistence::PersistenceEvent {
+            source_ts_ns: 1_000,
+            stage: crate::persistence::LifecycleStage::Created,
+            mechanism: crate::persistence::Mechanism::SystemdUnit,
+            role: crate::persistence::ArtifactRole::UnitDefinition,
+            path: "/etc/systemd/system/evil.service".to_string(),
+            severity_level: 3,
+            confidence: "high",
+            attribution_confidence: "unresolved",
+            chain: vec!["created"],
+            evidence: vec![evidence],
+            actors: vec![actor],
+            matched_rule: "systemd_unit_dir",
+            rationale: "unit definition in a boot directory",
+            first_seen_ns: 1_000,
+            last_seen_ns: 1_000,
+            evicted_artifacts: 0,
+            dropped_findings: 0,
+            truncated_path_ladder: false,
+        };
+        let f = det.persistence_finding(event);
+        assert_eq!(f.process.starttime, None);
+        assert_eq!(f.detail["identity_consistency"], "unresolved");
+        let wire = serde_json::to_string(&f).unwrap();
+        assert!(!wire.contains("\"starttime\":0"), "unknown became zero");
+    }
+
+    #[test]
+    fn executing_a_registered_artifact_advances_the_chain() {
+        let det = Detector::new(Config::safe_default());
+        let _ = det.judge(&service_event(4242, "/etc/cron.d/beacon"));
+        let _ = det.drain_persistence();
+
+        let _ = det.judge(&exec_event_at("sh", "/etc/cron.d/beacon"));
+        let chained = det.drain_persistence();
+        assert!(
+            chained
+                .iter()
+                .any(|f| f.detail["stage"] == "execution_observed"),
+            "the artifact's own execution is the strongest observable stage"
+        );
+    }
+
+    #[test]
+    fn a_non_persistence_create_produces_no_lifecycle_finding() {
+        let det = Detector::new(Config::safe_default());
+        assert!(det
+            .judge(&service_event(4242, "/home/user/notes.txt"))
+            .is_none());
+        assert!(det.drain_persistence().is_empty());
     }
 
     #[test]
@@ -4391,6 +5550,8 @@ mod tests {
             connect_outcome: None,
             flow: None,
             creds: None,
+            cred_state: None,
+            cred_attempt: None,
             bpf_prog_type: None,
             access: None,
             signal_from_parent: false,
@@ -4489,6 +5650,8 @@ mod tests {
             connect_outcome: None,
             flow: None,
             creds: None,
+            cred_state: None,
+            cred_attempt: None,
             bpf_prog_type: None,
             access: None,
             signal_from_parent: false,
@@ -5061,6 +6224,8 @@ mod tests {
             connect_outcome: None,
             flow: None,
             creds: None,
+            cred_state: None,
+            cred_attempt: None,
             bpf_prog_type: None,
             access: None,
             signal_from_parent: false,
@@ -5486,14 +6651,20 @@ mod tests {
             connect_outcome: None,
             flow: None,
             creds: None,
+            cred_state: None,
+            cred_attempt: None,
             bpf_prog_type: None,
             access: Some(AccessInfo {
                 hook,
                 intent,
                 denied,
+                // `observed` is a separate metadata-only ABI bit, never the inverse
+                // of `denied`; shadow would-denies stay enforcement findings.
+                observed: false,
                 dev: 0x800002,
                 ino: 424242,
                 authorized_uid: 991,
+                allow_root: false,
             }),
             signal_from_parent: false,
             signal_delivery: None,
@@ -5648,6 +6819,8 @@ mod tests {
             connect_outcome: None,
             flow: None,
             creds: None,
+            cred_state: None,
+            cred_attempt: None,
             bpf_prog_type: None,
             access: None,
             signal_from_parent: false,
@@ -5688,6 +6861,42 @@ mod tests {
         // exe can be resolved, so the comm is what identifies it.
         assert!(det.judge(&ptrace_event("runc", 0x01)).is_none());
         assert!(det.judge(&ptrace_event("runc:[1:CHILD]", 0x01)).is_none());
+    }
+
+    #[test]
+    fn an_attributed_but_silent_tamper_event_is_still_counted_as_observed() {
+        let det = Detector::new(Config::safe_default());
+        // Five benign READs: the judge is deliberately silent, but the kernel
+        // did raise security_ptrace_access_check five times. "No finding" must
+        // never again be rendered as "nothing was observed".
+        for comm in ["fuser", "systemd", "systemd-journal", "runc"] {
+            assert!(det.judge(&ptrace_event(comm, 0x01)).is_none());
+        }
+        assert_eq!(det.visibility_counts(), (4, 0));
+        // An ATTACH from the same shape does produce a finding, and the ledger
+        // separates emitted findings from raw observations.
+        assert!(det.judge(&ptrace_event("gdb", 0x02)).is_some());
+        assert_eq!(det.visibility_counts(), (5, 1));
+    }
+
+    #[test]
+    fn the_consolidated_drain_matches_the_three_existing_branches() {
+        let event = ptrace_event("gdb", 0x02);
+        let manual_det = Detector::new(Config::safe_default());
+        let mut manual = Vec::new();
+        if let Some(f) = manual_det.judge(&event) {
+            manual.push(f);
+        }
+        manual.extend(manual_det.drain_persistence());
+        manual.extend(manual_det.drain_network_intel());
+
+        let seam_det = Detector::new(Config::safe_default());
+        let via_seam = seam_det.judge_and_drain(&event);
+        assert_eq!(manual.len(), via_seam.len());
+        for (a, b) in manual.iter().zip(via_seam.iter()) {
+            assert_eq!(a.event_type_str(), b.event_type_str());
+            assert_eq!(a.summary, b.summary);
+        }
     }
 
     #[test]
@@ -6864,6 +8073,38 @@ mod tests {
     }
 
     #[test]
+    fn an_incomplete_proc_attribution_is_counted_not_silently_accepted() {
+        let det = Detector::new(Config::safe_default());
+        // pid 0 cannot yield a start time or an executable path here. The same
+        // call that returns an unanchored ProcessInfo must raise the measured
+        // failure counter, so an unreadable /proc never reads as a clean fetch.
+        let event = Event {
+            kind: Kind::File,
+            ..signal_event(0, "swapper", 0, 0)
+        };
+        let (f0, h0, failed0) = det.enrichment_counts();
+        let proc = det.enrich(&event);
+        let (f1, h1, failed1) = det.enrichment_counts();
+        assert_eq!(f1, f0 + 1, "one fetch was attempted");
+        assert_eq!(h1, h0, "no cache hit without an identity anchor");
+        assert_eq!(
+            failed1 - failed0,
+            u64::from(proc.starttime.is_none() || proc.exe.is_none()),
+            "the counter must agree with the completeness of the returned attribution"
+        );
+
+        // A cache hit reuses an already-counted result and must not mint a new
+        // failure, even if that cached result was incomplete.
+        let mut cfg = Config::safe_default();
+        cfg.runtime.enrich_cache_ms = 1_000;
+        let cached = Detector::new(cfg);
+        cached.enrich(&actor_event(Kind::Connect));
+        let (_, _, after_first) = cached.enrichment_counts();
+        cached.enrich(&actor_event(Kind::Connect));
+        assert_eq!(cached.enrichment_counts().2, after_first);
+    }
+
+    #[test]
     fn an_exec_always_refetches_because_the_key_cannot_see_the_swap() {
         // `execve` keeps the pid and the start time: same (pid, starttime),
         // different binary. The cache is therefore forbidden from answering an
@@ -7003,5 +8244,341 @@ mod tests {
             "the cache outgrew its bound"
         );
         assert_eq!(proc.exe, exe_of(std::process::id()));
+    }
+
+    // ── append-only credential audit stream ────────────────────────────────
+
+    fn credential_detector() -> Detector {
+        let mut cfg = Config::safe_default();
+        cfg.app = AppIdentity {
+            cgroup_contains: vec!["".into()], // this test process is always "the app"
+            exe_allowlist: vec![],
+        };
+        cfg.credential_detection.executable_context = false;
+        Detector::new(cfg)
+    }
+
+    fn cred_state_event(snap: CredSnapshot, ts_ns: u64) -> Event {
+        Event {
+            kind: Kind::CredState,
+            actor_pid: std::process::id(),
+            actor_ppid: 1,
+            actor_uid: snap.old_uids.euid,
+            target_pid: 0,
+            aux: 0,
+            ts_ns,
+            comm: "worker".into(),
+            filename: String::new(),
+            dest: None,
+            protocol: None,
+            connect_outcome: None,
+            flow: None,
+            creds: None,
+            cred_state: Some(snap),
+            cred_attempt: None,
+            bpf_prog_type: None,
+            actor_exe_file: None,
+            access: None,
+            signal_from_parent: false,
+            signal_delivery: None,
+        }
+    }
+
+    fn cred_attempt_event(a: CredAttempt, ts_ns: u64) -> Event {
+        Event {
+            kind: Kind::CredAttempt,
+            ..cred_state_event(CredSnapshot::default(), ts_ns)
+        }
+        .with_attempt(a)
+    }
+
+    impl Event {
+        fn with_attempt(mut self, a: CredAttempt) -> Self {
+            self.kind = Kind::CredAttempt;
+            self.cred_state = None;
+            self.cred_attempt = Some(a);
+            self
+        }
+    }
+
+    fn root_snapshot() -> CredSnapshot {
+        let mut s = CredSnapshot::default();
+        s.version = crate::events::WARDEN_CRED_SNAPSHOT_VERSION;
+        s.change_mask =
+            crate::events::WARDEN_CRED_CHANGE_EUID | crate::events::WARDEN_CRED_CHANGE_CAPS;
+        s.old_uids = IdQuad {
+            uid: 1000,
+            euid: 1000,
+            suid: 1000,
+            fsuid: 1000,
+        };
+        s.new_uids = IdQuad {
+            uid: 1000,
+            euid: 0,
+            suid: 1000,
+            fsuid: 1000,
+        };
+        s.old_gids = GidQuad {
+            gid: 1000,
+            egid: 1000,
+            sgid: 1000,
+            fsgid: 1000,
+        };
+        s.new_gids = s.old_gids.clone();
+        let setuid = 1u64 << cap_bit("CAP_SETUID").expect("CAP_SETUID is a known capability");
+        s.new_caps[CAP_SET_EFFECTIVE] = setuid;
+        s.new_caps[CAP_SET_PERMITTED] = setuid;
+        s.thread_id = 42;
+        let agent = current_user_ns_inum().unwrap_or(1);
+        s.user_ns_inum = agent;
+        s.parent_user_ns_inum = agent;
+        s
+    }
+
+    fn attempt(phase: u32, ret: i32, thread_id: u32) -> CredAttempt {
+        CredAttempt {
+            phase,
+            hook: WARDEN_CRED_ATTEMPT_SETUID,
+            flags: 0,
+            ret,
+            new_uids: IdQuad {
+                uid: 1000,
+                euid: 0,
+                suid: 1000,
+                fsuid: 1000,
+            },
+            new_gids: GidQuad::default(),
+            new_cap_eff: 1u64 << cap_bit("CAP_SETUID").unwrap(),
+            ngroups: 0,
+            thread_id,
+        }
+    }
+
+    #[test]
+    fn credential_state_finding_is_committed_report_only_and_metadata_only() {
+        let det = credential_detector();
+        let finding = det
+            .judge(&cred_state_event(root_snapshot(), 200))
+            .expect("a root transition is a finding");
+        assert!(!finding.wants_kill);
+        assert!(finding.process.cmdline.is_none());
+        assert_eq!(finding.detail["reason"], "credential_state_committed");
+        assert_eq!(finding.detail["committed"], true);
+        assert_eq!(finding.detail["thread_id"], 42);
+        assert_eq!(finding.detail["user_namespace"]["host_root_claim"], false);
+        assert_eq!(
+            finding.detail["sensitive_capabilities_gained"]["effective"],
+            "CAP_SETUID"
+        );
+        let wire = serde_json::to_value(&finding).unwrap();
+        assert!(
+            wire["process"]["cmdline"].is_null(),
+            "argv must not appear on the wire"
+        );
+    }
+
+    #[test]
+    fn a_rejected_attempt_is_reported_without_claiming_a_commit() {
+        let det = credential_detector();
+        let finding = det
+            .judge(&cred_attempt_event(
+                attempt(WARDEN_CRED_ATTEMPT_RESULT, -1, 42),
+                100,
+            ))
+            .expect("an LSM rejection is a finding");
+        assert_eq!(finding.detail["reason"], "setid_attempt_rejected");
+        assert_eq!(finding.detail["committed"], false);
+        assert_eq!(finding.detail["lsm_approved"], false);
+        assert!(!finding.wants_kill);
+        assert!(finding.process.cmdline.is_none());
+    }
+
+    #[test]
+    fn an_approved_attempt_correlates_only_with_the_same_thread() {
+        let det = credential_detector();
+        // Approved results stay out of the finding stream but are retained as
+        // bounded correlation evidence.
+        assert!(det
+            .judge(&cred_attempt_event(
+                attempt(WARDEN_CRED_ATTEMPT_RESULT, 0, 42),
+                100,
+            ))
+            .is_none());
+        let matched = det
+            .judge(&cred_state_event(root_snapshot(), 200))
+            .expect("state still produces a finding");
+        assert_eq!(
+            matched.detail["correlated_attempts"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+
+        let other = credential_detector();
+        other.judge(&cred_attempt_event(
+            attempt(WARDEN_CRED_ATTEMPT_RESULT, 0, 99),
+            100,
+        ));
+        let unmatched = other
+            .judge(&cred_state_event(root_snapshot(), 200))
+            .expect("state still produces a finding");
+        assert_eq!(
+            unmatched.detail["correlated_attempts"]
+                .as_array()
+                .unwrap()
+                .len(),
+            0,
+            "a different kernel thread must never be inferred from the actor pid"
+        );
+    }
+
+    #[test]
+    fn an_entry_record_is_an_attempt_not_a_commitment() {
+        let det = credential_detector();
+        let finding = det
+            .judge(&cred_attempt_event(
+                attempt(WARDEN_CRED_ATTEMPT_ENTRY, 0, 42),
+                100,
+            ))
+            .expect("an entry attempt is reported in the audit stream");
+        assert_eq!(finding.detail["reason"], "setid_attempt_observed");
+        assert_eq!(finding.detail["phase"], "lsm_check_entered");
+        assert_eq!(finding.detail["committed"], false);
+        assert_eq!(finding.detail["lsm_approved"], false);
+    }
+
+    #[test]
+    fn uid_zero_in_another_user_namespace_is_not_labelled_host_root() {
+        let det = credential_detector();
+        let mut snap = root_snapshot();
+        let agent = current_user_ns_inum().unwrap_or(1);
+        snap.user_ns_inum = agent.wrapping_add(1);
+        snap.parent_user_ns_inum = agent;
+        let finding = det
+            .judge(&cred_state_event(snap, 200))
+            .expect("the state change is still reported");
+        assert_ne!(
+            finding.detail["user_namespace"]["scope"],
+            "same_namespace_as_agent"
+        );
+        assert_eq!(finding.detail["user_namespace"]["host_root_claim"], false);
+        assert!(
+            finding.summary.contains("different user namespace"),
+            "the summary must not say the process became host root"
+        );
+    }
+
+    #[test]
+    fn no_app_cgroup_keeps_the_new_credential_stream_quiet() {
+        let det = Detector::new(Config::safe_default());
+        assert!(
+            det.judge(&cred_state_event(root_snapshot(), 200)).is_none(),
+            "without an app identity every login would become a finding"
+        );
+    }
+
+    #[test]
+    fn sensitive_file_observation_is_not_a_denial() {
+        let det = credential_detector();
+        let mut e = cred_state_event(root_snapshot(), 200);
+        e.kind = Kind::Access;
+        e.cred_state = None;
+        e.actor_uid = 1000;
+        e.access = Some(AccessInfo {
+            hook: AccessHook::Open,
+            intent: WARDEN_INTENT_READ,
+            denied: false,
+            observed: true,
+            dev: 7,
+            ino: 11,
+            authorized_uid: 0,
+            allow_root: true,
+        });
+        let finding = det.judge(&e).expect("observation is a finding");
+        assert!(matches!(
+            finding.event_type,
+            FindingType::SensitiveFileObserved
+        ));
+        assert_eq!(finding.detail["reason"], "sensitive_file_observed");
+        assert_eq!(finding.detail["observed"], true);
+        assert_eq!(finding.detail["denied"], false);
+        assert_eq!(
+            finding.detail["semantics"],
+            "access was allowed; this is observation, not enforcement"
+        );
+        assert!(finding.process.cmdline.is_none());
+        assert!(!finding.wants_kill);
+    }
+
+    #[test]
+    fn a_cached_secret_cmdline_never_reaches_a_credential_finding() {
+        let det = credential_detector();
+        let me = std::process::id();
+        let start = starttime_of(me).expect("this test can read its own start time");
+        det.proc_evidence.borrow_mut().insert(
+            (me, start),
+            CachedProc {
+                exe: Some("/usr/bin/worker".into()),
+                cmdline: Some("worker --password=hunter2".into()),
+                cgroup: Some("/app.slice".into()),
+                fetched_at: Instant::now(),
+            },
+        );
+        let finding = det
+            .judge(&cred_state_event(root_snapshot(), 200))
+            .expect("state is judged");
+        let wire = serde_json::to_string(&finding).unwrap();
+        assert!(!wire.contains("hunter2"), "a cached argv must not leak");
+        assert!(finding.process.cmdline.is_none());
+    }
+
+    // ── bounded network intelligence (same judge, same Finding stream) ──────
+
+    #[test]
+    fn network_intel_is_drained_from_the_existing_judge_path() {
+        let det = credential_detector();
+        let mut e = connect_event("203.0.113.99:4444");
+        e.ts_ns = 1_000;
+        e.comm = "bash".into();
+        let _normal = det.judge(&e);
+        let network = det.drain_network_intel();
+        let shell = network
+            .iter()
+            .find(|f| f.detail["signal"] == "shell_egress")
+            .expect("the detector itself must enqueue the network finding");
+        assert_eq!(
+            shell.event_type.as_str(),
+            FindingType::NetworkIntel.as_str()
+        );
+        assert_eq!(shell.severity, Severity::Medium);
+        assert!(!shell.wants_kill, "network intelligence is report-only");
+        assert!(shell.process.cmdline.is_none());
+        let wire = serde_json::to_string(&network).unwrap();
+        assert!(!wire.contains("cmdline"));
+    }
+
+    #[test]
+    fn verdict_and_dial_are_correlated_by_the_detector_not_by_a_second_engine() {
+        let det = credential_detector();
+        let mut dial = connect_event("203.0.113.98:4444");
+        dial.ts_ns = 1_000;
+        det.judge(&dial);
+        let mut result = dial.clone();
+        result.kind = Kind::ConnectResult;
+        result.connect_outcome = Some(crate::events::ConnectOutcome::Refused);
+        result.ts_ns = 2_000;
+        det.judge(&result);
+        let network = det.drain_network_intel();
+        assert!(
+            network.iter().any(|f| {
+                f.event_type.as_str() == FindingType::NetworkIntel.as_str()
+                    && f.detail["reason"] == "verdict_paired_with_dial"
+                    && f.detail["outcome"] == "refused"
+            }),
+            "network findings: {}",
+            serde_json::to_string(&network).unwrap()
+        );
+        assert!(network.iter().all(|f| !f.wants_kill));
     }
 }

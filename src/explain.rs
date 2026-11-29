@@ -54,8 +54,11 @@ use crate::detect::{
 };
 use crate::detect::{Finding, Severity};
 use crate::events::{
-    AccessHook, AccessInfo, CredChange, Event, ExeIdentity, FileOp, Kind, Protocol, ServiceOp,
-    SignalDelivery, WARDEN_INTENT_EXEC, WARDEN_INTENT_READ, WARDEN_INTENT_WRITE,
+    AccessHook, AccessInfo, CredAttempt, CredChange, CredSnapshot, Event, ExeIdentity, FileOp,
+    GidQuad, IdQuad, Kind, Protocol, ServiceOp, SignalDelivery, WARDEN_CRED_ATTEMPT_ENTRY,
+    WARDEN_CRED_ATTEMPT_RESULT, WARDEN_CRED_ATTEMPT_SETGID, WARDEN_CRED_ATTEMPT_SETGROUPS,
+    WARDEN_CRED_ATTEMPT_SETUID, WARDEN_CRED_SNAPSHOT_VERSION, WARDEN_INTENT_EXEC,
+    WARDEN_INTENT_READ, WARDEN_INTENT_WRITE,
 };
 
 /// `MS_BIND` as `judge_mount` spells it — the bit that makes a mount an escape
@@ -76,7 +79,7 @@ const TAINT_OUT_OF_TREE_OR_UNSIGNED: u32 = (1 << 12) | (1 << 13);
 /// drift from it. `connect_result` and `flow` are listed for the same reason:
 /// they are real kinds, and a command that said "unknown kind" about them would
 /// hide the one answer the detector already has for them (no finding, by design).
-const KIND_NAMES: [&str; 14] = [
+const KIND_NAMES: [&str; 16] = [
     "exec",
     "signal",
     "ptrace",
@@ -91,6 +94,8 @@ const KIND_NAMES: [&str; 14] = [
     "mount",
     "access",
     "flow",
+    "cred_state",
+    "cred_attempt",
 ];
 
 /// The `--event` keys this command understands, whatever the kind. The
@@ -113,11 +118,44 @@ fn kind_keys(kind: Kind) -> &'static [&'static str] {
         Kind::Service => &["path", "op"],
         Kind::BpfLoad => &["prog_type", "bpf_cmd", "exe_dev", "exe_ino"],
         Kind::Mount => &["path", "bind"],
-        Kind::Access => &["hook", "intent", "denied", "dev", "ino", "guard_uid"],
+        Kind::Access => &[
+            "hook",
+            "intent",
+            "denied",
+            "observed",
+            "allow_root",
+            "dev",
+            "ino",
+            "guard_uid",
+        ],
         // These two are answered from the config alone — the detector declines
         // them by design — so accepting fields for them would mean accepting
         // values nobody reads. Their answer names the design reason instead.
         Kind::ConnectResult | Kind::Flow => &[],
+        // Both kinds now reach the real detector as report-only audit findings.
+        // Every key below is read by the record builder; none is silently ignored.
+        Kind::CredState => &[
+            "old_uid",
+            "new_uid",
+            "old_euid",
+            "new_euid",
+            "old_cap_eff",
+            "new_cap_eff",
+            "change_mask",
+            "thread_id",
+            "nsupp",
+            "user_ns",
+        ],
+        Kind::CredAttempt => &[
+            "hook",
+            "phase",
+            "flags",
+            "ret",
+            "new_uid",
+            "new_euid",
+            "new_cap_eff",
+            "thread_id",
+        ],
     }
 }
 
@@ -243,6 +281,13 @@ fn parse_int(v: &str) -> Option<u64> {
 /// large for the field is a typo, not a number, so it fails the same way.
 fn parse_int32(v: &str) -> Option<u32> {
     parse_int(v).and_then(|n| u32::try_from(n).ok())
+}
+
+/// Signed 32-bit fields (an LSM return can be `-EPERM`) are entered as decimal
+/// or as a hex word; the latter is the form the finding prints. The two's-complement
+/// reinterpretation mirrors what `CredAttempt::from_bytes` does with the wire word.
+fn parse_signed32(v: &str) -> Option<i32> {
+    parse_int32(v).map(|n| n as i32)
 }
 
 /// The judged event, the evidence standing in for `/proc`, the config it is
@@ -474,6 +519,8 @@ fn scenario(cfg: &Config, req: &Request) -> Result<Scenario> {
         connect_outcome: None,
         flow: None,
         creds: creds_for(req)?,
+        cred_state: cred_state_for(req)?,
+        cred_attempt: cred_attempt_for(req)?,
         bpf_prog_type: prog_type_for(req)?,
         // The loader's executable as the kernel's hook would have named it. Both
         // numbers are the ones a real finding prints (`loader_exe_dev`/`loader_exe_ino`),
@@ -630,6 +677,104 @@ fn creds_for(req: &Request) -> Result<Option<CredChange>> {
     }))
 }
 
+/// A committed credential transition, built only for `cred_state`. Every field
+/// is one the caller can name; everything else is the kernel's zero value rather
+/// than a guessed "before" state. The snapshot version is pinned to the ABI's
+/// current version so a hypothetical record cannot be rejected by its own gate.
+fn cred_state_for(req: &Request) -> Result<Option<CredSnapshot>> {
+    if req.kind != Kind::CredState {
+        return Ok(None);
+    }
+    let uid = req.num("old_uid")? as u32;
+    let euid = req.num("old_euid")? as u32;
+    let new_uid = req.num("new_uid")? as u32;
+    let new_euid = req.num("new_euid")? as u32;
+    let mut old_caps = [0u64; 5];
+    let mut new_caps = [0u64; 5];
+    old_caps[0] = req.num("old_cap_eff")?;
+    new_caps[0] = req.num("new_cap_eff")?;
+    Ok(Some(CredSnapshot {
+        version: WARDEN_CRED_SNAPSHOT_VERSION,
+        change_mask: req.num("change_mask")? as u32,
+        old_uids: IdQuad {
+            uid,
+            euid,
+            suid: uid,
+            fsuid: uid,
+        },
+        new_uids: IdQuad {
+            uid: new_uid,
+            euid: new_euid,
+            suid: new_uid,
+            fsuid: new_uid,
+        },
+        old_gids: GidQuad::default(),
+        new_gids: GidQuad::default(),
+        old_caps,
+        new_caps,
+        old_securebits: 0,
+        new_securebits: 0,
+        old_nsupp: 0,
+        new_nsupp: req.num("nsupp")? as u32,
+        user_ns_inum: req.num("user_ns")?,
+        parent_user_ns_inum: 0,
+        thread_id: req.num("thread_id")? as u32,
+    }))
+}
+
+/// A set*id LSM entry or result. `ret` is signed because a rejected check really
+/// carries `-EPERM`; an approved RESULT is still only the LSM verdict, never a
+/// claim that `commit_creds` installed the requested state.
+fn cred_attempt_for(req: &Request) -> Result<Option<CredAttempt>> {
+    if req.kind != Kind::CredAttempt {
+        return Ok(None);
+    }
+    let phase = match req
+        .get("phase")
+        .unwrap_or("entry")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "entry" => WARDEN_CRED_ATTEMPT_ENTRY,
+        "result" => WARDEN_CRED_ATTEMPT_RESULT,
+        other => bail!("phase={other:?} is not entry or result"),
+    };
+    let hook = match req
+        .get("hook")
+        .unwrap_or("setuid")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "setuid" => WARDEN_CRED_ATTEMPT_SETUID,
+        "setgid" => WARDEN_CRED_ATTEMPT_SETGID,
+        "setgroups" => WARDEN_CRED_ATTEMPT_SETGROUPS,
+        other => bail!("hook={other:?} is not setuid, setgid or setgroups"),
+    };
+    let ret = match req.get("ret") {
+        Some(v) => parse_signed32(v)
+            .ok_or_else(|| anyhow::anyhow!("ret={v:?} is not a signed 32-bit number"))?,
+        None => 0,
+    };
+    let uid = req.num("new_uid")? as u32;
+    let euid = req.num("new_euid")? as u32;
+    Ok(Some(CredAttempt {
+        phase,
+        hook,
+        flags: req.num("flags")? as u32,
+        ret,
+        new_uids: IdQuad {
+            uid,
+            euid,
+            suid: uid,
+            fsuid: uid,
+        },
+        new_gids: GidQuad::default(),
+        new_cap_eff: req.num("new_cap_eff")?,
+        ngroups: 0,
+        thread_id: req.num("thread_id")? as u32,
+    }))
+}
+
 fn prog_type_for(req: &Request) -> Result<Option<u32>> {
     if req.kind != Kind::BpfLoad {
         return Ok(None);
@@ -709,13 +854,19 @@ fn access_for(req: &Request) -> Result<Option<AccessInfo>> {
             other => bail!("intent={other:?} is not read, write or exec"),
         };
     }
+    let denied = req.boolean("denied")?;
     Ok(Some(AccessInfo {
         hook,
         intent,
-        denied: req.boolean("denied")?,
+        denied,
+        // `observed` is a separate metadata-only bit, not the inverse of `denied`.
+        // Defaulting it to false keeps a shadow would-deny an enforcement finding
+        // and lets the operator explicitly ask about a sensitive-file observation.
+        observed: req.boolean("observed")?,
         dev: req.num("dev")?,
         ino: req.num("ino")?,
         authorized_uid: req.num("guard_uid")? as u32,
+        allow_root: req.boolean("allow_root")?,
     }))
 }
 
@@ -1358,8 +1509,112 @@ fn probes(s: &Scenario) -> Vec<Probe> {
                 ),
                 |s| s.cfg.enforce.guarded_files.clear(),
             ),
+            record_probe(
+                !ev.access.as_ref().is_some_and(|a| a.observed),
+                "mark this as a metadata-only sensitive-file observation (observed=true)"
+                    .to_string(),
+                |e| {
+                    if let Some(a) = &mut e.access {
+                        a.observed = true;
+                        a.denied = false;
+                    }
+                },
+            ),
         ],
         Kind::ConnectResult | Kind::Flow => Vec::new(),
+        Kind::CredState => {
+            let mut p = attribution;
+            p.push(flip_bool(
+                "[credential_detection].enabled",
+                cfg.credential_detection.enabled,
+                |c, v| c.credential_detection.enabled = v,
+            ));
+            p.push(flip_bool(
+                "[credential_detection].state_emit",
+                cfg.credential_detection.state_emit,
+                |c, v| c.credential_detection.state_emit = v,
+            ));
+            p.push(flip_bool(
+                "[credential_detection].app_only",
+                cfg.credential_detection.app_only,
+                |c, v| c.credential_detection.app_only = v,
+            ));
+            p.push(flip_bool(
+                "[credential_detection].report_expected_plumbing",
+                cfg.credential_detection.report_expected_plumbing,
+                |c, v| c.credential_detection.report_expected_plumbing = v,
+            ));
+            p.push(flip_bool(
+                "[credential_detection].executable_context",
+                cfg.credential_detection.executable_context,
+                |c, v| c.credential_detection.executable_context = v,
+            ));
+            p.push(clear_list(
+                "[credential_detection].sensitive_capabilities",
+                cfg.credential_detection.sensitive_capabilities.is_empty(),
+                |c| c.credential_detection.sensitive_capabilities.clear(),
+            ));
+            p.push(record_probe(
+                true,
+                "say euid changed from 1000 to 0 in the agent's namespace".to_string(),
+                |e| {
+                    if let Some(s) = &mut e.cred_state {
+                        s.old_uids.euid = 1000;
+                        s.new_uids.euid = 0;
+                    }
+                },
+            ));
+            p.push(record_probe(
+                true,
+                "say CAP_SETUID was gained in the effective set".to_string(),
+                |e| {
+                    if let Some(s) = &mut e.cred_state {
+                        // CAP_SETUID is bit 7; the kernel records all five sets.
+                        s.old_caps[0] &= !(1u64 << 7);
+                        s.new_caps[0] |= 1u64 << 7;
+                    }
+                },
+            ));
+            p
+        }
+        Kind::CredAttempt => {
+            let mut p = attribution;
+            p.push(flip_bool(
+                "[credential_detection].enabled",
+                cfg.credential_detection.enabled,
+                |c, v| c.credential_detection.enabled = v,
+            ));
+            p.push(flip_bool(
+                "[credential_detection].attempt_emit",
+                cfg.credential_detection.attempt_emit,
+                |c, v| c.credential_detection.attempt_emit = v,
+            ));
+            p.push(flip_bool(
+                "[credential_detection].app_only",
+                cfg.credential_detection.app_only,
+                |c, v| c.credential_detection.app_only = v,
+            ));
+            p.push(record_probe(
+                true,
+                "say the LSM check returned -EPERM instead of approving".to_string(),
+                |e| {
+                    if let Some(a) = &mut e.cred_attempt {
+                        a.phase = WARDEN_CRED_ATTEMPT_RESULT;
+                        a.ret = -1;
+                    }
+                },
+            ));
+            p.push(record_probe(
+                true,
+                "say the check was setgroups rather than setuid".to_string(),
+                |e| {
+                    if let Some(a) = &mut e.cred_attempt {
+                        a.hook = WARDEN_CRED_ATTEMPT_SETGROUPS;
+                    }
+                },
+            ));
+            p
+        }
     }
 }
 
@@ -1432,11 +1687,27 @@ fn verdict_lines(f: &Option<Finding>) -> Vec<String> {
 /// two are the same config key, so this cannot disagree with the verdict above.
 fn kill_reason(f: &Finding) -> String {
     use crate::detect::FindingType as F;
+    // The two new credential kinds deliberately reuse the existing
+    // PrivilegeChange class, but NEVER the legacy responder gate. Detail carries
+    // the reason, so say which path produced this finding rather than quoting a
+    // kill toggle that the detector never consulted.
+    let cred_audit = f
+        .detail
+        .get("reason")
+        .and_then(|v| v.as_str())
+        .is_some_and(|r| {
+            r == "credential_state_committed"
+                || r == "setid_attempt_observed"
+                || r == "setid_attempt_rejected"
+        });
     let toggle = match f.event_type {
         F::ProcessCreation | F::NetworkConnect | F::ListenBackdoor => {
             "[respond].kill_reverse_shell"
         }
         F::SelfTamper => "[respond].kill_takedown_attacker",
+        F::PrivilegeChange if cred_audit => {
+            "report-only: credential audit stream; the legacy responder gate was not consulted"
+        }
         F::PrivilegeChange => "[respond].kill_privilege_escalation",
         F::FileTamper => "[respond].kill_ransomware",
         F::ModuleLoad | F::NewService | F::BpfLoad | F::MountEscape => {
@@ -1445,6 +1716,15 @@ fn kill_reason(f: &Finding) -> String {
         F::AccessDenied => "report-only: the kernel already denied it in-kernel",
         F::SelfDegraded => "report-only: an operational finding about Warden's own uplink",
         F::C2Beaconing => "report-only: a confidence-bearing behavioural signal, never a kill",
+        F::PersistenceChain => {
+            "report-only: the artifact is already on disk; killing the writer cannot un-plant it"
+        }
+        F::SensitiveFileObserved => {
+            "report-only: metadata-only observation; the access was allowed and no denial occurred"
+        }
+        F::NetworkIntel => {
+            "report-only: bounded network correlation; no payload, DNS, TLS, or kill claim"
+        }
     };
     format!("the class's own gate is {toggle}")
 }
@@ -2319,6 +2599,8 @@ mod tests {
             connect_outcome: None,
             flow: None,
             creds: None,
+            cred_state: None,
+            cred_attempt: None,
             bpf_prog_type: None,
             access: None,
             signal_from_parent: false,

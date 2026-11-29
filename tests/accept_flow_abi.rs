@@ -133,7 +133,7 @@ fn the_flow_kind_and_its_gate_mean_the_same_number_everywhere() {
         "the kind has no stable journal name, so an operator's log filter cannot match it"
     );
     assert!(
-        EVENTS.contains("pub const ALL: [Kind; 14]"),
+        EVENTS.contains("pub const ALL: [Kind; 16]"),
         "Kind::ALL was not grown for Flow. The per-sensor counter report walks ALL, so a \
          kind outside it has a kernel counter no one prints"
     );
@@ -184,14 +184,33 @@ fn the_pair_is_attached_where_the_child_socket_exists_not_at_the_lsm_gate() {
         "the measured NULL child is no longer stated where the hook choice is explained"
     );
 
-    // Both halves attach to inet_accept, and nothing in the loader attaches the flow
-    // sensor to the LSM hook.
-    let attaches = LOADER.matches("prog.attach(\"inet_accept\", 0)?;").count();
+    // Both halves are attempted on inet_accept, and nothing in the loader attaches
+    // the flow sensor to the LSM hook. The attempts are now made through the
+    // optional-probe table: each half has its own coverage slot so a kernel that
+    // hides one symbol degrades that half honestly instead of aborting startup.
+    let loader_flat: String = LOADER.chars().filter(|c| !c.is_whitespace()).collect();
+    for attempt in [
+        "(\"warden_on_accept_start\",\"inet_accept\",\"accept_start\")",
+        "(\"warden_on_flow\",\"inet_accept\",\"accept_flow\")",
+    ] {
+        assert!(
+            loader_flat.contains(attempt),
+            "the accept pair no longer attempts both halves on inet_accept ({attempt} is \
+             missing). One half alone cannot produce a record: the entry stashes the child \
+             pointer and the return reads it"
+        );
+    }
     assert_eq!(
-        attaches, 2,
-        "the accept pair should contribute exactly two attach calls (entry + return); \
-         found {attaches}. One half alone cannot produce a record: the entry stashes the \
-         child pointer and the return reads it"
+        LOADER.matches("\"inet_accept\"").count(),
+        2,
+        "more or fewer than two inet_accept attach targets are declared; the accept pair \
+         must remain exactly entry + return"
+    );
+    assert!(
+        LOADER.contains("Self::attach_one_kprobe(&mut ebpf, prog_name, target)"),
+        "optional network probes must go through the per-hook degrading attach seam; a \
+         direct attach would turn a missing symbol into a failed startup with no coverage \
+         claim"
     );
     assert!(
         !LOADER.contains("attach(\"security_socket_accept\""),

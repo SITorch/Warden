@@ -223,10 +223,15 @@ fn the_self_directed_rule_is_corroborated_and_the_attack_path_is_unchanged() {
     );
     // The one branch on the class, checked where it is defined rather than trusted:
     // an allow-list, so a class appended later defaults to proving nothing.
+    let sender_fn = EVENTS
+        .split("pub fn actor_names_the_sender(self) -> bool {")
+        .nth(1)
+        .expect("the sender-proveness helper must ship in events.rs")
+        .split('}')
+        .next()
+        .expect("the helper body must terminate");
     assert!(
-        EVENTS.contains("pub fn actor_names_the_sender(self) -> bool {")
-            && EVENTS.contains("matches!(")
-            && !EVENTS.contains("!matches!("),
+        sender_fn.contains("matches!(") && !sender_fn.contains("!matches!("),
         "actor_names_the_sender is a deny-list, not an allow-list — a new delivery class \
          would inherit the self-termination pass and disarm the responder on an attacker's \
          label"
