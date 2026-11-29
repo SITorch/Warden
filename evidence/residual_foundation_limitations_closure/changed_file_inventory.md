@@ -1,11 +1,14 @@
 # Changed-File Inventory
 
-Baseline snapshots: `baseline/git_status_before.txt`,
-`baseline/git_diff_stat_before.txt`, `baseline/head_before.txt`.
-Final snapshots: `baseline/git_status_final.txt`,
-`baseline/git_diff_stat_final.txt`, `baseline/head_final.txt`.
-HEAD is unchanged at `dbad50704cf6d60b571edddec9b616ae60ac8e16`; the branch is
-unchanged; nothing was staged, committed, pushed, merged, tagged or deployed.
+Historical baseline/final snapshots from the original campaign in the owner's
+local monorepo worktree are preserved in `baseline/` and explained by
+`baseline/README.md`. At that time HEAD was unchanged at
+`dbad50704cf6d60b571edddec9b616ae60ac8e16`; nothing was staged, committed,
+pushed, merged, tagged or deployed **in that worktree**.
+
+The GitHub landing is a separate step: base `82e3169`, port commit `391dc46`,
+PR #22 merged as `ed302a0`. The inventory below describes the campaign edits
+that were ported, not a claim about the GitHub branch's pre-PR state.
 
 ## Source files edited by this campaign
 

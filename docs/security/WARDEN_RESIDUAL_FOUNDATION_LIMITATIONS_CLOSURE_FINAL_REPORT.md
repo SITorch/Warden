@@ -1,10 +1,12 @@
 # WARDEN Residual Foundation Limitations Closure — Final Report
 
 Campaign: `WARDEN-RESIDUAL-FOUNDATION-LIMITATIONS-CLOSURE-02`
-Authoritative repo: `/home/anonymous/Desktop/Project`
-Source root: `/home/anonymous/Desktop/Project/Warden`
-Branch: `feature/warden-deep-network-intelligence-01`
-Baseline HEAD: `dbad50704cf6d60b571edddec9b616ae60ac8e16`
+GitHub repository: `SITorch/Warden`
+GitHub base: `82e3169d585dce196c0c177635eb1f3a5b56a482` (`main`)
+GitHub landing: commit `391dc46ea767b944ec2d41fe289f5917f9e56c32`, PR #22
+(merged as `ed302a0ba68ceb92eed15182f036e93a1bd715ff`)
+Original campaign: owner's local monorepo worktree; see
+`evidence/residual_foundation_limitations_closure/GITHUB_LANDING_NOTE.md`
 Report date: 2026-11-29
 
 ---
@@ -58,16 +60,22 @@ including `src/persistence.rs`, `src/secure_fs.rs`, `evidence/persistence/` and
 unrelated trees such as `ml_lab/`, remained in place. Campaign edits to untracked
 files were made in place only.
 
+**Landing clarification.** The "no commit / push / merge" language above
+describes the original campaign in the owner's local worktree. The port to the
+public repository was committed and pushed as `391dc46`, merged through PR #22,
+and this follow-up only sanitizes the evidence bundle. It changes no source,
+dependency, license, config-default or BPF artifact.
+
 ## 3. Authority, baseline, and source-state preservation
 
-HEAD and branch were identical before and after the campaign. Baseline evidence
-is in `evidence/residual_foundation_limitations_closure/baseline/`:
-`head_before/after.txt`, `branch_before/after.txt`, `git_status_before/after.txt`,
-`git_diff_stat_before/after.txt`, `git_staged_before/after.txt`, `disk_before.txt`,
-`incremental_link_before.txt`. Nothing was staged or committed. The incremental
-symlink `Warden/target/debug/incremental -> /tmp/opencode/warden-home-target-incremental`
-was preserved; no Cargo cache was deleted. Disk pressure (`/home` 98% used) was
-recorded at Phase 0 and did not affect validation.
+HEAD and branch were identical before and after the **original campaign**,
+which ran in the owner's local monorepo worktree. The historical snapshots are
+in `evidence/residual_foundation_limitations_closure/baseline/` and are
+explained by `baseline/README.md`; they are not the state of this GitHub branch.
+The local disk snapshot was removed from the public bundle. The incremental
+symlink `Warden/target/debug/incremental -> <local-incremental-cache>` was
+preserved locally; no Cargo cache was deleted. Disk pressure recorded at Phase 0
+did not affect validation.
 
 The changed-file inventory is
 `evidence/residual_foundation_limitations_closure/changed_file_inventory.md`.
@@ -367,14 +375,17 @@ simulate real power loss. Full details are in
 AUTHORIZED`; licensing audit `DEFERRED`.
 
 **Evidence bundle.** Root:
-`evidence/residual_foundation_limitations_closure/`. It contains `baseline/`,
-`phases/phase0.md … phase8.md`, `tests/` (focused, fault, static, integrated
-outputs), `residual_matrix.md`, `changed_file_inventory.md`,
-`architecture_decisions.md`, `source_refs.md`, `limitations.md`,
-`final_test_summary.md`, `research/sources.md`, and `SHA-256SUMS`. The hash
-manifest covers all evidence files, the two new docs and the touched source
-files, and was verified from the evidence root with the literal command
-`sha256sum -c SHA-256SUMS`: **57 of 57 lines `OK`**, recorded in
+`evidence/residual_foundation_limitations_closure/`. It contains `baseline/`
+(historical monorepo snapshots plus `README.md`), `phases/phase0.md … phase8.md`,
+`tests/` (focused, fault, static and integrated outputs), `residual_matrix.md`,
+`changed_file_inventory.md`, `architecture_decisions.md`, `source_refs.md`,
+`limitations.md`, `final_test_summary.md`, `research/sources.md`,
+`github_ci_gates.txt` (local rehearsal and hosted PR #22 results), and
+`GITHUB_LANDING_NOTE.md`. Raw logs were path-sanitized: local home/workspace
+directories are shown as `<home>` / `<workspace>`. The hash manifest covers all
+evidence files, the two security docs and the touched source files, and was
+verified from the evidence root with the literal command
+`sha256sum -c SHA-256SUMS`: **59 of 59 lines `OK`**, recorded in
 `hash_verification.txt`.
 
 **Final verdict.** `COMPLETED_WITH_LIMITATIONS` — every residual finding is

@@ -1,4 +1,4 @@
-   Compiling warden v0.1.0 (/home/anonymous/Desktop/Project/Warden)
+   Compiling warden v0.1.0 (<workspace>/Warden)
     Finished `test` profile [unoptimized + debuginfo] target(s) in 9.29s
      Running unittests src/main.rs (target/debug/deps/warden-a9b840875448bf36)
 

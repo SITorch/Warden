@@ -1,9 +1,11 @@
 # Residual Finding Matrix — RIC-001 … RIC-010
 
 Campaign `WARDEN-RESIDUAL-FOUNDATION-LIMITATIONS-CLOSURE-02`.
-Baseline HEAD `dbad50704cf6d60b571edddec9b616ae60ac8e16`, branch
-`feature/warden-deep-network-intelligence-01`. All ten hypotheses were confirmed
-present in Phase 0 (`phases/phase0.md`); none was `ALREADY_RESOLVED`.
+Original campaign baseline: monorepo HEAD `dbad50704cf6d60b571edddec9b616ae60ac8e16`,
+branch `feature/warden-deep-network-intelligence-01`. GitHub landing: base
+`82e3169`, port commit `391dc46`, PR #22 merged as `ed302a0`. All ten hypotheses
+were confirmed present in Phase 0 (`phases/phase0.md`); none was
+`ALREADY_RESOLVED`.
 
 Verdict vocabulary: `COMPLETE` / `COMPLETE_WITH_LIMITATIONS` / `BLOCKED_BY_SOURCE`
 / `BLOCKED_BY_ENVIRONMENT` / `ALREADY_RESOLVED` / `NOT_APPLICABLE_WITH_EVIDENCE`.

@@ -1,16 +1,17 @@
 # GitHub Landing Note
 
-This branch ports the completed WARDEN residual-foundation campaign from the
-owner's monorepo worktree onto the standalone public repository
-`SITorch/Warden`.
+The completed WARDEN residual-foundation campaign was ported from the owner's
+monorepo worktree onto the standalone public repository `SITorch/Warden`.
+PR #22 (commit `391dc46`) was merged into `main` as `ed302a0`.
 
 ## Historical baseline
 
 The campaign itself was performed without commits at monorepo HEAD
 `dbad50704cf6d60b571edddec9b616ae60ac8e16`. The baseline snapshots, phase
-narratives and `HEAD is unchanged` statements in this evidence bundle remain
-accurate for that original campaign. They are not claims about this GitHub
-branch.
+narratives and "HEAD is unchanged" statements remain accurate for that original
+campaign, not for this GitHub branch. Local home/workspace paths in raw logs
+were sanitized to `<home>` / `<workspace>`, the local disk snapshot was omitted,
+and `baseline/README.md` explains the remaining historical snapshots.
 
 ## GitHub base and port method
 
@@ -82,8 +83,22 @@ systemd unit and config defaults were not changed by this landing.
   reattachment, enforcement authorization or Production Readiness claim is
   added by this port.
 
+## Evidence sanitization follow-up
+
+After PR #22 was merged, the copied bundle was sanitized without touching any
+source, dependency, license, config-default, systemd or BPF artifact:
+
+- local absolute paths in raw logs replaced with `<home>` / `<workspace>` /
+  `<target-dir>` / `<local-incremental-cache>`;
+- `baseline/disk_before.txt` removed; `baseline/README.md` added to label the
+  historical monorepo snapshots;
+- section headers in the final report, inventory, source references, matrix,
+  Phase 0 and test summary now state whether they describe the original
+  campaign or the GitHub landing;
+- hosted PR #22 check results added to `github_ci_gates.txt`.
+
 ## Hashes
 
-`SHA-256SUMS` and `hash_verification.txt` were regenerated in this repository.
-Source entries now describe the ported files in this branch, not the original
-uncommitted monorepo files.
+`SHA-256SUMS` and `hash_verification.txt` were regenerated after sanitization.
+They cover all evidence files, the two security docs and the touched source
+files — 59 entries, all verified `OK` with `sha256sum -c SHA-256SUMS`.
