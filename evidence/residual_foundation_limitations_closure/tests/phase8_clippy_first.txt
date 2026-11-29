@@ -1,5 +1,5 @@
-warning: unused config key `net.timeout` in `/home/anonymous/.cargo/config.toml`
-    Checking warden v0.1.0 (/home/anonymous/Desktop/Project/Warden)
+warning: unused config key `net.timeout` in `<home>/.cargo/config.toml`
+    Checking warden v0.1.0 (<workspace>/Warden)
 error: method `resolve` is never used
    --> src/bridge.rs:823:8
     |

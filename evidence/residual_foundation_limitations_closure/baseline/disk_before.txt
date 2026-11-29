@@ -1,3 +1,0 @@
-Filesystem      Size  Used Avail Use% Mounted on
-/dev/sdb4       152G  139G  5.5G  97% /home
-tmpfs           3.7G   55M  3.6G   2% /tmp

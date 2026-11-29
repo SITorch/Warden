@@ -1,4 +1,4 @@
-   Compiling warden v0.1.0 (/home/anonymous/Desktop/Project/Warden)
+   Compiling warden v0.1.0 (<workspace>/Warden)
 warning: associated functions `required_unsupported`, `disabled`, and `blind` are never used
    --> src/telemetry.rs:339:12
     |

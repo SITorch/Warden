@@ -1,7 +1,9 @@
 # Source References
 
-Line numbers refer to the final uncommitted worktree at baseline HEAD
-`dbad50704cf6d60b571edddec9b616ae60ac8e16` after `cargo fmt --all`.
+Symbol names are the authority. Line numbers below were recorded in the
+original campaign's final monorepo worktree after `cargo fmt --all`; the GitHub
+port (commit `391dc46`) applied the same changes through three-way patches, so
+line numbers in this branch may differ slightly.
 
 ## Identity and provenance
 

@@ -1,1 +1,1 @@
-warning: unused config key `net.timeout` in `/home/anonymous/.cargo/config.toml`
+warning: unused config key `net.timeout` in `<home>/.cargo/config.toml`

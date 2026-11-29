@@ -1,9 +1,11 @@
 # Final Test Summary
 
-All commands ran from `Warden/` with `--offline --locked` against the pinned
-dependency set. `cargo test --lib` is not applicable: the package has no
-library target (`no library targets found in package warden`). Focused suites
-use `cargo test --offline --locked --bin warden <filter>`.
+These are the original campaign runs, executed from the owner's `Warden/`
+subtree with `--offline --locked` against the pinned dependency set. Hosted
+GitHub Actions results for PR #22 are recorded in `github_ci_gates.txt`.
+`cargo test --lib` is not applicable: the package has no library target
+(`no library targets found in package warden`). Focused suites use
+`cargo test --offline --locked --bin warden <filter>`.
 
 ## Focused suites (phase evidence)
 
@@ -35,7 +37,7 @@ live-VM test requiring a `hidepid=2` foreign-uid target; it was not modified.
 | `tests/phase8_clippy.txt` | same command after fixes | 0 |
 
 The only remaining output on the clean runs is the toolchain warning
-`unused config key net.timeout in /home/anonymous/.cargo/config.toml`, which
+`unused config key net.timeout in <home>/.cargo/config.toml`, which
 originates outside the repository and does not affect the exit status.
 
 ## Integrated validation
