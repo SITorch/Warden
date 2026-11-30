@@ -2159,7 +2159,7 @@ fn report_config_integrity(path: &Path, deliverer: &mut Option<Deliverer>) {
         return;
     }
     let finding = Detector::config_integrity_finding(&observed);
-    log::warn!("{}", finding.summary);
+    log::warn!("{}", observed.journal_summary());
     if let Some(d) = deliverer.as_mut() {
         // This is an observation, not a responder decision: nothing was asked
         // to kill, so the envelope must not claim enforcement was unverifiable.

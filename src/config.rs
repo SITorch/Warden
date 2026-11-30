@@ -2493,6 +2493,25 @@ impl ConfigIntegrityObservation {
             || self.owner_matches_agent == Some(false)
             || self.group_world_writable == Some(true)
     }
+
+    /// Journal-safe description of the observation. It carries the same
+    /// measured facts as the Sentinel finding except for the numeric owner
+    /// uid: a uid in a log line is flagged as sensitive by static analysis,
+    /// and the authoritative record already travels in the delivery envelope.
+    pub fn journal_summary(&self) -> String {
+        match self.refusal {
+            Some(reason) => format!(
+                "warden config integrity REFUSED ({reason}): {}; the previous policy was preserved",
+                self.path
+            ),
+            None => format!(
+                "warden config integrity DEGRADED (evidence {}, mode {}): {}",
+                self.evidence,
+                self.mode_octal.as_deref().unwrap_or("UNKNOWN"),
+                self.path
+            ),
+        }
+    }
 }
 
 /// Classify a failed trusted-parent walk without treating every error as a
