@@ -208,8 +208,9 @@ reproducible.
 
 ## 7. Handover
 
-- Draft PR against `main`: created after this commit; see the branch
-  `warden/trust-boundary-reconciliation-hardening-02`.
+- Draft PR against `main`: <https://github.com/SITorch/Warden/pull/25>
+  (branch `warden/trust-boundary-reconciliation-hardening-02`, commit
+  `184a17c2c5f98fb9ac58ec9f0987a43b0d4eed53`).
 - No merge, tag or release was performed.
 - Production Readiness: `NOT GRANTED`.
 - Automatic Enforcement: `NOT AUTHORIZED`.
