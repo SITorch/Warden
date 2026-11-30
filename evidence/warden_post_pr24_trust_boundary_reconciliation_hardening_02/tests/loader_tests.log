@@ -1,0 +1,39 @@
+warning: unused config key `net.timeout` in `/home/anonymous/.cargo/config.toml`
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.28s
+     Running unittests src/main.rs (/home/anonymous/.cache/warden-post-pr24-target/debug/deps/warden-a9b840875448bf36)
+
+running 28 tests
+test loader::tests::a_link_that_keeps_its_id_but_changes_program_is_not_matched ... ok
+test loader::tests::a_missing_link_is_drift_scoped_to_our_programs ... ok
+test loader::tests::a_missing_optional_network_half_invalidates_only_its_pair ... ok
+test loader::tests::a_missing_program_is_measured_drift_identified_by_id ... ok
+test loader::tests::a_reused_map_id_is_drift_even_when_the_name_looks_familiar ... ok
+test loader::tests::a_new_warden_program_is_drift_but_an_unrelated_program_is_not ... ok
+test loader::tests::a_truncated_walk_cannot_produce_matched_even_if_it_looks_clean ... ok
+test loader::tests::a_truncated_walk_cannot_turn_a_missing_map_id_into_drift_or_match ... ok
+test loader::tests::an_same_named_map_with_a_different_id_is_identity_drift ... ok
+test loader::tests::an_unparseable_expected_map_manifest_is_unavailable_not_clean ... ok
+test loader::tests::an_unchanged_inventory_matches_without_any_claim_of_repair ... ok
+test loader::tests::an_unreadable_walk_is_unavailable_never_an_empty_clean_inventory ... ok
+test loader::tests::capture_scope_drops_other_agents_programs_and_links ... ok
+test loader::tests::contradictory_link_identity_is_reported_not_silently_deduplicated ... ok
+test loader::tests::every_decodable_kind_has_a_counter_slot ... ok
+test loader::tests::an_unproven_map_identity_can_never_produce_an_overall_match ... ok
+test loader::tests::failed_lsm_rollback_is_recorded_as_unknown_not_healthy ... ok
+test loader::tests::map_enumeration_failure_and_truncation_are_never_matched ... ok
+test loader::tests::only_warden_shaped_unexpected_maps_are_claimed_as_ours ... ok
+test loader::tests::map_shape_mismatch_and_missing_map_are_measured_drift ... ok
+test loader::tests::partial_lsm_attachment_is_never_reported_as_complete ... ok
+test loader::tests::the_gate_reads_this_host_and_refuses_exactly_when_the_kernel_would ... ok
+test loader::tests::the_perf_gate_refuses_only_when_both_facts_agree ... ok
+test loader::tests::the_refusal_sentence_names_the_knob_the_capability_and_both_remedies ... ok
+test loader::tests::the_report_advertises_read_only_behavior_only ... ok
+test loader::tests::the_snapshot_is_bounded_and_accounts_for_what_it_did_not_keep ... ok
+test loader::tests::the_worst_dropping_sensor_is_named ... ok
+test loader::tests::the_unused_slot_is_never_reported_as_a_sensor ... ok
+
+test result: ok. 28 passed; 0 failed; 0 ignored; 0 measured; 830 filtered out; finished in 0.01s
+

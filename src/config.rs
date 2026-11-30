@@ -2548,6 +2548,39 @@ fn classify_parent_open_error(err: &anyhow::Error) -> (&'static str, Option<&'st
     }
 }
 
+/// Describe a TOML parse failure by its location only.
+///
+/// `toml::de::Error`'s `Display` and `Debug` embed the offending source line, so
+/// a syntax error on a line holding `api_key = "…"` would copy the credential
+/// into the journal and into any caller that formatted the error. The span is
+/// the only part that may be trusted; it is a byte offset into the same text we
+/// just read, so the line/column can be derived without quoting anything.
+fn toml_parse_error(path: &Path, text: &str, err: &toml::de::Error) -> anyhow::Error {
+    let location = err.span().map(|span| {
+        // `span.start` comes from the parser over `text`, so it should be a
+        // boundary; `get` keeps a malformed span from panicking anyway.
+        let before = text.get(..span.start.min(text.len())).unwrap_or(text);
+        let line = before.bytes().filter(|b| *b == b'\n').count() + 1;
+        let column = before
+            .rsplit('\n')
+            .next()
+            .map(|tail| tail.chars().count() + 1)
+            .unwrap_or(1);
+        (line, column)
+    });
+    match location {
+        Some((line, column)) => anyhow::anyhow!(
+            "parsing config {}: invalid TOML at line {line}, column {column}; the rejected \
+             content is not quoted",
+            path.display()
+        ),
+        None => anyhow::anyhow!(
+            "parsing config {}: invalid TOML; the rejected content is not quoted",
+            path.display()
+        ),
+    }
+}
+
 impl Config {
     /// Phase 5 anti-tampering seam. Opens the file through the existing
     /// descriptor-aware audit policy and stats the *opened* inode. The audit
@@ -2658,8 +2691,7 @@ impl Config {
             crate::secure_fs::TrustPolicy::config(),
         )
         .map_err(|e| anyhow::anyhow!("reading config {}: {e:#}", path.display()))?;
-        let cfg: Config = toml::from_str(&text)
-            .map_err(|e| anyhow::anyhow!("parsing config {}: {e}", path.display()))?;
+        let cfg: Config = toml::from_str(&text).map_err(|e| toml_parse_error(path, &text, &e))?;
         cfg.validate()
             .map_err(|e| anyhow::anyhow!("invalid config {}: {e}", path.display()))?;
         let mut cfg = cfg;
@@ -4851,6 +4883,59 @@ deny = ["read", "write", "exec"]
         std::fs::write(&path, toml::to_string(&Config::safe_default()).unwrap()).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o664)).unwrap();
         assert!(Config::load(&path).is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A syntax error may sit on the line that carries a credential. The
+    /// parser's own Display embeds that line, so `Config::load` must report the
+    /// location and never the source text; otherwise a journal line or a
+    /// `--health` rendering would copy the rejected secret out of the file.
+    #[test]
+    fn a_parse_error_reports_its_location_without_quoting_the_secret_line() {
+        const SECRET: &str = "sk-live-THIS-MUST-NOT-APPEAR";
+        let dir = io_test_dir("parse-secret");
+        let path = dir.join("warden.toml");
+        std::fs::write(
+            &path,
+            format!(
+                "schema_version = 1\n[bridge]\nurl = \"http://127.0.0.1:9/api/\"\n\
+                 api_key = \"{SECRET}\"\nmalformed = [\n"
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+        let err = Config::load(&path).unwrap_err();
+        let rendered = format!("{err:?}");
+        assert!(
+            !rendered.contains(SECRET),
+            "the rejected line must not be quoted: {rendered}"
+        );
+        assert!(
+            rendered.contains("parsing config"),
+            "the stage is still named: {rendered}"
+        );
+        assert!(
+            rendered.contains("line "),
+            "the location is still actionable: {rendered}"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Type errors originate in serde, whose message can include the rejected
+    /// value (`invalid type: string \"…\"`). Only the span may be reported.
+    #[test]
+    fn a_type_error_does_not_quote_the_rejected_value() {
+        const SECRET: &str = "not-a-mode-BUT-A-SECRET";
+        let dir = io_test_dir("type-secret");
+        let path = dir.join("warden.toml");
+        std::fs::write(&path, format!("mode = \"{SECRET}\"\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+        let err = Config::load(&path).unwrap_err();
+        let rendered = format!("{err:?}");
+        assert!(!rendered.contains(SECRET), "{rendered}");
+        assert!(rendered.contains("invalid TOML"), "{rendered}");
         let _ = std::fs::remove_dir_all(dir);
     }
 

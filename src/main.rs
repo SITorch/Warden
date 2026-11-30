@@ -396,7 +396,7 @@ fn main() -> anyhow::Result<()> {
     }
 
     let cfg = match &args.config {
-        Some(p) => Config::load(p).with_context(|| format!("loading config {}", p.display()))?,
+        Some(p) => load_startup_config(p)?,
         None => {
             log::warn!("no --config given; using safe observe-only defaults");
             Config::safe_default()
@@ -435,10 +435,17 @@ fn main() -> anyhow::Result<()> {
                  the spool open and an external append would desync its in-memory image"
             );
         }
-        let (replayed, skipped) = deliver::replay_quarantine(&bridge.spool_path, &dead)?;
+        let outcome = deliver::replay_quarantine(&bridge.spool_path, &dead)?;
         println!(
-            "warden: replay queued {replayed} finding(s) for delivery on next start; \
-             {skipped} skipped; dead-letter file archived with a .replayed.<ts> suffix"
+            "warden: replay queued {} finding(s) for delivery on next start; {} pending; \
+             archive durability {}; dead-letter file archived with a .replayed.<ts> suffix",
+            outcome.replayed,
+            outcome.pending,
+            if outcome.archive_durable {
+                "CONFIRMED"
+            } else {
+                "UNCONFIRMED"
+            }
         );
         return Ok(());
     }
@@ -1356,7 +1363,14 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                     }
                 }
                 Some(Err(e)) => {
-                    log::error!("SIGHUP: config reload failed, keeping old: {e}");
+                    // Never echo the rejected document: a parse error can quote
+                    // the line that failed, and that line is exactly where an
+                    // api_key or a credential-bearing URL would sit.
+                    log::error!(
+                        "SIGHUP: config reload failed ({}), keeping old: run `warden --check \
+                         --config PATH` for the actionable diagnostic",
+                        config_load_failure_class(&e)
+                    );
                     if let Some(path) = args.config.as_ref() {
                         report_config_integrity(path, &mut deliverer);
                     }
@@ -2149,6 +2163,61 @@ fn unapplied_heartbeat_changes(
 /// only thing that notices — whereas an ignored key is already silent today. This
 /// makes the silence audible at the three places an operator actually looks: `--check`
 /// before start, the journal at start, and every SIGHUP reload after that.
+/// Which stage of [`Config::load`] refused the file, stated without repeating
+/// any of the file's content.
+///
+/// A parse error could otherwise quote a credential-bearing line, and a
+/// rejected document is exactly the document whose values cannot be trusted.
+fn config_load_failure_class(err: &anyhow::Error) -> &'static str {
+    for cause in err.chain() {
+        let message = cause.to_string();
+        if message.starts_with("parsing config ") {
+            return "parse";
+        }
+        if message.starts_with("invalid config ") {
+            return "validation";
+        }
+        if message.starts_with("opening config directory for ")
+            || message.starts_with("reading config ")
+        {
+            return "integrity_or_io";
+        }
+    }
+    "unknown"
+}
+
+/// One safe pre-runtime diagnostic for a policy file that would not load.
+///
+/// It carries the refusal category plus the descriptor-derived integrity
+/// metadata — mode, owner verdict and the named refusal — and never the
+/// rejected document or a parser message that quotes it. The process still
+/// fails with the original error; this only makes the reason visible before
+/// the runtime that owns telemetry exists.
+fn report_config_load_failure(path: &Path, err: &anyhow::Error) {
+    let observed = Config::inspect_integrity(path);
+    log::error!(
+        "warden config load REFUSED ({}): {}; integrity evidence {} (mode {}, refusal {}); \
+         rejected configuration content was not read into the journal — run `warden --check \
+         --config {}` for the actionable diagnostic",
+        config_load_failure_class(err),
+        path.display(),
+        observed.evidence,
+        observed.mode_octal.as_deref().unwrap_or("UNKNOWN"),
+        observed.refusal.unwrap_or("none"),
+        path.display()
+    );
+}
+
+/// Startup path for a named config file. On failure, emit the safe diagnostic
+/// and then return the original error with the same context the caller has
+/// always reported, so the non-zero exit and the actionable message are
+/// preserved.
+fn load_startup_config(path: &Path) -> anyhow::Result<Config> {
+    Config::load(path)
+        .inspect_err(|err| report_config_load_failure(path, err))
+        .with_context(|| format!("loading config {}", path.display()))
+}
+
 /// Report a measured policy-file integrity problem once, as a report-only
 /// self-tamper finding. Called at startup and after a failed SIGHUP reload.
 /// It never repairs, reloads, or blocks anything: an operator decides what a
@@ -2796,6 +2865,71 @@ mod tests {
 
     fn heartbeat(toml_src: &str) -> config::Heartbeat {
         toml::from_str(toml_src).unwrap()
+    }
+
+    fn startup_test_dir(tag: &str) -> std::path::PathBuf {
+        static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let mut path = std::env::temp_dir();
+        path.push(format!(
+            "warden-startup-{tag}-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).unwrap();
+        // The trusted open refuses a parent another account could write to.
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        path
+    }
+
+    /// The startup diagnostic is one line: category plus descriptor-derived
+    /// integrity metadata. It is not a substitute for the error, and it must
+    /// not carry the rejected document.
+    #[test]
+    fn startup_config_failure_reports_a_category_and_preserves_the_error() {
+        const SECRET: &str = "startup-secret-MUST-NOT-LEAK";
+        let dir = startup_test_dir("parse");
+        let path = dir.join("warden.toml");
+        std::fs::write(
+            &path,
+            format!(
+                "schema_version = 1\n[bridge]\nurl = \"http://127.0.0.1:9/api/\"\n\
+                 api_key = \"{SECRET}\"\nbroken = [\n"
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+        let err = load_startup_config(&path).unwrap_err();
+        let rendered = format!("{err:?}");
+        assert_eq!(config_load_failure_class(&err), "parse");
+        assert!(
+            !rendered.contains(SECRET),
+            "startup failure must not echo rejected content: {rendered}"
+        );
+        assert!(
+            rendered.contains("loading config"),
+            "the original startup context is preserved: {rendered}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn config_load_failure_classes_are_stated_without_guessing() {
+        let parse = anyhow::anyhow!("parsing config /x: invalid TOML at line 2, column 1")
+            .context("loading config /x");
+        assert_eq!(config_load_failure_class(&parse), "parse");
+        let validation = anyhow::anyhow!("invalid config /x: schema_version = 0 is not supported");
+        assert_eq!(config_load_failure_class(&validation), "validation");
+        let read = anyhow::anyhow!("reading config /x: final-component symlink is refused");
+        assert_eq!(config_load_failure_class(&read), "integrity_or_io");
+        let parent =
+            anyhow::anyhow!("opening config directory for /x: parent directory uid is not 0");
+        assert_eq!(config_load_failure_class(&parent), "integrity_or_io");
+        assert_eq!(
+            config_load_failure_class(&anyhow::anyhow!("something else")),
+            "unknown"
+        );
     }
 
     /// The table behind the SIGHUP rebuild. Written after the source-text anchor

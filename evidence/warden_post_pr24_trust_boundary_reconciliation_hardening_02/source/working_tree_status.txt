@@ -1,0 +1,10 @@
+ M docs/security/WARDEN_BPF_LINK_MAP_RECONCILIATION.md
+ M docs/security/WARDEN_INDEPENDENT_SENSOR_HEALTH.md
+ M docs/security/WARDEN_QUARANTINE_REPLAY_TRUST_MODEL.md
+ M src/config.rs
+ M src/deliver.rs
+ M src/loader.rs
+ M src/main.rs
+ M src/secure_fs.rs
+?? docs/security/WARDEN_POST_PR24_TRUST_BOUNDARY_AND_HEALTH_HARDENING_FINAL_REPORT.md
+?? evidence/warden_post_pr24_trust_boundary_reconciliation_hardening_02/

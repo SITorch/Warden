@@ -851,6 +851,80 @@ pub struct ObservedMap {
     pub shape: MapShape,
 }
 
+/// Kernel ids captured from THIS agent's loaded map handles, before any map is
+/// moved into a typed reader. This is the attribution evidence the name/shape
+/// inventory cannot provide: an id read back from our own map fd is a fact
+/// about our object, not a guess from a kernel-wide name match.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MapIdentitySnapshot {
+    pub maps: Vec<ObservedMap>,
+    /// Every map in the loaded object was read and answered
+    /// `BPF_OBJ_GET_INFO_BY_FD`. False means identity is UNPROVEN, never clean.
+    pub complete: bool,
+}
+
+/// Borrow the `MapData` behind any Aya map enum variant. Aya does not expose a
+/// generic accessor on `Map`; the variants all wrap the same descriptor-bearing
+/// type, so this match is only about reaching it without cloning a map.
+fn map_data(map: &Map) -> &MapData {
+    match map {
+        Map::Array(m)
+        | Map::BloomFilter(m)
+        | Map::CpuMap(m)
+        | Map::DevMap(m)
+        | Map::DevMapHash(m)
+        | Map::HashMap(m)
+        | Map::LpmTrie(m)
+        | Map::LruHashMap(m)
+        | Map::PerCpuArray(m)
+        | Map::PerCpuHashMap(m)
+        | Map::PerCpuLruHashMap(m)
+        | Map::PerfEventArray(m)
+        | Map::ProgramArray(m)
+        | Map::Queue(m)
+        | Map::RingBuf(m)
+        | Map::SockHash(m)
+        | Map::SockMap(m)
+        | Map::Stack(m)
+        | Map::StackTraceMap(m)
+        | Map::Unsupported(m)
+        | Map::XskMap(m) => m,
+    }
+}
+
+/// Read the kernel id and shape of every map still owned by `ebpf`. Metadata
+/// only; no map contents are read and no map is mutated. Called before the
+/// first `take_map`, when the loaded object still owns all of its descriptors.
+fn capture_map_identity(ebpf: &Ebpf) -> MapIdentitySnapshot {
+    let mut out = MapIdentitySnapshot {
+        maps: Vec::with_capacity(ebpf.maps().count()),
+        complete: true,
+    };
+    for (name, map) in ebpf.maps() {
+        match map_data(map).info() {
+            Ok(info) => out.maps.push(ObservedMap {
+                id: info.id(),
+                name: Some(name.to_string()),
+                shape: MapShape {
+                    map_type: info.map_type().ok().map(|kind| kind as u32),
+                    key_size: info.key_size(),
+                    value_size: info.value_size(),
+                    max_entries: info.max_entries(),
+                    flags: info.map_flags(),
+                },
+            }),
+            Err(e) => {
+                out.complete = false;
+                log::warn!(
+                    "bpf identity: could not read the kernel id of map {name} ({e}); map \
+                     ownership will be reported as UNPROVEN, not MATCHED"
+                );
+            }
+        }
+    }
+    out
+}
+
 /// A bounded view of `BPF_PROG_GET_NEXT_ID` / `BPF_LINK_GET_NEXT_ID` and
 /// `BPF_MAP_GET_NEXT_ID`. Used for BOTH the expected inventory and a later live
 /// observation, so both sides go through exactly the same reduction.
@@ -873,6 +947,9 @@ pub struct BpfSnapshot {
     /// The expected map manifest could not be parsed from the embedded object.
     /// This is a local definition failure, not a kernel read failure.
     pub map_definition_failed: bool,
+    /// IDs captured from this agent's own loaded map handles. Used only on the
+    /// expected side; an observed snapshot leaves this default/incomplete.
+    pub map_identity: MapIdentitySnapshot,
 }
 
 impl BpfSnapshot {
@@ -1026,6 +1103,7 @@ fn warden_scoped(raw: &BpfSnapshot) -> BpfSnapshot {
             .collect(),
         links: Vec::new(),
         maps: raw.maps.clone(),
+        map_identity: raw.map_identity.clone(),
         ..BpfSnapshot::default()
     };
     let our_ids: BTreeSet<u32> = out.programs.iter().map(|p| p.id).collect();
@@ -1048,8 +1126,10 @@ fn warden_scoped(raw: &BpfSnapshot) -> BpfSnapshot {
 }
 
 /// Expected map shapes come from the embedded object, not from whatever the
-/// kernel happened to show after attach. Synthetic ids are stable ordinals and
-/// are never compared to kernel map ids; matching is by object map name/shape.
+/// kernel happened to show after attach. The manifest is the inventory
+/// compatibility check; it deliberately carries synthetic ordinals, and those
+/// ordinals are NEVER compared to kernel map ids. Attribution lives in
+/// [`MapIdentitySnapshot`], captured from the agent's own map fds.
 fn expected_map_shapes() -> (BTreeMap<String, MapShape>, bool) {
     let Ok(obj) = aya_obj::Object::parse(WARDEN_OBJ) else {
         return (BTreeMap::new(), true);
@@ -1073,7 +1153,7 @@ fn expected_map_shapes() -> (BTreeMap<String, MapShape>, bool) {
     (maps, false)
 }
 
-fn capture_expected_bpf() -> BpfSnapshot {
+fn capture_expected_bpf(map_identity: MapIdentitySnapshot) -> BpfSnapshot {
     let mut out = warden_scoped(&KernelBpfInspection.snapshot());
     let (shapes, failed) = expected_map_shapes();
     out.maps = shapes
@@ -1090,6 +1170,7 @@ fn capture_expected_bpf() -> BpfSnapshot {
     out.maps_omitted_at_least = 0;
     out.map_iteration_failed = false;
     out.map_definition_failed = failed;
+    out.map_identity = map_identity;
     out
 }
 
@@ -1141,6 +1222,17 @@ pub struct LinkProgramDrift {
     pub observed_prog_id: u32,
 }
 
+/// One expected map id that is missing, or that now points at a different
+/// name/shape. The id is the identity; a recycled name is not the same map and
+/// a same-named map with a different id is not ours.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MapIdentityDrift {
+    pub id: u32,
+    pub expected_name: String,
+    pub observed_name: Option<String>,
+    pub shape_changed: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReconciliationReport {
     /// Worst of all dimensions. A measured drift outranks an unreadable
@@ -1150,9 +1242,14 @@ pub struct ReconciliationReport {
     pub links_verdict: BpfReconciliationVerdict,
     pub link_identity_verdict: BpfReconciliationVerdict,
     pub maps_verdict: BpfReconciliationVerdict,
-    /// The kernel has no reliable map-owner field. Name/shape comparison is
-    /// therefore evidence about WARDEN-shaped maps, not proof of ownership.
+    /// Whether the ids of our own loaded maps were captured from their fds.
+    /// This is separate from the name/shape inventory: `maps_verdict` can be
+    /// MATCHED while identity is UNPROVEN, and the overall verdict may not.
+    pub map_identity_verdict: BpfReconciliationVerdict,
+    /// True when no complete fd-derived identity exists, so the report is not
+    /// proof of map ownership even if names and shapes line up.
     pub map_ownership_limited: bool,
+    pub map_identity_drifts: Vec<MapIdentityDrift>,
     pub expected_programs: usize,
     pub observed_programs: usize,
     /// Ids captured at attach that are no longer visible. Identity is the id,
@@ -1178,7 +1275,7 @@ pub struct ReconciliationReport {
 impl ReconciliationReport {
     /// Claims for all four independently measured dimensions. An unreadable or
     /// truncated inventory can never be a verified clean coverage claim.
-    pub fn claims(&self) -> [crate::telemetry::CoverageClaim; 4] {
+    pub fn claims(&self) -> [crate::telemetry::CoverageClaim; 5] {
         use crate::telemetry::CoverageClaim;
         let claim = |name: &'static str, verdict: BpfReconciliationVerdict| match verdict {
             BpfReconciliationVerdict::Drift => CoverageClaim::required_verified(name, true),
@@ -1192,6 +1289,7 @@ impl ReconciliationReport {
             claim("bpf_link_inventory", self.links_verdict),
             claim("bpf_link_identity", self.link_identity_verdict),
             claim("bpf_map_inventory", self.maps_verdict),
+            claim("bpf_map_identity", self.map_identity_verdict),
         ]
     }
 
@@ -1203,7 +1301,8 @@ impl ReconciliationReport {
             "bpf inventory: programs {} ({} expected, {} observed, {} missing, {} unexpected); \
              links {} ({} expected, {} observed, {} missing, {} unexpected, {} reassigned, \
              {} inconsistent ids); maps {} ({} missing, {} unexpected, {} shape mismatches, \
-             {} inconsistent ids, ownership {}); read-only, no automatic repair",
+             {} inconsistent ids); map identity {} ({} drift); ownership {}; \
+             read-only, no automatic repair",
             self.programs_verdict.word(),
             self.expected_programs,
             self.observed_programs,
@@ -1221,10 +1320,12 @@ impl ReconciliationReport {
             self.unexpected_maps.len(),
             self.map_shape_mismatches.len(),
             self.duplicate_map_ids.len(),
+            self.map_identity_verdict.word(),
+            self.map_identity_drifts.len(),
             if self.map_ownership_limited {
-                "LIMITED"
+                "LIMITED (no fd-derived identity)"
             } else {
-                "object-manifest"
+                "fd-attributed"
             },
         )
     }
@@ -1420,7 +1521,6 @@ pub fn reconcile_bpf(expected: &BpfSnapshot, raw_observed: &BpfSnapshot) -> Reco
     }
     let duplicate_map_ids: Vec<u32> = duplicate_map_id_set.into_iter().collect();
 
-    let map_ownership_limited = !expected_maps.is_empty() || !observed_maps_by_name.is_empty();
     let maps_verdict = if !missing_maps.is_empty()
         || !unexpected_maps.is_empty()
         || !map_shape_mismatches.is_empty()
@@ -1439,10 +1539,101 @@ pub fn reconcile_bpf(expected: &BpfSnapshot, raw_observed: &BpfSnapshot) -> Reco
         BpfReconciliationVerdict::Matched
     };
 
+    // ── Map identity: ids captured from our own map fds vs the kernel ────────
+    //
+    // The inventory above is a name/shape compatibility check: it can be clean
+    // while the map under a name belongs to someone else. Identity is stricter.
+    // Every expected id came from a descriptor this agent created, so an id that
+    // is gone, renamed, reshaped or ambiguous is measured drift; an identity
+    // that was never captured is UNKNOWN, never silently MATCHED.
+    let identity_manifest_names: BTreeSet<&str> = expected_maps.keys().copied().collect();
+    let identity_captured_names: BTreeSet<&str> = expected
+        .map_identity
+        .maps
+        .iter()
+        .filter_map(|m| m.name.as_deref())
+        .collect();
+    let mut identity_ids = BTreeSet::new();
+    let identity_ids_unique = expected
+        .map_identity
+        .maps
+        .iter()
+        .all(|m| identity_ids.insert(m.id));
+    let identity_captured = expected.map_identity.complete
+        && !expected.map_definition_failed
+        && identity_ids_unique
+        && identity_manifest_names == identity_captured_names;
+
+    let observed_maps_by_id: BTreeMap<u32, Vec<&ObservedMap>> = {
+        let mut grouped: BTreeMap<u32, Vec<&ObservedMap>> = BTreeMap::new();
+        for map in &observed.maps {
+            grouped.entry(map.id).or_default().push(map);
+        }
+        grouped
+    };
+    let observed_maps_complete = observed.maps_complete();
+    let mut map_identity_drifts: Vec<MapIdentityDrift> = Vec::new();
+    if identity_captured {
+        for expected_map in &expected.map_identity.maps {
+            let expected_name = expected_map
+                .name
+                .clone()
+                .expect("identity_captured requires a name for every map");
+            match observed_maps_by_id.get(&expected_map.id) {
+                Some(found) if found.len() == 1 => {
+                    let actual = found[0];
+                    let same_name = actual.name.as_deref() == Some(expected_name.as_str());
+                    let same_shape = actual.shape == expected_map.shape;
+                    if !same_name || !same_shape {
+                        map_identity_drifts.push(MapIdentityDrift {
+                            id: expected_map.id,
+                            expected_name,
+                            observed_name: actual.name.clone(),
+                            shape_changed: !same_shape,
+                        });
+                    }
+                }
+                Some(found) => {
+                    // Contradictory kernel answers for one id: identity is not
+                    // provable, and the duplication is itself a measured fact.
+                    map_identity_drifts.push(MapIdentityDrift {
+                        id: expected_map.id,
+                        expected_name,
+                        observed_name: found.first().and_then(|m| m.name.clone()),
+                        shape_changed: found.iter().any(|m| m.shape != expected_map.shape),
+                    });
+                }
+                None if observed_maps_complete => {
+                    map_identity_drifts.push(MapIdentityDrift {
+                        id: expected_map.id,
+                        expected_name,
+                        observed_name: None,
+                        shape_changed: false,
+                    });
+                }
+                // A truncated/failed walk cannot prove absence.
+                None => {}
+            }
+        }
+    }
+    let map_identity_verdict = if !identity_captured {
+        BpfReconciliationVerdict::Unknown
+    } else if !map_identity_drifts.is_empty() {
+        BpfReconciliationVerdict::Drift
+    } else if observed.map_iteration_failed {
+        BpfReconciliationVerdict::Unavailable
+    } else if !observed_maps_complete {
+        BpfReconciliationVerdict::Incomplete
+    } else {
+        BpfReconciliationVerdict::Matched
+    };
+    let map_ownership_limited = !identity_captured;
+
     let verdict = programs_verdict
         .worse(links_verdict)
         .worse(link_identity_verdict)
-        .worse(maps_verdict);
+        .worse(maps_verdict)
+        .worse(map_identity_verdict);
 
     ReconciliationReport {
         verdict,
@@ -1450,7 +1641,9 @@ pub fn reconcile_bpf(expected: &BpfSnapshot, raw_observed: &BpfSnapshot) -> Reco
         links_verdict,
         link_identity_verdict,
         maps_verdict,
+        map_identity_verdict,
         map_ownership_limited,
+        map_identity_drifts,
         expected_programs: expected_program_ids.len(),
         observed_programs: observed_program_ids.len(),
         missing_programs,
@@ -1913,6 +2106,13 @@ impl Loaded {
             None => (EgressHooks::default(), false, false),
         };
 
+        // Capture our own map ids while `ebpf` still owns every map. This is
+        // attribution evidence: each id came from a descriptor this process
+        // created, and it is never derived from a kernel-wide name match or a
+        // synthetic ordinal. A failure here is recorded as an incomplete
+        // identity snapshot, which reconciliation can only report as UNPROVEN.
+        let map_identity = capture_map_identity(&ebpf);
+
         // borrow; `ebpf` itself is retained to hold the program links alive.
         let events_map = ebpf
             .take_map("events")
@@ -2032,7 +2232,7 @@ impl Loaded {
             egress_policy,
             egress_stats,
             ring_capacity_bytes,
-            expected_bpf: capture_expected_bpf(),
+            expected_bpf: capture_expected_bpf(map_identity),
             _ebpf: ebpf,
         })
     }
@@ -2731,6 +2931,13 @@ mod tests {
                     prog_id: *prog_id,
                 })
                 .collect(),
+            // Unit fixtures that do not exercise maps explicitly carry a
+            // complete empty identity, matching their empty map manifest.
+            // Identity-specific tests replace this with fd-derived ids.
+            map_identity: MapIdentitySnapshot {
+                maps: Vec::new(),
+                complete: true,
+            },
             ..BpfSnapshot::default()
         }
     }
@@ -2994,13 +3201,21 @@ mod tests {
             map(1, "events", good.clone()),
             map(2, "runtime_cfg", good.clone()),
         ];
+        expected.map_identity = MapIdentitySnapshot {
+            maps: expected.maps.clone(),
+            complete: true,
+        };
         let mut observed = snapshot(&[10], &[(100, 10)]);
         observed.maps = vec![map(9, "events", changed)];
         let report = reconcile_bpf(&expected, &observed);
         assert_eq!(report.maps_verdict, BpfReconciliationVerdict::Drift);
         assert_eq!(report.missing_maps, vec!["runtime_cfg"]);
         assert_eq!(report.map_shape_mismatches, vec!["events"]);
-        assert!(report.map_ownership_limited);
+        assert_eq!(report.map_identity_verdict, BpfReconciliationVerdict::Drift);
+        assert!(
+            !report.map_ownership_limited,
+            "fd-derived ids were captured, so ownership is not LIMITED"
+        );
         assert_eq!(report.verdict, BpfReconciliationVerdict::Drift);
     }
 
@@ -3009,6 +3224,10 @@ mod tests {
         let good = shape(1, 4, 8, 16, 0);
         let mut snapshot_base = snapshot(&[10], &[(100, 10)]);
         snapshot_base.maps = vec![map(1, "events", good.clone())];
+        snapshot_base.map_identity = MapIdentitySnapshot {
+            maps: snapshot_base.maps.clone(),
+            complete: true,
+        };
         let mut observed = snapshot_base.clone();
         observed.maps.push(map(9, "other_agent_map", good.clone()));
         let report = reconcile_bpf(&snapshot_base, &observed);
@@ -3026,6 +3245,10 @@ mod tests {
         let good = shape(1, 4, 8, 16, 0);
         let mut expected = snapshot(&[10], &[(100, 10)]);
         expected.maps = vec![map(1, "events", good.clone())];
+        expected.map_identity = MapIdentitySnapshot {
+            maps: expected.maps.clone(),
+            complete: true,
+        };
 
         let mut failed = expected.clone();
         failed.map_iteration_failed = true;
@@ -3051,6 +3274,116 @@ mod tests {
         let report = reconcile_bpf(&expected, &expected);
         assert_eq!(report.maps_verdict, BpfReconciliationVerdict::Unavailable);
         assert_eq!(report.verdict, BpfReconciliationVerdict::Unavailable);
+    }
+
+    #[test]
+    fn an_same_named_map_with_a_different_id_is_identity_drift() {
+        let good = shape(1, 4, 8, 16, 0);
+        let mut expected = snapshot(&[10], &[(100, 10)]);
+        expected.maps = vec![map(1, "events", good.clone())];
+        expected.map_identity = MapIdentitySnapshot {
+            maps: expected.maps.clone(),
+            complete: true,
+        };
+        // Name and shape line up, so the inventory dimension is clean. The id
+        // is different, which means this is not the map Warden loaded.
+        let mut observed = snapshot(&[10], &[(100, 10)]);
+        observed.maps = vec![map(9, "events", good)];
+
+        let report = reconcile_bpf(&expected, &observed);
+
+        assert_eq!(report.maps_verdict, BpfReconciliationVerdict::Matched);
+        assert_eq!(report.map_identity_verdict, BpfReconciliationVerdict::Drift);
+        assert_eq!(
+            report.map_identity_drifts,
+            vec![MapIdentityDrift {
+                id: 1,
+                expected_name: "events".to_string(),
+                observed_name: None,
+                shape_changed: false,
+            }]
+        );
+        assert_eq!(report.verdict, BpfReconciliationVerdict::Drift);
+    }
+
+    #[test]
+    fn an_unproven_map_identity_can_never_produce_an_overall_match() {
+        let good = shape(1, 4, 8, 16, 0);
+        let mut expected = snapshot(&[10], &[(100, 10)]);
+        expected.maps = vec![map(1, "events", good.clone())];
+        // Deliberately not captured: the snapshot timestamp is older than the
+        // identity proof. Inventory and identity must not be conflated.
+        expected.map_identity = MapIdentitySnapshot::default();
+        let mut observed = snapshot(&[10], &[(100, 10)]);
+        observed.maps = vec![map(1, "events", good)];
+
+        let report = reconcile_bpf(&expected, &observed);
+
+        assert_eq!(report.maps_verdict, BpfReconciliationVerdict::Matched);
+        assert_eq!(
+            report.map_identity_verdict,
+            BpfReconciliationVerdict::Unknown
+        );
+        assert!(report.map_ownership_limited);
+        assert_eq!(report.verdict, BpfReconciliationVerdict::Unknown);
+        assert_eq!(
+            report.claims()[4].status,
+            crate::telemetry::MeasurementStatus::Unknown
+        );
+        assert!(report.claims()[4].required);
+    }
+
+    #[test]
+    fn a_reused_map_id_is_drift_even_when_the_name_looks_familiar() {
+        let good = shape(1, 4, 8, 16, 0);
+        let other = shape(2, 4, 4, 8, 0);
+        let mut expected = snapshot(&[10], &[(100, 10)]);
+        expected.maps = vec![map(1, "events", good.clone())];
+        expected.map_identity = MapIdentitySnapshot {
+            maps: expected.maps.clone(),
+            complete: true,
+        };
+        // The captured id is now a hash map under a different name. Name
+        // grouping would report both sides as "missing" and "unexpected";
+        // identity names the exact id reuse.
+        let mut observed = snapshot(&[10], &[(100, 10)]);
+        observed.maps = vec![map(1, "reused", other)];
+
+        let report = reconcile_bpf(&expected, &observed);
+
+        assert_eq!(report.map_identity_verdict, BpfReconciliationVerdict::Drift);
+        assert_eq!(report.map_identity_drifts.len(), 1);
+        assert_eq!(report.map_identity_drifts[0].id, 1);
+        assert_eq!(
+            report.map_identity_drifts[0].observed_name.as_deref(),
+            Some("reused")
+        );
+        assert!(report.map_identity_drifts[0].shape_changed);
+    }
+
+    #[test]
+    fn a_truncated_walk_cannot_turn_a_missing_map_id_into_drift_or_match() {
+        let good = shape(1, 4, 8, 16, 0);
+        let mut expected = snapshot(&[10], &[(100, 10)]);
+        expected.maps = vec![map(1, "events", good.clone())];
+        expected.map_identity = MapIdentitySnapshot {
+            maps: expected.maps.clone(),
+            complete: true,
+        };
+        let mut observed = snapshot(&[10], &[(100, 10)]);
+        observed.maps_omitted_at_least = 1;
+
+        let report = reconcile_bpf(&expected, &observed);
+
+        assert!(
+            report.map_identity_drifts.is_empty(),
+            "absence cannot be inferred from a truncated walk"
+        );
+        assert_eq!(
+            report.map_identity_verdict,
+            BpfReconciliationVerdict::Incomplete
+        );
+        assert_eq!(report.verdict, BpfReconciliationVerdict::Incomplete);
     }
 
     #[test]

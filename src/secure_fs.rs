@@ -72,6 +72,13 @@ impl WriteOutcome {
 #[derive(Default, Clone, Copy)]
 struct Faults {
     stat_errno: Option<i32>,
+    read_errno: Option<i32>,
+    /// Allow exactly this many bytes through a bounded read, then report EIO.
+    /// Models a partial read followed by a hard I/O failure.
+    read_fail_after: Option<u64>,
+    /// Append this many bytes after a bounded read but before the re-stat that
+    /// detects concurrent modification. Test-only model of a racing writer.
+    read_append_before_restat: Option<u64>,
     write_fail: bool,
     fchmod_fail: bool,
     file_sync_fail: bool,
@@ -88,6 +95,9 @@ thread_local! {
     static FAULTS: RefCell<Faults> = const {
         RefCell::new(Faults {
             stat_errno: None,
+            read_errno: None,
+            read_fail_after: None,
+            read_append_before_restat: None,
             write_fail: false,
             fchmod_fail: false,
             file_sync_fail: false,
@@ -114,6 +124,24 @@ pub(crate) enum TestWriteFault {
     TempPermissions,
     TempSync,
     Rename,
+}
+
+/// Install a deterministic read fault for the current test thread. The next
+/// bounded read consumes it: `errno` fails before any byte is returned, while
+/// `fail_after` returns that many bytes and then fails. `None` clears both.
+#[cfg(test)]
+pub(crate) fn set_test_read_fault(errno: Option<i32>, fail_after: Option<u64>) {
+    with_faults(|f| {
+        f.read_errno = errno;
+        f.read_fail_after = fail_after;
+    });
+}
+
+/// Test-only model of a writer racing a bounded read: append this many bytes
+/// after the read finishes but before the verifying re-stat.
+#[cfg(test)]
+pub(crate) fn set_test_read_growth(bytes: Option<u64>) {
+    with_faults(|f| f.read_append_before_restat = bytes);
 }
 
 /// Install exactly one writer fault for the current test thread, or clear all
@@ -672,6 +700,143 @@ pub fn read_trusted_text_in(dir: &File, path: &Path, policy: TrustPolicy) -> Res
 #[cfg(test)]
 pub fn read_trusted_text(path: &Path, policy: TrustPolicy) -> Result<String> {
     read_trusted_text_with_metadata(path, policy).map(|(text, _)| text)
+}
+
+/// Read at most `max_bytes` through an already-validated directory descriptor.
+///
+/// This is the only replay/deduplication read primitive. It enforces the limit
+/// in three places because a file can change between any two of them:
+///
+/// 1. the opened inode's metadata is rejected when it is already over the cap;
+/// 2. the reader itself refuses to consume more than `max_bytes + 1` bytes, so
+///    a file that grows after the metadata check cannot allocate without bound;
+/// 3. the inode is stated again after the read, so a growth or truncation
+///    observed during the read is an error rather than a partial success.
+///
+/// A short read is never treated as a shorter file. Every failure preserves the
+/// source inode; the caller decides whether to retry or report.
+pub fn read_bounded_in(
+    dir: &File,
+    path: &Path,
+    policy: TrustPolicy,
+    max_bytes: u64,
+) -> Result<(Vec<u8>, Metadata)> {
+    let mut file = open_trusted_read_in(dir, path, policy)?;
+    let meta = file
+        .metadata()
+        .with_context(|| format!("stating opened {}", path.display()))?;
+    if meta.len() > max_bytes {
+        bail!(
+            "{}: {}-byte file exceeds the {} byte limit",
+            path.display(),
+            meta.len(),
+            max_bytes
+        );
+    }
+    let limit = max_bytes.saturating_add(1);
+    let capacity = usize::try_from(meta.len().min(limit)).unwrap_or(0);
+    let mut bytes = Vec::with_capacity(capacity);
+
+    #[cfg(test)]
+    let (injected_errno, injected_after) =
+        with_faults(|f| (f.read_errno.take(), f.read_fail_after.take()));
+    #[cfg(not(test))]
+    let (injected_errno, injected_after): (Option<i32>, Option<u64>) = (None, None);
+
+    if let Some(errno) = injected_errno {
+        return Err(io::Error::from_raw_os_error(errno))
+            .with_context(|| format!("reading {}", path.display()));
+    }
+
+    let mut remaining_fault = injected_after;
+    let mut buf = [0u8; 16 * 1024];
+    loop {
+        let room = limit.saturating_sub(bytes.len() as u64);
+        if room == 0 {
+            break;
+        }
+        let want = usize::try_from(room).unwrap_or(buf.len()).min(buf.len());
+        if remaining_fault == Some(0) {
+            return Err(io::Error::from_raw_os_error(libc::EIO))
+                .with_context(|| format!("reading {}", path.display()));
+        }
+        let read = match file.read(&mut buf[..want]) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => {
+                return Err(e).with_context(|| format!("reading {}", path.display()));
+            }
+        };
+        if let Some(left) = remaining_fault.as_mut() {
+            let n = read as u64;
+            if n >= *left {
+                bytes.extend_from_slice(&buf[..usize::try_from(*left).unwrap_or(0)]);
+                return Err(io::Error::from_raw_os_error(libc::EIO))
+                    .with_context(|| format!("reading {}", path.display()));
+            }
+            *left -= n;
+        }
+        bytes.extend_from_slice(&buf[..read]);
+    }
+
+    if bytes.len() as u64 > max_bytes {
+        bail!(
+            "{}: file grew past the {} byte limit while it was being read",
+            path.display(),
+            max_bytes
+        );
+    }
+
+    #[cfg(test)]
+    if let Some(extra) = with_faults(|f| f.read_append_before_restat.take()) {
+        let name = final_component(path)?;
+        let mut writer = openat_trusted(
+            dir.as_raw_fd(),
+            &name,
+            libc::O_WRONLY | libc::O_APPEND | libc::O_NOFOLLOW,
+            0,
+        )?;
+        let zeros = vec![0u8; usize::try_from(extra).unwrap_or(0)];
+        writer.write_all(&zeros)?;
+        writer.sync_data()?;
+    }
+
+    let after = file
+        .metadata()
+        .with_context(|| format!("restating opened {}", path.display()))?;
+    if after.len() > max_bytes {
+        bail!(
+            "{}: {}-byte file exceeds the {} byte limit after reading",
+            path.display(),
+            after.len(),
+            max_bytes
+        );
+    }
+    if after.len() != bytes.len() as u64 {
+        bail!(
+            "{}: file changed while it was being read ({} bytes stated, {} read)",
+            path.display(),
+            after.len(),
+            bytes.len()
+        );
+    }
+    Ok((bytes, meta))
+}
+
+/// [`read_bounded_in`] for a UTF-8 file. Invalid UTF-8 is an error, never a
+/// lossy replacement: a quarantine record whose bytes were substituted is not
+/// the record that was written.
+pub fn read_bounded_text_in(
+    dir: &File,
+    path: &Path,
+    policy: TrustPolicy,
+    max_bytes: u64,
+) -> Result<(String, Metadata)> {
+    let (bytes, meta) = read_bounded_in(dir, path, policy, max_bytes)?;
+    let text = String::from_utf8(bytes)
+        .with_context(|| format!("{}: file is not valid UTF-8", path.display()))?;
+    Ok((text, meta))
 }
 
 /// Confirmed absence is `Ok(None)`; every other answer is either a measured
