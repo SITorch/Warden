@@ -1,0 +1,4 @@
+$ env CARGO_TARGET_DIR=$CARGO_TARGET_DIR cargo fmt --all -- --check
+
+warning: unused config key `net.timeout` in `$CARGO_HOME/config.toml`
+EXIT=0

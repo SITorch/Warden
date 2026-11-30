@@ -1,0 +1,13 @@
+Independent SHA-256 verification
+
+Campaign: WARDEN-TRUST-ANTI-TAMPERING-DETECTION-EXPANSION-01
+
+Manifest: evidence/warden_trust_anti_tampering_detection_expansion_01/final/SHA-256SUMS
+Manifest writer: python3 evidence/warden_trust_anti_tampering_detection_expansion_01/design/generate_evidence_manifest.py write MANIFEST <all evidence files except SHA-256SUMS>
+Manifest writer output: wrote 43 hashes to evidence/warden_trust_anti_tampering_detection_expansion_01/final/SHA-256SUMS
+Script verifier output: verified 43 OK, 0 failed
+Independent verifier: sha256sum -c final/SHA-256SUMS
+Independent verifier working directory: evidence/warden_trust_anti_tampering_detection_expansion_01
+Independent verifier result: 43 OK, 0 FAILED
+
+The manifest excludes only itself. It includes this verification log, which is finalized before the manifest is regenerated so its recorded counts describe the final evidence set. Rewriting the log after manifest generation would require regenerating the manifest again.

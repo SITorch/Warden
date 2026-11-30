@@ -1,0 +1,47 @@
+$ CARGO_TARGET_DIR=$CARGO_TARGET_DIR cargo test --offline --locked --bin warden deliver
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.23s
+     Running unittests src/main.rs ($CARGO_TARGET_DIR/debug/deps/warden-a9b840875448bf36)
+
+running 37 tests
+test deliver::tests::a_batch_request_carries_every_envelope_in_order ... ok
+test deliver::tests::a_directory_in_place_of_the_spool_is_not_opened_as_a_file ... ok
+test deliver::tests::a_full_spool_of_already_delivered_records_still_accepts_a_new_one ... ok
+test deliver::tests::a_burst_larger_than_the_queue_is_spooled_without_loss_or_duplication ... ok
+test deliver::tests::a_named_400_dead_letters_only_the_bad_finding_and_delivers_the_rest ... ok
+test deliver::tests::a_recovered_collector_gets_the_backlog_once_in_order ... ok
+test deliver::tests::a_restart_delivers_the_recovered_spool_in_produced_order ... ok
+test deliver::tests::a_single_record_is_not_wrapped_in_a_batch ... ok
+test deliver::tests::a_spool_line_is_a_record_only_if_its_id_and_bytes_are_intact ... ok
+test deliver::tests::a_permanent_rejection_is_not_retried ... ok
+test deliver::tests::a_symlinked_spool_is_refused_instead_of_overwriting_its_target ... ok
+test deliver::tests::a_torn_line_from_a_crash_is_skipped_not_delivered ... ok
+test deliver::tests::a_spooled_record_keeps_its_verdict_through_the_outage ... ok
+test deliver::tests::an_over_long_host_cannot_push_the_id_past_sentinel_s_column ... ok
+test deliver::tests::an_unreachable_endpoint_spools_durably_and_survives_a_restart ... ok
+test deliver::tests::compaction_reclaims_the_file_and_never_loses_an_undelivered_record ... ok
+test deliver::tests::compaction_waits_until_most_of_the_file_is_dead ... ok
+test deliver::tests::drop_front_indices_removes_only_the_named_spool_rows ... ok
+test deliver::tests::event_ids_do_not_repeat_within_a_process ... ok
+test deliver::tests::recovery_keeps_every_whole_line_that_sits_around_arbitrary_garbage ... ok
+test deliver::tests::replay_moves_dead_letters_back_to_the_spool_and_archives_the_file ... ok
+test deliver::tests::replay_refuses_a_final_component_symlink_and_creates_no_spool ... ok
+test deliver::tests::replay_refuses_to_overwrite_an_existing_archive ... ok
+test deliver::tests::rewrite_never_leaves_a_predictable_temporary_file_behind ... ok
+test deliver::tests::self_findings_report_only_a_change_and_never_ask_for_a_kill ... ok
+test deliver::tests::spooled_envelopes_carry_the_live_health_and_never_the_api_key ... ok
+test deliver::tests::a_transient_failure_is_buffered_and_retried_rather_than_dropped ... ok
+test deliver::tests::the_spool_is_readable_only_by_its_owner ... ok
+test deliver::tests::the_spool_survives_a_full_cap_by_refusing_the_newest_and_saying_so ... ok
+test detect::tests::the_delivery_class_names_the_call_without_softening_an_outside_attack ... ok
+test deliver::tests::the_delivered_record_says_what_the_responder_did ... ok
+test events::tests::signal_delivery_class_decodes_only_for_signal_records ... ok
+test explain::tests::a_delivery_label_from_a_journal_line_is_re_enterable_and_a_wrong_one_is_refused_by_name ... ok
+test net_vol::tests::both_coverage_lines_print_the_delivered_cadence_not_the_requested_one ... ok
+test respond::tests::a_reaped_target_is_not_delivered_to_kill_via ... ok
+test respond::tests::the_opt_in_still_delivers_the_unanchored_kill ... ok
+test doctor::tests::the_kill_delivery_line_is_in_the_report_and_claims_nothing_more ... ok
+
+test result: ok. 37 passed; 0 failed; 0 ignored; 0 measured; 752 filtered out; finished in 5.16s
+
+EXIT=0

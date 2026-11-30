@@ -1,0 +1,16 @@
+Campaign: WARDEN-TRUST-ANTI-TAMPERING-DETECTION-EXPANSION-01
+Generated (UTC): 2026-11-29T17:40:08.684038+00:00
+Archive path: Warden/warden.zip
+Archive SHA-256: 01ffa05017b3739c0ad654ef036f3fe8e26cd754cf0232108a7ea41e6799c424
+Expected archive SHA-256: 01ffa05017b3739c0ad654ef036f3fe8e26cd754cf0232108a7ea41e6799c424
+Archive hash result: MATCH
+Git toplevel: $REPO_ROOT
+Git HEAD: f8c5eda64546866996cb4a75fd62898d842979f4
+Git branch: feature/warden-deep-network-intelligence-01
+Git status --short:
+M deploy/ops
+?? deploy/lib/ops/
+Warden subtree Git status --short:
+(empty)
+Disk <host-disk>: <host-disk>   152G  140G  4.8G  97% <host-disk>
+Disk <temp-filesystem>: <temp-filesystem>   3.7G   52M  3.6G   2% <temp-filesystem>

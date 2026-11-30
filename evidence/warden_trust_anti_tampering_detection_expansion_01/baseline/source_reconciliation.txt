@@ -1,0 +1,6 @@
+Archive file count: 717
+Working-tree files matching archive path: 717
+Missing working-tree files: 0
+Content-different working-tree files: 0
+Reconciliation result: Warden subtree is byte-identical to authoritative ZIP baseline.
+Owner changes outside Warden subtree observed in git status are preserved and out of campaign scope.

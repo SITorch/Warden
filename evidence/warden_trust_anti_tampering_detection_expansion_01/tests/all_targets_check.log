@@ -1,0 +1,5 @@
+$ env CARGO_TARGET_DIR=$CARGO_TARGET_DIR cargo check --offline --locked --all-targets
+
+    Checking warden v0.1.0 ($REPO_ROOT/Warden)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 20.03s
+EXIT=0

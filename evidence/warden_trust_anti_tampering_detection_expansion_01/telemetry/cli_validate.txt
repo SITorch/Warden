@@ -1,0 +1,8 @@
+$ $CARGO_TARGET_DIR/debug/warden --config-validate --config config/warden.toml
+
+warden: config validation: PASS_WITH_WARNINGS
+warden: config file: config/warden.toml
+warden: WARNING app.cgroup_contains: app cgroup matchers are empty while app-only egress/listen judgement is on — security consequence: CONNECT/LISTEN records are read then discarded; quiet logs are not clean logs; correction: name the application cgroup, or explicitly set the app_only flags to false
+warden: WARNING credential_detection.app_only: credential audit is app-scoped but no application cgroup matcher is named — security consequence: cred_state/cred_attempt records are read then discarded; a quiet credential audit is not clean; correction: name [app].cgroup_contains, or set credential_detection.app_only=false deliberately
+warden: note: host capabilities measured for this process: btf=VERIFIED, cgroup_v2=VERIFIED, bpffs=VERIFIED, bpf_lsm=VERIFIED, perf_gate=UNAVAILABLE, process_capabilities=VERIFIED, bpf_syscall=UNKNOWN, hook:tcp_sendmsg=VERIFIED, hook:tcp_cleanup_rbuf=VERIFIED, hook:udp_sendmsg=VERIFIED, hook:udp_recvmsg=VERIFIED, hook:udpv6_sendmsg=VERIFIED, hook:udpv6_recvmsg=VERIFIED
+EXIT=0

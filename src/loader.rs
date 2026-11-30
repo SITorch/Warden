@@ -16,7 +16,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 
-use aya::maps::{Array, HashMap, Map, MapData, PerCpuArray, RingBuf};
+use aya::maps::{loaded_maps, Array, HashMap, Map, MapData, PerCpuArray, RingBuf};
 use aya::programs::lsm::LsmLinkId;
 use aya::programs::{CgroupAttachMode, CgroupSockAddr, FExit, KProbe, Lsm, TracePoint};
 use aya::{include_bytes_aligned, Btf, Ebpf, EbpfLoader};
@@ -826,25 +826,53 @@ pub struct ObservedProgram {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ObservedLink {
     pub id: u32,
+    /// The link's parent program. Retained so reconciliation can distinguish a
+    /// stable link id that was rebound to a different program from an unchanged
+    /// identity.
     pub prog_id: u32,
 }
 
-/// A bounded view of `BPF_PROG_GET_NEXT_ID` / `BPF_LINK_GET_NEXT_ID`. Used for
-/// BOTH the expected inventory captured at attach and a later live observation,
-/// so both sides go through exactly the same reduction.
+/// The kernel-exposed shape of a map. Contents are never read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MapShape {
+    /// `None` means the kernel did not expose a map type this Aya version can
+    /// name; it is never coerced to a benign zero.
+    pub map_type: Option<u32>,
+    pub key_size: u32,
+    pub value_size: u32,
+    pub max_entries: u32,
+    pub flags: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObservedMap {
+    pub id: u32,
+    pub name: Option<String>,
+    pub shape: MapShape,
+}
+
+/// A bounded view of `BPF_PROG_GET_NEXT_ID` / `BPF_LINK_GET_NEXT_ID` and
+/// `BPF_MAP_GET_NEXT_ID`. Used for BOTH the expected inventory and a later live
+/// observation, so both sides go through exactly the same reduction.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BpfSnapshot {
     pub programs: Vec<ObservedProgram>,
     pub links: Vec<ObservedLink>,
+    pub maps: Vec<ObservedMap>,
     /// Lower bound on retained entries omitted because the bound was reached.
     /// Non-zero means this snapshot is NOT a complete inventory.
     pub programs_omitted_at_least: u64,
     pub links_omitted_at_least: u64,
+    pub maps_omitted_at_least: u64,
     /// Aya yields a single error item when iteration cannot be performed (for
-    /// example, without privilege). That is `UNKNOWN`, never an empty clean
+    /// example, without privilege). That is `UNAVAILABLE`, never an empty clean
     /// inventory.
     pub program_iteration_failed: bool,
     pub link_iteration_failed: bool,
+    pub map_iteration_failed: bool,
+    /// The expected map manifest could not be parsed from the embedded object.
+    /// This is a local definition failure, not a kernel read failure.
+    pub map_definition_failed: bool,
 }
 
 impl BpfSnapshot {
@@ -854,6 +882,10 @@ impl BpfSnapshot {
 
     fn links_complete(&self) -> bool {
         !self.link_iteration_failed && self.links_omitted_at_least == 0
+    }
+
+    fn maps_complete(&self) -> bool {
+        !self.map_iteration_failed && !self.map_definition_failed && self.maps_omitted_at_least == 0
     }
 }
 
@@ -904,7 +936,7 @@ impl BpfInspection for KernelBpfInspection {
         let mut seen_links = BTreeSet::new();
         // `loaded_links()` is public but `#[doc(hidden)]` in aya 0.13 (upstream
         // issue 645). It is the only in-tree way to enumerate links; if a later
-        // aya removes it, the link dimension degrades to UNKNOWN at compile
+        // aya removes it, the link dimension degrades to UNAVAILABLE at compile
         // time rather than silently reporting a clean inventory.
         for (index, item) in aya::programs::loaded_links().enumerate() {
             if index >= BPF_SCAN_MAX {
@@ -931,6 +963,45 @@ impl BpfInspection for KernelBpfInspection {
                 }
             }
         }
+
+        // `loaded_maps()` is stable public Aya API and uses BPF_MAP_GET_NEXT_ID,
+        // BPF_MAP_GET_FD_BY_ID and BPF_OBJ_GET_INFO_BY_FD. It exposes metadata
+        // only; no map contents are read. The kernel does not expose a reliable
+        // owning-process field for maps, so ownership remains a documented
+        // limitation rather than an inferred fact.
+        let mut seen_maps = BTreeSet::new();
+        for (index, item) in loaded_maps().enumerate() {
+            if index >= BPF_SCAN_MAX {
+                out.maps_omitted_at_least = out.maps_omitted_at_least.saturating_add(1);
+                break;
+            }
+            match item {
+                Ok(info) => {
+                    if !seen_maps.insert(info.id()) {
+                        continue;
+                    }
+                    if out.maps.len() < BPF_SNAPSHOT_MAX {
+                        out.maps.push(ObservedMap {
+                            id: info.id(),
+                            name: info.name_as_str().map(str::to_owned),
+                            shape: MapShape {
+                                map_type: info.map_type().ok().map(|kind| kind as u32),
+                                key_size: info.key_size(),
+                                value_size: info.value_size(),
+                                max_entries: info.max_entries(),
+                                flags: info.map_flags(),
+                            },
+                        });
+                    } else {
+                        out.maps_omitted_at_least = out.maps_omitted_at_least.saturating_add(1);
+                    }
+                }
+                Err(_) => {
+                    out.map_iteration_failed = true;
+                    break;
+                }
+            }
+        }
         out
     }
 }
@@ -938,7 +1009,9 @@ impl BpfInspection for KernelBpfInspection {
 /// Scope a raw snapshot to this agent. Programs are identified by the kernel's
 /// `warden_` name prefix because that is the only handle that survives a
 /// process restart and id change; links are then scoped to those program ids,
-/// never to every link on the host.
+/// never to every link on the host. Maps cannot be scoped by owner because the
+/// kernel exposes no reliable ownership field: the bounded raw set is carried
+/// through and the reducer applies an explicit name/shape policy.
 fn warden_scoped(raw: &BpfSnapshot) -> BpfSnapshot {
     let mut out = BpfSnapshot {
         programs: raw
@@ -952,6 +1025,7 @@ fn warden_scoped(raw: &BpfSnapshot) -> BpfSnapshot {
             .cloned()
             .collect(),
         links: Vec::new(),
+        maps: raw.maps.clone(),
         ..BpfSnapshot::default()
     };
     let our_ids: BTreeSet<u32> = out.programs.iter().map(|p| p.id).collect();
@@ -965,13 +1039,58 @@ fn warden_scoped(raw: &BpfSnapshot) -> BpfSnapshot {
     // remains incomplete even if everything retained happens to be ours.
     out.programs_omitted_at_least = raw.programs_omitted_at_least;
     out.links_omitted_at_least = raw.links_omitted_at_least;
+    out.maps_omitted_at_least = raw.maps_omitted_at_least;
     out.program_iteration_failed = raw.program_iteration_failed;
     out.link_iteration_failed = raw.link_iteration_failed;
+    out.map_iteration_failed = raw.map_iteration_failed;
+    out.map_definition_failed = raw.map_definition_failed;
     out
 }
 
+/// Expected map shapes come from the embedded object, not from whatever the
+/// kernel happened to show after attach. Synthetic ids are stable ordinals and
+/// are never compared to kernel map ids; matching is by object map name/shape.
+fn expected_map_shapes() -> (BTreeMap<String, MapShape>, bool) {
+    let Ok(obj) = aya_obj::Object::parse(WARDEN_OBJ) else {
+        return (BTreeMap::new(), true);
+    };
+    let maps = obj
+        .maps
+        .iter()
+        .map(|(name, map)| {
+            (
+                name.clone(),
+                MapShape {
+                    map_type: Some(map.map_type()),
+                    key_size: map.key_size(),
+                    value_size: map.value_size(),
+                    max_entries: map.max_entries(),
+                    flags: map.map_flags(),
+                },
+            )
+        })
+        .collect();
+    (maps, false)
+}
+
 fn capture_expected_bpf() -> BpfSnapshot {
-    warden_scoped(&KernelBpfInspection.snapshot())
+    let mut out = warden_scoped(&KernelBpfInspection.snapshot());
+    let (shapes, failed) = expected_map_shapes();
+    out.maps = shapes
+        .into_iter()
+        .enumerate()
+        .map(|(index, (name, shape))| ObservedMap {
+            id: index as u32 + 1,
+            name: Some(name),
+            shape,
+        })
+        .collect();
+    // The object manifest is authoritative for map shapes; the live kernel walk
+    // belongs only to the observed side.
+    out.maps_omitted_at_least = 0;
+    out.map_iteration_failed = false;
+    out.map_definition_failed = failed;
+    out
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -979,6 +1098,8 @@ pub enum BpfReconciliationVerdict {
     Matched,
     Drift,
     Unknown,
+    Incomplete,
+    Unavailable,
 }
 
 impl BpfReconciliationVerdict {
@@ -987,25 +1108,51 @@ impl BpfReconciliationVerdict {
             Self::Matched => "MATCHED",
             Self::Drift => "DRIFT",
             Self::Unknown => "UNKNOWN",
+            Self::Incomplete => "INCOMPLETE",
+            Self::Unavailable => "UNAVAILABLE",
         }
     }
 
+    /// Conservative ordering: a measured difference outranks an inability to
+    /// see, and an inability to see outranks a truncated but readable sample.
+    /// None of them can be reduced to `Matched`.
     fn worse(self, other: Self) -> Self {
-        match (self, other) {
-            (Self::Drift, _) | (_, Self::Drift) => Self::Drift,
-            (Self::Unknown, _) | (_, Self::Unknown) => Self::Unknown,
-            _ => Self::Matched,
+        fn rank(v: BpfReconciliationVerdict) -> u8 {
+            match v {
+                BpfReconciliationVerdict::Matched => 0,
+                BpfReconciliationVerdict::Unknown => 1,
+                BpfReconciliationVerdict::Incomplete => 2,
+                BpfReconciliationVerdict::Unavailable => 3,
+                BpfReconciliationVerdict::Drift => 4,
+            }
+        }
+        if rank(self) >= rank(other) {
+            self
+        } else {
+            other
         }
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkProgramDrift {
+    pub link_id: u32,
+    pub expected_prog_id: u32,
+    pub observed_prog_id: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReconciliationReport {
-    /// Worst of the two dimensions. A measured drift outranks an unreadable
+    /// Worst of all dimensions. A measured drift outranks an unreadable
     /// dimension: a fact we have must not hide behind a fact we lack.
     pub verdict: BpfReconciliationVerdict,
     pub programs_verdict: BpfReconciliationVerdict,
     pub links_verdict: BpfReconciliationVerdict,
+    pub link_identity_verdict: BpfReconciliationVerdict,
+    pub maps_verdict: BpfReconciliationVerdict,
+    /// The kernel has no reliable map-owner field. Name/shape comparison is
+    /// therefore evidence about WARDEN-shaped maps, not proof of ownership.
+    pub map_ownership_limited: bool,
     pub expected_programs: usize,
     pub observed_programs: usize,
     /// Ids captured at attach that are no longer visible. Identity is the id,
@@ -1016,32 +1163,47 @@ pub struct ReconciliationReport {
     pub observed_links: usize,
     pub missing_links: Vec<u32>,
     pub unexpected_links: Vec<u32>,
+    /// A link id that is still present but points at a different program.
+    pub link_program_drifts: Vec<LinkProgramDrift>,
+    /// Link ids observed with contradictory parent program ids.
+    pub duplicate_link_ids: Vec<u32>,
+    pub missing_maps: Vec<String>,
+    /// Only WARDEN-shaped names are reported here; unrelated host maps are not
+    /// claimed as WARDEN-owned.
+    pub unexpected_maps: Vec<String>,
+    pub map_shape_mismatches: Vec<String>,
+    pub duplicate_map_ids: Vec<u32>,
 }
 
 impl ReconciliationReport {
-    /// Two claims for the same reading, so an unreadable link walk cannot
-    /// masquerade as a verified program match. Neither claim can authorize any
-    /// action; they only feed the visibility dimensions.
-    pub fn claims(&self) -> [crate::telemetry::CoverageClaim; 2] {
+    /// Claims for all four independently measured dimensions. An unreadable or
+    /// truncated inventory can never be a verified clean coverage claim.
+    pub fn claims(&self) -> [crate::telemetry::CoverageClaim; 4] {
         use crate::telemetry::CoverageClaim;
         let claim = |name: &'static str, verdict: BpfReconciliationVerdict| match verdict {
             BpfReconciliationVerdict::Drift => CoverageClaim::required_verified(name, true),
-            BpfReconciliationVerdict::Unknown => CoverageClaim::required_unknown(name),
             BpfReconciliationVerdict::Matched => CoverageClaim::required_verified(name, false),
+            BpfReconciliationVerdict::Unknown
+            | BpfReconciliationVerdict::Incomplete
+            | BpfReconciliationVerdict::Unavailable => CoverageClaim::required_unknown(name),
         };
         [
             claim("bpf_program_inventory", self.programs_verdict),
             claim("bpf_link_inventory", self.links_verdict),
+            claim("bpf_link_identity", self.link_identity_verdict),
+            claim("bpf_map_inventory", self.maps_verdict),
         ]
     }
 
-    /// Bounded, secret-free journal sentence. Only ids and counts are printed:
-    /// an unexpected program's name belongs to another process and is not ours
-    /// to copy into the log.
+    /// Bounded, secret-free journal sentence. Only ids, names from the embedded
+    /// object and counts are printed: an unexpected program's name belongs to
+    /// another process and is not ours to copy into the log.
     pub fn summary(&self) -> String {
         format!(
             "bpf inventory: programs {} ({} expected, {} observed, {} missing, {} unexpected); \
-             links {} ({} expected, {} observed, {} missing, {} unexpected); read-only",
+             links {} ({} expected, {} observed, {} missing, {} unexpected, {} reassigned, \
+             {} inconsistent ids); maps {} ({} missing, {} unexpected, {} shape mismatches, \
+             {} inconsistent ids, ownership {}); read-only, no automatic repair",
             self.programs_verdict.word(),
             self.expected_programs,
             self.observed_programs,
@@ -1052,6 +1214,18 @@ impl ReconciliationReport {
             self.observed_links,
             self.missing_links.len(),
             self.unexpected_links.len(),
+            self.link_program_drifts.len(),
+            self.duplicate_link_ids.len(),
+            self.maps_verdict.word(),
+            self.missing_maps.len(),
+            self.unexpected_maps.len(),
+            self.map_shape_mismatches.len(),
+            self.duplicate_map_ids.len(),
+            if self.map_ownership_limited {
+                "LIMITED"
+            } else {
+                "object-manifest"
+            },
         )
     }
 }
@@ -1062,16 +1236,11 @@ impl ReconciliationReport {
 /// an unexpected id we actually saw is still reported, but a truncated walk
 /// can never produce a `Matched` verdict.
 pub fn reconcile_bpf(expected: &BpfSnapshot, raw_observed: &BpfSnapshot) -> ReconciliationReport {
-    // The live walk also sees other agents' BPF. Scope it with the same rule as
-    // the attach-time capture so a busy host cannot manufacture false drift.
     let observed = warden_scoped(raw_observed);
     let expected_program_ids: BTreeSet<u32> = expected.programs.iter().map(|p| p.id).collect();
     let observed_program_ids: BTreeSet<u32> = observed.programs.iter().map(|p| p.id).collect();
 
     let both_program_walks_complete = expected.programs_complete() && observed.programs_complete();
-    // An id we actually SAW that was not expected is a measured fact even when
-    // the walk was truncated. An id that is merely ABSENT is only meaningful
-    // when both walks were complete — a truncated walk may have omitted it.
     let unexpected_programs: Vec<u32> = if expected.programs_complete() {
         observed
             .programs
@@ -1092,15 +1261,54 @@ pub fn reconcile_bpf(expected: &BpfSnapshot, raw_observed: &BpfSnapshot) -> Reco
     };
     let programs_verdict = if !missing_programs.is_empty() || !unexpected_programs.is_empty() {
         BpfReconciliationVerdict::Drift
-    } else if both_program_walks_complete {
-        BpfReconciliationVerdict::Matched
+    } else if expected.program_iteration_failed || observed.program_iteration_failed {
+        BpfReconciliationVerdict::Unavailable
+    } else if !both_program_walks_complete {
+        BpfReconciliationVerdict::Incomplete
     } else {
-        BpfReconciliationVerdict::Unknown
+        BpfReconciliationVerdict::Matched
     };
+
+    // ── Link identity: id AND parent program id ──────────────────────────────
+    let mut expected_link_prog: BTreeMap<u32, u32> = BTreeMap::new();
+    let mut expected_link_duplicates = BTreeSet::new();
+    for link in &expected.links {
+        if let Some(previous) = expected_link_prog.insert(link.id, link.prog_id) {
+            if previous != link.prog_id {
+                expected_link_duplicates.insert(link.id);
+            }
+        }
+    }
+    let mut observed_link_prog: BTreeMap<u32, u32> = BTreeMap::new();
+    let mut observed_link_duplicates = BTreeSet::new();
+    for link in &observed.links {
+        if let Some(previous) = observed_link_prog.insert(link.id, link.prog_id) {
+            if previous != link.prog_id {
+                observed_link_duplicates.insert(link.id);
+            }
+        }
+    }
+    let duplicate_link_ids: Vec<u32> = expected_link_duplicates
+        .iter()
+        .chain(observed_link_duplicates.iter())
+        .copied()
+        .collect();
+
+    let link_program_drifts: Vec<LinkProgramDrift> = expected_link_prog
+        .iter()
+        .filter_map(|(id, expected_prog_id)| {
+            observed_link_prog.get(id).and_then(|observed_prog_id| {
+                (observed_prog_id != expected_prog_id).then_some(LinkProgramDrift {
+                    link_id: *id,
+                    expected_prog_id: *expected_prog_id,
+                    observed_prog_id: *observed_prog_id,
+                })
+            })
+        })
+        .collect();
 
     let expected_link_ids: BTreeSet<u32> = expected.links.iter().map(|l| l.id).collect();
     let observed_link_ids: BTreeSet<u32> = observed.links.iter().map(|l| l.id).collect();
-    // Only links whose program is one of OUR programs are in scope.
     let in_scope_links: BTreeSet<u32> = expected_program_ids
         .iter()
         .chain(observed_program_ids.iter())
@@ -1126,18 +1334,123 @@ pub fn reconcile_bpf(expected: &BpfSnapshot, raw_observed: &BpfSnapshot) -> Reco
     } else {
         Vec::new()
     };
-    let links_verdict = if !missing_links.is_empty() || !unexpected_links.is_empty() {
+    let links_verdict = if !missing_links.is_empty()
+        || !unexpected_links.is_empty()
+        || !link_program_drifts.is_empty()
+        || !observed_link_duplicates.is_empty()
+    {
         BpfReconciliationVerdict::Drift
-    } else if both_link_walks_complete {
-        BpfReconciliationVerdict::Matched
+    } else if expected.link_iteration_failed || observed.link_iteration_failed {
+        BpfReconciliationVerdict::Unavailable
+    } else if !both_link_walks_complete {
+        BpfReconciliationVerdict::Incomplete
     } else {
-        BpfReconciliationVerdict::Unknown
+        BpfReconciliationVerdict::Matched
+    };
+    // Identity has its own claim so a link that stayed present but was rebound
+    // to another program cannot hide behind equal link-id sets.
+    let link_identity_verdict =
+        if !link_program_drifts.is_empty() || !observed_link_duplicates.is_empty() {
+            BpfReconciliationVerdict::Drift
+        } else if !expected_link_duplicates.is_empty() {
+            BpfReconciliationVerdict::Unknown
+        } else if expected.link_iteration_failed || observed.link_iteration_failed {
+            BpfReconciliationVerdict::Unavailable
+        } else if !both_link_walks_complete {
+            BpfReconciliationVerdict::Incomplete
+        } else {
+            BpfReconciliationVerdict::Matched
+        };
+
+    // ── Map inventory: object manifest vs metadata-only kernel walk ──────────
+    let expected_maps: BTreeMap<&str, &MapShape> = expected
+        .maps
+        .iter()
+        .filter_map(|m| m.name.as_deref().map(|name| (name, &m.shape)))
+        .collect();
+    let observed_maps_by_name: BTreeMap<&str, Vec<&ObservedMap>> = {
+        let mut grouped: BTreeMap<&str, Vec<&ObservedMap>> = BTreeMap::new();
+        for map in &observed.maps {
+            if let Some(name) = map.name.as_deref() {
+                grouped.entry(name).or_default().push(map);
+            }
+        }
+        grouped
+    };
+    let both_map_walks_complete = expected.maps_complete() && observed.maps_complete();
+    let missing_maps: Vec<String> = if both_map_walks_complete {
+        expected_maps
+            .keys()
+            .filter(|name| !observed_maps_by_name.contains_key(**name))
+            .map(|name| name.to_string())
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let mut map_shape_mismatches: Vec<String> = Vec::new();
+    for (name, shape) in &expected_maps {
+        if let Some(found) = observed_maps_by_name.get(*name) {
+            if found.iter().any(|m| &m.shape != *shape) {
+                map_shape_mismatches.push((*name).to_string());
+            }
+        }
+    }
+    // Only names that are either in our object manifest or explicitly marked
+    // WARDEN-shaped are reported. An unrelated host map with a different name is
+    // not claimed as ours merely because the kernel enumerated it.
+    let mut unexpected_maps: Vec<String> = observed_maps_by_name
+        .keys()
+        .filter(|name| name.starts_with("warden_") && !expected_maps.contains_key(**name))
+        .map(|name| name.to_string())
+        .collect();
+    for (name, found) in &observed_maps_by_name {
+        if expected_maps.contains_key(*name) && found.len() > 1 {
+            unexpected_maps.push((*name).to_string());
+        }
+    }
+    unexpected_maps.sort();
+    unexpected_maps.dedup();
+
+    let mut seen_map_ids: BTreeSet<u32> = BTreeSet::new();
+    let mut duplicate_map_id_set: BTreeSet<u32> = BTreeSet::new();
+    for map in &observed.maps {
+        if !seen_map_ids.insert(map.id) {
+            duplicate_map_id_set.insert(map.id);
+        }
+    }
+    let duplicate_map_ids: Vec<u32> = duplicate_map_id_set.into_iter().collect();
+
+    let map_ownership_limited = !expected_maps.is_empty() || !observed_maps_by_name.is_empty();
+    let maps_verdict = if !missing_maps.is_empty()
+        || !unexpected_maps.is_empty()
+        || !map_shape_mismatches.is_empty()
+        || !duplicate_map_ids.is_empty()
+    {
+        BpfReconciliationVerdict::Drift
+    } else if expected.map_definition_failed
+        || observed.map_definition_failed
+        || expected.map_iteration_failed
+        || observed.map_iteration_failed
+    {
+        BpfReconciliationVerdict::Unavailable
+    } else if !both_map_walks_complete {
+        BpfReconciliationVerdict::Incomplete
+    } else {
+        BpfReconciliationVerdict::Matched
     };
 
+    let verdict = programs_verdict
+        .worse(links_verdict)
+        .worse(link_identity_verdict)
+        .worse(maps_verdict);
+
     ReconciliationReport {
-        verdict: programs_verdict.worse(links_verdict),
+        verdict,
         programs_verdict,
         links_verdict,
+        link_identity_verdict,
+        maps_verdict,
+        map_ownership_limited,
         expected_programs: expected_program_ids.len(),
         observed_programs: observed_program_ids.len(),
         missing_programs,
@@ -1146,6 +1459,12 @@ pub fn reconcile_bpf(expected: &BpfSnapshot, raw_observed: &BpfSnapshot) -> Reco
         observed_links: observed_link_ids.len(),
         missing_links,
         unexpected_links,
+        link_program_drifts,
+        duplicate_link_ids,
+        missing_maps,
+        unexpected_maps,
+        map_shape_mismatches,
+        duplicate_map_ids,
     }
 }
 
@@ -1719,9 +2038,10 @@ impl Loaded {
     }
 
     /// Compare the CURRENT kernel inventory against the one captured at attach.
-    /// Read-only: no reattachment, no repair, no state change. An unreadable
-    /// walk is reported as `UNKNOWN`, which must never be read as "inventory
-    /// clean".
+    /// Read-only: no reattachment, no repair, no state change. Programs, links,
+    /// link→program identity and object-manifest map shapes are separate
+    /// dimensions. A partial walk is `INCOMPLETE`, an unreadable walk is
+    /// `UNAVAILABLE`, and either must never be read as "inventory clean".
     pub fn reconcile_bpf(&self) -> ReconciliationReport {
         reconcile_bpf(&self.expected_bpf, &KernelBpfInspection.snapshot())
     }
@@ -2491,7 +2811,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unreadable_walk_is_unknown_never_an_empty_clean_inventory() {
+    fn an_unreadable_walk_is_unavailable_never_an_empty_clean_inventory() {
         let expected = snapshot(&[10], &[(100, 10)]);
         let observed = BpfSnapshot {
             program_iteration_failed: true,
@@ -2499,9 +2819,12 @@ mod tests {
             ..Default::default()
         };
         let report = reconcile_bpf(&expected, &observed);
-        assert_eq!(report.verdict, BpfReconciliationVerdict::Unknown);
-        assert_eq!(report.programs_verdict, BpfReconciliationVerdict::Unknown);
-        assert_eq!(report.links_verdict, BpfReconciliationVerdict::Unknown);
+        assert_eq!(report.verdict, BpfReconciliationVerdict::Unavailable);
+        assert_eq!(
+            report.programs_verdict,
+            BpfReconciliationVerdict::Unavailable
+        );
+        assert_eq!(report.links_verdict, BpfReconciliationVerdict::Unavailable);
         // An empty snapshot cannot prove that an expected hook vanished.
         assert!(report.missing_programs.is_empty() && report.missing_links.is_empty());
         let claims = report.claims();
@@ -2521,8 +2844,11 @@ mod tests {
         let mut observed = snapshot(&[10], &[(100, 10)]);
         observed.programs_omitted_at_least = 1;
         let report = reconcile_bpf(&expected, &observed);
-        assert_eq!(report.programs_verdict, BpfReconciliationVerdict::Unknown);
-        assert_eq!(report.verdict, BpfReconciliationVerdict::Unknown);
+        assert_eq!(
+            report.programs_verdict,
+            BpfReconciliationVerdict::Incomplete
+        );
+        assert_eq!(report.verdict, BpfReconciliationVerdict::Incomplete);
         assert!(report.missing_programs.is_empty());
 
         // Truncation suppresses INFERRED absence: a missing expected id cannot
@@ -2530,7 +2856,10 @@ mod tests {
         let mut absent = observed.clone();
         absent.programs = snapshot(&[], &[]).programs;
         let report = reconcile_bpf(&expected, &absent);
-        assert_eq!(report.programs_verdict, BpfReconciliationVerdict::Unknown);
+        assert_eq!(
+            report.programs_verdict,
+            BpfReconciliationVerdict::Incomplete
+        );
         assert!(report.missing_programs.is_empty());
 
         // An explicitly SEEN extra id is a fact we hold even in a truncated
@@ -2565,7 +2894,7 @@ mod tests {
         assert!(!scoped.links_complete());
         assert_eq!(
             reconcile_bpf(&scoped, &scoped).links_verdict,
-            BpfReconciliationVerdict::Unknown
+            BpfReconciliationVerdict::Incomplete
         );
     }
 
@@ -2592,5 +2921,144 @@ mod tests {
         assert_eq!(counted.programs.len(), BPF_SNAPSHOT_MAX);
         assert_eq!(counted.programs_omitted_at_least, 1);
         assert!(!counted.programs_complete());
+    }
+
+    fn shape(map_type: u32, key: u32, value: u32, max: u32, flags: u32) -> MapShape {
+        MapShape {
+            map_type: Some(map_type),
+            key_size: key,
+            value_size: value,
+            max_entries: max,
+            flags,
+        }
+    }
+
+    fn map(id: u32, name: &str, shape: MapShape) -> ObservedMap {
+        ObservedMap {
+            id,
+            name: Some(name.to_string()),
+            shape,
+        }
+    }
+
+    #[test]
+    fn a_link_that_keeps_its_id_but_changes_program_is_not_matched() {
+        // Both program ids are expected, so the program dimension stays clean;
+        // only the Link→Program relationship changed.
+        let expected = snapshot(&[10, 11], &[(100, 10)]);
+        let observed = snapshot(&[10, 11], &[(100, 11)]);
+        let report = reconcile_bpf(&expected, &observed);
+        assert_eq!(report.programs_verdict, BpfReconciliationVerdict::Matched);
+        // The id-set comparison is clean, but the link dimension must not be:
+        // identity includes the parent program, so this is measured drift.
+        assert_eq!(report.links_verdict, BpfReconciliationVerdict::Drift);
+        assert_eq!(
+            report.link_identity_verdict,
+            BpfReconciliationVerdict::Drift
+        );
+        assert_eq!(
+            report.link_program_drifts,
+            vec![LinkProgramDrift {
+                link_id: 100,
+                expected_prog_id: 10,
+                observed_prog_id: 11,
+            }]
+        );
+        assert_eq!(report.verdict, BpfReconciliationVerdict::Drift);
+        assert!(report.claims()[2].degraded);
+    }
+
+    #[test]
+    fn contradictory_link_identity_is_reported_not_silently_deduplicated() {
+        let expected = snapshot(&[10, 11], &[(100, 10)]);
+        let mut observed = snapshot(&[10, 11], &[(100, 10)]);
+        observed.links.push(ObservedLink {
+            id: 100,
+            prog_id: 11,
+        });
+        let report = reconcile_bpf(&expected, &observed);
+        assert_eq!(report.duplicate_link_ids, vec![100]);
+        assert_eq!(
+            report.link_identity_verdict,
+            BpfReconciliationVerdict::Drift
+        );
+        assert_eq!(report.verdict, BpfReconciliationVerdict::Drift);
+    }
+
+    #[test]
+    fn map_shape_mismatch_and_missing_map_are_measured_drift() {
+        let good = shape(1, 4, 8, 16, 0);
+        let changed = shape(1, 4, 16, 16, 0);
+        let mut expected = snapshot(&[10], &[(100, 10)]);
+        expected.maps = vec![
+            map(1, "events", good.clone()),
+            map(2, "runtime_cfg", good.clone()),
+        ];
+        let mut observed = snapshot(&[10], &[(100, 10)]);
+        observed.maps = vec![map(9, "events", changed)];
+        let report = reconcile_bpf(&expected, &observed);
+        assert_eq!(report.maps_verdict, BpfReconciliationVerdict::Drift);
+        assert_eq!(report.missing_maps, vec!["runtime_cfg"]);
+        assert_eq!(report.map_shape_mismatches, vec!["events"]);
+        assert!(report.map_ownership_limited);
+        assert_eq!(report.verdict, BpfReconciliationVerdict::Drift);
+    }
+
+    #[test]
+    fn only_warden_shaped_unexpected_maps_are_claimed_as_ours() {
+        let good = shape(1, 4, 8, 16, 0);
+        let mut snapshot_base = snapshot(&[10], &[(100, 10)]);
+        snapshot_base.maps = vec![map(1, "events", good.clone())];
+        let mut observed = snapshot_base.clone();
+        observed.maps.push(map(9, "other_agent_map", good.clone()));
+        let report = reconcile_bpf(&snapshot_base, &observed);
+        assert!(report.unexpected_maps.is_empty());
+        assert_eq!(report.verdict, BpfReconciliationVerdict::Matched);
+
+        observed.maps.push(map(10, "warden_foreign_map", good));
+        let report = reconcile_bpf(&snapshot_base, &observed);
+        assert_eq!(report.unexpected_maps, vec!["warden_foreign_map"]);
+        assert_eq!(report.maps_verdict, BpfReconciliationVerdict::Drift);
+    }
+
+    #[test]
+    fn map_enumeration_failure_and_truncation_are_never_matched() {
+        let good = shape(1, 4, 8, 16, 0);
+        let mut expected = snapshot(&[10], &[(100, 10)]);
+        expected.maps = vec![map(1, "events", good.clone())];
+
+        let mut failed = expected.clone();
+        failed.map_iteration_failed = true;
+        let report = reconcile_bpf(&expected, &failed);
+        assert_eq!(report.maps_verdict, BpfReconciliationVerdict::Unavailable);
+        assert!(report.missing_maps.is_empty());
+
+        let mut truncated = expected.clone();
+        truncated.maps_omitted_at_least = 1;
+        let report = reconcile_bpf(&expected, &truncated);
+        assert_eq!(report.maps_verdict, BpfReconciliationVerdict::Incomplete);
+        assert!(!report.claims()[3].degraded);
+        assert_eq!(
+            report.claims()[3].status,
+            crate::telemetry::MeasurementStatus::Unknown
+        );
+    }
+
+    #[test]
+    fn an_unparseable_expected_map_manifest_is_unavailable_not_clean() {
+        let mut expected = snapshot(&[10], &[(100, 10)]);
+        expected.map_definition_failed = true;
+        let report = reconcile_bpf(&expected, &expected);
+        assert_eq!(report.maps_verdict, BpfReconciliationVerdict::Unavailable);
+        assert_eq!(report.verdict, BpfReconciliationVerdict::Unavailable);
+    }
+
+    #[test]
+    fn the_report_advertises_read_only_behavior_only() {
+        let expected = snapshot(&[10], &[(100, 10)]);
+        let report = reconcile_bpf(&expected, &expected);
+        let summary = report.summary();
+        assert!(summary.contains("read-only"));
+        assert!(summary.contains("no automatic repair"));
     }
 }

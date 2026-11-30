@@ -1,0 +1,28 @@
+$ CARGO_TARGET_DIR=$CARGO_TARGET_DIR cargo test --offline --locked --bin warden network_intel
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.17s
+     Running unittests src/main.rs ($CARGO_TARGET_DIR/debug/deps/warden-a9b840875448bf36)
+
+running 18 tests
+test detect::tests::network_intel_is_drained_from_the_existing_judge_path ... ok
+test network_intel::tests::basename_reuse_keeps_paths_out_of_identity_claims ... ok
+test network_intel::tests::established_verdict_pairs_without_a_second_finding ... ok
+test network_intel::tests::failed_verdict_is_reported_with_the_dial_timestamp ... ok
+test detect::tests::persistence_lifecycle_reaches_network_intel_with_a_measured_identity ... ok
+test network_intel::tests::horizontal_discovery_ignores_common_client_ports_and_single_dials ... ok
+test network_intel::tests::missing_verdict_is_unconfirmed_not_established ... ok
+test network_intel::tests::persistence_execution_then_dial_is_a_lifecycle_cross_domain_marker ... ok
+test network_intel::tests::pid_without_starttime_is_never_joined_to_an_earlier_task ... ok
+test network_intel::tests::relay_finding_is_explicitly_ambiguous ... ok
+test network_intel::tests::sensitive_file_then_dial_is_a_temporal_correlation_only ... ok
+test network_intel::tests::sensitive_file_write_intent_then_dial_names_intent_not_confirmed_modification ... ok
+test network_intel::tests::serialized_findings_are_metadata_only_and_name_the_gaps ... ok
+test network_intel::tests::shell_dial_is_reported_with_the_identity_source ... ok
+test network_intel::tests::vertical_discovery_counts_ports_on_one_address ... ok
+test network_intel::tests::wildcard_listener_is_exposed_but_loopback_is_not ... ok
+test telemetry::tests::network_intelligence_limits_are_named_and_published_in_both_views ... ok
+test network_intel::tests::hard_caps_and_pending_overflow_are_counted ... ok
+
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 771 filtered out; finished in 0.13s
+
+EXIT=0

@@ -1,0 +1,6 @@
+$ env CARGO_TARGET_DIR=$CARGO_TARGET_DIR cargo clippy --offline --locked --all-targets -- -D warnings
+
+warning: unused config key `net.timeout` in `$CARGO_HOME/config.toml`
+    Checking warden v0.1.0 ($REPO_ROOT/Warden)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 23.40s
+EXIT=0

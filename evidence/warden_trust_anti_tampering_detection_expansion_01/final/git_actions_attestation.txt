@@ -1,0 +1,32 @@
+Git action boundary and final state
+Campaign: WARDEN-TRUST-ANTI-TAMPERING-DETECTION-EXPANSION-01
+
+Repository: $REPO_ROOT/Warden
+HEAD at final capture: f74bccef073c77439fd9a19381a4702f9eaf99d8
+Branch at final capture: feature/warden-deep-network-intelligence-01
+git diff --check exit: 0
+
+Campaign actions performed:
+- source edits in Cargo.toml and src/*.rs
+- untracked documentation under docs/security/
+- untracked evidence under evidence/warden_trust_anti_tampering_detection_expansion_01/
+
+At verification capture, the following had NOT been performed:
+- git commit
+- git push
+- git merge or pull
+- git tag, release or publish
+- pull request creation, update, merge or close in this campaign
+- worktree creation or removal
+- deletion of caches, unknown untracked files, or owner work
+
+Scope boundary:
+- Owner work outside Warden/ was observed in git status and left untouched.
+- At verification capture, all campaign source changes were uncommitted working-tree changes.
+- HEAD moved relative to baseline capture; no movement is attributed to this campaign.
+- Historical PRs and remote branches were not acted on in this campaign.
+
+Post-verification handover:
+- Only the intended Warden campaign source, documentation and evidence files were staged for review.
+- Owner files outside Warden/ were not staged.
+- Commit and push were authorized only after this capture; the resulting git history is authoritative for those actions. No merge, publish, tag, release or pull-request action was authorized.

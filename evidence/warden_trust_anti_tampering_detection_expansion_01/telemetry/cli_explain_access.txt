@@ -1,0 +1,28 @@
+$ $CARGO_TARGET_DIR/debug/warden --explain access --config config/warden.toml --event uid=1000
+
+warden: explain: kind access — judged by the same Detector::judge the running agent calls, on the config loaded above.
+warden: explain: actor: pid=0 ppid=0 uid=1000 comm=""
+warden: explain: evidence (supplied, NOT read from /proc): exe=None cmdline=None cgroup=None
+warden: explain: record: hook=open intent="" denied=false guarded dev=0 ino=0 authorized_uid=0
+warden: explain: not supplied, and this is what that means: pid=0 (no process; pass pid= when a per-pid rule matters); comm="" (a name no name list can match); exe absent (the strongest identity the detector has is then unread); cgroup absent (attribution rules read it, and absent is not "outside")
+warden: explain: verdict: FINDING endpoint:access_denied at medium — guarded-file access would deny (shadow): pid 0 () uid 1000 tried to open a guarded inode (dev=0, ino=0); authorized uid is 0
+warden: explain: wants_kill: false (the class's own gate is report-only: the kernel already denied it in-kernel)
+warden: explain: finding carries actor_uid = 1000
+warden: explain: finding carries authorized_uid = 0
+warden: explain: finding carries denied = false
+warden: explain: finding carries guarded_dev = 0
+warden: explain: finding carries guarded_ino = 0
+warden: explain: finding carries hook = "open"
+warden: explain: finding carries intent = ""
+warden: explain: finding carries reason = "guarded_access_shadow"
+warden: explain: response: nothing signalled — the detector set wants_kill=false for this finding, which is the second of the responder's three gates and holds whatever mode says.
+warden: explain: SEVERITY: let the guard deny it (armed) instead of shadowing → endpoint:access_denied at high instead
+warden: explain: CHANGED: mark this as a metadata-only sensitive-file observation (observed=true) → a different answer
+warden: explain: probes: 3 single-knob change(s) tested, 2 moved the answer; 1 skipped because the knob is already there or the value was never given.
+warden: explain: not claimed: this is the userspace detector's answer. Whether the kernel emitted the record at all — a hook that did not attach, a ring that dropped it, a sensor the config disables — is what --doctor and --check print, and a quiet journal has those reasons too.
+warden: explain: not claimed: the responder re-checks live identity before it signals (self/init, the protected set, the pid's start time through a pidfd). mode = Observe, so nothing is signalled whatever the finding says — and either way that is a decision about a process that does not exist here.
+warden: explain: not claimed: the protected-pid set is not loaded, so a signal or ptrace aimed at a hypothetical target is judged with the detector's fail-open — Warden keeps the finding when it cannot disprove protection. The live agent fills the set from [protect] and its refresh tick.
+warden: explain: not claimed: every finding is judged and delivered, but the journal LINE for a repeated actor and class is coalesced for 10 s (FindingLogThrottle), so "would produce a finding" is not "would print another line".
+warden: explain: not claimed: whether a guarded access is DENIED rather than shadowed is decided in the kernel from [enforce].arm and the per-file deny masks installed into the map. This command does not evaluate that; the denied= field is what you assert, and [enforce] coverage is --check's line.
+warden: explain: probes change one configured thing at a time and re-ask the engine. A knob that flips the verdict when several move together — and a rule with no knob at all, like the path-component boundary tests — are outside what they can show.
+EXIT=0

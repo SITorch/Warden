@@ -1,0 +1,52 @@
+Rust src modules: 29
+Rust src LOC: 54535
+Integration test source files: 13
+Integration test LOC: 4330
+BPF source entries: .built-from, vmlinux.h, warden.bpf.c, warden.bpf.o, warden.h
+Workspace members: (see Cargo.toml)
+
+Rust modules:
+src/arb.rs
+src/bridge.rs
+src/btf_compat.rs
+src/c2.rs
+src/config.rs
+src/config_engine.rs
+src/deliver.rs
+src/detect.rs
+src/doctor.rs
+src/egress.rs
+src/events.rs
+src/explain.rs
+src/guard.rs
+src/health.rs
+src/heartbeat.rs
+src/hmac.rs
+src/loader.rs
+src/main.rs
+src/net_snap.rs
+src/net_vol.rs
+src/network_intel.rs
+src/persistence.rs
+src/policy.rs
+src/procscan.rs
+src/resources.rs
+src/respond.rs
+src/secure_fs.rs
+src/telemetry.rs
+src/tls.rs
+
+Integration tests:
+tests/accept_flow_abi.rs
+tests/capability_matrix.rs
+tests/connect_outcome_abi.rs
+tests/embedded_object_is_the_shipped_object.rs
+tests/net_volume_abi.rs
+tests/network_abi.rs
+tests/network_coverage_matrix.rs
+tests/preopened_fd_guard.rs
+tests/ring_size_override.rs
+tests/ringbuf_drop_counter.rs
+tests/shipped_unit_reaches_failed.rs
+tests/signal_delivery_abi.rs
+tests/uplink_identity_gate.rs

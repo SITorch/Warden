@@ -44,7 +44,7 @@ mod tls;
 
 use std::collections::HashMap;
 use std::os::fd::AsRawFd;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -56,7 +56,7 @@ use crate::deliver::Deliverer;
 use crate::detect::Detector;
 use crate::events::RawEvent;
 use crate::loader::Loaded;
-use crate::respond::Responder;
+use crate::respond::{Action, Responder};
 
 /// How often we re-walk /proc to reconcile the protected-pid set. PIDs churn;
 /// this keeps the kernel map honest without a per-event scan.
@@ -1049,6 +1049,9 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
     // to tell a takedown from a recycled pid. The responder still receives only
     // `protected`, never this broader table.
     detector.set_protected(kernel_identity);
+    if let Some(path) = args.config.as_ref() {
+        report_config_integrity(path, &mut deliverer);
+    }
     warn_if_no_app_cgroup(&cfg);
     // The pull path. Its state is the previous snapshot plus everything the
     // sensors named, because the report is a comparison of those two and not a
@@ -1354,6 +1357,9 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                 }
                 Some(Err(e)) => {
                     log::error!("SIGHUP: config reload failed, keeping old: {e}");
+                    if let Some(path) = args.config.as_ref() {
+                        report_config_integrity(path, &mut deliverer);
+                    }
                     let preserved = egress::EgressReloadReport::preserved(
                         egress::EgressReloadTransition::FailedConfig,
                         loaded.egress_runtime(),
@@ -1580,8 +1586,10 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                     // Sensor attachment is a fact about this process's loaded
                     // object, not an inference from a quiet ring. It joins the
                     // reduction below with its own claim. Phase 5 adds a
-                    // read-only kernel inventory comparison: it can say DRIFT
-                    // or UNKNOWN, but it never reattaches or repairs anything.
+                    // read-only kernel inventory comparison over programs,
+                    // links, link→program identity and map shapes: it can say
+                    // DRIFT, INCOMPLETE or UNAVAILABLE, but it never reattaches
+                    // or repairs anything.
                     let (observed_tamper, findings_from_tamper) = detector.visibility_counts();
                     log::debug!(
                         "visibility: {observed_tamper} tamper-shaped kernel event(s) observed, \
@@ -2141,6 +2149,24 @@ fn unapplied_heartbeat_changes(
 /// only thing that notices — whereas an ignored key is already silent today. This
 /// makes the silence audible at the three places an operator actually looks: `--check`
 /// before start, the journal at start, and every SIGHUP reload after that.
+/// Report a measured policy-file integrity problem once, as a report-only
+/// self-tamper finding. Called at startup and after a failed SIGHUP reload.
+/// It never repairs, reloads, or blocks anything: an operator decides what a
+/// symlink or a loose mode means, and the previous policy stays in force.
+fn report_config_integrity(path: &Path, deliverer: &mut Option<Deliverer>) {
+    let observed = Config::inspect_integrity(path);
+    if !observed.degraded() {
+        return;
+    }
+    let finding = Detector::config_integrity_finding(&observed);
+    log::warn!("{}", observed.journal_summary());
+    if let Some(d) = deliverer.as_mut() {
+        // This is an observation, not a responder decision: nothing was asked
+        // to kill, so the envelope must not claim enforcement was unverifiable.
+        d.enqueue(&finding, Action::Observed);
+    }
+}
+
 fn log_unread_keys(cfg: &Config) {
     for key in &cfg.unread_keys {
         log::warn!(

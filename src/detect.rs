@@ -6,7 +6,7 @@
 //! the actor is (app cgroup? app exe?), what they did, against whom.
 
 use crate::c2::{C2Tracker, ConnectSample};
-use crate::config::Config;
+use crate::config::{Config, ConfigIntegrityObservation};
 use crate::events::{
     cap_bit, cap_names, cgroup_of, cmdline_of, current_user_ns_inum, exe_of, pidfd_liveness,
     signal_name, starttime_of, CredAttempt, CredSnapshot, Event, ExeIdentity, FileOp, Kind,
@@ -16,7 +16,7 @@ use crate::events::{
     WARDEN_CRED_CHANGE_EGID, WARDEN_CRED_CHANGE_EUID, WARDEN_CRED_CHANGE_FSGID,
     WARDEN_CRED_CHANGE_FSUID, WARDEN_CRED_CHANGE_GID, WARDEN_CRED_CHANGE_NS,
     WARDEN_CRED_CHANGE_NSUPP, WARDEN_CRED_CHANGE_SECUREBITS, WARDEN_CRED_CHANGE_SGID,
-    WARDEN_CRED_CHANGE_SUID, WARDEN_CRED_CHANGE_UID,
+    WARDEN_CRED_CHANGE_SUID, WARDEN_CRED_CHANGE_UID, WARDEN_INTENT_WRITE,
 };
 use crate::network_intel::{
     NetworkIntelEvent, NetworkIntelTracker, Observation as NetworkObservation, PrepKind,
@@ -30,7 +30,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::ffi::CString;
 use std::os::unix::fs::MetadataExt;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 /// Severity ladder — mirrors the strings Sentinel's host-ingest expects.
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "lowercase")]
@@ -1227,6 +1227,7 @@ impl Detector {
     /// Take the lifecycle findings queued since the last drain and render them
     /// through the *same* `Finding` type the rest of the detector emits. Report
     /// only: killing the writer cannot un-plant an artifact.
+    #[cfg(test)]
     pub(crate) fn drain_persistence(&self) -> Vec<Finding> {
         self.persistence
             .borrow_mut()
@@ -1258,11 +1259,16 @@ impl Detector {
             Kind::Exec => self.shell_identity(e, None).map(|_| PrepKind::ShellExec),
             Kind::File | Kind::Service => crate::persistence::classify_artifact(&e.filename)
                 .map(|_| PrepKind::PersistenceArtifact),
-            Kind::Access => e
-                .access
-                .as_ref()
-                .is_some_and(|a| a.observed && !a.denied)
-                .then_some(PrepKind::SensitiveFileObserved),
+            Kind::Access => e.access.as_ref().and_then(|a| {
+                if !a.observed || a.denied {
+                    return None;
+                }
+                Some(if a.intent & WARDEN_INTENT_WRITE != 0 {
+                    PrepKind::SensitiveFileWriteIntent
+                } else {
+                    PrepKind::SensitiveFileObserved
+                })
+            }),
             _ => None,
         };
         let is_net = matches!(
@@ -1335,9 +1341,113 @@ impl Detector {
         if let Some(f) = self.judge(e) {
             out.push(f);
         }
-        out.extend(self.drain_persistence());
+        // Phase 7: hand newly advanced lifecycle stages to the EXISTING
+        // network-intelligence tracker as cross-domain markers before draining
+        // it. No new state store is introduced: the same identity-scoped prep
+        // queue that already carries sensitive-file and shell observations now
+        // also carries activation/execution evidence. A chain whose identity is
+        // unresolved is still fed in, so the tracker can count it as a gap
+        // rather than silently lose it.
+        let lifecycle = self.persistence.borrow_mut().drain();
+        for p in &lifecycle {
+            let anchor = crate::persistence::measured_actor_anchor(p);
+            let kind = match p.stage {
+                crate::persistence::LifecycleStage::ExecutionObserved => {
+                    PrepKind::PersistenceExecution
+                }
+                crate::persistence::LifecycleStage::ActivationObserved
+                | crate::persistence::LifecycleStage::ActivationConfigured => {
+                    PrepKind::PersistenceActivation
+                }
+                _ => PrepKind::PersistenceArtifact,
+            };
+            let actor = p.actors.first();
+            let obs = NetworkObservation {
+                ts_ns: p.source_ts_ns,
+                source: "persistence_chain",
+                pid: actor.map(|a| a.pid).unwrap_or(0),
+                starttime: anchor,
+                uid: actor.map(|a| a.uid).unwrap_or(0),
+                comm: actor.map(|a| a.comm.as_str()).unwrap_or("unknown"),
+                exe: actor.and_then(|a| (!a.exe.is_empty()).then_some(a.exe.as_str())),
+                cgroup: actor.and_then(|a| (!a.cgroup.is_empty()).then_some(a.cgroup.as_str())),
+                dest: None,
+                protocol: None,
+                outcome: None,
+                flow_local_port: None,
+                flow_netns_ino: None,
+                shell_match: None,
+                port_allowlisted: false,
+                dest_allowlisted: false,
+                loopback_allowed: self.cfg.network_rules.allow_loopback,
+                prep: Some(kind),
+            };
+            self.network_intel.borrow_mut().observe(&obs);
+        }
+        out.extend(lifecycle.into_iter().map(|p| self.persistence_finding(p)));
         out.extend(self.drain_network_intel());
         out
+    }
+
+    /// Phase 5: turn a measured policy-file integrity observation into a
+    /// report-only self-tamper finding. No process join is implied: this is the
+    /// agent describing its own policy file, and the absent `starttime` says
+    /// that no kernel task identity was correlated.
+    pub fn config_integrity_finding(obs: &ConfigIntegrityObservation) -> Finding {
+        let source_ts_ns = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0);
+        let (summary, severity) = match obs.refusal {
+            Some(reason) => (
+                format!(
+                    "warden config integrity REFUSED ({reason}): {}; the previous policy was preserved",
+                    obs.path
+                ),
+                Severity::High,
+            ),
+            None => (
+                format!(
+                    "warden config integrity DEGRADED (evidence {}, mode {}, uid {:?}): {}",
+                    obs.evidence,
+                    obs.mode_octal.as_deref().unwrap_or("UNKNOWN"),
+                    obs.uid,
+                    obs.path
+                ),
+                Severity::Medium,
+            ),
+        };
+        Finding {
+            event_type: FindingType::SelfTamper,
+            severity,
+            summary,
+            source_ts_ns,
+            process: ProcessInfo {
+                pid: std::process::id(),
+                ppid: 0,
+                uid: unsafe { libc::geteuid() },
+                comm: "warden".to_string(),
+                exe: None,
+                cmdline: None,
+                cgroup: None,
+                starttime: None,
+            },
+            target_pid: None,
+            wants_kill: false,
+            detail: serde_json::json!({
+                "reason": "config_integrity",
+                "evidence": obs.evidence,
+                "refusal": obs.refusal,
+                "mode_octal": obs.mode_octal,
+                "uid": obs.uid,
+                "owner_matches_agent": obs.owner_matches_agent,
+                "group_world_writable": obs.group_world_writable,
+                "path": obs.path,
+                "file_contents_read": obs.file_contents_read,
+                "process_identity_correlated": false,
+                "enforcement_requested": false,
+            }),
+        }
     }
 
     fn network_intel_finding(&self, n: NetworkIntelEvent) -> Finding {
@@ -3504,13 +3614,23 @@ impl Detector {
             } else {
                 Severity::Medium
             };
+            // Phase 6: the kernel's intent bits are evidence of a *requested*
+            // modification, never of bytes having changed. Keep the claim and
+            // the non-claim in the same object so a downstream consumer cannot
+            // upgrade "opened for write" into "wrote secret data".
+            let write_intent = a.intent & WARDEN_INTENT_WRITE != 0;
             return Some(Finding {
                 source_ts_ns: 0,
                 event_type: FindingType::SensitiveFileObserved,
                 severity,
                 summary: format!(
-                    "sensitive-file access observed (NOT denied): pid {} ({}) uid {} {} a \
+                    "sensitive-file {} observed (NOT denied): pid {} ({}) uid {} {} a \
                      configured sensitive inode (dev={}, ino={}); authorized uid is {}",
+                    if write_intent {
+                        "write intent"
+                    } else {
+                        "access"
+                    },
                     proc.pid,
                     proc.comm,
                     proc.uid,
@@ -3526,6 +3646,13 @@ impl Detector {
                     "semantics": "access was allowed; this is observation, not enforcement",
                     "hook": a.hook.as_str(),
                     "intent": a.intent_str(),
+                    "modification_intent_observed": write_intent,
+                    "confirmed_modification": false,
+                    "modification_claim": if write_intent {
+                        "OBSERVED_INTENT_NOT_CONFIRMED_WRITE"
+                    } else {
+                        "NO_WRITE_INTENT_OBSERVED"
+                    },
                     "guarded_dev": a.dev,
                     "guarded_ino": a.ino,
                     "authorized_uid": a.authorized_uid,
@@ -8509,6 +8636,81 @@ mod tests {
         );
         assert!(finding.process.cmdline.is_none());
         assert!(!finding.wants_kill);
+    }
+
+    #[test]
+    fn sensitive_file_write_intent_is_not_promoted_to_confirmed_modification() {
+        let det = credential_detector();
+        let mut e = cred_state_event(root_snapshot(), 200);
+        e.kind = Kind::Access;
+        e.cred_state = None;
+        e.actor_uid = 1000;
+        e.access = Some(AccessInfo {
+            hook: AccessHook::Open,
+            intent: WARDEN_INTENT_WRITE,
+            denied: false,
+            observed: true,
+            dev: 7,
+            ino: 11,
+            authorized_uid: 0,
+            allow_root: true,
+        });
+        let finding = det.judge(&e).expect("write intent is reported");
+        assert_eq!(
+            finding.detail["modification_claim"],
+            "OBSERVED_INTENT_NOT_CONFIRMED_WRITE"
+        );
+        assert_eq!(finding.detail["modification_intent_observed"], true);
+        assert_eq!(finding.detail["confirmed_modification"], false);
+        assert!(finding.summary.contains("write intent"));
+        assert!(!finding.wants_kill);
+    }
+
+    #[test]
+    fn persistence_lifecycle_reaches_network_intel_with_a_measured_identity() {
+        let det = Detector::new(Config::safe_default());
+        let pid = std::process::id();
+        let start = starttime_of(pid).expect("this test process has a kernel start time");
+        let path = "/etc/cron.d/warden-phase7-test";
+        let base = Observation {
+            ts_ns: 1_000,
+            source: "service",
+            operation: "create",
+            actor_pid: pid,
+            actor_starttime: Some(start),
+            actor_uid: 0,
+            actor_comm: "sh",
+            actor_exe: "/bin/sh",
+            actor_cgroup: "/system.slice",
+            path,
+            peer_path: "",
+        };
+        det.persistence.borrow_mut().observe(&base);
+        det.persistence.borrow_mut().observe(&Observation {
+            ts_ns: 1_100,
+            source: "exec",
+            operation: "exec",
+            peer_path: path,
+            ..base
+        });
+
+        // Flush the queued lifecycle event with a benign record. The marker is
+        // inserted into network intel BEFORE the dial below is observed.
+        let mut flush = access_event(AccessHook::Open, WARDEN_INTENT_READ, true, 1000);
+        flush.access = None;
+        let _ = det.judge_and_drain(&flush);
+
+        let mut dial = connect_event("203.0.113.77:4444");
+        dial.ts_ns = 1_200;
+        let findings = det.judge_and_drain(&dial);
+        let chain = findings
+            .iter()
+            .find(|f| f.detail["reason"] == "cross_domain_temporal_correlation")
+            .expect("lifecycle marker must reach the existing network correlation");
+        assert_eq!(chain.detail["preparation_signal"], "persistence_execution");
+        assert_eq!(chain.detail["preparation_domain"], "persistence_lifecycle");
+        assert_eq!(chain.process.starttime, Some(start));
+        assert!(!chain.wants_kill);
     }
 
     #[test]

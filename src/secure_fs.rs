@@ -31,10 +31,10 @@ use std::fs::{File, Metadata};
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::MetadataExt;
 #[cfg(test)]
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
@@ -76,6 +76,7 @@ struct Faults {
     fchmod_fail: bool,
     file_sync_fail: bool,
     rename_fail: bool,
+    rename_noreplace_unavailable: bool,
     dir_sync_fail: bool,
     /// Number of opening attempts that report EEXIST without touching the
     /// colliding inode. Models a hostile pre-created temporary name.
@@ -91,6 +92,7 @@ thread_local! {
             fchmod_fail: false,
             file_sync_fail: false,
             rename_fail: false,
+            rename_noreplace_unavailable: false,
             dir_sync_fail: false,
             temp_collisions_left: 0,
         })
@@ -178,6 +180,18 @@ impl TrustPolicy {
         }
     }
 
+    pub const fn quarantine() -> Self {
+        Self {
+            label: "quarantine",
+            require_owned_by_agent: true,
+            forbid_group_world_write: true,
+            // Historical builds chmodded the dead-letter file by path. Keep
+            // that tightening behavior, but do it through the opened descriptor
+            // so there is no path-based chmod/replace window.
+            repair_mode: Some(0o600),
+        }
+    }
+
     /// Descriptor-aware open for an AUDIT path. The validator must see the
     /// same inode the daemon would load, but it must REPORT a loose mode as a
     /// diagnostic rather than refuse to read the file. Symlinks, wrong owners
@@ -215,6 +229,43 @@ fn parent_and_name(path: &Path) -> Result<(File, CString)> {
 
 fn last_error() -> io::Error {
     io::Error::last_os_error()
+}
+
+fn secure_parent_path(path: &Path) -> Result<PathBuf> {
+    let raw_parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    if raw_parent.is_absolute() {
+        return Ok(raw_parent.to_path_buf());
+    }
+    Ok(std::env::current_dir()
+        .context("resolving the working directory for a trusted path")?
+        .join(raw_parent))
+}
+
+/// Open an EXISTING parent component by component with `O_NOFOLLOW`. Used for
+/// operator-supplied policy paths: unlike `parent_and_name`, a symlink in any
+/// ancestor is refused instead of redirecting the load to another inode.
+pub fn open_secure_parent(path: &Path, policy: TrustPolicy) -> Result<File> {
+    let parent = secure_parent_path(path)?;
+    open_secure_directory(&parent, policy)
+        .with_context(|| format!("opening trusted directory {}", parent.display()))
+}
+
+/// Create a private parent if needed, then open it component by component with
+/// `O_NOFOLLOW`. Creation is path-based by necessity; every subsequent use of
+/// the directory is descriptor-relative, so a symlink swapped into the path
+/// between the two cannot redirect the open.
+pub fn ensure_secure_parent_dir(path: &Path, policy: TrustPolicy) -> Result<File> {
+    let parent = secure_parent_path(path)?;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&parent)
+        .with_context(|| format!("creating private directory {}", parent.display()))?;
+    open_secure_directory(&parent, policy)
+        .with_context(|| format!("opening trusted directory {}", parent.display()))
 }
 
 /// `openat2()` where available, with a directory-FD `openat()` fallback.
@@ -365,16 +416,131 @@ pub fn open_trusted_read(path: &Path, policy: TrustPolicy) -> Result<File> {
     Ok(file)
 }
 
-/// Open a WARDEN-owned append-only file (the spool) through the same checks.
-pub fn open_trusted_append(path: &Path, policy: TrustPolicy) -> Result<File> {
-    let (dir, name) = parent_and_name(path)?;
-    verify_directory(&dir, path, policy)?;
+/// Open a WARDEN-owned directory one component at a time with `O_NOFOLLOW` on
+/// every link. Unlike `parent_and_name`, this refuses intermediate symlinks as
+/// well as a symlinked final component. It is used for directories whose names
+/// are fixed evidence paths, not for arbitrary operator-supplied config trees.
+pub fn open_secure_directory(path: &Path, policy: TrustPolicy) -> Result<File> {
+    if !path.is_absolute() {
+        bail!(
+            "secure directory {} must be an absolute path",
+            path.display()
+        );
+    }
+    let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW;
+    let root = unsafe { libc::open(c"/".as_ptr(), flags) };
+    if root < 0 {
+        return Err(last_error()).context("opening / for a trusted directory walk");
+    }
+    let mut current = unsafe { File::from_raw_fd(root) };
+    for component in path.components().skip(1) {
+        let name = match component {
+            Component::Normal(part) => part,
+            _ => bail!(
+                "secure directory {} contains a traversal or alias component",
+                path.display()
+            ),
+        };
+        let name = CString::new(name.as_bytes())
+            .map_err(|_| anyhow!("secure directory component contains a NUL byte"))?;
+        // Name symlinks explicitly before the open. O_NOFOLLOW still refuses a
+        // link swapped in after this check, but O_DIRECTORY can report ENOTDIR
+        // instead of ELOOP, which would otherwise look like an unknown path.
+        match stat_in_dir(current.as_raw_fd(), &name) {
+            Ok(Some(st)) if st.st_mode & libc::S_IFMT == libc::S_IFLNK => bail!(
+                "opening trusted directory {} at {:?}; a symlink component is refused",
+                path.display(),
+                name
+            ),
+            Ok(_) => {}
+            Err(err) => {
+                return Err(err).with_context(|| {
+                    format!(
+                        "stating trusted directory {} at {:?}; target state is UNKNOWN",
+                        path.display(),
+                        name
+                    )
+                })
+            }
+        }
+        let next = unsafe { libc::openat(current.as_raw_fd(), name.as_ptr(), flags, 0) };
+        if next < 0 {
+            let err = last_error();
+            let detail = match err.raw_os_error() {
+                Some(libc::ELOOP) => "a symlink component is refused",
+                Some(libc::ENOENT) => "a missing component is refused",
+                Some(code) if code == libc::EACCES || code == libc::EPERM => {
+                    "permission to open a trusted directory component was refused"
+                }
+                Some(libc::ENOTDIR) => "a non-directory component is refused",
+                _ => "trusted directory component could not be opened",
+            };
+            return Err(err).with_context(|| {
+                format!(
+                    "opening trusted directory {} at {:?}; {detail}",
+                    path.display(),
+                    name
+                )
+            });
+        }
+        current = unsafe { File::from_raw_fd(next) };
+    }
+    verify_directory(&current, path, policy)?;
+    Ok(current)
+}
+
+fn final_component(path: &Path) -> Result<CString> {
+    let name = path
+        .file_name()
+        .ok_or_else(|| anyhow!("{} has no final component", path.display()))?;
+    CString::new(name.as_bytes())
+        .map_err(|_| anyhow!("{} contains an embedded NUL", path.display()))
+}
+
+/// Read through an already-trusted directory descriptor. Used for operator
+/// replay: the dead-letter path is opened once, checked, and never re-resolved
+/// by path before the archive rename.
+pub fn open_trusted_read_in(dir: &File, path: &Path, policy: TrustPolicy) -> Result<File> {
+    let name = final_component(path)?;
+    verify_directory(dir, path, policy)?;
     if let Some(st) = stat_in_dir(dir.as_raw_fd(), &name).with_context(|| {
         format!(
-            "statting {} before trusted append (target state is UNKNOWN)",
+            "statting {} before trusted replay read (target state is UNKNOWN)",
             path.display()
         )
     })? {
+        let kind = st.st_mode & libc::S_IFMT;
+        if kind == libc::S_IFLNK {
+            bail!(
+                "{}: refusing to read through a final-component symlink",
+                path.display()
+            );
+        }
+        if kind != libc::S_IFREG {
+            bail!("{}: replay source is not a regular file", path.display());
+        }
+    }
+    let file = openat_trusted(dir.as_raw_fd(), &name, libc::O_RDONLY | libc::O_NOFOLLOW, 0)
+        .with_context(|| {
+            format!(
+                "opening {} without following its final link",
+                path.display()
+            )
+        })?;
+    let meta = file
+        .metadata()
+        .with_context(|| format!("stating opened {}", path.display()))?;
+    verify_opened(&file, &meta, path, policy)?;
+    Ok(file)
+}
+
+/// Append through an already-trusted directory descriptor. The directory is
+/// never re-resolved by path, which closes the parent-directory symlink and
+/// replacement window between validation and the final open.
+pub fn open_trusted_append_in(dir: &File, path: &Path, policy: TrustPolicy) -> Result<File> {
+    let name = final_component(path)?;
+    verify_directory(dir, path, policy)?;
+    if let Some(st) = stat_in_dir(dir.as_raw_fd(), &name)? {
         let kind = st.st_mode & libc::S_IFMT;
         if kind == libc::S_IFLNK {
             bail!(
@@ -386,12 +552,12 @@ pub fn open_trusted_append(path: &Path, policy: TrustPolicy) -> Result<File> {
             bail!("{}: append target is not a regular file", path.display());
         }
     }
-    // `None` is confirmed absence; the descriptor-aware open reports ENOENT.
+    let mode = policy.repair_mode.unwrap_or(0o600);
     let file = openat_trusted(
         dir.as_raw_fd(),
         &name,
-        libc::O_RDWR | libc::O_APPEND | libc::O_NOFOLLOW,
-        0,
+        libc::O_RDWR | libc::O_APPEND | libc::O_CREAT | libc::O_NOFOLLOW,
+        mode as libc::mode_t,
     )
     .with_context(|| {
         format!(
@@ -404,6 +570,73 @@ pub fn open_trusted_append(path: &Path, policy: TrustPolicy) -> Result<File> {
         .with_context(|| format!("stating opened {}", path.display()))?;
     verify_opened(&file, &meta, path, policy)?;
     Ok(file)
+}
+
+/// Rename `from` to `to` inside one trusted directory without overwriting an
+/// existing archive. `renameat2(RENAME_NOREPLACE)` is used when the kernel
+/// provides it; the fallback checks with `AT_SYMLINK_NOFOLLOW` and is documented
+/// as narrower than the atomic guarantee.
+pub fn rename_no_replace_in_dir(dir: &File, from: &str, to: &str) -> Result<()> {
+    let from_name =
+        CString::new(from.as_bytes()).map_err(|_| anyhow!("rename source contains a NUL byte"))?;
+    let to_name =
+        CString::new(to.as_bytes()).map_err(|_| anyhow!("rename target contains a NUL byte"))?;
+    let dirfd = dir.as_raw_fd();
+
+    #[cfg(test)]
+    let unavailable = with_faults(|f| f.rename_noreplace_unavailable);
+    #[cfg(not(test))]
+    let unavailable = false;
+
+    let rc = if unavailable {
+        -1
+    } else {
+        unsafe {
+            libc::syscall(
+                libc::SYS_renameat2,
+                dirfd,
+                from_name.as_ptr(),
+                dirfd,
+                to_name.as_ptr(),
+                libc::RENAME_NOREPLACE,
+            ) as libc::c_int
+        }
+    };
+    if rc == 0 {
+        return Ok(());
+    }
+    let err = last_error();
+    match err.raw_os_error() {
+        Some(libc::ENOSYS | libc::EINVAL | libc::EOPNOTSUPP) => {}
+        _ => {
+            return Err(err)
+                .with_context(|| format!("renaming {from} to {to} without replacement"));
+        }
+    }
+    // Fallback: confirmed absence followed by renameat. This is not atomic, but
+    // it still refuses a symlink or any other existing inode as the destination.
+    if stat_in_dir(dirfd, &to_name)?.is_some() {
+        bail!("archive collision: {to} already exists; refusing to overwrite it");
+    }
+    let rc = unsafe { libc::renameat(dirfd, from_name.as_ptr(), dirfd, to_name.as_ptr()) };
+    if rc != 0 {
+        return Err(last_error()).with_context(|| format!("renaming {from} to {to}"));
+    }
+    Ok(())
+}
+
+/// Sync a trusted directory after a namespace change. A failed sync is returned
+/// to the caller, which must describe the publication as durability-unconfirmed
+/// rather than silently retrying it.
+pub fn sync_directory(dir: &File) -> Result<()> {
+    #[cfg(test)]
+    let injected = with_faults(|f| f.dir_sync_fail);
+    #[cfg(not(test))]
+    let injected = false;
+    if injected || unsafe { libc::fsync(dir.as_raw_fd()) } != 0 {
+        return Err(last_error()).context("syncing trusted parent directory");
+    }
+    Ok(())
 }
 
 /// Read a WARDEN-owned UTF-8 file through the trusted descriptor and also
@@ -424,7 +657,19 @@ pub fn read_trusted_text_with_metadata(
     Ok((text, meta))
 }
 
-/// Read a WARDEN-owned UTF-8 file through the trusted descriptor.
+/// Read a WARDEN-owned UTF-8 file through an already-trusted directory fd.
+pub fn read_trusted_text_in(dir: &File, path: &Path, policy: TrustPolicy) -> Result<String> {
+    let mut file = open_trusted_read_in(dir, path, policy)?;
+    let mut text = String::new();
+    file.read_to_string(&mut text)
+        .with_context(|| format!("reading {}", path.display()))?;
+    Ok(text)
+}
+
+/// Read a WARDEN-owned UTF-8 file through the trusted descriptor. Kept for the
+/// unit tests that exercise the path-based primitive directly; production
+/// loads now hold a validated parent descriptor across the whole read.
+#[cfg(test)]
 pub fn read_trusted_text(path: &Path, policy: TrustPolicy) -> Result<String> {
     read_trusted_text_with_metadata(path, policy).map(|(text, _)| text)
 }
@@ -971,5 +1216,121 @@ mod tests {
         let body = std::fs::read_to_string(&path).unwrap();
         assert_eq!(body.lines().count(), 1);
         assert!(body.starts_with("row-"));
+    }
+
+    #[test]
+    fn a_symlinked_parent_directory_is_refused_by_the_secure_walk() {
+        let d = dir("parent-link");
+        let real = d.join("real");
+        std::fs::create_dir_all(&real).unwrap();
+        let link = d.join("linked");
+        symlink(&real, &link).unwrap();
+        let target = link.join("dead.jsonl");
+        let err = ensure_secure_parent_dir(&target, TrustPolicy::evidence()).unwrap_err();
+        assert!(
+            format!("{err:?}").contains("symlink"),
+            "the parent symlink must be named as the reason: {err:?}"
+        );
+    }
+
+    #[test]
+    fn a_missing_parent_component_is_not_reported_as_a_symlink() {
+        let d = dir("parent-missing");
+        let target = d.join("absent").join("spool.jsonl");
+        let err = open_secure_parent(&target, TrustPolicy::evidence()).unwrap_err();
+        let text = format!("{err:?}");
+        assert!(
+            text.contains("missing component"),
+            "unexpected error: {text}"
+        );
+        assert!(
+            !text.contains("symlink"),
+            "a missing directory is not a symlink: {text}"
+        );
+    }
+
+    #[test]
+    fn descriptor_relative_append_creates_a_private_file_in_the_held_directory() {
+        let d = dir("append-in");
+        let held = open_secure_directory(&d, TrustPolicy::evidence()).unwrap();
+        let path = d.join("spool.jsonl");
+        {
+            let mut file = open_trusted_append_in(&held, &path, TrustPolicy::evidence()).unwrap();
+            file.write_all(b"one\n").unwrap();
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), b"one\n");
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+
+        let link = d.join("linked.jsonl");
+        symlink(&path, &link).unwrap();
+        let err = open_trusted_append_in(&held, &link, TrustPolicy::evidence()).unwrap_err();
+        assert!(
+            err.to_string().contains("final-component symlink"),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn a_loose_inherited_dead_letter_is_tightened_through_the_opened_inode() {
+        let d = dir("quarantine-mode");
+        let held = open_secure_directory(&d, TrustPolicy::quarantine()).unwrap();
+        let path = d.join("bridge_quarantine.jsonl");
+        std::fs::write(&path, b"older build\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o664)).unwrap();
+        let _file = open_trusted_append_in(&held, &path, TrustPolicy::quarantine()).unwrap();
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600,
+            "a path-based chmod race must not be needed to tighten the mode"
+        );
+    }
+
+    #[test]
+    fn read_in_refuses_a_final_component_symlink() {
+        let d = dir("read-in");
+        let held = open_secure_directory(&d, TrustPolicy::quarantine()).unwrap();
+        let real = d.join("real.jsonl");
+        std::fs::write(&real, b"x").unwrap();
+        let link = d.join("dead.jsonl");
+        symlink(&real, &link).unwrap();
+        let err = open_trusted_read_in(&held, &link, TrustPolicy::quarantine()).unwrap_err();
+        assert!(
+            err.to_string().contains("final-component symlink"),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn archive_rename_never_overwrites_an_existing_inode() {
+        let d = dir("archive");
+        let held = open_secure_directory(&d, TrustPolicy::quarantine()).unwrap();
+        std::fs::write(d.join("from.jsonl"), b"new\n").unwrap();
+        std::fs::write(d.join("to.jsonl"), b"keep\n").unwrap();
+
+        let native = rename_no_replace_in_dir(&held, "from.jsonl", "to.jsonl");
+        assert!(native.is_err());
+        assert_eq!(std::fs::read(d.join("to.jsonl")).unwrap(), b"keep\n");
+
+        // The fallback path is narrower than the atomic syscall; test it too.
+        with_faults(|f| f.rename_noreplace_unavailable = true);
+        let fallback = rename_no_replace_in_dir(&held, "from.jsonl", "to.jsonl");
+        assert!(fallback.is_err());
+        assert_eq!(std::fs::read(d.join("to.jsonl")).unwrap(), b"keep\n");
+        assert!(std::fs::metadata(d.join("from.jsonl")).is_ok());
+    }
+
+    #[test]
+    fn a_directory_sync_failure_is_not_silently_published_as_durable() {
+        let d = dir("dir-sync");
+        let held = open_secure_directory(&d, TrustPolicy::quarantine()).unwrap();
+        with_faults(|f| f.dir_sync_fail = true);
+        let err = sync_directory(&held).unwrap_err();
+        assert!(
+            err.to_string().contains("syncing trusted parent directory"),
+            "{err:?}"
+        );
     }
 }
