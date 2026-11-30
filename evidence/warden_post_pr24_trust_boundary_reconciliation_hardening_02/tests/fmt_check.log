@@ -1,0 +1,2 @@
+warning: unused config key `net.timeout` in `/home/anonymous/.cargo/config.toml`
+fmt_exit=0

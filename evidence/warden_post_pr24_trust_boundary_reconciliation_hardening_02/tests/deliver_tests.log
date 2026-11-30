@@ -1,0 +1,77 @@
+warning: unused config key `net.timeout` in `/home/anonymous/.cargo/config.toml`
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on shared package cache
+    Blocking waiting for file lock on artifact directory
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.36s
+     Running unittests src/main.rs (/home/anonymous/.cache/warden-post-pr24-target/debug/deps/warden-a9b840875448bf36)
+
+running 64 tests
+test deliver::tests::a_batch_request_carries_every_envelope_in_order ... ok
+test deliver::tests::a_directory_in_place_of_the_spool_is_not_opened_as_a_file ... ok
+test deliver::tests::a_full_spool_of_already_delivered_records_still_accepts_a_new_one ... ok
+test deliver::tests::a_burst_larger_than_the_queue_is_spooled_without_loss_or_duplication ... ok
+test deliver::tests::a_named_400_dead_letters_only_the_bad_finding_and_delivers_the_rest ... ok
+test deliver::tests::a_recovered_collector_gets_the_backlog_once_in_order ... ok
+test deliver::tests::a_restart_delivers_the_recovered_spool_in_produced_order ... ok
+test deliver::tests::a_single_record_is_not_wrapped_in_a_batch ... ok
+test deliver::tests::a_spool_line_is_a_record_only_if_its_id_and_bytes_are_intact ... ok
+test deliver::tests::a_spooled_record_keeps_its_verdict_through_the_outage ... ok
+test deliver::tests::a_symlinked_spool_is_refused_instead_of_overwriting_its_target ... ok
+test deliver::tests::a_torn_line_from_a_crash_is_skipped_not_delivered ... ok
+test deliver::tests::a_permanent_rejection_is_not_retried ... ok
+test deliver::tests::an_over_long_host_cannot_push_the_id_past_sentinel_s_column ... ok
+test deliver::tests::an_unreachable_endpoint_spools_durably_and_survives_a_restart ... ok
+test deliver::tests::compaction_reclaims_the_file_and_never_loses_an_undelivered_record ... ok
+test deliver::tests::compaction_waits_until_most_of_the_file_is_dead ... ok
+test deliver::tests::drop_front_indices_removes_only_the_named_spool_rows ... ok
+test deliver::tests::drop_front_indices_restores_the_queue_when_rewrite_fails ... ok
+test deliver::tests::event_ids_do_not_repeat_within_a_process ... ok
+test deliver::tests::f04_t01_successful_rewrite_preserves_all_non_rejected_records ... ok
+test deliver::tests::f04_t02_temp_file_creation_failure_rolls_back_everything ... ok
+test deliver::tests::f04_t03_partial_temp_write_failure_leaves_published_spool_intact ... ok
+test deliver::tests::f04_t04_enospc_during_write_preserves_retry_state ... ok
+test deliver::tests::f04_t05_fsync_failure_does_not_commit_the_queue ... ok
+test deliver::tests::f04_t06_rename_failure_keeps_the_original_spool_path_valid ... ok
+test deliver::tests::f04_t07_no_post_rename_reopen_failure_window ... ok
+test deliver::tests::f04_t08_mixed_batch_rewrite_failure_distinguishes_every_class ... ok
+test deliver::tests::f04_t09_repeated_failures_then_success_have_no_cumulative_loss ... ok
+test deliver::tests::f04_t10_restart_after_failure_recovers_every_record ... ok
+test deliver::tests::f04_t11_successful_rewrite_after_prior_failure_converges ... ok
+test deliver::tests::f04_t12_counters_never_treat_a_rewrite_failure_as_a_drop ... ok
+test deliver::tests::f04_t13_empty_spool_never_invents_a_channel_skip_count ... ok
+test deliver::tests::f04_t14_interleaved_rejections_and_duplicate_indices_keep_order ... ok
+test deliver::tests::f04_t15_every_injected_failure_leaves_an_atomic_parseable_spool ... ok
+test deliver::tests::f04_t16_repeated_isolate_failures_do_not_duplicate_dead_letters ... ok
+test deliver::tests::isolate_batch_dedupe_unavailable_retains_every_row ... ok
+test deliver::tests::isolate_batch_rewrite_failure_keeps_channel_survivors_without_duplicates ... ok
+test deliver::tests::quarantine_dedupe_never_follows_a_symlinked_file ... ok
+test deliver::tests::quarantine_dedupe_partial_read_failure_is_unavailable ... ok
+test deliver::tests::quarantine_dedupe_read_failure_preserves_the_file_and_counts_no_loss ... ok
+test deliver::tests::quarantine_dedupe_rejects_a_torn_existing_record ... ok
+test deliver::tests::quarantine_dedupe_rejects_an_existing_file_above_the_cap ... ok
+test deliver::tests::quarantine_dedupe_rejects_malformed_existing_records_without_appending ... ok
+test deliver::tests::recovery_keeps_every_whole_line_that_sits_around_arbitrary_garbage ... ok
+test deliver::tests::replay_detects_growth_between_read_and_restat ... ok
+test deliver::tests::replay_moves_dead_letters_back_to_the_spool_and_archives_the_file ... ok
+test deliver::tests::replay_never_substitutes_a_shared_event_id ... ok
+test deliver::tests::replay_refuses_a_final_component_symlink_and_creates_no_spool ... ok
+test deliver::tests::replay_refuses_to_overwrite_an_existing_archive ... ok
+test deliver::tests::replay_rejects_a_file_above_the_authoritative_cap_without_allocating_it ... ok
+test deliver::tests::replay_rejects_a_torn_final_record_and_preserves_the_source ... ok
+test deliver::tests::replay_rejects_duplicate_event_ids_before_queueing ... ok
+test deliver::tests::replay_rejects_malformed_records_without_archiving_or_queueing ... ok
+test deliver::tests::replay_spool_open_failure_preserves_the_dead_letter_source ... ok
+test deliver::tests::rewrite_leaves_the_append_handle_on_the_published_file ... ok
+test deliver::tests::rewrite_never_leaves_a_predictable_temporary_file_behind ... ok
+test deliver::tests::self_findings_report_only_a_change_and_never_ask_for_a_kill ... ok
+test deliver::tests::spool_rewrite_failures_are_visible_in_health_summary_without_minting_a_finding ... ok
+test deliver::tests::spooled_envelopes_carry_the_live_health_and_never_the_api_key ... ok
+test deliver::tests::a_transient_failure_is_buffered_and_retried_rather_than_dropped ... ok
+test deliver::tests::the_spool_is_readable_only_by_its_owner ... ok
+test deliver::tests::the_spool_survives_a_full_cap_by_refusing_the_newest_and_saying_so ... ok
+test deliver::tests::the_delivered_record_says_what_the_responder_did ... ok
+
+test result: ok. 64 passed; 0 failed; 0 ignored; 0 measured; 794 filtered out; finished in 1.04s
+

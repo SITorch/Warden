@@ -1,0 +1,2338 @@
+diff --git a/docs/security/WARDEN_BPF_LINK_MAP_RECONCILIATION.md b/docs/security/WARDEN_BPF_LINK_MAP_RECONCILIATION.md
+index e0d2954..1ebb7b9 100644
+--- a/docs/security/WARDEN_BPF_LINK_MAP_RECONCILIATION.md
++++ b/docs/security/WARDEN_BPF_LINK_MAP_RECONCILIATION.md
+@@ -1,50 +1,115 @@
+ # WARDEN BPF Program, Link and Map Reconciliation
+ 
+-Campaign: `WARDEN-TRUST-ANTI-TAMPERING-DETECTION-EXPANSION-01`
+-Workstream: `WARDEN-TRUST-BOUNDARIES-AND-RECONCILIATION-CLOSURE-03`, Phase 1
++Campaign: `WARDEN-POST-PR24-TRUST-BOUNDARY-AND-HEALTH-QUALIFICATION-01`
++Workstream: `BPF map attribution` (Phase D)
+ 
+ ## 1. Scope
+ 
+-This report describes read-only reconciliation of the current kernel inventory against the inventory captured when the embedded object was attached. It does not attach, detach, reattach, unload, repair or alter any BPF object, link, map or policy.
++This report describes read-only reconciliation of the current kernel inventory
++against the facts captured when the embedded object was attached. It does not
++attach, detach, reattach, unload, repair or alter any BPF object, link, map or
++policy.
+ 
+-## 2. Dimensions
++## 2. The attribution defect
+ 
+-`src/loader.rs` now reports four independent inventory dimensions:
++The pre-fix report compared the observed kernel map inventory with the embedded
++object manifest by name and shape, assigned the expected side synthetic ordinals
++(`1..N`), and still labelled the result `MATCHED`. Those ordinals are not kernel
++map ids. A same-named map created by another process, a reused id, or an
++unreadable identity walk could therefore be presented as a clean comparison.
+ 
+-| Dimension | Claim | Meaning |
+-|---|---|---|
+-| Programs | `bpf_program_inventory` | Observed program IDs compared with the expected/loaded set. |
+-| Links | `bpf_link_inventory` | Observed link IDs compared with the expected/loaded set. |
+-| Link identity | `bpf_link_identity` | Each link's parent program ID compared with the captured relationship. |
+-| Maps | `bpf_map_inventory` | Observed map names/shapes compared with the embedded object manifest. |
++Name/shape comparison is useful, but it is inventory compatibility, not proof
++that the map under that name is the one this agent loaded.
++
++## 3. Implemented model
+ 
+-Expected maps are parsed from the embedded eBPF ELF via `aya_obj`; synthetic object IDs are never compared to kernel-assigned IDs. Map ownership is labelled `LIMITED` because the kernel map API does not expose a reliable owner field.
++Before the first `take_map`, `Loaded::attach()` walks `ebpf.maps()`, reads each
++map's `MapData::info()`, and records the kernel id, name and shape in
++`MapIdentitySnapshot`. Each id therefore came from a descriptor this process
++created; it is never inferred from a kernel-wide name match or a synthetic
++ordinal. A failure to read any map's info marks the snapshot incomplete.
+ 
+-## 3. Verdict model
++`src/loader.rs` now reports five independent dimensions:
++
++| Dimension | Claim | Meaning |
++|---|---|---|
++| Programs | `bpf_program_inventory` | Observed program ids compared with the expected/loaded set. |
++| Links | `bpf_link_inventory` | Observed link ids compared with the expected/loaded set. |
++| Link identity | `bpf_link_identity` | Each link's parent program id compared with the captured relationship. |
++| Map inventory | `bpf_map_inventory` | Observed map names/shapes compared with the embedded object manifest. |
++| Map identity | `bpf_map_identity` | Captured fd-derived map ids/names/shapes compared with the current kernel inventory. |
++
++The overall verdict includes all five. `map_ownership_limited` is no longer a
++constant: it is `true` whenever no complete fd-derived identity was captured,
++and the summary prints `LIMITED (no fd-derived identity)` in that case. A
++complete identity walk prints `fd-attributed`.
++
++## 4. Identity reconciliation rules
++
++- An id that is missing from a complete observed walk is drift, even if a map
++  with the same name still exists (it has a different id and is not ours).
++- An id that now points to a different name or shape is drift, and the report
++  names the expected name and observed name.
++- Contradictory kernel answers for one id (duplicate entries) are drift.
++- A truncated or failed walk cannot prove absence, so it produces `INCOMPLETE`
++  or `UNAVAILABLE`, never drift-by-absence and never `MATCHED`.
++- Missing identity capture produces `UNKNOWN`; `map_ownership_limited` remains
++  true and the overall verdict cannot be `MATCHED`.
++- `map_inventory` can still be `MATCHED` on a name/shape basis while
++  `map_identity` is `UNKNOWN` or `Drift`; the claim set keeps those facts apart.
++
++## 5. Verdict model
+ 
+ `BpfReconciliationVerdict` supports:
+ 
+ - `Matched` — both walks complete and the compared facts agree.
+ - `Drift` — a measured difference exists.
+-- `Incomplete` — a bounded walk omitted entries; absence cannot be inferred from it.
++- `Incomplete` — a bounded walk omitted entries; absence cannot be inferred.
+ - `Unavailable` — iteration or manifest parsing failed.
+ - `Unknown` — state could not be established.
+ 
+-Ranking is deliberately conservative: drift outranks unavailable, which outranks incomplete, which outranks unknown, which outranks matched. `Unknown`, `Incomplete` and `Unavailable` all become `required_unknown` claims in telemetry and are never rendered as clean.
+-
+-## 4. Runtime behavior
+-
+-Every `PROTECT_REFRESH` tick, `src/main.rs` calls `Loaded::reconcile_bpf()`. A non-`Matched` verdict is logged with a summary that names the affected dimensions and states that no automatic repair was attempted. The four claims feed `TelemetryReport::live()`, which reduces required unknowns to blind coverage and unknown health/confidence.
+-
+-## 5. Tests and evidence
+-
+-Focused loader tests: `34 passed; 0 failed` in `evidence/.../tests/loader_tests.log`. All-target tests and structural BPF/ABI tests passed. No privileged BPF syscall was made by these tests.
+-
+-## 6. Limitations
+-
+-- No live host was attached or probed for this campaign; runtime reconciliation behavior is verified by source and deterministic reducers, not kernel qualification.
+-- Kernel map ownership cannot be proven from the current API; `LIMITED` is the honest verdict.
+-- `INCOMPLETE` and `UNAVAILABLE` are explicit because a quiet or truncated walk is not evidence of absence.
+-- Drift remains a report-only finding. It never causes reattachment or policy change.
++Ranking is deliberately conservative: drift outranks unavailable, which outranks
++incomplete, which outranks unknown, which outranks matched. `Unknown`,
++`Incomplete` and `Unavailable` all become `required_unknown` claims in telemetry
++and are never rendered as clean.
++
++## 6. Runtime behavior
++
++Every `PROTECT_REFRESH` tick, `src/main.rs` calls `Loaded::reconcile_bpf()`. A
++non-`Matched` verdict is logged with a summary that names every dimension and
++states that no automatic repair was attempted. The five claims feed
++`TelemetryReport::live()`, which reduces required unknowns to blind coverage and
++unknown health/confidence.
++
++## 7. Tests and evidence
++
++Focused loader tests pass (`28 passed; 0 failed`), including new deterministic
++cases for:
++
++- same name with a different id (inventory matched, identity drift);
++- a reused id whose name no longer matches;
++- unproven identity never producing an overall `MATCHED`;
++- a truncated walk not turning a missing id into drift or match;
++- existing map shape/missing-map and truncated-walk cases.
++
++The all-target suite passes with the repository and tests built outside `/tmp`
++(see §5 of the final report for the `/tmp`-host artifact explanation). Evidence:
++`evidence/warden_post_pr24_trust_boundary_reconciliation_hardening_02/tests/`.
++
++## 8. Limitations
++
++- No live host was attached or probed for this campaign; runtime reconciliation
++  behavior is verified by source and deterministic reducers, not kernel
++  qualification.
++- The kernel exposes no reliable map-owner field. Identity is proven against the
++  ids this agent captured; it is not proof about arbitrary host maps that were
++  never part of the loaded object.
++- A map replaced after capture but before capture is impossible to distinguish
++  from the original within this design's trust assumptions; capture happens
++  immediately after load, before the first `take_map`.
++- `INCOMPLETE` and `UNAVAILABLE` are explicit because a quiet or truncated walk
++  is not evidence of absence.
++- Drift remains a report-only observation. It never causes reattachment or
++  policy change.
+ 
+ Phase verdict: `COMPLETE_WITH_LIMITATIONS`.
+diff --git a/docs/security/WARDEN_INDEPENDENT_SENSOR_HEALTH.md b/docs/security/WARDEN_INDEPENDENT_SENSOR_HEALTH.md
+index eaaacd3..2dcbb4f 100644
+--- a/docs/security/WARDEN_INDEPENDENT_SENSOR_HEALTH.md
++++ b/docs/security/WARDEN_INDEPENDENT_SENSOR_HEALTH.md
+@@ -1,11 +1,12 @@
+ # WARDEN Independent Sensor Health
+ 
+-Campaign: `WARDEN-TRUST-ANTI-TAMPERING-DETECTION-EXPANSION-01`
+-Workstream: `WARDEN-TRUST-BOUNDARIES-AND-RECONCILIATION-CLOSURE-03`, Phase 3
++Campaign: `WARDEN-POST-PR24-TRUST-BOUNDARY-AND-HEALTH-QUALIFICATION-01`
++Workstream: `independent health delivery` (Phase E)
+ 
+ ## 1. Question answered
+ 
+-Sensor health answers four separate questions. It never answers "is the host clean" and it never measures detection efficacy.
++Sensor health answers four separate questions. It never answers "is the host
++clean" and it never measures detection efficacy.
+ 
+ 1. Is the agent operationally healthy?
+ 2. Is coverage complete?
+@@ -14,31 +15,101 @@ Sensor health answers four separate questions. It never answers "is the host cle
+ 
+ ## 2. Four independent dimensions
+ 
+-`src/telemetry.rs::VisibilityDimensions` keeps these as separate fields: `operational_health`, `coverage_completeness`, `measurement_confidence`, `maintenance_state`. A required unknown claim reduces coverage to `BLIND`; an unreadable or truncated inventory reduces operational health and confidence to `UNKNOWN`. An empty or unknown claim set is never `HEALTHY`.
++`src/telemetry.rs::VisibilityDimensions` keeps these as separate fields:
++`operational_health`, `coverage_completeness`, `measurement_confidence`,
++`maintenance_state`. A required unknown claim reduces coverage to `BLIND`; an
++unreadable or truncated inventory reduces operational health and confidence to
++`UNKNOWN`. An empty or unknown claim set is never `HEALTHY`.
+ 
+-## 3. Four BPF inventory claims
++## 3. Five BPF inventory/identity claims
+ 
+-`src/loader.rs` emits `bpf_program_inventory`, `bpf_link_inventory`, `bpf_link_identity` and `bpf_map_inventory`. `INCOMPLETE`, `UNAVAILABLE` and `UNKNOWN` become `required_unknown`; they do not reduce to `MATCHED`. Map ownership remains `LIMITED`.
++`src/loader.rs` emits `bpf_program_inventory`, `bpf_link_inventory`,
++`bpf_link_identity`, `bpf_map_inventory` and `bpf_map_identity`. `INCOMPLETE`,
++`UNAVAILABLE` and `UNKNOWN` become `required_unknown`; they do not reduce to
++`MATCHED`. Map inventory is a name/shape compatibility check; map identity is a
++separate claim captured from this agent's own map descriptors before the first
++`take_map`. An incomplete identity capture keeps `map_ownership_limited = true`
++and cannot yield an overall `MATCHED`.
+ 
+ ## 4. Cap-less health view
+ 
+-`health.rs` renders text lines in the form `warden: health: <claim>: <STATUS> — <detail>`, then builds `warden.health.v1` JSON from the same redacted lines. The schema contains `claims`, `telemetry` and `totals`. Explicit `cannot see/` lines survive into both views.
++`health.rs` renders text lines in the form
++`warden: health: <claim>: <STATUS> — <detail>`, then builds `warden.health.v1`
++JSON from the same redacted lines. The schema contains `claims`, `telemetry` and
++`totals`. Explicit `cannot see/` lines survive into both views.
+ 
+-It reads `/proc`, the config path named by the agent's own argv, task state, exe link and fd/2. It makes no `bpf()` call, opens no map, attaches nothing, takes no capability, sends no signal, writes no file and spawns no subprocess. It does not measure detection.
++It reads `/proc`, the config path named by the agent's own argv, task state, exe
++link and fd/2. It makes no `bpf()` call, opens no map, attaches nothing, takes no
++capability, sends no signal, writes no file and spawns no subprocess. It does not
++measure detection.
+ 
+-## 5. Runtime wiring
+-
+-Each reconciliation tick logs the four dimensions and stamps `TelemetryReport` onto subsequent findings through the shared bridge envelope. Ring-loss degradation emits `endpoint:self_degraded` with `wants_kill = false`. Unreadable counter paths log `UNKNOWN, not zero`.
+-
+-## 6. Evidence
++`--health` also must not repeat a rejected policy file. A config parse error now
++reports only the path, stage and line/column; the source line is never quoted.
++Combined with the startup refusal diagnostic in `src/main.rs`, a malformed file
++containing an `api_key` cannot copy that value into the journal or the health
++JSON.
+ 
+-- `telemetry/health_text.txt`, `telemetry/health_json.json`
+-- `telemetry/phase3_source_refs.md`
+-- `tests/loader_tests.log`, `tests/all_targets_test.log`
+-- `bpf/structural_checks.log`
+-
+-## 7. Limitations
+-
+-The captured health snapshot is local and `/proc`-only. Kernel/live qualification is `NOT_TESTED`; detection coverage is not inferred from health; ring and map counters were not read in the cap-less health command.
++## 5. Runtime wiring
+ 
+-Phase verdict: `COMPLETE_WITH_LIMITATIONS`.
++Each reconciliation tick builds one `TelemetryReport` from the live ring,
++pipeline, delivery and five reconciliation claims. That report is stamped onto
++every subsequent finding through the shared bridge envelope. Ring-loss
++degradation emits `endpoint:self_degraded` with `wants_kill = false`; delivery
++loss/quarantine pressure emits the same first-party finding type on a change.
++Unreadable counter paths log `UNKNOWN, not zero` and replace the last snapshot
++with `set_sensor_health_unknown()`, so a stale `HEALTHY` cannot ride on later
++findings.
++
++## 6. Delivery independence: measured contract, external blocker
++
++The question "can Warden deliver a health snapshot independently of a finding?"
++was checked against the actual Sentinel host-ingest contract in
++`Backend/sentinel/api.py` and its tests, not assumed.
++
++Measured facts:
++
++- `SUBMITTABLE_HOST_EVENT_TYPES` accepts only endpoint finding types. There is no
++  standalone health event type, and the ingest route validates `event_type`
++  before doing anything else.
++- `sensor_health` is metadata on a finding. `_clean_sensor_health()` bounds and
++  sanitises that metadata but cannot create a row by itself.
++- `endpoint:self_degraded` is the existing first-party operational signal. Its
++  comments and tests define it as a *degraded* uplink/ring-loss signal and keep
++  it out of the kill-chain `stages.MAPPING`. It is not a healthy heartbeat.
++- A healthy agent that produces no findings therefore sends nothing, and
++  Sentinel cannot distinguish "healthy and quiet" from "dead". A healthy
++  snapshot would require a new event type or ingest contract.
++
++Decision: no new event type was invented and `endpoint:self_degraded` was not
++misused as a healthy heartbeat. Degradation detection remains on the existing
++contract (ring loss and delivery pressure); an independent *healthy* snapshot is
++an external protocol dependency.
++
++## 7. Tests and evidence
++
++- `telemetry.rs` pins the dimensions, required-unknown reduction, secret-free
++  wire shape and the absence of a healthy claim from an unmeasured pipeline.
++- `bridge.rs` pins the versioned envelope and its secret-free `sensor_health`.
++- `main.rs` pins the safe startup config-failure category and the non-zero
++  preserved error.
++- `config.rs` pins parse/type-error location reporting without quoting a
++  secret-bearing source line.
++
++Evidence: `evidence/warden_post_pr24_trust_boundary_reconciliation_hardening_02/`
++(`tests/all_targets_test.log`, `tests/config_tests.log`).
++
++## 8. Limitations
++
++- The captured health snapshot is local and `/proc`-only. Kernel/live
++  qualification is `NOT_TESTED`; detection coverage is not inferred from health;
++  ring and map counters were not read in the cap-less health command.
++- Independent healthy delivery is `BLOCKED` on the Sentinel contract. Adding a
++  receiver-side event type and an ingest test is a separate change outside this
++  repository.
++- Until that exists, Sentinel still relies on findings and the two existing
++  `endpoint:self_degraded` paths to notice a sensor that went deaf. Health
++  degradation that does not also create a finding may remain visible only in the
++  local journal.
++
++Phase verdict: `BLOCKED` on independent healthy delivery; existing degradation
++paths remain `COMPLETE_WITH_LIMITATIONS`.
+diff --git a/docs/security/WARDEN_QUARANTINE_REPLAY_TRUST_MODEL.md b/docs/security/WARDEN_QUARANTINE_REPLAY_TRUST_MODEL.md
+index e6748b6..037fa53 100644
+--- a/docs/security/WARDEN_QUARANTINE_REPLAY_TRUST_MODEL.md
++++ b/docs/security/WARDEN_QUARANTINE_REPLAY_TRUST_MODEL.md
+@@ -1,40 +1,108 @@
+ # WARDEN Quarantine and Replay Trust Model
+ 
+-Campaign: `WARDEN-TRUST-ANTI-TAMPERING-DETECTION-EXPANSION-01`
+-Workstream: `WARDEN-TRUST-BOUNDARIES-AND-RECONCILIATION-CLOSURE-03`, Phase 2
++Campaign: `WARDEN-POST-PR24-TRUST-BOUNDARY-AND-HEALTH-QUALIFICATION-01`
++Workstream: `quarantine deduplication and replay integrity` (Phases A–B)
+ 
+ ## 1. Trust boundary
+ 
+-The spool and dead-letter file are evidence. They must not be redirected by a symlink in the parent path or final component, must not be group/world writable, and must not be chmodded or renamed by path after validation.
++The spool and dead-letter file are evidence, and an existing dead-letter file is
++also an input to deduplication. Treating it as "just a list of strings" was the
++defect: the previous code read the path with `std::fs::read(...).unwrap_or_default()`
++and replayed it with an unbounded `read_to_string`. A symlink, a torn write, a
++malformed line, or a file larger than the append cap could therefore change
++whether a finding was counted as lost, duplicated, or silently skipped.
+ 
+-## 2. Implemented model
++The implemented contract:
+ 
+-- `ensure_secure_parent_dir()` creates the parent with mode `0700` if needed, then walks every component with `O_NOFOLLOW` and holds a directory descriptor.
+-- `open_trusted_append_in()` and `open_trusted_read_in()` open only the final component relative to that held descriptor, with `O_NOFOLLOW` and pre/post inode validation.
+-- Loose inherited spool/quarantine modes are repaired with `fchmod` on the opened inode.
+-- Replay reads the dead-letter source once through the held directory and uses the same descriptor for the archive rename.
+-- Archive publication uses `renameat2(RENAME_NOREPLACE)` with a documented non-atomic fallback, then `fsync` on the directory.
+-- If any row cannot be queued to the spool, replay fails before archiving; the source remains available for retry.
+-- No service is stopped, started or restarted by the replay implementation.
++- resolve the parent once and hold its descriptor;
++- open the final component with `O_NOFOLLOW`/`openat2`;
++- read at most `QUARANTINE_MAX_BYTES` and detect growth or truncation across the
++  read;
++- reject invalid UTF-8, a missing terminating newline, blank lines, malformed
++  JSON, missing/duplicate `event_id`, and a record without a finding;
++- never synthesise an event id and never archive a file containing a row that
++  was not fully validated;
++- if the existing file cannot be read or validated for deduplication, report
++  `dedupe_unavailable` and preserve every caller-owned row instead of appending
++  or counting it `LOST`.
+ 
+-## 3. Evidence
++## 2. Deduplication
+ 
+-- 16 `secure_fs::tests` and 37 `deliver::tests` passed.
+-- New tests cover symlinked parents, final-component symlinks, descriptor-relative append, inode mode repair, no-overwrite archive rename, directory-sync failure, replay symlink refusal and archive collision refusal.
+-- Logs: `evidence/.../tests/secure_fs_tests.log` and `evidence/.../tests/deliver_tests.log`.
++`quarantine_records()` writes only after the existing file has been read and
++validated. The three outcomes are deliberately distinct:
+ 
+-## 4. Residual risks
++| Outcome | File | Counters | Caller rows |
++|---|---|---|---|
++| resolved | append happens | `quarantined` | current batch rows are durably written |
++| already present | no append | unchanged | duplicate rows are not counted twice |
++| `dedupe_unavailable` | no append, file untouched | no `dropped` increment | every row remains eligible for retry |
++
++`dedupe_unavailable` is not a loss and not a success. The Live and Draining
++`Outcome::Permanent` paths and `isolate_batch()` keep the source rows when it is
++reported, so a corrupt dead-letter file cannot turn into silent finding loss.
++Write failure and cap exhaustion still use explicit `LOST` accounting.
++
++A failed read after a partial read, a torn final record, a file with a blank or
++malformed line, a symlinked file, and a file above the append cap all produce
++`dedupe_unavailable` in the tests.
++
++## 3. Replay
++
++`replay_quarantine()` performs a bounded read and validates the whole file
++before the first spool append. It refuses:
++
++- a final-component symlink or untrusted path;
++- invalid UTF-8;
++- a missing terminating newline (`torn` final record);
++- blank lines, malformed JSON, or a non-object finding;
++- a missing, empty, or duplicate `event_id`;
++- a file above `QUARANTINE_MAX_BYTES`;
++- growth or truncation observed between the read and the re-stat;
++- an existing archive target.
++
++Only after validation does it append to the spool, `sync_data()`, and publish the
++archive with `RENAME_NOREPLACE` (documented non-atomic fallback), then `fsync`
++the directory. If the spool cannot be opened, an append fails, or the sync fails,
++the source is preserved and the error names how many records exist only there.
++The return value is `ReplayOutcome { replayed, pending, archive_durable }`, not a
++bare count.
++
++## 4. Tests and evidence
++
++New deterministic tests cover:
++
++- valid archive and replay;
++- malformed record rejection without archiving or queueing;
++- torn final record rejection with source preservation;
++- missing and duplicate event ids;
++- oversized file rejection before a large allocation;
++- concurrent growth detection;
++- final-component symlink refusal;
++- existing-archive refusal;
++- spool-open failure preserving the source;
++- dedupe read EIO and partial-read EIO;
++- malformed, torn, oversized, and symlinked existing dedupe files;
++- `isolate_batch()` returning every row when dedupe is unavailable.
++
++See `evidence/warden_post_pr24_trust_boundary_reconciliation_hardening_02/`
++(`tests/deliver_tests.log`, `tests/all_targets_test.log`) for the recorded run.
++
++## 5. Residual risks
+ 
+ - Parent creation is path-based before the secure walk.
+-- Group-writable agent-owned parent directories are accepted by the shared policy.
++- Group-writable agent-owned parent directories are accepted by the shared
++  policy.
+ - `fchmod` cannot revoke an fd an attacker already opened.
+ - The `renameat2` fallback is not atomic.
+-- Partial replay can duplicate already-synced rows on retry; stable event IDs and Sentinel dedupe are the mitigation, not a new local duplicate store.
+-- Archive directory-sync failure returns an error after rename; durability is explicitly unconfirmed.
+-- The CLI replay gate still uses a best-effort `systemctl is-active` check; the descriptor checks remain the final authority on the path itself.
++- A partial replay retry can resubmit already-synced rows; stable event ids and
++  Sentinel idempotency are the mitigation, not a new local duplicate store.
++- Archive directory-sync failure returns an error after rename; durability is
++  explicitly unconfirmed rather than claimed.
+ 
+-## 5. Verdict
++## 6. Verdict
+ 
+-The final-component and held-parent trust boundary is closed for the tested paths. Full replay idempotence and non-atomic fallback behavior remain limitations.
++Quarantine deduplication now fails closed and replay validates the complete
++source before archiving. The tested failure modes no longer produce silent
++`LOST` accounting or skipped rows.
+ 
+ Phase verdict: `COMPLETE_WITH_LIMITATIONS`.
+diff --git a/src/config.rs b/src/config.rs
+index 95567d4..b0c0d5e 100644
+--- a/src/config.rs
++++ b/src/config.rs
+@@ -2548,6 +2548,39 @@ fn classify_parent_open_error(err: &anyhow::Error) -> (&'static str, Option<&'st
+     }
+ }
+ 
++/// Describe a TOML parse failure by its location only.
++///
++/// `toml::de::Error`'s `Display` and `Debug` embed the offending source line, so
++/// a syntax error on a line holding `api_key = "…"` would copy the credential
++/// into the journal and into any caller that formatted the error. The span is
++/// the only part that may be trusted; it is a byte offset into the same text we
++/// just read, so the line/column can be derived without quoting anything.
++fn toml_parse_error(path: &Path, text: &str, err: &toml::de::Error) -> anyhow::Error {
++    let location = err.span().map(|span| {
++        // `span.start` comes from the parser over `text`, so it should be a
++        // boundary; `get` keeps a malformed span from panicking anyway.
++        let before = text.get(..span.start.min(text.len())).unwrap_or(text);
++        let line = before.bytes().filter(|b| *b == b'\n').count() + 1;
++        let column = before
++            .rsplit('\n')
++            .next()
++            .map(|tail| tail.chars().count() + 1)
++            .unwrap_or(1);
++        (line, column)
++    });
++    match location {
++        Some((line, column)) => anyhow::anyhow!(
++            "parsing config {}: invalid TOML at line {line}, column {column}; the rejected \
++             content is not quoted",
++            path.display()
++        ),
++        None => anyhow::anyhow!(
++            "parsing config {}: invalid TOML; the rejected content is not quoted",
++            path.display()
++        ),
++    }
++}
++
+ impl Config {
+     /// Phase 5 anti-tampering seam. Opens the file through the existing
+     /// descriptor-aware audit policy and stats the *opened* inode. The audit
+@@ -2658,8 +2691,7 @@ impl Config {
+             crate::secure_fs::TrustPolicy::config(),
+         )
+         .map_err(|e| anyhow::anyhow!("reading config {}: {e:#}", path.display()))?;
+-        let cfg: Config = toml::from_str(&text)
+-            .map_err(|e| anyhow::anyhow!("parsing config {}: {e}", path.display()))?;
++        let cfg: Config = toml::from_str(&text).map_err(|e| toml_parse_error(path, &text, &e))?;
+         cfg.validate()
+             .map_err(|e| anyhow::anyhow!("invalid config {}: {e}", path.display()))?;
+         let mut cfg = cfg;
+@@ -4854,6 +4886,59 @@ deny = ["read", "write", "exec"]
+         let _ = std::fs::remove_dir_all(dir);
+     }
+ 
++    /// A syntax error may sit on the line that carries a credential. The
++    /// parser's own Display embeds that line, so `Config::load` must report the
++    /// location and never the source text; otherwise a journal line or a
++    /// `--health` rendering would copy the rejected secret out of the file.
++    #[test]
++    fn a_parse_error_reports_its_location_without_quoting_the_secret_line() {
++        const SECRET: &str = "sk-live-THIS-MUST-NOT-APPEAR";
++        let dir = io_test_dir("parse-secret");
++        let path = dir.join("warden.toml");
++        std::fs::write(
++            &path,
++            format!(
++                "schema_version = 1\n[bridge]\nurl = \"http://127.0.0.1:9/api/\"\n\
++                 api_key = \"{SECRET}\"\nmalformed = [\n"
++            ),
++        )
++        .unwrap();
++        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
++
++        let err = Config::load(&path).unwrap_err();
++        let rendered = format!("{err:?}");
++        assert!(
++            !rendered.contains(SECRET),
++            "the rejected line must not be quoted: {rendered}"
++        );
++        assert!(
++            rendered.contains("parsing config"),
++            "the stage is still named: {rendered}"
++        );
++        assert!(
++            rendered.contains("line "),
++            "the location is still actionable: {rendered}"
++        );
++        let _ = std::fs::remove_dir_all(dir);
++    }
++
++    /// Type errors originate in serde, whose message can include the rejected
++    /// value (`invalid type: string \"…\"`). Only the span may be reported.
++    #[test]
++    fn a_type_error_does_not_quote_the_rejected_value() {
++        const SECRET: &str = "not-a-mode-BUT-A-SECRET";
++        let dir = io_test_dir("type-secret");
++        let path = dir.join("warden.toml");
++        std::fs::write(&path, format!("mode = \"{SECRET}\"\n")).unwrap();
++        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
++
++        let err = Config::load(&path).unwrap_err();
++        let rendered = format!("{err:?}");
++        assert!(!rendered.contains(SECRET), "{rendered}");
++        assert!(rendered.contains("invalid TOML"), "{rendered}");
++        let _ = std::fs::remove_dir_all(dir);
++    }
++
+     #[test]
+     fn a_legitimate_atomic_reload_remains_loadable() {
+         let dir = io_test_dir("reload");
+diff --git a/src/deliver.rs b/src/deliver.rs
+index 51c2fa4..8d97aad 100644
+--- a/src/deliver.rs
++++ b/src/deliver.rs
+@@ -51,7 +51,7 @@
+ 
+ use std::collections::VecDeque;
+ use std::fs::File;
+-use std::io::{BufRead, BufReader, Read, Write};
++use std::io::{BufRead, BufReader, Write};
+ use std::path::{Path, PathBuf};
+ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+ use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender, TrySendError};
+@@ -594,6 +594,10 @@ const QUARANTINE_MAX_BYTES: u64 = 8 * 1024 * 1024;
+ /// Where a refused finding waits for an operator to fix the contract and replay
+ /// it. Mode 0600, one JSON line per finding, exact envelope preserved.
+ struct Quarantine {
++    /// The validated parent directory. Deduplication reads and the append
++    /// handle both go through this descriptor; the path is never independently
++    /// re-resolved after validation.
++    dir: File,
+     path: PathBuf,
+     file: File,
+     bytes: u64,
+@@ -617,6 +621,7 @@ impl Quarantine {
+         .with_context(|| format!("opening quarantine {}", path.display()))?;
+         let bytes = file.metadata()?.len();
+         Ok(Self {
++            dir,
+             path: path.to_path_buf(),
+             file,
+             bytes,
+@@ -665,21 +670,76 @@ fn now_secs() -> u64 {
+         .unwrap_or(0)
+ }
+ 
+-/// Dead-letter the named findings. Returns how many were actually persisted;
+-/// the caller subtracts that from the batch and counts any remainder as LOST.
+-fn quarantine_records(cfg: &Bridge, rejected: &[RejectedRecord], c: &Counters) -> usize {
++/// What a dead-letter attempt actually established.
++///
++/// `dedupe_unavailable` is not a loss and not a success: the existing file could
++/// not be trusted, so nothing was appended and the caller must preserve the
++/// recoverable source rows. `lost` is reserved for the narrow case where the
++/// deduplication state was trustworthy but a row could not be persisted (cap or
++/// write error) and the caller has an explicit loss-accounting path.
++#[derive(Debug, Default, PartialEq, Eq)]
++struct QuarantineOutcome {
++    /// Rows durably represented in the file: written now or already present.
++    resolved: usize,
++    /// Rows that could not be persisted even though deduplication was trusted.
++    lost: usize,
++    /// The existing quarantine state was unreadable, malformed, torn, oversized
++    /// or changed while being read. No row was written.
++    dedupe_unavailable: bool,
++}
++
++/// Read the event IDs of already dead-lettered findings. This is the ONE place
++/// that is allowed to interpret the quarantine file, and it fails closed:
++/// every non-empty line must be a complete JSON record with a usable event ID
++/// and a finding object. A torn final line is an error, not an empty set, and an
++/// I/O failure is never collapsed into "no duplicates exist".
++fn quarantine_event_ids(text: &str) -> anyhow::Result<std::collections::HashSet<String>> {
++    let mut seen = std::collections::HashSet::new();
++    if !text.is_empty() && !text.ends_with('\n') {
++        anyhow::bail!("quarantine ends with a partial record (no terminating newline)");
++    }
++    for (index, line) in text.lines().enumerate() {
++        if line.trim().is_empty() {
++            anyhow::bail!("quarantine line {} is blank", index + 1);
++        }
++        let value: serde_json::Value = serde_json::from_str(line)
++            .with_context(|| format!("quarantine line {} is not valid JSON", index + 1))?;
++        let event_id = value
++            .get("event_id")
++            .and_then(|id| id.as_str())
++            .filter(|id| !id.is_empty())
++            .ok_or_else(|| anyhow!("quarantine line {} has no usable event_id", index + 1))?;
++        if value.get("finding").is_none() {
++            anyhow::bail!("quarantine line {} has no finding payload", index + 1);
++        }
++        seen.insert(event_id.to_string());
++    }
++    Ok(seen)
++}
++
++/// Dead-letter the named findings. The file is read through the same validated
++/// directory descriptor that appends to it, under the authoritative quarantine
++/// cap. A failure to establish the deduplication state is reported as
++/// `dedupe_unavailable` and preserves every caller-owned source record.
++fn quarantine_records(
++    cfg: &Bridge,
++    rejected: &[RejectedRecord],
++    c: &Counters,
++) -> QuarantineOutcome {
+     let path = quarantine_path(cfg);
+     let mut q = match Quarantine::open(&path) {
+         Ok(q) => q,
+         Err(e) => {
+             log::error!(
+-                "bridge: cannot open dead-letter file {} ({e}); {} refused finding(s) are LOST",
++                "bridge: cannot open dead-letter file {} ({e}); deduplication state is UNKNOWN, \
++                 so {} refused finding(s) are retained in the spool and were not counted LOST",
+                 path.display(),
+                 rejected.len()
+             );
+-            c.dropped
+-                .fetch_add(rejected.len() as u64, Ordering::Relaxed);
+-            return 0;
++            return QuarantineOutcome {
++                dedupe_unavailable: true,
++                ..QuarantineOutcome::default()
++            };
+         }
+     };
+     // A failed spool rewrite keeps the named rows in the spool, so the same
+@@ -688,19 +748,43 @@ fn quarantine_records(cfg: &Bridge, rejected: &[RejectedRecord], c: &Counters) -
+     // failed: persist the first row per event ID only. An ID is marked seen
+     // ONLY after a successful write; a full file or an I/O error leaves it
+     // eligible for the next attempt, so dedupe can never turn into silent loss.
+-    let mut seen: std::collections::HashSet<String> = std::fs::read(&path)
+-        .map(|bytes| {
+-            String::from_utf8_lossy(&bytes)
+-                .lines()
+-                .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+-                .filter_map(|v| {
+-                    v.get("event_id")
+-                        .and_then(|id| id.as_str())
+-                        .map(str::to_string)
+-                })
+-                .collect()
+-        })
+-        .unwrap_or_default();
++    let seen_text = match crate::secure_fs::read_bounded_text_in(
++        &q.dir,
++        &path,
++        crate::secure_fs::TrustPolicy::quarantine(),
++        QUARANTINE_MAX_BYTES,
++    ) {
++        Ok((text, _)) => text,
++        Err(e) => {
++            log::error!(
++                "bridge: cannot read the existing dead-letter file {} ({e:#}); deduplication \
++                 state is UNKNOWN, so {} refused finding(s) are retained in the spool and were \
++                 not counted LOST",
++                path.display(),
++                rejected.len()
++            );
++            return QuarantineOutcome {
++                dedupe_unavailable: true,
++                ..QuarantineOutcome::default()
++            };
++        }
++    };
++    let mut seen = match quarantine_event_ids(&seen_text) {
++        Ok(seen) => seen,
++        Err(e) => {
++            log::error!(
++                "bridge: existing dead-letter file {} is not safe to deduplicate against \
++                 ({e:#}); {} refused finding(s) are retained in the spool and were not counted \
++                 LOST. An operator must inspect the quarantine file before it can be extended.",
++                path.display(),
++                rejected.len()
++            );
++            return QuarantineOutcome {
++                dedupe_unavailable: true,
++                ..QuarantineOutcome::default()
++            };
++        }
++    };
+     let now = now_secs();
+     let mut written = 0;
+     let mut duplicate = 0;
+@@ -737,7 +821,11 @@ fn quarantine_records(cfg: &Bridge, rejected: &[RejectedRecord], c: &Counters) -
+     }
+     // Duplicates are already in the dead-letter file, so they are accounted
+     // for (not lost) but must not inflate `quarantined` a second time.
+-    written + duplicate
++    QuarantineOutcome {
++        resolved: written + duplicate,
++        lost,
++        dedupe_unavailable: false,
++    }
+ }
+ 
+ /// Operator replay, after the Sentinel contract has been fixed. Reads each
+@@ -757,10 +845,72 @@ fn quarantine_records(cfg: &Bridge, rejected: &[RejectedRecord], c: &Counters) -
+ /// could not be appended to the spool, the source is deliberately left in
+ /// place for another attempt. This is still an operator-run, report-only
+ /// replay: nothing here changes a service or a policy.
++#[derive(Debug)]
++pub struct ReplayOutcome {
++    /// Records durably appended to the spool and synced.
++    pub replayed: usize,
++    /// Valid records that were not queued when replay stopped early. The source
++    /// is not archived in that case, so this is "still available", not "lost".
++    pub pending: usize,
++    /// The archive rename and parent-directory sync both completed.
++    pub archive_durable: bool,
++}
++
++/// Parse and validate every record before anything is queued or archived.
++/// Invalid JSON, a missing finding, a missing/empty event ID, a duplicate event
++/// ID and a torn final line are all errors. A single bad row is never "skipped"
++/// while the only copy of the good rows is renamed out of the way.
++fn replay_records(text: &str) -> anyhow::Result<Vec<Record>> {
++    if text.is_empty() {
++        return Ok(Vec::new());
++    }
++    if !text.ends_with('\n') {
++        anyhow::bail!(
++            "dead-letter file ends with a partial record (no terminating newline); \
++             the source was preserved"
++        );
++    }
++    let mut ids = std::collections::HashSet::new();
++    let mut records = Vec::new();
++    for (index, line) in text.lines().enumerate() {
++        let number = index + 1;
++        if line.trim().is_empty() {
++            anyhow::bail!("dead-letter line {number} is blank; the source was preserved");
++        }
++        let parsed: serde_json::Value = serde_json::from_str(line)
++            .with_context(|| format!("dead-letter line {number} is not valid JSON"))?;
++        let event_id = parsed
++            .get("event_id")
++            .and_then(|value| value.as_str())
++            .filter(|id| !id.is_empty())
++            .ok_or_else(|| anyhow!("dead-letter line {number} has no usable event_id"))?
++            .to_string();
++        if !ids.insert(event_id.clone()) {
++            anyhow::bail!(
++                "dead-letter line {number} repeats event_id {event_id}; refusing to replay a \
++                 shared identity"
++            );
++        }
++        let finding = parsed
++            .get("finding")
++            .ok_or_else(|| anyhow!("dead-letter line {number} has no finding payload"))?;
++        if !finding.is_object() {
++            anyhow::bail!(
++                "dead-letter line {number} finding is not a JSON object; it is not a replayed \
++                 envelope"
++            );
++        }
++        let body = serde_json::to_vec(finding)
++            .with_context(|| format!("serialising dead-letter line {number}"))?;
++        records.push(Record { event_id, body });
++    }
++    Ok(records)
++}
++
+ pub fn replay_quarantine(
+     spool_path: &Path,
+     quarantine_path: &Path,
+-) -> anyhow::Result<(usize, usize)> {
++) -> anyhow::Result<ReplayOutcome> {
+     // Open the replay source once through a held directory descriptor. The
+     // same descriptor performs the archive rename, so a symlink swapped into
+     // the parent between read and archive cannot redirect either operation.
+@@ -768,62 +918,44 @@ pub fn replay_quarantine(
+         quarantine_path,
+         crate::secure_fs::TrustPolicy::quarantine(),
+     )?;
+-    let mut source = crate::secure_fs::open_trusted_read_in(
++    // The replay cap is the SAME constant as the append cap. A file that grew
++    // past it is rejected before any large allocation; the reader itself also
++    // refuses to consume more than cap+1, and the post-read stat rejects growth
++    // or truncation observed while reading.
++    let (text, _) = crate::secure_fs::read_bounded_text_in(
+         &qdir,
+         quarantine_path,
+         crate::secure_fs::TrustPolicy::quarantine(),
++        QUARANTINE_MAX_BYTES,
+     )
+     .with_context(|| format!("reading {}", quarantine_path.display()))?;
+-    let mut text = String::new();
+-    source
+-        .read_to_string(&mut text)
+-        .with_context(|| format!("reading {}", quarantine_path.display()))?;
+-
+-    let mut spool = Spool::open(spool_path, REPLAY_SPOOL_CAP)?;
+-    let mut replayed = 0;
+-    let mut skipped = 0;
+-    let mut queue_failures = 0;
+-    for line in text.lines() {
+-        let parsed: serde_json::Value = match serde_json::from_str(line) {
+-            Ok(v) => v,
+-            Err(_) => {
+-                skipped += 1;
+-                continue;
+-            }
+-        };
+-        let Some(finding) = parsed.get("finding") else {
+-            skipped += 1;
+-            continue;
+-        };
+-        let body = match serde_json::to_vec(finding) {
+-            Ok(b) => b,
+-            Err(_) => {
+-                skipped += 1;
+-                continue;
+-            }
+-        };
+-        let event_id = parsed
+-            .get("event_id")
+-            .and_then(|v| v.as_str())
+-            .unwrap_or("quarantine-replay")
+-            .to_string();
+-        match spool.append(Record { event_id, body }) {
+-            Ok(()) => replayed += 1,
+-            Err(e) => {
+-                log::warn!("replay: could not queue a finding ({e:?}); the dead-letter file is NOT archived");
+-                skipped += 1;
+-                queue_failures += 1;
++
++    // Validation is complete before the first spool append. No malformed row
++    // can be silently discarded by archiving the file that held it.
++    let records = replay_records(&text)
++        .with_context(|| format!("validating dead-letter {}", quarantine_path.display()))?;
++    let total = records.len();
++    let mut replayed = 0usize;
++    if total > 0 {
++        let mut spool = Spool::open(spool_path, REPLAY_SPOOL_CAP)?;
++        for record in records {
++            if let Err(e) = spool.append(record) {
++                anyhow::bail!(
++                    "replay queued {replayed} of {total} finding(s), then the spool append failed \
++                     ({e:?}); {} record(s) still exist only in the dead-letter source, which was \
++                     NOT archived. Fix the spool and retry. Already-queued rows may be submitted \
++                     again; their original event IDs are preserved for receiver deduplication.",
++                    total - replayed
++                );
+             }
++            replayed += 1;
++        }
++        if let Err(e) = spool.sync() {
++            anyhow::bail!(
++                "replay appended {replayed} finding(s) but the spool sync failed ({e:?}); the \
++                 dead-letter source was NOT archived and spool durability is UNCONFIRMED"
++            );
+         }
+-    }
+-    spool.sync()?;
+-    if queue_failures > 0 {
+-        anyhow::bail!(
+-            "{queue_failures} dead-lettered finding(s) could not be queued for replay; \
+-             {} were replayed but {} remain available for a retry",
+-            replayed,
+-            skipped
+-        );
+     }
+ 
+     let source_name = quarantine_path
+@@ -831,18 +963,31 @@ pub fn replay_quarantine(
+         .and_then(|n| n.to_str())
+         .ok_or_else(|| anyhow!("quarantine path has no UTF-8 final component"))?;
+     let archived = format!("{source_name}.replayed.{}", now_secs());
+-    crate::secure_fs::rename_no_replace_in_dir(&qdir, source_name, &archived)?;
++    crate::secure_fs::rename_no_replace_in_dir(&qdir, source_name, &archived).with_context(
++        || {
++            format!(
++                "replay queued {replayed} finding(s) but the archive rename failed; the source is \
++             preserved, so a retry may submit those rows again (stable event IDs make that \
++             at-least-once, not exactly-once)"
++            )
++        },
++    )?;
+     crate::secure_fs::sync_directory(&qdir).with_context(|| {
+         format!(
+             "archive rename of {source_name} published but directory sync failed; \
+              durability is UNCONFIRMED and replay must not be assumed complete"
+         )
+     })?;
+-    Ok((replayed, skipped))
++    Ok(ReplayOutcome {
++        replayed,
++        pending: 0,
++        archive_durable: true,
++    })
+ }
+ 
+ /// Matches config.rs::default_spool_max_bytes (64 MiB). A replay that finds the
+-/// spool full must report a skip rather than grow the file past its cap.
++/// spool full reports the pending rows rather than growing the file past its
++/// cap.
+ const REPLAY_SPOOL_CAP: u64 = 64 * 1024 * 1024;
+ 
+ /// The queue, the sender thread and the spool. Owned by `main`, so the event
+@@ -1214,8 +1359,23 @@ fn isolate_batch(
+     spooled_n: usize,
+ ) -> (Vec<Record>, usize) {
+     let bad: Vec<usize> = rejected.iter().map(|r| r.index).collect();
+-    let written = quarantine_records(cfg, rejected, c);
++    let outcome = quarantine_records(cfg, rejected, c);
+     c.isolated.fetch_add(1, Ordering::Relaxed);
++    if outcome.dedupe_unavailable {
++        // The dead-letter file could not be trusted, so nothing was appended.
++        // Keep every named row exactly where it already is: the spooled rows
++        // stay on disk and the channel-only rows are handed back so the caller
++        // can spool them. This is deliberately a retry loop, not a disappearance.
++        log::error!(
++            "bridge: {detail}; {} named finding(s) were NOT dead-lettered because the existing \
++             quarantine state is UNKNOWN. All {} batch row(s) are retained for a later attempt; \
++             nothing is counted LOST.",
++            rejected.len(),
++            batch.len()
++        );
++        return (batch.to_vec(), spooled_n);
++    }
++    let written = outcome.resolved;
+ 
+     // Duplicate named indices are harmless to the survivor filter but would
+     // overstate a length-based removal count. Normalise once at the boundary.
+@@ -1340,16 +1500,43 @@ fn worker(
+                                     reason: e.clone(),
+                                 })
+                                 .collect();
+-                            let written = quarantine_records(cfg, &refused, &c);
++                            let outcome = quarantine_records(cfg, &refused, &c);
+                             c.permanent.fetch_add(n as u64, Ordering::Relaxed);
+-                            log::error!(
+-                                "bridge: Sentinel REFUSED {} finding(s) starting at {} ({e}). Not \
+-                                 retried: {written} dead-lettered to {} for operator review. This \
+-                                 is a Warden/Sentinel contract mismatch to fix, not a network fault.",
+-                                n,
+-                                batch[0].event_id,
+-                                quarantine_path(cfg).display()
+-                            );
++                            if outcome.dedupe_unavailable {
++                                // No dead-letter write happened. Preserve the
++                                // in-memory rows durably instead of dropping
++                                // them; an operator can resolve the quarantine
++                                // file before the next drain.
++                                log::error!(
++                                    "bridge: Sentinel REFUSED {} finding(s) starting at {} ({e}), \
++                                     but the quarantine state is UNKNOWN so nothing was \
++                                     dead-lettered. All {} row(s) are being retained in the spool, \
++                                     not counted LOST. This is a Warden/Sentinel contract mismatch \
++                                     to fix, not a network fault.",
++                                    n,
++                                    batch[0].event_id,
++                                    n
++                                );
++                                for rec in batch {
++                                    spool_one(&spool, &c, rec);
++                                }
++                                c.transient.fetch_add(1, Ordering::Relaxed);
++                                retry_at = Instant::now() + backoff;
++                                backoff = (backoff * 2).min(max);
++                                state = State::Backoff;
++                            } else {
++                                log::error!(
++                                    "bridge: Sentinel REFUSED {} finding(s) starting at {} ({e}). Not \
++                                     retried: {} dead-lettered to {} for operator review, {} \
++                                     LOST (cap or write failure). This is a Warden/Sentinel \
++                                     contract mismatch to fix, not a network fault.",
++                                    n,
++                                    batch[0].event_id,
++                                    outcome.resolved,
++                                    quarantine_path(cfg).display(),
++                                    outcome.lost
++                                );
++                            }
+                         }
+                         Outcome::Isolated { rejected, detail } => {
+                             let (survivors, _) =
+@@ -1481,17 +1668,41 @@ fn worker(
+                                         reason: e.clone(),
+                                     })
+                                     .collect();
+-                                let written = quarantine_records(cfg, &refused, &c);
+-                                lock(&spool).pop_delivered_n(spooled_n);
++                                let outcome = quarantine_records(cfg, &refused, &c);
+                                 c.permanent.fetch_add(n, Ordering::Relaxed);
+                                 c.replay_failed
+                                     .fetch_add(spooled_n as u64, Ordering::Relaxed);
++                                if outcome.dedupe_unavailable {
++                                    // The spooled rows stay on disk. Only the
++                                    // channel-only tail has to be written back.
++                                    log::error!(
++                                        "bridge: a batch of {n} finding(s) starting at {} was \
++                                         REFUSED ({e}), but the quarantine state is UNKNOWN so \
++                                         nothing was dead-lettered. The {spooled_n} spooled \
++                                         row(s) stay on disk and the remaining {} channel row(s) \
++                                         are being spooled; nothing is counted LOST.",
++                                        batch[0].event_id,
++                                        n.saturating_sub(spooled_n as u64)
++                                    );
++                                    for rec in batch.drain(spooled_n..) {
++                                        spool_one(&spool, &c, rec);
++                                    }
++                                    refresh_gauges(&c, &lock(&spool));
++                                    retry_at = Instant::now() + backoff;
++                                    backoff = (backoff * 2).min(max);
++                                    state = State::Backoff;
++                                    continue;
++                                }
++                                lock(&spool).pop_delivered_n(spooled_n);
+                                 log::error!(
+                                     "bridge: a batch of {n} finding(s) starting at {} was REFUSED \
+-                                     ({e}); {written} dead-lettered to {} for operator review. Not \
+-                                     retried: replaying a refused request cannot succeed.",
++                                     ({e}); {} dead-lettered to {} for operator review, {} LOST \
++                                     (cap or write failure). Not retried: replaying a refused \
++                                     request cannot succeed.",
+                                     batch[0].event_id,
+-                                    quarantine_path(cfg).display()
++                                    outcome.resolved,
++                                    quarantine_path(cfg).display(),
++                                    outcome.lost
+                                 );
+                                 if let Err(e) = lock(&spool).compact() {
+                                     log::warn!("bridge: spool compaction failed ({e})");
+@@ -2928,6 +3139,177 @@ mod tests {
+         let _ = std::fs::remove_dir_all(&dir);
+     }
+ 
++    // ---------------------------------------------------------------------
++    // Quarantine deduplication: the existing file is an integrity input. If it
++    // cannot be trusted, no row may be appended and no caller-owned row may be
++    // counted LOST. Each test observes the file, the counters and the returned
++    // outcome together, because any one alone would hide a silent loss.
++    // ---------------------------------------------------------------------
++
++    fn one_rejected(id: &str) -> RejectedRecord {
++        RejectedRecord {
++            index: 0,
++            event_id: id.to_string(),
++            body: serde_json::to_vec(&serde_json::json!({
++                "source": "warden",
++                "event_id": id,
++                "event_type": "endpoint:access_denied",
++            }))
++            .unwrap(),
++            reason: "contract".to_string(),
++        }
++    }
++
++    fn assert_dedupe_unavailable(outcome: &QuarantineOutcome) {
++        assert!(outcome.dedupe_unavailable, "{outcome:?}");
++        assert_eq!(outcome.resolved, 0, "{outcome:?}");
++        assert_eq!(outcome.lost, 0, "{outcome:?}");
++    }
++
++    #[test]
++    fn quarantine_dedupe_read_failure_preserves_the_file_and_counts_no_loss() {
++        let dir = temp_dir("quarantine-read-error");
++        let cfg = cfg_for("http://127.0.0.1:9/api/", &dir);
++        let path = quarantine_path(&cfg);
++        std::fs::write(&path, format!("{}\n", replay_line("already"))).unwrap();
++        let before = std::fs::read(&path).unwrap();
++        let c = Counters::default();
++
++        crate::secure_fs::set_test_read_fault(Some(libc::EIO), None);
++        let outcome = quarantine_records(&cfg, &[one_rejected("new")], &c);
++        crate::secure_fs::set_test_read_fault(None, None);
++
++        assert_dedupe_unavailable(&outcome);
++        assert_eq!(std::fs::read(&path).unwrap(), before, "no append happened");
++        assert_eq!(c.dropped.load(Ordering::Relaxed), 0);
++        assert_eq!(c.quarantined.load(Ordering::Relaxed), 0);
++        let _ = std::fs::remove_dir_all(&dir);
++    }
++
++    #[test]
++    fn quarantine_dedupe_partial_read_failure_is_unavailable() {
++        let dir = temp_dir("quarantine-partial-read");
++        let cfg = cfg_for("http://127.0.0.1:9/api/", &dir);
++        let path = quarantine_path(&cfg);
++        std::fs::write(&path, format!("{}\n", replay_line("already"))).unwrap();
++        let before = std::fs::read(&path).unwrap();
++        let c = Counters::default();
++
++        crate::secure_fs::set_test_read_fault(None, Some(4));
++        let outcome = quarantine_records(&cfg, &[one_rejected("new")], &c);
++        crate::secure_fs::set_test_read_fault(None, None);
++
++        assert_dedupe_unavailable(&outcome);
++        assert_eq!(std::fs::read(&path).unwrap(), before);
++        assert_eq!(c.dropped.load(Ordering::Relaxed), 0);
++        let _ = std::fs::remove_dir_all(&dir);
++    }
++
++    #[test]
++    fn quarantine_dedupe_rejects_malformed_existing_records_without_appending() {
++        let dir = temp_dir("quarantine-malformed");
++        let cfg = cfg_for("http://127.0.0.1:9/api/", &dir);
++        let path = quarantine_path(&cfg);
++        std::fs::write(&path, format!("{}\nnot json\n", replay_line("already"))).unwrap();
++        let before = std::fs::read(&path).unwrap();
++        let c = Counters::default();
++
++        let outcome = quarantine_records(&cfg, &[one_rejected("new")], &c);
++
++        assert_dedupe_unavailable(&outcome);
++        assert_eq!(std::fs::read(&path).unwrap(), before);
++        assert_eq!(c.dropped.load(Ordering::Relaxed), 0);
++        let _ = std::fs::remove_dir_all(&dir);
++    }
++
++    #[test]
++    fn quarantine_dedupe_rejects_a_torn_existing_record() {
++        let dir = temp_dir("quarantine-torn");
++        let cfg = cfg_for("http://127.0.0.1:9/api/", &dir);
++        let path = quarantine_path(&cfg);
++        let whole = replay_line("torn");
++        std::fs::write(&path, &whole[..whole.len() - 6]).unwrap();
++        let before = std::fs::read(&path).unwrap();
++        let c = Counters::default();
++
++        let outcome = quarantine_records(&cfg, &[one_rejected("new")], &c);
++
++        assert_dedupe_unavailable(&outcome);
++        assert_eq!(std::fs::read(&path).unwrap(), before);
++        assert_eq!(c.dropped.load(Ordering::Relaxed), 0);
++        let _ = std::fs::remove_dir_all(&dir);
++    }
++
++    #[test]
++    fn quarantine_dedupe_rejects_an_existing_file_above_the_cap() {
++        let dir = temp_dir("quarantine-oversized");
++        let cfg = cfg_for("http://127.0.0.1:9/api/", &dir);
++        let path = quarantine_path(&cfg);
++        std::fs::write(&path, vec![b'x'; QUARANTINE_MAX_BYTES as usize + 1]).unwrap();
++        let before_len = std::fs::metadata(&path).unwrap().len();
++        let c = Counters::default();
++
++        let outcome = quarantine_records(&cfg, &[one_rejected("new")], &c);
++
++        assert_dedupe_unavailable(&outcome);
++        assert_eq!(std::fs::metadata(&path).unwrap().len(), before_len);
++        assert_eq!(c.dropped.load(Ordering::Relaxed), 0);
++        let _ = std::fs::remove_dir_all(&dir);
++    }
++
++    #[test]
++    fn quarantine_dedupe_never_follows_a_symlinked_file() {
++        let dir = temp_dir("quarantine-symlink");
++        let cfg = cfg_for("http://127.0.0.1:9/api/", &dir);
++        let path = quarantine_path(&cfg);
++        let target = dir.join("outside.jsonl");
++        std::fs::write(&target, format!("{}\n", replay_line("outside"))).unwrap();
++        let before = std::fs::read(&target).unwrap();
++        symlink(&target, &path).unwrap();
++        let c = Counters::default();
++
++        let outcome = quarantine_records(&cfg, &[one_rejected("new")], &c);
++
++        assert_dedupe_unavailable(&outcome);
++        assert_eq!(
++            std::fs::read(&target).unwrap(),
++            before,
++            "the symlink target must not receive an append"
++        );
++        assert_eq!(c.dropped.load(Ordering::Relaxed), 0);
++        let _ = std::fs::remove_dir_all(&dir);
++    }
++
++    #[test]
++    fn isolate_batch_dedupe_unavailable_retains_every_row() {
++        let c = Counters::default();
++        let (dir, cfg, spool, batch) = f04_setup("dedupe-unavailable", &["e0", "e1"], &["c0"], &c);
++        let path = quarantine_path(&cfg);
++        std::fs::write(&path, "not json\n").unwrap();
++        let rejected = f04_rejections(&batch, &[0]);
++
++        let (survivors, remaining) =
++            isolate_batch(&cfg, &c, &spool, &batch, &rejected, "dedupe unavailable", 2);
++
++        assert_eq!(
++            remaining, 2,
++            "both spooled rows are still on disk, so the caller must not skip either"
++        );
++        assert_eq!(
++            survivors
++                .iter()
++                .map(|r| r.event_id.as_str())
++                .collect::<Vec<_>>(),
++            vec!["e0", "e1", "c0"]
++        );
++        assert_eq!(f04_queue_ids(&spool), vec!["e0", "e1"]);
++        assert_eq!(f04_durable_ids(&cfg.spool_path), vec!["e0", "e1"]);
++        assert_eq!(c.dropped.load(Ordering::Relaxed), 0);
++        assert_eq!(c.quarantined.load(Ordering::Relaxed), 0);
++        assert_eq!(c.isolated.load(Ordering::Relaxed), 1);
++        let _ = std::fs::remove_dir_all(&dir);
++    }
++
+     // ---------------------------------------------------------------------
+     // F04 deterministic fault-injection matrix (T01–T15).
+     //
+@@ -3524,24 +3906,28 @@ mod tests {
+         let _ = std::fs::remove_dir_all(&dir);
+     }
+ 
++    fn replay_line(id: &str) -> String {
++        serde_json::json!({
++            "quarantined_at": 1, "event_id": id, "index": 0,
++            "reason": "x", "finding": {
++                "source": "warden", "event_id": id,
++                "event_type": "endpoint:access_denied", "detail": {"reason": "x"}
++            },
++        })
++        .to_string()
++    }
++
+     #[test]
+     fn replay_moves_dead_letters_back_to_the_spool_and_archives_the_file() {
+         let dir = temp_dir("replay");
+         let spool_path = dir.join("bridge_spool.jsonl");
+         let dead = dir.join("bridge_quarantine.jsonl");
+-        let envelope = serde_json::json!({
+-            "source": "warden", "event_id": "replay-me",
+-            "event_type": "endpoint:access_denied", "detail": {"reason": "x"}
+-        });
+-        let line = serde_json::json!({
+-            "quarantined_at": 1, "event_id": "replay-me", "index": 0,
+-            "reason": "x", "finding": envelope,
+-        })
+-        .to_string();
+-        std::fs::write(&dead, format!("{line}\nnot json\n")).unwrap();
++        std::fs::write(&dead, format!("{}\n", replay_line("replay-me"))).unwrap();
+ 
+-        let (replayed, skipped) = replay_quarantine(&spool_path, &dead).unwrap();
+-        assert_eq!((replayed, skipped), (1, 1));
++        let outcome = replay_quarantine(&spool_path, &dead).unwrap();
++        assert_eq!(outcome.replayed, 1);
++        assert_eq!(outcome.pending, 0);
++        assert!(outcome.archive_durable);
+         let spooled = std::fs::read_to_string(&spool_path).unwrap();
+         let v: serde_json::Value = serde_json::from_str(spooled.trim()).unwrap();
+         assert_eq!(v["event_id"], "replay-me");
+@@ -3559,6 +3945,153 @@ mod tests {
+         let _ = std::fs::remove_dir_all(&dir);
+     }
+ 
++    #[test]
++    fn replay_rejects_malformed_records_without_archiving_or_queueing() {
++        let dir = temp_dir("replay-malformed");
++        let spool_path = dir.join("bridge_spool.jsonl");
++        let dead = dir.join("bridge_quarantine.jsonl");
++        std::fs::write(&dead, format!("{}\nnot json\n", replay_line("replay-me"))).unwrap();
++        let before = std::fs::read(&dead).unwrap();
++
++        let err = replay_quarantine(&spool_path, &dead).unwrap_err();
++        assert!(
++            format!("{err:#}").contains("not valid JSON"),
++            "the invalid record must be named: {err:#}"
++        );
++        assert_eq!(std::fs::read(&dead).unwrap(), before);
++        assert!(
++            !spool_path.exists(),
++            "a source that failed validation must not queue any row"
++        );
++        let _ = std::fs::remove_dir_all(&dir);
++    }
++
++    #[test]
++    fn replay_rejects_a_torn_final_record_and_preserves_the_source() {
++        let dir = temp_dir("replay-torn");
++        let spool_path = dir.join("bridge_spool.jsonl");
++        let dead = dir.join("bridge_quarantine.jsonl");
++        let whole = replay_line("torn");
++        std::fs::write(&dead, &whole[..whole.len() - 8]).unwrap();
++        let before = std::fs::read(&dead).unwrap();
++
++        let err = replay_quarantine(&spool_path, &dead).unwrap_err();
++        assert!(format!("{err:#}").contains("partial record"), "{err:#}");
++        assert_eq!(std::fs::read(&dead).unwrap(), before);
++        assert!(!spool_path.exists());
++        let _ = std::fs::remove_dir_all(&dir);
++    }
++
++    #[test]
++    fn replay_never_substitutes_a_shared_event_id() {
++        let dir = temp_dir("replay-id");
++        let spool_path = dir.join("bridge_spool.jsonl");
++        let dead = dir.join("bridge_quarantine.jsonl");
++        let line = serde_json::json!({
++            "quarantined_at": 1, "index": 0, "reason": "x",
++            "finding": {"source": "warden", "event_type": "endpoint:access_denied"},
++        })
++        .to_string();
++        std::fs::write(&dead, format!("{line}\n")).unwrap();
++        let before = std::fs::read(&dead).unwrap();
++
++        let err = replay_quarantine(&spool_path, &dead).unwrap_err();
++        assert!(format!("{err:#}").contains("event_id"), "{err:#}");
++        assert!(!format!("{err:#}").contains("quarantine-replay"));
++        assert_eq!(std::fs::read(&dead).unwrap(), before);
++        assert!(!spool_path.exists());
++        let _ = std::fs::remove_dir_all(&dir);
++    }
++
++    #[test]
++    fn replay_rejects_duplicate_event_ids_before_queueing() {
++        let dir = temp_dir("replay-duplicate-id");
++        let spool_path = dir.join("bridge_spool.jsonl");
++        let dead = dir.join("bridge_quarantine.jsonl");
++        std::fs::write(
++            &dead,
++            format!("{}\n{}\n", replay_line("same"), replay_line("same")),
++        )
++        .unwrap();
++        let before = std::fs::read(&dead).unwrap();
++
++        let err = replay_quarantine(&spool_path, &dead).unwrap_err();
++        assert!(format!("{err:#}").contains("repeats event_id"), "{err:#}");
++        assert_eq!(std::fs::read(&dead).unwrap(), before);
++        assert!(!spool_path.exists());
++        let _ = std::fs::remove_dir_all(&dir);
++    }
++
++    #[test]
++    fn replay_spool_open_failure_preserves_the_dead_letter_source() {
++        let dir = temp_dir("replay-spool-failure");
++        let spool_path = dir.join("bridge_spool.jsonl");
++        let dead = dir.join("bridge_quarantine.jsonl");
++        std::fs::write(&dead, format!("{}\n", replay_line("keep-me"))).unwrap();
++        let before = std::fs::read(&dead).unwrap();
++        // A symlinked spool is refused by the trusted open. Validation of the
++        // dead-letter file has already succeeded, so this proves the source is
++        // preserved when the *destination* is untrustworthy.
++        let outside = dir.join("outside.jsonl");
++        std::fs::write(&outside, b"untouched").unwrap();
++        symlink(&outside, &spool_path).unwrap();
++
++        let err = replay_quarantine(&spool_path, &dead).unwrap_err();
++
++        assert!(
++            format!("{err:#}").contains("spool"),
++            "the destination failure is named: {err:#}"
++        );
++        assert_eq!(std::fs::read(&dead).unwrap(), before);
++        assert_eq!(std::fs::read(&outside).unwrap(), b"untouched");
++        assert!(
++            dead.exists(),
++            "the source must not be archived when the spool cannot be opened"
++        );
++        let _ = std::fs::remove_dir_all(&dir);
++    }
++
++    #[test]
++    fn replay_rejects_a_file_above_the_authoritative_cap_without_allocating_it() {
++        let dir = temp_dir("replay-oversized");
++        let spool_path = dir.join("bridge_spool.jsonl");
++        let dead = dir.join("bridge_quarantine.jsonl");
++        std::fs::write(&dead, vec![b'x'; QUARANTINE_MAX_BYTES as usize + 1]).unwrap();
++        let before_len = std::fs::metadata(&dead).unwrap().len();
++
++        let err = replay_quarantine(&spool_path, &dead).unwrap_err();
++        assert!(format!("{err:#}").contains("exceeds"), "{err:#}");
++        assert_eq!(std::fs::metadata(&dead).unwrap().len(), before_len);
++        assert!(!spool_path.exists());
++        let _ = std::fs::remove_dir_all(&dir);
++    }
++
++    #[test]
++    fn replay_detects_growth_between_read_and_restat() {
++        let dir = temp_dir("replay-growth");
++        let dead = dir.join("bridge_quarantine.jsonl");
++        std::fs::write(&dead, format!("{}\n", replay_line("grow"))).unwrap();
++        let qdir = crate::secure_fs::ensure_secure_parent_dir(
++            &dead,
++            crate::secure_fs::TrustPolicy::quarantine(),
++        )
++        .unwrap();
++        crate::secure_fs::set_test_read_growth(Some(4));
++        let err = crate::secure_fs::read_bounded_text_in(
++            &qdir,
++            &dead,
++            crate::secure_fs::TrustPolicy::quarantine(),
++            QUARANTINE_MAX_BYTES,
++        )
++        .unwrap_err();
++        crate::secure_fs::set_test_read_growth(None);
++        assert!(
++            format!("{err:#}").contains("changed while it was being read"),
++            "{err:#}"
++        );
++        let _ = std::fs::remove_dir_all(&dir);
++    }
++
+     /// The spool holds the same bytes as the wire, so a finding that waits out an
+     /// outage does not arrive as an amnesiac record a day later. This is the case
+     /// the retry path is for, and it is where a verdict would be lost if the
+diff --git a/src/loader.rs b/src/loader.rs
+index 7c02dbe..79a0c16 100644
+--- a/src/loader.rs
++++ b/src/loader.rs
+@@ -851,6 +851,80 @@ pub struct ObservedMap {
+     pub shape: MapShape,
+ }
+ 
++/// Kernel ids captured from THIS agent's loaded map handles, before any map is
++/// moved into a typed reader. This is the attribution evidence the name/shape
++/// inventory cannot provide: an id read back from our own map fd is a fact
++/// about our object, not a guess from a kernel-wide name match.
++#[derive(Debug, Clone, Default, PartialEq, Eq)]
++pub struct MapIdentitySnapshot {
++    pub maps: Vec<ObservedMap>,
++    /// Every map in the loaded object was read and answered
++    /// `BPF_OBJ_GET_INFO_BY_FD`. False means identity is UNPROVEN, never clean.
++    pub complete: bool,
++}
++
++/// Borrow the `MapData` behind any Aya map enum variant. Aya does not expose a
++/// generic accessor on `Map`; the variants all wrap the same descriptor-bearing
++/// type, so this match is only about reaching it without cloning a map.
++fn map_data(map: &Map) -> &MapData {
++    match map {
++        Map::Array(m)
++        | Map::BloomFilter(m)
++        | Map::CpuMap(m)
++        | Map::DevMap(m)
++        | Map::DevMapHash(m)
++        | Map::HashMap(m)
++        | Map::LpmTrie(m)
++        | Map::LruHashMap(m)
++        | Map::PerCpuArray(m)
++        | Map::PerCpuHashMap(m)
++        | Map::PerCpuLruHashMap(m)
++        | Map::PerfEventArray(m)
++        | Map::ProgramArray(m)
++        | Map::Queue(m)
++        | Map::RingBuf(m)
++        | Map::SockHash(m)
++        | Map::SockMap(m)
++        | Map::Stack(m)
++        | Map::StackTraceMap(m)
++        | Map::Unsupported(m)
++        | Map::XskMap(m) => m,
++    }
++}
++
++/// Read the kernel id and shape of every map still owned by `ebpf`. Metadata
++/// only; no map contents are read and no map is mutated. Called before the
++/// first `take_map`, when the loaded object still owns all of its descriptors.
++fn capture_map_identity(ebpf: &Ebpf) -> MapIdentitySnapshot {
++    let mut out = MapIdentitySnapshot {
++        maps: Vec::with_capacity(ebpf.maps().count()),
++        complete: true,
++    };
++    for (name, map) in ebpf.maps() {
++        match map_data(map).info() {
++            Ok(info) => out.maps.push(ObservedMap {
++                id: info.id(),
++                name: Some(name.to_string()),
++                shape: MapShape {
++                    map_type: info.map_type().ok().map(|kind| kind as u32),
++                    key_size: info.key_size(),
++                    value_size: info.value_size(),
++                    max_entries: info.max_entries(),
++                    flags: info.map_flags(),
++                },
++            }),
++            Err(e) => {
++                out.complete = false;
++                log::warn!(
++                    "bpf identity: could not read the kernel id of map {name} ({e}); map \
++                     ownership will be reported as UNPROVEN, not MATCHED"
++                );
++            }
++        }
++    }
++    out
++}
++
+ /// A bounded view of `BPF_PROG_GET_NEXT_ID` / `BPF_LINK_GET_NEXT_ID` and
+ /// `BPF_MAP_GET_NEXT_ID`. Used for BOTH the expected inventory and a later live
+ /// observation, so both sides go through exactly the same reduction.
+@@ -873,6 +947,9 @@ pub struct BpfSnapshot {
+     /// The expected map manifest could not be parsed from the embedded object.
+     /// This is a local definition failure, not a kernel read failure.
+     pub map_definition_failed: bool,
++    /// IDs captured from this agent's own loaded map handles. Used only on the
++    /// expected side; an observed snapshot leaves this default/incomplete.
++    pub map_identity: MapIdentitySnapshot,
+ }
+ 
+ impl BpfSnapshot {
+@@ -1026,6 +1103,7 @@ fn warden_scoped(raw: &BpfSnapshot) -> BpfSnapshot {
+             .collect(),
+         links: Vec::new(),
+         maps: raw.maps.clone(),
++        map_identity: raw.map_identity.clone(),
+         ..BpfSnapshot::default()
+     };
+     let our_ids: BTreeSet<u32> = out.programs.iter().map(|p| p.id).collect();
+@@ -1048,8 +1126,10 @@ fn warden_scoped(raw: &BpfSnapshot) -> BpfSnapshot {
+ }
+ 
+ /// Expected map shapes come from the embedded object, not from whatever the
+-/// kernel happened to show after attach. Synthetic ids are stable ordinals and
+-/// are never compared to kernel map ids; matching is by object map name/shape.
++/// kernel happened to show after attach. The manifest is the inventory
++/// compatibility check; it deliberately carries synthetic ordinals, and those
++/// ordinals are NEVER compared to kernel map ids. Attribution lives in
++/// [`MapIdentitySnapshot`], captured from the agent's own map fds.
+ fn expected_map_shapes() -> (BTreeMap<String, MapShape>, bool) {
+     let Ok(obj) = aya_obj::Object::parse(WARDEN_OBJ) else {
+         return (BTreeMap::new(), true);
+@@ -1073,7 +1153,7 @@ fn expected_map_shapes() -> (BTreeMap<String, MapShape>, bool) {
+     (maps, false)
+ }
+ 
+-fn capture_expected_bpf() -> BpfSnapshot {
++fn capture_expected_bpf(map_identity: MapIdentitySnapshot) -> BpfSnapshot {
+     let mut out = warden_scoped(&KernelBpfInspection.snapshot());
+     let (shapes, failed) = expected_map_shapes();
+     out.maps = shapes
+@@ -1090,6 +1170,7 @@ fn capture_expected_bpf() -> BpfSnapshot {
+     out.maps_omitted_at_least = 0;
+     out.map_iteration_failed = false;
+     out.map_definition_failed = failed;
++    out.map_identity = map_identity;
+     out
+ }
+ 
+@@ -1141,6 +1222,17 @@ pub struct LinkProgramDrift {
+     pub observed_prog_id: u32,
+ }
+ 
++/// One expected map id that is missing, or that now points at a different
++/// name/shape. The id is the identity; a recycled name is not the same map and
++/// a same-named map with a different id is not ours.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct MapIdentityDrift {
++    pub id: u32,
++    pub expected_name: String,
++    pub observed_name: Option<String>,
++    pub shape_changed: bool,
++}
++
+ #[derive(Debug, Clone, PartialEq, Eq)]
+ pub struct ReconciliationReport {
+     /// Worst of all dimensions. A measured drift outranks an unreadable
+@@ -1150,9 +1242,14 @@ pub struct ReconciliationReport {
+     pub links_verdict: BpfReconciliationVerdict,
+     pub link_identity_verdict: BpfReconciliationVerdict,
+     pub maps_verdict: BpfReconciliationVerdict,
+-    /// The kernel has no reliable map-owner field. Name/shape comparison is
+-    /// therefore evidence about WARDEN-shaped maps, not proof of ownership.
++    /// Whether the ids of our own loaded maps were captured from their fds.
++    /// This is separate from the name/shape inventory: `maps_verdict` can be
++    /// MATCHED while identity is UNPROVEN, and the overall verdict may not.
++    pub map_identity_verdict: BpfReconciliationVerdict,
++    /// True when no complete fd-derived identity exists, so the report is not
++    /// proof of map ownership even if names and shapes line up.
+     pub map_ownership_limited: bool,
++    pub map_identity_drifts: Vec<MapIdentityDrift>,
+     pub expected_programs: usize,
+     pub observed_programs: usize,
+     /// Ids captured at attach that are no longer visible. Identity is the id,
+@@ -1178,7 +1275,7 @@ pub struct ReconciliationReport {
+ impl ReconciliationReport {
+     /// Claims for all four independently measured dimensions. An unreadable or
+     /// truncated inventory can never be a verified clean coverage claim.
+-    pub fn claims(&self) -> [crate::telemetry::CoverageClaim; 4] {
++    pub fn claims(&self) -> [crate::telemetry::CoverageClaim; 5] {
+         use crate::telemetry::CoverageClaim;
+         let claim = |name: &'static str, verdict: BpfReconciliationVerdict| match verdict {
+             BpfReconciliationVerdict::Drift => CoverageClaim::required_verified(name, true),
+@@ -1192,6 +1289,7 @@ impl ReconciliationReport {
+             claim("bpf_link_inventory", self.links_verdict),
+             claim("bpf_link_identity", self.link_identity_verdict),
+             claim("bpf_map_inventory", self.maps_verdict),
++            claim("bpf_map_identity", self.map_identity_verdict),
+         ]
+     }
+ 
+@@ -1203,7 +1301,8 @@ impl ReconciliationReport {
+             "bpf inventory: programs {} ({} expected, {} observed, {} missing, {} unexpected); \
+              links {} ({} expected, {} observed, {} missing, {} unexpected, {} reassigned, \
+              {} inconsistent ids); maps {} ({} missing, {} unexpected, {} shape mismatches, \
+-             {} inconsistent ids, ownership {}); read-only, no automatic repair",
++             {} inconsistent ids); map identity {} ({} drift); ownership {}; \
++             read-only, no automatic repair",
+             self.programs_verdict.word(),
+             self.expected_programs,
+             self.observed_programs,
+@@ -1221,10 +1320,12 @@ impl ReconciliationReport {
+             self.unexpected_maps.len(),
+             self.map_shape_mismatches.len(),
+             self.duplicate_map_ids.len(),
++            self.map_identity_verdict.word(),
++            self.map_identity_drifts.len(),
+             if self.map_ownership_limited {
+-                "LIMITED"
++                "LIMITED (no fd-derived identity)"
+             } else {
+-                "object-manifest"
++                "fd-attributed"
+             },
+         )
+     }
+@@ -1420,7 +1521,6 @@ pub fn reconcile_bpf(expected: &BpfSnapshot, raw_observed: &BpfSnapshot) -> Reco
+     }
+     let duplicate_map_ids: Vec<u32> = duplicate_map_id_set.into_iter().collect();
+ 
+-    let map_ownership_limited = !expected_maps.is_empty() || !observed_maps_by_name.is_empty();
+     let maps_verdict = if !missing_maps.is_empty()
+         || !unexpected_maps.is_empty()
+         || !map_shape_mismatches.is_empty()
+@@ -1439,10 +1539,101 @@ pub fn reconcile_bpf(expected: &BpfSnapshot, raw_observed: &BpfSnapshot) -> Reco
+         BpfReconciliationVerdict::Matched
+     };
+ 
++    // ── Map identity: ids captured from our own map fds vs the kernel ────────
++    //
++    // The inventory above is a name/shape compatibility check: it can be clean
++    // while the map under a name belongs to someone else. Identity is stricter.
++    // Every expected id came from a descriptor this agent created, so an id that
++    // is gone, renamed, reshaped or ambiguous is measured drift; an identity
++    // that was never captured is UNKNOWN, never silently MATCHED.
++    let identity_manifest_names: BTreeSet<&str> = expected_maps.keys().copied().collect();
++    let identity_captured_names: BTreeSet<&str> = expected
++        .map_identity
++        .maps
++        .iter()
++        .filter_map(|m| m.name.as_deref())
++        .collect();
++    let mut identity_ids = BTreeSet::new();
++    let identity_ids_unique = expected
++        .map_identity
++        .maps
++        .iter()
++        .all(|m| identity_ids.insert(m.id));
++    let identity_captured = expected.map_identity.complete
++        && !expected.map_definition_failed
++        && identity_ids_unique
++        && identity_manifest_names == identity_captured_names;
++
++    let observed_maps_by_id: BTreeMap<u32, Vec<&ObservedMap>> = {
++        let mut grouped: BTreeMap<u32, Vec<&ObservedMap>> = BTreeMap::new();
++        for map in &observed.maps {
++            grouped.entry(map.id).or_default().push(map);
++        }
++        grouped
++    };
++    let observed_maps_complete = observed.maps_complete();
++    let mut map_identity_drifts: Vec<MapIdentityDrift> = Vec::new();
++    if identity_captured {
++        for expected_map in &expected.map_identity.maps {
++            let expected_name = expected_map
++                .name
++                .clone()
++                .expect("identity_captured requires a name for every map");
++            match observed_maps_by_id.get(&expected_map.id) {
++                Some(found) if found.len() == 1 => {
++                    let actual = found[0];
++                    let same_name = actual.name.as_deref() == Some(expected_name.as_str());
++                    let same_shape = actual.shape == expected_map.shape;
++                    if !same_name || !same_shape {
++                        map_identity_drifts.push(MapIdentityDrift {
++                            id: expected_map.id,
++                            expected_name,
++                            observed_name: actual.name.clone(),
++                            shape_changed: !same_shape,
++                        });
++                    }
++                }
++                Some(found) => {
++                    // Contradictory kernel answers for one id: identity is not
++                    // provable, and the duplication is itself a measured fact.
++                    map_identity_drifts.push(MapIdentityDrift {
++                        id: expected_map.id,
++                        expected_name,
++                        observed_name: found.first().and_then(|m| m.name.clone()),
++                        shape_changed: found.iter().any(|m| m.shape != expected_map.shape),
++                    });
++                }
++                None if observed_maps_complete => {
++                    map_identity_drifts.push(MapIdentityDrift {
++                        id: expected_map.id,
++                        expected_name,
++                        observed_name: None,
++                        shape_changed: false,
++                    });
++                }
++                // A truncated/failed walk cannot prove absence.
++                None => {}
++            }
++        }
++    }
++    let map_identity_verdict = if !identity_captured {
++        BpfReconciliationVerdict::Unknown
++    } else if !map_identity_drifts.is_empty() {
++        BpfReconciliationVerdict::Drift
++    } else if observed.map_iteration_failed {
++        BpfReconciliationVerdict::Unavailable
++    } else if !observed_maps_complete {
++        BpfReconciliationVerdict::Incomplete
++    } else {
++        BpfReconciliationVerdict::Matched
++    };
++    let map_ownership_limited = !identity_captured;
++
+     let verdict = programs_verdict
+         .worse(links_verdict)
+         .worse(link_identity_verdict)
+-        .worse(maps_verdict);
++        .worse(maps_verdict)
++        .worse(map_identity_verdict);
+ 
+     ReconciliationReport {
+         verdict,
+@@ -1450,7 +1641,9 @@ pub fn reconcile_bpf(expected: &BpfSnapshot, raw_observed: &BpfSnapshot) -> Reco
+         links_verdict,
+         link_identity_verdict,
+         maps_verdict,
++        map_identity_verdict,
+         map_ownership_limited,
++        map_identity_drifts,
+         expected_programs: expected_program_ids.len(),
+         observed_programs: observed_program_ids.len(),
+         missing_programs,
+@@ -1913,6 +2106,13 @@ impl Loaded {
+             None => (EgressHooks::default(), false, false),
+         };
+ 
++        // Capture our own map ids while `ebpf` still owns every map. This is
++        // attribution evidence: each id came from a descriptor this process
++        // created, and it is never derived from a kernel-wide name match or a
++        // synthetic ordinal. A failure here is recorded as an incomplete
++        // identity snapshot, which reconciliation can only report as UNPROVEN.
++        let map_identity = capture_map_identity(&ebpf);
++
+         // borrow; `ebpf` itself is retained to hold the program links alive.
+         let events_map = ebpf
+             .take_map("events")
+@@ -2032,7 +2232,7 @@ impl Loaded {
+             egress_policy,
+             egress_stats,
+             ring_capacity_bytes,
+-            expected_bpf: capture_expected_bpf(),
++            expected_bpf: capture_expected_bpf(map_identity),
+             _ebpf: ebpf,
+         })
+     }
+@@ -2731,6 +2931,13 @@ mod tests {
+                     prog_id: *prog_id,
+                 })
+                 .collect(),
++            // Unit fixtures that do not exercise maps explicitly carry a
++            // complete empty identity, matching their empty map manifest.
++            // Identity-specific tests replace this with fd-derived ids.
++            map_identity: MapIdentitySnapshot {
++                maps: Vec::new(),
++                complete: true,
++            },
+             ..BpfSnapshot::default()
+         }
+     }
+@@ -2994,13 +3201,21 @@ mod tests {
+             map(1, "events", good.clone()),
+             map(2, "runtime_cfg", good.clone()),
+         ];
++        expected.map_identity = MapIdentitySnapshot {
++            maps: expected.maps.clone(),
++            complete: true,
++        };
+         let mut observed = snapshot(&[10], &[(100, 10)]);
+         observed.maps = vec![map(9, "events", changed)];
+         let report = reconcile_bpf(&expected, &observed);
+         assert_eq!(report.maps_verdict, BpfReconciliationVerdict::Drift);
+         assert_eq!(report.missing_maps, vec!["runtime_cfg"]);
+         assert_eq!(report.map_shape_mismatches, vec!["events"]);
+-        assert!(report.map_ownership_limited);
++        assert_eq!(report.map_identity_verdict, BpfReconciliationVerdict::Drift);
++        assert!(
++            !report.map_ownership_limited,
++            "fd-derived ids were captured, so ownership is not LIMITED"
++        );
+         assert_eq!(report.verdict, BpfReconciliationVerdict::Drift);
+     }
+ 
+@@ -3009,6 +3224,10 @@ mod tests {
+         let good = shape(1, 4, 8, 16, 0);
+         let mut snapshot_base = snapshot(&[10], &[(100, 10)]);
+         snapshot_base.maps = vec![map(1, "events", good.clone())];
++        snapshot_base.map_identity = MapIdentitySnapshot {
++            maps: snapshot_base.maps.clone(),
++            complete: true,
++        };
+         let mut observed = snapshot_base.clone();
+         observed.maps.push(map(9, "other_agent_map", good.clone()));
+         let report = reconcile_bpf(&snapshot_base, &observed);
+@@ -3026,6 +3245,10 @@ mod tests {
+         let good = shape(1, 4, 8, 16, 0);
+         let mut expected = snapshot(&[10], &[(100, 10)]);
+         expected.maps = vec![map(1, "events", good.clone())];
++        expected.map_identity = MapIdentitySnapshot {
++            maps: expected.maps.clone(),
++            complete: true,
++        };
+ 
+         let mut failed = expected.clone();
+         failed.map_iteration_failed = true;
+@@ -3053,6 +3276,116 @@ mod tests {
+         assert_eq!(report.verdict, BpfReconciliationVerdict::Unavailable);
+     }
+ 
++    #[test]
++    fn an_same_named_map_with_a_different_id_is_identity_drift() {
++        let good = shape(1, 4, 8, 16, 0);
++        let mut expected = snapshot(&[10], &[(100, 10)]);
++        expected.maps = vec![map(1, "events", good.clone())];
++        expected.map_identity = MapIdentitySnapshot {
++            maps: expected.maps.clone(),
++            complete: true,
++        };
++        // Name and shape line up, so the inventory dimension is clean. The id
++        // is different, which means this is not the map Warden loaded.
++        let mut observed = snapshot(&[10], &[(100, 10)]);
++        observed.maps = vec![map(9, "events", good)];
++
++        let report = reconcile_bpf(&expected, &observed);
++
++        assert_eq!(report.maps_verdict, BpfReconciliationVerdict::Matched);
++        assert_eq!(report.map_identity_verdict, BpfReconciliationVerdict::Drift);
++        assert_eq!(
++            report.map_identity_drifts,
++            vec![MapIdentityDrift {
++                id: 1,
++                expected_name: "events".to_string(),
++                observed_name: None,
++                shape_changed: false,
++            }]
++        );
++        assert_eq!(report.verdict, BpfReconciliationVerdict::Drift);
++    }
++
++    #[test]
++    fn an_unproven_map_identity_can_never_produce_an_overall_match() {
++        let good = shape(1, 4, 8, 16, 0);
++        let mut expected = snapshot(&[10], &[(100, 10)]);
++        expected.maps = vec![map(1, "events", good.clone())];
++        // Deliberately not captured: the snapshot timestamp is older than the
++        // identity proof. Inventory and identity must not be conflated.
++        expected.map_identity = MapIdentitySnapshot::default();
++        let mut observed = snapshot(&[10], &[(100, 10)]);
++        observed.maps = vec![map(1, "events", good)];
++
++        let report = reconcile_bpf(&expected, &observed);
++
++        assert_eq!(report.maps_verdict, BpfReconciliationVerdict::Matched);
++        assert_eq!(
++            report.map_identity_verdict,
++            BpfReconciliationVerdict::Unknown
++        );
++        assert!(report.map_ownership_limited);
++        assert_eq!(report.verdict, BpfReconciliationVerdict::Unknown);
++        assert_eq!(
++            report.claims()[4].status,
++            crate::telemetry::MeasurementStatus::Unknown
++        );
++        assert!(report.claims()[4].required);
++    }
++
++    #[test]
++    fn a_reused_map_id_is_drift_even_when_the_name_looks_familiar() {
++        let good = shape(1, 4, 8, 16, 0);
++        let other = shape(2, 4, 4, 8, 0);
++        let mut expected = snapshot(&[10], &[(100, 10)]);
++        expected.maps = vec![map(1, "events", good.clone())];
++        expected.map_identity = MapIdentitySnapshot {
++            maps: expected.maps.clone(),
++            complete: true,
++        };
++        // The captured id is now a hash map under a different name. Name
++        // grouping would report both sides as "missing" and "unexpected";
++        // identity names the exact id reuse.
++        let mut observed = snapshot(&[10], &[(100, 10)]);
++        observed.maps = vec![map(1, "reused", other)];
++
++        let report = reconcile_bpf(&expected, &observed);
++
++        assert_eq!(report.map_identity_verdict, BpfReconciliationVerdict::Drift);
++        assert_eq!(report.map_identity_drifts.len(), 1);
++        assert_eq!(report.map_identity_drifts[0].id, 1);
++        assert_eq!(
++            report.map_identity_drifts[0].observed_name.as_deref(),
++            Some("reused")
++        );
++        assert!(report.map_identity_drifts[0].shape_changed);
++    }
++
++    #[test]
++    fn a_truncated_walk_cannot_turn_a_missing_map_id_into_drift_or_match() {
++        let good = shape(1, 4, 8, 16, 0);
++        let mut expected = snapshot(&[10], &[(100, 10)]);
++        expected.maps = vec![map(1, "events", good.clone())];
++        expected.map_identity = MapIdentitySnapshot {
++            maps: expected.maps.clone(),
++            complete: true,
++        };
++        let mut observed = snapshot(&[10], &[(100, 10)]);
++        observed.maps_omitted_at_least = 1;
++
++        let report = reconcile_bpf(&expected, &observed);
++
++        assert!(
++            report.map_identity_drifts.is_empty(),
++            "absence cannot be inferred from a truncated walk"
++        );
++        assert_eq!(
++            report.map_identity_verdict,
++            BpfReconciliationVerdict::Incomplete
++        );
++        assert_eq!(report.verdict, BpfReconciliationVerdict::Incomplete);
++    }
++
+     #[test]
+     fn the_report_advertises_read_only_behavior_only() {
+         let expected = snapshot(&[10], &[(100, 10)]);
+diff --git a/src/main.rs b/src/main.rs
+index fb0a896..2734bbc 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -396,7 +396,7 @@ fn main() -> anyhow::Result<()> {
+     }
+ 
+     let cfg = match &args.config {
+-        Some(p) => Config::load(p).with_context(|| format!("loading config {}", p.display()))?,
++        Some(p) => load_startup_config(p)?,
+         None => {
+             log::warn!("no --config given; using safe observe-only defaults");
+             Config::safe_default()
+@@ -435,10 +435,17 @@ fn main() -> anyhow::Result<()> {
+                  the spool open and an external append would desync its in-memory image"
+             );
+         }
+-        let (replayed, skipped) = deliver::replay_quarantine(&bridge.spool_path, &dead)?;
++        let outcome = deliver::replay_quarantine(&bridge.spool_path, &dead)?;
+         println!(
+-            "warden: replay queued {replayed} finding(s) for delivery on next start; \
+-             {skipped} skipped; dead-letter file archived with a .replayed.<ts> suffix"
++            "warden: replay queued {} finding(s) for delivery on next start; {} pending; \
++             archive durability {}; dead-letter file archived with a .replayed.<ts> suffix",
++            outcome.replayed,
++            outcome.pending,
++            if outcome.archive_durable {
++                "CONFIRMED"
++            } else {
++                "UNCONFIRMED"
++            }
+         );
+         return Ok(());
+     }
+@@ -1356,7 +1363,14 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
+                     }
+                 }
+                 Some(Err(e)) => {
+-                    log::error!("SIGHUP: config reload failed, keeping old: {e}");
++                    // Never echo the rejected document: a parse error can quote
++                    // the line that failed, and that line is exactly where an
++                    // api_key or a credential-bearing URL would sit.
++                    log::error!(
++                        "SIGHUP: config reload failed ({}), keeping old: run `warden --check \
++                         --config PATH` for the actionable diagnostic",
++                        config_load_failure_class(&e)
++                    );
+                     if let Some(path) = args.config.as_ref() {
+                         report_config_integrity(path, &mut deliverer);
+                     }
+@@ -2149,6 +2163,61 @@ fn unapplied_heartbeat_changes(
+ /// only thing that notices — whereas an ignored key is already silent today. This
+ /// makes the silence audible at the three places an operator actually looks: `--check`
+ /// before start, the journal at start, and every SIGHUP reload after that.
++/// Which stage of [`Config::load`] refused the file, stated without repeating
++/// any of the file's content.
++///
++/// A parse error could otherwise quote a credential-bearing line, and a
++/// rejected document is exactly the document whose values cannot be trusted.
++fn config_load_failure_class(err: &anyhow::Error) -> &'static str {
++    for cause in err.chain() {
++        let message = cause.to_string();
++        if message.starts_with("parsing config ") {
++            return "parse";
++        }
++        if message.starts_with("invalid config ") {
++            return "validation";
++        }
++        if message.starts_with("opening config directory for ")
++            || message.starts_with("reading config ")
++        {
++            return "integrity_or_io";
++        }
++    }
++    "unknown"
++}
++
++/// One safe pre-runtime diagnostic for a policy file that would not load.
++///
++/// It carries the refusal category plus the descriptor-derived integrity
++/// metadata — mode, owner verdict and the named refusal — and never the
++/// rejected document or a parser message that quotes it. The process still
++/// fails with the original error; this only makes the reason visible before
++/// the runtime that owns telemetry exists.
++fn report_config_load_failure(path: &Path, err: &anyhow::Error) {
++    let observed = Config::inspect_integrity(path);
++    log::error!(
++        "warden config load REFUSED ({}): {}; integrity evidence {} (mode {}, refusal {}); \
++         rejected configuration content was not read into the journal — run `warden --check \
++         --config {}` for the actionable diagnostic",
++        config_load_failure_class(err),
++        path.display(),
++        observed.evidence,
++        observed.mode_octal.as_deref().unwrap_or("UNKNOWN"),
++        observed.refusal.unwrap_or("none"),
++        path.display()
++    );
++}
++
++/// Startup path for a named config file. On failure, emit the safe diagnostic
++/// and then return the original error with the same context the caller has
++/// always reported, so the non-zero exit and the actionable message are
++/// preserved.
++fn load_startup_config(path: &Path) -> anyhow::Result<Config> {
++    Config::load(path)
++        .inspect_err(|err| report_config_load_failure(path, err))
++        .with_context(|| format!("loading config {}", path.display()))
++}
++
+ /// Report a measured policy-file integrity problem once, as a report-only
+ /// self-tamper finding. Called at startup and after a failed SIGHUP reload.
+ /// It never repairs, reloads, or blocks anything: an operator decides what a
+@@ -2798,6 +2867,71 @@ mod tests {
+         toml::from_str(toml_src).unwrap()
+     }
+ 
++    fn startup_test_dir(tag: &str) -> std::path::PathBuf {
++        static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
++        let mut path = std::env::temp_dir();
++        path.push(format!(
++            "warden-startup-{tag}-{}-{}",
++            std::process::id(),
++            N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
++        ));
++        let _ = std::fs::remove_dir_all(&path);
++        std::fs::create_dir_all(&path).unwrap();
++        // The trusted open refuses a parent another account could write to.
++        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
++        path
++    }
++
++    /// The startup diagnostic is one line: category plus descriptor-derived
++    /// integrity metadata. It is not a substitute for the error, and it must
++    /// not carry the rejected document.
++    #[test]
++    fn startup_config_failure_reports_a_category_and_preserves_the_error() {
++        const SECRET: &str = "startup-secret-MUST-NOT-LEAK";
++        let dir = startup_test_dir("parse");
++        let path = dir.join("warden.toml");
++        std::fs::write(
++            &path,
++            format!(
++                "schema_version = 1\n[bridge]\nurl = \"http://127.0.0.1:9/api/\"\n\
++                 api_key = \"{SECRET}\"\nbroken = [\n"
++            ),
++        )
++        .unwrap();
++        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
++
++        let err = load_startup_config(&path).unwrap_err();
++        let rendered = format!("{err:?}");
++        assert_eq!(config_load_failure_class(&err), "parse");
++        assert!(
++            !rendered.contains(SECRET),
++            "startup failure must not echo rejected content: {rendered}"
++        );
++        assert!(
++            rendered.contains("loading config"),
++            "the original startup context is preserved: {rendered}"
++        );
++        let _ = std::fs::remove_dir_all(&dir);
++    }
++
++    #[test]
++    fn config_load_failure_classes_are_stated_without_guessing() {
++        let parse = anyhow::anyhow!("parsing config /x: invalid TOML at line 2, column 1")
++            .context("loading config /x");
++        assert_eq!(config_load_failure_class(&parse), "parse");
++        let validation = anyhow::anyhow!("invalid config /x: schema_version = 0 is not supported");
++        assert_eq!(config_load_failure_class(&validation), "validation");
++        let read = anyhow::anyhow!("reading config /x: final-component symlink is refused");
++        assert_eq!(config_load_failure_class(&read), "integrity_or_io");
++        let parent =
++            anyhow::anyhow!("opening config directory for /x: parent directory uid is not 0");
++        assert_eq!(config_load_failure_class(&parent), "integrity_or_io");
++        assert_eq!(
++            config_load_failure_class(&anyhow::anyhow!("something else")),
++            "unknown"
++        );
++    }
++
+     /// The table behind the SIGHUP rebuild. Written after the source-text anchor
+     /// for the same rule was measured to be vacuous — it stayed green with
+     /// `|| fresh_require_anchored != old_require_anchored` deleted, because the
+diff --git a/src/secure_fs.rs b/src/secure_fs.rs
+index d9e036e..34a6073 100644
+--- a/src/secure_fs.rs
++++ b/src/secure_fs.rs
+@@ -72,6 +72,13 @@ impl WriteOutcome {
+ #[derive(Default, Clone, Copy)]
+ struct Faults {
+     stat_errno: Option<i32>,
++    read_errno: Option<i32>,
++    /// Allow exactly this many bytes through a bounded read, then report EIO.
++    /// Models a partial read followed by a hard I/O failure.
++    read_fail_after: Option<u64>,
++    /// Append this many bytes after a bounded read but before the re-stat that
++    /// detects concurrent modification. Test-only model of a racing writer.
++    read_append_before_restat: Option<u64>,
+     write_fail: bool,
+     fchmod_fail: bool,
+     file_sync_fail: bool,
+@@ -88,6 +95,9 @@ thread_local! {
+     static FAULTS: RefCell<Faults> = const {
+         RefCell::new(Faults {
+             stat_errno: None,
++            read_errno: None,
++            read_fail_after: None,
++            read_append_before_restat: None,
+             write_fail: false,
+             fchmod_fail: false,
+             file_sync_fail: false,
+@@ -116,6 +126,24 @@ pub(crate) enum TestWriteFault {
+     Rename,
+ }
+ 
++/// Install a deterministic read fault for the current test thread. The next
++/// bounded read consumes it: `errno` fails before any byte is returned, while
++/// `fail_after` returns that many bytes and then fails. `None` clears both.
++#[cfg(test)]
++pub(crate) fn set_test_read_fault(errno: Option<i32>, fail_after: Option<u64>) {
++    with_faults(|f| {
++        f.read_errno = errno;
++        f.read_fail_after = fail_after;
++    });
++}
++
++/// Test-only model of a writer racing a bounded read: append this many bytes
++/// after the read finishes but before the verifying re-stat.
++#[cfg(test)]
++pub(crate) fn set_test_read_growth(bytes: Option<u64>) {
++    with_faults(|f| f.read_append_before_restat = bytes);
++}
++
+ /// Install exactly one writer fault for the current test thread, or clear all
+ /// faults with `None`. The next `atomic_write()` consumes and reports it.
+ #[cfg(test)]
+@@ -674,6 +702,143 @@ pub fn read_trusted_text(path: &Path, policy: TrustPolicy) -> Result<String> {
+     read_trusted_text_with_metadata(path, policy).map(|(text, _)| text)
+ }
+ 
++/// Read at most `max_bytes` through an already-validated directory descriptor.
++///
++/// This is the only replay/deduplication read primitive. It enforces the limit
++/// in three places because a file can change between any two of them:
++///
++/// 1. the opened inode's metadata is rejected when it is already over the cap;
++/// 2. the reader itself refuses to consume more than `max_bytes + 1` bytes, so
++///    a file that grows after the metadata check cannot allocate without bound;
++/// 3. the inode is stated again after the read, so a growth or truncation
++///    observed during the read is an error rather than a partial success.
++///
++/// A short read is never treated as a shorter file. Every failure preserves the
++/// source inode; the caller decides whether to retry or report.
++pub fn read_bounded_in(
++    dir: &File,
++    path: &Path,
++    policy: TrustPolicy,
++    max_bytes: u64,
++) -> Result<(Vec<u8>, Metadata)> {
++    let mut file = open_trusted_read_in(dir, path, policy)?;
++    let meta = file
++        .metadata()
++        .with_context(|| format!("stating opened {}", path.display()))?;
++    if meta.len() > max_bytes {
++        bail!(
++            "{}: {}-byte file exceeds the {} byte limit",
++            path.display(),
++            meta.len(),
++            max_bytes
++        );
++    }
++    let limit = max_bytes.saturating_add(1);
++    let capacity = usize::try_from(meta.len().min(limit)).unwrap_or(0);
++    let mut bytes = Vec::with_capacity(capacity);
++
++    #[cfg(test)]
++    let (injected_errno, injected_after) =
++        with_faults(|f| (f.read_errno.take(), f.read_fail_after.take()));
++    #[cfg(not(test))]
++    let (injected_errno, injected_after): (Option<i32>, Option<u64>) = (None, None);
++
++    if let Some(errno) = injected_errno {
++        return Err(io::Error::from_raw_os_error(errno))
++            .with_context(|| format!("reading {}", path.display()));
++    }
++
++    let mut remaining_fault = injected_after;
++    let mut buf = [0u8; 16 * 1024];
++    loop {
++        let room = limit.saturating_sub(bytes.len() as u64);
++        if room == 0 {
++            break;
++        }
++        let want = usize::try_from(room).unwrap_or(buf.len()).min(buf.len());
++        if remaining_fault == Some(0) {
++            return Err(io::Error::from_raw_os_error(libc::EIO))
++                .with_context(|| format!("reading {}", path.display()));
++        }
++        let read = match file.read(&mut buf[..want]) {
++            Ok(0) => break,
++            Ok(n) => n,
++            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
++            Err(e) => {
++                return Err(e).with_context(|| format!("reading {}", path.display()));
++            }
++        };
++        if let Some(left) = remaining_fault.as_mut() {
++            let n = read as u64;
++            if n >= *left {
++                bytes.extend_from_slice(&buf[..usize::try_from(*left).unwrap_or(0)]);
++                return Err(io::Error::from_raw_os_error(libc::EIO))
++                    .with_context(|| format!("reading {}", path.display()));
++            }
++            *left -= n;
++        }
++        bytes.extend_from_slice(&buf[..read]);
++    }
++
++    if bytes.len() as u64 > max_bytes {
++        bail!(
++            "{}: file grew past the {} byte limit while it was being read",
++            path.display(),
++            max_bytes
++        );
++    }
++
++    #[cfg(test)]
++    if let Some(extra) = with_faults(|f| f.read_append_before_restat.take()) {
++        let name = final_component(path)?;
++        let mut writer = openat_trusted(
++            dir.as_raw_fd(),
++            &name,
++            libc::O_WRONLY | libc::O_APPEND | libc::O_NOFOLLOW,
++            0,
++        )?;
++        let zeros = vec![0u8; usize::try_from(extra).unwrap_or(0)];
++        writer.write_all(&zeros)?;
++        writer.sync_data()?;
++    }
++
++    let after = file
++        .metadata()
++        .with_context(|| format!("restating opened {}", path.display()))?;
++    if after.len() > max_bytes {
++        bail!(
++            "{}: {}-byte file exceeds the {} byte limit after reading",
++            path.display(),
++            after.len(),
++            max_bytes
++        );
++    }
++    if after.len() != bytes.len() as u64 {
++        bail!(
++            "{}: file changed while it was being read ({} bytes stated, {} read)",
++            path.display(),
++            after.len(),
++            bytes.len()
++        );
++    }
++    Ok((bytes, meta))
++}
++
++/// [`read_bounded_in`] for a UTF-8 file. Invalid UTF-8 is an error, never a
++/// lossy replacement: a quarantine record whose bytes were substituted is not
++/// the record that was written.
++pub fn read_bounded_text_in(
++    dir: &File,
++    path: &Path,
++    policy: TrustPolicy,
++    max_bytes: u64,
++) -> Result<(String, Metadata)> {
++    let (bytes, meta) = read_bounded_in(dir, path, policy, max_bytes)?;
++    let text = String::from_utf8(bytes)
++        .with_context(|| format!("{}: file is not valid UTF-8", path.display()))?;
++    Ok((text, meta))
++}
++
+ /// Confirmed absence is `Ok(None)`; every other answer is either a measured
+ /// inode or the exact syscall error. In particular `EACCES`, `ENOTDIR`, `EIO`
+ /// and `EBADF` are NEVER collapsed into "the file does not exist".

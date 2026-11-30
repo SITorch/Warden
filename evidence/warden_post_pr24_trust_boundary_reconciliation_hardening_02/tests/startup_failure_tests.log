@@ -1,0 +1,13 @@
+warning: unused config key `net.timeout` in `/home/anonymous/.cargo/config.toml`
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on artifact directory
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.30s
+     Running unittests src/main.rs (/home/anonymous/.cache/warden-post-pr24-target/debug/deps/warden-a9b840875448bf36)
+
+running 1 test
+test tests::startup_config_failure_reports_a_category_and_preserves_the_error ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 857 filtered out; finished in 0.00s
+

@@ -1,0 +1,6 @@
+warning: unused config key `net.timeout` in `/home/anonymous/.cargo/config.toml`
+warning: unused config key `net.timeout` in `/home/anonymous/.cargo/config.toml`
+    Blocking waiting for file lock on build directory
+    Checking warden v0.1.0 (/tmp/opencode/warden_gh_fix)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 06s
+clippy_exit=0

@@ -51,7 +51,7 @@
 
 use std::collections::VecDeque;
 use std::fs::File;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender, TrySendError};
@@ -594,6 +594,10 @@ const QUARANTINE_MAX_BYTES: u64 = 8 * 1024 * 1024;
 /// Where a refused finding waits for an operator to fix the contract and replay
 /// it. Mode 0600, one JSON line per finding, exact envelope preserved.
 struct Quarantine {
+    /// The validated parent directory. Deduplication reads and the append
+    /// handle both go through this descriptor; the path is never independently
+    /// re-resolved after validation.
+    dir: File,
     path: PathBuf,
     file: File,
     bytes: u64,
@@ -617,6 +621,7 @@ impl Quarantine {
         .with_context(|| format!("opening quarantine {}", path.display()))?;
         let bytes = file.metadata()?.len();
         Ok(Self {
+            dir,
             path: path.to_path_buf(),
             file,
             bytes,
@@ -665,21 +670,76 @@ fn now_secs() -> u64 {
         .unwrap_or(0)
 }
 
-/// Dead-letter the named findings. Returns how many were actually persisted;
-/// the caller subtracts that from the batch and counts any remainder as LOST.
-fn quarantine_records(cfg: &Bridge, rejected: &[RejectedRecord], c: &Counters) -> usize {
+/// What a dead-letter attempt actually established.
+///
+/// `dedupe_unavailable` is not a loss and not a success: the existing file could
+/// not be trusted, so nothing was appended and the caller must preserve the
+/// recoverable source rows. `lost` is reserved for the narrow case where the
+/// deduplication state was trustworthy but a row could not be persisted (cap or
+/// write error) and the caller has an explicit loss-accounting path.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct QuarantineOutcome {
+    /// Rows durably represented in the file: written now or already present.
+    resolved: usize,
+    /// Rows that could not be persisted even though deduplication was trusted.
+    lost: usize,
+    /// The existing quarantine state was unreadable, malformed, torn, oversized
+    /// or changed while being read. No row was written.
+    dedupe_unavailable: bool,
+}
+
+/// Read the event IDs of already dead-lettered findings. This is the ONE place
+/// that is allowed to interpret the quarantine file, and it fails closed:
+/// every non-empty line must be a complete JSON record with a usable event ID
+/// and a finding object. A torn final line is an error, not an empty set, and an
+/// I/O failure is never collapsed into "no duplicates exist".
+fn quarantine_event_ids(text: &str) -> anyhow::Result<std::collections::HashSet<String>> {
+    let mut seen = std::collections::HashSet::new();
+    if !text.is_empty() && !text.ends_with('\n') {
+        anyhow::bail!("quarantine ends with a partial record (no terminating newline)");
+    }
+    for (index, line) in text.lines().enumerate() {
+        if line.trim().is_empty() {
+            anyhow::bail!("quarantine line {} is blank", index + 1);
+        }
+        let value: serde_json::Value = serde_json::from_str(line)
+            .with_context(|| format!("quarantine line {} is not valid JSON", index + 1))?;
+        let event_id = value
+            .get("event_id")
+            .and_then(|id| id.as_str())
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| anyhow!("quarantine line {} has no usable event_id", index + 1))?;
+        if value.get("finding").is_none() {
+            anyhow::bail!("quarantine line {} has no finding payload", index + 1);
+        }
+        seen.insert(event_id.to_string());
+    }
+    Ok(seen)
+}
+
+/// Dead-letter the named findings. The file is read through the same validated
+/// directory descriptor that appends to it, under the authoritative quarantine
+/// cap. A failure to establish the deduplication state is reported as
+/// `dedupe_unavailable` and preserves every caller-owned source record.
+fn quarantine_records(
+    cfg: &Bridge,
+    rejected: &[RejectedRecord],
+    c: &Counters,
+) -> QuarantineOutcome {
     let path = quarantine_path(cfg);
     let mut q = match Quarantine::open(&path) {
         Ok(q) => q,
         Err(e) => {
             log::error!(
-                "bridge: cannot open dead-letter file {} ({e}); {} refused finding(s) are LOST",
+                "bridge: cannot open dead-letter file {} ({e}); deduplication state is UNKNOWN, \
+                 so {} refused finding(s) are retained in the spool and were not counted LOST",
                 path.display(),
                 rejected.len()
             );
-            c.dropped
-                .fetch_add(rejected.len() as u64, Ordering::Relaxed);
-            return 0;
+            return QuarantineOutcome {
+                dedupe_unavailable: true,
+                ..QuarantineOutcome::default()
+            };
         }
     };
     // A failed spool rewrite keeps the named rows in the spool, so the same
@@ -688,19 +748,43 @@ fn quarantine_records(cfg: &Bridge, rejected: &[RejectedRecord], c: &Counters) -
     // failed: persist the first row per event ID only. An ID is marked seen
     // ONLY after a successful write; a full file or an I/O error leaves it
     // eligible for the next attempt, so dedupe can never turn into silent loss.
-    let mut seen: std::collections::HashSet<String> = std::fs::read(&path)
-        .map(|bytes| {
-            String::from_utf8_lossy(&bytes)
-                .lines()
-                .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
-                .filter_map(|v| {
-                    v.get("event_id")
-                        .and_then(|id| id.as_str())
-                        .map(str::to_string)
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let seen_text = match crate::secure_fs::read_bounded_text_in(
+        &q.dir,
+        &path,
+        crate::secure_fs::TrustPolicy::quarantine(),
+        QUARANTINE_MAX_BYTES,
+    ) {
+        Ok((text, _)) => text,
+        Err(e) => {
+            log::error!(
+                "bridge: cannot read the existing dead-letter file {} ({e:#}); deduplication \
+                 state is UNKNOWN, so {} refused finding(s) are retained in the spool and were \
+                 not counted LOST",
+                path.display(),
+                rejected.len()
+            );
+            return QuarantineOutcome {
+                dedupe_unavailable: true,
+                ..QuarantineOutcome::default()
+            };
+        }
+    };
+    let mut seen = match quarantine_event_ids(&seen_text) {
+        Ok(seen) => seen,
+        Err(e) => {
+            log::error!(
+                "bridge: existing dead-letter file {} is not safe to deduplicate against \
+                 ({e:#}); {} refused finding(s) are retained in the spool and were not counted \
+                 LOST. An operator must inspect the quarantine file before it can be extended.",
+                path.display(),
+                rejected.len()
+            );
+            return QuarantineOutcome {
+                dedupe_unavailable: true,
+                ..QuarantineOutcome::default()
+            };
+        }
+    };
     let now = now_secs();
     let mut written = 0;
     let mut duplicate = 0;
@@ -737,7 +821,11 @@ fn quarantine_records(cfg: &Bridge, rejected: &[RejectedRecord], c: &Counters) -
     }
     // Duplicates are already in the dead-letter file, so they are accounted
     // for (not lost) but must not inflate `quarantined` a second time.
-    written + duplicate
+    QuarantineOutcome {
+        resolved: written + duplicate,
+        lost,
+        dedupe_unavailable: false,
+    }
 }
 
 /// Operator replay, after the Sentinel contract has been fixed. Reads each
@@ -757,10 +845,72 @@ fn quarantine_records(cfg: &Bridge, rejected: &[RejectedRecord], c: &Counters) -
 /// could not be appended to the spool, the source is deliberately left in
 /// place for another attempt. This is still an operator-run, report-only
 /// replay: nothing here changes a service or a policy.
+#[derive(Debug)]
+pub struct ReplayOutcome {
+    /// Records durably appended to the spool and synced.
+    pub replayed: usize,
+    /// Valid records that were not queued when replay stopped early. The source
+    /// is not archived in that case, so this is "still available", not "lost".
+    pub pending: usize,
+    /// The archive rename and parent-directory sync both completed.
+    pub archive_durable: bool,
+}
+
+/// Parse and validate every record before anything is queued or archived.
+/// Invalid JSON, a missing finding, a missing/empty event ID, a duplicate event
+/// ID and a torn final line are all errors. A single bad row is never "skipped"
+/// while the only copy of the good rows is renamed out of the way.
+fn replay_records(text: &str) -> anyhow::Result<Vec<Record>> {
+    if text.is_empty() {
+        return Ok(Vec::new());
+    }
+    if !text.ends_with('\n') {
+        anyhow::bail!(
+            "dead-letter file ends with a partial record (no terminating newline); \
+             the source was preserved"
+        );
+    }
+    let mut ids = std::collections::HashSet::new();
+    let mut records = Vec::new();
+    for (index, line) in text.lines().enumerate() {
+        let number = index + 1;
+        if line.trim().is_empty() {
+            anyhow::bail!("dead-letter line {number} is blank; the source was preserved");
+        }
+        let parsed: serde_json::Value = serde_json::from_str(line)
+            .with_context(|| format!("dead-letter line {number} is not valid JSON"))?;
+        let event_id = parsed
+            .get("event_id")
+            .and_then(|value| value.as_str())
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| anyhow!("dead-letter line {number} has no usable event_id"))?
+            .to_string();
+        if !ids.insert(event_id.clone()) {
+            anyhow::bail!(
+                "dead-letter line {number} repeats event_id {event_id}; refusing to replay a \
+                 shared identity"
+            );
+        }
+        let finding = parsed
+            .get("finding")
+            .ok_or_else(|| anyhow!("dead-letter line {number} has no finding payload"))?;
+        if !finding.is_object() {
+            anyhow::bail!(
+                "dead-letter line {number} finding is not a JSON object; it is not a replayed \
+                 envelope"
+            );
+        }
+        let body = serde_json::to_vec(finding)
+            .with_context(|| format!("serialising dead-letter line {number}"))?;
+        records.push(Record { event_id, body });
+    }
+    Ok(records)
+}
+
 pub fn replay_quarantine(
     spool_path: &Path,
     quarantine_path: &Path,
-) -> anyhow::Result<(usize, usize)> {
+) -> anyhow::Result<ReplayOutcome> {
     // Open the replay source once through a held directory descriptor. The
     // same descriptor performs the archive rename, so a symlink swapped into
     // the parent between read and archive cannot redirect either operation.
@@ -768,62 +918,44 @@ pub fn replay_quarantine(
         quarantine_path,
         crate::secure_fs::TrustPolicy::quarantine(),
     )?;
-    let mut source = crate::secure_fs::open_trusted_read_in(
+    // The replay cap is the SAME constant as the append cap. A file that grew
+    // past it is rejected before any large allocation; the reader itself also
+    // refuses to consume more than cap+1, and the post-read stat rejects growth
+    // or truncation observed while reading.
+    let (text, _) = crate::secure_fs::read_bounded_text_in(
         &qdir,
         quarantine_path,
         crate::secure_fs::TrustPolicy::quarantine(),
+        QUARANTINE_MAX_BYTES,
     )
     .with_context(|| format!("reading {}", quarantine_path.display()))?;
-    let mut text = String::new();
-    source
-        .read_to_string(&mut text)
-        .with_context(|| format!("reading {}", quarantine_path.display()))?;
 
-    let mut spool = Spool::open(spool_path, REPLAY_SPOOL_CAP)?;
-    let mut replayed = 0;
-    let mut skipped = 0;
-    let mut queue_failures = 0;
-    for line in text.lines() {
-        let parsed: serde_json::Value = match serde_json::from_str(line) {
-            Ok(v) => v,
-            Err(_) => {
-                skipped += 1;
-                continue;
+    // Validation is complete before the first spool append. No malformed row
+    // can be silently discarded by archiving the file that held it.
+    let records = replay_records(&text)
+        .with_context(|| format!("validating dead-letter {}", quarantine_path.display()))?;
+    let total = records.len();
+    let mut replayed = 0usize;
+    if total > 0 {
+        let mut spool = Spool::open(spool_path, REPLAY_SPOOL_CAP)?;
+        for record in records {
+            if let Err(e) = spool.append(record) {
+                anyhow::bail!(
+                    "replay queued {replayed} of {total} finding(s), then the spool append failed \
+                     ({e:?}); {} record(s) still exist only in the dead-letter source, which was \
+                     NOT archived. Fix the spool and retry. Already-queued rows may be submitted \
+                     again; their original event IDs are preserved for receiver deduplication.",
+                    total - replayed
+                );
             }
-        };
-        let Some(finding) = parsed.get("finding") else {
-            skipped += 1;
-            continue;
-        };
-        let body = match serde_json::to_vec(finding) {
-            Ok(b) => b,
-            Err(_) => {
-                skipped += 1;
-                continue;
-            }
-        };
-        let event_id = parsed
-            .get("event_id")
-            .and_then(|v| v.as_str())
-            .unwrap_or("quarantine-replay")
-            .to_string();
-        match spool.append(Record { event_id, body }) {
-            Ok(()) => replayed += 1,
-            Err(e) => {
-                log::warn!("replay: could not queue a finding ({e:?}); the dead-letter file is NOT archived");
-                skipped += 1;
-                queue_failures += 1;
-            }
+            replayed += 1;
         }
-    }
-    spool.sync()?;
-    if queue_failures > 0 {
-        anyhow::bail!(
-            "{queue_failures} dead-lettered finding(s) could not be queued for replay; \
-             {} were replayed but {} remain available for a retry",
-            replayed,
-            skipped
-        );
+        if let Err(e) = spool.sync() {
+            anyhow::bail!(
+                "replay appended {replayed} finding(s) but the spool sync failed ({e:?}); the \
+                 dead-letter source was NOT archived and spool durability is UNCONFIRMED"
+            );
+        }
     }
 
     let source_name = quarantine_path
@@ -831,18 +963,31 @@ pub fn replay_quarantine(
         .and_then(|n| n.to_str())
         .ok_or_else(|| anyhow!("quarantine path has no UTF-8 final component"))?;
     let archived = format!("{source_name}.replayed.{}", now_secs());
-    crate::secure_fs::rename_no_replace_in_dir(&qdir, source_name, &archived)?;
+    crate::secure_fs::rename_no_replace_in_dir(&qdir, source_name, &archived).with_context(
+        || {
+            format!(
+                "replay queued {replayed} finding(s) but the archive rename failed; the source is \
+             preserved, so a retry may submit those rows again (stable event IDs make that \
+             at-least-once, not exactly-once)"
+            )
+        },
+    )?;
     crate::secure_fs::sync_directory(&qdir).with_context(|| {
         format!(
             "archive rename of {source_name} published but directory sync failed; \
              durability is UNCONFIRMED and replay must not be assumed complete"
         )
     })?;
-    Ok((replayed, skipped))
+    Ok(ReplayOutcome {
+        replayed,
+        pending: 0,
+        archive_durable: true,
+    })
 }
 
 /// Matches config.rs::default_spool_max_bytes (64 MiB). A replay that finds the
-/// spool full must report a skip rather than grow the file past its cap.
+/// spool full reports the pending rows rather than growing the file past its
+/// cap.
 const REPLAY_SPOOL_CAP: u64 = 64 * 1024 * 1024;
 
 /// The queue, the sender thread and the spool. Owned by `main`, so the event
@@ -1214,8 +1359,23 @@ fn isolate_batch(
     spooled_n: usize,
 ) -> (Vec<Record>, usize) {
     let bad: Vec<usize> = rejected.iter().map(|r| r.index).collect();
-    let written = quarantine_records(cfg, rejected, c);
+    let outcome = quarantine_records(cfg, rejected, c);
     c.isolated.fetch_add(1, Ordering::Relaxed);
+    if outcome.dedupe_unavailable {
+        // The dead-letter file could not be trusted, so nothing was appended.
+        // Keep every named row exactly where it already is: the spooled rows
+        // stay on disk and the channel-only rows are handed back so the caller
+        // can spool them. This is deliberately a retry loop, not a disappearance.
+        log::error!(
+            "bridge: {detail}; {} named finding(s) were NOT dead-lettered because the existing \
+             quarantine state is UNKNOWN. All {} batch row(s) are retained for a later attempt; \
+             nothing is counted LOST.",
+            rejected.len(),
+            batch.len()
+        );
+        return (batch.to_vec(), spooled_n);
+    }
+    let written = outcome.resolved;
 
     // Duplicate named indices are harmless to the survivor filter but would
     // overstate a length-based removal count. Normalise once at the boundary.
@@ -1340,16 +1500,43 @@ fn worker(
                                     reason: e.clone(),
                                 })
                                 .collect();
-                            let written = quarantine_records(cfg, &refused, &c);
+                            let outcome = quarantine_records(cfg, &refused, &c);
                             c.permanent.fetch_add(n as u64, Ordering::Relaxed);
-                            log::error!(
-                                "bridge: Sentinel REFUSED {} finding(s) starting at {} ({e}). Not \
-                                 retried: {written} dead-lettered to {} for operator review. This \
-                                 is a Warden/Sentinel contract mismatch to fix, not a network fault.",
-                                n,
-                                batch[0].event_id,
-                                quarantine_path(cfg).display()
-                            );
+                            if outcome.dedupe_unavailable {
+                                // No dead-letter write happened. Preserve the
+                                // in-memory rows durably instead of dropping
+                                // them; an operator can resolve the quarantine
+                                // file before the next drain.
+                                log::error!(
+                                    "bridge: Sentinel REFUSED {} finding(s) starting at {} ({e}), \
+                                     but the quarantine state is UNKNOWN so nothing was \
+                                     dead-lettered. All {} row(s) are being retained in the spool, \
+                                     not counted LOST. This is a Warden/Sentinel contract mismatch \
+                                     to fix, not a network fault.",
+                                    n,
+                                    batch[0].event_id,
+                                    n
+                                );
+                                for rec in batch {
+                                    spool_one(&spool, &c, rec);
+                                }
+                                c.transient.fetch_add(1, Ordering::Relaxed);
+                                retry_at = Instant::now() + backoff;
+                                backoff = (backoff * 2).min(max);
+                                state = State::Backoff;
+                            } else {
+                                log::error!(
+                                    "bridge: Sentinel REFUSED {} finding(s) starting at {} ({e}). Not \
+                                     retried: {} dead-lettered to {} for operator review, {} \
+                                     LOST (cap or write failure). This is a Warden/Sentinel \
+                                     contract mismatch to fix, not a network fault.",
+                                    n,
+                                    batch[0].event_id,
+                                    outcome.resolved,
+                                    quarantine_path(cfg).display(),
+                                    outcome.lost
+                                );
+                            }
                         }
                         Outcome::Isolated { rejected, detail } => {
                             let (survivors, _) =
@@ -1481,17 +1668,41 @@ fn worker(
                                         reason: e.clone(),
                                     })
                                     .collect();
-                                let written = quarantine_records(cfg, &refused, &c);
-                                lock(&spool).pop_delivered_n(spooled_n);
+                                let outcome = quarantine_records(cfg, &refused, &c);
                                 c.permanent.fetch_add(n, Ordering::Relaxed);
                                 c.replay_failed
                                     .fetch_add(spooled_n as u64, Ordering::Relaxed);
+                                if outcome.dedupe_unavailable {
+                                    // The spooled rows stay on disk. Only the
+                                    // channel-only tail has to be written back.
+                                    log::error!(
+                                        "bridge: a batch of {n} finding(s) starting at {} was \
+                                         REFUSED ({e}), but the quarantine state is UNKNOWN so \
+                                         nothing was dead-lettered. The {spooled_n} spooled \
+                                         row(s) stay on disk and the remaining {} channel row(s) \
+                                         are being spooled; nothing is counted LOST.",
+                                        batch[0].event_id,
+                                        n.saturating_sub(spooled_n as u64)
+                                    );
+                                    for rec in batch.drain(spooled_n..) {
+                                        spool_one(&spool, &c, rec);
+                                    }
+                                    refresh_gauges(&c, &lock(&spool));
+                                    retry_at = Instant::now() + backoff;
+                                    backoff = (backoff * 2).min(max);
+                                    state = State::Backoff;
+                                    continue;
+                                }
+                                lock(&spool).pop_delivered_n(spooled_n);
                                 log::error!(
                                     "bridge: a batch of {n} finding(s) starting at {} was REFUSED \
-                                     ({e}); {written} dead-lettered to {} for operator review. Not \
-                                     retried: replaying a refused request cannot succeed.",
+                                     ({e}); {} dead-lettered to {} for operator review, {} LOST \
+                                     (cap or write failure). Not retried: replaying a refused \
+                                     request cannot succeed.",
                                     batch[0].event_id,
-                                    quarantine_path(cfg).display()
+                                    outcome.resolved,
+                                    quarantine_path(cfg).display(),
+                                    outcome.lost
                                 );
                                 if let Err(e) = lock(&spool).compact() {
                                     log::warn!("bridge: spool compaction failed ({e})");
@@ -2929,6 +3140,177 @@ mod tests {
     }
 
     // ---------------------------------------------------------------------
+    // Quarantine deduplication: the existing file is an integrity input. If it
+    // cannot be trusted, no row may be appended and no caller-owned row may be
+    // counted LOST. Each test observes the file, the counters and the returned
+    // outcome together, because any one alone would hide a silent loss.
+    // ---------------------------------------------------------------------
+
+    fn one_rejected(id: &str) -> RejectedRecord {
+        RejectedRecord {
+            index: 0,
+            event_id: id.to_string(),
+            body: serde_json::to_vec(&serde_json::json!({
+                "source": "warden",
+                "event_id": id,
+                "event_type": "endpoint:access_denied",
+            }))
+            .unwrap(),
+            reason: "contract".to_string(),
+        }
+    }
+
+    fn assert_dedupe_unavailable(outcome: &QuarantineOutcome) {
+        assert!(outcome.dedupe_unavailable, "{outcome:?}");
+        assert_eq!(outcome.resolved, 0, "{outcome:?}");
+        assert_eq!(outcome.lost, 0, "{outcome:?}");
+    }
+
+    #[test]
+    fn quarantine_dedupe_read_failure_preserves_the_file_and_counts_no_loss() {
+        let dir = temp_dir("quarantine-read-error");
+        let cfg = cfg_for("http://127.0.0.1:9/api/", &dir);
+        let path = quarantine_path(&cfg);
+        std::fs::write(&path, format!("{}\n", replay_line("already"))).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let c = Counters::default();
+
+        crate::secure_fs::set_test_read_fault(Some(libc::EIO), None);
+        let outcome = quarantine_records(&cfg, &[one_rejected("new")], &c);
+        crate::secure_fs::set_test_read_fault(None, None);
+
+        assert_dedupe_unavailable(&outcome);
+        assert_eq!(std::fs::read(&path).unwrap(), before, "no append happened");
+        assert_eq!(c.dropped.load(Ordering::Relaxed), 0);
+        assert_eq!(c.quarantined.load(Ordering::Relaxed), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn quarantine_dedupe_partial_read_failure_is_unavailable() {
+        let dir = temp_dir("quarantine-partial-read");
+        let cfg = cfg_for("http://127.0.0.1:9/api/", &dir);
+        let path = quarantine_path(&cfg);
+        std::fs::write(&path, format!("{}\n", replay_line("already"))).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let c = Counters::default();
+
+        crate::secure_fs::set_test_read_fault(None, Some(4));
+        let outcome = quarantine_records(&cfg, &[one_rejected("new")], &c);
+        crate::secure_fs::set_test_read_fault(None, None);
+
+        assert_dedupe_unavailable(&outcome);
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert_eq!(c.dropped.load(Ordering::Relaxed), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn quarantine_dedupe_rejects_malformed_existing_records_without_appending() {
+        let dir = temp_dir("quarantine-malformed");
+        let cfg = cfg_for("http://127.0.0.1:9/api/", &dir);
+        let path = quarantine_path(&cfg);
+        std::fs::write(&path, format!("{}\nnot json\n", replay_line("already"))).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let c = Counters::default();
+
+        let outcome = quarantine_records(&cfg, &[one_rejected("new")], &c);
+
+        assert_dedupe_unavailable(&outcome);
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert_eq!(c.dropped.load(Ordering::Relaxed), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn quarantine_dedupe_rejects_a_torn_existing_record() {
+        let dir = temp_dir("quarantine-torn");
+        let cfg = cfg_for("http://127.0.0.1:9/api/", &dir);
+        let path = quarantine_path(&cfg);
+        let whole = replay_line("torn");
+        std::fs::write(&path, &whole[..whole.len() - 6]).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let c = Counters::default();
+
+        let outcome = quarantine_records(&cfg, &[one_rejected("new")], &c);
+
+        assert_dedupe_unavailable(&outcome);
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert_eq!(c.dropped.load(Ordering::Relaxed), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn quarantine_dedupe_rejects_an_existing_file_above_the_cap() {
+        let dir = temp_dir("quarantine-oversized");
+        let cfg = cfg_for("http://127.0.0.1:9/api/", &dir);
+        let path = quarantine_path(&cfg);
+        std::fs::write(&path, vec![b'x'; QUARANTINE_MAX_BYTES as usize + 1]).unwrap();
+        let before_len = std::fs::metadata(&path).unwrap().len();
+        let c = Counters::default();
+
+        let outcome = quarantine_records(&cfg, &[one_rejected("new")], &c);
+
+        assert_dedupe_unavailable(&outcome);
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), before_len);
+        assert_eq!(c.dropped.load(Ordering::Relaxed), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn quarantine_dedupe_never_follows_a_symlinked_file() {
+        let dir = temp_dir("quarantine-symlink");
+        let cfg = cfg_for("http://127.0.0.1:9/api/", &dir);
+        let path = quarantine_path(&cfg);
+        let target = dir.join("outside.jsonl");
+        std::fs::write(&target, format!("{}\n", replay_line("outside"))).unwrap();
+        let before = std::fs::read(&target).unwrap();
+        symlink(&target, &path).unwrap();
+        let c = Counters::default();
+
+        let outcome = quarantine_records(&cfg, &[one_rejected("new")], &c);
+
+        assert_dedupe_unavailable(&outcome);
+        assert_eq!(
+            std::fs::read(&target).unwrap(),
+            before,
+            "the symlink target must not receive an append"
+        );
+        assert_eq!(c.dropped.load(Ordering::Relaxed), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn isolate_batch_dedupe_unavailable_retains_every_row() {
+        let c = Counters::default();
+        let (dir, cfg, spool, batch) = f04_setup("dedupe-unavailable", &["e0", "e1"], &["c0"], &c);
+        let path = quarantine_path(&cfg);
+        std::fs::write(&path, "not json\n").unwrap();
+        let rejected = f04_rejections(&batch, &[0]);
+
+        let (survivors, remaining) =
+            isolate_batch(&cfg, &c, &spool, &batch, &rejected, "dedupe unavailable", 2);
+
+        assert_eq!(
+            remaining, 2,
+            "both spooled rows are still on disk, so the caller must not skip either"
+        );
+        assert_eq!(
+            survivors
+                .iter()
+                .map(|r| r.event_id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["e0", "e1", "c0"]
+        );
+        assert_eq!(f04_queue_ids(&spool), vec!["e0", "e1"]);
+        assert_eq!(f04_durable_ids(&cfg.spool_path), vec!["e0", "e1"]);
+        assert_eq!(c.dropped.load(Ordering::Relaxed), 0);
+        assert_eq!(c.quarantined.load(Ordering::Relaxed), 0);
+        assert_eq!(c.isolated.load(Ordering::Relaxed), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ---------------------------------------------------------------------
     // F04 deterministic fault-injection matrix (T01–T15).
     //
     // Faults are injected into the spool rewrite's storage boundary, per Spool
@@ -3524,24 +3906,28 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    fn replay_line(id: &str) -> String {
+        serde_json::json!({
+            "quarantined_at": 1, "event_id": id, "index": 0,
+            "reason": "x", "finding": {
+                "source": "warden", "event_id": id,
+                "event_type": "endpoint:access_denied", "detail": {"reason": "x"}
+            },
+        })
+        .to_string()
+    }
+
     #[test]
     fn replay_moves_dead_letters_back_to_the_spool_and_archives_the_file() {
         let dir = temp_dir("replay");
         let spool_path = dir.join("bridge_spool.jsonl");
         let dead = dir.join("bridge_quarantine.jsonl");
-        let envelope = serde_json::json!({
-            "source": "warden", "event_id": "replay-me",
-            "event_type": "endpoint:access_denied", "detail": {"reason": "x"}
-        });
-        let line = serde_json::json!({
-            "quarantined_at": 1, "event_id": "replay-me", "index": 0,
-            "reason": "x", "finding": envelope,
-        })
-        .to_string();
-        std::fs::write(&dead, format!("{line}\nnot json\n")).unwrap();
+        std::fs::write(&dead, format!("{}\n", replay_line("replay-me"))).unwrap();
 
-        let (replayed, skipped) = replay_quarantine(&spool_path, &dead).unwrap();
-        assert_eq!((replayed, skipped), (1, 1));
+        let outcome = replay_quarantine(&spool_path, &dead).unwrap();
+        assert_eq!(outcome.replayed, 1);
+        assert_eq!(outcome.pending, 0);
+        assert!(outcome.archive_durable);
         let spooled = std::fs::read_to_string(&spool_path).unwrap();
         let v: serde_json::Value = serde_json::from_str(spooled.trim()).unwrap();
         assert_eq!(v["event_id"], "replay-me");
@@ -3555,6 +3941,153 @@ mod tests {
                 .filter_map(|e| e.ok())
                 .any(|e| e.file_name().to_string_lossy().contains(".replayed.")),
             "archive kept for audit"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn replay_rejects_malformed_records_without_archiving_or_queueing() {
+        let dir = temp_dir("replay-malformed");
+        let spool_path = dir.join("bridge_spool.jsonl");
+        let dead = dir.join("bridge_quarantine.jsonl");
+        std::fs::write(&dead, format!("{}\nnot json\n", replay_line("replay-me"))).unwrap();
+        let before = std::fs::read(&dead).unwrap();
+
+        let err = replay_quarantine(&spool_path, &dead).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("not valid JSON"),
+            "the invalid record must be named: {err:#}"
+        );
+        assert_eq!(std::fs::read(&dead).unwrap(), before);
+        assert!(
+            !spool_path.exists(),
+            "a source that failed validation must not queue any row"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn replay_rejects_a_torn_final_record_and_preserves_the_source() {
+        let dir = temp_dir("replay-torn");
+        let spool_path = dir.join("bridge_spool.jsonl");
+        let dead = dir.join("bridge_quarantine.jsonl");
+        let whole = replay_line("torn");
+        std::fs::write(&dead, &whole[..whole.len() - 8]).unwrap();
+        let before = std::fs::read(&dead).unwrap();
+
+        let err = replay_quarantine(&spool_path, &dead).unwrap_err();
+        assert!(format!("{err:#}").contains("partial record"), "{err:#}");
+        assert_eq!(std::fs::read(&dead).unwrap(), before);
+        assert!(!spool_path.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn replay_never_substitutes_a_shared_event_id() {
+        let dir = temp_dir("replay-id");
+        let spool_path = dir.join("bridge_spool.jsonl");
+        let dead = dir.join("bridge_quarantine.jsonl");
+        let line = serde_json::json!({
+            "quarantined_at": 1, "index": 0, "reason": "x",
+            "finding": {"source": "warden", "event_type": "endpoint:access_denied"},
+        })
+        .to_string();
+        std::fs::write(&dead, format!("{line}\n")).unwrap();
+        let before = std::fs::read(&dead).unwrap();
+
+        let err = replay_quarantine(&spool_path, &dead).unwrap_err();
+        assert!(format!("{err:#}").contains("event_id"), "{err:#}");
+        assert!(!format!("{err:#}").contains("quarantine-replay"));
+        assert_eq!(std::fs::read(&dead).unwrap(), before);
+        assert!(!spool_path.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn replay_rejects_duplicate_event_ids_before_queueing() {
+        let dir = temp_dir("replay-duplicate-id");
+        let spool_path = dir.join("bridge_spool.jsonl");
+        let dead = dir.join("bridge_quarantine.jsonl");
+        std::fs::write(
+            &dead,
+            format!("{}\n{}\n", replay_line("same"), replay_line("same")),
+        )
+        .unwrap();
+        let before = std::fs::read(&dead).unwrap();
+
+        let err = replay_quarantine(&spool_path, &dead).unwrap_err();
+        assert!(format!("{err:#}").contains("repeats event_id"), "{err:#}");
+        assert_eq!(std::fs::read(&dead).unwrap(), before);
+        assert!(!spool_path.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn replay_spool_open_failure_preserves_the_dead_letter_source() {
+        let dir = temp_dir("replay-spool-failure");
+        let spool_path = dir.join("bridge_spool.jsonl");
+        let dead = dir.join("bridge_quarantine.jsonl");
+        std::fs::write(&dead, format!("{}\n", replay_line("keep-me"))).unwrap();
+        let before = std::fs::read(&dead).unwrap();
+        // A symlinked spool is refused by the trusted open. Validation of the
+        // dead-letter file has already succeeded, so this proves the source is
+        // preserved when the *destination* is untrustworthy.
+        let outside = dir.join("outside.jsonl");
+        std::fs::write(&outside, b"untouched").unwrap();
+        symlink(&outside, &spool_path).unwrap();
+
+        let err = replay_quarantine(&spool_path, &dead).unwrap_err();
+
+        assert!(
+            format!("{err:#}").contains("spool"),
+            "the destination failure is named: {err:#}"
+        );
+        assert_eq!(std::fs::read(&dead).unwrap(), before);
+        assert_eq!(std::fs::read(&outside).unwrap(), b"untouched");
+        assert!(
+            dead.exists(),
+            "the source must not be archived when the spool cannot be opened"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn replay_rejects_a_file_above_the_authoritative_cap_without_allocating_it() {
+        let dir = temp_dir("replay-oversized");
+        let spool_path = dir.join("bridge_spool.jsonl");
+        let dead = dir.join("bridge_quarantine.jsonl");
+        std::fs::write(&dead, vec![b'x'; QUARANTINE_MAX_BYTES as usize + 1]).unwrap();
+        let before_len = std::fs::metadata(&dead).unwrap().len();
+
+        let err = replay_quarantine(&spool_path, &dead).unwrap_err();
+        assert!(format!("{err:#}").contains("exceeds"), "{err:#}");
+        assert_eq!(std::fs::metadata(&dead).unwrap().len(), before_len);
+        assert!(!spool_path.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn replay_detects_growth_between_read_and_restat() {
+        let dir = temp_dir("replay-growth");
+        let dead = dir.join("bridge_quarantine.jsonl");
+        std::fs::write(&dead, format!("{}\n", replay_line("grow"))).unwrap();
+        let qdir = crate::secure_fs::ensure_secure_parent_dir(
+            &dead,
+            crate::secure_fs::TrustPolicy::quarantine(),
+        )
+        .unwrap();
+        crate::secure_fs::set_test_read_growth(Some(4));
+        let err = crate::secure_fs::read_bounded_text_in(
+            &qdir,
+            &dead,
+            crate::secure_fs::TrustPolicy::quarantine(),
+            QUARANTINE_MAX_BYTES,
+        )
+        .unwrap_err();
+        crate::secure_fs::set_test_read_growth(None);
+        assert!(
+            format!("{err:#}").contains("changed while it was being read"),
+            "{err:#}"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

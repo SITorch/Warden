@@ -1,0 +1,84 @@
+warning: unused config key `net.timeout` in `/home/anonymous/.cargo/config.toml`
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on artifact directory
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.27s
+     Running unittests src/main.rs (/home/anonymous/.cache/warden-post-pr24-target/debug/deps/warden-a9b840875448bf36)
+
+running 72 tests
+test config::tests::a_burst_rule_with_no_window_is_refused ... ok
+test config::tests::a_cleartext_uplink_to_a_routable_address_is_refused_unless_attested ... ok
+test config::tests::a_disabled_burst_rule_may_keep_a_zero_window ... ok
+test config::tests::a_deploy_shaped_file_with_bridge_appended_last_is_fully_read ... ok
+test config::tests::a_guarded_file_saying_root_is_its_authorised_uid_is_accepted ... ok
+test config::tests::a_guarded_file_parses_and_its_deny_mask_defaults_to_read_write ... ok
+test config::tests::a_guarded_file_whose_uid_contradicts_allow_root_is_refused ... ok
+test config::tests::a_key_inside_a_guard_entry_carries_which_entry_it_was ... ok
+test config::tests::a_key_written_under_the_wrong_section_is_named_with_that_section ... ok
+test config::tests::a_legitimate_atomic_reload_remains_loadable ... ok
+test config::tests::a_misspelled_leaf_key_is_named_exactly ... ok
+test config::tests::a_misspelled_section_is_reported_as_a_whole_unread_section ... ok
+test config::tests::a_name_that_answers_inside_a_trusted_range_is_reported_not_refused ... ok
+test config::tests::a_name_that_resolves_to_a_public_address_is_refused_before_it_sends ... ok
+test config::tests::a_parse_error_reports_its_location_without_quoting_the_secret_line ... ok
+test config::tests::a_protect_target_parses_and_is_optional_field_by_field ... ok
+test config::tests::a_real_volume_policy_round_trips_through_the_schema ... ok
+test config::tests::a_ring_the_kernel_would_silently_resize_is_refused ... ok
+test config::tests::a_staging_prefix_that_cannot_match_anything_is_refused ... ok
+test config::tests::a_type_error_does_not_quote_the_rejected_value ... ok
+test config::tests::an_empty_config_and_a_default_one_have_nothing_to_report ... ok
+test config::tests::an_empty_or_blank_protect_target_is_refused ... ok
+test config::tests::an_enabled_snapshot_that_starves_or_says_nothing_is_refused ... ok
+test config::tests::an_enabled_volume_section_that_could_only_ever_report_nothing_is_refused ... ok
+test config::tests::an_ip_literal_uplink_costs_no_dns_lookup_at_all ... ok
+test config::tests::an_unread_key_is_reported_without_stopping_the_agent ... ok
+test config::tests::an_unreadable_deny_list_never_widens_past_the_three_kernel_intents ... ok
+test config::tests::an_unresolvable_name_warns_and_the_host_still_starts ... ok
+test config::tests::bridge_values_that_can_only_fail_are_refused ... ok
+test config::tests::config_load_refuses_a_symlinked_parent_directory ... ok
+test config::tests::config_load_rejects_a_final_component_symlink ... ok
+test config::tests::config_load_rejects_group_writable_policy ... ok
+test config::tests::credential_detection_and_sensitive_files_default_to_safe_report_only_values ... ok
+test config::tests::deny_mask_can_express_all_three_intents ... ok
+test config::tests::deny_mask_honours_explicit_intents_and_allow_root ... ok
+test config::tests::enforce_defaults_to_shadow_with_no_guarded_files ... ok
+test config::tests::every_uplink_shape_is_classified_as_the_address_it_really_is ... ok
+test config::tests::integrity_observation_names_a_loose_mode_without_copying_config_content ... ok
+test config::tests::integrity_observation_names_a_missing_parent_without_guessing_a_symlink ... ok
+test config::tests::integrity_observation_refuses_a_final_component_symlink ... ok
+test config::tests::integrity_observation_reports_an_unclassified_parent_failure ... ok
+test config::tests::omitting_the_protect_table_still_protects_self ... ok
+test config::tests::one_public_answer_in_a_multi_record_name_refuses_the_uplink ... ok
+test config::tests::phase3_deny_destinations_default_empty_and_parse_without_changing_posture ... ok
+test config::tests::phase7_arming_without_enabling_is_rejected ... ok
+test config::tests::phase7_egress_defaults_are_fully_inert ... ok
+test config::tests::phase7_enabling_requires_an_isolated_cgroup_and_a_real_rule ... ok
+test config::tests::phase8_complete_mtls_config_is_accepted_and_the_line_stays_credential_free ... ok
+test config::tests::phase8_group_or_world_readable_agent_key_is_refused ... ok
+test config::tests::phase8_https_without_complete_mtls_material_is_refused ... ok
+test config::tests::phase8_mtls_material_over_cleartext_http_is_refused ... ok
+test config::tests::phase8_partial_mtls_material_is_never_a_silent_downgrade ... ok
+test config::tests::protect_selector_notices_are_typed_not_message_sniffed ... ok
+test config::tests::resource_budget_defaults_match_the_unit_and_drift_is_refused ... ok
+test config::tests::sensitive_files_require_an_absolute_path_and_a_real_intent ... ok
+test config::tests::a_loaded_config_always_passes_validation_and_keeps_the_shadow_default ... ok
+test config::tests::the_check_line_names_the_side_of_the_line_for_each_uplink ... ok
+test config::tests::shipped_sample_quiets_live_mount_noise_without_disarming_the_carveout ... ok
+test config::tests::the_enrichment_cache_window_is_bounded_or_disabled ... ok
+test config::tests::the_heartbeat_name_gets_the_same_gate_and_both_are_reported_in_order ... ok
+test config::tests::the_loader_exe_allowlist_is_optional_and_its_entries_must_be_paths ... ok
+test config::tests::the_privilege_exe_allowlist_is_optional_and_its_entries_must_be_paths ... ok
+test config::tests::the_pull_path_is_off_until_an_operator_turns_it_on ... ok
+test config::tests::the_real_resolver_answers_a_literal_without_reaching_the_network ... ok
+test config::tests::the_ring_default_is_the_ring_baked_into_the_shipped_object ... ok
+test config::tests::the_runtime_defaults_reproduce_the_shipped_behaviour ... ok
+test config::tests::the_same_zeroes_are_accepted_while_the_sensor_is_off ... ok
+test config::tests::the_shipped_sample_config_leaves_nothing_unread ... ok
+test config::tests::the_staging_prefixes_default_and_the_allowlist_are_optional ... ok
+test config::tests::the_volume_counters_are_off_until_asked_for_and_default_to_a_quiet_cadence ... ok
+test config::tests::unknown_capability_names_are_refused_only_when_the_audit_is_enabled ... ok
+test config::tests::the_config_parser_surves_arbitrary_documents_and_only_refuses ... ok
+
+test result: ok. 72 passed; 0 failed; 0 ignored; 0 measured; 786 filtered out; finished in 0.27s
+
