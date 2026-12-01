@@ -39,6 +39,53 @@ WARDEN is designed around host-level visibility and detection. Its current sourc
 
 This is an overview, not a promise of complete coverage. Individual sensors have different validation levels and limitations. See the [detailed capability reference](README_TECHNICAL_REFERENCE.md#capability-status) and [security coverage documentation](docs/security/).
 
+
+<details>
+<summary><strong>Advanced: kernel sensor inventory and capability boundaries</strong></summary>
+
+The following inventory names the 32 programs in the embedded eBPF object. It is intentionally kept separate from the introductory overview; the linked [technical reference](README_TECHNICAL_REFERENCE.md#what-it-detects-today) explains their behavior and limitations in detail.
+
+| eBPF program | Output / finding |
+|---|---|
+| `tp/sched/sched_process_exec` | `endpoint:process_creation` |
+| `kprobe/security_task_kill` | `endpoint:self_tamper` |
+| `kprobe/security_ptrace_access_check` | `endpoint:self_tamper` |
+| `kprobe/security_socket_connect` | `endpoint:network_connect` |
+| `kprobe/security_socket_listen` | `endpoint:listen` |
+| `kprobe/__inet_stream_connect` | Feeds the connect-outcome pair; emits no record by itself |
+| `kretprobe/__inet_stream_connect` | Egress-verdict journal record; no `endpoint:*` finding |
+| `kprobe/inet_accept` | Feeds the accepted-flow pair; emits no record by itself |
+| `kretprobe/inet_accept` | Accepted-flow journal record; no `endpoint:*` finding |
+| `fexit/tcp_sendmsg` | Periodic network-volume journal record |
+| `fexit/tcp_cleanup_rbuf` | Periodic network-volume journal record |
+| `fexit/udp_sendmsg` | Periodic network-volume journal record |
+| `fexit/udp_recvmsg` | Periodic network-volume journal record |
+| `fexit/udpv6_sendmsg` | Periodic network-volume journal record |
+| `fexit/udpv6_recvmsg` | Periodic network-volume journal record |
+| `cgroup/connect4` | Optional egress gate; journal and kernel statistics, no `endpoint:*` finding |
+| `cgroup/connect6` | Optional egress gate; journal and kernel statistics, no `endpoint:*` finding |
+| `cgroup/sendmsg4` | Optional egress gate; journal and kernel statistics, no `endpoint:*` finding |
+| `cgroup/sendmsg6` | Optional egress gate; journal and kernel statistics, no `endpoint:*` finding |
+| `kprobe/commit_creds` | `endpoint:privilege_change` |
+| `tp/module/module_load` | `endpoint:module_load` |
+| `kprobe/security_bpf` | `endpoint:bpf_load` |
+| `kprobe/security_sb_mount` | `endpoint:mount` |
+| `kprobe/security_inode_create` | `endpoint:new_service` |
+| `kprobe/security_inode_rename` | `endpoint:file_tamper` |
+| `kprobe/security_inode_unlink` | `endpoint:file_tamper` |
+| `lsm/file_open` | `endpoint:access_denied` |
+| `lsm/file_permission` | `endpoint:access_denied` |
+| `lsm/mmap_file` | `endpoint:access_denied` |
+| `lsm/inode_unlink` | `endpoint:access_denied` |
+| `lsm/inode_rename` | `endpoint:access_denied` |
+| `lsm/inode_setattr` | `endpoint:access_denied` |
+
+**Important egress boundary:** WARDEN includes optional egress blocking hooks, but they are **disabled by default**. They attach only when `[egress] enabled = true` names an **isolated cgroup**. With `arm = false`, they operate in shadow mode and count what they would deny. Traffic is denied only when `arm = true` and an exact rule matches. Do not interpret the presence of these programs as an always-on network blocker.
+
+Not every sensor produces an `endpoint:*` finding: some feed paired sensors, and others produce journal or statistics output only. The detailed technical reference describes these distinctions and the validation boundaries.
+
+</details>
+
 ## How it is built
 
 - **Rust userspace agent** for event processing, enrichment, detection, configuration, and reporting.
