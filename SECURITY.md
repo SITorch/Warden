@@ -6,11 +6,13 @@ handled with coordinated disclosure.
 
 > **Release gate status (WARDEN-OSR-FINAL-03):** this policy designates GitHub
 > Private Vulnerability Reporting (PVR) as the intended private channel. On the
-> currently private `SITorch/Warden` repository the channel is
-> `NOT_CONFIGURED` and `NOT_TESTED`. Publication remains `BLOCKED` until a
-> repository administrator enables PVR on the actual repository, confirms that
-> a monitored account receives notifications, and completes one harmless
-> end-to-end test report. Creating or editing this file does not enable PVR.
+> public `SITorch/Warden` repository, the channel's current configuration and
+> end-to-end operation have not been independently verified by this document.
+> Its status therefore remains `NOT_VERIFIED` until a repository administrator
+> confirms that PVR is enabled, verifies notifications to a monitored account,
+> and completes one harmless end-to-end test report. Creating or editing this
+> file does not enable PVR. Repository publication itself is not blocked by this
+> policy statement.
 > No email address, PGP key, security team, bug bounty, response SLA, or
 > third-party reporting account has been invented.
 
@@ -21,9 +23,9 @@ checks here:
 
 | Check | Status | Evidence |
 |---|---|---|
-| PVR enabled on `SITorch/Warden` | `NOT_CONFIGURED` | Repository Security settings |
-| Notifications monitored by an existing maintainer account | `NOT_TESTED` | Maintainer confirmation |
-| Harmless end-to-end private report completed | `NOT_TESTED` | Maintainer confirmation |
+| PVR enabled on `SITorch/Warden` | `NOT_VERIFIED` | Must be confirmed in repository Security settings |
+| Notifications monitored by an existing maintainer account | `NOT_VERIFIED` | Maintainer confirmation |
+| Harmless end-to-end private report completed | `NOT_VERIFIED` | Maintainer confirmation |
 
 ## Supported versions
 
@@ -37,17 +39,17 @@ releases, there is no supported older line.
 
 ## Where to report (private channel)
 
-Use the hosting platform's **private vulnerability reporting** facility for this
-repository (on GitHub: the repository's *Security → Report a vulnerability*
-tab). That channel keeps the report between you and the maintainers and is the
-only accepted route for sensitive findings.
+Use GitHub's **private vulnerability reporting** facility for this repository
+(*Security → Report a vulnerability*) if it is available and confirmed enabled.
+Its availability and monitoring have not been verified here. If the private
+channel is unavailable, do not publish vulnerability details in an issue; use
+an already-established private maintainer contact, if one exists.
 
 - Do **not** open a public issue for a vulnerability.
 - Do **not** include real credentials, guarded-file contents, signed heartbeat
   URLs (`mac=` parameters), or production data in a report.
-- If the private channel is not available, treat that as a release blocker and
-  contact the maintainers through an already-established private channel; do
-  not publish the finding publicly.
+- If the private channel is not available, do not publish the finding publicly.
+  Contact the maintainers through an already-established private channel, if one exists.
 
 ## What a report should contain
 

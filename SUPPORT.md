@@ -15,15 +15,16 @@ There are no older public releases to support.
 
 ## Where to ask for help
 
-After a maintainer publishes the sanitized repository:
+The public repository is available at `https://github.com/SITorch/Warden`.
 
 - Use GitHub Issues for reproducible, non-security bugs and installation
   questions. Use the supplied issue templates and redact host details.
 - Use Discussions only if the maintainer enables them; no discussion forum is
   assumed by this candidate.
 - For suspected vulnerabilities, use the repository's private vulnerability
-  reporting channel **only if** the maintainer confirms it is enabled and
-  monitored. Until then, publication is blocked. See `SECURITY.md`.
+  reporting channel only after confirming it is enabled and monitored. Its
+  current configuration has not been verified here. Do not disclose sensitive
+  findings in public issues. See `SECURITY.md`.
 
 No support email, chat channel, commercial support desk, security team, or
 response-time commitment is claimed by this candidate.

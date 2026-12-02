@@ -1,12 +1,12 @@
-# WARDEN — Public Alpha Release Notes (candidate)
+# WARDEN — Public Alpha Release Notes
 
 These notes describe the OSR-FINAL-03 sanitized candidate, prepared from the
-FINAL-02 engineering baseline without changing code or dependencies. They are
-**release-note content, not a publication notice**: publication remains
-`RELEASE_BLOCKED` until the maintainer enables a real private vulnerability
-reporting channel, verifies notifications, runs hosted CI, and completes the
-external actions in `WARDEN_ALPHA_RELEASE_CHECKLIST.md` and the private
-maintainer handoff.
+FINAL-02 engineering baseline without changing code or dependencies. The
+`SITorch/Warden` repository is already public. This document does not claim that
+a GitHub Release or version tag has been published. The private vulnerability
+reporting channel's current configuration remains unverified; hosted CI and
+other release-qualification items must be assessed independently. See
+`WARDEN_ALPHA_RELEASE_CHECKLIST.md` and the known-limitations documentation.
 
 ## What WARDEN is
 
@@ -51,7 +51,8 @@ disposable VMs with verified recovery. `77` is `SKIP`, not a pass.
 ## Honest status
 
 - Local build/test/content readiness: `PASS`.
-- Public release: `RELEASE_BLOCKED`; nothing has been published.
+- Repository publication: `PUBLIC` — `https://github.com/SITorch/Warden`.
+- GitHub Release / version tag: `NOT_VERIFIED` by this release note; do not infer one from repository visibility.
 - Production: `NOT QUALIFIED` / `BLOCKED`.
 - Representative armed VM proofs on one Debian 13 kernel: `PASS` — one
   pre-opened-fd LSM case, armed egress TCP4/UDP4/TCP6 denial with non-match
@@ -59,8 +60,7 @@ disposable VMs with verified recovery. `77` is `SKIP`, not a pass.
   `NOT_RUN`.
 - Real SENTINEL delivery: `BLOCKED` / `NOT_RUN`.
 - Additional kernels and long-duration soak: `UNKNOWN`.
-- Private vulnerability reporting: `NOT_CONFIGURED` / `NOT_TESTED`;
-  `BLOCKED_EXTERNAL_MAINTAINER_ACTION`.
+- Private vulnerability reporting: `NOT_VERIFIED`; maintainer must confirm enablement, notification delivery, and a harmless end-to-end test.
 
 Read `WARDEN_FINAL_KNOWN_LIMITATIONS.md` before deploying. Only the narrow VM
 cases above are claimed; no host-wide containment, full-matrix denial,
@@ -68,7 +68,7 @@ production stability, real backend delivery or zero-risk claim is made.
 
 ## License and reporting
 
-WARDEN is GPL-2.0-only. Do not publish until a monitored private vulnerability
-reporting channel has been enabled on the actual repository and tested with a
-harmless report. No address, PGP key, team identity or third-party account is
-supplied by this candidate.
+WARDEN is GPL-2.0-only. The repository is public. Before inviting sensitive
+security reports, confirm that the private vulnerability reporting channel is
+enabled, monitored, and tested with a harmless report. No address, PGP key,
+team identity or third-party account is supplied by this document.
