@@ -1,3 +1,15 @@
+# Current publication-status addendum — 2026-12-02
+
+This addendum supersedes only the historical publication-state statements below; it does not rewrite the decision that was made on 2026-11-24.
+
+- Repository visibility: `PUBLIC` — `https://github.com/SITorch/Warden`.
+- The earlier statement that creation of the public repository was still pending is historical and no longer describes the current repository state.
+- This historical decision does not establish that a GitHub Release or version tag exists.
+- Private Vulnerability Reporting (PVR): `NOT_VERIFIED` in this addendum. Repository administrators must independently confirm enablement, monitored notifications, and a harmless end-to-end test. Do not claim that PVR is enabled based solely on repository visibility.
+- Production qualification remains `NOT QUALIFIED` / `BLOCKED` as described in the technical evidence and known limitations.
+
+---
+
 # WARDEN — FINAL-02 Public Release Decision
 
 **Public release: `RELEASE_BLOCKED`. Local content readiness: `PASS`.
