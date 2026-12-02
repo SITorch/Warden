@@ -464,7 +464,7 @@ fn the_volume_sensor_adds_programs_without_touching_the_record_abi() {
     let header = source("bpf/warden.h");
     assert_eq!(
         declared_usize(&header, "#define WARDEN_KIND_SLOTS", "bpf/warden.h"),
-        16,
+        20,
         "the per-sensor counter maps are sized by this; the volume stage adds no event kind"
     );
     assert!(
@@ -486,11 +486,12 @@ fn the_volume_sensor_adds_programs_without_touching_the_record_abi() {
     );
     assert_eq!(
         obj.programs.len(),
-        32,
-        "22 programs shipped before stage 16b, three fexit programs made it 25, stage 16f's \
-         datagram-ingress hook made 26, Phase 7's four optional cgroup egress hooks made 30, and \
-         this revision's two IPv6 datagram volume hooks make 32; a different count means a program \
-         was lost or added without the loader and the runbook changing with it"
+        42,
+        "the program count includes the original observation/volume set, Phase 7's four \
+         optional cgroup egress hooks, the two IPv6 datagram volume hooks, the fork/exit \
+         lifecycle hooks, the mprotect kprobe, and the security_mmap_file kprobe; a different \
+         count means a program was lost or added without the loader and the runbook changing \
+         with it"
     );
 }
 

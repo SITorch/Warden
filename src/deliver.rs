@@ -1868,6 +1868,7 @@ mod tests {
             tls_cert_file: None,
             tls_key_file: None,
             tls_sni: None,
+            signing_secret: None,
         }
     }
 

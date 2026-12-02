@@ -1205,3 +1205,18 @@ recompiled, and live SENTINEL platform delivery remains external and `BLOCKED`.
 The operator guide and final report in `docs/security/` carry the commands,
 measured values and residual limitations.
 
+
+
+### Extended Kernel Sensors (CO-RE)
+- `tp/sched/sched_process_fork` — real-time parent-to-child process lifecycle edge.
+- `tp/sched/sched_process_exit` — thread-group-leader exit marker (zero worker-thread flood).
+- `kprobe/security_file_mprotect` — anonymous `PROT_EXEC` and `W^X` (`PROT_WRITE|PROT_EXEC`) in-memory shellcode guard (`T1055`/`T1620`).
+- `kprobe/security_mmap_file` — anonymous `mmap(PROT_WRITE|PROT_EXEC)` staging guard; a kprobe because the trusted LSM `mmap_file` pointer argument cannot observe `file == NULL`.
+
+
+### Operational Hardening & ABI Reference (Current Release)
+- **eBPF Kernel Programs**: 36 CO-RE programs (`WARDEN_KIND_SLOTS = 20`, `CFG_SLOT_COUNT = 16` including `CFG_CRED_STATE_EMIT = 14` and `CFG_CRED_ATTEMPT_EMIT = 15`).
+- **Process Identity**: Pre-existing `/proc` bootstrap with strict `Tgid == pid` filtering, real UID tracking, kernel-stamped executable `(dev, ino)` on `execve`, and unified lineage (`ProcessIdentityEngine` + `classify_lineage_hops`).
+- **Transactional SIGHUP Reload**: `[threat_intel].ioc_feed_paths` and `[threat_intel].custom_rule_paths` stage into fresh engines first and swap atomically only on full success; any parse or I/O error preserves live IoCs and rules.
+- **DPI Socket Trust**: `[dpi].socket_path` validates non-symlink parent dirs, refuses to unlink non-socket paths, binds with `0600` permissions, enforces `MAX_PAYLOAD_BYTES = 1024`, and removes the socket cleanly on `Drop`.
+- **Live SIEM & Prometheus Export**: `[siem_export]` validates format (`ocsf` | `cef` | `both`) and emits real live `findings_emitted`, `alerts_suppressed_budget`, `alerts_suppressed_exception`, `active_quarantines`, `audit_chain_seq`, and `ring_loss_ratio`.

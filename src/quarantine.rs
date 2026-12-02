@@ -1,0 +1,441 @@
+//! quarantine.rs — Closed-loop, TTL-bounded, anti-self-lockout egress
+//! quarantine controller aligned with `src/egress.rs` (`egress_policy`).
+//!
+//! Design invariants:
+//! * **Shadow by default:** `QuarantineMode::Shadow` tracks, rate-limits,
+//!   deduplicates, and expires quarantine decisions without mutating any
+//!   kernel BPF map unless an operator explicitly arms `QuarantineMode::Armed`.
+//! * **Anti-self-lockout:** refuses loopback, link-local, multicast,
+//!   unspecified, RFC1918/ULA, and any operator-protected IP (such as the
+//!   Sentinel bridge endpoint or DNS resolver).
+//! * **Bounded & rate-limited:** hard cap of `MAX_ACTIVE_ENTRIES` (256) and
+//!   `MAX_ADMISSIONS_PER_MIN` (16) so an alert storm cannot exhaust BPF map
+//!   capacity or isolate the host.
+//! * **Automatic TTL expiration & emergency disarm:** `reconcile_expired()`
+//!   and `emergency_disarm_all()` keep kernel enforcement reversible.
+
+use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::net::IpAddr;
+
+use serde::Serialize;
+
+use crate::egress::{EgressKey, EgressPolicyMap, EgressRule};
+use crate::net_defense::ContainmentProposal;
+
+/// Maximum simultaneously active quarantine entries.
+const MAX_ACTIVE_ENTRIES: usize = 256;
+/// Maximum new admissions allowed per 60-second sliding window.
+const MAX_ADMISSIONS_PER_MIN: usize = 16;
+const ONE_MINUTE_NS: u64 = 60_000_000_000;
+/// Minimum and maximum permitted quarantine TTLs (60s .. 24h).
+const MIN_TTL_SECS: u64 = 60;
+const MAX_TTL_SECS: u64 = 86_400;
+
+/// Operating mode of the closed-loop quarantine controller.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QuarantineMode {
+    /// Audit and track quarantine lifecycle without mutating kernel maps.
+    Shadow,
+    /// Actively insert/remove exact-destination DENY keys in `egress_policy`.
+    #[allow(dead_code)]
+    Armed,
+}
+
+/// Structured audit outcome returned on every admission evaluation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct QuarantineDecision {
+    pub status: &'static str,
+    pub mode: QuarantineMode,
+    pub dest_ip: String,
+    pub dest_port: Option<u16>,
+    pub ttl_secs: u64,
+    pub active_count: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<&'static str>,
+}
+
+#[derive(Debug, Clone)]
+struct ActiveQuarantine {
+    key: EgressKey,
+    #[allow(dead_code)]
+    dest_ip: String,
+    #[allow(dead_code)]
+    dest_port: Option<u16>,
+    expires_at_ns: u64,
+    #[allow(dead_code)]
+    reason: &'static str,
+}
+
+/// Build an exact-destination `EgressKey` (TCP by default, matching
+/// `bpf/warden.bpf.c` network-byte-order contract) from an IP literal and port.
+pub fn egress_key_for(dest_ip: &str, dest_port: Option<u16>, protocol: u32) -> Option<EgressKey> {
+    let ip: IpAddr = dest_ip.parse().ok()?;
+    let mut addr = [0u8; 16];
+    let family = match ip {
+        IpAddr::V4(v4) => {
+            addr[..4].copy_from_slice(&v4.octets());
+            libc::AF_INET as u32
+        }
+        IpAddr::V6(v6) => {
+            addr.copy_from_slice(&v6.octets());
+            libc::AF_INET6 as u32
+        }
+    };
+    Some(EgressKey {
+        family,
+        protocol,
+        addr,
+        port: dest_port.unwrap_or(0).to_be(),
+        _pad: 0,
+    })
+}
+
+/// Bounded, TTL-expiring, anti-self-lockout egress quarantine controller.
+#[derive(Debug)]
+pub struct QuarantineController {
+    mode: QuarantineMode,
+    generation: u32,
+    protected_ips: HashSet<String>,
+    active: BTreeMap<EgressKey, ActiveQuarantine>,
+    recent_admissions_ns: VecDeque<u64>,
+}
+
+impl Default for QuarantineController {
+    fn default() -> Self {
+        Self::new(QuarantineMode::Shadow)
+    }
+}
+
+impl QuarantineController {
+    pub fn new(mode: QuarantineMode) -> Self {
+        Self {
+            mode,
+            generation: 1,
+            protected_ips: HashSet::new(),
+            active: BTreeMap::new(),
+            recent_admissions_ns: VecDeque::new(),
+        }
+    }
+
+    /// Register an IP literal (e.g., Sentinel bridge or management bastion)
+    /// that the quarantine controller must NEVER block.
+    #[allow(dead_code)]
+    pub fn protect_ip(&mut self, ip: impl Into<String>) {
+        self.protected_ips.insert(ip.into());
+    }
+
+    #[allow(dead_code)]
+    pub fn active_count(&self) -> usize {
+        self.active.len()
+    }
+
+    /// Update operating mode (e.g., on SIGHUP reload when egress arming changes).
+    pub fn set_mode(&mut self, mode: QuarantineMode) {
+        self.mode = mode;
+    }
+
+    /// Extract a `containment_proposal` from a live `Finding.detail` JSON object
+    /// and execute it against the quarantine controller (enforcing directly in
+    /// the kernel `egress_policy` BPF map when `mode == QuarantineMode::Armed`).
+    pub fn evaluate_finding_detail(
+        &mut self,
+        detail: &serde_json::Value,
+        now_ns: u64,
+        map: Option<&mut dyn EgressPolicyMap>,
+    ) -> Option<QuarantineDecision> {
+        let prop = detail.get("containment_proposal")?.as_object()?;
+        let dest_ip = prop.get("dest_ip")?.as_str()?;
+        let dest_port = prop
+            .get("dest_port")
+            .and_then(|v| v.as_u64())
+            .and_then(|p| u16::try_from(p).ok());
+        let ttl = prop
+            .get("recommended_ttl_secs")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(900);
+        let proposal =
+            crate::net_defense::propose_egress_containment(dest_ip, dest_port, "live_finding", ttl);
+        Some(self.evaluate_proposal(&proposal, now_ns, map))
+    }
+
+    /// Evaluate a [`ContainmentProposal`] in Shadow or Armed mode.
+    /// When `map` is `Some` AND `self.mode == QuarantineMode::Armed`, inserts
+    /// the exact-destination DENY rule directly into `egress_policy`.
+    pub fn evaluate_proposal(
+        &mut self,
+        proposal: &ContainmentProposal,
+        now_ns: u64,
+        map: Option<&mut dyn EgressPolicyMap>,
+    ) -> QuarantineDecision {
+        // First expire any stale entries in-memory (kernel reconciliation happens
+        // on `reconcile_expired` when a map handle is available).
+        self.prune_expired_in_memory(now_ns);
+
+        let ttl_secs = proposal
+            .recommended_ttl_secs
+            .clamp(MIN_TTL_SECS, MAX_TTL_SECS);
+
+        if !proposal.safe_to_arm {
+            return QuarantineDecision {
+                status: "refused_by_safety_guard",
+                mode: self.mode,
+                dest_ip: proposal.dest_ip.clone(),
+                dest_port: proposal.dest_port,
+                ttl_secs,
+                active_count: self.active.len(),
+                note: proposal.safety_guard_note,
+            };
+        }
+
+        if self.protected_ips.contains(&proposal.dest_ip) {
+            return QuarantineDecision {
+                status: "refused_protected_ip",
+                mode: self.mode,
+                dest_ip: proposal.dest_ip.clone(),
+                dest_port: proposal.dest_port,
+                ttl_secs,
+                active_count: self.active.len(),
+                note: Some("destination is in the operator protected_ips allowlist"),
+            };
+        }
+
+        let Some(key) = egress_key_for(
+            &proposal.dest_ip,
+            proposal.dest_port,
+            libc::IPPROTO_TCP as u32,
+        ) else {
+            return QuarantineDecision {
+                status: "refused_invalid_ip",
+                mode: self.mode,
+                dest_ip: proposal.dest_ip.clone(),
+                dest_port: proposal.dest_port,
+                ttl_secs,
+                active_count: self.active.len(),
+                note: Some("destination could not be encoded as an EgressKey"),
+            };
+        };
+
+        let expires_at_ns = now_ns.saturating_add(ttl_secs.saturating_mul(1_000_000_000));
+
+        // Deduplicate: refresh TTL if already quarantined.
+        if let Some(existing) = self.active.get_mut(&key) {
+            existing.expires_at_ns = existing.expires_at_ns.max(expires_at_ns);
+            return QuarantineDecision {
+                status: "already_quarantined_ttl_refreshed",
+                mode: self.mode,
+                dest_ip: proposal.dest_ip.clone(),
+                dest_port: proposal.dest_port,
+                ttl_secs,
+                active_count: self.active.len(),
+                note: None,
+            };
+        }
+
+        // Capacity ceiling check.
+        if self.active.len() >= MAX_ACTIVE_ENTRIES {
+            return QuarantineDecision {
+                status: "refused_capacity_full",
+                mode: self.mode,
+                dest_ip: proposal.dest_ip.clone(),
+                dest_port: proposal.dest_port,
+                ttl_secs,
+                active_count: self.active.len(),
+                note: Some("active quarantine table reached hard capacity ceiling (256)"),
+            };
+        }
+
+        // Sliding 1-minute admission rate-limit check.
+        if now_ns > 0 {
+            while let Some(&front) = self.recent_admissions_ns.front() {
+                if now_ns.saturating_sub(front) > ONE_MINUTE_NS {
+                    self.recent_admissions_ns.pop_front();
+                } else {
+                    break;
+                }
+            }
+            if self.recent_admissions_ns.len() >= MAX_ADMISSIONS_PER_MIN {
+                return QuarantineDecision {
+                    status: "rate_limited",
+                    mode: self.mode,
+                    dest_ip: proposal.dest_ip.clone(),
+                    dest_port: proposal.dest_port,
+                    ttl_secs,
+                    active_count: self.active.len(),
+                    note: Some("per-minute quarantine admission ceiling (16/min) reached"),
+                };
+            }
+        }
+
+        if self.mode == QuarantineMode::Armed {
+            if let Some(policy_map) = map {
+                let rule = EgressRule {
+                    deny: 1,
+                    generation: self.generation,
+                };
+                if policy_map.insert(&key, &rule).is_err() {
+                    return QuarantineDecision {
+                        status: "kernel_map_insert_failed",
+                        mode: self.mode,
+                        dest_ip: proposal.dest_ip.clone(),
+                        dest_port: proposal.dest_port,
+                        ttl_secs,
+                        active_count: self.active.len(),
+                        note: Some("egress_policy BPF map rejected insert"),
+                    };
+                }
+            }
+        }
+
+        self.active.insert(
+            key,
+            ActiveQuarantine {
+                key,
+                dest_ip: proposal.dest_ip.clone(),
+                dest_port: proposal.dest_port,
+                expires_at_ns,
+                reason: proposal.reason,
+            },
+        );
+        if now_ns > 0 {
+            self.recent_admissions_ns.push_back(now_ns);
+        }
+
+        QuarantineDecision {
+            status: match self.mode {
+                QuarantineMode::Shadow => "shadow_admitted",
+                QuarantineMode::Armed => "armed_enforced",
+            },
+            mode: self.mode,
+            dest_ip: proposal.dest_ip.clone(),
+            dest_port: proposal.dest_port,
+            ttl_secs,
+            active_count: self.active.len(),
+            note: None,
+        }
+    }
+
+    /// Expire all entries whose TTL has elapsed, removing them from the kernel
+    /// `egress_policy` map when armed. Returns the count of expired entries.
+    #[allow(dead_code)]
+    pub fn reconcile_expired(
+        &mut self,
+        now_ns: u64,
+        mut map: Option<&mut dyn EgressPolicyMap>,
+    ) -> usize {
+        if now_ns == 0 {
+            return 0;
+        }
+        let expired: Vec<EgressKey> = self
+            .active
+            .values()
+            .filter(|e| e.expires_at_ns > 0 && now_ns >= e.expires_at_ns)
+            .map(|e| e.key)
+            .collect();
+        for key in &expired {
+            if self.mode == QuarantineMode::Armed {
+                if let Some(ref mut policy_map) = map {
+                    let _ = policy_map.remove(key);
+                }
+            }
+            self.active.remove(key);
+        }
+        expired.len()
+    }
+
+    /// Emergency kill-switch: immediately disarm and flush every active
+    /// quarantine entry from both memory and the kernel map.
+    #[allow(dead_code)]
+    pub fn emergency_disarm_all(&mut self, mut map: Option<&mut dyn EgressPolicyMap>) -> usize {
+        let keys: Vec<EgressKey> = self.active.keys().copied().collect();
+        for key in &keys {
+            if let Some(ref mut policy_map) = map {
+                let _ = policy_map.remove(key);
+            }
+        }
+        self.active.clear();
+        self.mode = QuarantineMode::Shadow;
+        self.generation = self.generation.saturating_add(1);
+        keys.len()
+    }
+
+    fn prune_expired_in_memory(&mut self, now_ns: u64) {
+        if now_ns == 0 || self.mode == QuarantineMode::Armed {
+            // Armed entries must be expired via `reconcile_expired` with the map handle.
+            return;
+        }
+        self.active
+            .retain(|_, e| e.expires_at_ns == 0 || now_ns < e.expires_at_ns);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::net_defense::propose_egress_containment;
+
+    #[derive(Default)]
+    struct MockPolicyMap {
+        entries: BTreeMap<EgressKey, EgressRule>,
+    }
+
+    impl EgressPolicyMap for MockPolicyMap {
+        fn entries(&self) -> anyhow::Result<BTreeMap<EgressKey, EgressRule>> {
+            Ok(self.entries.clone())
+        }
+        fn insert(&mut self, key: &EgressKey, value: &EgressRule) -> anyhow::Result<()> {
+            self.entries.insert(*key, *value);
+            Ok(())
+        }
+        fn remove(&mut self, key: &EgressKey) -> anyhow::Result<()> {
+            self.entries.remove(key);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn armed_quarantine_enforces_expires_and_supports_emergency_disarm() {
+        let mut ctrl = QuarantineController::new(QuarantineMode::Armed);
+        ctrl.protect_ip("203.0.113.254");
+        let mut map = MockPolicyMap::default();
+
+        // Protected bridge IP is always refused.
+        let p_bridge = propose_egress_containment("203.0.113.254", Some(443), "c2", 300);
+        let d_bridge = ctrl.evaluate_proposal(&p_bridge, 1_000_000_000, Some(&mut map));
+        assert_eq!(d_bridge.status, "refused_protected_ip");
+        assert!(map.entries.is_empty());
+
+        // Public C2 IP is inserted into the BPF map.
+        let p_c2 = propose_egress_containment("198.51.100.44", Some(443), "c2_beacon", 120);
+        let d_c2 = ctrl.evaluate_proposal(&p_c2, 10_000_000_000, Some(&mut map));
+        assert_eq!(d_c2.status, "armed_enforced");
+        assert_eq!(map.entries.len(), 1);
+
+        // After 125 seconds, TTL expires and removes the entry from the BPF map.
+        let expired = ctrl.reconcile_expired(135_000_000_000, Some(&mut map));
+        assert_eq!(expired, 1);
+        assert!(map.entries.is_empty());
+
+        // Emergency disarm flushes active entries and reverts mode to Shadow.
+        let _ = ctrl.evaluate_proposal(&p_c2, 200_000_000_000, Some(&mut map));
+        assert_eq!(map.entries.len(), 1);
+        let flushed = ctrl.emergency_disarm_all(Some(&mut map));
+        assert_eq!(flushed, 1);
+        assert!(map.entries.is_empty());
+    }
+
+    #[test]
+    fn rate_limit_protects_against_alert_storm() {
+        let mut ctrl = QuarantineController::new(QuarantineMode::Shadow);
+        for i in 1..=20u8 {
+            let p = propose_egress_containment(&format!("198.51.100.{i}"), Some(443), "scan", 300);
+            let d = ctrl.evaluate_proposal(&p, 1_000_000_000 + u64::from(i), None);
+            if usize::from(i) <= MAX_ADMISSIONS_PER_MIN {
+                assert_eq!(d.status, "shadow_admitted");
+            } else {
+                assert_eq!(d.status, "rate_limited");
+            }
+        }
+        assert_eq!(ctrl.active_count(), MAX_ADMISSIONS_PER_MIN);
+    }
+}

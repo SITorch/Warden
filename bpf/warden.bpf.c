@@ -398,6 +398,28 @@ static __always_inline void fill_exe_inode(struct warden_event *e)
 	e->cap_new = ino;
 }
 
+/* Stamp a victim dentry's (s_dev, i_ino) into cap_old/cap_new on WARDEN_FILE
+ * events before an unlink or rename removes the path from userspace view. */
+static __always_inline void fill_dentry_inode(struct warden_event *e,
+					      struct dentry *dentry)
+{
+	if (!dentry)
+		return;
+
+	struct inode *inode = BPF_CORE_READ(dentry, d_inode);
+
+	if (!inode)
+		return;
+
+	__u64 ino = BPF_CORE_READ(inode, i_ino);
+
+	if (ino == 0)
+		return;
+
+	e->cap_old = BPF_CORE_READ(inode, i_sb, s_dev);
+	e->cap_new = ino;
+}
+
 static __always_inline bool pid_is_protected(__u32 tgid)
 {
 	return bpf_map_lookup_elem(&protected_pids, &tgid) != NULL;
@@ -483,6 +505,7 @@ int warden_on_exec(struct trace_event_raw_sched_process_exec *ctx)
 	__builtin_memset(e, 0, sizeof(*e));
 	e->kind = WARDEN_EXEC;
 	fill_actor(e);
+	fill_exe_inode(e);
 
 	/* The executed path lives in the tracepoint's __data area at the offset
 	 * packed into the low 16 bits of __data_loc_filename. Read it best-effort;
@@ -1391,6 +1414,7 @@ int BPF_KPROBE(warden_on_inode_rename, struct inode *old_dir, struct dentry *old
 	e->kind = WARDEN_FILE;
 	fill_actor(e);
 	e->aux = WARDEN_FILE_RENAME;
+	fill_dentry_inode(e, old_dentry);
 
 	/* d_name.name is a pointer to the leaf bytes; read the string it points at. */
 	const unsigned char *name = BPF_CORE_READ(new_dentry, d_name.name);
@@ -1421,6 +1445,7 @@ int BPF_KPROBE(warden_on_inode_unlink, struct inode *dir, struct dentry *dentry)
 	e->kind = WARDEN_FILE;
 	fill_actor(e);
 	e->aux = WARDEN_FILE_UNLINK;
+	fill_dentry_inode(e, dentry);
 
 	const unsigned char *name = BPF_CORE_READ(dentry, d_name.name);
 	bpf_probe_read_kernel_str(&e->filename, sizeof(e->filename), name);
@@ -1825,8 +1850,12 @@ SEC("lsm/mmap_file")
 int BPF_PROG(warden_guard_mmap_file, struct file *file, unsigned long reqprot,
 	     unsigned long prot, unsigned long flags)
 {
-	if (!file)
-		return 0; /* anonymous mapping — no inode to guard */
+	/* `file` is an LSM-hook pointer argument, and the kernel BTF spells it
+	 * `file` rather than `file__nullable`. The verifier therefore types it
+	 * PTR_TO_BTF_ID | PTR_TRUSTED and prunes `if (!file)` as a provably false
+	 * branch. Anonymous mmap(RWX) is observed by the security_mmap_file kprobe
+	 * below, where `file` is an ordinary register value; this hook only guards
+	 * file-backed mappings. */
 	struct inode *inode = BPF_CORE_READ(file, f_inode);
 
 	__u32 intent = 0;
@@ -2126,3 +2155,282 @@ int warden_egress_sendmsg6(struct bpf_sock_addr *ctx)
 	return egress_decide_v6(ctx);
 }
 /* freshness-probe */
+
+
+/* ── 13. Real-time process lifecycle: sched_process_fork & sched_process_exit ─
+ * Feeds userspace ProcessIdentityEngine with exact kernel-speed parent->child
+ * edges and thread-group-leader exits so short-lived processes never vanish
+ * between execve and /proc enrichment. Zero loops, strictly bounded, gated by
+ * CFG_EXEC_EMIT. */
+SEC("tp/sched/sched_process_fork")
+int warden_on_fork(struct trace_event_raw_sched_process_fork *ctx)
+{
+	if (!sensor_emitting(CFG_EXEC_EMIT))
+		return 0;
+
+	/* Use current process TGID (not parent_pid TID) as actor_pid, and keep
+	 * real UID from bpf_get_current_uid_gid() via fill_actor(e).
+	 * Filter before reserving ringbuf memory so early returns never leak a ref. */
+	__u64 cur_id = bpf_get_current_pid_tgid();
+	__u32 parent_tgid = (__u32)(cur_id >> 32);
+	__u32 child_pid = (__u32)BPF_CORE_READ(ctx, child_pid);
+	if (child_pid == 0 || child_pid == parent_tgid)
+		return 0;
+
+	struct warden_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
+	if (!e) {
+		count_drop(WARDEN_PROC_FORK);
+		return 0;
+	}
+
+	__builtin_memset(e, 0, sizeof(*e));
+	e->kind = WARDEN_PROC_FORK;
+	fill_actor(e);
+	e->actor_pid = parent_tgid;
+	e->actor_tid = (__u32)cur_id;
+	e->target_pid = child_pid;
+
+	count_submit(WARDEN_PROC_FORK);
+	bpf_ringbuf_submit(e, 0);
+	return 0;
+}
+
+SEC("tp/sched/sched_process_exit")
+int warden_on_exit(struct trace_event_raw_sched_process_exit *ctx)
+{
+	if (!sensor_emitting(CFG_EXEC_EMIT))
+		return 0;
+
+	/* Only emit on thread-group leader exit (pid == tgid) so worker-thread
+	 * churn never floods the ring buffer. */
+	__u64 id = bpf_get_current_pid_tgid();
+	__u32 pid = (__u32)id;
+	__u32 tgid = (__u32)(id >> 32);
+	if (pid != tgid || tgid == 0)
+		return 0;
+
+	struct warden_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
+	if (!e) {
+		count_drop(WARDEN_PROC_EXIT);
+		return 0;
+	}
+
+	__builtin_memset(e, 0, sizeof(*e));
+	e->kind = WARDEN_PROC_EXIT;
+	fill_actor(e);
+
+	count_submit(WARDEN_PROC_EXIT);
+	bpf_ringbuf_submit(e, 0);
+	return 0;
+}
+
+/* ── 14. In-memory fileless shellcode / W^X violation guard (T1055 / T1620) ──
+ * security_file_mprotect(struct vm_area_struct *vma, unsigned long reqprot,
+ *                        unsigned long prot)
+ * Strict zero-noise kernel filter: emits ONLY when a process requests
+ * PROT_EXEC on anonymous memory (vma->vm_file == NULL, e.g. heap/stack/mmap
+ * shellcode staging) OR requests simultaneous PROT_WRITE | PROT_EXEC (RWX). */
+SEC("kprobe/security_file_mprotect")
+int BPF_KPROBE(warden_on_mprotect, struct vm_area_struct *vma,
+	       unsigned long reqprot, unsigned long prot)
+{
+	if (!sensor_emitting(CFG_EXEC_EMIT))
+		return 0;
+
+	if (!(reqprot & PROT_EXEC))
+		return 0;
+
+	if (!vma)
+		return 0;
+
+	struct file *vm_file = BPF_CORE_READ(vma, vm_file);
+	bool is_anon = (vm_file == NULL);
+	bool is_rwx = ((reqprot & PROT_WRITE) != 0);
+
+	if (!is_anon && !is_rwx)
+		return 0;
+
+	struct warden_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
+	if (!e) {
+		count_drop(WARDEN_MPROTECT);
+		return 0;
+	}
+
+	__builtin_memset(e, 0, sizeof(*e));
+	e->kind = WARDEN_MPROTECT;
+	fill_actor(e);
+	e->aux = (__u32)(reqprot & 0xFF);
+	e->aux2 = is_anon ? 1u : 0u;
+	__u64 start = BPF_CORE_READ(vma, vm_start);
+	__u64 end = BPF_CORE_READ(vma, vm_end);
+	e->cap_old = start;
+	e->cap_new = (end > start) ? (end - start) : 0;
+
+	count_submit(WARDEN_MPROTECT);
+	bpf_ringbuf_submit(e, 0);
+	return 0;
+}
+
+/* ── 14b. Anonymous mmap(PROT_WRITE | PROT_EXEC) staging guard (T1055 / T1620) ─
+ * security_mmap_file(struct file *file, unsigned long prot, unsigned long flags)
+ * is the function that runs before the mapping is created. A kprobe is used
+ * here because an LSM mmap_file hook cannot see `file == NULL`: the kernel BTF
+ * prototype marks the hook argument as trusted, so the verifier prunes the
+ * null branch. In a kprobe the argument is an ordinary scalar and the null test
+ * is real. Observe-only, with the same WARDEN_MPROTECT record and aux2=2 that
+ * userspace already decodes as `mmap_anon_rwx`. File-backed mappings are left
+ * to the LSM hook above so guarded-file enforcement is unchanged. */
+SEC("kprobe/security_mmap_file")
+int BPF_KPROBE(warden_on_mmap, struct file *file, unsigned long prot,
+	       unsigned long flags)
+{
+	if (!sensor_emitting(CFG_EXEC_EMIT))
+		return 0;
+
+	if (file != NULL)
+		return 0;
+
+	if ((prot & (PROT_WRITE | PROT_EXEC)) != (PROT_WRITE | PROT_EXEC))
+		return 0;
+
+	struct warden_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
+	if (!e) {
+		count_drop(WARDEN_MPROTECT);
+		return 0;
+	}
+
+	__builtin_memset(e, 0, sizeof(*e));
+	e->kind = WARDEN_MPROTECT;
+	fill_actor(e);
+	e->aux = (__u32)(prot & 0xFF);
+	e->aux2 = 2u; /* anonymous mmap(RWX) */
+
+	count_submit(WARDEN_MPROTECT);
+	bpf_ringbuf_submit(e, 0);
+	return 0;
+}
+
+/* ── 15. set*id LSM attempt/result probes (BLIND-SPOT-1: 6/6 coverage) ───────
+ * Observes security_task_fix_setuid / security_task_fix_setgid /
+ * security_task_fix_setgroups entry and return without mutating any LSM
+ * verdict (detection-only, gated by CFG_CRED_ATTEMPT_EMIT).
+ * Map name `cred_pending` is 12 bytes (<= 15-byte kernel BPF_OBJ_NAME_LEN-1). */
+struct {
+	__uint(type, BPF_MAP_TYPE_HASH);
+	__uint(max_entries, 4096);
+	__type(key, __u32);
+	__type(value, struct warden_cred_attempt);
+} cred_pending SEC(".maps");
+
+static __always_inline int emit_cred_attempt_entry(struct cred *new_cred,
+						   __u32 hook, __u32 flags)
+{
+	if (!sensor_emitting(CFG_CRED_ATTEMPT_EMIT))
+		return 0;
+
+	__u32 tid = (__u32)bpf_get_current_pid_tgid();
+	struct warden_cred_attempt rec = {};
+	rec.phase = WARDEN_CRED_ATTEMPT_ENTRY;
+	rec.hook = hook;
+	rec.flags = flags;
+	rec.ret = 0;
+	if (new_cred) {
+		rec.uid = BPF_CORE_READ(new_cred, uid.val);
+		rec.euid = BPF_CORE_READ(new_cred, euid.val);
+		rec.suid = BPF_CORE_READ(new_cred, suid.val);
+		rec.fsuid = BPF_CORE_READ(new_cred, fsuid.val);
+		rec.gid = BPF_CORE_READ(new_cred, gid.val);
+		rec.egid = BPF_CORE_READ(new_cred, egid.val);
+		rec.sgid = BPF_CORE_READ(new_cred, sgid.val);
+		rec.fsgid = BPF_CORE_READ(new_cred, fsgid.val);
+		rec.new_cap_eff = BPF_CORE_READ(new_cred, cap_effective.val);
+		rec.ngroups = (__u32)BPF_CORE_READ(new_cred, group_info, ngroups);
+	}
+	rec.thread_id = tid;
+
+	bpf_map_update_elem(&cred_pending, &tid, &rec, BPF_ANY);
+
+	struct warden_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
+	if (!e) {
+		count_drop(WARDEN_CRED_ATTEMPT);
+		return 0;
+	}
+	__builtin_memset(e, 0, sizeof(*e));
+	e->kind = WARDEN_CRED_ATTEMPT;
+	fill_actor(e);
+	__builtin_memcpy(e->filename, &rec, sizeof(rec));
+	count_submit(WARDEN_CRED_ATTEMPT);
+	bpf_ringbuf_submit(e, 0);
+	return 0;
+}
+
+static __always_inline int emit_cred_attempt_result(__u32 hook, int ret)
+{
+	__u32 tid = (__u32)bpf_get_current_pid_tgid();
+	struct warden_cred_attempt *stashed = bpf_map_lookup_elem(&cred_pending, &tid);
+	if (!stashed)
+		return 0;
+
+	struct warden_cred_attempt rec = *stashed;
+	bpf_map_delete_elem(&cred_pending, &tid);
+
+	if (!sensor_emitting(CFG_CRED_ATTEMPT_EMIT))
+		return 0;
+
+	rec.phase = WARDEN_CRED_ATTEMPT_RESULT;
+	rec.hook = hook;
+	rec.ret = (__s32)ret;
+	rec.thread_id = tid;
+
+	struct warden_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
+	if (!e) {
+		count_drop(WARDEN_CRED_ATTEMPT);
+		return 0;
+	}
+	__builtin_memset(e, 0, sizeof(*e));
+	e->kind = WARDEN_CRED_ATTEMPT;
+	fill_actor(e);
+	__builtin_memcpy(e->filename, &rec, sizeof(rec));
+	count_submit(WARDEN_CRED_ATTEMPT);
+	bpf_ringbuf_submit(e, 0);
+	return 0;
+}
+
+SEC("kprobe/security_task_fix_setuid")
+int BPF_KPROBE(warden_on_fix_setuid_entry, struct cred *new_cred,
+	       const struct cred *old_cred, int flags)
+{
+	return emit_cred_attempt_entry(new_cred, WARDEN_CRED_ATTEMPT_SETUID, (__u32)flags);
+}
+
+SEC("kretprobe/security_task_fix_setuid")
+int BPF_KRETPROBE(warden_on_fix_setuid_result, int ret)
+{
+	return emit_cred_attempt_result(WARDEN_CRED_ATTEMPT_SETUID, ret);
+}
+
+SEC("kprobe/security_task_fix_setgid")
+int BPF_KPROBE(warden_on_fix_setgid_entry, struct cred *new_cred,
+	       const struct cred *old_cred, int flags)
+{
+	return emit_cred_attempt_entry(new_cred, WARDEN_CRED_ATTEMPT_SETGID, (__u32)flags);
+}
+
+SEC("kretprobe/security_task_fix_setgid")
+int BPF_KRETPROBE(warden_on_fix_setgid_result, int ret)
+{
+	return emit_cred_attempt_result(WARDEN_CRED_ATTEMPT_SETGID, ret);
+}
+
+SEC("kprobe/security_task_fix_setgroups")
+int BPF_KPROBE(warden_on_fix_setgroups_entry, struct cred *new_cred,
+	       const struct cred *old_cred)
+{
+	return emit_cred_attempt_entry(new_cred, WARDEN_CRED_ATTEMPT_SETGROUPS, 0u);
+}
+
+SEC("kretprobe/security_task_fix_setgroups")
+int BPF_KRETPROBE(warden_on_fix_setgroups_result, int ret)
+{
+	return emit_cred_attempt_result(WARDEN_CRED_ATTEMPT_SETGROUPS, ret);
+}

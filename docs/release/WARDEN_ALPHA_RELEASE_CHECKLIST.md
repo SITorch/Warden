@@ -1,5 +1,24 @@
 # WARDEN — Public Alpha Release Checklist
 
+> **2026-12-02 status update — `v0.1.0-beta.2`.** The public repository exists,
+> PVR is enabled (API-verified), and the hardened 42-program tree is proposed
+> through `release/v0.1.0-beta.2`. Hosted PR CI, PVR notification confirmation,
+> and one harmless end-to-end report are still outstanding before a tag.
+
+## B. Beta.2 candidate (2026-12-02)
+
+- [x] Public repository `SITorch/Warden` exists; `main` CI is green.
+- [x] GitHub Private Vulnerability Reporting enabled (`{"enabled": true}`).
+- [x] Sanitized tree rebuilt from the hardened 42-program source; private-only
+      stability/evidence documents excluded.
+- [x] `cargo fmt`, `cargo clippy -D warnings`, and `cargo test --locked` green
+      on the integrated private tree (985 passed, 0 failed, 2 ignored).
+- [x] Version, lockfile, CHANGELOG, SBOM identity, and README inventory updated.
+- [ ] Pull-request CI green on the public repository.
+- [ ] PVR notification receipt confirmed by a maintainer.
+- [ ] One harmless end-to-end PVR report completed.
+- [ ] Tag and GitHub Release created only after the three checks above.
+
 This checklist separates **done locally** from **external maintainer actions**.
 Nothing here publishes anything by itself.
 

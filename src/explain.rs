@@ -156,6 +156,8 @@ fn kind_keys(kind: Kind) -> &'static [&'static str] {
             "new_cap_eff",
             "thread_id",
         ],
+        Kind::ProcFork | Kind::ProcExit => &["comm", "target_pid"],
+        Kind::Mprotect => &["comm", "aux"],
     }
 }
 
@@ -1615,6 +1617,7 @@ fn probes(s: &Scenario) -> Vec<Probe> {
             ));
             p
         }
+        Kind::ProcFork | Kind::ProcExit | Kind::Mprotect => attribution,
     }
 }
 

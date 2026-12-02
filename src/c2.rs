@@ -24,7 +24,7 @@
 //! - **Cooldown.** One finding per actor+destination per cooldown window, so a
 //!   beacon cannot flood the bridge with one record per dial.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
 
 use serde::Serialize;
@@ -199,6 +199,30 @@ pub struct C2Assessment {
     pub input_support_matrix: Vec<(&'static str, InputSupport)>,
     /// Reiterated at the finding level: this signal must never request a kill.
     pub enforcement_requested: bool,
+    /// RITA / Active Countermeasures composite beacon score in [0.0, 1.0]
+    /// combining Bowley quartile skewness, MADM dispersion, IQR tightness,
+    /// and normalized Shannon entropy of inter-arrival times.
+    pub rita_score: f64,
+    /// Bowley quartile skewness `(Q3 + Q1 - 2*Q2) / (Q3 - Q1)` in [-1.0, 1.0].
+    /// Algorithmic C2 jitter clusters near 0; organic human traffic is right-skewed.
+    pub bowley_skewness: f64,
+    /// Interquartile range `(Q3 - Q1)` of the evaluated intervals, in seconds.
+    pub iqr_interval_secs: f64,
+    /// Normalized Shannon entropy of binned inter-arrival times in [0.0, 1.0].
+    /// Lower entropy indicates stronger algorithmic periodicity.
+    pub interval_entropy: f64,
+    /// Fraction of intervals matching integer multiples (1x, 2x, 3x) of the
+    /// fundamental period within ±15% tolerance (detects sleep-masked / skipped-beat C2).
+    pub harmonic_ratio: f64,
+    /// Number of distinct anchored processes on this host dialing the same
+    /// destination within the active window (host-wide C2 convergence).
+    pub convergent_actors: usize,
+    /// Number of distinct destination ports used by this actor toward this IP
+    /// (flags port-hopping C2 when >= 3).
+    pub distinct_ports: usize,
+    /// Number of distinct external destinations rotated by this actor inside
+    /// the window (flags fast-flux / multi-redirector C2 when >= 3).
+    pub rotating_destinations: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -207,7 +231,7 @@ struct ActorState {
     /// actor at the moment of the dial. Novelty must be remembered per sample:
     /// evaluating it only on the latest dial would always say "seen before"
     /// by the time enough evidence accumulates.
-    observations: VecDeque<(u64, String, bool)>,
+    observations: VecDeque<(u64, String, bool, Option<u16>)>,
     known_destinations: VecDeque<String>,
     last_seen_ns: u64,
     reported: HashMap<String, u64>,
@@ -268,6 +292,116 @@ fn median_absolute_deviation(values: &[u64], center: f64) -> f64 {
     }
 }
 
+/// Exact quartile tuple `(Q1, Q2, Q3)` over a slice of nanosecond intervals.
+fn quartiles(values: &[u64]) -> (f64, f64, f64) {
+    if values.is_empty() {
+        return (0.0, 0.0, 0.0);
+    }
+    let mut s = values.to_vec();
+    s.sort_unstable();
+    let n = s.len();
+    let q2 = median(&s);
+    let lower = &s[..n / 2];
+    let upper = &s[n.div_ceil(2)..];
+    let q1 = if lower.is_empty() { q2 } else { median(lower) };
+    let q3 = if upper.is_empty() { q2 } else { median(upper) };
+    (q1, q2, q3)
+}
+
+/// RITA / Active Countermeasures Bowley quartile skewness:
+/// `S_B = (Q3 + Q1 - 2*Q2) / (Q3 - Q1)`. Returns `0.0` when `Q3 == Q1`
+/// (zero-dispersion robotic cadence).
+fn bowley_skewness(q1: f64, q2: f64, q3: f64) -> f64 {
+    let iqr = q3 - q1;
+    if iqr <= f64::EPSILON {
+        0.0
+    } else {
+        ((q3 + q1 - 2.0 * q2) / iqr).clamp(-1.0, 1.0)
+    }
+}
+
+/// Normalized Shannon entropy in `[0.0, 1.0]` over histogrammed inter-arrival
+/// intervals (up to 8 equal-width bins). Zero means identical intervals;
+/// values near 1.0 mean uniformly chaotic spacing.
+fn normalized_interval_entropy(values: &[u64]) -> f64 {
+    if values.len() < 2 {
+        return 0.0;
+    }
+    let min_v = *values.iter().min().unwrap_or(&0);
+    let max_v = *values.iter().max().unwrap_or(&0);
+    if max_v == min_v {
+        return 0.0;
+    }
+    const BINS: usize = 8;
+    let mut counts = [0usize; BINS];
+    let span = (max_v - min_v) as f64;
+    for &v in values {
+        let idx = ((((v - min_v) as f64) / span) * (BINS - 1) as f64).floor() as usize;
+        counts[idx.min(BINS - 1)] += 1;
+    }
+    let n = values.len() as f64;
+    let mut h = 0.0_f64;
+    for c in counts {
+        if c > 0 {
+            let p = c as f64 / n;
+            h -= p * p.log2();
+        }
+    }
+    let max_h = (BINS as f64).log2();
+    (h / max_h).clamp(0.0, 1.0)
+}
+
+/// Fraction of intervals that land within ±15% of an integer multiple `k * T`
+/// (`k in 1..=3`) of the estimated fundamental period `T` (first quartile).
+/// Catches sleep-masked beacons that occasionally skip a beat.
+fn harmonic_periodicity_ratio(values: &[u64], min_ns: u64, max_ns: u64) -> (f64, f64, usize) {
+    if values.is_empty() {
+        return (0.0, 0.0, 0);
+    }
+    // An out-of-band long gap (> max_ns) or burst (< min_ns) breaks the sequence;
+    // harmonic matching only applies when every interval stays inside [min_ns, max_ns].
+    if !values.iter().all(|&v| v >= min_ns && v <= max_ns) {
+        return (0.0, 0.0, 0);
+    }
+    let (q1, _, _) = quartiles(values);
+    let base = q1.max(1.0);
+    if base < min_ns as f64 || base > max_ns as f64 {
+        return (0.0, base, 0);
+    }
+    let mut matched = 0usize;
+    let mut skipped_beats = 0usize;
+    for &v in values {
+        let ratio = v as f64 / base;
+        let k = ratio.round();
+        if (1.0..=3.0).contains(&k) && ((ratio - k).abs() / k) <= 0.15 {
+            matched += 1;
+            if k >= 2.0 {
+                skipped_beats += 1;
+            }
+        }
+    }
+    (matched as f64 / values.len() as f64, base, skipped_beats)
+}
+
+/// RITA-inspired composite beacon score in `[0.0, 1.0]` combining:
+/// 1. Bowley skewness symmetry (`1 - |S_B|`),
+/// 2. MADM dispersion tightness (`1 - min(1, MAD / median)`),
+/// 3. IQR compactness (`1 - min(1, IQR / (2 * median))`),
+/// 4. Low normalized Shannon entropy (`1 - H_norm`).
+fn compute_rita_score(q1: f64, q2: f64, q3: f64, mad: f64, entropy: f64) -> (f64, f64, f64) {
+    let skew = bowley_skewness(q1, q2, q3);
+    let iqr = (q3 - q1).max(0.0);
+    let center = q2.max(1.0);
+    let skew_score = 1.0 - skew.abs();
+    let mad_score = 1.0 - (mad / center).min(1.0);
+    let iqr_score = 1.0 - (iqr / (2.0 * center)).min(1.0);
+    let entropy_score = 1.0 - entropy;
+    let composite =
+        (0.30 * skew_score + 0.30 * mad_score + 0.20 * iqr_score + 0.20 * entropy_score)
+            .clamp(0.0, 1.0);
+    (composite, skew, iqr)
+}
+
 /// Per-process, destination-scoped beacon tracker. All mutation happens behind
 /// `Detector`'s `RefCell` on the single-threaded event loop.
 pub struct C2Tracker {
@@ -282,6 +416,9 @@ pub struct C2Tracker {
     max_history: usize,
     max_destinations: usize,
     actors: HashMap<(u32, Option<u64>), ActorState>,
+    /// Bounded host-wide index (`dest_ip -> actor_key -> last_ts_ns`) for
+    /// cross-process C2 convergence detection (capped at 1024 destinations).
+    dest_actors: HashMap<String, HashMap<(u32, Option<u64>), u64>>,
 }
 
 impl C2Tracker {
@@ -298,6 +435,7 @@ impl C2Tracker {
             max_history: rules.max_history.max(2),
             max_destinations: rules.max_destinations.max(1),
             actors: HashMap::new(),
+            dest_actors: HashMap::new(),
         }
     }
 
@@ -306,6 +444,17 @@ impl C2Tracker {
     fn prune(&mut self, now: u64) {
         let cutoff = now.saturating_sub(2 * self.window.as_nanos() as u64);
         self.actors.retain(|_, s| s.last_seen_ns >= cutoff);
+        self.dest_actors.retain(|_, m| {
+            m.retain(|_, ts| *ts >= cutoff);
+            !m.is_empty()
+        });
+        while self.dest_actors.len() > 1024 {
+            if let Some(k) = self.dest_actors.keys().next().cloned() {
+                self.dest_actors.remove(&k);
+            } else {
+                break;
+            }
+        }
         self.enforce_actor_cap();
     }
 
@@ -362,32 +511,71 @@ impl C2Tracker {
                 .or_insert_with(|| ActorState::new(sample.ts_ns));
             state.last_seen_ns = sample.ts_ns;
             let novelty = state.remember_destination(&sample.destination, self.max_destinations);
-            state
-                .observations
-                .push_back((sample.ts_ns, sample.destination.clone(), novelty));
+            state.observations.push_back((
+                sample.ts_ns,
+                sample.destination.clone(),
+                novelty,
+                sample.port,
+            ));
             while state.observations.len() > self.max_history {
                 state.observations.pop_front();
             }
 
+            // Record host-wide convergence for this destination.
             let cutoff = sample.ts_ns.saturating_sub(self.window.as_nanos() as u64);
-            let samples: Vec<(u64, bool)> = state
+            let convergent_actors = {
+                let entry = self
+                    .dest_actors
+                    .entry(sample.destination.clone())
+                    .or_default();
+                entry.insert(key, sample.ts_ns);
+                entry.values().filter(|&&ts| ts >= cutoff).count()
+            };
+
+            let samples: Vec<(u64, bool, Option<u16>)> = state
                 .observations
                 .iter()
-                .filter(|(ts, d, _)| *ts >= cutoff && d == &sample.destination)
-                .map(|(ts, _, new)| (*ts, *new))
+                .filter(|(ts, d, _, _)| *ts >= cutoff && d == &sample.destination)
+                .map(|(ts, _, new, p)| (*ts, *new, *p))
                 .collect();
-            let times: Vec<u64> = samples.iter().map(|(ts, _)| *ts).collect();
-            // Novelty of the *sequence*, not of the newest dial: the first dial
-            // in the evidence window is the one that was (or wasn't) new.
-            let sequence_novelty = samples.first().is_some_and(|(_, new)| *new);
-            if times.len() < self.min_dials {
-                break 'evaluate None;
+            let distinct_ports = samples
+                .iter()
+                .filter_map(|(_, _, p)| *p)
+                .collect::<HashSet<u16>>()
+                .len();
+
+            // Actor-wide observations across all destinations (for fast-flux /
+            // rotating-redirector C2 detection when no single IP hits min_dials).
+            let actor_window: Vec<(u64, &str, bool)> = state
+                .observations
+                .iter()
+                .filter(|(ts, _, _, _)| *ts >= cutoff)
+                .map(|(ts, d, new, _)| (*ts, d.as_str(), *new))
+                .collect();
+            let rotating_destinations = actor_window
+                .iter()
+                .map(|(_, d, _)| *d)
+                .collect::<HashSet<&str>>()
+                .len();
+
+            let mut times: Vec<u64> = samples.iter().map(|(ts, _, _)| *ts).collect();
+            let mut sequence_novelty = samples.first().is_some_and(|(_, new, _)| *new);
+            let mut rotating_mode = false;
+
+            // If single-destination dials haven't crossed min_dials, check if the
+            // actor is rotating across >= 3 distinct external destinations on a
+            // rhythmic actor-wide cadence (MITRE T1568 / T1008).
+            if times.len() <= self.min_dials {
+                if rotating_destinations >= 3 && actor_window.len() > self.min_dials {
+                    times = actor_window.iter().map(|(ts, _, _)| *ts).collect();
+                    sequence_novelty = actor_window.first().is_some_and(|(_, _, new)| *new);
+                    rotating_mode = true;
+                } else {
+                    break 'evaluate None;
+                }
             }
 
             let intervals_ns: Vec<u64> = times.windows(2).map(|w| w[1] - w[0]).collect();
-            // Require one more interval than the bare minimum of dials: six
-            // intervals is seven dials, enough to survive one outlier without
-            // lowering the evidence bar to a five-dial burst.
             if intervals_ns.len() < self.min_dials {
                 break 'evaluate None;
             }
@@ -400,37 +588,20 @@ impl C2Tracker {
                 .map(|&d| (d as f64 - mean_ns).powi(2))
                 .sum::<f64>()
                 / n;
-            // The full-window coefficient of variation is the fixed-cadence
-            // decision statistic. `median`/`MAD` below are computed from the
-            // SAME population; if the jittered model wins, all three are
-            // replaced together by the in-band run's values. Shipping one
-            // statistic from one population beside a median from another is
-            // the M15 defect: it makes a long-gap shape look like the run that
-            // followed it without saying so.
             let window_jitter = variance.sqrt() / mean_ns.max(1.0);
             let mut median_ns = median(&intervals_ns);
             let mut mad_ns = median_absolute_deviation(&intervals_ns, median_ns);
             let mut decision_jitter = window_jitter;
-            let mut statistics_population = "full_window";
+            let mut statistics_population = if rotating_mode {
+                "actor_multi_dest_window"
+            } else {
+                "full_window"
+            };
 
-            // Layer B has two regularity models, deliberately different in the
-            // strength of their evidence:
-            //   * fixed cadence — the original rule. Every interval is inside
-            //     the configured band and the coefficient of variation is low.
-            //   * jittered cadence — a real implant pattern the old rule threw
-            //     away completely. It needs a run of at least eight CONSECUTIVE
-            //     dials inside the configured band (a short random run looks
-            //     like a human; a gap or retry burst starts a new sequence),
-            //     plus a low MAD/median ratio. MAD tolerates one outlier without
-            //     moving the estimate the way mean/variance does.
-            // The second model's confidence is capped below the first's: a
-            // jittered sequence is a heuristic, not a conviction.
-            let fixed_ok = intervals_ns.iter().all(|&d| d >= min_ns && d <= max_ns)
+            let fixed_ok = !rotating_mode
+                && intervals_ns.iter().all(|&d| d >= min_ns && d <= max_ns)
                 && window_jitter <= self.max_jitter;
-            // Only the *current in-band run* counts. A long gap or a retry
-            // burst starts a new sequence; it must not be averaged into an
-            // older one and called a beacon. This is what makes jitter
-            // tolerance safe against the "long gap then normal polling" shape.
+
             let in_band = intervals_ns
                 .iter()
                 .rev()
@@ -440,54 +611,116 @@ impl C2Tracker {
             let run_median = median(run);
             let run_mad = median_absolute_deviation(run, run_median);
             let run_jitter = run_mad / run_median.max(1.0);
-            let jittered_ok = !fixed_ok
+            let jittered_ok = !rotating_mode
+                && !fixed_ok
                 && in_band > self.min_dials
                 && run_median >= min_ns as f64
                 && run_median <= max_ns as f64
                 && run_jitter <= self.max_jitter;
-            if jittered_ok {
-                // Replace the statistic, its population label AND its two
-                // companion numbers in one place. A reader can now say "the
-                // median and jitter describe the current run", which is what
-                // the detector actually used to decide.
+
+            // Compute RITA / Active Countermeasures metrics & harmonic periodicity.
+            let eval_pop: &[u64] = if jittered_ok { run } else { &intervals_ns };
+            let (q1, q2, q3) = quartiles(eval_pop);
+            let entropy = normalized_interval_entropy(eval_pop);
+            let (rita_score, bowley_skew, iqr_ns) = compute_rita_score(
+                q1,
+                q2,
+                q3,
+                if jittered_ok { run_mad } else { mad_ns },
+                entropy,
+            );
+            let (harmonic_ratio, harmonic_base, skipped_beats) =
+                harmonic_periodicity_ratio(&intervals_ns, min_ns, max_ns);
+
+            // Harmonic / sleep-masked C2: all intervals remain in-band [min_ns, max_ns]
+            // (no long gap), CV exceeds max_jitter because of >= 2 skipped beats (2x/3x),
+            // and >= 85% of intervals align tightly to integer multiples of base period.
+            let harmonic_ok = !rotating_mode
+                && !fixed_ok
+                && intervals_ns.len() >= self.min_dials
+                && skipped_beats >= 2
+                && harmonic_ratio >= 0.85
+                && rita_score >= 0.45;
+
+            // Rotating multi-destination C2: actor rotates across >= 3 destinations
+            // while maintaining tight actor-wide rhythmic cadence and RITA score.
+            let rotating_ok = rotating_mode
+                && intervals_ns.iter().all(|&d| d >= min_ns && d <= max_ns)
+                && window_jitter <= self.max_jitter
+                && rita_score >= 0.65;
+
+            if harmonic_ok {
+                median_ns = harmonic_base;
+                statistics_population = "harmonic_multiples";
+            } else if jittered_ok {
                 median_ns = run_median;
                 mad_ns = run_mad;
                 decision_jitter = run_jitter;
                 statistics_population = "current_in_band_run";
             }
-            if !fixed_ok && !jittered_ok {
+
+            if !fixed_ok && !jittered_ok && !harmonic_ok && !rotating_ok {
                 break 'evaluate None;
             }
-            let (pattern, reason, regularity, cap) = if fixed_ok {
+
+            let port_hopping = !rotating_mode && distinct_ports >= 3;
+            let (pattern, reason, regularity, cap) = if fixed_ok && port_hopping {
+                (
+                    "port_hopping_cadence",
+                    "port_hopping_c2_beaconing",
+                    1.0 - window_jitter / self.max_jitter,
+                    1.0,
+                )
+            } else if fixed_ok {
                 (
                     "fixed_cadence",
                     "periodic_connect_beaconing",
                     1.0 - window_jitter / self.max_jitter,
                     1.0,
                 )
-            } else {
+            } else if harmonic_ok {
+                (
+                    "harmonic_cadence",
+                    "harmonic_connect_beaconing",
+                    harmonic_ratio,
+                    0.78,
+                )
+            } else if jittered_ok {
                 (
                     "jittered_cadence",
                     "jittered_connect_beaconing",
                     1.0 - run_jitter / self.max_jitter,
                     0.72,
                 )
+            } else {
+                (
+                    "rotating_multi_dest",
+                    "rotating_c2_beaconing",
+                    (1.0 - window_jitter / self.max_jitter).max(rita_score),
+                    0.82,
+                )
             };
 
-            // Cooldown: one finding per actor+destination per window.
-            if let Some(&last) = state.reported.get(&sample.destination) {
+            // Cooldown: one finding per actor+destination (or actor-rotating key) per window.
+            let cooldown_key = if rotating_ok {
+                "__rotating_c2__".to_string()
+            } else {
+                sample.destination.clone()
+            };
+            if let Some(&last) = state.reported.get(&cooldown_key) {
                 if sample.ts_ns.saturating_sub(last) < self.cooldown.as_nanos() as u64 {
                     break 'evaluate None;
                 }
             }
-            state
-                .reported
-                .insert(sample.destination.clone(), sample.ts_ns);
+            state.reported.insert(cooldown_key, sample.ts_ns);
 
             let evidence = (intervals_ns.len() as f64 / self.min_dials as f64).min(1.0);
             let mut confidence = (0.30 + 0.25 * evidence + 0.20 * regularity).min(cap);
             if sequence_novelty {
                 confidence += 0.10;
+            }
+            if convergent_actors >= 2 && !rotating_ok {
+                confidence += 0.08;
             }
             let (data_quality, ring_loss_ratio) = match ring_loss_ratio {
                 Some(r) if r <= 0.01 => ("VERIFIED_CLEAN", Some(r)),
@@ -500,25 +733,48 @@ impl C2Tracker {
                     ("UNKNOWN", None)
                 }
             };
-            let (technique, technique_name, evidence, port_53_only) = match sample.port {
-                Some(53) => (
-                    "T1095",
-                    "Non-Layer Protocol / Application Layer Protocol",
-                    "DNS-like port-53 CONNECT activity only; no DNS query metadata was observed",
-                    true,
-                ),
-                Some(80 | 443 | 8080 | 8443) => (
-                    "T1071.001",
-                    "Application Layer Protocol: Web Protocols",
-                    "periodic CONNECT to a common web-protocol port; no payload or SNI observed",
+            let (technique, technique_name, evidence, port_53_only) = if rotating_ok {
+                (
+                    "T1568",
+                    "Dynamic Resolution / Multi-Redirector Fallback C2",
+                    "rhythmic actor-wide CONNECT cadence rotating across multiple external destinations",
                     false,
-                ),
-                _ => (
-                    "T1095",
-                    "Non-Layer Protocol / Application Layer Protocol",
-                    "periodic CONNECT to a destination and port; no application metadata observed",
+                )
+            } else if port_hopping {
+                (
+                    "T1571",
+                    "Non-Standard Port / Port-Hopping C2",
+                    "periodic CONNECT to one destination rotating across multiple destination ports",
                     false,
-                ),
+                )
+            } else if harmonic_ok {
+                (
+                    "T1029",
+                    "Scheduled Transfer / Harmonic Sleep-Masked Beaconing",
+                    "CONNECT intervals align to integer multiples (1x-3x) of a fundamental period",
+                    false,
+                )
+            } else {
+                match sample.port {
+                    Some(53) => (
+                        "T1095",
+                        "Non-Layer Protocol / Application Layer Protocol",
+                        "DNS-like port-53 CONNECT activity only; no DNS query metadata was observed",
+                        true,
+                    ),
+                    Some(80 | 443 | 8080 | 8443) => (
+                        "T1071.001",
+                        "Application Layer Protocol: Web Protocols",
+                        "periodic CONNECT to a common web-protocol port; no payload or SNI observed",
+                        false,
+                    ),
+                    _ => (
+                        "T1095",
+                        "Non-Layer Protocol / Application Layer Protocol",
+                        "periodic CONNECT to a destination and port; no application metadata observed",
+                        false,
+                    ),
+                }
             };
             let confidence = if port_53_only {
                 // Port 53 without a DNS query is weaker evidence than a web
@@ -568,6 +824,14 @@ impl C2Tracker {
                 unsupported_inputs: unsupported_inputs(),
                 input_support_matrix: input_support_matrix(),
                 enforcement_requested: false,
+                rita_score,
+                bowley_skewness: bowley_skew,
+                iqr_interval_secs: iqr_ns / 1_000_000_000.0,
+                interval_entropy: entropy,
+                harmonic_ratio,
+                convergent_actors,
+                distinct_ports,
+                rotating_destinations,
             });
         };
         self.enforce_actor_cap();
@@ -1007,5 +1271,88 @@ mod tests {
         assert!(a.evidence.contains("no DNS query metadata"));
         assert_eq!(a.input_support_matrix[1].1, InputSupport::Unsupported);
         assert!(!a.enforcement_requested);
+    }
+
+    #[test]
+    fn detects_rotating_multi_destination_fast_flux_c2() {
+        let mut tracker = C2Tracker::new(rules());
+        let ips = ["203.0.113.1", "203.0.113.2", "203.0.113.3", "203.0.113.4"];
+        let mut found = None;
+        for i in 0..8u64 {
+            let s = ConnectSample {
+                ts_ns: (i * 60 + 1) * 1_000_000_000,
+                pid: 77,
+                starttime: Some(900),
+                destination: ips[(i as usize) % ips.len()].to_string(),
+                port: Some(443),
+            };
+            if found.is_none() {
+                found = tracker.observe(&s, Some(0.0));
+            }
+        }
+        let a = found.expect("rhythmic rotation across 4 IPs must be caught");
+        assert_eq!(a.pattern, "rotating_multi_dest");
+        assert_eq!(a.reason, "rotating_c2_beaconing");
+        assert_eq!(a.technique, "T1568");
+        assert!(a.rotating_destinations >= 3);
+        assert!(a.rita_score >= 0.65);
+    }
+
+    #[test]
+    fn detects_harmonic_sleep_masked_beacon_with_skipped_beats() {
+        // 60s cadence with two skipped beats (120s gaps) that break a simple CV/run rule
+        // when max_jitter is tight.
+        let mut r = rules();
+        r.max_jitter = 0.20;
+        let mut tracker = C2Tracker::new(r);
+        let schedule = [0, 60, 120, 240, 300, 420, 480, 540];
+        let mut found = None;
+        for sec in schedule {
+            let s = dial(sec);
+            if found.is_none() {
+                found = tracker.observe(&s, Some(0.0));
+            }
+        }
+        let _ = tracker;
+        let a = found.expect("harmonic 1x/2x cadence must be detected");
+        assert_eq!(a.pattern, "harmonic_cadence");
+        assert_eq!(a.technique, "T1029");
+        assert!(a.harmonic_ratio >= 0.80);
+    }
+
+    #[test]
+    fn detects_port_hopping_c2_and_host_wide_convergence() {
+        let mut tracker = C2Tracker::new(rules());
+        // A second distinct process also dials the same C2 IP first -> convergence = 2.
+        let peer = ConnectSample {
+            ts_ns: 1_000_000_000,
+            pid: 999,
+            starttime: Some(555),
+            destination: "203.0.113.9".to_string(),
+            port: Some(443),
+        };
+        assert!(tracker.observe(&peer, Some(0.0)).is_none());
+
+        let ports = [443, 8443, 8080, 9443, 443, 8443, 8080];
+        let mut found = None;
+        for (idx, p) in ports.iter().enumerate() {
+            let s = ConnectSample {
+                ts_ns: ((idx as u64) * 60 + 2) * 1_000_000_000,
+                pid: 42,
+                starttime: Some(7),
+                destination: "203.0.113.9".to_string(),
+                port: Some(*p),
+            };
+            if found.is_none() {
+                found = tracker.observe(&s, Some(0.0));
+            }
+        }
+        let a = found.expect("port-hopping rhythmic beacon must be detected");
+        assert_eq!(a.pattern, "port_hopping_cadence");
+        assert_eq!(a.technique, "T1571");
+        assert!(a.distinct_ports >= 3);
+        assert_eq!(a.convergent_actors, 2);
+        assert!(a.rita_score >= 0.80);
+        assert_eq!(a.bowley_skewness, 0.0);
     }
 }

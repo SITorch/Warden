@@ -1022,7 +1022,32 @@ impl BridgeClient {
     /// here, so a CR/LF/control byte cannot turn configuration (including the
     /// secret key) into extra headers. The returned string is never logged; the
     /// error names only the offending field and byte offset.
+    #[cfg(test)]
     fn request_head(&self, len: usize) -> anyhow::Result<String> {
+        self.request_head_with_sig(len, None)
+    }
+
+    fn request_head_for_body(&self, body: &[u8]) -> anyhow::Result<String> {
+        let sig_headers = self.cfg.signing_secret.as_deref().map(|secret| {
+            let ts = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let mut msg = Vec::with_capacity(24 + body.len());
+            msg.extend_from_slice(ts.to_string().as_bytes());
+            msg.push(b'.');
+            msg.extend_from_slice(body);
+            let mac = crate::hmac::hex(&crate::hmac::hmac_sha256(secret.as_bytes(), &msg));
+            (ts, mac)
+        });
+        self.request_head_with_sig(body.len(), sig_headers)
+    }
+
+    fn request_head_with_sig(
+        &self,
+        len: usize,
+        sig_headers: Option<(u64, String)>,
+    ) -> anyhow::Result<String> {
         validate_request_target(&self.target.path)?;
         reject_control_or_space(
             &self.target.host_header,
@@ -1030,16 +1055,27 @@ impl BridgeClient {
             MAX_HEADER_VALUE_BYTES,
         )?;
         reject_control_or_space(&self.cfg.api_key, "api_key", MAX_HEADER_VALUE_BYTES)?;
+        let sig_block = match sig_headers {
+            Some((ts, mac)) => {
+                format!("X-Warden-Timestamp: {ts}\r\nX-Warden-Signature: sha256={mac}\r\n")
+            }
+            None => String::new(),
+        };
         Ok(format!(
             "POST {path} HTTP/1.1\r\n\
              Host: {host}\r\n\
+             User-Agent: warden/{ver}\r\n\
+             X-Warden-Schema: {schema}\r\n\
              X-API-Key: {key}\r\n\
+             {sig_block}\
              Content-Type: application/json\r\n\
              Content-Length: {len}\r\n\
              Connection: close\r\n\
              \r\n",
             path = self.target.path,
             host = self.target.host_header,
+            ver = env!("CARGO_PKG_VERSION"),
+            schema = HOST_FINDING_SCHEMA_VERSION,
             key = self.cfg.api_key,
         ))
     }
@@ -1100,7 +1136,7 @@ impl BridgeClient {
             None => Stream::Plain(tcp),
         };
 
-        let req = match self.request_head(body.len()) {
+        let req = match self.request_head_for_body(body) {
             Ok(head) => head,
             // Unsafe config is permanent: replaying the same poisoned bytes
             // later cannot fix them, and the error never contains the key.

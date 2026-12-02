@@ -1,0 +1,322 @@
+//! rootkit_defense.rs — Deep kernel-integrity, eBPF-hijack, LKM-rootkit,
+//! container-breakout, and ptrace-injection threat analysis.
+//!
+//! Covers modern Linux APT & rootkit techniques (BPFDoor, Symbiote, Diamorphine,
+//! Reptile, Singularity, VoidLink, Kinsing) without any external dependency or
+//! `unsafe` code.
+
+use serde::Serialize;
+
+use crate::detect::{Finding, FindingType, ProcessInfo, Severity};
+
+/// Structured rootkit / kernel-integrity threat enrichment.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct KernelThreatSignal {
+    pub indicator: &'static str,
+    pub mitre_technique: &'static str,
+    pub severity: Severity,
+    pub risk_points: u8,
+    pub rationale: &'static str,
+}
+
+/// Known LKM rootkit module name fragments (case-insensitive).
+const KNOWN_ROOTKIT_MODULES: &[&str] = &[
+    "diamorphine",
+    "reptile",
+    "suterusu",
+    "singularity",
+    "kbeast",
+    "adore",
+    "knark",
+    "rkduck",
+    "puszek",
+    "rooty",
+    "heroin",
+    "hideproc",
+    "khook",
+];
+
+/// High-value system daemons frequently targeted for ptrace credential/token
+/// injection or container escape.
+const HIGH_VALUE_PTRACE_TARGETS: &[&str] = &[
+    "sshd",
+    "sshd-session",
+    "sudo",
+    "polkitd",
+    "dockerd",
+    "containerd",
+    "containerd-shim",
+    "kubelet",
+    "systemd",
+    "vault",
+    "warden",
+];
+
+/// Analyze any kernel-layer finding (`BpfLoad`, `ModuleLoad`, `MountEscape`,
+/// `SelfTamper`/ptrace, `PrivilegeChange`) for high-severity rootkit,
+/// stealth-implant, and breakout patterns.
+pub fn analyze_kernel_threat(finding: &Finding) -> Option<KernelThreatSignal> {
+    match finding.event_type {
+        FindingType::BpfLoad => analyze_bpf_load(finding),
+        FindingType::ModuleLoad => analyze_module_load(finding),
+        FindingType::MountEscape => analyze_mount_escape(finding),
+        FindingType::SelfTamper => analyze_self_tamper_ptrace(finding),
+        FindingType::PrivilegeChange => analyze_privilege_change(finding),
+        _ => None,
+    }
+}
+
+fn is_ephemeral_or_deleted_exe(proc: &ProcessInfo) -> bool {
+    let Some(exe) = proc.exe.as_deref() else {
+        return false;
+    };
+    exe.ends_with("(deleted)")
+        || exe.starts_with("/tmp/")
+        || exe.starts_with("/dev/shm/")
+        || exe.starts_with("/var/tmp/")
+        || exe.starts_with("/memfd:")
+        || exe.starts_with("memfd:")
+}
+
+fn analyze_bpf_load(finding: &Finding) -> Option<KernelThreatSignal> {
+    let prog_type = finding
+        .detail
+        .get("bpf_prog_type")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
+
+    // Ephemeral/fileless binary loading ANY eBPF program is a classic BPFDoor /
+    // VoidLink / Symbiote stealth implant signature.
+    if is_ephemeral_or_deleted_exe(&finding.process) {
+        return Some(KernelThreatSignal {
+            indicator: "ephemeral_ebpf_implant_load",
+            mitre_technique: "T1014",
+            severity: Severity::Critical,
+            risk_points: 98,
+            rationale: "eBPF program loaded from a deleted, memfd, or temporary staging binary",
+        });
+    }
+
+    // High-impact rootkit-capable BPF program types:
+    // 2=KPROBE, 5=TRACEPOINT, 6=XDP, 17=RAW_TRACEPOINT, 26=TRACING, 29=LSM
+    if matches!(prog_type, 2 | 5 | 6 | 17 | 26 | 29) {
+        return Some(KernelThreatSignal {
+            indicator: "rootkit_capable_ebpf_prog_type",
+            mitre_technique: "T1014",
+            severity: Severity::Critical,
+            risk_points: 92,
+            rationale: "unapproved process loaded a kprobe/tracepoint/XDP/tracing/LSM eBPF program",
+        });
+    }
+
+    None
+}
+
+fn analyze_module_load(finding: &Finding) -> Option<KernelThreatSignal> {
+    let module = finding
+        .detail
+        .get("module")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let tainted = finding
+        .detail
+        .get("tainted")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
+    if !module.is_empty() && KNOWN_ROOTKIT_MODULES.iter().any(|rk| module.contains(rk)) {
+        return Some(KernelThreatSignal {
+            indicator: "known_lkm_rootkit_signature",
+            mitre_technique: "T1014",
+            severity: Severity::Critical,
+            risk_points: 100,
+            rationale: "loaded kernel module matches a known Linux LKM rootkit family name",
+        });
+    }
+
+    if is_ephemeral_or_deleted_exe(&finding.process) {
+        return Some(KernelThreatSignal {
+            indicator: "ephemeral_lkm_loader",
+            mitre_technique: "T1547.006",
+            severity: Severity::Critical,
+            risk_points: 96,
+            rationale: "kernel module loaded by a temporary, memfd, or deleted userspace binary",
+        });
+    }
+
+    let comm_l = finding.process.comm.to_ascii_lowercase();
+    let standard_loader = matches!(
+        comm_l.as_str(),
+        "modprobe" | "insmod" | "systemd-udevd" | "systemd-modules" | "kmod"
+    );
+    if tainted && !standard_loader {
+        return Some(KernelThreatSignal {
+            indicator: "tainted_lkm_from_nonstandard_loader",
+            mitre_technique: "T1547.006",
+            severity: Severity::Critical,
+            risk_points: 94,
+            rationale: "out-of-tree/unsigned kernel module loaded directly by a non-kmod process",
+        });
+    }
+
+    None
+}
+
+fn analyze_mount_escape(finding: &Finding) -> Option<KernelThreatSignal> {
+    let source = finding
+        .detail
+        .get("source")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+
+    if source.contains("cgroup") || source.contains("release_agent") {
+        return Some(KernelThreatSignal {
+            indicator: "cgroup_release_agent_mount_escape",
+            mitre_technique: "T1611",
+            severity: Severity::Critical,
+            risk_points: 96,
+            rationale: "cgroup filesystem mount pattern consistent with container breakout",
+        });
+    }
+    if source.contains("debugfs") || source.contains("tracefs") || source.contains("securityfs") {
+        return Some(KernelThreatSignal {
+            indicator: "kernel_debug_fs_mount",
+            mitre_technique: "T1611",
+            severity: Severity::High,
+            risk_points: 85,
+            rationale: "mount of sensitive kernel pseudo-filesystem (debugfs/tracefs/securityfs)",
+        });
+    }
+    if source == "/" || source.starts_with("/dev/sd") || source.starts_with("/dev/nvme") {
+        return Some(KernelThreatSignal {
+            indicator: "host_block_device_or_root_mount",
+            mitre_technique: "T1611",
+            severity: Severity::Critical,
+            risk_points: 95,
+            rationale: "direct host block-device or root filesystem mount attempt",
+        });
+    }
+    None
+}
+
+fn analyze_self_tamper_ptrace(finding: &Finding) -> Option<KernelThreatSignal> {
+    let is_attach = finding
+        .detail
+        .get("is_attach")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    if !is_attach {
+        return None;
+    }
+    if is_ephemeral_or_deleted_exe(&finding.process) {
+        return Some(KernelThreatSignal {
+            indicator: "ephemeral_ptrace_code_injection",
+            mitre_technique: "T1055.008",
+            severity: Severity::Critical,
+            risk_points: 96,
+            rationale: "ptrace attach initiated from a deleted, memfd, or temporary binary",
+        });
+    }
+    let summary_l = finding.summary.to_ascii_lowercase();
+    if HIGH_VALUE_PTRACE_TARGETS
+        .iter()
+        .any(|t| summary_l.contains(t))
+    {
+        return Some(KernelThreatSignal {
+            indicator: "high_value_daemon_ptrace_attach",
+            mitre_technique: "T1055.008",
+            severity: Severity::Critical,
+            risk_points: 94,
+            rationale:
+                "ptrace attach targeting a critical authentication, container, or guardian daemon",
+        });
+    }
+    None
+}
+
+fn analyze_privilege_change(finding: &Finding) -> Option<KernelThreatSignal> {
+    if is_ephemeral_or_deleted_exe(&finding.process) {
+        return Some(KernelThreatSignal {
+            indicator: "ephemeral_binary_privilege_escalation",
+            mitre_technique: "T1068",
+            severity: Severity::Critical,
+            risk_points: 97,
+            rationale: "privilege escalation achieved by a temporary, memfd, or deleted binary (strong exploit indicator)",
+        });
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mk_finding(kind: FindingType, exe: &str, comm: &str, detail: serde_json::Value) -> Finding {
+        Finding {
+            event_type: kind,
+            severity: Severity::High,
+            summary: "test".to_string(),
+            source_ts_ns: 1_000,
+            process: ProcessInfo {
+                pid: 777,
+                ppid: 1,
+                uid: 0,
+                comm: comm.to_string(),
+                exe: Some(exe.to_string()),
+                cmdline: None,
+                cgroup: None,
+                starttime: Some(50),
+            },
+            target_pid: None,
+            wants_kill: false,
+            detail,
+        }
+    }
+
+    #[test]
+    fn detects_ephemeral_ebpf_and_known_lkm_rootkits() {
+        let bpf = mk_finding(
+            FindingType::BpfLoad,
+            "/dev/shm/implant (deleted)",
+            "implant",
+            serde_json::json!({"bpf_prog_type": 29}),
+        );
+        let sig = analyze_kernel_threat(&bpf).expect("ephemeral eBPF load must flag");
+        assert_eq!(sig.indicator, "ephemeral_ebpf_implant_load");
+        assert_eq!(sig.severity, Severity::Critical);
+
+        let lkm = mk_finding(
+            FindingType::ModuleLoad,
+            "/usr/sbin/insmod",
+            "insmod",
+            serde_json::json!({"module": "diamorphine", "tainted": true}),
+        );
+        let sig2 = analyze_kernel_threat(&lkm).expect("diamorphine must flag");
+        assert_eq!(sig2.indicator, "known_lkm_rootkit_signature");
+        assert_eq!(sig2.risk_points, 100);
+    }
+
+    #[test]
+    fn detects_mount_escape_and_ephemeral_privesc() {
+        let mnt = mk_finding(
+            FindingType::MountEscape,
+            "/usr/bin/mount",
+            "mount",
+            serde_json::json!({"source": "/dev/nvme0n1p1"}),
+        );
+        let s1 = analyze_kernel_threat(&mnt).expect("block device mount must flag");
+        assert_eq!(s1.indicator, "host_block_device_or_root_mount");
+
+        let priv_f = mk_finding(
+            FindingType::PrivilegeChange,
+            "/tmp/dirtypipe",
+            "dirtypipe",
+            serde_json::json!({"reason": "uid_zero"}),
+        );
+        let s2 = analyze_kernel_threat(&priv_f).expect("tmp exploit privesc must flag");
+        assert_eq!(s2.indicator, "ephemeral_binary_privilege_escalation");
+        assert_eq!(s2.mitre_technique, "T1068");
+    }
+}

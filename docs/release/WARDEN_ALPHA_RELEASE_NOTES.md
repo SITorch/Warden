@@ -1,28 +1,53 @@
-# WARDEN — Public Alpha Release Notes
+# WARDEN — Public Beta Release Notes (`v0.1.0-beta.2`)
 
-These notes describe the OSR-FINAL-03 sanitized candidate, prepared from the
-FINAL-02 engineering baseline without changing code or dependencies. The
-`SITorch/Warden` repository is already public. This document does not claim that
-a GitHub Release or version tag has been published. The private vulnerability
-reporting channel's current configuration remains unverified; hosted CI and
-other release-qualification items must be assessed independently. See
-`WARDEN_ALPHA_RELEASE_CHECKLIST.md` and the known-limitations documentation.
+These notes describe the `v0.1.0-beta.2` source candidate: an **experimental,
+observe-first** Linux host sensor with optional, off-by-default enforcement. It
+is **not production-qualified**. The `SITorch/Warden` repository is public, but
+this document does **not** claim that a GitHub Release or version tag has been
+published. The candidate is proposed through the `release/v0.1.0-beta.2` pull
+request; a tag and GitHub Release are created only after the checks in the
+status table below pass.
+
+## Status
+
+| Item | State |
+|---|---|
+| Public repository `SITorch/Warden` | Public; `main` CI green |
+| GitHub Private Vulnerability Reporting | Enabled (API-verified 2026-12-02) |
+| PVR notification receipt confirmed | `NOT_TESTED` |
+| One harmless end-to-end PVR report | `NOT_TESTED` |
+| Pull-request CI for this candidate | Pending |
+| Tag / GitHub Release | Not created |
+| Production qualification | Not achieved |
 
 ## What WARDEN is
 
-WARDEN is an experimental, observe-first eBPF sensor with optional,
-off-by-default enforcement. It is one Rust binary plus one eBPF object and one
-configuration model. There is no second config engine, duplicate subsystem or
-rewritten installer.
+WARDEN is one Rust agent plus one prebuilt eBPF object and one configuration
+model. It observes process, privilege, network, persistence, file-integrity, and
+kernel activity, and can optionally deny access to explicitly guarded files or
+egress from an explicitly isolated cgroup. Response and enforcement are off by
+default.
 
-## What is included
+## What is included in this candidate
 
-- Rust daemon, eBPF C/source, shipped BPF object and tests.
-- Systemd units, safe public example config and preview-first install wizard.
-- Unprivileged CI workflow pinned to verified Action SHAs, contributor
-  documents, support boundaries, third-party notices, GPL-2.0-only license and SBOM.
-- Sanitized decision, security, kernel, enforcement, installer and supply-chain
-  reports with explicit limitations. Raw private evidence is excluded.
+- 42 CO-RE eBPF programs: 20 observational sensors, 6 volume counters, 6
+  BPF-LSM file guards, 4 optional cgroup egress hooks, and 6 `set*id`
+  credential-attempt probes.
+- Zero-content-read taint tracking with fork/exit propagation and
+  `exfiltration_from_tainted_lineage` findings.
+- Anonymous `mmap(PROT_WRITE|PROT_EXEC)` observation through the
+  `kprobe/security_mmap_file` hook.
+- Heartbeat mTLS and signed cloud uplink, with the wire/trust contract in
+  `docs/CLOUD_INGEST_CONTRACT.md`.
+- Hardening for mTLS file handling, absolute-path `systemctl`, bounded
+  config reads/writes, bounded `/proc/<pid>/cmdline` reads, and audit-chain
+  continuity across `SIGHUP`.
+- Systemd units, a safe public example config, a preview-first install wizard,
+  unprivileged CI, contributor documents, GPL-2.0-only license, and an SPDX
+  SBOM.
+
+Private-only qualification evidence and stability manifests are deliberately
+excluded from this public tree.
 
 ## Safe defaults
 
@@ -30,45 +55,54 @@ rewritten installer.
 - `enforce.arm = false`
 - kill responders off
 - `[egress] enabled = false`, `arm = false`
-- no SENTINEL bridge configured in the public example
+- no cloud/SENTINEL bridge configured in the public example
 - config mode `0640`
 
 ## Build and verify
 
-A contributor can reproduce the local gates from a clean clone:
-
 ```sh
 cargo fmt --all -- --check
-cargo check --all-targets --offline --locked
-cargo test --offline --locked
-cargo clippy --all-targets --all-features --offline --locked -- -D warnings
-cargo build --release --offline --locked
+cargo check --all-targets --locked --offline
+cargo test --locked --offline
+cargo clippy --all-targets --all-features --locked --offline -- -D warnings
+cargo build --release --locked --offline
+make bpf   # must report the committed object as current
 ```
 
-`scripts/test-privileged.sh` returns `0` pass, `1` fail or `77` skip. It is for
-disposable VMs with verified recovery. `77` is `SKIP`, not a pass.
+`scripts/test-privileged.sh` returns `0` pass, `1` fail, or `77` skip. It is for
+disposable VMs with verified recovery. `77` is `SKIP`, never a pass.
 
-## Honest status
+## Honest status and known limitations
 
-- Local build/test/content readiness: `PASS`.
+- Local gates on the integrated private tree: `985 passed, 0 failed, 2 ignored`.
+  The ignored tests are privileged qualification tests; they are not counted as
+  passes.
 - Repository publication: `PUBLIC` — `https://github.com/SITorch/Warden`.
-- GitHub Release / version tag: `NOT_VERIFIED` by this release note; do not infer one from repository visibility.
-- Production: `NOT QUALIFIED` / `BLOCKED`.
-- Representative armed VM proofs on one Debian 13 kernel: `PASS` — one
-  pre-opened-fd LSM case, armed egress TCP4/UDP4/TCP6 denial with non-match
-  control, and one kill-takedown case. Full enforcement matrices: `PARTIAL` /
-  `NOT_RUN`.
-- Real SENTINEL delivery: `BLOCKED` / `NOT_RUN`.
-- Additional kernels and long-duration soak: `UNKNOWN`.
-- Private vulnerability reporting: `NOT_VERIFIED`; maintainer must confirm enablement, notification delivery, and a harmless end-to-end test.
+- GitHub Release / version tag: not created; do not infer one from repository
+  visibility.
+- Public release: source publication in progress through a pull request; no tag
+  or Release exists.
+- Production: `NOT QUALIFIED`.
+- Representative armed VM proofs exist for one Debian 13 kernel (one
+  pre-opened-fd LSM case, armed egress TCP4/UDP4/TCP6 denial with a non-match
+  control, and one kill-takedown case). Full enforcement matrices are
+  `PARTIAL` / `NOT_RUN`.
+- Real SENTINEL/cloud delivery is not qualified. The cloud uplink in this
+  candidate is new and observe-only by default.
+- Additional kernels, distributions, and long-duration soak are `UNKNOWN`.
+- Private vulnerability reporting: enabled (API-verified); notification delivery
+  and one harmless end-to-end report remain `NOT_TESTED`.
+- Not a complete EDR, host firewall, or intrusion-prevention system.
 
-Read `WARDEN_FINAL_KNOWN_LIMITATIONS.md` before deploying. Only the narrow VM
-cases above are claimed; no host-wide containment, full-matrix denial,
-production stability, real backend delivery or zero-risk claim is made.
+Read `WARDEN_FINAL_KNOWN_LIMITATIONS.md` and `WARDEN_KNOWN_LIMITATIONS.md`
+before deploying. Only the narrow VM cases above are claimed; no host-wide
+containment, full-matrix denial, production stability, real backend delivery, or
+zero-risk claim is made.
 
 ## License and reporting
 
-WARDEN is GPL-2.0-only. The repository is public. Before inviting sensitive
-security reports, confirm that the private vulnerability reporting channel is
-enabled, monitored, and tested with a harmless report. No address, PGP key,
-team identity or third-party account is supplied by this document.
+WARDEN is GPL-2.0-only. Report vulnerabilities through GitHub Private
+Vulnerability Reporting (*Security → Report a vulnerability*); do not open a
+public issue for a security finding. Before inviting sensitive reports, confirm
+that notification delivery is monitored and complete one harmless end-to-end
+report. See `SECURITY.md` for scope, triage, and the remaining channel checks.

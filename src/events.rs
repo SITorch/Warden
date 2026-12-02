@@ -40,6 +40,12 @@ pub enum Kind {
     CredState = 15,
     /// A set*id LSM fixup ATTEMPT or its RESULT. Never a success claim.
     CredAttempt = 16,
+    /// Real-time process fork edge (`tp/sched/sched_process_fork`).
+    ProcFork = 17,
+    /// Real-time process thread-group leader exit (`tp/sched/sched_process_exit`).
+    ProcExit = 18,
+    /// Anonymous-EXEC or RWX `mprotect` (`kprobe/security_file_mprotect`).
+    Mprotect = 19,
 }
 
 impl Kind {
@@ -61,6 +67,9 @@ impl Kind {
             14 => Some(Kind::Flow),
             15 => Some(Kind::CredState),
             16 => Some(Kind::CredAttempt),
+            17 => Some(Kind::ProcFork),
+            18 => Some(Kind::ProcExit),
+            19 => Some(Kind::Mprotect),
             _ => None,
         }
     }
@@ -69,7 +78,7 @@ impl Kind {
     /// (W2K-14) are indexed by the discriminant, so this list is what lets the
     /// loader name a slot instead of printing an index — and what lets a test
     /// assert that every kind userspace can decode has a counter slot.
-    pub const ALL: [Kind; 16] = [
+    pub const ALL: [Kind; 19] = [
         Kind::Exec,
         Kind::Signal,
         Kind::Ptrace,
@@ -86,6 +95,9 @@ impl Kind {
         Kind::Flow,
         Kind::CredState,
         Kind::CredAttempt,
+        Kind::ProcFork,
+        Kind::ProcExit,
+        Kind::Mprotect,
     ];
 
     /// Short stable name for journals and reports. Never derived from `Debug`, so
@@ -108,6 +120,9 @@ impl Kind {
             Kind::Flow => "flow",
             Kind::CredState => "cred_state",
             Kind::CredAttempt => "cred_attempt",
+            Kind::ProcFork => "proc_fork",
+            Kind::ProcExit => "proc_exit",
+            Kind::Mprotect => "mprotect",
         }
     }
 }
@@ -1111,7 +1126,7 @@ impl RawEvent {
         // file: it is what an object built before the kernel stamped these leaves
         // behind, and what a task with no address space gives, and the caller must
         // fall back to its weaker evidence rather than match against inode 0.
-        let actor_exe_file = if kind == Kind::BpfLoad && raw.cap_new != 0 {
+        let actor_exe_file = if (kind == Kind::BpfLoad || kind == Kind::Exec) && raw.cap_new != 0 {
             Some(ExeIdentity {
                 dev: raw.cap_old,
                 ino: raw.cap_new,
@@ -1170,6 +1185,8 @@ impl RawEvent {
         // raw NUL-delimited cells.
         let filename = if kind == Kind::Service {
             service_path(&raw.filename)
+        } else if kind == Kind::Mprotect && raw.aux2 == 2 {
+            "mmap_anon_rwx".to_string()
         } else {
             cstr(&raw.filename)
         };
@@ -1407,9 +1424,16 @@ fn parse_starttime(stat: &str) -> Option<u64> {
     after_comm.split_whitespace().nth(19)?.parse().ok()
 }
 
-/// The full commandline (NUL-separated in /proc), for evidence.
+/// Maximum bytes read from `/proc/<pid>/cmdline` to prevent memory-exhaustion
+/// DoS from a local process with a multi-megabyte `ARG_MAX` argv vector.
+const MAX_PROC_CMDLINE_BYTES: u64 = 16 * 1024;
+
+/// The bounded commandline (NUL-separated in /proc), for evidence.
 pub fn cmdline_of(pid: u32) -> Option<String> {
-    let raw = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+    use std::io::Read;
+    let f = std::fs::File::open(format!("/proc/{pid}/cmdline")).ok()?;
+    let mut raw = Vec::new();
+    f.take(MAX_PROC_CMDLINE_BYTES).read_to_end(&mut raw).ok()?;
     let parts: Vec<String> = raw
         .split(|&b| b == 0)
         .filter(|s| !s.is_empty())
@@ -2883,12 +2907,12 @@ mod tests {
 
     #[test]
     fn a_decodable_record_keeps_every_scalar_and_folds_exactly_as_documented() {
-        let valid_kinds: [u32; 16] = Kind::ALL
+        let valid_kinds: [u32; 19] = Kind::ALL
             .iter()
             .map(|k| *k as u32)
             .collect::<Vec<_>>()
             .try_into()
-            .expect("Kind::ALL has sixteen entries");
+            .expect("Kind::ALL has nineteen entries");
         for i in 0..ARB_ITERS {
             let mut a = crate::arb::Arb::new(ARB_SEED + 7 * i as u64);
             let mut raw = zeroed_raw();
@@ -3026,20 +3050,17 @@ mod tests {
             }
             if kind == Kind::BpfLoad as u32 {
                 assert_eq!(e.bpf_prog_type, Some(raw.aux2), "iteration {i}");
+            }
+            if kind == Kind::BpfLoad as u32 || kind == Kind::Exec as u32 {
                 assert_eq!(
                     e.actor_exe_file,
                     (raw.cap_new != 0).then_some(ExeIdentity {
                         dev: raw.cap_old,
                         ino: raw.cap_new,
                     }),
-                    "iteration {i}: a bpfload record folds its two free slots"
+                    "iteration {i}: bpfload/exec record folds its two free slots"
                 );
             } else {
-                // The stronger half of the rule, over random `cap_*` values: no other
-                // kind may read those slots as an executable. CREDS fills them with
-                // capability masks, ACCESS with a guarded file's dev/ino, FLOW with a
-                // netns inode — and an actor-inode claim made from any of those would
-                // be a statement about a file nobody named.
                 assert_eq!(
                     e.actor_exe_file, None,
                     "iteration {i}: kind {kind} has no kernel-stamped executable"

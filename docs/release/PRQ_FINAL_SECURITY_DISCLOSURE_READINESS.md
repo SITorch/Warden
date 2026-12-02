@@ -1,5 +1,15 @@
 # WARDEN-PRQ-FINAL-02 — Security Disclosure Readiness
 
+> **2026-12-02 status update — `v0.1.0-beta.2` release candidate.** This record
+> predates the public repository. Since then: `SITorch/Warden` is public; GitHub
+> Private Vulnerability Reporting is enabled (API-verified); public `main` CI is
+> green; and the hardened 42-program tree is proposed through the
+> `release/v0.1.0-beta.2` pull request. A **tagged** release remains gated on
+> the pull request's CI and on the two `NOT_TESTED` PVR checks (notification
+> receipt and one harmless end-to-end report). The historic `RELEASE_BLOCKED`
+> verdict below describes the 2026-11-24 Alpha candidate, not this source
+> publication.
+
 status=`BLOCKED_EXTERNAL_MAINTAINER_ACTION`. Prepared 2026-11-24. This gate is
 independent of code quality: a genuine, monitored, private reporting channel
 does not yet exist because the public repository does not exist.

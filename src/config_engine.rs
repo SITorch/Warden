@@ -1113,8 +1113,10 @@ pub fn migrate(path: &Path, target_version: u32) -> anyhow::Result<MigrationRepo
             "target schema {target_version} is not supported; this build migrates to {CURRENT_SCHEMA_VERSION}"
         );
     }
-    let original =
-        fs::read_to_string(path).with_context(|| format!("reading config {}", path.display()))?;
+    let (original_bytes, orig_mode) = read_regular_file_bounded(path, MAX_ENGINE_FILE_BYTES)
+        .with_context(|| format!("reading config {}", path.display()))?;
+    let original = String::from_utf8(original_bytes)
+        .with_context(|| format!("config {} is not valid UTF-8", path.display()))?;
     let from = declared_schema_version(&original)?;
     if from != LEGACY_SCHEMA_VERSION && from != CURRENT_SCHEMA_VERSION {
         bail!("refusing ambiguous migration from schema version {from}");
@@ -1145,9 +1147,9 @@ pub fn migrate(path: &Path, target_version: u32) -> anyhow::Result<MigrationRepo
         backup.display()
     );
     let migrated = format!("{header}{original}");
-    let mode = fs::metadata(path)?.permissions().mode() & 0o7777;
+    let mode = orig_mode;
     if let Err(e) = atomic_write(path, migrated.as_bytes(), mode) {
-        let _ = fs::copy(&backup, path);
+        let _ = atomic_write(path, original.as_bytes(), mode);
         return Err(e.context("migration write failed; original restored"));
     }
     match Config::load(path) {
@@ -1161,8 +1163,7 @@ pub fn migrate(path: &Path, target_version: u32) -> anyhow::Result<MigrationRepo
             validation_status: "PASS".into(),
         }),
         Err(e) => {
-            let _ = fs::copy(&backup, path);
-            let _ = fs::set_permissions(path, fs::Permissions::from_mode(mode));
+            let _ = atomic_write(path, original.as_bytes(), mode);
             Err(anyhow!(
                 "post-migration validation failed, original restored: {e}"
             ))
@@ -1172,8 +1173,10 @@ pub fn migrate(path: &Path, target_version: u32) -> anyhow::Result<MigrationRepo
 
 /// Rollback a configuration file from a verified backup.
 pub fn rollback(target: &Path, backup: &Path) -> anyhow::Result<serde_json::Value> {
-    let body = fs::read_to_string(backup)
+    let (body_bytes, _) = read_regular_file_bounded(backup, MAX_ENGINE_FILE_BYTES)
         .with_context(|| format!("reading rollback source {}", backup.display()))?;
+    let body = String::from_utf8(body_bytes)
+        .with_context(|| format!("rollback source {} is not valid UTF-8", backup.display()))?;
     let from_backup: Config = toml::from_str(&body)
         .with_context(|| format!("parsing rollback source {}", backup.display()))?;
     from_backup
@@ -1192,14 +1195,11 @@ pub fn rollback(target: &Path, backup: &Path) -> anyhow::Result<serde_json::Valu
         );
     }
 
-    let current_mode = fs::metadata(target)
-        .with_context(|| format!("reading current config {}", target.display()))?
-        .permissions()
-        .mode()
-        & 0o7777;
+    let (current_bytes, current_mode) = read_regular_file_bounded(target, MAX_ENGINE_FILE_BYTES)
+        .with_context(|| format!("reading current config {}", target.display()))?;
     let safety = backup_file(target, "pre-rollback")?;
     if let Err(e) = atomic_write(target, body.as_bytes(), current_mode) {
-        let _ = fs::copy(&safety, target);
+        let _ = atomic_write(target, &current_bytes, current_mode);
         return Err(e.context("rollback write failed; current file preserved"));
     }
     match Config::load(target) {
@@ -1213,8 +1213,7 @@ pub fn rollback(target: &Path, backup: &Path) -> anyhow::Result<serde_json::Valu
             "post_rollback_health_check": "run `warden --check --config PATH --strict` and `warden --health` before restarting the service"
         })),
         Err(e) => {
-            let _ = fs::copy(&safety, target);
-            let _ = fs::set_permissions(target, fs::Permissions::from_mode(current_mode));
+            let _ = atomic_write(target, &current_bytes, current_mode);
             Err(anyhow!(
                 "post-rollback validation failed, current file restored: {e}"
             ))
@@ -1237,7 +1236,7 @@ pub struct StateSnapshot {
 }
 
 pub fn snapshot(path: &Path) -> anyhow::Result<StateSnapshot> {
-    let bytes = fs::read(path)
+    let (bytes, _) = read_regular_file_bounded(path, MAX_ENGINE_FILE_BYTES)
         .with_context(|| format!("reading config for baseline {}", path.display()))?;
     let text = String::from_utf8_lossy(&bytes);
     let cfg: Config = toml::from_str(&text).context("parsing config for baseline")?;
@@ -1291,11 +1290,10 @@ pub struct DriftReport {
 }
 
 pub fn drift(baseline_path: &Path) -> anyhow::Result<DriftReport> {
-    let baseline: StateSnapshot = serde_json::from_slice(
-        &fs::read(baseline_path)
-            .with_context(|| format!("reading baseline {}", baseline_path.display()))?,
-    )
-    .context("parsing baseline JSON")?;
+    let (baseline_bytes, _) = read_regular_file_bounded(baseline_path, MAX_ENGINE_FILE_BYTES)
+        .with_context(|| format!("reading baseline {}", baseline_path.display()))?;
+    let baseline: StateSnapshot =
+        serde_json::from_slice(&baseline_bytes).context("parsing baseline JSON")?;
     if baseline.schema != "warden.config-baseline.v1" {
         bail!("unsupported baseline schema {}", baseline.schema);
     }
@@ -1418,7 +1416,11 @@ pub fn drift(baseline_path: &Path) -> anyhow::Result<DriftReport> {
 }
 
 fn service_is_active(unit: &str) -> Option<bool> {
-    let out = std::process::Command::new("systemctl")
+    const SYSTEMCTL_CANDIDATES: &[&str] = &["/usr/bin/systemctl", "/bin/systemctl"];
+    let bin = SYSTEMCTL_CANDIDATES
+        .iter()
+        .find(|p| std::fs::metadata(p).map(|m| m.is_file()).unwrap_or(false))?;
+    let out = std::process::Command::new(bin)
         .args(["is-active", "--quiet", unit])
         .output()
         .ok()?;
@@ -1632,10 +1634,43 @@ fn backup_file(path: &Path, suffix: &str) -> anyhow::Result<PathBuf> {
         std::process::id(),
         stamp
     ));
-    fs::copy(path, &backup).with_context(|| format!("creating backup {}", backup.display()))?;
-    let mode = fs::metadata(path)?.permissions().mode() & 0o7777;
-    fs::set_permissions(&backup, fs::Permissions::from_mode(mode))?;
+    let (bytes, mode) = read_regular_file_bounded(path, MAX_ENGINE_FILE_BYTES)
+        .with_context(|| format!("reading source for backup {}", path.display()))?;
+    atomic_write(&backup, &bytes, mode)
+        .with_context(|| format!("creating backup {}", backup.display()))?;
     Ok(backup)
+}
+
+const MAX_ENGINE_FILE_BYTES: u64 = 2 * 1024 * 1024;
+
+/// Open a regular file without following symlinks (`O_NOFOLLOW | O_CLOEXEC`),
+/// verify via `fstat` that it is a regular file, and read at most `max_bytes`.
+fn read_regular_file_bounded(path: &Path, max_bytes: u64) -> anyhow::Result<(Vec<u8>, u32)> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(path)
+        .with_context(|| format!("opening regular file {}", path.display()))?;
+    let meta = file
+        .metadata()
+        .with_context(|| format!("fstat {}", path.display()))?;
+    if !meta.file_type().is_file() {
+        bail!("refusing non-regular file {}", path.display());
+    }
+    let mut buf = Vec::new();
+    file.take(max_bytes.saturating_add(1))
+        .read_to_end(&mut buf)
+        .with_context(|| format!("reading {}", path.display()))?;
+    if (buf.len() as u64) > max_bytes {
+        bail!(
+            "refusing oversized file {} (exceeds {} bytes)",
+            path.display(),
+            max_bytes
+        );
+    }
+    Ok((buf, meta.permissions().mode() & 0o7777))
 }
 
 fn atomic_write(path: &Path, bytes: &[u8], mode: u32) -> anyhow::Result<()> {

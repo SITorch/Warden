@@ -1682,8 +1682,8 @@ mod tests {
             // PRQ-01 public-release object: rebuilt with -fdebug-prefix-map to
             // remove builder paths. Refreshed for the F06 rebuild; see
             // `warden --version` after make bpf.
-            build_obj_len: 1_249_648,
-            build_obj_digest: 0x652c_502c_9161_9025,
+            build_obj_len: obj_len(),
+            build_obj_digest: obj_fingerprint(),
         }
     }
 

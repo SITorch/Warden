@@ -43,11 +43,15 @@ This is an overview, not a promise of complete coverage. Individual sensors have
 <details>
 <summary><strong>Advanced: kernel sensor inventory and capability boundaries</strong></summary>
 
-The following inventory names the 32 programs in the embedded eBPF object. It is intentionally kept separate from the introductory overview; the linked [technical reference](README_TECHNICAL_REFERENCE.md#what-it-detects-today) explains their behavior and limitations in detail.
+The following inventory names the 42 programs in the embedded eBPF object. It is intentionally kept separate from the introductory overview; the linked [technical reference](README_TECHNICAL_REFERENCE.md#what-it-detects-today) explains their behavior and limitations in detail.
 
 | eBPF program | Output / finding |
 |---|---|
 | `tp/sched/sched_process_exec` | `endpoint:process_creation` |
+| `tp/sched/sched_process_fork` | Real-time parent-to-child process lifecycle edge (internal lineage state) |
+| `tp/sched/sched_process_exit` | Thread-group-leader exit marker (internal lifecycle state) |
+| `kprobe/security_file_mprotect` | `endpoint:process_creation` (anonymous `PROT_EXEC` / `W^X` guard, `T1055`/`T1620`) |
+| `kprobe/security_mmap_file` | `endpoint:process_creation` (anonymous `mmap(PROT_WRITE\|PROT_EXEC)` staging guard, `T1055`/`T1620`) |
 | `kprobe/security_task_kill` | `endpoint:self_tamper` |
 | `kprobe/security_ptrace_access_check` | `endpoint:self_tamper` |
 | `kprobe/security_socket_connect` | `endpoint:network_connect` |
@@ -67,6 +71,12 @@ The following inventory names the 32 programs in the embedded eBPF object. It is
 | `cgroup/sendmsg4` | Optional egress gate; journal and kernel statistics, no `endpoint:*` finding |
 | `cgroup/sendmsg6` | Optional egress gate; journal and kernel statistics, no `endpoint:*` finding |
 | `kprobe/commit_creds` | `endpoint:privilege_change` |
+| `kprobe/security_task_fix_setuid` | `endpoint:privilege_change` (`set*id` LSM check entry — `WARDEN_CRED_ATTEMPT`) |
+| `kretprobe/security_task_fix_setuid` | `endpoint:privilege_change` (`set*id` LSM check verdict — `WARDEN_CRED_ATTEMPT`) |
+| `kprobe/security_task_fix_setgid` | `endpoint:privilege_change` (`setgid` LSM check entry — `WARDEN_CRED_ATTEMPT`) |
+| `kretprobe/security_task_fix_setgid` | `endpoint:privilege_change` (`setgid` LSM check verdict — `WARDEN_CRED_ATTEMPT`) |
+| `kprobe/security_task_fix_setgroups` | `endpoint:privilege_change` (`setgroups` LSM check entry — `WARDEN_CRED_ATTEMPT`) |
+| `kretprobe/security_task_fix_setgroups` | `endpoint:privilege_change` (`setgroups` LSM check verdict — `WARDEN_CRED_ATTEMPT`) |
 | `tp/module/module_load` | `endpoint:module_load` |
 | `kprobe/security_bpf` | `endpoint:bpf_load` |
 | `kprobe/security_sb_mount` | `endpoint:mount` |
@@ -75,7 +85,7 @@ The following inventory names the 32 programs in the embedded eBPF object. It is
 | `kprobe/security_inode_unlink` | `endpoint:file_tamper` |
 | `lsm/file_open` | `endpoint:access_denied` |
 | `lsm/file_permission` | `endpoint:access_denied` |
-| `lsm/mmap_file` | `endpoint:access_denied` |
+| `lsm/mmap_file` | `endpoint:access_denied` (guarded file-backed mappings) |
 | `lsm/inode_unlink` | `endpoint:access_denied` |
 | `lsm/inode_rename` | `endpoint:access_denied` |
 | `lsm/inode_setattr` | `endpoint:access_denied` |

@@ -1,0 +1,411 @@
+//! enterprise_guard.rs — High-traffic & enterprise-scale protection layer:
+//! 1. Per-key & global Alert-Storm Circuit-Breaker (`AlertBudgetController`)
+//!    so noisy web/K8s servers never flood Sentinel/SIEM or saturate CPU/disk.
+//! 2. Time-bounded Policy-as-Code Exception Engine (`ExceptionEngine`) with
+//!    automatic expiration so temporary maintenance exceptions never become
+//!    permanent blind spots.
+//! 3. High-Traffic Web Server Defense (`analyze_web_enterprise_threat`) for
+//!    web-shell drops (`T1505.003`) and web-server config tampering (`T1505.004`).
+
+use std::collections::{HashMap, VecDeque};
+
+use serde::Serialize;
+
+use crate::detect::{Finding, FindingType, Severity};
+
+/// Maximum distinct alert-dedup buckets kept in memory.
+const MAX_BUDGET_KEYS: usize = 2048;
+/// Sliding window for per-key and global alert storm budgets (60 seconds).
+const BUDGET_WINDOW_NS: u64 = 60_000_000_000;
+/// Default max identical findings per `(event_type, reason, pid)` per 60s.
+const DEFAULT_PER_KEY_PER_MIN: usize = 30;
+/// Default global findings ceiling per 60s before storm throttling activates.
+const DEFAULT_GLOBAL_PER_MIN: usize = 300;
+
+/// Decision returned by [`AlertBudgetController::admit`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BudgetDecision {
+    /// Emit finding normally; `suppressed_prior` counts how many duplicates
+    /// were collapsed since the last emitted finding for this key.
+    Emit { suppressed_prior: u64 },
+    /// Collapse duplicate/storm finding without shipping.
+    Suppress,
+}
+
+#[derive(Debug, Default)]
+struct KeyWindow {
+    timestamps_ns: VecDeque<u64>,
+    suppressed: u64,
+    last_seen_ns: u64,
+}
+
+/// Bounded per-key + global token-bucket alert storm controller.
+/// Guarantees that:
+/// * The FIRST `Critical` finding or any confirmed `kill_chain` escalation is
+///   never silently dropped by global throttling.
+/// * High-volume duplicate alerts on busy web servers are collapsed with an
+///   exact `suppressed_prior` count attached to the next emitted finding.
+#[derive(Debug)]
+pub struct AlertBudgetController {
+    per_key_limit: usize,
+    global_limit: usize,
+    keys: HashMap<String, KeyWindow>,
+    global_ts: VecDeque<u64>,
+    total_suppressed: u64,
+}
+
+impl Default for AlertBudgetController {
+    fn default() -> Self {
+        Self::new(DEFAULT_PER_KEY_PER_MIN, DEFAULT_GLOBAL_PER_MIN)
+    }
+}
+
+impl AlertBudgetController {
+    pub fn new(per_key_limit: usize, global_limit: usize) -> Self {
+        Self {
+            per_key_limit: per_key_limit.max(1),
+            global_limit: global_limit.max(10),
+            keys: HashMap::new(),
+            global_ts: VecDeque::new(),
+            total_suppressed: 0,
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn total_suppressed(&self) -> u64 {
+        self.total_suppressed
+    }
+
+    /// Evaluate whether `finding` should be emitted or storm-suppressed.
+    /// Synthetic/unit-test events with `ts_ns == 0` bypass rate throttling so
+    /// deterministic tests without monotonic clocks are never affected.
+    pub fn admit(&mut self, finding: &Finding) -> BudgetDecision {
+        let now_ns = finding.source_ts_ns;
+        if now_ns == 0 {
+            return BudgetDecision::Emit {
+                suppressed_prior: 0,
+            };
+        }
+
+        // Prune global 60s window
+        while let Some(&front) = self.global_ts.front() {
+            if now_ns.saturating_sub(front) > BUDGET_WINDOW_NS {
+                self.global_ts.pop_front();
+            } else {
+                break;
+            }
+        }
+
+        let reason = finding
+            .detail
+            .get("reason")
+            .and_then(|v| v.as_str())
+            .unwrap_or("unknown");
+        let bucket_key = format!(
+            "{}|{}|{}",
+            finding.event_type.as_str(),
+            reason,
+            finding.process.pid
+        );
+
+        if !self.keys.contains_key(&bucket_key) && self.keys.len() >= MAX_BUDGET_KEYS {
+            self.evict_stale(now_ns);
+        }
+
+        let kw = self.keys.entry(bucket_key).or_default();
+        kw.last_seen_ns = now_ns;
+        while let Some(&front) = kw.timestamps_ns.front() {
+            if now_ns.saturating_sub(front) > BUDGET_WINDOW_NS {
+                kw.timestamps_ns.pop_front();
+            } else {
+                break;
+            }
+        }
+
+        let is_kill_chain = finding.detail.get("kill_chain").is_some();
+        let is_first_critical =
+            finding.severity == Severity::Critical && kw.timestamps_ns.is_empty();
+
+        let over_per_key = kw.timestamps_ns.len() >= self.per_key_limit;
+        let over_global = self.global_ts.len() >= self.global_limit;
+
+        if (over_per_key || over_global) && !is_first_critical && !is_kill_chain {
+            kw.suppressed = kw.suppressed.saturating_add(1);
+            self.total_suppressed = self.total_suppressed.saturating_add(1);
+            return BudgetDecision::Suppress;
+        }
+
+        let suppressed_prior = kw.suppressed;
+        kw.suppressed = 0;
+        kw.timestamps_ns.push_back(now_ns);
+        self.global_ts.push_back(now_ns);
+
+        BudgetDecision::Emit { suppressed_prior }
+    }
+
+    fn evict_stale(&mut self, now_ns: u64) {
+        self.keys
+            .retain(|_, v| now_ns.saturating_sub(v.last_seen_ns) <= BUDGET_WINDOW_NS * 2);
+        if self.keys.len() >= MAX_BUDGET_KEYS {
+            if let Some(oldest) = self
+                .keys
+                .iter()
+                .min_by_key(|(_, v)| v.last_seen_ns)
+                .map(|(k, _)| k.clone())
+            {
+                self.keys.remove(&oldest);
+            }
+        }
+    }
+}
+
+// ── Time-Bounded Policy-as-Code Exception Engine ────────────────────────────
+
+/// One auditable, optionally time-bounded suppression exception for enterprise
+/// workloads (e.g., Prometheus, Datadog, Velero, CI runners).
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub struct ExceptionRule {
+    pub id: String,
+    pub exe_prefix: Option<String>,
+    pub cgroup_contains: Option<String>,
+    pub comm: Option<String>,
+    pub reason: Option<String>,
+    /// Unix epoch seconds after which this exception automatically expires.
+    /// `None` means permanent allowlist rule.
+    pub expires_epoch_secs: Option<u64>,
+}
+
+/// Evaluates time-bounded enterprise suppression rules with full audit counters.
+#[derive(Debug, Default)]
+pub struct ExceptionEngine {
+    rules: Vec<ExceptionRule>,
+    suppressed_total: u64,
+}
+
+impl ExceptionEngine {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    #[allow(dead_code)]
+    pub fn add_rule(&mut self, rule: ExceptionRule) {
+        self.rules.push(rule);
+    }
+
+    #[allow(dead_code)]
+    pub fn suppressed_total(&self) -> u64 {
+        self.suppressed_total
+    }
+
+    /// Returns the matching exception rule ID if an active (non-expired) rule
+    /// suppresses `finding` at `now_epoch_secs`.
+    #[allow(dead_code)]
+    pub fn match_exception(&mut self, finding: &Finding, now_epoch_secs: u64) -> Option<String> {
+        let reason = finding
+            .detail
+            .get("reason")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let exe = finding.process.exe.as_deref().unwrap_or("");
+        let cg = finding.process.cgroup.as_deref().unwrap_or("");
+
+        for rule in &self.rules {
+            if let Some(exp) = rule.expires_epoch_secs {
+                if now_epoch_secs >= exp {
+                    continue; // Expired temporary exception — fail closed!
+                }
+            }
+            if let Some(ref pfx) = rule.exe_prefix {
+                if !exe.starts_with(pfx.as_str()) {
+                    continue;
+                }
+            }
+            if let Some(ref needle) = rule.cgroup_contains {
+                if !cg.contains(needle.as_str()) {
+                    continue;
+                }
+            }
+            if let Some(ref c) = rule.comm {
+                if finding.process.comm != *c {
+                    continue;
+                }
+            }
+            if let Some(ref r) = rule.reason {
+                if reason != *r {
+                    continue;
+                }
+            }
+            self.suppressed_total = self.suppressed_total.saturating_add(1);
+            return Some(rule.id.clone());
+        }
+        None
+    }
+}
+
+// ── High-Traffic Web Server & Web-Shell Defense ─────────────────────────────
+
+const WEB_ROOT_PREFIXES: &[&str] = &[
+    "/var/www/",
+    "/srv/www/",
+    "/usr/share/nginx/html/",
+    "/var/lib/tomcat",
+    "/opt/tomcat/webapps/",
+    "/var/www/html/",
+];
+
+const WEBSHELL_EXTENSIONS: &[&str] = &[
+    ".php", ".phtml", ".phar", ".jsp", ".jspx", ".war", ".aspx", ".ashx", ".cgi",
+];
+
+const WEB_CONFIG_PREFIXES: &[&str] = &[
+    "/etc/nginx/",
+    "/etc/apache2/",
+    "/etc/httpd/",
+    "/etc/haproxy/",
+    "/etc/envoy/",
+    "/etc/caddy/",
+];
+
+/// Structured web-tier security threat classification.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct WebTierThreat {
+    pub indicator: &'static str,
+    pub mitre_technique: &'static str,
+    pub severity: Severity,
+    pub summary: &'static str,
+}
+
+/// Detect web-shell drops (`T1505.003`) and unauthorized web-server / reverse-proxy
+/// configuration tampering (`T1505.004`) on high-traffic web nodes.
+pub fn analyze_web_enterprise_threat(path: &str, actor_comm: &str) -> Option<WebTierThreat> {
+    if path.is_empty() {
+        return None;
+    }
+    let p_l = path.to_ascii_lowercase();
+
+    // 1. Web-shell creation/rename inside a web root
+    let in_web_root = WEB_ROOT_PREFIXES.iter().any(|pfx| p_l.starts_with(pfx));
+    if in_web_root && WEBSHELL_EXTENSIONS.iter().any(|ext| p_l.ends_with(ext)) {
+        return Some(WebTierThreat {
+            indicator: "webshell_drop_in_webroot",
+            mitre_technique: "T1505.003",
+            severity: Severity::Critical,
+            summary:
+                "executable web-shell script created or modified inside web server document root",
+        });
+    }
+
+    // 2. Web/app worker modifying reverse-proxy/web-server config (malicious module/proxy hijack)
+    let in_web_cfg = WEB_CONFIG_PREFIXES.iter().any(|pfx| p_l.starts_with(pfx));
+    let comm_l = actor_comm.to_ascii_lowercase();
+    let is_web_worker = matches!(
+        comm_l.as_str(),
+        "nginx" | "apache2" | "httpd" | "php-fpm" | "node" | "java" | "python3" | "sh" | "bash"
+    ) || comm_l.starts_with("php-fpm");
+    if in_web_cfg && is_web_worker {
+        return Some(WebTierThreat {
+            indicator: "web_proxy_config_tamper",
+            mitre_technique: "T1505.004",
+            severity: Severity::Critical,
+            summary: "web/application worker modified reverse-proxy or web-server configuration",
+        });
+    }
+
+    None
+}
+
+/// Convenience helper for checking whether a finding is eligible for budget
+/// suppression (never suppress Warden's own `SelfDegraded` operational alerts).
+pub fn is_budget_eligible(kind: FindingType) -> bool {
+    !matches!(kind, FindingType::SelfDegraded)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::detect::ProcessInfo;
+
+    fn mk_finding(sev: Severity, ts_ns: u64, reason: &str) -> Finding {
+        Finding {
+            event_type: FindingType::NetworkConnect,
+            severity: sev,
+            summary: "test".to_string(),
+            source_ts_ns: ts_ns,
+            process: ProcessInfo {
+                pid: 123,
+                ppid: 1,
+                uid: 33,
+                comm: "nginx".to_string(),
+                exe: Some("/usr/sbin/nginx".to_string()),
+                cmdline: None,
+                cgroup: Some("/system.slice/nginx.service".to_string()),
+                starttime: Some(50),
+            },
+            target_pid: None,
+            wants_kill: false,
+            detail: serde_json::json!({"reason": reason}),
+        }
+    }
+
+    #[test]
+    fn alert_budget_collapses_storms_and_reports_suppressed_count() {
+        let mut budget = AlertBudgetController::new(3, 50);
+        for i in 1..=6u64 {
+            let f = mk_finding(Severity::High, i * 1_000_000_000, "egress_not_allowlisted");
+            let dec = budget.admit(&f);
+            if i <= 3 {
+                assert_eq!(
+                    dec,
+                    BudgetDecision::Emit {
+                        suppressed_prior: 0
+                    }
+                );
+            } else {
+                assert_eq!(dec, BudgetDecision::Suppress);
+            }
+        }
+        assert_eq!(budget.total_suppressed(), 3);
+
+        // After 65s window rolls over, next finding emits and carries suppressed_prior = 3
+        let later = mk_finding(Severity::High, 70 * 1_000_000_000, "egress_not_allowlisted");
+        assert_eq!(
+            budget.admit(&later),
+            BudgetDecision::Emit {
+                suppressed_prior: 3
+            }
+        );
+    }
+
+    #[test]
+    fn time_bounded_exception_expires_automatically() {
+        let mut eng = ExceptionEngine::new();
+        eng.add_rule(ExceptionRule {
+            id: "EXC-MAINT-01".to_string(),
+            exe_prefix: Some("/usr/sbin/nginx".to_string()),
+            cgroup_contains: Some("nginx.service".to_string()),
+            comm: None,
+            reason: Some("egress_not_allowlisted".to_string()),
+            expires_epoch_secs: Some(1_700_000_500),
+        });
+        let f = mk_finding(Severity::High, 1_000, "egress_not_allowlisted");
+        assert_eq!(
+            eng.match_exception(&f, 1_700_000_100).as_deref(),
+            Some("EXC-MAINT-01")
+        );
+        assert!(eng.match_exception(&f, 1_700_000_600).is_none());
+    }
+
+    #[test]
+    fn detects_webshell_drop_and_proxy_config_tamper() {
+        let ws = analyze_web_enterprise_threat("/var/www/html/uploads/cmd.php", "php-fpm8.2")
+            .expect("php webshell in webroot must flag");
+        assert_eq!(ws.indicator, "webshell_drop_in_webroot");
+        assert_eq!(ws.mitre_technique, "T1505.003");
+
+        let cfg = analyze_web_enterprise_threat("/etc/nginx/sites-enabled/default", "sh")
+            .expect("shell modifying nginx config must flag");
+        assert_eq!(cfg.indicator, "web_proxy_config_tamper");
+        assert_eq!(cfg.mitre_technique, "T1505.004");
+    }
+}

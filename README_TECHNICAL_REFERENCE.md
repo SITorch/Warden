@@ -42,17 +42,21 @@ is the authoritative status boundary for this release candidate.
 
 ## What it detects today
 
-Thirty-two programs ship in the embedded object: the original twenty-six
-(observational sensors, including the first four volume counters), the four Phase 7
-cgroup egress hooks, and two new IPv6 datagram volume hooks below. The cgroup hooks
-are **disabled by default** — they are
-compiled in but attach only when `[egress] enabled = true` names an isolated cgroup,
-and deny only when `arm = true` and an exact rule matches. Program names are the
-ELF section names they attach under:
+Thirty-six programs ship in the embedded object: twenty observational
+tracepoints/kprobes/kretprobes (including the fork/exit lifecycle edges and both
+in-memory exec guards), six `fexit` volume counters, six BPF-LSM guarded-file
+programs, and four Phase 7 cgroup egress hooks. The cgroup hooks are **disabled by
+default** — they are compiled in but attach only when `[egress] enabled = true`
+names an isolated cgroup, and deny only when `arm = true` and an exact rule
+matches. Program names are the ELF section names they attach under:
 
 | Sensor (eBPF program)                 | Catches                                              | Finding                     |
 |---------------------------------------|------------------------------------------------------|-----------------------------|
 | `tp/sched/sched_process_exec`         | shell spawned inside the app cgroup; a renamed binary staged in a world-writable directory; deleted-on-disk (fileless) binary | `endpoint:process_creation` |
+| `tp/sched/sched_process_fork`         | parent-to-child process lifecycle edge for lineage state; internal event, not a finding | (lineage state) |
+| `tp/sched/sched_process_exit`         | thread-group-leader exit marker; internal lifecycle event, not a finding | (lineage state) |
+| `kprobe/security_file_mprotect`       | requests `PROT_EXEC` on anonymous memory or simultaneous `PROT_WRITE\|PROT_EXEC` through `mprotect(2)` | `endpoint:process_creation` |
+| `kprobe/security_mmap_file`           | anonymous `mmap(PROT_WRITE\|PROT_EXEC)` staging; file-backed mappings remain with the guarded-file LSM hook | `endpoint:process_creation` |
 | `kprobe/security_task_kill`           | a signal aimed at a **protected** pid (Sentinel/Warden/app) | `endpoint:self_tamper`      |
 | `kprobe/security_ptrace_access_check` | a ptrace aimed at a **protected** pid                | `endpoint:self_tamper`      |
 | `kprobe/security_socket_connect`      | egress from the app cgroup outside the allowlist (C2/exfil), carrying the destination **and the socket's transport** (`tcp`/`udp`/`icmp`/`other`; no claim on a record from an older object). **Observes the connect — it does not stop it**; see [Capability status](#capability-status) | `endpoint:network_connect`  |

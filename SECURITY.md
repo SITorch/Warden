@@ -4,34 +4,32 @@ WARDEN is experimental Alpha software that runs with elevated privileges and
 interacts with kernel security hooks. Security reports are taken seriously and
 handled with coordinated disclosure.
 
-> **Release gate status (WARDEN-OSR-FINAL-03):** this policy designates GitHub
-> Private Vulnerability Reporting (PVR) as the intended private channel. On the
-> public `SITorch/Warden` repository, the channel's current configuration and
-> end-to-end operation have not been independently verified by this document.
-> Its status therefore remains `NOT_VERIFIED` until a repository administrator
-> confirms that PVR is enabled, verifies notifications to a monitored account,
-> and completes one harmless end-to-end test report. Creating or editing this
-> file does not enable PVR. Repository publication itself is not blocked by this
-> policy statement.
-> No email address, PGP key, security team, bug bounty, response SLA, or
-> third-party reporting account has been invented.
+> **Release gate status (2026-12-02):** this policy designates GitHub Private
+> Vulnerability Reporting (PVR) as the private channel. `SITorch/Warden` is
+> public and PVR is **enabled**; that state was verified through the repository
+> API (`private-vulnerability-reporting` returned `{"enabled": true}`). The
+> report form is available under *Security → Report a vulnerability*. Two checks
+> remain `NOT_TESTED` and must be recorded before a **tagged** release:
+> confirmation that a monitored maintainer account receives notifications, and
+> one harmless end-to-end private report. Repository publication itself is not
+> blocked by this policy statement. No email address, PGP key, security team,
+> bug bounty, response SLA, or third-party reporting account has been invented.
 
 ## Private channel verification record
 
-Before public visibility, the repository administrator must record all three
-checks here:
+The repository administrator records all three checks here:
 
 | Check | Status | Evidence |
 |---|---|---|
-| PVR enabled on `SITorch/Warden` | `NOT_VERIFIED` | Must be confirmed in repository Security settings |
-| Notifications monitored by an existing maintainer account | `NOT_VERIFIED` | Maintainer confirmation |
-| Harmless end-to-end private report completed | `NOT_VERIFIED` | Maintainer confirmation |
+| PVR enabled on `SITorch/Warden` | `PASS` | `gh api repos/SITorch/Warden/private-vulnerability-reporting` → `{"enabled": true}`, 2026-12-02 |
+| Notifications monitored by an existing maintainer account | `NOT_TESTED` | Maintainer confirmation pending |
+| Harmless end-to-end private report completed | `NOT_TESTED` | Maintainer confirmation pending |
 
 ## Supported versions
 
 | Version | Supported |
 |---|---|
-| `v0.1.0-alpha.1` (proposed) | Alpha — security fixes on a best-effort basis, no stability guarantee |
+| `v0.1.0-beta.2` (candidate) | Beta — security fixes on a best-effort basis, no stability guarantee |
 | development `main` | Yes — preferred target for reports against current code |
 
 Pre-Alpha internal builds are not supported. Because there are no prior public
@@ -40,10 +38,10 @@ releases, there is no supported older line.
 ## Where to report (private channel)
 
 Use GitHub's **private vulnerability reporting** facility for this repository
-(*Security → Report a vulnerability*) if it is available and confirmed enabled.
-Its availability and monitoring have not been verified here. If the private
-channel is unavailable, do not publish vulnerability details in an issue; use
-an already-established private maintainer contact, if one exists.
+(*Security → Report a vulnerability*). Its availability is API-verified; whether
+notifications are monitored has not been verified here. If the private channel
+is unavailable, do not publish vulnerability details in an issue; use an
+already-established private maintainer contact, if one exists.
 
 - Do **not** open a public issue for a vulnerability.
 - Do **not** include real credentials, guarded-file contents, signed heartbeat

@@ -22,9 +22,10 @@
 //! shipping artifact and not a copy of it) and freezes the set of eBPF programs
 //! that ship. Then it asserts:
 //!
-//!   1. the shipped program set is exactly the documented ones (thirty-two since
-//!      Phase 7 added the four optional cgroup egress programs and this revision
-//!      added the two IPv6 datagram volume hooks);
+//!   1. the shipped program set is exactly the documented ones (thirty-six:
+//!      twenty observational programs including fork/exit/mprotect/mmap, six
+//!      fexit volume counters, six BPF-LSM file-integrity hooks, and four
+//!      optional Phase 7 cgroup egress hooks);
 //!   2. the cgroup egress set is exactly the four Phase 7 programs — neither a
 //!      fifth hook nor a missing v6/sendmsg half may slip in;
 //!   3. every shipped section is named in `README.md`, and the README and DESIGN
@@ -109,11 +110,13 @@ fn program_sections(elf: &[u8]) -> Vec<String> {
     names
 }
 
-/// The thirty-two programs the build ships: the original sensor/LSM/volume set,
-/// the four Phase 7 cgroup egress programs (OFF by default — see the next test),
-/// and the two IPv6 datagram volume programs (IMPLEMENTED_NOT_VALIDATED_LIVE).
+/// The thirty-six programs the build ships: twenty observational sensors
+/// (including `sched_process_fork`, `sched_process_exit`, `security_file_mprotect`,
+/// and `security_mmap_file`), six `fexit` volume counters, six BPF-LSM
+/// file-integrity hooks, and the four Phase 7 cgroup egress programs (OFF by
+/// default — see the next test).
 const SHIPPED: &[&str] = &[
-    // ── nineteen observational program rows ─────────────────────────────────
+    // ── twenty observational program rows ───────────────────────────────────
     "kprobe/commit_creds",
     "kprobe/__inet_stream_connect",
     "kprobe/inet_accept",
@@ -129,7 +132,17 @@ const SHIPPED: &[&str] = &[
     "kretprobe/__inet_stream_connect",
     "kretprobe/inet_accept",
     "tp/module/module_load",
+    "kprobe/security_file_mprotect",
+    "kprobe/security_mmap_file",
+    "kprobe/security_task_fix_setuid",
+    "kretprobe/security_task_fix_setuid",
+    "kprobe/security_task_fix_setgid",
+    "kretprobe/security_task_fix_setgid",
+    "kprobe/security_task_fix_setgroups",
+    "kretprobe/security_task_fix_setgroups",
     "tp/sched/sched_process_exec",
+    "tp/sched/sched_process_exit",
+    "tp/sched/sched_process_fork",
     // ── six fexit volume counters (N-05, off by default) ───────────────────
     "fexit/tcp_cleanup_rbuf",
     "fexit/tcp_sendmsg",
@@ -152,7 +165,7 @@ const SHIPPED: &[&str] = &[
 ];
 
 #[test]
-fn the_shipped_program_set_is_exactly_the_documented_thirty_two() {
+fn the_shipped_program_set_is_exactly_the_documented_set() {
     let actual = program_sections(embedded_object());
     // `SHIPPED` is grouped by role to stay readable; `program_sections` returns
     // ELF order sorted. Sort a copy rather than reorder the constant, so the
@@ -252,5 +265,36 @@ fn every_shipped_program_is_named_in_the_readme() {
          The README's \"What it detects today\" table is the operator-facing list of \
          what the agent can see; a sensor missing from it is a capability nobody knows \
          they have. Add each one to the table (and its `endpoint:*` finding type).\n"
+    );
+}
+
+#[test]
+fn anonymous_mmap_rwx_uses_a_kprobe_not_the_trusted_lsm_pointer() {
+    const BPF_C: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/bpf/warden.bpf.c"));
+
+    let lsm_start = BPF_C
+        .find("SEC(\"lsm/mmap_file\")")
+        .expect("the guarded-file mmap LSM hook must still ship");
+    let lsm_end = BPF_C[lsm_start..]
+        .find("SEC(\"lsm/inode_unlink\")")
+        .map(|offset| lsm_start + offset)
+        .expect("lsm/inode_unlink follows lsm/mmap_file");
+    let lsm_body = &BPF_C[lsm_start..lsm_end];
+
+    assert!(
+        !lsm_body.contains("if (!file) {"),
+        "the LSM mmap_file hook cannot observe file == NULL: the kernel types the hook \
+         argument as trusted, so the verifier prunes that branch. Keep anonymous mmap \
+         detection on the security_mmap_file kprobe."
+    );
+    assert!(
+        !lsm_body.contains("WARDEN_MPROTECT"),
+        "the LSM mmap_file program must stay file-backed and deny-capable; emitting \
+         WARDEN_MPROTECT from it silently returned to the pruned-branch design"
+    );
+    assert!(
+        BPF_C.contains("SEC(\"kprobe/security_mmap_file\")")
+            && BPF_C.contains("BPF_KPROBE(warden_on_mmap"),
+        "anonymous mmap(RWX) must be observed through the security_mmap_file kprobe"
     );
 }

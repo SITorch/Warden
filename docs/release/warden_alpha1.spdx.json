@@ -16,7 +16,7 @@
     {
       "SPDXID": "SPDXRef-warden",
       "name": "warden",
-      "versionInfo": "0.1.0",
+      "versionInfo": "0.1.0-beta.2",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "licenseConcluded": "GPL-2.0-only",
@@ -1738,10 +1738,10 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "032b9c0fe2128b56ed282a2244ef82bef4dffc3a63b5aa0fe0ed560c9e6f46ef"
+          "checksumValue": "5840f6cc81ebb6f17b1d49d631919feaca3cf50cb21228215e7fbdf005451742"
         }
       ],
-      "comment": "Prebuilt CO-RE eBPF object rebuilt with -fdebug-prefix-map for public release (builder paths removed). Source provenance in bpf/.built-from."
+      "comment": "Prebuilt 42-program CO-RE eBPF object rebuilt with -fdebug-prefix-map for public release (builder paths removed). Source provenance in bpf/.built-from."
     }
   ],
   "relationships": [
