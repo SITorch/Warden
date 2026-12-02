@@ -655,11 +655,35 @@ mod tests {
     /// F09 compatibility: an anchored target keeps the documented protection.
     #[test]
     fn f09_anchored_target_still_refuses_sigkill() {
+        use std::time::{Duration, Instant};
+
         let mut child = std::process::Command::new("sleep")
             .arg("30")
             .spawn()
             .expect("spawn a sacrificial `sleep 30`");
         let pid = child.id();
+
+        // `spawn()` returns after fork but before exec. Reading `/proc/<pid>/exe`
+        // in that window yields the *test binary*, not `sleep`, so the anchored
+        // target would capture an exe path the child no longer has once exec
+        // completes. Wait until the child has actually become `sleep` before
+        // recording the identity it is meant to prove.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let current = std::fs::read_to_string(format!("/proc/{pid}/comm"))
+                .unwrap_or_default()
+                .trim_end()
+                .to_string();
+            if current == "sleep" {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "child never exec'd as `sleep` (last comm: {current:?})"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
         let recorded = starttime_of(pid).expect("child start time is readable");
         let exe = crate::events::exe_of(pid).expect("child executable is readable");
         let uid = unsafe { libc::getuid() };

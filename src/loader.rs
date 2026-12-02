@@ -244,7 +244,7 @@ pub fn open_validated_cgroup(path: &Path) -> anyhow::Result<File> {
 /// Counter slots in the kernel's per-sensor maps — must match
 /// `WARDEN_KIND_SLOTS` in `bpf/warden.h`, and is asserted against the shipped
 /// object by `tests/ringbuf_drop_counter.rs`. Indexed by `Kind as u32`.
-pub const KIND_SLOTS: usize = 17;
+pub const KIND_SLOTS: usize = 20;
 
 /// Per-sensor kernel counters (W2K-14), summed across CPUs, indexed by
 /// `enum warden_event_kind`. Slot 0 is never written, so it reads zero.
@@ -895,6 +895,24 @@ fn map_data(map: &Map) -> &MapData {
 /// Read the kernel id and shape of every map still owned by `ebpf`. Metadata
 /// only; no map contents are read and no map is mutated. Called before the
 /// first `take_map`, when the loaded object still owns all of its descriptors.
+/// Linux truncates BPF object names in `bpf_map_info.name` to
+/// `BPF_OBJ_NAME_LEN - 1` (15 bytes) because the 16-byte kernel buffer is
+/// NUL-terminated. Normalizing ELF manifest and captured map names to the same
+/// 15-byte boundary eliminates false drift on 16+ byte ELF map names such as
+/// `net_volume_stats` (which the kernel reports as `net_volume_stat`).
+const BPF_OBJ_NAME_MAX_LEN: usize = 15;
+
+fn kernel_bpf_obj_name(name: &str) -> String {
+    if name.len() <= BPF_OBJ_NAME_MAX_LEN {
+        return name.to_string();
+    }
+    let mut end = BPF_OBJ_NAME_MAX_LEN;
+    while end > 0 && !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    name[..end].to_string()
+}
+
 fn capture_map_identity(ebpf: &Ebpf) -> MapIdentitySnapshot {
     let mut out = MapIdentitySnapshot {
         maps: Vec::with_capacity(ebpf.maps().count()),
@@ -904,7 +922,7 @@ fn capture_map_identity(ebpf: &Ebpf) -> MapIdentitySnapshot {
         match map_data(map).info() {
             Ok(info) => out.maps.push(ObservedMap {
                 id: info.id(),
-                name: Some(name.to_string()),
+                name: Some(kernel_bpf_obj_name(name)),
                 shape: MapShape {
                     map_type: info.map_type().ok().map(|kind| kind as u32),
                     key_size: info.key_size(),
@@ -1139,7 +1157,7 @@ fn expected_map_shapes() -> (BTreeMap<String, MapShape>, bool) {
         .iter()
         .map(|(name, map)| {
             (
-                name.clone(),
+                kernel_bpf_obj_name(name),
                 MapShape {
                     map_type: Some(map.map_type()),
                     key_size: map.key_size(),
@@ -1693,6 +1711,48 @@ impl Loaded {
                 .try_into()?;
             prog.load()?;
             prog.attach("sched", "sched_process_exec")?;
+        }
+
+        // 1b. real-time process lifecycle (fork & exit) + in-memory RWX guards (best-effort).
+        if let Some(raw_p) = ebpf.program_mut("warden_on_fork") {
+            if let Ok(prog) = <&mut TracePoint>::try_from(raw_p) {
+                if let Err(e) = prog
+                    .load()
+                    .and_then(|_| prog.attach("sched", "sched_process_fork"))
+                {
+                    log::warn!("optional hook tp/sched/sched_process_fork unavailable: {e}");
+                }
+            }
+        }
+        if let Some(raw_p) = ebpf.program_mut("warden_on_exit") {
+            if let Ok(prog) = <&mut TracePoint>::try_from(raw_p) {
+                if let Err(e) = prog
+                    .load()
+                    .and_then(|_| prog.attach("sched", "sched_process_exit"))
+                {
+                    log::warn!("optional hook tp/sched/sched_process_exit unavailable: {e}");
+                }
+            }
+        }
+        if let Some(raw_p) = ebpf.program_mut("warden_on_mprotect") {
+            if let Ok(prog) = <&mut KProbe>::try_from(raw_p) {
+                if let Err(e) = prog
+                    .load()
+                    .and_then(|_| prog.attach("security_file_mprotect", 0))
+                {
+                    log::warn!("optional hook kprobe/security_file_mprotect unavailable: {e}");
+                }
+            }
+        }
+        if let Some(raw_p) = ebpf.program_mut("warden_on_mmap") {
+            if let Ok(prog) = <&mut KProbe>::try_from(raw_p) {
+                if let Err(e) = prog
+                    .load()
+                    .and_then(|_| prog.attach("security_mmap_file", 0))
+                {
+                    log::warn!("optional hook kprobe/security_mmap_file unavailable: {e}");
+                }
+            }
         }
 
         // 2. takedown tripwire — kprobe on security_task_kill.
@@ -2362,6 +2422,16 @@ impl Loaded {
     /// The verified egress state (hooks, arm, policy generation/readiness).
     pub fn egress_runtime(&self) -> &EgressRuntime {
         &self.egress_runtime
+    }
+
+    /// Borrow the live kernel `egress_policy` BPF map for closed-loop TTL
+    /// quarantine enforcement ONLY when egress is both enabled and armed.
+    pub fn armed_egress_policy_map(&mut self) -> Option<&mut dyn crate::egress::EgressPolicyMap> {
+        if self.egress_runtime.enabled && self.egress_runtime.armed {
+            Some(&mut self.egress_policy)
+        } else {
+            None
+        }
     }
 
     /// Install an exact deny policy with transactional rollback. No-op that
@@ -3217,6 +3287,13 @@ mod tests {
             "fd-derived ids were captured, so ownership is not LIMITED"
         );
         assert_eq!(report.verdict, BpfReconciliationVerdict::Drift);
+    }
+
+    #[test]
+    fn kernel_bpf_obj_name_truncates_to_15_bytes_for_map_reconciliation() {
+        assert_eq!(kernel_bpf_obj_name("events"), "events");
+        assert_eq!(kernel_bpf_obj_name("connect_pending"), "connect_pending");
+        assert_eq!(kernel_bpf_obj_name("net_volume_stats"), "net_volume_stat");
     }
 
     #[test]

@@ -1,0 +1,394 @@
+//! siem_export.rs — Enterprise SIEM & SRE observability formatters:
+//! * **OCSF v1.1 (Open Cybersecurity Schema Framework)** Security Finding JSON
+//!   (compatible with AWS Security Lake, Splunk, Datadog, Google SecOps).
+//! * **CEF (Common Event Format)** with strict anti-log-injection escaping
+//!   (ArcSight, QRadar, Microsoft Sentinel, syslog pipelines).
+//! * **Prometheus OpenMetrics** text exposition for SRE fleet monitoring.
+//!
+//! Pure `std` + `serde_json` — zero new Cargo dependencies, zero `unsafe`.
+
+use crate::detect::{Finding, Severity};
+
+/// Map Warden's [`Severity`] to OCSF v1.1 `severity_id` (1=Info .. 5=Critical).
+#[allow(dead_code)]
+pub fn ocsf_severity_id(sev: Severity) -> u8 {
+    match sev {
+        Severity::Info => 1,
+        Severity::Low => 2,
+        Severity::Medium => 3,
+        Severity::High => 4,
+        Severity::Critical => 5,
+    }
+}
+
+/// Map Warden's [`Severity`] to CEF numeric severity (0..10).
+#[allow(dead_code)]
+pub fn cef_severity(sev: Severity) -> u8 {
+    match sev {
+        Severity::Info => 1,
+        Severity::Low => 3,
+        Severity::Medium => 5,
+        Severity::High => 8,
+        Severity::Critical => 10,
+    }
+}
+
+/// Convert a Warden [`Finding`] into an **OCSF v1.1 Security Finding**
+/// (`class_uid: 2001`, `category_uid: 2`) JSON object enriched with host,
+/// fleet/tenant, process, MITRE ATT&CK, and cryptographic audit metadata.
+#[allow(dead_code)]
+pub fn to_ocsf_finding(
+    finding: &Finding,
+    hostname: &str,
+    environment: &str,
+    cluster: Option<&str>,
+) -> serde_json::Value {
+    let mitre = finding
+        .detail
+        .get("mitre_techniques")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let risk_score = finding
+        .detail
+        .get("risk_score")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
+    let audit_seq = finding
+        .detail
+        .get("audit_seq")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
+
+    serde_json::json!({
+        "class_uid": 2001,
+        "class_name": "Security Finding",
+        "category_uid": 2,
+        "category_name": "Findings",
+        "activity_id": 1,
+        "activity_name": "Create",
+        "severity_id": ocsf_severity_id(finding.severity),
+        "severity": finding.severity.as_str(),
+        "status_id": 1,
+        "status": "New",
+        "message": finding.summary,
+        "metadata": {
+            "version": "1.1.0",
+            "product": {
+                "name": "Warden",
+                "vendor_name": "Warden Security",
+                "version": env!("CARGO_PKG_VERSION"),
+            },
+            "log_name": finding.event_type.as_str(),
+            "sequence": audit_seq,
+        },
+        "device": {
+            "hostname": hostname,
+            "os": { "type": "Linux" },
+            "groups": [
+                { "name": environment },
+            ],
+            "cluster": cluster,
+        },
+        "finding_info": {
+            "title": finding.event_type.as_str(),
+            "uid": finding.detail.get("audit_record_hash").and_then(|v| v.as_str()).unwrap_or(""),
+            "analytic": {
+                "name": "warden_v2_engine",
+                "type_id": 2,
+            },
+            "attacks": mitre,
+        },
+        "risk_score": risk_score,
+        "actor": {
+            "process": {
+                "pid": finding.process.pid,
+                "parent_process": { "pid": finding.process.ppid },
+                "name": finding.process.comm,
+                "file": { "path": finding.process.exe },
+                "cmd_line": finding.process.cmdline,
+                "user": { "uid": finding.process.uid },
+            }
+        },
+        "unmapped": finding.detail,
+    })
+}
+
+/// Escape CEF header fields (`|` and `\`) and strip CR/LF control bytes to
+/// prevent attacker-controlled process names from injecting forged SIEM lines.
+fn cef_escape_header(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '|' => out.push_str("\\|"),
+            '\r' | '\n' => out.push(' '),
+            c if c.is_control() => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Escape CEF extension values (`=`, `\`, CR, LF).
+fn cef_escape_ext(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '=' => out.push_str("\\="),
+            '\r' | '\n' => out.push(' '),
+            c if c.is_control() => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Format a Warden [`Finding`] as a single injection-safe **CEF:0** line.
+#[allow(dead_code)]
+pub fn to_cef_line(finding: &Finding, hostname: &str) -> String {
+    let sig_id = cef_escape_header(finding.event_type.as_str());
+    let name = cef_escape_header(&finding.summary);
+    let sev = cef_severity(finding.severity);
+    let host = cef_escape_ext(hostname);
+    let comm = cef_escape_ext(&finding.process.comm);
+    let exe = cef_escape_ext(finding.process.exe.as_deref().unwrap_or("unknown"));
+    let reason = cef_escape_ext(
+        finding
+            .detail
+            .get("reason")
+            .and_then(|v| v.as_str())
+            .unwrap_or("unknown"),
+    );
+
+    format!(
+        "CEF:0|Warden|WardenEDR|{}|{}|{}|{}|dhost={} sproc={} filePath={} spid={} suid={} reason={}",
+        env!("CARGO_PKG_VERSION"),
+        sig_id,
+        name,
+        sev,
+        host,
+        comm,
+        exe,
+        finding.process.pid,
+        finding.process.uid,
+        reason,
+    )
+}
+
+/// Snapshot of SRE/SOC operational metrics exported in Prometheus OpenMetrics format.
+#[allow(dead_code)]
+#[derive(Debug, Clone, Default)]
+pub struct FleetMetricsSnapshot {
+    pub findings_emitted: u64,
+    pub alerts_suppressed_budget: u64,
+    pub alerts_suppressed_exception: u64,
+    pub active_quarantines: usize,
+    pub audit_chain_seq: u64,
+    pub ring_loss_ratio: Option<f64>,
+}
+
+/// Render [`FleetMetricsSnapshot`] in standard Prometheus text exposition format.
+#[allow(dead_code)]
+pub fn render_prometheus_metrics(m: &FleetMetricsSnapshot) -> String {
+    let mut out = String::with_capacity(512);
+    out.push_str("# HELP warden_findings_emitted_total Total findings emitted by Warden\n");
+    out.push_str("# TYPE warden_findings_emitted_total counter\n");
+    out.push_str(&format!(
+        "warden_findings_emitted_total {}\n",
+        m.findings_emitted
+    ));
+    out.push_str(
+        "# HELP warden_alerts_suppressed_budget_total Findings collapsed by alert-storm budget\n",
+    );
+    out.push_str("# TYPE warden_alerts_suppressed_budget_total counter\n");
+    out.push_str(&format!(
+        "warden_alerts_suppressed_budget_total {}\n",
+        m.alerts_suppressed_budget
+    ));
+    out.push_str(
+        "# HELP warden_alerts_suppressed_exception_total Findings suppressed by policy exceptions\n",
+    );
+    out.push_str("# TYPE warden_alerts_suppressed_exception_total counter\n");
+    out.push_str(&format!(
+        "warden_alerts_suppressed_exception_total {}\n",
+        m.alerts_suppressed_exception
+    ));
+    out.push_str("# HELP warden_quarantine_active Active TTL egress quarantine entries\n");
+    out.push_str("# TYPE warden_quarantine_active gauge\n");
+    out.push_str(&format!(
+        "warden_quarantine_active {}\n",
+        m.active_quarantines
+    ));
+    out.push_str("# HELP warden_audit_chain_seq Current monotonic cryptographic audit sequence\n");
+    out.push_str("# TYPE warden_audit_chain_seq counter\n");
+    out.push_str(&format!("warden_audit_chain_seq {}\n", m.audit_chain_seq));
+    if let Some(loss) = m.ring_loss_ratio {
+        out.push_str("# HELP warden_ring_loss_ratio Measured eBPF ring-buffer drop ratio\n");
+        out.push_str("# TYPE warden_ring_loss_ratio gauge\n");
+        out.push_str(&format!("warden_ring_loss_ratio {loss:.6}\n"));
+    }
+    out
+}
+
+/// Production file-backed SIEM exporter writing OCSF v1.1 JSONL and/or CEF
+/// lines (symlink-safe `O_NOFOLLOW | O_APPEND | O_CREAT | O_CLOEXEC`, mode 0640)
+/// plus atomic Prometheus OpenMetrics textfile snapshots.
+#[derive(Debug, Clone)]
+pub struct SiemFileExporter {
+    pub enabled: bool,
+    pub format: String,
+    pub output_path: Option<String>,
+    pub prometheus_path: Option<String>,
+}
+
+impl SiemFileExporter {
+    pub fn new(
+        enabled: bool,
+        format: String,
+        output_path: Option<String>,
+        prometheus_path: Option<String>,
+    ) -> Self {
+        Self {
+            enabled,
+            format,
+            output_path,
+            prometheus_path,
+        }
+    }
+
+    /// Append a Finding in OCSF v1.1 JSONL and/or CEF format to `output_path`.
+    pub fn emit_finding(&self, finding: &Finding, hostname: &str) {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+
+        if !self.enabled {
+            return;
+        }
+        let Some(ref path) = self.output_path else {
+            return;
+        };
+        let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .mode(0o640)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .open(path)
+        else {
+            return;
+        };
+        let safe_host: String = hostname
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(128)
+            .collect();
+        let fmt = self.format.to_ascii_lowercase();
+        if fmt == "ocsf" || fmt == "both" {
+            let ocsf = to_ocsf_finding(finding, &safe_host, "production", None);
+            if let Ok(line) = serde_json::to_string(&ocsf) {
+                let _ = writeln!(f, "{line}");
+            }
+        }
+        if fmt == "cef" || fmt == "both" {
+            let cef = to_cef_line(finding, &safe_host);
+            let _ = writeln!(f, "{cef}");
+        }
+    }
+
+    /// Atomically publish Prometheus OpenMetrics snapshot to `prometheus_path`.
+    pub fn write_prometheus_snapshot(&self, snap: &FleetMetricsSnapshot) {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+
+        if !self.enabled {
+            return;
+        }
+        let Some(ref path) = self.prometheus_path else {
+            return;
+        };
+        static PROM_NONCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let body = render_prometheus_metrics(snap);
+        let nonce = PROM_NONCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tmp = format!("{path}.tmp.{}.{nonce}", std::process::id());
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .mode(0o644)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .open(&tmp)
+        {
+            if f.write_all(body.as_bytes()).is_ok() {
+                if std::fs::rename(&tmp, path).is_err() {
+                    let _ = std::fs::remove_file(&tmp);
+                }
+            } else {
+                let _ = std::fs::remove_file(&tmp);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::detect::{FindingType, ProcessInfo};
+
+    fn sample_finding() -> Finding {
+        Finding {
+            event_type: FindingType::ProcessCreation,
+            severity: Severity::Critical,
+            summary: "shell|injected\nline".to_string(),
+            source_ts_ns: 42_000,
+            process: ProcessInfo {
+                pid: 404,
+                ppid: 1,
+                uid: 33,
+                comm: "sh=bad".to_string(),
+                exe: Some("/bin/sh".to_string()),
+                cmdline: Some("sh -i".to_string()),
+                cgroup: None,
+                starttime: Some(10),
+            },
+            target_pid: None,
+            wants_kill: false,
+            detail: serde_json::json!({
+                "reason": "reverse_shell_cmdline",
+                "mitre_techniques": "T1059.004",
+                "risk_score": 95,
+                "audit_seq": 7,
+                "audit_record_hash": "abc123",
+            }),
+        }
+    }
+
+    #[test]
+    fn formats_ocsf_v1_1_and_injection_safe_cef() {
+        let f = sample_finding();
+        let ocsf = to_ocsf_finding(&f, "web-prod-01", "production", Some("eks-us-east-1"));
+        assert_eq!(ocsf["class_uid"], 2001);
+        assert_eq!(ocsf["severity_id"], 5);
+        assert_eq!(ocsf["device"]["hostname"], "web-prod-01");
+        assert_eq!(ocsf["metadata"]["sequence"], 7);
+
+        let cef = to_cef_line(&f, "web-prod-01");
+        assert!(cef.starts_with("CEF:0|Warden|WardenEDR|"));
+        assert!(!cef.contains('\n'));
+        assert!(cef.contains("shell\\|injected line"));
+        assert!(cef.contains("sproc=sh\\=bad"));
+    }
+
+    #[test]
+    fn renders_valid_prometheus_openmetrics() {
+        let txt = render_prometheus_metrics(&FleetMetricsSnapshot {
+            findings_emitted: 120,
+            alerts_suppressed_budget: 45,
+            alerts_suppressed_exception: 12,
+            active_quarantines: 2,
+            audit_chain_seq: 120,
+            ring_loss_ratio: Some(0.0012),
+        });
+        assert!(txt.contains("warden_findings_emitted_total 120\n"));
+        assert!(txt.contains("warden_quarantine_active 2\n"));
+        assert!(txt.contains("warden_ring_loss_ratio 0.001200\n"));
+    }
+}

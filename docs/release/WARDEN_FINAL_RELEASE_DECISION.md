@@ -5,7 +5,8 @@ This addendum supersedes only the historical publication-state statements below;
 - Repository visibility: `PUBLIC` — `https://github.com/SITorch/Warden`.
 - The earlier statement that creation of the public repository was still pending is historical and no longer describes the current repository state.
 - This historical decision does not establish that a GitHub Release or version tag exists.
-- Private Vulnerability Reporting (PVR): `NOT_VERIFIED` in this addendum. Repository administrators must independently confirm enablement, monitored notifications, and a harmless end-to-end test. Do not claim that PVR is enabled based solely on repository visibility.
+- The hardened 42-program tree is proposed as `v0.1.0-beta.2` through the `release/v0.1.0-beta.2` pull request. A **tagged** release remains gated on that pull request's CI and on the two outstanding PVR checks below.
+- Private Vulnerability Reporting (PVR): **enabled** and API-verified on 2026-12-02 (`{"enabled": true}`). Notification receipt by a monitored maintainer account and one harmless end-to-end private report remain `NOT_TESTED`; do not describe the channel as fully validated until both are recorded.
 - Production qualification remains `NOT QUALIFIED` / `BLOCKED` as described in the technical evidence and known limitations.
 
 ---

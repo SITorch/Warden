@@ -67,7 +67,7 @@ fn the_embedded_object_carries_the_drop_counter() {
     // `src/loader.rs::KIND_SLOTS` is the Rust mirror of the bound.
     assert_eq!(
         map.max_entries(),
-        16,
+        20,
         "the drop counter must carry one slot per event kind; `Loaded::sensor_counters()` \
          sums slots 0..KIND_SLOTS, so a smaller map silently loses attribution"
     );
@@ -100,7 +100,7 @@ fn the_embedded_object_carries_the_submitted_counter_too() {
     );
     assert_eq!(
         submitted.max_entries(),
-        16,
+        20,
         "the submit counter must have one slot per event kind, the same shape as \
          `ringbuf_drops` — the two are read together to form a per-sensor ratio"
     );

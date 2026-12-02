@@ -5,8 +5,21 @@
 //! No signatures. Every rule is a statement about *behaviour in context*: who
 //! the actor is (app cgroup? app exe?), what they did, against whom.
 
+use crate::anomaly::BehavioralAnomalyEngine;
+use crate::audit_chain::AuditChain;
+use crate::binary_provenance::{BinaryProvenanceEngine, FsVerityStatus};
 use crate::c2::{C2Tracker, ConnectSample};
+use crate::cloud_ai_defense::{analyze_cloud_ai_file_access, analyze_cloud_ai_threat};
 use crate::config::{Config, ConfigIntegrityObservation};
+use crate::dpi_meta::{
+    analyze_certificate_metadata, extract_domains_from_cmdline, parse_dns_message,
+    parse_tls_client_hello, BoundedWirePacket, CertMetadata, DpiIntelligenceEngine,
+    MAX_PAYLOAD_BYTES,
+};
+use crate::enterprise_guard::{
+    analyze_web_enterprise_threat, is_budget_eligible, AlertBudgetController, BudgetDecision,
+    ExceptionEngine,
+};
 use crate::events::{
     cap_bit, cap_names, cgroup_of, cmdline_of, current_user_ns_inum, exe_of, pidfd_liveness,
     signal_name, starttime_of, CredAttempt, CredSnapshot, Event, ExeIdentity, FileOp, Kind,
@@ -18,13 +31,29 @@ use crate::events::{
     WARDEN_CRED_CHANGE_NSUPP, WARDEN_CRED_CHANGE_SECUREBITS, WARDEN_CRED_CHANGE_SGID,
     WARDEN_CRED_CHANGE_SUID, WARDEN_CRED_CHANGE_UID, WARDEN_INTENT_WRITE,
 };
+use crate::fleet_context::parse_container_context;
+use crate::incident::IncidentCorrelator;
+use crate::ioc_engine::IocEngine;
+use crate::lineage::classify_lineage_hops;
+use crate::net_defense::{
+    analyze_volume_exfil, classify_high_risk_endpoint, propose_egress_containment,
+    NetworkDefenseEngine,
+};
 use crate::network_intel::{
     NetworkIntelEvent, NetworkIntelTracker, Observation as NetworkObservation, PrepKind,
 };
 use crate::persistence::{
     package_write_is_low_risk, Observation, PersistenceEvent, PersistenceTracker,
 };
+use crate::process_identity::{ExeInode, LifecycleTransition, ProcessIdentityEngine};
 use crate::procscan::{ProcIdentity, Protected};
+use crate::quarantine::{QuarantineController, QuarantineMode};
+use crate::ransomware_defense::{
+    analyze_recovery_inhibition, FileId, FileOpStage, RansomwareGuard,
+};
+use crate::rootkit_defense::analyze_kernel_threat;
+use crate::rule_engine::CustomRuleEngine;
+use crate::threat_intel::{analyze_exec_behavior, KillChainCorrelator};
 use serde::Serialize;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
@@ -468,6 +497,25 @@ pub struct Detector {
     /// and the kernel thread id carried in the packed records; no key is ever
     /// derived by guessing a thread from a pid.
     cred_attempts: RefCell<HashMap<(u32, u32), AttemptEvidence>>,
+    kill_chain: RefCell<KillChainCorrelator>,
+    net_defense: RefCell<NetworkDefenseEngine>,
+    quarantine: RefCell<QuarantineController>,
+    anomaly: RefCell<BehavioralAnomalyEngine>,
+    ransomware: RefCell<RansomwareGuard>,
+    audit_chain: RefCell<AuditChain>,
+    taint: RefCell<crate::taint::TaintTracker>,
+    alert_budget: RefCell<AlertBudgetController>,
+    #[allow(dead_code)]
+    exceptions: RefCell<ExceptionEngine>,
+    ioc_engine: RefCell<IocEngine>,
+    rule_engine: RefCell<CustomRuleEngine>,
+    incidents: RefCell<IncidentCorrelator>,
+    /// Unified pre-detection Process Identity & Lifecycle Engine.
+    process_engine: RefCell<ProcessIdentityEngine>,
+    /// Bounded stateful DNS/TLS/JA4/Certificate DPI Intelligence Engine.
+    dpi_engine: RefCell<DpiIntelligenceEngine>,
+    /// Binary Provenance, Execution Trust & Process Lineage Correlator.
+    provenance: RefCell<BinaryProvenanceEngine>,
 }
 
 impl Finding {
@@ -734,12 +782,456 @@ impl Detector {
             persistence: RefCell::new(PersistenceTracker::new()),
             network_intel: RefCell::new(NetworkIntelTracker::new()),
             cred_attempts: RefCell::new(HashMap::new()),
+            kill_chain: RefCell::new(KillChainCorrelator::new()),
+            net_defense: RefCell::new(NetworkDefenseEngine::new()),
+            quarantine: RefCell::new(QuarantineController::new(QuarantineMode::Shadow)),
+            anomaly: RefCell::new(BehavioralAnomalyEngine::new()),
+            ransomware: RefCell::new(RansomwareGuard::new()),
+            audit_chain: RefCell::new(AuditChain::new()),
+            taint: RefCell::new(crate::taint::TaintTracker::new()),
+            alert_budget: RefCell::new(AlertBudgetController::default()),
+            exceptions: RefCell::new(ExceptionEngine::new()),
+            ioc_engine: RefCell::new(IocEngine::new()),
+            rule_engine: RefCell::new(CustomRuleEngine::with_builtin_pack()),
+            incidents: RefCell::new(IncidentCorrelator::new()),
+            process_engine: RefCell::new(ProcessIdentityEngine::new()),
+            dpi_engine: RefCell::new(DpiIntelligenceEngine::new()),
+            provenance: RefCell::new(BinaryProvenanceEngine::new()),
         }
+    }
+
+    /// Populate the provenance engine with live host `dpkg`/`apk` package DBs
+    /// and kernel IMA runtime measurements (called once at daemon startup).
+    pub fn load_host_provenance_databases(&self) {
+        *self.provenance.borrow_mut() = BinaryProvenanceEngine::with_host_databases();
+    }
+
+    /// Bootstrap canonical identities for all pre-existing processes running before Warden started.
+    pub fn bootstrap_process_identity(&self, now_ns: u64) -> usize {
+        self.process_engine.borrow_mut().bootstrap_from_proc(now_ns)
+    }
+
+    /// Resolve real process context (`comm`, `exe`, `cgroup`, `starttime`) from
+    /// `ProcessIdentityEngine` for live DPI wire-header attribution.
+    pub fn resolve_process_for_pid(&self, pid: u32) -> ProcessInfo {
+        if let Some(canon) = self.process_engine.borrow().get_active(pid) {
+            return ProcessInfo {
+                pid,
+                ppid: canon.ppid,
+                uid: canon.uid,
+                comm: canon.comm.clone(),
+                exe: canon.exe.clone(),
+                cmdline: canon.cmdline.clone(),
+                cgroup: canon.cgroup.clone(),
+                starttime: canon.key.starttime(),
+            };
+        }
+        ProcessInfo {
+            pid,
+            ppid: 0,
+            uid: 0,
+            comm: format!("pid:{pid}"),
+            exe: crate::events::exe_of(pid),
+            cmdline: None,
+            cgroup: crate::events::cgroup_of(pid),
+            starttime: crate::events::starttime_of(pid),
+        }
+    }
+
+    /// Load or hot-reload file-backed IoC feeds (with provenance & expiration)
+    /// and custom TOML rule packs from `cfg.threat_intel`.
+    pub fn reload_intel_and_rules(&self, cfg: &Config, now_epoch: u64) {
+        if !cfg.threat_intel.ioc_feed_paths.is_empty() {
+            match self
+                .ioc_engine
+                .borrow_mut()
+                .reload_feed_files(&cfg.threat_intel.ioc_feed_paths, now_epoch)
+            {
+                Ok(reps) => {
+                    for r in reps {
+                        log::info!(
+                            "ioc_engine: loaded {} indicator(s) from {} (sha256={}, skipped_expired={})",
+                            r.loaded,
+                            r.path,
+                            &r.sha256[..12.min(r.sha256.len())],
+                            r.skipped_expired
+                        );
+                    }
+                }
+                Err(errs) => {
+                    for e in errs {
+                        log::warn!(
+                            "ioc_engine: transactional reload aborted (prior IoCs preserved): {e}"
+                        );
+                    }
+                }
+            }
+        }
+        if !cfg.threat_intel.custom_rule_paths.is_empty() {
+            let (loaded, errs) = self
+                .rule_engine
+                .borrow_mut()
+                .reload_from_paths(&cfg.threat_intel.custom_rule_paths);
+            log::info!("rule_engine: loaded {loaded} custom rule(s) from configured packs");
+            for err in errs {
+                log::warn!("rule_engine: pack load error: {err}");
+            }
+        }
+    }
+
+    /// Evict expired IoC indicators on periodic maintenance ticks.
+    pub fn prune_expired_iocs(&self, now_epoch: u64) -> usize {
+        self.ioc_engine.borrow_mut().prune_expired(now_epoch)
+    }
+
+    /// Live counters exposed for accurate Prometheus / SIEM health snapshots.
+    pub fn audit_chain_seq(&self) -> u64 {
+        self.audit_chain.borrow().seq()
+    }
+
+    /// Extract the running tamper-evident audit chain so a SIGHUP reload can
+    /// transfer it into the replacement `Detector` without resetting `seq` or
+    /// breaking `prev_hash` continuity (VULN-18).
+    pub fn take_audit_chain(&self) -> AuditChain {
+        std::mem::take(&mut *self.audit_chain.borrow_mut())
+    }
+
+    /// Restore a previously extracted audit chain into a newly constructed
+    /// `Detector` after SIGHUP reload (VULN-18).
+    pub fn restore_audit_chain(&self, chain: AuditChain) {
+        *self.audit_chain.borrow_mut() = chain;
+    }
+
+    pub fn alerts_suppressed_budget(&self) -> u64 {
+        self.alert_budget.borrow().total_suppressed()
+    }
+
+    pub fn alerts_suppressed_exception(&self) -> u64 {
+        self.exceptions.borrow().suppressed_total()
+    }
+
+    pub fn c2_ring_loss_ratio(&self) -> Option<f64> {
+        self.c2_ring_loss.get()
     }
 
     /// `(tamper-shaped events observed, findings emitted from them)` since
     /// start, saturating rather than wrapping. Used by the periodic telemetry
     /// line so a benign exemption cannot masquerade as an absent sensor.
+    /// Live operational volume exfiltration evaluator wired into `src/main.rs`.
+    pub fn evaluate_volume_exfil(
+        &self,
+        cgroup: &str,
+        bytes_out: u64,
+        bytes_in: u64,
+        ts_ns: u64,
+    ) -> Option<Finding> {
+        let exfil = analyze_volume_exfil(bytes_out, bytes_in)?;
+        let proc = ProcessInfo {
+            pid: 0,
+            ppid: 0,
+            uid: 0,
+            comm: "cgroup-volume".to_string(),
+            exe: None,
+            cmdline: None,
+            cgroup: Some(cgroup.to_string()),
+            starttime: None,
+        };
+        let mut detail = serde_json::json!({
+            "reason": exfil.reason,
+            "mitre_techniques": exfil.mitre_technique,
+            "cgroup": cgroup,
+            "tx_bytes": exfil.tx_bytes,
+            "rx_bytes": exfil.rx_bytes,
+            "asymmetry_ratio": exfil.asymmetry_ratio,
+        });
+        if let Some(cctx) = parse_container_context(cgroup) {
+            detail["container_runtime"] = serde_json::json!(cctx.runtime);
+            detail["container_id"] = serde_json::json!(cctx.container_id);
+            if let Some(pod_uid) = cctx.k8s_pod_uid {
+                detail["k8s_pod_uid"] = serde_json::json!(pod_uid);
+            }
+        }
+        let mut f = Finding {
+            source_ts_ns: ts_ns,
+            event_type: FindingType::NetworkIntel,
+            severity: Severity::High,
+            summary: format!(
+                "high-asymmetry outbound exfiltration ({}): cgroup {} sent {} bytes ({:.1}% outbound)",
+                exfil.mitre_technique,
+                cgroup,
+                exfil.tx_bytes,
+                exfil.asymmetry_ratio * 100.0
+            ),
+            detail,
+            process: proc,
+            target_pid: None,
+            wants_kill: false,
+        };
+        if matches!(
+            self.alert_budget.borrow_mut().admit(&f),
+            BudgetDecision::Suppress
+        ) {
+            return None;
+        }
+        let seal = self.audit_chain.borrow_mut().seal_finding(&f);
+        if let Some(obj) = f.detail.as_object_mut() {
+            obj.insert("audit_seq".to_string(), serde_json::json!(seal.seq));
+            obj.insert(
+                "audit_prev_hash".to_string(),
+                serde_json::json!(seal.prev_hash),
+            );
+            obj.insert(
+                "audit_record_hash".to_string(),
+                serde_json::json!(seal.record_hash),
+            );
+        }
+        Some(f)
+    }
+
+    /// Bind an observed DNS resolution `domain -> dest_ip` for a process so
+    /// subsequent `CONNECT` findings carry full domain attribution.
+    #[allow(dead_code)]
+    pub fn record_domain_ip_binding(&self, pid: u32, domain: &str, dest_ip: &str, ts_ns: u64) {
+        self.dpi_engine
+            .borrow_mut()
+            .record_domain_ip_binding(pid, domain, dest_ip, ts_ns);
+    }
+
+    /// Live bounded wire-payload inspector routed through `DpiIngestionPipeline`
+    /// and `DpiIntelligenceEngine` (TLS ClientHello/SNI/ALPN/JA4 + JA4 profile
+    /// drift + RFC 1035 DNS DGA/NXDOMAIN/subdomain-tunneling + IoC matching).
+    #[allow(dead_code)]
+    pub fn inspect_wire_payload(
+        &self,
+        proc: &ProcessInfo,
+        dest_ip: &str,
+        dest_port: Option<u16>,
+        payload: &[u8],
+        ts_ns: u64,
+    ) -> Option<Finding> {
+        let service_key = proc
+            .cgroup
+            .as_deref()
+            .or(proc.exe.as_deref())
+            .unwrap_or(&proc.comm)
+            .to_string();
+        let pkt = BoundedWirePacket {
+            pid: proc.pid,
+            starttime: proc.starttime,
+            service_key,
+            dest_ip: dest_ip.to_string(),
+            dest_port,
+            ts_ns,
+            payload: payload.to_vec(),
+        };
+
+        // Always ingest through the bounded pipeline first so Domain↔IP↔Process
+        // bindings, DNS NXDOMAIN/cardinality windows, and per-service JA4
+        // baselines stay up to date even on benign traffic.
+        let dpi_alert = self.dpi_engine.borrow_mut().ingest_and_analyze_wire(pkt);
+
+        // Also check Threat-Intel IoC matches on bounded payloads.
+        let ioc_override = if !payload.is_empty() && payload.len() <= MAX_PAYLOAD_BYTES {
+            if let Some(tls_meta) = parse_tls_client_hello(payload) {
+                self.ioc_engine
+                    .borrow()
+                    .match_ja4(&tls_meta.ja4)
+                    .map(|ja4_hit| {
+                        (
+                            "ioc_ja4_match",
+                            ja4_hit.severity,
+                            ja4_hit.mitre_technique.clone(),
+                            format!(
+                                "Threat-Intel JA4 match ({}): pid {} ({}) -> {} matched {} ({})",
+                                ja4_hit.mitre_technique,
+                                proc.pid,
+                                proc.comm,
+                                dest_ip,
+                                ja4_hit.threat_actor,
+                                tls_meta.ja4
+                            ),
+                            tls_meta.sni.clone(),
+                            Some(tls_meta.ja4),
+                        )
+                    })
+            } else if let Some(dns_meta) = parse_dns_message(payload) {
+                self.ioc_engine
+                    .borrow()
+                    .match_domain(&dns_meta.qname)
+                    .map(|dom_hit| {
+                        (
+                            "ioc_domain_match",
+                            dom_hit.severity,
+                            dom_hit.mitre_technique.clone(),
+                            format!(
+                                "Threat-Intel domain match ({}): pid {} ({}) queried {} ({})",
+                                dom_hit.mitre_technique,
+                                proc.pid,
+                                proc.comm,
+                                dns_meta.qname,
+                                dom_hit.threat_actor
+                            ),
+                            Some(dns_meta.qname),
+                            None,
+                        )
+                    })
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        let (reason, severity, mitre, summary, domain_opt, ja4_opt) =
+            if let Some(hit) = ioc_override {
+                hit
+            } else {
+                let al = dpi_alert?;
+                (
+                    al.kind,
+                    al.severity,
+                    al.mitre_technique.to_string(),
+                    format!(
+                        "DPI intelligence alert ({}): pid {} ({}) -> {} — {}",
+                        al.mitre_technique, proc.pid, proc.comm, dest_ip, al.summary
+                    ),
+                    al.domain,
+                    al.ja4,
+                )
+            };
+
+        let proposal = propose_egress_containment(dest_ip, dest_port, reason, 1800);
+        let mut detail = serde_json::json!({
+            "reason": reason,
+            "mitre_techniques": mitre,
+            "dest_ip": dest_ip,
+            "dest_port": dest_port,
+            "containment_proposal": proposal,
+        });
+        if let Some(dom) = domain_opt {
+            detail["correlated_domain"] = serde_json::json!(dom);
+        }
+        if let Some(ja4) = ja4_opt {
+            detail["correlated_ja4"] = serde_json::json!(ja4);
+        }
+        let mut f = Finding {
+            source_ts_ns: ts_ns,
+            event_type: FindingType::NetworkIntel,
+            severity,
+            summary,
+            detail,
+            process: proc.clone(),
+            target_pid: None,
+            wants_kill: false,
+        };
+        let (_, ancestor_pids) = self.process_engine.borrow().ancestry(proc);
+        self.kill_chain
+            .borrow_mut()
+            .correlate_and_enrich(&mut f, &ancestor_pids);
+        let inc = self.incidents.borrow_mut().correlate(&f, &ancestor_pids);
+        let seal = self.audit_chain.borrow_mut().seal_finding(&f);
+        if let Some(obj) = f.detail.as_object_mut() {
+            obj.insert(
+                "incident_id".to_string(),
+                serde_json::json!(inc.incident_id),
+            );
+            obj.insert(
+                "incident_finding_count".to_string(),
+                serde_json::json!(inc.finding_count),
+            );
+            obj.insert(
+                "playbook_code".to_string(),
+                serde_json::json!(inc.playbook_code),
+            );
+            obj.insert("audit_seq".to_string(), serde_json::json!(seal.seq));
+            obj.insert(
+                "audit_prev_hash".to_string(),
+                serde_json::json!(seal.prev_hash),
+            );
+            obj.insert(
+                "audit_record_hash".to_string(),
+                serde_json::json!(seal.record_hash),
+            );
+        }
+        Some(f)
+    }
+
+    /// Evaluate parsed TLS server certificate metadata (self-signed, weak key,
+    /// throwaway/expired, C2 default CN, or SNI-vs-SAN mismatch) into a sealed
+    /// `NetworkIntel` finding.
+    #[allow(dead_code)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn inspect_cert_metadata(
+        &self,
+        proc: &ProcessInfo,
+        dest_ip: &str,
+        dest_port: Option<u16>,
+        cert: &CertMetadata,
+        requested_sni: Option<&str>,
+        now_epoch: u64,
+        ts_ns: u64,
+    ) -> Option<Finding> {
+        let sig = analyze_certificate_metadata(cert, dest_ip, requested_sni, now_epoch)?;
+        let proposal = propose_egress_containment(dest_ip, dest_port, sig.kind, 1800);
+        let mut detail = serde_json::json!({
+            "reason": sig.kind,
+            "mitre_techniques": sig.mitre_technique,
+            "dest_ip": dest_ip,
+            "dest_port": dest_port,
+            "cert_subject_cn": cert.subject_cn,
+            "cert_issuer_cn": cert.issuer_cn,
+            "cert_key_bits": cert.key_bits,
+            "cert_self_signed": cert.self_signed,
+            "containment_proposal": proposal,
+        });
+        if let Some(sni) = requested_sni {
+            detail["correlated_domain"] = serde_json::json!(sni);
+        }
+        let mut f = Finding {
+            source_ts_ns: ts_ns,
+            event_type: FindingType::NetworkIntel,
+            severity: sig.severity,
+            summary: format!(
+                "Suspicious TLS certificate ({}): pid {} ({}) -> {} — {}",
+                sig.mitre_technique, proc.pid, proc.comm, dest_ip, sig.summary
+            ),
+            detail,
+            process: proc.clone(),
+            target_pid: None,
+            wants_kill: false,
+        };
+        let (_, ancestor_pids) = self.process_engine.borrow().ancestry(proc);
+        self.kill_chain
+            .borrow_mut()
+            .correlate_and_enrich(&mut f, &ancestor_pids);
+        let inc = self.incidents.borrow_mut().correlate(&f, &ancestor_pids);
+        let seal = self.audit_chain.borrow_mut().seal_finding(&f);
+        if let Some(obj) = f.detail.as_object_mut() {
+            obj.insert(
+                "incident_id".to_string(),
+                serde_json::json!(inc.incident_id),
+            );
+            obj.insert(
+                "incident_finding_count".to_string(),
+                serde_json::json!(inc.finding_count),
+            );
+            obj.insert(
+                "playbook_code".to_string(),
+                serde_json::json!(inc.playbook_code),
+            );
+            obj.insert("audit_seq".to_string(), serde_json::json!(seal.seq));
+            obj.insert(
+                "audit_prev_hash".to_string(),
+                serde_json::json!(seal.prev_hash),
+            );
+            obj.insert(
+                "audit_record_hash".to_string(),
+                serde_json::json!(seal.record_hash),
+            );
+        }
+        Some(f)
+    }
+
     pub fn visibility_counts(&self) -> (u64, u64) {
         (
             self.visibility.observed_tamper_shaped.get(),
@@ -921,9 +1413,36 @@ impl Detector {
             }
             let proc = self.read_actor(e, Some(start));
             self.remember(e.actor_pid, start, &proc);
+            let k_inode = e.actor_exe_file.map(|id| ExeInode {
+                dev: id.dev,
+                ino: id.ino,
+            });
+            let transition = if matches!(e.kind, Kind::Exec) {
+                LifecycleTransition::Exec
+            } else {
+                LifecycleTransition::Observed
+            };
+            let _ = self
+                .process_engine
+                .borrow_mut()
+                .upsert_process(&proc, transition, k_inode, e.ts_ns);
             return proc;
         }
-        self.read_actor(e, starttime)
+        let proc = self.read_actor(e, starttime);
+        let k_inode = e.actor_exe_file.map(|id| ExeInode {
+            dev: id.dev,
+            ino: id.ino,
+        });
+        let transition = if matches!(e.kind, Kind::Exec) {
+            LifecycleTransition::Exec
+        } else {
+            LifecycleTransition::Observed
+        };
+        let _ = self
+            .process_engine
+            .borrow_mut()
+            .upsert_process(&proc, transition, k_inode, e.ts_ns);
+        proc
     }
 
     /// The three `/proc` reads the cache exists to avoid. One call is one
@@ -1110,6 +1629,25 @@ impl Detector {
         // no judge can forget the timestamp, and a finding synthesised without
         // a kernel event (degradation reports, tests) keeps the explicit 0.
         // `ts_ns` is CLOCK_MONOTONIC from bpf_ktime_get_ns(), never a Unix time.
+        // Pre-Detection Stage: update the unified Process Identity & Lifecycle Engine
+        // BEFORE any detection judge runs, and feed non-exec activity into the
+        // streaming behavioral baseline so normal steady-state host behavior is learned.
+        self.process_engine.borrow_mut().ingest_kernel_event(e);
+        if !matches!(e.kind, Kind::Exec) {
+            if let Some(canon) = self
+                .process_engine
+                .borrow()
+                .get_active(e.actor_pid)
+                .cloned()
+            {
+                let _ = self.anomaly.borrow_mut().observe_event(
+                    &canon.to_process_info(),
+                    false,
+                    e.ts_ns,
+                );
+            }
+        }
+
         let judged = match e.kind {
             Kind::Exec => self.judge_exec(e),
             Kind::Signal => self.judge_signal(e),
@@ -1147,6 +1685,9 @@ impl Detector {
             Kind::Access => self.judge_access(e),
             Kind::CredState => self.judge_cred_state(e),
             Kind::CredAttempt => self.judge_cred_attempt(e),
+            // Lifecycle-only edges already ingested pre-detection by ProcessIdentityEngine.
+            Kind::ProcFork | Kind::ProcExit => None,
+            Kind::Mprotect => self.judge_mprotect(e),
         };
         // Lifecycle correlation runs for every decoded event of the three
         // kinds that can advance a persistence chain, including events the
@@ -1159,6 +1700,7 @@ impl Detector {
         // Its findings are queued and drained by main.rs so one event can yield
         // a normal finding, a persistence finding, and a network finding.
         self.observe_network_intel(e);
+        self.observe_taint_lineage(e);
         if tamper_shaped && judged.is_some() {
             self.visibility.findings_from_tamper_shaped.set(
                 self.visibility
@@ -1167,9 +1709,112 @@ impl Detector {
                     .saturating_add(1),
             );
         }
-        judged.map(|mut f| {
+        judged.and_then(|mut f| {
             f.source_ts_ns = e.ts_ns;
-            f
+            let k_inode = e.actor_exe_file.map(|id| ExeInode {
+                dev: id.dev,
+                ino: id.ino,
+            });
+            let canon = self.process_engine.borrow_mut().upsert_process(
+                &f.process,
+                if matches!(e.kind, Kind::Exec) {
+                    LifecycleTransition::Exec
+                } else {
+                    LifecycleTransition::Observed
+                },
+                k_inode,
+                e.ts_ns,
+            );
+            let (_, canon_ancestor_pids) = self.process_engine.borrow().ancestry(&f.process);
+            if let Some(kernel_sig) = analyze_kernel_threat(&f) {
+                if kernel_sig.severity > f.severity {
+                    f.severity = kernel_sig.severity;
+                }
+                if let Some(obj) = f.detail.as_object_mut() {
+                    obj.insert(
+                        "kernel_threat_indicator".to_string(),
+                        serde_json::json!(kernel_sig.indicator),
+                    );
+                    obj.insert(
+                        "kernel_threat_mitre".to_string(),
+                        serde_json::json!(kernel_sig.mitre_technique),
+                    );
+                }
+            }
+            if let Some(obj) = f.detail.as_object_mut() {
+                if let Some(ns) = canon.pid_ns {
+                    obj.insert("pid_ns".to_string(), serde_json::json!(ns));
+                }
+                if let Some(ref cctx) = canon.container {
+                    obj.insert(
+                        "container_runtime".to_string(),
+                        serde_json::json!(cctx.runtime),
+                    );
+                    obj.insert(
+                        "container_id".to_string(),
+                        serde_json::json!(cctx.container_id),
+                    );
+                    if let Some(ref pod_uid) = cctx.k8s_pod_uid {
+                        obj.insert("k8s_pod_uid".to_string(), serde_json::json!(pod_uid));
+                    }
+                    if let Some(qos) = cctx.k8s_qos_class {
+                        obj.insert("k8s_qos_class".to_string(), serde_json::json!(qos));
+                    }
+                    if let Some(ref ns) = cctx.k8s_namespace {
+                        obj.insert("k8s_namespace".to_string(), serde_json::json!(ns));
+                    }
+                    if let Some(ref pod_name) = cctx.k8s_pod_name {
+                        obj.insert("k8s_pod_name".to_string(), serde_json::json!(pod_name));
+                    }
+                }
+            }
+            self.kill_chain
+                .borrow_mut()
+                .correlate_and_enrich(&mut f, &canon_ancestor_pids);
+            if is_budget_eligible(f.event_type) {
+                match self.alert_budget.borrow_mut().admit(&f) {
+                    BudgetDecision::Suppress => return None,
+                    BudgetDecision::Emit { suppressed_prior } => {
+                        if suppressed_prior > 0 {
+                            if let Some(obj) = f.detail.as_object_mut() {
+                                obj.insert(
+                                    "suppressed_prior".to_string(),
+                                    serde_json::json!(suppressed_prior),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+            let inc = self
+                .incidents
+                .borrow_mut()
+                .correlate(&f, &canon_ancestor_pids);
+            let seal = self.audit_chain.borrow_mut().seal_finding(&f);
+            if let Some(obj) = f.detail.as_object_mut() {
+                obj.insert(
+                    "incident_id".to_string(),
+                    serde_json::json!(inc.incident_id),
+                );
+                obj.insert(
+                    "incident_finding_count".to_string(),
+                    serde_json::json!(inc.finding_count),
+                );
+                obj.insert(
+                    "playbook_code".to_string(),
+                    serde_json::json!(inc.playbook_code),
+                );
+                obj.insert("audit_seq".to_string(), serde_json::json!(seal.seq));
+                obj.insert(
+                    "audit_prev_hash".to_string(),
+                    serde_json::json!(seal.prev_hash),
+                );
+                obj.insert(
+                    "audit_record_hash".to_string(),
+                    serde_json::json!(seal.record_hash),
+                );
+            }
+            Some(f)
         })
     }
 
@@ -1330,6 +1975,118 @@ impl Detector {
             .collect()
     }
 
+    /// Zero-Content-Read Kernel-Anchored Taint-Tracking Exfiltration Guard.
+    /// Marks processes that touch sensitive/guarded inodes (`Kind::Access`) or
+    /// stage RWX memory (`Kind::Mprotect`), propagates taint across `ProcFork`,
+    /// cleans up on `ProcExit`, and escalates on external `Kind::Connect`.
+    fn observe_taint_lineage(&self, e: &Event) {
+        let mut tracker = self.taint.borrow_mut();
+        match e.kind {
+            Kind::Access => {
+                let detail = e
+                    .access
+                    .as_ref()
+                    .map(|a| format!("inode {}:{} hook={:?}", a.dev, a.ino, a.hook))
+                    .unwrap_or_else(|| "sensitive_inode".to_string());
+                tracker.mark_tainted(
+                    e.actor_pid,
+                    &e.comm,
+                    crate::taint::TaintSource::SensitiveInodeAccess,
+                    detail,
+                    e.ts_ns,
+                );
+            }
+            Kind::Mprotect => {
+                let detail = if e.filename.is_empty() {
+                    "mprotect_rwx".to_string()
+                } else {
+                    e.filename.clone()
+                };
+                tracker.mark_tainted(
+                    e.actor_pid,
+                    &e.comm,
+                    crate::taint::TaintSource::InMemoryRwxStaging,
+                    detail,
+                    e.ts_ns,
+                );
+            }
+            Kind::ProcFork if e.target_pid > 1 => {
+                tracker.on_fork(e.actor_pid, e.target_pid, e.ts_ns);
+            }
+            Kind::ProcExit => {
+                tracker.on_exit(e.actor_pid);
+            }
+            Kind::Connect => {
+                if let Some(dest) = e.dest.as_deref() {
+                    tracker.on_connect(e.actor_pid, e.actor_uid, &e.comm, dest, e.ts_ns);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Drain queued taint-exfiltration alerts as sealed `Finding` records.
+    fn drain_taint_exfil(&self) -> Vec<Finding> {
+        self.taint
+            .borrow_mut()
+            .drain()
+            .into_iter()
+            .map(|a| {
+                let mut f = Finding {
+                    event_type: FindingType::NetworkIntel,
+                    severity: Severity::Critical,
+                    summary: format!(
+                        "tainted-lineage exfiltration: pid {} ({}) dialed {} (origin pid {} {}, source={}, hops={})",
+                        a.actor_pid,
+                        a.actor_comm,
+                        a.dest,
+                        a.origin_pid,
+                        a.origin_comm,
+                        a.source.as_str(),
+                        a.hop_depth
+                    ),
+                    source_ts_ns: a.ts_ns,
+                    process: ProcessInfo {
+                        pid: a.actor_pid,
+                        ppid: 0,
+                        uid: a.actor_uid,
+                        comm: a.actor_comm,
+                        exe: None,
+                        cmdline: None,
+                        cgroup: None,
+                        starttime: None,
+                    },
+                    target_pid: None,
+                    wants_kill: false,
+                    detail: serde_json::json!({
+                        "reason": "exfiltration_from_tainted_lineage",
+                        "taint_source": a.source.as_str(),
+                        "origin_pid": a.origin_pid,
+                        "origin_comm": a.origin_comm,
+                        "origin_detail": a.origin_detail,
+                        "lineage_hops": a.hop_depth,
+                        "dest": a.dest,
+                        "mitre": ["T1041", "T1005"],
+                        "privacy_invariant": "metadata_only_zero_content_read"
+                    }),
+                };
+                let seal = self.audit_chain.borrow_mut().seal_finding(&f);
+                if let Some(obj) = f.detail.as_object_mut() {
+                    obj.insert("audit_seq".to_string(), serde_json::json!(seal.seq));
+                    obj.insert(
+                        "audit_prev_hash".to_string(),
+                        serde_json::json!(seal.prev_hash),
+                    );
+                    obj.insert(
+                        "audit_record_hash".to_string(),
+                        serde_json::json!(seal.record_hash),
+                    );
+                }
+                f
+            })
+            .collect()
+    }
+
     /// Phase 5: the ONE seam through which an event's findings leave the
     /// detector. Ordering is fixed — primary judge, persistence lifecycle,
     /// network intelligence — so a downstream accumulator cannot accidentally
@@ -1386,6 +2143,7 @@ impl Detector {
         }
         out.extend(lifecycle.into_iter().map(|p| self.persistence_finding(p)));
         out.extend(self.drain_network_intel());
+        out.extend(self.drain_taint_exfil());
         out
     }
 
@@ -1629,6 +2387,66 @@ impl Detector {
         })
     }
 
+    /// Judge an in-kernel anonymous-EXEC or RWX `mprotect`/`mmap` transition (`T1055`/`T1620`).
+    /// Never exempts by spoofable `comm` alone: requires a verified, non-deleted
+    /// executable path inside a standard system/runtime directory.
+    fn judge_mprotect(&self, e: &Event) -> Option<Finding> {
+        let proc = self.enrich(e);
+        let rwx = (e.aux & 0x2) != 0;
+        let trusted_jit_exe = proc.exe.as_deref().is_some_and(|exe| {
+            if exe.ends_with(" (deleted)") {
+                return false;
+            }
+            let in_trusted_dir = exe.starts_with("/usr/bin/")
+                || exe.starts_with("/usr/lib/")
+                || exe.starts_with("/usr/local/bin/")
+                || exe.starts_with("/opt/")
+                || exe.starts_with("/snap/");
+            if !in_trusted_dir {
+                return false;
+            }
+            let base = basename(exe).to_ascii_lowercase();
+            matches!(
+                base.as_str(),
+                "node" | "java" | "dotnet" | "chrome" | "firefox" | "pypy3" | "bun" | "deno"
+            )
+        });
+        if trusted_jit_exe && !self.actor_in_app_cgroup(&proc) {
+            return None;
+        }
+        let is_anon_mmap = e.filename == "mmap_anon_rwx";
+        let kind_label = if is_anon_mmap {
+            "anonymous mmap RWX W^X violation"
+        } else if rwx {
+            "RWX W^X violation"
+        } else {
+            "anonymous PROT_EXEC"
+        };
+        let summary = format!(
+            "in-memory executable protection ({kind_label}) by pid {} ({}) — reqprot=0x{:x}",
+            proc.pid, proc.comm, e.aux
+        );
+        Some(Finding {
+            source_ts_ns: e.ts_ns,
+            event_type: FindingType::ProcessCreation,
+            severity: if rwx {
+                Severity::Critical
+            } else {
+                Severity::High
+            },
+            summary,
+            detail: serde_json::json!({
+                "reason": if rwx { "mprotect_rwx_violation" } else { "mprotect_anon_exec" },
+                "memory_op": if is_anon_mmap { "mmap_anon_rwx" } else { "mprotect" },
+                "mitre_techniques": "T1055,T1620",
+                "mprotect_reqprot": e.aux,
+            }),
+            process: proc,
+            target_pid: None,
+            wants_kill: false,
+        })
+    }
+
     fn judge_exec(&self, e: &Event) -> Option<Finding> {
         let proc = self.enrich(e);
         self.judge_exec_with(e, &proc)
@@ -1640,6 +2458,16 @@ impl Detector {
     /// shell — without this seam the strongest identity would have been the only
     /// one no test could exercise.
     fn judge_exec_with(&self, e: &Event, proc: &ProcessInfo) -> Option<Finding> {
+        let k_inode = e.actor_exe_file.map(|id| ExeInode {
+            dev: id.dev,
+            ino: id.ino,
+        });
+        let _ = self.process_engine.borrow_mut().upsert_process(
+            proc,
+            LifecycleTransition::Exec,
+            k_inode,
+            e.ts_ns,
+        );
         // The `(deleted)` suffix is stripped before matching so a fileless shell
         // is still recognised as a shell by name; `deleted_exe` below reports it
         // with the higher severity that outranks the name match.
@@ -1667,11 +2495,58 @@ impl Detector {
         };
         let staged_from_app = staged.is_some();
 
-        if !shell_from_app && !staged_from_app && !deleted_exe {
+        let threat = analyze_exec_behavior(proc, e.filename.as_str());
+        let (canon_hops, _) = self.process_engine.borrow().ancestry(proc);
+        let active_ancestors = &canon_hops;
+        let cloud_ai = analyze_cloud_ai_threat(proc, active_ancestors);
+        let recovery_wipe = analyze_recovery_inhibition(proc);
+        let custom_rule =
+            self.rule_engine
+                .borrow()
+                .evaluate(FindingType::ProcessCreation, proc, None);
+        let cmdline_domains = proc
+            .cmdline
+            .as_deref()
+            .map(extract_domains_from_cmdline)
+            .unwrap_or_default();
+        let ioc_domain_hit = cmdline_domains
+            .iter()
+            .find_map(|d| self.ioc_engine.borrow().match_domain(d));
+        let mut cmdline_dns_threat = None;
+        for d in &cmdline_domains {
+            let alert = self
+                .dpi_engine
+                .borrow_mut()
+                .observe_cmdline_domain(proc, d, e.ts_ns);
+            if cmdline_dns_threat.is_none() {
+                cmdline_dns_threat = alert;
+            }
+        }
+        let ancestor_comms: Vec<String> = active_ancestors.iter().map(|h| h.comm.clone()).collect();
+        let (prov_rec, prov_alert) =
+            self.provenance
+                .borrow_mut()
+                .evaluate_execution(proc, &ancestor_comms, self.self_pid);
+        let exec_anomaly = self.anomaly.borrow_mut().observe_event(proc, true, e.ts_ns);
+        let lineage_alert = classify_lineage_hops(proc, active_ancestors);
+
+        if !shell_from_app
+            && !staged_from_app
+            && !deleted_exe
+            && !threat.is_suspicious()
+            && cloud_ai.is_none()
+            && recovery_wipe.is_none()
+            && custom_rule.is_none()
+            && ioc_domain_hit.is_none()
+            && cmdline_dns_threat.is_none()
+            && prov_alert.is_none()
+            && lineage_alert.is_none()
+            && exec_anomaly.is_none()
+        {
             return None;
         }
 
-        let (severity, summary, reason, wants_kill) = if deleted_exe {
+        let (mut severity, summary, reason, wants_kill) = if deleted_exe {
             (
                 Severity::Critical,
                 format!(
@@ -1691,8 +2566,7 @@ impl Detector {
                 "shell_in_app_cgroup",
                 self.cfg.respond.kill_reverse_shell,
             )
-        } else {
-            // Reached only when `staged_from_app` held, so the path is there.
+        } else if staged_from_app {
             let path = staged.unwrap_or(e.filename.as_str());
             (
                 Severity::Medium,
@@ -1702,12 +2576,110 @@ impl Detector {
                     proc.pid, proc.comm
                 ),
                 "untrusted_exe_location",
-                // Never kills, even with kill_reverse_shell armed: "a binary came
-                // out of /tmp" is an unexplained exec, not a proven shell, and pip
-                // or a deploy script can produce it.
+                false,
+            )
+        } else if let Some(ref pa) = prov_alert {
+            (
+                pa.severity,
+                format!(
+                    "binary provenance threat ({}): pid {} ({}) — {}",
+                    pa.mitre_technique, proc.pid, proc.comm, pa.summary
+                ),
+                pa.kind,
+                false,
+            )
+        } else if let Some(ref rw) = recovery_wipe {
+            (
+                rw.severity,
+                format!(
+                    "backup/recovery destruction ({}): pid {} ({}) — {}",
+                    rw.mitre_technique, proc.pid, proc.comm, rw.summary
+                ),
+                rw.indicator,
+                false,
+            )
+        } else if let Some(ref ca) = cloud_ai {
+            (
+                ca.severity,
+                format!(
+                    "cloud/AI-agent threat ({}): pid {} ({}) — {}",
+                    ca.mitre_technique, proc.pid, proc.comm, ca.summary
+                ),
+                ca.id,
+                false,
+            )
+        } else if let Some(ref ioc_m) = ioc_domain_hit {
+            (
+                ioc_m.severity,
+                format!(
+                    "threat-intel domain IoC ({}): pid {} ({}) referenced {} ({})",
+                    ioc_m.mitre_technique, proc.pid, proc.comm, ioc_m.indicator, ioc_m.threat_actor
+                ),
+                "ioc_domain_match",
+                false,
+            )
+        } else if let Some(ref rule_m) = custom_rule {
+            (
+                rule_m.severity,
+                format!(
+                    "custom rule {} ({}): pid {} ({}) — {}",
+                    rule_m.rule_id, rule_m.mitre_technique, proc.pid, proc.comm, rule_m.rule_name
+                ),
+                "custom_rule_match",
+                false,
+            )
+        } else if let Some(primary) = threat.primary_signal() {
+            (
+                primary.severity,
+                format!(
+                    "advanced behavioral threat ({}): pid {} ({}) — {}",
+                    primary.mitre_technique, proc.pid, proc.comm, primary.summary
+                ),
+                primary.id,
+                false,
+            )
+        } else if let Some(ref dns_sig) = cmdline_dns_threat {
+            (
+                dns_sig.severity,
+                format!(
+                    "DGA/DNS-tunneling domain in command line ({}): pid {} ({}) — {} ({})",
+                    dns_sig.mitre_technique,
+                    proc.pid,
+                    proc.comm,
+                    dns_sig.summary,
+                    dns_sig.domain.as_deref().unwrap_or("unknown")
+                ),
+                dns_sig.kind,
+                false,
+            )
+        } else if let Some(ref lin_al) = lineage_alert {
+            (
+                Severity::High,
+                format!(
+                    "suspicious multi-hop service lineage ({}): pid {} ({}) spawned under {} (depth {})",
+                    lin_al.mitre_technique, proc.pid, proc.comm, lin_al.root_service, lin_al.depth
+                ),
+                lin_al.pattern,
+                false,
+            )
+        } else {
+            let anom = exec_anomaly.as_ref()?;
+            (
+                anom.severity,
+                format!(
+                    "behavioral baseline anomaly ({}): pid {} ({}) — {}",
+                    anom.mitre_technique, proc.pid, proc.comm, anom.summary
+                ),
+                anom.kind,
                 false,
             )
         };
+
+        if let Some(threat_sev) = threat.max_severity {
+            if threat_sev > severity {
+                severity = threat_sev;
+            }
+        }
 
         let mut detail = serde_json::json!({
             "reason": reason,
@@ -1720,6 +2692,25 @@ impl Detector {
         }
         if let Some(path) = staged {
             detail["staged_path"] = serde_json::json!(path);
+        }
+        if let Some(ref pr) = prov_rec {
+            detail["binary_trust_tier"] = serde_json::json!(pr.trust_tier.as_str());
+            detail["ima_status"] = serde_json::json!(pr.ima_status.as_str());
+            detail["fs_verity_enabled"] =
+                serde_json::json!(pr.fs_verity == FsVerityStatus::Enabled);
+            if let Some(ref h) = pr.sha256 {
+                detail["exe_sha256"] = serde_json::json!(h);
+            }
+            if let Some(ref bid) = pr.elf_build_id {
+                detail["elf_build_id"] = serde_json::json!(bid);
+            }
+            if let Some(ref pkg) = pr.package_owner {
+                detail["package_owner"] = serde_json::json!(pkg);
+            }
+        }
+        if let Some(ref pa) = prov_alert {
+            detail["provenance_lineage_risk"] = serde_json::json!(pa.lineage_risk);
+            detail["mitre_techniques"] = serde_json::json!(pa.mitre_technique);
         }
         Some(Finding {
             source_ts_ns: 0,
@@ -2273,8 +3264,56 @@ impl Detector {
                         a.confidence,
                         a.confidence_label.as_str(),
                     ),
-                    detail: serde_json::to_value(&a)
-                        .unwrap_or_else(|_| serde_json::json!({"detector": "local_beaconing_v1"})),
+                    detail: {
+                        let mut val = serde_json::to_value(&a).unwrap_or_else(
+                            |_| serde_json::json!({"detector": "local_beaconing_v1"}),
+                        );
+                        if let Some(ctx) = self
+                            .dpi_engine
+                            .borrow()
+                            .correlate_connection(proc.pid, bare_ip, e.ts_ns)
+                        {
+                            if let Some(obj) = val.as_object_mut() {
+                                if let Some(dom) = ctx.domain {
+                                    obj.insert(
+                                        "correlated_domain".to_string(),
+                                        serde_json::json!(dom),
+                                    );
+                                }
+                                if let Some(ja4) = ctx.ja4 {
+                                    obj.insert(
+                                        "correlated_ja4".to_string(),
+                                        serde_json::json!(ja4),
+                                    );
+                                }
+                                if let Some(alpn) = ctx.alpn {
+                                    obj.insert(
+                                        "correlated_alpn".to_string(),
+                                        serde_json::json!(alpn),
+                                    );
+                                }
+                            }
+                        }
+                        if a.confidence >= 0.70 {
+                            let proposal =
+                                propose_egress_containment(bare_ip, port, a.reason, 1800);
+                            let decision = self
+                                .quarantine
+                                .borrow_mut()
+                                .evaluate_proposal(&proposal, e.ts_ns, None);
+                            if let Some(obj) = val.as_object_mut() {
+                                obj.insert(
+                                    "containment_proposal".to_string(),
+                                    serde_json::json!(proposal),
+                                );
+                                obj.insert(
+                                    "quarantine_decision".to_string(),
+                                    serde_json::json!(decision),
+                                );
+                            }
+                        }
+                        val
+                    },
                     process: proc,
                     target_pid: None,
                     wants_kill: false,
@@ -2282,30 +3321,86 @@ impl Detector {
             }
         }
 
+        let ioc_ip_hit = ip
+            .as_deref()
+            .and_then(|bare_ip| self.ioc_engine.borrow().match_ip(bare_ip));
+        let recon_signal = ip.as_deref().and_then(|bare_ip| {
+            self.net_defense.borrow_mut().observe_dial(
+                proc.pid,
+                proc.starttime,
+                bare_ip,
+                port,
+                e.ts_ns,
+            )
+        });
+        let high_risk_ep = ip
+            .as_deref()
+            .and_then(|bare_ip| classify_high_risk_endpoint(bare_ip, port));
+
         let where_to = dest
             .clone()
             .unwrap_or_else(|| "an undecoded address".into());
+        let mut detail = serde_json::json!({
+            "reason": "egress_not_allowlisted",
+            "destination": dest,
+            "dest_ip": ip,
+            "dest_port": port,
+            "protocol": e.protocol.map(Protocol::as_str),
+            "in_app_cgroup": self.actor_in_app_cgroup(&proc),
+        });
+        let mut severity = Severity::High;
+        if let Some(ref ioc_m) = ioc_ip_hit {
+            if ioc_m.severity > severity {
+                severity = ioc_m.severity;
+            }
+            detail["ioc_match"] = serde_json::json!(ioc_m);
+            detail["mitre_techniques"] = serde_json::json!(ioc_m.mitre_technique);
+            if let Some(bare_ip) = ip.as_deref() {
+                let proposal = propose_egress_containment(bare_ip, port, "ioc_ip_match", 3600);
+                detail["containment_proposal"] = serde_json::json!(proposal);
+            }
+        }
+        if let Some(ref recon) = recon_signal {
+            detail["recon_signal"] = serde_json::json!(recon);
+            detail["mitre_techniques"] = serde_json::json!(recon.mitre_technique);
+            if let Some(bare_ip) = ip.as_deref() {
+                let proposal = propose_egress_containment(bare_ip, port, recon.kind, 900);
+                detail["containment_proposal"] = serde_json::json!(proposal);
+            }
+        }
+        if let Some(ref hr) = high_risk_ep {
+            detail["high_risk_endpoint"] = serde_json::json!(hr);
+            if let Some(bare_ip) = ip.as_deref() {
+                let proposal = propose_egress_containment(bare_ip, port, hr.risk_class, 1800);
+                detail["containment_proposal"] = serde_json::json!(proposal);
+            }
+        }
+        if let Some(bare_ip) = ip.as_deref() {
+            if let Some(ctx) = self
+                .dpi_engine
+                .borrow()
+                .correlate_connection(proc.pid, bare_ip, e.ts_ns)
+            {
+                if let Some(dom) = ctx.domain {
+                    detail["correlated_domain"] = serde_json::json!(dom);
+                }
+                if let Some(ja4) = ctx.ja4 {
+                    detail["correlated_ja4"] = serde_json::json!(ja4);
+                }
+                if let Some(alpn) = ctx.alpn {
+                    detail["correlated_alpn"] = serde_json::json!(alpn);
+                }
+            }
+        }
         Some(Finding {
             source_ts_ns: 0,
             event_type: FindingType::NetworkConnect,
-            severity: Severity::High,
+            severity,
             summary: format!(
                 "unsanctioned egress: pid {} ({}) dialed out to {}",
                 proc.pid, proc.comm, where_to
             ),
-            detail: serde_json::json!({
-                "reason": "egress_not_allowlisted",
-                "destination": dest,
-                "dest_ip": ip,
-                "dest_port": port,
-                // The transport the socket carried, stamped by the hook from
-                // `sk_protocol`. Null means the record carried no claim (an object
-                // predating the field, or a raw socket whose protocol byte is 0) —
-                // never guess it, because a policy match on an invented transport
-                // reads as evidence.
-                "protocol": e.protocol.map(Protocol::as_str),
-                "in_app_cgroup": self.actor_in_app_cgroup(&proc),
-            }),
+            detail,
             process: proc,
             target_pid: None,
             wants_kill: self.cfg.respond.kill_reverse_shell,
@@ -3007,6 +4102,96 @@ impl Detector {
             }
         }
 
+        let actor_starttime = self.process_engine.borrow().starttime_of_pid(e.actor_pid);
+        let stage = match op {
+            Some(FileOp::Rename) => FileOpStage::Rename,
+            Some(FileOp::Unlink) => FileOpStage::Unlink,
+            None => FileOpStage::Create,
+        };
+        if let Some(rw) = self.ransomware.borrow_mut().observe_file_lifecycle(
+            e.actor_pid,
+            actor_starttime,
+            stage,
+            &name,
+            None,
+            e.ts_ns,
+        ) {
+            let proc = self.enrich(e);
+            return Some(Finding {
+                source_ts_ns: 0,
+                event_type: FindingType::FileTamper,
+                severity: rw.severity,
+                summary: format!(
+                    "ransomware defense ({}): pid {} ({}) — {} ({})",
+                    rw.mitre_technique, proc.pid, proc.comm, rw.summary, name
+                ),
+                detail: serde_json::json!({
+                    "reason": rw.indicator,
+                    "operation": op.map(|o| o.as_str()).unwrap_or("modify"),
+                    "filename": name,
+                    "mitre_techniques": rw.mitre_technique,
+                    "in_app_cgroup": self.actor_in_app_cgroup(&proc),
+                }),
+                process: proc,
+                target_pid: None,
+                wants_kill: false,
+            });
+        }
+
+        {
+            let proc_for_ca = self.enrich(e);
+            let (canon_hops_ca, _) = self.process_engine.borrow().ancestry(&proc_for_ca);
+            if let Some(ca_file) = analyze_cloud_ai_file_access(&name, &proc_for_ca, &canon_hops_ca)
+            {
+                return Some(Finding {
+                    source_ts_ns: 0,
+                    event_type: FindingType::FileTamper,
+                    severity: ca_file.severity,
+                    summary: format!(
+                        "cloud/AI secret file access ({}): pid {} ({}) — {} ({})",
+                        ca_file.mitre_technique,
+                        proc_for_ca.pid,
+                        proc_for_ca.comm,
+                        ca_file.summary,
+                        name
+                    ),
+                    detail: serde_json::json!({
+                        "reason": ca_file.id,
+                        "operation": op.map(|o| o.as_str()).unwrap_or("modify"),
+                        "filename": name,
+                        "mitre_techniques": ca_file.mitre_technique,
+                        "in_app_cgroup": self.actor_in_app_cgroup(&proc_for_ca),
+                    }),
+                    process: proc_for_ca,
+                    target_pid: None,
+                    wants_kill: false,
+                });
+            }
+        }
+
+        if let Some(web_sig) = analyze_web_enterprise_threat(&name, &e.comm) {
+            let proc = self.enrich(e);
+            return Some(Finding {
+                source_ts_ns: 0,
+                event_type: FindingType::FileTamper,
+                severity: web_sig.severity,
+                summary: format!(
+                    "web-tier enterprise threat ({}): pid {} ({}) — {} ({})",
+                    web_sig.mitre_technique, proc.pid, proc.comm, web_sig.summary, name
+                ),
+                detail: serde_json::json!({
+                    "reason": web_sig.indicator,
+                    "operation": op.map(|o| o.as_str()).unwrap_or("modify"),
+                    "filename": name,
+                    "mitre_techniques": web_sig.mitre_technique,
+                    "in_app_cgroup": self.actor_in_app_cgroup(&proc),
+                }),
+                process: proc,
+                target_pid: None,
+                wants_kill: false,
+            });
+        }
+
         None
     }
 
@@ -3598,6 +4783,49 @@ impl Detector {
     /// if it's somehow absent (a malformed record), there is nothing to judge.
     fn judge_access(&self, e: &Event) -> Option<Finding> {
         let a = e.access.as_ref()?;
+        let rw_stage = match a.hook.as_str() {
+            "inode_unlink" => FileOpStage::Unlink,
+            "inode_rename" => FileOpStage::Rename,
+            "inode_setattr" => FileOpStage::Truncate,
+            _ => FileOpStage::Write,
+        };
+        let actor_st = self.process_engine.borrow().starttime_of_pid(e.actor_pid);
+        if let Some(rw) = self.ransomware.borrow_mut().observe_file_lifecycle(
+            e.actor_pid,
+            actor_st,
+            rw_stage,
+            "",
+            Some(FileId {
+                dev: a.dev,
+                ino: a.ino,
+            }),
+            e.ts_ns,
+        ) {
+            if rw.canary_hit {
+                let proc = self.enrich_metadata(e);
+                return Some(Finding {
+                    source_ts_ns: 0,
+                    event_type: FindingType::FileTamper,
+                    severity: Severity::Critical,
+                    summary: format!(
+                        "canary decoy tampered ({}): pid {} ({}) touched canary inode (dev={}, ino={}) via {}",
+                        rw.mitre_technique, proc.pid, proc.comm, a.dev, a.ino, a.hook.as_str()
+                    ),
+                    detail: serde_json::json!({
+                        "reason": rw.indicator,
+                        "mitre_techniques": rw.mitre_technique,
+                        "hook": a.hook.as_str(),
+                        "guarded_dev": a.dev,
+                        "guarded_ino": a.ino,
+                        "canary_hit": true,
+                        "in_app_cgroup": self.actor_in_app_cgroup(&proc),
+                    }),
+                    process: proc,
+                    target_pid: None,
+                    wants_kill: false,
+                });
+            }
+        }
 
         // A sensitive-file observation is a DIFFERENT claim from a would-deny.
         // The kernel stamped WARDEN_ACCESS_OBSERVED only when the matched policy

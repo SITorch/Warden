@@ -158,11 +158,68 @@ pub struct Config {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub heartbeat: Option<Heartbeat>,
 
+    /// Optional file-backed IoC feeds and custom TOML rule packs (hot-reloaded on SIGHUP).
+    #[serde(default)]
+    pub threat_intel: ThreatIntelConfig,
+
+    /// Optional OCSF v1.1 / CEF file sink and Prometheus OpenMetrics textfile exporter.
+    #[serde(default)]
+    pub siem_export: SiemExportConfig,
+
+    /// Optional live bounded Unix-datagram DPI wire-header ingestion socket.
+    #[serde(default)]
+    pub dpi: DpiConfig,
+
     /// W2K-23 — the keys in the file that no field of this struct ever read.
     /// Filled by `Config::load`; never deserialised or serialised itself, so it
     /// cannot pollute the round-trip it is computed from.
     #[serde(skip)]
     pub unread_keys: Vec<String>,
+}
+
+/// Optional file-backed Threat Intelligence feeds (with SHA-256 provenance &
+/// per-indicator TTL expiration) and custom TOML rule packs (hot-reloaded on SIGHUP).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThreatIntelConfig {
+    #[serde(default)]
+    pub ioc_feed_paths: Vec<String>,
+    #[serde(default)]
+    pub custom_rule_paths: Vec<String>,
+}
+
+/// Optional OCSF v1.1 / CEF SIEM file sink and Prometheus textfile exporter.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SiemExportConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_siem_format")]
+    pub format: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prometheus_path: Option<String>,
+}
+
+fn default_siem_format() -> String {
+    "ocsf".to_string()
+}
+
+impl Default for SiemExportConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            format: default_siem_format(),
+            output_path: None,
+            prometheus_path: None,
+        }
+    }
+}
+
+/// Optional live bounded Unix-datagram wire-header tap for DNS/TLS DPI ingestion.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DpiConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub socket_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -1665,6 +1722,12 @@ pub struct Bridge {
     /// endpoint is an IP literal but the certificate names a DNS host.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tls_sni: Option<String>,
+    /// Optional shared HMAC-SHA256 secret for request-body signing. When set,
+    /// every bridge POST carries `X-Warden-Timestamp` (unix seconds) and
+    /// `X-Warden-Signature: sha256=<hex>` over `"{ts}." || body`, providing
+    /// end-to-end payload authenticity and anti-replay even behind TLS proxies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signing_secret: Option<String>,
 }
 
 impl Bridge {
@@ -1702,6 +1765,31 @@ pub struct Heartbeat {
     /// this host is alive, which is precisely what a dead-man's switch must not do.
     #[serde(default)]
     pub allow_public_plaintext: bool,
+    /// Optional `X-API-Key` header for authenticated Cloud/Sentinel heartbeat
+    /// collectors.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_key: Option<String>,
+    /// Optional mTLS CA certificate for `https://` heartbeat endpoints. Must be
+    /// paired with `tls_cert_file` and `tls_key_file` (all-or-nothing, same
+    /// contract as `[bridge]`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tls_ca_file: Option<PathBuf>,
+    /// Optional mTLS agent certificate for `https://` heartbeat endpoints.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tls_cert_file: Option<PathBuf>,
+    /// Optional mTLS agent private key (mode 0600) for `https://` heartbeats.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tls_key_file: Option<PathBuf>,
+    /// Optional TLS SNI / hostname override for `https://` heartbeats.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tls_sni: Option<String>,
+}
+
+impl Heartbeat {
+    /// True only when a complete mTLS triple is configured.
+    pub fn mtls_enabled(&self) -> bool {
+        self.tls_ca_file.is_some() && self.tls_cert_file.is_some() && self.tls_key_file.is_some()
+    }
 }
 
 /// Where a cleartext-HTTP uplink address actually points. The type exists because
@@ -1921,9 +2009,14 @@ pub fn resolve_uplink_names(
                 b.mtls_enabled(),
             )
         }),
-        cfg.heartbeat
-            .as_ref()
-            .map(|h| ("heartbeat", h.url.clone(), h.allow_public_plaintext, false)),
+        cfg.heartbeat.as_ref().map(|h| {
+            (
+                "heartbeat",
+                h.url.clone(),
+                h.allow_public_plaintext,
+                h.mtls_enabled(),
+            )
+        }),
     ];
     for (label, url, attested, mtls) in uplinks.into_iter().flatten() {
         // Phase 8: with mutual TLS the peer's identity comes from its verified
@@ -1931,8 +2024,8 @@ pub fn resolve_uplink_names(
         // here would add a misleading cleartext-classification note.
         if mtls {
             notes.push(format!(
-                "warden: bridge uplink {url} uses mutual TLS — the server identity is verified \
-                 from bridge.tls_ca_file and tls_sni, so the W2K-19 cleartext gate does not apply"
+                "warden: {label} uplink {url} uses mutual TLS — the server identity is verified \
+                 from {label}.tls_ca_file and tls_sni, so the W2K-19 cleartext gate does not apply"
             ));
             continue;
         }
@@ -3022,18 +3115,30 @@ impl Config {
                      tls_ca_file, tls_cert_file and tls_key_file together"
                 );
             }
-            if b.mtls_enabled() {
+            if let (Some(ca), Some(cert), Some(key)) = (
+                b.tls_ca_file.as_ref(),
+                b.tls_cert_file.as_ref(),
+                b.tls_key_file.as_ref(),
+            ) {
                 for (label, path) in [
-                    ("tls_ca_file", b.tls_ca_file.as_ref().unwrap()),
-                    ("tls_cert_file", b.tls_cert_file.as_ref().unwrap()),
-                    ("tls_key_file", b.tls_key_file.as_ref().unwrap()),
+                    ("tls_ca_file", ca),
+                    ("tls_cert_file", cert),
+                    ("tls_key_file", key),
                 ] {
+                    let sym_meta = std::fs::symlink_metadata(path).with_context(|| {
+                        format!("cannot lstat bridge.{label} ({})", path.display())
+                    })?;
+                    if sym_meta.file_type().is_symlink() || !sym_meta.file_type().is_file() {
+                        anyhow::bail!(
+                            "bridge.{label} ({}) must be a regular file, not a symlink or special file",
+                            path.display()
+                        );
+                    }
                     std::fs::File::open(path).with_context(|| {
                         format!("bridge.{label} ({}) is not readable", path.display())
                     })?;
                 }
-                let key = b.tls_key_file.as_ref().unwrap();
-                let mode = std::fs::metadata(key)
+                let mode = std::fs::symlink_metadata(key)
                     .with_context(|| format!("cannot stat bridge.tls_key_file {}", key.display()))?
                     .permissions()
                     .mode()
@@ -3063,6 +3168,12 @@ impl Config {
             // destination written differently. It is checked in
             // `resolve_uplink_names`, which needs a resolver and therefore runs at
             // startup rather than inside these pure checks.
+            if b.signing_secret
+                .as_deref()
+                .is_some_and(|s| s.trim().is_empty())
+            {
+                anyhow::bail!("bridge.signing_secret must not be empty when set");
+            }
             if !b.mtls_enabled()
                 && classify_uplink(&b.url) == UplinkTarget::Public
                 && !b.allow_public_plaintext
@@ -3085,14 +3196,92 @@ impl Config {
         // attacker exactly when the host went quiet — the one thing the switch is
         // for. Same rule, same attestation flag.
         if let Some(h) = &self.heartbeat {
-            if classify_uplink(&h.url) == UplinkTarget::Public && !h.allow_public_plaintext {
+            let hb_material = [
+                ("tls_ca_file", &h.tls_ca_file),
+                ("tls_cert_file", &h.tls_cert_file),
+                ("tls_key_file", &h.tls_key_file),
+            ];
+            let hb_present = hb_material
+                .iter()
+                .filter(|(_, v)| v.is_some())
+                .map(|(k, _)| *k)
+                .collect::<Vec<_>>();
+            if !hb_present.is_empty() && hb_present.len() != 3 {
+                anyhow::bail!(
+                    "heartbeat mTLS material is incomplete: {} set, but tls_ca_file, tls_cert_file \
+                     and tls_key_file must all be set together (no silent downgrade)",
+                    hb_present.join(", ")
+                );
+            }
+            let hb_https = h.url.starts_with("https://");
+            if h.mtls_enabled() && !hb_https {
+                anyhow::bail!(
+                    "heartbeat has complete mTLS material but heartbeat.url is not https://: \
+                     refusing to send a client certificate over cleartext HTTP"
+                );
+            }
+            if hb_https && !h.mtls_enabled() {
+                anyhow::bail!(
+                    "heartbeat.url is https:// but mTLS material is missing: set \
+                     tls_ca_file, tls_cert_file and tls_key_file together"
+                );
+            }
+            if let (Some(ca), Some(cert), Some(key)) = (
+                h.tls_ca_file.as_ref(),
+                h.tls_cert_file.as_ref(),
+                h.tls_key_file.as_ref(),
+            ) {
+                for (label, path) in [
+                    ("tls_ca_file", ca),
+                    ("tls_cert_file", cert),
+                    ("tls_key_file", key),
+                ] {
+                    let sym_meta = std::fs::symlink_metadata(path).with_context(|| {
+                        format!("cannot lstat heartbeat.{label} ({})", path.display())
+                    })?;
+                    if sym_meta.file_type().is_symlink() || !sym_meta.file_type().is_file() {
+                        anyhow::bail!(
+                            "heartbeat.{label} ({}) must be a regular file, not a symlink or special file",
+                            path.display()
+                        );
+                    }
+                    std::fs::File::open(path).with_context(|| {
+                        format!("heartbeat.{label} ({}) is not readable", path.display())
+                    })?;
+                }
+                let mode = std::fs::symlink_metadata(key)
+                    .with_context(|| {
+                        format!("cannot stat heartbeat.tls_key_file {}", key.display())
+                    })?
+                    .permissions()
+                    .mode()
+                    & 0o777;
+                if mode & 0o077 != 0 {
+                    anyhow::bail!(
+                        "heartbeat.tls_key_file ({}) has mode {:04o}; OpenSSL requires 0600 so the \
+                         agent key is not group/world readable",
+                        key.display(),
+                        mode
+                    );
+                }
+                if h.tls_sni.as_deref().is_some_and(|s| s.trim().is_empty()) {
+                    anyhow::bail!("heartbeat.tls_sni must not be empty when set");
+                }
+            }
+            if h.api_key.as_deref().is_some_and(|s| s.trim().is_empty()) {
+                anyhow::bail!("heartbeat.api_key must not be empty when set");
+            }
+            if !h.mtls_enabled()
+                && classify_uplink(&h.url) == UplinkTarget::Public
+                && !h.allow_public_plaintext
+            {
                 anyhow::bail!(
                     "heartbeat.url ({}) is cleartext HTTP to a PUBLICLY ROUTABLE address. A \
                      beat anyone can read tells an attacker when this host stopped sending \
                      them, which is the takedown the dead-man's switch exists to notice. \
-                     Point it at a loopback or private-network collector, or set \
-                     heartbeat.allow_public_plaintext = true if that path is protected by \
-                     something Warden cannot see.",
+                     Point it at a loopback or private-network collector, use https:// with \
+                     mTLS, or set heartbeat.allow_public_plaintext = true if that path is \
+                     protected by something Warden cannot see.",
                     h.url
                 );
             }
@@ -3149,6 +3338,43 @@ impl Config {
                 .map_err(|e| anyhow::anyhow!("egress.deny cannot be installed: {e}"))?;
         }
 
+        if self.siem_export.enabled {
+            let fmt = self.siem_export.format.to_ascii_lowercase();
+            if !matches!(fmt.as_str(), "ocsf" | "cef" | "both") {
+                anyhow::bail!(
+                    "siem_export.format must be ocsf, cef, or both, got {:?}",
+                    self.siem_export.format
+                );
+            }
+            if self.siem_export.output_path.is_none() && self.siem_export.prometheus_path.is_none()
+            {
+                anyhow::bail!(
+                    "siem_export.enabled = true requires output_path and/or prometheus_path"
+                );
+            }
+            for (field, val) in [
+                (
+                    "siem_export.output_path",
+                    self.siem_export.output_path.as_deref(),
+                ),
+                (
+                    "siem_export.prometheus_path",
+                    self.siem_export.prometheus_path.as_deref(),
+                ),
+            ] {
+                if let Some(p) = val {
+                    if !p.starts_with('/') || p == "/" || p.contains("..") {
+                        anyhow::bail!("{field} must be an absolute path without '..'");
+                    }
+                }
+            }
+        }
+        if let Some(ref sock) = self.dpi.socket_path {
+            if !sock.starts_with('/') || sock == "/" || sock.contains("..") {
+                anyhow::bail!("dpi.socket_path must be an absolute path without '..'");
+            }
+        }
+
         Ok(())
     }
     /// A safe default when no config file is present: observe-only, protect
@@ -3186,6 +3412,9 @@ impl Config {
             respond: Respond::default(),
             bridge: None,
             heartbeat: None,
+            threat_intel: ThreatIntelConfig::default(),
+            siem_export: SiemExportConfig::default(),
+            dpi: DpiConfig::default(),
             unread_keys: vec![],
         }
     }

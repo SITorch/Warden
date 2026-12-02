@@ -5,6 +5,80 @@ releases**; this file records the first prepared public Alpha and unreleased
 changes. The format is based on [Keep a Changelog](https://keepachangelog.com/)
 and the project intends to follow Semantic Versioning once it leaves Alpha.
 
+## [0.1.0-beta.2] — 2026-12-02
+
+Second public beta candidate. Source-only, observe-first, and **not
+production-qualified**. The eBPF suite now ships **42 CO-RE programs**: twenty
+observational sensors, six volume counters, six BPF-LSM file guards, four
+optional (off-by-default) cgroup egress hooks, and six `set*id`
+credential-attempt probes. The capability boundary is pinned by
+`tests/capability_matrix.rs` and described in `README.md` and `DESIGN.md`.
+
+### Added
+
+- Zero-content-read taint tracking (`src/taint.rs`, `src/detect.rs`): processes
+  that touch sensitive or guarded inodes, or stage anonymous RWX memory, are
+  tainted; taint propagates across `sched_process_fork`, is cleared on
+  `sched_process_exit`, and escalates a `Critical`
+  `exfiltration_from_tainted_lineage` finding on an external connection without
+  reading file contents.
+- Anonymous `mmap(PROT_WRITE|PROT_EXEC)` observation through
+  `kprobe/security_mmap_file`. The LSM `mmap_file` hook cannot see
+  `file == NULL` because the kernel types that argument as trusted, so the
+  null-branch design was replaced; the LSM hook remains file-backed and
+  deny-capable (`691c098`).
+- Six `set*id` LSM entry/return probes (`security_task_fix_setuid`,
+  `security_task_fix_setgid`, `security_task_fix_setgroups`) with the
+  documented 12-byte `cred_pending` ABI.
+- Heartbeat mTLS and signed cloud uplink (`src/heartbeat.rs`, `src/bridge.rs`,
+  `src/tls.rs`); the wire and trust contract is documented in
+  `docs/CLOUD_INGEST_CONTRACT.md`.
+
+### Security
+
+- **VULN-14** (`src/tls.rs`): removed the `lstat -> File::open` TOCTOU on mTLS
+  CA/cert/key files with atomic `O_NOFOLLOW | O_CLOEXEC` + `fstat`
+  regular-file/size checks, and refuse group- or world-accessible client
+  private keys.
+- **VULN-15** (`src/config_engine.rs`): resolve `systemctl` by absolute path
+  instead of a relative `PATH` lookup.
+- **VULN-16** (`src/config_engine.rs`): bounded, no-follow reads and atomic
+  writes for `migrate`, `rollback`, `snapshot`, `drift`, and `backup_file`.
+- **VULN-17** (`src/events.rs`, `src/procscan.rs`): bound `/proc/<pid>/cmdline`
+  reads to 16 KiB.
+- **VULN-18** (`src/detect.rs`, `src/main.rs`): preserve the tamper-evident
+  audit chain (`seq` + `prev_hash`) across `SIGHUP` reloads.
+
+### Fixed
+
+- **GAP-1** (`src/loader.rs`): match the kernel-truncated map name
+  `net_volume_stat` (15 bytes) instead of the 16-byte source spelling, ending
+  spurious `maps DRIFT` / `bpf_map_identity DEGRADED` states.
+- **GAP-2** (`src/main.rs`): drop the previous `Detector` before rebuilding on
+  `SIGHUP` and return freed glibc arenas with `malloc_trim(0)`.
+- **GAP-3**: remove the empty `docs/security/PRQ_FINAL_TEST_WRITE.md` leftover.
+
+### Documentation
+
+- New `docs/CLOUD_INGEST_CONTRACT.md`, `docs/ARCHITECTURE_V2_WORLD_CLASS.md`,
+  and `docs/ENTERPRISE_DEPLOYMENT_GUIDE.md`.
+- Public README sensor inventory updated to all 42 shipped programs.
+- `SECURITY.md` private-channel record updated: GitHub Private Vulnerability
+  Reporting is enabled and was verified through the repository API on
+  2026-12-02. Notification monitoring and one harmless end-to-end report remain
+  `NOT_TESTED` and are still required before a tagged release.
+
+### Known limitations (unchanged, see `docs/release/WARDEN_KNOWN_LIMITATIONS.md`)
+
+- Live SENTINEL/cloud delivery is not qualified; cloud uplink is new and
+  observe-only.
+- One kernel/distribution has representative armed VM proofs; broader
+  compatibility is `UNKNOWN`.
+- Long-duration soak is `UNKNOWN`; full enforcement matrices are
+  `PARTIAL`/`NOT_RUN`.
+- Not production-ready. Do not enable response or enforcement on a production
+  host.
+
 ## [Unreleased] — prepared `v0.1.0-alpha.1`
 
 > Proposed pre-release designation. No tag, package, binary, or public release

@@ -93,7 +93,158 @@ pub fn sha256(msg: &[u8]) -> [u8; 32] {
     out
 }
 
+/// Streaming SHA-256 hasher (FIPS-180-4) for hashing executables in bounded
+/// fixed-size chunks without loading whole binaries into memory.
+#[derive(Debug, Clone)]
+pub struct Sha256Hasher {
+    h: [u32; 8],
+    buf: [u8; 64],
+    buf_len: usize,
+    total_bytes: u64,
+}
+
+impl Default for Sha256Hasher {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Sha256Hasher {
+    pub fn new() -> Self {
+        Self {
+            h: H0,
+            buf: [0u8; 64],
+            buf_len: 0,
+            total_bytes: 0,
+        }
+    }
+
+    fn compress_block(h: &mut [u32; 8], chunk: &[u8; 64]) {
+        let mut w = [0u32; 64];
+        for (i, word) in chunk.as_chunks::<4>().0.iter().enumerate() {
+            w[i] = u32::from_be_bytes(*word);
+        }
+        for i in 16..64 {
+            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16]
+                .wrapping_add(s0)
+                .wrapping_add(w[i - 7])
+                .wrapping_add(s1);
+        }
+        let (mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh) =
+            (h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]);
+        for i in 0..64 {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let ch = (e & f) ^ ((!e) & g);
+            let t1 = hh
+                .wrapping_add(s1)
+                .wrapping_add(ch)
+                .wrapping_add(K[i])
+                .wrapping_add(w[i]);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let t2 = s0.wrapping_add(maj);
+            hh = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(t1);
+            d = c;
+            c = b;
+            b = a;
+            a = t1.wrapping_add(t2);
+        }
+        h[0] = h[0].wrapping_add(a);
+        h[1] = h[1].wrapping_add(b);
+        h[2] = h[2].wrapping_add(c);
+        h[3] = h[3].wrapping_add(d);
+        h[4] = h[4].wrapping_add(e);
+        h[5] = h[5].wrapping_add(f);
+        h[6] = h[6].wrapping_add(g);
+        h[7] = h[7].wrapping_add(hh);
+    }
+
+    pub fn update(&mut self, mut input: &[u8]) {
+        self.total_bytes = self.total_bytes.wrapping_add(input.len() as u64);
+        if self.buf_len > 0 {
+            let need = 64 - self.buf_len;
+            if input.len() < need {
+                self.buf[self.buf_len..self.buf_len + input.len()].copy_from_slice(input);
+                self.buf_len += input.len();
+                return;
+            }
+            self.buf[self.buf_len..64].copy_from_slice(&input[..need]);
+            let block = self.buf;
+            Self::compress_block(&mut self.h, &block);
+            self.buf_len = 0;
+            input = &input[need..];
+        }
+        let (chunks, rem) = input.as_chunks::<64>();
+        for chunk in chunks {
+            Self::compress_block(&mut self.h, chunk);
+        }
+        if !rem.is_empty() {
+            self.buf[..rem.len()].copy_from_slice(rem);
+            self.buf_len = rem.len();
+        }
+    }
+
+    pub fn finalize(mut self) -> [u8; 32] {
+        let bitlen = self.total_bytes.wrapping_mul(8);
+        self.buf[self.buf_len] = 0x80;
+        self.buf_len += 1;
+        if self.buf_len > 56 {
+            for b in &mut self.buf[self.buf_len..64] {
+                *b = 0;
+            }
+            let block = self.buf;
+            Self::compress_block(&mut self.h, &block);
+            self.buf = [0u8; 64];
+            self.buf_len = 0;
+        }
+        for b in &mut self.buf[self.buf_len..56] {
+            *b = 0;
+        }
+        self.buf[56..64].copy_from_slice(&bitlen.to_be_bytes());
+        let block = self.buf;
+        Self::compress_block(&mut self.h, &block);
+
+        let mut out = [0u8; 32];
+        for (i, word) in self.h.iter().enumerate() {
+            out[i * 4..i * 4 + 4].copy_from_slice(&word.to_be_bytes());
+        }
+        out
+    }
+}
+
+/// Best-effort volatile zeroization of sensitive key/pad buffers before drop.
+/// Uses `write_volatile` + a `SeqCst` compiler fence so the optimizer cannot
+/// elide the wipe on dead stack/heap storage.
+#[inline(never)]
+fn zeroize_bytes(buf: &mut [u8]) {
+    for b in buf.iter_mut() {
+        // SAFETY: `b` is a valid, aligned, uniquely borrowed mutable reference.
+        unsafe { std::ptr::write_volatile(b, 0) };
+    }
+    std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Constant-time byte-slice equality to prevent timing side-channels when
+/// verifying authentication tags or shared tokens.
+#[allow(dead_code)]
+pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff: u8 = 0;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
 /// HMAC-SHA256(key, msg) per RFC 2104. 32-byte tag.
+/// Sensitive intermediate key/pad buffers are zeroized before returning.
 pub fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
     const BLOCK: usize = 64;
     // Keys longer than the block are hashed first; shorter are zero-padded.
@@ -112,20 +263,39 @@ pub fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
     let mut inner = Vec::with_capacity(BLOCK + msg.len());
     inner.extend_from_slice(&ipad);
     inner.extend_from_slice(msg);
-    let inner_digest = sha256(&inner);
+    let mut inner_digest = sha256(&inner);
     let mut outer = Vec::with_capacity(BLOCK + 32);
     outer.extend_from_slice(&opad);
     outer.extend_from_slice(&inner_digest);
-    sha256(&outer)
+    let tag = sha256(&outer);
+
+    zeroize_bytes(&mut k);
+    zeroize_bytes(&mut ipad);
+    zeroize_bytes(&mut opad);
+    zeroize_bytes(&mut inner);
+    zeroize_bytes(&mut inner_digest);
+    zeroize_bytes(&mut outer);
+    tag
+}
+
+/// Constant-time verification of an HMAC-SHA256 tag.
+#[allow(dead_code)]
+pub fn verify_hmac_sha256(key: &[u8], msg: &[u8], expected_tag: &[u8; 32]) -> bool {
+    let mut computed = hmac_sha256(key, msg);
+    let ok = ct_eq(&computed, expected_tag);
+    zeroize_bytes(&mut computed);
+    ok
 }
 
 /// Lowercase hex of a byte slice — the wire form for the beat's MAC + fields.
 pub fn hex(bytes: &[u8]) -> String {
-    let mut s = String::with_capacity(bytes.len() * 2);
-    for b in bytes {
-        s.push_str(&format!("{b:02x}"));
+    const HEX_LOWER: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(HEX_LOWER[(b >> 4) as usize] as char);
+        out.push(HEX_LOWER[(b & 0x0f) as usize] as char);
     }
-    s
+    out
 }
 
 #[cfg(test)]
@@ -177,5 +347,19 @@ mod tests {
             )),
             "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"
         );
+    }
+
+    #[test]
+    fn ct_eq_and_verify_hmac_reject_tampering() {
+        let key = b"warden-heartbeat-key";
+        let msg = b"seq=42&host=node-1";
+        let tag = hmac_sha256(key, msg);
+        assert!(verify_hmac_sha256(key, msg, &tag));
+
+        let mut flipped = tag;
+        flipped[31] ^= 0x01;
+        assert!(!verify_hmac_sha256(key, msg, &flipped));
+        assert!(!verify_hmac_sha256(b"wrong-key", msg, &tag));
+        assert!(!ct_eq(&tag, &tag[..31]));
     }
 }

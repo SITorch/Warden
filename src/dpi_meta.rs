@@ -1,0 +1,1493 @@
+//! dpi_meta.rs — Bounded Protocol Intelligence Source for DNS, TLS ClientHello
+//! (SNI, ALPN, JA4), Certificate Metadata, and Domain↔IP↔Process Correlation.
+//!
+//! Architecture:
+//! 1. **Bounded Ingestion Path (`DpiIngestionPipeline`)**: hard payload cap
+//!    (`MAX_PAYLOAD_BYTES = 1024`), queue cap (`MAX_INGEST_QUEUE = 512`), and
+//!    per-second rate cap (`MAX_INGEST_PER_SEC = 256`) with explicit drop
+//!    accounting so wire/metadata bursts can never exhaust memory or CPU.
+//! 2. **DNS Query Intelligence**: DGA entropy/consonant analysis (`T1568.002`),
+//!    NXDOMAIN burst detection, DNS tunneling label length + high-cardinality
+//!    unique subdomain fan-out (`T1071.004`), and TXT/NULL record bursts.
+//! 3. **TLS SNI, ALPN, JA4 & Profile Drift**: RFC 8701 GREASE filtering,
+//!    JA4 computation via `crate::hmac::sha256`, raw-IP SNI, legacy TLS 1.0/1.1,
+//!    missing SNI/ALPN anomalies, and per-service **JA4 / TLS profile drift**
+//!    (detects an injected implant using a foreign TLS stack inside a service).
+//! 4. **Suspicious Certificate Metadata**: self-signed external certs, weak keys,
+//!    throwaway/expired certs, C2 default CNs, and SNI-vs-SAN mismatches.
+//! 5. **Domain ↔ IP ↔ Process ↔ Connection Correlation**: binds DNS queries,
+//!    resolved IPs, SNI hostnames, and JA4s to anchored `(pid, starttime)` so
+//!    outbound `CONNECT` findings carry full domain & TLS attribution.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::net::IpAddr;
+
+use serde::Serialize;
+
+use crate::detect::{ProcessInfo, Severity};
+use crate::hmac::{hex, sha256};
+
+/// Maximum wire header bytes accepted by the bounded ingestion path.
+pub const MAX_PAYLOAD_BYTES: usize = 1024;
+/// Maximum queued raw records in the ingestion ring.
+const MAX_INGEST_QUEUE: usize = 512;
+/// Maximum records admitted per 1-second window before rate-limiting drops.
+const MAX_INGEST_PER_SEC: usize = 256;
+const ONE_SEC_NS: u64 = 1_000_000_000;
+const DNS_WINDOW_NS: u64 = 60_000_000_000;
+const BINDING_TTL_NS: u64 = 300_000_000_000;
+const MAX_DNS_ACTORS: usize = 1024;
+const MAX_TLS_PROFILES: usize = 512;
+const MAX_DOMAIN_BINDINGS: usize = 4096;
+const TLS_BASELINE_WARMUP: u64 = 10;
+
+// ── Bounded Ingestion Path ──────────────────────────────────────────────────
+
+/// Explicit drop/acceptance accounting for the bounded DPI ingestion path.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct IngestionStats {
+    pub accepted: u64,
+    pub dropped_oversized: u64,
+    pub dropped_queue_full: u64,
+    pub dropped_rate_limited: u64,
+    pub malformed: u64,
+}
+
+/// One bounded wire-header packet queued for DPI intelligence processing.
+#[derive(Debug, Clone)]
+pub struct BoundedWirePacket {
+    pub pid: u32,
+    pub starttime: Option<u64>,
+    pub service_key: String,
+    pub dest_ip: String,
+    pub dest_port: Option<u16>,
+    pub ts_ns: u64,
+    pub payload: Vec<u8>,
+}
+
+/// Real, strictly bounded ingestion pipeline for raw DNS/TLS wire headers.
+#[derive(Debug, Default)]
+pub struct DpiIngestionPipeline {
+    queue: VecDeque<BoundedWirePacket>,
+    recent_sec_ns: VecDeque<u64>,
+    pub stats: IngestionStats,
+}
+
+impl DpiIngestionPipeline {
+    #[allow(dead_code)]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Admit a raw wire header into the bounded ingestion queue.
+    /// Rejects payloads > `MAX_PAYLOAD_BYTES`, enforces `MAX_INGEST_PER_SEC`,
+    /// and enforces `MAX_INGEST_QUEUE` without ever panicking or allocating unboundedly.
+    pub fn enqueue(&mut self, pkt: BoundedWirePacket) -> bool {
+        if pkt.payload.is_empty() || pkt.payload.len() > MAX_PAYLOAD_BYTES {
+            self.stats.dropped_oversized = self.stats.dropped_oversized.saturating_add(1);
+            return false;
+        }
+        if pkt.ts_ns > 0 {
+            while let Some(&front) = self.recent_sec_ns.front() {
+                if pkt.ts_ns.saturating_sub(front) > ONE_SEC_NS {
+                    self.recent_sec_ns.pop_front();
+                } else {
+                    break;
+                }
+            }
+            if self.recent_sec_ns.len() >= MAX_INGEST_PER_SEC {
+                self.stats.dropped_rate_limited = self.stats.dropped_rate_limited.saturating_add(1);
+                return false;
+            }
+        }
+        if self.queue.len() >= MAX_INGEST_QUEUE {
+            self.stats.dropped_queue_full = self.stats.dropped_queue_full.saturating_add(1);
+            return false;
+        }
+        if pkt.ts_ns > 0 {
+            self.recent_sec_ns.push_back(pkt.ts_ns);
+        }
+        self.queue.push_back(pkt);
+        self.stats.accepted = self.stats.accepted.saturating_add(1);
+        true
+    }
+
+    pub fn pop(&mut self) -> Option<BoundedWirePacket> {
+        self.queue.pop_front()
+    }
+}
+
+// ── TLS ClientHello & JA4 Parser ────────────────────────────────────────────
+
+/// Parsed metadata from a TLS ClientHello handshake record.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TlsClientHelloMeta {
+    pub tls_version: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sni: Option<String>,
+    pub sni_is_ip_literal: bool,
+    pub alpn_first: Option<String>,
+    pub cipher_count: usize,
+    pub extension_count: usize,
+    pub ja4: String,
+}
+
+fn is_grease(v: u16) -> bool {
+    (v & 0x0f0f) == 0x0a0a && ((v >> 8) == (v & 0x00ff))
+}
+
+/// Safely parse a raw TLS Record containing a ClientHello handshake message.
+pub fn parse_tls_client_hello(buf: &[u8]) -> Option<TlsClientHelloMeta> {
+    if buf.len() < 5 || buf[0] != 0x16 {
+        return None;
+    }
+    let rec_len = u16::from_be_bytes([buf[3], buf[4]]) as usize;
+    let rec = buf.get(5..5 + rec_len.min(buf.len() - 5))?;
+
+    if rec.len() < 4 || rec[0] != 0x01 {
+        return None;
+    }
+    let mut pos = 4usize;
+
+    let legacy_ver = u16::from_be_bytes([*rec.get(pos)?, *rec.get(pos + 1)?]);
+    pos += 2 + 32;
+
+    let sid_len = *rec.get(pos)? as usize;
+    pos = pos.checked_add(1)?.checked_add(sid_len)?;
+
+    let cs_len = u16::from_be_bytes([*rec.get(pos)?, *rec.get(pos + 1)?]) as usize;
+    pos += 2;
+    if !cs_len.is_multiple_of(2) || pos.checked_add(cs_len)? > rec.len() {
+        return None;
+    }
+    let mut ciphers: Vec<u16> = Vec::new();
+    for pair in rec[pos..pos + cs_len].as_chunks::<2>().0 {
+        let suite = u16::from_be_bytes(*pair);
+        if !is_grease(suite) {
+            ciphers.push(suite);
+        }
+    }
+    pos += cs_len;
+
+    let comp_len = *rec.get(pos)? as usize;
+    pos = pos.checked_add(1)?.checked_add(comp_len)?;
+
+    let mut sni: Option<String> = None;
+    let mut alpn_first: Option<String> = None;
+    let mut highest_ver = legacy_ver;
+    let mut ext_ids: Vec<u16> = Vec::new();
+
+    if pos + 2 <= rec.len() {
+        let exts_len = u16::from_be_bytes([rec[pos], rec[pos + 1]]) as usize;
+        pos += 2;
+        let exts_end = pos.checked_add(exts_len)?.min(rec.len());
+        while pos + 4 <= exts_end {
+            let ext_type = u16::from_be_bytes([rec[pos], rec[pos + 1]]);
+            let ext_len = u16::from_be_bytes([rec[pos + 2], rec[pos + 3]]) as usize;
+            pos += 4;
+            if pos.checked_add(ext_len)? > exts_end {
+                break;
+            }
+            let ext_data = &rec[pos..pos + ext_len];
+            pos += ext_len;
+
+            if !is_grease(ext_type) {
+                ext_ids.push(ext_type);
+            }
+
+            match ext_type {
+                0x0000 if ext_data.len() >= 5 => {
+                    let name_type = ext_data[2];
+                    let name_len = u16::from_be_bytes([ext_data[3], ext_data[4]]) as usize;
+                    if name_type == 0x00 && 5 + name_len <= ext_data.len() {
+                        if let Ok(host) = std::str::from_utf8(&ext_data[5..5 + name_len]) {
+                            sni = Some(host.to_string());
+                        }
+                    }
+                }
+                0x0010 if ext_data.len() >= 3 => {
+                    let proto_len = ext_data[2] as usize;
+                    if 3 + proto_len <= ext_data.len() {
+                        if let Ok(p) = std::str::from_utf8(&ext_data[3..3 + proto_len]) {
+                            alpn_first = Some(p.to_string());
+                        }
+                    }
+                }
+                0x002b if !ext_data.is_empty() => {
+                    let list_len = ext_data[0] as usize;
+                    if list_len < ext_data.len() {
+                        for pair in ext_data[1..1 + list_len].as_chunks::<2>().0 {
+                            let v = u16::from_be_bytes(*pair);
+                            if !is_grease(v) && v > highest_ver {
+                                highest_ver = v;
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    let tls_version = match highest_ver {
+        0x0304 => "13",
+        0x0303 => "12",
+        0x0302 => "11",
+        0x0301 => "10",
+        _ => "00",
+    };
+    let sni_is_ip_literal = sni.as_deref().is_some_and(|h| h.parse::<IpAddr>().is_ok());
+
+    let sni_flag = if sni.is_some() && !sni_is_ip_literal {
+        'd'
+    } else {
+        'i'
+    };
+    let alpn_code = match alpn_first.as_deref() {
+        Some(p) if p.len() >= 2 => {
+            let b = p.as_bytes();
+            format!("{}{}", b[0] as char, b[b.len() - 1] as char)
+        }
+        Some(p) if p.len() == 1 => format!("{p}{p}"),
+        _ => "00".to_string(),
+    };
+
+    let mut sorted_ciphers = ciphers.clone();
+    sorted_ciphers.sort_unstable();
+    let cipher_csv = sorted_ciphers
+        .iter()
+        .map(|c| format!("{c:04x}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let ja4_b = if sorted_ciphers.is_empty() {
+        "000000000000".to_string()
+    } else {
+        hex(&sha256(cipher_csv.as_bytes()))[..12].to_string()
+    };
+
+    let mut sorted_exts: Vec<u16> = ext_ids
+        .iter()
+        .copied()
+        .filter(|&e| e != 0x0000 && e != 0x0010)
+        .collect();
+    sorted_exts.sort_unstable();
+    let ext_csv = sorted_exts
+        .iter()
+        .map(|e| format!("{e:04x}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let ja4_c = if sorted_exts.is_empty() {
+        "000000000000".to_string()
+    } else {
+        hex(&sha256(ext_csv.as_bytes()))[..12].to_string()
+    };
+
+    let cc = ciphers.len().min(99);
+    let ec = ext_ids.len().min(99);
+    let ja4 = format!("t{tls_version}{sni_flag}{cc:02}{ec:02}{alpn_code}_{ja4_b}_{ja4_c}");
+
+    Some(TlsClientHelloMeta {
+        tls_version,
+        sni,
+        sni_is_ip_literal,
+        alpn_first,
+        cipher_count: ciphers.len(),
+        extension_count: ext_ids.len(),
+        ja4,
+    })
+}
+
+/// Structured TLS ClientHello behavioral / anomaly threat signal.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TlsThreatSignal {
+    pub kind: &'static str,
+    pub mitre_technique: &'static str,
+    pub severity: Severity,
+    pub ja4: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sni: Option<String>,
+    pub summary: &'static str,
+}
+
+/// Evaluate parsed TLS ClientHello metadata for raw-IP SNI, legacy TLS 1.0/1.1,
+/// missing SNI/ALPN on port 443, or DGA/tunneling SNI hostnames.
+pub fn analyze_tls_threat(meta: &TlsClientHelloMeta) -> Option<TlsThreatSignal> {
+    if meta.sni_is_ip_literal {
+        return Some(TlsThreatSignal {
+            kind: "tls_sni_ip_literal",
+            mitre_technique: "T1071.001",
+            severity: Severity::High,
+            ja4: meta.ja4.clone(),
+            sni: meta.sni.clone(),
+            summary: "TLS ClientHello placed a raw IP literal in SNI (RFC 6066 violation common in C2 implants)",
+        });
+    }
+    if matches!(meta.tls_version, "10" | "11") {
+        return Some(TlsThreatSignal {
+            kind: "tls_legacy_protocol_downgrade",
+            mitre_technique: "T1573",
+            severity: Severity::Medium,
+            ja4: meta.ja4.clone(),
+            sni: meta.sni.clone(),
+            summary: "outbound TLS ClientHello negotiated deprecated TLS 1.0/1.1",
+        });
+    }
+    if let Some(ref host) = meta.sni {
+        if let Some(dns_sig) = analyze_dns_domain(host) {
+            return Some(TlsThreatSignal {
+                kind: dns_sig.kind,
+                mitre_technique: dns_sig.mitre_technique,
+                severity: Severity::High,
+                ja4: meta.ja4.clone(),
+                sni: meta.sni.clone(),
+                summary: dns_sig.summary,
+            });
+        }
+    }
+    None
+}
+
+// ── Suspicious Certificate Metadata Analyzer ────────────────────────────────
+
+/// Metadata extracted from a peer X.509 certificate (no private keys).
+#[allow(dead_code)]
+#[derive(Debug, Clone, Serialize)]
+pub struct CertMetadata {
+    pub subject_cn: String,
+    pub issuer_cn: String,
+    pub san_dns: Vec<String>,
+    pub not_before_epoch: u64,
+    pub not_after_epoch: u64,
+    pub self_signed: bool,
+    pub key_bits: u32,
+}
+
+/// Structured threat signal for suspicious peer TLS certificate metadata.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CertThreatSignal {
+    pub kind: &'static str,
+    pub mitre_technique: &'static str,
+    pub severity: Severity,
+    pub subject_cn: String,
+    pub summary: &'static str,
+}
+
+const KNOWN_C2_CERT_MARKERS: &[&str] = &[
+    "cobalt strike",
+    "major cobalt",
+    "metasploit",
+    "sliver",
+    "mythic",
+    "havoc",
+    "empire",
+    "pupy",
+    "covenant",
+];
+
+/// Evaluate peer X.509 certificate metadata for C2 framework defaults,
+/// external self-signed certs, weak keys, expired/throwaway validity windows,
+/// or SNI-to-SAN mismatches.
+#[allow(dead_code)]
+pub fn analyze_certificate_metadata(
+    cert: &CertMetadata,
+    dest_ip: &str,
+    requested_sni: Option<&str>,
+    now_epoch: u64,
+) -> Option<CertThreatSignal> {
+    let subj_l = cert.subject_cn.to_ascii_lowercase();
+    let iss_l = cert.issuer_cn.to_ascii_lowercase();
+
+    if KNOWN_C2_CERT_MARKERS
+        .iter()
+        .any(|m| subj_l.contains(m) || iss_l.contains(m))
+    {
+        return Some(CertThreatSignal {
+            kind: "known_c2_framework_certificate",
+            mitre_technique: "T1587.003",
+            severity: Severity::Critical,
+            subject_cn: cert.subject_cn.clone(),
+            summary: "TLS peer certificate CN/Issuer matches a known C2 framework default",
+        });
+    }
+
+    let is_external = dest_ip
+        .parse::<IpAddr>()
+        .map(|ip| match ip {
+            IpAddr::V4(v4) => !v4.is_loopback() && !v4.is_private() && !v4.is_link_local(),
+            IpAddr::V6(v6) => !v6.is_loopback() && !v6.is_unspecified(),
+        })
+        .unwrap_or(true);
+
+    if cert.self_signed && is_external {
+        return Some(CertThreatSignal {
+            kind: "external_self_signed_certificate",
+            mitre_technique: "T1587.003",
+            severity: Severity::High,
+            subject_cn: cert.subject_cn.clone(),
+            summary: "external TLS endpoint presented a self-signed certificate",
+        });
+    }
+
+    if cert.key_bits > 0 && cert.key_bits < 2048 {
+        return Some(CertThreatSignal {
+            kind: "weak_certificate_public_key",
+            mitre_technique: "T1573",
+            severity: Severity::Medium,
+            subject_cn: cert.subject_cn.clone(),
+            summary: "TLS peer certificate uses a weak public key (< 2048 bits)",
+        });
+    }
+
+    if now_epoch > 0 && cert.not_after_epoch > 0 && now_epoch > cert.not_after_epoch {
+        return Some(CertThreatSignal {
+            kind: "expired_peer_certificate",
+            mitre_technique: "T1587.003",
+            severity: Severity::Medium,
+            subject_cn: cert.subject_cn.clone(),
+            summary: "external TLS peer presented an expired certificate",
+        });
+    }
+
+    if let Some(sni) = requested_sni {
+        let sni_l = sni.to_ascii_lowercase();
+        if !cert.san_dns.is_empty()
+            && !cert.san_dns.iter().any(|san| san_matches(san, &sni_l))
+            && !san_matches(&cert.subject_cn, &sni_l)
+        {
+            return Some(CertThreatSignal {
+                kind: "tls_sni_certificate_san_mismatch",
+                mitre_technique: "T1090.004",
+                severity: Severity::High,
+                subject_cn: cert.subject_cn.clone(),
+                summary: "TLS certificate SANs do not match requested SNI (possible domain fronting / MITM)",
+            });
+        }
+    }
+
+    None
+}
+
+fn san_matches(pattern: &str, host_lower: &str) -> bool {
+    let p = pattern.to_ascii_lowercase();
+    if p == host_lower {
+        return true;
+    }
+    if let Some(rest) = p.strip_prefix("*.") {
+        return host_lower
+            .split_once('.')
+            .is_some_and(|(_, tail)| tail == rest);
+    }
+    false
+}
+
+// ── RFC 1035 DNS Wire Parser & DGA / Tunneling Analyzer ─────────────────────
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DnsMessageMeta {
+    pub tx_id: u16,
+    pub is_response: bool,
+    pub rcode: u8,
+    pub qname: String,
+    pub qtype: u16,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DnsThreatSignal {
+    pub kind: &'static str,
+    pub mitre_technique: &'static str,
+    pub domain: String,
+    pub shannon_entropy: f64,
+    pub max_label_len: usize,
+    pub summary: &'static str,
+}
+
+pub fn parse_dns_message(buf: &[u8]) -> Option<DnsMessageMeta> {
+    if buf.len() < 12 {
+        return None;
+    }
+    let tx_id = u16::from_be_bytes([buf[0], buf[1]]);
+    let flags = u16::from_be_bytes([buf[2], buf[3]]);
+    let is_response = (flags & 0x8000) != 0;
+    let rcode = (flags & 0x000f) as u8;
+    let qdcount = u16::from_be_bytes([buf[4], buf[5]]);
+    if qdcount == 0 {
+        return None;
+    }
+
+    let mut labels: Vec<String> = Vec::new();
+    let mut pos = 12usize;
+    let mut jumped = false;
+    let mut next_after_name = 0usize;
+    let mut jumps = 0usize;
+
+    loop {
+        let len = *buf.get(pos)?;
+        if len == 0 {
+            if !jumped {
+                next_after_name = pos + 1;
+            }
+            break;
+        }
+        if (len & 0xc0) == 0xc0 {
+            let b2 = *buf.get(pos + 1)?;
+            let offset = (((len & 0x3f) as usize) << 8) | (b2 as usize);
+            if !jumped {
+                next_after_name = pos + 2;
+                jumped = true;
+            }
+            jumps += 1;
+            if jumps > 16 || offset >= buf.len() {
+                return None;
+            }
+            pos = offset;
+            continue;
+        }
+        if len > 63 {
+            return None;
+        }
+        let start = pos + 1;
+        let end = start.checked_add(len as usize)?;
+        let label_bytes = buf.get(start..end)?;
+        labels.push(String::from_utf8_lossy(label_bytes).to_ascii_lowercase());
+        pos = end;
+        if labels.len() > 128 {
+            return None;
+        }
+    }
+
+    let qtype = u16::from_be_bytes([*buf.get(next_after_name)?, *buf.get(next_after_name + 1)?]);
+    Some(DnsMessageMeta {
+        tx_id,
+        is_response,
+        rcode,
+        qname: labels.join("."),
+        qtype,
+    })
+}
+
+pub fn shannon_entropy(s: &str) -> f64 {
+    if s.is_empty() {
+        return 0.0;
+    }
+    let mut freq = [0usize; 128];
+    let mut total = 0usize;
+    for b in s.bytes() {
+        if (b as usize) < 128 {
+            freq[b as usize] += 1;
+            total += 1;
+        }
+    }
+    if total == 0 {
+        return 0.0;
+    }
+    let n = total as f64;
+    let mut h = 0.0_f64;
+    for c in freq {
+        if c > 0 {
+            let p = c as f64 / n;
+            h -= p * p.log2();
+        }
+    }
+    h
+}
+
+pub fn analyze_dns_domain(domain: &str) -> Option<DnsThreatSignal> {
+    let clean = domain.trim().trim_end_matches('.').to_ascii_lowercase();
+    if clean.is_empty() || !clean.contains('.') {
+        return None;
+    }
+    let labels: Vec<&str> = clean.split('.').collect();
+    let max_label_len = labels.iter().map(|l| l.len()).max().unwrap_or(0);
+
+    if let Some(leftmost) = labels.first() {
+        let left_entropy = shannon_entropy(leftmost);
+        if (max_label_len >= 42 && left_entropy >= 3.3) || clean.len() >= 95 {
+            return Some(DnsThreatSignal {
+                kind: "dns_tunneling_exfiltration",
+                mitre_technique: "T1071.004",
+                domain: clean,
+                shannon_entropy: left_entropy,
+                max_label_len,
+                summary: "excessively long high-entropy DNS label indicative of DNS tunneling/exfiltration",
+            });
+        }
+    }
+
+    if labels.len() >= 2 {
+        let sld = labels[labels.len() - 2];
+        if sld.len() >= 12 {
+            let ent = shannon_entropy(sld);
+            let alpha: Vec<u8> = sld.bytes().filter(|b| b.is_ascii_alphabetic()).collect();
+            let vowels = alpha
+                .iter()
+                .filter(|b| matches!(b, b'a' | b'e' | b'i' | b'o' | b'u'))
+                .count();
+            let consonant_ratio = if alpha.is_empty() {
+                1.0
+            } else {
+                (alpha.len() - vowels) as f64 / alpha.len() as f64
+            };
+            if ent >= 3.55 && consonant_ratio >= 0.72 {
+                return Some(DnsThreatSignal {
+                    kind: "dga_algorithmic_domain",
+                    mitre_technique: "T1568.002",
+                    domain: clean,
+                    shannon_entropy: ent,
+                    max_label_len,
+                    summary: "high-entropy consonant-heavy second-level domain indicative of DGA",
+                });
+            }
+        }
+    }
+
+    None
+}
+
+pub fn extract_domains_from_cmdline(cmdline: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let tokens: Vec<&str> = cmdline.split_whitespace().collect();
+    for (idx, raw) in tokens.iter().enumerate() {
+        let tok = raw.trim_matches(|c: char| matches!(c, '\'' | '"' | ';' | ',' | ')' | '('));
+        let after_scheme = tok
+            .strip_prefix("https://")
+            .or_else(|| tok.strip_prefix("http://"));
+        if let Some(rest) = after_scheme {
+            let host_port = rest.split('/').next().unwrap_or("");
+            let host = host_port
+                .rsplit('@')
+                .next()
+                .unwrap_or(host_port)
+                .split(':')
+                .next()
+                .unwrap_or("");
+            if looks_like_domain(host) {
+                out.push(host.to_ascii_lowercase());
+            }
+            continue;
+        }
+        if idx > 0 {
+            let prev = tokens[idx - 1].to_ascii_lowercase();
+            let prev_bin = prev.rsplit('/').next().unwrap_or(&prev);
+            if matches!(prev_bin, "dig" | "nslookup" | "host" | "-connect") {
+                let host = tok.split(':').next().unwrap_or(tok);
+                if looks_like_domain(host) {
+                    out.push(host.to_ascii_lowercase());
+                }
+            }
+        }
+    }
+    out
+}
+
+fn looks_like_domain(s: &str) -> bool {
+    let clean = s.trim_end_matches('.');
+    if clean.len() < 4 || clean.len() > 253 || !clean.contains('.') || clean.starts_with('-') {
+        return false;
+    }
+    if clean.parse::<IpAddr>().is_ok() {
+        return false;
+    }
+    clean
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+}
+
+fn base_domain_of(qname: &str) -> Option<String> {
+    let parts: Vec<&str> = qname.trim_end_matches('.').split('.').collect();
+    if parts.len() >= 2 {
+        Some(format!(
+            "{}.{}",
+            parts[parts.len() - 2],
+            parts[parts.len() - 1]
+        ))
+    } else {
+        None
+    }
+}
+
+// ── Stateful DPI Intelligence Engine (DNS + TLS Drift + Domain↔IP↔Process) ──
+
+#[derive(Debug, Clone)]
+struct DnsActorWindow {
+    queries: VecDeque<(u64, String, u8, u16)>, // (ts_ns, qname, rcode, qtype)
+    last_seen_ns: u64,
+}
+
+#[derive(Debug, Default)]
+struct ServiceTlsProfile {
+    handshakes: u64,
+    known_ja4s: HashSet<String>,
+    known_alpns: HashSet<String>,
+    last_seen_ns: u64,
+}
+
+/// Correlated Domain/TLS context linked to a `(pid, starttime, dest_ip)` connection.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ConnectionDpiContext {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub domain: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ja4: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub alpn: Option<String>,
+}
+
+/// Unified threat alert emitted by [`DpiIntelligenceEngine`].
+#[derive(Debug, Clone, Serialize)]
+pub struct DpiIntelAlert {
+    pub kind: &'static str,
+    pub mitre_technique: &'static str,
+    pub severity: Severity,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub domain: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ja4: Option<String>,
+    pub summary: String,
+}
+
+#[derive(Debug, Clone)]
+struct DomainBinding {
+    domain: Option<String>,
+    ja4: Option<String>,
+    alpn: Option<String>,
+    ts_ns: u64,
+}
+
+/// Stateful, bounded DPI Intelligence Engine combining ingestion, DNS query
+/// intelligence (NXDOMAIN & subdomain cardinality), per-service TLS/JA4 drift,
+/// certificate checks, and Domain ↔ IP ↔ Process ↔ Connection correlation.
+#[derive(Debug, Default)]
+pub struct DpiIntelligenceEngine {
+    pub pipeline: DpiIngestionPipeline,
+    dns_actors: HashMap<(u32, Option<u64>), DnsActorWindow>,
+    tls_profiles: HashMap<String, ServiceTlsProfile>,
+    /// Keyed by `(pid, dest_ip)` -> latest domain/JA4/ALPN context.
+    conn_bindings: HashMap<(u32, String), DomainBinding>,
+    /// Latest domain queried/referenced by a process (for DNS→CONNECT join).
+    actor_last_domain: HashMap<u32, (String, u64)>,
+}
+
+impl DpiIntelligenceEngine {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn record_actor_domain(&mut self, pid: u32, domain: String, ts_ns: u64) {
+        if self.actor_last_domain.len() >= MAX_DOMAIN_BINDINGS {
+            self.actor_last_domain.retain(|_, (_, t)| {
+                ts_ns == 0 || *t == 0 || ts_ns.saturating_sub(*t) <= BINDING_TTL_NS
+            });
+            if self.actor_last_domain.len() >= MAX_DOMAIN_BINDINGS {
+                self.actor_last_domain.clear();
+            }
+        }
+        self.actor_last_domain.insert(pid, (domain, ts_ns));
+    }
+
+    /// Observe a domain extracted from a live process command line (and update
+    /// actor-to-domain binding + subdomain-cardinality tunneling state).
+    pub fn observe_cmdline_domain(
+        &mut self,
+        proc: &ProcessInfo,
+        domain: &str,
+        ts_ns: u64,
+    ) -> Option<DpiIntelAlert> {
+        let clean = domain.trim().trim_end_matches('.').to_ascii_lowercase();
+        if clean.is_empty() {
+            return None;
+        }
+        self.record_actor_domain(proc.pid, clean.clone(), ts_ns);
+        self.record_dns_query(proc.pid, proc.starttime, &clean, 0, 1, ts_ns)
+    }
+
+    /// Bind an explicit DNS resolution `domain -> resolved_ip` for a process.
+    #[allow(dead_code)]
+    pub fn record_domain_ip_binding(&mut self, pid: u32, domain: &str, dest_ip: &str, ts_ns: u64) {
+        if self.conn_bindings.len() >= MAX_DOMAIN_BINDINGS {
+            self.prune_bindings(ts_ns);
+        }
+        let entry = self
+            .conn_bindings
+            .entry((pid, dest_ip.to_string()))
+            .or_insert_with(|| DomainBinding {
+                domain: None,
+                ja4: None,
+                alpn: None,
+                ts_ns,
+            });
+        entry.domain = Some(domain.to_ascii_lowercase());
+        entry.ts_ns = ts_ns;
+    }
+
+    /// Look up correlated Domain / JA4 / ALPN context for an outbound connection
+    /// `(pid, dest_ip)` inside `Detector::judge_connect`.
+    pub fn correlate_connection(
+        &self,
+        pid: u32,
+        dest_ip: &str,
+        now_ns: u64,
+    ) -> Option<ConnectionDpiContext> {
+        if let Some(b) = self.conn_bindings.get(&(pid, dest_ip.to_string())) {
+            if b.ts_ns == 0 || now_ns == 0 || now_ns.saturating_sub(b.ts_ns) <= BINDING_TTL_NS {
+                return Some(ConnectionDpiContext {
+                    domain: b.domain.clone(),
+                    ja4: b.ja4.clone(),
+                    alpn: b.alpn.clone(),
+                });
+            }
+        }
+        if let Some((dom, ts)) = self.actor_last_domain.get(&pid) {
+            if *ts == 0 || now_ns == 0 || now_ns.saturating_sub(*ts) <= BINDING_TTL_NS {
+                return Some(ConnectionDpiContext {
+                    domain: Some(dom.clone()),
+                    ja4: None,
+                    alpn: None,
+                });
+            }
+        }
+        None
+    }
+
+    /// Ingest one bounded wire header packet through `DpiIngestionPipeline` and
+    /// immediately evaluate DNS intelligence, TLS SNI/ALPN/JA4 anomalies, and
+    /// per-service TLS/JA4 baseline drift.
+    #[allow(dead_code)]
+    pub fn ingest_and_analyze_wire(&mut self, pkt: BoundedWirePacket) -> Option<DpiIntelAlert> {
+        if !self.pipeline.enqueue(pkt) {
+            return None;
+        }
+        let p = self.pipeline.pop()?;
+
+        // 1. Try TLS ClientHello
+        if let Some(tls_meta) = parse_tls_client_hello(&p.payload) {
+            if self.conn_bindings.len() >= MAX_DOMAIN_BINDINGS {
+                self.prune_bindings(p.ts_ns);
+            }
+            let b = self
+                .conn_bindings
+                .entry((p.pid, p.dest_ip.clone()))
+                .or_insert_with(|| DomainBinding {
+                    domain: None,
+                    ja4: None,
+                    alpn: None,
+                    ts_ns: p.ts_ns,
+                });
+            if let Some(ref sni) = tls_meta.sni {
+                b.domain = Some(sni.to_ascii_lowercase());
+            }
+            b.ja4 = Some(tls_meta.ja4.clone());
+            b.alpn = tls_meta.alpn_first.clone();
+            b.ts_ns = p.ts_ns;
+
+            // Check direct TLS threats (IP-literal SNI, legacy TLS, DGA SNI)
+            if let Some(sig) = analyze_tls_threat(&tls_meta) {
+                return Some(DpiIntelAlert {
+                    kind: sig.kind,
+                    mitre_technique: sig.mitre_technique,
+                    severity: sig.severity,
+                    domain: sig.sni,
+                    ja4: Some(sig.ja4),
+                    summary: sig.summary.to_string(),
+                });
+            }
+
+            // Check missing SNI on port 443 to external IP
+            if p.dest_port == Some(443) && tls_meta.sni.is_none() {
+                return Some(DpiIntelAlert {
+                    kind: "tls_missing_sni_on_443",
+                    mitre_technique: "T1071.001",
+                    severity: Severity::Medium,
+                    domain: None,
+                    ja4: Some(tls_meta.ja4),
+                    summary: "outbound TLS handshake on port 443 omitted SNI extension".to_string(),
+                });
+            }
+
+            // Check per-service TLS/JA4 profile drift (detects injected foreign TLS stack!)
+            return self.check_tls_profile_drift(&p.service_key, &tls_meta, p.ts_ns);
+        }
+
+        // 2. Try RFC 1035 DNS message
+        if let Some(dns_meta) = parse_dns_message(&p.payload) {
+            self.record_actor_domain(p.pid, dns_meta.qname.clone(), p.ts_ns);
+            return self.record_dns_query(
+                p.pid,
+                p.starttime,
+                &dns_meta.qname,
+                dns_meta.rcode,
+                dns_meta.qtype,
+                p.ts_ns,
+            );
+        }
+
+        self.pipeline.stats.malformed = self.pipeline.stats.malformed.saturating_add(1);
+        None
+    }
+
+    fn record_dns_query(
+        &mut self,
+        pid: u32,
+        starttime: Option<u64>,
+        qname: &str,
+        rcode: u8,
+        qtype: u16,
+        ts_ns: u64,
+    ) -> Option<DpiIntelAlert> {
+        // Immediate single-domain DGA / long-label tunneling check
+        if let Some(sig) = analyze_dns_domain(qname) {
+            return Some(DpiIntelAlert {
+                kind: sig.kind,
+                mitre_technique: sig.mitre_technique,
+                severity: Severity::High,
+                domain: Some(sig.domain),
+                ja4: None,
+                summary: sig.summary.to_string(),
+            });
+        }
+
+        let key = (pid, starttime);
+        if !self.dns_actors.contains_key(&key) && self.dns_actors.len() >= MAX_DNS_ACTORS {
+            if let Some(oldest) = self
+                .dns_actors
+                .iter()
+                .min_by_key(|(_, w)| w.last_seen_ns)
+                .map(|(k, _)| *k)
+            {
+                self.dns_actors.remove(&oldest);
+            }
+        }
+        let win = self
+            .dns_actors
+            .entry(key)
+            .or_insert_with(|| DnsActorWindow {
+                queries: VecDeque::new(),
+                last_seen_ns: ts_ns,
+            });
+        win.last_seen_ns = ts_ns;
+        if ts_ns > 0 {
+            while let Some(front) = win.queries.front() {
+                if front.0 > 0 && ts_ns.saturating_sub(front.0) > DNS_WINDOW_NS {
+                    win.queries.pop_front();
+                } else {
+                    break;
+                }
+            }
+        }
+        if win.queries.len() >= 128 {
+            win.queries.pop_front();
+        }
+        win.queries
+            .push_back((ts_ns, qname.to_string(), rcode, qtype));
+
+        // 1. NXDOMAIN burst (RCODE == 3 across >= 8 distinct domains -> active DGA!)
+        let nx_domains: HashSet<&str> = win
+            .queries
+            .iter()
+            .filter(|(_, _, rc, _)| *rc == 3)
+            .map(|(_, d, _, _)| d.as_str())
+            .collect();
+        if nx_domains.len() >= 8 {
+            return Some(DpiIntelAlert {
+                kind: "dga_nxdomain_burst",
+                mitre_technique: "T1568.002",
+                severity: Severity::Critical,
+                domain: Some(qname.to_string()),
+                ja4: None,
+                summary: format!(
+                    "process triggered {} distinct NXDOMAIN responses in 60s (active DGA)",
+                    nx_domains.len()
+                ),
+            });
+        }
+
+        // 2. High-cardinality unique subdomains under one base domain (DNS tunneling!)
+        if let Some(base) = base_domain_of(qname) {
+            let unique_subs: HashSet<&str> = win
+                .queries
+                .iter()
+                .filter(|(_, d, _, _)| d.ends_with(&base) && d.len() > base.len() + 1)
+                .map(|(_, d, _, _)| d.as_str())
+                .collect();
+            if unique_subs.len() >= 12 {
+                return Some(DpiIntelAlert {
+                    kind: "dns_tunneling_subdomain_cardinality",
+                    mitre_technique: "T1071.004",
+                    severity: Severity::Critical,
+                    domain: Some(base.clone()),
+                    ja4: None,
+                    summary: format!(
+                        "process queried {} distinct subdomains under '{}' in 60s (DNS tunneling)",
+                        unique_subs.len(),
+                        base
+                    ),
+                });
+            }
+        }
+
+        None
+    }
+
+    fn check_tls_profile_drift(
+        &mut self,
+        service_key: &str,
+        meta: &TlsClientHelloMeta,
+        ts_ns: u64,
+    ) -> Option<DpiIntelAlert> {
+        if service_key.is_empty() {
+            return None;
+        }
+        if !self.tls_profiles.contains_key(service_key)
+            && self.tls_profiles.len() >= MAX_TLS_PROFILES
+        {
+            if let Some(oldest) = self
+                .tls_profiles
+                .iter()
+                .min_by_key(|(_, p)| p.last_seen_ns)
+                .map(|(k, _)| k.clone())
+            {
+                self.tls_profiles.remove(&oldest);
+            }
+        }
+
+        let prof = self
+            .tls_profiles
+            .entry(service_key.to_string())
+            .or_default();
+        prof.last_seen_ns = ts_ns;
+        prof.handshakes = prof.handshakes.saturating_add(1);
+
+        let ja4_known = prof.known_ja4s.contains(&meta.ja4);
+        let alpn_str = meta.alpn_first.as_deref().unwrap_or("none");
+        let warmed = prof.handshakes > TLS_BASELINE_WARMUP;
+
+        if !ja4_known && prof.known_ja4s.len() < 16 {
+            prof.known_ja4s.insert(meta.ja4.clone());
+        }
+        if prof.known_alpns.len() < 16 {
+            prof.known_alpns.insert(alpn_str.to_string());
+        }
+
+        if warmed && !ja4_known {
+            return Some(DpiIntelAlert {
+                kind: "tls_ja4_profile_drift",
+                mitre_technique: "T1071.001",
+                severity: Severity::High,
+                domain: meta.sni.clone(),
+                ja4: Some(meta.ja4.clone()),
+                summary: format!(
+                    "warmed-up service '{}' emitted a novel JA4 TLS fingerprint ({})",
+                    service_key, meta.ja4
+                ),
+            });
+        }
+
+        None
+    }
+
+    fn prune_bindings(&mut self, now_ns: u64) {
+        if now_ns > 0 {
+            self.conn_bindings
+                .retain(|_, b| b.ts_ns == 0 || now_ns.saturating_sub(b.ts_ns) <= BINDING_TTL_NS);
+        }
+        if self.conn_bindings.len() >= MAX_DOMAIN_BINDINGS {
+            if let Some(oldest) = self
+                .conn_bindings
+                .iter()
+                .min_by_key(|(_, b)| b.ts_ns)
+                .map(|(k, _)| k.clone())
+            {
+                self.conn_bindings.remove(&oldest);
+            }
+        }
+    }
+}
+
+/// Encode a bounded DPI wire-header datagram frame for `DpiUnixSocketTap`:
+/// `[pid:u32 LE][port:u16 LE][ip_len:u8][ip_utf8][payload (<= MAX_PAYLOAD_BYTES)]`.
+#[allow(dead_code)]
+pub fn encode_dpi_frame(
+    pid: u32,
+    dest_port: u16,
+    dest_ip: &str,
+    payload: &[u8],
+) -> Option<Vec<u8>> {
+    let ip_bytes = dest_ip.as_bytes();
+    if ip_bytes.is_empty()
+        || ip_bytes.len() > 64
+        || payload.is_empty()
+        || payload.len() > MAX_PAYLOAD_BYTES
+    {
+        return None;
+    }
+    let mut out = Vec::with_capacity(7 + ip_bytes.len() + payload.len());
+    out.extend_from_slice(&pid.to_le_bytes());
+    out.extend_from_slice(&dest_port.to_le_bytes());
+    out.push(ip_bytes.len() as u8);
+    out.extend_from_slice(ip_bytes);
+    out.extend_from_slice(payload);
+    Some(out)
+}
+
+/// Decode a bounded DPI wire-header datagram frame into a `BoundedWirePacket`.
+pub fn decode_dpi_frame(buf: &[u8], now_ns: u64) -> Option<BoundedWirePacket> {
+    if buf.len() < 8 {
+        return None;
+    }
+    let pid = u32::from_le_bytes(buf[0..4].try_into().ok()?);
+    if pid == 0 {
+        return None;
+    }
+    let port_raw = u16::from_le_bytes(buf[4..6].try_into().ok()?);
+    let ip_len = buf[6] as usize;
+    if ip_len == 0 || ip_len > 64 || 7 + ip_len >= buf.len() {
+        return None;
+    }
+    let dest_ip_str = std::str::from_utf8(&buf[7..7 + ip_len]).ok()?;
+    // Reject control/whitespace characters to prevent log/CEF injection via crafted frames.
+    if dest_ip_str.parse::<IpAddr>().is_err() {
+        return None;
+    }
+    let dest_ip = dest_ip_str.to_string();
+    let payload = &buf[7 + ip_len..];
+    if payload.is_empty() || payload.len() > MAX_PAYLOAD_BYTES {
+        return None;
+    }
+    Some(BoundedWirePacket {
+        pid,
+        starttime: None,
+        service_key: format!("pid:{pid}"),
+        dest_ip,
+        dest_port: (port_raw > 0).then_some(port_raw),
+        ts_ns: now_ns,
+        payload: payload.to_vec(),
+    })
+}
+
+/// Real, non-blocking, strictly bounded Unix Datagram wire-header tap for live
+/// DNS/TLS metadata ingestion (e.g., from CoreDNS/Envoy/BPF sidecar taps).
+pub struct DpiUnixSocketTap {
+    sock: std::os::unix::net::UnixDatagram,
+    path: std::path::PathBuf,
+}
+
+impl DpiUnixSocketTap {
+    /// Safely bind a non-blocking, owner-only (`0600`) Unix datagram socket.
+    /// Refuses relative paths, `..` traversal, symlinked parents, and never
+    /// unlinks an existing regular file, directory, or symlink.
+    pub fn bind(path: &std::path::Path) -> std::io::Result<Self> {
+        use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+
+        if !path.is_absolute()
+            || path
+                .components()
+                .any(|c| matches!(c, std::path::Component::ParentDir))
+        {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "dpi socket path must be absolute without parent traversal",
+            ));
+        }
+        if let Some(parent) = path.parent() {
+            let pmeta = std::fs::symlink_metadata(parent)?;
+            if pmeta.file_type().is_symlink() || !pmeta.is_dir() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "dpi socket parent must be a real non-symlink directory",
+                ));
+            }
+        }
+        if let Ok(meta) = std::fs::symlink_metadata(path) {
+            if !meta.file_type().is_socket() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::AlreadyExists,
+                    "refusing to unlink non-socket path for dpi tap",
+                ));
+            }
+            std::fs::remove_file(path)?;
+        }
+        let sock = std::os::unix::net::UnixDatagram::bind(path)?;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+        sock.set_nonblocking(true)?;
+        Ok(Self {
+            sock,
+            path: path.to_path_buf(),
+        })
+    }
+
+    /// Drain up to `max_batch` bounded wire-header packets without blocking.
+    pub fn poll_packets(&self, max_batch: usize, now_ns: u64) -> Vec<BoundedWirePacket> {
+        let mut out = Vec::new();
+        let mut buf = [0u8; 7 + 64 + MAX_PAYLOAD_BYTES];
+        for _ in 0..max_batch {
+            match self.sock.recv(&mut buf) {
+                Ok(n) => {
+                    if let Some(pkt) = decode_dpi_frame(&buf[..n], now_ns) {
+                        out.push(pkt);
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+        out
+    }
+}
+
+impl Drop for DpiUnixSocketTap {
+    fn drop(&mut self) {
+        use std::os::unix::fs::FileTypeExt;
+        if let Ok(meta) = std::fs::symlink_metadata(&self.path) {
+            if meta.file_type().is_socket() {
+                let _ = std::fs::remove_file(&self.path);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn build_sample_client_hello(sni: &str, alpn: &str, extra_cipher: Option<u16>) -> Vec<u8> {
+        let mut exts = Vec::new();
+        if !sni.is_empty() {
+            let sni_b = sni.as_bytes();
+            let sni_list_len = (3 + sni_b.len()) as u16;
+            let sni_ext_len = 2 + sni_list_len;
+            exts.extend_from_slice(&0x0000u16.to_be_bytes());
+            exts.extend_from_slice(&sni_ext_len.to_be_bytes());
+            exts.extend_from_slice(&sni_list_len.to_be_bytes());
+            exts.push(0x00);
+            exts.extend_from_slice(&(sni_b.len() as u16).to_be_bytes());
+            exts.extend_from_slice(sni_b);
+        }
+        if !alpn.is_empty() {
+            let alpn_b = alpn.as_bytes();
+            let alpn_list_len = (1 + alpn_b.len()) as u16;
+            let alpn_ext_len = 2 + alpn_list_len;
+            exts.extend_from_slice(&0x0010u16.to_be_bytes());
+            exts.extend_from_slice(&alpn_ext_len.to_be_bytes());
+            exts.extend_from_slice(&alpn_list_len.to_be_bytes());
+            exts.push(alpn_b.len() as u8);
+            exts.extend_from_slice(alpn_b);
+        }
+        exts.extend_from_slice(&0x002bu16.to_be_bytes());
+        exts.extend_from_slice(&3u16.to_be_bytes());
+        exts.push(2u8);
+        exts.extend_from_slice(&0x0304u16.to_be_bytes());
+
+        let mut body = Vec::new();
+        body.extend_from_slice(&0x0303u16.to_be_bytes());
+        body.extend_from_slice(&[0x11u8; 32]);
+        body.push(0);
+        let mut ciphers = vec![0x0a0au16, 0x1301u16, 0x1302u16];
+        if let Some(c) = extra_cipher {
+            ciphers.push(c);
+        }
+        body.extend_from_slice(&((ciphers.len() * 2) as u16).to_be_bytes());
+        for c in ciphers {
+            body.extend_from_slice(&c.to_be_bytes());
+        }
+        body.push(1);
+        body.push(0);
+        body.extend_from_slice(&(exts.len() as u16).to_be_bytes());
+        body.extend_from_slice(&exts);
+
+        let mut hs = Vec::new();
+        hs.push(0x01);
+        let blen = body.len() as u32;
+        hs.push(((blen >> 16) & 0xff) as u8);
+        hs.push(((blen >> 8) & 0xff) as u8);
+        hs.push((blen & 0xff) as u8);
+        hs.extend_from_slice(&body);
+
+        let mut rec = Vec::new();
+        rec.push(0x16);
+        rec.extend_from_slice(&0x0301u16.to_be_bytes());
+        rec.extend_from_slice(&(hs.len() as u16).to_be_bytes());
+        rec.extend_from_slice(&hs);
+        rec
+    }
+
+    fn build_dns_packet(labels: &[&str], rcode: u8) -> Vec<u8> {
+        let flags: u16 = 0x8180 | u16::from(rcode & 0x0f);
+        let mut pkt = vec![
+            0x12,
+            0x34,
+            (flags >> 8) as u8,
+            (flags & 0xff) as u8,
+            0x00,
+            0x01,
+            0x00,
+            0x00,
+            0x00,
+            0x00,
+            0x00,
+            0x00,
+        ];
+        for l in labels {
+            pkt.push(l.len() as u8);
+            pkt.extend_from_slice(l.as_bytes());
+        }
+        pkt.push(0x00);
+        pkt.extend_from_slice(&1u16.to_be_bytes());
+        pkt.extend_from_slice(&1u16.to_be_bytes());
+        pkt
+    }
+
+    #[test]
+    fn ingestion_enforces_size_bounds_and_detects_ja4_profile_drift_and_binding() {
+        let mut eng = DpiIntelligenceEngine::new();
+
+        // Oversized payload is cleanly dropped and accounted for
+        let oversized = BoundedWirePacket {
+            pid: 10,
+            starttime: Some(1),
+            service_key: "api.service".to_string(),
+            dest_ip: "203.0.113.5".to_string(),
+            dest_port: Some(443),
+            ts_ns: 1_000,
+            payload: vec![0u8; MAX_PAYLOAD_BYTES + 1],
+        };
+        assert!(eng.ingest_and_analyze_wire(oversized).is_none());
+        assert_eq!(eng.pipeline.stats.dropped_oversized, 1);
+
+        // Warm up 11 normal handshakes on api.service
+        let normal_ch = build_sample_client_hello("api.example.org", "h2", None);
+        for i in 1..=11u64 {
+            let p = BoundedWirePacket {
+                pid: 42,
+                starttime: Some(7),
+                service_key: "api.service".to_string(),
+                dest_ip: "203.0.113.10".to_string(),
+                dest_port: Some(443),
+                ts_ns: i * 2_000_000_000,
+                payload: normal_ch.clone(),
+            };
+            assert!(eng.ingest_and_analyze_wire(p).is_none());
+        }
+
+        // Domain <-> IP <-> Process correlation is populated
+        let ctx = eng
+            .correlate_connection(42, "203.0.113.10", 25_000_000_000)
+            .expect("connection must resolve correlated SNI and JA4");
+        assert_eq!(ctx.domain.as_deref(), Some("api.example.org"));
+        assert!(ctx.ja4.is_some());
+
+        // Suddenly api.service emits a foreign JA4 fingerprint -> drift alert!
+        let foreign_ch = build_sample_client_hello("cdn.example.org", "h2", Some(0x1303));
+        let drift = eng
+            .ingest_and_analyze_wire(BoundedWirePacket {
+                pid: 42,
+                starttime: Some(7),
+                service_key: "api.service".to_string(),
+                dest_ip: "203.0.113.99".to_string(),
+                dest_port: Some(443),
+                ts_ns: 30_000_000_000,
+                payload: foreign_ch,
+            })
+            .expect("novel JA4 after warmup must trigger tls_ja4_profile_drift");
+        assert_eq!(drift.kind, "tls_ja4_profile_drift");
+    }
+
+    #[test]
+    fn detects_nxdomain_dga_burst_subdomain_tunneling_and_suspicious_certs() {
+        let mut eng = DpiIntelligenceEngine::new();
+        let mut nx_alert = None;
+        for i in 1..=9u64 {
+            let pkt = build_dns_packet(&[&format!("dga{i}test"), "example", "net"], 3);
+            let res = eng.ingest_and_analyze_wire(BoundedWirePacket {
+                pid: 77,
+                starttime: Some(5),
+                service_key: "worker".to_string(),
+                dest_ip: "1.1.1.1".to_string(),
+                dest_port: Some(53),
+                ts_ns: i * 1_000_000_000,
+                payload: pkt,
+            });
+            if res.is_some() {
+                nx_alert = res;
+            }
+        }
+        assert_eq!(
+            nx_alert.expect("8+ NXDOMAINs must fire").kind,
+            "dga_nxdomain_burst"
+        );
+
+        let mut tun_alert = None;
+        for i in 1..=13u64 {
+            let pkt = build_dns_packet(&[&format!("chunk{i}"), "tun", "org"], 0);
+            let res = eng.ingest_and_analyze_wire(BoundedWirePacket {
+                pid: 88,
+                starttime: Some(6),
+                service_key: "worker".to_string(),
+                dest_ip: "1.1.1.1".to_string(),
+                dest_port: Some(53),
+                ts_ns: i * 1_000_000_000,
+                payload: pkt,
+            });
+            if res.is_some() {
+                tun_alert = res;
+            }
+        }
+        assert_eq!(
+            tun_alert.expect("12+ unique subdomains must fire").kind,
+            "dns_tunneling_subdomain_cardinality"
+        );
+
+        let cert = CertMetadata {
+            subject_cn: "Major Cobalt Strike".to_string(),
+            issuer_cn: "Major Cobalt Strike".to_string(),
+            san_dns: vec!["c2.example.org".to_string()],
+            not_before_epoch: 1_700_000_000,
+            not_after_epoch: 1_800_000_000,
+            self_signed: true,
+            key_bits: 2048,
+        };
+        let cs = analyze_certificate_metadata(
+            &cert,
+            "203.0.113.5",
+            Some("c2.example.org"),
+            1_750_000_000,
+        )
+        .expect("Cobalt Strike cert must trigger");
+        assert_eq!(cs.kind, "known_c2_framework_certificate");
+    }
+
+    #[test]
+    fn dpi_unix_socket_tap_enforces_trust_0600_roundtrip_and_drop_cleanup() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("warden-dpi-tap-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+
+        // 1. Refuses to unlink an existing regular file
+        let reg = dir.join("not_a_socket");
+        std::fs::write(&reg, b"keep me").expect("write regular file");
+        assert!(DpiUnixSocketTap::bind(&reg).is_err());
+        assert!(reg.exists());
+
+        // 2. Binds socket with 0600 permissions, round-trips frame, and removes on Drop
+        let sock_path = dir.join("dpi.sock");
+        {
+            let tap = DpiUnixSocketTap::bind(&sock_path).expect("bind dpi socket");
+            let mode = std::fs::symlink_metadata(&sock_path)
+                .expect("stat sock")
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600);
+
+            let sender = std::os::unix::net::UnixDatagram::unbound().expect("unbound sender");
+            let frame =
+                encode_dpi_frame(777, 443, "198.51.100.10", b" hello").expect("encode frame");
+            sender.send_to(&frame, &sock_path).expect("send frame");
+
+            let pkts = tap.poll_packets(8, 1_000);
+            assert_eq!(pkts.len(), 1);
+            assert_eq!(pkts[0].pid, 777);
+            assert_eq!(pkts[0].dest_port, Some(443));
+            assert_eq!(pkts[0].dest_ip, "198.51.100.10");
+        }
+        assert!(!sock_path.exists(), "socket must be cleaned up on Drop");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

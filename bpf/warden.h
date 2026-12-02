@@ -77,6 +77,12 @@ enum warden_event_kind {
 		       * 2184 return calls had newsock->sk still NULL, because the LSM
 		       * hook runs before the protocol family installs the child. The
 		       * record would have had no peer address to report. */
+
+	WARDEN_CRED_STATE   = 15, /* verified before/after credential state (reserved/aligned) */
+	WARDEN_CRED_ATTEMPT = 16, /* set*id LSM fixup attempt/result (reserved/aligned) */
+	WARDEN_PROC_FORK    = 17, /* sched_process_fork — real-time parent->child lineage edge */
+	WARDEN_PROC_EXIT    = 18, /* sched_process_exit (tgid leader) — real-time exit marker */
+	WARDEN_MPROTECT     = 19, /* security_file_mprotect — anonymous EXEC or RWX (W^X) guard */
 };
 
 /* W2K-14: the number of counter slots the kernel's per-sensor maps carry, indexed
@@ -84,7 +90,7 @@ enum warden_event_kind {
  * leaves room for four more kinds without touching the maps; `src/loader.rs`
  * mirrors this bound and `tests/ringbuf_drop_counter.rs` asserts the shipped
  * object actually has the slots. */
-#define WARDEN_KIND_SLOTS 16
+#define WARDEN_KIND_SLOTS 20
 
 /* Which BPF-LSM hook produced a WARDEN_ACCESS record. Carried in `aux`. These are
  * the file-access chokepoints Warden can DENY at (return -EPERM): opening a file,
@@ -525,7 +531,9 @@ enum warden_cfg_slot {
 			      * but every operation is allowed. This gate is deliberately separate
 			      * from hook attachment: attaching a cgroup program is not permission
 			      * to deny production traffic. */
-	CFG_SLOT_COUNT   = 14, /* array capacity; slots 0..13 now all assigned */
+	CFG_CRED_STATE_EMIT   = 14, /* 1 = emit verified before/after cred state, 0 = mute */
+	CFG_CRED_ATTEMPT_EMIT = 15, /* 1 = emit set*id LSM attempt/result, 0 = mute */
+	CFG_SLOT_COUNT        = 16, /* array capacity; slots 0..15 assigned */
 };
 
 /* ── Phase 7 cgroup egress enforcement ABI ──────────────────────────────────
@@ -685,5 +693,34 @@ enum warden_net_volume_stat {
 	WARDEN_NETVOLUME_UDP6_IN = 7,
 	WARDEN_NETVOLUME_STATS = 8,
 };
+
+
+/* ── set*id LSM attempt/result payload (64 bytes, matches events.rs CredAttempt) ─ */
+#define WARDEN_CRED_ATTEMPT_ENTRY     1u
+#define WARDEN_CRED_ATTEMPT_RESULT    2u
+#define WARDEN_CRED_ATTEMPT_SETUID    1u
+#define WARDEN_CRED_ATTEMPT_SETGID    2u
+#define WARDEN_CRED_ATTEMPT_SETGROUPS 3u
+
+struct warden_cred_attempt {
+	__u32 phase;       /* 1 = ENTRY, 2 = RESULT */
+	__u32 hook;        /* 1 = SETUID, 2 = SETGID, 3 = SETGROUPS */
+	__u32 flags;       /* LSM_SETID_* flags (0 for setgroups) */
+	__s32 ret;         /* 0 on ENTRY; LSM return value on RESULT */
+	__u32 uid;
+	__u32 euid;
+	__u32 suid;
+	__u32 fsuid;
+	__u32 gid;
+	__u32 egid;
+	__u32 sgid;
+	__u32 fsgid;
+	__u64 new_cap_eff;
+	__u32 ngroups;
+	__u32 thread_id;   /* (u32)bpf_get_current_pid_tgid() */
+};
+
+_Static_assert(sizeof(struct warden_cred_attempt) == 64,
+	       "warden_cred_attempt ABI must remain 64 bytes");
 
 #endif /* __WARDEN_H */

@@ -133,7 +133,7 @@ fn the_flow_kind_and_its_gate_mean_the_same_number_everywhere() {
         "the kind has no stable journal name, so an operator's log filter cannot match it"
     );
     assert!(
-        EVENTS.contains("pub const ALL: [Kind; 16]"),
+        EVENTS.contains("pub const ALL: [Kind; 19]"),
         "Kind::ALL was not grown for Flow. The per-sensor counter report walks ALL, so a \
          kind outside it has a kernel counter no one prints"
     );

@@ -591,8 +591,13 @@ pub fn cmdline_is_inspection(args: &[String]) -> bool {
 /// kernel writes it. Empty for a kernel thread and for a process whose entry
 /// this reader cannot open — and an unreadable command line is not evidence
 /// that an agent is running, so callers get `None` rather than a guess.
+const MAX_PROC_CMDLINE_BYTES: u64 = 16 * 1024;
+
 pub fn cmdline_of(pid: u32) -> Option<Vec<String>> {
-    let raw = fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+    use std::io::Read;
+    let f = fs::File::open(format!("/proc/{pid}/cmdline")).ok()?;
+    let mut raw = Vec::new();
+    f.take(MAX_PROC_CMDLINE_BYTES).read_to_end(&mut raw).ok()?;
     if raw.is_empty() {
         return None;
     }

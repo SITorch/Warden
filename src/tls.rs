@@ -24,7 +24,6 @@
 //!   shared read-only across delivery retries; `SSL` belongs to one attempt.
 
 use std::ffi::{c_char, c_int, c_long, c_ulong, c_void, CString};
-use std::fs::File;
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, TcpStream};
 use std::os::fd::AsRawFd;
@@ -38,6 +37,9 @@ use anyhow::{anyhow, Context};
 const SSL_VERIFY_PEER: c_int = 0x01;
 const SSL_FILETYPE_PEM: c_int = 1;
 const SSL_CTRL_SET_TLSEXT_HOSTNAME: c_int = 55;
+const SSL_CTRL_SET_MIN_PROTO_VERSION: c_int = 123;
+const TLS1_2_VERSION: c_long = 0x0303;
+const SSL_OP_NO_COMPRESSION: u64 = 1 << 17;
 const TLSEXT_NAMETYPE_HOST_NAME: c_long = 0;
 const SSL_ERROR_NONE: c_int = 0;
 const SSL_ERROR_SSL: c_int = 1;
@@ -81,11 +83,9 @@ extern "C" {
         ca_file: *const c_char,
         ca_path: *const c_char,
     ) -> c_int;
-    fn SSL_CTX_use_certificate_file(
-        ctx: *mut SSL_CTX,
-        file: *const c_char,
-        file_type: c_int,
-    ) -> c_int;
+    fn SSL_CTX_ctrl(ctx: *mut SSL_CTX, cmd: c_int, larg: c_long, parg: *mut c_void) -> c_long;
+    fn SSL_CTX_set_options(ctx: *mut SSL_CTX, op: u64) -> u64;
+    fn SSL_CTX_use_certificate_chain_file(ctx: *mut SSL_CTX, file: *const c_char) -> c_int;
     fn SSL_CTX_use_PrivateKey_file(
         ctx: *mut SSL_CTX,
         file: *const c_char,
@@ -129,19 +129,25 @@ extern "C" {
 /// Drain OpenSSL's per-thread error queue into a message. Error strings describe
 /// the failure class; they never contain the key bytes read from disk.
 fn openssl_error() -> String {
-    let mut message = vec![0u8; 256];
-    let code = unsafe { ERR_get_error() };
-    if code == 0 {
-        return "OpenSSL reported an error without a queue entry".to_string();
+    const MAX_ERRORS: usize = 16;
+    let mut messages = Vec::new();
+    for _ in 0..MAX_ERRORS {
+        let code = unsafe { ERR_get_error() };
+        if code == 0 {
+            break;
+        }
+        let mut buf = [0u8; 256];
+        unsafe {
+            ERR_error_string_n(code, buf.as_mut_ptr() as *mut c_char, buf.len());
+        }
+        let end = buf.iter().position(|b| *b == 0).unwrap_or(buf.len());
+        messages.push(String::from_utf8_lossy(&buf[..end]).into_owned());
     }
-    unsafe {
-        ERR_error_string_n(code, message.as_mut_ptr() as *mut c_char, message.len());
+    if messages.is_empty() {
+        "OpenSSL reported an error without a queue entry".to_string()
+    } else {
+        messages.join("; ")
     }
-    let end = message
-        .iter()
-        .position(|b| *b == 0)
-        .unwrap_or(message.len());
-    String::from_utf8_lossy(&message[..end]).into_owned()
 }
 
 fn path_text(path: &Path, label: &str) -> anyhow::Result<CString> {
@@ -166,13 +172,46 @@ impl TlsContext {
     /// paths. Any failure is fatal at startup — a bridge that claims mTLS but
     /// silently falls back to cleartext is worse than no bridge.
     pub fn new(ca_file: &Path, cert_file: &Path, key_file: &Path) -> anyhow::Result<Self> {
-        for (label, path) in [
-            ("CA certificate", ca_file),
-            ("client certificate", cert_file),
-            ("client key", key_file),
+        const MAX_TLS_PEM_BYTES: u64 = 1024 * 1024;
+        for (label, path, is_private_key) in [
+            ("CA certificate", ca_file, false),
+            ("client certificate", cert_file, false),
+            ("client key", key_file, true),
         ] {
-            File::open(path)
-                .with_context(|| format!("cannot open {label} at {}", path.display()))?;
+            use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+            let file = std::fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+                .open(path)
+                .with_context(|| {
+                    format!(
+                        "refusing unreadable, missing, or symlinked {label} at {}",
+                        path.display()
+                    )
+                })?;
+            let meta = file
+                .metadata()
+                .with_context(|| format!("cannot fstat {label} at {}", path.display()))?;
+            if !meta.file_type().is_file() {
+                return Err(anyhow!(
+                    "refusing non-regular {label} at {}",
+                    path.display()
+                ));
+            }
+            if meta.len() > MAX_TLS_PEM_BYTES {
+                return Err(anyhow!(
+                    "refusing oversized {label} ({} bytes > {MAX_TLS_PEM_BYTES}) at {}",
+                    meta.len(),
+                    path.display()
+                ));
+            }
+            if is_private_key && (meta.mode() & 0o077) != 0 {
+                return Err(anyhow!(
+                    "refusing group- or world-accessible {label} (mode {:04o}; expected 0600 or 0400) at {}",
+                    meta.mode() & 0o7777,
+                    path.display()
+                ));
+            }
         }
 
         let ctx = unsafe { SSL_CTX_new(TLS_client_method()) };
@@ -184,6 +223,19 @@ impl TlsContext {
             let cert = path_text(cert_file, "client certificate")?;
             let key = path_text(key_file, "client key")?;
             unsafe {
+                if SSL_CTX_ctrl(
+                    ctx,
+                    SSL_CTRL_SET_MIN_PROTO_VERSION,
+                    TLS1_2_VERSION,
+                    ptr::null_mut(),
+                ) != 1
+                {
+                    return Err(anyhow!(
+                        "cannot enforce TLS 1.2 minimum protocol version: {}",
+                        openssl_error()
+                    ));
+                }
+                let _ = SSL_CTX_set_options(ctx, SSL_OP_NO_COMPRESSION);
                 if SSL_CTX_load_verify_locations(ctx, ca.as_ptr(), ptr::null()) != 1 {
                     return Err(anyhow!(
                         "cannot load bridge TLS CA {}: {}",
@@ -191,7 +243,7 @@ impl TlsContext {
                         openssl_error()
                     ));
                 }
-                if SSL_CTX_use_certificate_file(ctx, cert.as_ptr(), SSL_FILETYPE_PEM) != 1 {
+                if SSL_CTX_use_certificate_chain_file(ctx, cert.as_ptr()) != 1 {
                     return Err(anyhow!(
                         "cannot load bridge TLS client certificate {}: {}",
                         cert_file.display(),
@@ -442,6 +494,26 @@ mod tests {
             out.status.success(),
             "openssl command failed ({})",
             crate::safe_log::safe_command_summary(args)
+        );
+        // Ensure generated test private keys satisfy VULN-14's strict 0600 permission gate.
+        for pair in args.windows(2) {
+            if pair[0] == "-keyout" {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(pair[1], std::fs::Permissions::from_mode(0o600));
+            }
+        }
+    }
+
+    #[test]
+    fn refuses_world_readable_private_key() {
+        use std::os::unix::fs::PermissionsExt;
+        let f = Fixtures::new("loose-key");
+        std::fs::set_permissions(&f.client_key, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let err = TlsContext::new(&f.ca, &f.client_cert, &f.client_key)
+            .expect_err("group/world-readable client private key must be refused");
+        assert!(
+            err.to_string().contains("group- or world-accessible"),
+            "unexpected error: {err}"
         );
     }
 
@@ -722,6 +794,10 @@ mod tests {
                 "-out",
                 cert.to_str().unwrap(),
             ]);
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600));
+            }
             (cert, key)
         }
     }

@@ -31,6 +31,7 @@ const SECRET_KEYS: &[&str] = &[
     "client_secret",
     "root_token",
     "hmac_secret",
+    "signing_secret",
 ];
 
 /// Markers whose *remainder of line* is never safe to print. This covers HTTP
@@ -51,6 +52,7 @@ const VALUE_MARKERS: &[&str] = &[
     "--private-key",
     "private_key:",
     "private-key:",
+    "x-warden-signature:",
 ];
 
 /// Redact credential material from text that may reach a log or an assertion

@@ -169,6 +169,10 @@ engine; they are not statements that Warden detects the technique.
 | T1571 Non-standard port | Destination port + process | Port alone is not malicious |
 | T1572 Protocol tunneling | Connection timing/volume metadata | No payload; no per-flow byte counts |
 | T1041 Exfiltration over C2 | cgroup volume counters | Not per-process/per-flow; no universal threshold |
+| T1046 Network Service Discovery | Bounded horizontal/vertical dial shape from existing CONNECT events | Dial pattern only; no active scan, probe response, packet or service identity |
+| T1090 Proxy | Inbound accept and outbound dial co-occurrence from the same `(pid, kernel starttime)` identity | Not proof of forwarded packets; a socket can be shared by tasks |
+| T1041 / T1020 / T1048 Exfiltration | Sensitive-file, persistence-artifact or shell marker followed by a dial from the same identity | Temporal correlation only; no per-flow bytes, payload, file content or transmission proof |
+| T1018 / T1049 Remote-system / network discovery | Repeated dial fan-out shape | No OS discovery-command semantics, host response or network enumeration visibility |
 
 ## 8. Verification status
 
@@ -220,3 +224,91 @@ configuration UX and evidence around them.
   thresholds or a long-duration soak. Long-duration soak remains `UNKNOWN`.
 - Live SENTINEL platform boundary remains `BLOCKED`; stored-event ingest
   evidence from M15 is historical and is not relabelled as live delivery.
+
+## 11. Persistence lifecycle delta (bounded, detection-only)
+
+This pass adds a bounded path-shape lifecycle tracker in
+`src/persistence.rs` and the finding family
+`endpoint:persistence_chain`. It reuses the existing decoded SERVICE, FILE and
+EXEC events; it adds no BPF program, no polling, no file walker and no content
+reader. It distinguishes artifact creation, leaf-only wiring/drop-in evidence,
+activation-daemon execution and execution of a tracked artifact path.
+
+This is **not** full Linux persistence coverage. File contents, unit/crontab/
+PAM/profile bodies, symlink targets, rename-into-path installs, Python 3.15
+`name.start` hooks, in-memory-only persistence, and non-Linux mechanisms remain
+out of scope. The telemetry surface publishes
+`full_linux_persistence_coverage` as `unsupported`. The mechanism-by-mechanism
+claim is in `evidence/persistence/coverage_matrix.txt`, and the source-grounded
+verdict is in `docs/security/WARDEN_PERSISTENCE_FINAL_REPORT.md`.
+
+## 12. Credential and sensitive-file observation delta (source complete, not live-qualified)
+
+This pass adds two append-only event kinds without changing the fixed 344-byte
+`RawEvent` ABI: `WARDEN_CRED_STATE` (15) carries a 192-byte full credential
+snapshot in `filename`, and `WARDEN_CRED_ATTEMPT` (16) carries a 64-byte
+before/commit LSM attempt record. The legacy `WARDEN_CREDS` tripwire and its
+`respond.kill_privilege_escalation` gate are unchanged; the new stream is
+report-only (`wants_kill=false`, `process.cmdline=None`).
+
+| Capability | Status | What the source claims | Explicit boundary |
+|---|---|---|---|
+| Committed credential state | Implemented, NOT validated live | `kprobe/commit_creds` emits real before/after UID, GID, filesystem IDs, five 64-bit capability sets, securebits, supplementary-group count, user-namespace inums and kernel thread id | UID 0 is reported numerically with namespace scope; a different namespace never becomes a `host_root_claim` |
+| Set*id attempts | Partial, NOT validated live | Six optional static-symbol `kprobe`/`kretprobe` pairs on `security_task_fix_setuid`, `security_task_fix_setgid` and `security_task_fix_setgroups`; loader reports missing targets as DEGRADED | Entry, rejection and approval are attempts only; an LSM approval is never a committed transition |
+| Attempt/state correlation | Implemented, NOT validated live | Correlates only on `(actor pid, kernel thread id)` carried in the records | A thread is never inferred from a pid; an unmatched attempt stays an attempt |
+| Sensitive-file observation | Implemented, NOT validated live | Operator-named exact paths with `observe_intents`, flags `WARDEN_ACCESS_OBSERVED`/`WARDEN_ACCESS_ALLOW_ROOT`, and finding `endpoint:sensitive_file_observed` | Metadata only: no file contents, hashes, protected values, sudo I/O, environment secrets or xattr values; sensitive entries use `deny_intents=0` |
+| Coverage honesty | Implemented, Verified | Telemetry publishes `no_new_privs_observation`, `setid_probe_coverage` and `standalone_mode_change_observation` as `unsupported` | `no_new_privs` has no field in the available BTF; SUID/SGID and file-capability xattr presence are context on a committed transition, not a standalone chmod/setattr sensor |
+
+The embedded object now ships 38 programs and the per-sensor counters have 17
+slots. Neither number is live-attached evidence on this host; structural checks
+validate the object and ABI only. No privileged verifier/attach, controlled
+transition, sensitive-access or soak evidence was collected for this delta.
+
+## 13. Advanced network-intelligence delta (bounded, detection-only)
+
+This pass adds `src/network_intel.rs` and the finding family
+`endpoint:network_intel`. It reuses the existing decoded CONNECT,
+CONNECT_RESULT, FLOW, LISTEN, EXEC, FILE, SERVICE and ACCESS events and the
+`Detector`'s existing `/proc` identity cache. It adds no BPF program, no map, no
+event kind, no second event loop, no config engine, no socket reader, no active
+probe and no enforcement path. Cadence/beaconing remains owned by `src/c2.rs`;
+the new module does not duplicate it. Every finding is report-only
+(`wants_kill=false`) and metadata-only (`process.cmdline=None`).
+
+| Signal | Status | What the source claims | Explicit boundary |
+|---|---|---|---|
+| `connect_lifecycle` | Implemented, Verified | A CONNECT attempt is paired to a CONNECT_RESULT verdict by endpoint and `(pid, kernel starttime)` inside 30 s; non-success verdicts and unpaired verdicts are reported | An established verdict does not emit a second routine finding; a missing verdict after 30 s is `unconfirmed`, never `established`; an orphan verdict is not joined to an invented dial |
+| `horizontal_discovery` / `vertical_discovery` | Implemented, Verified | Repeated dials to ≥5 distinct addresses on one port, or ≥5 ports on one address, inside 60 s; shell/interpreter actors use ≥3; common client ports and allowlisted destinations are excluded | Dial shape only; no packets, probes, responses, service identity or scan confirmation; loopback, multicast, link-local and unspecified addresses are excluded from discovery shape |
+| `shell_egress` | Implemented, Verified | A shell/interpreter identity match on the dial event emits a possible interactive-egress observation, naming the match source | Not proof of a reverse shell; no argv, payload, TLS or SNI claim |
+| `exposed_listener` | Implemented, Verified | A LISTEN outside allowlist is classified by bind scope: `wildcard`, `specific`, `loopback` or `undecoded` | Off-box reachability is possible but was never probed; no accepted flow, payload or bind-to-process socket inode claim |
+| `possible_relay` | Implemented, Verified | Inbound FLOW/LISTEN and outbound CONNECT overlap for the same anchored identity and peer/port shape within 5 min | Co-occurrence only; no forwarded-packet proof; one socket can be shared by tasks, so attribution ambiguity is published with the finding |
+| `preparation_to_egress` | Implemented, Verified | A recent sensitive-file observation, persistence-shaped artifact or shell exec from the same anchored identity precedes a dial within 5 min | Temporal correlation only; no proof the observed file, artifact or command output was transmitted |
+| `attribution_gap` | Implemented, Verified | Missing start time, unreadable flow netns, undecodable endpoints, TTL expiry, cap eviction, pending-drop and suppressed-report counters are emitted rate-limited with the next finding | A quiet tracker is not full coverage; loss counters are observability degradation, not an attacker action |
+
+Identity rule: every cross-event join uses `pid + kernel starttime`. A record
+without a kernel start time increments `unresolved_identity_events` and is not
+joined; basename or comm reuse is never treated as an identity. Hard bounds are
+512 anchored actors, 32 connect attempts/actor, 16 accepts/actor, 8
+listeners/actor, 8 preparation markers/actor, 64 pending findings and 64
+per-actor cooldowns. Actor TTL is 15 min, lifecycle pairing window 30 s,
+discovery window 60 s, correlation window 5 min, normal cooldown 60 s and gap
+report cooldown 10 min. Expiry and capacity eviction increment counters carried
+in the next finding; no state is silently reset.
+
+The telemetry surface publishes `network_intel_dns_query_names`,
+`network_intel_tls_sni_and_certificates`, `network_intel_application_payloads`,
+`network_intel_encrypted_content`, `network_intel_per_flow_byte_counts` and
+`network_intel_full_linux_socket_coverage` as `unsupported` in both cap-less and
+live health views. No DNS query names, TLS SNI/certificates, application
+payloads, encrypted content, per-flow byte counts, full Linux socket coverage,
+socket close/duration, listener reachability, packet payload or external
+endpoint contact are claimed.
+
+Verification in this pass is source/unprivileged only: focused `network_intel`
+unit tests, detector wiring tests, telemetry honesty tests, `cargo fmt --check`
+and `cargo clippy --bin warden --tests` passed; the eBPF/C object and event ABI
+were not changed. Verifier acceptance, attach, controlled network events,
+relay/proxy simulation and soak are **NOT EXECUTED IN THIS PASS** on this host
+(`CapEff=0x0`). See
+`docs/security/WARDEN_DEEP_NETWORK_INTELLIGENCE_FINAL_REPORT.md` and
+`evidence/network_intelligence/` for exact commands, results and file hashes.

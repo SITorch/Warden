@@ -57,15 +57,14 @@ fn the_embedded_object_is_byte_for_byte_the_object_on_disk() {
     }
 
     // The disk object is the one that ships, so the program set is counted from it
-    // rather than only from the embedded copy. Thirty-two since this revision
-    // added two IPv6 datagram volume programs: 26 original + Phase 7's four
-    // optional cgroup egress programs (connect4/connect6/sendmsg4/sendmsg6) +
-    // udpv6_sendmsg/udpv6_recvmsg. The cgroup four are compiled in but not
-    // attached by default.
+    // rather than only from the embedded copy. Thirty-six: the 32 programs before
+    // the process-lifecycle/in-memory guards, plus fork, exit, mprotect, and the
+    // security_mmap_file kprobe. The four cgroup egress programs are compiled in
+    // but not attached by default.
     let obj = aya_obj::Object::parse(&disk).expect("parse the on-disk eBPF object");
     assert_eq!(
         obj.programs.len(),
-        32,
-        "the object on disk does not carry the 32 programs the capability matrix documents"
+        42,
+        "the object on disk does not carry the 42 programs the capability matrix documents"
     );
 }

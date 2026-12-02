@@ -18,13 +18,44 @@
 
 use std::io::{Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::config::Heartbeat;
 use crate::hmac::{hex, hmac_sha256};
+use crate::tls::{TlsContext, TlsStream};
+
+enum HbStream {
+    Plain(TcpStream),
+    Tls(TlsStream),
+}
+
+impl Read for HbStream {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self {
+            Self::Plain(s) => s.read(buf),
+            Self::Tls(s) => s.read(buf),
+        }
+    }
+}
+
+impl Write for HbStream {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        match self {
+            Self::Plain(s) => s.write(buf),
+            Self::Tls(s) => s.write(buf),
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        match self {
+            Self::Plain(s) => s.flush(),
+            Self::Tls(s) => s.flush(),
+        }
+    }
+}
 
 /// Spawn the heartbeat thread. Returns a handle whose `stop()` (or drop) ends
 /// the loop cleanly. Ok(None) when no heartbeat is configured.
@@ -36,6 +67,19 @@ pub fn spawn(cfg: Option<Heartbeat>, host: String) -> anyhow::Result<Option<Hear
     // Validate the URL once up front so a typo fails at startup, not silently
     // every interval forever.
     let target = Target::parse(&cfg.url)?;
+    let tls_ctx = match (
+        cfg.tls_ca_file.as_deref(),
+        cfg.tls_cert_file.as_deref(),
+        cfg.tls_key_file.as_deref(),
+    ) {
+        (Some(ca), Some(cert), Some(key)) => Some(TlsContext::new(ca, cert, key)?),
+        _ => None,
+    };
+    if cfg.url.starts_with("https://") && tls_ctx.is_none() {
+        anyhow::bail!(
+            "heartbeat.url is https:// but mTLS material is missing: set tls_ca_file, tls_cert_file and tls_key_file"
+        );
+    }
     if cfg.secret.is_none() {
         log::warn!(
             "heartbeat has no `secret` — beats are UNAUTHENTICATED and forgeable; \
@@ -72,7 +116,22 @@ pub fn spawn(cfg: Option<Heartbeat>, host: String) -> anyhow::Result<Option<Hear
                     }
                     Err(why) => log::debug!("heartbeat: beat sequence still not persisted: {why}"),
                 }
-                match beat(&target, &host, interval, cfg.secret.as_deref(), seq) {
+                let sni = cfg
+                    .tls_sni
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(&target.host);
+                let tls_pair = tls_ctx.as_ref().map(|ctx| (ctx, sni));
+                match beat_with_auth(
+                    &target,
+                    &host,
+                    interval,
+                    cfg.secret.as_deref(),
+                    cfg.api_key.as_deref(),
+                    tls_pair,
+                    cfg.allow_public_plaintext,
+                    seq,
+                ) {
                     Ok(()) => log::debug!("heartbeat ok → {} (seq={seq})", cfg.url),
                     Err(e) => log::warn!("heartbeat failed → {}: {e}", cfg.url),
                 }
@@ -122,20 +181,43 @@ struct Target {
 
 impl Target {
     fn parse(url: &str) -> anyhow::Result<Self> {
-        let rest = url
-            .strip_prefix("http://")
-            .ok_or_else(|| anyhow::anyhow!("heartbeat.url must start with http:// (got {url})"))?;
+        let (rest, default_port) = if let Some(r) = url.strip_prefix("https://") {
+            (r, 443u16)
+        } else if let Some(r) = url.strip_prefix("http://") {
+            (r, 80u16)
+        } else {
+            anyhow::bail!("heartbeat.url must start with http:// or https:// (got {url})");
+        };
         let (authority, path) = match rest.find('/') {
             Some(i) => (&rest[..i], &rest[i..]),
             None => (rest, "/"),
         };
-        let (host, port) = match authority.rsplit_once(':') {
-            Some((h, p)) => (
-                h.to_string(),
-                p.parse::<u16>()
-                    .map_err(|_| anyhow::anyhow!("bad port in heartbeat.url: {p}"))?,
-            ),
-            None => (authority.to_string(), 80),
+        let (host, port) = if let Some(after_open) = authority.strip_prefix('[') {
+            let close = after_open
+                .find(']')
+                .ok_or_else(|| anyhow::anyhow!("unclosed IPv6 bracket in heartbeat.url: {url}"))?;
+            let h = &after_open[..close];
+            let tail = &after_open[close + 1..];
+            let p = if tail.is_empty() {
+                default_port
+            } else if let Some(ps) = tail.strip_prefix(':') {
+                ps.parse::<u16>()
+                    .map_err(|_| anyhow::anyhow!("bad port in heartbeat.url: {ps}"))?
+            } else {
+                anyhow::bail!(
+                    "unexpected trailing text after IPv6 literal in heartbeat.url: {url}"
+                );
+            };
+            (h.to_string(), p)
+        } else {
+            match authority.rsplit_once(':') {
+                Some((h, p)) => (
+                    h.to_string(),
+                    p.parse::<u16>()
+                        .map_err(|_| anyhow::anyhow!("bad port in heartbeat.url: {p}"))?,
+                ),
+                None => (authority.to_string(), default_port),
+            }
         };
         if host.is_empty() {
             anyhow::bail!("empty host in heartbeat.url: {url}");
@@ -277,6 +359,7 @@ fn resolve_bounded(host: &str, port: u16, budget: Duration) -> anyhow::Result<So
 /// W2K-11: name resolution is bounded (see [`resolve_bounded`]) and whatever it
 /// spends comes out of the same interval budget, so a hung DNS server costs one
 /// late beat, not a silent dead-man's switch.
+#[cfg(test)]
 fn beat(
     t: &Target,
     host: &str,
@@ -284,16 +367,69 @@ fn beat(
     secret: Option<&str>,
     seq: u64,
 ) -> anyhow::Result<()> {
+    beat_with_auth(t, host, timeout, secret, None, None, false, seq)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn beat_with_auth(
+    t: &Target,
+    host: &str,
+    timeout: Duration,
+    secret: Option<&str>,
+    api_key: Option<&str>,
+    tls: Option<(&TlsContext, &str)>,
+    allow_public_plaintext: bool,
+    seq: u64,
+) -> anyhow::Result<()> {
+    // Reject control/whitespace/query-delimiter injection BEFORE any network I/O.
+    if t.path.bytes().any(|b| b <= 0x20 || b == 0x7f) || !t.path.starts_with('/') {
+        anyhow::bail!("heartbeat.url path contains unsafe control or whitespace bytes");
+    }
+    if t.host.bytes().any(|b| b <= 0x20 || b == 0x7f) {
+        anyhow::bail!("heartbeat.url host contains unsafe control or whitespace bytes");
+    }
+    if host.is_empty()
+        || host
+            .bytes()
+            .any(|b| b <= 0x20 || b == 0x7f || matches!(b, b'&' | b'#' | b'?' | b'/' | b'%'))
+    {
+        anyhow::bail!("heartbeat host label contains unsafe control or query characters");
+    }
+    let api_key_hdr = match api_key {
+        Some(k) if !k.is_empty() => {
+            if k.bytes().any(|b| b <= 0x20 || b == 0x7f) {
+                anyhow::bail!("heartbeat.api_key contains control or whitespace bytes");
+            }
+            format!("X-API-Key: {k}\r\n")
+        }
+        _ => String::new(),
+    };
+
     let started = Instant::now();
     let addr = resolve_bounded(&t.host, t.port, timeout.min(DNS_BUDGET_CAP))?;
+    // W2K-28 runtime gate: block DNS-rebinding downgrade to public cleartext HTTP.
+    if tls.is_none()
+        && crate::config::classify_ip(addr.ip()) == crate::config::UplinkTarget::Public
+        && !allow_public_plaintext
+    {
+        anyhow::bail!(
+            "heartbeat host {} resolved to public address {} over cleartext HTTP; refusing to send",
+            t.host,
+            addr.ip()
+        );
+    }
     // Connect + write + read share what the lookup left, with a small floor so a
     // lookup that used the whole budget still yields a diagnosable connect error.
     let io_timeout = timeout
         .saturating_sub(started.elapsed())
         .max(Duration::from_millis(100));
-    let mut stream = TcpStream::connect_timeout(&addr, io_timeout)?;
-    stream.set_read_timeout(Some(io_timeout))?;
-    stream.set_write_timeout(Some(io_timeout))?;
+    let tcp = TcpStream::connect_timeout(&addr, io_timeout)?;
+    tcp.set_read_timeout(Some(io_timeout))?;
+    tcp.set_write_timeout(Some(io_timeout))?;
+    let mut stream = match tls {
+        Some((ctx, sni)) => HbStream::Tls(ctx.connect(tcp, sni)?),
+        None => HbStream::Plain(tcp),
+    };
 
     let ts = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -315,14 +451,20 @@ fn beat(
     } else {
         format!("&mac={mac}")
     };
+    let host_hdr = if t.host.contains(':') {
+        format!("[{}]", t.host)
+    } else {
+        t.host.clone()
+    };
     let req = format!(
         "GET {path}{sep}host={host}&seq={seq}&ts={ts}{macq} HTTP/1.1\r\n\
-         Host: {h}\r\n\
-         User-Agent: warden-heartbeat\r\n\
+         Host: {host_hdr}\r\n\
+         User-Agent: warden/{ver}\r\n\
+         {api_key_hdr}\
          Connection: close\r\n\
          \r\n",
         path = t.path,
-        h = t.host,
+        ver = env!("CARGO_PKG_VERSION"),
     );
     stream.write_all(req.as_bytes())?;
     stream.flush()?;
@@ -354,10 +496,19 @@ fn beat(
 /// Read the persisted monotonic beat sequence (0 if absent/unreadable). Best-
 /// effort: a missing file just starts the sequence fresh.
 fn read_seq(path: &str) -> u64 {
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|s| s.trim().parse::<u64>().ok())
-        .unwrap_or(0)
+    use std::os::unix::fs::OpenOptionsExt;
+    let Ok(f) = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
+        .open(path)
+    else {
+        return 0;
+    };
+    let mut buf = String::new();
+    if f.take(64).read_to_string(&mut buf).is_err() {
+        return 0;
+    }
+    buf.trim().parse::<u64>().unwrap_or(0)
 }
 
 /// Persist the beat sequence 0600 (atomic rename) so it keeps climbing across
@@ -381,12 +532,14 @@ fn persist_seq(path: &str, seq: u64) -> Result<(), String> {
         .map(|p| p.to_path_buf())
         .unwrap_or_else(|| std::path::PathBuf::from("."));
     std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-    let tmp = dir.join(format!(".hb_seq.{}", std::process::id()));
+    static SEQ_NONCE: AtomicU64 = AtomicU64::new(1);
+    let nonce = SEQ_NONCE.fetch_add(1, Ordering::Relaxed);
+    let tmp = dir.join(format!(".hb_seq.{}.{nonce}", std::process::id()));
     let mut f = std::fs::OpenOptions::new()
-        .create(true)
+        .create_new(true)
         .write(true)
-        .truncate(true)
         .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
         .open(&tmp)
         .map_err(|e| format!("cannot open {}: {e}", tmp.display()))?;
     if let Err(e) = f.write_all(seq.to_string().as_bytes()) {
