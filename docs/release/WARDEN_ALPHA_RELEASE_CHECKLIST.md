@@ -1,9 +1,10 @@
 # WARDEN — Public Alpha Release Checklist
 
 > **2026-12-02 status update — `v0.1.0-beta.2`.** The public repository exists,
-> PVR is enabled (API-verified), and the hardened 42-program tree is proposed
-> through `release/v0.1.0-beta.2`. Hosted PR CI, PVR notification confirmation,
-> and one harmless end-to-end report are still outstanding before a tag.
+> PVR is enabled (API-verified), and the hardened 42-program tree was merged
+> into `main` as `f5f4af2` through PR #33 (12/12 checks passing). PVR
+> notification confirmation and one harmless end-to-end report are still
+> outstanding before a tag.
 
 ## B. Beta.2 candidate (2026-12-02)
 
@@ -14,7 +15,8 @@
 - [x] `cargo fmt`, `cargo clippy -D warnings`, and `cargo test --locked` green
       on the integrated private tree (985 passed, 0 failed, 2 ignored).
 - [x] Version, lockfile, CHANGELOG, SBOM identity, and README inventory updated.
-- [ ] Pull-request CI green on the public repository.
+- [x] Pull-request CI green on the public repository (PR #33, 12/12 checks;
+      post-merge `main` CI also green).
 - [ ] PVR notification receipt confirmed by a maintainer.
 - [ ] One harmless end-to-end PVR report completed.
 - [ ] Tag and GitHub Release created only after the three checks above.

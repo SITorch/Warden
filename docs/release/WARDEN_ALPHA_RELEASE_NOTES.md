@@ -4,9 +4,9 @@ These notes describe the `v0.1.0-beta.2` source candidate: an **experimental,
 observe-first** Linux host sensor with optional, off-by-default enforcement. It
 is **not production-qualified**. The `SITorch/Warden` repository is public, but
 this document does **not** claim that a GitHub Release or version tag has been
-published. The candidate is proposed through the `release/v0.1.0-beta.2` pull
-request; a tag and GitHub Release are created only after the checks in the
-status table below pass.
+published. The candidate was merged into public `main` as `f5f4af2` through PR
+#33; a tag and GitHub Release are created only after the checks in the status
+table below pass.
 
 ## Status
 
@@ -16,7 +16,7 @@ status table below pass.
 | GitHub Private Vulnerability Reporting | Enabled (API-verified 2026-12-02) |
 | PVR notification receipt confirmed | `NOT_TESTED` |
 | One harmless end-to-end PVR report | `NOT_TESTED` |
-| Pull-request CI for this candidate | Pending |
+| Pull-request CI for this candidate | PASS (12/12 checks; post-merge `main` CI also PASS) |
 | Tag / GitHub Release | Not created |
 | Production qualification | Not achieved |
 
@@ -80,8 +80,8 @@ disposable VMs with verified recovery. `77` is `SKIP`, never a pass.
 - Repository publication: `PUBLIC` — `https://github.com/SITorch/Warden`.
 - GitHub Release / version tag: not created; do not infer one from repository
   visibility.
-- Public release: source publication in progress through a pull request; no tag
-  or Release exists.
+- Public release: source published on `main` (`f5f4af2`); no tag or Release
+  exists.
 - Production: `NOT QUALIFIED`.
 - Representative armed VM proofs exist for one Debian 13 kernel (one
   pre-opened-fd LSM case, armed egress TCP4/UDP4/TCP6 denial with a non-match

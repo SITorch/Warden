@@ -3,10 +3,10 @@
 > **2026-12-02 status update — `v0.1.0-beta.2` release candidate.** This record
 > predates the public repository. Since then: `SITorch/Warden` is public; GitHub
 > Private Vulnerability Reporting is enabled (API-verified); public `main` CI is
-> green; and the hardened 42-program tree is proposed through the
-> `release/v0.1.0-beta.2` pull request. A **tagged** release remains gated on
-> the pull request's CI and on the two `NOT_TESTED` PVR checks (notification
-> receipt and one harmless end-to-end report). The historic `RELEASE_BLOCKED`
+> green; and the hardened 42-program tree was merged into `main` as `f5f4af2`
+> through PR #33 with 12/12 checks passing. A **tagged** release remains gated
+> on the two `NOT_TESTED` PVR checks (notification receipt and one harmless
+> end-to-end report). The historic `RELEASE_BLOCKED`
 > verdict below describes the 2026-11-24 Alpha candidate, not this source
 > publication.
 
