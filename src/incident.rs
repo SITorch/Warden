@@ -55,8 +55,10 @@ pub struct IncidentLink {
 pub struct IncidentCorrelator {
     next_id: u64,
     incidents: HashMap<String, IncidentRecord>,
-    /// Maps any participating `pid -> incident_id` for O(1) lineage join.
-    pid_to_incident: HashMap<u32, String>,
+    /// Maps any participating `(pid, starttime)` -> `incident_id` for PID-reuse-safe lineage join.
+    pid_to_incident: HashMap<(u32, Option<u64>), String>,
+    /// Secondary index `pid -> latest (pid, starttime)` key for ancestor lookups that only carry PID.
+    latest_pid_key: HashMap<u32, (u32, Option<u64>)>,
 }
 
 impl IncidentCorrelator {
@@ -85,14 +87,33 @@ impl IncidentCorrelator {
             .and_then(|v| v.as_str())
             .unwrap_or("");
 
-        // Look up existing active incident via current PID or any multi-hop ancestor.
-        let mut existing_id: Option<String> =
-            self.pid_to_incident.get(&finding.process.pid).cloned();
+        // Look up existing active incident via current (pid, starttime) or any multi-hop ancestor.
+        let proc_key = (finding.process.pid, finding.process.starttime);
+        let mut existing_id: Option<String> = self
+            .pid_to_incident
+            .get(&proc_key)
+            .or_else(|| {
+                if finding.process.starttime.is_none() {
+                    self.latest_pid_key
+                        .get(&finding.process.pid)
+                        .and_then(|k| self.pid_to_incident.get(k))
+                } else {
+                    None
+                }
+            })
+            .cloned();
         if existing_id.is_none() {
             for &anc in ancestor_pids {
-                if let Some(id) = self.pid_to_incident.get(&anc) {
-                    existing_id = Some(id.clone());
-                    break;
+                if let Some(anc_key) = self.latest_pid_key.get(&anc) {
+                    if let (Some(anc_st), Some(child_st)) = (anc_key.1, finding.process.starttime) {
+                        if anc_st > child_st {
+                            continue;
+                        }
+                    }
+                    if let Some(id) = self.pid_to_incident.get(anc_key) {
+                        existing_id = Some(id.clone());
+                        break;
+                    }
                 }
             }
         }
@@ -139,21 +160,27 @@ impl IncidentCorrelator {
             }
         };
 
-        // Link current PID and all ancestors to this incident ID.
+        // Link current `(pid, starttime)` and ancestors to this incident ID.
         if finding.process.pid > 1 {
-            self.pid_to_incident
-                .insert(finding.process.pid, inc_id.clone());
+            self.pid_to_incident.insert(proc_key, inc_id.clone());
+            self.latest_pid_key.insert(finding.process.pid, proc_key);
         }
         for &anc in ancestor_pids {
             if anc > 1 {
-                self.pid_to_incident.insert(anc, inc_id.clone());
+                let anc_key = self
+                    .latest_pid_key
+                    .get(&anc)
+                    .copied()
+                    .unwrap_or((anc, None));
+                self.pid_to_incident.insert(anc_key, inc_id.clone());
+                self.latest_pid_key.entry(anc).or_insert(anc_key);
             }
         }
 
         let playbook_code = select_playbook_code(finding.event_type, &reason);
         let finding_count = if let Some(inc) = self.incidents.get_mut(&inc_id) {
             inc.finding_count = inc.finding_count.saturating_add(1);
-            inc.last_seen_ns = ts_ns;
+            inc.last_seen_ns = inc.last_seen_ns.max(ts_ns);
             if finding.severity > inc.peak_severity {
                 inc.peak_severity = finding.severity;
             }
@@ -204,21 +231,43 @@ impl IncidentCorrelator {
         }
         let live = &self.incidents;
         self.pid_to_incident.retain(|_, id| live.contains_key(id));
+        let pid_map = &self.pid_to_incident;
+        self.latest_pid_key
+            .retain(|_, key| pid_map.contains_key(key));
     }
 }
 
 fn select_playbook_code(kind: FindingType, reason: &str) -> &'static str {
-    if reason.contains("ransom") || reason.contains("recovery") {
+    if reason.contains("ransom")
+        || reason.contains("recovery")
+        || reason.contains("shadow_copy")
+        || reason.contains("backup_destroy")
+        || reason.contains("boot_config")
+        || reason.contains("mass_encryption")
+        || reason.contains("wipe_or_shred")
+    {
         "PB-RANSOMWARE-CONTAIN"
-    } else if matches!(kind, FindingType::C2Beaconing) || reason.contains("c2") {
+    } else if matches!(kind, FindingType::C2Beaconing)
+        || reason.contains("c2")
+        || reason.contains("beacon")
+    {
         "PB-C2-QUARANTINE"
-    } else if matches!(kind, FindingType::BpfLoad | FindingType::ModuleLoad) {
+    } else if matches!(kind, FindingType::BpfLoad | FindingType::ModuleLoad)
+        || reason.contains("rootkit")
+        || reason.contains("kernel_threat")
+    {
         "PB-KERNEL-ROOTKIT-ISOLATE"
     } else if matches!(kind, FindingType::MountEscape) || reason.contains("container") {
         "PB-CONTAINER-EVICT"
     } else if reason.contains("webshell") || reason.contains("web_proxy") {
         "PB-WEB-SHELL-ERADICATE"
-    } else if reason.contains("ai_agent") || reason.contains("k8s_") {
+    } else if reason.contains("ai_agent")
+        || reason.contains("k8s_")
+        || reason.contains("imds")
+        || reason.contains("cloud_")
+        || reason.contains("mcp_")
+        || reason.contains("llm_")
+    {
         "PB-CLOUD-CRED-ROTATE"
     } else {
         "PB-STANDARD-TRIAGE"

@@ -9,7 +9,7 @@
 
 use std::collections::{HashMap, VecDeque};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::detect::{Finding, FindingType, Severity};
 
@@ -113,7 +113,7 @@ impl AlertBudgetController {
         }
 
         let kw = self.keys.entry(bucket_key).or_default();
-        kw.last_seen_ns = now_ns;
+        kw.last_seen_ns = kw.last_seen_ns.max(now_ns);
         while let Some(&front) = kw.timestamps_ns.front() {
             if now_ns.saturating_sub(front) > BUDGET_WINDOW_NS {
                 kw.timestamps_ns.pop_front();
@@ -163,16 +163,21 @@ impl AlertBudgetController {
 
 /// One auditable, optionally time-bounded suppression exception for enterprise
 /// workloads (e.g., Prometheus, Datadog, Velero, CI runners).
-#[allow(dead_code)]
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct ExceptionRule {
     pub id: String,
+    #[serde(default)]
     pub exe_prefix: Option<String>,
+    #[serde(default)]
     pub cgroup_contains: Option<String>,
+    #[serde(default)]
     pub comm: Option<String>,
+    #[serde(default)]
     pub reason: Option<String>,
     /// Unix epoch seconds after which this exception automatically expires.
     /// `None` means permanent allowlist rule.
+    #[serde(default)]
     pub expires_epoch_secs: Option<u64>,
 }
 
@@ -184,8 +189,21 @@ pub struct ExceptionEngine {
 }
 
 impl ExceptionEngine {
+    #[allow(dead_code)]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn from_rules(rules: Vec<ExceptionRule>) -> Self {
+        Self {
+            rules,
+            suppressed_total: 0,
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn replace_rules(&mut self, rules: Vec<ExceptionRule>) {
+        self.rules = rules;
     }
 
     #[allow(dead_code)]

@@ -1148,7 +1148,7 @@ fn warden_scoped(raw: &BpfSnapshot) -> BpfSnapshot {
 /// compatibility check; it deliberately carries synthetic ordinals, and those
 /// ordinals are NEVER compared to kernel map ids. Attribution lives in
 /// [`MapIdentitySnapshot`], captured from the agent's own map fds.
-fn expected_map_shapes() -> (BTreeMap<String, MapShape>, bool) {
+fn expected_map_shapes(ring_bytes_override: Option<u32>) -> (BTreeMap<String, MapShape>, bool) {
     let Ok(obj) = aya_obj::Object::parse(WARDEN_OBJ) else {
         return (BTreeMap::new(), true);
     };
@@ -1156,13 +1156,19 @@ fn expected_map_shapes() -> (BTreeMap<String, MapShape>, bool) {
         .maps
         .iter()
         .map(|(name, map)| {
+            let kname = kernel_bpf_obj_name(name);
+            let max_entries = if kname == "events" {
+                ring_bytes_override.unwrap_or_else(|| map.max_entries())
+            } else {
+                map.max_entries()
+            };
             (
-                kernel_bpf_obj_name(name),
+                kname,
                 MapShape {
                     map_type: Some(map.map_type()),
                     key_size: map.key_size(),
                     value_size: map.value_size(),
-                    max_entries: map.max_entries(),
+                    max_entries,
                     flags: map.map_flags(),
                 },
             )
@@ -1171,9 +1177,12 @@ fn expected_map_shapes() -> (BTreeMap<String, MapShape>, bool) {
     (maps, false)
 }
 
-fn capture_expected_bpf(map_identity: MapIdentitySnapshot) -> BpfSnapshot {
+fn capture_expected_bpf(
+    map_identity: MapIdentitySnapshot,
+    ring_bytes_override: Option<u32>,
+) -> BpfSnapshot {
     let mut out = warden_scoped(&KernelBpfInspection.snapshot());
-    let (shapes, failed) = expected_map_shapes();
+    let (shapes, failed) = expected_map_shapes(ring_bytes_override);
     out.maps = shapes
         .into_iter()
         .enumerate()
@@ -1703,6 +1712,35 @@ impl Loaded {
             .set_max_entries("events", ring_bytes)
             .load(WARDEN_OBJ)?;
 
+        // Seed `runtime_cfg` emit gates to fail-open (`1`) BEFORE attaching any
+        // eBPF program so kernel-zeroed array slots never silently mute sensors
+        // during the startup window between attach and policy application.
+        // Enforcement gates (`CFG_ENFORCE_ARM`, `CFG_EGRESS_ARM`) and
+        // `CFG_NET_VOLUME_EMIT` stay `0` (safe-by-default).
+        {
+            let cfg_map = ebpf
+                .map_mut("runtime_cfg")
+                .ok_or_else(|| anyhow::anyhow!("map runtime_cfg missing"))?;
+            let mut runtime_cfg_seed: Array<&mut MapData, u32> = Array::try_from(cfg_map)?;
+            for slot in [
+                CFG_EXEC_EMIT,
+                CFG_CONNECT_EMIT,
+                CFG_MODULE_EMIT,
+                CFG_FILE_EMIT,
+                CFG_SERVICE_EMIT,
+                CFG_LISTEN_EMIT,
+                CFG_BPF_EMIT,
+                CFG_MOUNT_EMIT,
+                CFG_ACCESS_EMIT,
+                CFG_CONNECT_RESULT_EMIT,
+                CFG_FLOW_EMIT,
+                CFG_CRED_STATE_EMIT,
+                CFG_CRED_ATTEMPT_EMIT,
+            ] {
+                runtime_cfg_seed.set(slot, 1u32, 0)?;
+            }
+        }
+
         // 1. exec tripwire — tracepoint sched:sched_process_exec.
         {
             let prog: &mut TracePoint = ebpf
@@ -1876,7 +1914,8 @@ impl Loaded {
                 "net_volume: BTF ABI preflight matched all six fexit prototypes on this kernel"
             );
         }
-        match Btf::from_sys_fs() {
+        let cached_sys_btf = Btf::from_sys_fs();
+        match &cached_sys_btf {
             Ok(btf) => {
                 for hook in net_vol::VolumeHook::ALL {
                     if let Some(reason) = volume_hooks.abi_reason(hook) {
@@ -1887,7 +1926,7 @@ impl Loaded {
                         );
                         continue;
                     }
-                    match Self::attach_one_fexit(&mut ebpf, hook, &btf) {
+                    match Self::attach_one_fexit(&mut ebpf, hook, btf) {
                         Ok(()) => volume_hooks.attach(hook),
                         Err(e) => log::warn!(
                             "net_volume: {} could not attach to fexit/{} ({e}); {} will stay \
@@ -2076,13 +2115,13 @@ impl Loaded {
         // `lsm_attached` records which world we're in; main.rs surfaces it and
         // `sync_guarded_inodes` refuses to pretend it's guarding when it isn't.
         let mut lsm_hooks = LsmCoverage::new();
-        let lsm_attached = match Btf::from_sys_fs() {
+        let lsm_attached = match &cached_sys_btf {
             Ok(btf) => {
                 let mut attached_links: Vec<(&'static str, LsmLinkId)> = Vec::new();
                 let mut failure: Option<String> = None;
                 for (prog_name, hook) in LSM_PROGRAMS {
                     lsm_hooks.set(prog_name, LsmHookState::Attaching);
-                    match Self::attach_one_lsm(&mut ebpf, prog_name, hook, &btf) {
+                    match Self::attach_one_lsm(&mut ebpf, prog_name, hook, btf) {
                         Ok(link) => {
                             lsm_hooks.set(prog_name, LsmHookState::Attached);
                             attached_links.push((prog_name, link));
@@ -2292,7 +2331,10 @@ impl Loaded {
             egress_policy,
             egress_stats,
             ring_capacity_bytes,
-            expected_bpf: capture_expected_bpf(map_identity),
+            expected_bpf: capture_expected_bpf(
+                map_identity,
+                Some(ring_capacity_bytes.unwrap_or(ring_bytes)),
+            ),
             _ebpf: ebpf,
         })
     }
@@ -2428,6 +2470,16 @@ impl Loaded {
     /// quarantine enforcement ONLY when egress is both enabled and armed.
     pub fn armed_egress_policy_map(&mut self) -> Option<&mut dyn crate::egress::EgressPolicyMap> {
         if self.egress_runtime.enabled && self.egress_runtime.armed {
+            Some(&mut self.egress_policy)
+        } else {
+            None
+        }
+    }
+
+    /// Borrow the live kernel `egress_policy` BPF map whenever egress is enabled,
+    /// even when disarmed, so expired quarantine TTL entries can always be cleaned.
+    pub fn egress_policy_map(&mut self) -> Option<&mut dyn crate::egress::EgressPolicyMap> {
+        if self.egress_runtime.enabled {
             Some(&mut self.egress_policy)
         } else {
             None
@@ -2771,17 +2823,28 @@ impl Loaded {
             );
         }
 
-        // Insert/overwrite every wanted entry. Overwrite is intentional: it makes a
-        // policy change to an already-guarded inode land without a remove/re-add.
+        // Insert/overwrite every wanted entry, bounded by the 4096-slot kernel map
+        // capacity so a large config never crashes the daemon with E2BIG.
+        const GUARDED_INODES_MAX: usize = 4096;
+        let mut capacity_overflow = 0usize;
         for ((dev, ino), policy) in want {
-            map.insert(
-                InodeKey {
-                    dev: *dev,
-                    ino: *ino,
-                },
-                *policy,
-                0,
-            )?;
+            let key = InodeKey {
+                dev: *dev,
+                ino: *ino,
+            };
+            if let Err(e) = map.insert(key, *policy, 0) {
+                if want.len() > GUARDED_INODES_MAX || format!("{e}").contains("E2BIG") {
+                    capacity_overflow += 1;
+                    continue;
+                }
+                return Err(e.into());
+            }
+        }
+        if capacity_overflow > 0 {
+            log::error!(
+                "enforce: guarded_inodes map (capacity {GUARDED_INODES_MAX}) could not admit \
+                 {capacity_overflow} inode(s); coverage is INCOMPLETE"
+            );
         }
         // PRQ-01: report what the kernel actually holds, not `want.len()`, so a
         // failed insert/remove can never be described as a successful reconcile.
@@ -2803,11 +2866,26 @@ impl Loaded {
             let _ = self.protected_pids.remove(pid);
         }
 
-        // Add new.
+        // Add new, bounded cleanly by the 1024-slot kernel map so a fork storm
+        // inside a protected cgroup degrades loudly instead of crashing the agent.
+        const PROTECTED_PIDS_MAX: usize = 1024;
         let mut added = 0usize;
+        let mut overflow = 0usize;
         for pid in want.difference(&have) {
-            self.protected_pids.insert(*pid, 1u8, 0)?;
+            if let Err(e) = self.protected_pids.insert(*pid, 1u8, 0) {
+                if want.len() > PROTECTED_PIDS_MAX || format!("{e}").contains("E2BIG") {
+                    overflow += 1;
+                    continue;
+                }
+                return Err(e.into());
+            }
             added += 1;
+        }
+        if overflow > 0 {
+            log::error!(
+                "protect: protected_pids map (capacity {PROTECTED_PIDS_MAX}) dropped {overflow} \
+                 PID(s) under cgroup fork pressure; protection is INCOMPLETE"
+            );
         }
         Ok(added)
     }

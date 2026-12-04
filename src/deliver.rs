@@ -454,11 +454,15 @@ impl Spool {
 
         let mut line = rec.body;
         line.push(b'\n');
-        self.file.write_all(&line).map_err(SpoolError::Io)?;
-        // fsync per record. The failure this spool exists for is the host dying
-        // or rebooting in the middle of a Sentinel outage, and bytes still in a
-        // page cache are exactly the data that was promised to be kept.
-        self.file.sync_data().map_err(SpoolError::Io)?;
+        if let Err(e) = self
+            .file
+            .write_all(&line)
+            .and_then(|()| self.file.sync_data())
+        {
+            // Roll back any torn partial write so the JSONL spool never gets a truncated line.
+            let _ = self.file.set_len(self.file_bytes);
+            return Err(SpoolError::Io(e));
+        }
         self.file_bytes += need;
 
         line.pop();
@@ -647,9 +651,15 @@ impl Quarantine {
         if self.bytes + need > QUARANTINE_MAX_BYTES {
             return Ok(false);
         }
-        self.file.write_all(line.as_bytes())?;
-        self.file.write_all(b"\n")?;
-        self.file.sync_data()?;
+        if let Err(e) = self
+            .file
+            .write_all(line.as_bytes())
+            .and_then(|()| self.file.write_all(b"\n"))
+            .and_then(|()| self.file.sync_data())
+        {
+            let _ = self.file.set_len(self.bytes);
+            return Err(e);
+        }
         self.bytes += need;
         Ok(true)
     }
@@ -962,16 +972,41 @@ pub fn replay_quarantine(
         .file_name()
         .and_then(|n| n.to_str())
         .ok_or_else(|| anyhow!("quarantine path has no UTF-8 final component"))?;
-    let archived = format!("{source_name}.replayed.{}", now_secs());
-    crate::secure_fs::rename_no_replace_in_dir(&qdir, source_name, &archived).with_context(
-        || {
+    let base_ts = now_secs();
+    let mut archived = format!("{source_name}.replayed.{base_ts}");
+    let mut rename_err = None;
+    for attempt in 0..8u32 {
+        let candidate = if attempt == 0 {
+            archived.clone()
+        } else {
+            format!("{source_name}.replayed.{base_ts}.{attempt}")
+        };
+        match crate::secure_fs::rename_no_replace_in_dir(&qdir, source_name, &candidate) {
+            Ok(()) => {
+                archived = candidate;
+                rename_err = None;
+                break;
+            }
+            Err(e) if e.to_string().contains("Exists") || e.to_string().contains("EEXIST") => {
+                rename_err = Some(e);
+                continue;
+            }
+            Err(e) => {
+                rename_err = Some(e);
+                break;
+            }
+        }
+    }
+    let _ = &archived;
+    if let Some(e) = rename_err {
+        return Err(e).with_context(|| {
             format!(
                 "replay queued {replayed} finding(s) but the archive rename failed; the source is \
              preserved, so a retry may submit those rows again (stable event IDs make that \
              at-least-once, not exactly-once)"
             )
-        },
-    )?;
+        });
+    }
     crate::secure_fs::sync_directory(&qdir).with_context(|| {
         format!(
             "archive rename of {source_name} published but directory sync failed; \
@@ -1257,9 +1292,15 @@ fn next_event_id(host: &str) -> String {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default();
-    let host: String = host.chars().take(MAX_HOST_IN_ID).collect();
+    let mut host_prefix = String::new();
+    for ch in host.chars() {
+        if ch.is_control() || host_prefix.len() + ch.len_utf8() > MAX_HOST_IN_ID {
+            break;
+        }
+        host_prefix.push(ch);
+    }
     format!(
-        "{host}:{}:{:x}.{:x}.{:x}",
+        "{host_prefix}:{}:{:x}.{:x}.{:x}",
         std::process::id(),
         now.as_secs(),
         now.subsec_nanos(),

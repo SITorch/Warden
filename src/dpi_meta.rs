@@ -510,7 +510,7 @@ pub fn parse_dns_message(buf: &[u8]) -> Option<DnsMessageMeta> {
     let is_response = (flags & 0x8000) != 0;
     let rcode = (flags & 0x000f) as u8;
     let qdcount = u16::from_be_bytes([buf[4], buf[5]]);
-    if qdcount == 0 {
+    if qdcount == 0 || qdcount > 8 {
         return None;
     }
 
@@ -536,7 +536,7 @@ pub fn parse_dns_message(buf: &[u8]) -> Option<DnsMessageMeta> {
                 jumped = true;
             }
             jumps += 1;
-            if jumps > 16 || offset >= buf.len() {
+            if jumps > 16 || offset < 12 || offset >= buf.len() {
                 return None;
             }
             pos = offset;
@@ -548,6 +548,9 @@ pub fn parse_dns_message(buf: &[u8]) -> Option<DnsMessageMeta> {
         let start = pos + 1;
         let end = start.checked_add(len as usize)?;
         let label_bytes = buf.get(start..end)?;
+        if !label_bytes.iter().all(|&b| (0x21..=0x7e).contains(&b)) {
+            return None;
+        }
         labels.push(String::from_utf8_lossy(label_bytes).to_ascii_lowercase());
         pos = end;
         if labels.len() > 128 {
@@ -555,6 +558,9 @@ pub fn parse_dns_message(buf: &[u8]) -> Option<DnsMessageMeta> {
         }
     }
 
+    if labels.is_empty() || next_after_name.checked_add(4)? > buf.len() {
+        return None;
+    }
     let qtype = u16::from_be_bytes([*buf.get(next_after_name)?, *buf.get(next_after_name + 1)?]);
     Some(DnsMessageMeta {
         tx_id,
@@ -616,26 +622,27 @@ pub fn analyze_dns_domain(domain: &str) -> Option<DnsThreatSignal> {
     if labels.len() >= 2 {
         let sld = labels[labels.len() - 2];
         if sld.len() >= 12 {
-            let ent = shannon_entropy(sld);
             let alpha: Vec<u8> = sld.bytes().filter(|b| b.is_ascii_alphabetic()).collect();
-            let vowels = alpha
-                .iter()
-                .filter(|b| matches!(b, b'a' | b'e' | b'i' | b'o' | b'u'))
-                .count();
-            let consonant_ratio = if alpha.is_empty() {
-                1.0
-            } else {
-                (alpha.len() - vowels) as f64 / alpha.len() as f64
-            };
-            if ent >= 3.55 && consonant_ratio >= 0.72 {
-                return Some(DnsThreatSignal {
-                    kind: "dga_algorithmic_domain",
-                    mitre_technique: "T1568.002",
-                    domain: clean,
-                    shannon_entropy: ent,
-                    max_label_len,
-                    summary: "high-entropy consonant-heavy second-level domain indicative of DGA",
-                });
+            // Skip numeric-only / UUID / CDN-shard SLDs so digit-heavy labels do
+            // not synthesize a 1.0 consonant ratio.
+            if alpha.len() >= 4 {
+                let ent = shannon_entropy(sld);
+                let vowels = alpha
+                    .iter()
+                    .filter(|b| matches!(b, b'a' | b'e' | b'i' | b'o' | b'u'))
+                    .count();
+                let consonant_ratio = (alpha.len() - vowels) as f64 / alpha.len() as f64;
+                if ent >= 3.55 && consonant_ratio >= 0.72 {
+                    return Some(DnsThreatSignal {
+                        kind: "dga_algorithmic_domain",
+                        mitre_technique: "T1568.002",
+                        domain: clean,
+                        shannon_entropy: ent,
+                        max_label_len,
+                        summary:
+                            "high-entropy consonant-heavy second-level domain indicative of DGA",
+                    });
+                }
             }
         }
     }
@@ -694,23 +701,38 @@ fn looks_like_domain(s: &str) -> bool {
 
 fn base_domain_of(qname: &str) -> Option<String> {
     let parts: Vec<&str> = qname.trim_end_matches('.').split('.').collect();
-    if parts.len() >= 2 {
+    if parts.len() < 2 {
+        return None;
+    }
+    let len = parts.len();
+    if len >= 3
+        && matches!(
+            (parts[len - 2], parts[len - 1]),
+            (
+                "co" | "com" | "org" | "net" | "gov" | "ac" | "edu",
+                "uk" | "au" | "jp" | "br" | "in" | "za" | "nz" | "kr" | "cn" | "tw"
+            )
+        )
+    {
         Some(format!(
-            "{}.{}",
-            parts[parts.len() - 2],
-            parts[parts.len() - 1]
+            "{}.{}.{}",
+            parts[len - 3],
+            parts[len - 2],
+            parts[len - 1]
         ))
     } else {
-        None
+        Some(format!("{}.{}", parts[len - 2], parts[len - 1]))
     }
 }
 
-// ── Stateful DPI Intelligence Engine (DNS + TLS Drift + Domain↔IP↔Process) ──
+const DPI_ALERT_COOLDOWN_NS: u64 = 30_000_000_000;
 
 #[derive(Debug, Clone)]
 struct DnsActorWindow {
     queries: VecDeque<(u64, String, u8, u16)>, // (ts_ns, qname, rcode, qtype)
     last_seen_ns: u64,
+    last_nxdomain_alert_ns: u64,
+    last_tunnel_alert_ns: u64,
 }
 
 #[derive(Debug, Default)]
@@ -719,6 +741,7 @@ struct ServiceTlsProfile {
     known_ja4s: HashSet<String>,
     known_alpns: HashSet<String>,
     last_seen_ns: u64,
+    last_drift_alert_ns: u64,
 }
 
 /// Correlated Domain/TLS context linked to a `(pid, starttime, dest_ip)` connection.
@@ -909,7 +932,9 @@ impl DpiIntelligenceEngine {
 
         // 2. Try RFC 1035 DNS message
         if let Some(dns_meta) = parse_dns_message(&p.payload) {
-            self.record_actor_domain(p.pid, dns_meta.qname.clone(), p.ts_ns);
+            if dns_meta.rcode == 0 {
+                self.record_actor_domain(p.pid, dns_meta.qname.clone(), p.ts_ns);
+            }
             return self.record_dns_query(
                 p.pid,
                 p.starttime,
@@ -962,8 +987,10 @@ impl DpiIntelligenceEngine {
             .or_insert_with(|| DnsActorWindow {
                 queries: VecDeque::new(),
                 last_seen_ns: ts_ns,
+                last_nxdomain_alert_ns: 0,
+                last_tunnel_alert_ns: 0,
             });
-        win.last_seen_ns = ts_ns;
+        win.last_seen_ns = win.last_seen_ns.max(ts_ns);
         if ts_ns > 0 {
             while let Some(front) = win.queries.front() {
                 if front.0 > 0 && ts_ns.saturating_sub(front.0) > DNS_WINDOW_NS {
@@ -986,7 +1013,11 @@ impl DpiIntelligenceEngine {
             .filter(|(_, _, rc, _)| *rc == 3)
             .map(|(_, d, _, _)| d.as_str())
             .collect();
-        if nx_domains.len() >= 8 {
+        let nx_cd_ok = win.last_nxdomain_alert_ns == 0
+            || ts_ns == 0
+            || ts_ns.saturating_sub(win.last_nxdomain_alert_ns) >= DPI_ALERT_COOLDOWN_NS;
+        if nx_domains.len() >= 8 && nx_cd_ok {
+            win.last_nxdomain_alert_ns = ts_ns;
             return Some(DpiIntelAlert {
                 kind: "dga_nxdomain_burst",
                 mitre_technique: "T1568.002",
@@ -1008,7 +1039,11 @@ impl DpiIntelligenceEngine {
                 .filter(|(_, d, _, _)| d.ends_with(&base) && d.len() > base.len() + 1)
                 .map(|(_, d, _, _)| d.as_str())
                 .collect();
-            if unique_subs.len() >= 12 {
+            let tun_cd_ok = win.last_tunnel_alert_ns == 0
+                || ts_ns == 0
+                || ts_ns.saturating_sub(win.last_tunnel_alert_ns) >= DPI_ALERT_COOLDOWN_NS;
+            if unique_subs.len() >= 12 && tun_cd_ok {
+                win.last_tunnel_alert_ns = ts_ns;
                 return Some(DpiIntelAlert {
                     kind: "dns_tunneling_subdomain_cardinality",
                     mitre_technique: "T1071.004",
@@ -1053,7 +1088,7 @@ impl DpiIntelligenceEngine {
             .tls_profiles
             .entry(service_key.to_string())
             .or_default();
-        prof.last_seen_ns = ts_ns;
+        prof.last_seen_ns = prof.last_seen_ns.max(ts_ns);
         prof.handshakes = prof.handshakes.saturating_add(1);
 
         let ja4_known = prof.known_ja4s.contains(&meta.ja4);
@@ -1067,7 +1102,11 @@ impl DpiIntelligenceEngine {
             prof.known_alpns.insert(alpn_str.to_string());
         }
 
-        if warmed && !ja4_known {
+        let drift_cd_ok = prof.last_drift_alert_ns == 0
+            || ts_ns == 0
+            || ts_ns.saturating_sub(prof.last_drift_alert_ns) >= DPI_ALERT_COOLDOWN_NS;
+        if warmed && !ja4_known && drift_cd_ok {
+            prof.last_drift_alert_ns = ts_ns;
             return Some(DpiIntelAlert {
                 kind: "tls_ja4_profile_drift",
                 mitre_technique: "T1071.001",
@@ -1477,8 +1516,8 @@ mod tests {
             assert_eq!(mode, 0o600);
 
             let sender = std::os::unix::net::UnixDatagram::unbound().expect("unbound sender");
-            let frame =
-                encode_dpi_frame(777, 443, "198.51.100.10", b" hello").expect("encode frame");
+            let frame = encode_dpi_frame(777, 443, "198.51.100.10", b"\x16\x03\x01\x00\x05hello")
+                .expect("encode frame");
             sender.send_to(&frame, &sock_path).expect("send frame");
 
             let pkts = tap.poll_packets(8, 1_000);

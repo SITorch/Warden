@@ -81,7 +81,8 @@ fn is_ephemeral_or_deleted_exe(proc: &ProcessInfo) -> bool {
 fn analyze_bpf_load(finding: &Finding) -> Option<KernelThreatSignal> {
     let prog_type = finding
         .detail
-        .get("bpf_prog_type")
+        .get("prog_type")
+        .or_else(|| finding.detail.get("bpf_prog_type"))
         .and_then(|v| v.as_u64())
         .unwrap_or(0);
 
@@ -98,14 +99,15 @@ fn analyze_bpf_load(finding: &Finding) -> Option<KernelThreatSignal> {
     }
 
     // High-impact rootkit-capable BPF program types:
-    // 2=KPROBE, 5=TRACEPOINT, 6=XDP, 17=RAW_TRACEPOINT, 26=TRACING, 29=LSM
-    if matches!(prog_type, 2 | 5 | 6 | 17 | 26 | 29) {
+    // 2=KPROBE, 5=TRACEPOINT, 6=XDP, 17=RAW_TRACEPOINT, 26=TRACING,
+    // 27=STRUCT_OPS, 28=EXT, 29=LSM, 31=SYSCALL
+    if matches!(prog_type, 2 | 5 | 6 | 17 | 26 | 27 | 28 | 29 | 31) {
         return Some(KernelThreatSignal {
             indicator: "rootkit_capable_ebpf_prog_type",
             mitre_technique: "T1014",
             severity: Severity::Critical,
             risk_points: 92,
-            rationale: "unapproved process loaded a kprobe/tracepoint/XDP/tracing/LSM eBPF program",
+            rationale: "unapproved process loaded a kprobe/tracepoint/XDP/tracing/LSM/struct_ops eBPF program",
         });
     }
 
@@ -121,7 +123,8 @@ fn analyze_module_load(finding: &Finding) -> Option<KernelThreatSignal> {
         .to_ascii_lowercase();
     let tainted = finding
         .detail
-        .get("tainted")
+        .get("tainted_out_of_tree_or_unsigned")
+        .or_else(|| finding.detail.get("tainted"))
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
 
@@ -166,7 +169,8 @@ fn analyze_module_load(finding: &Finding) -> Option<KernelThreatSignal> {
 fn analyze_mount_escape(finding: &Finding) -> Option<KernelThreatSignal> {
     let source = finding
         .detail
-        .get("source")
+        .get("resolved_source")
+        .or_else(|| finding.detail.get("source"))
         .and_then(|v| v.as_str())
         .unwrap_or("")
         .to_ascii_lowercase();
@@ -189,13 +193,24 @@ fn analyze_mount_escape(finding: &Finding) -> Option<KernelThreatSignal> {
             rationale: "mount of sensitive kernel pseudo-filesystem (debugfs/tracefs/securityfs)",
         });
     }
-    if source == "/" || source.starts_with("/dev/sd") || source.starts_with("/dev/nvme") {
+    if source == "/"
+        || source.starts_with("/dev/sd")
+        || source.starts_with("/dev/nvme")
+        || source.starts_with("/dev/vd")
+        || source.starts_with("/dev/xvd")
+        || source.starts_with("/dev/dm-")
+        || source.starts_with("/dev/mapper/")
+        || source.starts_with("/dev/mmcblk")
+        || source.starts_with("/dev/loop")
+        || source == "/dev/mem"
+        || source == "/dev/kmem"
+    {
         return Some(KernelThreatSignal {
             indicator: "host_block_device_or_root_mount",
             mitre_technique: "T1611",
             severity: Severity::Critical,
             risk_points: 95,
-            rationale: "direct host block-device or root filesystem mount attempt",
+            rationale: "direct host block-device, memory device, or root filesystem mount attempt",
         });
     }
     None
@@ -219,11 +234,28 @@ fn analyze_self_tamper_ptrace(finding: &Finding) -> Option<KernelThreatSignal> {
             rationale: "ptrace attach initiated from a deleted, memfd, or temporary binary",
         });
     }
-    let summary_l = finding.summary.to_ascii_lowercase();
-    if HIGH_VALUE_PTRACE_TARGETS
-        .iter()
-        .any(|t| summary_l.contains(t))
-    {
+    let target_comm = finding
+        .detail
+        .get("target_comm")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let target_exe = finding
+        .detail
+        .get("target_exe")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let target_summary = finding
+        .summary
+        .to_ascii_lowercase()
+        .split("protected pid")
+        .nth(1)
+        .unwrap_or("")
+        .to_string();
+    if HIGH_VALUE_PTRACE_TARGETS.iter().any(|t| {
+        target_comm == *t || target_exe.ends_with(&format!("/{t}")) || target_summary.contains(t)
+    }) {
         return Some(KernelThreatSignal {
             indicator: "high_value_daemon_ptrace_attach",
             mitre_technique: "T1055.008",
@@ -237,6 +269,26 @@ fn analyze_self_tamper_ptrace(finding: &Finding) -> Option<KernelThreatSignal> {
 }
 
 fn analyze_privilege_change(finding: &Finding) -> Option<KernelThreatSignal> {
+    let reason = finding
+        .detail
+        .get("reason")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let escalated = matches!(reason, "uid_zero" | "uid_to_root" | "capability_gain")
+        || (reason == "credential_state_committed"
+            && (finding
+                .detail
+                .get("root_in_agent_scope")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false)
+                || finding
+                    .detail
+                    .get("any_sensitive")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false)));
+    if !escalated {
+        return None;
+    }
     if is_ephemeral_or_deleted_exe(&finding.process) {
         return Some(KernelThreatSignal {
             indicator: "ephemeral_binary_privilege_escalation",

@@ -11,7 +11,7 @@
 use serde::Serialize;
 
 use crate::detect::Finding;
-use crate::hmac::{hex, hmac_sha256, sha256};
+use crate::hmac::{ct_eq, hex, hmac_sha256, sha256};
 
 /// Genesis hash anchor for sequence 1 (`32` zero bytes in lowercase hex).
 pub const GENESIS_HASH: &str = "0000000000000000000000000000000000000000000000000000000000000000";
@@ -159,7 +159,12 @@ pub fn verify_chain(
         }
         if let Some(key) = signing_key {
             let expected_mac = hex(&hmac_sha256(key, canonical.as_bytes()));
-            if rec.seal.hmac_tag.as_deref() != Some(expected_mac.as_str()) {
+            let ok = rec
+                .seal
+                .hmac_tag
+                .as_deref()
+                .is_some_and(|tag| ct_eq(tag.as_bytes(), expected_mac.as_bytes()));
+            if !ok {
                 return Err(format!("audit chain HMAC mismatch at seq {}", rec.seal.seq));
             }
         }

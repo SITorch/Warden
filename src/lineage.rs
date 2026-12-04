@@ -106,27 +106,30 @@ impl ProcessLineageTree {
         visited.insert(proc.pid);
 
         let mut cur_ppid = proc.ppid;
+        let mut cur_child_st = proc.starttime;
         for _ in 0..MAX_ANCESTRY_DEPTH {
             if cur_ppid <= 1 || !visited.insert(cur_ppid) {
                 break;
             }
-            ancestor_pids.push(cur_ppid);
             let Some(parent) = self.nodes.get(&cur_ppid) else {
+                ancestor_pids.push(cur_ppid);
                 break;
             };
             // Guard against PID reuse: if both timestamps exist and the stored
-            // parent started *after* the child, the PID was recycled — stop walk.
-            if let (Some(child_st), Some(parent_st)) = (proc.starttime, parent.starttime) {
+            // parent started *after* its child, the PID was recycled — stop walk.
+            if let (Some(child_st), Some(parent_st)) = (cur_child_st, parent.starttime) {
                 if parent_st > child_st {
                     break;
                 }
             }
+            ancestor_pids.push(cur_ppid);
             hops_rev.push(AncestorHop {
                 pid: parent.pid,
                 comm: parent.comm.clone(),
                 exe: parent.exe.clone(),
             });
             cur_ppid = parent.ppid;
+            cur_child_st = parent.starttime;
         }
 
         hops_rev.reverse();

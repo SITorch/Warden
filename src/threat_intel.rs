@@ -423,7 +423,7 @@ struct StageRecord {
     ts_ns: u64,
     tactic: Tactic,
     event_type: &'static str,
-    technique: &'static str,
+    technique: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -454,12 +454,39 @@ impl KillChainCorrelator {
     /// metadata and risk score, and escalate severity when a multi-stage
     /// kill-chain is confirmed across distinct tactics.
     pub fn correlate_and_enrich(&mut self, finding: &mut Finding, ancestor_pids: &[u32]) {
-        // Never correlate Warden's own operational degradation alerts as attacks.
+        // Never correlate Warden's own operational degradation alerts or low/info
+        // routine audit findings as multi-stage attack chains.
         if matches!(finding.event_type, FindingType::SelfDegraded) {
+            return;
+        }
+        let reason_str = finding
+            .detail
+            .get("reason")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let is_routine_audit = finding.severity <= Severity::Info
+            || (finding.severity == Severity::Low
+                && (matches!(finding.event_type, FindingType::SensitiveFileObserved)
+                    || matches!(
+                        reason_str,
+                        "routine_read"
+                            | "own_reload_path"
+                            | "service_control"
+                            | "inert_signal"
+                            | "expected_privilege_plumbing"
+                    )));
+        if is_routine_audit {
             return;
         }
 
         let (tactic, default_tech) = default_mitre_for_finding(finding.event_type);
+        let stage_technique = finding
+            .detail
+            .get("mitre_techniques")
+            .and_then(|v| v.as_str())
+            .and_then(|s| s.split(',').map(str::trim).find(|t| !t.is_empty()))
+            .unwrap_or(default_tech)
+            .to_string();
         let ts_ns = finding.source_ts_ns;
 
         let key = match finding.process.starttime {
@@ -482,6 +509,15 @@ impl KillChainCorrelator {
                 continue;
             }
             if let Some(parent_key) = self.pid_index.get(&anc_pid).cloned() {
+                // Reject recycled ancestor PIDs whose start time is strictly newer
+                // than the child process start time.
+                if let (ActorKey::Anchored(_, parent_st), ActorKey::Anchored(_, child_st)) =
+                    (&parent_key, &key)
+                {
+                    if parent_st > child_st {
+                        continue;
+                    }
+                }
                 if let Some(parent_q) = self.actors.get(&parent_key) {
                     for s in parent_q {
                         if within_window(s.ts_ns, ts_ns) {
@@ -511,7 +547,7 @@ impl KillChainCorrelator {
             ts_ns,
             tactic,
             event_type: finding.event_type.as_str(),
-            technique: default_tech,
+            technique: stage_technique,
         };
         if q.len() >= MAX_STAGES_PER_ACTOR {
             q.pop_front();
@@ -525,13 +561,13 @@ impl KillChainCorrelator {
 
         // Collect unique tactics and techniques across the active window.
         let mut tactics: Vec<Tactic> = Vec::new();
-        let mut techniques: Vec<&'static str> = Vec::new();
+        let mut techniques: Vec<String> = Vec::new();
         for s in &combined_stages {
             if !tactics.contains(&s.tactic) {
                 tactics.push(s.tactic);
             }
-            if !techniques.contains(&s.technique) {
-                techniques.push(s.technique);
+            if !techniques.iter().any(|t| t == &s.technique) {
+                techniques.push(s.technique.clone());
             }
         }
 

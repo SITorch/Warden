@@ -68,8 +68,29 @@ pub(crate) fn redact_secrets(text: &str) -> String {
     }
 
     let mut out = String::with_capacity(text.len() + 16);
+    let mut in_secret_multiline: Option<&'static str> = None;
     for line in text.split_inclusive('\n') {
-        out.push_str(&redact_line(line));
+        if let Some(delim) = in_secret_multiline {
+            let nl = if line.ends_with('\n') { "\n" } else { "" };
+            out.push_str(REDACTED);
+            out.push_str(nl);
+            if line.contains(delim) {
+                in_secret_multiline = None;
+            }
+            continue;
+        }
+        let redacted = redact_line(line);
+        // If a redacted TOML assignment opened a triple-quoted multi-line secret,
+        // continue masking lines until the closing delimiter appears.
+        if redacted.contains(REDACTED) {
+            for delim in ["\"\"\"", "'''"] {
+                if line.matches(delim).count() % 2 == 1 {
+                    in_secret_multiline = Some(delim);
+                    break;
+                }
+            }
+        }
+        out.push_str(&redacted);
     }
     out
 }
@@ -79,8 +100,8 @@ fn redact_line(line: &str) -> String {
     let body = line.strip_suffix('\n').unwrap_or(line);
     let lower = body.to_ascii_lowercase();
 
-    // 1. Credential assignment: keep `api_key =`, drop everything after `=`.
-    let mut assignment: Option<usize> = None;
+    // 1. Credential assignment (`key = ...` or JSON/YAML `"key": ...` / `key: ...`).
+    let mut assignment: Option<(usize, char)> = None;
     for key in SECRET_KEYS {
         let mut search = 0usize;
         while let Some(rel) = lower[search..].find(key) {
@@ -89,9 +110,22 @@ fn redact_line(line: &str) -> String {
                 let b = lower.as_bytes()[p - 1];
                 !(b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
             };
-            let followed_by_eq = lower[p + key.len()..].trim_start().starts_with('=');
-            if preceded_ok && followed_by_eq && assignment.is_none_or(|old| p < old) {
-                assignment = Some(p + key.len());
+            let after_key = &lower[p + key.len()..];
+            let trimmed = if after_key.starts_with('"') || after_key.starts_with('\'') {
+                after_key[1..].trim_start()
+            } else {
+                after_key.trim_start()
+            };
+            let sep = if trimmed.starts_with('=') {
+                Some('=')
+            } else if trimmed.starts_with(':') {
+                Some(':')
+            } else {
+                None
+            };
+            if preceded_ok && sep.is_some() && assignment.is_none_or(|(old, _)| p + key.len() < old)
+            {
+                assignment = sep.map(|c| (p + key.len(), c));
                 break;
             }
             search = p + key.len();
@@ -114,9 +148,9 @@ fn redact_line(line: &str) -> String {
     }
 
     let mut end = body.len();
-    if let Some(key_end) = assignment {
-        if let Some(eq_rel) = body[key_end..].find('=') {
-            end = end.min(key_end + eq_rel + 1);
+    if let Some((key_end, sep_ch)) = assignment {
+        if let Some(sep_rel) = body[key_end..].find(sep_ch) {
+            end = end.min(key_end + sep_rel + 1);
         }
     }
     if let Some((p, n)) = marker {
@@ -214,14 +248,16 @@ impl<'a> FindingLog<'a> {
 
 impl fmt::Display for FindingLog<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let raw_id = self.event_id.unwrap_or("pending");
+        let clean_id: String = raw_id
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(128)
+            .collect();
         write!(
             f,
             "[event_id={}] {} {} action={} pid={}",
-            self.event_id.unwrap_or("pending"),
-            self.severity,
-            self.event_type,
-            self.action,
-            self.pid
+            clean_id, self.severity, self.event_type, self.action, self.pid
         )
     }
 }

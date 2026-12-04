@@ -88,11 +88,12 @@ impl IocEngine {
         Self::default()
     }
 
-    /// Add an exact IPv4/IPv6 IoC.
+    /// Add an exact IPv4/IPv6 IoC (canonicalizing IPv4-mapped IPv6 addresses).
     #[allow(dead_code)]
     pub fn add_ip(&mut self, ip: IpAddr, meta: IocMeta) {
+        let canon = canonical_ip(ip);
         if self.ips.len() < MAX_EXACT_IOCS {
-            self.ips.insert(ip, meta);
+            self.ips.insert(canon, meta);
         }
     }
 
@@ -230,9 +231,11 @@ impl IocEngine {
         loaded
     }
 
-    /// Match an IP string against exact IP and CIDR IoC tables.
+    /// Match an IP string against exact IP and CIDR IoC tables (handles `%zone` and `::ffff:`).
     pub fn match_ip(&self, ip_str: &str) -> Option<IocMatch> {
-        let ip: IpAddr = ip_str.parse().ok()?;
+        let host = ip_str.split('%').next().unwrap_or(ip_str);
+        let parsed: IpAddr = host.parse().ok()?;
+        let ip = canonical_ip(parsed);
         if let Some(meta) = self.ips.get(&ip) {
             return Some(IocMatch {
                 ioc_type: "ip",
@@ -492,6 +495,77 @@ impl IocEngine {
         }
         *self = staged;
         Ok(reports)
+    }
+
+    /// Load dynamic JSON IoC indicators (`{"ips": [...], "cidrs": [...], "domains": [...], "ja4s": [...], "sha256s": [...]}`
+    /// or structured indicator objects) from a signed WardenCloud policy bundle.
+    #[allow(dead_code)]
+    pub fn load_json_iocs(&mut self, feed_name: &str, json_val: &serde_json::Value) -> usize {
+        let mut loaded = 0usize;
+        let default_meta = |mitre: &str| IocMeta {
+            feed: feed_name.to_string(),
+            threat_actor: "wardencloud_policy".to_string(),
+            mitre_technique: mitre.to_string(),
+            severity: Severity::Critical,
+            source_path: None,
+            feed_sha256: None,
+            loaded_at_epoch: 0,
+            expires_at_epoch: None,
+        };
+        if let Some(arr) = json_val.get("ips").and_then(|v| v.as_array()) {
+            for item in arr {
+                if let Some(s) = item.as_str() {
+                    if let Ok(ip) = s.trim().parse::<IpAddr>() {
+                        self.add_ip(ip, default_meta("T1071"));
+                        loaded += 1;
+                    }
+                }
+            }
+        }
+        if let Some(arr) = json_val.get("cidrs").and_then(|v| v.as_array()) {
+            for item in arr {
+                if let Some(s) = item.as_str() {
+                    if self.add_cidr(s.trim(), default_meta("T1071")) {
+                        loaded += 1;
+                    }
+                }
+            }
+        }
+        if let Some(arr) = json_val.get("domains").and_then(|v| v.as_array()) {
+            for item in arr {
+                if let Some(s) = item.as_str() {
+                    self.add_domain(s, default_meta("T1071.001"));
+                    loaded += 1;
+                }
+            }
+        }
+        if let Some(arr) = json_val.get("ja4s").and_then(|v| v.as_array()) {
+            for item in arr {
+                if let Some(s) = item.as_str() {
+                    self.add_ja4(s, default_meta("T1071.001"));
+                    loaded += 1;
+                }
+            }
+        }
+        if let Some(arr) = json_val.get("sha256s").and_then(|v| v.as_array()) {
+            for item in arr {
+                if let Some(s) = item.as_str() {
+                    self.add_sha256(s, default_meta("T1204.002"));
+                    loaded += 1;
+                }
+            }
+        }
+        loaded
+    }
+}
+
+fn canonical_ip(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V6(v6) => v6
+            .to_ipv4_mapped()
+            .map(IpAddr::V4)
+            .unwrap_or(IpAddr::V6(v6)),
+        IpAddr::V4(v4) => IpAddr::V4(v4),
     }
 }
 

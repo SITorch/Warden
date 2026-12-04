@@ -93,9 +93,11 @@ struct ServiceProfile {
     last_seen_ns: u64,
     current_bucket_id: u64,
     current_bucket_events: u64,
+    last_alerted_bucket_id: u64,
     event_rate_stats: OnlineStats,
     total_execs: u64,
     known_exes: HashSet<String>,
+    overflow_alerted_exes: HashSet<String>,
 }
 
 /// Bounded streaming behavioral baseline engine across service cgroups.
@@ -126,32 +128,35 @@ impl BehavioralAnomalyEngine {
         }
 
         let prof = self.profiles.entry(profile_key.clone()).or_default();
-        prof.last_seen_ns = ts_ns;
+        prof.last_seen_ns = prof.last_seen_ns.max(ts_ns);
 
         // 1. Novel binary baseline inside a warmed-up service cgroup.
+        let mut novel_exe_alert: Option<AnomalySignal> = None;
         if is_exec {
             prof.total_execs = prof.total_execs.saturating_add(1);
             if let Some(exe) = proc.exe.as_deref() {
-                if !exe.is_empty() {
-                    let seen = prof.known_exes.contains(exe);
-                    if !seen {
-                        let warmed_up = prof.total_execs > MIN_WARMUP_EXECS;
-                        if prof.known_exes.len() < MAX_KNOWN_EXES {
-                            prof.known_exes.insert(exe.to_string());
-                        }
-                        if warmed_up {
-                            return Some(AnomalySignal {
-                                kind: "novel_binary_in_service_profile",
-                                mitre_technique: "T1204",
-                                severity: Severity::Medium,
-                                service_profile: profile_key,
-                                z_score: None,
-                                baseline_mean: None,
-                                observed_value: None,
-                                novel_exe: Some(exe.to_string()),
-                                summary: "warmed-up service profile executed a binary never seen during baseline learning",
-                            });
-                        }
+                if !exe.is_empty() && !prof.known_exes.contains(exe) {
+                    let warmed_up = prof.total_execs > MIN_WARMUP_EXECS;
+                    let recorded = if prof.known_exes.len() < MAX_KNOWN_EXES {
+                        prof.known_exes.insert(exe.to_string());
+                        true
+                    } else if prof.overflow_alerted_exes.len() < 128 {
+                        prof.overflow_alerted_exes.insert(exe.to_string())
+                    } else {
+                        false
+                    };
+                    if warmed_up && recorded {
+                        novel_exe_alert = Some(AnomalySignal {
+                            kind: "novel_binary_in_service_profile",
+                            mitre_technique: "T1204",
+                            severity: Severity::Medium,
+                            service_profile: profile_key.clone(),
+                            z_score: None,
+                            baseline_mean: None,
+                            observed_value: None,
+                            novel_exe: Some(exe.to_string()),
+                            summary: "warmed-up service profile executed a binary never seen during baseline learning",
+                        });
                     }
                 }
             }
@@ -159,20 +164,30 @@ impl BehavioralAnomalyEngine {
 
         // 2. Streaming Welford Z-score on 60-second event bursts.
         if ts_ns == 0 {
-            return None;
+            return novel_exe_alert;
         }
         let bucket_id = ts_ns / BUCKET_WIDTH_NS;
         if prof.current_bucket_id == 0 {
             prof.current_bucket_id = bucket_id;
             prof.current_bucket_events = 1;
-            return None;
+            return novel_exe_alert;
+        }
+        if bucket_id < prof.current_bucket_id {
+            // Out-of-order per-CPU timestamp: do not roll backwards or fold prematurely.
+            return novel_exe_alert;
         }
         if bucket_id == prof.current_bucket_id {
             prof.current_bucket_events = prof.current_bucket_events.saturating_add(1);
-            if prof.event_rate_stats.count() >= MIN_WARMUP_BUCKETS {
+            if novel_exe_alert.is_some() {
+                return novel_exe_alert;
+            }
+            if prof.event_rate_stats.count() >= MIN_WARMUP_BUCKETS
+                && prof.last_alerted_bucket_id != bucket_id
+            {
                 let obs = prof.current_bucket_events as f64;
                 let z = prof.event_rate_stats.z_score(obs);
                 if z >= ZSCORE_MEDIUM && obs >= prof.event_rate_stats.mean() + 8.0 {
+                    prof.last_alerted_bucket_id = bucket_id;
                     let severity = if z >= ZSCORE_HIGH {
                         Severity::High
                     } else {
@@ -194,12 +209,18 @@ impl BehavioralAnomalyEngine {
             return None;
         }
 
-        // Bucket rolled over: fold completed bucket into Welford baseline.
+        // Bucket rolled over: fold completed bucket and any idle 0-event gaps into Welford baseline.
         let completed = prof.current_bucket_events as f64;
         prof.event_rate_stats.update(completed);
+        let skipped = bucket_id
+            .saturating_sub(prof.current_bucket_id)
+            .saturating_sub(1);
+        for _ in 0..skipped.min(60) {
+            prof.event_rate_stats.update(0.0);
+        }
         prof.current_bucket_id = bucket_id;
         prof.current_bucket_events = 1;
-        None
+        novel_exe_alert
     }
 
     fn evict_oldest(&mut self) {

@@ -145,11 +145,18 @@ impl KernelClockConversion {
 pub fn timens_offsets_are_nonzero(body: &str) -> bool {
     let mut saw_clock = false;
     for line in body.lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
         let mut parts = line.split_whitespace();
         let (Some(clock), Some(secs), Some(nsecs)) = (parts.next(), parts.next(), parts.next())
         else {
-            continue;
+            // Malformed line is treated as a mismatch rather than silently ignored.
+            return true;
         };
+        if parts.next().is_some() {
+            return true;
+        }
         if clock != "monotonic" && clock != "boottime" {
             continue;
         }
@@ -205,7 +212,7 @@ fn convert_from_samples(
     let span = mono_after_ns - mono_before_ns;
     let sample_mono_ns = mono_before_ns + span / 2;
     let unix_ns = realtime_ns - sample_mono_ns + i128::from(monotonic_ns);
-    if unix_ns < 1_000_000_000_000 {
+    if unix_ns < 1_000_000_000_000_000_000 {
         return KernelClockConversion::failed(
             ClockConversionStatus::ImplausibleTime,
             "the converted wall time precedes 2001-09-09",
@@ -291,7 +298,8 @@ pub fn kernel_clock_conversion(monotonic_ns: u64) -> KernelClockConversion {
 /// target may use the explicit override because that is what the operator
 /// configured the certificate name to be.
 fn tls_identity<'a>(host: &'a str, configured_sni: Option<&'a str>) -> &'a str {
-    if host.parse::<IpAddr>().is_ok() {
+    let bare = host.split('%').next().unwrap_or(host);
+    if bare.parse::<IpAddr>().is_ok() {
         host
     } else {
         configured_sni.unwrap_or(host)
@@ -328,9 +336,20 @@ impl Target {
             anyhow::bail!("bridge.url must start with http:// or https:// (got {url})");
         };
 
-        let (authority, path) = match rest.find('/') {
+        // Strip any URL `#fragment` before authority/path splitting; RFC 9112
+        // forbids sending fragments in HTTP/1.1 request-targets, and `#` inside
+        // authority can confuse downstream parsers.
+        let rest = rest.split('#').next().unwrap_or(rest);
+        let (authority, path) = match rest.find(['/', '?']) {
+            Some(i) if rest.as_bytes()[i] == b'/' => (&rest[..i], &rest[i..]),
             Some(i) => (&rest[..i], &rest[i..]),
             None => (rest, "/"),
+        };
+        let path = if path.starts_with('?') {
+            // Query with empty path normalizes to `/...` in HTTP/1.1 origin-form.
+            format!("/{path}")
+        } else {
+            path.to_string()
         };
         let (host, host_header, port) = if let Some(inner) = authority.strip_prefix('[') {
             // Bracketed IPv6, with or without a trailing `:port`. Split on the
@@ -384,13 +403,13 @@ impl Target {
         // request seam below. `url` is operator-controlled and may contain a
         // literal CR/LF in a TOML string; neither value may be interpolated
         // into an HTTP request without this check.
-        validate_request_target(path)?;
+        validate_request_target(&path)?;
         reject_control_or_space(&host_header, "bridge.url host", MAX_HEADER_VALUE_BYTES)?;
         Ok(Target {
             host,
             host_header,
             port,
-            path: path.to_string(),
+            path,
         })
     }
 }
@@ -662,6 +681,29 @@ pub fn envelope_with_health(
         "agent_observed_at"
     };
 
+    let mut detail_wire = f.detail.clone();
+    if let Some(obj) = detail_wire.as_object_mut() {
+        if !obj.contains_key("audit_chain") {
+            if let (Some(seq), Some(prev_hash), Some(record_hash)) = (
+                obj.get("audit_seq").and_then(|v| v.as_u64()),
+                obj.get("audit_prev_hash").and_then(|v| v.as_str()),
+                obj.get("audit_record_hash").and_then(|v| v.as_str()),
+            ) {
+                let mut chain = serde_json::json!({
+                    "seq": seq,
+                    "prev_hash": prev_hash,
+                    "record_hash": record_hash,
+                });
+                if let Some(tag) = obj.get("audit_hmac_tag").and_then(|v| v.as_str()) {
+                    if let Some(c_obj) = chain.as_object_mut() {
+                        c_obj.insert("hmac_tag".to_string(), serde_json::json!(tag));
+                    }
+                }
+                obj.insert("audit_chain".to_string(), chain);
+            }
+        }
+    }
+
     serde_json::json!({
         "schema_version": HOST_FINDING_SCHEMA_VERSION,
         "agent_id": host,
@@ -688,7 +730,7 @@ pub fn envelope_with_health(
         "action": action.as_str(),
         "enforcement_requested": f.wants_kill,
         "sensor_health": health,
-        "detail": f.detail,
+        "detail": detail_wire,
     })
 }
 
@@ -908,8 +950,8 @@ impl BridgeClient {
                 ));
             }
         };
-        // Cached BEFORE the uplink gate, exactly as before: a refused answer
-        // must not cause a fresh lookup for every finding during a DNS incident.
+        // Cache the resolved address (including W2K-28 refused addresses) to prevent
+        // repeated DNS resolution per finding; `forget()` clears it on connect failure.
         *self.resolved.lock().unwrap_or_else(|e| e.into_inner()) = Some(addr);
         self.check_uplink(addr)
     }
@@ -1127,6 +1169,7 @@ impl BridgeClient {
                 match ctx.connect(tcp, hostname) {
                     Ok(s) => Stream::Tls(s),
                     Err(e) => {
+                        self.forget();
                         return Attempt::Retry(format!(
                             "mutual TLS handshake with {hostname}: {e:#}"
                         ));
@@ -1149,6 +1192,7 @@ impl BridgeClient {
             .and_then(|()| stream.write_all(body))
             .and_then(|()| stream.flush())
         {
+            self.forget();
             return Attempt::Retry(format!("sending {label}: {e}"));
         }
 
@@ -1216,13 +1260,42 @@ impl BridgeClient {
     }
 }
 
-/// Finish reading a 400 body. Best-effort by design: a truncated answer still
-/// leaves us with the bytes we got, and a parse failure degrades to the old
-/// whole-batch refusal rather than to a silent drop. Never blocks past the
-/// attempt's end-to-end budget.
+/// Finish reading a 400 body. Best-effort by design: stops as soon as
+/// `Content-Length` bytes or chunked terminator (`0\r\n\r\n`) arrives so a
+/// keep-alive proxy cannot burn the attempt budget. Never exceeds `MAX_RESPONSE`.
 fn read_error_body(stream: &mut Stream, buf: &mut Vec<u8>, started: Instant, budget_ms: u64) {
     let mut chunk = [0u8; 256];
-    while buf.len() < MAX_RESPONSE {
+    let error_body_complete = |data: &[u8]| -> bool {
+        let Some((hdr_end, sep_len)) = find_header_end(data) else {
+            return false;
+        };
+        let headers = String::from_utf8_lossy(&data[..hdr_end]);
+        let body = &data[hdr_end + sep_len..];
+        let mut is_chunked = false;
+        let mut content_len: Option<usize> = None;
+        for line in headers.lines().skip(1) {
+            if let Some((k, v)) = line.split_once(':') {
+                let kl = k.trim();
+                if kl.eq_ignore_ascii_case("transfer-encoding")
+                    && v.to_ascii_lowercase().contains("chunked")
+                {
+                    is_chunked = true;
+                } else if kl.eq_ignore_ascii_case("content-length") {
+                    content_len = v.trim().parse::<usize>().ok();
+                }
+            }
+        }
+        if is_chunked {
+            return body.windows(5).any(|w| w == b"0\r\n\r\n")
+                || body.windows(3).any(|w| w == b"0\n\n");
+        }
+        if let Some(len) = content_len {
+            return body.len() >= len;
+        }
+        false
+    };
+
+    while buf.len() < MAX_RESPONSE && !error_body_complete(buf) {
         let Some(left) = budget_ms
             .checked_sub(started.elapsed().as_millis() as u64)
             .map(Duration::from_millis)
@@ -1247,17 +1320,61 @@ fn read_error_body(stream: &mut Stream, buf: &mut Vec<u8>, started: Instant, bud
     }
 }
 
+fn find_header_end(buf: &[u8]) -> Option<(usize, usize)> {
+    if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+        return Some((i, 4));
+    }
+    if let Some(i) = buf.windows(2).position(|w| w == b"\n\n") {
+        return Some((i, 2));
+    }
+    None
+}
+
+fn decode_chunked_body(raw: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut rest = raw;
+    loop {
+        let (size_line, after_size) = rest.split_once("\r\n").or_else(|| rest.split_once('\n'))?;
+        let hex_part = size_line.split(';').next()?.trim();
+        let len = usize::from_str_radix(hex_part, 16).ok()?;
+        if len == 0 {
+            return Some(out);
+        }
+        if after_size.len() < len {
+            return None;
+        }
+        out.push_str(&after_size[..len]);
+        let rem = &after_size[len..];
+        rest = rem
+            .strip_prefix("\r\n")
+            .or_else(|| rem.strip_prefix('\n'))?;
+    }
+}
+
 /// Pull `errors[].index` / `errors[].reason` out of a 400 response. The body is
 /// untrusted: indices are bounds-checked by the caller against the batch it
 /// actually sent, and the reason is truncated for the journal.
 fn parse_rejections(resp: &[u8]) -> Option<(Vec<Rejection>, String)> {
     let text = String::from_utf8_lossy(resp);
-    let body = if let Some(i) = text.find("\r\n\r\n") {
-        &text[i + 4..]
+    let (headers, body_raw) = if let Some(i) = text.find("\r\n\r\n") {
+        (&text[..i], &text[i + 4..])
     } else {
         // No CRLF header/body separator: an LF-only separator is required.
         let i = text.find("\n\n")?;
-        &text[i + 2..]
+        (&text[..i], &text[i + 2..])
+    };
+    let is_chunked = headers.lines().skip(1).any(|line| {
+        line.split_once(':').is_some_and(|(k, v)| {
+            k.trim().eq_ignore_ascii_case("transfer-encoding")
+                && v.to_ascii_lowercase().contains("chunked")
+        })
+    });
+    let decoded_chunked;
+    let body = if is_chunked {
+        decoded_chunked = decode_chunked_body(body_raw)?;
+        decoded_chunked.as_str()
+    } else {
+        body_raw
     };
     let value: serde_json::Value = serde_json::from_str(body.trim()).ok()?;
     let errors = value.get("errors")?.as_array()?;
@@ -2207,6 +2324,7 @@ mod tests {
         match action {
             Action::Observed => "observed",
             Action::Killed => "killed",
+            Action::Frozen => "frozen",
             Action::Refused => "refused",
             Action::IdentityChanged => "identity-changed",
             Action::Failed => "failed",
@@ -2225,6 +2343,7 @@ mod tests {
         for action in [
             Action::Observed,
             Action::Killed,
+            Action::Frozen,
             Action::Refused,
             Action::IdentityChanged,
             Action::Failed,
