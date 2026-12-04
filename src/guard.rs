@@ -194,12 +194,11 @@ pub fn resolve_with(
         }
         match out.get_mut(&(dev, ino)) {
             Some(existing) => {
+                let same_owner = existing.authorized_uid == policy.authorized_uid;
                 log::warn!(
                     "enforce: guarded file {:?} resolves to an inode already guarded \
-                     (dev={dev}, ino={ino}); merging deny masks (uid {} kept if identical, else {})",
-                    g.path,
-                    existing.authorized_uid,
-                    policy.authorized_uid
+                     (dev={dev}, ino={ino}); merging deny masks (same_authorized_uid={same_owner})",
+                    g.path
                 );
                 existing.deny_intents |= policy.deny_intents;
                 existing.flags |= policy.flags;

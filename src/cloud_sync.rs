@@ -103,7 +103,7 @@ pub fn decode_hex(s: &str) -> Option<Vec<u8>> {
         return None;
     }
     let mut out = Vec::with_capacity(bytes.len() / 2);
-    for pair in bytes.chunks_exact(2) {
+    for pair in bytes.as_chunks::<2>().0 {
         let hi = hex_nibble(pair[0])?;
         let lo = hex_nibble(pair[1])?;
         out.push((hi << 4) | lo);
@@ -384,7 +384,8 @@ pub fn parse_rfc3339_unix(ts: &str) -> Option<i64> {
 
     let (hms_frac, tz_offset_secs) = if let Some(hms) = time_and_tz.strip_suffix(['Z', 'z']) {
         (hms, 0i64)
-    } else if let Some(pos) = time_and_tz.rfind(['+', '-']) {
+    } else {
+        let pos = time_and_tz.rfind(['+', '-'])?;
         if pos >= 8 {
             let (hms, tz) = (&time_and_tz[..pos], &time_and_tz[pos..]);
             let sign = if tz.starts_with('-') { -1i64 } else { 1i64 };
@@ -398,8 +399,6 @@ pub fn parse_rfc3339_unix(ts: &str) -> Option<i64> {
         } else {
             return None;
         }
-    } else {
-        return None;
     };
 
     let hms = hms_frac.split('.').next()?;
