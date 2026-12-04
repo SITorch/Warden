@@ -18,7 +18,7 @@
 //! main wires these together; this module only executes an authorized kill and
 //! refuses obviously-suicidal targets (pid 1, our own pid, a protected pid).
 
-use crate::config::Mode;
+use crate::config::{Mode, RespondAction};
 use crate::detect::Finding;
 use crate::events::{identity_of, ProcIdentity};
 use crate::procscan::Protected;
@@ -33,6 +33,8 @@ pub enum Action {
     Observed,
     /// Enforcement fired: SIGKILL delivered to the actor.
     Killed,
+    /// Enforcement fired: SIGSTOP delivered for non-destructive forensic freeze.
+    Frozen,
     /// Enforcement was requested but the target was refused (self/init/protected).
     Refused,
     /// Enforcement was requested, but between the event and here the pid was
@@ -71,6 +73,7 @@ impl Action {
         match self {
             Action::Observed => "observed",
             Action::Killed => "killed",
+            Action::Frozen => "frozen",
             Action::Refused => "refused",
             Action::IdentityChanged => "identity-changed",
             Action::Failed => "failed",
@@ -86,14 +89,26 @@ pub struct Responder {
     /// W2K-25 — refuse to signal a target the event cannot anchor. Comes from
     /// `respond.require_anchored_identity`; see that field for the trade.
     require_anchored_identity: bool,
+    /// Non-destructive `SIGSTOP` freeze or terminal `SIGKILL` (defaults to `Kill`).
+    action: RespondAction,
 }
 
 impl Responder {
+    #[allow(dead_code)]
     pub fn new(mode: Mode, require_anchored_identity: bool) -> Self {
+        Self::with_action(mode, require_anchored_identity, RespondAction::Kill)
+    }
+
+    pub fn with_action(mode: Mode, require_anchored_identity: bool, action: RespondAction) -> Self {
         Self {
             mode,
             require_anchored_identity,
+            action,
         }
+    }
+
+    pub fn action(&self) -> RespondAction {
+        self.action
     }
 
     /// The mode this responder was built with. The field stays private; this is
@@ -205,8 +220,10 @@ impl Responder {
             Ok(fd) if live == ProcIdentity::Gone => probe_pin(*fd),
             _ => PinLife::NotAsked,
         };
+        let exit_corroborated = pin_corroborates_exit(live, pin)
+            && !matches!(fallback_reason, Some(libc::EPERM) | Some(libc::EACCES));
 
-        match identity_outcome(f.process.starttime, live, pin_corroborates_exit(live, pin)) {
+        match identity_outcome(f.process.starttime, live, exit_corroborated) {
             IdentityOutcome::Match => {}
             IdentityOutcome::Recycled => {
                 log::error!(
@@ -316,21 +333,25 @@ impl Responder {
             );
         }
 
-        let (result, mechanism) = kill_via(pidfd, pid);
+        let (sig, sig_name, enforced_action) = match self.action {
+            RespondAction::Kill => (libc::SIGKILL, "SIGKILL", Action::Killed),
+            RespondAction::Freeze => (libc::SIGSTOP, "SIGSTOP", Action::Frozen),
+        };
+        let (result, mechanism) = signal_via(pidfd, pid, sig);
         match result {
             Ok(()) => {
                 let audit = crate::safe_log::FindingLog::new(
                     None,
                     f.severity_str(),
                     f.event_type_str(),
-                    Action::Killed.as_str(),
+                    enforced_action.as_str(),
                     pid,
                 );
-                log::warn!("ENFORCED: SIGKILL via {mechanism} {audit}");
-                Action::Killed
+                log::warn!("ENFORCED: {sig_name} via {mechanism} {audit}");
+                enforced_action
             }
             Err(err) => {
-                log::error!("kill(pid {pid}) via {mechanism} failed: {err}");
+                log::error!("{sig_name}(pid {pid}) via {mechanism} failed: {err}");
                 Action::Failed
             }
         }
@@ -518,11 +539,12 @@ fn close_pidfd(pidfd: Result<libc::c_int, std::io::Error>) {
     }
 }
 
-/// Deliver SIGKILL, through the pidfd when we have one and `kill(2)` when we do
-/// not. Returns the result and which mechanism ran, so the log records it.
-fn kill_via(
+/// Deliver `sig` (`SIGKILL` or `SIGSTOP`), through the pidfd when we have one and `kill(2)`
+/// when we do not. Returns the result and which mechanism ran, so the log records it.
+fn signal_via(
     pidfd: Result<libc::c_int, std::io::Error>,
     pid: u32,
+    sig: libc::c_int,
 ) -> (std::io::Result<()>, &'static str) {
     if let Ok(fd) = pidfd {
         // SAFETY: `fd` came from pidfd_open and is still open; a null siginfo
@@ -531,7 +553,7 @@ fn kill_via(
             libc::syscall(
                 libc::SYS_pidfd_send_signal,
                 fd,
-                libc::SIGKILL,
+                sig,
                 std::ptr::null::<libc::siginfo_t>(),
                 0,
             )
@@ -546,8 +568,27 @@ fn kill_via(
     // No pidfd: the identity check above still ran, so this is the same
     // decision on a kernel whose pidfd support is missing. The remaining window
     // between the check and this call is what pidfd exists to close.
-    // SAFETY: kill(2) is a straightforward syscall; the pid may have exited.
-    let rc = unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+    // Guard against u32 -> pid_t (i32) wrap turning a large value into -1 or -pgid.
+    let Ok(raw_pid) = libc::pid_t::try_from(pid) else {
+        return (
+            Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "pid exceeds pid_t range",
+            )),
+            "kill(2)",
+        );
+    };
+    if raw_pid <= 1 {
+        return (
+            Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "refusing non-positive or init pid_t",
+            )),
+            "kill(2)",
+        );
+    }
+    // SAFETY: kill(2) is a straightforward syscall; raw_pid > 1 is validated.
+    let rc = unsafe { libc::kill(raw_pid, sig) };
     (
         if rc == 0 {
             Ok(())

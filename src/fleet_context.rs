@@ -165,6 +165,15 @@ fn extract_k8s_qos_class(cgroup: &str) -> Option<&'static str> {
 /// NUL-separated `/proc/<pid>/environ` bytes. Inspects ONLY safe K8s identity
 /// keys (`POD_NAMESPACE`, `KUBERNETES_NAMESPACE`, `POD_NAME`, `KUBERNETES_POD_NAME`,
 /// `CONTAINER_NAME`, `HOSTNAME`) — never reads or retains tokens or secrets.
+fn sanitize_k8s_label(raw: &str, max_len: usize) -> Option<String> {
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        .take(max_len)
+        .collect();
+    (!cleaned.is_empty()).then_some(cleaned)
+}
+
 pub fn enrich_k8s_workload_from_env_bytes(ctx: &mut ContainerContext, raw_environ: &[u8]) {
     for entry in raw_environ.split(|&b| b == 0) {
         if entry.is_empty() {
@@ -177,23 +186,23 @@ pub fn enrich_k8s_workload_from_env_bytes(ctx: &mut ContainerContext, raw_enviro
             .strip_prefix("POD_NAMESPACE=")
             .or_else(|| s.strip_prefix("KUBERNETES_NAMESPACE="))
         {
-            if !v.is_empty() && ctx.k8s_namespace.is_none() {
-                ctx.k8s_namespace = Some(v.chars().take(63).collect());
+            if ctx.k8s_namespace.is_none() {
+                ctx.k8s_namespace = sanitize_k8s_label(v, 63);
             }
         } else if let Some(v) = s
             .strip_prefix("POD_NAME=")
             .or_else(|| s.strip_prefix("KUBERNETES_POD_NAME="))
         {
-            if !v.is_empty() {
-                ctx.k8s_pod_name = Some(v.chars().take(128).collect());
+            if let Some(clean) = sanitize_k8s_label(v, 128) {
+                ctx.k8s_pod_name = Some(clean);
             }
         } else if let Some(v) = s.strip_prefix("CONTAINER_NAME=") {
-            if !v.is_empty() && ctx.k8s_container_name.is_none() {
-                ctx.k8s_container_name = Some(v.chars().take(64).collect());
+            if ctx.k8s_container_name.is_none() {
+                ctx.k8s_container_name = sanitize_k8s_label(v, 64);
             }
         } else if let Some(v) = s.strip_prefix("HOSTNAME=") {
-            if !v.is_empty() && ctx.k8s_pod_uid.is_some() && ctx.k8s_pod_name.is_none() {
-                ctx.k8s_pod_name = Some(v.chars().take(128).collect());
+            if ctx.k8s_pod_uid.is_some() && ctx.k8s_pod_name.is_none() {
+                ctx.k8s_pod_name = sanitize_k8s_label(v, 128);
             }
         }
     }
@@ -243,7 +252,7 @@ mod tests {
     fn enriches_k8s_workload_from_downward_api_env_without_reading_secrets() {
         let k8s_cg = "/kubepods.slice/kubepods-burstable.slice/kubepods-burstable-pod12345678_1234_1234_1234_1234567890ab.slice/cri-containerd-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.scope";
         let mut ctx = parse_container_context(k8s_cg).expect("must parse");
-        let env = b"AWS_SECRET_ACCESS_KEY=supersecret POD_NAMESPACE=payments POD_NAME=checkout-api-7d9f CONTAINER_NAME=api ";
+        let env = b"AWS_SECRET_ACCESS_KEY=supersecret\x00POD_NAMESPACE=payments\x00POD_NAME=checkout-api-7d9f\x00CONTAINER_NAME=api\x00";
         enrich_k8s_workload_from_env_bytes(&mut ctx, env);
         assert_eq!(ctx.k8s_namespace.as_deref(), Some("payments"));
         assert_eq!(ctx.k8s_pod_name.as_deref(), Some("checkout-api-7d9f"));

@@ -231,38 +231,46 @@ impl KernelIntegrityMonitor {
             }
         }
 
-        // 2. BPF Programs: Added / Removed / Replaced (by name with different id or tag)
+        // 2. BPF Programs: Added / Removed / Replaced (grouping by truncated 15-char name)
         if base.completeness.bpf_programs_complete && current.completeness.bpf_programs_complete {
-            let base_by_name: BTreeMap<&str, &BpfProgramRecord> = base
-                .bpf_programs
-                .values()
-                .filter(|p| !p.name.is_empty())
-                .map(|p| (p.name.as_str(), p))
-                .collect();
-            let cur_by_name: BTreeMap<&str, &BpfProgramRecord> = current
-                .bpf_programs
-                .values()
-                .filter(|p| !p.name.is_empty())
-                .map(|p| (p.name.as_str(), p))
-                .collect();
+            let mut base_by_name: BTreeMap<&str, Vec<&BpfProgramRecord>> = BTreeMap::new();
+            for p in base.bpf_programs.values().filter(|p| !p.name.is_empty()) {
+                base_by_name.entry(p.name.as_str()).or_default().push(p);
+            }
+            let mut cur_by_name: BTreeMap<&str, Vec<&BpfProgramRecord>> = BTreeMap::new();
+            for p in current.bpf_programs.values().filter(|p| !p.name.is_empty()) {
+                cur_by_name.entry(p.name.as_str()).or_default().push(p);
+            }
             let mut replaced_ids = BTreeSet::new();
 
-            for (name, cur_p) in &cur_by_name {
-                if let Some(base_p) = base_by_name.get(name) {
-                    if base_p.id != cur_p.id || base_p.tag_hex != cur_p.tag_hex {
-                        replaced_ids.insert(cur_p.id);
-                        replaced_ids.insert(base_p.id);
-                        drifts.push(KernelDriftEvent {
-                            domain: "bpf_program",
-                            change: DriftChange::Replaced,
-                            object_key: (*name).to_string(),
-                            mitre_technique: "T1014",
-                            severity: Severity::Critical,
-                            summary: format!(
-                                "BPF program '{}' was replaced (id {} tag {} -> id {} tag {})",
-                                name, base_p.id, base_p.tag_hex, cur_p.id, cur_p.tag_hex
-                            ),
-                        });
+            for (name, cur_list) in &cur_by_name {
+                if let Some(base_list) = base_by_name.get(name) {
+                    let unmatched_base: Vec<&BpfProgramRecord> = base_list
+                        .iter()
+                        .copied()
+                        .filter(|bp| !current.bpf_programs.contains_key(&bp.id))
+                        .collect();
+                    let unmatched_cur: Vec<&BpfProgramRecord> = cur_list
+                        .iter()
+                        .copied()
+                        .filter(|cp| !base.bpf_programs.contains_key(&cp.id))
+                        .collect();
+                    for (base_p, cur_p) in unmatched_base.into_iter().zip(unmatched_cur) {
+                        if base_p.id != cur_p.id || base_p.tag_hex != cur_p.tag_hex {
+                            replaced_ids.insert(cur_p.id);
+                            replaced_ids.insert(base_p.id);
+                            drifts.push(KernelDriftEvent {
+                                domain: "bpf_program",
+                                change: DriftChange::Replaced,
+                                object_key: (*name).to_string(),
+                                mitre_technique: "T1014",
+                                severity: Severity::Critical,
+                                summary: format!(
+                                    "BPF program '{}' was replaced (id {} tag {} -> id {} tag {})",
+                                    name, base_p.id, base_p.tag_hex, cur_p.id, cur_p.tag_hex
+                                ),
+                            });
+                        }
                     }
                 }
             }
@@ -473,9 +481,15 @@ impl KernelIntegrityMonitor {
             }
         }
 
-        // Deduplicate already-reported drift keys across periodic ticks.
+        // Deduplicate already-reported drift keys across periodic ticks (bounded).
         drifts.retain(|d| {
             let dedup = format!("{}|{}|{}", d.domain, d.change.as_str(), d.object_key);
+            if self.reported_keys.contains(&dedup) {
+                return false;
+            }
+            if self.reported_keys.len() >= 4096 {
+                let _ = self.reported_keys.pop_first();
+            }
             self.reported_keys.insert(dedup)
         });
 

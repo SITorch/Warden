@@ -16,10 +16,38 @@
 //! file's CURRENT inode within one tick of it changing.
 
 use std::collections::{BTreeMap, HashSet};
+use std::ffi::CString;
+use std::fs::{File, Metadata};
+use std::os::fd::FromRawFd;
 use std::os::linux::fs::MetadataExt;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use crate::config::{GuardedFile, SensitiveFile, WARDEN_GUARD_ALLOW_ROOT};
+
+/// Open `path` without following a final-component symlink (`O_NOFOLLOW`),
+/// without blocking on FIFOs (`O_NONBLOCK`), and verify via `fstat` that it is
+/// a regular file. Eliminates symlink-hijack and FIFO-hang hazards on the 10s
+/// refresh tick.
+fn stat_regular_nofollow(path: &str) -> std::io::Result<Metadata> {
+    let c_path = CString::new(path).map_err(|_| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, "path contains NUL byte")
+    })?;
+    let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK;
+    let fd = unsafe { libc::open(c_path.as_ptr(), flags) };
+    if fd < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: `fd` is a valid newly-opened file descriptor owned exclusively here.
+    let file = unsafe { File::from_raw_fd(fd) };
+    let meta = file.metadata()?;
+    if !meta.file_type().is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "target is not a regular file",
+        ));
+    }
+    Ok(meta)
+}
 
 /// Wire-identical to `struct warden_inode_key` in warden.h: the (dev, ino) the
 /// kernel matches an accessed inode against. `#[repr(C)]` + `aya::Pod` let aya
@@ -123,7 +151,7 @@ pub fn resolve_with(
 ) -> BTreeMap<(u64, u64), GuardPolicy> {
     let mut out: BTreeMap<(u64, u64), GuardPolicy> = BTreeMap::new();
     for g in files {
-        let meta = match std::fs::metadata(&g.path) {
+        let meta = match stat_regular_nofollow(&g.path) {
             Ok(m) => {
                 // Resolved again: if it was missing on an earlier tick, a later
                 // disappearance is a new event worth a new warning.
@@ -164,12 +192,21 @@ pub fn resolve_with(
         } else {
             warned(&WARNED_EMPTY_DENY).remove(&format!("enforce:{}", g.path));
         }
-        if out.insert((dev, ino), policy).is_some() {
-            log::warn!(
-                "enforce: guarded file {:?} resolves to an inode already guarded \
-                 (dev={dev}, ino={ino}); the later entry's policy wins",
-                g.path
-            );
+        match out.get_mut(&(dev, ino)) {
+            Some(existing) => {
+                let same_owner = existing.authorized_uid == policy.authorized_uid;
+                log::warn!(
+                    "enforce: guarded file {:?} resolves to an inode already guarded \
+                     (dev={dev}, ino={ino}); merging deny masks (same_authorized_uid={same_owner})",
+                    g.path
+                );
+                existing.deny_intents |= policy.deny_intents;
+                existing.flags |= policy.flags;
+                existing.authorized_uid = policy.authorized_uid;
+            }
+            None => {
+                out.insert((dev, ino), policy);
+            }
         }
     }
 
@@ -177,7 +214,7 @@ pub fn resolve_with(
     // ALLOW_ROOT is set so the authorized-actor short circuit cannot suppress an
     // observation. No value from this loop can produce a -EPERM in the kernel.
     for s in sensitive {
-        let meta = match std::fs::metadata(&s.path) {
+        let meta = match stat_regular_nofollow(&s.path) {
             Ok(m) => {
                 warned(&WARNED_MISSING).remove(&format!("sensitive:{}", s.path));
                 m

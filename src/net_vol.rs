@@ -367,6 +367,9 @@ impl VolumeSampler {
         }
 
         let gone: Vec<u64> = self.seen.difference(&now).copied().collect();
+        for id in &gone {
+            self.prev.remove(id);
+        }
         self.seen = now;
         rows.sort_by(|a, b| {
             b.delta

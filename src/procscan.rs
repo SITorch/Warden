@@ -571,6 +571,18 @@ pub const INSPECTION_FLAGS: &[&str] = &[
     "--version",
     "--socket-snapshot",
     "--event",
+    "--profile-list",
+    "--config-validate",
+    "--config-plan",
+    "--config-migrate",
+    "--config-baseline",
+    "--config-drift",
+    "--config-rollback",
+    "--config-json",
+    "--self-test",
+    "--replay-quarantine",
+    "--help",
+    "-h",
 ];
 
 /// Whether a command line names one of the modes above.
@@ -596,8 +608,17 @@ const MAX_PROC_CMDLINE_BYTES: u64 = 16 * 1024;
 pub fn cmdline_of(pid: u32) -> Option<Vec<String>> {
     use std::io::Read;
     let f = fs::File::open(format!("/proc/{pid}/cmdline")).ok()?;
+    let mut limited = f.take(MAX_PROC_CMDLINE_BYTES);
     let mut raw = Vec::new();
-    f.take(MAX_PROC_CMDLINE_BYTES).read_to_end(&mut raw).ok()?;
+    let mut buf = [0u8; 4096];
+    loop {
+        match limited.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => raw.extend_from_slice(&buf[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return None,
+        }
+    }
     if raw.is_empty() {
         return None;
     }

@@ -451,7 +451,7 @@ fn read_threads(pid: u32) -> Reading<Vec<Thread>> {
         let Ok(raw) = fs::read_to_string(&comm_path) else {
             continue;
         };
-        let comm = raw.trim_end().to_string();
+        let comm = raw.strip_suffix('\n').unwrap_or(&raw).to_string();
         let state_path = format!("/proc/{pid}/task/{tid}/stat");
         let state = fs::read_to_string(&state_path)
             .ok()
@@ -536,13 +536,26 @@ fn read_start_epoch(pid: u32) -> Option<u64> {
 
 /// The agent's config file, read by THIS process, now.
 fn read_disk_config(path: &str) -> Reading<ParseInfo> {
-    // One open before `Config::load`, purely to get the *errno*: "not there" and
-    // "not allowed" are answers about the host, while "this text does not parse" is
-    // an answer about the file, and collapsing them would turn a deleted config into
-    // a syntax complaint. (A file removed between this open and the load reports as a
-    // parse failure quoting the real cause — a race this command does not pretend to
-    // close.)
-    if let Err(err) = fs::File::open(path) {
+    // Open with O_NOFOLLOW | O_NONBLOCK via secure_fs (TrustPolicy::audit) so
+    // symlinks/FIFOs never follow or block and open errno stays distinct from
+    // parse/policy errors reported below by `Config::load`.
+    let mut cfg_file = match crate::secure_fs::open_trusted_read(
+        Path::new(path),
+        crate::secure_fs::TrustPolicy::audit(),
+    ) {
+        Ok(f) => f,
+        Err(err) => {
+            if let Some(io_err) = err.downcast_ref::<io::Error>() {
+                return reading_from(io_err, path);
+            }
+            return Reading::Blind(format!("unreadable config ({err})"));
+        }
+    };
+    let mut text = String::new();
+    if let Err(err) = std::io::Read::read_to_string(
+        &mut std::io::Read::take(&mut cfg_file, 2 * 1024 * 1024),
+        &mut text,
+    ) {
         return reading_from(&err, path);
     }
     match Config::load(Path::new(path)) {
@@ -560,13 +573,13 @@ fn read_disk_config(path: &str) -> Reading<ParseInfo> {
             unread_keys: 0,
             bridge: false,
             heartbeat: false,
-            error: err.to_string(),
+            error: err.to_string().replace(['\r', '\n'], " "),
         }),
     }
 }
 
 fn mtime_epoch(path: &str) -> Option<u64> {
-    fs::metadata(path)
+    fs::symlink_metadata(path)
         .ok()?
         .modified()
         .ok()?
@@ -1103,9 +1116,9 @@ pub fn render(snap: &Snapshot) -> Vec<String> {
     }
 
     // Threads: the loops the daemon spawns, as the kernel names them.
-    let file_older = match (ag.mtime_epoch, ag.start_epoch) {
-        (Some(m), Some(s)) => Some(m <= s),
-        _ => None,
+    let (file_older, file_newer) = match (ag.mtime_epoch, ag.start_epoch) {
+        (Some(m), Some(s)) => (Some(m < s), Some(m > s)),
+        _ => (None, None),
     };
     match &ag.threads {
         Reading::Seen(threads) => {
@@ -1286,7 +1299,7 @@ pub fn render(snap: &Snapshot) -> Vec<String> {
                             info.mode, info.bridge, info.heartbeat, unread
                         ),
                     ));
-                    let (fv, note) = freshness_verdict(file_older, true);
+                    let (fv, note) = freshness_verdict(file_newer, true);
                     out.push(line(
                         "config/freshness",
                         fv,
@@ -1311,7 +1324,7 @@ pub fn render(snap: &Snapshot) -> Vec<String> {
                             info.error
                         ),
                     ));
-                    let (fv, note) = freshness_verdict(file_older, false);
+                    let (fv, note) = freshness_verdict(file_newer, false);
                     out.push(line(
                         "config/freshness",
                         fv,

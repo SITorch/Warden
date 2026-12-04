@@ -175,7 +175,10 @@ struct ActorFileState {
     ops: VecDeque<FileOpEvent>,
     files: HashMap<TrackedFileKey, FileLifecycle>,
     last_seen_ns: u64,
+    alert_cooldowns: HashMap<&'static str, u64>,
 }
+
+const ALERT_COOLDOWN_NS: u64 = 30_000_000_000;
 
 /// Bounded per-actor File Operation Lifecycle, Identity & Canary Defense Engine.
 #[derive(Debug, Default)]
@@ -328,7 +331,7 @@ impl RansomwareGuard {
         }
 
         let state = self.actors.entry(actor_key).or_default();
-        state.last_seen_ns = ts_ns;
+        state.last_seen_ns = state.last_seen_ns.max(ts_ns);
 
         if ts_ns > 0 {
             while let Some(front) = state.ops.front() {
@@ -394,9 +397,8 @@ impl RansomwareGuard {
         let backup_wipe_hits = state.ops.iter().filter(|o| o.is_backup_target).count();
         let uniform_suffix = dominant_rename_suffix(&state.ops);
 
-        // 2. Ransom note drop
-        if is_note {
-            return Some(RansomwareAssessment {
+        let candidate = if is_note {
+            Some(RansomwareAssessment {
                 indicator: "ransom_note_dropped",
                 mitre_technique: "T1486",
                 severity: Severity::Critical,
@@ -413,12 +415,9 @@ impl RansomwareGuard {
                 canary_hit: false,
                 uniform_rename_suffix: uniform_suffix,
                 summary: "known ransomware decryption note filename created on disk",
-            });
-        }
-
-        // 3. Direct backup/snapshot file destruction (T1490)
-        if backup_wipe_hits >= 3 {
-            return Some(RansomwareAssessment {
+            })
+        } else if backup_wipe_hits >= 3 {
+            Some(RansomwareAssessment {
                 indicator: "backup_artifact_destruction",
                 mitre_technique: "T1490",
                 severity: Severity::Critical,
@@ -436,12 +435,9 @@ impl RansomwareGuard {
                 uniform_rename_suffix: uniform_suffix,
                 summary:
                     "process deleted or truncated multiple backup archives or snapshot artifacts",
-            });
-        }
-
-        // 4. Multi-stage File Encryption / Wipe Lifecycle Correlation (extension-agnostic!)
-        if lifecycle_chains >= 3 {
-            return Some(RansomwareAssessment {
+            })
+        } else if lifecycle_chains >= 3 {
+            Some(RansomwareAssessment {
                 indicator: "file_encryption_lifecycle_chain",
                 mitre_technique: "T1486",
                 severity: Severity::Critical,
@@ -458,12 +454,9 @@ impl RansomwareGuard {
                 canary_hit: false,
                 uniform_rename_suffix: uniform_suffix,
                 summary: "process executed multi-stage write/truncate->rename/unlink encryption lifecycles across multiple files",
-            });
-        }
-
-        // 5. Known ransomware ciphertext extensions
-        if ransom_ext_hits >= 5 {
-            return Some(RansomwareAssessment {
+            })
+        } else if ransom_ext_hits >= 5 {
+            Some(RansomwareAssessment {
                 indicator: "mass_ransomware_extension_encryption",
                 mitre_technique: "T1486",
                 severity: Severity::Critical,
@@ -481,12 +474,9 @@ impl RansomwareGuard {
                 uniform_rename_suffix: uniform_suffix,
                 summary:
                     "rapid file modifications producing known ransomware ciphertext extensions",
-            });
-        }
-
-        // 6. Extension-agnostic uniform-suffix mass rename (zero-day ransomware)
-        if let Some(ref suf) = uniform_suffix {
-            return Some(RansomwareAssessment {
+            })
+        } else if let Some(ref suf) = uniform_suffix {
+            Some(RansomwareAssessment {
                 indicator: "abnormal_uniform_rename_burst",
                 mitre_technique: "T1486",
                 severity: Severity::High,
@@ -504,12 +494,9 @@ impl RansomwareGuard {
                 uniform_rename_suffix: Some(suf.clone()),
                 summary:
                     "process rapidly renamed multiple distinct files to a single uniform suffix",
-            });
-        }
-
-        // 7. Abnormal truncate burst
-        if truncate_ops >= 6 && distinct_files >= 5 {
-            return Some(RansomwareAssessment {
+            })
+        } else if truncate_ops >= 6 && distinct_files >= 5 {
+            Some(RansomwareAssessment {
                 indicator: "abnormal_truncate_burst",
                 mitre_technique: "T1485",
                 severity: Severity::High,
@@ -526,12 +513,9 @@ impl RansomwareGuard {
                 canary_hit: false,
                 uniform_rename_suffix: None,
                 summary: "process rapidly truncated multiple distinct files within 60 seconds",
-            });
-        }
-
-        // 8. Cross-directory destructive sweep / Mass file modification
-        if ops_in_window >= 15 && distinct_dirs >= 4 {
-            return Some(RansomwareAssessment {
+            })
+        } else if ops_in_window >= 15 && distinct_dirs >= 4 {
+            Some(RansomwareAssessment {
                 indicator: "cross_directory_destructive_sweep",
                 mitre_technique: "T1486",
                 severity: Severity::High,
@@ -549,11 +533,9 @@ impl RansomwareGuard {
                 uniform_rename_suffix: None,
                 summary:
                     "high-velocity destructive file operations sweeping across multiple directories",
-            });
-        }
-
-        if distinct_files >= 25 {
-            return Some(RansomwareAssessment {
+            })
+        } else if distinct_files >= 25 {
+            Some(RansomwareAssessment {
                 indicator: "mass_file_modification",
                 mitre_technique: "T1486",
                 severity: Severity::High,
@@ -571,7 +553,21 @@ impl RansomwareGuard {
                 uniform_rename_suffix: None,
                 summary:
                     "single writer process modified an anomalous number of distinct files in 60s",
-            });
+            })
+        } else {
+            None
+        };
+
+        if let Some(a) = candidate {
+            if let Some(&prev) = state.alert_cooldowns.get(a.indicator) {
+                if ts_ns > 0 && ts_ns.saturating_sub(prev) < ALERT_COOLDOWN_NS {
+                    return None;
+                }
+            }
+            if state.alert_cooldowns.len() < 16 || state.alert_cooldowns.contains_key(a.indicator) {
+                state.alert_cooldowns.insert(a.indicator, ts_ns);
+            }
+            return Some(a);
         }
 
         None

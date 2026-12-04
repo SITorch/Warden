@@ -41,12 +41,26 @@ pub struct HighRiskEndpoint {
     pub rationale: &'static str,
 }
 
+fn is_loopback_or_unspecified(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4.is_loopback() || v4.is_unspecified(),
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                v4.is_loopback() || v4.is_unspecified()
+            } else {
+                v6.is_loopback() || v6.is_unspecified()
+            }
+        }
+    }
+}
+
 /// Classify a non-loopback destination IP/port against known high-risk C2,
 /// anonymization (Tor), reverse-shell, and lateral-movement ports.
 pub fn classify_high_risk_endpoint(ip: &str, port: Option<u16>) -> Option<HighRiskEndpoint> {
     let port = port?;
-    if let Ok(parsed) = ip.parse::<IpAddr>() {
-        if parsed.is_loopback() || parsed.is_unspecified() {
+    let host = ip.split('%').next().unwrap_or(ip);
+    if let Ok(parsed) = host.parse::<IpAddr>() {
+        if is_loopback_or_unspecified(parsed) {
             return None;
         }
     }
@@ -130,8 +144,9 @@ impl NetworkDefenseEngine {
         if ip.is_empty() || port == 0 {
             return None;
         }
-        if let Ok(parsed) = ip.parse::<IpAddr>() {
-            if parsed.is_loopback() || parsed.is_unspecified() {
+        let host = ip.split('%').next().unwrap_or(ip);
+        if let Ok(parsed) = host.parse::<IpAddr>() {
+            if is_loopback_or_unspecified(parsed) {
                 return None;
             }
         }
@@ -142,7 +157,7 @@ impl NetworkDefenseEngine {
         }
 
         let state = self.actors.entry(key).or_default();
-        state.last_seen_ns = ts_ns;
+        state.last_seen_ns = state.last_seen_ns.max(ts_ns);
 
         // Prune expired targets outside the 30s sliding window.
         if ts_ns > 0 {
@@ -155,14 +170,24 @@ impl NetworkDefenseEngine {
             }
         }
 
-        if state.targets.len() >= MAX_TARGETS_PER_ACTOR {
-            state.targets.pop_front();
+        // Refresh existing target timestamp so repeated dials to the same ip:port
+        // cannot evict distinct scan targets out of the bounded deque.
+        if let Some(existing) = state
+            .targets
+            .iter_mut()
+            .find(|t| t.ip == ip && t.port == port)
+        {
+            existing.ts_ns = existing.ts_ns.max(ts_ns);
+        } else {
+            if state.targets.len() >= MAX_TARGETS_PER_ACTOR {
+                state.targets.pop_front();
+            }
+            state.targets.push_back(DialTarget {
+                ts_ns,
+                ip: ip.to_string(),
+                port,
+            });
         }
-        state.targets.push_back(DialTarget {
-            ts_ns,
-            ip: ip.to_string(),
-            port,
-        });
 
         // 1. Vertical port scan: many distinct ports on the SAME destination IP.
         let ports_on_ip: HashSet<u16> = state
@@ -287,19 +312,9 @@ pub struct ContainmentProposal {
     pub safety_guard_note: Option<&'static str>,
 }
 
-/// Produce a safety-guarded egress block proposal for an external destination.
-/// Refuses to mark loopback, link-local, multicast, unspecified, or private
-/// RFC1918/ULA addresses as `safe_to_arm` so automated or operator containment
-/// cannot trigger host self-lockout against local infrastructure.
-pub fn propose_egress_containment(
-    dest_ip: &str,
-    dest_port: Option<u16>,
-    reason: &'static str,
-    recommended_ttl_secs: u64,
-) -> ContainmentProposal {
-    let safety_guard_note = match dest_ip.parse::<IpAddr>() {
-        Err(_) => Some("unparseable IP literal; manual verification required before arming"),
-        Ok(IpAddr::V4(v4)) => {
+fn check_ip_safety(ip: IpAddr) -> Option<&'static str> {
+    match ip {
+        IpAddr::V4(v4) => {
             if v4.is_loopback() || v4.is_unspecified() {
                 Some("loopback/unspecified address refused by anti-self-lockout guard")
             } else if v4.is_link_local() || v4.is_multicast() || v4.is_broadcast() {
@@ -310,7 +325,10 @@ pub fn propose_egress_containment(
                 None
             }
         }
-        Ok(IpAddr::V6(v6)) => {
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return check_ip_safety(IpAddr::V4(v4));
+            }
             let seg0 = v6.segments()[0];
             let is_ula = (seg0 & 0xfe00) == 0xfc00;
             let is_link_local = (seg0 & 0xffc0) == 0xfe80;
@@ -322,6 +340,23 @@ pub fn propose_egress_containment(
                 None
             }
         }
+    }
+}
+
+/// Produce a safety-guarded egress block proposal for an external destination.
+/// Refuses to mark loopback, link-local, multicast, unspecified, or private
+/// RFC1918/ULA addresses as `safe_to_arm` so automated or operator containment
+/// cannot trigger host self-lockout against local infrastructure.
+pub fn propose_egress_containment(
+    dest_ip: &str,
+    dest_port: Option<u16>,
+    reason: &'static str,
+    recommended_ttl_secs: u64,
+) -> ContainmentProposal {
+    let host = dest_ip.split('%').next().unwrap_or(dest_ip);
+    let safety_guard_note = match host.parse::<IpAddr>() {
+        Err(_) => Some("unparseable IP literal; manual verification required before arming"),
+        Ok(ip) => check_ip_safety(ip),
     };
 
     let safe_to_arm = safety_guard_note.is_none();

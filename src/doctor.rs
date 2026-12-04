@@ -193,19 +193,37 @@ struct SymbolSource {
 /// fallback that lets an unprivileged run say anything at all. One capped read,
 /// either way.
 fn symbol_source(targets: &[&'static str]) -> SymbolSource {
-    if let Ok(body) = read_capped(FILTER_FUNCTIONS, 16 * 1024 * 1024) {
-        return SymbolSource {
-            name: FILTER_FUNCTIONS,
-            found: scan_filter_functions(&body, targets),
-            authoritative_for_attach: true,
-        };
+    match read_capped(FILTER_FUNCTIONS, 16 * 1024 * 1024) {
+        Ok(body) => {
+            return SymbolSource {
+                name: FILTER_FUNCTIONS,
+                found: scan_filter_functions(&body, targets),
+                authoritative_for_attach: true,
+            };
+        }
+        Err(e)
+            if e.kind() != std::io::ErrorKind::NotFound
+                && e.kind() != std::io::ErrorKind::PermissionDenied =>
+        {
+            log::warn!("doctor: failed to read {FILTER_FUNCTIONS} ({e})");
+        }
+        Err(_) => {}
     }
-    if let Ok(body) = read_capped(KALLSYMS, 32 * 1024 * 1024) {
-        return SymbolSource {
-            name: KALLSYMS,
-            found: scan_kallsyms(&body, targets),
-            authoritative_for_attach: false,
-        };
+    match read_capped(KALLSYMS, 32 * 1024 * 1024) {
+        Ok(body) => {
+            return SymbolSource {
+                name: KALLSYMS,
+                found: scan_kallsyms(&body, targets),
+                authoritative_for_attach: false,
+            };
+        }
+        Err(e)
+            if e.kind() != std::io::ErrorKind::NotFound
+                && e.kind() != std::io::ErrorKind::PermissionDenied =>
+        {
+            log::warn!("doctor: failed to read {KALLSYMS} ({e})");
+        }
+        Err(_) => {}
     }
     SymbolSource {
         name: "none",

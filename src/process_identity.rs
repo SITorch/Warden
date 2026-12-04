@@ -587,6 +587,7 @@ impl ProcessIdentityEngine {
             .get(&ProcessKey::from_parts(proc.pid, proc.starttime))
             .and_then(|r| r.parent.as_ref().map(|p| p.key));
         let mut cur_ppid = proc.ppid;
+        let mut cur_child_starttime = proc.starttime;
 
         for _ in 0..MAX_ANCESTRY_HOPS {
             let parent_rec = if let Some(pk) = cur_key {
@@ -608,7 +609,7 @@ impl ProcessIdentityEngine {
             if p_pid <= 1 || !visited.insert(p_pid) {
                 break;
             }
-            if let (Some(cst), Some(pst)) = (proc.starttime, p.key.starttime()) {
+            if let (Some(cst), Some(pst)) = (cur_child_starttime, p.key.starttime()) {
                 if pst > cst {
                     break;
                 }
@@ -619,6 +620,7 @@ impl ProcessIdentityEngine {
                 comm: p.comm.clone(),
                 exe: p.exe.clone(),
             });
+            cur_child_starttime = p.key.starttime().or(cur_child_starttime);
             cur_key = p.parent.as_ref().map(|gp| gp.key);
             cur_ppid = p.ppid;
         }

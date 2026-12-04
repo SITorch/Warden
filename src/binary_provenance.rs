@@ -380,11 +380,20 @@ fn read_elf_info_from_file(file: &mut File) -> (bool, Option<String>) {
     if let Some(id) = parse_elf_build_id(&head[..n]) {
         return (true, Some(id));
     }
-    // Many ELF binaries place PT_NOTE within the first 64 KiB; read bounded prefix if needed.
+    // Read bounded prefix (up to 256 KiB) for binaries whose PT_NOTE sits past 4 KiB.
     if file.seek(SeekFrom::Start(0)).is_ok() {
-        let mut prefix = vec![0u8; 65_536];
-        if let Ok(m) = file.read(&mut prefix) {
-            if let Some(id) = parse_elf_build_id(&prefix[..m]) {
+        let mut prefix = vec![0u8; 262_144];
+        let mut filled = 0usize;
+        while filled < prefix.len() {
+            match file.read(&mut prefix[filled..]) {
+                Ok(0) => break,
+                Ok(n) => filled += n,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            }
+        }
+        if filled > 0 {
+            if let Some(id) = parse_elf_build_id(&prefix[..filled]) {
                 return (true, Some(id));
             }
         }
@@ -542,6 +551,25 @@ fn hash_file_streaming(file: &mut File, size: u64) -> Option<(String, String)> {
 
 // ── 3. File Capabilities (`security.capability`), IMA & fs-verity ───────────
 
+fn read_xattr_fd(fd: std::os::unix::io::RawFd, attr: &str) -> Option<Vec<u8>> {
+    let c_attr = CString::new(attr).ok()?;
+    let mut buf = vec![0u8; 512];
+    // SAFETY: `fd` is a valid open descriptor, `c_attr` is NUL-terminated, and `buf` is valid for `buf.len()` bytes.
+    let rc = unsafe {
+        libc::fgetxattr(
+            fd,
+            c_attr.as_ptr(),
+            buf.as_mut_ptr() as *mut libc::c_void,
+            buf.len(),
+        )
+    };
+    if rc <= 0 {
+        return None;
+    }
+    buf.truncate(rc as usize);
+    Some(buf)
+}
+
 fn read_xattr_nofollow(path: &Path, attr: &str) -> Option<Vec<u8>> {
     let c_path = CString::new(path.as_os_str().as_bytes()).ok()?;
     let c_attr = CString::new(attr).ok()?;
@@ -622,6 +650,12 @@ pub fn decode_vfs_cap_xattr(raw: &[u8]) -> Option<FileCapabilities> {
     })
 }
 
+/// Inspect `security.capability` on an already-opened fd (TOCTOU-free).
+fn read_file_capabilities_fd(fd: std::os::unix::io::RawFd) -> Option<FileCapabilities> {
+    let raw = read_xattr_fd(fd, "security.capability")?;
+    decode_vfs_cap_xattr(&raw)
+}
+
 /// Inspect `security.capability` on a path (never follows symlinks).
 pub fn read_file_capabilities(path: &Path) -> Option<FileCapabilities> {
     let raw = read_xattr_nofollow(path, "security.capability")?;
@@ -646,8 +680,18 @@ pub fn parse_ima_measurement_line(line: &str) -> Option<(String, String)> {
 }
 
 /// Check kernel IMA status (`security.ima` xattr + optional IMA runtime measurement table).
+#[allow(dead_code)]
 pub fn read_ima_status(
     path: &Path,
+    observed_sha256: Option<&str>,
+    ima_measurements: &HashMap<String, String>,
+) -> ImaStatus {
+    read_ima_status_with_fd(path, None, observed_sha256, ima_measurements)
+}
+
+fn read_ima_status_with_fd(
+    path: &Path,
+    fd: Option<std::os::unix::io::RawFd>,
     observed_sha256: Option<&str>,
     ima_measurements: &HashMap<String, String>,
 ) -> ImaStatus {
@@ -663,7 +707,11 @@ pub fn read_ima_status(
         return ImaStatus::MeasuredMatch;
     }
 
-    if let Some(raw) = read_xattr_nofollow(path, "security.ima") {
+    let xattr = match fd {
+        Some(raw_fd) => read_xattr_fd(raw_fd, "security.ima"),
+        None => read_xattr_nofollow(path, "security.ima"),
+    };
+    if let Some(raw) = xattr {
         // IMA xattr type byte: 0x03 = EVM_IMA_XATTR_DIGSIG (asymmetric signature),
         // 0x04 = IMA_XATTR_DIGEST_NG, 0x01 = IMA_XATTR_DIGEST
         return match raw.first().copied() {
@@ -1197,6 +1245,13 @@ struct FileCacheKey {
     ino: u64,
     size: u64,
     mtime_sec: i64,
+    mtime_nsec: i64,
+    ctime_sec: i64,
+    ctime_nsec: i64,
+    uid: u32,
+    gid: u32,
+    mode: u32,
+    path: String,
 }
 
 /// Stateful Binary Provenance & Execution Trust Engine.
@@ -1207,7 +1262,9 @@ pub struct BinaryProvenanceEngine {
     cache: HashMap<FileCacheKey, BinaryProvenanceRecord>,
     /// Tracked security snapshots by path for runtime perm/owner/SUID/cap/hash drift.
     path_snapshots: HashMap<String, FileSecuritySnapshot>,
-    /// Baseline SUID/SGID & file-capability inventory across standard system paths.
+    /// Immutable boot/capture-time SUID/SGID & capability baseline across system paths.
+    boot_suid_cap_baseline: HashMap<String, FileSecuritySnapshot>,
+    /// Deduplication state for the last alerted SUID/SGID/capability drift per path.
     suid_cap_baseline: HashMap<String, FileSecuritySnapshot>,
     baseline_captured: bool,
 }
@@ -1226,6 +1283,7 @@ impl BinaryProvenanceEngine {
             ima_measurements,
             cache: HashMap::new(),
             path_snapshots: HashMap::new(),
+            boot_suid_cap_baseline: HashMap::new(),
             suid_cap_baseline: HashMap::new(),
             baseline_captured: false,
         }
@@ -1261,6 +1319,13 @@ impl BinaryProvenanceEngine {
             ino: meta.ino(),
             size: meta.size(),
             mtime_sec: meta.mtime(),
+            mtime_nsec: meta.mtime_nsec(),
+            ctime_sec: meta.ctime(),
+            ctime_nsec: meta.ctime_nsec(),
+            uid: meta.uid(),
+            gid: meta.gid(),
+            mode: meta.mode(),
+            path: clean.to_string(),
         };
         if let Some(cached) = self.cache.get(&key) {
             return Some(cached.clone());
@@ -1277,11 +1342,16 @@ impl BinaryProvenanceEngine {
             None => (None, None),
         };
 
-        let file_caps = read_file_capabilities(path);
+        let file_caps = read_file_capabilities_fd(file.as_raw_fd());
         let (package_owner, package_integrity) =
             self.packages
                 .verify(clean, sha256.as_deref(), md5.as_deref());
-        let ima_status = read_ima_status(path, sha256.as_deref(), &self.ima_measurements);
+        let ima_status = read_ima_status_with_fd(
+            path,
+            Some(file.as_raw_fd()),
+            sha256.as_deref(),
+            &self.ima_measurements,
+        );
 
         let trust_tier = classify_trust_tier(
             clean,
@@ -1471,7 +1541,9 @@ impl BinaryProvenanceEngine {
     /// Capture a bounded baseline inventory of SUID/SGID and file-capability
     /// binaries across standard system binary directories.
     pub fn capture_suid_cap_baseline(&mut self) {
-        self.suid_cap_baseline = scan_system_suid_and_caps();
+        let snap = scan_system_suid_and_caps();
+        self.boot_suid_cap_baseline = snap.clone();
+        self.suid_cap_baseline = snap;
         self.baseline_captured = true;
     }
 
@@ -1486,7 +1558,20 @@ impl BinaryProvenanceEngine {
         let mut alerts = Vec::new();
 
         for (path, curr_snap) in &current {
-            if let Some(prev_snap) = self.suid_cap_baseline.get(path) {
+            // Dedup against the most recent observed state, while always measuring
+            // privilege escalation / content tampering against the immutable boot baseline.
+            let changed_since_last = self.suid_cap_baseline.get(path).is_none_or(|prev| {
+                prev.mode != curr_snap.mode
+                    || prev.uid != curr_snap.uid
+                    || prev.gid != curr_snap.gid
+                    || prev.sha256 != curr_snap.sha256
+                    || prev.file_caps != curr_snap.file_caps
+                    || prev.fs_verity_enabled != curr_snap.fs_verity_enabled
+            });
+            if !changed_since_last {
+                continue;
+            }
+            if let Some(prev_snap) = self.boot_suid_cap_baseline.get(path) {
                 if let Some(drift) = detect_file_security_drift(prev_snap, curr_snap) {
                     alerts.push(drift);
                 }

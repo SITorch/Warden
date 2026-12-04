@@ -231,7 +231,6 @@ fn zeroize_bytes(buf: &mut [u8]) {
 
 /// Constant-time byte-slice equality to prevent timing side-channels when
 /// verifying authentication tags or shared tokens.
-#[allow(dead_code)]
 pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
@@ -240,17 +239,22 @@ pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
     for (&x, &y) in a.iter().zip(b.iter()) {
         diff |= x ^ y;
     }
-    diff == 0
+    std::hint::black_box(diff) == 0
 }
 
 /// HMAC-SHA256(key, msg) per RFC 2104. 32-byte tag.
-/// Sensitive intermediate key/pad buffers are zeroized before returning.
+/// Streams through `Sha256Hasher` (no unzeroized heap allocations) and
+/// zeroizes all key/pad/digest buffers before returning.
 pub fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
     const BLOCK: usize = 64;
     // Keys longer than the block are hashed first; shorter are zero-padded.
     let mut k = [0u8; BLOCK];
     if key.len() > BLOCK {
-        k[..32].copy_from_slice(&sha256(key));
+        let mut kh = Sha256Hasher::new();
+        kh.update(key);
+        let mut kd = kh.finalize();
+        k[..32].copy_from_slice(&kd);
+        zeroize_bytes(&mut kd);
     } else {
         k[..key.len()].copy_from_slice(key);
     }
@@ -260,21 +264,20 @@ pub fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
         ipad[i] ^= k[i];
         opad[i] ^= k[i];
     }
-    let mut inner = Vec::with_capacity(BLOCK + msg.len());
-    inner.extend_from_slice(&ipad);
-    inner.extend_from_slice(msg);
-    let mut inner_digest = sha256(&inner);
-    let mut outer = Vec::with_capacity(BLOCK + 32);
-    outer.extend_from_slice(&opad);
-    outer.extend_from_slice(&inner_digest);
-    let tag = sha256(&outer);
+    let mut inner_h = Sha256Hasher::new();
+    inner_h.update(&ipad);
+    inner_h.update(msg);
+    let mut inner_digest = inner_h.finalize();
+
+    let mut outer_h = Sha256Hasher::new();
+    outer_h.update(&opad);
+    outer_h.update(&inner_digest);
+    let tag = outer_h.finalize();
 
     zeroize_bytes(&mut k);
     zeroize_bytes(&mut ipad);
     zeroize_bytes(&mut opad);
-    zeroize_bytes(&mut inner);
     zeroize_bytes(&mut inner_digest);
-    zeroize_bytes(&mut outer);
     tag
 }
 

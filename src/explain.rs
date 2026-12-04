@@ -79,7 +79,7 @@ const TAINT_OUT_OF_TREE_OR_UNSIGNED: u32 = (1 << 12) | (1 << 13);
 /// drift from it. `connect_result` and `flow` are listed for the same reason:
 /// they are real kinds, and a command that said "unknown kind" about them would
 /// hide the one answer the detector already has for them (no finding, by design).
-const KIND_NAMES: [&str; 16] = [
+const KIND_NAMES: [&str; 19] = [
     "exec",
     "signal",
     "ptrace",
@@ -96,6 +96,9 @@ const KIND_NAMES: [&str; 16] = [
     "flow",
     "cred_state",
     "cred_attempt",
+    "proc_fork",
+    "proc_exit",
+    "mprotect",
 ];
 
 /// The `--event` keys this command understands, whatever the kind. The
@@ -242,6 +245,12 @@ impl Request {
             }),
             None => Ok(0),
         }
+    }
+
+    fn num_u32(&self, key: &str) -> Result<u32> {
+        let v = self.num(key)?;
+        u32::try_from(v)
+            .map_err(|_| anyhow::anyhow!("{key}={v} exceeds 32-bit unsigned integer range"))
     }
 
     fn boolean(&self, key: &str) -> Result<bool> {
@@ -498,14 +507,13 @@ fn attribution_probes(s: &Scenario) -> Vec<Probe> {
 /// Build the event, the fabricated evidence and the probe table for one request.
 fn scenario(cfg: &Config, req: &Request) -> Result<Scenario> {
     let text = |key: &str| req.get(key).map(str::to_string);
-    let num = |key: &str| req.num(key);
 
     let ev = Event {
         kind: req.kind,
-        actor_pid: num("pid")? as u32,
-        actor_ppid: num("ppid")? as u32,
-        actor_uid: num("uid")? as u32,
-        target_pid: num("target")? as u32,
+        actor_pid: req.num_u32("pid")?,
+        actor_ppid: req.num_u32("ppid")?,
+        actor_uid: req.num_u32("uid")?,
+        target_pid: req.num_u32("target")?,
         aux: aux_for(req)?,
         ts_ns: 0,
         comm: text("comm").unwrap_or_default(),
@@ -588,8 +596,8 @@ fn aux_for(req: &Request) -> Result<u32> {
                 bail!("op={other:?} is not create — a service record only carries one operation")
             }
         },
-        Kind::Module => req.num("taints")? as u32,
-        Kind::BpfLoad => req.num("bpf_cmd")? as u32,
+        Kind::Module => req.num_u32("taints")?,
+        Kind::BpfLoad => req.num_u32("bpf_cmd")?,
         // A bind mount is the flag the detector tests; a false one falls through
         // to the `_` arm, which is the same zero this used to spell as an if/else.
         Kind::Mount if req.boolean("bind")? => MS_BIND,
@@ -1659,11 +1667,12 @@ fn verdict_lines(f: &Option<Finding>) -> Vec<String> {
     match f {
         None => out.push("warden: explain: verdict: NO FINDING from this config".to_string()),
         Some(f) => {
+            let safe_summary = f.summary.replace(['\r', '\n'], " ");
             out.push(format!(
                 "warden: explain: verdict: FINDING {} at {} — {}",
                 f.event_type.as_str(),
                 f.severity.as_str(),
-                f.summary
+                safe_summary
             ));
             out.push(format!(
                 "warden: explain: wants_kill: {} ({})",

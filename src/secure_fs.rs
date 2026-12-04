@@ -319,7 +319,7 @@ fn openat_trusted(dirfd: RawFd, name: &CString, flags: i32, mode: libc::mode_t) 
         }
         let err = last_error();
         match err.raw_os_error() {
-            Some(libc::ENOSYS | libc::EINVAL | libc::EOPNOTSUPP) => {
+            Some(libc::ENOSYS | libc::EINVAL | libc::EOPNOTSUPP | libc::EPERM) => {
                 let fd = libc::openat(dirfd, name.as_ptr(), flags | libc::O_CLOEXEC, mode);
                 if fd < 0 {
                     Err(last_error())
@@ -671,27 +671,38 @@ pub fn sync_directory(dir: &File) -> Result<()> {
 /// return the metadata of the *opened* inode. Callers that need to report a
 /// mode (the validator) must not re-stat the path after the read: that would
 /// reintroduce the swap this module exists to prevent.
+const MAX_TRUSTED_TEXT_BYTES: u64 = 16 * 1024 * 1024;
+
+fn read_bounded_utf8_file(file: File, path: &Path) -> Result<String> {
+    let mut text = String::new();
+    let n = std::io::Read::take(file, MAX_TRUSTED_TEXT_BYTES + 1)
+        .read_to_string(&mut text)
+        .with_context(|| format!("reading {}", path.display()))?;
+    if n as u64 > MAX_TRUSTED_TEXT_BYTES {
+        bail!(
+            "{}: exceeds {MAX_TRUSTED_TEXT_BYTES}-byte trusted text read cap",
+            path.display()
+        );
+    }
+    Ok(text)
+}
+
 pub fn read_trusted_text_with_metadata(
     path: &Path,
     policy: TrustPolicy,
 ) -> Result<(String, Metadata)> {
-    let mut file = open_trusted_read(path, policy)?;
+    let file = open_trusted_read(path, policy)?;
     let meta = file
         .metadata()
         .with_context(|| format!("stating opened {}", path.display()))?;
-    let mut text = String::new();
-    file.read_to_string(&mut text)
-        .with_context(|| format!("reading {}", path.display()))?;
+    let text = read_bounded_utf8_file(file, path)?;
     Ok((text, meta))
 }
 
 /// Read a WARDEN-owned UTF-8 file through an already-trusted directory fd.
 pub fn read_trusted_text_in(dir: &File, path: &Path, policy: TrustPolicy) -> Result<String> {
-    let mut file = open_trusted_read_in(dir, path, policy)?;
-    let mut text = String::new();
-    file.read_to_string(&mut text)
-        .with_context(|| format!("reading {}", path.display()))?;
-    Ok(text)
+    let file = open_trusted_read_in(dir, path, policy)?;
+    read_bounded_utf8_file(file, path)
 }
 
 /// Read a WARDEN-owned UTF-8 file through the trusted descriptor. Kept for the

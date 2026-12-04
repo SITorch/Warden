@@ -936,7 +936,7 @@ pub fn ring_loss_finding(
         process: ProcessInfo {
             pid: std::process::id(),
             ppid: 0,
-            uid: 0,
+            uid: unsafe { libc::geteuid() },
             comm: "warden".to_string(),
             exe: std::env::current_exe()
                 .ok()

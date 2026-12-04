@@ -85,6 +85,11 @@ extern "C" {
     ) -> c_int;
     fn SSL_CTX_ctrl(ctx: *mut SSL_CTX, cmd: c_int, larg: c_long, parg: *mut c_void) -> c_long;
     fn SSL_CTX_set_options(ctx: *mut SSL_CTX, op: u64) -> u64;
+    fn SSL_CTX_set_default_passwd_cb(
+        ctx: *mut SSL_CTX,
+        cb: Option<unsafe extern "C" fn(*mut c_char, c_int, c_int, *mut c_void) -> c_int>,
+    );
+    fn SSL_CTX_set_cipher_list(ctx: *mut SSL_CTX, s: *const c_char) -> c_int;
     fn SSL_CTX_use_certificate_chain_file(ctx: *mut SSL_CTX, file: *const c_char) -> c_int;
     fn SSL_CTX_use_PrivateKey_file(
         ctx: *mut SSL_CTX,
@@ -122,8 +127,20 @@ extern "C" {
     /// an IP to `set1_host` would ask OpenSSL for a DNS-name match, which is why
     /// the two destination forms must be separated explicitly.
     fn X509_VERIFY_PARAM_set1_ip_asc(param: *mut X509_VERIFY_PARAM, ipasc: *const c_char) -> c_int;
+    fn ERR_clear_error();
     fn ERR_get_error() -> c_ulong;
     fn ERR_error_string_n(e: c_ulong, buf: *mut c_char, len: usize);
+}
+
+/// Password callback that refuses encrypted private keys immediately rather than
+/// blocking the daemon waiting for a passphrase on stdin/tty.
+unsafe extern "C" fn reject_encrypted_key_cb(
+    _buf: *mut c_char,
+    _size: c_int,
+    _rwflag: c_int,
+    _userdata: *mut c_void,
+) -> c_int {
+    0
 }
 
 /// Drain OpenSSL's per-thread error queue into a message. Error strings describe
@@ -222,7 +239,11 @@ impl TlsContext {
             let ca = path_text(ca_file, "CA certificate")?;
             let cert = path_text(cert_file, "client certificate")?;
             let key = path_text(key_file, "client key")?;
+            let cipher_list = CString::new("ECDHE+AESGCM:ECDHE+CHACHA20:!aNULL:!eNULL:!MD5:!RC4")
+                .map_err(|e| anyhow!("invalid cipher list: {e}"))?;
             unsafe {
+                ERR_clear_error();
+                SSL_CTX_set_default_passwd_cb(ctx, Some(reject_encrypted_key_cb));
                 if SSL_CTX_ctrl(
                     ctx,
                     SSL_CTRL_SET_MIN_PROTO_VERSION,
@@ -236,6 +257,7 @@ impl TlsContext {
                     ));
                 }
                 let _ = SSL_CTX_set_options(ctx, SSL_OP_NO_COMPRESSION);
+                let _ = SSL_CTX_set_cipher_list(ctx, cipher_list.as_ptr());
                 if SSL_CTX_load_verify_locations(ctx, ca.as_ptr(), ptr::null()) != 1 {
                     return Err(anyhow!(
                         "cannot load bridge TLS CA {}: {}",
@@ -284,15 +306,24 @@ impl TlsContext {
     /// against iPAddress SANs and sends no SNI. All verification parameters are
     /// set on this SSL object only.
     pub fn connect(&self, stream: TcpStream, hostname: &str) -> anyhow::Result<TlsStream> {
+        // Strip IPv6 zone index (`fe80::1%eth0`) when checking/pinning IP SANs so
+        // scoped link-local addresses are never treated as DNS names or sent as SNI.
+        let bare_for_ip = hostname.split('%').next().unwrap_or(hostname);
+        let ip_literal = bare_for_ip.parse::<IpAddr>().ok();
+        let pin_str = if ip_literal.is_some() {
+            bare_for_ip
+        } else {
+            hostname
+        };
         let host =
-            CString::new(hostname).with_context(|| "bridge TLS hostname contains a NUL byte")?;
-        let ip_literal = hostname.parse::<IpAddr>().ok();
+            CString::new(pin_str).with_context(|| "bridge TLS hostname contains a NUL byte")?;
         let ssl = unsafe { SSL_new(self.ctx) };
         if ssl.is_null() {
             return Err(anyhow!("SSL_new failed: {}", openssl_error()));
         }
         let ok = (|| -> anyhow::Result<()> {
             unsafe {
+                ERR_clear_error();
                 if SSL_set_fd(ssl, stream.as_raw_fd()) != 1 {
                     return Err(anyhow!("SSL_set_fd failed: {}", openssl_error()));
                 }
@@ -338,7 +369,16 @@ impl TlsContext {
                         }
                     }
                 }
-                if SSL_connect(ssl) != 1 {
+                let rc = SSL_connect(ssl);
+                if rc != 1 {
+                    let kind = SSL_get_error(ssl, rc);
+                    if kind == SSL_ERROR_SYSCALL {
+                        let io_err = io::Error::last_os_error();
+                        return Err(anyhow!(
+                            "bridge TLS handshake syscall failure: {io_err} ({})",
+                            openssl_error()
+                        ));
+                    }
                     return Err(anyhow!("bridge TLS handshake failed: {}", openssl_error()));
                 }
                 let verify = SSL_get_verify_result(ssl);
@@ -360,6 +400,7 @@ impl TlsContext {
             ssl,
             stream,
             _host: host,
+            fatal_error: false,
         })
     }
 }
@@ -384,6 +425,8 @@ pub struct TlsStream {
     stream: TcpStream,
     /// Keep SNI storage alive until the handshake has completed.
     _host: CString,
+    /// OpenSSL forbids calling `SSL_shutdown` after `SSL_ERROR_SSL` or `SSL_ERROR_SYSCALL`.
+    fatal_error: bool,
 }
 
 impl TlsStream {
@@ -397,7 +440,7 @@ impl TlsStream {
     /// unreachable and misreporting clean TLS closure and timeouts as generic
     /// OpenSSL errors. The socket timeout is preserved as WouldBlock/TimedOut so
     /// bridge retry logic can distinguish an expected close from a failure.
-    fn last_error(&self, raw: c_int) -> io::Error {
+    fn last_error(&mut self, raw: c_int) -> io::Error {
         let kind = unsafe { SSL_get_error(self.ssl, raw) };
         match kind {
             SSL_ERROR_ZERO_RETURN => io::Error::new(io::ErrorKind::UnexpectedEof, "TLS closed"),
@@ -409,12 +452,21 @@ impl TlsStream {
                     io::Error::new(io::ErrorKind::WouldBlock, "TLS socket would block")
                 }
             }
-            SSL_ERROR_SYSCALL => io::Error::last_os_error(),
-            SSL_ERROR_SSL | SSL_ERROR_NONE => io::Error::other(openssl_error()),
-            other => io::Error::other(format!(
-                "unexpected OpenSSL transport result {other}: {}",
-                openssl_error()
-            )),
+            SSL_ERROR_SYSCALL => {
+                self.fatal_error = true;
+                io::Error::last_os_error()
+            }
+            SSL_ERROR_SSL | SSL_ERROR_NONE => {
+                self.fatal_error = true;
+                io::Error::other(openssl_error())
+            }
+            other => {
+                self.fatal_error = true;
+                io::Error::other(format!(
+                    "unexpected OpenSSL transport result {other}: {}",
+                    openssl_error()
+                ))
+            }
         }
     }
 }
@@ -422,7 +474,12 @@ impl TlsStream {
 impl Drop for TlsStream {
     fn drop(&mut self) {
         unsafe {
-            let _ = SSL_shutdown(self.ssl);
+            if !self.fatal_error {
+                let _ = self
+                    .stream
+                    .set_write_timeout(Some(Duration::from_millis(25)));
+                let _ = SSL_shutdown(self.ssl);
+            }
             SSL_free(self.ssl);
         }
     }
@@ -434,7 +491,10 @@ impl Read for TlsStream {
             return Ok(0);
         }
         let len = buf.len().min(c_int::MAX as usize) as c_int;
-        let n = unsafe { SSL_read(self.ssl, buf.as_mut_ptr() as *mut c_void, len) };
+        let n = unsafe {
+            ERR_clear_error();
+            SSL_read(self.ssl, buf.as_mut_ptr() as *mut c_void, len)
+        };
         if n > 0 {
             Ok(n as usize)
         } else {
@@ -449,7 +509,10 @@ impl Write for TlsStream {
             return Ok(0);
         }
         let len = buf.len().min(c_int::MAX as usize) as c_int;
-        let n = unsafe { SSL_write(self.ssl, buf.as_ptr() as *const c_void, len) };
+        let n = unsafe {
+            ERR_clear_error();
+            SSL_write(self.ssl, buf.as_ptr() as *const c_void, len)
+        };
         if n > 0 {
             Ok(n as usize)
         } else {

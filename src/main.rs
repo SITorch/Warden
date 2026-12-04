@@ -20,6 +20,7 @@ mod bridge;
 mod btf_compat;
 mod c2;
 mod cloud_ai_defense;
+mod cloud_sync;
 mod config;
 mod config_engine;
 mod deliver;
@@ -1094,6 +1095,29 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
         Some(b) => Some(Deliverer::start(b).context("starting Sentinel delivery")?),
         None => None,
     };
+    let cloud_control_handle = if cfg.cloud_control.enabled {
+        match cfg.bridge.as_ref() {
+            Some(b) => match cloud_sync::spawn(&cfg.cloud_control, b) {
+                Ok(h) => {
+                    log::info!(
+                        "cloud_control: polling WardenCloud every {}s (bundles={}, remote_cmds={})",
+                        cfg.cloud_control.poll_interval_secs,
+                        cfg.cloud_control.apply_signed_bundles,
+                        cfg.cloud_control.allow_remote_commands
+                    );
+                    Some(h)
+                }
+                Err(e) => {
+                    log::error!("cloud_control: startup failed: {e}");
+                    None
+                }
+            },
+            None => None,
+        }
+    } else {
+        None
+    };
+    let mut cloud_emergency_disarmed = false;
 
     let mut detector = Detector::new(cfg.clone());
     // Phase 7: hand the judge only kernel-verified capability facts. With
@@ -1138,7 +1162,11 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
     // SIGHUP block below. The policy is read from config here, not defaulted, so
     // `--check` and the running process cannot disagree about what would be
     // refused (W2K-25).
-    let mut responder = Responder::new(cfg.mode, cfg.respond.require_anchored_identity);
+    let mut responder = Responder::with_action(
+        cfg.mode,
+        cfg.respond.require_anchored_identity,
+        cfg.respond.action,
+    );
     // The cumulative network counters (N-05). Their state is the previous
     // absolute read per cgroup, because the kernel only ever reports totals and
     // the number an operator acts on is the movement between two of them. The
@@ -1192,14 +1220,13 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
     };
     let mut quarantine_ctrl = quarantine::QuarantineController::new(initial_q_mode);
     if let Some(ref b) = cfg.bridge {
-        if let Some(host) = b
-            .url
-            .strip_prefix("https://")
-            .or_else(|| b.url.strip_prefix("http://"))
-            .and_then(|s| s.split('/').next())
-            .and_then(|hp| hp.split(':').next())
-        {
-            quarantine_ctrl.protect_ip(host);
+        if let Some(host) = config::url_host(&b.url) {
+            quarantine_ctrl.protect_ip(&host);
+        }
+    }
+    if let Some(ref h) = cfg.heartbeat {
+        if let Some(host) = config::url_host(&h.url) {
+            quarantine_ctrl.protect_ip(&host);
         }
     }
     let mut last_volume = Instant::now();
@@ -1241,6 +1268,7 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
     while !shutdown.load(Ordering::Relaxed) {
         // Policy reload on SIGHUP.
         if reload.swap(false, Ordering::Relaxed) {
+            cloud_emergency_disarmed = false;
             match args.config.as_ref().map(|p| Config::load(p)) {
                 Some(Ok(fresh)) => {
                     // W2K-23 on reload too: an edit that introduces an unread key is
@@ -1269,6 +1297,7 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                     // is rebuilt further down — capture it before `fresh` is
                     // moved into the new Detector.
                     let fresh_require_anchored = fresh.respond.require_anchored_identity;
+                    let fresh_respond_action = fresh.respond.action;
                     // W-R7: work out what will NOT take effect while `fresh` is
                     // still borrowed — it is moved into the Detector below. This
                     // is compared against `cfg`, which deliberately keeps holding
@@ -1277,7 +1306,9 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                     // rather than going quiet after one report.
                     let unapplied = unapplied_reload_changes(&cfg, &fresh);
                     let protect_resolution = procscan::resolve_protected(&fresh.protect);
-                    loaded.sync_protected(&protect_resolution.all_pids())?;
+                    if let Err(e) = loaded.sync_protected(&protect_resolution.all_pids()) {
+                        log::error!("SIGHUP: sync_protected failed: {e}");
+                    }
                     let reload_kernel_identity = protect_resolution.kernel_identity();
                     log_protect_policy(&fresh.protect, &protect_resolution);
                     protected = protect_resolution.protected;
@@ -1285,7 +1316,9 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                     // Re-arm and re-resolve the guarded set from the fresh policy.
                     // Re-stat on reload is also how a guarded file rewritten in
                     // place (new inode) gets re-pinned to its current inode.
-                    loaded.set_enforce_arm(fresh_arm)?;
+                    if let Err(e) = loaded.set_enforce_arm(fresh_arm) {
+                        log::error!("SIGHUP: set_enforce_arm({fresh_arm}) failed: {e}");
+                    }
                     // Phase 7: classify the reload against the CONFIG THIS
                     // PROCESS BOOTED WITH. Hook attachment is a load-time fact,
                     // so a new cgroup_path or a disabled→enabled flip must be
@@ -1301,15 +1334,18 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                         &fresh_egress_denies,
                     ) {
                         Ok(report) => {
+                            let synced_q = quarantine_ctrl
+                                .sync_active_to_map(loaded.armed_egress_policy_map());
                             log::info!(
-                                "SIGHUP: egress reload {}: {}; {}",
+                                "SIGHUP: egress reload {}: {}; {}; quarantine_resynced={}",
                                 egress_transition.label(),
                                 if report.applied {
                                     "applied from kernel-verified writes"
                                 } else {
                                     "no kernel state changed"
                                 },
-                                report.summary
+                                report.summary,
+                                synced_q,
                             );
                             if !report.restart_required.is_empty() {
                                 log::warn!(
@@ -1334,7 +1370,13 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                     );
                     let observed_inodes =
                         guarded.values().filter(|p| p.observe_intents != 0).count();
-                    let g = loaded.sync_guarded_inodes(&guarded)?;
+                    let g = match loaded.sync_guarded_inodes(&guarded) {
+                        Ok(n) => n,
+                        Err(e) => {
+                            log::error!("SIGHUP: sync_guarded_inodes failed: {e}");
+                            0
+                        }
+                    };
                     if loaded.lsm_attached {
                         log::info!(
                             "SIGHUP: guarding {} inode(s); arm={}; observing {} sensitive inode(s) \
@@ -1347,17 +1389,25 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                     if fresh_cred_state_emit != cred_state_emit
                         || fresh_cred_attempt_emit != cred_attempt_emit
                     {
-                        loaded.set_cred_state_emit(fresh_cred_state_emit)?;
-                        loaded.set_cred_attempt_emit(fresh_cred_attempt_emit)?;
-                        log::warn!(
-                            "SIGHUP: credential emit gates {} → {}, {} → {}, applied now",
-                            yes_no(cred_state_emit),
-                            yes_no(fresh_cred_state_emit),
-                            yes_no(cred_attempt_emit),
-                            yes_no(fresh_cred_attempt_emit)
-                        );
-                        cred_state_emit = fresh_cred_state_emit;
-                        cred_attempt_emit = fresh_cred_attempt_emit;
+                        match (
+                            loaded.set_cred_state_emit(fresh_cred_state_emit),
+                            loaded.set_cred_attempt_emit(fresh_cred_attempt_emit),
+                        ) {
+                            (Ok(()), Ok(())) => {
+                                log::warn!(
+                                    "SIGHUP: credential emit gates {} → {}, {} → {}, applied now",
+                                    yes_no(cred_state_emit),
+                                    yes_no(fresh_cred_state_emit),
+                                    yes_no(cred_attempt_emit),
+                                    yes_no(fresh_cred_attempt_emit)
+                                );
+                                cred_state_emit = fresh_cred_state_emit;
+                                cred_attempt_emit = fresh_cred_attempt_emit;
+                            }
+                            (Err(e), _) | (_, Err(e)) => {
+                                log::error!("SIGHUP: credential emit gate update failed: {e}");
+                            }
+                        }
                     }
                     // W2K-31: the volume gate is one map slot, so — unlike `[bridge]`
                     // — a reload can apply it completely. It has to be WRITTEN, though:
@@ -1432,13 +1482,11 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                     // assignment.
                     let current = (responder.mode(), responder.requires_anchored_identity());
                     let wanted = (fresh_mode, fresh_require_anchored);
-                    // Read the OLD values before the rebuild below, not after:
-                    // `responder.mode()` would already be the fresh mode there, and
-                    // the line would read "Enforce → Enforce" for an observe→enforce
-                    // reload — the same kind of log that says something the process
-                    // did not do.
-                    if responder_needs_rebuild(current, wanted) {
-                        responder = Responder::new(wanted.0, wanted.1);
+                    let action_changed = responder.action() != fresh_respond_action;
+                    if responder_needs_rebuild(current, wanted) || action_changed {
+                        let prev_action = responder.action();
+                        responder =
+                            Responder::with_action(wanted.0, wanted.1, fresh_respond_action);
                         if current.0 != wanted.0 {
                             log::warn!(
                                 "SIGHUP: responder mode {:?} → {:?}, applied now",
@@ -1452,6 +1500,13 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                                  require_anchored_identity {} → {}, applied now",
                                 yes_no(current.1),
                                 yes_no(wanted.1)
+                            );
+                        }
+                        if prev_action != fresh_respond_action {
+                            log::warn!(
+                                "SIGHUP: responder containment action {:?} → {:?}, applied now",
+                                prev_action,
+                                fresh_respond_action
                             );
                         }
                     }
@@ -1514,8 +1569,8 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
 
         // Periodic protected-set & quarantine TTL reconciliation.
         if last_refresh.elapsed() >= PROTECT_REFRESH {
-            let expired_q = quarantine_ctrl
-                .reconcile_expired(monotonic_now_ns(), loaded.armed_egress_policy_map());
+            let expired_q =
+                quarantine_ctrl.reconcile_expired(monotonic_now_ns(), loaded.egress_policy_map());
             if expired_q > 0 {
                 log::info!(
                     "quarantine: expired and removed {} TTL egress rule(s)",
@@ -1525,8 +1580,10 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
             let ki_report = kernel_monitor.poll_live();
             let ki_now_ns = monotonic_now_ns();
             for drift in &ki_report.drifts {
-                let ki_finding = kernel_integrity::drift_to_finding(drift, ki_now_ns);
+                let mut ki_finding = kernel_integrity::drift_to_finding(drift, ki_now_ns);
+                detector.seal_and_attach_audit(&mut ki_finding);
                 stats.findings += 1;
+                siem_exporter.emit_finding(&ki_finding, &hostname);
                 log::warn!(
                     "[{}] {} — {}",
                     ki_finding.severity_str(),
@@ -1538,7 +1595,8 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                 }
             }
             for pa in provenance_monitor.poll_suid_cap_inventory() {
-                let pa_finding = binary_provenance::alert_to_finding(&pa, ki_now_ns);
+                let mut pa_finding = binary_provenance::alert_to_finding(&pa, ki_now_ns);
+                detector.seal_and_attach_audit(&mut pa_finding);
                 stats.findings += 1;
                 siem_exporter.emit_finding(&pa_finding, &hostname);
                 log::warn!(
@@ -1555,30 +1613,6 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
             if expired_iocs > 0 {
                 log::info!("ioc_engine: pruned {expired_iocs} expired indicator(s)");
             }
-            if let Some(ref tap) = dpi_tap {
-                for pkt in tap.poll_packets(32, ki_now_ns) {
-                    let dpi_proc = detector.resolve_process_for_pid(pkt.pid);
-                    if let Some(dpi_f) = detector.inspect_wire_payload(
-                        &dpi_proc,
-                        &pkt.dest_ip,
-                        pkt.dest_port,
-                        &pkt.payload,
-                        pkt.ts_ns,
-                    ) {
-                        stats.findings += 1;
-                        siem_exporter.emit_finding(&dpi_f, &hostname);
-                        log::warn!(
-                            "[{}] {} — {}",
-                            dpi_f.severity_str(),
-                            dpi_f.event_type_str(),
-                            dpi_f.summary
-                        );
-                        if let Some(d) = &deliverer {
-                            d.enqueue(&dpi_f, respond::Action::Observed);
-                        }
-                    }
-                }
-            }
             siem_exporter.write_prometheus_snapshot(&siem_export::FleetMetricsSnapshot {
                 findings_emitted: stats.findings,
                 alerts_suppressed_budget: detector.alerts_suppressed_budget(),
@@ -1593,13 +1627,16 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
             // kernel map itself, so an unchanged set costs no writes; comparing
             // against the userspace *immunity* set here would silently leave a
             // removed tripwire-only pid in the kernel map (F09).
-            let added = loaded.sync_protected(&pids)?;
-            if added > 0 {
-                log::debug!(
-                    "protected set reconciled: {} pid(s), {} newly pushed",
-                    pids.len(),
-                    added
-                );
+            match loaded.sync_protected(&pids) {
+                Ok(added) if added > 0 => {
+                    log::debug!(
+                        "protected set reconciled: {} pid(s), {} newly pushed",
+                        pids.len(),
+                        added
+                    );
+                }
+                Ok(_) => {}
+                Err(e) => log::warn!("periodic sync_protected failed: {e}"),
             }
             // W-R4: adopt the new resolution even when the pid set is identical.
             // A pid recycled by a new process has a later start time, and
@@ -1626,7 +1663,9 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                 &detector.config().enforce.guarded_files,
                 &detector.config().sensitive_files.files,
             );
-            loaded.sync_guarded_inodes(&guarded)?;
+            if let Err(e) = loaded.sync_guarded_inodes(&guarded) {
+                log::warn!("periodic sync_guarded_inodes failed: {e}");
+            }
             last_refresh = Instant::now();
 
             // Journal-side coalescing: repeat findings from the same actor and
@@ -2014,6 +2053,7 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                                 now_vol_ns,
                             ) {
                                 stats.findings += 1;
+                                siem_exporter.emit_finding(&exfil_finding, &hostname);
                                 log::warn!(
                                     "[{}] {} — {}",
                                     exfil_finding.severity_str(),
@@ -2043,11 +2083,11 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                         if totals.bumps == 0 && totals.rows.is_empty() {
                             if totals.hooks.all_attached() {
                                 log::warn!(
-                                    "net_volume: enabled and all 3 hooks attached, but 0 bumps \
+                                    "net_volume: enabled and all 6 hooks attached, but 0 bumps \
                                      since start — nothing has sent or received a byte through \
-                                     tcp_sendmsg/tcp_cleanup_rbuf/udp_sendmsg since this agent \
-                                     started. Trusting this as an idle host depends on the \
-                                     hooks being real; a host that moves traffic and still \
+                                     tcp_sendmsg/tcp_cleanup_rbuf/udp_sendmsg/udp_recvmsg since \
+                                     this agent started. Trusting this as an idle host depends on \
+                                     the hooks being real; a host that moves traffic and still \
                                      shows this line is a kernel the fexit attach did not take."
                                 );
                             } else {
@@ -2087,9 +2127,13 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
         }
 
         // Block for events (or wake on the slice to re-check flags/refresh).
-        epfd.wait(POLL_SLICE_MS)?;
+        if let Err(e) = epfd.wait(POLL_SLICE_MS) {
+            log::error!("epoll wait failed: {e}");
+            break;
+        }
 
-        let live_q_mode = if detector.config().mode == Mode::Enforce
+        let live_q_mode = if !cloud_emergency_disarmed
+            && detector.config().mode == Mode::Enforce
             && loaded.egress_runtime().enabled
             && loaded.egress_runtime().armed
         {
@@ -2097,11 +2141,27 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
         } else {
             quarantine::QuarantineMode::Shadow
         };
+        let prev_q_mode = quarantine_ctrl.mode();
         quarantine_ctrl.set_mode(live_q_mode);
+        if prev_q_mode != quarantine::QuarantineMode::Armed
+            && live_q_mode == quarantine::QuarantineMode::Armed
+        {
+            let resynced = quarantine_ctrl.sync_active_to_map(loaded.armed_egress_policy_map());
+            if resynced > 0 {
+                log::info!("quarantine: armed and synced {resynced} active rule(s) to kernel map");
+            }
+        }
         let mut pending_quarantine: Vec<(serde_json::Value, u64)> = Vec::new();
 
-        // Drain everything currently in the ring buffer.
-        while let Some(item) = loaded.events.next() {
+        // Drain up to MAX_RING_BATCH events per loop slice so floods cannot starve
+        // signal handling, timers, DPI tap polling, or quarantine TTL checks.
+        const MAX_RING_BATCH: usize = 512;
+        let mut drained = 0usize;
+        while drained < MAX_RING_BATCH {
+            let Some(item) = loaded.events.next() else {
+                break;
+            };
+            drained += 1;
             stats.received += 1;
             let Some(event) = RawEvent::decode(&item) else {
                 stats.undecodable += 1;
@@ -2200,6 +2260,137 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                     );
                 } else {
                     stats.suppressed_logs += 1;
+                }
+            }
+        }
+        if let Some(ref tap) = dpi_tap {
+            let dpi_now_ns = monotonic_now_ns();
+            for pkt in tap.poll_packets(32, dpi_now_ns) {
+                let dpi_proc = detector.resolve_process_for_pid(pkt.pid);
+                if let Some(dpi_f) = detector.inspect_wire_payload(
+                    &dpi_proc,
+                    &pkt.dest_ip,
+                    pkt.dest_port,
+                    &pkt.payload,
+                    pkt.ts_ns,
+                ) {
+                    stats.findings += 1;
+                    if dpi_f.detail.get("containment_proposal").is_some() {
+                        pending_quarantine.push((dpi_f.detail.clone(), dpi_f.source_ts_ns));
+                    }
+                    siem_exporter.emit_finding(&dpi_f, &hostname);
+                    log::warn!(
+                        "[{}] {} — {}",
+                        dpi_f.severity_str(),
+                        dpi_f.event_type_str(),
+                        dpi_f.summary
+                    );
+                    if let Some(d) = &deliverer {
+                        d.enqueue(&dpi_f, respond::Action::Observed);
+                    }
+                }
+            }
+        }
+        if let Some(ref cc) = cloud_control_handle {
+            while let Ok(upd) = cc.updates_rx.try_recv() {
+                match upd {
+                    cloud_sync::ControlPlaneUpdate::Bundle(b) => {
+                        match detector.apply_signed_cloud_bundle(
+                            &b.rules_toml,
+                            &b.ioc_csv,
+                            &b.exceptions_json,
+                        ) {
+                            Ok((r, i, ex)) => {
+                                log::info!(
+                                    "cloud_control: applied signed bundle {} v{} ({}, rules={}, iocs={}, exceptions={})",
+                                    b.bundle_id, b.version, b.scope_type, r, i, ex
+                                );
+                            }
+                            Err(e) => {
+                                log::error!(
+                                    "cloud_control: failed to apply verified bundle {}: {e}",
+                                    b.bundle_id
+                                );
+                            }
+                        }
+                    }
+                    cloud_sync::ControlPlaneUpdate::Command(cmd) => {
+                        let (succeeded, summary) = match cmd.action {
+                            cloud_sync::RemoteAction::ReloadPolicy => {
+                                reload.store(true, Ordering::Relaxed);
+                                (true, "scheduled SIGHUP policy reload".to_string())
+                            }
+                            cloud_sync::RemoteAction::QuarantineIp { ip, ttl_secs } => {
+                                let proposal = net_defense::propose_egress_containment(
+                                    &ip,
+                                    None,
+                                    "cloud_remote_quarantine",
+                                    ttl_secs,
+                                );
+                                let q_dec = quarantine_ctrl.evaluate_proposal(
+                                    &proposal,
+                                    monotonic_now_ns(),
+                                    loaded.armed_egress_policy_map(),
+                                );
+                                let ok = matches!(
+                                    q_dec.status,
+                                    "armed_enforced" | "shadow_admitted"
+                                );
+                                (
+                                    ok,
+                                    format!(
+                                        "quarantine {}: {} (mode={:?}, ttl={}s)",
+                                        ip, q_dec.status, q_dec.mode, q_dec.ttl_secs
+                                    ),
+                                )
+                            }
+                            cloud_sync::RemoteAction::UnquarantineIp { ip } => {
+                                let removed = quarantine_ctrl
+                                    .remove_ip(&ip, loaded.egress_policy_map());
+                                (
+                                    true,
+                                    format!("removed {removed} quarantine rule(s) for {ip}"),
+                                )
+                            }
+                            cloud_sync::RemoteAction::EmergencyDisarm => {
+                                cloud_emergency_disarmed = true;
+                                let flushed = quarantine_ctrl
+                                    .emergency_disarm_all(loaded.egress_policy_map());
+                                let enforce_res = loaded.set_enforce_arm(false);
+                                (
+                                    enforce_res.is_ok(),
+                                    format!(
+                                        "emergency disarm: flushed {flushed} quarantine rule(s), enforce.arm=false ({:?})",
+                                        enforce_res.err()
+                                    ),
+                                )
+                            }
+                            cloud_sync::RemoteAction::CollectDiagnostics => {
+                                (
+                                    true,
+                                    format!(
+                                        "mode={:?} findings={} active_quarantines={} audit_seq={} ring_drops={}",
+                                        detector.config().mode,
+                                        stats.findings,
+                                        quarantine_ctrl.active_count(),
+                                        detector.audit_chain_seq(),
+                                        last_drops,
+                                    ),
+                                )
+                            }
+                        };
+                        log::warn!(
+                            "cloud_control: executed remote command {} ({}): {}",
+                            cmd.id,
+                            cmd.node_id,
+                            summary
+                        );
+                        let _ = cc.ack_tx.send(cloud_sync::CommandAck {
+                            command_id: cmd.id,
+                            succeeded,
+                            summary,
+                        });
+                    }
                 }
             }
         }
@@ -2567,6 +2758,9 @@ fn unapplied_reload_changes(running: &Config, fresh: &Config) -> Vec<String> {
             fresh.runtime.ring_size_kib,
             running.runtime.ring_size_kib
         ));
+    }
+    if running.cloud_control != fresh.cloud_control {
+        changes.push("[cloud_control] changed (restart warden to update cloud poller)".to_string());
     }
     // Phase 7: hook attachment is a load-time fact. A reload can flip the arm
     // slot and replace the rules, but it cannot attach to a different cgroup —

@@ -253,7 +253,10 @@ impl RawBtf {
                     )))
                 }
             };
-            let extra_end = at + 12 + extra_len;
+            let extra_end = at
+                .checked_add(12)
+                .and_then(|v| v.checked_add(extra_len))
+                .ok_or_else(|| BtfReadError("BTF type length overflow".to_string()))?;
             if extra_end > type_end {
                 return Err(BtfReadError(format!(
                     "BTF type {}{} trailing bytes run past the type section",
@@ -304,7 +307,7 @@ impl RawBtf {
             let ty = self.type_by_id(id)?;
             if matches!(
                 ty.kind,
-                KIND_TYPEDEF | KIND_VOLATILE | KIND_CONST | KIND_RESTRICT
+                KIND_TYPEDEF | KIND_VOLATILE | KIND_CONST | KIND_RESTRICT | KIND_TYPE_TAG
             ) {
                 id = ty.data;
                 continue;
@@ -367,8 +370,10 @@ impl RawBtf {
 enum ExpectedArg {
     /// A pointer whose resolved pointee type has this BTF name.
     PointerTo(&'static str),
-    /// An integer at least this many bytes wide (`size_t`/`size` vs `int`).
+    /// An integer at least this many bytes wide (`size_t`/`size`).
     IntegerAtLeast(u32),
+    /// An integer with an exact byte width (`int` = 4 bytes).
+    IntegerExact(u32),
 }
 
 fn expected_args(hook: VolumeHook) -> &'static [ExpectedArg] {
@@ -380,13 +385,13 @@ fn expected_args(hook: VolumeHook) -> &'static [ExpectedArg] {
         ],
         VolumeHook::TcpCleanupRbuf => &[
             ExpectedArg::PointerTo("sock"),
-            ExpectedArg::IntegerAtLeast(4), // int copied
+            ExpectedArg::IntegerExact(4), // int copied
         ],
         VolumeHook::UdpRecvMsg | VolumeHook::Udp6RecvMsg => &[
             ExpectedArg::PointerTo("sock"),
             ExpectedArg::PointerTo("msghdr"),
             ExpectedArg::IntegerAtLeast(8), // size_t len
-            ExpectedArg::IntegerAtLeast(4), // int flags
+            ExpectedArg::IntegerExact(4),   // int flags
             ExpectedArg::PointerTo("int"),  // int *addr_len
         ],
     }
@@ -419,6 +424,7 @@ fn compare(hook: VolumeHook, sig: &ObservedSignature) -> HookCompatibility {
                 got.kind == KIND_PTR && got.pointee.as_deref() == Some(*name)
             }
             ExpectedArg::IntegerAtLeast(size) => got.kind == KIND_INT && got.size_bytes >= *size,
+            ExpectedArg::IntegerExact(size) => got.kind == KIND_INT && got.size_bytes == *size,
         };
         if !ok {
             return HookCompatibility {

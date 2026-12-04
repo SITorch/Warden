@@ -86,8 +86,8 @@ enum warden_event_kind {
 };
 
 /* W2K-14: the number of counter slots the kernel's per-sensor maps carry, indexed
- * directly by `enum warden_event_kind` (slot 0 is never used). Kinds append, so 16
- * leaves room for four more kinds without touching the maps; `src/loader.rs`
+ * directly by `enum warden_event_kind` (slot 0 is never used). Kinds 1..=19
+ * are active, leaving slot 0 unused within the 20-slot ABI; `src/loader.rs`
  * mirrors this bound and `tests/ringbuf_drop_counter.rs` asserts the shipped
  * object actually has the slots. */
 #define WARDEN_KIND_SLOTS 20
@@ -218,11 +218,13 @@ enum warden_signal_delivery {
 	WARDEN_SIGDELIV_SIGIO   = 6, /* SI_SIGIO claimed — a sender-chosen label, see above */
 };
 
-/* WARDEN_ACCESS decision bit, also in `aux2` (above the intent nibble). Set when
- * the guard actually returned -EPERM (armed + unauthorised + guarded intent);
- * clear means this was a SHADOW would-deny (observed, allowed through). Lets one
- * event kind carry both "we blocked this" and "we would have blocked this". */
-#define WARDEN_ACCESS_DENIED 0x100u
+/* WARDEN_ACCESS decision/policy bits, also in `aux2` (above the intent nibble).
+ * DENIED is set when the guard returned -EPERM; OBSERVED is set when an inode
+ * matched `observe_intents` (metadata-only sensitive-file audit); ALLOW_ROOT
+ * echoes `WARDEN_GUARD_ALLOW_ROOT` on the policy. */
+#define WARDEN_ACCESS_DENIED     0x100u
+#define WARDEN_ACCESS_OBSERVED   0x200u
+#define WARDEN_ACCESS_ALLOW_ROOT 0x400u
 
 /* Which persistence-write operation a WARDEN_SERVICE record describes. Carried
  * in `aux`, numbered append-only like every other Warden enum. Today we watch
@@ -270,7 +272,7 @@ struct warden_guard_policy {
 	__u32 authorized_uid; /* the sole uid permitted the denied intents (root is NOT special here) */
 	__u32 deny_intents;   /* WARDEN_INTENT_* bits an unauthorised actor is refused */
 	__u32 flags;          /* WARDEN_GUARD_* option bits */
-	__u32 _pad;           /* keep the value 8-byte aligned / size stable */
+	__u32 observe_intents;/* WARDEN_INTENT_* bits that emit metadata-only OBSERVED records */
 };
 
 /* warden_guard_policy.flags bits. */

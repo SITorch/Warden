@@ -48,16 +48,73 @@ pub fn to_ocsf_finding(
         .get("mitre_techniques")
         .and_then(|v| v.as_str())
         .unwrap_or("");
+    let attacks: Vec<serde_json::Value> = mitre
+        .split(',')
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(|tid| {
+            serde_json::json!({
+                "technique": { "uid": tid },
+                "tactic": { "name": "runtime_detection" },
+            })
+        })
+        .collect();
     let risk_score = finding
         .detail
         .get("risk_score")
         .and_then(|v| v.as_u64())
         .unwrap_or(0);
-    let audit_seq = finding
+    let chain_obj = finding
         .detail
-        .get("audit_seq")
+        .get("audit_chain")
+        .and_then(|v| v.as_object());
+    let audit_seq = chain_obj
+        .and_then(|c| c.get("seq"))
         .and_then(|v| v.as_u64())
+        .or_else(|| finding.detail.get("audit_seq").and_then(|v| v.as_u64()))
         .unwrap_or(0);
+    let audit_hash = chain_obj
+        .and_then(|c| c.get("record_hash"))
+        .and_then(|v| v.as_str())
+        .or_else(|| {
+            finding
+                .detail
+                .get("audit_record_hash")
+                .and_then(|v| v.as_str())
+        })
+        .unwrap_or("");
+    let event_time_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+
+    let mut device = serde_json::json!({
+        "hostname": hostname,
+        "os": { "type": "Linux" },
+        "groups": [
+            { "name": environment },
+        ],
+    });
+    if let Some(cl) = cluster {
+        if let Some(obj) = device.as_object_mut() {
+            obj.insert("cluster".to_string(), serde_json::json!(cl));
+        }
+    }
+
+    let mut proc_obj = serde_json::json!({
+        "pid": finding.process.pid,
+        "parent_process": { "pid": finding.process.ppid },
+        "name": finding.process.comm,
+        "user": { "uid": finding.process.uid },
+    });
+    if let Some(p_map) = proc_obj.as_object_mut() {
+        if let Some(ref exe) = finding.process.exe {
+            p_map.insert("file".to_string(), serde_json::json!({ "path": exe }));
+        }
+        if let Some(ref cmd) = finding.process.cmdline {
+            p_map.insert("cmd_line".to_string(), serde_json::json!(cmd));
+        }
+    }
 
     serde_json::json!({
         "class_uid": 2001,
@@ -66,6 +123,9 @@ pub fn to_ocsf_finding(
         "category_name": "Findings",
         "activity_id": 1,
         "activity_name": "Create",
+        "type_uid": 200101,
+        "type_name": "Security Finding: Create",
+        "time": event_time_ms,
         "severity_id": ocsf_severity_id(finding.severity),
         "severity": finding.severity.as_str(),
         "status_id": 1,
@@ -81,33 +141,19 @@ pub fn to_ocsf_finding(
             "log_name": finding.event_type.as_str(),
             "sequence": audit_seq,
         },
-        "device": {
-            "hostname": hostname,
-            "os": { "type": "Linux" },
-            "groups": [
-                { "name": environment },
-            ],
-            "cluster": cluster,
-        },
+        "device": device,
         "finding_info": {
             "title": finding.event_type.as_str(),
-            "uid": finding.detail.get("audit_record_hash").and_then(|v| v.as_str()).unwrap_or(""),
+            "uid": audit_hash,
             "analytic": {
                 "name": "warden_v2_engine",
                 "type_id": 2,
             },
-            "attacks": mitre,
+            "attacks": attacks,
         },
         "risk_score": risk_score,
         "actor": {
-            "process": {
-                "pid": finding.process.pid,
-                "parent_process": { "pid": finding.process.ppid },
-                "name": finding.process.comm,
-                "file": { "path": finding.process.exe },
-                "cmd_line": finding.process.cmdline,
-                "user": { "uid": finding.process.uid },
-            }
+            "process": proc_obj
         },
         "unmapped": finding.detail,
     })
@@ -162,7 +208,7 @@ pub fn to_cef_line(finding: &Finding, hostname: &str) -> String {
     );
 
     format!(
-        "CEF:0|Warden|WardenEDR|{}|{}|{}|{}|dhost={} sproc={} filePath={} spid={} suid={} reason={}",
+        "CEF:0|Warden|WardenEDR|{}|{}|{}|{}|dvchost={} sproc={} filePath={} spid={} suid={} reason={}",
         env!("CARGO_PKG_VERSION"),
         sig_id,
         name,
@@ -228,6 +274,7 @@ pub fn render_prometheus_metrics(m: &FleetMetricsSnapshot) -> String {
         out.push_str("# TYPE warden_ring_loss_ratio gauge\n");
         out.push_str(&format!("warden_ring_loss_ratio {loss:.6}\n"));
     }
+    out.push_str("# EOF\n");
     out
 }
 
@@ -272,11 +319,18 @@ impl SiemFileExporter {
             .create(true)
             .append(true)
             .mode(0o640)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
             .open(path)
         else {
+            log::warn!("siem_export: unable to open SIEM output file {path:?}");
             return;
         };
+        if let Ok(meta) = f.metadata() {
+            if !meta.file_type().is_file() {
+                log::warn!("siem_export: refusing non-regular SIEM output file {path:?}");
+                return;
+            }
+        }
         let safe_host: String = hostname
             .chars()
             .filter(|c| !c.is_control())
@@ -314,10 +368,13 @@ impl SiemFileExporter {
             .create_new(true)
             .write(true)
             .mode(0o644)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
             .open(&tmp)
         {
-            if f.write_all(body.as_bytes()).is_ok() {
+            if f.write_all(body.as_bytes())
+                .and_then(|()| f.sync_all())
+                .is_ok()
+            {
                 if std::fs::rename(&tmp, path).is_err() {
                     let _ = std::fs::remove_file(&tmp);
                 }

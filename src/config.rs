@@ -170,6 +170,14 @@ pub struct Config {
     #[serde(default)]
     pub dpi: DpiConfig,
 
+    /// Optional WardenCloud Phase 4 signed policy-bundle & allowlisted remote-control client.
+    #[serde(default)]
+    pub cloud_control: CloudControl,
+
+    /// Optional time-bounded exception / allowlist rules loaded from `[[exceptions]]`.
+    #[serde(default)]
+    pub exceptions: Vec<crate::enterprise_guard::ExceptionRule>,
+
     /// W2K-23 — the keys in the file that no field of this struct ever read.
     /// Filled by `Config::load`; never deserialised or serialised itself, so it
     /// cannot pollute the round-trip it is computed from.
@@ -220,6 +228,41 @@ impl Default for SiemExportConfig {
 pub struct DpiConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub socket_path: Option<String>,
+}
+
+fn default_cloud_poll_secs() -> u64 {
+    30
+}
+
+/// Optional WardenCloud Phase 4 control-plane client for signed policy bundles
+/// and strictly allowlisted defensive remote commands. Disabled by default.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CloudControl {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_cloud_poll_secs")]
+    pub poll_interval_secs: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_id: Option<String>,
+    #[serde(default = "default_true")]
+    pub apply_signed_bundles: bool,
+    #[serde(default)]
+    pub allow_remote_commands: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned_public_key_hex: Option<String>,
+}
+
+impl Default for CloudControl {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            poll_interval_secs: default_cloud_poll_secs(),
+            node_id: None,
+            apply_signed_bundles: true,
+            allow_remote_commands: false,
+            pinned_public_key_hex: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -302,7 +345,11 @@ impl Runtime {
         if bytes == 0 || page_size == 0 {
             return bytes;
         }
-        page_size * bytes.div_ceil(page_size).next_power_of_two()
+        bytes
+            .div_ceil(page_size)
+            .checked_next_power_of_two()
+            .and_then(|pages| page_size.checked_mul(pages))
+            .unwrap_or(u32::MAX)
     }
 
     /// Why the configured ring is not one the kernel will build exactly, or
@@ -1585,8 +1632,21 @@ impl GuardedFile {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RespondAction {
+    #[default]
+    Kill,
+    Freeze,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Respond {
+    /// Containment action delivered when a responder acts in `enforce` mode:
+    /// `"kill"` (`SIGKILL`, default) or `"freeze"` (`SIGSTOP` non-destructive
+    /// forensic pause so production worker state / memory can be inspected).
+    #[serde(default)]
+    pub action: RespondAction,
     /// Allow killing a confirmed reverse shell (bpf_send_signal path is future;
     /// today userspace kill(2)). Opt-in — the riskiest responder (self-DoS).
     #[serde(default)]
@@ -1632,6 +1692,7 @@ impl Default for Respond {
     /// for, and the four kill toggles would still be off by luck of their type.
     fn default() -> Self {
         Self {
+            action: RespondAction::Kill,
             kill_reverse_shell: false,
             kill_takedown_attacker: false,
             kill_privilege_escalation: false,
@@ -1823,18 +1884,15 @@ pub enum UplinkTarget {
 /// dislikes is already rejected by it.
 pub fn url_host(url: &str) -> Option<String> {
     let after_scheme = url.split_once("://").map(|(_, rest)| rest)?;
-    let authority = after_scheme.split('/').next().unwrap_or("");
+    let authority = after_scheme.split(['/', '?', '#']).next().unwrap_or("");
     // userinfo can only precede the last '@' of the authority.
     let authority = match authority.rsplit_once('@') {
         Some((_, host)) => host,
         None => authority,
     };
     if let Some(bracketed) = authority.strip_prefix('[') {
-        return bracketed
-            .split(']')
-            .next()
-            .filter(|h| !h.is_empty())
-            .map(str::to_string);
+        let inner = bracketed.split(']').next().filter(|h| !h.is_empty())?;
+        return Some(inner.to_string());
     }
     let host = match authority.rsplit_once(':') {
         Some((h, port)) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => h,
@@ -2818,6 +2876,13 @@ impl Config {
                 CURRENT_SCHEMA_VERSION
             );
         }
+        for (index, cg) in self.app.cgroup_contains.iter().enumerate() {
+            if cg.trim().is_empty() {
+                anyhow::bail!(
+                    "app.cgroup_contains[{index}] is empty/whitespace: a blank substring would match every cgroup on the host"
+                );
+            }
+        }
         // Phase 9: these numbers are a promise about the shipped unit, not a
         // budget Warden applies. Refuse a config whose promise cannot be true,
         // so `--check` can never report a limit the service does not have.
@@ -3102,7 +3167,7 @@ impl Config {
                     present.join(", ")
                 );
             }
-            let https = b.url.starts_with("https://");
+            let https = b.url.len() >= 8 && b.url[..8].eq_ignore_ascii_case("https://");
             if b.mtls_enabled() && !https {
                 anyhow::bail!(
                     "bridge has complete mTLS material but bridge.url is not https://: refusing \
@@ -3125,6 +3190,7 @@ impl Config {
                     ("tls_cert_file", cert),
                     ("tls_key_file", key),
                 ] {
+                    use std::os::unix::fs::OpenOptionsExt;
                     let sym_meta = std::fs::symlink_metadata(path).with_context(|| {
                         format!("cannot lstat bridge.{label} ({})", path.display())
                     })?;
@@ -3134,9 +3200,13 @@ impl Config {
                             path.display()
                         );
                     }
-                    std::fs::File::open(path).with_context(|| {
-                        format!("bridge.{label} ({}) is not readable", path.display())
-                    })?;
+                    std::fs::OpenOptions::new()
+                        .read(true)
+                        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
+                        .open(path)
+                        .with_context(|| {
+                            format!("bridge.{label} ({}) is not readable", path.display())
+                        })?;
                 }
                 let mode = std::fs::symlink_metadata(key)
                     .with_context(|| format!("cannot stat bridge.tls_key_file {}", key.display()))?
@@ -3213,7 +3283,7 @@ impl Config {
                     hb_present.join(", ")
                 );
             }
-            let hb_https = h.url.starts_with("https://");
+            let hb_https = h.url.len() >= 8 && h.url[..8].eq_ignore_ascii_case("https://");
             if h.mtls_enabled() && !hb_https {
                 anyhow::bail!(
                     "heartbeat has complete mTLS material but heartbeat.url is not https://: \
@@ -3236,6 +3306,7 @@ impl Config {
                     ("tls_cert_file", cert),
                     ("tls_key_file", key),
                 ] {
+                    use std::os::unix::fs::OpenOptionsExt;
                     let sym_meta = std::fs::symlink_metadata(path).with_context(|| {
                         format!("cannot lstat heartbeat.{label} ({})", path.display())
                     })?;
@@ -3245,9 +3316,13 @@ impl Config {
                             path.display()
                         );
                     }
-                    std::fs::File::open(path).with_context(|| {
-                        format!("heartbeat.{label} ({}) is not readable", path.display())
-                    })?;
+                    std::fs::OpenOptions::new()
+                        .read(true)
+                        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
+                        .open(path)
+                        .with_context(|| {
+                            format!("heartbeat.{label} ({}) is not readable", path.display())
+                        })?;
                 }
                 let mode = std::fs::symlink_metadata(key)
                     .with_context(|| {
@@ -3374,6 +3449,22 @@ impl Config {
                 anyhow::bail!("dpi.socket_path must be an absolute path without '..'");
             }
         }
+        if self.cloud_control.enabled {
+            if self.bridge.is_none() {
+                anyhow::bail!("cloud_control.enabled = true requires [bridge] url and api_key");
+            }
+            if self.cloud_control.poll_interval_secs < 5 {
+                anyhow::bail!("cloud_control.poll_interval_secs must be >= 5");
+            }
+            if let Some(ref pk) = self.cloud_control.pinned_public_key_hex {
+                let clean = pk.trim();
+                if clean.len() != 64 || !clean.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    anyhow::bail!(
+                        "cloud_control.pinned_public_key_hex must be a 64-character Ed25519 hex key"
+                    );
+                }
+            }
+        }
 
         Ok(())
     }
@@ -3415,6 +3506,8 @@ impl Config {
             threat_intel: ThreatIntelConfig::default(),
             siem_export: SiemExportConfig::default(),
             dpi: DpiConfig::default(),
+            cloud_control: CloudControl::default(),
+            exceptions: Vec::new(),
             unread_keys: vec![],
         }
     }

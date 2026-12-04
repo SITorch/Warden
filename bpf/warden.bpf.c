@@ -299,6 +299,14 @@ struct {
 	__type(value, struct warden_accept_stash);
 } accept_pending SEC(".maps");
 
+/* set*id LSM attempt/result stash (BLIND-SPOT-1), keyed by full pid_tgid. */
+struct {
+	__uint(type, BPF_MAP_TYPE_HASH);
+	__uint(max_entries, 4096);
+	__type(key, __u64);
+	__type(value, struct warden_cred_attempt);
+} cred_pending SEC(".maps");
+
 /* ── the network volume totals (N-05, stage 16b) ───────────────────────────
  *
  * Keyed by the cgroup id the sending/receiving task was in at that instant —
@@ -509,10 +517,12 @@ int warden_on_exec(struct trace_event_raw_sched_process_exec *ctx)
 
 	/* The executed path lives in the tracepoint's __data area at the offset
 	 * packed into the low 16 bits of __data_loc_filename. Read it best-effort;
-	 * a truncated/failed read just leaves filename[] zeroed. */
+	 * a truncated/failed/header-overlapping offset leaves filename[] zeroed. */
 	unsigned short off = ctx->__data_loc_filename & 0xFFFF;
-	bpf_probe_read_kernel_str(&e->filename, sizeof(e->filename),
-				  (void *)ctx + off);
+	if (off >= sizeof(*ctx)) {
+		bpf_probe_read_kernel_str(&e->filename, sizeof(e->filename),
+					  (void *)ctx + off);
+	}
 
 	count_submit(WARDEN_EXEC);
 	bpf_ringbuf_submit(e, 0);
@@ -642,12 +652,23 @@ int BPF_KPROBE(warden_on_connect, struct socket *sock, struct sockaddr *address,
 	if (!sensor_emitting(CFG_CONNECT_EMIT))
 		return 0;
 
+	if (!address || addrlen < (int)sizeof(sa_family_t))
+		return 0;
+
 	/* Only inet families carry a routable destination worth judging; unix
 	 * sockets, netlink, etc. are local plumbing. Read the family first and
-	 * bail cheaply on everything else so the common case adds ~one read. */
+	 * bail cheaply on everything else, and validate addrlen before reading
+	 * family-specific sockaddr bytes so truncated buffers never leak stack. */
 	sa_family_t family = BPF_CORE_READ(address, sa_family);
-	if (family != AF_INET && family != AF_INET6)
+	if (family == AF_INET) {
+		if (addrlen < (int)sizeof(struct sockaddr_in))
+			return 0;
+	} else if (family == AF_INET6) {
+		if (addrlen < (int)sizeof(struct sockaddr_in6))
+			return 0;
+	} else {
 		return 0;
+	}
 
 	/* The dial's protocol is what makes this record usable as a flow: without it
 	 * a UDP dial to 8.8.8.8:53 and a TCP one to the same endpoint arrive
@@ -721,9 +742,19 @@ int BPF_KPROBE(warden_on_connect_start, struct socket *sock, struct sockaddr *ad
 	if (!sensor_emitting(CFG_CONNECT_RESULT_EMIT))
 		return 0; /* outcome sensor muted: stash nothing */
 
-	sa_family_t family = BPF_CORE_READ(address, sa_family);
-	if (family != AF_INET && family != AF_INET6)
+	if (!address || addrlen < (int)sizeof(sa_family_t))
 		return 0;
+
+	sa_family_t family = BPF_CORE_READ(address, sa_family);
+	if (family == AF_INET) {
+		if (addrlen < (int)sizeof(struct sockaddr_in))
+			return 0;
+	} else if (family == AF_INET6) {
+		if (addrlen < (int)sizeof(struct sockaddr_in6))
+			return 0;
+	} else {
+		return 0;
+	}
 
 	struct warden_connect_stash st = {};
 
@@ -1367,8 +1398,10 @@ int warden_on_module_load(struct trace_event_raw_module_load *ctx)
 	e->aux = ctx->taints; /* kernel taint flags carried by this module */
 
 	unsigned short off = ctx->__data_loc_name & 0xFFFF;
-	bpf_probe_read_kernel_str(&e->filename, sizeof(e->filename),
-				  (void *)ctx + off);
+	if (off >= sizeof(*ctx)) {
+		bpf_probe_read_kernel_str(&e->filename, sizeof(e->filename),
+					  (void *)ctx + off);
+	}
 
 	count_submit(WARDEN_MODULE);
 	bpf_ringbuf_submit(e, 0);
@@ -1745,20 +1778,28 @@ static __always_inline int guard_inode(struct inode *inode, __u32 intent, __u32 
 	if (!pol)
 		return 0; /* not a file we guard — the overwhelmingly common path */
 
-	/* Does this operation's intent intersect what we deny for this inode? A key
-	 * file denies READ|WRITE; an append-only log might deny only WRITE. No overlap
-	 * ⇒ allow (e.g. a plain getattr on a WRITE-only-denied file). */
-	if ((intent & pol->deny_intents) == 0)
+	/* Does this operation's intent intersect either what we deny OR what we
+	 * observe metadata-only (`observe_intents` for [[sensitive_files]])? */
+	bool deny_hit = (intent & pol->deny_intents) != 0;
+	bool observe_hit = (intent & pol->observe_intents) != 0;
+	if (!deny_hit && !observe_hit)
 		return 0;
 
-	/* The authorised actor is always allowed. Attribution is by real uid: the app's
-	 * own service account may touch its key; anyone else is the incident. Root is
-	 * NOT implicitly allowed — that is the whole point (a stolen root shell must not
-	 * read the wallet key) — unless the policy explicitly opts in via ALLOW_ROOT. */
+	/* Attribution checks both real uid and fsuid (so a setuid-root binary run
+	 * by `authorized_uid` cannot bypass `deny_intents` when ALLOW_ROOT is off).
+	 * Sensitive-file observation (`observe_hit` when `!deny_hit` or authorized)
+	 * emits metadata-only WARDEN_ACCESS with WARDEN_ACCESS_OBSERVED and NEVER
+	 * returns -EPERM. */
 	__u32 uid = (__u32)bpf_get_current_uid_gid();
-	if (uid == pol->authorized_uid)
-		return 0;
-	if ((pol->flags & WARDEN_GUARD_ALLOW_ROOT) && uid == 0)
+	struct task_struct *task = (struct task_struct *)bpf_get_current_task();
+	__u32 fsuid = BPF_CORE_READ(task, cred, fsuid.val);
+	bool allow_root = (pol->flags & WARDEN_GUARD_ALLOW_ROOT) != 0;
+	bool authorized_for_deny =
+		(uid == pol->authorized_uid && fsuid == pol->authorized_uid) ||
+		(allow_root && (uid == 0 || fsuid == 0));
+
+	bool unauthorized_deny = deny_hit && !authorized_for_deny;
+	if (!unauthorized_deny && !observe_hit)
 		return 0;
 
 	/* Unauthorised touch of a guarded inode with a denied intent. Decide the
@@ -1766,7 +1807,7 @@ static __always_inline int guard_inode(struct inode *inode, __u32 intent, __u32 
 	 * The verdict is kept in a volatile slot: with the shipped clang, the folded
 	 * `armed ? -EPERM : 0` form is rejected by the BPF verifier, so the two
 	 * constants are materialised on separate paths and re-checked on return. */
-	bool armed = enforce_armed();
+	bool armed = unauthorized_deny && enforce_armed();
 	volatile int verdict = 0;
 	if (armed)
 		verdict = -EPERM;
@@ -1781,7 +1822,10 @@ static __always_inline int guard_inode(struct inode *inode, __u32 intent, __u32 
 			e->kind = WARDEN_ACCESS;
 			fill_actor(e);
 			e->aux = hook; /* enum warden_access_hook — which chokepoint fired */
-			e->aux2 = (intent & 0xF) | (armed ? WARDEN_ACCESS_DENIED : 0);
+			e->aux2 = (intent & 0xF)
+				| (armed ? WARDEN_ACCESS_DENIED : 0)
+				| (observe_hit ? WARDEN_ACCESS_OBSERVED : 0)
+				| (allow_root ? WARDEN_ACCESS_ALLOW_ROOT : 0);
 			e->cap_old = key.dev;
 			e->cap_new = key.ino;
 			e->target_pid = pol->authorized_uid; /* who WAS authorised (reused slot) */
@@ -2198,12 +2242,18 @@ int warden_on_fork(struct trace_event_raw_sched_process_fork *ctx)
 SEC("tp/sched/sched_process_exit")
 int warden_on_exit(struct trace_event_raw_sched_process_exit *ctx)
 {
+	__u64 id = bpf_get_current_pid_tgid();
+	/* Always reap any per-thread in-flight syscall stash entries on thread exit
+	 * so tasks killed mid-connect/accept/set*id never leak the 4096-entry maps. */
+	bpf_map_delete_elem(&connect_pending, &id);
+	bpf_map_delete_elem(&accept_pending, &id);
+	bpf_map_delete_elem(&cred_pending, &id);
+
 	if (!sensor_emitting(CFG_EXEC_EMIT))
 		return 0;
 
 	/* Only emit on thread-group leader exit (pid == tgid) so worker-thread
 	 * churn never floods the ring buffer. */
-	__u64 id = bpf_get_current_pid_tgid();
 	__u32 pid = (__u32)id;
 	__u32 tgid = (__u32)(id >> 32);
 	if (pid != tgid || tgid == 0)
@@ -2237,7 +2287,8 @@ int BPF_KPROBE(warden_on_mprotect, struct vm_area_struct *vma,
 	if (!sensor_emitting(CFG_EXEC_EMIT))
 		return 0;
 
-	if (!(reqprot & PROT_EXEC))
+	unsigned long eff_prot = reqprot | prot;
+	if (!(eff_prot & PROT_EXEC))
 		return 0;
 
 	if (!vma)
@@ -2245,7 +2296,7 @@ int BPF_KPROBE(warden_on_mprotect, struct vm_area_struct *vma,
 
 	struct file *vm_file = BPF_CORE_READ(vma, vm_file);
 	bool is_anon = (vm_file == NULL);
-	bool is_rwx = ((reqprot & PROT_WRITE) != 0);
+	bool is_rwx = ((eff_prot & PROT_WRITE) != 0);
 
 	if (!is_anon && !is_rwx)
 		return 0;
@@ -2259,7 +2310,7 @@ int BPF_KPROBE(warden_on_mprotect, struct vm_area_struct *vma,
 	__builtin_memset(e, 0, sizeof(*e));
 	e->kind = WARDEN_MPROTECT;
 	fill_actor(e);
-	e->aux = (__u32)(reqprot & 0xFF);
+	e->aux = (__u32)(eff_prot & 0xFF);
 	e->aux2 = is_anon ? 1u : 0u;
 	__u64 start = BPF_CORE_READ(vma, vm_start);
 	__u64 end = BPF_CORE_READ(vma, vm_end);
@@ -2314,13 +2365,8 @@ int BPF_KPROBE(warden_on_mmap, struct file *file, unsigned long prot,
  * Observes security_task_fix_setuid / security_task_fix_setgid /
  * security_task_fix_setgroups entry and return without mutating any LSM
  * verdict (detection-only, gated by CFG_CRED_ATTEMPT_EMIT).
- * Map name `cred_pending` is 12 bytes (<= 15-byte kernel BPF_OBJ_NAME_LEN-1). */
-struct {
-	__uint(type, BPF_MAP_TYPE_HASH);
-	__uint(max_entries, 4096);
-	__type(key, __u32);
-	__type(value, struct warden_cred_attempt);
-} cred_pending SEC(".maps");
+ * Map `cred_pending` is declared alongside `accept_pending` so `warden_on_exit`
+ * can reap stale entries on thread exit. */
 
 static __always_inline int emit_cred_attempt_entry(struct cred *new_cred,
 						   __u32 hook, __u32 flags)
@@ -2328,7 +2374,8 @@ static __always_inline int emit_cred_attempt_entry(struct cred *new_cred,
 	if (!sensor_emitting(CFG_CRED_ATTEMPT_EMIT))
 		return 0;
 
-	__u32 tid = (__u32)bpf_get_current_pid_tgid();
+	__u64 pid_tgid = bpf_get_current_pid_tgid();
+	__u32 tid = (__u32)pid_tgid;
 	struct warden_cred_attempt rec = {};
 	rec.phase = WARDEN_CRED_ATTEMPT_ENTRY;
 	rec.hook = hook;
@@ -2348,7 +2395,7 @@ static __always_inline int emit_cred_attempt_entry(struct cred *new_cred,
 	}
 	rec.thread_id = tid;
 
-	bpf_map_update_elem(&cred_pending, &tid, &rec, BPF_ANY);
+	bpf_map_update_elem(&cred_pending, &pid_tgid, &rec, BPF_ANY);
 
 	struct warden_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
 	if (!e) {
@@ -2366,13 +2413,14 @@ static __always_inline int emit_cred_attempt_entry(struct cred *new_cred,
 
 static __always_inline int emit_cred_attempt_result(__u32 hook, int ret)
 {
-	__u32 tid = (__u32)bpf_get_current_pid_tgid();
-	struct warden_cred_attempt *stashed = bpf_map_lookup_elem(&cred_pending, &tid);
-	if (!stashed)
+	__u64 pid_tgid = bpf_get_current_pid_tgid();
+	__u32 tid = (__u32)pid_tgid;
+	struct warden_cred_attempt *stashed = bpf_map_lookup_elem(&cred_pending, &pid_tgid);
+	if (!stashed || stashed->hook != hook)
 		return 0;
 
 	struct warden_cred_attempt rec = *stashed;
-	bpf_map_delete_elem(&cred_pending, &tid);
+	bpf_map_delete_elem(&cred_pending, &pid_tgid);
 
 	if (!sensor_emitting(CFG_CRED_ATTEMPT_EMIT))
 		return 0;

@@ -64,9 +64,26 @@ pub fn spawn(cfg: Option<Heartbeat>, host: String) -> anyhow::Result<Option<Hear
         Some(c) => c,
         None => return Ok(None),
     };
-    // Validate the URL once up front so a typo fails at startup, not silently
-    // every interval forever.
+    // Validate URL, host, and API key at startup so typos/injections fail fast.
     let target = Target::parse(&cfg.url)?;
+    if target.path.bytes().any(|b| b <= 0x20 || b == 0x7f) || !target.path.starts_with('/') {
+        anyhow::bail!("heartbeat.url path contains unsafe control or whitespace bytes");
+    }
+    if target.host.bytes().any(|b| b <= 0x20 || b == 0x7f) {
+        anyhow::bail!("heartbeat.url host contains unsafe control or whitespace bytes");
+    }
+    if host.is_empty()
+        || host
+            .bytes()
+            .any(|b| b <= 0x20 || b == 0x7f || matches!(b, b'&' | b'#' | b'?' | b'/' | b'%'))
+    {
+        anyhow::bail!("heartbeat host label contains unsafe control or query characters");
+    }
+    if let Some(ref k) = cfg.api_key {
+        if k.bytes().any(|b| b <= 0x20 || b == 0x7f) {
+            anyhow::bail!("heartbeat.api_key contains control or whitespace bytes");
+        }
+    }
     let tls_ctx = match (
         cfg.tls_ca_file.as_deref(),
         cfg.tls_cert_file.as_deref(),
@@ -75,14 +92,15 @@ pub fn spawn(cfg: Option<Heartbeat>, host: String) -> anyhow::Result<Option<Hear
         (Some(ca), Some(cert), Some(key)) => Some(TlsContext::new(ca, cert, key)?),
         _ => None,
     };
-    if cfg.url.starts_with("https://") && tls_ctx.is_none() {
+    if cfg.url.to_ascii_lowercase().starts_with("https://") && tls_ctx.is_none() {
         anyhow::bail!(
             "heartbeat.url is https:// but mTLS material is missing: set tls_ca_file, tls_cert_file and tls_key_file"
         );
     }
-    if cfg.secret.is_none() {
+    let has_secret = cfg.secret.as_deref().is_some_and(|s| !s.is_empty());
+    if !has_secret {
         log::warn!(
-            "heartbeat has no `secret` — beats are UNAUTHENTICATED and forgeable; \
+            "heartbeat has no non-empty `secret` — beats are UNAUTHENTICATED and forgeable; \
              set heartbeat.secret and verify the MAC off-box"
         );
     }
@@ -116,17 +134,22 @@ pub fn spawn(cfg: Option<Heartbeat>, host: String) -> anyhow::Result<Option<Hear
                     }
                     Err(why) => log::debug!("heartbeat: beat sequence still not persisted: {why}"),
                 }
-                let sni = cfg
-                    .tls_sni
-                    .as_deref()
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or(&target.host);
+                // IP literals never get a configured domain name as SNI (matches bridge::tls_identity).
+                let bare_host = target.host.split('%').next().unwrap_or(&target.host);
+                let sni = if bare_host.parse::<std::net::IpAddr>().is_ok() {
+                    target.host.as_str()
+                } else {
+                    cfg.tls_sni
+                        .as_deref()
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(&target.host)
+                };
                 let tls_pair = tls_ctx.as_ref().map(|ctx| (ctx, sni));
                 match beat_with_auth(
                     &target,
                     &host,
                     interval,
-                    cfg.secret.as_deref(),
+                    cfg.secret.as_deref().filter(|s| !s.is_empty()),
                     cfg.api_key.as_deref(),
                     tls_pair,
                     cfg.allow_public_plaintext,
@@ -188,9 +211,15 @@ impl Target {
         } else {
             anyhow::bail!("heartbeat.url must start with http:// or https:// (got {url})");
         };
-        let (authority, path) = match rest.find('/') {
+        let rest = rest.split('#').next().unwrap_or(rest);
+        let (authority, path_raw) = match rest.find(['/', '?']) {
             Some(i) => (&rest[..i], &rest[i..]),
             None => (rest, "/"),
+        };
+        let path = if path_raw.starts_with('?') {
+            format!("/{path_raw}")
+        } else {
+            path_raw.to_string()
         };
         let (host, port) = if let Some(after_open) = authority.strip_prefix('[') {
             let close = after_open
@@ -209,6 +238,10 @@ impl Target {
                 );
             };
             (h.to_string(), p)
+        } else if authority.matches(':').count() > 1 {
+            anyhow::bail!(
+                "unbracketed IPv6 literal in heartbeat.url: {url} — write it as [addr]:port"
+            );
         } else {
             match authority.rsplit_once(':') {
                 Some((h, p)) => (
@@ -222,15 +255,22 @@ impl Target {
         if host.is_empty() {
             anyhow::bail!("empty host in heartbeat.url: {url}");
         }
-        Ok(Target {
-            host,
-            port,
-            path: path.to_string(),
-        })
+        Ok(Target { host, port, path })
     }
 }
 
-/// Longest status line we will buffer from a peer. The real one is ~20 bytes;
+fn pct_encode_query(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            use std::fmt::Write;
+            let _ = write!(out, "%{b:02X}");
+        }
+    }
+    out
+}
 /// this bounds a hostile or broken collector that streams without a CRLF.
 const MAX_STATUS_BYTES: usize = 512;
 
@@ -451,13 +491,14 @@ fn beat_with_auth(
     } else {
         format!("&mac={mac}")
     };
+    let host_q = pct_encode_query(host);
     let host_hdr = if t.host.contains(':') {
         format!("[{}]", t.host)
     } else {
         t.host.clone()
     };
     let req = format!(
-        "GET {path}{sep}host={host}&seq={seq}&ts={ts}{macq} HTTP/1.1\r\n\
+        "GET {path}{sep}host={host_q}&seq={seq}&ts={ts}{macq} HTTP/1.1\r\n\
          Host: {host_hdr}\r\n\
          User-Agent: warden/{ver}\r\n\
          {api_key_hdr}\
@@ -526,12 +567,17 @@ fn read_seq(path: &str) -> u64 {
 /// The default path sits under `/var/lib/warden`, which the unit's
 /// `StateDirectory=warden` makes writable under `ProtectSystem=strict`.
 fn persist_seq(path: &str, seq: u64) -> Result<(), String> {
-    use std::os::unix::fs::OpenOptionsExt;
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
     let dir = std::path::Path::new(path)
         .parent()
+        .filter(|p| !p.as_os_str().is_empty())
         .map(|p| p.to_path_buf())
         .unwrap_or_else(|| std::path::PathBuf::from("."));
-    std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)
+        .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     static SEQ_NONCE: AtomicU64 = AtomicU64::new(1);
     let nonce = SEQ_NONCE.fetch_add(1, Ordering::Relaxed);
     let tmp = dir.join(format!(".hb_seq.{}.{nonce}", std::process::id()));
@@ -542,13 +588,20 @@ fn persist_seq(path: &str, seq: u64) -> Result<(), String> {
         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
         .open(&tmp)
         .map_err(|e| format!("cannot open {}: {e}", tmp.display()))?;
-    if let Err(e) = f.write_all(seq.to_string().as_bytes()) {
+    if let Err(e) = f
+        .write_all(seq.to_string().as_bytes())
+        .and_then(|()| f.sync_all())
+    {
         let _ = std::fs::remove_file(&tmp);
-        return Err(format!("cannot write {}: {e}", tmp.display()));
+        return Err(format!("cannot write/sync {}: {e}", tmp.display()));
     }
+    drop(f);
     if let Err(e) = std::fs::rename(&tmp, path) {
         let _ = std::fs::remove_file(&tmp);
         return Err(format!("cannot rename {} into place: {e}", tmp.display()));
+    }
+    if let Ok(d) = std::fs::File::open(&dir) {
+        let _ = d.sync_all();
     }
     Ok(())
 }

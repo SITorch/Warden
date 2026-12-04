@@ -521,7 +521,7 @@ impl C2Tracker {
                 state.observations.pop_front();
             }
 
-            // Record host-wide convergence for this destination.
+            // Record host-wide convergence for this destination (bounded inner map).
             let cutoff = sample.ts_ns.saturating_sub(self.window.as_nanos() as u64);
             let convergent_actors = {
                 let entry = self
@@ -529,6 +529,18 @@ impl C2Tracker {
                     .entry(sample.destination.clone())
                     .or_default();
                 entry.insert(key, sample.ts_ns);
+                if entry.len() > 256 {
+                    entry.retain(|_, ts| *ts >= cutoff);
+                    while entry.len() > 256 {
+                        if let Some(oldest_k) =
+                            entry.iter().min_by_key(|(_, ts)| **ts).map(|(k, _)| *k)
+                        {
+                            entry.remove(&oldest_k);
+                        } else {
+                            break;
+                        }
+                    }
+                }
                 entry.values().filter(|&&ts| ts >= cutoff).count()
             };
 
@@ -707,13 +719,6 @@ impl C2Tracker {
             } else {
                 sample.destination.clone()
             };
-            if let Some(&last) = state.reported.get(&cooldown_key) {
-                if sample.ts_ns.saturating_sub(last) < self.cooldown.as_nanos() as u64 {
-                    break 'evaluate None;
-                }
-            }
-            state.reported.insert(cooldown_key, sample.ts_ns);
-
             let evidence = (intervals_ns.len() as f64 / self.min_dials as f64).min(1.0);
             let mut confidence = (0.30 + 0.25 * evidence + 0.20 * regularity).min(cap);
             if sequence_novelty {
@@ -788,6 +793,12 @@ impl C2Tracker {
             if confidence < 0.45 {
                 break 'evaluate None;
             }
+            if let Some(&last) = state.reported.get(&cooldown_key) {
+                if sample.ts_ns.saturating_sub(last) < self.cooldown.as_nanos() as u64 {
+                    break 'evaluate None;
+                }
+            }
+            state.reported.insert(cooldown_key, sample.ts_ns);
             let confidence_label = if confidence >= 0.75 {
                 ConfidenceLabel::High
             } else if confidence >= 0.55 {

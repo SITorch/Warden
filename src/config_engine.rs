@@ -1140,13 +1140,33 @@ pub fn migrate(path: &Path, target_version: u32) -> anyhow::Result<MigrationRepo
     }
 
     let backup = backup_file(path, "pre-migration")?;
+    // Comment out any explicit legacy `schema_version = 0` assignment before
+    // prepending the target `schema_version = 1` key to avoid duplicate-key errors.
+    let mut cleaned_lines: Vec<String> = Vec::with_capacity(original.lines().count());
+    let mut in_top_level = true;
+    for l in original.lines() {
+        let trim = l.trim();
+        if trim.starts_with('[') && !trim.starts_with("[[") {
+            in_top_level = false;
+        }
+        if in_top_level && trim.starts_with("schema_version") && trim.contains('=') {
+            cleaned_lines.push(format!("# (migrated) {l}"));
+        } else {
+            cleaned_lines.push(l.to_string());
+        }
+    }
+    let body = cleaned_lines.join("\n");
     let header = format!(
         "# Migrated by `warden --config-migrate --target-version {target_version}`.\n\
          # Original file preserved at {}.\n\
          schema_version = {target_version}\n\n",
         backup.display()
     );
-    let migrated = format!("{header}{original}");
+    let migrated = if original.ends_with('\n') {
+        format!("{header}{body}\n")
+    } else {
+        format!("{header}{body}")
+    };
     let mode = orig_mode;
     if let Err(e) = atomic_write(path, migrated.as_bytes(), mode) {
         let _ = atomic_write(path, original.as_bytes(), mode);
@@ -1364,23 +1384,9 @@ pub fn drift(baseline_path: &Path) -> anyhow::Result<DriftReport> {
             .to_string();
         push(
             &format!("capability.{name}"),
-            before,
-            after,
-            {
-                let b = baseline
-                    .capabilities
-                    .get(&name)
-                    .and_then(|v| v.get("detail"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("");
-                let a = current
-                    .capabilities
-                    .get(&name)
-                    .and_then(|v| v.get("detail"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("");
-                b == a
-            },
+            before.clone(),
+            after.clone(),
+            before == after,
             true,
         );
     }
@@ -1650,7 +1656,7 @@ fn read_regular_file_bounded(path: &Path, max_bytes: u64) -> anyhow::Result<(Vec
     use std::os::unix::fs::OpenOptionsExt;
     let file = fs::OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
         .open(path)
         .with_context(|| format!("opening regular file {}", path.display()))?;
     let meta = file

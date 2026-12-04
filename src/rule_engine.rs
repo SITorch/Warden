@@ -12,6 +12,7 @@ use crate::detect::{FindingType, ProcessInfo, Severity};
 
 /// Declarative detection rule loadable from TOML or JSON.
 #[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct CustomRule {
     pub id: String,
     pub name: String,
@@ -53,6 +54,7 @@ pub struct RuleMatch {
 
 /// TOML container for loading a custom rule pack file.
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RulePackToml {
     #[serde(default)]
     rules: Vec<CustomRule>,
@@ -82,8 +84,41 @@ impl CustomRuleEngine {
     #[allow(dead_code)]
     pub fn load_toml(&mut self, toml_str: &str) -> anyhow::Result<usize> {
         let pack: RulePackToml = toml::from_str(toml_str)?;
+        for rule in &pack.rules {
+            if validate_rule_severity(&rule.severity).is_none() {
+                anyhow::bail!(
+                    "rule '{}' has invalid severity '{}' (expected info|low|medium|high|critical)",
+                    rule.id,
+                    rule.severity
+                );
+            }
+        }
         let count = pack.rules.len();
         self.rules.extend(pack.rules);
+        Ok(count)
+    }
+
+    /// Load rules from a JSON array/object (`[...]` or `{"rules": [...]}`) for signed bundle hot-reload.
+    #[allow(dead_code)]
+    pub fn load_json_rules(&mut self, json_val: &serde_json::Value) -> anyhow::Result<usize> {
+        let rules: Vec<CustomRule> = if let Some(arr) = json_val.as_array() {
+            serde_json::from_value(serde_json::Value::Array(arr.clone()))?
+        } else if let Some(rules_v) = json_val.get("rules") {
+            serde_json::from_value(rules_v.clone())?
+        } else {
+            anyhow::bail!("rule pack JSON must be an array or an object with 'rules'");
+        };
+        for rule in &rules {
+            if validate_rule_severity(&rule.severity).is_none() {
+                anyhow::bail!(
+                    "rule '{}' has invalid severity '{}' (expected info|low|medium|high|critical)",
+                    rule.id,
+                    rule.severity
+                );
+            }
+        }
+        let count = rules.len();
+        self.rules.extend(rules);
         Ok(count)
     }
 
@@ -144,6 +179,7 @@ impl CustomRuleEngine {
         let cmd_l = proc.cmdline.as_deref().unwrap_or("").to_ascii_lowercase();
         let cg = proc.cgroup.as_deref().unwrap_or("");
 
+        let mut best: Option<RuleMatch> = None;
         for rule in &self.rules {
             if !rule.enabled {
                 continue;
@@ -199,25 +235,36 @@ impl CustomRuleEngine {
                 continue;
             }
 
-            return Some(RuleMatch {
+            let candidate = RuleMatch {
                 rule_id: rule.id.clone(),
                 rule_name: rule.name.clone(),
                 mitre_technique: rule.mitre_technique.clone(),
                 severity: parse_rule_severity(&rule.severity),
-            });
+            };
+            if best
+                .as_ref()
+                .is_none_or(|cur| candidate.severity > cur.severity)
+            {
+                best = Some(candidate);
+            }
         }
-        None
+        best
+    }
+}
+
+fn validate_rule_severity(s: &str) -> Option<Severity> {
+    match s.to_ascii_lowercase().as_str() {
+        "info" => Some(Severity::Info),
+        "low" => Some(Severity::Low),
+        "medium" => Some(Severity::Medium),
+        "high" => Some(Severity::High),
+        "critical" => Some(Severity::Critical),
+        _ => None,
     }
 }
 
 fn parse_rule_severity(s: &str) -> Severity {
-    match s.to_ascii_lowercase().as_str() {
-        "info" => Severity::Info,
-        "low" => Severity::Low,
-        "medium" => Severity::Medium,
-        "high" => Severity::High,
-        _ => Severity::Critical,
-    }
+    validate_rule_severity(s).unwrap_or(Severity::Medium)
 }
 
 fn builtin_apt_rules() -> Vec<CustomRule> {
@@ -374,7 +421,7 @@ mod tests {
 [[rules]]
 id = "LOCAL-TX-1"
 name = "tx test rule"
-event_type = "process_creation"
+event_types = ["endpoint:process_creation"]
 severity = "high"
 mitre_technique = "T1059"
 comm_in = ["txprobe"]

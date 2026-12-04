@@ -48,6 +48,10 @@ impl TaintSource {
     }
 }
 
+/// Minimum repeat interval before re-alerting the same tainted `(pid, dest)` pair (60s).
+pub const TAINT_CONNECT_COOLDOWN_NS: u64 = 60_000_000_000;
+const MAX_CONNECT_COOLDOWNS: usize = 4096;
+
 /// Active taint state attached to a process PID.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaintRecord {
@@ -57,6 +61,7 @@ pub struct TaintRecord {
     pub origin_detail: String,
     pub hop_depth: u8,
     pub tainted_ts_ns: u64,
+    pub starttime: Option<u64>,
 }
 
 /// High-confidence alert raised when a tainted process or descendant dials out.
@@ -79,6 +84,7 @@ pub struct TaintExfilAlert {
 pub struct TaintTracker {
     entries: HashMap<u32, TaintRecord>,
     pending: Vec<TaintExfilAlert>,
+    connect_cooldowns: HashMap<(u32, String), u64>,
 }
 
 impl TaintTracker {
@@ -96,6 +102,8 @@ impl TaintTracker {
     fn gc(&mut self, now_ns: u64) {
         self.entries
             .retain(|_, rec| now_ns.saturating_sub(rec.tainted_ts_ns) <= TAINT_TTL_NS);
+        self.connect_cooldowns
+            .retain(|_, ts| now_ns.saturating_sub(*ts) < TAINT_CONNECT_COOLDOWN_NS);
         if self.entries.len() >= MAX_TAINTED_PIDS {
             // Evict the oldest 25% deterministically by timestamp.
             let mut by_age: Vec<(u64, u32)> = self
@@ -111,10 +119,24 @@ impl TaintTracker {
         }
     }
 
-    /// Mark `pid` as tainted due to `source`.
+    /// Mark `pid` as tainted due to `source` without process starttime anchoring.
+    #[allow(dead_code)]
     pub fn mark_tainted(
         &mut self,
         pid: u32,
+        comm: &str,
+        source: TaintSource,
+        detail: String,
+        ts_ns: u64,
+    ) {
+        self.mark_tainted_anchored(pid, None, comm, source, detail, ts_ns);
+    }
+
+    /// Mark `pid` as tainted due to `source`, anchored to `starttime` when known.
+    pub fn mark_tainted_anchored(
+        &mut self,
+        pid: u32,
+        starttime: Option<u64>,
         comm: &str,
         source: TaintSource,
         detail: String,
@@ -135,18 +157,38 @@ impl TaintTracker {
                 origin_detail: detail,
                 hop_depth: 0,
                 tainted_ts_ns: ts_ns,
+                starttime,
             },
         );
     }
 
     /// Propagate taint from `parent_pid` to `child_pid` on `sched_process_fork`.
+    #[allow(dead_code)]
     pub fn on_fork(&mut self, parent_pid: u32, child_pid: u32, ts_ns: u64) {
+        self.on_fork_anchored(parent_pid, None, child_pid, None, ts_ns);
+    }
+
+    /// Propagate taint across fork while detecting PID reuse via `starttime`.
+    pub fn on_fork_anchored(
+        &mut self,
+        parent_pid: u32,
+        parent_starttime: Option<u64>,
+        child_pid: u32,
+        child_starttime: Option<u64>,
+        ts_ns: u64,
+    ) {
         if child_pid <= 1 || parent_pid == child_pid {
             return;
         }
         let Some(parent) = self.entries.get(&parent_pid).cloned() else {
             return;
         };
+        if let (Some(expected), Some(actual)) = (parent.starttime, parent_starttime) {
+            if expected != actual {
+                self.entries.remove(&parent_pid);
+                return;
+            }
+        }
         if ts_ns.saturating_sub(parent.tainted_ts_ns) > TAINT_TTL_NS {
             self.entries.remove(&parent_pid);
             return;
@@ -166,28 +208,67 @@ impl TaintTracker {
                 origin_detail: parent.origin_detail,
                 hop_depth: parent.hop_depth.saturating_add(1),
                 tainted_ts_ns: parent.tainted_ts_ns,
+                starttime: child_starttime,
             },
         );
     }
 
-    /// Remove exited process from the taint table.
+    /// Remove exited process from the taint table and per-PID connect cooldowns.
     pub fn on_exit(&mut self, pid: u32) {
         self.entries.remove(&pid);
+        self.connect_cooldowns.retain(|(p, _), _| *p != pid);
     }
 
     /// Evaluate an outbound connection by `pid`. If `pid` is tainted and `dest`
     /// is non-loopback, queue a [`TaintExfilAlert`].
+    #[allow(dead_code)]
     pub fn on_connect(&mut self, pid: u32, uid: u32, comm: &str, dest: &str, ts_ns: u64) {
+        self.on_connect_anchored(pid, None, uid, comm, dest, ts_ns);
+    }
+
+    /// Evaluate an outbound connection by `pid`, verifying `starttime` to prevent PID-reuse aliasing
+    /// and enforcing per-`(pid, dest)` cooldowns.
+    pub fn on_connect_anchored(
+        &mut self,
+        pid: u32,
+        starttime: Option<u64>,
+        uid: u32,
+        comm: &str,
+        dest: &str,
+        ts_ns: u64,
+    ) {
         if dest.is_empty() || is_loopback_dest(dest) {
             return;
         }
         let Some(rec) = self.entries.get(&pid).cloned() else {
             return;
         };
+        if let (Some(expected), Some(actual)) = (rec.starttime, starttime) {
+            if expected != actual {
+                self.entries.remove(&pid);
+                self.connect_cooldowns.retain(|(p, _), _| *p != pid);
+                return;
+            }
+        }
         if ts_ns.saturating_sub(rec.tainted_ts_ns) > TAINT_TTL_NS {
             self.entries.remove(&pid);
             return;
         }
+        let cd_key = (pid, dest.to_string());
+        if let Some(&last_ns) = self.connect_cooldowns.get(&cd_key) {
+            if ts_ns > 0 && ts_ns.saturating_sub(last_ns) < TAINT_CONNECT_COOLDOWN_NS {
+                return;
+            }
+        }
+        if self.connect_cooldowns.len() >= MAX_CONNECT_COOLDOWNS {
+            self.connect_cooldowns
+                .retain(|_, ts| ts_ns.saturating_sub(*ts) < TAINT_CONNECT_COOLDOWN_NS);
+            if self.connect_cooldowns.len() >= MAX_CONNECT_COOLDOWNS {
+                self.connect_cooldowns.clear();
+            }
+        }
+        self.connect_cooldowns.insert(cd_key, ts_ns);
+
         // Bound pending alert queue defensively.
         if self.pending.len() >= 128 {
             return;
@@ -213,17 +294,36 @@ impl TaintTracker {
 }
 
 fn is_loopback_dest(dest: &str) -> bool {
-    let host = if let Some(rest) = dest.strip_prefix('[') {
+    let trimmed = dest.trim();
+    let host = if let Some(rest) = trimmed.strip_prefix('[') {
         rest.split(']').next().unwrap_or("")
-    } else if let Some((h, _)) = dest.rsplit_once(':') {
-        h
+    } else if trimmed.parse::<std::net::IpAddr>().is_ok() {
+        trimmed
+    } else if let Some((h, _)) = trimmed.rsplit_once(':') {
+        // Only treat `rsplit_once(':')` as `host:port` when `h` contains no additional colon
+        // (avoids chopping unbracketed IPv6 literals).
+        if h.contains(':') {
+            trimmed
+        } else {
+            h
+        }
     } else {
-        dest
+        trimmed
     };
+    let host = host.split('%').next().unwrap_or(host);
     if let Ok(ip) = host.parse::<std::net::IpAddr>() {
-        return ip.is_loopback() || ip.is_unspecified();
+        return match ip {
+            std::net::IpAddr::V4(v4) => v4.is_loopback() || v4.is_unspecified(),
+            std::net::IpAddr::V6(v6) => {
+                if let Some(v4) = v6.to_ipv4_mapped() {
+                    v4.is_loopback() || v4.is_unspecified()
+                } else {
+                    v6.is_loopback() || v6.is_unspecified()
+                }
+            }
+        };
     }
-    host == "localhost"
+    host.eq_ignore_ascii_case("localhost")
 }
 
 #[cfg(test)]

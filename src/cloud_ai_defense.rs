@@ -112,7 +112,17 @@ pub fn analyze_cloud_ai_threat(
     // 3. Software Supply-Chain: package-manager post-install hook abuse (T1195.002)
     let has_pkg_ancestor = ancestors.iter().any(|h| {
         let hc = h.comm.to_ascii_lowercase();
-        PACKAGE_MANAGERS.iter().any(|pm| hc == *pm)
+        let he_bin = h
+            .exe
+            .as_deref()
+            .unwrap_or("")
+            .rsplit('/')
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        PACKAGE_MANAGERS
+            .iter()
+            .any(|pm| hc == *pm || he_bin == *pm || hc.starts_with(pm))
     });
     if has_pkg_ancestor && is_supply_chain_hook_abuse(&cmd_l) {
         return Some(ModernThreatSignal {

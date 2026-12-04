@@ -1076,11 +1076,15 @@ impl Reconciler {
     }
 
     fn note_listen(&mut self, local: &str) {
-        self.listens.insert(local.to_string());
+        if self.listens.len() < 8192 {
+            self.listens.insert(local.to_string());
+        }
     }
 
     fn note_dial(&mut self, dest: &str) {
-        self.dests.insert(dest.to_string());
+        if self.dests.len() < 8192 {
+            self.dests.insert(dest.to_string());
+        }
     }
 
     pub fn sightings(&self) -> Sightings {
