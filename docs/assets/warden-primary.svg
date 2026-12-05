@@ -1,4 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="560" height="120" viewBox="0 0 560 120" role="img" aria-labelledby="title desc">
+  <rect width="560" height="120" rx="8" fill="#ffffff"/>
   <title id="title">WARDEN — Primary Horizontal Logo</title>
   <desc id="desc">WARDEN geometric perimeter mark and custom path-based uppercase wordmark.</desc>
   <g transform="translate(10 10)">
