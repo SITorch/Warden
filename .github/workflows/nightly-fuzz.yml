@@ -37,7 +37,7 @@ jobs:
   libfuzzer-asan:
     name: libFuzzer + ASan (${{ matrix.target }})
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 50
     permissions:
       contents: read
     strategy:
@@ -79,7 +79,7 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
           DICT_PATH: ${{ matrix.dict }}
-          DURATION: ${{ github.event.inputs.duration_seconds || (github.event_name == 'pull_request' && '30') || '180' }}
+          DURATION: ${{ github.event.inputs.duration_seconds || (github.event_name == 'pull_request' && '30') || '1200' }}
         run: |
           set -euo pipefail
           mkdir -p "fuzz/corpus/${TARGET}"
@@ -104,7 +104,7 @@ jobs:
   afl-cmplog:
     name: AFL++ CMPLOG (wire & packet parsers)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 50
     permissions:
       contents: read
     steps:
@@ -141,7 +141,7 @@ jobs:
 
       - name: Run AFL++ with CMPLOG and seed corpora
         env:
-          DURATION: ${{ github.event.inputs.duration_seconds || (github.event_name == 'pull_request' && '30') || '180' }}
+          DURATION: ${{ github.event.inputs.duration_seconds || (github.event_name == 'pull_request' && '30') || '1200' }}
           AFL_SKIP_CPUFREQ: "1"
           AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES: "1"
           AFL_NO_UI: "1"
