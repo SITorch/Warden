@@ -1,15 +1,15 @@
 # Support
 
-WARDEN is a community-maintained Public Alpha. This document describes the
+WARDEN is a community-maintained Beta (`v0.1.0-beta.2`). This document describes the
 support boundary that actually exists; it does not promise a service level.
 
 ## Supported versions
 
 | Version | Security fixes | General help |
 |---|---|---|
-| `v0.1.0-alpha.1` (proposed; not tagged) | Best effort on the current Alpha line | Current candidate only |
+| `v0.1.0-beta.2` (current candidate) | Best effort on the current Beta line | Current candidate only |
 | development `main` | Preferred target for current-code reports | Current source only |
-| pre-Alpha internal builds | Not supported | Not supported |
+| pre-Beta / Alpha internal builds | Not supported | Not supported |
 
 There are no older public releases to support.
 
@@ -21,10 +21,12 @@ The public repository is available at `https://github.com/SITorch/Warden`.
   questions. Use the supplied issue templates and redact host details.
 - Use Discussions only if the maintainer enables them; no discussion forum is
   assumed by this candidate.
-- For suspected vulnerabilities, use the repository's private vulnerability
-  reporting channel only after confirming it is enabled and monitored. Its
-  current configuration has not been verified here. Do not disclose sensitive
-  findings in public issues. See `SECURITY.md`.
+- For suspected vulnerabilities, use the repository's Private Vulnerability
+  Reporting (PVR) channel (*Security -> Report a vulnerability*). Per
+  `SECURITY.md`, PVR is verified **enabled** (`PASS` via repository API on
+  2026-12-02), while maintainer notification monitoring and an end-to-end test
+  report remain `NOT_TESTED`. Do not disclose sensitive findings in public
+  issues. See `SECURITY.md`.
 
 No support email, chat channel, commercial support desk, security team, or
 response-time commitment is claimed by this candidate.
