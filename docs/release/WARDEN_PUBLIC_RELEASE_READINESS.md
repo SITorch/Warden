@@ -1,4 +1,4 @@
-# WARDEN — Public Alpha Release Readiness Decision
+# WARDEN — Public Beta 2 Source Readiness and Historical Release Decision
 
 > **2026-12-06 status update — public Beta 2 source candidate.** `SITorch/Warden`
 > is public and `v0.1.0-beta.2` is merged into `main`. PR #39 was merged as
