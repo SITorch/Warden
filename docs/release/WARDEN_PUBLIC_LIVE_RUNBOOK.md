@@ -1,4 +1,4 @@
-# WARDEN Public Alpha — sanitized live-validation runbook
+# WARDEN Public Beta 2 — sanitized live-validation runbook
 
 This runbook is the public-facing replacement for excluded raw validation logs
 (`scripts/LIVE_VALIDATION.md`) and superseded operator guides. It describes how
@@ -6,8 +6,10 @@ to reproduce only the read-only checks and the narrowly scoped, disposable-VM
 checks whose sanitized results are summarized in the PRQ reports below. It does
 not contain a raw host log, credential, hostname, account, PID, or private IP.
 
-> **Status boundary:** WARDEN is an Experimental Open-Source Alpha, not a
-> production-qualified EDR/XDR replacement. A skipped or unavailable check is
+> **Status boundary:** WARDEN `v0.1.0-beta.2` is experimental and not a
+> production-qualified EDR/XDR replacement. Historical FINAL-02 VM results refer
+> to an earlier BPF object; repeat privileged checks against the exact current
+> object before claiming live enforcement. A skipped or unavailable check is
 > reported as `SKIP`, `BLOCKED`, or `NOT_RUN`; it is never a `PASS`.
 
 ## 15. Preflight and kernel compatibility
