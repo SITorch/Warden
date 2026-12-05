@@ -9,8 +9,9 @@ Observe. Understand. Respond. Protect.
 > `PROJECT_STATUS=EXPERIMENTAL_BETA` · `RELEASE_VERSION=0.1.0-beta.2` · `PRODUCTION_READY=NO`
 >
 > WARDEN is an observe-first eBPF host agent with optional, off-by-default
-> response. It is not a production-ready EDR/XDR replacement. Historical FINAL-02 VM proofs apply to a prior BPF object, not automatically to
-> the subsequently rebuilt Beta 2 object. The current object has not received a
+> response. It is not a production-ready EDR/XDR replacement. Historical
+> FINAL-02 VM proofs apply to a prior BPF object, not automatically to the
+> subsequently rebuilt Beta 2 object. The current object has not received a
 > fresh privileged qualification pass; full matrix, soak, live-platform
 > integration and production qualification remain open. See
 > [Known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) and
@@ -26,8 +27,8 @@ contact is required for the supported local checks.
 
 WARDEN is separate from SENTINEL. SENTINEL is a different platform; WARDEN can
 optionally ship findings to a SENTINEL-compatible ingest endpoint when a bridge
-is configured. **Live SENTINEL delivery is not qualified in this Beta 2 candidate** and is
-reported as `BLOCKED / NOT_RUN`.
+is configured. **Live SENTINEL delivery is not qualified in this Beta 2
+candidate** and is reported as `BLOCKED / NOT_RUN`.
 
 ## Start here
 
@@ -47,8 +48,7 @@ Forty-two programs ship in the embedded object: twenty-six observational
 tracepoint/kprobe/kretprobe sensors (including fork/exit lifecycle edges, both
 in-memory execution guards, and six `set*id` entry/return probes), six `fexit`
 volume counters, six BPF-LSM guarded-file programs, and four Phase 7 cgroup
-egress hooks. The cgroup hooks are **disabled by
-default** — they are compiled in but attach only when `[egress] enabled = true`
+egress hooks. The cgroup hooks are **disabled by default** — they are compiled in but attach only when `[egress] enabled = true`
 names an isolated cgroup, and deny only when `arm = true` and an exact rule
 matches. Program names are the ELF section names they attach under:
 
