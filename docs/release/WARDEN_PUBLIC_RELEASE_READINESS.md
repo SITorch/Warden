@@ -1,14 +1,14 @@
 # WARDEN — Public Alpha Release Readiness Decision
 
-> **2026-12-02 status update — `v0.1.0-beta.2` release candidate.** This record
-> predates the public repository. Since then: `SITorch/Warden` is public; GitHub
-> Private Vulnerability Reporting is enabled (API-verified); public `main` CI is
-> green; and the hardened 42-program tree was merged into `main` as `f5f4af2`
-> through PR #33 with 12/12 checks passing. A **tagged** release remains gated
-> on the two `NOT_TESTED` PVR checks (notification receipt and one harmless
-> end-to-end report). The historic `RELEASE_BLOCKED`
-> verdict below describes the 2026-11-24 Alpha candidate, not this source
-> publication.
+> **2026-12-06 status update — public Beta 2 source candidate.** `SITorch/Warden`
+> is public and `v0.1.0-beta.2` is merged into `main`. PR #39 was merged as
+> `7314184`; the latest observed push completed four hosted workflow runs
+> successfully. PVR is API-verified enabled, while notification receipt and one
+> harmless end-to-end report remain `NOT_TESTED`. The FINAL-02 armed VM proofs
+> refer to a prior BPF object and do not qualify the subsequently rebuilt Beta 2
+> object (current SHA-256 `8f164e0d…66a62522`); current-object privileged
+> requalification is `NOT_RUN`. The historic `RELEASE_BLOCKED` verdict below
+> describes the earlier tagged-release gate, not public repository visibility.
 
 **Public release: `RELEASE_BLOCKED`. Local content readiness: `PASS`.**
 FINAL-02 closes the local secret/advisory gaps without creating any external
