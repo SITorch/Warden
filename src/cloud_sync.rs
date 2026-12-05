@@ -15,7 +15,7 @@
 //!    (`reload_policy`, `quarantine_ip`, `unquarantine_ip`, `emergency_disarm`,
 //!    `collect_diagnostics`). Arbitrary command execution is structurally absent.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::ffi::c_int;
 use std::ffi::c_void;
 use std::io::{self, Read, Write};
@@ -406,12 +406,14 @@ pub fn parse_rfc3339_unix(ts: &str) -> Option<i64> {
     let hour: i64 = tparts.next()?.parse().ok()?;
     let min: i64 = tparts.next()?.parse().ok()?;
     let sec: i64 = tparts.next()?.parse().ok()?;
-    if tparts.next().is_some() || hour > 23 || min > 59 || sec > 60 {
+    if tparts.next().is_some() || !(0..=9999).contains(&year) || hour > 23 || min > 59 || sec > 60 {
         return None;
     }
 
     let days = days_from_civil(year, month, day);
-    Some(days * 86_400 + hour * 3600 + min * 60 + sec - tz_offset_secs)
+    days.checked_mul(86_400)?
+        .checked_add(hour * 3600 + min * 60 + sec)?
+        .checked_sub(tz_offset_secs)
 }
 
 fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
@@ -493,6 +495,17 @@ struct ControlHttpClient {
     tls_sni: Option<String>,
 }
 
+/// Never emit a configured hostname SNI when dialing an IP literal (L-2), matching
+/// `bridge.rs` / `heartbeat.rs`.
+fn tls_identity_for_origin<'a>(host: &'a str, configured_sni: Option<&'a str>) -> &'a str {
+    let bare = host.split('%').next().unwrap_or(host);
+    if bare.parse::<std::net::IpAddr>().is_ok() {
+        host
+    } else {
+        configured_sni.unwrap_or(host)
+    }
+}
+
 impl ControlHttpClient {
     fn connect_addr(&self) -> io::Result<SocketAddr> {
         let mut addrs = (self.origin.host.as_str(), self.origin.port).to_socket_addrs()?;
@@ -533,7 +546,7 @@ impl ControlHttpClient {
 
         let mut resp_bytes = Vec::with_capacity(4096);
         if let Some(ref tls) = self.tls {
-            let sni_host = self.tls_sni.as_deref().unwrap_or(self.origin.host.as_str());
+            let sni_host = tls_identity_for_origin(&self.origin.host, self.tls_sni.as_deref());
             let mut tls_stream = tls.connect(stream, sni_host)?;
             tls_stream.write_all(head.as_bytes())?;
             if let Some(b) = body {
@@ -693,6 +706,9 @@ fn run_poller(
         .as_ref()
         .map(|s| s.to_ascii_lowercase());
     let mut last_etag: Option<String> = None;
+    let mut seen_cmd_queue: VecDeque<String> = VecDeque::with_capacity(256);
+    let mut seen_cmd_set: HashSet<String> = HashSet::with_capacity(256);
+    let mut warned_http_key_refusal = false;
 
     loop {
         // 1. Drain pending command ACKs first so operators get prompt status updates.
@@ -716,24 +732,38 @@ fn run_poller(
         }
 
         // 2. Discover/pin Ed25519 policy verification key if not statically pinned.
+        // Never trust an unauthenticated plaintext HTTP fetch (M-6).
         if trusted_pub_hex.is_none() {
-            match client.request("GET", "/api/v1/policies/public-key", &[], None) {
-                Ok((200, body)) => {
-                    if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&body) {
-                        if let Some(pk) = v.get("public_key").and_then(|x| x.as_str()) {
-                            let clean = pk.trim().to_ascii_lowercase();
-                            if clean.len() == 64 && clean.bytes().all(|b| b.is_ascii_hexdigit()) {
-                                trusted_pub_hex = Some(clean);
-                                log::info!("cloud_control: pinned WardenCloud Ed25519 signing key");
+            if !client.origin.use_tls {
+                if !warned_http_key_refusal {
+                    log::error!(
+                        "cloud_control: refusing to auto-fetch Ed25519 signing key over plaintext HTTP; \
+                         configure TLS or set cloud_control.pinned_public_key_hex"
+                    );
+                    warned_http_key_refusal = true;
+                }
+            } else {
+                match client.request("GET", "/api/v1/policies/public-key", &[], None) {
+                    Ok((200, body)) => {
+                        if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&body) {
+                            if let Some(pk) = v.get("public_key").and_then(|x| x.as_str()) {
+                                let clean = pk.trim().to_ascii_lowercase();
+                                if clean.len() == 64 && clean.bytes().all(|b| b.is_ascii_hexdigit())
+                                {
+                                    trusted_pub_hex = Some(clean);
+                                    log::info!(
+                                        "cloud_control: pinned WardenCloud Ed25519 signing key"
+                                    );
+                                }
                             }
                         }
                     }
-                }
-                Ok((code, _)) => {
-                    log::debug!("cloud_control: public-key fetch returned HTTP {code}");
-                }
-                Err(e) => {
-                    log::debug!("cloud_control: public-key fetch failed: {e}");
+                    Ok((code, _)) => {
+                        log::debug!("cloud_control: public-key fetch returned HTTP {code}");
+                    }
+                    Err(e) => {
+                        log::debug!("cloud_control: public-key fetch failed: {e}");
+                    }
                 }
             }
         }
@@ -789,6 +819,20 @@ fn run_poller(
                         ) {
                             Ok(cmds) => {
                                 for cmd in cmds {
+                                    if seen_cmd_set.contains(&cmd.id) {
+                                        log::debug!(
+                                            "cloud_control: skipping replayed command_id {}",
+                                            cmd.id
+                                        );
+                                        continue;
+                                    }
+                                    if seen_cmd_queue.len() >= 256 {
+                                        if let Some(oldest) = seen_cmd_queue.pop_front() {
+                                            seen_cmd_set.remove(&oldest);
+                                        }
+                                    }
+                                    seen_cmd_set.insert(cmd.id.clone());
+                                    seen_cmd_queue.push_back(cmd.id.clone());
                                     if matches!(
                                         updates_tx.try_send(ControlPlaneUpdate::Command(cmd)),
                                         Err(mpsc::TrySendError::Disconnected(_))
@@ -816,13 +860,19 @@ fn run_poller(
         let mut waited = Duration::ZERO;
         while waited < poll_interval {
             if let Ok(ack) = ack_rx.recv_timeout(Duration::from_millis(250)) {
-                let path = format!("/api/v1/agent/commands/{}/ack", ack.command_id);
-                let body = serde_json::json!({
-                    "succeeded": ack.succeeded,
-                    "summary": ack.summary,
-                })
-                .to_string();
-                let _ = client.request("POST", &path, &[], Some(body.as_bytes()));
+                if ack
+                    .command_id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+                {
+                    let path = format!("/api/v1/agent/commands/{}/ack", ack.command_id);
+                    let body = serde_json::json!({
+                        "succeeded": ack.succeeded,
+                        "summary": ack.summary,
+                    })
+                    .to_string();
+                    let _ = client.request("POST", &path, &[], Some(body.as_bytes()));
+                }
             }
             waited += Duration::from_millis(250);
         }
@@ -1045,5 +1095,21 @@ mod tests {
         let (code, body) = parse_http_response(resp).expect("parse chunked");
         assert_eq!(code, 200);
         assert_eq!(body, b"hello world");
+    }
+
+    #[test]
+    fn tls_identity_suppresses_sni_for_ip_literals() {
+        assert_eq!(
+            tls_identity_for_origin("10.0.0.5", Some("ctrl.example.com")),
+            "10.0.0.5"
+        );
+        assert_eq!(
+            tls_identity_for_origin("fe80::1%eth0", Some("ctrl.example.com")),
+            "fe80::1%eth0"
+        );
+        assert_eq!(
+            tls_identity_for_origin("cloud.example.com", Some("override.example.com")),
+            "override.example.com"
+        );
     }
 }

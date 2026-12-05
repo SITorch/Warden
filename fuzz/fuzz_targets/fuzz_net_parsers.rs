@@ -3,7 +3,7 @@
 use arbitrary::Arbitrary;
 use libfuzzer_sys::fuzz_target;
 use warden::bridge::timens_offsets_are_nonzero;
-use warden::c2::{C2Detector, ConnectSample};
+use warden::c2::{C2Tracker, ConnectSample};
 use warden::config::C2Rules;
 use warden::net_snap::{parse_table, Table};
 
@@ -16,17 +16,16 @@ struct NetParsersFuzzInput<'a> {
 }
 
 fuzz_target!(|input: NetParsersFuzzInput<'_>| {
-    let table = match input.table_sel % 5 {
-        0 => Table::Tcp,
+    let table = match input.table_sel % 4 {
+        0 => Table::Tcp4,
         1 => Table::Tcp6,
-        2 => Table::Udp,
-        3 => Table::Udp6,
-        _ => Table::Unix,
+        2 => Table::Udp4,
+        _ => Table::Udp6,
     };
     let _ = parse_table(input.proc_net_table, table);
     let _ = timens_offsets_are_nonzero(input.timens_body);
 
-    let mut detector = C2Detector::new(C2Rules::default());
+    let mut detector = C2Tracker::new(C2Rules::default());
     for (ts_ns, pid, dest, port) in input.samples.iter().take(16) {
         let sample = ConnectSample {
             ts_ns: *ts_ns,
