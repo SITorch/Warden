@@ -1,0 +1,17 @@
+# TOML rule pack tokens
+"[[rules]]"
+"id ="
+"name ="
+"severity ="
+"critical"
+"high"
+"mitre_technique ="
+"event_types ="
+"comm_contains ="
+"cmdline_contains ="
+"dst_ports ="
+# RFC3339 & Hex tokens
+"2026-12-05T00:00:00Z"
+"2026-12-05T00:00:00+03:30"
+"0000000000000000"
+"ffffffffffffffff"

@@ -1,0 +1,11 @@
+[package]
+name = "warden-afl"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[workspace]
+
+[dependencies]
+afl = "0.15"
+warden = { path = "../.." }
