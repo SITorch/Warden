@@ -72,7 +72,7 @@ credential-attempt probes. The capability boundary is pinned by
   2026-12-02. Notification monitoring and one harmless end-to-end report remain
   `NOT_TESTED` and are still required before a tagged release.
 
-### Known limitations (unchanged, see `docs/release/WARDEN_KNOWN_LIMITATIONS.md`)
+### Known limitations (unchanged, see `docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md`)
 
 - Live SENTINEL/cloud delivery is not qualified; cloud uplink is new and
   observe-only.
