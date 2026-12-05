@@ -97,6 +97,63 @@ def main() -> int:
     if sbom_path not in notices:
         errors.append(f"THIRD_PARTY_NOTICES.md must reference {sbom_path}")
 
+    # Public entry points must describe the same active release as Cargo.
+    readme = read_text("README.md")
+    if f"v{version}" not in readme:
+        errors.append(f"README.md missing current version v{version}")
+    if re.search(r"EXPERIMENTAL ALPHA|Release stage:\*\* Experimental Alpha|\[Alpha release notes\]", readme, re.IGNORECASE):
+        errors.append("README.md contains stale Alpha-era release wording")
+    if "42 programs" not in readme:
+        errors.append("README.md must identify the 42-program embedded eBPF inventory")
+
+    technical = read_text("README_TECHNICAL_REFERENCE.md")
+    if re.search(r"PUBLIC ALPHA|EXPERIMENTAL_ALPHA|Thirty-six programs|36 programs|Alpha release notes", technical, re.IGNORECASE):
+        errors.append("README_TECHNICAL_REFERENCE.md contains stale Alpha/36-program wording")
+    if "Forty-two programs" not in technical or "twenty-six observational" not in technical:
+        errors.append("README_TECHNICAL_REFERENCE.md must document 42 programs / 26 observational sensors")
+    if "## Warden Cloud control plane" not in technical or "docs/CLOUD_INGEST_CONTRACT.md" not in technical:
+        errors.append("technical reference must document the optional WARDEN Cloud Agent client and contract")
+
+    capability_test = read_text("tests/capability_matrix.rs")
+    if "forty-two" not in capability_test or "twenty-six observational" not in capability_test:
+        errors.append("tests/capability_matrix.rs inventory comments must match the 42-program object")
+    embedded_test = read_text("tests/embedded_object_is_the_shipped_object.rs")
+    if "obj.programs.len()" not in embedded_test or "        42," not in embedded_test:
+        errors.append("embedded-object test must assert the shipped 42-program count")
+
+    release_notes = read_text("docs/release/WARDEN_ALPHA_RELEASE_NOTES.md")
+    if f"v{version}" not in release_notes or "Public Beta 2 Release Notes" not in release_notes:
+        errors.append("legacy release-notes path must clearly describe the current Beta 2 candidate")
+    if "26 observational sensors" not in release_notes or "42 CO-RE eBPF programs" not in release_notes:
+        errors.append("Beta 2 release notes must match the tested 42-program inventory")
+
+    # Bind the public evidence boundary to the exact object shipped by this tree.
+    stamp_fields = read_text("bpf/.built-from").split()
+    if len(stamp_fields) != 2:
+        errors.append("bpf/.built-from must contain source and object SHA-256 values")
+        object_sha = ""
+    else:
+        object_sha = stamp_fields[1]
+    if object_sha and object_sha not in technical:
+        errors.append("README_TECHNICAL_REFERENCE.md does not identify the current BPF object SHA-256")
+    limitations = read_text("docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md")
+    if object_sha and object_sha not in limitations:
+        errors.append("authoritative Beta 2 limitations must identify the current BPF object")
+    if not re.search(r"`NOT_RUN` on current Beta 2 object", limitations):
+        errors.append("authoritative Beta 2 limitations must keep current-object privileged qualification explicit")
+    if "must not be carried forward as qualification of the current Beta 2 object" not in read_text("docs/release/WARDEN_FINAL_PRODUCTION_QUALIFICATION.md"):
+        errors.append("FINAL-02 qualification record must distinguish historical VM evidence from Beta 2")
+    runbook = read_text("docs/release/WARDEN_PUBLIC_LIVE_RUNBOOK.md")
+    if "Public Beta 2" not in runbook or not re.search(r"current\s+object", runbook):
+        errors.append("public live runbook must state the Beta 2/current-object qualification boundary")
+    security = read_text("SECURITY.md")
+    if "docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md" not in security:
+        errors.append("SECURITY.md must point to the current authoritative limitations")
+    if "docs/release/WARDEN_KNOWN_LIMITATIONS.md" in security:
+        errors.append("SECURITY.md still points to the historical PRQ-01 limitations snapshot")
+    if not re.search(r"WARDEN Cloud is a separate proprietary product", readme, re.IGNORECASE):
+        errors.append("README.md must distinguish the public Agent from proprietary WARDEN Cloud")
+
     if errors:
         for error in errors:
             print(f"ERROR: {error}", file=sys.stderr)

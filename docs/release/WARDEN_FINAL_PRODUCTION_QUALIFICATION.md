@@ -7,6 +7,8 @@ production decision for *this candidate* without reopening M16.
 M16 remains `COMPLETED_WITH_LIMITATIONS` with readiness `LAB_VALIDATED`.
 Nothing in FINAL-02 re-runs, regrades, or upgrades that historical verdict.
 
+> **Subsequent Beta 2 source boundary (2026-12-06):** the public `v0.1.0-beta.2` tree includes later source and BPF-object changes (including the rebuild recorded in `bpf/.built-from`, current object SHA-256 `8f164e0df66342cf812067c3ca78c1292b79c8b90d30f316f968588066a62522`). The VM `PASS` rows below are evidence for the FINAL-02 object and must not be carried forward as qualification of the current Beta 2 object. Current-object privileged requalification is `NOT_RUN`; Beta 2 remains **NOT QUALIFIED**. Hosted CI success does not replace these tests.
+
 ## 1. Gate-by-gate decision
 
 | Gate | Status | Evidence / blocker |

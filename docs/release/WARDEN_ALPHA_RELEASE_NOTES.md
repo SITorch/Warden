@@ -1,4 +1,6 @@
-# WARDEN — Public Beta Release Notes (`v0.1.0-beta.2`)
+# WARDEN — Public Beta 2 Release Notes (`v0.1.0-beta.2`)
+
+> **Legacy path notice:** this filename is retained to preserve historical PRQ and inbound links. The document describes the public Beta 2 candidate, not an Alpha release.
 
 These notes describe the `v0.1.0-beta.2` source candidate: an **experimental,
 observe-first** Linux host sensor with optional, off-by-default enforcement. It
@@ -12,11 +14,12 @@ table below pass.
 
 | Item | State |
 |---|---|
-| Public repository `SITorch/Warden` | Public; `main` CI green |
+| Public repository `SITorch/Warden` | Public; latest observed `main` push (`7314184`, 2026-12-05): all four workflow runs completed successfully |
 | GitHub Private Vulnerability Reporting | Enabled (API-verified 2026-12-02) |
 | PVR notification receipt confirmed | `NOT_TESTED` |
 | One harmless end-to-end PVR report | `NOT_TESTED` |
-| Pull-request CI for this candidate | PASS (12/12 checks; post-merge `main` CI also PASS) |
+| PR #33 candidate checks | PASS (12/12 checks; historical candidate result) |
+| Latest observed `main` CI | PASS (4/4 workflow runs on `7314184`; unprivileged hosted checks only) |
 | Tag / GitHub Release | Not created |
 | Production qualification | Not achieved |
 
@@ -28,11 +31,18 @@ kernel activity, and can optionally deny access to explicitly guarded files or
 egress from an explicitly isolated cgroup. Response and enforcement are off by
 default.
 
+The public repository contains the open-source Agent only. The Agent includes a
+Warden Cloud client for signed policy/IoC synchronization and a fixed allowlist of
+defensive control commands; the Cloud service itself is separate, proprietary,
+and not part of this repository. The SENTINEL event bridge is a distinct optional
+integration. Neither live Cloud nor SENTINEL delivery is production-qualified by
+this Beta 2 candidate.
+
 ## What is included in this candidate
 
-- 42 CO-RE eBPF programs: 20 observational sensors, 6 volume counters, 6
-  BPF-LSM file guards, 4 optional cgroup egress hooks, and 6 `set*id`
-  credential-attempt probes.
+- 42 CO-RE eBPF programs: 26 observational sensors (including the six
+  `set*id` entry/return credential-attempt probes), 6 volume counters, 6
+  BPF-LSM file guards, and 4 optional cgroup egress hooks.
 - Zero-content-read taint tracking with fork/exit propagation and
   `exfiltration_from_tainted_lineage` findings.
 - Anonymous `mmap(PROT_WRITE|PROT_EXEC)` observation through the
@@ -74,19 +84,21 @@ disposable VMs with verified recovery. `77` is `SKIP`, never a pass.
 
 ## Honest status and known limitations
 
-- Local gates on the integrated private tree: `985 passed, 0 failed, 2 ignored`.
-  The ignored tests are privileged qualification tests; they are not counted as
-  passes.
+- The latest observed public `main` push (`7314184`, 2026-12-05) has four
+  completed successful workflow runs: `warden-ci`, Release Security Gate,
+  CodeQL, and Workflow and shell static analysis. These are hosted checks, not
+  privileged kernel-enforcement qualification.
 - Repository publication: `PUBLIC` — `https://github.com/SITorch/Warden`.
 - GitHub Release / version tag: not created; do not infer one from repository
   visibility.
 - Public release: source published on `main` (`f5f4af2`); no tag or Release
   exists.
 - Production: `NOT QUALIFIED`.
-- Representative armed VM proofs exist for one Debian 13 kernel (one
-  pre-opened-fd LSM case, armed egress TCP4/UDP4/TCP6 denial with a non-match
-  control, and one kill-takedown case). Full enforcement matrices are
-  `PARTIAL` / `NOT_RUN`.
+- Narrow armed VM proofs exist in the historical FINAL-02 record for one
+  Debian 13 kernel and a prior BPF object (pre-opened-fd LSM, selected egress
+  TCP4/UDP4/TCP6 cases, and one kill-takedown case). The Beta 2 BPF object was
+  rebuilt afterward; those proofs do **not** qualify the current object. Current-
+  object privileged requalification is `NOT_RUN`; full matrices remain open.
 - Real SENTINEL/cloud delivery is not qualified. The cloud uplink in this
   candidate is new and observe-only by default.
 - Additional kernels, distributions, and long-duration soak are `UNKNOWN`.
@@ -94,10 +106,11 @@ disposable VMs with verified recovery. `77` is `SKIP`, never a pass.
   and one harmless end-to-end report remain `NOT_TESTED`.
 - Not a complete EDR, host firewall, or intrusion-prevention system.
 
-Read `WARDEN_FINAL_KNOWN_LIMITATIONS.md` and `WARDEN_KNOWN_LIMITATIONS.md`
-before deploying. Only the narrow VM cases above are claimed; no host-wide
-containment, full-matrix denial, production stability, real backend delivery, or
-zero-risk claim is made.
+Read the [authoritative Beta 2 limitations](WARDEN_FINAL_KNOWN_LIMITATIONS.md)
+before evaluating. `WARDEN_KNOWN_LIMITATIONS.md` is retained as a historical
+PRQ-01 snapshot and is not the current authority. Historical VM cases are not
+current-object qualification; no host-wide containment, full-matrix denial,
+production stability, real backend delivery, or zero-risk claim is made.
 
 ## License and reporting
 

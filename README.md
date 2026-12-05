@@ -4,9 +4,15 @@
 
 WARDEN is an open-source Linux host security agent built with **Rust and eBPF**. It collects host-level telemetry and analyzes activity across process execution, privileges, persistence, file integrity, and network behavior.
 
-> **EXPERIMENTAL ALPHA — NOT PRODUCTION QUALIFIED**
+> **EXPERIMENTAL BETA 2 — NOT PRODUCTION QUALIFIED**
 >
-> WARDEN is under active development. Kernel compatibility, live-environment validation, and production qualification remain limited. It is not a production-ready EDR/XDR replacement. Review the [known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) and [Alpha release notes](docs/release/WARDEN_ALPHA_RELEASE_NOTES.md) before evaluating or deploying it.
+> Current public source candidate: `v0.1.0-beta.2`. WARDEN is an observe-first
+> Linux host security agent; kernel compatibility and enforcement qualification
+> remain limited. It is not a production-ready EDR/XDR replacement. Review the
+> [Beta 2 release notes](docs/release/WARDEN_ALPHA_RELEASE_NOTES.md) and
+> [authoritative known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md)
+> before evaluating it. The legacy release-notes filename is retained for
+> historical link compatibility.
 
 [![GitHub](https://img.shields.io/badge/GitHub-SITorch%2FWarden-181717?logo=github)](https://github.com/SITorch/Warden)
 [![Language](https://img.shields.io/badge/Rust-eBPF-orange)](https://github.com/SITorch/Warden)
@@ -102,13 +108,22 @@ Not every sensor produces an `endpoint:*` finding: some feed paired sensors, and
 - **eBPF instrumentation** for selected kernel-level telemetry.
 - **Observe-first approach** with response and enforcement features disabled or opt-in by default, subject to their individual configuration and limitations.
 
-WARDEN is a standalone project. It can optionally integrate with a SENTINEL-compatible ingest endpoint, but live SENTINEL delivery is **not qualified** in this Alpha. Local-only reporting is supported; no external platform is required for local checks.
+WARDEN is a standalone Linux **Agent**. The public repository contains the
+Agent only; WARDEN Cloud is a separate proprietary product and is not included
+in this source tree. The Agent contains an optional WARDEN Cloud control-plane
+client for signed policy/IoC synchronization and a narrowly allowlisted set of
+defensive commands, as well as a separate SENTINEL-compatible
+event-delivery interface; both use the configured bridge transport. **Neither live WARDEN Cloud nor SENTINEL delivery is
+production-qualified in this Beta 2 candidate.** Keep external integrations
+disabled unless you are conducting an explicitly authorized, isolated
+integration test. Cloud deployment and availability will be communicated
+separately.
 
 ## Getting started
 
 WARDEN is intended for Linux environments. Before building or running it, review the platform requirements and operational boundaries in the documentation.
 
-1. Read the [Alpha release notes](docs/release/WARDEN_ALPHA_RELEASE_NOTES.md).
+1. Read the [Beta 2 release notes](docs/release/WARDEN_ALPHA_RELEASE_NOTES.md).
 2. Review the [known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md).
 3. Follow the build and run instructions in the [technical reference](README_TECHNICAL_REFERENCE.md).
 4. Use an isolated, disposable lab environment for evaluation. Do not enable response or enforcement on a production host.
@@ -130,13 +145,13 @@ Start with **[CONTRIBUTING.md](CONTRIBUTING.md)**. For focused technical feedbac
 
 If you are evaluating WARDEN for research, testing, or a potential future integration, open a GitHub Discussion or Issue with your use case and technical requirements.
 
-WARDEN is currently an experimental open-source project. **Commercial support, service-level commitments, production deployment guarantees, and enterprise readiness are not currently offered or implied.** Any future collaboration should begin with a scoped technical evaluation.
+The public WARDEN repository contains the GPL-2.0-only Agent; it does not contain the proprietary WARDEN Cloud service. Cloud availability, deployment status, commercial terms, and support commitments are separate from this repository and must not be inferred from the Agent source. The Beta 2 Agent remains experimental and is not production-qualified.
 
 See [SUPPORT.md](SUPPORT.md) for the current support boundaries.
 
 ## Project status and security
 
-- **Release stage:** Experimental Alpha
+- **Release stage:** Experimental Beta 2 (`v0.1.0-beta.2`)
 - **Production qualification:** Not achieved
 - **Kernel/live validation:** Limited; consult the current evidence and limitations
 - **License:** GPL-2.0-only

@@ -57,10 +57,10 @@ fn the_embedded_object_is_byte_for_byte_the_object_on_disk() {
     }
 
     // The disk object is the one that ships, so the program set is counted from it
-    // rather than only from the embedded copy. Thirty-six: the 32 programs before
-    // the process-lifecycle/in-memory guards, plus fork, exit, mprotect, and the
-    // security_mmap_file kprobe. The four cgroup egress programs are compiled in
-    // but not attached by default.
+    // rather than only from the embedded copy. Forty-two programs: 26 observational
+    // sensors (including six set*id entry/return probes), six fexit volume counters,
+    // six BPF-LSM guards, and four optional cgroup egress programs. The latter are
+    // compiled in but not attached by default.
     let obj = aya_obj::Object::parse(&disk).expect("parse the on-disk eBPF object");
     assert_eq!(
         obj.programs.len(),

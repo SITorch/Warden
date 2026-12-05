@@ -4,16 +4,18 @@
 
 Observe. Understand. Respond. Protect.
 
-> **PUBLIC ALPHA — EXPERIMENTAL — NOT PRODUCTION QUALIFIED**
+> **PUBLIC BETA 2 — EXPERIMENTAL — NOT PRODUCTION QUALIFIED**
 >
-> `PROJECT_STATUS=EXPERIMENTAL_ALPHA` · `PRODUCTION_READY=NO`
+> `PROJECT_STATUS=EXPERIMENTAL_BETA` · `RELEASE_VERSION=0.1.0-beta.2` · `PRODUCTION_READY=NO`
 >
 > WARDEN is an observe-first eBPF host agent with optional, off-by-default
-> response. It is not a production-ready EDR/XDR replacement. A representative
-> lab kernel has narrowly qualified local behaviour; full matrix, soak,
-> live-platform integration and production qualification remain open. See
+> response. It is not a production-ready EDR/XDR replacement. Historical
+> FINAL-02 VM proofs apply to a prior BPF object, not automatically to the
+> subsequently rebuilt Beta 2 object. The current object has not received a
+> fresh privileged qualification pass; full matrix, soak, live-platform
+> integration and production qualification remain open. See
 > [Known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) and
-> [Alpha release notes](docs/release/WARDEN_ALPHA_RELEASE_NOTES.md).
+> [Beta 2 release notes](docs/release/WARDEN_ALPHA_RELEASE_NOTES.md).
 
 WARDEN watches a Linux host from the kernel boundary: process execution,
 signals and ptrace against protected processes, connect/listen activity,
@@ -25,28 +27,29 @@ contact is required for the supported local checks.
 
 WARDEN is separate from SENTINEL. SENTINEL is a different platform; WARDEN can
 optionally ship findings to a SENTINEL-compatible ingest endpoint when a bridge
-is configured. **Live SENTINEL delivery is not qualified in this Alpha** and is
-reported as `BLOCKED / NOT_RUN`.
+is configured. **Live SENTINEL delivery is not qualified in this Beta 2
+candidate** and is reported as `BLOCKED / NOT_RUN`.
 
 ## Start here
 
 - [What it detects today](#what-it-detects-today) and [capability status](#capability-status)
 - [Build](#build), [run without installing](#run-without-installing), and [configuration](#configuration)
 - [Install, uninstall, and recovery](docs/release/WARDEN_FINAL_OPERATOR_HANDOFF.md)
+- [Warden Cloud Agent contract](docs/CLOUD_INGEST_CONTRACT.md)
 - [Security policy and private reporting gate](SECURITY.md)
 - [Contributing](CONTRIBUTING.md) · [Support boundaries](SUPPORT.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 - [Report a bug](.github/ISSUE_TEMPLATE/bug_report.md) · [Report a vulnerability privately](SECURITY.md#where-to-report-private-channel)
 
-The detailed operational reference follows below; the short Alpha summary above
+The detailed operational reference follows below; the short Beta 2 summary above
 is the authoritative status boundary for this release candidate.
 
 ## What it detects today
 
-Thirty-six programs ship in the embedded object: twenty observational
-tracepoints/kprobes/kretprobes (including the fork/exit lifecycle edges and both
-in-memory exec guards), six `fexit` volume counters, six BPF-LSM guarded-file
-programs, and four Phase 7 cgroup egress hooks. The cgroup hooks are **disabled by
-default** — they are compiled in but attach only when `[egress] enabled = true`
+Forty-two programs ship in the embedded object: twenty-six observational
+tracepoint/kprobe/kretprobe sensors (including fork/exit lifecycle edges, both
+in-memory execution guards, and six `set*id` entry/return probes), six `fexit`
+volume counters, six BPF-LSM guarded-file programs, and four Phase 7 cgroup
+egress hooks. The cgroup hooks are **disabled by default** — they are compiled in but attach only when `[egress] enabled = true`
 names an isolated cgroup, and deny only when `arm = true` and an exact rule
 matches. Program names are the ELF section names they attach under:
 
@@ -154,16 +157,16 @@ do not expect it.
 | **Egress verdict (what the connect did)** | Partial — sensor ships and is measured; no host finding | `kprobe/__inet_stream_connect` + `kretprobe/__inet_stream_connect` stamp the transport's answer into `aux2` bits 24..31, beside the family and transport the dial record already carried. It emits **only for a terminal return**: measured on the deployment kernel (`6.12.107+deb13-amd64`), 116 of 128 live stream connects (91%) returned `-EINPROGRESS` — a non-blocking dial still in flight, which is what every "connect with a timeout" client does, and has no outcome yet. So a CONNECT record with no matching CONNECT_RESULT record is the expected shape, not a lost record. `ConnectOutcome::conn_state_hint()` maps exactly three verdicts to the platform's Zeek-shaped `conn_state` (`S1`/`REJ`/`S0`) and claims nothing for the other seven. It raises no `endpoint:*` finding: the dial-time egress finding already owns that connection, and the flow ingest that would take `conn_state` is not wired from here. The attach target is a kernel *internal* symbol, not a `security_*` hook, so it was measured before shipping — see N-14 and `docs/release/WARDEN_PUBLIC_LIVE_RUNBOOK.md` §16 |
 | **Inbound flow (who was accepted)** | Partial — sensor ships and is measured live; journal-only, no finding | `kprobe/inet_accept` + `kretprobe/inet_accept` record an inbound connection the kernel actually took: the accepting task, the peer endpoint (`daddr`/`aux`, same packing as a dial, so the one formatter renders both), the transport, **which local port accepted it** (`target_pid`) and **which network namespace** the socket lives in (`cap_old` = `net->ns.inum`). It emits only on `rc == 0`: sampled production accepts on the deployment kernel returned `-EAGAIN` 157 times in 4008 calls (3.9%) and those took nothing. The namespace field matters because the two paths see different worlds — the kprobe is global, so it records accepts inside container netnamespaces that `/proc/net` (the pull path above) cannot see at all. It raises **no finding**: the host's own job is accepting connections (≈3.9 accepts/s measured in a quiet window), so an allowlist decision belongs to the platform, not here. Not hooked on `security_socket_accept` — measured there, `newsock->sk` was NULL in 2021/2021 entry and 2184/2184 return probes, so the stable hook has no peer to report. `inet_accept` is a kernel-internal symbol and the `ns.inum` read is a new CO-RE relocation, both verified only on `6.12.107+deb13-amd64` (plus `inet_accept`'s signature on the build host): on another kernel the load fails and Warden exits rather than run partially (N-14). See `docs/release/WARDEN_PUBLIC_LIVE_RUNBOOK.md` §18 and `docs/security/warden_coverage_matrix.md` §1 |
 | **Socket inventory (the pull path)** | Partial — implemented, off by default, journal-only | Every `kprobe`/`lsm` sensor above reports a *transition*, so none can see what was already true before Warden attached. `[network_snapshot]` reconciles `/proc/net/{tcp,tcp6,udp,udp6}` — kernel *state* — against the previous tick and against the sensors' own account, and names any listener or connection no sensor reported: pre-start sockets, records lost to a full ring, sockets whose sensor is muted. It needs no capability the unit does not already grant, attaches nothing, and cannot enforce anything. Boundaries, all stated in its own journal line: **off by default** (the walk runs inside the loop that drains the ring — release build, build host at load 3.33, seven samples each: **0–2 ms to read all four tables**, **21–71 ms with inode→pid attribution** (median 25 ms); the `/proc/<pid>/fd` walk is the cost, not the tables, and `attribute_max_pids` bounds it), **Warden's own network namespace only** (container sockets are not in this file), **it samples** (a socket that opens and closes between ticks is in no snapshot), and **no finding** — the bridge's batch contract is an open decision, so a coverage statement does not get to make it. Prove it on any host without privileges: `warden --socket-snapshot` |
-| **Egress blocking** | Optional — **disabled by default**, shadow until armed | Phase 7 ships four `cgroup/sock_addr` programs (`cgroup/connect4`, `cgroup/connect6`, `cgroup/sendmsg4`, `cgroup/sendmsg6`), but they are not attached unless `[egress] enabled = true` names an **isolated cgroup** (never the host root). Attaching with `arm = false` (the default) is **shadow only**: a matching DENY is counted, not refused. Denial needs `arm = true` **and** an exact `(family, protocol, address, port)` rule; a denied operation returns `-EPERM` from the kernel hook. A DENY rule in `[network_rules].deny_destinations` remains an observe-only policy decision and never becomes a traffic claim. In a disposable VM, armed TCP4/UDP4/TCP6 operations were refused with `-EPERM` while a non-matching port was allowed; direct UDP6 and the full matrix remain untested. See `docs/release/PRQ_FINAL_ENFORCEMENT_PROOF.md`, `docs/security/warden_phase7_egress_enforcement.md` and `docs/release/WARDEN_PUBLIC_LIVE_RUNBOOK.md` §15/§17 |
+| **Egress blocking** | Optional — **disabled by default**, shadow until armed | Phase 7 ships four `cgroup/sock_addr` programs (`cgroup/connect4`, `cgroup/connect6`, `cgroup/sendmsg4`, `cgroup/sendmsg6`), but they are not attached unless `[egress] enabled = true` names an **isolated cgroup** (never the host root). Attaching with `arm = false` (the default) is **shadow only**: a matching DENY is counted, not refused. Denial needs `arm = true` **and** an exact `(family, protocol, address, port)` rule; a denied operation returns `-EPERM` from the kernel hook. A DENY rule in `[network_rules].deny_destinations` remains an observe-only policy decision and never becomes a traffic claim. Historical FINAL-02 VM evidence recorded armed TCP4/UDP4/TCP6 denial and a non-match allow on a prior object. The Beta 2 object was rebuilt afterward; those results do **not** qualify the current object. Re-run the privileged matrix against the exact current object before making a live-denial claim; direct UDP6 and full-matrix cases remain open. See `docs/release/PRQ_FINAL_ENFORCEMENT_PROOF.md`, `docs/security/warden_phase7_egress_enforcement.md` and `docs/release/WARDEN_PUBLIC_LIVE_RUNBOOK.md` §15/§17 |
 | Persistence **creation** detection | Implemented | `kprobe/security_inode_create` in watched dirs |
 | Persistence **modification** detection | **Not supported** | The persistence directories are not `guarded_files`, and `lsm/file_permission` only acts on operator-enumerated guarded inodes, so overwriting an existing file in a watched location (`~/.bashrc`, a systemd unit, `authorized_keys`) is invisible |
 | Ransom-extension / rename-storm detection | Implemented | `kprobe/security_inode_rename` + the burst window |
 | Destructive-op burst detection | Implemented | `kprobe/security_inode_unlink` + the burst window |
 | Content-entropy ransomware detection | **Not supported** | No entropy is computed anywhere. `lsm/file_permission` learns *that* a guarded inode is being written, but it carries no written bytes and covers only `[[enforce.guarded_files]]`, so it cannot feed an entropy heuristic. `DESIGN.md` T4 names it as a criterion; only the rename/unlink-storm half is real |
 | `kallsyms` / `/dev/mem` open detection | **Not supported** | `DESIGN.md` T6 names them; no hook covers them |
-| Guarded-file open/mmap/permission **denial** | Partial — one armed VM case passed; full matrix not qualified | Six `lsm/*` programs need `bpf` in the boot `lsm=` list **and** an armed `[enforce]`; unarmed they observe. In a disposable VM on `6.12.107+deb13-amd64`, `scripts/test-privileged.sh` returned `0` and proved `-EPERM` for the pre-opened-fd case with `file_permission`/`inode_setattr` attached. Other hooks, allowed/event/disarm cases and other kernels remain untested; a default `cargo test` pass is not evidence of denial |
-| Retracting access through an fd opened *before* arming | **Lab-proven on one kernel** for descriptors; writable mappings still not revoked | `lsm/file_permission` re-checks every read/write (including `O_APPEND`) once armed. The privileged VM runner proved `read`, `write`, `ftruncate` and `fchmod` through a pre-armed fd all returned `-EPERM`. A writable **mapping** created before arming is still not revoked — page faults bypass the hook |
-| Kill a confirmed offender | One armed takedown case `PASS` in a disposable VM; full matrix not qualified | `src/respond.rs`, opt-in per rule; signals through a `pidfd` where the kernel has one, `kill(2)` otherwise. The VM run killed the exact throwaway signalling actor via `pidfd_send_signal` and logged `action=killed`; PID reuse, exclusions, other flags and fallback remain untested. See `docs/release/PRQ_FINAL_ENFORCEMENT_PROOF.md` |
+| Guarded-file open/mmap/permission **denial** | `NOT_RUN` on the current Beta 2 object | Six `lsm/*` programs need `bpf` in the boot `lsm=` list **and** an armed `[enforce]`; unarmed they observe. The pre-opened-fd `-EPERM` result on `6.12.107+deb13-amd64` belongs to the earlier FINAL-02 object and is historical evidence only. The current Beta 2 object has not been re-qualified; other hooks, allowed/event/disarm cases and other kernels remain open. A default `cargo test` pass is not evidence of denial |
+| Retracting access through an fd opened *before* arming | Historical FINAL-02 proof only; current Beta 2 object `NOT_RUN` | The earlier VM runner observed `-EPERM` for `read`, `write`, `ftruncate` and `fchmod` through a pre-armed fd on the prior object. That result does not qualify the subsequently rebuilt Beta 2 object. A writable **mapping** created before arming is still not revoked — page faults bypass the hook |
+| Kill a confirmed offender | Historical FINAL-02 proof only; current Beta 2 object `NOT_RUN` | `src/respond.rs`, opt-in per rule; signals through a `pidfd` where the kernel has one, `kill(2)` otherwise. The earlier VM run killed a throwaway signalling actor via `pidfd_send_signal` and logged `action=killed`; that evidence predates the current Beta 2 object. PID reuse, exclusions, other flags, fallback and current-object qualification remain open. See `docs/release/PRQ_FINAL_ENFORCEMENT_PROOF.md` |
 | Kill identity check (pid reuse) | Implemented | The process start time is captured at enrichment and re-verified against a `pidfd` before anything is signalled, so a recycled pid is **refused** rather than killed (W-R3) |
 | Protected-set identity | Partial | `[[protect.targets]]` with `exe`/real `uid`/exact `cgroup` grants immunity (all named fields must hold); F09 excludes `comms` and comm-only targets from immunity while keeping them in the PID-keyed tripwire. Kill-immunity is bound to the pid's start time (W-R4), and the takedown/inspection judges check that same binding before reporting, so a recycled pid no longer produces a false `endpoint:self_tamper` (W2K-10). The kernel's `protected_pids` map is still keyed by pid alone — the record is still emitted for the stale number and is dropped in userspace, with a `debug` line naming why |
 | Kill from inside the kernel | **Planned** | `bpf_send_signal` is not called. `src/config.rs` says so in as many words; `DESIGN.md` §4/§6 describe the host probe |
@@ -453,7 +456,7 @@ daemon; the line says so.
 
 | Command | What it answers | What it does NOT answer |
 |---|---|---|
-| `warden --version` | Which build this is, and the FNV-1a digest of the eBPF object compiled into it. The digest is the part that identifies the object: its **length** does not — a comment-only edit to `bpf/warden.bpf.c` changes the bytes. The public Alpha object is 1,243,656 bytes, SHA-256 `2461fbcded10b6caacef31d587df007e3ed935740327c47196a50fd7eaae5b3a`, FNV-1a `0xbc288747047b4edb`. It is rebuilt from the same source/ABI/BTF as the M15/M16 object (1,243,776 bytes, SHA-256 `5e0508c0…e7e4a`, FNV `0x12b9ea8166db40df`) with only debug path prefixes relativised via `-fdebug-prefix-map`, so no builder home path is published. The eBPF program text (`.text`) and BTF type data are byte-identical to the M15/M16 object; see `docs/release/PRQ_01_PUBLIC_SANITIZATION_REPORT.md`. `make bpf` refreshes the digest after any source change. | Whether the object loads. |
+| `warden --version` | Identifies the binary and reports the FNV-1a digest of the eBPF object compiled into it. The current committed Beta 2 object is SHA-256 `8f164e0df66342cf812067c3ca78c1292b79c8b90d30f316f968588066a62522`; `bpf/.built-from` records BPF source SHA-256 `e250c42bdc95680a70f80f9018563c8a6771f0b5135ada23c6fd8e579dd2561c` and that object digest. The historical M15/M16 object hashes in PRQ-01 evidence identify a different build and must not be presented as the current Beta 2 object. `make bpf` refreshes the provenance stamp after a source change. | Whether the object loads or is compatible with an untested kernel. |
 | `warden --check` | What the **config** would cover: every coverage sentence the agent will run on, plus the warnings it refuses to keep to itself (unread keys, empty loader allowlist, a plaintext uplink, an empty app cgroup). Reads the file only — safe as `ExecStartPre`, safe in CI, safe unprivileged. | Anything about the kernel. `net_vol`'s line deliberately ends "the hooks and their totals are unknown here". |
 | `warden --check --strict` | The same config audit, but unread keys become a hard failure instead of a warning — for CI and the deploy gate. Names only key names, never values. Refused beside any mode other than `--check`/`--doctor`. | Anything about the kernel; normal startup still uses the non-fatal audit. |
 | `warden --profile-list --config-json` | M16: the five profile contracts (features, prerequisites, risks, enforcement and degradation behavior), machine-readable. | Whether a profile can attach on this kernel; that needs the privileged VM gate. |
@@ -767,6 +770,18 @@ SIGHUP: applied mode=Observe, protect (3 pid(s)), enforce (arm=false, 2 guarded 
 ```
 
 so a partially-applied reload is distinguishable from a clean one at a glance.
+
+## Warden Cloud control plane
+
+`src/cloud_sync.rs` is the optional Agent-side WARDEN Cloud control-plane client. It
+uses the origin and Phase 8 mTLS credentials configured in `[bridge]`, verifies
+Ed25519 signatures before accepting policy/IoC bundles, and exposes only the
+allowlisted defensive commands `reload_policy`, `quarantine_ip`,
+`unquarantine_ip`, `emergency_disarm`, and `collect_diagnostics`. Arbitrary shell
+or command execution is not part of this interface. The Cloud service itself is
+separate from this repository; this public tree contains the Agent client only.
+See the [Cloud ingest contract](docs/CLOUD_INGEST_CONTRACT.md). Live WARDEN Cloud
+delivery/control-plane operation is not qualified by this Beta 2 candidate.
 
 ## Sentinel bridge
 
