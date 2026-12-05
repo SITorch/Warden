@@ -122,6 +122,8 @@ def main() -> int:
     release_notes = read_text("docs/release/WARDEN_ALPHA_RELEASE_NOTES.md")
     if f"v{version}" not in release_notes or "Public Beta 2 Release Notes" not in release_notes:
         errors.append("legacy release-notes path must clearly describe the current Beta 2 candidate")
+    if "26 observational sensors" not in release_notes or "42 CO-RE eBPF programs" not in release_notes:
+        errors.append("Beta 2 release notes must match the tested 42-program inventory")
 
     # Bind the public evidence boundary to the exact object shipped by this tree.
     stamp_fields = read_text("bpf/.built-from").split()
