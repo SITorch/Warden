@@ -1,0 +1,80 @@
+name: Release Security Gate
+
+# Unprivileged pre-release security verification for WARDEN.
+# Runs source safety audits (zero production .unwrap(), audited unsafe allowlist),
+# systemd unit hardening checks, sanitized release export + SHA-256 verification,
+# SBOM + version consistency checks, and release ELF hardening inspection.
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  source-and-release-gate:
+    name: Source safety, systemd, SBOM and clean export
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Audit production Rust safety and systemd hardening
+        run: python3 scripts/check_release_security.py
+
+      - name: Verify version consistency across manifests
+        run: python3 scripts/check_version_consistency.py
+
+      - name: Verify SBOM identity against Cargo.lock and bpf/warden.bpf.o
+        run: |
+          python3 scripts/check_sbom_identity.py \
+            --sbom docs/release/warden_alpha1.spdx.json \
+            --lock Cargo.lock \
+            --artifact SPDXRef-bpf-object=bpf/warden.bpf.o
+
+      - name: Export clean release archive and verify checksum
+        run: |
+          set -euo pipefail
+          out_dir="${RUNNER_TEMP}/release-dist"
+          bash scripts/export_clean_release.sh "$out_dir"
+          (cd "$out_dir" && sha256sum -c ./*.sha256)
+
+  binary-hardening:
+    name: Release ELF binary hardening audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch head, pinned
+
+      - name: Cache cargo artifacts
+        uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
+        with:
+          shared-key: warden-release-gate
+
+      - name: Build release binary (locked)
+        run: cargo build --release --locked
+
+      - name: Inspect ELF hardening (PIE, NX, RELRO, RPATH)
+        run: python3 scripts/check_release_security.py --binary target/release/warden

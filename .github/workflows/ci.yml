@@ -130,6 +130,7 @@ jobs:
             --lock Cargo.lock \
             --artifact SPDXRef-bpf-object=bpf/warden.bpf.o
           python3 -m unittest discover -s scripts/tests -p 'test_sbom_identity.py'
+          python3 scripts/check_version_consistency.py
 
   supply-chain:
     name: Dependency audit and license policy
