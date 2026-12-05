@@ -112,8 +112,8 @@ WARDEN is a standalone Linux **Agent**. The public repository contains the
 Agent only; WARDEN Cloud is a separate proprietary product and is not included
 in this source tree. The Agent contains an optional WARDEN Cloud control-plane
 client for signed policy/IoC synchronization and a narrowly allowlisted set of
-defensive commands, as well as a separately configured SENTINEL-compatible
-event bridge. **Neither live WARDEN Cloud nor SENTINEL delivery is
+defensive commands, as well as a separate SENTINEL-compatible
+event-delivery interface; both use the configured bridge transport. **Neither live WARDEN Cloud nor SENTINEL delivery is
 production-qualified in this Beta 2 candidate.** Keep external integrations
 disabled unless you are conducting an explicitly authorized, isolated
 integration test. Cloud deployment and availability will be communicated
