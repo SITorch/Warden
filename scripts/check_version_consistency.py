@@ -137,7 +137,7 @@ def main() -> int:
         errors.append("authoritative Beta 2 limitations must identify the current BPF object")
     if "NOT_RUN on current Beta 2 object" not in limitations:
         errors.append("authoritative Beta 2 limitations must keep current-object privileged qualification explicit")
-    if "do not be carried forward as qualification of the current Beta 2 object" not in read_text("docs/release/WARDEN_FINAL_PRODUCTION_QUALIFICATION.md"):
+    if "must not be carried forward as qualification of the current Beta 2 object" not in read_text("docs/release/WARDEN_FINAL_PRODUCTION_QUALIFICATION.md"):
         errors.append("FINAL-02 qualification record must distinguish historical VM evidence from Beta 2")
     runbook = read_text("docs/release/WARDEN_PUBLIC_LIVE_RUNBOOK.md")
     if "Public Beta 2" not in runbook or "current object" not in runbook:
