@@ -54,5 +54,3 @@ pub mod taint;
 pub mod telemetry;
 pub mod threat_intel;
 pub mod tls;
-pub mod wire_tap;
-pub mod xdp;
