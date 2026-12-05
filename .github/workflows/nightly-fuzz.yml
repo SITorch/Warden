@@ -130,7 +130,7 @@ jobs:
 
       - name: Install cargo-afl and build AFL++ LLVM runtime
         run: |
-          cargo install cargo-afl --locked
+          cargo install cargo-afl --version 0.15.16 --locked --force
           cargo afl config --build --force
 
       - name: Build AFL++ standard and CMPLOG binaries
