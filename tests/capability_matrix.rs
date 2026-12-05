@@ -22,8 +22,8 @@
 //! shipping artifact and not a copy of it) and freezes the set of eBPF programs
 //! that ship. Then it asserts:
 //!
-//!   1. the shipped program set is exactly the documented ones (thirty-six:
-//!      twenty observational programs including fork/exit/mprotect/mmap, six
+//!   1. the shipped program set is exactly the documented ones (forty-two:
+//!      twenty-six observational programs including fork/exit/mprotect/mmap, six
 //!      fexit volume counters, six BPF-LSM file-integrity hooks, and four
 //!      optional Phase 7 cgroup egress hooks);
 //!   2. the cgroup egress set is exactly the four Phase 7 programs — neither a
@@ -110,13 +110,13 @@ fn program_sections(elf: &[u8]) -> Vec<String> {
     names
 }
 
-/// The thirty-six programs the build ships: twenty observational sensors
+/// The forty-two programs the build ships: twenty-six observational sensors
 /// (including `sched_process_fork`, `sched_process_exit`, `security_file_mprotect`,
 /// and `security_mmap_file`), six `fexit` volume counters, six BPF-LSM
 /// file-integrity hooks, and the four Phase 7 cgroup egress programs (OFF by
 /// default — see the next test).
 const SHIPPED: &[&str] = &[
-    // ── twenty observational program rows ───────────────────────────────────
+    // ── twenty-six observational program rows ───────────────────────────────────
     "kprobe/commit_creds",
     "kprobe/__inet_stream_connect",
     "kprobe/inet_accept",
