@@ -6,7 +6,13 @@ WARDEN is an open-source Linux host security agent built with **Rust and eBPF**.
 
 > **EXPERIMENTAL BETA 2 — NOT PRODUCTION QUALIFIED**
 >
-> Current public source candidate: `v0.1.0-beta.2`. WARDEN is an observe-first Linux host security agent; kernel compatibility and enforcement qualification remain limited. It is not a production-ready EDR/XDR replacement. Review the [Beta 2 release notes](docs/release/WARDEN_ALPHA_RELEASE_NOTES.md) and [authoritative known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) before evaluating it. The legacy release-notes filename is retained for historical link compatibility.
+> Current public source candidate: `v0.1.0-beta.2`. WARDEN is an observe-first
+> Linux host security agent; kernel compatibility and enforcement qualification
+> remain limited. It is not a production-ready EDR/XDR replacement. Review the
+> [Beta 2 release notes](docs/release/WARDEN_ALPHA_RELEASE_NOTES.md) and
+> [authoritative known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md)
+> before evaluating it. The legacy release-notes filename is retained for
+> historical link compatibility.
 
 [![GitHub](https://img.shields.io/badge/GitHub-SITorch%2FWarden-181717?logo=github)](https://github.com/SITorch/Warden)
 [![Language](https://img.shields.io/badge/Rust-eBPF-orange)](https://github.com/SITorch/Warden)
@@ -102,7 +108,16 @@ Not every sensor produces an `endpoint:*` finding: some feed paired sensors, and
 - **eBPF instrumentation** for selected kernel-level telemetry.
 - **Observe-first approach** with response and enforcement features disabled or opt-in by default, subject to their individual configuration and limitations.
 
-WARDEN is a standalone Linux **Agent**. The public repository contains the Agent only; WARDEN Cloud is a separate proprietary product and is not included in this source tree. The Agent contains an optional WARDEN Cloud control-plane client for signed policy/IoC synchronization and a narrowly allowlisted set of defensive commands, as well as a separately configured SENTINEL-compatible event bridge. **Neither live WARDEN Cloud nor SENTINEL delivery is production-qualified in this Beta 2 candidate.** Keep external integrations disabled unless you are conducting an explicitly authorized, isolated integration test. Cloud deployment and availability are announced separately.
+WARDEN is a standalone Linux **Agent**. The public repository contains the
+Agent only; WARDEN Cloud is a separate proprietary product and is not included
+in this source tree. The Agent contains an optional WARDEN Cloud control-plane
+client for signed policy/IoC synchronization and a narrowly allowlisted set of
+defensive commands, as well as a separately configured SENTINEL-compatible
+event bridge. **Neither live WARDEN Cloud nor SENTINEL delivery is
+production-qualified in this Beta 2 candidate.** Keep external integrations
+disabled unless you are conducting an explicitly authorized, isolated
+integration test. Cloud deployment and availability will be communicated
+separately.
 
 ## Getting started
 
