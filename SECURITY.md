@@ -61,7 +61,7 @@ already-established private maintainer contact, if one exists.
 
 ## What is *not* a vulnerability
 
-The following documented product limitations are not private security bugs (they are tracked publicly in `docs/release/WARDEN_KNOWN_LIMITATIONS.md`):
+The following documented product limitations are not private security bugs (they are tracked publicly in `docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md`):
 
 - WARDEN is not a complete EDR, host firewall, or intrusion-prevention system.
 - Detection findings (including C2 cadence findings) do not block traffic; they
@@ -133,7 +133,7 @@ and is reachable only through `scripts/test-privileged.sh` in a disposable VM.
 A skipped test is never reported as a pass. See
 `docs/release/PRQ_02_SECURITY_REVIEW.md`,
 `docs/release/PRQ_06_ENFORCEMENT_QUALIFICATION.md`, and
-`docs/release/WARDEN_KNOWN_LIMITATIONS.md`.
+`docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md`.
 
 ## Hardening assumptions
 
