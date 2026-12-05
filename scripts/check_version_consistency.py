@@ -54,6 +54,11 @@ def changelog_has_version(version: str) -> bool:
     return bool(pattern.search(text))
 
 
+def doc_contains(rel_path: str, needle: str) -> bool:
+    text = (ROOT / rel_path).read_text(encoding="utf-8")
+    return needle in text
+
+
 def main() -> int:
     cargo_ver = read_cargo_toml_version()
     lock_ver = read_cargo_lock_version()
@@ -66,6 +71,12 @@ def main() -> int:
         errors.append(f"SBOM SPDXRef-warden versionInfo ({sbom_ver}) != Cargo.toml ({cargo_ver})")
     if not changelog_has_version(cargo_ver):
         errors.append(f"CHANGELOG.md is missing a '## [{cargo_ver}]' section")
+    if not doc_contains("SECURITY.md", f"v{cargo_ver}"):
+        errors.append(f"SECURITY.md is missing 'v{cargo_ver}'")
+    if not doc_contains("SUPPORT.md", f"v{cargo_ver}"):
+        errors.append(f"SUPPORT.md is missing 'v{cargo_ver}'")
+    if not doc_contains("docs/CLOUD_INGEST_CONTRACT.md", f"warden/{cargo_ver}"):
+        errors.append(f"docs/CLOUD_INGEST_CONTRACT.md is missing 'warden/{cargo_ver}'")
 
     if errors:
         for err in errors:
