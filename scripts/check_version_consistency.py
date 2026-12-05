@@ -111,6 +111,8 @@ def main() -> int:
         errors.append("README_TECHNICAL_REFERENCE.md contains stale Alpha/36-program wording")
     if "Forty-two programs" not in technical or "twenty-six observational" not in technical:
         errors.append("README_TECHNICAL_REFERENCE.md must document 42 programs / 26 observational sensors")
+    if "## Warden Cloud control plane" not in technical or "docs/CLOUD_INGEST_CONTRACT.md" not in technical:
+        errors.append("technical reference must document the optional WARDEN Cloud Agent client and contract")
 
     capability_test = read_text("tests/capability_matrix.rs")
     if "forty-two" not in capability_test or "twenty-six observational" not in capability_test:
