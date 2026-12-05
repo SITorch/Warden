@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Verify SPDX component identity and checksum attribution.
 
-The WARDEN Alpha SBOM is a static SPDX 2.3 document.  Its Cargo package
+The WARDEN Beta 2 SBOM is a static SPDX 2.3 document.  Its Cargo package
 checksums come from Cargo.lock, and its shipped eBPF object checksum comes from
 the object file itself.  This checker keys both sources by a stable component
 identity -- ecosystem, PURL name/version/qualifiers, and source -- never by
@@ -455,7 +455,7 @@ def repair(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--sbom", type=Path, default=Path("docs/release/warden_alpha1.spdx.json"))
+    parser.add_argument("--sbom", type=Path, default=Path("docs/release/warden_beta2.spdx.json"))
     parser.add_argument("--lock", type=Path, default=Path("Cargo.lock"))
     parser.add_argument(
         "--artifact",

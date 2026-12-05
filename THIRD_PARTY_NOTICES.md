@@ -1,6 +1,6 @@
 # Third-party notices
 
-This file summarizes licensing information for the public WARDEN Alpha source
+This file summarizes licensing information for the public WARDEN Beta source
 candidate. It is not a legal opinion.
 
 ## WARDEN project material
@@ -15,7 +15,7 @@ this document does not infer `or-later` terms from that spelling.
 ## Rust dependencies
 
 The locked dependency set is recorded in `Cargo.lock` and the generated
-`docs/release/warden_alpha1.spdx.json` SBOM (SPDX 2.3, 79 packages, 78
+`docs/release/warden_beta2.spdx.json` SBOM (SPDX 2.3, 79 packages, 78
 relationships). The observed license distribution in that SBOM is:
 
 - 51 packages under `MIT OR Apache-2.0`.

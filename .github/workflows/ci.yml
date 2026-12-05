@@ -110,10 +110,10 @@ jobs:
           import json
           from pathlib import Path
 
-          path = Path("docs/release/warden_alpha1.spdx.json")
+          path = Path("docs/release/warden_beta2.spdx.json")
           raw = path.read_bytes()
           digest = hashlib.sha256(raw).hexdigest()
-          expected = "46d133622d8355e6ff6d5d01e8bcd901b5415fa1c144dae46bec96ef55e3fc2b"
+          expected = "73d385a12f60d9ff74fbbbc12b883ecd5c367d794952e58dfd0cab66624b3cdc"
           if digest != expected:
               raise SystemExit(f"SBOM digest mismatch: {digest}")
           doc = json.loads(raw)
@@ -126,7 +126,7 @@ jobs:
           print("SBOM verified: SPDX-2.3, 79 packages, 78 relationships")
           PY
           python3 scripts/check_sbom_identity.py \
-            --sbom docs/release/warden_alpha1.spdx.json \
+            --sbom docs/release/warden_beta2.spdx.json \
             --lock Cargo.lock \
             --artifact SPDXRef-bpf-object=bpf/warden.bpf.o
           python3 -m unittest discover -s scripts/tests -p 'test_sbom_identity.py'

@@ -1,9 +1,13 @@
 # Changelog
 
-All notable changes to WARDEN are documented here. WARDEN has **no prior public
-releases**; this file records the first prepared public Alpha and unreleased
-changes. The format is based on [Keep a Changelog](https://keepachangelog.com/)
-and the project intends to follow Semantic Versioning once it leaves Alpha.
+All notable changes to WARDEN are documented here. The project is currently in
+public Beta; this changelog records the Beta release line and subsequent
+unreleased changes. The format is based on [Keep a Changelog](https://keepachangelog.com/)
+and the project follows Semantic Versioning.
+
+## [Unreleased]
+
+No unreleased changes recorded yet.
 
 ## [0.1.0-beta.2] — 2026-12-02
 
@@ -79,10 +83,9 @@ credential-attempt probes. The capability boundary is pinned by
 - Not production-ready. Do not enable response or enforcement on a production
   host.
 
-## [Unreleased] — prepared `v0.1.0-alpha.1`
+## Historical pre-Beta preparation (not a release)
 
-> Proposed pre-release designation. No tag, package, binary, or public release
-> has been created. See `docs/release/WARDEN_ALPHA_RELEASE_CHECKLIST.md`.
+The following entries document work completed during pre-Beta public-repository preparation. They are retained for historical traceability and do not describe the current release status.
 
 ### Added
 
