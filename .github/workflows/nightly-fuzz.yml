@@ -128,8 +128,10 @@ jobs:
           workspaces: "fuzz/afl"
           shared-key: warden-afl-nightly
 
-      - name: Install cargo-afl
-        run: cargo install cargo-afl --locked
+      - name: Install cargo-afl and build AFL++ LLVM runtime
+        run: |
+          cargo install cargo-afl --locked
+          cargo afl config --build --force
 
       - name: Build AFL++ standard and CMPLOG binaries
         run: |
