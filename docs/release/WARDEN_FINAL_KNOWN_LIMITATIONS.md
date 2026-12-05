@@ -34,7 +34,7 @@ Current Beta 2 BPF object identity: `8f164e0df66342cf812067c3ca78c1292b79c8b90d3
 | Real SENTINEL integration | `BLOCKED` / `NOT_RUN` | No authorized endpoint, tenant, credential, CA, egress permission or test-data permission; none invented |
 | Clean-host install/service/reload/deadman | `NOT_RUN` | Installer CLI tests and historical reports only |
 | Hosted CI on public `main` | `PASS` (latest observed push `7314184`, 2026-12-05) | Four workflow runs completed successfully; hosted CI is unprivileged and does not prove live kernel enforcement or privileged qualification |
-| `cargo deny` policy gate | `PASS` (hosted Release Security/warden-ci workflows at `7314184`) | Hosted workflow success covers the configured license/bans gate; it does not resolve the separately documented native-library `NOASSERTION` inventory/legal review |
+| `cargo deny` policy gate | `PASS` (hosted `warden-ci` dependency-audit and license-policy job at `7314184`) | The workflow runs `cargo deny check licenses bans`; this does not resolve the separately documented native-library `NOASSERTION` inventory/legal review |
 | GitHub Private Vulnerability Reporting enabled | `PASS` (API-verified 2026-12-02) | Enablement is verified; maintainer notification monitoring and one harmless end-to-end report remain `NOT_TESTED` and are release gates |
 
 ## 3. Historical FINAL-02 hardening register (current dispositions not re-audited)
