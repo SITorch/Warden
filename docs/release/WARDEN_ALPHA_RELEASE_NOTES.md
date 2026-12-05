@@ -1,4 +1,6 @@
-# WARDEN — Public Beta Release Notes (`v0.1.0-beta.2`)
+# WARDEN — Public Beta 2 Release Notes (`v0.1.0-beta.2`)
+
+> **Legacy path notice:** this filename is retained to preserve historical PRQ and inbound links. The document describes the public Beta 2 candidate, not an Alpha release.
 
 These notes describe the `v0.1.0-beta.2` source candidate: an **experimental,
 observe-first** Linux host sensor with optional, off-by-default enforcement. It
@@ -12,11 +14,12 @@ table below pass.
 
 | Item | State |
 |---|---|
-| Public repository `SITorch/Warden` | Public; `main` CI green |
+| Public repository `SITorch/Warden` | Public; latest observed `main` push (`7314184`, 2026-12-05): all four workflow runs completed successfully |
 | GitHub Private Vulnerability Reporting | Enabled (API-verified 2026-12-02) |
 | PVR notification receipt confirmed | `NOT_TESTED` |
 | One harmless end-to-end PVR report | `NOT_TESTED` |
-| Pull-request CI for this candidate | PASS (12/12 checks; post-merge `main` CI also PASS) |
+| PR #33 candidate checks | PASS (12/12 checks; historical candidate result) |
+| Latest observed `main` CI | PASS (4/4 workflow runs on `7314184`; unprivileged hosted checks only) |
 | Tag / GitHub Release | Not created |
 | Production qualification | Not achieved |
 
@@ -27,6 +30,13 @@ model. It observes process, privilege, network, persistence, file-integrity, and
 kernel activity, and can optionally deny access to explicitly guarded files or
 egress from an explicitly isolated cgroup. Response and enforcement are off by
 default.
+
+The public repository contains the open-source Agent only. The Agent includes a
+Warden Cloud client for signed policy/IoC synchronization and a fixed allowlist of
+defensive control commands; the Cloud service itself is separate, proprietary,
+and not part of this repository. The SENTINEL event bridge is a distinct optional
+integration. Neither live Cloud nor SENTINEL delivery is production-qualified by
+this Beta 2 candidate.
 
 ## What is included in this candidate
 
@@ -74,9 +84,10 @@ disposable VMs with verified recovery. `77` is `SKIP`, never a pass.
 
 ## Honest status and known limitations
 
-- Local gates on the integrated private tree: `985 passed, 0 failed, 2 ignored`.
-  The ignored tests are privileged qualification tests; they are not counted as
-  passes.
+- The latest observed public `main` push (`7314184`, 2026-12-05) has four
+  completed successful workflow runs: `warden-ci`, Release Security Gate,
+  CodeQL, and Workflow and shell static analysis. These are hosted checks, not
+  privileged kernel-enforcement qualification.
 - Repository publication: `PUBLIC` — `https://github.com/SITorch/Warden`.
 - GitHub Release / version tag: not created; do not infer one from repository
   visibility.
@@ -94,8 +105,9 @@ disposable VMs with verified recovery. `77` is `SKIP`, never a pass.
   and one harmless end-to-end report remain `NOT_TESTED`.
 - Not a complete EDR, host firewall, or intrusion-prevention system.
 
-Read `WARDEN_FINAL_KNOWN_LIMITATIONS.md` and `WARDEN_KNOWN_LIMITATIONS.md`
-before deploying. Only the narrow VM cases above are claimed; no host-wide
+Read the [authoritative Beta 2 limitations](WARDEN_FINAL_KNOWN_LIMITATIONS.md)
+before evaluating. `WARDEN_KNOWN_LIMITATIONS.md` is retained as a historical
+PRQ-01 snapshot and is not the current authority. Only the narrow VM cases above are claimed; no host-wide
 containment, full-matrix denial, production stability, real backend delivery, or
 zero-risk claim is made.
 
