@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Verify that the WARDEN package version is consistent across Cargo.toml,
-Cargo.lock, CHANGELOG.md, and docs/release/warden_alpha1.spdx.json."""
+"""Verify release-version identity across WARDEN package and public metadata.
 
+This is a consistency gate, not a release/tag creator or SBOM generator.
+Historical Alpha reports are intentionally not treated as current metadata.
+"""
 from __future__ import annotations
 
 import json
@@ -12,8 +14,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def read_cargo_toml_version() -> str:
-    text = (ROOT / "Cargo.toml").read_text(encoding="utf-8")
+def read_text(path: str) -> str:
+    return (ROOT / path).read_text(encoding="utf-8")
+
+
+def cargo_version() -> str:
+    text = read_text("Cargo.toml")
     in_package = False
     for line in text.splitlines():
         stripped = line.strip()
@@ -21,69 +27,81 @@ def read_cargo_toml_version() -> str:
             in_package = stripped == "[package]"
             continue
         if in_package:
-            m = re.match(r'^version\s*=\s*"([^"]+)"', stripped)
-            if m:
-                return m.group(1)
+            match = re.match(r'^version\s*=\s*"([^"]+)"', stripped)
+            if match:
+                return match.group(1)
     raise RuntimeError("Could not find [package].version in Cargo.toml")
 
 
-def read_cargo_lock_version() -> str:
-    text = (ROOT / "Cargo.lock").read_text(encoding="utf-8")
-    blocks = text.split("[[package]]")
-    for block in blocks:
+def lock_version() -> str:
+    for block in read_text("Cargo.lock").split("[[package]]"):
         if re.search(r'^name\s*=\s*"warden"$', block, re.MULTILINE):
-            m = re.search(r'^version\s*=\s*"([^"]+)"$', block, re.MULTILINE)
-            if m:
-                return m.group(1)
+            match = re.search(r'^version\s*=\s*"([^"]+)"$', block, re.MULTILINE)
+            if match:
+                return match.group(1)
     raise RuntimeError("Could not find warden package version in Cargo.lock")
 
 
-def read_sbom_version() -> str:
-    doc = json.loads((ROOT / "docs/release/warden_alpha1.spdx.json").read_text(encoding="utf-8"))
-    for pkg in doc.get("packages", []):
-        if pkg.get("SPDXID") == "SPDXRef-warden":
-            ver = pkg.get("versionInfo")
-            if ver:
-                return str(ver)
-    raise RuntimeError("Could not find SPDXRef-warden versionInfo in SBOM")
-
-
-def changelog_has_version(version: str) -> bool:
-    text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-    pattern = re.compile(rf"^##\s+\[{re.escape(version)}\]", re.MULTILINE)
-    return bool(pattern.search(text))
-
-
-def doc_contains(rel_path: str, needle: str) -> bool:
-    text = (ROOT / rel_path).read_text(encoding="utf-8")
-    return needle in text
-
-
 def main() -> int:
-    cargo_ver = read_cargo_toml_version()
-    lock_ver = read_cargo_lock_version()
-    sbom_ver = read_sbom_version()
-
+    version = cargo_version()
     errors: list[str] = []
-    if lock_ver != cargo_ver:
-        errors.append(f"Cargo.lock version ({lock_ver}) != Cargo.toml ({cargo_ver})")
-    if sbom_ver != cargo_ver:
-        errors.append(f"SBOM SPDXRef-warden versionInfo ({sbom_ver}) != Cargo.toml ({cargo_ver})")
-    if not changelog_has_version(cargo_ver):
-        errors.append(f"CHANGELOG.md is missing a '## [{cargo_ver}]' section")
-    if not doc_contains("SECURITY.md", f"v{cargo_ver}"):
-        errors.append(f"SECURITY.md is missing 'v{cargo_ver}'")
-    if not doc_contains("SUPPORT.md", f"v{cargo_ver}"):
-        errors.append(f"SUPPORT.md is missing 'v{cargo_ver}'")
-    if not doc_contains("docs/CLOUD_INGEST_CONTRACT.md", f"warden/{cargo_ver}"):
-        errors.append(f"docs/CLOUD_INGEST_CONTRACT.md is missing 'warden/{cargo_ver}'")
+    match = re.fullmatch(r"0\.1\.0-beta\.(\d+)", version)
+    if not match:
+        errors.append(f"Expected current 0.1.0-beta.N version, got {version}")
+        beta_number = "unknown"
+    else:
+        beta_number = match.group(1)
+
+    locked = lock_version()
+    if locked != version:
+        errors.append(f"Cargo.lock ({locked}) != Cargo.toml ({version})")
+
+    sbom_path = "docs/release/warden_beta2.spdx.json"
+    try:
+        sbom = json.loads(read_text(sbom_path))
+        if sbom.get("name") != f"WARDEN-v{version}-source-candidate":
+            errors.append(f"{sbom_path}: document name does not match v{version}")
+        if f"/beta{beta_number}-candidate-" not in sbom.get("documentNamespace", ""):
+            errors.append(f"{sbom_path}: namespace does not identify Beta {beta_number}")
+        package_versions = [
+            p.get("versionInfo") for p in sbom.get("packages", [])
+            if p.get("SPDXID") == "SPDXRef-warden"
+        ]
+        if package_versions != [version]:
+            errors.append(f"{sbom_path}: SPDXRef-warden versionInfo must equal {version}")
+    except (OSError, json.JSONDecodeError) as exc:
+        errors.append(f"Cannot validate {sbom_path}: {exc}")
+
+    changelog = read_text("CHANGELOG.md")
+    if not re.search(rf"^## \[{re.escape(version)}\]", changelog, re.MULTILINE):
+        errors.append(f"CHANGELOG.md missing release heading for {version}")
+    unreleased = re.search(r"^## \[Unreleased\].*?(?=^## \[|\Z)", changelog, re.MULTILINE | re.DOTALL)
+    if not unreleased:
+        errors.append("CHANGELOG.md must have a plain [Unreleased] section")
+    elif re.search(r"alpha|prepared.*candidate", unreleased.group(0), re.IGNORECASE):
+        errors.append("CHANGELOG.md Unreleased section contains stale pre-Beta release metadata")
+
+    for path in ("SECURITY.md", "SUPPORT.md"):
+        content = read_text(path)
+        if f"v{version}" not in content:
+            errors.append(f"{path} missing current version v{version}")
+    if re.search(r"^WARDEN is .*Alpha software", read_text("SECURITY.md"), re.MULTILINE):
+        errors.append("SECURITY.md still labels the current product Alpha")
+    if re.search(r"Alpha limitations", read_text("SECURITY.md"), re.IGNORECASE):
+        errors.append("SECURITY.md still labels current limitations as Alpha-only")
+
+    contract = read_text("docs/CLOUD_INGEST_CONTRACT.md")
+    if f"warden/{version}" not in contract or f"warden v{version}" not in contract:
+        errors.append(f"docs/CLOUD_INGEST_CONTRACT.md missing current version {version}")
+    notices = read_text("THIRD_PARTY_NOTICES.md")
+    if sbom_path not in notices:
+        errors.append(f"THIRD_PARTY_NOTICES.md must reference {sbom_path}")
 
     if errors:
-        for err in errors:
-            print(f"ERROR: {err}", file=sys.stderr)
+        for error in errors:
+            print(f"ERROR: {error}", file=sys.stderr)
         return 1
-
-    print(f"Version consistency verified: {cargo_ver}")
+    print(f"Version integrity verified: v{version}")
     return 0
 
 
