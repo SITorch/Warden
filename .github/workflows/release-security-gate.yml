@@ -41,7 +41,7 @@ jobs:
       - name: Verify SBOM identity against Cargo.lock and bpf/warden.bpf.o
         run: |
           python3 scripts/check_sbom_identity.py \
-            --sbom docs/release/warden_alpha1.spdx.json \
+            --sbom docs/release/warden_beta2.spdx.json \
             --lock Cargo.lock \
             --artifact SPDXRef-bpf-object=bpf/warden.bpf.o
 
