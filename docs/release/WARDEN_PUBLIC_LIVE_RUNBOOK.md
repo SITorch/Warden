@@ -8,9 +8,9 @@ not contain a raw host log, credential, hostname, account, PID, or private IP.
 
 > **Status boundary:** WARDEN `v0.1.0-beta.2` is experimental and not a
 > production-qualified EDR/XDR replacement. Historical FINAL-02 VM results refer
-> to an earlier BPF object; repeat privileged checks against the exact current
-> object before claiming live enforcement. A skipped or unavailable check is
-> reported as `SKIP`, `BLOCKED`, or `NOT_RUN`; it is never a `PASS`.
+> to an earlier BPF object; repeat privileged checks against the exact current object
+> before claiming live enforcement. A skipped or unavailable check is reported
+> as `SKIP`, `BLOCKED`, or `NOT_RUN`; it is never a `PASS`.
 
 ## 15. Preflight and kernel compatibility
 
