@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="720" viewBox="0 0 1200 720" role="img" aria-labelledby="title desc">
+<title id="title">WARDEN Beta 2 architecture</title>
+<desc id="desc">The current 42-program embedded eBPF object emits selected kernel events to a Rust userspace agent. The agent decodes, detects, correlates, evaluates policy, and reports locally. Response and external integrations are optional and not production qualified.</desc>
+<defs>
+  <style>
+    .bg{fill:#101820}.panel{fill:#18232d;stroke:#3b4a57;stroke-width:2}.panel2{fill:#1d2b36;stroke:#536473;stroke-width:1.5}
+    .heading{font:700 25px sans-serif;fill:#f1f4f4}.sub{font:500 16px sans-serif;fill:#b8c4ca}
+    .body{font:600 18px sans-serif;fill:#e8eef0}.small{font:500 15px sans-serif;fill:#b8c4ca}
+    .accent{fill:#e2b64b}.line{stroke:#7f929e;stroke-width:3;fill:none;stroke-linecap:round;stroke-linejoin:round}
+  </style>
+  <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0 0 L8 3 L0 6" fill="none" stroke="#7f929e" stroke-width="1.5"/></marker>
+</defs>
+<rect class="bg" x="0" y="0" width="1200" height="720" rx="20"/>
+<text x="48" y="58" class="heading" font-size="30">WARDEN · CURRENT PUBLIC BETA 2 ARCHITECTURE</text>
+<text x="48" y="88" class="sub">v0.1.0-beta.2 · Linux host security agent · observe-first · not production qualified</text>
+<rect class="panel" x="42" y="122" width="350" height="458" rx="18"/>
+<text x="68" y="164" class="accent" font-size="15" font-weight="700" letter-spacing="2">LAYER 01 · LINUX KERNEL</text>
+<text x="68" y="201" class="heading">42 embedded eBPF programs</text>
+<rect class="panel2" x="66" y="224" width="302" height="68" rx="10"/>
+<text x="84" y="252" class="body">26 observational sensors</text>
+<text x="84" y="276" class="small">tracepoint · kprobe · kretprobe</text>
+<rect class="panel2" x="66" y="306" width="302" height="68" rx="10"/>
+<text x="84" y="334" class="body">6 volume counters</text>
+<text x="84" y="358" class="small">fexit · socket-operation counters</text>
+<rect class="panel2" x="66" y="388" width="302" height="68" rx="10"/>
+<text x="84" y="416" class="body">6 BPF-LSM file guards</text>
+<text x="84" y="440" class="small">explicit guarded objects · opt-in denial</text>
+<rect class="panel2" x="66" y="470" width="302" height="82" rx="10"/>
+<text x="84" y="499" class="body">4 cgroup egress hooks</text>
+<text x="84" y="523" class="small">disabled by default · scoped cgroup</text>
+<text x="84" y="543" class="small">exact rules required for armed denial</text>
+<path class="line" d="M392 350 H446" marker-end="url(#arrow)"/>
+<text x="419" y="330" class="small" text-anchor="middle">ring buffer</text>
+<rect class="panel" x="456" y="122" width="354" height="458" rx="18"/>
+<text x="482" y="164" class="accent" font-size="15" font-weight="700" letter-spacing="2">LAYER 02 · RUST USERSPACE</text>
+<text x="482" y="201" class="heading">WARDEN Agent</text>
+<rect class="panel2" x="482" y="224" width="302" height="58" rx="10"/>
+<text x="633" y="259" class="body" text-anchor="middle">Aya loader · event decode</text>
+<path class="line" d="M633 282 V305" marker-end="url(#arrow)"/>
+<rect class="panel2" x="482" y="310" width="302" height="58" rx="10"/>
+<text x="633" y="345" class="body" text-anchor="middle">Detection · correlation</text>
+<path class="line" d="M633 368 V391" marker-end="url(#arrow)"/>
+<rect class="panel2" x="482" y="396" width="302" height="58" rx="10"/>
+<text x="633" y="431" class="body" text-anchor="middle">Policy · audit · state</text>
+<path class="line" d="M633 454 V477" marker-end="url(#arrow)"/>
+<rect class="panel2" x="482" y="482" width="302" height="70" rx="10"/>
+<text x="633" y="510" class="body" text-anchor="middle">Local journal / reporting</text>
+<text x="633" y="534" class="small" text-anchor="middle">optional bridge delivery</text>
+<path class="line" d="M810 510 H862" marker-end="url(#arrow)"/>
+<rect class="panel" x="872" y="122" width="286" height="458" rx="18"/>
+<text x="898" y="164" class="accent" font-size="15" font-weight="700" letter-spacing="2">LAYER 03 · OPERATIONS</text>
+<text x="898" y="201" class="heading">Local or integrated</text>
+<rect class="panel2" x="898" y="224" width="234" height="72" rx="10"/>
+<text x="1015" y="253" class="body" text-anchor="middle">Local operations</text>
+<text x="1015" y="278" class="small" text-anchor="middle">journal · diagnostics</text>
+<rect class="panel2" x="898" y="314" width="234" height="86" rx="10"/>
+<text x="1015" y="343" class="body" text-anchor="middle">Optional response</text>
+<text x="1015" y="368" class="small" text-anchor="middle">explicit policy only</text>
+<text x="1015" y="388" class="small" text-anchor="middle">not armed by defaults</text>
+<rect class="panel2" x="898" y="418" width="234" height="88" rx="10"/>
+<text x="1015" y="447" class="body" text-anchor="middle">Optional integrations</text>
+<text x="1015" y="472" class="small" text-anchor="middle">Agent-side Cloud client</text>
+<text x="1015" y="492" class="small" text-anchor="middle">SENTINEL-compatible bridge</text>
+<text x="1015" y="537" class="small" text-anchor="middle">Cloud service is separate</text>
+<text x="1015" y="557" class="small" text-anchor="middle">and not in this repository</text>
+<rect x="42" y="608" width="1116" height="76" rx="14" fill="#202a33" stroke="#536473" stroke-width="1.5"/>
+<text x="68" y="640" class="body">Evidence boundary</text>
+<text x="68" y="666" class="small">Program presence is not attachment proof. Enforcement is opt-in and scoped. Current Beta 2 privileged requalification remains NOT_RUN.</text>
+</svg>

@@ -1,163 +1,109 @@
 # WARDEN
 
-**Linux Host Security, Built for Deeper Visibility.**
+<p align="center">
+  <img src="docs/assets/warden-primary.svg" alt="WARDEN" width="360">
+</p>
 
-WARDEN is an open-source Linux host security agent built with **Rust and eBPF**. It collects host-level telemetry and analyzes activity across process execution, privileges, persistence, file integrity, and network behavior.
+<p align="center">
+  <strong>Linux host security through kernel-level visibility.</strong><br>
+  Rust userspace · CO-RE eBPF sensors · Observe-first defaults
+</p>
 
-> **EXPERIMENTAL BETA 2 — NOT PRODUCTION QUALIFIED**
+<p align="center">
+  <a href="https://github.com/SITorch/Warden/actions/workflows/ci.yml"><img src="https://github.com/SITorch/Warden/actions/workflows/ci.yml/badge.svg" alt="WARDEN CI"></a>
+  <img src="https://img.shields.io/badge/version-0.1.0--beta.2-e0b748" alt="Version 0.1.0-beta.2">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--2.0--only-blue" alt="GPL-2.0-only"></a>
+</p>
+
+> **Experimental Beta 2 · Not production qualified**
 >
-> Current public source candidate: `v0.1.0-beta.2`. WARDEN is an observe-first
-> Linux host security agent; kernel compatibility and enforcement qualification
-> remain limited. It is not a production-ready EDR/XDR replacement. Review the
-> [Beta 2 release notes](docs/release/WARDEN_ALPHA_RELEASE_NOTES.md) and
-> [authoritative known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md)
-> before evaluating it. The legacy release-notes filename is retained for
-> historical link compatibility.
+> The current public source candidate is v0.1.0-beta.2. WARDEN is an experimental, observe-first Linux host security agent. Current-object privileged requalification, the full enforcement matrix, multi-kernel validation, long-duration soak, and production qualification remain incomplete. Do not treat this repository as a production-ready EDR/XDR replacement. Start with the [authoritative Beta 2 limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md).
 
-[![GitHub](https://img.shields.io/badge/GitHub-SITorch%2FWarden-181717?logo=github)](https://github.com/SITorch/Warden)
-[![Language](https://img.shields.io/badge/Rust-eBPF-orange)](https://github.com/SITorch/Warden)
-[![License](https://img.shields.io/badge/License-GPL--2.0--only-blue)](LICENSE)
+WARDEN combines selected Linux kernel telemetry with a Rust userspace detection and policy engine. It is intended to help operators understand process, privilege, network, persistence, file-integrity, mount, and kernel-program activity on a Linux host.
 
----
+## At a glance
 
-## Explore WARDEN
+- **42 embedded CO-RE eBPF programs** in the current public object:
+  - 26 observational tracepoint, kprobe, and kretprobe sensors;
+  - 6 fexit network-volume counters;
+  - 6 BPF-LSM guarded-file programs;
+  - 4 optional cgroup egress hooks, disabled by default.
+- **Rust userspace agent** loads the object through Aya, decodes events, evaluates detections, and manages local reporting and explicitly configured response paths.
+- **Observe-first defaults:** process-kill response, guarded-file denial, and cgroup egress denial are not armed by the public example configuration.
+- **Standalone operation:** local evaluation does not require WARDEN Cloud or SENTINEL.
 
-- **[Understand its capabilities](#what-warden-focuses-on)** — a concise overview of the areas WARDEN currently observes.
-- **[Build and evaluate](#getting-started)** — start with the documented build and validation workflow.
-- **[Contribute](CONTRIBUTING.md)** — help improve code, tests, documentation, and compatibility.
-- **[Review the architecture](README_TECHNICAL_REFERENCE.md#layout)** — inspect the implementation and component map.
-- **[Read the security boundaries](SECURITY.md)** — understand responsible reporting and security limitations.
-- **[Discuss evaluation or collaboration](#evaluation-and-collaboration)** — use the project’s public GitHub channels.
+The inventory is a structural description of the embedded object, not a claim that every hook is attached or live-qualified on every kernel. See the [technical reference](README_TECHNICAL_REFERENCE.md) and [coverage matrix](docs/security/warden_coverage_matrix.md).
 
-## What WARDEN focuses on
+## Architecture
 
-WARDEN is designed around host-level visibility and detection. Its current source includes work in these areas:
+<img src="docs/assets/warden-architecture.svg" alt="WARDEN architecture: selected Linux kernel sensors feed the Rust userspace agent; local reporting is available by default and external integrations are optional." width="100%">
 
-| Area | Focus |
+The kernel programs emit bounded event records and maintain selected maps/counters. The Rust agent performs decoding, detection, correlation, policy evaluation, and reporting. Some kernel hooks are optional and attach only when explicitly configured.
+
+## What WARDEN observes
+
+| Area | Current focus |
 |---|---|
-| Process activity | Process execution and selected interactions with protected processes |
-| Privilege activity | Credential and privilege changes |
-| Network behavior | Connection attempts, listeners, and selected network telemetry |
-| Persistence | Writes to selected persistence-related locations |
-| Host integrity | Selected file operations and tampering signals |
-| Kernel activity | Kernel module and eBPF program loading |
-| Container-related activity | Selected mount events and host/container boundaries |
+| Process activity | Process execution and selected fork/exit lineage events |
+| Privilege activity | Credential changes and selected set*id attempts |
+| Network activity | Connect intent, selected connect outcomes, listeners, accepted TCP flows, and optional cgroup-scoped egress policy |
+| File and persistence activity | Selected file/inode operations and configured persistence-related paths |
+| Host and kernel integrity | Selected mount activity, kernel-module loads, and eBPF-program loads |
+| Volume telemetry | Optional per-cgroup socket-operation counters |
 
-This is an overview, not a promise of complete coverage. Individual sensors have different validation levels and limitations. See the [detailed capability reference](README_TECHNICAL_REFERENCE.md#capability-status) and [security coverage documentation](docs/security/).
+These are bounded observation surfaces, not complete coverage of every technique or operating-system event. Findings may be direct observations or bounded correlations; the [advanced detection gap matrix](docs/security/WARDEN_ADVANCED_DETECTION_GAP_MATRIX.md) distinguishes those evidence classes.
 
+## Safety and capability boundaries
 
-<details>
-<summary><strong>Advanced: kernel sensor inventory and capability boundaries</strong></summary>
+WARDEN has three separate response/enforcement axes. They are opt-in and must not be conflated:
 
-The following inventory names the 42 programs in the embedded eBPF object. It is intentionally kept separate from the introductory overview; the linked [technical reference](README_TECHNICAL_REFERENCE.md#what-it-detects-today) explains their behavior and limitations in detail.
+- **Userspace response:** process termination requires enforce mode and an explicitly enabled responder. Identity checks and documented limitations still apply.
+- **BPF-LSM file/inode guards:** denial requires the relevant BPF-LSM support, explicit guarded-file policy, and arming. This is not whole-filesystem protection.
+- **cgroup egress denial:** the optional hooks are disabled by default. They attach only to a validated, named cgroup and deny only when armed and an exact rule matches. This is not a host-wide firewall.
 
-| eBPF program | Output / finding |
-|---|---|
-| `tp/sched/sched_process_exec` | `endpoint:process_creation` |
-| `tp/sched/sched_process_fork` | Real-time parent-to-child process lifecycle edge (internal lineage state) |
-| `tp/sched/sched_process_exit` | Thread-group-leader exit marker (internal lifecycle state) |
-| `kprobe/security_file_mprotect` | `endpoint:process_creation` (anonymous `PROT_EXEC` / `W^X` guard, `T1055`/`T1620`) |
-| `kprobe/security_mmap_file` | `endpoint:process_creation` (anonymous `mmap(PROT_WRITE\|PROT_EXEC)` staging guard, `T1055`/`T1620`) |
-| `kprobe/security_task_kill` | `endpoint:self_tamper` |
-| `kprobe/security_ptrace_access_check` | `endpoint:self_tamper` |
-| `kprobe/security_socket_connect` | `endpoint:network_connect` |
-| `kprobe/security_socket_listen` | `endpoint:listen` |
-| `kprobe/__inet_stream_connect` | Feeds the connect-outcome pair; emits no record by itself |
-| `kretprobe/__inet_stream_connect` | Egress-verdict journal record; no `endpoint:*` finding |
-| `kprobe/inet_accept` | Feeds the accepted-flow pair; emits no record by itself |
-| `kretprobe/inet_accept` | Accepted-flow journal record; no `endpoint:*` finding |
-| `fexit/tcp_sendmsg` | Periodic network-volume journal record |
-| `fexit/tcp_cleanup_rbuf` | Periodic network-volume journal record |
-| `fexit/udp_sendmsg` | Periodic network-volume journal record |
-| `fexit/udp_recvmsg` | Periodic network-volume journal record |
-| `fexit/udpv6_sendmsg` | Periodic network-volume journal record |
-| `fexit/udpv6_recvmsg` | Periodic network-volume journal record |
-| `cgroup/connect4` | Optional egress gate; journal and kernel statistics, no `endpoint:*` finding |
-| `cgroup/connect6` | Optional egress gate; journal and kernel statistics, no `endpoint:*` finding |
-| `cgroup/sendmsg4` | Optional egress gate; journal and kernel statistics, no `endpoint:*` finding |
-| `cgroup/sendmsg6` | Optional egress gate; journal and kernel statistics, no `endpoint:*` finding |
-| `kprobe/commit_creds` | `endpoint:privilege_change` |
-| `kprobe/security_task_fix_setuid` | `endpoint:privilege_change` (`set*id` LSM check entry — `WARDEN_CRED_ATTEMPT`) |
-| `kretprobe/security_task_fix_setuid` | `endpoint:privilege_change` (`set*id` LSM check verdict — `WARDEN_CRED_ATTEMPT`) |
-| `kprobe/security_task_fix_setgid` | `endpoint:privilege_change` (`setgid` LSM check entry — `WARDEN_CRED_ATTEMPT`) |
-| `kretprobe/security_task_fix_setgid` | `endpoint:privilege_change` (`setgid` LSM check verdict — `WARDEN_CRED_ATTEMPT`) |
-| `kprobe/security_task_fix_setgroups` | `endpoint:privilege_change` (`setgroups` LSM check entry — `WARDEN_CRED_ATTEMPT`) |
-| `kretprobe/security_task_fix_setgroups` | `endpoint:privilege_change` (`setgroups` LSM check verdict — `WARDEN_CRED_ATTEMPT`) |
-| `tp/module/module_load` | `endpoint:module_load` |
-| `kprobe/security_bpf` | `endpoint:bpf_load` |
-| `kprobe/security_sb_mount` | `endpoint:mount` |
-| `kprobe/security_inode_create` | `endpoint:new_service` |
-| `kprobe/security_inode_rename` | `endpoint:file_tamper` |
-| `kprobe/security_inode_unlink` | `endpoint:file_tamper` |
-| `lsm/file_open` | `endpoint:access_denied` |
-| `lsm/file_permission` | `endpoint:access_denied` |
-| `lsm/mmap_file` | `endpoint:access_denied` (guarded file-backed mappings) |
-| `lsm/inode_unlink` | `endpoint:access_denied` |
-| `lsm/inode_rename` | `endpoint:access_denied` |
-| `lsm/inode_setattr` | `endpoint:access_denied` |
+WARDEN does **not** claim full-host firewalling, universal kernel compatibility, complete EDR/XDR coverage, DNS/TLS payload inspection, zero event loss, or production qualification. A green unprivileged test suite does not qualify privileged kernel enforcement.
 
-**Important egress boundary:** WARDEN includes optional egress blocking hooks, but they are **disabled by default**. They attach only when `[egress] enabled = true` names an **isolated cgroup**. With `arm = false`, they operate in shadow mode and count what they would deny. Traffic is denied only when `arm = true` and an exact rule matches. Do not interpret the presence of these programs as an always-on network blocker.
+## Build and evaluate
 
-Not every sensor produces an `endpoint:*` finding: some feed paired sensors, and others produce journal or statistics output only. The detailed technical reference describes these distinctions and the validation boundaries.
+The safest first evaluation is a disposable Linux lab. The [Getting Started guide](docs/GETTING_STARTED.md) covers prerequisites, build, read-only checks, deterministic simulation, and test boundaries.
 
-</details>
+    git clone https://github.com/SITorch/Warden.git
+    cd Warden
 
-## How it is built
+    # Build the CO-RE object and Rust agent.
+    make
 
-- **Rust userspace agent** for event processing, enrichment, detection, configuration, and reporting.
-- **eBPF instrumentation** for selected kernel-level telemetry.
-- **Observe-first approach** with response and enforcement features disabled or opt-in by default, subject to their individual configuration and limitations.
+    # Validate the public example configuration without starting the service.
+    ./target/release/warden --config config/warden.example.toml --config-validate --strict
 
-WARDEN is a standalone Linux **Agent**. The public repository contains the
-Agent only; WARDEN Cloud is a separate proprietary product and is not included
-in this source tree. The Agent contains an optional WARDEN Cloud control-plane
-client for signed policy/IoC synchronization and a narrowly allowlisted set of
-defensive commands, as well as a separate SENTINEL-compatible
-event-delivery interface; both use the configured bridge transport. **Neither live WARDEN Cloud nor SENTINEL delivery is
-production-qualified in this Beta 2 candidate.** Keep external integrations
-disabled unless you are conducting an explicitly authorized, isolated
-integration test. Cloud deployment and availability will be communicated
-separately.
+    # Inspect host capability presence; this does not prove that hooks attached.
+    ./target/release/warden --config config/warden.example.toml --doctor
 
-## Getting started
+The explain command can also run a deterministic, hypothetical event through the same userspace detector used by the agent. It does not create a kernel event, attach eBPF, or prove that a live sensor would deliver that event.
 
-WARDEN is intended for Linux environments. Before building or running it, review the platform requirements and operational boundaries in the documentation.
+## Documentation
 
-1. Read the [Beta 2 release notes](docs/release/WARDEN_ALPHA_RELEASE_NOTES.md).
-2. Review the [known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md).
-3. Follow the build and run instructions in the [technical reference](README_TECHNICAL_REFERENCE.md).
-4. Use an isolated, disposable lab environment for evaluation. Do not enable response or enforcement on a production host.
+- [Getting Started](docs/GETTING_STARTED.md) — prerequisites and safe first evaluation
+- [Technical Reference](README_TECHNICAL_REFERENCE.md) — sensors, configuration, CLI, architecture, and operations
+- [Authoritative Beta 2 limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) — current evidence boundaries and open qualification items
+- [Kernel and network coverage matrix](docs/security/warden_coverage_matrix.md) — what the shipped object does and does not observe or prevent
+- [Advanced detection gap matrix](docs/security/WARDEN_ADVANCED_DETECTION_GAP_MATRIX.md) — direct observation, correlation, partial coverage, and unsupported areas
+- [Security Policy](SECURITY.md) — private vulnerability reporting and supported versions
+- [Contributing](CONTRIBUTING.md) — development and review expectations
+- [Support boundaries](SUPPORT.md)
 
-The detailed reference preserves the previous README’s build, run, configuration, sensor, and operational material: **[WARDEN technical reference](README_TECHNICAL_REFERENCE.md)**.
+## WARDEN Agent and WARDEN Cloud
 
-## Get involved
+This public repository contains the **GPL-2.0-only WARDEN Agent**. It includes an optional Agent-side client for a WARDEN Cloud control plane, but **does not contain the WARDEN Cloud service**. WARDEN Cloud is a separate proprietary product; its deployment, availability, commercial terms, and qualification are separate from this repository and will be communicated independently.
 
-WARDEN benefits from careful review and practical feedback. Contributions are welcome in areas such as:
+The optional SENTINEL-compatible delivery interface is also separate from local Agent operation. Neither live WARDEN Cloud nor SENTINEL delivery is production-qualified in this Beta 2 candidate. Do not infer Cloud features, service availability, or production guarantees from the presence of the Agent-side client.
 
-- Rust and eBPF implementation
-- Linux kernel compatibility and testing
-- Detection quality and false-positive analysis
-- Documentation, reproducible testing, and deployment ergonomics
+## Project status
 
-Start with **[CONTRIBUTING.md](CONTRIBUTING.md)**. For focused technical feedback or proposed improvements, use [GitHub Issues](https://github.com/SITorch/Warden/issues). Please include the relevant kernel version, environment, reproduction steps, and logs with sensitive information removed.
-
-## Evaluation and collaboration
-
-If you are evaluating WARDEN for research, testing, or a potential future integration, open a GitHub Discussion or Issue with your use case and technical requirements.
-
-The public WARDEN repository contains the GPL-2.0-only Agent; it does not contain the proprietary WARDEN Cloud service. Cloud availability, deployment status, commercial terms, and support commitments are separate from this repository and must not be inferred from the Agent source. The Beta 2 Agent remains experimental and is not production-qualified.
-
-See [SUPPORT.md](SUPPORT.md) for the current support boundaries.
-
-## Project status and security
-
-- **Release stage:** Experimental Beta 2 (`v0.1.0-beta.2`)
+- **Version:** v0.1.0-beta.2
+- **Stage:** Experimental Beta 2
 - **Production qualification:** Not achieved
-- **Kernel/live validation:** Limited; consult the current evidence and limitations
+- **Current-object privileged requalification:** NOT_RUN
 - **License:** GPL-2.0-only
 
-For vulnerability reporting and the project's security policy, see [SECURITY.md](SECURITY.md). For operational limitations, see the [known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md).
-
----
-
-**WARDEN** — open-source Linux host security research and engineering.
+WARDEN is built for careful evaluation and transparent engineering. Contributions that improve detection quality, kernel compatibility, reproducibility, documentation, and operator safety are welcome.
