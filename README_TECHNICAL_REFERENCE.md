@@ -35,6 +35,7 @@ candidate** and is reported as `BLOCKED / NOT_RUN`.
 - [What it detects today](#what-it-detects-today) and [capability status](#capability-status)
 - [Build](#build), [run without installing](#run-without-installing), and [configuration](#configuration)
 - [Install, uninstall, and recovery](docs/release/WARDEN_FINAL_OPERATOR_HANDOFF.md)
+- [Warden Cloud Agent contract](docs/CLOUD_INGEST_CONTRACT.md)
 - [Security policy and private reporting gate](SECURITY.md)
 - [Contributing](CONTRIBUTING.md) · [Support boundaries](SUPPORT.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 - [Report a bug](.github/ISSUE_TEMPLATE/bug_report.md) · [Report a vulnerability privately](SECURITY.md#where-to-report-private-channel)
@@ -769,6 +770,18 @@ SIGHUP: applied mode=Observe, protect (3 pid(s)), enforce (arm=false, 2 guarded 
 ```
 
 so a partially-applied reload is distinguishable from a clean one at a glance.
+
+## Warden Cloud control plane
+
+`src/cloud_sync.rs` is the optional Agent-side WARDEN Cloud control-plane client. It
+uses the origin and Phase 8 mTLS credentials configured in `[bridge]`, verifies
+Ed25519 signatures before accepting policy/IoC bundles, and exposes only the
+allowlisted defensive commands `reload_policy`, `quarantine_ip`,
+`unquarantine_ip`, `emergency_disarm`, and `collect_diagnostics`. Arbitrary shell
+or command execution is not part of this interface. The Cloud service itself is
+separate from this repository; this public tree contains the Agent client only.
+See the [Cloud ingest contract](docs/CLOUD_INGEST_CONTRACT.md). Live WARDEN Cloud
+delivery/control-plane operation is not qualified by this Beta 2 candidate.
 
 ## Sentinel bridge
 
