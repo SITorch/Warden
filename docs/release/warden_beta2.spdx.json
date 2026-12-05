@@ -2,15 +2,15 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "name": "WARDEN-v0.1.0-alpha.1-candidate",
-  "documentNamespace": "https://example.invalid/spdx/warden/alpha1-candidate-20261123T173651Z",
+  "name": "WARDEN-v0.1.0-beta.2-source-candidate",
+  "documentNamespace": "https://example.invalid/spdx/warden/beta2-candidate-20261206",
   "creationInfo": {
     "created": "2026-11-23T17:36:51Z",
     "creators": [
       "Tool: warden-prq-01-spdx-fallback-1.0",
       "Organization: WARDEN contributors"
     ],
-    "comment": "Fallback SBOM generated from cargo metadata --offline --locked, Cargo.lock checksums, ldd, and BPF object hashes because no SBOM tool (syft/spdx/sbom4rust) is installed locally. Namespace is a placeholder, not a published URI. BPF object was rebuilt with -fdebug-prefix-map to remove builder paths; program text and BTF types are unchanged from M15/M16 (see PRQ_01_PUBLIC_SANITIZATION_REPORT.md)."
+    "comment": "Fallback SBOM generated from cargo metadata --offline --locked, Cargo.lock checksums, ldd, and BPF object hashes because no SBOM tool (syft/spdx/sbom4rust) is installed locally. Namespace is a placeholder, not a published URI. BPF object was rebuilt with -fdebug-prefix-map to remove builder paths; program text and BTF types are unchanged from M15/M16 (see PRQ_01_PUBLIC_SANITIZATION_REPORT.md). Refreshed document identity for the v0.1.0-beta.2 public source candidate on 2026-12-06. Package inventory and dependency relationships are retained from the checked-in locked dependency snapshot; this update does not claim a new SBOM scan. Namespace remains a placeholder and is not a published resolvable URI."
   },
   "packages": [
     {
