@@ -4,16 +4,16 @@
 
 Observe. Understand. Respond. Protect.
 
-> **PUBLIC ALPHA — EXPERIMENTAL — NOT PRODUCTION QUALIFIED**
+> **PUBLIC BETA 2 — EXPERIMENTAL — NOT PRODUCTION QUALIFIED**
 >
-> `PROJECT_STATUS=EXPERIMENTAL_ALPHA` · `PRODUCTION_READY=NO`
+> `PROJECT_STATUS=EXPERIMENTAL_BETA` · `RELEASE_VERSION=0.1.0-beta.2` · `PRODUCTION_READY=NO`
 >
 > WARDEN is an observe-first eBPF host agent with optional, off-by-default
 > response. It is not a production-ready EDR/XDR replacement. A representative
 > lab kernel has narrowly qualified local behaviour; full matrix, soak,
 > live-platform integration and production qualification remain open. See
 > [Known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) and
-> [Alpha release notes](docs/release/WARDEN_ALPHA_RELEASE_NOTES.md).
+> [Beta 2 release notes](docs/release/WARDEN_ALPHA_RELEASE_NOTES.md).
 
 WARDEN watches a Linux host from the kernel boundary: process execution,
 signals and ptrace against protected processes, connect/listen activity,
@@ -25,7 +25,7 @@ contact is required for the supported local checks.
 
 WARDEN is separate from SENTINEL. SENTINEL is a different platform; WARDEN can
 optionally ship findings to a SENTINEL-compatible ingest endpoint when a bridge
-is configured. **Live SENTINEL delivery is not qualified in this Alpha** and is
+is configured. **Live SENTINEL delivery is not qualified in this Beta 2 candidate** and is
 reported as `BLOCKED / NOT_RUN`.
 
 ## Start here
@@ -37,15 +37,16 @@ reported as `BLOCKED / NOT_RUN`.
 - [Contributing](CONTRIBUTING.md) · [Support boundaries](SUPPORT.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 - [Report a bug](.github/ISSUE_TEMPLATE/bug_report.md) · [Report a vulnerability privately](SECURITY.md#where-to-report-private-channel)
 
-The detailed operational reference follows below; the short Alpha summary above
+The detailed operational reference follows below; the short Beta 2 summary above
 is the authoritative status boundary for this release candidate.
 
 ## What it detects today
 
-Thirty-six programs ship in the embedded object: twenty observational
-tracepoints/kprobes/kretprobes (including the fork/exit lifecycle edges and both
-in-memory exec guards), six `fexit` volume counters, six BPF-LSM guarded-file
-programs, and four Phase 7 cgroup egress hooks. The cgroup hooks are **disabled by
+Forty-two programs ship in the embedded object: twenty-six observational
+tracepoint/kprobe/kretprobe sensors (including fork/exit lifecycle edges, both
+in-memory execution guards, and six `set*id` entry/return probes), six `fexit`
+volume counters, six BPF-LSM guarded-file programs, and four Phase 7 cgroup
+egress hooks. The cgroup hooks are **disabled by
 default** — they are compiled in but attach only when `[egress] enabled = true`
 names an isolated cgroup, and deny only when `arm = true` and an exact rule
 matches. Program names are the ELF section names they attach under:
@@ -453,7 +454,7 @@ daemon; the line says so.
 
 | Command | What it answers | What it does NOT answer |
 |---|---|---|
-| `warden --version` | Which build this is, and the FNV-1a digest of the eBPF object compiled into it. The digest is the part that identifies the object: its **length** does not — a comment-only edit to `bpf/warden.bpf.c` changes the bytes. The public Alpha object is 1,243,656 bytes, SHA-256 `2461fbcded10b6caacef31d587df007e3ed935740327c47196a50fd7eaae5b3a`, FNV-1a `0xbc288747047b4edb`. It is rebuilt from the same source/ABI/BTF as the M15/M16 object (1,243,776 bytes, SHA-256 `5e0508c0…e7e4a`, FNV `0x12b9ea8166db40df`) with only debug path prefixes relativised via `-fdebug-prefix-map`, so no builder home path is published. The eBPF program text (`.text`) and BTF type data are byte-identical to the M15/M16 object; see `docs/release/PRQ_01_PUBLIC_SANITIZATION_REPORT.md`. `make bpf` refreshes the digest after any source change. | Whether the object loads. |
+| `warden --version` | Which build this is, and the FNV-1a digest of the eBPF object compiled into it. The digest is the part that identifies the object: its **length** does not — a comment-only edit to `bpf/warden.bpf.c` changes the bytes. The public Beta 2 object is 1,243,656 bytes, SHA-256 `2461fbcded10b6caacef31d587df007e3ed935740327c47196a50fd7eaae5b3a`, FNV-1a `0xbc288747047b4edb`. It is rebuilt from the same source/ABI/BTF as the M15/M16 object (1,243,776 bytes, SHA-256 `5e0508c0…e7e4a`, FNV `0x12b9ea8166db40df`) with only debug path prefixes relativised via `-fdebug-prefix-map`, so no builder home path is published. The eBPF program text (`.text`) and BTF type data are byte-identical to the M15/M16 object; see `docs/release/PRQ_01_PUBLIC_SANITIZATION_REPORT.md`. `make bpf` refreshes the digest after any source change. | Whether the object loads. |
 | `warden --check` | What the **config** would cover: every coverage sentence the agent will run on, plus the warnings it refuses to keep to itself (unread keys, empty loader allowlist, a plaintext uplink, an empty app cgroup). Reads the file only — safe as `ExecStartPre`, safe in CI, safe unprivileged. | Anything about the kernel. `net_vol`'s line deliberately ends "the hooks and their totals are unknown here". |
 | `warden --check --strict` | The same config audit, but unread keys become a hard failure instead of a warning — for CI and the deploy gate. Names only key names, never values. Refused beside any mode other than `--check`/`--doctor`. | Anything about the kernel; normal startup still uses the non-fatal audit. |
 | `warden --profile-list --config-json` | M16: the five profile contracts (features, prerequisites, risks, enforcement and degradation behavior), machine-readable. | Whether a profile can attach on this kernel; that needs the privileged VM gate. |
