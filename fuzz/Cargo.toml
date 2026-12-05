@@ -34,3 +34,8 @@ doc = false
 name = "fuzz_cloud_sync"
 path = "fuzz_targets/fuzz_cloud_sync.rs"
 doc = false
+
+[[bin]]
+name = "fuzz_net_parsers"
+path = "fuzz_targets/fuzz_net_parsers.rs"
+doc = false

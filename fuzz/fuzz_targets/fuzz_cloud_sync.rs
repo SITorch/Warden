@@ -13,19 +13,26 @@ struct CloudSyncFuzzInput<'a> {
     pub_hex: &'a str,
     sig_hex: &'a str,
     msg: &'a [u8],
-    digest_version: u64,
-    digest_items: Vec<&'a str>,
+    tenant_id: &'a str,
+    version: i64,
+    scope_type: &'a str,
+    scope_id: &'a str,
+    rules_toml: &'a str,
+    ioc_csv: &'a str,
+    raw_exceptions_json: &'a str,
 }
 
 fuzz_target!(|input: CloudSyncFuzzInput<'_>| {
     let _ = decode_hex(input.hex_str);
     let _ = parse_rfc3339_unix(input.ts_str);
     let _ = verify_ed25519_hex(input.pub_hex, input.msg, input.sig_hex);
-    let items: Vec<String> = input
-        .digest_items
-        .iter()
-        .take(32)
-        .map(|s| (*s).to_string())
-        .collect();
-    let _ = compute_bundle_digest(input.digest_version, &items);
+    let _ = compute_bundle_digest(
+        input.tenant_id,
+        input.version,
+        input.scope_type,
+        input.scope_id,
+        input.rules_toml,
+        input.ioc_csv,
+        input.raw_exceptions_json,
+    );
 });

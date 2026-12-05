@@ -1,9 +1,10 @@
 name: Nightly Aggressive Fuzzing
 
 # Runs structure-aware, sanitizer-instrumented fuzzing (LLVM libFuzzer + ASan)
-# against WARDEN's untrusted-input parsers on a nightly schedule, on fuzz/
-# changes, or on manual workflow_dispatch. Any crash or sanitizer finding
-# uploads the reproducing artifact for triage.
+# and AFL++ (with CMPLOG / Redqueen) against WARDEN's untrusted-input and
+# network/packet parsers on a nightly schedule, on fuzz/ changes, or on
+# manual workflow_dispatch. Any crash or sanitizer finding uploads the
+# reproducing artifact for triage.
 
 on:
   schedule:
@@ -14,6 +15,8 @@ on:
       - "src/cloud_sync.rs"
       - "src/dpi_meta.rs"
       - "src/events.rs"
+      - "src/net_snap.rs"
+      - "src/c2.rs"
       - "src/rule_engine.rs"
       - ".github/workflows/nightly-fuzz.yml"
   workflow_dispatch:
@@ -48,6 +51,8 @@ jobs:
           - target: fuzz_rule_engine
             dict: dict/text_parsers.dict
           - target: fuzz_cloud_sync
+            dict: dict/text_parsers.dict
+          - target: fuzz_net_parsers
             dict: dict/text_parsers.dict
     steps:
       - name: Checkout source
@@ -94,4 +99,74 @@ jobs:
         with:
           name: fuzz-crash-${{ matrix.target }}
           path: fuzz/artifacts/${{ matrix.target }}/
+          if-no-files-found: ignore
+
+  afl-cmplog:
+    name: AFL++ CMPLOG (wire & packet parsers)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # pinned
+
+      - name: Install native build tools for AFL++
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential clang llvm
+
+      - name: Cache AFL cargo artifacts
+        uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
+        with:
+          workspaces: "fuzz/afl"
+          shared-key: warden-afl-nightly
+
+      - name: Install cargo-afl
+        run: cargo install cargo-afl --locked
+
+      - name: Build AFL++ standard and CMPLOG binaries
+        run: |
+          set -euo pipefail
+          cd fuzz/afl
+          cargo afl build --release
+          mkdir -p target/cmplog
+          AFL_LLVM_CMPLOG=1 cargo afl build --release --target-dir target/cmplog
+
+      - name: Run AFL++ with CMPLOG and seed corpora
+        env:
+          DURATION: ${{ github.event.inputs.duration_seconds || (github.event_name == 'pull_request' && '30') || '180' }}
+          AFL_SKIP_CPUFREQ: "1"
+          AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES: "1"
+          AFL_NO_UI: "1"
+        run: |
+          set -euo pipefail
+          mkdir -p fuzz/afl/seeds fuzz/afl/afl-out
+          cp fuzz/corpus/fuzz_dpi_wire/* fuzz/corpus/fuzz_events_decode/* fuzz/corpus/fuzz_net_parsers/* fuzz/afl/seeds/
+          cargo afl fuzz \
+            -i fuzz/afl/seeds \
+            -o fuzz/afl/afl-out \
+            -x fuzz/dict/dpi_wire.dict \
+            -c fuzz/afl/target/cmplog/release/warden-afl \
+            -V "$DURATION" \
+            -- fuzz/afl/target/release/warden-afl
+          crashes=$(find fuzz/afl/afl-out/default/crashes -type f ! -name 'README.txt' 2>/dev/null || true)
+          if [ -n "$crashes" ]; then
+            echo "AFL++ discovered crashes:" >&2
+            echo "$crashes" >&2
+            exit 1
+          fi
+
+      - name: Upload AFL++ crash artifacts on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: afl-crashes
+          path: fuzz/afl/afl-out/default/crashes/
           if-no-files-found: ignore

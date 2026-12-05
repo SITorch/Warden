@@ -8,13 +8,11 @@ use warden::rule_engine::CustomRuleEngine;
 #[derive(Arbitrary, Debug)]
 struct RuleFuzzInput<'a> {
     toml_pack: &'a str,
-    event_type: &'a str,
     comm: &'a str,
     exe: &'a str,
     cmdline: &'a str,
-    dst_ip: Option<&'a str>,
+    cgroup: Option<&'a str>,
     dst_port: Option<u16>,
-    path: Option<&'a str>,
     pid: u32,
     uid: u32,
 }
@@ -30,17 +28,9 @@ fuzz_target!(|input: RuleFuzzInput<'_>| {
         comm: input.comm.to_string(),
         exe: Some(input.exe.to_string()),
         cmdline: Some(input.cmdline.to_string()),
-        cwd: None,
-        container_id: None,
+        cgroup: input.cgroup.map(ToString::to_string),
+        starttime: Some(100),
     };
 
-    let _ = engine.evaluate(
-        FindingType::ExecSuspicious,
-        input.event_type,
-        &proc_info,
-        input.dst_ip,
-        input.dst_port,
-        input.path,
-        None,
-    );
+    let _ = engine.evaluate(FindingType::ProcessCreation, &proc_info, input.dst_port);
 });

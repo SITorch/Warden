@@ -1,8 +1,8 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use warden::events::Event;
+use warden::events::RawEvent;
 
 fuzz_target!(|data: &[u8]| {
-    let _ = Event::decode(data);
+    let _ = RawEvent::decode(data);
 });
