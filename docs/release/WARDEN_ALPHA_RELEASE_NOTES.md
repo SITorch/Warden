@@ -40,9 +40,9 @@ this Beta 2 candidate.
 
 ## What is included in this candidate
 
-- 42 CO-RE eBPF programs: 20 observational sensors, 6 volume counters, 6
-  BPF-LSM file guards, 4 optional cgroup egress hooks, and 6 `set*id`
-  credential-attempt probes.
+- 42 CO-RE eBPF programs: 26 observational sensors (including the six
+  `set*id` entry/return credential-attempt probes), 6 volume counters, 6
+  BPF-LSM file guards, and 4 optional cgroup egress hooks.
 - Zero-content-read taint tracking with fork/exit propagation and
   `exfiltration_from_tainted_lineage` findings.
 - Anonymous `mmap(PROT_WRITE|PROT_EXEC)` observation through the
@@ -108,9 +108,9 @@ disposable VMs with verified recovery. `77` is `SKIP`, never a pass.
 
 Read the [authoritative Beta 2 limitations](WARDEN_FINAL_KNOWN_LIMITATIONS.md)
 before evaluating. `WARDEN_KNOWN_LIMITATIONS.md` is retained as a historical
-PRQ-01 snapshot and is not the current authority. Only the narrow VM cases above are claimed; no host-wide
-containment, full-matrix denial, production stability, real backend delivery, or
-zero-risk claim is made.
+PRQ-01 snapshot and is not the current authority. Historical VM cases are not
+current-object qualification; no host-wide containment, full-matrix denial,
+production stability, real backend delivery, or zero-risk claim is made.
 
 ## License and reporting
 
