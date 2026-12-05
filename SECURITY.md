@@ -1,6 +1,6 @@
 # Security Policy
 
-WARDEN is experimental Alpha software that runs with elevated privileges and
+WARDEN is experimental Beta software that runs with elevated privileges and
 interacts with kernel security hooks. Security reports are taken seriously and
 handled with coordinated disclosure.
 
