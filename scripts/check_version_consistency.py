@@ -144,7 +144,7 @@ def main() -> int:
     if "must not be carried forward as qualification of the current Beta 2 object" not in read_text("docs/release/WARDEN_FINAL_PRODUCTION_QUALIFICATION.md"):
         errors.append("FINAL-02 qualification record must distinguish historical VM evidence from Beta 2")
     runbook = read_text("docs/release/WARDEN_PUBLIC_LIVE_RUNBOOK.md")
-    if "Public Beta 2" not in runbook or not re.search(r"current\\s+object", runbook):
+    if "Public Beta 2" not in runbook or not re.search(r"current\s+object", runbook):
         errors.append("public live runbook must state the Beta 2/current-object qualification boundary")
     security = read_text("SECURITY.md")
     if "docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md" not in security:
