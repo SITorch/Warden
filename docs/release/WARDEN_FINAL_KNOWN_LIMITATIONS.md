@@ -6,6 +6,8 @@ subsequent source and CI changes do not promote an untested kernel, enforcement
 path, or integration to `PASS`. Only explicitly evidenced cases may be claimed.
 Historical Alpha/PRQ records remain historical and do not override this Beta 2 status.
 
+Current Beta 2 BPF object identity: `8f164e0df66342cf812067c3ca78c1292b79c8b90d30f316f968588066a62522` (from `bpf/.built-from`). The armed VM results below were recorded against the earlier FINAL-02 object. Because the BPF source/object changed afterward, those results are historical and do not qualify the current Beta 2 object; current-object privileged requalification remains `NOT_RUN`.
+
 ## 1. Mandatory capability limits
 
 | Limitation | Why it matters | Claim boundary |
@@ -21,11 +23,11 @@ Historical Alpha/PRQ records remain historical and do not override this Beta 2 s
 
 | Item | Status | Boundary |
 |---|---|---|
-| Full six-hook BPF-LSM armed matrix | `PARTIAL` | One pre-opened-fd case passed in the disposable VM (`read`/`write`/`ftruncate`/`fchmod` → `-EPERM`, two programs attached). Other hooks, allowed-action, event, unrelated-denial, reload and disarm cases remain `NOT_RUN` |
-| Full cgroup egress test matrix | `PARTIAL` | All four hooks attached and ARMED read-back; armed TCP4/UDP4/TCP6 denial and non-match allow passed. Direct UDP6 datagram traffic, exhaustive reload/disarm and scope cases remain `NOT_RUN`; two harness classifications are recorded artifacts, not passes |
-| Armed kill responder matrix | `PARTIAL` | One throwaway takedown case passed with `pidfd_send_signal` and `action=killed`. PID reuse, exclusions, other `kill_*` flags, repeated events and disarm remain `NOT_RUN` |
-| Default safety after an armed reload/reboot or disarm | `NOT_RUN` | Egress SIGHUP reload to `ARMED` was observed in the VM; static/config validation covers defaults. Post-arm reboot and disarm were not exercised |
-| Fresh disposable-VM snapshot | `PASS` | Earlier `Input/output error` (guest disk 97%) was resolved by removing rebuildable VM copies; fresh `prq_final2_baseline` was created, reverted and verified with exact BPF SHA, binary and SSH reachability |
+| Full six-hook BPF-LSM armed matrix | `NOT_RUN` on current Beta 2 object | Historical FINAL-02 object: one pre-opened-fd case returned `-EPERM` (`read`/`write`/`ftruncate`/`fchmod`, two programs attached). The current Beta 2 object has not been re-qualified; other hooks, allowed-action, event, unrelated-denial, reload and disarm cases remain open |
+| Full cgroup egress test matrix | `NOT_RUN` on current Beta 2 object | Historical FINAL-02 object: four hooks attached and ARMED read-back; TCP4/UDP4/TCP6 denial and non-match allow passed. The current Beta 2 object has not been re-qualified; direct UDP6 datagram traffic, exhaustive reload/disarm and scope cases remain open |
+| Armed kill responder matrix | `NOT_RUN` on current Beta 2 object | Historical FINAL-02 object: one throwaway takedown case passed with `pidfd_send_signal` and `action=killed`. The current Beta 2 object has not been re-qualified; PID reuse, exclusions, other `kill_*` flags, repeated events and disarm remain open |
+| Default safety after an armed reload/reboot or disarm | `NOT_RUN` on current Beta 2 object | The historical FINAL-02 VM observed egress SIGHUP reload to `ARMED`; post-arm reboot and disarm were not exercised. Current-object behavior requires requalification |
+| Fresh disposable-VM snapshot | `PASS` (historical FINAL-02 snapshot) | The snapshot was created, reverted and verified for the FINAL-02 object. It is not a qualification result for the current Beta 2 BPF object |
 | E-09 live insert-refusal telemetry | `NOT_RUN` | Three regressions pass; no VM run forced an insert refusal, so `map_full` remains code-proven only |
 | Additional kernels/distributions | `UNKNOWN` | Only historical Debian 13 / `6.12.107+deb13-amd64` is lab-validated for the old object |
 | Long-duration soak | `UNKNOWN` | No 24-hour or 48–72-hour test; bounded 60 s historical workload only |
@@ -35,7 +37,9 @@ Historical Alpha/PRQ records remain historical and do not override this Beta 2 s
 | `cargo deny` policy gate | `PASS` (hosted Release Security/warden-ci workflows at `7314184`) | Hosted workflow success covers the configured license/bans gate; it does not resolve the separately documented native-library `NOASSERTION` inventory/legal review |
 | GitHub Private Vulnerability Reporting enabled | `PASS` (API-verified 2026-12-02) | Enablement is verified; maintainer notification monitoring and one harmless end-to-end report remain `NOT_TESTED` and are release gates |
 
-## 3. Documented hardening items still open
+## 3. Historical FINAL-02 hardening register (current dispositions not re-audited)
+
+The entries below preserve the FINAL-02 risk register. Subsequent Beta 2 source changes may have altered individual dispositions; this section does not assert that every item remains open or has been fixed. Re-audit each item against current source and tests before changing its status.
 
 | ID | Severity | Summary |
 |---|---|---|
