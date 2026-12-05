@@ -1,6 +1,6 @@
 name: warden-ci
 
-# WARDEN public Alpha CI.
+# WARDEN public Beta 2 CI.
 #
 # This workflow is UNPRIVILEGED. It never loads BPF, attaches LSM/cgroup
 # programs, exercises kill responders, or contacts SENTINEL. The privileged
@@ -48,7 +48,7 @@ jobs:
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
         with:
-          shared-key: warden-alpha1
+          shared-key: warden-beta2
 
       - name: Fetch locked dependencies
         run: cargo fetch --locked
