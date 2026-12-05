@@ -1,0 +1,97 @@
+name: Nightly Aggressive Fuzzing
+
+# Runs structure-aware, sanitizer-instrumented fuzzing (LLVM libFuzzer + ASan)
+# against WARDEN's untrusted-input parsers on a nightly schedule, on fuzz/
+# changes, or on manual workflow_dispatch. Any crash or sanitizer finding
+# uploads the reproducing artifact for triage.
+
+on:
+  schedule:
+    - cron: "0 2 * * *"
+  pull_request:
+    paths:
+      - "fuzz/**"
+      - "src/cloud_sync.rs"
+      - "src/dpi_meta.rs"
+      - "src/events.rs"
+      - "src/rule_engine.rs"
+      - ".github/workflows/nightly-fuzz.yml"
+  workflow_dispatch:
+    inputs:
+      duration_seconds:
+        description: "Max fuzzing duration per target (seconds)"
+        required: false
+        default: "120"
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  libfuzzer-asan:
+    name: libFuzzer + ASan (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: fuzz_dpi_wire
+            dict: dict/dpi_wire.dict
+          - target: fuzz_events_decode
+            dict: ""
+          - target: fuzz_rule_engine
+            dict: dict/text_parsers.dict
+          - target: fuzz_cloud_sync
+            dict: dict/text_parsers.dict
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Install nightly Rust toolchain (for sanitizer/libFuzzer)
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # pinned
+        with:
+          toolchain: nightly
+
+      - name: Cache fuzz cargo artifacts
+        uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
+        with:
+          workspaces: "fuzz"
+          shared-key: warden-fuzz-nightly
+
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz --locked
+
+      - name: Run structure-aware fuzzer with AddressSanitizer
+        env:
+          TARGET: ${{ matrix.target }}
+          DICT_PATH: ${{ matrix.dict }}
+          DURATION: ${{ github.event.inputs.duration_seconds || (github.event_name == 'pull_request' && '30') || '180' }}
+        run: |
+          set -euo pipefail
+          mkdir -p "fuzz/corpus/${TARGET}"
+          dict_args=()
+          if [ -n "$DICT_PATH" ] && [ -f "fuzz/${DICT_PATH}" ]; then
+            dict_args+=("-dict=fuzz/${DICT_PATH}")
+          fi
+          cargo +nightly fuzz run "$TARGET" "fuzz/corpus/${TARGET}" -- \
+            -max_total_time="$DURATION" \
+            -rss_limit_mb=2048 \
+            -timeout=10 \
+            "${dict_args[@]}"
+
+      - name: Upload crash artifacts on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b54f10f62b505a8602c74789b # v4
+        with:
+          name: fuzz-crash-${{ matrix.target }}
+          path: fuzz/artifacts/${{ matrix.target }}/
+          if-no-files-found: ignore

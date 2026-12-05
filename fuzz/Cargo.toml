@@ -1,0 +1,36 @@
+[package]
+name = "warden-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+arbitrary = { version = "1", features = ["derive"] }
+libfuzzer-sys = "0.4"
+serde_json = "1"
+warden = { path = ".." }
+
+[[bin]]
+name = "fuzz_dpi_wire"
+path = "fuzz_targets/fuzz_dpi_wire.rs"
+doc = false
+
+[[bin]]
+name = "fuzz_events_decode"
+path = "fuzz_targets/fuzz_events_decode.rs"
+doc = false
+
+[[bin]]
+name = "fuzz_rule_engine"
+path = "fuzz_targets/fuzz_rule_engine.rs"
+doc = false
+
+[[bin]]
+name = "fuzz_cloud_sync"
+path = "fuzz_targets/fuzz_cloud_sync.rs"
+doc = false

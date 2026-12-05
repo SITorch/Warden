@@ -1,0 +1,14 @@
+# TLS Record + ClientHello tokens
+tls_handshake="\x16\x03\x01"
+tls12_ch="\x16\x03\x03\x00\x20\x01\x00\x00\x1c\x03\x03"
+sni_ext="\x00\x00"
+alpn_ext="\x00\x10"
+# DNS header & compression pointer
+dns_std_q="\x12\x34\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00"
+dns_ptr="\xc0\x0c"
+# Suspicious TLD / domain fragments
+".onion"
+".top"
+".xyz"
+"curl "
+"https://"

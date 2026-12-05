@@ -98,6 +98,12 @@ impl TaintTracker {
         self.entries.len()
     }
 
+    /// Returns true if no tainted PIDs are currently tracked.
+    #[allow(dead_code)]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
     /// Evict expired taint entries and enforce `MAX_TAINTED_PIDS`.
     fn gc(&mut self, now_ns: u64) {
         self.entries
