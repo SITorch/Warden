@@ -139,19 +139,19 @@ def main() -> int:
     limitations = read_text("docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md")
     if object_sha and object_sha not in limitations:
         errors.append("authoritative Beta 2 limitations must identify the current BPF object")
-    if "NOT_RUN on current Beta 2 object" not in limitations:
+    if not re.search(r"`NOT_RUN` on current Beta 2 object", limitations):
         errors.append("authoritative Beta 2 limitations must keep current-object privileged qualification explicit")
     if "must not be carried forward as qualification of the current Beta 2 object" not in read_text("docs/release/WARDEN_FINAL_PRODUCTION_QUALIFICATION.md"):
         errors.append("FINAL-02 qualification record must distinguish historical VM evidence from Beta 2")
     runbook = read_text("docs/release/WARDEN_PUBLIC_LIVE_RUNBOOK.md")
-    if "Public Beta 2" not in runbook or "current object" not in runbook:
+    if "Public Beta 2" not in runbook or not re.search(r"current\\s+object", runbook):
         errors.append("public live runbook must state the Beta 2/current-object qualification boundary")
     security = read_text("SECURITY.md")
     if "docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md" not in security:
         errors.append("SECURITY.md must point to the current authoritative limitations")
     if "docs/release/WARDEN_KNOWN_LIMITATIONS.md" in security:
         errors.append("SECURITY.md still points to the historical PRQ-01 limitations snapshot")
-    if "Warden Cloud is a separate proprietary product" not in readme:
+    if not re.search(r"WARDEN Cloud is a separate proprietary product", readme, re.IGNORECASE):
         errors.append("README.md must distinguish the public Agent from proprietary WARDEN Cloud")
 
     if errors:
