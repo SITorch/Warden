@@ -1,10 +1,10 @@
-# WARDEN — FINAL-02 Authoritative Known Limitations
+# WARDEN — Beta 2 Authoritative Known Limitations
 
-This is the consolidated limitation record for the FINAL-02 candidate. It does
-not reopen M16. New VM evidence promoted only the specific cases it exercised;
-all other `NOT_RUN`, `BLOCKED` and `UNKNOWN` gates remain unchanged. All
-statements here are permitted for public Alpha documentation; anything not
-listed here must not be claimed.
+This is the consolidated public limitation record for WARDEN `v0.1.0-beta.2`.
+It preserves the narrow proof boundaries from the FINAL-02 qualification work;
+subsequent source and CI changes do not promote an untested kernel, enforcement
+path, or integration to `PASS`. Only explicitly evidenced cases may be claimed.
+Historical Alpha/PRQ records remain historical and do not override this Beta 2 status.
 
 ## 1. Mandatory capability limits
 
@@ -31,9 +31,9 @@ listed here must not be claimed.
 | Long-duration soak | `UNKNOWN` | No 24-hour or 48–72-hour test; bounded 60 s historical workload only |
 | Real SENTINEL integration | `BLOCKED` / `NOT_RUN` | No authorized endpoint, tenant, credential, CA, egress permission or test-data permission; none invented |
 | Clean-host install/service/reload/deadman | `NOT_RUN` | Installer CLI tests and historical reports only |
-| Hosted CI | `NOT_RUN` | Local replay only; no authorized staging repository/runner |
-| `cargo deny` policy gate | `NOT_RUN` | Tool unavailable locally |
-| Private vulnerability reporting channel | `BLOCKED` | External maintainer action |
+| Hosted CI on public `main` | `PASS` (latest observed push `7314184`, 2026-12-05) | Four workflow runs completed successfully; hosted CI is unprivileged and does not prove live kernel enforcement or privileged qualification |
+| `cargo deny` policy gate | `PASS` (hosted Release Security/warden-ci workflows at `7314184`) | Hosted workflow success covers the configured license/bans gate; it does not resolve the separately documented native-library `NOASSERTION` inventory/legal review |
+| GitHub Private Vulnerability Reporting enabled | `PASS` (API-verified 2026-12-02) | Enablement is verified; maintainer notification monitoring and one harmless end-to-end report remain `NOT_TESTED` and are release gates |
 
 ## 3. Documented hardening items still open
 
