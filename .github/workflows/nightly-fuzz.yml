@@ -120,7 +120,7 @@ jobs:
       - name: Install native build tools for AFL++
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential clang llvm
+          sudo apt-get install -y --no-install-recommends build-essential clang llvm llvm-dev lld
 
       - name: Cache AFL cargo artifacts
         uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2

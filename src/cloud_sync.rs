@@ -406,7 +406,12 @@ pub fn parse_rfc3339_unix(ts: &str) -> Option<i64> {
     let hour: i64 = tparts.next()?.parse().ok()?;
     let min: i64 = tparts.next()?.parse().ok()?;
     let sec: i64 = tparts.next()?.parse().ok()?;
-    if tparts.next().is_some() || !(0..=9999).contains(&year) || !(0..=23).contains(&hour) || !(0..=59).contains(&min) || !(0..=60).contains(&sec) {
+    if tparts.next().is_some()
+        || !(0..=9999).contains(&year)
+        || !(0..=23).contains(&hour)
+        || !(0..=59).contains(&min)
+        || !(0..=60).contains(&sec)
+    {
         return None;
     }
 
