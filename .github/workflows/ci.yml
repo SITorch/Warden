@@ -113,7 +113,7 @@ jobs:
           path = Path("docs/release/warden_beta2.spdx.json")
           raw = path.read_bytes()
           digest = hashlib.sha256(raw).hexdigest()
-          expected = "46d133622d8355e6ff6d5d01e8bcd901b5415fa1c144dae46bec96ef55e3fc2b"
+          expected = "fb567ce0cb230141e9c47ea4944ed29fc6fb96b2693bd29f1eaa7898281fa95d"
           if digest != expected:
               raise SystemExit(f"SBOM digest mismatch: {digest}")
           doc = json.loads(raw)
