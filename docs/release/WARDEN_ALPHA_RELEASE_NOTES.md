@@ -94,10 +94,11 @@ disposable VMs with verified recovery. `77` is `SKIP`, never a pass.
 - Public release: source published on `main` (`f5f4af2`); no tag or Release
   exists.
 - Production: `NOT QUALIFIED`.
-- Representative armed VM proofs exist for one Debian 13 kernel (one
-  pre-opened-fd LSM case, armed egress TCP4/UDP4/TCP6 denial with a non-match
-  control, and one kill-takedown case). Full enforcement matrices are
-  `PARTIAL` / `NOT_RUN`.
+- Narrow armed VM proofs exist in the historical FINAL-02 record for one
+  Debian 13 kernel and a prior BPF object (pre-opened-fd LSM, selected egress
+  TCP4/UDP4/TCP6 cases, and one kill-takedown case). The Beta 2 BPF object was
+  rebuilt afterward; those proofs do **not** qualify the current object. Current-
+  object privileged requalification is `NOT_RUN`; full matrices remain open.
 - Real SENTINEL/cloud delivery is not qualified. The cloud uplink in this
   candidate is new and observe-only by default.
 - Additional kernels, distributions, and long-duration soak are `UNKNOWN`.
