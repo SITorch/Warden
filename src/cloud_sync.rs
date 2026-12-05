@@ -392,7 +392,7 @@ pub fn parse_rfc3339_unix(ts: &str) -> Option<i64> {
             let (oh, om) = tz[1..].split_once(':')?;
             let h: i64 = oh.parse().ok()?;
             let m: i64 = om.parse().ok()?;
-            if h > 23 || m > 59 {
+            if !(0..=23).contains(&h) || !(0..=59).contains(&m) {
                 return None;
             }
             (hms, sign * (h * 3600 + m * 60))
@@ -406,7 +406,7 @@ pub fn parse_rfc3339_unix(ts: &str) -> Option<i64> {
     let hour: i64 = tparts.next()?.parse().ok()?;
     let min: i64 = tparts.next()?.parse().ok()?;
     let sec: i64 = tparts.next()?.parse().ok()?;
-    if tparts.next().is_some() || !(0..=9999).contains(&year) || hour > 23 || min > 59 || sec > 60 {
+    if tparts.next().is_some() || !(0..=9999).contains(&year) || !(0..=23).contains(&hour) || !(0..=59).contains(&min) || !(0..=60).contains(&sec) {
         return None;
     }
 
