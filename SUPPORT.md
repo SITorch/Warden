@@ -35,14 +35,14 @@ response-time commitment is claimed by this candidate.
 
 - Building the shipped source and running the documented local checks.
 - Configuration validation and the read-only self-test.
-- Unprivileged test behaviour and documented Alpha limitations.
+- Unprivileged test behaviour and documented Beta limitations.
 - Clarifying the difference between compile-time support, runtime detection,
   successful BPF verification/attachment, observed events, and enforcement.
 
 ## What is not in scope
 
 - Production deployment design, tuning, or incident response.
-- Live SENTINEL integration; it is `BLOCKED / NOT_RUN` in this Alpha.
+- Live SENTINEL integration; it is `BLOCKED / NOT_RUN` in this Beta candidate.
 - Multi-kernel compatibility certification or long-duration soak qualification.
 - Privileged testing on a shared, production, or sole SSH-accessible host.
 - Third-party kernel, OpenSSL, systemd, or distribution issues.

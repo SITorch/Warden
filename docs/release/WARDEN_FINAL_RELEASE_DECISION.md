@@ -1,3 +1,13 @@
+## Current Beta 2 source addendum — 2026-12-06
+
+- PR #39 (Beta 2 version metadata and integrity gates) was merged into `main` as `73141842980bb753fcb47bb83126229890e24781`.
+- The latest observed `main` push at that commit completed four workflow runs successfully: `warden-ci`, Release Security Gate, CodeQL, and Workflow and shell static analysis. This is hosted CI evidence, not privileged kernel qualification.
+- The Beta 2 BPF object was rebuilt after FINAL-02; current object SHA-256 is `8f164e0df66342cf812067c3ca78c1292b79c8b90d30f316f968588066a62522`. FINAL-02 VM `PASS` results remain historical and do not qualify this object. Current-object privileged requalification is `NOT_RUN`.
+- PVR remains API-verified enabled; notification receipt and one harmless end-to-end report remain `NOT_TESTED`. Do not treat hosted CI as satisfying those external reporting checks.
+- Production qualification remains `NOT QUALIFIED` / `BLOCKED`.
+
+---
+
 # Current publication-status addendum — 2026-12-02
 
 This addendum supersedes only the historical publication-state statements below; it does not rewrite the decision that was made on 2026-11-24.

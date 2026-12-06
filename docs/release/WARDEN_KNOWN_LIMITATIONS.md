@@ -1,12 +1,13 @@
-# WARDEN — Known Limitations (Public Alpha)
+# WARDEN — Historical Known Limitations (PRQ-01 / Alpha-era)
 
-This is the honest list of things WARDEN does **not** do, has **not** proved, or
-cannot see. It is authoritative for public Alpha claims: if a README, a doc, or
-a CI line implies otherwise, this list wins.
+This is a preserved PRQ-01 / Alpha-era snapshot of limitations and proof gaps.
+It is retained for historical traceability and is **not authoritative for the
+current Beta 2 candidate**. For current public claims, use
+`WARDEN_FINAL_KNOWN_LIMITATIONS.md`.
 
 Statuses use the mission vocabulary. `SKIP` is never a pass. This is the
-historical PRQ-01 list; `WARDEN_FINAL_KNOWN_LIMITATIONS.md` is authoritative for
-FINAL-02 and records the later, narrowly scoped VM evidence.
+historical PRQ-01 list; `WARDEN_FINAL_KNOWN_LIMITATIONS.md` is the current
+public Beta 2 limitations authority and records later, narrowly scoped VM evidence.
 
 ## 1. Enforcement is not qualified
 

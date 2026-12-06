@@ -1,6 +1,6 @@
 name: warden-ci
 
-# WARDEN public Alpha CI.
+# WARDEN public Beta 2 CI.
 #
 # This workflow is UNPRIVILEGED. It never loads BPF, attaches LSM/cgroup
 # programs, exercises kill responders, or contacts SENTINEL. The privileged
@@ -48,7 +48,7 @@ jobs:
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
         with:
-          shared-key: warden-alpha1
+          shared-key: warden-beta2
 
       - name: Fetch locked dependencies
         run: cargo fetch --locked
@@ -110,10 +110,10 @@ jobs:
           import json
           from pathlib import Path
 
-          path = Path("docs/release/warden_alpha1.spdx.json")
+          path = Path("docs/release/warden_beta2.spdx.json")
           raw = path.read_bytes()
           digest = hashlib.sha256(raw).hexdigest()
-          expected = "46d133622d8355e6ff6d5d01e8bcd901b5415fa1c144dae46bec96ef55e3fc2b"
+          expected = "1b586cddaa67452b8add73631a10865e1390ecfa389968641afcd5a5e9d1fc10"
           if digest != expected:
               raise SystemExit(f"SBOM digest mismatch: {digest}")
           doc = json.loads(raw)
@@ -126,7 +126,7 @@ jobs:
           print("SBOM verified: SPDX-2.3, 79 packages, 78 relationships")
           PY
           python3 scripts/check_sbom_identity.py \
-            --sbom docs/release/warden_alpha1.spdx.json \
+            --sbom docs/release/warden_beta2.spdx.json \
             --lock Cargo.lock \
             --artifact SPDXRef-bpf-object=bpf/warden.bpf.o
           python3 -m unittest discover -s scripts/tests -p 'test_sbom_identity.py'
