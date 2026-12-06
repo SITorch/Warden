@@ -27,6 +27,7 @@ UNSAFE_ALLOWLIST = frozenset(
         "src/config_engine.rs",
         "src/detect.rs",
         "src/doctor.rs",
+        "src/dpi_meta.rs",
         "src/egress.rs",
         "src/events.rs",
         "src/guard.rs",
