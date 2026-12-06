@@ -958,6 +958,10 @@ pub struct Event {
     /// of `aux2`. Lets the detector separate a stealth-capable implant (kprobe /
     /// tracepoint / xdp / lsm) from the benign resource filters the init system
     /// loads routinely (cgroup_skb / cgroup_device …). None for every other kind.
+    ///
+    /// The io_uring ring-creation record reuses `BPFLOAD` with
+    /// `filename == "io_uring_create"`; for that record this slot holds the ring
+    /// `flags`, not a program type (see `bpf/warden.h`).
     pub bpf_prog_type: Option<u32>,
     /// BPFLOAD only: the actor's own executable file, named by the kernel inside
     /// the hook (folded out of `cap_old`/`cap_new`). This is the one identity that
@@ -1121,6 +1125,9 @@ impl RawEvent {
         };
         // BPFLOAD carries the program type in aux2 (see warden.h); fold it out so
         // the detector reasons about a named program kind, not a raw wire slot.
+        // The io_uring ring-creation sensor reuses this kind with
+        // filename == "io_uring_create": there aux2 carries the ring `flags` and
+        // aux the sq_entries, so `bpf_prog_type` is a misnomer for that record.
         let bpf_prog_type = if kind == Kind::BpfLoad {
             Some(raw.aux2)
         } else {

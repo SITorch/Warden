@@ -19,7 +19,7 @@ not a kernel qualification, live test result, or production capability claim.
 | Mount | `sb_mount` path | `Mount` event | Source/test verified; not live-qualified |
 | Process lifecycle (`fork`/`exit`) | `tp/sched/sched_process_fork`, `tp/sched/sched_process_exit` | `Fork` / `Exit` lifecycle edges | Source/test verified; not live-qualified |
 | In-memory `mprotect` / anon `mmap(RWX)` | `kprobe/security_file_mprotect`, `kprobe/security_mmap_file` | `Mprotect` (`W^X` / anonymous `PROT_EXEC`) event | Source/test verified; observe-only; not live-qualified |
-| Guarded-file access | six BPF-LSM programs | `Access` event and verdict | Attachment state reported; enforcement unchanged |
+| Guarded-file access | seven BPF-LSM programs | `Access` event and verdict | Attachment state reported; enforcement unchanged |
 
 ## 2. Per-hook attachment state
 

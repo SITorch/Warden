@@ -329,7 +329,7 @@ pub struct Loaded {
     /// guard policy would be a lie, so we drop the handle and `sync_guarded_inodes`
     /// becomes a no-op that says so.
     guarded_inodes: Option<HashMap<MapData, InodeKey, GuardPolicy>>,
-    /// Whether the six BPF-LSM enforcing programs actually attached. False on a
+    /// Whether the seven BPF-LSM enforcing programs actually attached. False on a
     /// kernel without the "bpf" LSM in its active list; the sensor half still runs.
     /// Derived from `lsm_hooks.complete()`; never set independently.
     pub lsm_attached: bool,
@@ -2093,6 +2093,21 @@ impl Loaded {
             prog.attach("module", "module_load")?;
         }
 
+        // 6b. Stage 4 APT sensor — tracepoint io_uring:io_uring_create (best-effort;
+        // kernels built without CONFIG_IO_URING log a warning and continue normally).
+        if let Some(raw_p) = ebpf.program_mut("handle_io_uring_create") {
+            if let Ok(prog) = <&mut TracePoint>::try_from(raw_p) {
+                if let Err(e) = prog
+                    .load()
+                    .and_then(|_| prog.attach("io_uring", "io_uring_create"))
+                {
+                    log::warn!("optional hook tp/io_uring/io_uring_create unavailable: {e}");
+                } else {
+                    log::info!("attached optional APT sensor tp/io_uring/io_uring_create");
+                }
+            }
+        }
+
         // 7. ransomware / tamper tripwires — kprobes on the two destructive-file
         // LSM chokepoints. Both feed one WARDEN_FILE kind, distinguished by op.
         {
@@ -2177,8 +2192,9 @@ impl Loaded {
             }
         }
 
-        // 12. the ENFORCING half — 6 BPF-LSM programs that can return -EPERM to
-        // actually DENY a touch of a guarded inode (the other 12 only observe).
+        // 12. the ENFORCING half — 7 BPF-LSM programs that can return -EPERM to
+        // actually DENY a touch of a guarded inode (every other program only
+        // observes or counts).
         // These attach ONLY when the "bpf" LSM is in the kernel's active list
         // (CONFIG_BPF_LSM=y AND `bpf` present in `lsm=` at boot). On a kernel
         // without it, `Btf::from_sys_fs` or `Lsm::attach` fails — and that must NOT
@@ -3196,7 +3212,7 @@ impl Loaded {
     }
 
     /// Flip the guarded-inode ACCESS sensor's emit gate. This mutes the RECORDS the
-    /// 6 LSM programs emit, NOT whether they deny — muting during an allowlist-
+    /// 7 LSM programs emit, NOT whether they deny — muting during an allowlist-
     /// learning window still lets `set_enforce_arm(true)` block, it just stops the
     /// shadow/deny event stream. Independent of `set_enforce_arm` on purpose.
     pub fn set_access_emit(&mut self, on: bool) -> anyhow::Result<()> {

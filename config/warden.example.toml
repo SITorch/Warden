@@ -321,6 +321,17 @@ suppress_exempt_sources = [
 
 [enforce]
 arm = false
+# A guarded file is keyed on (dev, ino). `authorized_uid` is the ONE uid allowed
+# the denied intents; `allow_root = false` also denies uid 0. An optional
+# `authorized_exe` (absolute path) pins the ONE binary allowed those intents: the
+# kernel compares task->mm->exe_file (dev, ino), so a shell running under the same
+# uid is still denied. Example:
+# [[enforce.guarded_files]]
+# path = "/etc/warden/wallet-signing.key"
+# authorized_uid = 991
+# deny = ["read", "write"]
+# allow_root = false
+# authorized_exe = "/usr/local/bin/wallet-signer"
 guarded_files = []
 
 [egress]

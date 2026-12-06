@@ -763,6 +763,13 @@ arm = false                  # false = SHADOW (log would-deny, allow through) â€
 #                 posture that stops a root intruder reading a wallet key. true =
 #                 uid 0 is also permitted, for files the app legitimately touches
 #                 as root. Leave false for secrets no root process should read.
+# authorized_exe  unset (default) = any process running as authorized_uid passes.
+#                 Set to an absolute binary path to pin the ONE executable allowed:
+#                 the kernel compares task->mm->exe_file (dev, ino) and denies even
+#                 a shell running under authorized_uid unless it is that binary.
+#                 The path must be absolute (relative/empty/"\/" is refused at
+#                 --check); a path that no longer resolves fails closed. Example:
+#                 authorized_exe = "/usr/local/bin/vault"
 #
 # Examples (commented out â€” uncomment and set real uids/paths for your host):
 # [[enforce.guarded_files]]

@@ -61,11 +61,12 @@ fn the_embedded_object_is_byte_for_byte_the_object_on_disk() {
     // the process-lifecycle/in-memory guards, plus fork, exit, mprotect, and the
     // security_mmap_file kprobe. The four cgroup egress programs are compiled in
     // but not attached by default.
-    // Plus Phase 1-3 V3 hooks + lsm/file_mprotect & kprobe/security_move_mount (47 total).
+    // Plus Phase 1-3 V3 hooks + lsm/file_mprotect & kprobe/security_move_mount +
+    // tp/io_uring/io_uring_create (48 total).
     let obj = aya_obj::Object::parse(&disk).expect("parse the on-disk eBPF object");
     assert_eq!(
         obj.programs.len(),
-        47,
-        "the object on disk does not carry the 47 programs the capability matrix documents"
+        48,
+        "the object on disk does not carry the 48 programs the capability matrix documents"
     );
 }

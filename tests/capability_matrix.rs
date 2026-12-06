@@ -4,7 +4,7 @@
 //! The audit's finding (W-R1, "DESIGN capability drift") was that the design
 //! notes described capabilities the build does not have — an in-kernel egress
 //! *block* (`cgroup/connect4|6`) and an in-kernel kill (`bpf_send_signal`) — while
-//! under-describing what it does ship (six `lsm/*` guarded-file programs). Prose
+//! under-describing what it does ship (seven `lsm/*` guarded-file programs). Prose
 //! cannot fail, so the drift survived across revisions: `DESIGN.md` asserted
 //! "egress-block already works" while no such program existed anywhere.
 //!
@@ -22,10 +22,11 @@
 //! shipping artifact and not a copy of it) and freezes the set of eBPF programs
 //! that ship. Then it asserts:
 //!
-//!   1. the shipped program set is exactly the documented ones (thirty-six:
-//!      twenty observational programs including fork/exit/mprotect/mmap, six
-//!      fexit volume counters, six BPF-LSM file-integrity hooks, and four
-//!      optional Phase 7 cgroup egress hooks);
+//!   1. the shipped program set is exactly the documented ones (forty-eight:
+//!      twenty-eight observational programs including fork/exit/mprotect/mmap and
+//!      io_uring ring creation, six fexit volume counters, seven BPF-LSM
+//!      file-integrity hooks, four optional Phase 7 cgroup egress hooks, two
+//!      cgroup_skb taps and optional XDP);
 //!   2. the cgroup egress set is exactly the four Phase 7 programs — neither a
 //!      fifth hook nor a missing v6/sendmsg half may slip in;
 //!   3. every shipped section is named in `README.md`, and the README and DESIGN
@@ -110,13 +111,14 @@ fn program_sections(elf: &[u8]) -> Vec<String> {
     names
 }
 
-/// The thirty-six programs the build ships: twenty observational sensors
+/// The forty-eight programs the build ships: twenty-eight observational sensors
 /// (including `sched_process_fork`, `sched_process_exit`, `security_file_mprotect`,
-/// and `security_mmap_file`), six `fexit` volume counters, six BPF-LSM
-/// file-integrity hooks, and the four Phase 7 cgroup egress programs (OFF by
+/// `security_mmap_file`, `io_uring_create` and the six `set*id` checks), six
+/// `fexit` volume counters, seven BPF-LSM file-integrity hooks, and the four
+/// Phase 7 cgroup egress programs plus the two `cgroup_skb` taps and XDP (OFF by
 /// default — see the next test).
 const SHIPPED: &[&str] = &[
-    // ── twenty observational program rows ───────────────────────────────────
+    // ── twenty-eight observational program rows ─────────────────────────────
     "kprobe/commit_creds",
     "kprobe/__inet_stream_connect",
     "kprobe/inet_accept",
@@ -133,6 +135,7 @@ const SHIPPED: &[&str] = &[
     "kretprobe/__inet_stream_connect",
     "kretprobe/inet_accept",
     "tp/module/module_load",
+    "tp/io_uring/io_uring_create",
     "kprobe/security_file_mprotect",
     "kprobe/security_mmap_file",
     "kprobe/security_task_fix_setuid",

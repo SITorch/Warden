@@ -670,12 +670,15 @@ pub struct NetworkRules {
     pub allow_loopback: bool,
 
     /// Destinations the policy says MUST be denied (same "ip:port"/bare-IP
-    /// spelling as `egress_allow`). These do NOT turn into a firewall rule in
-    /// this build: there is no cgroup connect/sendmsg deny program, so a match
-    /// produces a critical observe-only finding that says traffic was NOT
-    /// blocked. The field exists so a policy can be expressed and reviewed
-    /// before a kernel primitive is added; it can never claim enforcement on
-    /// its own. `policy.rs` pins that guarantee with tests.
+    /// spelling as `egress_allow`). This is an observe-only detection policy: a
+    /// match produces a critical finding that says traffic was NOT blocked by
+    /// this rule. Kernel-level blocking is the separate `[egress]` subsystem
+    /// (four `cgroup/sock_addr` programs plus `cgroup_skb`), which denies only
+    /// when `[egress] enabled = true`, `arm = true`, and its own DENY rule
+    /// matches — it never reads this field. Keeping the two apart lets an
+    /// operator express "must not happen" without silently arming a firewall,
+    /// and no value here can claim enforcement on its own. `policy.rs` pins that
+    /// guarantee with tests.
     #[serde(default)]
     pub deny_destinations: Vec<String>,
 }
@@ -1648,6 +1651,13 @@ pub struct GuardedFile {
     /// is that root is not implicitly trusted with a guarded secret.
     #[serde(default)]
     pub allow_root: bool,
+
+    /// Optional absolute path to the SOLE authorized executable binary allowed
+    /// to access this guarded file (e.g. "/usr/local/bin/vault"). Resolved to
+    /// kernel `(dev, ino)` and enforced inside BPF-LSM via `task->mm->exe_file`,
+    /// blocking compromised shells running under the same `authorized_uid`.
+    #[serde(default)]
+    pub authorized_exe: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -2995,6 +3005,23 @@ impl Config {
                     g.path
                 );
             }
+            if let Some(exe) = &g.authorized_exe {
+                let trimmed = exe.trim();
+                if trimmed.is_empty()
+                    || trimmed != exe
+                    || !trimmed.starts_with('/')
+                    || trimmed == "/"
+                {
+                    anyhow::bail!(
+                        "enforce.guarded_files[{index}] ({}) has authorized_exe = {exe:?}: it must \
+                         be an absolute file path with no surrounding whitespace. It is stat()ed to \
+                         a (dev, ino) key and compared against `task->mm->exe_file`, so a relative \
+                         path, whitespace, an empty string or '/' can never name the one binary the \
+                         policy permits (and would fail closed at runtime instead of at --check).",
+                        g.path
+                    );
+                }
+            }
         }
 
         // Credential telemetry is report-only, but a misspelled capability name
@@ -3935,6 +3962,40 @@ authorized_uid = 0
 path = "/var/log/warden/audit.log"
 authorized_uid = 0
 allow_root = true
+"#;
+        let cfg: Config = toml::from_str(toml).unwrap();
+        assert!(cfg.validate().is_ok());
+    }
+
+    #[test]
+    fn a_guarded_file_with_a_non_absolute_authorized_exe_is_refused() {
+        // authorized_exe is stat()ed to a (dev, ino) key and compared against
+        // task->mm->exe_file. '/' or a relative path can never name a binary, and
+        // an empty string would fail closed silently at runtime; reject at --check.
+        for bad in ["", "/", "usr/local/bin/vault", " vault"] {
+            let toml = format!(
+                "[[enforce.guarded_files]]\npath = \"/etc/warden/wallet.key\"\n\
+                 authorized_uid = 1000\nauthorized_exe = {bad:?}\n"
+            );
+            let cfg: Config = toml::from_str(&toml).unwrap();
+            let err = cfg
+                .validate()
+                .expect_err("a non-absolute authorized_exe must be refused")
+                .to_string();
+            assert!(
+                err.contains("authorized_exe") && err.contains("absolute"),
+                "error explains the requirement for {bad:?}: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_guarded_file_with_an_absolute_authorized_exe_is_accepted() {
+        let toml = r#"
+[[enforce.guarded_files]]
+path = "/etc/warden/wallet.key"
+authorized_uid = 1000
+authorized_exe = "/usr/local/bin/vault"
 "#;
         let cfg: Config = toml::from_str(toml).unwrap();
         assert!(cfg.validate().is_ok());
@@ -4928,6 +4989,7 @@ deny = ["read", "write", "exec"]
                 authorized_uid: a.u32_below(70000),
                 deny: words.clone(),
                 allow_root: a.boolean(),
+                authorized_exe: None,
             };
             let mask = g.deny_mask();
             assert_eq!(
@@ -4949,6 +5011,7 @@ deny = ["read", "write", "exec"]
                     authorized_uid: 0,
                     deny: vec![word.clone()],
                     allow_root: false,
+                    authorized_exe: None,
                 };
                 let bit = solo.deny_mask();
                 assert_eq!(

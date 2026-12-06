@@ -4,6 +4,8 @@
 //!
 //! Pure `std` + `serde` — zero new Cargo dependencies, zero `unsafe`.
 
+use std::collections::HashMap;
+
 use serde::Serialize;
 
 use crate::detect::{ProcessInfo, Severity};
@@ -233,8 +235,258 @@ pub fn analyze_cloud_ai_file_access(
     None
 }
 
+/// Detect direct network connections to Cloud Instance Metadata Services (IMDS)
+/// at the kernel socket layer (`169.254.169.254`, `100.100.100.200`, `fd00:ec2::254`),
+/// completely independent of `cmdline` so shell-less Python/Node/Go/AI agents
+/// cannot evade detection.
+pub fn analyze_cloud_imds_connect(
+    dest: &str,
+    proc: &ProcessInfo,
+    ancestors: &[AncestorHop],
+) -> Option<ModernThreatSignal> {
+    let trimmed = dest.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let ip_part = if let Some(rest) = trimmed.strip_prefix('[') {
+        rest.split(']').next().unwrap_or("")
+    } else if trimmed.matches(':').count() == 1 {
+        trimmed.split(':').next().unwrap_or("")
+    } else {
+        trimmed
+    };
+    let ip_l = ip_part.to_ascii_lowercase();
+    let is_imds = ip_l == "169.254.169.254" || ip_l == "100.100.100.200" || ip_l == "fd00:ec2::254";
+    if !is_imds {
+        return None;
+    }
+
+    let comm_l = proc.comm.to_ascii_lowercase();
+    let exe_l = proc.exe.as_deref().unwrap_or("").to_ascii_lowercase();
+    let is_ai_or_pkg = AI_AGENT_RUNTIMES
+        .iter()
+        .any(|rt| comm_l.contains(rt) || exe_l.contains(rt))
+        || PACKAGE_MANAGERS.iter().any(|pm| comm_l == *pm)
+        || ancestors.iter().any(|h| {
+            let hc = h.comm.to_ascii_lowercase();
+            let he = h.exe.as_deref().unwrap_or("").to_ascii_lowercase();
+            AI_AGENT_RUNTIMES
+                .iter()
+                .any(|rt| hc.contains(rt) || he.contains(rt))
+                || PACKAGE_MANAGERS.iter().any(|pm| hc == *pm)
+        });
+
+    if is_ai_or_pkg {
+        Some(ModernThreatSignal {
+            id: "ai_or_pkg_imds_network_access",
+            category: "ai_agent_security",
+            mitre_technique: "T1552.005",
+            severity: Severity::Critical,
+            risk_points: 94,
+            summary: "AI/LLM runtime or package manager initiated direct socket connection to Cloud IMDS metadata IP",
+        })
+    } else {
+        Some(ModernThreatSignal {
+            id: "direct_cloud_imds_connect",
+            category: "cloud_native",
+            mitre_technique: "T1552.005",
+            severity: Severity::High,
+            risk_points: 84,
+            summary: "process initiated direct socket connection to Cloud IMDS metadata endpoint",
+        })
+    }
+}
+
+/// Bounded sliding-window detector for machine-speed autonomous AI / MCP
+/// reconnaissance bursts: tracks distinct discovery domains per `(uid, anchor_pid)`
+/// over 30 seconds and alerts when >= 3 distinct domains are probed rapidly.
+const MAX_RECON_ACTORS: usize = 1024;
+const RECON_WINDOW_NS: u64 = 30 * 1_000_000_000;
+const RECON_COOLDOWN_NS: u64 = 60 * 1_000_000_000;
+
+const RECON_BIT_IDENTITY: u8 = 1 << 0; // id, whoami, sudo -l, /etc/passwd
+const RECON_BIT_NETWORK: u8 = 1 << 1; // ip addr, ss, netstat, ifconfig, /proc/net
+const RECON_BIT_PROCESS: u8 = 1 << 2; // ps, env, printenv, uname
+const RECON_BIT_CLOUD: u8 = 1 << 3; // kubectl, docker, crictl, aws, gcloud
+const RECON_BIT_SECRETS: u8 = 1 << 4; // find/ls targeting .key/.pem/.env/.tfstate/.ssh
+
+#[derive(Debug, Default, Clone)]
+struct ReconWindow {
+    window_start_ns: u64,
+    last_seen_ns: u64,
+    last_alert_ns: u64,
+    domain_mask: u8,
+}
+
+#[derive(Debug, Default)]
+pub struct ReconBurstTracker {
+    actors: HashMap<(u32, u32), ReconWindow>,
+}
+
+impl ReconBurstTracker {
+    pub fn new() -> Self {
+        Self {
+            actors: HashMap::new(),
+        }
+    }
+
+    pub fn observe_exec(
+        &mut self,
+        proc: &ProcessInfo,
+        ancestors: &[AncestorHop],
+        ts_ns: u64,
+    ) -> Option<ModernThreatSignal> {
+        let bit = classify_recon_domain(proc);
+        if bit == 0 {
+            return None;
+        }
+        let anchor_pid = ancestors.last().map(|a| a.pid).unwrap_or(proc.ppid);
+        let key = (proc.uid, anchor_pid);
+
+        if !self.actors.contains_key(&key) && self.actors.len() >= MAX_RECON_ACTORS {
+            self.actors
+                .retain(|_, w| ts_ns.saturating_sub(w.last_seen_ns) <= RECON_WINDOW_NS * 2);
+            if self.actors.len() >= MAX_RECON_ACTORS {
+                if let Some(oldest) = self
+                    .actors
+                    .iter()
+                    .min_by_key(|(_, w)| w.last_seen_ns)
+                    .map(|(k, _)| *k)
+                {
+                    self.actors.remove(&oldest);
+                }
+            }
+        }
+
+        let w = self.actors.entry(key).or_insert_with(|| ReconWindow {
+            window_start_ns: ts_ns,
+            last_seen_ns: ts_ns,
+            last_alert_ns: 0,
+            domain_mask: 0,
+        });
+        if ts_ns.saturating_sub(w.window_start_ns) > RECON_WINDOW_NS {
+            w.window_start_ns = ts_ns;
+            w.domain_mask = 0;
+        }
+        w.last_seen_ns = w.last_seen_ns.max(ts_ns);
+        w.domain_mask |= bit;
+
+        if w.domain_mask.count_ones() >= 3
+            && (w.last_alert_ns == 0 || ts_ns.saturating_sub(w.last_alert_ns) >= RECON_COOLDOWN_NS)
+        {
+            w.last_alert_ns = ts_ns;
+            w.domain_mask = 0;
+            return Some(ModernThreatSignal {
+                id: "autonomous_recon_killchain_burst",
+                category: "ai_agent_security",
+                mitre_technique: "T1082,T1016,T1087",
+                severity: Severity::High,
+                risk_points: 88,
+                summary: "machine-speed multi-domain reconnaissance burst (>=3 discovery categories in 30s)",
+            });
+        }
+        None
+    }
+}
+
+fn classify_recon_domain(proc: &ProcessInfo) -> u8 {
+    let comm = proc.comm.to_ascii_lowercase();
+    let cmd = proc.cmdline.as_deref().unwrap_or("").to_ascii_lowercase();
+    let mut mask = 0u8;
+    if matches!(comm.as_str(), "id" | "whoami" | "groups" | "last")
+        || (comm == "sudo" && cmd.contains("-l"))
+        || cmd.contains("/etc/passwd")
+        || cmd.contains("/etc/shadow")
+    {
+        mask |= RECON_BIT_IDENTITY;
+    }
+    if matches!(comm.as_str(), "ip" | "ss" | "netstat" | "ifconfig" | "arp")
+        || cmd.contains("/proc/net/")
+    {
+        mask |= RECON_BIT_NETWORK;
+    }
+    if matches!(comm.as_str(), "ps" | "env" | "printenv" | "uname") {
+        mask |= RECON_BIT_PROCESS;
+    }
+    if matches!(
+        comm.as_str(),
+        "kubectl" | "docker" | "crictl" | "aws" | "gcloud" | "az"
+    ) {
+        mask |= RECON_BIT_CLOUD;
+    }
+    if (comm == "find" || comm == "ls" || comm == "grep")
+        && (cmd.contains(".key")
+            || cmd.contains(".pem")
+            || cmd.contains(".env")
+            || cmd.contains(".tfstate")
+            || cmd.contains(".ssh"))
+    {
+        mask |= RECON_BIT_SECRETS;
+    }
+    mask
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn detects_autonomous_ai_recon_burst_across_3_domains() {
+        let mut tracker = ReconBurstTracker::new();
+        let ancestors = vec![AncestorHop {
+            pid: 9000,
+            comm: "node".into(),
+            exe: Some("/usr/bin/node".into()),
+        }];
+        let mk = |comm: &str, cmd: &str| ProcessInfo {
+            pid: 9001,
+            ppid: 9000,
+            uid: 1000,
+            comm: comm.into(),
+            exe: None,
+            cmdline: Some(cmd.into()),
+            cgroup: None,
+            starttime: Some(1),
+        };
+        let t0 = 10_000_000_000u64;
+        assert!(tracker
+            .observe_exec(&mk("id", "id"), &ancestors, t0)
+            .is_none());
+        assert!(tracker
+            .observe_exec(&mk("ss", "ss -tulpn"), &ancestors, t0 + 1_000_000_000)
+            .is_none());
+        let hit = tracker
+            .observe_exec(&mk("env", "env"), &ancestors, t0 + 2_000_000_000)
+            .expect("3 distinct recon domains within 2s must alert");
+        assert_eq!(hit.id, "autonomous_recon_killchain_burst");
+        assert_eq!(hit.severity, Severity::High);
+    }
+
+    #[test]
+    fn detects_direct_imds_connect_without_cmdline() {
+        let p = ProcessInfo {
+            pid: 5150,
+            ppid: 1,
+            uid: 1000,
+            comm: "python3".into(),
+            exe: Some("/usr/bin/python3".into()),
+            cmdline: Some("python3 app.py".into()),
+            cgroup: None,
+            starttime: Some(1),
+        };
+        let ai_ancestor = vec![AncestorHop {
+            pid: 5100,
+            comm: "mcp-server".into(),
+            exe: Some("/usr/local/bin/mcp-server".into()),
+        }];
+        let sig = analyze_cloud_imds_connect("169.254.169.254:80", &p, &ai_ancestor)
+            .expect("should detect direct IMDS connect");
+        assert_eq!(sig.id, "ai_or_pkg_imds_network_access");
+        assert_eq!(sig.severity, Severity::Critical);
+
+        let sig_v6 = analyze_cloud_imds_connect("[fd00:ec2::254]:80", &p, &[])
+            .expect("should detect IPv6 IMDS connect");
+        assert_eq!(sig_v6.id, "direct_cloud_imds_connect");
+    }
+
     use super::*;
 
     fn mk_proc(comm: &str, cmdline: &str) -> ProcessInfo {

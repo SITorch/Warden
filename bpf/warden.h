@@ -286,10 +286,13 @@ struct warden_guard_policy {
 	__u32 deny_intents;   /* WARDEN_INTENT_* bits an unauthorised actor is refused */
 	__u32 flags;          /* WARDEN_GUARD_* option bits */
 	__u32 observe_intents;/* WARDEN_INTENT_* bits that emit metadata-only OBSERVED records */
+	__u64 authorized_exe_dev; /* kernel s_dev of sole authorized binary when WARDEN_GUARD_REQUIRE_EXE is set */
+	__u64 authorized_exe_ino; /* kernel i_ino of sole authorized binary when WARDEN_GUARD_REQUIRE_EXE is set */
 };
 
 /* warden_guard_policy.flags bits. */
-#define WARDEN_GUARD_ALLOW_ROOT 0x1u /* uid 0 is also allowed (for files the app runs as root must touch) */
+#define WARDEN_GUARD_ALLOW_ROOT  0x1u /* uid 0 is also allowed (for files the app runs as root must touch) */
+#define WARDEN_GUARD_REQUIRE_EXE 0x2u /* require task->mm->exe_file (dev, ino) to match authorized_exe_* (fail-closed) */
 
 /* ── the CONNECT/LISTEN `aux2` packing (append-only; the numbers are ABI) ────
  * The two network kinds used the whole of `aux2` for the address family, which
@@ -468,6 +471,12 @@ enum warden_connect_outcome {
  *                         identity, and the mount-root ambiguity a container's
  *                         dentry introduces would make the string less trustworthy
  *                         than the numbers, not more.
+ *                         The io_uring ring-creation sensor REUSES this kind with
+ *                         filename = "io_uring_create" (a sentinel, never a real
+ *                         path): aux = sq_entries, aux2 = io_uring_setup flags
+ *                         (NOT a bpf_prog_type), and cap_old/cap_new still carry
+ *                         the creator's exe inode. Userspace keys on the sentinel
+ *                         before it reads aux2 as a program type.
  *   MOUNT    filename   = mount source / device name (best-effort; for a bind
  *                         mount, the host path being exposed — the escape tell);
  *            aux        = low 32 bits of the mount flags (MS_* — MS_BIND, …)

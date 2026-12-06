@@ -1475,7 +1475,7 @@ fn not_seen(snap: &Snapshot) -> Vec<String> {
     let items: [(&str, String, Verdict); 7] = [
         (
             "attached programs",
-            "Which of the sensor programs and the six `lsm/*` enforcing programs are attached, \
+            "Which of the sensor programs and the seven `lsm/*` enforcing programs are attached, \
              and whether BPF-LSM took at all. `--doctor` says which functions THIS kernel has; \
              only a `bpf()` syscall (`BPF_PROG_GET_NEXT_ID` / `BPF_OBJ_GET_INFO_BY_FD`) says what \
              this agent attached, and that needs CAP_BPF — exactly the privilege this command is \

@@ -261,7 +261,7 @@ report-only (`wants_kill=false`, `process.cmdline=None`).
 | Sensitive-file observation | Implemented, NOT validated live | Operator-named exact paths with `observe_intents`, flags `WARDEN_ACCESS_OBSERVED`/`WARDEN_ACCESS_ALLOW_ROOT`, and finding `endpoint:sensitive_file_observed` | Metadata only: no file contents, hashes, protected values, sudo I/O, environment secrets or xattr values; sensitive entries use `deny_intents=0` |
 | Coverage honesty | Implemented, Verified | Telemetry publishes `no_new_privs_observation`, `setid_probe_coverage` and `standalone_mode_change_observation` as `unsupported` | `no_new_privs` has no field in the available BTF; SUID/SGID and file-capability xattr presence are context on a committed transition, not a standalone chmod/setattr sensor |
 
-The embedded object now ships 38 programs and the per-sensor counters have 17
+The embedded object now ships 48 programs and the per-sensor counters have 20
 slots. Neither number is live-attached evidence on this host; structural checks
 validate the object and ABI only. No privileged verifier/attach, controlled
 transition, sensitive-access or soak evidence was collected for this delta.

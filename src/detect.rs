@@ -9,7 +9,10 @@ use crate::anomaly::BehavioralAnomalyEngine;
 use crate::audit_chain::AuditChain;
 use crate::binary_provenance::{BinaryProvenanceEngine, FsVerityStatus};
 use crate::c2::{C2Tracker, ConnectSample};
-use crate::cloud_ai_defense::{analyze_cloud_ai_file_access, analyze_cloud_ai_threat};
+use crate::cloud_ai_defense::{
+    analyze_cloud_ai_file_access, analyze_cloud_ai_threat, analyze_cloud_imds_connect,
+    ReconBurstTracker,
+};
 use crate::config::{Config, ConfigIntegrityObservation};
 use crate::dpi_meta::{
     analyze_certificate_metadata, extract_domains_from_cmdline, parse_dns_message,
@@ -525,6 +528,8 @@ pub struct Detector {
     ransomware: RefCell<RansomwareGuard>,
     audit_chain: RefCell<AuditChain>,
     taint: RefCell<crate::taint::TaintTracker>,
+    last_taint_evictions: std::cell::Cell<u64>,
+    recon_burst: RefCell<ReconBurstTracker>,
     alert_budget: RefCell<AlertBudgetController>,
     #[allow(dead_code)]
     exceptions: RefCell<ExceptionEngine>,
@@ -812,6 +817,8 @@ impl Detector {
             ransomware: RefCell::new(RansomwareGuard::new()),
             audit_chain: RefCell::new(AuditChain::new()),
             taint: RefCell::new(crate::taint::TaintTracker::new()),
+            last_taint_evictions: std::cell::Cell::new(0),
+            recon_burst: RefCell::new(ReconBurstTracker::new()),
             alert_budget: RefCell::new(AlertBudgetController::default()),
             exceptions: RefCell::new(exceptions),
             ioc_engine: RefCell::new(IocEngine::new()),
@@ -2168,6 +2175,10 @@ impl Detector {
                     e.ts_ns,
                 );
             }
+            Kind::Ptrace if e.target_pid > 1 => {
+                let target_st = proc_engine.starttime_of_pid(e.target_pid);
+                tracker.on_ptrace_attach(e.actor_pid, e.target_pid, target_st, &e.comm, e.ts_ns);
+            }
             Kind::ProcFork if e.target_pid > 1 => {
                 let child_st = proc_engine.starttime_of_pid(e.target_pid);
                 tracker.on_fork_anchored(e.actor_pid, actor_st, e.target_pid, child_st, e.ts_ns);
@@ -2193,8 +2204,47 @@ impl Detector {
 
     /// Drain queued taint-exfiltration alerts as enriched, sealed `Finding` records.
     fn drain_taint_exfil(&self) -> Vec<Finding> {
-        let alerts = self.taint.borrow_mut().drain();
-        let mut out = Vec::with_capacity(alerts.len());
+        let (alerts, evictions_now) = {
+            let mut tr = self.taint.borrow_mut();
+            let a = tr.drain();
+            let ev = tr.evictions_total();
+            (a, ev)
+        };
+        let mut out = Vec::with_capacity(alerts.len() + 1);
+        let prev_ev = self.last_taint_evictions.get();
+        if evictions_now > prev_ev {
+            self.last_taint_evictions.set(evictions_now);
+            let delta = evictions_now.saturating_sub(prev_ev);
+            let mut blind = Finding {
+                event_type: FindingType::SelfTamper,
+                severity: Severity::High,
+                summary: format!(
+                    "telemetry blindness: taint table reached MAX_TAINTED_PIDS and evicted {} active entries (total={})",
+                    delta, evictions_now
+                ),
+                source_ts_ns: 0,
+                process: ProcessInfo {
+                    pid: std::process::id(),
+                    ppid: 0,
+                    uid: 0,
+                    comm: "warden".to_string(),
+                    exe: None,
+                    cmdline: None,
+                    cgroup: None,
+                    starttime: None,
+                },
+                target_pid: None,
+                wants_kill: false,
+                detail: serde_json::json!({
+                    "reason": "telemetry_blindness_taint_eviction",
+                    "evictions_delta": delta,
+                    "evictions_total": evictions_now,
+                    "mitre_techniques": "T1562.001",
+                }),
+            };
+            self.seal_and_attach_audit(&mut blind);
+            out.push(blind);
+        }
         for a in alerts {
             let proc = self
                 .process_engine
@@ -2687,7 +2737,11 @@ impl Detector {
         let threat = analyze_exec_behavior(proc, e.filename.as_str());
         let (canon_hops, _) = self.process_engine.borrow().ancestry(proc);
         let active_ancestors = &canon_hops;
-        let cloud_ai = analyze_cloud_ai_threat(proc, active_ancestors);
+        let cloud_ai = analyze_cloud_ai_threat(proc, active_ancestors).or_else(|| {
+            self.recon_burst
+                .borrow_mut()
+                .observe_exec(proc, active_ancestors, e.ts_ns)
+        });
         let recovery_wipe = analyze_recovery_inhibition(proc);
         let custom_rule =
             self.rule_engine
@@ -3376,6 +3430,34 @@ impl Detector {
     fn judge_connect(&self, e: &Event) -> Option<Finding> {
         let rules = &self.cfg.network_rules;
         let proc = self.enrich(e);
+
+        // Stage 2 Hardening: cmdline-independent Cloud IMDS metadata IP guard.
+        // Fires even when app_egress_only is enabled or no shell/curl was spawned.
+        if let Some(d) = e.dest.as_deref() {
+            let (ancestors, _) = self.process_engine.borrow().ancestry(&proc);
+            if let Some(imds) = analyze_cloud_imds_connect(d, &proc, &ancestors) {
+                return Some(Finding {
+                    event_type: FindingType::NetworkConnect,
+                    severity: imds.severity,
+                    summary: format!(
+                        "{} ({}): pid {} ({}) -> {}",
+                        imds.summary, imds.mitre_technique, proc.pid, proc.comm, d
+                    ),
+                    source_ts_ns: e.ts_ns,
+                    process: proc,
+                    target_pid: None,
+                    wants_kill: false,
+                    detail: serde_json::json!({
+                        "reason": imds.id,
+                        "category": imds.category,
+                        "mitre_techniques": imds.mitre_technique,
+                        "risk_score": imds.risk_points,
+                        "dest": d,
+                        "cmdline_independent": true,
+                    }),
+                });
+            }
+        }
 
         // Attribution first: with app_egress_only, a connect that isn't from the
         // app cgroup is someone's shell, not the worker beaconing. If we can't
@@ -4699,7 +4781,89 @@ impl Detector {
     /// host-global event. A conviction is a finding at the configured severity
     /// (default Critical), report-only — the program is already installed and killing
     /// the loader doesn't detach it.
+    ///
+    /// The same wire kind also carries the `tp/io_uring/io_uring_create` sensor: the
+    /// kernel stamps `filename = "io_uring_create"`, `aux = sq_entries` and
+    /// `aux2 = ring flags` (not a `bpf_prog_type`). That path gets its own verdict
+    /// before the BPF gates below, and it likewise trusts only a verified installed
+    /// executable, never the spoofable comm.
     fn judge_bpf(&self, e: &Event) -> Option<Finding> {
+        if e.filename == "io_uring_create" {
+            let proc = self.enrich(e);
+            // The comm is chosen by the process itself (prctl(PR_SET_NAME)), so a
+            // bare name allowlist is one rename away from silent: an attacker can
+            // call their ring-builder "postgres". Exempt only when the kernel-read
+            // executable is a known io_uring runtime AND its path is under a
+            // standard system/runtime install directory AND it is not a
+            // deleted/staging image. The directory test is a path prefix, not an
+            // ownership check: an operator who stages binaries in a trusted prefix
+            // must add it to `exec_rules.untrusted_exe_prefixes`. An unreadable or
+            // unexpected exe is reported — the same fail-toward-surfacing stance
+            // judge_mprotect takes for its JIT allowlist.
+            let benign_iouring = proc.exe.as_deref().is_some_and(|exe| {
+                if exe.ends_with(" (deleted)") {
+                    return false;
+                }
+                // A configured staging prefix wins over the location check below:
+                // a staging tree can sit under an otherwise standard prefix.
+                if self
+                    .cfg
+                    .exec_rules
+                    .untrusted_exe_prefixes
+                    .iter()
+                    .any(|dir| under_dir(exe, dir))
+                {
+                    return false;
+                }
+                let in_trusted_dir = exe.starts_with("/usr/bin/")
+                    || exe.starts_with("/usr/sbin/")
+                    || exe.starts_with("/usr/lib/")
+                    || exe.starts_with("/usr/libexec/")
+                    || exe.starts_with("/usr/local/")
+                    || exe.starts_with("/bin/")
+                    || exe.starts_with("/sbin/")
+                    || exe.starts_with("/opt/")
+                    || exe.starts_with("/snap/");
+                if !in_trusted_dir {
+                    return false;
+                }
+                let base = basename(exe).to_ascii_lowercase();
+                matches!(
+                    base.as_str(),
+                    "postgres"
+                        | "mysqld"
+                        | "mariadbd"
+                        | "mongod"
+                        | "nginx"
+                        | "envoy"
+                        | "haproxy"
+                        | "systemd"
+                ) || base.starts_with("qemu-system")
+                    || base.starts_with("rocksdb")
+            });
+            if benign_iouring {
+                return None;
+            }
+            return Some(Finding {
+                event_type: FindingType::BpfLoad,
+                severity: Severity::High,
+                summary: format!(
+                    "unexpected io_uring ring creation (T1014/T1106): pid {} ({}) sq_entries={} flags={:#x}",
+                    proc.pid, proc.comm, e.aux, e.bpf_prog_type.unwrap_or(0)
+                ),
+                source_ts_ns: e.ts_ns,
+                process: proc,
+                target_pid: None,
+                wants_kill: false,
+                detail: serde_json::json!({
+                    "reason": "io_uring_evasion_ring_create",
+                    "mitre_techniques": "T1014,T1106",
+                    "risk_score": 86,
+                    "sq_entries": e.aux,
+                    "io_uring_flags": e.bpf_prog_type.unwrap_or(0),
+                }),
+            });
+        }
         let rules = &self.cfg.bpf_rules;
 
         // Type gate first — the discriminator that separates a rootkit hook from
@@ -7435,6 +7599,98 @@ mod tests {
         // and W2K-29's new term leaves the name in charge.
         let det = Detector::new(Config::safe_default());
         assert!(det.judge(&bpf_event_from("warden", 2, DEAD_PID)).is_none());
+    }
+
+    // ---- io_uring ring creation (reuses the BPFLOAD wire kind) -----------------
+
+    /// The kernel submits io_uring ring creations as a BPFLOAD with the
+    /// `filename` sentinel and the ring shape in `aux`/`aux2`.
+    fn io_uring_event(comm: &str) -> Event {
+        Event {
+            kind: Kind::BpfLoad,
+            aux: 256, // sq_entries
+            comm: comm.into(),
+            filename: "io_uring_create".into(),
+            bpf_prog_type: Some(0x2), // ring flags, NOT a bpf_prog_type
+            ..bpf_event(comm)
+        }
+    }
+
+    fn explain_with_exe(exe: Option<&str>) -> Detector {
+        Detector::for_explain(
+            Config::safe_default(),
+            FabricatedEvidence {
+                exe: exe.map(Into::into),
+                cmdline: None,
+                cgroup: None,
+            },
+        )
+    }
+
+    #[test]
+    fn io_uring_from_an_installed_runtime_is_silent() {
+        // postgres is a real io_uring user; its installed binary lives under
+        // /usr/lib/postgresql, so the verified-exe allowlist clears it.
+        let det = explain_with_exe(Some("/usr/lib/postgresql/16/bin/postgres"));
+        assert!(det.judge(&io_uring_event("postgres")).is_none());
+    }
+
+    #[test]
+    fn io_uring_with_a_borrowed_comm_is_still_reported() {
+        // The comm is attacker-chosen: calling the ring builder "postgres" from
+        // a staging path must not reproduce the pre-hardening silent evasion.
+        // The generic rootkit layer escalates an ephemeral exe to Critical.
+        let det = explain_with_exe(Some("/tmp/.cache/postgres"));
+        let f = det
+            .judge(&io_uring_event("postgres"))
+            .expect("an io_uring ring from a staging path is a finding");
+        assert!(matches!(f.event_type, FindingType::BpfLoad));
+        assert_eq!(f.severity, Severity::Critical);
+        assert_eq!(f.detail["reason"], "io_uring_evasion_ring_create");
+        assert_eq!(f.detail["sq_entries"], 256);
+        assert!(!f.wants_kill);
+    }
+
+    #[test]
+    fn io_uring_from_an_installed_but_unlisted_binary_is_high() {
+        // A real binary under a standard system prefix that is not a known io_uring
+        // runtime is still unexpected, but it is not the ephemeral-implant case.
+        let det = explain_with_exe(Some("/usr/bin/some-new-tool"));
+        let f = det
+            .judge(&io_uring_event("some-new-tool"))
+            .expect("an unlisted installed runtime is a finding");
+        assert_eq!(f.severity, Severity::High);
+        assert_eq!(f.detail["reason"], "io_uring_evasion_ring_create");
+    }
+
+    #[test]
+    fn io_uring_with_unreadable_or_deleted_exe_is_reported() {
+        // No exe and a deleted exe both fail the verification, so they surface
+        // rather than inherit the allowlist from the comm.
+        for exe in [None, Some("/usr/bin/postgres (deleted)")] {
+            let det = explain_with_exe(exe);
+            assert!(
+                det.judge(&io_uring_event("postgres")).is_some(),
+                "exe {exe:?} must not be allowlisted"
+            );
+        }
+    }
+
+    #[test]
+    fn io_uring_staging_prefix_overrides_a_trusted_dir() {
+        // An operator-declared untrusted prefix wins even when it sits under a
+        // directory that is otherwise trusted.
+        let mut cfg = Config::safe_default();
+        cfg.exec_rules.untrusted_exe_prefixes = vec!["/opt/staging".into()];
+        let det = Detector::for_explain(
+            cfg,
+            FabricatedEvidence {
+                exe: Some("/opt/staging/postgres".into()),
+                cmdline: None,
+                cgroup: None,
+            },
+        );
+        assert!(det.judge(&io_uring_event("postgres")).is_some());
     }
 
     #[test]

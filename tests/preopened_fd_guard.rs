@@ -64,9 +64,11 @@ struct GuardPolicy {
     authorized_uid: u32,
     deny_intents: u32,
     flags: u32,
-    _pad: u32,
+    observe_intents: u32,
+    authorized_exe_dev: u64,
+    authorized_exe_ino: u64,
 }
-// SAFETY: repr(C), four u32s, no invalid bit patterns.
+// SAFETY: repr(C), four u32s + two u64s, no invalid bit patterns.
 unsafe impl aya::Pod for GuardPolicy {}
 
 /// Mirror of `src/guard.rs::to_kernel_dev`, repeated here because the crate is a
@@ -252,7 +254,9 @@ fn a_preopened_fd_loses_write_access_when_the_guard_is_armed() {
                 authorized_uid: 424_242,
                 deny_intents: DENY_READ_WRITE,
                 flags: 0,
-                _pad: 0,
+                observe_intents: 0,
+                authorized_exe_dev: 0,
+                authorized_exe_ino: 0,
             },
             0,
         )

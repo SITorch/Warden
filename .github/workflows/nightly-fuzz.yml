@@ -54,6 +54,12 @@ jobs:
             dict: dict/text_parsers.dict
           - target: fuzz_net_parsers
             dict: dict/text_parsers.dict
+          - target: fuzz_binary_and_enterprise
+            dict: ""
+          - target: fuzz_config_and_egress
+            dict: dict/text_parsers.dict
+          - target: fuzz_state_machines
+            dict: ""
     steps:
       - name: Checkout source
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -74,6 +80,13 @@ jobs:
 
       - name: Install cargo-fuzz
         run: cargo install cargo-fuzz --locked
+
+      - name: Seed config corpus
+        if: matrix.target == 'fuzz_config_and_egress'
+        run: |
+          mkdir -p fuzz/corpus/fuzz_config_and_egress
+          cp config/warden.toml fuzz/corpus/fuzz_config_and_egress/seed_real_toml
+          cp config/warden.example.toml fuzz/corpus/fuzz_config_and_egress/seed_example_toml
 
       - name: Run structure-aware fuzzer with AddressSanitizer
         env:

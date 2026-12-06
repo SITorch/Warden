@@ -1832,6 +1832,24 @@ static __always_inline int guard_inode(struct inode *inode, __u32 intent, __u32 
 		(uid == pol->authorized_uid && fsuid == pol->authorized_uid) ||
 		(allow_root && uid == 0 && fsuid == 0);
 
+	/* Stage 3 Hardening: binary-inode pinning. Even a compromised shell running
+	 * under authorized_uid (or uid 0 with ALLOW_ROOT) is denied -EPERM unless
+	 * task->mm->exe_file matches the exact authorized binary (dev, ino). */
+	if (authorized_for_deny && (pol->flags & WARDEN_GUARD_REQUIRE_EXE)) {
+		struct file *exe = BPF_CORE_READ(task, mm, exe_file);
+		struct inode *exe_inode = exe ? BPF_CORE_READ(exe, f_inode) : NULL;
+		if (!exe_inode) {
+			authorized_for_deny = false;
+		} else {
+			__u64 exe_dev = (__u64)BPF_CORE_READ(exe_inode, i_sb, s_dev);
+			__u64 exe_ino = (__u64)BPF_CORE_READ(exe_inode, i_ino);
+			if (exe_dev != pol->authorized_exe_dev ||
+			    exe_ino != pol->authorized_exe_ino) {
+				authorized_for_deny = false;
+			}
+		}
+	}
+
 	bool unauthorized_deny = deny_hit && !authorized_for_deny;
 	if (!unauthorized_deny && !observe_hit)
 		return 0;
@@ -3501,4 +3519,34 @@ int warden_xdp_shield(struct xdp_md *ctx)
 
 	xdp_stat_inc(WARDEN_XDP_STAT_PASS_NORMAL);
 	return XDP_PASS;
+}
+
+
+/* ── Stage 4 APT Sensor: io_uring ring creation (`tp/io_uring/io_uring_create`) ──
+ * Modern Linux APTs use io_uring to submit async file/socket operations via
+ * kernel worker threads (iou-wrk-*), bypassing synchronous syscall monitors.
+ * Hooking ring creation (once per io_uring_setup, NOT per I/O) has zero
+ * hot-path overhead while exposing unexpected shells/scripts creating rings. */
+SEC("tp/io_uring/io_uring_create")
+int handle_io_uring_create(struct trace_event_raw_io_uring_create *ctx)
+{
+	if (!sensor_emitting(CFG_BPF_EMIT))
+		return 0;
+
+	struct warden_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
+	if (!e) {
+		count_drop(WARDEN_BPFLOAD);
+		return 0;
+	}
+
+	__builtin_memset(e, 0, sizeof(*e));
+	e->kind = WARDEN_BPFLOAD;
+	fill_actor(e);
+	fill_exe_inode(e);
+	e->aux = (__u32)BPF_CORE_READ(ctx, sq_entries);
+	e->aux2 = (__u32)BPF_CORE_READ(ctx, flags);
+	__builtin_memcpy(e->filename, "io_uring_create", 16);
+	count_submit(WARDEN_BPFLOAD);
+	bpf_ringbuf_submit(e, 0);
+	return 0;
 }

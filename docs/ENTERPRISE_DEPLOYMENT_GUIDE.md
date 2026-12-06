@@ -3,7 +3,7 @@
 This guide summarizes the enterprise hardening additions built into Warden V2 for large fleets (1,000+ Linux nodes), Kubernetes clusters, and high-traffic web tiers.
 
 ## 1. Alert-Storm & SRE Blast-Radius Protection (`src/enterprise_guard.rs`)
-- **Per-Key + Global Token-Bucket Budget (`AlertBudgetController`):** Caps duplicate alerts per `(event_type, reason, pid)` at 8/min and global findings at 300/min on busy hosts so a misconfigured cron or traffic spike cannot saturate SIEM pipelines or disk spools.
+- **Per-Key + Priority-Isolated Global Token-Bucket Budget (`AlertBudgetController`):** Caps duplicate alerts per `(event_type, reason, pid)` at 8/min, and applies the global 300/min cap **separately** to Low/Medium and High/Critical findings, so a noisy low-severity flood can never starve security-critical alerts. The effective ceiling is therefore two independent 300/min windows, not one shared one.
 - **Zero Blindness on Critical Escalations:** The first `Critical` alert for a key and any confirmed `kill_chain` escalation always bypass storm suppression. Collapsed counts are surfaced via `suppressed_prior` when the window rolls over.
 - **Time-Bounded Exceptions (`ExceptionEngine`):** Maintenance/workload allowlists support `expires_epoch_secs` so temporary exceptions fail closed automatically after expiration.
 
