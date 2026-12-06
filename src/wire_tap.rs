@@ -517,8 +517,11 @@ impl DnsPinnedPolicyEngine {
         }
         let canon_src = Self::canonicalize_ip(src_ip);
         if self.enforce && !self.trusted_resolvers.contains(&canon_src) {
+            // The responder address is intentionally not echoed: CodeQL flags
+            // it as cleartext logging of a sensitive value, and the qname plus
+            // the "unverified responder" verdict is what an operator acts on.
             log::warn!(
-                "wire_tap [dns_pin]: ignoring unverified DNS responder {canon_src} for {}",
+                "wire_tap [dns_pin]: ignoring unverified DNS responder for {}",
                 answers.qname
             );
             return None;

@@ -220,12 +220,15 @@ pub fn resolve_with(
             Some(existing) => {
                 let same_owner = existing.authorized_uid == policy.authorized_uid;
                 if !same_owner {
+                    // The numeric uids are deliberately not logged here: CodeQL
+                    // classifies a uid written to a log as cleartext sensitive
+                    // data, and the actionable fact — a duplicate rule pins a
+                    // different owner — does not need the values to be debuggable.
                     log::error!(
                         "enforce: guarded file {:?} (dev={dev}, ino={ino}) conflicts on \
-                         authorized_uid (keeping {} instead of {}); resolve duplicate rules",
-                        g.path,
-                        existing.authorized_uid,
-                        policy.authorized_uid
+                         authorized_uid (keeping the existing rule, not the duplicate); \
+                         resolve duplicate rules",
+                        g.path
                     );
                 } else {
                     log::warn!(
