@@ -1,0 +1,7 @@
+date_utc=2026-11-28T16:47:04Z
+kernel=Linux anonymous-System-Product-Name 7.0.0-15-generic #15-Ubuntu SMP PREEMPT_DYNAMIC Wed Apr 22 16:06:43 UTC 2026 x86_64 GNU/Linux
+cap_eff=CapEff:	0000000000000000
+repository=/home/anonymous/Desktop/Project
+branch=feature/warden-deep-network-intelligence-01
+head=dbad50704cf6d60b571edddec9b616ae60ac8e16
+note=unprivileged source validation only; no BPF load, attach, verifier run, controlled network event, soak, or production qualification

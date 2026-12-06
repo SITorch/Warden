@@ -1,0 +1,9 @@
+=== actions/checkout refs/tags/v4 ===
+11d5960a326750d5838078e36cf38b85af677262	refs/tags/v4
+=== dtolnay/rust-toolchain refs/tags/stable ===
+=== Swatinem/rust-cache refs/tags/v2 ===
+e9d7b9f1e587218970671bac74e5511ed9506e6a	refs/tags/v2
+=== gitleaks/gitleaks-action refs/tags/v2 ===
+dcedce43c6f43de0b836d1fe38946645c9c638dc	refs/tags/v2
+=== lycheeverse/lychee-action refs/tags/v2 ===
+e7477775783ea5526144ba13e8db5eec57747ce8	refs/tags/v2

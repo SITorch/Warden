@@ -1,0 +1,65 @@
+commit=691c098
+base=/root/warden-probe3-691c098-t4YrZD
+check_exit=0
+warden: bridge transport: cleartext HTTP to a loopback address — no wire, no exposure (http://127.0.0.1:9/api/v1/sentinel/host/)
+warden: bridge OK — http://127.0.0.1:9/api/v1/sentinel/host/ as host "debian" — spool /root/warden-probe3-691c098-t4YrZD/spool.jsonl holds 0 finding(s), 0 of 8388608 bytes
+agent_pid=31383
+  [2026-12-02T15:30:21.476Z INFO  warden] warden starting: mode=Observe, protect_self=false, bridge=true, heartbeat=false
+  [2026-12-02T15:30:22.455Z INFO  warden] BPF-LSM enforcing programs attached (file_open, file_permission, mmap_file, inode_unlink, inode_rename, inode_setattr)
+=== counters BEFORE ===
+ringbuf_events[19]: cpus=2 values=[0, 1] total=1
+ringbuf_drops[19]: cpus=2 values=[0, 0] total=0
+=== BEFORE: 1 memory-sensor finding(s), 0 from this probe ===
+(1796225422734, 1105, 'gnome-shell', '/usr/bin/gnome-shell', 'mprotect_anon_exec', 'mprotect', 5, 'high', 'in-memory executable protection (anonymous PROT_EXEC) by pid 1105 (gnome-shell) — reqprot=0x5', False)
+=== CONTROL: anonymous RW mmap then mprotect(R) ===
+control_exit=0
+=== AFTER_CONTROL: 1 memory-sensor finding(s), 0 from this probe ===
+(1796225422734, 1105, 'gnome-shell', '/usr/bin/gnome-shell', 'mprotect_anon_exec', 'mprotect', 5, 'high', 'in-memory executable protection (anonymous PROT_EXEC) by pid 1105 (gnome-shell) — reqprot=0x5', False)
+ringbuf_events[19]: cpus=2 values=[0, 1] total=1
+ringbuf_drops[19]: cpus=2 values=[0, 0] total=0
+=== TRIGGER: mprotect(RWX) regression ===
+mprot_exit=0
+  343:[2026-12-02T15:30:23.698Z WARN  warden] [event_id=debian:31383:6b10398f.299f52ae.0] high endpoint:process_creation action=observed pid=1105
+  348:[2026-12-02T15:30:33.589Z WARN  warden] [event_id=debian:31383:6b103999.23203104.1] medium endpoint:process_creation action=observed pid=31416
+  386:[2026-12-02T15:30:39.368Z WARN  warden] [event_id=debian:31383:6b10399f.15f8db0a.2] medium endpoint:process_creation action=observed pid=31438
+=== AFTER_MPROTECT: 2 memory-sensor finding(s), 1 from this probe ===
+(1796225422734, 1105, 'gnome-shell', '/usr/bin/gnome-shell', 'mprotect_anon_exec', 'mprotect', 5, 'high', 'in-memory executable protection (anonymous PROT_EXEC) by pid 1105 (gnome-shell) — reqprot=0x5', False)
+(1796225439367, 31438, 'mprot', '/root/warden-probe3-691c098-t4YrZD/mprot', 'mprotect_rwx_violation', 'mprotect', 7, 'critical', 'in-memory executable protection (RWX W^X violation) by pid 31438 (mprot) — reqprot=0x7', True)
+ringbuf_events[19]: cpus=2 values=[0, 2] total=2
+ringbuf_drops[19]: cpus=2 values=[0, 0] total=0
+=== TRIGGER: anonymous mmap(RWX) via security_mmap_file kprobe ===
+mmap_exit=0
+  343:[2026-12-02T15:30:23.698Z WARN  warden] [event_id=debian:31383:6b10398f.299f52ae.0] high endpoint:process_creation action=observed pid=1105
+  348:[2026-12-02T15:30:33.589Z WARN  warden] [event_id=debian:31383:6b103999.23203104.1] medium endpoint:process_creation action=observed pid=31416
+  386:[2026-12-02T15:30:39.368Z WARN  warden] [event_id=debian:31383:6b10399f.15f8db0a.2] medium endpoint:process_creation action=observed pid=31438
+  423:[2026-12-02T15:30:47.881Z WARN  warden] [event_id=debian:31383:6b1039a7.3472f241.5] medium endpoint:process_creation action=observed pid=31441
+  424:[2026-12-02T15:30:48.109Z WARN  warden] [event_id=debian:31383:6b1039a8.67ef8d2.6] medium endpoint:process_creation action=observed pid=31462
+=== AFTER_ANON_MMAP: 3 memory-sensor finding(s), 2 from this probe ===
+(1796225422734, 1105, 'gnome-shell', '/usr/bin/gnome-shell', 'mprotect_anon_exec', 'mprotect', 5, 'high', 'in-memory executable protection (anonymous PROT_EXEC) by pid 1105 (gnome-shell) — reqprot=0x5', False)
+(1796225439367, 31438, 'mprot', '/root/warden-probe3-691c098-t4YrZD/mprot', 'mprotect_rwx_violation', 'mprotect', 7, 'critical', 'in-memory executable protection (RWX W^X violation) by pid 31438 (mprot) — reqprot=0x7', True)
+(1796225448108, 31462, 'mmap_rwx', '/root/warden-probe3-691c098-t4YrZD/mmap_rwx', 'mprotect_rwx_violation', 'mmap_anon_rwx', 7, 'critical', 'in-memory executable protection (anonymous mmap RWX W^X violation) by pid 31462 (mmap_rwx) — reqprot=0x7', True)
+ringbuf_events[19]: cpus=2 values=[1, 2] total=3
+ringbuf_drops[19]: cpus=2 values=[0, 0] total=0
+=== TRIGGER: repeat anonymous mmap(RWX) ===
+mmap2_exit=0
+=== AFTER_ANON_MMAP_REPEAT: 4 memory-sensor finding(s), 3 from this probe ===
+(1796225422734, 1105, 'gnome-shell', '/usr/bin/gnome-shell', 'mprotect_anon_exec', 'mprotect', 5, 'high', 'in-memory executable protection (anonymous PROT_EXEC) by pid 1105 (gnome-shell) — reqprot=0x5', False)
+(1796225439367, 31438, 'mprot', '/root/warden-probe3-691c098-t4YrZD/mprot', 'mprotect_rwx_violation', 'mprotect', 7, 'critical', 'in-memory executable protection (RWX W^X violation) by pid 31438 (mprot) — reqprot=0x7', True)
+(1796225448108, 31462, 'mmap_rwx', '/root/warden-probe3-691c098-t4YrZD/mmap_rwx', 'mprotect_rwx_violation', 'mmap_anon_rwx', 7, 'critical', 'in-memory executable protection (anonymous mmap RWX W^X violation) by pid 31462 (mmap_rwx) — reqprot=0x7', True)
+(1796225456865, 31487, 'mmap_rwx', '/root/warden-probe3-691c098-t4YrZD/mmap_rwx', 'mprotect_rwx_violation', 'mmap_anon_rwx', 7, 'critical', 'in-memory executable protection (anonymous mmap RWX W^X violation) by pid 31487 (mmap_rwx) — reqprot=0x7', True)
+ringbuf_events[19]: cpus=2 values=[1, 3] total=4
+ringbuf_drops[19]: cpus=2 values=[0, 0] total=0
+=== final ring/counter lines ===
+  [2026-12-02T15:30:34.171Z DEBUG warden] ringbuf: clean — 102 received, 0 dropped in the last 10s (0 dropped since start; 105 record(s) submitted by the kernel since start); 0 of 4 dial(s) had a terminal verdict)
+  [2026-12-02T15:30:44.501Z DEBUG warden] ringbuf: clean — 80 received, 0 dropped in the last 10s (0 dropped since start; 182 record(s) submitted by the kernel since start); 0 of 5 dial(s) had a terminal verdict)
+  [2026-12-02T15:30:54.699Z DEBUG warden] ringbuf: clean — 84 received, 0 dropped in the last 10s (0 dropped since start; 266 record(s) submitted by the kernel since start); 0 of 5 dial(s) had a terminal verdict)
+=== target findings extract ===
+target_memory_findings=3
+RESULT probe3-691c098 DONE
+ringbuf_events[19]: MAP_MISSING
+ringbuf_drops[19]: MAP_MISSING
+=== service restored ===
+restored=active pid=31543
+installed_sha256=3d28a64795e8c5393f996ea4d3b7105835eceaadd71a41d2223a7b7fd93dedb3
+config_sha256=a1a4ed5558beaf7a3d8f5392b4400e7aebd86f677cc95a3c20a670ffbfe8eec8
+PUBLISHED=/home/debian/warden-qual/enforcement/probe3-691c098-warden-probe3-691c098-t4YrZD

@@ -101,7 +101,7 @@ fn program_sections(elf: &[u8]) -> Vec<String> {
         let rest = &strtab[name_off..];
         let end = rest.iter().position(|&c| c == 0).unwrap_or(rest.len());
         let name = String::from_utf8_lossy(&rest[..end]).into_owned();
-        if name.contains('/') && !name.starts_with('.') {
+        if name == "xdp" || (name.contains('/') && !name.starts_with('.')) {
             names.push(name);
         }
     }
@@ -126,6 +126,7 @@ const SHIPPED: &[&str] = &[
     "kprobe/security_inode_unlink",
     "kprobe/security_ptrace_access_check",
     "kprobe/security_sb_mount",
+    "kprobe/security_move_mount",
     "kprobe/security_socket_connect",
     "kprobe/security_socket_listen",
     "kprobe/security_task_kill",
@@ -150,18 +151,22 @@ const SHIPPED: &[&str] = &[
     "fexit/udp_sendmsg",
     "fexit/udpv6_recvmsg",
     "fexit/udpv6_sendmsg",
-    // ── six LSM guarded-file programs (the original deny-capable set) ───────
+    // ── seven LSM guarded-file programs ─────────────────────────────────────
+    "lsm/file_mprotect",
     "lsm/file_open",
     "lsm/file_permission",
     "lsm/inode_rename",
     "lsm/inode_setattr",
     "lsm/inode_unlink",
     "lsm/mmap_file",
-    // ── four Phase 7 cgroup egress hooks (disabled unless explicitly enabled) ─
+    // ── Phase 7 egress hooks + V3 cgroup_skb & XDP wire shield hooks ───────
     "cgroup/connect4",
     "cgroup/connect6",
     "cgroup/sendmsg4",
     "cgroup/sendmsg6",
+    "cgroup_skb/egress",
+    "cgroup_skb/ingress",
+    "xdp",
 ];
 
 #[test]
@@ -212,14 +217,34 @@ fn the_only_cgroup_hooks_are_the_four_documented_phase7_egress_programs() {
          capability and must be documented in README, DESIGN and the Phase 7 matrix"
     );
 
-    // The six LSM programs are the file-guard surface. Pinning the count keeps
-    // "the file guard" from silently growing a seventh hook that no document
+    let cgroup_skb: Vec<&String> = sections
+        .iter()
+        .filter(|s| s.starts_with("cgroup_skb/"))
+        .collect();
+    assert_eq!(
+        cgroup_skb.iter().map(|s| s.as_str()).collect::<Vec<_>>(),
+        vec!["cgroup_skb/egress", "cgroup_skb/ingress"],
+        "unexpected cgroup_skb/* hook shipped ({cgroup_skb:?})"
+    );
+
+    let xdp: Vec<&String> = sections
+        .iter()
+        .filter(|s| *s == "xdp" || s.starts_with("xdp/"))
+        .collect();
+    assert_eq!(
+        xdp.iter().map(|s| s.as_str()).collect::<Vec<_>>(),
+        vec!["xdp"],
+        "unexpected xdp hook shipped ({xdp:?})"
+    );
+
+    // The seven LSM programs are the file-guard surface. Pinning the count keeps
+    // "the file guard" from silently growing an eighth hook that no document
     // describes, and keeps the two deny families distinct in the docs.
     let lsm: Vec<&String> = sections.iter().filter(|s| s.starts_with("lsm/")).collect();
     assert_eq!(
         lsm.len(),
-        6,
-        "expected exactly six lsm/* guarded-file programs, found {}: {lsm:?}",
+        7,
+        "expected exactly seven lsm/* guarded-file programs, found {}: {lsm:?}",
         lsm.len()
     );
 }

@@ -1,0 +1,4 @@
+shadow_file_mmap_secret=ALLOWED
+shadow_file_mmap_control=ALLOWED
+armed_file_mmap_secret=DENIED:1
+armed_file_mmap_control=ALLOWED

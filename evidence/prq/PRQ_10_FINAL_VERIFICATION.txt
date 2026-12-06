@@ -1,0 +1,70 @@
+=== PRQ-01 FINAL VERIFICATION (private raw evidence) ===
+captured=2026-11-24 (post-restart rebuild)
+canonical_tree=/home/anonymous/Desktop/Project/Warden
+parent_head=e4d5f7adea0f957d37c70dbc162782583a0ce01c
+branch=main
+
+--- public snapshot ---
+path=/tmp/opencode/prq/public_snapshot/WARDEN
+files=95
+total_bytes=7646415
+bpf_sha256=2461fbcded10b6caacef31d587df007e3ed935740327c47196a50fd7eaae5b3a
+bpf_size=1243656
+bpf_private_home_strings=0
+mode_config_example=640
+mode_config_test_fixture=640
+mode_install_wizard=775
+mode_privileged_runner=755
+cargo_target_dir=/home/anonymous/.cache/prq-export-target (outside snapshot; /tmp target dir breaks two upstream device/path-sensitive tests)
+target_dir_in_snapshot=NO
+
+--- clean-export gates (PRQ_10_CLEAN_EXPORT_GATES.txt) ---
+cargo fmt --all -- --check: exit=0
+cargo check --all-targets --offline --locked: exit=0
+cargo test --offline --locked: exit=0
+cargo clippy --all-targets --all-features --offline --locked -- -D warnings: exit=0
+cargo build --release --offline --locked: exit=0
+warden --config-validate --strict --config config/warden.example.toml: exit=0
+warden --config-validate --strict --config config/warden.toml: exit=0
+warden --self-test --config config/warden.example.toml: exit=0
+scripts/tests/test_config_engine_cli.sh: exit=0
+scripts/tests/test_install_wizard.sh: exit=0
+embedded_object/capability/network-coverage tests: exit=0
+make bpf: exit=0 (object current)
+scripts/test-privileged.sh: exit=77 SKIP (not a PASS)
+
+--- full export suite (PRQ_10_EXPORT_FULL_TEST_SUITE.txt) ---
+passed=718 failed=0 ignored=2
+
+--- documentation link check (fallback checker; markdown-link-check unavailable) ---
+markdown_files=33
+hard_broken_links=0
+unresolved_backticked_paths=32
+All 32 are intentional references to PRIVATE raw evidence paths, excluded
+historical mission reports, or a kernel source path (net/core/filter.c) in
+sanitized reports. They are documented in PRQ_10 and are not dead links in
+the exported document set.
+
+--- public snapshot redaction rescan ---
+Private IP / home path / private URL / private account / private repo path /
+private deployment path patterns: NONE
+Key/cert/env/ZIP/raw-runbook files: NONE
+No target/ directory in snapshot.
+
+--- worktree preservation ---
+git diff --check: exit=0
+HEAD unchanged: e4d5f7adea0f957d37c70dbc162782583a0ce01c
+branch: main
+tags unchanged: w-r4-closed-d45097d
+remotes unchanged (values redacted here)
+Tracked Warden/warden.zip still deleted (user change preserved).
+Untracked Warden/warden2.zip present (user change preserved).
+Unrelated monorepo work still present: 12 changed paths.
+Parent SENTINEL mirrors byte-identical:
+  warden_phase7_egress_enforcement.md: IDENTICAL
+  warden_coverage_matrix.md: IDENTICAL
+
+--- non-actions confirmed ---
+No commit, push, tag, publish, remote visibility change, force push,
+history rewrite, branch/tag deletion, reset, clean, or checkout performed.
+No privileged test executed on the active host.

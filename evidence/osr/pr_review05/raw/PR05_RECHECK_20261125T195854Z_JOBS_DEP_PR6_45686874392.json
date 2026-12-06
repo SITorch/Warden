@@ -1,0 +1,429 @@
+{
+  "total_count": 4,
+  "jobs": [
+    {
+      "id": 139461674187,
+      "run_id": 45686874392,
+      "workflow_name": "warden-ci",
+      "head_branch": "dependabot/github_actions/actions/checkout-7.0.1",
+      "run_url": "https://api.github.com/repos/SITorch/Warden/actions/runs/45686874392",
+      "run_attempt": 1,
+      "node_id": "CR_kwDOV757MM8AAAAgeJBEyw",
+      "head_sha": "3d3426b4f1e248454758f1039ea417896f465b79",
+      "url": "https://api.github.com/repos/SITorch/Warden/actions/jobs/139461674187",
+      "html_url": "https://github.com/SITorch/Warden/actions/runs/45686874392/job/139461674187",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-11-25T19:36:31Z",
+      "started_at": "2026-11-25T19:36:33Z",
+      "completed_at": "2026-11-25T19:36:41Z",
+      "name": "Documentation link check",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-11-25T19:36:35Z",
+          "completed_at": "2026-11-25T19:36:36Z"
+        },
+        {
+          "name": "Checkout source",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-11-25T19:36:36Z",
+          "completed_at": "2026-11-25T19:36:37Z"
+        },
+        {
+          "name": "Markdown links (local targets only)",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-11-25T19:36:37Z",
+          "completed_at": "2026-11-25T19:36:38Z"
+        },
+        {
+          "name": "Post Checkout source",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 6,
+          "started_at": "2026-11-25T19:36:38Z",
+          "completed_at": "2026-11-25T19:36:39Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 7,
+          "started_at": "2026-11-25T19:36:39Z",
+          "completed_at": "2026-11-25T19:36:39Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/SITorch/Warden/check-runs/139461674187",
+      "labels": [
+        "ubuntu-latest"
+      ],
+      "runner_id": 1000000051,
+      "runner_name": "GitHub Actions 1000000051",
+      "runner_group_id": 0,
+      "runner_group_name": "GitHub Actions"
+    },
+    {
+      "id": 139461674435,
+      "run_id": 45686874392,
+      "workflow_name": "warden-ci",
+      "head_branch": "dependabot/github_actions/actions/checkout-7.0.1",
+      "run_url": "https://api.github.com/repos/SITorch/Warden/actions/runs/45686874392",
+      "run_attempt": 1,
+      "node_id": "CR_kwDOV757MM8AAAAgeJBFww",
+      "head_sha": "3d3426b4f1e248454758f1039ea417896f465b79",
+      "url": "https://api.github.com/repos/SITorch/Warden/actions/jobs/139461674435",
+      "html_url": "https://github.com/SITorch/Warden/actions/runs/45686874392/job/139461674435",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-11-25T19:36:31Z",
+      "started_at": "2026-11-25T19:36:34Z",
+      "completed_at": "2026-11-25T19:43:45Z",
+      "name": "Dependency audit and license policy",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-11-25T19:36:35Z",
+          "completed_at": "2026-11-25T19:36:38Z"
+        },
+        {
+          "name": "Checkout source",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-11-25T19:36:38Z",
+          "completed_at": "2026-11-25T19:36:44Z"
+        },
+        {
+          "name": "Install pinned Rust toolchain",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-11-25T19:36:44Z",
+          "completed_at": "2026-11-25T19:36:49Z"
+        },
+        {
+          "name": "Install pinned audit tooling",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4,
+          "started_at": "2026-11-25T19:36:49Z",
+          "completed_at": "2026-11-25T19:43:39Z"
+        },
+        {
+          "name": "Advisory audit of the locked dependency set",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 5,
+          "started_at": "2026-11-25T19:43:39Z",
+          "completed_at": "2026-11-25T19:43:41Z"
+        },
+        {
+          "name": "License and bans policy",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 6,
+          "started_at": "2026-11-25T19:43:41Z",
+          "completed_at": "2026-11-25T19:43:42Z"
+        },
+        {
+          "name": "Post Checkout source",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 12,
+          "started_at": "2026-11-25T19:43:42Z",
+          "completed_at": "2026-11-25T19:43:42Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 13,
+          "started_at": "2026-11-25T19:43:42Z",
+          "completed_at": "2026-11-25T19:43:42Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/SITorch/Warden/check-runs/139461674435",
+      "labels": [
+        "ubuntu-latest"
+      ],
+      "runner_id": 1000000052,
+      "runner_name": "GitHub Actions 1000000052",
+      "runner_group_id": 0,
+      "runner_group_name": "GitHub Actions"
+    },
+    {
+      "id": 139461674711,
+      "run_id": 45686874392,
+      "workflow_name": "warden-ci",
+      "head_branch": "dependabot/github_actions/actions/checkout-7.0.1",
+      "run_url": "https://api.github.com/repos/SITorch/Warden/actions/runs/45686874392",
+      "run_attempt": 1,
+      "node_id": "CR_kwDOV757MM8AAAAgeJBG1w",
+      "head_sha": "3d3426b4f1e248454758f1039ea417896f465b79",
+      "url": "https://api.github.com/repos/SITorch/Warden/actions/jobs/139461674711",
+      "html_url": "https://github.com/SITorch/Warden/actions/runs/45686874392/job/139461674711",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-11-25T19:36:31Z",
+      "started_at": "2026-11-25T19:36:33Z",
+      "completed_at": "2026-11-25T19:39:15Z",
+      "name": "Format, build, test, config and BPF integrity",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-11-25T19:36:34Z",
+          "completed_at": "2026-11-25T19:36:36Z"
+        },
+        {
+          "name": "Checkout source",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-11-25T19:36:36Z",
+          "completed_at": "2026-11-25T19:36:37Z"
+        },
+        {
+          "name": "Install pinned Rust components",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-11-25T19:36:37Z",
+          "completed_at": "2026-11-25T19:36:39Z"
+        },
+        {
+          "name": "Install native BPF build tools",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4,
+          "started_at": "2026-11-25T19:36:39Z",
+          "completed_at": "2026-11-25T19:36:46Z"
+        },
+        {
+          "name": "Cache cargo artifacts",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 5,
+          "started_at": "2026-11-25T19:36:46Z",
+          "completed_at": "2026-11-25T19:36:47Z"
+        },
+        {
+          "name": "Fetch locked dependencies",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 6,
+          "started_at": "2026-11-25T19:36:47Z",
+          "completed_at": "2026-11-25T19:36:49Z"
+        },
+        {
+          "name": "Rust formatting",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 7,
+          "started_at": "2026-11-25T19:36:49Z",
+          "completed_at": "2026-11-25T19:36:50Z"
+        },
+        {
+          "name": "Compilation check",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 8,
+          "started_at": "2026-11-25T19:36:50Z",
+          "completed_at": "2026-11-25T19:37:12Z"
+        },
+        {
+          "name": "Unit and integration tests",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 9,
+          "started_at": "2026-11-25T19:37:12Z",
+          "completed_at": "2026-11-25T19:37:54Z"
+        },
+        {
+          "name": "Clippy",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 10,
+          "started_at": "2026-11-25T19:37:54Z",
+          "completed_at": "2026-11-25T19:37:58Z"
+        },
+        {
+          "name": "Release build",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 11,
+          "started_at": "2026-11-25T19:37:58Z",
+          "completed_at": "2026-11-25T19:39:06Z"
+        },
+        {
+          "name": "BPF source-to-object rebuild integrity",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 12,
+          "started_at": "2026-11-25T19:39:06Z",
+          "completed_at": "2026-11-25T19:39:06Z"
+        },
+        {
+          "name": "BPF object and embedded-object integrity",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 13,
+          "started_at": "2026-11-25T19:39:06Z",
+          "completed_at": "2026-11-25T19:39:06Z"
+        },
+        {
+          "name": "Strict configuration validation",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 14,
+          "started_at": "2026-11-25T19:39:06Z",
+          "completed_at": "2026-11-25T19:39:06Z"
+        },
+        {
+          "name": "Configuration-engine CLI regressions",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 15,
+          "started_at": "2026-11-25T19:39:06Z",
+          "completed_at": "2026-11-25T19:39:07Z"
+        },
+        {
+          "name": "Installer CLI regressions",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 16,
+          "started_at": "2026-11-25T19:39:07Z",
+          "completed_at": "2026-11-25T19:39:08Z"
+        },
+        {
+          "name": "Privileged test remains skipped in ordinary CI",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 17,
+          "started_at": "2026-11-25T19:39:08Z",
+          "completed_at": "2026-11-25T19:39:08Z"
+        },
+        {
+          "name": "SBOM format and inventory verification",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 18,
+          "started_at": "2026-11-25T19:39:08Z",
+          "completed_at": "2026-11-25T19:39:08Z"
+        },
+        {
+          "name": "Post Cache cargo artifacts",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 35,
+          "started_at": "2026-11-25T19:39:08Z",
+          "completed_at": "2026-11-25T19:39:12Z"
+        },
+        {
+          "name": "Post Checkout source",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 36,
+          "started_at": "2026-11-25T19:39:12Z",
+          "completed_at": "2026-11-25T19:39:13Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 37,
+          "started_at": "2026-11-25T19:39:13Z",
+          "completed_at": "2026-11-25T19:39:13Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/SITorch/Warden/check-runs/139461674711",
+      "labels": [
+        "ubuntu-latest"
+      ],
+      "runner_id": 1000000054,
+      "runner_name": "GitHub Actions 1000000054",
+      "runner_group_id": 0,
+      "runner_group_name": "GitHub Actions"
+    },
+    {
+      "id": 139461674714,
+      "run_id": 45686874392,
+      "workflow_name": "warden-ci",
+      "head_branch": "dependabot/github_actions/actions/checkout-7.0.1",
+      "run_url": "https://api.github.com/repos/SITorch/Warden/actions/runs/45686874392",
+      "run_attempt": 1,
+      "node_id": "CR_kwDOV757MM8AAAAgeJBG2g",
+      "head_sha": "3d3426b4f1e248454758f1039ea417896f465b79",
+      "url": "https://api.github.com/repos/SITorch/Warden/actions/jobs/139461674714",
+      "html_url": "https://github.com/SITorch/Warden/actions/runs/45686874392/job/139461674714",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-11-25T19:36:31Z",
+      "started_at": "2026-11-25T19:36:34Z",
+      "completed_at": "2026-11-25T19:36:46Z",
+      "name": "Secret scanning",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-11-25T19:36:35Z",
+          "completed_at": "2026-11-25T19:36:36Z"
+        },
+        {
+          "name": "Checkout full history for scanning",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-11-25T19:36:36Z",
+          "completed_at": "2026-11-25T19:36:38Z"
+        },
+        {
+          "name": "Gitleaks",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-11-25T19:36:38Z",
+          "completed_at": "2026-11-25T19:36:43Z"
+        },
+        {
+          "name": "Post Checkout full history for scanning",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 6,
+          "started_at": "2026-11-25T19:36:43Z",
+          "completed_at": "2026-11-25T19:36:43Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 7,
+          "started_at": "2026-11-25T19:36:43Z",
+          "completed_at": "2026-11-25T19:36:43Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/SITorch/Warden/check-runs/139461674714",
+      "labels": [
+        "ubuntu-latest"
+      ],
+      "runner_id": 1000000053,
+      "runner_name": "GitHub Actions 1000000053",
+      "runner_group_id": 0,
+      "runner_group_name": "GitHub Actions"
+    }
+  ]
+}

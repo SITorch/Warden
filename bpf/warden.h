@@ -105,7 +105,20 @@ enum warden_access_hook {
 	WARDEN_ACCESS_SETATTR = 5, /* lsm/inode_setattr  — a process tried to chmod/chown/truncate it */
 	WARDEN_ACCESS_PERMISSION = 6, /* lsm/file_permission — a read/write through an fd, including
 				       * one opened BEFORE the guard was armed (W-R2) */
+	WARDEN_ACCESS_MPROTECT = 7,   /* lsm/file_mprotect   — a process mprotect()ed a guarded
+				       * file-backed mapping (H-2) */
 };
+
+struct warden_dns_req_key {
+	__u64 cgroup_id;
+	__u32 family;
+	__u16 client_port_be;
+	__u16 txid_be;
+	__u8  server_addr[16];
+};
+
+_Static_assert(sizeof(struct warden_dns_req_key) == 32,
+	       "warden_dns_req_key ABI must remain 32 bytes");
 
 /* WARDEN_ACCESS intent bits (carried in the low nibble of `aux2`) — what the
  * operation would DO to the file, so userspace and the in-kernel guard can match
@@ -535,31 +548,45 @@ enum warden_cfg_slot {
 			      * to deny production traffic. */
 	CFG_CRED_STATE_EMIT   = 14, /* 1 = emit verified before/after cred state, 0 = mute */
 	CFG_CRED_ATTEMPT_EMIT = 15, /* 1 = emit set*id LSM attempt/result, 0 = mute */
-	CFG_SLOT_COUNT        = 16, /* array capacity; slots 0..15 assigned */
+	CFG_EGRESS_PKT_ARM    = 16, /* Phase 1 (V3): 1 = cgroup_skb/egress may drop packets on
+				     * already-established connections matching DENY rules when
+				     * CFG_EGRESS_ARM == 1. Default 0 = SHADOW. */
+	CFG_WIRE_TAP_EMIT     = 17, /* Phase 2 (V3): 1 = emit bounded DNS/TLS/QUIC wire headers
+				     * into dedicated wire_meta_ring. Default 0 = DISABLED. */
+	CFG_XDP_MODE          = 18, /* Phase 3 (V3): 0 = DISABLED, 1 = SHADOW, 2 = ARMED.
+				     * Default 0 = DISABLED. */
+	CFG_XDP_SYNPROXY_ARM  = 19, /* Phase 3 (V3): 1 = XDP_TX stateless IPv4 TCP SYN-cookie
+				     * responder active when CFG_XDP_MODE == 2. Default 0 = OFF. */
+	CFG_SLOT_COUNT        = 20, /* array capacity; slots 0..19 assigned */
 };
 
-/* ── Phase 7 cgroup egress enforcement ABI ──────────────────────────────────
+/* ── Phase 7 + Phase 1 V3 cgroup egress enforcement ABI ───────────────────────
  *
- * Exact-destination policy, deliberately smaller than a firewall. A key is an
- * (address family, L4 protocol, address, port) tuple; a rule is a decision plus
- * the generation that programmed it. There is no wildcard-by-name rule and no
- * mutable container-name matching: a deny must be attributable to an address an
- * operator can read. `port == 0` means "any port for this address", which is the
- * only wildcard the kernel side understands. An IPv4-mapped IPv6 address
- * (`::ffff:a.b.c.d`) is canonicalized to its AF_INET key by both producers:
- * userspace `EgressDeny::to_key()` and the BPF v6 observation path. Native IPv6
- * outside that exact prefix keeps its AF_INET6 key.
+ * Dual-plane policy:
+ *   1. `egress_policy` (`WARDEN_EGRESS_POLICY_MAX`): exact (family, proto, addr, port)
+ *      tuples with O(1) hash lookup.
+ *   2. `egress_lpm_v4` / `egress_lpm_v6` (`WARDEN_EGRESS_LPM_MAX`): BPF_MAP_TYPE_LPM_TRIE
+ *      for multi-cgroup (or wildcard cgroup_id=0) CIDR subnet rules, optional
+ *      port/proto scoping, and in-kernel monotonic TTL expiration (`expires_ns`).
  *
- * The userspace writer is the ONLY producer of this map. A failed update never
- * replaces a generation that was previously valid — see src/egress.rs. */
+ * The LPM key data places the 8-byte big-endian cgroup_id first followed by the
+ * 4- or 16-byte network-order IP prefix. Because `aya::maps::lpm_trie::Key<K>` is
+ * `#[repr(packed)]` (`u32 prefix_len` + `K`), both C structs place byte arrays
+ * directly after `__u32 prefixlen` so there is ZERO inter-field padding.
+ *
+ * Exact `egress_policy` retains highest precedence (exact port then port=0),
+ * followed by `egress_lpm_*` for current `cgroup_id`, then wildcard `cgroup_id=0`. */
 #define WARDEN_EGRESS_POLICY_MAX 256
-#define WARDEN_EGRESS_STATS      4
+#define WARDEN_EGRESS_LPM_MAX    4096
+#define WARDEN_EGRESS_STATS      6
 
 enum warden_egress_stat {
-	WARDEN_EGRESS_HIT_ALLOW = 0, /* a rule said ALLOW and the operation proceeded */
-	WARDEN_EGRESS_HIT_DENY  = 1, /* a rule said DENY; in SHADOW the operation still proceeded */
-	WARDEN_EGRESS_DENIED    = 2, /* -EPERM returned because an ARMED DENY rule executed */
-	WARDEN_EGRESS_MAP_FULL  = 3, /* a userspace rule insert was refused; coverage is incomplete */
+	WARDEN_EGRESS_HIT_ALLOW  = 0, /* a rule said ALLOW and the operation proceeded */
+	WARDEN_EGRESS_HIT_DENY   = 1, /* a rule said DENY; in SHADOW the operation still proceeded */
+	WARDEN_EGRESS_DENIED     = 2, /* -EPERM returned because an ARMED DENY rule executed */
+	WARDEN_EGRESS_MAP_FULL   = 3, /* a userspace rule insert was refused; coverage is incomplete */
+	WARDEN_EGRESS_PKT_SHADOW = 4, /* cgroup_skb/egress matched DENY while pkt enforcement disarmed */
+	WARDEN_EGRESS_PKT_DENIED = 5, /* cgroup_skb/egress dropped packet on an ARMED DENY */
 };
 
 struct warden_egress_key {
@@ -574,6 +601,107 @@ struct warden_egress_rule {
 	__u32 deny;        /* 0 = ALLOW, 1 = DENY */
 	__u32 generation;  /* monotonically increasing policy generation */
 };
+
+struct warden_lpm_v4_data {
+	__u8 cgroup_be[8]; /* big-endian cgroup v2 inode id, 0 = all attached cgroups */
+	__u8 addr[4];      /* network-byte-order IPv4 prefix */
+};
+
+struct warden_lpm_v4_key {
+	__u32 prefixlen;   /* 64..=96 (64 cgroup bits + CIDR prefixlen) */
+	struct warden_lpm_v4_data data;
+};
+
+struct warden_lpm_v6_data {
+	__u8 cgroup_be[8]; /* big-endian cgroup v2 inode id, 0 = all attached cgroups */
+	__u8 addr[16];     /* network-byte-order IPv6 prefix */
+};
+
+struct warden_lpm_v6_key {
+	__u32 prefixlen;   /* 64..=192 (64 cgroup bits + CIDR prefixlen) */
+	struct warden_lpm_v6_data data;
+};
+
+struct warden_lpm_rule {
+	__u32 deny;        /* 0 = ALLOW carve-out, 1 = DENY */
+	__u32 generation;  /* monotonically increasing policy generation */
+	__u64 expires_ns;  /* 0 = static policy; >0 = bpf_ktime_get_ns() expiry */
+	__u16 port;        /* network-byte order, 0 = any port */
+	__u8  proto;       /* 0 = any L4 proto, 6 = TCP, 17 = UDP */
+	__u8  pkt_enforce; /* 1 = cgroup_skb/egress may also drop established packets */
+	__u32 _pad;
+};
+
+_Static_assert(sizeof(struct warden_lpm_v4_key) == 16,
+	       "warden_lpm_v4_key ABI must remain 16 bytes");
+_Static_assert(sizeof(struct warden_lpm_v6_key) == 28,
+	       "warden_lpm_v6_key ABI must remain 28 bytes");
+_Static_assert(sizeof(struct warden_lpm_rule) == 24,
+	       "warden_lpm_rule ABI must remain 24 bytes");
+
+/* ── Phase 2 (V3): Socket-Cookie Attribution & Wire Metadata Tap ABI ─────────
+ *
+ * Dedicated ring buffer (`wire_meta_ring`, 512 KiB) keeps wire-header parsing
+ * isolated from the host security ring (`events`), so a DNS/TLS flood cannot
+ * drop EXEC/CREDS/ACCESS records. Copies only L7 control headers (max 384B):
+ *   - DNS queries/responses (port 53),
+ *   - First TLS ClientHello per socket cookie (SNI/ALPN/JA4),
+ *   - First QUIC Initial header per socket cookie (DCID/version). */
+#define WARDEN_SOCK_CTX_MAX      32768
+#define WARDEN_WIRE_MAX_PAYLOAD  384
+#define WARDEN_WIRE_RING_BYTES   (512 * 1024)
+
+#define WARDEN_SOCK_TLS_SENT     0x1u
+#define WARDEN_SOCK_QUIC_SENT    0x2u
+
+enum warden_wire_proto_hint {
+	WARDEN_WIRE_DNS_EGRESS   = 1,
+	WARDEN_WIRE_DNS_INGRESS  = 2,
+	WARDEN_WIRE_TLS_HELLO    = 3,
+	WARDEN_WIRE_QUIC_INITIAL = 4,
+};
+
+enum warden_wire_stat {
+	WARDEN_WIRE_STAT_SUBMIT   = 0,
+	WARDEN_WIRE_STAT_DROP     = 1,
+	WARDEN_WIRE_STAT_DNS      = 2,
+	WARDEN_WIRE_STAT_TLS      = 3,
+	WARDEN_WIRE_STAT_QUIC     = 4,
+	WARDEN_WIRE_STAT_SOCK_UPD = 5,
+	WARDEN_WIRE_STATS         = 6,
+};
+
+struct warden_sock_ctx {
+	__u32 pid;
+	__u32 uid;
+	__u64 cgroup_id;
+	__u64 last_seen_ns;
+	__u32 start_boottime_lo;
+	__u32 flags;
+};
+
+struct warden_wire_meta {
+	__u64 socket_cookie;
+	__u64 cgroup_id;
+	__u64 ts_ns;
+	__u32 pid;
+	__u32 uid;
+	__u16 family;
+	__u8  proto;
+	__u8  wire_kind;
+	__u16 sport;       /* network byte order */
+	__u16 dport;       /* network byte order */
+	__u8  peer_addr[WARDEN_ADDR_LEN];
+	__u16 payload_len;
+	__u16 _pad;
+	__u32 flags;
+	__u8  payload[WARDEN_WIRE_MAX_PAYLOAD];
+};
+
+_Static_assert(sizeof(struct warden_sock_ctx) == 32,
+	       "warden_sock_ctx ABI must remain 32 bytes");
+_Static_assert(sizeof(struct warden_wire_meta) == 448,
+	       "warden_wire_meta ABI must remain 448 bytes");
 
 /* ── the per-cgroup network volume counters (N-05, stage 16b) ───────────────
  *
@@ -724,5 +852,88 @@ struct warden_cred_attempt {
 
 _Static_assert(sizeof(struct warden_cred_attempt) == 64,
 	       "warden_cred_attempt ABI must remain 64 bytes");
+
+/* ── Phase 3 (V3): Line-rate XDP Wire Shield & Stateless SYNPROXY ──────────────
+ *
+ * Defense layers in order:
+ *   1. Disabled / Shadow / Armed gate via cfg[CFG_XDP_MODE] (default 0).
+ *   2. Anti-Lockout LPM allowlist (xdp_allow_v4/v6): checked BEFORE shun,
+ *      Land-attack, rate-limiter, and SYNPROXY so SSH/WireGuard/control-plane
+ *      and loopback traffic never lock out.
+ *   3. Malformed header & Land-Attack (saddr == daddr) sanity filter.
+ *   4. Dynamic/Static LPM shun (xdp_shun_v4/v6) with monotonic expires_ns TTL.
+ *   5. Per-IP LRU token-bucket flood rate-limiter (xdp_rl_v4/v6) so random-source
+ *      spoofed floods self-evict via BPF_MAP_TYPE_LRU_HASH without OOM.
+ *   6. Stateless IPv4 TCP SYNPROXY (XDP_TX SYN-ACK with 2-generation rotating
+ *      ARX cookie secret) when CFG_XDP_SYNPROXY_ARM == 1 and XDP is ARMED. */
+enum warden_xdp_mode {
+	WARDEN_XDP_DISABLED = 0,
+	WARDEN_XDP_SHADOW   = 1,
+	WARDEN_XDP_ARMED    = 2,
+};
+
+enum warden_xdp_stat {
+	WARDEN_XDP_STAT_RX_TOTAL          = 0,
+	WARDEN_XDP_STAT_PASS_ALLOWLIST    = 1,
+	WARDEN_XDP_STAT_PASS_NORMAL       = 2,
+	WARDEN_XDP_STAT_SHADOW_WOULD_DROP = 3,
+	WARDEN_XDP_STAT_DROP_SHUN         = 4,
+	WARDEN_XDP_STAT_DROP_RATELIMIT    = 5,
+	WARDEN_XDP_STAT_DROP_MALFORMED    = 6,
+	WARDEN_XDP_STAT_TX_SYNACK         = 7,
+	WARDEN_XDP_STAT_SYN_COOKIE_OK     = 8,
+	WARDEN_XDP_STAT_DROP_BAD_COOKIE   = 9,
+	WARDEN_XDP_STATS                  = 10,
+};
+
+#define WARDEN_XDP_ALLOW_MAX 4096
+#define WARDEN_XDP_SHUN_MAX  65536
+#define WARDEN_XDP_RL_MAX    131072
+
+struct warden_xdp_lpm_v4_key {
+	__u32 prefixlen;
+	__u8  addr[4];
+};
+
+struct warden_xdp_lpm_v6_key {
+	__u32 prefixlen;
+	__u8  addr[16];
+};
+
+_Static_assert(sizeof(struct warden_xdp_lpm_v4_key) == 8,
+	       "warden_xdp_lpm_v4_key ABI must remain 8 bytes");
+_Static_assert(sizeof(struct warden_xdp_lpm_v6_key) == 20,
+	       "warden_xdp_lpm_v6_key ABI must remain 20 bytes");
+
+struct warden_xdp_shun_val {
+	__u64 expires_ns; /* 0 = permanent until removed; else monotonic deadline */
+	__u32 reason;     /* 1 = manual/config, 2 = quarantine, 3 = fleet/auto */
+	__u32 flags;
+};
+
+_Static_assert(sizeof(struct warden_xdp_shun_val) == 16,
+	       "warden_xdp_shun_val ABI must remain 16 bytes");
+
+struct warden_xdp_cfg {
+	__u64 cookie_secret_cur;
+	__u64 cookie_secret_prev;
+	__u32 rate_pps;         /* 0 = per-IP rate limiter disabled */
+	__u32 burst_pkts;       /* burst capacity in packets */
+	__u32 synproxy_flags;   /* bit 0: enforce strict ACK cookie validation */
+	__u32 epoch;            /* parity bit encodes active cookie secret gen */
+};
+
+_Static_assert(sizeof(struct warden_xdp_cfg) == 32,
+	       "warden_xdp_cfg ABI must remain 32 bytes");
+
+struct warden_xdp_rl_state {
+	__u64 last_ns;
+	__u64 tokens_q16;
+	__u64 blocked_pkts;
+	__u64 total_pkts;
+};
+
+_Static_assert(sizeof(struct warden_xdp_rl_state) == 32,
+	       "warden_xdp_rl_state ABI must remain 32 bytes");
 
 #endif /* __WARDEN_H */

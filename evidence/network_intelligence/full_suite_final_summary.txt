@@ -1,0 +1,8 @@
+failures:
+failures:
+    detect::tests::a_binary_executed_from_its_installed_path_is_not_staged
+    detect::tests::a_renamed_copy_from_tmp_is_flagged_by_where_it_came_from
+    detect::tests::non_shell_exec_in_the_app_cgroup_is_silent
+test result: FAILED. 698 passed; 3 failed; 1 ignored; 0 measured; 0 filtered out; finished in 16.18s
+error: test failed, to rerun pass `--bin warden`
+exit=101

@@ -1,0 +1,19 @@
+Embedded eBPF object identity for the credential/sensitive-file qualification pass
+================================================================================
+
+path:              bpf/warden.bpf.o
+size_bytes:        1322264
+sha256:            4a3fdeae113d0d7fcd33b5be485b28b5e3a97235ef40362ae7605bcc0694ab08
+fnv1a64:           0xfafa3da70f8a08c8
+source_stamp:      bpf/.built-from (clang -fdebug-prefix-map applied)
+source_hash:       b66b4d6749c5154a798f5fde1d709a9c4a887da49cb539ba337ad297da38a599
+
+The FNV-1a value is the loader's build-identity digest printed by `warden
+--version`; it is not a security hash. The SHA-256 is the artifact identity used
+for this evidence bundle. The embedded object is checked byte-for-byte against
+the on-disk object by tests/embedded_object_is_the_shipped_object.rs.
+
+Historical objects are deliberately not restated as current: the frozen public
+Alpha object was 1,243,656 bytes / FNV-1a 0xbc288747047b4edb, and the M15/M16
+object was 1,243,776 bytes / FNV-1a 0x12b9ea8166db40df. This build adds six
+optional set*id probes and 17 counter slots.

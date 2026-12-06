@@ -1,0 +1,98 @@
+private_ip	bpf/warden.bpf.c	812	10.0.0.7
+private_ip	config/warden.toml	194	10.0.0.5
+private_ip	config/warden.toml	194	10.0.0.5
+credential_assignment	config/warden.toml	900	api_key = "REPLACE_WITH_SENTINEL_CLIENT_API_KEY
+credential_assignment	config/warden.toml	1007	secret = "REPLACE_WITH_A_LONG_RANDOM_SHARED_SECRET
+private_ip	docs/release/PRQ_01_PUBLIC_SANITIZATION_REPORT.md	28	192.168.122.3
+private_ip	docs/release/PRQ_01_PUBLIC_SANITIZATION_REPORT.md	28	192.168.100.10
+home_path	docs/release/PRQ_01_PUBLIC_SANITIZATION_REPORT.md	37	/home/...
+private_ip	docs/release/PRQ_01_PUBLIC_SANITIZATION_REPORT.md	71	192.168.100.10
+credential_assignment	docs/release/PRQ_FINAL_SECRET_AND_HISTORY_AUDIT.md	35	password=`
+credential_assignment	docs/release/PRQ_FINAL_SECRET_AND_HISTORY_AUDIT.md	35	api_key=`
+credential_assignment	scripts/live_bridge_check.py	9	API-Key: <key>
+signed_url	scripts/live_bridge_check.py	13	&mac=
+credential_assignment	scripts/live_bridge_check.py	443	api_key="k
+credential_assignment	scripts/live_bridge_check.py	443	secret="s
+credential_assignment	scripts/live_bridge_check.py	476	secret: str
+signed_url	scripts/live_bridge_check.py	482	&mac=
+credential_assignment	scripts/live_bridge_check.py	491	secret="wrong
+private_ip	scripts/phase6_privileged_validation.sh	62	10.99.0.1
+private_ip	scripts/phase6_privileged_validation.sh	67	10.99.0.1
+private_ip	scripts/phase6_privileged_validation.sh	69	10.99.0.1
+private_ip	scripts/phase6_privileged_validation.sh	74	10.99.0.1
+private_ip	scripts/phase6_privileged_validation.sh	166	10.99.0.1
+private_ip	scripts/phase6_privileged_validation.sh	176	10.99.0.1
+private_ip	scripts/phase6_privileged_validation.sh	199	10.99.0.1
+private_ip	scripts/phase6_privileged_validation.sh	217	10.99.0.1
+private_ip	scripts/phase6_privileged_validation.sh	224	10.99.0.1
+private_ip	scripts/phase6_privileged_validation.sh	237	10.99.0.1
+private_ip	scripts/phase6_privileged_validation.sh	267	10.99.0.1
+private_ip	scripts/phase6_privileged_validation.sh	282	10.99.0.1
+private_ip	scripts/phase6_privileged_validation.sh	289	10.99.0.1
+credential_assignment	src/bridge.rs	789	API-Key: {key}\r\n\
+private_ip	src/bridge.rs	1080	192.168.100.10
+private_ip	src/bridge.rs	1081	192.168.100.10
+private_ip	src/bridge.rs	1082	192.168.100.10
+private_ip	src/bridge.rs	1268	192.168.100.10
+private_ip	src/bridge.rs	1269	10.8.0.5
+private_ip	src/bridge.rs	1279	192.168.100.10
+credential_assignment	src/bridge.rs	1357	token = parts.next().unwrap_or_default();
+credential_assignment	src/bridge.rs	1362	token:?}
+credential_assignment	src/bridge.rs	1366	token:?}
+credential_assignment	src/bridge.rs	1371	token:?}
+credential_assignment	src/config.rs	1409	api_key: String
+credential_assignment	src/config.rs	1511	secret: Option<String>
+credential_assignment	src/config.rs	2163	secret: an
+private_ip	src/config.rs	3076	10.8.0.5
+private_ip	src/config.rs	3077	172.16.0.1
+private_ip	src/config.rs	3078	192.168.100.10
+private_ip	src/config.rs	3090	192.168.1.9
+private_ip	src/config.rs	3133	192.168.100.10
+private_ip	src/config.rs	3197	10.8.0.5
+private_ip	src/config.rs	3199	192.168.100.10
+private_ip	src/config.rs	3205	10.8.0.5
+private_ip	src/config.rs	3234	10.8.0.5
+private_ip	src/config.rs	3242	10.8.0.5
+private_ip	src/config.rs	3293	10.8.0.9
+private_ip	src/config.rs	3344	10.8.0.5
+credential_assignment	src/config.rs	4219	api_key = \
+credential_assignment	src/deliver.rs	1461	api_key: "k
+private_ip	src/detect.rs	1543	10.0.0.5
+private_ip	src/detect.rs	1543	10.0.0.5
+private_ip	src/detect.rs	3559	10.9.8.7
+private_ip	src/detect.rs	3561	10.9.8.7
+home_path	src/detect.rs	4285	/home/user
+home_path	src/detect.rs	5111	/home/user
+home_path	src/detect.rs	5113	/home/user
+home_path	src/detect.rs	5463	/home/user
+home_path	src/detect.rs	6466	/home/u
+home_path	src/detect.rs	6515	/home/u
+home_path	src/detect.rs	6544	/home/u
+private_ip	src/events.rs	1478	10.0.0.7
+credential_assignment	src/explain.rs	163	token:?}
+private_ip	src/explain.rs	1871	10.0.0.5
+credential_assignment	src/health.rs	1543	api_key = "secret
+credential_assignment	src/health.rs	1665	api_key = \
+credential_assignment	src/health.rs	1665	api_key = [REDACTED]
+credential_assignment	src/health.rs	1666	api_key = 'literal-secret
+credential_assignment	src/health.rs	1666	api_key = [REDACTED]
+credential_assignment	src/health.rs	1668	api_key = \
+credential_assignment	src/health.rs	1669	api_key = [REDACTED]
+credential_assignment	src/health.rs	1671	api_key = [REDACTED]
+credential_assignment	src/health.rs	1672	secret = 'hmac-value
+credential_assignment	src/health.rs	1672	secret = [REDACTED]
+credential_assignment	src/health.rs	1673	token = \
+credential_assignment	src/health.rs	1673	token = [REDACTED]
+credential_assignment	src/health.rs	1674	password = \
+credential_assignment	src/health.rs	1674	password = [REDACTED]
+credential_assignment	src/health.rs	2760	api_key = \
+credential_assignment	src/heartbeat.rs	284	secret: Option<&str>
+signed_url	src/heartbeat.rs	316	&mac=
+credential_assignment	src/heartbeat.rs	594	token = parts.next().unwrap_or_default();
+credential_assignment	src/heartbeat.rs	597	token:?}
+credential_assignment	src/heartbeat.rs	652	secret = "collector-shared-secret
+credential_assignment	src/heartbeat.rs	698	secret = b
+credential_assignment	src/main.rs	2788	api_key = \
+private_ip	src/net_snap.rs	2196	10.0.0.7
+home_path	src/procscan.rs	998	/home/dev
+COUNTS	{'private_ip': 44, 'credential_assignment': 41, 'home_path': 9, 'signed_url': 3}

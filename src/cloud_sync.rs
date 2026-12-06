@@ -208,16 +208,47 @@ pub struct CommandAck {
     pub summary: String,
 }
 
+/// Verified ephemeral fleet micro-shun delta signed by `WardenCloud` (Phase 4).
+#[derive(Debug, Clone)]
+pub struct VerifiedShunDelta {
+    pub id: String,
+    pub version: u64,
+    pub entries: Vec<(crate::xdp::CidrNet, u64, String)>,
+}
+
 /// Messages streamed from `warden-cloud` poller to the main agent loop.
 #[derive(Debug, Clone)]
 pub enum ControlPlaneUpdate {
     Bundle(VerifiedBundle),
     Command(VerifiedCommand),
+    ShunDelta(VerifiedShunDelta),
 }
 
 pub struct CloudControlHandle {
     pub updates_rx: Receiver<ControlPlaneUpdate>,
     pub ack_tx: Sender<CommandAck>,
+    pub digest_tx: SyncSender<crate::net_sketch::NetworkTelemetryDigest>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct WireShunEntry {
+    cidr: String,
+    ttl_secs: u64,
+    #[serde(default)]
+    reason: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct WireShunDelta {
+    id: String,
+    tenant_id: String,
+    version: u64,
+    #[serde(default)]
+    entries: Vec<WireShunEntry>,
+    sha256_hex: String,
+    signature_ed25519: String,
+    #[serde(default)]
+    public_key_ed25519: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -587,6 +618,9 @@ fn read_http_limited<R: Read>(reader: &mut R, out: &mut Vec<u8>) -> io::Result<(
                 out.extend_from_slice(&chunk[..n]);
             }
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof && e.to_string() == "TLS closed" => {
+                break;
+            }
             Err(e) => return Err(e),
         }
     }
@@ -688,15 +722,20 @@ pub fn spawn(cfg: &CloudControl, bridge: &Bridge) -> anyhow::Result<CloudControl
 
     let (updates_tx, updates_rx) = mpsc::sync_channel::<ControlPlaneUpdate>(CONTROL_CHANNEL_CAP);
     let (ack_tx, ack_rx) = mpsc::channel::<CommandAck>();
+    let (digest_tx, digest_rx) = mpsc::sync_channel::<crate::net_sketch::NetworkTelemetryDigest>(8);
     let cfg_clone = cfg.clone();
 
     thread::Builder::new()
         .name("warden-cloud".into())
         .spawn(move || {
-            run_poller(client, cfg_clone, updates_tx, ack_rx);
+            run_poller(client, cfg_clone, updates_tx, ack_rx, digest_rx);
         })?;
 
-    Ok(CloudControlHandle { updates_rx, ack_tx })
+    Ok(CloudControlHandle {
+        updates_rx,
+        ack_tx,
+        digest_tx,
+    })
 }
 
 fn run_poller(
@@ -704,6 +743,7 @@ fn run_poller(
     cfg: CloudControl,
     updates_tx: SyncSender<ControlPlaneUpdate>,
     ack_rx: Receiver<CommandAck>,
+    digest_rx: Receiver<crate::net_sketch::NetworkTelemetryDigest>,
 ) {
     let poll_interval = Duration::from_secs(cfg.poll_interval_secs.max(5));
     let mut trusted_pub_hex = cfg
@@ -711,6 +751,7 @@ fn run_poller(
         .as_ref()
         .map(|s| s.to_ascii_lowercase());
     let mut last_etag: Option<String> = None;
+    let mut last_shun_etag: Option<String> = None;
     let mut seen_cmd_queue: VecDeque<String> = VecDeque::with_capacity(256);
     let mut seen_cmd_set: HashSet<String> = HashSet::with_capacity(256);
     let mut warned_http_key_refusal = false;
@@ -861,6 +902,51 @@ fn run_poller(
             }
         }
 
+        // 5. Push queued bounded NetworkTelemetryDigest snapshots (Phase 4).
+        while let Ok(digest) = digest_rx.try_recv() {
+            if let Ok(json_bytes) = serde_json::to_vec(&digest) {
+                if let Err(e) = client.request(
+                    "POST",
+                    "/api/v1/agent/net-telemetry",
+                    &[],
+                    Some(&json_bytes),
+                ) {
+                    log::debug!("cloud_control: net-telemetry push failed: {e}");
+                }
+            }
+        }
+
+        // 6. Poll Ed25519-verified Ephemeral Shun Deltas for sub-2s XDP Micro-Shunning (Phase 4).
+        if let Some(ref pub_hex) = trusted_pub_hex {
+            let mut hdrs = Vec::new();
+            if let Some(ref etag) = last_shun_etag {
+                hdrs.push(("If-None-Match", etag.as_str()));
+            }
+            match client.request("GET", "/api/v1/agent/shun-deltas", &hdrs, None) {
+                Ok((200, body)) => match verify_and_parse_shun_delta(pub_hex, &body) {
+                    Ok(delta) => {
+                        last_shun_etag = Some(format!("\"shun-v{}\"", delta.version));
+                        if matches!(
+                            updates_tx.try_send(ControlPlaneUpdate::ShunDelta(delta)),
+                            Err(mpsc::TrySendError::Disconnected(_))
+                        ) {
+                            return;
+                        }
+                    }
+                    Err(e) => {
+                        log::error!("cloud_control: REJECTED untrusted shun-delta: {e}");
+                    }
+                },
+                Ok((204 | 304 | 404, _)) => {}
+                Ok((code, _)) => {
+                    log::debug!("cloud_control: shun-delta poll returned HTTP {code}");
+                }
+                Err(e) => {
+                    log::debug!("cloud_control: shun-delta poll error: {e}");
+                }
+            }
+        }
+
         // Sleep in small slices so ACKs flush quickly even during poll intervals.
         let mut waited = Duration::ZERO;
         while waited < poll_interval {
@@ -974,10 +1060,10 @@ fn verify_and_parse_commands(
             continue;
         }
         let payload_hash = canonical_payload_sha256(&cmd.payload)?;
-        if !ct_eq(
-            payload_hash.as_bytes(),
-            cmd.payload_sha256.to_ascii_lowercase().as_bytes(),
-        ) {
+        let expected_hash = cmd.payload_sha256.to_ascii_lowercase();
+        let empty_obj_match = cmd.payload.is_null()
+            && ct_eq(hex(&sha256(b"{}")).as_bytes(), expected_hash.as_bytes());
+        if !ct_eq(payload_hash.as_bytes(), expected_hash.as_bytes()) && !empty_obj_match {
             log::error!(
                 "cloud_control: REJECTED command {} (payload SHA-256 mismatch)",
                 cmd.id
@@ -1049,6 +1135,53 @@ fn verify_and_parse_commands(
     Ok(out)
 }
 
+fn compute_shun_delta_digest(tenant_id: &str, version: u64, entries: &[WireShunEntry]) -> String {
+    let mut buf = format!("warden-shun-delta-v1\n{tenant_id}\n{version}\n");
+    for e in entries {
+        buf.push_str(&format!(
+            "{}|{}|{}\n",
+            e.cidr.trim(),
+            e.ttl_secs,
+            e.reason.trim()
+        ));
+    }
+    hex(&sha256(buf.as_bytes()))
+}
+
+fn verify_and_parse_shun_delta(pub_hex: &str, body: &[u8]) -> anyhow::Result<VerifiedShunDelta> {
+    let body_str = std::str::from_utf8(body)?;
+    let wire: WireShunDelta = serde_json::from_str(body_str)?;
+    if !wire.public_key_ed25519.is_empty()
+        && !ct_eq(
+            wire.public_key_ed25519.to_ascii_lowercase().as_bytes(),
+            pub_hex.as_bytes(),
+        )
+    {
+        anyhow::bail!("shun-delta public_key mismatch against trusted Ed25519 key");
+    }
+    let expected_digest = compute_shun_delta_digest(&wire.tenant_id, wire.version, &wire.entries);
+    if !ct_eq(
+        wire.sha256_hex.to_ascii_lowercase().as_bytes(),
+        expected_digest.as_bytes(),
+    ) {
+        anyhow::bail!("shun-delta SHA-256 digest mismatch");
+    }
+    if !verify_ed25519_hex(pub_hex, expected_digest.as_bytes(), &wire.signature_ed25519) {
+        anyhow::bail!("shun-delta Ed25519 signature verification failed");
+    }
+    let mut out = Vec::with_capacity(wire.entries.len());
+    for e in wire.entries.into_iter().take(256) {
+        let parsed = crate::xdp::parse_cidr(&e.cidr)?;
+        let ttl = e.ttl_secs.clamp(60, 3600);
+        out.push((parsed, ttl, e.reason));
+    }
+    Ok(VerifiedShunDelta {
+        id: wire.id,
+        version: wire.version,
+        entries: out,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1116,5 +1249,32 @@ mod tests {
             tls_identity_for_origin("cloud.example.com", Some("override.example.com")),
             "override.example.com"
         );
+    }
+
+    #[test]
+    fn shun_delta_digest_is_deterministic_and_rejects_tamper() {
+        let entries = vec![WireShunEntry {
+            cidr: "203.0.113.10".into(),
+            ttl_secs: 300,
+            reason: "swarm_correlator_nodes=2".into(),
+        }];
+        let d1 = compute_shun_delta_digest("t1", 1, &entries);
+        assert_eq!(d1.len(), 64);
+
+        let body = serde_json::json!({
+            "id": "shun-1",
+            "tenant_id": "t1",
+            "version": 1,
+            "entries": [{"cidr": "203.0.113.10", "ttl_secs": 300, "reason": "swarm_correlator_nodes=2"}],
+            "sha256_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+            "signature_ed25519": "00",
+            "public_key_ed25519": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+        })
+        .to_string();
+        assert!(verify_and_parse_shun_delta(
+            "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+            body.as_bytes()
+        )
+        .is_err());
     }
 }

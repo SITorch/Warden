@@ -1,0 +1,31 @@
+copied 112 files
+redactions {'ip': 18, 'home': 5, 'forgejo': 3, 'email': 0, 'longval': 2}
+reference rewrites:
+  2 docs/security/warden_phase6_live_validation.md
+  5 warden_phase6_live_validation.md
+  3 warden_kernel_compatibility_matrix.md
+  4 docs/security/WARDEN_MISSION_16_OPERATOR_GUIDE.md
+  1 WARDEN_MISSION_16_OPERATOR_GUIDE.md
+  22 scripts/LIVE_VALIDATION.md
+  1 M15_09_vm_btf_parser_fixed.txt
+  1 M15_11_vm_fixed_parser_clean_traffic.txt
+  2 M15_11_traffic_deltas_v2.md
+  24 config/warden.toml
+path rewrites:
+  6 Backend/sentinel/ndr/records.py
+  3 Backend/sentinel/
+  4 Backend/
+  3 Frontend/
+  5 ml_lab/
+  1 sentinel/api.py:67-75
+  1 sentinel/api.py:363
+  1 sentinel/api.py::_validate_finding
+  2 sentinel/api.py
+  1 sentinel/urls.py
+  1 ndr/attack.py
+  1 deploy/steps/70_verify.sh
+  1 Warden/tests/network_coverage_matrix.rs
+  4 /opt/vault/
+  2 /opt/vault
+  18 sentinel.internal
+  5 collector.internal

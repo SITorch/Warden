@@ -1,0 +1,5 @@
+schema_version = 1
+mode = "observe"
+
+[protect]
+protect_self = false

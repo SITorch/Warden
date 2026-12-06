@@ -1,0 +1,267 @@
+2026-11-25T17:18:14.9061424Z Current runner version: '2.338.2'
+2026-11-25T17:18:14.9098614Z ##[group]Runner Image Provisioner
+2026-11-25T17:18:14.9099902Z Hosted Compute Agent
+2026-11-25T17:18:14.9100700Z Version: 20261111.635
+2026-11-25T17:18:14.9101677Z Commit: b8a594ea514ff44cadb5342986c68b1eac6e22ed
+2026-11-25T17:18:14.9102713Z Build Date: 2026-11-11T01:49:01Z
+2026-11-25T17:18:14.9103717Z Worker ID: {3c57b8ac-a8fe-4864-8a39-4c2b375aa61f}
+2026-11-25T17:18:14.9104768Z Region: westus3
+2026-11-25T17:18:14.9105573Z Cloud: Azure
+2026-11-25T17:18:14.9106372Z ##[endgroup]
+2026-11-25T17:18:14.9108958Z ##[group]Operating System
+2026-11-25T17:18:14.9110017Z Ubuntu
+2026-11-25T17:18:14.9110767Z 26.04.1
+2026-11-25T17:18:14.9111505Z LTS
+2026-11-25T17:18:14.9112326Z ##[endgroup]
+2026-11-25T17:18:14.9113095Z ##[group]Runner Image
+2026-11-25T17:18:14.9113818Z Image: ubuntu-26.04
+2026-11-25T17:18:14.9114656Z Version: 20261122.9.1
+2026-11-25T17:18:14.9116466Z Included Software: https://github.com/actions/runner-images/blob/ubuntu26/20261122.9/images/ubuntu/Ubuntu2604-Readme.md
+2026-11-25T17:18:14.9118964Z Image Release: https://github.com/actions/runner-images/releases/tag/ubuntu26%2F20261122.9
+2026-11-25T17:18:14.9120544Z ##[endgroup]
+2026-11-25T17:18:14.9122200Z ##[group]GITHUB_TOKEN Permissions
+2026-11-25T17:18:14.9125279Z Contents: read
+2026-11-25T17:18:14.9126183Z Metadata: read
+2026-11-25T17:18:14.9127045Z ##[endgroup]
+2026-11-25T17:18:14.9130794Z Secret source: Actions
+2026-11-25T17:18:14.9132074Z Cache mode: write
+2026-11-25T17:18:14.9133631Z Prepare workflow directory
+2026-11-25T17:18:14.9746119Z Prepare all required actions
+2026-11-25T17:18:14.9822710Z Getting action download info
+2026-11-25T17:18:15.3677353Z Download action repository 'actions/checkout@11d5960a326750d5838078e36cf38b85af677262' (SHA:11d5960a326750d5838078e36cf38b85af677262)
+2026-11-25T17:18:15.4778511Z Download action repository 'lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8' (SHA:e7477775783ea5526144ba13e8db5eec57747ce8)
+2026-11-25T17:18:15.9510438Z Complete job name: Documentation link check
+2026-11-25T17:18:16.0340646Z ##[group]Run actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+2026-11-25T17:18:16.0341977Z with:
+2026-11-25T17:18:16.0342557Z   fetch-depth: 1
+2026-11-25T17:18:16.0343236Z   persist-credentials: false
+2026-11-25T17:18:16.0343953Z   repository: SITorch/Warden
+2026-11-25T17:18:16.0348707Z   token: ***
+2026-11-25T17:18:16.0349351Z   ssh-strict: true
+2026-11-25T17:18:16.0349922Z   ssh-user: git
+2026-11-25T17:18:16.0350540Z   clean: true
+2026-11-25T17:18:16.0351150Z   sparse-checkout-cone-mode: true
+2026-11-25T17:18:16.0351924Z   fetch-tags: false
+2026-11-25T17:18:16.0352529Z   show-progress: true
+2026-11-25T17:18:16.0353126Z   lfs: false
+2026-11-25T17:18:16.0353721Z   submodules: false
+2026-11-25T17:18:16.0354321Z   set-safe-directory: true
+2026-11-25T17:18:16.0355026Z   allow-unsafe-pr-checkout: false
+2026-11-25T17:18:16.0355946Z env:
+2026-11-25T17:18:16.0356509Z   CARGO_TERM_COLOR: always
+2026-11-25T17:18:16.0357157Z ##[endgroup]
+2026-11-25T17:18:16.2749281Z Syncing repository: SITorch/Warden
+2026-11-25T17:18:16.2752783Z ##[group]Getting Git version info
+2026-11-25T17:18:16.2754082Z Working directory is '/home/runner/work/Warden/Warden'
+2026-11-25T17:18:16.2757125Z [command]/usr/bin/git version
+2026-11-25T17:18:16.2758543Z git version 2.56.1
+2026-11-25T17:18:16.2822353Z ##[endgroup]
+2026-11-25T17:18:16.2834440Z Temporarily overriding HOME='/home/runner/work/_temp/b3ad2612-62b8-40d5-a2ed-81a6440f9c22' before making global git config changes
+2026-11-25T17:18:16.2839583Z Adding repository directory to the temporary git global config as a safe directory
+2026-11-25T17:18:16.2842253Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/Warden/Warden
+2026-11-25T17:18:16.2910986Z Deleting the contents of '/home/runner/work/Warden/Warden'
+2026-11-25T17:18:16.2937746Z ##[group]Initializing the repository
+2026-11-25T17:18:16.2939934Z [command]/usr/bin/git init /home/runner/work/Warden/Warden
+2026-11-25T17:18:16.3041842Z hint: Using 'master' as the name for the initial branch. This default branch name
+2026-11-25T17:18:16.3045501Z hint: will change to "main" in Git 3.0. To configure the initial branch name
+2026-11-25T17:18:16.3048256Z hint: to use in all of your new repositories, which will suppress this warning,
+2026-11-25T17:18:16.3068557Z hint: call:
+2026-11-25T17:18:16.3069562Z hint:
+2026-11-25T17:18:16.3070628Z hint: 	git config --global init.defaultBranch <name>
+2026-11-25T17:18:16.3071926Z hint:
+2026-11-25T17:18:16.3073103Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+2026-11-25T17:18:16.3074818Z hint: 'development'. The just-created branch can be renamed via this command:
+2026-11-25T17:18:16.3076261Z hint:
+2026-11-25T17:18:16.3077144Z hint: 	git branch -m <name>
+2026-11-25T17:18:16.3078277Z hint:
+2026-11-25T17:18:16.3079577Z hint: Disable this message with "git config set advice.defaultBranchName false"
+2026-11-25T17:18:16.3081457Z Initialized empty Git repository in /home/runner/work/Warden/Warden/.git/
+2026-11-25T17:18:16.3096910Z [command]/usr/bin/git remote add origin https://github.com/SITorch/Warden
+2026-11-25T17:18:16.3197660Z ##[endgroup]
+2026-11-25T17:18:16.3200972Z ##[group]Disabling automatic garbage collection
+2026-11-25T17:18:16.3202180Z [command]/usr/bin/git config --local gc.auto 0
+2026-11-25T17:18:16.3281385Z ##[endgroup]
+2026-11-25T17:18:16.3283337Z ##[group]Setting up auth
+2026-11-25T17:18:16.3285233Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-11-25T17:18:16.3336020Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-11-25T17:18:16.3925682Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-11-25T17:18:16.3996061Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-11-25T17:18:16.4412765Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-11-25T17:18:16.4445990Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-11-25T17:18:16.4687096Z [command]/usr/bin/git config --local http.https://github.com/.extraheader AUTHORIZATION: basic ***
+2026-11-25T17:18:16.4720785Z ##[endgroup]
+2026-11-25T17:18:16.4723501Z ##[group]Fetching the repository
+2026-11-25T17:18:16.4737560Z [command]/usr/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +895a91d0fb9c032e13cd7b1f79fbc8508a3f6f98:refs/remotes/origin/main
+2026-11-25T17:18:17.3247811Z From https://github.com/SITorch/Warden
+2026-11-25T17:18:17.3391981Z  * [new ref]         895a91d0fb9c032e13cd7b1f79fbc8508a3f6f98 -> origin/main
+2026-11-25T17:18:17.3398987Z ##[endgroup]
+2026-11-25T17:18:17.3402101Z ##[group]Determining the checkout info
+2026-11-25T17:18:17.3404808Z ##[endgroup]
+2026-11-25T17:18:17.3407051Z [command]/usr/bin/git sparse-checkout disable
+2026-11-25T17:18:17.3412252Z [command]/usr/bin/git config --local --unset-all extensions.worktreeConfig
+2026-11-25T17:18:17.3418897Z ##[group]Checking out the ref
+2026-11-25T17:18:17.3421794Z [command]/usr/bin/git checkout --progress --force -B main refs/remotes/origin/main
+2026-11-25T17:18:17.3790196Z Switched to a new branch 'main'
+2026-11-25T17:18:17.3792315Z branch 'main' set up to track 'origin/main'.
+2026-11-25T17:18:17.3802370Z ##[endgroup]
+2026-11-25T17:18:17.3848932Z [command]/usr/bin/git log -1 --format=%H
+2026-11-25T17:18:17.3874894Z 895a91d0fb9c032e13cd7b1f79fbc8508a3f6f98
+2026-11-25T17:18:17.3884679Z ##[group]Removing auth
+2026-11-25T17:18:17.3890833Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-11-25T17:18:17.3924587Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-11-25T17:18:17.5075779Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-11-25T17:18:17.5079557Z http.https://github.com/.extraheader
+2026-11-25T17:18:17.5085119Z [command]/usr/bin/git config --local --unset-all http.https://github.com/.extraheader
+2026-11-25T17:18:17.5093777Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-11-25T17:18:17.5102316Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-11-25T17:18:17.5108862Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-11-25T17:18:17.5115206Z ##[endgroup]
+2026-11-25T17:18:17.5612578Z ##[group]Run lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8
+2026-11-25T17:18:17.5614498Z with:
+2026-11-25T17:18:17.5615611Z   args: --no-progress --offline './**/*.md'
+2026-11-25T17:18:17.5617045Z   fail: true
+2026-11-25T17:18:17.5618215Z   debug: false
+2026-11-25T17:18:17.5619298Z   failIfEmpty: true
+2026-11-25T17:18:17.5620442Z   format: markdown
+2026-11-25T17:18:17.5621501Z   jobSummary: true
+2026-11-25T17:18:17.5622609Z   lycheeVersion: v0.24.2
+2026-11-25T17:18:17.5623754Z   output: lychee/out.md
+2026-11-25T17:18:17.5624845Z   checkbox: true
+2026-11-25T17:18:17.5633892Z   token: ***
+2026-11-25T17:18:17.5634946Z   workingDirectory: .
+2026-11-25T17:18:17.5636027Z env:
+2026-11-25T17:18:17.5636998Z   CARGO_TERM_COLOR: always
+2026-11-25T17:18:17.5638208Z ##[endgroup]
+2026-11-25T17:18:17.5713316Z ##[start-action display=Set up environment;id=__lycheeverse_lychee-action.__run]
+2026-11-25T17:18:17.5791574Z ##[group]Run # Install into $RUNNER_TEMP (not $HOME) so the install path is stable
+2026-11-25T17:18:17.5794053Z # Install into $RUNNER_TEMP (not $HOME) so the install path is stable
+2026-11-25T17:18:17.5796287Z # across composite steps. On some runners $HOME is overridden per step
+2026-11-25T17:18:17.5798549Z # (e.g. actions/checkout temporarily sets it), which made the PATH
+2026-11-25T17:18:17.5800622Z # entry from one step and the install in another step diverge.
+2026-11-25T17:18:17.5802491Z echo "$RUNNER_TEMP/lychee/bin" >> "$GITHUB_PATH"
+2026-11-25T17:18:17.5804071Z mkdir -p "$RUNNER_TEMP/lychee/bin"
+2026-11-25T17:18:17.5836451Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-11-25T17:18:17.5838344Z env:
+2026-11-25T17:18:17.5839427Z   CARGO_TERM_COLOR: always
+2026-11-25T17:18:17.5840582Z ##[endgroup]
+2026-11-25T17:18:17.5986716Z ##[end-action id=__lycheeverse_lychee-action.__run;outcome=success;conclusion=success;duration_ms=27]
+2026-11-25T17:18:17.5999659Z ##[start-action display=Download and extract lychee in temp directory;id=__lycheeverse_lychee-action.lychee-setup]
+2026-11-25T17:18:17.6049402Z ##[group]Run # Create a temporary directory for downloads and extraction
+2026-11-25T17:18:17.6051511Z # Create a temporary directory for downloads and extraction
+2026-11-25T17:18:17.6053279Z TEMP_DIR="${RUNNER_TEMP}/lychee-download"
+2026-11-25T17:18:17.6054916Z rm -rf "${TEMP_DIR}" && mkdir -p "${TEMP_DIR}"
+2026-11-25T17:18:17.6056332Z cd "${TEMP_DIR}"
+2026-11-25T17:18:17.6057483Z 
+2026-11-25T17:18:17.6058671Z ARCH=$(uname -m)
+2026-11-25T17:18:17.6060096Z # Determine filename and download URL based on version
+2026-11-25T17:18:17.6061881Z if [[ "${LYCHEE_VERSION}" =~ ^v0\.0|^v0\.1[0-5]\. ]]; then
+2026-11-25T17:18:17.6063841Z   FILENAME="lychee-${LYCHEE_VERSION}-${ARCH}-unknown-linux-gnu.tar.gz"
+2026-11-25T17:18:17.6066518Z   DOWNLOAD_URL="https://github.com/lycheeverse/lychee/releases/download/${LYCHEE_VERSION}/${FILENAME}"
+2026-11-25T17:18:17.6069026Z else
+2026-11-25T17:18:17.6070332Z   FILENAME="lychee-${ARCH}-unknown-linux-gnu.tar.gz"
+2026-11-25T17:18:17.6072092Z   if [[ "${LYCHEE_VERSION}" == 'nightly' ]]; then
+2026-11-25T17:18:17.6074538Z     DOWNLOAD_URL="https://github.com/lycheeverse/lychee/releases/download/nightly/${FILENAME}"
+2026-11-25T17:18:17.6076771Z   elif [[ "${LYCHEE_VERSION}" == 'latest' ]]; then
+2026-11-25T17:18:17.6079123Z     DOWNLOAD_URL="https://github.com/lycheeverse/lychee/releases/latest/download/${FILENAME}"
+2026-11-25T17:18:17.6081168Z   else
+2026-11-25T17:18:17.6083215Z     DOWNLOAD_URL="https://github.com/lycheeverse/lychee/releases/download/lychee-${LYCHEE_VERSION}/${FILENAME}"
+2026-11-25T17:18:17.6085465Z   fi
+2026-11-25T17:18:17.6086488Z fi
+2026-11-25T17:18:17.6087454Z 
+2026-11-25T17:18:17.6088919Z echo "Downloading from: ${DOWNLOAD_URL}"
+2026-11-25T17:18:17.6090387Z curl -sfLO "${DOWNLOAD_URL}"
+2026-11-25T17:18:17.6091640Z 
+2026-11-25T17:18:17.6092686Z echo "Extracting ${FILENAME}"
+2026-11-25T17:18:17.6094000Z tar -xvzf "${FILENAME}"
+2026-11-25T17:18:17.6095245Z rm -rv "${FILENAME}"
+2026-11-25T17:18:17.6096443Z 
+2026-11-25T17:18:17.6097773Z # Detect if lychee binary is in a subfolder within the tar.gz
+2026-11-25T17:18:17.6099657Z if ! [[ -f "${TEMP_DIR}/lychee" ]]; then
+2026-11-25T17:18:17.6101419Z   TEMP_DIR="$(echo "${TEMP_DIR}"/lychee-*)"  # need `echo` to evaluate glob
+2026-11-25T17:18:17.6103111Z fi
+2026-11-25T17:18:17.6104233Z if ! [[ -f "${TEMP_DIR}/lychee" ]]; then
+2026-11-25T17:18:17.6106157Z   echo "Cannot find lychee binary in $TEMP_DIR. Did the archive structure change?" >&2
+2026-11-25T17:18:17.6108163Z   exit 1
+2026-11-25T17:18:17.6109253Z fi
+2026-11-25T17:18:17.6110268Z 
+2026-11-25T17:18:17.6111475Z # Output temp directory for use in later steps
+2026-11-25T17:18:17.6113076Z echo "temp_dir=${TEMP_DIR}" >> $GITHUB_OUTPUT
+2026-11-25T17:18:17.6143912Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-11-25T17:18:17.6145435Z env:
+2026-11-25T17:18:17.6146520Z   CARGO_TERM_COLOR: always
+2026-11-25T17:18:17.6147673Z   LYCHEE_VERSION: v0.24.2
+2026-11-25T17:18:17.6148923Z ##[endgroup]
+2026-11-25T17:18:17.6287824Z Downloading from: https://github.com/lycheeverse/lychee/releases/download/lychee-v0.24.2/lychee-x86_64-unknown-linux-gnu.tar.gz
+2026-11-25T17:18:17.9885507Z Extracting lychee-x86_64-unknown-linux-gnu.tar.gz
+2026-11-25T17:18:17.9886248Z lychee-x86_64-unknown-linux-gnu/
+2026-11-25T17:18:17.9886993Z lychee-x86_64-unknown-linux-gnu/README.md
+2026-11-25T17:18:17.9887592Z lychee-x86_64-unknown-linux-gnu/docs/
+2026-11-25T17:18:17.9888349Z lychee-x86_64-unknown-linux-gnu/docs/lychee.1
+2026-11-25T17:18:17.9889160Z lychee-x86_64-unknown-linux-gnu/docs/TROUBLESHOOTING.md
+2026-11-25T17:18:17.9889907Z lychee-x86_64-unknown-linux-gnu/docs/PRE_COMMIT.md
+2026-11-25T17:18:17.9890630Z lychee-x86_64-unknown-linux-gnu/complete/
+2026-11-25T17:18:17.9891311Z lychee-x86_64-unknown-linux-gnu/complete/_lychee.ps1
+2026-11-25T17:18:17.9892010Z lychee-x86_64-unknown-linux-gnu/complete/lychee.elv
+2026-11-25T17:18:17.9892790Z lychee-x86_64-unknown-linux-gnu/complete/lychee.fish
+2026-11-25T17:18:17.9893525Z lychee-x86_64-unknown-linux-gnu/complete/lychee.bash
+2026-11-25T17:18:17.9894221Z lychee-x86_64-unknown-linux-gnu/complete/_lychee
+2026-11-25T17:18:17.9894868Z lychee-x86_64-unknown-linux-gnu/lychee
+2026-11-25T17:18:18.0769454Z removed 'lychee-x86_64-unknown-linux-gnu.tar.gz'
+2026-11-25T17:18:18.0805553Z ##[end-action id=__lycheeverse_lychee-action.lychee-setup;outcome=success;conclusion=success;duration_ms=480]
+2026-11-25T17:18:18.0814117Z ##[start-action display=Install lychee;id=__lycheeverse_lychee-action.__run_2]
+2026-11-25T17:18:18.0877619Z ##[group]Run # Install lychee from the temporary directory
+2026-11-25T17:18:18.0878950Z # Install lychee from the temporary directory
+2026-11-25T17:18:18.0879950Z install -t "$RUNNER_TEMP/lychee/bin" -D "/home/runner/work/_temp/lychee-download/lychee-x86_64-unknown-linux-gnu/lychee"
+2026-11-25T17:18:18.0911992Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-11-25T17:18:18.0912620Z env:
+2026-11-25T17:18:18.0912953Z   CARGO_TERM_COLOR: always
+2026-11-25T17:18:18.0913319Z ##[endgroup]
+2026-11-25T17:18:18.1064963Z ##[end-action id=__lycheeverse_lychee-action.__run_2;outcome=success;conclusion=success;duration_ms=24]
+2026-11-25T17:18:18.1074168Z ##[start-action display=Run Lychee;id=__lycheeverse_lychee-action.run-lychee]
+2026-11-25T17:18:18.1098958Z ##[group]Run /home/runner/work/_actions/lycheeverse/lychee-action/e7477775783ea5526144ba13e8db5eec57747ce8/entrypoint.sh
+2026-11-25T17:18:18.1100090Z /home/runner/work/_actions/lycheeverse/lychee-action/e7477775783ea5526144ba13e8db5eec57747ce8/entrypoint.sh
+2026-11-25T17:18:18.1124586Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-11-25T17:18:18.1125072Z env:
+2026-11-25T17:18:18.1125397Z   CARGO_TERM_COLOR: always
+2026-11-25T17:18:18.1128352Z   INPUT_TOKEN: ***
+2026-11-25T17:18:18.1128756Z   INPUT_ARGS: --no-progress --offline './**/*.md'
+2026-11-25T17:18:18.1129188Z   INPUT_DEBUG: false
+2026-11-25T17:18:18.1129540Z   INPUT_FAIL: true
+2026-11-25T17:18:18.1129884Z   INPUT_FAILIFEMPTY: true
+2026-11-25T17:18:18.1130284Z   INPUT_FORMAT: markdown
+2026-11-25T17:18:18.1130636Z   INPUT_JOBSUMMARY: true
+2026-11-25T17:18:18.1130961Z   INPUT_CHECKBOX: true
+2026-11-25T17:18:18.1131341Z   INPUT_OUTPUT: lychee/out.md
+2026-11-25T17:18:18.1131941Z   SUMMARY_URL: https://github.com/SITorch/Warden/actions/runs/45663293297#summary-139378589151
+2026-11-25T17:18:18.1132542Z ##[endgroup]
+2026-11-25T17:18:18.4677165Z # Summary
+2026-11-25T17:18:18.4700489Z 
+2026-11-25T17:18:18.4704963Z | Status         | Count |
+2026-11-25T17:18:18.4707852Z |----------------|-------|
+2026-11-25T17:18:18.4709960Z | 🔍 Total       | 26    |
+2026-11-25T17:18:18.4710635Z | 🔗 Unique      | 19    |
+2026-11-25T17:18:18.4711105Z | ✅ Successful  | 23    |
+2026-11-25T17:18:18.4711581Z | ⏳ Timeouts    | 0     |
+2026-11-25T17:18:18.4712050Z | 🔀 Redirected  | 0     |
+2026-11-25T17:18:18.4712531Z | 👻 Excluded    | 3     |
+2026-11-25T17:18:18.4713001Z | ❓ Unknown     | 0     |
+2026-11-25T17:18:18.4713490Z | 🚫 Errors      | 0     |
+2026-11-25T17:18:18.4713952Z | ⛔ Unsupported | 0     |
+2026-11-25T17:18:18.4714307Z 
+2026-11-25T17:18:18.4714659Z 
+2026-11-25T17:18:18.4732605Z ##[notice]Summary report available at: https://github.com/SITorch/Warden/actions/runs/45663293297#summary-139378589151
+2026-11-25T17:18:18.4881125Z ##[end-action id=__lycheeverse_lychee-action.run-lychee;outcome=success;conclusion=success;duration_ms=380]
+2026-11-25T17:18:18.5053206Z Post job cleanup.
+2026-11-25T17:18:18.6039110Z [command]/usr/bin/git version
+2026-11-25T17:18:18.6099406Z git version 2.56.1
+2026-11-25T17:18:18.6171660Z Temporarily overriding HOME='/home/runner/work/_temp/5dbeadc3-34a9-44e8-bb71-5dc26e10e97d' before making global git config changes
+2026-11-25T17:18:18.6181621Z Adding repository directory to the temporary git global config as a safe directory
+2026-11-25T17:18:18.6199296Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/Warden/Warden
+2026-11-25T17:18:18.6250750Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-11-25T17:18:18.6341866Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-11-25T17:18:18.6785002Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-11-25T17:18:18.6842833Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-11-25T17:18:18.7207685Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-11-25T17:18:18.7287623Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-11-25T17:18:18.7772382Z Cleaning up orphan processes
+2026-11-25T17:18:18.8092728Z ##[warning]Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@11d5960a326750d5838078e36cf38b85af677262. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/

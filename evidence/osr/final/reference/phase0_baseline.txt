@@ -1,0 +1,368 @@
+# WARDEN-OSR-FINAL-03 PHASE 0 BASELINE
+captured=2026-11-25T15:03:05Z
+git_root=/home/anonymous/Desktop/Project
+head=e4d5f7adea0f957d37c70dbc162782583a0ce01c
+branch=main
+tags=w-r4-closed-d45097d 
+remote_lines=2
+status_count=87
+=== STATUS ===
+## main...origin/main
+ M Backend/panel/settings.py
+ M Backend/wallet_module/api/v1/urls.py
+ M Backend/wallet_module/api/v1/views.py
+ M Backend/wallet_module/api/v1/wallet_management_mixin.py
+ M Backend/wallet_module/api/v1/wallet_management_serializers.py
+ M Backend/wallet_module/apps.py
+ M Backend/wallet_module/services/billing/wallet_quota.py
+ M Backend/wallet_module/services/wallet/lifecycle.py
+ M Backend/wallet_module/services/wallet/service.py
+ M Backend/wallet_module/tests/test.py
+ M Frontend/src/components/wallet/MultiWalletPanel.tsx
+ M Frontend/src/components/wallet/WalletSetup.tsx
+ M Frontend/src/hooks/usePrices.ts
+ M Frontend/src/i18n/locales/en/common.json
+ M Frontend/src/layout/CFTopbar.tsx
+D  Frontend/src/layout/CommandPalette.tsx
+ M Frontend/src/layout/navigation.ts
+ M Frontend/src/pages/Wallet/TransferPage.tsx
+ M Frontend/src/pages/Wallet/WalletGate.tsx
+ M Frontend/src/pages/Wallet/WithdrawPage.tsx
+ M Frontend/src/services/nonceService.test.ts
+ M Frontend/src/services/nonceService.ts
+ M Frontend/src/services/walletService.ts
+ M Warden/DESIGN.md
+ M Warden/Makefile
+ M Warden/README.md
+ M Warden/SECURITY.md
+ M Warden/bpf/.built-from
+ M Warden/bpf/warden.bpf.o
+ M Warden/src/bridge.rs
+ M Warden/src/config.rs
+ M Warden/src/egress.rs
+ M Warden/src/health.rs
+ M Warden/src/loader.rs
+ M Warden/src/tls.rs
+ M Warden/tests/preopened_fd_guard.rs
+ D Warden/warden.zip
+ M ml_lab/experiments/network_ids/forensics_m14_3/pass2_duplicates.py
+?? Backend/wallet_module/api/v1/local_evm_views.py
+?? Backend/wallet_module/architecture_spike/
+?? Backend/wallet_module/services/non_custodial/
+?? Backend/wallet_module/tests/test_chain_aware_architecture_spike.py
+?? Backend/wallet_module/tests/test_local_evm_anvil_e2e.py
+?? Backend/wallet_module/tests/test_local_evm_api_boundary.py
+?? Backend/wallet_module/tests/test_local_evm_foundation.py
+?? Backend/wallet_module/tests/test_local_evm_lifecycle.py
+?? Backend/wallet_module/tests/test_local_evm_stability.py
+?? Backend/wallet_module/tests/test_wallet_sync_and_non_custodial_phase1.py
+?? Frontend/src/services/localEvmTransaction.test.ts
+?? Frontend/src/services/localEvmTransaction.ts
+?? Frontend/src/services/nonCustodial.test.ts
+?? Frontend/src/services/nonCustodial.ts
+?? Frontend/src/services/priceFeed.ts
+?? WRITE_PROBE.txt
+?? Warden/.gitattributes
+?? Warden/.github/
+?? Warden/.gitignore
+?? Warden/CHANGELOG.md
+?? Warden/CODE_OF_CONDUCT.md
+?? Warden/CONTRIBUTING.md
+?? Warden/config/warden.example.toml
+?? Warden/docs/release/
+?? Warden/docs/security/PRQ_FINAL_SECURITY_VERIFICATION.md
+?? Warden/docs/security/PRQ_FINAL_TEST_WRITE.md
+?? Warden/evidence/prq/
+?? Warden/scripts/test-privileged.sh
+?? aws-install.sh
+?? docs/wallet/non_custodial/
+?? ml_lab/experiments/network_ids/MISSION_14_4_FINAL_REPORT.md
+?? ml_lab/experiments/network_ids/MISSION_15_1_FINAL_REPORT.md
+?? ml_lab/experiments/network_ids/MISSION_15_2_FINAL_REPORT.md
+?? ml_lab/experiments/network_ids/MISSION_15_3_FINAL_REPORT.md
+?? ml_lab/experiments/network_ids/MISSION_15_FINAL_REPORT.md
+?? ml_lab/experiments/network_ids/data_pipeline_v1/
+?? ml_lab/experiments/network_ids/forensics_m14_3/pass2c_cross_day.py
+?? ml_lab/experiments/network_ids/m15_1_collision_forensics/
+?? ml_lab/experiments/network_ids/m15_2_temporal_requalification/
+?? ml_lab/experiments/network_ids/m15_3_1_forensic_audit/
+?? ml_lab/experiments/network_ids/m15_3_controlled_baselines/
+?? ml_lab/experiments/network_ids/m15_4_1_deep_dataset_research/
+?? ml_lab/experiments/network_ids/m15_4_external_validation_readiness/
+?? ml_lab/experiments/network_ids/m15_5_external_dataset_qualification/
+?? ml_lab/experiments/network_ids/m15_6_cse_cic_external_evaluation/
+?? ml_lab/experiments/network_ids/m15_binary_baselines/
+?? ml_lab/experiments/network_ids/tests/test_m14_4_pipeline.py
+?? ml_lab/experiments/network_ids/tests/test_m15_baselines.py
+?? ml_lab/experiments/wallet_native_stability_01/
+=== TRACKED WARDEN ===
+Warden/Cargo.lock
+Warden/Cargo.toml
+Warden/DESIGN.md
+Warden/LICENSE
+Warden/Makefile
+Warden/README.md
+Warden/SECURITY.md
+Warden/bpf/.built-from
+Warden/bpf/vmlinux.h
+Warden/bpf/warden.bpf.c
+Warden/bpf/warden.bpf.o
+Warden/bpf/warden.h
+Warden/config/warden.toml
+Warden/docs/security/WARDEN_MISSION_15_FINAL_REPORT.md
+Warden/docs/security/WARDEN_MISSION_16_FINAL_REPORT.md
+Warden/docs/security/WARDEN_MISSION_16_OPERATOR_GUIDE.md
+Warden/docs/security/WARDEN_NEXT_GEN_FINAL_REPORT.md
+Warden/docs/security/warden_coverage_matrix.md
+Warden/docs/security/warden_phase7_egress_enforcement.md
+Warden/docs/security/warden_threat_model.md
+Warden/evidence/m15/M15_00_repository_baseline.md
+Warden/evidence/m15/M15_01_network_accounting_contract.md
+Warden/evidence/m15/M15_02_source_focused_validation.md
+Warden/evidence/m15/M15_04_vm_traffic_raw.txt
+Warden/evidence/m15/M15_06_vm_gate_off_raw.txt
+Warden/evidence/m15/M15_07_vm_doctor_health_raw.txt
+Warden/evidence/m15/M15_08_vm_btf_preflight_fixed.txt
+Warden/evidence/m15/M15_09_host_btf_parser_fixed.txt
+Warden/evidence/m15/M15_09_vm_btf_parser_fixed.txt
+Warden/evidence/m15/M15_09_vm_btf_parser_fixed_partial_timeout.txt
+Warden/evidence/m15/M15_10_vm_fixed_parser_live_run_no_cgroup_INVALID.txt
+Warden/evidence/m15/M15_11_traffic_deltas.md
+Warden/evidence/m15/M15_11_traffic_deltas_v2.md
+Warden/evidence/m15/M15_11_vm_fixed_parser_clean_traffic.txt
+Warden/evidence/m15/M15_12_vm_cleanup_restore.txt
+Warden/evidence/m15/M15_13_backend_clock_stored_events.txt
+Warden/evidence/m15/M15_13_full_gate.txt
+Warden/evidence/m15/M15_13_full_gate_initial_fmt_failure.txt
+Warden/evidence/m15/M15_13_performance_no_claim.md
+Warden/evidence/m15/analyze_traffic.py
+Warden/evidence/m16/M16_00_branch.txt
+Warden/evidence/m16/M16_00_diff_check.txt
+Warden/evidence/m16/M16_00_head.txt
+Warden/evidence/m16/M16_00_initial_git_status.txt
+Warden/evidence/m16/M16_01_baseline_cargo_test.txt
+Warden/evidence/m16/M16_01_baseline_clippy.txt
+Warden/evidence/m16/M16_01_baseline_fmt.txt
+Warden/evidence/m16/M16_01_final_mission_work_matrix.md
+Warden/evidence/m16/M16_02_architecture_security_baseline.md
+Warden/evidence/m16/M16_03_clippy_after_engine.txt
+Warden/evidence/m16/M16_03_config_engine_tests.txt
+Warden/evidence/m16/M16_04_baseline.txt
+Warden/evidence/m16/M16_04_check_strict.txt
+Warden/evidence/m16/M16_04_config_plan.json
+Warden/evidence/m16/M16_04_config_validate.txt
+Warden/evidence/m16/M16_04_drift_changed.json
+Warden/evidence/m16/M16_04_drift_unchanged.json
+Warden/evidence/m16/M16_04_migrate.txt
+Warden/evidence/m16/M16_04_profile_balanced.toml
+Warden/evidence/m16/M16_04_profile_list.json
+Warden/evidence/m16/M16_04_rollback_refusal.txt
+Warden/evidence/m16/M16_04_self_test.txt
+Warden/evidence/m16/M16_04_self_test_safe_copy.txt
+Warden/evidence/m16/M16_05_cli_regression.txt
+Warden/evidence/m16/M16_05_install_wizard_idempotent.txt
+Warden/evidence/m16/M16_05_install_wizard_initial_root_refusal.txt
+Warden/evidence/m16/M16_05_install_wizard_unattended.txt
+Warden/evidence/m16/M16_05_install_wizard_uninstall.txt
+Warden/evidence/m16/M16_05_installer_regression.txt
+Warden/evidence/m16/M16_06_fmt_fixed.txt
+Warden/evidence/m16/M16_06_interim_check.txt
+Warden/evidence/m16/M16_06_interim_clippy.txt
+Warden/evidence/m16/M16_06_interim_fmt.txt
+Warden/evidence/m16/M16_06_vm_baseline.txt
+Warden/evidence/m16/M16_07_source_transfer.txt
+Warden/evidence/m16/M16_07_vm_release_build.txt
+Warden/evidence/m16/M16_08_vm_cli_checks.txt
+Warden/evidence/m16/M16_09_vm_privileged_live_validation.txt
+Warden/evidence/m16/M16_10_vm_cleanup_and_privileged_validation.txt
+Warden/evidence/m16/M16_11_vm_performance_measurement.txt
+Warden/evidence/m16/M16_12_vm_performance_ring_metrics.txt
+Warden/evidence/m16/M16_13_final_gate.txt
+Warden/evidence/m16/M16_13_final_gate_initial_mirror_drift.txt
+Warden/evidence/m16/M16_13_final_gate_path_error.md
+Warden/evidence/m16/M16_14_evidence_index.md
+Warden/evidence/m16/M16_15_final_inventory.md
+Warden/scratch/gate_mutate.py
+Warden/scratch/p0b_verify.sh
+Warden/scratch/p0c_shipped_unit.sh
+Warden/scratch/p0d_stage7_live.sh
+Warden/scratch/p0e_hidepid_live.sh
+Warden/scratch/p0f_stage10_live.sh
+Warden/scratch/p0g_stage11_live.sh
+Warden/scratch/p0h_stage11_noise_probe.sh
+Warden/scratch/p0i_stage11_signal_probe.sh
+Warden/scratch/p0j_stage11_actor_probe.sh
+Warden/scratch/p0k_after6_out.txt
+Warden/scratch/p0k_before2_out.txt
+Warden/scratch/p0k_before4_out.txt
+Warden/scratch/p0k_before5_out.txt
+Warden/scratch/p0k_before6_out.txt
+Warden/scratch/p0k_before_out.txt
+Warden/scratch/p0k_self1_out.txt
+Warden/scratch/p0k_self2_out.txt
+Warden/scratch/p0k_stage12_loopprobe.sh
+Warden/scratch/p0k_stage12_selfsweep.sh
+Warden/scratch/p0k_stage12_sweep.sh
+Warden/scratch/p0m_gates_console.txt
+Warden/scratch/p0m_stage12_gates.sh
+Warden/scratch/p0m_stage12_gates_out.txt
+Warden/scratch/p0n_selfsig_after_out.txt
+Warden/scratch/p0n_selfsig_before_out.txt
+Warden/scratch/p0n_selfsignal_probe.sh
+Warden/scratch/p0o_wk36_after_out.txt
+Warden/scratch/p0o_wk36_before_out.txt
+Warden/scratch/p0o_wk36_probe.sh
+Warden/scratch/p0p_w2k43_gate_table.py
+Warden/scratch/p0p_w2k43_gates.sh
+Warden/scratch/p0p_w2k43_gates.tsv
+Warden/scratch/p0p_w2k43_gates_out.txt
+Warden/scratch/p0q_w2k43_live.sh
+Warden/scratch/p0q_w2k43_live_out.txt
+Warden/scratch/p0r_loader.c
+Warden/scratch/p0r_stage13_gate_table.py
+Warden/scratch/p0r_stage13_gates.sh
+Warden/scratch/p0r_stage13_gates.tsv
+Warden/scratch/p0r_stage13_gates_console.txt
+Warden/scratch/p0r_stage13_gates_out.txt
+Warden/scratch/p0r_stage13_live.sh
+Warden/scratch/p0r_stage13_live_out.txt
+Warden/scratch/p14_gate_slot.py
+Warden/scratch/p14_stage14_live.sh
+Warden/scratch/p14_stage14_live_out.txt
+Warden/scratch/p14_traffic.py
+Warden/scratch/s12helpers.c
+Warden/scripts/LIVE_VALIDATION.md
+Warden/scripts/install_wizard.sh
+Warden/scripts/live_bridge_check.py
+Warden/scripts/phase6_privileged_validation.sh
+Warden/scripts/tests/test_config_engine_cli.sh
+Warden/scripts/tests/test_install_wizard.sh
+Warden/src/arb.rs
+Warden/src/bridge.rs
+Warden/src/btf_compat.rs
+Warden/src/c2.rs
+Warden/src/config.rs
+Warden/src/config_engine.rs
+Warden/src/deliver.rs
+Warden/src/detect.rs
+Warden/src/doctor.rs
+Warden/src/egress.rs
+Warden/src/events.rs
+Warden/src/explain.rs
+Warden/src/guard.rs
+Warden/src/health.rs
+Warden/src/heartbeat.rs
+Warden/src/hmac.rs
+Warden/src/loader.rs
+Warden/src/main.rs
+Warden/src/net_snap.rs
+Warden/src/net_vol.rs
+Warden/src/policy.rs
+Warden/src/procscan.rs
+Warden/src/resources.rs
+Warden/src/respond.rs
+Warden/src/telemetry.rs
+Warden/src/tls.rs
+Warden/systemd/warden-deadman@.service
+Warden/systemd/warden.service
+Warden/tests/accept_flow_abi.rs
+Warden/tests/capability_matrix.rs
+Warden/tests/connect_outcome_abi.rs
+Warden/tests/embedded_object_is_the_shipped_object.rs
+Warden/tests/net_volume_abi.rs
+Warden/tests/network_abi.rs
+Warden/tests/network_coverage_matrix.rs
+Warden/tests/preopened_fd_guard.rs
+Warden/tests/ring_size_override.rs
+Warden/tests/ringbuf_drop_counter.rs
+Warden/tests/shipped_unit_reaches_failed.rs
+Warden/tests/signal_delivery_abi.rs
+Warden/tests/uplink_identity_gate.rs
+Warden/warden.zip
+=== IGNORED WARDEN (top) ===
+ M Warden/DESIGN.md
+ M Warden/Makefile
+ M Warden/README.md
+ M Warden/SECURITY.md
+ M Warden/bpf/.built-from
+ M Warden/bpf/warden.bpf.o
+ M Warden/src/bridge.rs
+ M Warden/src/config.rs
+ M Warden/src/egress.rs
+ M Warden/src/health.rs
+ M Warden/src/loader.rs
+ M Warden/src/tls.rs
+ M Warden/tests/preopened_fd_guard.rs
+ D Warden/warden.zip
+?? Warden/.gitattributes
+?? Warden/.github/
+?? Warden/.gitignore
+?? Warden/CHANGELOG.md
+?? Warden/CODE_OF_CONDUCT.md
+?? Warden/CONTRIBUTING.md
+?? Warden/config/warden.example.toml
+?? Warden/docs/release/
+?? Warden/docs/security/PRQ_FINAL_SECURITY_VERIFICATION.md
+?? Warden/docs/security/PRQ_FINAL_TEST_WRITE.md
+?? Warden/evidence/prq/
+?? Warden/scripts/test-privileged.sh
+!! Warden/evidence/prq/PRQ_00_baseline_raw.txt
+!! Warden/evidence/prq/PRQ_01_git_history_scan.txt
+!! Warden/evidence/prq/PRQ_01_secret_scan_fallback.txt
+!! Warden/scratch/__pycache__/
+!! Warden/target/
+=== WARDEN ROOT ===
+d 775 bpf
+d 775 config
+d 775 docs
+d 775 evidence
+d 775 .github
+d 775 scratch
+d 775 scripts
+d 775 src
+d 775 systemd
+d 775 target
+d 775 tests
+d 775 Warden
+f 644 LICENSE
+f 664 Cargo.lock
+f 664 Cargo.toml
+f 664 CHANGELOG.md
+f 664 CODE_OF_CONDUCT.md
+f 664 CONTRIBUTING.md
+f 664 DESIGN.md
+f 664 .gitattributes
+f 664 .gitignore
+f 664 Makefile
+f 664 README.md
+f 664 SECURITY.md
+=== ZIP STATE ===
+Warden/warden.zip=ABSENT
+Warden/warden2.zip=ABSENT
+=== BPF ===
+bytes=1243656 mode=664
+2461fbcded10b6caacef31d587df007e3ed935740327c47196a50fd7eaae5b3a  Warden/bpf/warden.bpf.o
+=== LOCK ===
+bytes=16682
+509d60d0d324a152ea174ed68da2bf79dca2dd8716266bc46d8d692946f51a8f  Warden/Cargo.lock
+=== PRQ CANDIDATE ===
+candidate_dir=ABSENT
+=== PRQ MANIFEST HEAD ===
+# WARDEN PRQ-FINAL-02 frozen public candidate manifest
+# generated=2026-11-24T20:52:37Z
+# candidate_root=public_snapshot/WARDEN (local staging, not published)
+# candidate_files=112
+# candidate_bytes=7743731
+# bpf_sha256=2461fbcded10b6caacef31d587df007e3ed935740327c47196a50fd7eaae5b3a
+# format=<sha256>  <relative-path>
+5fba0ecf4b74797d748b5c04be2e34ad6e62755d3a9392c73d0ca1a0f1124b4c  bpf/.built-from
+=== TOOLCHAIN ===
+rustc 1.95.0 (59807616e 2026-04-14)
+warning: unused config key `net.timeout` in `/home/anonymous/.cargo/config.toml`
+cargo 1.95.0 (f2d3ce0bd 2026-03-21)
+bpftool v7.7.0
+using libbpf v1.7
+features:
+Ubuntu clang version 21.1.8 (6ubuntu1)
+Target: x86_64-pc-linux-gnu
+bash: line 1: llvm-strip: command not found

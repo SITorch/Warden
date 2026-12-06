@@ -58,7 +58,6 @@ use serde::Serialize;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::ffi::CString;
-use std::os::unix::fs::MetadataExt;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 /// Severity ladder — mirrors the strings Sentinel's host-ingest expects.
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq, PartialOrd, Ord)]
@@ -291,27 +290,47 @@ struct ExecContext {
 }
 
 /// Stat an executable for the SUID/SGID/file-capability context of a
-/// credential transition. Deliberately reads no content: `metadata()` gives the
-/// mode bits, and `getxattr(..., NULL, 0)` asks only for the attribute's SIZE.
+/// credential transition. Opens with `O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC`
+/// and queries both `fstat` and `fgetxattr(..., NULL, 0)` on the single opened fd so
+/// symlinks are never followed and stat/xattr cannot diverge by TOCTOU (M-3).
 fn executable_context(path: Option<&str>, enabled: bool) -> ExecContext {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+
     let mut out = ExecContext::default();
     let (Some(path), true) = (path, enabled) else {
         return out;
     };
-    let Ok(meta) = std::fs::metadata(path) else {
-        return out;
-    };
-    out.stat_available = true;
-    let mode = meta.mode();
-    out.setuid_bit = mode & 0o4000 != 0;
-    out.setgid_bit = mode & 0o2000 != 0;
     let (Ok(name), Ok(c_path)) = (CString::new("security.capability"), CString::new(path)) else {
         return out;
     };
-    // SAFETY: `name` and `c_path` are live NUL-terminated C strings; a NULL
-    // value pointer with size 0 asks only for the attribute length. We never
-    // allocate a buffer, never read the value, and inspect only return/errno.
-    let size = unsafe { libc::getxattr(c_path.as_ptr(), name.as_ptr(), std::ptr::null_mut(), 0) };
+    // SAFETY: `c_path` is a live NUL-terminated string; O_NOFOLLOW refuses trailing symlinks
+    // and O_NONBLOCK prevents FIFO/device blocking before `fstat`.
+    let raw_fd = unsafe {
+        libc::open(
+            c_path.as_ptr(),
+            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
+        )
+    };
+    if raw_fd < 0 {
+        return out;
+    }
+    // SAFETY: `raw_fd` is newly opened and owned uniquely by this scope.
+    let fd = unsafe { OwnedFd::from_raw_fd(raw_fd) };
+    let mut st = std::mem::MaybeUninit::<libc::stat>::uninit();
+    // SAFETY: `fd` is open and `st` points to stack storage of `libc::stat`.
+    if unsafe { libc::fstat(fd.as_raw_fd(), st.as_mut_ptr()) } != 0 {
+        return out;
+    }
+    // SAFETY: `fstat` succeeded so `st` is fully initialized.
+    let st = unsafe { st.assume_init() };
+    if (st.st_mode & libc::S_IFMT) != libc::S_IFREG {
+        return out;
+    }
+    out.stat_available = true;
+    out.setuid_bit = st.st_mode & libc::S_ISUID != 0;
+    out.setgid_bit = st.st_mode & libc::S_ISGID != 0;
+    // SAFETY: `fd` is valid and `name` is NUL-terminated; NULL/0 asks only for size.
+    let size = unsafe { libc::fgetxattr(fd.as_raw_fd(), name.as_ptr(), std::ptr::null_mut(), 0) };
     out.file_capability_xattr = match size {
         n if n >= 0 => Some(true),
         _ => match std::io::Error::last_os_error().raw_os_error() {

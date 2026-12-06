@@ -1,0 +1,138 @@
+[
+  {
+    "sha": "8e3f19d0da7f57d93860503c2ce4bce3f48b4a47",
+    "node_id": "C_kwDOV757MNoAKDhlM2YxOWQwZGE3ZjU3ZDkzODYwNTAzYzJjZTRiY2UzZjQ4YjRhNDc",
+    "url": "https://api.github.com/repos/SITorch/Warden/git/commits/8e3f19d0da7f57d93860503c2ce4bce3f48b4a47",
+    "html_url": "https://github.com/SITorch/Warden/commit/8e3f19d0da7f57d93860503c2ce4bce3f48b4a47",
+    "author": {
+      "name": "aiprotect",
+      "email": "qrbashayan@gmail.com",
+      "date": "2026-11-25T18:27:09Z"
+    },
+    "committer": {
+      "name": "aiprotect",
+      "email": "qrbashayan@gmail.com",
+      "date": "2026-11-25T18:27:09Z"
+    },
+    "tree": {
+      "sha": "ba4bae0f0e96a3a0e530504ebf21618a7248d256",
+      "url": "https://api.github.com/repos/SITorch/Warden/git/trees/ba4bae0f0e96a3a0e530504ebf21618a7248d256"
+    },
+    "message": "fix(ci): resolve Clippy, license policy, and Dependabot scan failures\n\nReplace constant-size chunks_exact(8) with stable slice::as_chunks::<8>() and add focused parameter-extraction regression tests. Update Cargo.toml to the current SPDX identifier GPL-2.0-only so cargo-deny 0.22.1 matches the existing allow-list without broadening the policy. Grant the secret-scan job pull-requests: read so Gitleaks can enumerate PR commits under Dependabot with least privilege. Local validation on rustc 1.100.0: fmt, check, 723 tests, Clippy -D warnings, release build, BPF integrity, strict config validation, CLI regressions, cargo-audit 0.23.0, cargo-deny 0.22.1, and Gitleaks 8.24.3 all passed. Privileged runtime remains SKIP 77.",
+    "parents": [
+      {
+        "sha": "895a91d0fb9c032e13cd7b1f79fbc8508a3f6f98",
+        "url": "https://api.github.com/repos/SITorch/Warden/git/commits/895a91d0fb9c032e13cd7b1f79fbc8508a3f6f98",
+        "html_url": "https://github.com/SITorch/Warden/commit/895a91d0fb9c032e13cd7b1f79fbc8508a3f6f98"
+      }
+    ],
+    "verification": {
+      "verified": false,
+      "reason": "unsigned",
+      "signature": null,
+      "payload": null,
+      "verified_at": null
+    },
+    "event": "committed"
+  },
+  {
+    "sha": "b7485e3e6271c83aebb59a5fcb59dd59cc397fd3",
+    "node_id": "C_kwDOV757MNoAKGI3NDg1ZTNlNjI3MWM4M2FlYmI1OWE1ZmNiNTlkZDU5Y2MzOTdmZDM",
+    "url": "https://api.github.com/repos/SITorch/Warden/git/commits/b7485e3e6271c83aebb59a5fcb59dd59cc397fd3",
+    "html_url": "https://github.com/SITorch/Warden/commit/b7485e3e6271c83aebb59a5fcb59dd59cc397fd3",
+    "author": {
+      "name": "aiprotect",
+      "email": "qrbashayan@gmail.com",
+      "date": "2026-11-25T18:42:03Z"
+    },
+    "committer": {
+      "name": "aiprotect",
+      "email": "qrbashayan@gmail.com",
+      "date": "2026-11-25T18:42:03Z"
+    },
+    "tree": {
+      "sha": "56a7b45b6f7b6fb5dbdd835074563664151c4743",
+      "url": "https://api.github.com/repos/SITorch/Warden/git/trees/56a7b45b6f7b6fb5dbdd835074563664151c4743"
+    },
+    "message": "fix(ci): preserve privileged-test SKIP as a non-failing stage\n\nHosted run 45675557663 on 8e3f19d0 failed only because the workflow used bash -e while invoking scripts/test-privileged.sh, so its expected exit 77 aborted the step before the rc check. Capture the status with '|| rc=0' so SKIP(77) is recorded as NOT_RUN and the remaining downstream SBOM stage executes. No source, dependency, license, or scanner behaviour changed. Exact shell snippet verified under bash -e (exit 0), and all rustc 1.100.0 local gates were re-run: fmt, check, 723 tests / 0 failed / 2 ignored, Clippy -D warnings, release build, BPF integrity, strict config validation, CLI regressions, cargo-audit 0.23.0, cargo-deny 0.22.1 and Gitleaks 8.24.3 all PASS; privileged runner remains SKIP 77.",
+    "parents": [
+      {
+        "sha": "8e3f19d0da7f57d93860503c2ce4bce3f48b4a47",
+        "url": "https://api.github.com/repos/SITorch/Warden/git/commits/8e3f19d0da7f57d93860503c2ce4bce3f48b4a47",
+        "html_url": "https://github.com/SITorch/Warden/commit/8e3f19d0da7f57d93860503c2ce4bce3f48b4a47"
+      }
+    ],
+    "verification": {
+      "verified": false,
+      "reason": "unsigned",
+      "signature": null,
+      "payload": null,
+      "verified_at": null
+    },
+    "event": "committed"
+  },
+  {
+    "id": 37291578156,
+    "node_id": "ME_lADOV757MM8AAAABigyA7M8AAAAIrsBTLA",
+    "url": "https://api.github.com/repos/SITorch/Warden/issues/events/37291578156",
+    "actor": {
+      "login": "SITorch",
+      "id": 346004164,
+      "node_id": "U_kgDOFJ-axA",
+      "avatar_url": "https://avatars.githubusercontent.com/u/346004164?v=4",
+      "gravatar_id": "",
+      "url": "https://api.github.com/users/SITorch",
+      "html_url": "https://github.com/SITorch",
+      "followers_url": "https://api.github.com/users/SITorch/followers",
+      "following_url": "https://api.github.com/users/SITorch/following{/other_user}",
+      "gists_url": "https://api.github.com/users/SITorch/gists{/gist_id}",
+      "starred_url": "https://api.github.com/users/SITorch/starred{/owner}{/repo}",
+      "subscriptions_url": "https://api.github.com/users/SITorch/subscriptions",
+      "organizations_url": "https://api.github.com/users/SITorch/orgs",
+      "repos_url": "https://api.github.com/users/SITorch/repos",
+      "events_url": "https://api.github.com/users/SITorch/events{/privacy}",
+      "received_events_url": "https://api.github.com/users/SITorch/received_events",
+      "type": "User",
+      "user_view_type": "public",
+      "site_admin": false
+    },
+    "event": "merged",
+    "commit_id": "23e57a2821eca4178d1457250d23493c6870cd24",
+    "commit_url": "https://api.github.com/repos/SITorch/Warden/commits/23e57a2821eca4178d1457250d23493c6870cd24",
+    "created_at": "2026-11-25T19:34:09Z",
+    "performed_via_github_app": null
+  },
+  {
+    "id": 37291578353,
+    "node_id": "CE_lADOV757MM8AAAABigyA7M8AAAAIrsBT8Q",
+    "url": "https://api.github.com/repos/SITorch/Warden/issues/events/37291578353",
+    "actor": {
+      "login": "SITorch",
+      "id": 346004164,
+      "node_id": "U_kgDOFJ-axA",
+      "avatar_url": "https://avatars.githubusercontent.com/u/346004164?v=4",
+      "gravatar_id": "",
+      "url": "https://api.github.com/users/SITorch",
+      "html_url": "https://github.com/SITorch",
+      "followers_url": "https://api.github.com/users/SITorch/followers",
+      "following_url": "https://api.github.com/users/SITorch/following{/other_user}",
+      "gists_url": "https://api.github.com/users/SITorch/gists{/gist_id}",
+      "starred_url": "https://api.github.com/users/SITorch/starred{/owner}{/repo}",
+      "subscriptions_url": "https://api.github.com/users/SITorch/subscriptions",
+      "organizations_url": "https://api.github.com/users/SITorch/orgs",
+      "repos_url": "https://api.github.com/users/SITorch/repos",
+      "events_url": "https://api.github.com/users/SITorch/events{/privacy}",
+      "received_events_url": "https://api.github.com/users/SITorch/received_events",
+      "type": "User",
+      "user_view_type": "public",
+      "site_admin": false
+    },
+    "event": "closed",
+    "commit_id": null,
+    "commit_url": null,
+    "created_at": "2026-11-25T19:34:09Z",
+    "state_reason": null,
+    "intent": null,
+    "performed_via_github_app": null
+  }
+]

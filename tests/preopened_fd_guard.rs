@@ -126,6 +126,12 @@ fn the_permission_hook_and_its_loader_row_ship() {
          warden_guard_file_permission. A program that ships in the object but is \
          never attached protects nothing."
     );
+    assert!(
+        c_source.contains(r#"SEC("lsm/file_mprotect")"#)
+            && header.contains("WARDEN_ACCESS_MPROTECT = 7")
+            && loader.contains(r#"("warden_guard_file_mprotect", "file_mprotect")"#),
+        "lsm/file_mprotect guard (H-2) must ship, match ABI slot 7, and register in LSM_PROGRAMS"
+    );
 }
 
 /// The kernel's raw `s_dev` the BPF side reads equals what stat(2) reports only

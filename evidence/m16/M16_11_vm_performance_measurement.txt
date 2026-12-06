@@ -1,0 +1,79 @@
+=== M16 SAFE VM PERFORMANCE MEASUREMENT (60 s, observe-only, isolated cgroup) ===
+2026-11-23T15:10:51Z
+VM kernel=6.12.107+deb13-amd64 user=debian binary=/home/debian/m15/target/release/warden
+--- Generated essential profile used for this measurement ---
+# warden profile: essential
+# cgroup volume counters left OFF: not all required capabilities are VERIFIED (perf_gate=UNAVAILABLE (perf_event_paranoid=3 and this process lacks CAP_SYS_ADMIN; the installed unit's capabilities must be checked separately))
+# no kill responder, guarded-file denial or cgroup egress denial is armed; opt in only after observing clean findings
+# SENTINEL bridge not configured: findings go to the journal only
+# capability summary: btf=VERIFIED, cgroup_v2=VERIFIED, bpffs=VERIFIED, bpf_lsm=VERIFIED, perf_gate=UNAVAILABLE, process_capabilities=VERIFIED, bpf_syscall=UNKNOWN, hook:tcp_sendmsg=VERIFIED, hook:tcp_cleanup_rbuf=VERIFIED, hook:udp_sendmsg=VERIFIED, hook:udp_recvmsg=VERIFIED, hook:udpv6_sendmsg=VERIFIED, hook:udpv6_recvmsg=VERIFIED
+# Save this output to warden.toml, then: warden --check --strict --config PATH
+schema_version = 1
+mode = "observe"
+
+[runtime]
+ring_size_kib = 256
+enrich_cache_ms = 100
+--- Root validation of measurement config ---
+warden: config validation: PASS_WITH_WARNINGS
+warden: config file: /home/debian/m16/perf/essential.toml
+warden: WARNING app.cgroup_contains: app cgroup matchers are empty while app-only egress/listen judgement is on — security consequence: CONNECT/LISTEN records are read then discarded; quiet logs are not clean logs; correction: name the application cgroup, or explicitly set the app_only flags to false
+warden: note: host capabilities measured for this process: btf=VERIFIED, cgroup_v2=VERIFIED, bpffs=VERIFIED, bpf_lsm=VERIFIED, perf_gate=VERIFIED, process_capabilities=VERIFIED, bpf_syscall=UNKNOWN, hook:tcp_sendmsg=VERIFIED, hook:tcp_cleanup_rbuf=VERIFIED, hook:udp_sendmsg=VERIFIED, hook:udp_recvmsg=VERIFIED, hook:udpv6_sendmsg=VERIFIED, hook:udpv6_recvmsg=VERIFIED
+root_validate_exit=0
+--- PRE-RUN STATE ---
+active
+MainPID=19319
+NRestarts=0
+prog_total_before=65
+map_count_before=37
+cgroup=/sys/fs/cgroup/m16perf cgroup_id=26107
+--- START OBSERVE-ONLY PERFORMANCE AGENT ---
+perf_agent_pid=129923
+perf_agent_pids=129923 
+clk_tck=100 stat_ticks_before=70 vmrss_kib_before=10712 start_epoch=1795446658.797644407
+new_map_ids_count=35
+new_ringbuf_events_id=90 new_ringbuf_drops_id=94
+--- 60 s CONTROLLED LOAD (UDP + TCP + exec, loopback, isolated cgroup) ---
+workload_iterations=3888
+end_epoch=1795446730.659100411 stat_ticks_after=410 vmrss_kib_after=11444
+--- DERIVED MEASUREMENTS (no pass/fail threshold claimed) ---
+elapsed_seconds=71.861
+agent_cpu_seconds=3.400
+agent_cpu_percent_of_one_cpu=4.73
+agent_rss_kib_before=10712 after=11444 delta=732
+--- vmstat summary (VM-wide, not agent attribution) ---
+vmstat_samples=78 avg_user_cpu=22.4231 avg_system_cpu=17.2179 max_user_cpu=41
+--- Agent log: startup and any loss/pressure lines ---
+[2026-11-23T15:10:52.624Z INFO  warden] warden starting: mode=Observe, protect_self=true, bridge=false, heartbeat=false
+[2026-11-23T15:10:52.657Z WARN  warden] 2 Warden instances are live on this host: this process (pid 129923) and pid 19319 [exe=/usr/local/sbin/warden, comm=warden] — the same name only; identity NOT verified. Each one enriches its signal and ptrace records from /proc and each writes findings, so the reads of one arrive at the other as activity at a protected pid — measured on the lab VM at ~166 records/s with 26.5% of the kernel ring dropped, with no attacker involved. Detection only: neither instance's protection, kills, or findings were changed by this reading, and folding one in, standing one down, or refusing a second start is the operator's call (W2K-43). Instances run for --check/--doctor/--health/--explain/--version/--socket-snapshot/--event are excluded because they report nothing; a process that is not Warden but carries its name appears as SAME NAME ONLY, never as proof.
+[2026-11-23T15:10:52.687Z DEBUG aya_obj::btf::btf] [DATASEC] .maps: VAR ringbuf_drops: fixup offset 16
+[2026-11-23T15:10:52.687Z DEBUG aya_obj::btf::btf] [DATASEC] .maps: VAR ringbuf_events: fixup offset 48
+[2026-11-23T15:10:52.687Z DEBUG aya_obj::btf::btf] [DATASEC] .maps: VAR net_volume: fixup offset 240
+[2026-11-23T15:10:52.687Z DEBUG aya_obj::btf::btf] [DATASEC] .maps: VAR net_volume_stats: fixup offset 272
+[2026-11-23T15:10:52.850Z DEBUG aya_obj::relocation] relocating program `warden_on_connect_start` function `warden_on_connect_start` size 105
+[2026-11-23T15:10:52.850Z DEBUG aya_obj::relocation] finished relocating program `warden_on_connect_start` function `warden_on_connect_start`
+[2026-11-23T15:10:52.850Z DEBUG aya_obj::relocation] relocating program `warden_on_accept_start` function `warden_on_accept_start` size 43
+[2026-11-23T15:10:52.850Z DEBUG aya_obj::relocation] finished relocating program `warden_on_accept_start` function `warden_on_accept_start`
+[2026-11-23T15:10:53.081Z INFO  warden::loader] net_volume: BTF ABI preflight matched all six fexit prototypes on this kernel
+[2026-11-23T15:10:53.439Z INFO  warden] events ring buffer: 256 KiB
+[2026-11-23T15:10:53.439Z DEBUG warden] egress policy generation at startup: 0
+[2026-11-23T15:10:53.453Z INFO  warden] warden: network volume (N-05): OFF — no byte or operation totals are kept, so how much any cgroup moved is unanswerable while this is off; the events ring is the only network evidence and it is lossy (set [net_volume].enabled = true; it then samples every 60s and reports the 8 cgroup(s) per tick that move at least 65536 bytes)
+[2026-11-23T15:10:53.453Z INFO  warden] entering event loop
+[2026-11-23T15:11:03.482Z DEBUG warden] ringbuf: clean — 4030 received, 0 dropped in the last 10s (0 dropped since start; 4043 record(s) submitted by the kernel since start); 265 of 500 dial(s) had a terminal verdict)
+[2026-11-23T15:11:13.498Z DEBUG warden] ringbuf: clean — 5064 received, 0 dropped in the last 10s (0 dropped since start; 9103 record(s) submitted by the kernel since start); 961 of 1431 dial(s) had a terminal verdict)
+[2026-11-23T15:11:23.514Z DEBUG warden] ringbuf: clean — 5020 received, 0 dropped in the last 10s (0 dropped since start; 14126 record(s) submitted by the kernel since start); 1608 of 2415 dial(s) had a terminal verdict)
+[2026-11-23T15:11:33.536Z DEBUG warden] ringbuf: clean — 5434 received, 0 dropped in the last 10s (0 dropped since start; 19562 record(s) submitted by the kernel since start); 2352 of 3440 dial(s) had a terminal verdict)
+[2026-11-23T15:11:43.552Z DEBUG warden] ringbuf: clean — 5326 received, 0 dropped in the last 10s (0 dropped since start; 24888 record(s) submitted by the kernel since start); 3096 of 4411 dial(s) had a terminal verdict)
+=== END PERFORMANCE MEASUREMENT ===
+--- CLEANUP (performance agent only) ---
+perf_agent_pids_before_kill=129923
+perf_agent_pids_after_kill=
+traffic_cgroup_present=no
+prog_total_after_cleanup=65
+net_volume_maps_after_cleanup=2
+active
+MainPID=19319
+NRestarts=0
+19319 /usr/local/sbin/warden --config /etc/warden/warden.toml
+5bd23d60eb92556219e1b26e8cbc1b58  /usr/local/sbin/warden
+41e43da2b7ef4eee05f48307e652f5e4  /etc/warden/warden.toml

@@ -174,7 +174,7 @@ impl FileOp {
 
 /// Which BPF-LSM chokepoint produced an `Access` event — mirrors
 /// `enum warden_access_hook` in warden.h. Carried on the wire in `aux`. These are
-/// the six file-access hooks the enforcing layer can DENY at.
+/// the seven file-access hooks the enforcing layer can DENY at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AccessHook {
     Open = 1,
@@ -185,18 +185,21 @@ pub enum AccessHook {
     /// `lsm/file_permission`: a read/write through an fd, including one opened
     /// before the guard was armed (W-R2).
     Permission = 6,
+    /// `lsm/file_mprotect`: mprotect() escalation on an already-mapped guarded file (H-2).
+    Mprotect = 7,
 }
 
 impl AccessHook {
-    /// The six file-access chokepoints the enforcing layer can deny at, in wire
+    /// The seven file-access chokepoints the enforcing layer can deny at, in wire
     /// order. See [`SignalDelivery::ALL`] for why the list is public.
-    pub const ALL: [AccessHook; 6] = [
+    pub const ALL: [AccessHook; 7] = [
         AccessHook::Open,
         AccessHook::Mmap,
         AccessHook::Unlink,
         AccessHook::Rename,
         AccessHook::Setattr,
         AccessHook::Permission,
+        AccessHook::Mprotect,
     ];
 
     pub fn from_u32(v: u32) -> Option<Self> {
@@ -207,6 +210,7 @@ impl AccessHook {
             4 => Some(AccessHook::Rename),
             5 => Some(AccessHook::Setattr),
             6 => Some(AccessHook::Permission),
+            7 => Some(AccessHook::Mprotect),
             _ => None,
         }
     }
@@ -218,6 +222,7 @@ impl AccessHook {
             AccessHook::Rename => "rename",
             AccessHook::Setattr => "setattr",
             AccessHook::Permission => "permission",
+            AccessHook::Mprotect => "mprotect",
         }
     }
 }
@@ -2740,6 +2745,8 @@ mod tests {
              round-trip test with it"
         );
         assert_eq!(AccessHook::Permission.as_str(), "permission");
+        assert_eq!(AccessHook::from_u32(7), Some(AccessHook::Mprotect));
+        assert_eq!(AccessHook::Mprotect.as_str(), "mprotect");
         assert_eq!(AccessHook::from_u32(0), None);
         assert_eq!(AccessHook::Rename.as_str(), "rename");
         assert_eq!(

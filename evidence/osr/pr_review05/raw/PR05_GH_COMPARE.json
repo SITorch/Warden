@@ -1,0 +1,371 @@
+{
+  "url": "https://api.github.com/repos/SITorch/Warden/compare/main...fix/osr-hotfix-04",
+  "html_url": "https://github.com/SITorch/Warden/compare/main...fix/osr-hotfix-04",
+  "permalink_url": "https://github.com/SITorch/Warden/compare/SITorch:895a91d...SITorch:b7485e3",
+  "diff_url": "https://github.com/SITorch/Warden/compare/main...fix/osr-hotfix-04.diff",
+  "patch_url": "https://github.com/SITorch/Warden/compare/main...fix/osr-hotfix-04.patch",
+  "base_commit": {
+    "sha": "895a91d0fb9c032e13cd7b1f79fbc8508a3f6f98",
+    "node_id": "C_kwDOV757MNoAKDg5NWE5MWQwZmI5YzAzMmUxM2NkN2IxZjc5ZmJjODUwOGEzZjZmOTg",
+    "commit": {
+      "author": {
+        "name": "aiprotect",
+        "email": "qrbashayan@gmail.com",
+        "date": "2026-11-25T17:17:24Z"
+      },
+      "committer": {
+        "name": "aiprotect",
+        "email": "qrbashayan@gmail.com",
+        "date": "2026-11-25T17:17:24Z"
+      },
+      "message": "Initial WARDEN Open Source Alpha candidate",
+      "tree": {
+        "sha": "f03651680300b7b984daccfa3cd6a18d44caf010",
+        "url": "https://api.github.com/repos/SITorch/Warden/git/trees/f03651680300b7b984daccfa3cd6a18d44caf010"
+      },
+      "url": "https://api.github.com/repos/SITorch/Warden/git/commits/895a91d0fb9c032e13cd7b1f79fbc8508a3f6f98",
+      "comment_count": 0,
+      "verification": {
+        "verified": false,
+        "reason": "unsigned",
+        "signature": null,
+        "payload": null,
+        "verified_at": null
+      }
+    },
+    "url": "https://api.github.com/repos/SITorch/Warden/commits/895a91d0fb9c032e13cd7b1f79fbc8508a3f6f98",
+    "html_url": "https://github.com/SITorch/Warden/commit/895a91d0fb9c032e13cd7b1f79fbc8508a3f6f98",
+    "comments_url": "https://api.github.com/repos/SITorch/Warden/commits/895a91d0fb9c032e13cd7b1f79fbc8508a3f6f98/comments",
+    "author": {
+      "login": "aiprotect",
+      "id": 197573473,
+      "node_id": "U_kgDOC8a7YQ",
+      "avatar_url": "https://avatars.githubusercontent.com/u/197573473?v=4",
+      "gravatar_id": "",
+      "url": "https://api.github.com/users/aiprotect",
+      "html_url": "https://github.com/aiprotect",
+      "followers_url": "https://api.github.com/users/aiprotect/followers",
+      "following_url": "https://api.github.com/users/aiprotect/following{/other_user}",
+      "gists_url": "https://api.github.com/users/aiprotect/gists{/gist_id}",
+      "starred_url": "https://api.github.com/users/aiprotect/starred{/owner}{/repo}",
+      "subscriptions_url": "https://api.github.com/users/aiprotect/subscriptions",
+      "organizations_url": "https://api.github.com/users/aiprotect/orgs",
+      "repos_url": "https://api.github.com/users/aiprotect/repos",
+      "events_url": "https://api.github.com/users/aiprotect/events{/privacy}",
+      "received_events_url": "https://api.github.com/users/aiprotect/received_events",
+      "type": "User",
+      "user_view_type": "public",
+      "site_admin": false
+    },
+    "committer": {
+      "login": "aiprotect",
+      "id": 197573473,
+      "node_id": "U_kgDOC8a7YQ",
+      "avatar_url": "https://avatars.githubusercontent.com/u/197573473?v=4",
+      "gravatar_id": "",
+      "url": "https://api.github.com/users/aiprotect",
+      "html_url": "https://github.com/aiprotect",
+      "followers_url": "https://api.github.com/users/aiprotect/followers",
+      "following_url": "https://api.github.com/users/aiprotect/following{/other_user}",
+      "gists_url": "https://api.github.com/users/aiprotect/gists{/gist_id}",
+      "starred_url": "https://api.github.com/users/aiprotect/starred{/owner}{/repo}",
+      "subscriptions_url": "https://api.github.com/users/aiprotect/subscriptions",
+      "organizations_url": "https://api.github.com/users/aiprotect/orgs",
+      "repos_url": "https://api.github.com/users/aiprotect/repos",
+      "events_url": "https://api.github.com/users/aiprotect/events{/privacy}",
+      "received_events_url": "https://api.github.com/users/aiprotect/received_events",
+      "type": "User",
+      "user_view_type": "public",
+      "site_admin": false
+    },
+    "parents": [
+
+    ]
+  },
+  "merge_base_commit": {
+    "sha": "895a91d0fb9c032e13cd7b1f79fbc8508a3f6f98",
+    "node_id": "C_kwDOV757MNoAKDg5NWE5MWQwZmI5YzAzMmUxM2NkN2IxZjc5ZmJjODUwOGEzZjZmOTg",
+    "commit": {
+      "author": {
+        "name": "aiprotect",
+        "email": "qrbashayan@gmail.com",
+        "date": "2026-11-25T17:17:24Z"
+      },
+      "committer": {
+        "name": "aiprotect",
+        "email": "qrbashayan@gmail.com",
+        "date": "2026-11-25T17:17:24Z"
+      },
+      "message": "Initial WARDEN Open Source Alpha candidate",
+      "tree": {
+        "sha": "f03651680300b7b984daccfa3cd6a18d44caf010",
+        "url": "https://api.github.com/repos/SITorch/Warden/git/trees/f03651680300b7b984daccfa3cd6a18d44caf010"
+      },
+      "url": "https://api.github.com/repos/SITorch/Warden/git/commits/895a91d0fb9c032e13cd7b1f79fbc8508a3f6f98",
+      "comment_count": 0,
+      "verification": {
+        "verified": false,
+        "reason": "unsigned",
+        "signature": null,
+        "payload": null,
+        "verified_at": null
+      }
+    },
+    "url": "https://api.github.com/repos/SITorch/Warden/commits/895a91d0fb9c032e13cd7b1f79fbc8508a3f6f98",
+    "html_url": "https://github.com/SITorch/Warden/commit/895a91d0fb9c032e13cd7b1f79fbc8508a3f6f98",
+    "comments_url": "https://api.github.com/repos/SITorch/Warden/commits/895a91d0fb9c032e13cd7b1f79fbc8508a3f6f98/comments",
+    "author": {
+      "login": "aiprotect",
+      "id": 197573473,
+      "node_id": "U_kgDOC8a7YQ",
+      "avatar_url": "https://avatars.githubusercontent.com/u/197573473?v=4",
+      "gravatar_id": "",
+      "url": "https://api.github.com/users/aiprotect",
+      "html_url": "https://github.com/aiprotect",
+      "followers_url": "https://api.github.com/users/aiprotect/followers",
+      "following_url": "https://api.github.com/users/aiprotect/following{/other_user}",
+      "gists_url": "https://api.github.com/users/aiprotect/gists{/gist_id}",
+      "starred_url": "https://api.github.com/users/aiprotect/starred{/owner}{/repo}",
+      "subscriptions_url": "https://api.github.com/users/aiprotect/subscriptions",
+      "organizations_url": "https://api.github.com/users/aiprotect/orgs",
+      "repos_url": "https://api.github.com/users/aiprotect/repos",
+      "events_url": "https://api.github.com/users/aiprotect/events{/privacy}",
+      "received_events_url": "https://api.github.com/users/aiprotect/received_events",
+      "type": "User",
+      "user_view_type": "public",
+      "site_admin": false
+    },
+    "committer": {
+      "login": "aiprotect",
+      "id": 197573473,
+      "node_id": "U_kgDOC8a7YQ",
+      "avatar_url": "https://avatars.githubusercontent.com/u/197573473?v=4",
+      "gravatar_id": "",
+      "url": "https://api.github.com/users/aiprotect",
+      "html_url": "https://github.com/aiprotect",
+      "followers_url": "https://api.github.com/users/aiprotect/followers",
+      "following_url": "https://api.github.com/users/aiprotect/following{/other_user}",
+      "gists_url": "https://api.github.com/users/aiprotect/gists{/gist_id}",
+      "starred_url": "https://api.github.com/users/aiprotect/starred{/owner}{/repo}",
+      "subscriptions_url": "https://api.github.com/users/aiprotect/subscriptions",
+      "organizations_url": "https://api.github.com/users/aiprotect/orgs",
+      "repos_url": "https://api.github.com/users/aiprotect/repos",
+      "events_url": "https://api.github.com/users/aiprotect/events{/privacy}",
+      "received_events_url": "https://api.github.com/users/aiprotect/received_events",
+      "type": "User",
+      "user_view_type": "public",
+      "site_admin": false
+    },
+    "parents": [
+
+    ]
+  },
+  "status": "ahead",
+  "ahead_by": 2,
+  "behind_by": 0,
+  "total_commits": 2,
+  "commits": [
+    {
+      "sha": "8e3f19d0da7f57d93860503c2ce4bce3f48b4a47",
+      "node_id": "C_kwDOV757MNoAKDhlM2YxOWQwZGE3ZjU3ZDkzODYwNTAzYzJjZTRiY2UzZjQ4YjRhNDc",
+      "commit": {
+        "author": {
+          "name": "aiprotect",
+          "email": "qrbashayan@gmail.com",
+          "date": "2026-11-25T18:27:09Z"
+        },
+        "committer": {
+          "name": "aiprotect",
+          "email": "qrbashayan@gmail.com",
+          "date": "2026-11-25T18:27:09Z"
+        },
+        "message": "fix(ci): resolve Clippy, license policy, and Dependabot scan failures\n\nReplace constant-size chunks_exact(8) with stable slice::as_chunks::<8>() and add focused parameter-extraction regression tests. Update Cargo.toml to the current SPDX identifier GPL-2.0-only so cargo-deny 0.22.1 matches the existing allow-list without broadening the policy. Grant the secret-scan job pull-requests: read so Gitleaks can enumerate PR commits under Dependabot with least privilege. Local validation on rustc 1.100.0: fmt, check, 723 tests, Clippy -D warnings, release build, BPF integrity, strict config validation, CLI regressions, cargo-audit 0.23.0, cargo-deny 0.22.1, and Gitleaks 8.24.3 all passed. Privileged runtime remains SKIP 77.",
+        "tree": {
+          "sha": "ba4bae0f0e96a3a0e530504ebf21618a7248d256",
+          "url": "https://api.github.com/repos/SITorch/Warden/git/trees/ba4bae0f0e96a3a0e530504ebf21618a7248d256"
+        },
+        "url": "https://api.github.com/repos/SITorch/Warden/git/commits/8e3f19d0da7f57d93860503c2ce4bce3f48b4a47",
+        "comment_count": 0,
+        "verification": {
+          "verified": false,
+          "reason": "unsigned",
+          "signature": null,
+          "payload": null,
+          "verified_at": null
+        }
+      },
+      "url": "https://api.github.com/repos/SITorch/Warden/commits/8e3f19d0da7f57d93860503c2ce4bce3f48b4a47",
+      "html_url": "https://github.com/SITorch/Warden/commit/8e3f19d0da7f57d93860503c2ce4bce3f48b4a47",
+      "comments_url": "https://api.github.com/repos/SITorch/Warden/commits/8e3f19d0da7f57d93860503c2ce4bce3f48b4a47/comments",
+      "author": {
+        "login": "aiprotect",
+        "id": 197573473,
+        "node_id": "U_kgDOC8a7YQ",
+        "avatar_url": "https://avatars.githubusercontent.com/u/197573473?v=4",
+        "gravatar_id": "",
+        "url": "https://api.github.com/users/aiprotect",
+        "html_url": "https://github.com/aiprotect",
+        "followers_url": "https://api.github.com/users/aiprotect/followers",
+        "following_url": "https://api.github.com/users/aiprotect/following{/other_user}",
+        "gists_url": "https://api.github.com/users/aiprotect/gists{/gist_id}",
+        "starred_url": "https://api.github.com/users/aiprotect/starred{/owner}{/repo}",
+        "subscriptions_url": "https://api.github.com/users/aiprotect/subscriptions",
+        "organizations_url": "https://api.github.com/users/aiprotect/orgs",
+        "repos_url": "https://api.github.com/users/aiprotect/repos",
+        "events_url": "https://api.github.com/users/aiprotect/events{/privacy}",
+        "received_events_url": "https://api.github.com/users/aiprotect/received_events",
+        "type": "User",
+        "user_view_type": "public",
+        "site_admin": false
+      },
+      "committer": {
+        "login": "aiprotect",
+        "id": 197573473,
+        "node_id": "U_kgDOC8a7YQ",
+        "avatar_url": "https://avatars.githubusercontent.com/u/197573473?v=4",
+        "gravatar_id": "",
+        "url": "https://api.github.com/users/aiprotect",
+        "html_url": "https://github.com/aiprotect",
+        "followers_url": "https://api.github.com/users/aiprotect/followers",
+        "following_url": "https://api.github.com/users/aiprotect/following{/other_user}",
+        "gists_url": "https://api.github.com/users/aiprotect/gists{/gist_id}",
+        "starred_url": "https://api.github.com/users/aiprotect/starred{/owner}{/repo}",
+        "subscriptions_url": "https://api.github.com/users/aiprotect/subscriptions",
+        "organizations_url": "https://api.github.com/users/aiprotect/orgs",
+        "repos_url": "https://api.github.com/users/aiprotect/repos",
+        "events_url": "https://api.github.com/users/aiprotect/events{/privacy}",
+        "received_events_url": "https://api.github.com/users/aiprotect/received_events",
+        "type": "User",
+        "user_view_type": "public",
+        "site_admin": false
+      },
+      "parents": [
+        {
+          "sha": "895a91d0fb9c032e13cd7b1f79fbc8508a3f6f98",
+          "url": "https://api.github.com/repos/SITorch/Warden/commits/895a91d0fb9c032e13cd7b1f79fbc8508a3f6f98",
+          "html_url": "https://github.com/SITorch/Warden/commit/895a91d0fb9c032e13cd7b1f79fbc8508a3f6f98"
+        }
+      ]
+    },
+    {
+      "sha": "b7485e3e6271c83aebb59a5fcb59dd59cc397fd3",
+      "node_id": "C_kwDOV757MNoAKGI3NDg1ZTNlNjI3MWM4M2FlYmI1OWE1ZmNiNTlkZDU5Y2MzOTdmZDM",
+      "commit": {
+        "author": {
+          "name": "aiprotect",
+          "email": "qrbashayan@gmail.com",
+          "date": "2026-11-25T18:42:03Z"
+        },
+        "committer": {
+          "name": "aiprotect",
+          "email": "qrbashayan@gmail.com",
+          "date": "2026-11-25T18:42:03Z"
+        },
+        "message": "fix(ci): preserve privileged-test SKIP as a non-failing stage\n\nHosted run 45675557663 on 8e3f19d0 failed only because the workflow used bash -e while invoking scripts/test-privileged.sh, so its expected exit 77 aborted the step before the rc check. Capture the status with '|| rc=0' so SKIP(77) is recorded as NOT_RUN and the remaining downstream SBOM stage executes. No source, dependency, license, or scanner behaviour changed. Exact shell snippet verified under bash -e (exit 0), and all rustc 1.100.0 local gates were re-run: fmt, check, 723 tests / 0 failed / 2 ignored, Clippy -D warnings, release build, BPF integrity, strict config validation, CLI regressions, cargo-audit 0.23.0, cargo-deny 0.22.1 and Gitleaks 8.24.3 all PASS; privileged runner remains SKIP 77.",
+        "tree": {
+          "sha": "56a7b45b6f7b6fb5dbdd835074563664151c4743",
+          "url": "https://api.github.com/repos/SITorch/Warden/git/trees/56a7b45b6f7b6fb5dbdd835074563664151c4743"
+        },
+        "url": "https://api.github.com/repos/SITorch/Warden/git/commits/b7485e3e6271c83aebb59a5fcb59dd59cc397fd3",
+        "comment_count": 0,
+        "verification": {
+          "verified": false,
+          "reason": "unsigned",
+          "signature": null,
+          "payload": null,
+          "verified_at": null
+        }
+      },
+      "url": "https://api.github.com/repos/SITorch/Warden/commits/b7485e3e6271c83aebb59a5fcb59dd59cc397fd3",
+      "html_url": "https://github.com/SITorch/Warden/commit/b7485e3e6271c83aebb59a5fcb59dd59cc397fd3",
+      "comments_url": "https://api.github.com/repos/SITorch/Warden/commits/b7485e3e6271c83aebb59a5fcb59dd59cc397fd3/comments",
+      "author": {
+        "login": "aiprotect",
+        "id": 197573473,
+        "node_id": "U_kgDOC8a7YQ",
+        "avatar_url": "https://avatars.githubusercontent.com/u/197573473?v=4",
+        "gravatar_id": "",
+        "url": "https://api.github.com/users/aiprotect",
+        "html_url": "https://github.com/aiprotect",
+        "followers_url": "https://api.github.com/users/aiprotect/followers",
+        "following_url": "https://api.github.com/users/aiprotect/following{/other_user}",
+        "gists_url": "https://api.github.com/users/aiprotect/gists{/gist_id}",
+        "starred_url": "https://api.github.com/users/aiprotect/starred{/owner}{/repo}",
+        "subscriptions_url": "https://api.github.com/users/aiprotect/subscriptions",
+        "organizations_url": "https://api.github.com/users/aiprotect/orgs",
+        "repos_url": "https://api.github.com/users/aiprotect/repos",
+        "events_url": "https://api.github.com/users/aiprotect/events{/privacy}",
+        "received_events_url": "https://api.github.com/users/aiprotect/received_events",
+        "type": "User",
+        "user_view_type": "public",
+        "site_admin": false
+      },
+      "committer": {
+        "login": "aiprotect",
+        "id": 197573473,
+        "node_id": "U_kgDOC8a7YQ",
+        "avatar_url": "https://avatars.githubusercontent.com/u/197573473?v=4",
+        "gravatar_id": "",
+        "url": "https://api.github.com/users/aiprotect",
+        "html_url": "https://github.com/aiprotect",
+        "followers_url": "https://api.github.com/users/aiprotect/followers",
+        "following_url": "https://api.github.com/users/aiprotect/following{/other_user}",
+        "gists_url": "https://api.github.com/users/aiprotect/gists{/gist_id}",
+        "starred_url": "https://api.github.com/users/aiprotect/starred{/owner}{/repo}",
+        "subscriptions_url": "https://api.github.com/users/aiprotect/subscriptions",
+        "organizations_url": "https://api.github.com/users/aiprotect/orgs",
+        "repos_url": "https://api.github.com/users/aiprotect/repos",
+        "events_url": "https://api.github.com/users/aiprotect/events{/privacy}",
+        "received_events_url": "https://api.github.com/users/aiprotect/received_events",
+        "type": "User",
+        "user_view_type": "public",
+        "site_admin": false
+      },
+      "parents": [
+        {
+          "sha": "8e3f19d0da7f57d93860503c2ce4bce3f48b4a47",
+          "url": "https://api.github.com/repos/SITorch/Warden/commits/8e3f19d0da7f57d93860503c2ce4bce3f48b4a47",
+          "html_url": "https://github.com/SITorch/Warden/commit/8e3f19d0da7f57d93860503c2ce4bce3f48b4a47"
+        }
+      ]
+    }
+  ],
+  "files": [
+    {
+      "sha": "b4539fbb979057c6c261770a064708e672f6ed50",
+      "filename": ".github/workflows/ci.yml",
+      "status": "modified",
+      "additions": 5,
+      "deletions": 2,
+      "changes": 7,
+      "blob_url": "https://github.com/SITorch/Warden/blob/b7485e3e6271c83aebb59a5fcb59dd59cc397fd3/.github%2Fworkflows%2Fci.yml",
+      "raw_url": "https://github.com/SITorch/Warden/raw/b7485e3e6271c83aebb59a5fcb59dd59cc397fd3/.github%2Fworkflows%2Fci.yml",
+      "contents_url": "https://api.github.com/repos/SITorch/Warden/contents/.github%2Fworkflows%2Fci.yml?ref=b7485e3e6271c83aebb59a5fcb59dd59cc397fd3",
+      "patch": "@@ -95,8 +95,8 @@ jobs:\n         run: |\n           cargo test --locked --offline --test preopened_fd_guard -- --list \\\n             | grep -q 'a_preopened_fd_loses_write_access_when_the_guard_is_armed: test'\n-          bash scripts/test-privileged.sh\n-          rc=$?\n+          rc=0\n+          bash scripts/test-privileged.sh || rc=$?\n           if [ \"$rc\" -ne 77 ]; then\n             echo \"expected SKIP(77) on unprivileged CI, got $rc\"\n             exit 1\n@@ -159,6 +159,9 @@ jobs:\n     timeout-minutes: 30\n     permissions:\n       contents: read\n+      # Gitleaks uses the GitHub API to enumerate PR commits on pull_request\n+      # events. Read-only PR metadata is sufficient; no write scope is needed.\n+      pull-requests: read\n     steps:\n       - name: Checkout full history for scanning\n         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4"
+    },
+    {
+      "sha": "7a2448310ee7149423a8180583f3c839fa743022",
+      "filename": "Cargo.toml",
+      "status": "modified",
+      "additions": 1,
+      "deletions": 1,
+      "changes": 2,
+      "blob_url": "https://github.com/SITorch/Warden/blob/b7485e3e6271c83aebb59a5fcb59dd59cc397fd3/Cargo.toml",
+      "raw_url": "https://github.com/SITorch/Warden/raw/b7485e3e6271c83aebb59a5fcb59dd59cc397fd3/Cargo.toml",
+      "contents_url": "https://api.github.com/repos/SITorch/Warden/contents/Cargo.toml?ref=b7485e3e6271c83aebb59a5fcb59dd59cc397fd3",
+      "patch": "@@ -3,7 +3,7 @@ name = \"warden\"\n version = \"0.1.0\"\n edition = \"2021\"\n description = \"Host-level runtime security guardian (eBPF sensors + Rust agent)\"\n-license = \"GPL-2.0\"\n+license = \"GPL-2.0-only\"\n \n # One auditable Rust executable with a deliberately small direct dependency tree:\n # a privileged long-running security daemon should have the least code it can."
+    },
+    {
+      "sha": "12efd6583e3f1fc0d81644f5497b8b6a1a78d5fe",
+      "filename": "src/btf_compat.rs",
+      "status": "modified",
+      "additions": 64,
+      "deletions": 3,
+      "changes": 67,
+      "blob_url": "https://github.com/SITorch/Warden/blob/b7485e3e6271c83aebb59a5fcb59dd59cc397fd3/src%2Fbtf_compat.rs",
+      "raw_url": "https://github.com/SITorch/Warden/raw/b7485e3e6271c83aebb59a5fcb59dd59cc397fd3/src%2Fbtf_compat.rs",
+      "contents_url": "https://api.github.com/repos/SITorch/Warden/contents/src%2Fbtf_compat.rs?ref=b7485e3e6271c83aebb59a5fcb59dd59cc397fd3",
+      "patch": "@@ -126,6 +126,22 @@ struct ObservedSignature {\n     args: Vec<ObservedArg>,\n }\n \n+/// Extract the type ids from a `FUNC_PROTO` parameter area.\n+///\n+/// Each parameter is a `struct btf_param { name_off, type }`, so the type id is\n+/// the second u32 at bytes 4..8 of an 8-byte chunk. `slice::as_chunks::<8>()`\n+/// is the stable replacement for `chunks_exact(8)`; it has the same full-chunk\n+/// semantics and leaves any trailing partial bytes untouched, which the caller\n+/// still detects through the declared-vs-observed argument count check.\n+fn prototype_param_type_ids(extra: &[u8], vlen: usize) -> Vec<u32> {\n+    let (chunks, _remainder) = extra.as_chunks::<8>();\n+    chunks\n+        .iter()\n+        .take(vlen)\n+        .map(|param| u32::from_le_bytes([param[4], param[5], param[6], param[7]]))\n+        .collect()\n+}\n+\n #[derive(Debug)]\n pub struct BtfReadError(pub String);\n \n@@ -331,9 +347,9 @@ impl RawBtf {\n                 proto.kind\n             )));\n         }\n-        let mut args = Vec::with_capacity(proto.vlen as usize);\n-        for param in proto.extra.chunks_exact(8).take(proto.vlen as usize) {\n-            let type_id = u32::from_le_bytes([param[4], param[5], param[6], param[7]]);\n+        let param_type_ids = prototype_param_type_ids(&proto.extra, proto.vlen as usize);\n+        let mut args = Vec::with_capacity(param_type_ids.len());\n+        for type_id in param_type_ids {\n             args.push(self.observed_arg(type_id)?);\n         }\n         if args.len() != proto.vlen as usize {\n@@ -700,4 +716,49 @@ mod tests {\n         assert!(results.iter().all(|r| r.status == Compatibility::Unknown));\n         assert!(results.iter().all(|r| !r.status.blocks_attach()));\n     }\n+\n+    fn proto_param(type_id: u32) -> [u8; 8] {\n+        let mut param = [0u8; 8];\n+        param[4..].copy_from_slice(&type_id.to_le_bytes());\n+        param\n+    }\n+\n+    #[test]\n+    fn as_chunks_parameter_extraction_preserves_exact_chunk_semantics() {\n+        // One complete chunk, no remainder.\n+        assert_eq!(prototype_param_type_ids(&proto_param(7), 1), vec![7]);\n+\n+        // Multiple complete chunks, no remainder.\n+        let three = [proto_param(1), proto_param(2), proto_param(3)].concat();\n+        assert_eq!(prototype_param_type_ids(&three, 3), vec![1, 2, 3]);\n+\n+        // A non-empty remainder must be ignored exactly as `chunks_exact` did.\n+        let mut with_remainder = proto_param(9).to_vec();\n+        with_remainder.extend_from_slice(&[0xaa, 0xbb, 0xcc]);\n+        assert_eq!(prototype_param_type_ids(&with_remainder, 1), vec![9]);\n+\n+        // No complete chunks: neither an empty request nor a declared argument\n+        // can manufacture a type id out of partial bytes.\n+        let partial = [0xaa, 0xbb, 0xcc];\n+        assert!(prototype_param_type_ids(&partial, 0).is_empty());\n+        assert!(prototype_param_type_ids(&partial, 1).is_empty());\n+\n+        // Truncated input yields only the complete chunks; the caller's existing\n+        // declared-vs-observed count check still turns that into an error.\n+        let mut truncated = proto_param(1).to_vec();\n+        truncated.extend_from_slice(&[0, 0]);\n+        assert_eq!(prototype_param_type_ids(&truncated, 2), vec![1]);\n+        assert!(prototype_param_type_ids(&[], usize::MAX).is_empty());\n+    }\n+\n+    #[test]\n+    fn a_short_prototype_argument_area_is_still_an_explicit_incompatibility() {\n+        // The parser sizes FUNC_PROTO trailing bytes as 8 * vlen, so a short\n+        // area appears as a lower observed argument count. This pins the\n+        // behaviour that a truncated parameter list is never a silent match.\n+        let btf = RawBtf::parse(&synthetic_btf(2)).expect(\"synthetic BTF parses\");\n+        let result = check_against(&btf, VolumeHook::TcpSendMsg);\n+        assert_eq!(result.status, Compatibility::Incompatible);\n+        assert!(result.reason().contains(\"2 arguments\"));\n+    }\n }"
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+=== HOST BTF PARSER REGRESSION (unprivileged; no BPF load) ===
+7.0.0-15-generic
+57bd346a705b53a0c6eb6bfd0da2779888513a533e3456929b09e7a322328fa9  /sys/kernel/btf/vmlinux
+7058083 bytes /sys/kernel/btf/vmlinux
+   Compiling warden v0.1.0 (/home/anonymous/Desktop/Project/Warden)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 29.94s
+     Running unittests src/main.rs (target/debug/deps/warden-a9b840875448bf36)
+
+running 4 tests
+test btf_compat::tests::a_raw_btf_prototype_is_read_and_compared_without_loading_anything ... ok
+test btf_compat::tests::a_wrong_argument_count_is_an_explicit_incompatibility_not_a_silent_attach_attempt ... ok
+test btf_compat::tests::an_unreadable_btf_is_unknown_for_every_hook ... ok
+test btf_compat::tests::a_real_vmlinux_btf_parses_and_checks_all_six_hooks ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 641 filtered out; finished in 0.54s
+

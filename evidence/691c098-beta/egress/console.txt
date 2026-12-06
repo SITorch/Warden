@@ -1,0 +1,24 @@
+commit=691c098
+work=/root/warden-egress-691c098-igsXur
+binary_sha=3d28a64795e8c5393f996ea4d3b7105835eceaadd71a41d2223a7b7fd93dedb3
+CLASSIFICATION: EXECUTED AND PASSED | config.arm_without_enable | --check refused arm=true with enabled=false, as designed
+CLASSIFICATION: EXECUTED AND PASSED | config.root_cgroup_rejected | --check refused /sys/fs/cgroup as egress.cgroup_path
+CLASSIFICATION: EXECUTED AND PASSED | config.default_inert | --check accepts an empty config (egress disabled by default)
+CLASSIFICATION: EXECUTED AND PASSED | traffic.baseline_no_agent | CONNECT_OK
+CLASSIFICATION: EXECUTED AND PASSED | environment.client_in_test_cgroup | CLIENT_CGROUP=0::/warden6-32497
+CLASSIFICATION: EXECUTED AND PASSED | traffic.shadow_allows | CONNECT_OK
+CLASSIFICATION: EXECUTED AND PASSED | report.shadow_statement | startup log says SHADOW, not ARMED
+CLASSIFICATION: EXECUTED AND PASSED | counter.shadow_hit | kernel egress_stats recorded a shadow DENY match
+CLASSIFICATION: EXECUTED AND PASSED | traffic.armed_denies_tcp4 | CONNECT_ERR:1:[Errno 1] Operation not permitted
+CLASSIFICATION: EXECUTED AND PASSED | counter.armed_denial | kernel egress_stats recorded an armed denial
+CLASSIFICATION: EXECUTED AND PASSED | traffic.armed_allows_other_port | CONNECT_OK
+CLASSIFICATION: EXECUTED AND PASSED | traffic.armed_denies_udp4_sendmsg | SEND_ERR:1:[Errno 1] Operation not permitted
+CLASSIFICATION: EXECUTED AND PASSED | traffic.armed_denies_tcp6 | CONNECT_ERR:1:[Errno 1] Operation not permitted
+SUMMARY: log files and full agent output are in /root/warden-egress-691c098-igsXur
+RESULT egress harness returned=0
+=== restore ===
+restored_service_active=active
+restored_service_pid=32571
+installed_sha256=3d28a64795e8c5393f996ea4d3b7105835eceaadd71a41d2223a7b7fd93dedb3
+config_sha256=a1a4ed5558beaf7a3d8f5392b4400e7aebd86f677cc95a3c20a670ffbfe8eec8
+PUBLISHED=/home/debian/warden-qual/enforcement/egress-691c098-warden-egress-691c098-igsXur

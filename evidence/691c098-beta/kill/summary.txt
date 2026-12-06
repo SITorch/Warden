@@ -1,0 +1,6 @@
+check_exit=0
+victim_pid=35467
+attacker_pid=35484
+attacker_wait_status=137
+positive_victim_survived=YES
+warden_pid=35473

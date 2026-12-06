@@ -7,14 +7,30 @@ and the project intends to follow Semantic Versioning once it leaves Alpha.
 
 ## [0.1.0-beta.2] — 2026-12-02
 
-Second public beta candidate. Source-only, observe-first, and **not
-production-qualified**. The eBPF suite now ships **42 CO-RE programs**: twenty
-observational sensors, six volume counters, six BPF-LSM file guards, four
-optional (off-by-default) cgroup egress hooks, and six `set*id`
-credential-attempt probes. The capability boundary is pinned by
+Second public beta candidate (`v0.1.0-beta.2`). Source-only, observe-first,
+and hardening toward production qualification. The eBPF suite now ships
+**47 CO-RE programs**: twenty-one observational sensors (adding
+`kprobe/security_move_mount`), six volume counters, seven BPF-LSM file guards
+(adding `lsm/file_mprotect`), four optional `cgroup/sock_addr` egress hooks,
+two `cgroup_skb` packet/wire-tap hooks (`cgroup_skb/egress`,
+`cgroup_skb/ingress`), six `set*id` credential-attempt probes, and one optional
+line-rate XDP shield (`SEC("xdp")`). The capability boundary is pinned by
 `tests/capability_matrix.rs` and described in `README.md` and `DESIGN.md`.
 
 ### Added
+
+- Phase 1–3 Network Plane (`src/egress.rs`, `src/wire_tap.rs`, `src/xdp.rs`,
+  `src/dpi_meta.rs`): multi-cgroup `LPM_TRIE` CIDR egress policy with kernel TTL
+  expiry and `cgroup_skb/egress` packet cutoff, `cgroup_skb/ingress` DNS/TLS/QUIC
+  wire-metadata tap with resolver-verified/cgroup-scoped DNS pinning, and
+  optional line-rate `xdp` wire shield (`xdp_allow_v4|v6`, `xdp_shun_v4|v6`,
+  per-CPU `LRU_PERCPU_HASH` flood rate limiter, kernel-native TCP SYNPROXY).
+- Bidirectional signed control plane (`src/cloud_sync.rs`): Ed25519-verified
+  policy bundles, mTLS with IP-literal SNI suppression, and replay-bounded
+  allowlisted remote defensive actions.
+- Hardening (`lsm/file_mprotect`, `kprobe/security_move_mount`, `O_NOFOLLOW` +
+  `fstat` + `fgetxattr` in `executable_context()`, strict `uid == 0 && fsuid == 0`
+  in `allow_root`, and atomic `umask(0o077)` socket binding in `dpi_meta.rs`).
 
 - Zero-content-read taint tracking (`src/taint.rs`, `src/detect.rs`): processes
   that touch sensitive or guarded inodes, or stage anonymous RWX memory, are

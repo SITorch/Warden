@@ -1,0 +1,4 @@
+2:[2026-12-02T10:03:30.064Z WARN  warden] ENFORCE mode: kill_reverse_shell=false, kill_takedown_attacker=true, kill_privilege_escalation=false, kill_ransomware=false, require_anchored_identity=true (a kill whose target the event cannot anchor is WITHHELD)
+331:[2026-12-02T10:03:30.736Z INFO  warden] protecting 2 immune pid(s), 0 tripwire-only pid(s) (2 pushed to kernel)
+336:[2026-12-02T10:03:32.167Z WARN  warden::respond] ENFORCED: SIGKILL via pidfd_send_signal [event_id=pending] critical endpoint:self_tamper action=killed pid=16520
+337:[2026-12-02T10:03:32.167Z WARN  warden] [event_id=pending] critical endpoint:self_tamper action=killed pid=16520

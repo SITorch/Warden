@@ -1,0 +1,6 @@
+soak_seconds=300
+post_restart_seconds=60
+restored_service_active=active
+restored_service_pid=39476
+installed_sha256=3d28a64795e8c5393f996ea4d3b7105835eceaadd71a41d2223a7b7fd93dedb3
+config_sha256=a1a4ed5558beaf7a3d8f5392b4400e7aebd86f677cc95a3c20a670ffbfe8eec8

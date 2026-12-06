@@ -186,13 +186,14 @@ if [[ -n "$PROFILE" && "$PROFILE" != custom ]]; then
     || fail "profile generation failed for $PROFILE"
 else
   cp "$CONFIG_SOURCE" "$GENERATED"
+  chmod 0600 "$GENERATED"
 fi
 "$BINARY" --config-validate --strict --config "$GENERATED" >"$WORK_DIR/validate.txt" 2>&1 \
   || { cat "$WORK_DIR/validate.txt" >&2; fail "intended configuration did not validate"; }
 log "validation: intended configuration PASS (see generated profile notes above)"
 log "preview: binary $BINARY -> $TARGET_BIN (0755)"
 log "preview: config $GENERATED -> $TARGET_CONF (0640; existing config is preserved)"
-log "preview: sample -> $TARGET_SAMPLE (0644)"
+log "preview: sample -> $TARGET_SAMPLE (0640)"
 log "preview: unit $UNIT_SOURCE -> $TARGET_UNIT (0644)"
 log "preview: docs -> $TARGET_DOC (0644)"
 log "preview: service enable/start = $([[ $ENABLE_SERVICE -eq 1 ]] && echo requested || echo no)"
@@ -210,8 +211,8 @@ install -m 0644 "$REPO_DIR/README.md" "$TARGET_DOC"
 
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 if [[ -f "$TARGET_CONF" ]] && ((REPLACE_CONFIG == 0)); then
-  install -m 0644 "$GENERATED" "$TARGET_SAMPLE"
-  log "config: kept existing $TARGET_CONF and refreshed $TARGET_SAMPLE"
+  install -m 0640 "$GENERATED" "$TARGET_SAMPLE"
+  log "config: kept existing $TARGET_CONF and refreshed $TARGET_SAMPLE (0640)"
 elif [[ -f "$TARGET_CONF" ]] && ((REPLACE_CONFIG == 1)); then
   cp -p "$TARGET_CONF" "$TARGET_CONF.before-wizard.$STAMP"
   install -m 0640 "$GENERATED" "$TARGET_CONF"

@@ -195,14 +195,26 @@ pub fn resolve_with(
         match out.get_mut(&(dev, ino)) {
             Some(existing) => {
                 let same_owner = existing.authorized_uid == policy.authorized_uid;
-                log::warn!(
-                    "enforce: guarded file {:?} resolves to an inode already guarded \
-                     (dev={dev}, ino={ino}); merging deny masks (same_authorized_uid={same_owner})",
-                    g.path
-                );
+                if !same_owner {
+                    log::error!(
+                        "enforce: guarded file {:?} (dev={dev}, ino={ino}) conflicts on \
+                         authorized_uid (keeping {} instead of {}); resolve duplicate rules",
+                        g.path,
+                        existing.authorized_uid,
+                        policy.authorized_uid
+                    );
+                } else {
+                    log::warn!(
+                        "enforce: guarded file {:?} resolves to an inode already guarded \
+                         (dev={dev}, ino={ino}); merging deny masks (strictest allow_root applies)",
+                        g.path
+                    );
+                }
                 existing.deny_intents |= policy.deny_intents;
-                existing.flags |= policy.flags;
-                existing.authorized_uid = policy.authorized_uid;
+                // Strictest-wins for root bypass: only permit allow_root when BOTH rules do (M-5).
+                let allow_root_both = (existing.flags & policy.flags) & WARDEN_GUARD_ALLOW_ROOT;
+                existing.flags =
+                    ((existing.flags | policy.flags) & !WARDEN_GUARD_ALLOW_ROOT) | allow_root_both;
             }
             None => {
                 out.insert((dev, ino), policy);
@@ -383,5 +395,38 @@ mod tests {
         assert_eq!(policy.deny_intents, WARDEN_INTENT_WRITE);
         assert_eq!(policy.observe_intents, WARDEN_INTENT_READ);
         assert_eq!(policy.authorized_uid, 991);
+    }
+
+    #[test]
+    fn duplicate_guarded_inode_rules_intersect_allow_root_and_preserve_first_uid() {
+        let dir = std::env::temp_dir();
+        let path = dir.join(format!("warden-m5-test-{}", std::process::id()));
+        std::fs::write(&path, b"secret").unwrap();
+        let meta = std::fs::metadata(&path).unwrap();
+        let key = (to_kernel_dev(meta.st_dev()), meta.st_ino());
+
+        let resolved = resolve_with(
+            &[
+                GuardedFile {
+                    path: path.to_string_lossy().into_owned(),
+                    authorized_uid: 991,
+                    deny: vec!["read".into()],
+                    allow_root: false,
+                },
+                GuardedFile {
+                    path: path.to_string_lossy().into_owned(),
+                    authorized_uid: 1000,
+                    deny: vec!["exec".into()],
+                    allow_root: true,
+                },
+            ],
+            &[],
+        );
+        std::fs::remove_file(&path).ok();
+
+        let pol = resolved.get(&key).expect("inode must be installed");
+        assert_eq!(pol.authorized_uid, 991);
+        assert_eq!(pol.flags & WARDEN_GUARD_ALLOW_ROOT, 0);
+        assert_eq!(pol.deny_intents, WARDEN_INTENT_READ | WARDEN_INTENT_EXEC);
     }
 }

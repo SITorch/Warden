@@ -1,0 +1,108 @@
+{
+  "name": "main",
+  "commit": {
+    "sha": "23e57a2821eca4178d1457250d23493c6870cd24",
+    "node_id": "C_kwDOV757MNoAKDIzZTU3YTI4MjFlY2E0MTc4ZDE0NTcyNTBkMjM0OTNjNjg3MGNkMjQ",
+    "commit": {
+      "author": {
+        "name": "SITorch",
+        "email": "sitorch.dev@gmail.com",
+        "date": "2026-11-25T19:34:08Z"
+      },
+      "committer": {
+        "name": "GitHub",
+        "email": "noreply@github.com",
+        "date": "2026-11-25T19:34:08Z"
+      },
+      "message": "Merge pull request #9 from SITorch/fix/osr-hotfix-04\n\nfix(ci): verify OSR-HOTFIX-04 hosted CI remediation",
+      "tree": {
+        "sha": "56a7b45b6f7b6fb5dbdd835074563664151c4743",
+        "url": "https://api.github.com/repos/SITorch/Warden/git/trees/56a7b45b6f7b6fb5dbdd835074563664151c4743"
+      },
+      "url": "https://api.github.com/repos/SITorch/Warden/git/commits/23e57a2821eca4178d1457250d23493c6870cd24",
+      "comment_count": 0,
+      "verification": {
+        "verified": true,
+        "reason": "valid",
+        "signature": "-----BEGIN PGP SIGNATURE-----\n\nwsFcBAABCAAQBQJrBzgwCRC1aQ7uu5UhlAAAixoQAA6wrLtUJAXTyWsh3sylIYW8\ntpIvHXWG7XRCWIFR86mn/DmetcUSuceXawRnbbn2vDWsheprjTN34LroWOALGzo/\nGfsThS0d2vV9s2fsI4t2qO9+CxXdJ+kuh3MmgN+EQD8eUd+IoTUGpKrVFZenmyEA\n5tQ7VPJpE2pkKBmEwYg6AncTY21RAVhVSMNsbUzBGKCsUZuKwzAj1uJnqh0aPo2E\nQC3/TmChUHBPiAnaDcb6M4PR7MgSRSjUkOMNGMVQOifR3IjQovSrwVqZ5XqYbBDm\nHWieAH9QHcRHUcaoE9ZAyafrCnfpH+vwbXs3GCJWASSTW6xnq6NuLjlKcgNJC/G/\nX7ver5OAalBTHP1NU7ErXvTX0wGmCNrWwN2okGXkTu206hx/WwAjnkNWVgRW65la\ns909SPbGP60OYRohZuNqrmMBkAPT4tPthC1QXVQKl53EcSmTOrfOXnMeGp2wD9ht\nHLCmPQiw+8P6q5kMKb4FYr9Tg1IxFEpH9frbrRgVTIXVJHp7nBD0autngY9hKC6W\nxfMFtxj9PdFYR8hvs2A9UL5uH9/l0EGvjKccxJimOHmuhFoA/g9BQKk9ZF7BxNLa\npJ/+6WQyee1V72rx8oLn/DO0bn1QLOTd3/kC/HHQiwF625wQtsIhaANUJhXaUTlA\nwE2zu2AanIzxznlkyijL\n=+MXE\n-----END PGP SIGNATURE-----\n",
+        "payload": "tree 56a7b45b6f7b6fb5dbdd835074563664151c4743\nparent 895a91d0fb9c032e13cd7b1f79fbc8508a3f6f98\nparent b7485e3e6271c83aebb59a5fcb59dd59cc397fd3\nauthor SITorch <sitorch.dev@gmail.com> 1795635248 +0330\ncommitter GitHub <noreply@github.com> 1795635248 +0330\n\nMerge pull request #9 from SITorch/fix/osr-hotfix-04\n\nfix(ci): verify OSR-HOTFIX-04 hosted CI remediation",
+        "verified_at": "2026-11-25T19:34:09Z"
+      }
+    },
+    "url": "https://api.github.com/repos/SITorch/Warden/commits/23e57a2821eca4178d1457250d23493c6870cd24",
+    "html_url": "https://github.com/SITorch/Warden/commit/23e57a2821eca4178d1457250d23493c6870cd24",
+    "comments_url": "https://api.github.com/repos/SITorch/Warden/commits/23e57a2821eca4178d1457250d23493c6870cd24/comments",
+    "author": {
+      "login": "SITorch",
+      "id": 346004164,
+      "node_id": "U_kgDOFJ-axA",
+      "avatar_url": "https://avatars.githubusercontent.com/u/346004164?v=4",
+      "gravatar_id": "",
+      "url": "https://api.github.com/users/SITorch",
+      "html_url": "https://github.com/SITorch",
+      "followers_url": "https://api.github.com/users/SITorch/followers",
+      "following_url": "https://api.github.com/users/SITorch/following{/other_user}",
+      "gists_url": "https://api.github.com/users/SITorch/gists{/gist_id}",
+      "starred_url": "https://api.github.com/users/SITorch/starred{/owner}{/repo}",
+      "subscriptions_url": "https://api.github.com/users/SITorch/subscriptions",
+      "organizations_url": "https://api.github.com/users/SITorch/orgs",
+      "repos_url": "https://api.github.com/users/SITorch/repos",
+      "events_url": "https://api.github.com/users/SITorch/events{/privacy}",
+      "received_events_url": "https://api.github.com/users/SITorch/received_events",
+      "type": "User",
+      "user_view_type": "public",
+      "site_admin": false
+    },
+    "committer": {
+      "login": "web-flow",
+      "id": 19864447,
+      "node_id": "MDQ6VXNlcjE5ODY0NDQ3",
+      "avatar_url": "https://avatars.githubusercontent.com/u/19864447?v=4",
+      "gravatar_id": "",
+      "url": "https://api.github.com/users/web-flow",
+      "html_url": "https://github.com/web-flow",
+      "followers_url": "https://api.github.com/users/web-flow/followers",
+      "following_url": "https://api.github.com/users/web-flow/following{/other_user}",
+      "gists_url": "https://api.github.com/users/web-flow/gists{/gist_id}",
+      "starred_url": "https://api.github.com/users/web-flow/starred{/owner}{/repo}",
+      "subscriptions_url": "https://api.github.com/users/web-flow/subscriptions",
+      "organizations_url": "https://api.github.com/users/web-flow/orgs",
+      "repos_url": "https://api.github.com/users/web-flow/repos",
+      "events_url": "https://api.github.com/users/web-flow/events{/privacy}",
+      "received_events_url": "https://api.github.com/users/web-flow/received_events",
+      "type": "User",
+      "user_view_type": "public",
+      "site_admin": false
+    },
+    "parents": [
+      {
+        "sha": "895a91d0fb9c032e13cd7b1f79fbc8508a3f6f98",
+        "url": "https://api.github.com/repos/SITorch/Warden/commits/895a91d0fb9c032e13cd7b1f79fbc8508a3f6f98",
+        "html_url": "https://github.com/SITorch/Warden/commit/895a91d0fb9c032e13cd7b1f79fbc8508a3f6f98"
+      },
+      {
+        "sha": "b7485e3e6271c83aebb59a5fcb59dd59cc397fd3",
+        "url": "https://api.github.com/repos/SITorch/Warden/commits/b7485e3e6271c83aebb59a5fcb59dd59cc397fd3",
+        "html_url": "https://github.com/SITorch/Warden/commit/b7485e3e6271c83aebb59a5fcb59dd59cc397fd3"
+      }
+    ]
+  },
+  "_links": {
+    "self": "https://api.github.com/repos/SITorch/Warden/branches/main",
+    "html": "https://github.com/SITorch/Warden/tree/main"
+  },
+  "protected": false,
+  "protection": {
+    "enabled": false,
+    "required_status_checks": {
+      "enforcement_level": "off",
+      "contexts": [
+
+      ],
+      "checks": [
+
+      ]
+    }
+  },
+  "protection_url": "https://api.github.com/repos/SITorch/Warden/branches/main/protection"
+}

@@ -1,0 +1,46 @@
+PERSISTENCE LIFECYCLE — OBSERVABLE SEQUENCE
+===========================================
+
+Source: Warden/src/persistence.rs
+
+  service inode_create                 exec of activation daemon
+  (existing WARDEN_SERVICE)            (existing WARDEN_EXEC)
+          |                                    |
+          v                                    v
+  classify_artifact(path)                activation_daemon(target/exe)
+  -> ArtifactClass                              |
+          |                                    v
+          v                            ActivationObserved
+  Created ---- enablement link/drop-in ----------+
+                |                              |
+                v                              v
+        ActivationConfigured            exec whose path ends with
+                                        the tracked artifact path
+                                                |
+                                                v
+                                        ExecutionObserved
+
+  file rename/unlink with a unique
+  tracked leaf -> Modified / Disabled
+  (confidence: medium, leaf-only; never promoted on an ambiguous leaf)
+
+Implementation line map (captured 2026-11-28):
+  classify_artifact                 src/persistence.rs:315
+  PersistenceTracker::observe       src/persistence.rs:968
+  observe_create                    src/persistence.rs:838
+  observe_file                      src/persistence.rs:868
+  observe_exec                      src/persistence.rs:904
+  package_write_is_low_risk         src/persistence.rs:588
+  Detector::observe_persistence     src/detect.rs:911
+  Detector::drain_persistence       src/detect.rs:960
+  Detector::persistence_finding     src/detect.rs:969
+  FindingType::PersistenceChain     src/detect.rs:83,102
+  main drain/enqueue                src/main.rs:1736-1740
+  telemetry unsupported claim       src/telemetry.rs:377
+
+Unit test proof:
+  persistence::tests::a_unit_is_created_then_wired_then_activated_then_executed
+    asserts Created -> ActivationConfigured -> ActivationObserved -> ExecutionObserved
+    and that the reported chain retains the earlier stages.
+  detect::tests::executing_a_registered_artifact_advances_the_chain
+    proves the same path through the real Detector::judge / drain_persistence API.

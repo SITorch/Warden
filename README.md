@@ -4,9 +4,9 @@
 
 WARDEN is an open-source Linux host security agent built with **Rust and eBPF**. It collects host-level telemetry and analyzes activity across process execution, privileges, persistence, file integrity, and network behavior.
 
-> **EXPERIMENTAL ALPHA — NOT PRODUCTION QUALIFIED**
+> **BETA CANDIDATE (`v0.1.0-beta.2`) — SOURCE-ONLY / OBSERVE-FIRST**
 >
-> WARDEN is under active development. Kernel compatibility, live-environment validation, and production qualification remain limited. It is not a production-ready EDR/XDR replacement. Review the [known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) and [Alpha release notes](docs/release/WARDEN_ALPHA_RELEASE_NOTES.md) before evaluating or deploying it.
+> WARDEN is under active hardening toward production qualification. Review the [known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md), [security boundaries](SECURITY.md), and [changelog](CHANGELOG.md) before evaluating or deploying it.
 
 [![GitHub](https://img.shields.io/badge/GitHub-SITorch%2FWarden-181717?logo=github)](https://github.com/SITorch/Warden)
 [![Language](https://img.shields.io/badge/Rust-eBPF-orange)](https://github.com/SITorch/Warden)
@@ -43,7 +43,7 @@ This is an overview, not a promise of complete coverage. Individual sensors have
 <details>
 <summary><strong>Advanced: kernel sensor inventory and capability boundaries</strong></summary>
 
-The following inventory names the 42 programs in the embedded eBPF object. It is intentionally kept separate from the introductory overview; the linked [technical reference](README_TECHNICAL_REFERENCE.md#what-it-detects-today) explains their behavior and limitations in detail.
+The following inventory names the 47 programs in the embedded eBPF object. It is intentionally kept separate from the introductory overview; the linked [technical reference](README_TECHNICAL_REFERENCE.md#what-it-detects-today) explains their behavior and limitations in detail.
 
 | eBPF program | Output / finding |
 |---|---|
@@ -70,6 +70,9 @@ The following inventory names the 42 programs in the embedded eBPF object. It is
 | `cgroup/connect6` | Optional egress gate; journal and kernel statistics, no `endpoint:*` finding |
 | `cgroup/sendmsg4` | Optional egress gate; journal and kernel statistics, no `endpoint:*` finding |
 | `cgroup/sendmsg6` | Optional egress gate; journal and kernel statistics, no `endpoint:*` finding |
+| `cgroup_skb/egress` | Optional Phase 1 V3 packet cutoff on established connections (`LPM_TRIE` CIDR + exact policy; double-gated by `arm = true` and `pkt_arm = true`) + outbound DNS/TLS/QUIC wire-header tap |
+| `cgroup_skb/ingress` | Optional Phase 2 V3 inbound DNS response capture (`wire_meta_ring`) with `socket_cookie` process correlation and TTL-scoped DNS-pinned egress |
+| `xdp` | Optional Phase 3 V3 line-rate XDP ingress shield (`warden_xdp_shield`, **disabled by default** via `[xdp] enabled = false` / `CFG_XDP_MODE = 0`): anti-lockout LPM allowlist, monotonic-TTL IPv4/IPv6 CIDR shun, LRU per-IP flood rate limiter, and dual-generation stateless IPv4 TCP SYNPROXY (`XDP_TX`) |
 | `kprobe/commit_creds` | `endpoint:privilege_change` |
 | `kprobe/security_task_fix_setuid` | `endpoint:privilege_change` (`set*id` LSM check entry — `WARDEN_CRED_ATTEMPT`) |
 | `kretprobe/security_task_fix_setuid` | `endpoint:privilege_change` (`set*id` LSM check verdict — `WARDEN_CRED_ATTEMPT`) |
@@ -80,12 +83,14 @@ The following inventory names the 42 programs in the embedded eBPF object. It is
 | `tp/module/module_load` | `endpoint:module_load` |
 | `kprobe/security_bpf` | `endpoint:bpf_load` |
 | `kprobe/security_sb_mount` | `endpoint:mount` |
+| `kprobe/security_move_mount` | `endpoint:mount` (Linux 5.2+ `open_tree`/`move_mount` new mount API) |
 | `kprobe/security_inode_create` | `endpoint:new_service` |
 | `kprobe/security_inode_rename` | `endpoint:file_tamper` |
 | `kprobe/security_inode_unlink` | `endpoint:file_tamper` |
 | `lsm/file_open` | `endpoint:access_denied` |
 | `lsm/file_permission` | `endpoint:access_denied` |
 | `lsm/mmap_file` | `endpoint:access_denied` (guarded file-backed mappings) |
+| `lsm/file_mprotect` | `endpoint:access_denied` (`mprotect()` privilege escalation on guarded mappings) |
 | `lsm/inode_unlink` | `endpoint:access_denied` |
 | `lsm/inode_rename` | `endpoint:access_denied` |
 | `lsm/inode_setattr` | `endpoint:access_denied` |
@@ -102,7 +107,7 @@ Not every sensor produces an `endpoint:*` finding: some feed paired sensors, and
 - **eBPF instrumentation** for selected kernel-level telemetry.
 - **Observe-first approach** with response and enforcement features disabled or opt-in by default, subject to their individual configuration and limitations.
 
-WARDEN is a standalone project. It can optionally integrate with a SENTINEL-compatible ingest endpoint, but live SENTINEL delivery is **not qualified** in this Alpha. Local-only reporting is supported; no external platform is required for local checks.
+WARDEN is a standalone project. It can optionally integrate with a SENTINEL/WardenCloud ingest and signed policy control plane (`src/cloud_sync.rs`), with local-only operation supported without any external service.
 
 ## Getting started
 

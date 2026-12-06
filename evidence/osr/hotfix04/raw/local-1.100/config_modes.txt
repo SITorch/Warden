@@ -1,0 +1,2 @@
+config/warden.toml 640
+config/warden.example.toml 640

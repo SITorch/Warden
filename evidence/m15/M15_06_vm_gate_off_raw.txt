@@ -1,0 +1,189 @@
+SIGHUP 81710 with enabled=false
+---LOG-GATE---
+---STATS-BEFORE---
+[{
+        "key": 0,
+        "values": [{
+                "cpu": 0,
+                "value": 0
+            },{
+                "cpu": 1,
+                "value": 0
+            }
+        ]
+    },{
+        "key": 1,
+        "values": [{
+                "cpu": 0,
+                "value": 232254
+            },{
+                "cpu": 1,
+                "value": 254253
+            }
+        ]
+    },{
+        "key": 2,
+        "values": [{
+                "cpu": 0,
+                "value": 94510
+            },{
+                "cpu": 1,
+                "value": 120049
+            }
+        ]
+    },{
+        "key": 3,
+        "values": [{
+                "cpu": 0,
+                "value": 116368
+            },{
+                "cpu": 1,
+                "value": 112484
+            }
+        ]
+    },{
+        "key": 4,
+        "values": [{
+                "cpu": 0,
+                "value": 9181
+            },{
+                "cpu": 1,
+                "value": 9424
+            }
+        ]
+    },{
+        "key": 5,
+        "values": [{
+                "cpu": 0,
+                "value": 13167
+            },{
+                "cpu": 1,
+                "value": 13426
+            }
+        ]
+    },{
+        "key": 6,
+        "values": [{
+                "cpu": 0,
+                "value": 6
+            },{
+                "cpu": 1,
+                "value": 8
+            }
+        ]
+    },{
+        "key": 7,
+        "values": [{
+                "cpu": 0,
+                "value": 6
+            },{
+                "cpu": 1,
+                "value": 8
+            }
+        ]
+    }
+]
+---VOL-BEFORE---
+        "key": 29861,
+        "value": {
+            "bytes_out": 34798,
+            "ops_out": 82,
+            "bytes_in": 30526,
+            "ops_in": 78,
+            "last_ns": 4778472456184
+        }
+---TRAFFIC---
+v4 expected (5000, 5000)
+---STATS-AFTER---
+[{
+        "key": 0,
+        "values": [{
+                "cpu": 0,
+                "value": 0
+            },{
+                "cpu": 1,
+                "value": 0
+            }
+        ]
+    },{
+        "key": 1,
+        "values": [{
+                "cpu": 0,
+                "value": 232254
+            },{
+                "cpu": 1,
+                "value": 254253
+            }
+        ]
+    },{
+        "key": 2,
+        "values": [{
+                "cpu": 0,
+                "value": 94690
+            },{
+                "cpu": 1,
+                "value": 120182
+            }
+        ]
+    },{
+        "key": 3,
+        "values": [{
+                "cpu": 0,
+                "value": 116646
+            },{
+                "cpu": 1,
+                "value": 112763
+            }
+        ]
+    },{
+        "key": 4,
+        "values": [{
+                "cpu": 0,
+                "value": 9195
+            },{
+                "cpu": 1,
+                "value": 9467
+            }
+        ]
+    },{
+        "key": 5,
+        "values": [{
+                "cpu": 0,
+                "value": 13182
+            },{
+                "cpu": 1,
+                "value": 13490
+            }
+        ]
+    },{
+        "key": 6,
+        "values": [{
+                "cpu": 0,
+                "value": 6
+            },{
+                "cpu": 1,
+                "value": 8
+            }
+        ]
+    },{
+        "key": 7,
+        "values": [{
+                "cpu": 0,
+                "value": 6
+            },{
+                "cpu": 1,
+                "value": 8
+            }
+        ]
+    }
+]
+---VOL-AFTER---
+        "key": 29861,
+        "value": {
+            "bytes_out": 34798,
+            "ops_out": 82,
+            "bytes_in": 30526,
+            "ops_in": 78,
+            "last_ns": 4778472456184
+        }
+---LOG-RESTORE---

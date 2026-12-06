@@ -379,22 +379,22 @@ permit); this section is what `bpf/warden.bpf.c` and `src/` actually do. The two
 were conflated in earlier drafts, and the difference is the whole point of W-R1.
 
 **Local, in-Warden (immediate, no round-trip):**
-- **Egress block — Phase 7 OPTIONAL, shadow by default, DISABLED unless
-  explicitly configured.** The embedded object now contains four
-  `SEC("cgroup/sock_addr")` programs: `cgroup/connect4`, `cgroup/connect6`,
-  `cgroup/sendmsg4` and `cgroup/sendmsg6`. Their mere presence is *not* an
+- **Egress block — Phase 7 + V3 Phase 1 OPTIONAL, shadow by default, DISABLED unless
+  explicitly configured.** The embedded object contains four
+  `SEC("cgroup/sock_addr")` programs (`cgroup/connect4`, `cgroup/connect6`,
+  `cgroup/sendmsg4`, `cgroup/sendmsg6`) plus `cgroup_skb/egress` (established
+  connection packet cutoff) backed by `egress_policy` and `LPM_TRIE`
+  (`egress_lpm_v4`/`egress_lpm_v6`). Their mere presence is *not* an
   enforcement claim, which is exactly the mistake W-R1 existed to prevent:
   1. `src/loader.rs` attaches them **only** when `[egress] enabled = true` names
-     an absolute, non-root cgroup path (a test/tenant cgroup, never the host
-     root). With no config, no hook is loaded and `policy::Preflight` reports
-     the shipped observe-only posture.
-  2. `CFG_EGRESS_ARM` is 0 in every default map. Attaching with `arm = false`
-     counts would-denies in `egress_stats` but returns 0 (allow) to the kernel.
-     Denial requires `arm = true`, which is rejected by `Config::validate`
-     unless `enabled = true` as well.
-  3. A matching exact `(family, protocol, address, port)` DENY rule must be in
-     `egress_policy`. There is no hostname, CIDR or process-name wildcard;
-     `port = 0` is the only wildcard and is consulted after exact-port misses.
+     an absolute, non-root `cgroup_path` (plus optional `extra_cgroups`). With
+     no config, no hook is loaded and `policy::Preflight` reports the shipped
+     observe-only posture.
+  2. `CFG_EGRESS_ARM` (and `CFG_EGRESS_PKT_ARM`) are 0 in every default map.
+     Attaching with `arm = false` counts would-denies in `egress_stats` and
+     permits traffic; packet cutoff additionally requires `pkt_arm = true`.
+  3. Exact rules live in `egress_policy`, and CIDR/multi-cgroup/TTL rules live
+     in `egress_lpm_v4`/`egress_lpm_v6` (`host-name` wildcards remain disallowed).
   Only the conjunction of all three (plus a `Preflight` built from verified
   kernel facts) may produce a `traffic_blocked: true` finding. The old
   `kprobe/security_socket_connect` remains an observer and the old
@@ -402,6 +402,14 @@ were conflated in earlier drafts, and the difference is the whole point of W-R1.
   neither gained kill intent or a traffic claim. See
   `docs/security/warden_phase7_egress_enforcement.md` for the contract and
   `docs/release/WARDEN_PUBLIC_LIVE_RUNBOOK.md` and `docs/security/warden_coverage_matrix.md` for the privileged-evidence boundary.
+- **Line-rate XDP ingress shield — V3 Phase 3 OPTIONAL, disabled by default (`[xdp].enabled = false`).**
+  `bpf/warden.bpf.c` includes `SEC("xdp")` (`warden_xdp_shield`) gated by `CFG_XDP_MODE`
+  (`0 = disabled`, `1 = shadow`, `2 = armed`) and `CFG_XDP_SYNPROXY_ARM` (`0 = off`, `1 = armed`).
+  Requires explicit NIC list and attaches in `DRV_MODE` (`xdpdrv`) or `HW_MODE` (`xdpoffload`) unless
+  `allow_generic_fallback = true`. Anti-lockout LPM allowlist (`xdp_allow_v4|v6`, always seeded
+  with `127.0.0.0/8`, `::1/128`, and `[bridge]`/`[heartbeat]` IPs) runs before Land-Attack checks,
+  monotonic-TTL LPM shunning (`xdp_shun_v4|v6`), fixed-point `LRU_HASH` rate limiting (`xdp_rl_v4|v6`),
+  and dual-generation stateless IPv4 TCP SYNPROXY (`XDP_TX` cookie validation).
 - **Process kill — IMPLEMENTED (userspace); the in-kernel path is PLANNED.**
   A confirmed T1/T3 (reverse shell, fileless exec) can be killed via userspace
   signalling in `src/respond.rs`, gated on `mode = "enforce"` and an opt-in
@@ -706,7 +714,7 @@ README.md's capability matrix; §4 restates the response paths with their status
 | clang / rustc / cargo / bpftool | ✅ clang 21, rustc 1.95, cargo 1.95, bpftool 7.7 | full Rust+aya toolchain present now |
 | cgroup v2 | ✅ `cgroup2fs` | the kernel accepts the four Phase 7 `cgroup/sock_addr` programs; they ship but are **disabled by default**, attach only to a named isolated cgroup, and deny only when armed (§4) |
 | `bpf_send_signal` | ✅ (kernel 7.0) | a probe *could* kill in-kernel — **Warden does not call it**; the kill is userspace `kill(2)` (§4) |
-| `CONFIG_BPF_LSM` | ✅ `=y` compiled; `bpf` active in the boot `lsm=` list on `7.0.0-15` (capability read only) | 6 `lsm/*` guarded-file programs ship. BPF-LSM readiness was observed, but live attach and in-kernel `-EPERM` denial are **NOT verified** on `7.0.0-15`; the runtime test is `#[ignore]`d and requires root/`CAP_BPF` in a disposable VM. A deployment host needs `lsm=…,bpf` + reboot before deny (not shadow) can work |
+| `CONFIG_BPF_LSM` | ✅ `=y` compiled; `bpf` active in the boot `lsm=` list on `7.0.0-15` (capability read only) | 7 `lsm/*` guarded-file programs ship (including `lsm/file_mprotect`). BPF-LSM readiness was observed, but live attach and in-kernel `-EPERM` denial are **NOT verified** on `7.0.0-15`; the runtime test is `#[ignore]`d and requires root/`CAP_BPF` in a disposable VM. A deployment host needs `lsm=…,bpf` + reboot before deny (not shadow) can work |
 | kernel | `7.0.0-15-generic` (very recent) | ring buffer, LSM progs, CO-RE all available — **used** |
 | privilege | dev shell `uid=1000 CapEff=0` | Warden needs its own root/CAP_BPF unit; app stays unprivileged |
 | container | bare host (not docker) | systemd unit is the natural deploy; container path documented as alt |

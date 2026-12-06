@@ -42,6 +42,7 @@ mod kernel_integrity;
 mod lineage;
 mod loader;
 mod net_defense;
+mod net_sketch;
 mod net_snap;
 mod net_vol;
 mod network_intel;
@@ -62,6 +63,8 @@ mod taint;
 mod telemetry;
 mod threat_intel;
 mod tls;
+mod wire_tap;
+mod xdp;
 
 use std::collections::HashMap;
 use std::os::fd::AsRawFd;
@@ -853,9 +856,23 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
         .cgroup_path
         .as_deref()
         .filter(|_| cfg.egress.enabled)
-        .map(|p| (p, cfg.egress.arm));
-    let mut loaded = Loaded::attach(cfg.runtime.ring_bytes(), egress_attach)
-        .context("attaching eBPF sensors")?;
+        .map(|p| (p, cfg.egress.extra_cgroups.as_slice(), cfg.egress.arm));
+    let wire_tap_attach = cfg
+        .dpi
+        .in_kernel_tap
+        .then_some(cfg.dpi.tap_cgroups.as_slice());
+    let xdp_attach = cfg.xdp.enabled.then_some((
+        cfg.xdp.interfaces.as_slice(),
+        cfg.xdp.attach_mode,
+        cfg.xdp.allow_generic_fallback,
+    ));
+    let mut loaded = Loaded::attach_v4(
+        cfg.runtime.ring_bytes(),
+        egress_attach,
+        wire_tap_attach,
+        xdp_attach,
+    )
+    .context("attaching eBPF sensors")?;
     // W2K-13: report the capacity the kernel actually built, because every drop
     // number below is a fraction of it. A size that disagrees with policy means
     // the request was rounded — validation is supposed to make that impossible,
@@ -1004,8 +1021,88 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                 cfg.egress.arm
             );
         }
+        loaded.set_egress_pkt_arm(cfg.egress.pkt_arm)?;
+        let pkt_confirmed = loaded.egress_pkt_armed()?;
+        loaded.egress_runtime.pkt_armed = pkt_confirmed;
+        if pkt_confirmed != cfg.egress.pkt_arm {
+            log::warn!(
+                "egress pkt_arm read back {} after writing {}; the kernel's value is authoritative",
+                pkt_confirmed,
+                cfg.egress.pkt_arm
+            );
+        }
         let installed = loaded.sync_egress_policy(&cfg.egress.deny)?;
-        log::info!("egress: installed {installed} exact deny rule(s)");
+        let (lpm4_n, lpm6_n) = loaded.sync_egress_lpm_policy(&cfg.egress.cidr_deny)?;
+        log::info!(
+            "egress: installed {installed} exact deny rule(s) + {lpm4_n}/{lpm6_n} LPM(v4/v6) rule(s)"
+        );
+    }
+    loaded.set_wire_tap_emit(cfg.dpi.in_kernel_tap)?;
+    if cfg.dpi.in_kernel_tap {
+        log::info!(
+            "wire_tap: native eBPF metadata capture {} (dns_pin_deny={}, dns_pin_enforce={})",
+            if loaded.wire_tap_attached {
+                "ATTACHED"
+            } else {
+                "PARTIAL/UNATTACHED"
+            },
+            cfg.dpi.dns_pin_deny.len(),
+            cfg.dpi.dns_pin_enforce
+        );
+    }
+    let mut xdp_rotator = xdp::CookieSecretRotator::new()?;
+    let mut last_xdp_secret_rot = Instant::now();
+    let mut net_sketch = net_sketch::NetSketchAggregator::new();
+    if cfg.xdp.enabled {
+        let infra_ips = extract_infra_ips(&cfg);
+        let (allow4, allow6) = loaded.sync_xdp_allow(&cfg.xdp.allow_cidrs, &infra_ips)?;
+        loaded.sync_xdp_shun_static(&cfg.xdp.shun_cidrs)?;
+        let xdp_cfg_val = xdp_rotator.current_cfg(
+            cfg.xdp.per_ip_pps,
+            cfg.xdp.per_ip_burst,
+            cfg.xdp.synproxy_strict_ack,
+        );
+        loaded.push_xdp_policy_cfg(xdp_cfg_val)?;
+        let want_synproxy = cfg.xdp.synproxy && cfg.xdp.mode == xdp::XdpMode::Armed;
+        let synproxy_arm = if want_synproxy {
+            match xdp::synproxy_kernel_ready() {
+                Ok(v) => {
+                    if v != 2 {
+                        log::warn!(
+                            "xdp: /proc/sys/net/ipv4/tcp_syncookies={v}; sysctl net.ipv4.tcp_syncookies=2 \
+                             is recommended for stateless XDP SYNPROXY handshake completion"
+                        );
+                    }
+                    true
+                }
+                Err(e) => {
+                    log::error!("xdp: disabling SYNPROXY arm ({e})");
+                    false
+                }
+            }
+        } else {
+            false
+        };
+        loaded.set_xdp_synproxy_arm(synproxy_arm)?;
+        loaded.set_xdp_mode(cfg.xdp.mode)?;
+        let attached_summary: Vec<String> = loaded
+            .xdp_attached
+            .iter()
+            .map(|(ifn, kind)| format!("{ifn}={kind}"))
+            .collect();
+        log::info!(
+            "xdp: {} mode={} synproxy={} strict_ack={} rate_pps={} burst={} allow(v4={allow4},v6={allow6}) static_shun={}",
+            attached_summary.join(","),
+            cfg.xdp.mode,
+            synproxy_arm,
+            cfg.xdp.synproxy_strict_ack,
+            cfg.xdp.per_ip_pps,
+            cfg.xdp.per_ip_burst,
+            cfg.xdp.shun_cidrs.len()
+        );
+    } else {
+        loaded.set_xdp_synproxy_arm(false)?;
+        loaded.set_xdp_mode(xdp::XdpMode::Disabled)?;
     }
     log::info!("{}", loaded.egress_runtime().summary());
     // The posture is rebuilt from the kernel-verified facts above, not from
@@ -1017,14 +1114,15 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
         "{}",
         policy::PolicyPosture::with_preflight(
             cfg.mode,
-            cfg.egress.deny.len(),
+            cfg.egress.deny.len() + cfg.egress.cidr_deny.len(),
             egress_startup_preflight,
         )
         .summary()
     );
     log::debug!(
-        "egress policy generation at startup: {}",
-        loaded.egress_runtime().policy().generation()
+        "egress policy generation at startup: exact={}, lpm={}",
+        loaded.egress_runtime().policy().generation(),
+        loaded.egress_runtime().lpm_policy().generation,
     );
 
     // Resolve the guarded-files policy to (dev, ino) → guard policy and push it
@@ -1219,14 +1317,22 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
         quarantine::QuarantineMode::Shadow
     };
     let mut quarantine_ctrl = quarantine::QuarantineController::new(initial_q_mode);
+    let mut dns_pin_engine = wire_tap::DnsPinnedPolicyEngine::new(
+        cfg.dpi.dns_pin_deny.clone(),
+        cfg.dpi.dns_pin_allow.clone(),
+        cfg.dpi.dns_pin_enforce,
+    );
+    dns_pin_engine.load_trusted_resolvers(&cfg.dpi.dns_trusted_resolvers);
     if let Some(ref b) = cfg.bridge {
         if let Some(host) = config::url_host(&b.url) {
             quarantine_ctrl.protect_ip(&host);
+            dns_pin_engine.protect_ip(&host);
         }
     }
     if let Some(ref h) = cfg.heartbeat {
         if let Some(host) = config::url_host(&h.url) {
             quarantine_ctrl.protect_ip(&host);
+            dns_pin_engine.protect_ip(&host);
         }
     }
     let mut last_volume = Instant::now();
@@ -1237,9 +1343,12 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
         net_vol::coverage_line(&cfg.net_volume, Some(&loaded.volume_hooks))
     );
 
-    // epoll on the ring-buffer fd so we block efficiently between events.
+    // epoll on both the main event ring buffer and the isolated Phase 2 wire_meta_ring.
     let epfd = Epoll::new()?;
     epfd.add(loaded.events.as_raw_fd())?;
+    if loaded.wire_tap_attached {
+        epfd.add(loaded.wire_meta_ring.as_raw_fd())?;
+    }
 
     let mut last_refresh = Instant::now();
     let mut stats = Stats::default();
@@ -1280,11 +1389,14 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                     // Likewise the arm flag: `fresh` is moved into the detector
                     // before the "applied" summary below is logged.
                     let fresh_arm = fresh.enforce.arm;
-                    // Phase 7: capture the egress fields before `fresh` moves.
+                    // Phase 7 + Phase 1 V3: capture the egress fields before `fresh` moves.
                     let fresh_egress_enabled = fresh.egress.enabled;
                     let fresh_egress_arm = fresh.egress.arm;
+                    let fresh_egress_pkt_arm = fresh.egress.pkt_arm;
                     let fresh_egress_denies = fresh.egress.deny.clone();
+                    let fresh_egress_cidr_denies = fresh.egress.cidr_deny.clone();
                     let fresh_egress_cgroup_path = fresh.egress.cgroup_path.clone();
+                    let fresh_egress_extra_cgroups = fresh.egress.extra_cgroups.clone();
                     // …and the W2K-13 cache window, for the same reason.
                     let fresh_enrich_cache_ms = fresh.runtime.enrich_cache_ms;
                     // Credential gates are plain map slots, so SIGHUP applies
@@ -1323,10 +1435,12 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                     // PROCESS BOOTED WITH. Hook attachment is a load-time fact,
                     // so a new cgroup_path or a disabled→enabled flip must be
                     // reported as restart-required, never silently armed.
+                    let egress_cgroups_changed = cfg.egress.cgroup_path != fresh_egress_cgroup_path
+                        || cfg.egress.extra_cgroups != fresh_egress_extra_cgroups;
                     let egress_transition = egress::EgressReloadTransition::classify(
                         cfg.egress.enabled,
                         fresh_egress_enabled,
-                        cfg.egress.cgroup_path != fresh_egress_cgroup_path,
+                        egress_cgroups_changed,
                     );
                     match loaded.apply_egress_reload(
                         egress_transition,
@@ -1334,18 +1448,31 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                         &fresh_egress_denies,
                     ) {
                         Ok(report) => {
+                            if egress_transition == egress::EgressReloadTransition::EnabledToEnabled
+                            {
+                                if let Err(e) = loaded.set_egress_pkt_arm(fresh_egress_pkt_arm) {
+                                    log::error!("SIGHUP: set_egress_pkt_arm failed: {e}");
+                                }
+                                if let Err(e) =
+                                    loaded.sync_egress_lpm_policy(&fresh_egress_cidr_denies)
+                                {
+                                    log::error!("SIGHUP: sync_egress_lpm_policy failed: {e}");
+                                }
+                            }
                             let synced_q = quarantine_ctrl
                                 .sync_active_to_map(loaded.armed_egress_policy_map());
+                            let synced_lpm = quarantine_ctrl.sync_ttl_lpm(loaded.armed_lpm_maps());
                             log::info!(
-                                "SIGHUP: egress reload {}: {}; {}; quarantine_resynced={}",
+                                "SIGHUP: egress reload {}: {}; {}; quarantine_resynced={}+{}lpm",
                                 egress_transition.label(),
                                 if report.applied {
                                     "applied from kernel-verified writes"
                                 } else {
                                     "no kernel state changed"
                                 },
-                                report.summary,
+                                loaded.egress_runtime().summary(),
                                 synced_q,
+                                synced_lpm,
                             );
                             if !report.restart_required.is_empty() {
                                 log::warn!(
@@ -1442,6 +1569,52 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                     // VULN-18 & GAP-2: preserve cryptographic audit_chain across SIGHUP,
                     // drop the previous Detector before allocating the replacement to avoid
                     // peak double-allocation of host provenance tables, and trim glibc arenas.
+                    let _ = loaded.set_wire_tap_emit(fresh.dpi.in_kernel_tap);
+                    if !loaded.xdp_attached.is_empty() && fresh.xdp.enabled {
+                        let infra_ips = extract_infra_ips(&fresh);
+                        if let Err(e) = loaded.sync_xdp_allow(&fresh.xdp.allow_cidrs, &infra_ips) {
+                            log::error!("SIGHUP: sync_xdp_allow failed: {e}");
+                        }
+                        if let Err(e) = loaded.sync_xdp_shun_static(&fresh.xdp.shun_cidrs) {
+                            log::error!("SIGHUP: sync_xdp_shun_static failed: {e}");
+                        }
+                        let xdp_cfg_val = xdp_rotator.current_cfg(
+                            fresh.xdp.per_ip_pps,
+                            fresh.xdp.per_ip_burst,
+                            fresh.xdp.synproxy_strict_ack,
+                        );
+                        if let Err(e) = loaded.push_xdp_policy_cfg(xdp_cfg_val) {
+                            log::error!("SIGHUP: push_xdp_policy_cfg failed: {e}");
+                        }
+                        let eff_mode = if cloud_emergency_disarmed {
+                            xdp::XdpMode::Disabled
+                        } else {
+                            fresh.xdp.mode
+                        };
+                        let eff_synproxy = !cloud_emergency_disarmed
+                            && fresh.xdp.synproxy
+                            && eff_mode == xdp::XdpMode::Armed
+                            && xdp::synproxy_kernel_ready().is_ok();
+                        let _ = loaded.set_xdp_synproxy_arm(eff_synproxy);
+                        let _ = loaded.set_xdp_mode(eff_mode);
+                        log::warn!(
+                            "SIGHUP: xdp policy updated (mode={}, synproxy={}, allow={}, shun={})",
+                            eff_mode,
+                            eff_synproxy,
+                            fresh.xdp.allow_cidrs.len(),
+                            fresh.xdp.shun_cidrs.len()
+                        );
+                    } else if !loaded.xdp_attached.is_empty() && !fresh.xdp.enabled {
+                        let _ = loaded.set_xdp_synproxy_arm(false);
+                        let _ = loaded.set_xdp_mode(xdp::XdpMode::Disabled);
+                        log::warn!("SIGHUP: xdp disabled -> set CFG_XDP_MODE=disabled");
+                    }
+                    dns_pin_engine.reload(
+                        fresh.dpi.dns_pin_deny.clone(),
+                        fresh.dpi.dns_pin_allow.clone(),
+                        fresh.dpi.dns_pin_enforce,
+                    );
+                    dns_pin_engine.load_trusted_resolvers(&fresh.dpi.dns_trusted_resolvers);
                     let preserved_audit_chain = detector.take_audit_chain();
                     drop(detector);
                     detector = Detector::new(fresh);
@@ -1569,13 +1742,30 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
 
         // Periodic protected-set & quarantine TTL reconciliation.
         if last_refresh.elapsed() >= PROTECT_REFRESH {
-            let expired_q =
-                quarantine_ctrl.reconcile_expired(monotonic_now_ns(), loaded.egress_policy_map());
-            if expired_q > 0 {
+            let q_now = monotonic_now_ns();
+            let expired_q = quarantine_ctrl.reconcile_expired(q_now, loaded.egress_policy_map());
+            let expired_lpm = quarantine_ctrl.purge_expired_lpm(q_now, loaded.lpm_maps());
+            if expired_q > 0 || expired_lpm > 0 {
                 log::info!(
-                    "quarantine: expired and removed {} TTL egress rule(s)",
-                    expired_q
+                    "quarantine: expired and removed {} exact + {} LPM TTL egress rule(s)",
+                    expired_q,
+                    expired_lpm
                 );
+            }
+            if loaded.wire_tap_attached {
+                if let Ok(wt) = loaded.wire_tap_stats() {
+                    if wt.dropped > 0 {
+                        log::warn!(
+                            "wire_tap: ring dropped={} submitted={} (dns={}, tls={}, quic={}, sock_upd={})",
+                            wt.dropped,
+                            wt.submitted,
+                            wt.dns_packets,
+                            wt.tls_hellos,
+                            wt.quic_initials,
+                            wt.sock_updates
+                        );
+                    }
+                }
             }
             let ki_report = kernel_monitor.poll_live();
             let ki_now_ns = monotonic_now_ns();
@@ -1613,6 +1803,29 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
             if expired_iocs > 0 {
                 log::info!("ioc_engine: pruned {expired_iocs} expired indicator(s)");
             }
+            let xdp_stats_snap = if detector.config().xdp.enabled {
+                let xcfg = &detector.config().xdp;
+                let exp_xdp = loaded.xdp_purge_expired_shuns(q_now);
+                if exp_xdp > 0 {
+                    log::info!("xdp: purged {exp_xdp} expired dynamic shun entry/entries");
+                }
+                if last_xdp_secret_rot.elapsed().as_secs() >= xcfg.secret_rotation_secs {
+                    if let Err(e) = xdp_rotator.rotate().and_then(|()| {
+                        loaded.push_xdp_policy_cfg(xdp_rotator.current_cfg(
+                            xcfg.per_ip_pps,
+                            xcfg.per_ip_burst,
+                            xcfg.synproxy_strict_ack,
+                        ))
+                    }) {
+                        log::warn!("xdp: cookie secret rotation failed: {e}");
+                    } else {
+                        last_xdp_secret_rot = Instant::now();
+                    }
+                }
+                loaded.xdp_stats().unwrap_or_default()
+            } else {
+                xdp::XdpStats::default()
+            };
             siem_exporter.write_prometheus_snapshot(&siem_export::FleetMetricsSnapshot {
                 findings_emitted: stats.findings,
                 alerts_suppressed_budget: detector.alerts_suppressed_budget(),
@@ -1620,7 +1833,28 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                 active_quarantines: quarantine_ctrl.active_count(),
                 audit_chain_seq: detector.audit_chain_seq(),
                 ring_loss_ratio: detector.c2_ring_loss_ratio(),
+                xdp_rx_total: xdp_stats_snap.rx_total,
+                xdp_dropped_total: xdp_stats_snap.total_dropped(),
+                xdp_shadow_would_drop: xdp_stats_snap.shadow_would_drop,
+                xdp_tx_synack: xdp_stats_snap.tx_synack,
             });
+            if let Some(ref cc) = cloud_control_handle {
+                let node_id = detector
+                    .config()
+                    .cloud_control
+                    .node_id
+                    .as_deref()
+                    .unwrap_or(&hostname);
+                let digest = net_sketch.drain_digest(
+                    node_id,
+                    &hostname,
+                    wall_epoch_now() as i64,
+                    PROTECT_REFRESH.as_secs(),
+                    xdp_stats_snap,
+                    1_000_000,
+                );
+                let _ = cc.digest_tx.try_send(digest);
+            }
             let fresh = procscan::resolve_protected(&detector.config().protect);
             let pids = fresh.all_pids();
             // Reconcile unconditionally. `sync_protected` diffs against the
@@ -2263,6 +2497,100 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                 }
             }
         }
+        if loaded.wire_tap_attached {
+            let mut wire_budget = 0usize;
+            while wire_budget < 256 {
+                let decoded = {
+                    let Some(item) = loaded.wire_meta_ring.next() else {
+                        break;
+                    };
+                    wire_tap::WireMetaRecord::decode(&item)
+                };
+                wire_budget += 1;
+                let Some(rec) = decoded else {
+                    continue;
+                };
+                let peer_str = rec.peer_ip.to_string();
+                let wire_proc = if rec.pid > 0 {
+                    detector.resolve_process_for_pid(rec.pid)
+                } else {
+                    detect::ProcessInfo {
+                        pid: 0,
+                        ppid: 0,
+                        uid: rec.uid,
+                        comm: format!("cg:{}", rec.cgroup_id),
+                        exe: None,
+                        cmdline: None,
+                        cgroup: Some(format!("cgroup_id:{}", rec.cgroup_id)),
+                        starttime: None,
+                    }
+                };
+                if rec.hint == wire_tap::WireProtoHint::DnsIngress && rec.sport == 53 {
+                    if let Some(ans) = wire_tap::parse_dns_answers(&rec.payload, rec.proto) {
+                        if let Some(pin_out) = dns_pin_engine.apply_dns_answers_scoped(
+                            rec.peer_ip,
+                            rec.cgroup_id,
+                            &ans,
+                            rec.ts_ns,
+                            loaded.armed_lpm_maps(),
+                        ) {
+                            log::warn!(
+                                "wire_tap [dns_pin enforce={}]: {} -> {} IP(s) (ttl={}s, skipped_protected={})",
+                                pin_out.enforced,
+                                pin_out.domain,
+                                pin_out.pinned_ips.len(),
+                                pin_out.ttl_secs,
+                                pin_out.skipped_protected
+                            );
+                        }
+                    }
+                } else if rec.hint == wire_tap::WireProtoHint::QuicInitial {
+                    if let Some(qmeta) = wire_tap::parse_quic_initial(&rec.payload) {
+                        log::debug!(
+                            "wire_tap [quic]: pid={} cookie={} peer={}:{} ver=0x{:08x} dcid={}",
+                            rec.pid,
+                            rec.socket_cookie,
+                            peer_str,
+                            rec.dport,
+                            qmeta.version,
+                            qmeta.dcid_hex
+                        );
+                    }
+                }
+                net_sketch.record_flow(
+                    wire_proc.pid,
+                    &wire_proc.comm,
+                    &peer_str,
+                    rec.dport,
+                    if rec.proto == 17 { "udp" } else { "tcp" },
+                    rec.socket_cookie,
+                );
+                if let Some(dpi_f) = detector.inspect_wire_payload(
+                    &wire_proc,
+                    &peer_str,
+                    Some(rec.dport),
+                    &rec.payload,
+                    rec.ts_ns,
+                ) {
+                    stats.findings += 1;
+                    if dpi_f.detail.get("containment_proposal").is_some() {
+                        net_sketch.record_flood_suspect(rec.peer_ip);
+                        pending_quarantine.push((dpi_f.detail.clone(), dpi_f.source_ts_ns));
+                    }
+                    siem_exporter.emit_finding(&dpi_f, &hostname);
+                    log::warn!(
+                        "[{}|{}] {} — {}",
+                        dpi_f.severity_str(),
+                        rec.hint.as_str(),
+                        dpi_f.event_type_str(),
+                        dpi_f.summary
+                    );
+                    if let Some(d) = &deliverer {
+                        d.enqueue(&dpi_f, respond::Action::Observed);
+                    }
+                }
+            }
+        }
         if let Some(ref tap) = dpi_tap {
             let dpi_now_ns = monotonic_now_ns();
             for pkt in tap.poll_packets(32, dpi_now_ns) {
@@ -2314,6 +2642,28 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                             }
                         }
                     }
+                    cloud_sync::ControlPlaneUpdate::ShunDelta(delta) => {
+                        if detector.config().xdp.enabled && !cloud_emergency_disarmed {
+                            let now_ns = monotonic_now_ns();
+                            let mut applied = 0usize;
+                            for (cidr, ttl_secs, _reason) in &delta.entries {
+                                let exp_ns =
+                                    now_ns.saturating_add(ttl_secs.saturating_mul(1_000_000_000));
+                                if loaded
+                                    .xdp_upsert_shun_cidr(*cidr, exp_ns, xdp::SHUN_REASON_AUTO)
+                                    .is_ok()
+                                {
+                                    applied += 1;
+                                }
+                            }
+                            log::warn!(
+                                "cloud_control: applied EphemeralShunDelta {} v{} ({applied}/{} CIDR entries into XDP)",
+                                delta.id,
+                                delta.version,
+                                delta.entries.len()
+                            );
+                        }
+                    }
                     cloud_sync::ControlPlaneUpdate::Command(cmd) => {
                         let (succeeded, summary) = match cmd.action {
                             cloud_sync::RemoteAction::ReloadPolicy => {
@@ -2327,11 +2677,32 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                                     "cloud_remote_quarantine",
                                     ttl_secs,
                                 );
+                                let q_now = monotonic_now_ns();
                                 let q_dec = quarantine_ctrl.evaluate_proposal(
                                     &proposal,
-                                    monotonic_now_ns(),
+                                    q_now,
                                     loaded.armed_egress_policy_map(),
                                 );
+                                if q_dec.status == "armed_enforced" {
+                                    let exp_ns = q_now.saturating_add(q_dec.ttl_secs.saturating_mul(1_000_000_000));
+                                    quarantine_ctrl.insert_quarantine_lpm(
+                                        &q_dec.dest_ip,
+                                        q_dec.dest_port,
+                                        exp_ns,
+                                        loaded.armed_lpm_maps(),
+                                    );
+                                    if detector.config().xdp.enabled {
+                                        if let Ok(parsed_ip) = q_dec.dest_ip.parse::<std::net::IpAddr>() {
+                                            if let Err(e) = loaded.xdp_upsert_shun_ip(
+                                                parsed_ip,
+                                                exp_ns,
+                                                xdp::SHUN_REASON_QUARANTINE,
+                                            ) {
+                                                log::warn!("xdp: quarantine shun insert failed for {parsed_ip}: {e}");
+                                            }
+                                        }
+                                    }
+                                }
                                 let ok = matches!(
                                     q_dec.status,
                                     "armed_enforced" | "shadow_admitted"
@@ -2347,20 +2718,35 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                             cloud_sync::RemoteAction::UnquarantineIp { ip } => {
                                 let removed = quarantine_ctrl
                                     .remove_ip(&ip, loaded.egress_policy_map());
+                                let removed_lpm =
+                                    quarantine_ctrl.remove_ip_lpm(&ip, loaded.lpm_maps());
+                                if detector.config().xdp.enabled {
+                                    if let Ok(parsed_ip) = ip.parse::<std::net::IpAddr>() {
+                                        loaded.xdp_remove_shun_ip(parsed_ip);
+                                    }
+                                }
                                 (
                                     true,
-                                    format!("removed {removed} quarantine rule(s) for {ip}"),
+                                    format!(
+                                        "removed {removed} exact + {removed_lpm} LPM quarantine rule(s) for {ip}"
+                                    ),
                                 )
                             }
                             cloud_sync::RemoteAction::EmergencyDisarm => {
                                 cloud_emergency_disarmed = true;
                                 let flushed = quarantine_ctrl
                                     .emergency_disarm_all(loaded.egress_policy_map());
+                                let flushed_lpm =
+                                    quarantine_ctrl.emergency_disarm_lpm(loaded.lpm_maps());
+                                let flushed_xdp = loaded.xdp_clear_dynamic_shuns();
+                                let _ = loaded.set_xdp_synproxy_arm(false);
+                                let _ = loaded.set_xdp_mode(xdp::XdpMode::Disabled);
+                                let _ = loaded.set_egress_pkt_arm(false);
                                 let enforce_res = loaded.set_enforce_arm(false);
                                 (
                                     enforce_res.is_ok(),
                                     format!(
-                                        "emergency disarm: flushed {flushed} quarantine rule(s), enforce.arm=false ({:?})",
+                                        "emergency disarm: flushed {flushed}+{flushed_lpm}lpm+{flushed_xdp}xdp quarantine rule(s), enforce.arm=false, pkt_arm=false, xdp=disabled ({:?})",
                                         enforce_res.err()
                                     ),
                                 )
@@ -2400,6 +2786,32 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                 q_ts_ns,
                 loaded.armed_egress_policy_map(),
             ) {
+                if q_dec.status == "armed_enforced" {
+                    let eff_now = if q_ts_ns > 0 {
+                        q_ts_ns
+                    } else {
+                        monotonic_now_ns()
+                    };
+                    let exp_ns =
+                        eff_now.saturating_add(q_dec.ttl_secs.saturating_mul(1_000_000_000));
+                    quarantine_ctrl.insert_quarantine_lpm(
+                        &q_dec.dest_ip,
+                        q_dec.dest_port,
+                        exp_ns,
+                        loaded.armed_lpm_maps(),
+                    );
+                    if detector.config().xdp.enabled {
+                        if let Ok(parsed_ip) = q_dec.dest_ip.parse::<std::net::IpAddr>() {
+                            if let Err(e) = loaded.xdp_upsert_shun_ip(
+                                parsed_ip,
+                                exp_ns,
+                                xdp::SHUN_REASON_QUARANTINE,
+                            ) {
+                                log::warn!("xdp: auto-quarantine shun failed for {parsed_ip}: {e}");
+                            }
+                        }
+                    }
+                }
                 log::warn!(
                     "quarantine [{:?}]: {} -> {}:{} (ttl={}s, active={})",
                     q_dec.mode,
@@ -2420,10 +2832,12 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
     // lie the ring-drop counter exists to prevent: a "0 waiting" that really
     // meant "0 written yet".
     let flushed_q = quarantine_ctrl.emergency_disarm_all(loaded.armed_egress_policy_map());
-    if flushed_q > 0 {
+    let flushed_lpm = quarantine_ctrl.emergency_disarm_lpm(loaded.lpm_maps());
+    if flushed_q > 0 || flushed_lpm > 0 {
         log::info!(
-            "quarantine: disarmed and flushed {} active TTL rule(s) on shutdown",
-            flushed_q
+            "quarantine: disarmed and flushed {} exact + {} LPM active TTL rule(s) on shutdown",
+            flushed_q,
+            flushed_lpm
         );
     }
     if let Some(d) = deliverer.as_mut() {
@@ -2479,6 +2893,8 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
     if let Some(h) = hb.as_mut() {
         h.stop();
     }
+    let _ = loaded.set_xdp_synproxy_arm(false);
+    let _ = loaded.set_xdp_mode(xdp::XdpMode::Disabled);
     // Dropping `loaded` detaches the programs; the kernel restores normal
     // behaviour. Nothing we attached persists past our exit.
     Ok(())
@@ -2762,19 +3178,63 @@ fn unapplied_reload_changes(running: &Config, fresh: &Config) -> Vec<String> {
     if running.cloud_control != fresh.cloud_control {
         changes.push("[cloud_control] changed (restart warden to update cloud poller)".to_string());
     }
+    if running.xdp.interfaces != fresh.xdp.interfaces
+        || running.xdp.attach_mode != fresh.xdp.attach_mode
+        || running.xdp.allow_generic_fallback != fresh.xdp.allow_generic_fallback
+        || (!running.xdp.enabled && fresh.xdp.enabled)
+    {
+        changes.push(
+            "[xdp] interface attach config changed (restart warden to attach XDP NIC hooks)"
+                .to_string(),
+        );
+    }
     // Phase 7: hook attachment is a load-time fact. A reload can flip the arm
     // slot and replace the rules, but it cannot attach to a different cgroup —
     // saying so prevents a new cgroup_path from reading as applied protection.
     if running.egress.enabled != fresh.egress.enabled
         || running.egress.cgroup_path != fresh.egress.cgroup_path
+        || running.egress.extra_cgroups != fresh.egress.extra_cgroups
     {
         changes.push(format!(
-            "[egress] enabled/cgroup_path changed (running enabled={}, path={:?}); hook \
+            "[egress] enabled/cgroup_path/extra_cgroups changed (running enabled={}, path={:?}); hook \
              attachment happens at load, so restart Warden to move the cgroup hooks",
             running.egress.enabled, running.egress.cgroup_path
         ));
     }
+    if running.dpi.in_kernel_tap != fresh.dpi.in_kernel_tap
+        || running.dpi.tap_cgroups != fresh.dpi.tap_cgroups
+    {
+        changes.push(
+            "[dpi] in_kernel_tap/tap_cgroups changed (restart warden to attach/detach cgroup wire-tap hooks)"
+                .to_string(),
+        );
+    }
     changes
+}
+
+/// Extracts literal IP hosts from `[bridge].url` and `[heartbeat].url` so
+/// telemetry/control-plane uplinks are automatically included in XDP's anti-lockout allowlist.
+fn extract_infra_ips(cfg: &config::Config) -> Vec<std::net::IpAddr> {
+    let mut out = Vec::new();
+    let mut push_url = |raw: &str| {
+        let no_scheme = raw.split_once("://").map(|(_, rest)| rest).unwrap_or(raw);
+        let authority = no_scheme.split(['/', '?', '#']).next().unwrap_or("");
+        let host_part = if let Some(stripped) = authority.strip_prefix('[') {
+            stripped.split(']').next().unwrap_or("")
+        } else {
+            authority.split(':').next().unwrap_or("")
+        };
+        if let Ok(ip) = host_part.parse::<std::net::IpAddr>() {
+            out.push(ip);
+        }
+    };
+    if let Some(b) = &cfg.bridge {
+        push_url(&b.url);
+    }
+    if let Some(h) = &cfg.heartbeat {
+        push_url(&h.url);
+    }
+    out
 }
 
 /// Say once per policy load which `[protect]` selectors are weak and which

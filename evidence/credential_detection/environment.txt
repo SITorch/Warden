@@ -1,0 +1,12 @@
+Validation environment (unprivileged source/unit pass)
+======================================================
+
+kernel_release:    7.0.0-15-generic
+uid:               1000
+CapEff:            0000000000000000
+CapBnd:            000001ffffffffff
+
+No bpf() call, verifier submission, program attach, map bump, credential
+transition or sensitive-file access test was executed in this pass. The config
+validator's BTF/prototype readings are structural preflight facts, not live
+attach evidence. Privileged qualification remains outstanding.

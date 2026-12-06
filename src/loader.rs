@@ -16,20 +16,32 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 
+use aya::maps::lpm_trie::LpmTrie;
 use aya::maps::{loaded_maps, Array, HashMap, Map, MapData, PerCpuArray, RingBuf};
 use aya::programs::lsm::LsmLinkId;
-use aya::programs::{CgroupAttachMode, CgroupSockAddr, FExit, KProbe, Lsm, TracePoint};
+use aya::programs::{
+    CgroupAttachMode, CgroupSkb, CgroupSkbAttachType, CgroupSockAddr, FExit, KProbe, Lsm,
+    TracePoint, Xdp,
+};
 use aya::{include_bytes_aligned, Btf, Ebpf, EbpfLoader};
 
+use crate::xdp::{
+    attach_xdp_interface, build_allow_sets, CidrNet, XdpAllowState, XdpAttachKind,
+    XdpAttachModePref, XdpMode, XdpPolicyCfg, XdpShunState, XdpShunVal, XdpStats, CFG_XDP_MODE,
+    CFG_XDP_SYNPROXY_ARM,
+};
+
 use crate::egress::{
-    apply_egress_reload_with_stats as apply_egress_reload_facts, EgressDeny, EgressHook,
-    EgressHooks, EgressKey, EgressReloadReport, EgressReloadTransition, EgressRule, EgressRuntime,
-    EgressStats, CFG_EGRESS_ARM, EGRESS_POLICY_MAX,
+    apply_egress_reload_with_stats as apply_egress_reload_facts, EgressCidrRule, EgressDeny,
+    EgressHook, EgressHooks, EgressKey, EgressLpmV4Map, EgressLpmV6Map, EgressReloadReport,
+    EgressReloadTransition, EgressRule, EgressRuntime, EgressStats, LpmRule, LpmV4Data, LpmV6Data,
+    CFG_EGRESS_ARM, CFG_EGRESS_PKT_ARM, EGRESS_PKT_PROGRAM_NAME, EGRESS_POLICY_MAX,
 };
 use crate::guard::{GuardPolicy, InodeKey};
 use crate::net_vol::{
     self, CgroupVolume, VolumeHooks, VolumeInvocations, VolumeRecord, VolumeTotals,
 };
+use crate::wire_tap::{WireTapStats, CFG_WIRE_TAP_EMIT, WIRE_STAT_SLOTS};
 
 /// The CO-RE object, baked in at compile time. Rebuilt by the Makefile's
 /// `clang -target bpf` step before every `cargo build`.
@@ -331,13 +343,32 @@ pub struct Loaded {
     /// set from the kernel's attach result or a map read-back, never from config
     /// alone, so `policy.rs` can tell "attached" from "wanted".
     pub egress_runtime: EgressRuntime,
-    /// The exact-destination policy map the four cgroup programs consult. Held
-    /// even when egress is disabled (the map exists in the embedded object) so
-    /// the reader can always report its true generation and readiness.
+    /// The exact-destination policy map the cgroup programs consult. Held even
+    /// when egress is disabled (the map exists in the embedded object) so the
+    /// reader can always report its true generation and readiness.
     egress_policy: HashMap<MapData, EgressKey, EgressRule>,
-    /// The four kernel counters that distinguish "no rule matched" from "a rule
-    /// matched in shadow" from "an armed rule really denied".
+    /// Phase 1 V3 LPM_TRIE maps for multi-cgroup CIDR + TTL egress policy.
+    egress_lpm_v4: LpmTrie<MapData, LpmV4Data, LpmRule>,
+    egress_lpm_v6: LpmTrie<MapData, LpmV6Data, LpmRule>,
+    /// Kernel counters that distinguish "no rule matched" from "shadow" from
+    /// "armed rule denied" (both socket-addr and cgroup_skb packet cutoff).
     egress_stats: Array<MapData, u64>,
+    /// Phase 2 V3: dedicated ring buffer for DNS/TLS/QUIC wire metadata headers.
+    pub wire_meta_ring: RingBuf<MapData>,
+    /// Per-CPU counters for the kernel Wire Metadata Tap.
+    wire_meta_stats: PerCpuArray<MapData, u64>,
+    /// True when `cgroup_skb/ingress` and companion socket hooks attached for wire tap.
+    pub wire_tap_attached: bool,
+    /// Phase 3 (V3): attached XDP interfaces and their verified kernel mode (`xdpdrv`/`xdpoffload`/`xdpgeneric_degraded`).
+    pub xdp_attached: Vec<(String, XdpAttachKind)>,
+    xdp_policy_cfg: Array<MapData, XdpPolicyCfg>,
+    xdp_allow_v4: LpmTrie<MapData, [u8; 4], u32>,
+    xdp_allow_v6: LpmTrie<MapData, [u8; 16], u32>,
+    xdp_shun_v4: LpmTrie<MapData, [u8; 4], XdpShunVal>,
+    xdp_shun_v6: LpmTrie<MapData, [u8; 16], XdpShunVal>,
+    xdp_stats: PerCpuArray<MapData, u64>,
+    pub xdp_allow_state: XdpAllowState,
+    pub xdp_shun_state: XdpShunState,
     /// W2K-13: the capacity the kernel actually built for `events`, read back from
     /// the created map. The drop-rate warning quotes this, because a warning that
     /// says "N events dropped" against a capacity nobody measured is advice with
@@ -391,10 +422,10 @@ const NET_VOLUME_STAT_UDP_IN: u32 = 5;
 const NET_VOLUME_STAT_UDP6_OUT: u32 = 6;
 const NET_VOLUME_STAT_UDP6_IN: u32 = 7;
 
-/// The six BPF-LSM enforcing programs, in `bpf/warden.bpf.c`, paired with the
+/// The seven BPF-LSM enforcing programs, in `bpf/warden.bpf.c`, paired with the
 /// LSM hook each attaches to. `Lsm::load` takes the bare hook name (no `bpf_lsm_`
 /// prefix) and resolves it through BTF. Kept as a table so the attach loop reads
-/// as data, and so a future seventh hook is one row rather than another block.
+/// as data.
 pub const LSM_PROGRAMS: &[(&str, &str)] = &[
     ("warden_guard_file_open", "file_open"),
     ("warden_guard_mmap_file", "mmap_file"),
@@ -402,6 +433,7 @@ pub const LSM_PROGRAMS: &[(&str, &str)] = &[
     ("warden_guard_inode_rename", "inode_rename"),
     ("warden_guard_inode_setattr", "inode_setattr"),
     ("warden_guard_file_permission", "file_permission"),
+    ("warden_guard_file_mprotect", "file_mprotect"),
 ];
 
 /// Per-hook lifecycle state. An earlier implementation attached these six
@@ -1702,7 +1734,33 @@ impl Loaded {
     /// still a decision. Passing the default re-states the 256 KiB baked into
     /// `bpf/warden.bpf.c` and changes nothing, so an operator who never edits the
     /// new key runs exactly the ring Warden has always run.
+    #[allow(dead_code)]
     pub fn attach(ring_bytes: u32, egress: Option<(&Path, bool)>) -> anyhow::Result<Self> {
+        Self::attach_v3(ring_bytes, egress.map(|(p, arm)| (p, &[][..], arm)), None)
+    }
+
+    #[allow(dead_code)]
+    pub fn attach_multi(
+        ring_bytes: u32,
+        egress: Option<(&Path, &[PathBuf], bool)>,
+    ) -> anyhow::Result<Self> {
+        Self::attach_v3(ring_bytes, egress, None)
+    }
+
+    pub fn attach_v3(
+        ring_bytes: u32,
+        egress: Option<(&Path, &[PathBuf], bool)>,
+        wire_tap_cgroups: Option<&[PathBuf]>,
+    ) -> anyhow::Result<Self> {
+        Self::attach_v4(ring_bytes, egress, wire_tap_cgroups, None)
+    }
+
+    pub fn attach_v4(
+        ring_bytes: u32,
+        egress: Option<(&Path, &[PathBuf], bool)>,
+        wire_tap_cgroups: Option<&[PathBuf]>,
+        xdp: Option<(&[String], XdpAttachModePref, bool)>,
+    ) -> anyhow::Result<Self> {
         let gate = PerfGate::read();
         if gate.refuses_tracepoints() {
             return Err(anyhow::anyhow!(gate.explain()));
@@ -2103,6 +2161,21 @@ impl Loaded {
             prog.load()?;
             prog.attach("security_sb_mount", 0)?;
         }
+        {
+            let prog: &mut KProbe = ebpf
+                .program_mut("warden_on_move_mount")
+                .ok_or_else(|| anyhow::anyhow!("program warden_on_move_mount missing"))?
+                .try_into()?;
+            if let Err(e) = prog
+                .load()
+                .and_then(|_| prog.attach("security_move_mount", 0))
+            {
+                log::warn!(
+                    "mount: optional kprobe/security_move_mount attach failed ({e}); \
+                     new mount API (open_tree/move_mount) unmonitored on this kernel"
+                );
+            }
+        }
 
         // 12. the ENFORCING half — 6 BPF-LSM programs that can return -EPERM to
         // actually DENY a touch of a guarded inode (the other 12 only observe).
@@ -2182,28 +2255,136 @@ impl Loaded {
         // nothing is armed, and no rule can deny traffic. A config knob alone
         // cannot manufacture a deny primitive: the hook facts below come from
         // `bpf_link_create` succeeding, not from what was requested.
-        let (egress_hooks, egress_enabled, egress_armed) = match egress {
-            Some((cgroup_path, arm)) => {
-                // Validate and attach from the SAME fd: checking one path and
-                // reopening another is the TOCTOU window this helper closes.
-                let cgroup = open_validated_cgroup(cgroup_path)?;
+        let (
+            egress_hooks,
+            egress_pkt_attached,
+            attached_cgroups,
+            egress_enabled,
+            egress_armed,
+            wire_tap_attached,
+        ) = match (egress, wire_tap_cgroups) {
+            (Some((cgroup_path, extras, arm)), wire_opt) => {
+                // Validate and deduplicate primary + extra_cgroups + tap_cgroups from open fds
+                // before any attach happens (TOCTOU-free via open_validated_cgroup).
+                let primary = open_validated_cgroup(cgroup_path)?;
+                let mut seen_ids: BTreeSet<(u64, u64)> = BTreeSet::new();
+                let mut cgroups: Vec<File> = Vec::new();
+                seen_ids.insert(file_identity(&primary)?);
+                cgroups.push(primary);
+                for extra in extras {
+                    let cg = open_validated_cgroup(extra)?;
+                    if seen_ids.insert(file_identity(&cg)?) {
+                        cgroups.push(cg);
+                    }
+                }
+                let mut wire_extra: Vec<File> = Vec::new();
+                if let Some(wt_list) = wire_opt {
+                    for wt in wt_list {
+                        let cg = open_validated_cgroup(wt)?;
+                        if seen_ids.insert(file_identity(&cg)?) {
+                            wire_extra.push(cg);
+                        }
+                    }
+                }
+
+                let all_targets: Vec<&File> = cgroups.iter().chain(wire_extra.iter()).collect();
                 let mut hooks = EgressHooks::default();
                 for hook in EgressHook::ALL {
-                    match Self::attach_one_cgroup(&mut ebpf, hook, &cgroup) {
+                    match Self::attach_one_cgroup_refs(&mut ebpf, hook, &all_targets) {
                         Ok(()) => hooks.mark(hook),
                         Err(e) => log::warn!(
-                            "egress: {} could not attach to {} ({e}); this protocol's denies \
-                             will NOT be enforced. Warden continues — a partial attach is \
-                             reported as DEGRADED by the policy claim, never as full coverage.",
+                            "egress: {} could not attach to {} cgroup(s) ({e}); this \
+                             protocol's denies will NOT be enforced. Warden continues — a \
+                             partial attach is reported as DEGRADED by the policy claim, \
+                             never as full coverage.",
                             hook.program_name(),
-                            hook.section()
+                            all_targets.len()
                         ),
                     }
                 }
-                (hooks, true, arm)
+                let pkt_attached = match Self::attach_pkt_egress_refs(&mut ebpf, &all_targets) {
+                    Ok(()) => true,
+                    Err(e) => {
+                        log::warn!(
+                            "egress: {EGRESS_PKT_PROGRAM_NAME} (cgroup_skb/egress) could \
+                             not attach ({e}); already-established sockets will not be cut off"
+                        );
+                        false
+                    }
+                };
+                let wire_in_ok = if wire_opt.is_some() {
+                    match Self::attach_wire_ingress_refs(&mut ebpf, &all_targets) {
+                        Ok(()) => true,
+                        Err(e) => {
+                            log::warn!(
+                                "wire_tap: warden_wire_ingress (cgroup_skb/ingress) attach \
+                                 failed ({e}); DNS answer pinning disabled"
+                            );
+                            false
+                        }
+                    }
+                } else {
+                    false
+                };
+                (
+                    hooks,
+                    pkt_attached,
+                    cgroups.len(),
+                    true,
+                    arm,
+                    wire_opt.is_some() && pkt_attached && wire_in_ok,
+                )
             }
-            None => (EgressHooks::default(), false, false),
+            (None, Some(wt_list)) => {
+                // Wire-tap-only attach (egress enforcement remains completely disabled).
+                let mut seen_ids: BTreeSet<(u64, u64)> = BTreeSet::new();
+                let mut cgroups: Vec<File> = Vec::new();
+                for wt in wt_list {
+                    let cg = open_validated_cgroup(wt)?;
+                    if seen_ids.insert(file_identity(&cg)?) {
+                        cgroups.push(cg);
+                    }
+                }
+                let refs: Vec<&File> = cgroups.iter().collect();
+                for hook in EgressHook::ALL {
+                    if let Err(e) = Self::attach_one_cgroup_refs(&mut ebpf, hook, &refs) {
+                        log::warn!(
+                            "wire_tap: {} attach failed ({e}); socket_cookie attribution partial",
+                            hook.program_name()
+                        );
+                    }
+                }
+                let out_ok = Self::attach_pkt_egress_refs(&mut ebpf, &refs).is_ok();
+                let in_ok = Self::attach_wire_ingress_refs(&mut ebpf, &refs).is_ok();
+                (
+                    EgressHooks::default(),
+                    false,
+                    0,
+                    false,
+                    false,
+                    !refs.is_empty() && out_ok && in_ok,
+                )
+            }
+            (None, None) => (EgressHooks::default(), false, 0, false, false, false),
         };
+
+        // 14. Phase 3 (V3) XDP wire shield (OPTIONAL, OFF BY DEFAULT).
+        // When `xdp` is None, `warden_xdp_shield` stays unattached and
+        // `CFG_XDP_MODE` remains 0 (`Disabled`), incurring zero NIC hook cost.
+        let mut xdp_attached: Vec<(String, XdpAttachKind)> = Vec::new();
+        if let Some((ifaces, pref, allow_generic_fallback)) = xdp {
+            let prog: &mut Xdp = ebpf
+                .program_mut("warden_xdp_shield")
+                .ok_or_else(|| anyhow::anyhow!("program warden_xdp_shield missing from object"))?
+                .try_into()?;
+            prog.load()
+                .map_err(|e| anyhow::anyhow!("loading warden_xdp_shield: {e}"))?;
+            for iface in ifaces {
+                let (_link_id, kind) =
+                    attach_xdp_interface(prog, iface, pref, allow_generic_fallback)?;
+                xdp_attached.push((iface.clone(), kind));
+            }
+        }
 
         // Capture our own map ids while `ebpf` still owns every map. This is
         // attribution evidence: each id came from a descriptor this process
@@ -2287,12 +2468,54 @@ impl Loaded {
             ebpf.take_map("egress_policy")
                 .ok_or_else(|| anyhow::anyhow!("map egress_policy missing"))?,
         )?;
+        let egress_lpm_v4 = LpmTrie::try_from(
+            ebpf.take_map("egress_lpm_v4")
+                .ok_or_else(|| anyhow::anyhow!("map egress_lpm_v4 missing"))?,
+        )?;
+        let egress_lpm_v6 = LpmTrie::try_from(
+            ebpf.take_map("egress_lpm_v6")
+                .ok_or_else(|| anyhow::anyhow!("map egress_lpm_v6 missing"))?,
+        )?;
         let egress_stats = Array::try_from(
             ebpf.take_map("egress_stats")
                 .ok_or_else(|| anyhow::anyhow!("map egress_stats missing"))?,
         )?;
+        let wire_meta_ring = RingBuf::try_from(
+            ebpf.take_map("wire_meta_ring")
+                .ok_or_else(|| anyhow::anyhow!("map wire_meta_ring missing"))?,
+        )?;
+        let wire_meta_stats = PerCpuArray::try_from(
+            ebpf.take_map("wire_meta_stats")
+                .ok_or_else(|| anyhow::anyhow!("map wire_meta_stats missing"))?,
+        )?;
+        let xdp_policy_cfg = Array::try_from(
+            ebpf.take_map("xdp_policy_cfg")
+                .ok_or_else(|| anyhow::anyhow!("map xdp_policy_cfg missing"))?,
+        )?;
+        let xdp_allow_v4 = LpmTrie::try_from(
+            ebpf.take_map("xdp_allow_v4")
+                .ok_or_else(|| anyhow::anyhow!("map xdp_allow_v4 missing"))?,
+        )?;
+        let xdp_allow_v6 = LpmTrie::try_from(
+            ebpf.take_map("xdp_allow_v6")
+                .ok_or_else(|| anyhow::anyhow!("map xdp_allow_v6 missing"))?,
+        )?;
+        let xdp_shun_v4 = LpmTrie::try_from(
+            ebpf.take_map("xdp_shun_v4")
+                .ok_or_else(|| anyhow::anyhow!("map xdp_shun_v4 missing"))?,
+        )?;
+        let xdp_shun_v6 = LpmTrie::try_from(
+            ebpf.take_map("xdp_shun_v6")
+                .ok_or_else(|| anyhow::anyhow!("map xdp_shun_v6 missing"))?,
+        )?;
+        let xdp_stats = PerCpuArray::try_from(
+            ebpf.take_map("xdp_stats")
+                .ok_or_else(|| anyhow::anyhow!("map xdp_stats missing"))?,
+        )?;
         let mut egress_runtime = EgressRuntime::new(egress_enabled, egress_armed);
         egress_runtime.hooks = egress_hooks;
+        egress_runtime.pkt_attached = egress_pkt_attached;
+        egress_runtime.attached_cgroups = attached_cgroups;
 
         // The guard map exists in the object whether or not the LSM programs
         // attached (it's a plain hash map). Only keep a handle to it when the
@@ -2329,7 +2552,21 @@ impl Loaded {
             network_hooks,
             egress_runtime,
             egress_policy,
+            egress_lpm_v4,
+            egress_lpm_v6,
             egress_stats,
+            wire_meta_ring,
+            wire_meta_stats,
+            wire_tap_attached,
+            xdp_attached,
+            xdp_policy_cfg,
+            xdp_allow_v4,
+            xdp_allow_v6,
+            xdp_shun_v4,
+            xdp_shun_v6,
+            xdp_stats,
+            xdp_allow_state: XdpAllowState::default(),
+            xdp_shun_state: XdpShunState::default(),
             ring_capacity_bytes,
             expected_bpf: capture_expected_bpf(
                 map_identity,
@@ -2348,22 +2585,56 @@ impl Loaded {
         reconcile_bpf(&self.expected_bpf, &KernelBpfInspection.snapshot())
     }
 
-    /// Load and attach one of the four cgroup socket-address programs to the
-    /// named cgroup. `CgroupAttachMode::Single` means one program per attach
-    /// point (no overriding an existing link), and the returned link is kept
-    /// alive by the program data inside `ebpf` so detachment follows Warden's
-    /// lifetime — the same "leave no trace on exit" contract as the sensors.
-    fn attach_one_cgroup(
+    /// Load once and attach a cgroup socket-address program across all validated cgroups.
+    fn attach_one_cgroup_refs(
         ebpf: &mut Ebpf,
         hook: EgressHook,
-        cgroup: &std::fs::File,
+        cgroups: &[&File],
     ) -> anyhow::Result<()> {
         let prog: &mut CgroupSockAddr = ebpf
             .program_mut(hook.program_name())
             .ok_or_else(|| anyhow::anyhow!("program {} missing from object", hook.program_name()))?
             .try_into()?;
         prog.load()?;
-        prog.attach(cgroup.as_fd(), CgroupAttachMode::Single)?;
+        for cg in cgroups {
+            prog.attach(cg.as_fd(), CgroupAttachMode::Single)?;
+        }
+        Ok(())
+    }
+
+    /// Load once and attach `cgroup_skb/egress` across all validated cgroups.
+    fn attach_pkt_egress_refs(ebpf: &mut Ebpf, cgroups: &[&File]) -> anyhow::Result<()> {
+        let prog: &mut CgroupSkb = ebpf
+            .program_mut(EGRESS_PKT_PROGRAM_NAME)
+            .ok_or_else(|| {
+                anyhow::anyhow!("program {EGRESS_PKT_PROGRAM_NAME} missing from object")
+            })?
+            .try_into()?;
+        prog.load()?;
+        for cg in cgroups {
+            prog.attach(
+                cg.as_fd(),
+                CgroupSkbAttachType::Egress,
+                CgroupAttachMode::Single,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Load once and attach `cgroup_skb/ingress` (`warden_wire_ingress`) for DNS responses.
+    fn attach_wire_ingress_refs(ebpf: &mut Ebpf, cgroups: &[&File]) -> anyhow::Result<()> {
+        let prog: &mut CgroupSkb = ebpf
+            .program_mut("warden_wire_ingress")
+            .ok_or_else(|| anyhow::anyhow!("program warden_wire_ingress missing from object"))?
+            .try_into()?;
+        prog.load()?;
+        for cg in cgroups {
+            prog.attach(
+                cg.as_fd(),
+                CgroupSkbAttachType::Ingress,
+                CgroupAttachMode::Single,
+            )?;
+        }
         Ok(())
     }
 
@@ -2461,6 +2732,153 @@ impl Loaded {
         Ok(self.runtime_cfg.get(&CFG_EGRESS_ARM, 0)? == 1)
     }
 
+    /// Flip `CFG_EGRESS_PKT_ARM` (cgroup_skb/egress packet cutoff on established connections).
+    pub fn set_egress_pkt_arm(&mut self, on: bool) -> anyhow::Result<()> {
+        self.runtime_cfg.set(CFG_EGRESS_PKT_ARM, u32::from(on), 0)?;
+        self.egress_runtime.pkt_armed = on;
+        Ok(())
+    }
+
+    /// Enable or mute `CFG_WIRE_TAP_EMIT` (Phase 2 native DNS/TLS/QUIC kernel metadata tap).
+    pub fn set_wire_tap_emit(&mut self, on: bool) -> anyhow::Result<()> {
+        self.runtime_cfg.set(CFG_WIRE_TAP_EMIT, u32::from(on), 0)?;
+        Ok(())
+    }
+
+    /// Sample Phase 2 kernel Wire Metadata Tap statistics summed across CPUs.
+    #[allow(dead_code)]
+    pub fn wire_tap_stats(&self) -> anyhow::Result<WireTapStats> {
+        let mut s = [0u64; WIRE_STAT_SLOTS];
+        for (idx, dst) in s.iter_mut().enumerate() {
+            *dst = per_cpu_total(&self.wire_meta_stats, idx as u32)?;
+        }
+        Ok(WireTapStats {
+            submitted: s[0],
+            dropped: s[1],
+            dns_packets: s[2],
+            tls_hellos: s[3],
+            quic_initials: s[4],
+            sock_updates: s[5],
+        })
+    }
+
+    /// Set `CFG_XDP_MODE` (`Disabled = 0`, `Shadow = 1`, `Armed = 2`).
+    pub fn set_xdp_mode(&mut self, mode: XdpMode) -> anyhow::Result<()> {
+        self.runtime_cfg.set(CFG_XDP_MODE, mode.as_u32(), 0)?;
+        Ok(())
+    }
+
+    /// Read back `CFG_XDP_MODE` directly from kernel `runtime_cfg`.
+    #[allow(dead_code)]
+    pub fn xdp_mode(&self) -> anyhow::Result<XdpMode> {
+        Ok(XdpMode::from_u32(self.runtime_cfg.get(&CFG_XDP_MODE, 0)?))
+    }
+
+    /// Enable or disarm `CFG_XDP_SYNPROXY_ARM` (`XDP_TX` stateless TCP SYNPROXY).
+    pub fn set_xdp_synproxy_arm(&mut self, on: bool) -> anyhow::Result<()> {
+        self.runtime_cfg
+            .set(CFG_XDP_SYNPROXY_ARM, u32::from(on), 0)?;
+        Ok(())
+    }
+
+    /// Push global XDP configuration (rotating SYN-cookie secrets + per-IP RL).
+    pub fn push_xdp_policy_cfg(&mut self, cfg: XdpPolicyCfg) -> anyhow::Result<()> {
+        self.xdp_policy_cfg.set(0, cfg, 0)?;
+        Ok(())
+    }
+
+    /// Sync anti-lockout LPM allowlist (`xdp_allow_v4` / `xdp_allow_v6`).
+    pub fn sync_xdp_allow(
+        &mut self,
+        allow_cidrs: &[String],
+        infra_ips: &[std::net::IpAddr],
+    ) -> anyhow::Result<(usize, usize)> {
+        let (v4, v6) = build_allow_sets(allow_cidrs, infra_ips)?;
+        self.xdp_allow_state
+            .sync(&mut self.xdp_allow_v4, &mut self.xdp_allow_v6, &v4, &v6)?;
+        Ok(self.xdp_allow_state.counts())
+    }
+
+    /// Sync static `[xdp].shun_cidrs` transactionally without disturbing dynamic shuns.
+    pub fn sync_xdp_shun_static(&mut self, shun_cidrs: &[String]) -> anyhow::Result<()> {
+        self.xdp_shun_state.sync_static_cidrs(
+            &mut self.xdp_shun_v4,
+            &mut self.xdp_shun_v6,
+            shun_cidrs,
+        )
+    }
+
+    /// Insert or refresh a single IP in XDP shun LPM (e.g., Quarantine / Auto-shun).
+    pub fn xdp_upsert_shun_ip(
+        &mut self,
+        ip: std::net::IpAddr,
+        expires_ns: u64,
+        reason: u32,
+    ) -> anyhow::Result<()> {
+        self.xdp_shun_state.upsert_ip(
+            &mut self.xdp_shun_v4,
+            &mut self.xdp_shun_v6,
+            ip,
+            expires_ns,
+            reason,
+        )
+    }
+
+    /// Insert or refresh a normalized CIDR prefix in XDP shun LPM (Fleet Micro-Shunning).
+    pub fn xdp_upsert_shun_cidr(
+        &mut self,
+        cidr: CidrNet,
+        expires_ns: u64,
+        reason: u32,
+    ) -> anyhow::Result<()> {
+        self.xdp_shun_state.upsert_cidr(
+            &mut self.xdp_shun_v4,
+            &mut self.xdp_shun_v6,
+            cidr,
+            expires_ns,
+            reason,
+        )
+    }
+
+    /// Remove an IP from XDP shun LPM (on Unquarantine).
+    pub fn xdp_remove_shun_ip(&mut self, ip: std::net::IpAddr) {
+        self.xdp_shun_state
+            .remove_ip(&mut self.xdp_shun_v4, &mut self.xdp_shun_v6, ip);
+    }
+
+    /// Purge expired monotonic-TTL shuns from XDP maps.
+    pub fn xdp_purge_expired_shuns(&mut self, now_ns: u64) -> usize {
+        self.xdp_shun_state
+            .purge_expired(&mut self.xdp_shun_v4, &mut self.xdp_shun_v6, now_ns)
+    }
+
+    /// Clear all dynamic quarantine/auto shuns (preserving static config shuns).
+    pub fn xdp_clear_dynamic_shuns(&mut self) -> usize {
+        self.xdp_shun_state
+            .clear_dynamic(&mut self.xdp_shun_v4, &mut self.xdp_shun_v6)
+    }
+
+    /// Sample Phase 3 per-CPU XDP counters summed across CPUs.
+    pub fn xdp_stats(&self) -> anyhow::Result<XdpStats> {
+        Ok(XdpStats {
+            rx_total: per_cpu_total(&self.xdp_stats, 0)?,
+            pass_allowlist: per_cpu_total(&self.xdp_stats, 1)?,
+            pass_normal: per_cpu_total(&self.xdp_stats, 2)?,
+            shadow_would_drop: per_cpu_total(&self.xdp_stats, 3)?,
+            drop_shun: per_cpu_total(&self.xdp_stats, 4)?,
+            drop_ratelimit: per_cpu_total(&self.xdp_stats, 5)?,
+            drop_malformed: per_cpu_total(&self.xdp_stats, 6)?,
+            tx_synack: per_cpu_total(&self.xdp_stats, 7)?,
+            syn_cookie_ok: per_cpu_total(&self.xdp_stats, 8)?,
+            drop_bad_cookie: per_cpu_total(&self.xdp_stats, 9)?,
+        })
+    }
+
+    /// Read back `CFG_EGRESS_PKT_ARM` directly from `runtime_cfg`.
+    pub fn egress_pkt_armed(&self) -> anyhow::Result<bool> {
+        Ok(self.runtime_cfg.get(&CFG_EGRESS_PKT_ARM, 0)? == 1)
+    }
+
     /// The verified egress state (hooks, arm, policy generation/readiness).
     pub fn egress_runtime(&self) -> &EgressRuntime {
         &self.egress_runtime
@@ -2484,6 +2902,48 @@ impl Loaded {
         } else {
             None
         }
+    }
+
+    /// Borrow live LPM v4/v6 maps when egress is enabled & armed (for dynamic quarantine).
+    pub fn armed_lpm_maps(&mut self) -> Option<(&mut dyn EgressLpmV4Map, &mut dyn EgressLpmV6Map)> {
+        if self.egress_runtime.enabled && self.egress_runtime.armed {
+            Some((&mut self.egress_lpm_v4, &mut self.egress_lpm_v6))
+        } else {
+            None
+        }
+    }
+
+    /// Borrow live LPM v4/v6 maps whenever egress is enabled (for TTL cleanup & disarm).
+    pub fn lpm_maps(&mut self) -> Option<(&mut dyn EgressLpmV4Map, &mut dyn EgressLpmV6Map)> {
+        if self.egress_runtime.enabled {
+            Some((&mut self.egress_lpm_v4, &mut self.egress_lpm_v6))
+        } else {
+            None
+        }
+    }
+
+    /// Install LPM CIDR egress rules transactionally (preserving runtime `expires_ns > 0`).
+    pub fn sync_egress_lpm_policy(
+        &mut self,
+        rules: &[EgressCidrRule],
+    ) -> anyhow::Result<(usize, usize)> {
+        if !self.egress_runtime.enabled {
+            return Ok((0, 0));
+        }
+        let resolve_cg = |p: &Path| -> anyhow::Result<u64> {
+            let f = open_validated_cgroup(p)?;
+            Ok(file_identity(&f)?.1)
+        };
+        let (v4_n, v6_n) = self.egress_runtime.lpm_policy_mut().sync_with_stats(
+            &mut self.egress_lpm_v4,
+            &mut self.egress_lpm_v6,
+            rules,
+            &resolve_cg,
+            &mut self.egress_stats,
+        )?;
+        self.egress_runtime.lpm_v4_rules = v4_n;
+        self.egress_runtime.lpm_v6_rules = v6_n;
+        Ok((v4_n, v6_n))
     }
 
     /// Install an exact deny policy with transactional rollback. No-op that
@@ -2517,7 +2977,7 @@ impl Loaded {
         desired_arm: bool,
         denies: &[EgressDeny],
     ) -> anyhow::Result<EgressReloadReport> {
-        apply_egress_reload_facts(
+        let report = apply_egress_reload_facts(
             &mut self.egress_runtime,
             &mut self.runtime_cfg,
             &mut self.egress_policy,
@@ -2525,7 +2985,27 @@ impl Loaded {
             desired_arm,
             denies,
             &mut self.egress_stats,
-        )
+        )?;
+        if matches!(
+            transition,
+            EgressReloadTransition::EnabledToDisabled | EgressReloadTransition::CgroupPathChanged
+        ) {
+            self.set_egress_pkt_arm(false)?;
+            let resolve_cg = |p: &Path| -> anyhow::Result<u64> {
+                let f = open_validated_cgroup(p)?;
+                Ok(file_identity(&f)?.1)
+            };
+            let _ = self.egress_runtime.lpm_policy_mut().sync_with_stats(
+                &mut self.egress_lpm_v4,
+                &mut self.egress_lpm_v6,
+                &[],
+                &resolve_cg,
+                &mut self.egress_stats,
+            );
+            self.egress_runtime.lpm_v4_rules = 0;
+            self.egress_runtime.lpm_v6_rules = 0;
+        }
+        Ok(report)
     }
 
     /// Sample the kernel's egress counters. Monotonic since load; difference two
@@ -3021,18 +3501,18 @@ mod tests {
             coverage.state(LSM_PROGRAMS[0].0),
             LsmHookState::NotAttempted
         );
-        for (prog, _) in LSM_PROGRAMS.iter().take(5) {
+        for (prog, _) in LSM_PROGRAMS.iter().take(6) {
             coverage.set(prog, LsmHookState::Attaching);
             coverage.set(prog, LsmHookState::Attached);
         }
-        coverage.set(LSM_PROGRAMS[5].0, LsmHookState::Failed);
-        assert_eq!(coverage.attached_count(), 5);
+        coverage.set(LSM_PROGRAMS[6].0, LsmHookState::Failed);
+        assert_eq!(coverage.attached_count(), 6);
         assert!(
             !coverage.complete(),
-            "five of six hooks is not full coverage"
+            "six of seven hooks is not full coverage"
         );
-        assert!(coverage.summary().contains("5/6"));
-        coverage.set(LSM_PROGRAMS[5].0, LsmHookState::Attached);
+        assert!(coverage.summary().contains("6/7"));
+        coverage.set(LSM_PROGRAMS[6].0, LsmHookState::Attached);
         assert!(coverage.complete());
     }
 

@@ -1,0 +1,234 @@
+2026-11-25T17:23:58.1578403Z Current runner version: '2.338.2'
+2026-11-25T17:23:58.1611954Z ##[group]Runner Image Provisioner
+2026-11-25T17:23:58.1613313Z Hosted Compute Agent
+2026-11-25T17:23:58.1614010Z Version: 20261111.635
+2026-11-25T17:23:58.1614836Z Commit: b8a594ea514ff44cadb5342986c68b1eac6e22ed
+2026-11-25T17:23:58.1616071Z Build Date: 2026-11-11T01:49:01Z
+2026-11-25T17:23:58.1616895Z Worker ID: {dc425d8a-b702-46b5-8e2d-34222c084dbd}
+2026-11-25T17:23:58.1617922Z Region: westus3
+2026-11-25T17:23:58.1618589Z Cloud: Azure
+2026-11-25T17:23:58.1619301Z ##[endgroup]
+2026-11-25T17:23:58.1621180Z ##[group]Operating System
+2026-11-25T17:23:58.1621943Z Ubuntu
+2026-11-25T17:23:58.1622688Z 26.04.1
+2026-11-25T17:23:58.1623296Z LTS
+2026-11-25T17:23:58.1623885Z ##[endgroup]
+2026-11-25T17:23:58.1624656Z ##[group]Runner Image
+2026-11-25T17:23:58.1625567Z Image: ubuntu-26.04
+2026-11-25T17:23:58.1626423Z Version: 20261116.202.1
+2026-11-25T17:23:58.1628010Z Included Software: https://github.com/actions/runner-images/blob/ubuntu26/20261116.202/images/ubuntu/Ubuntu2604-Readme.md
+2026-11-25T17:23:58.1630018Z Image Release: https://github.com/actions/runner-images/releases/tag/ubuntu26%2F20261116.202
+2026-11-25T17:23:58.1631196Z ##[endgroup]
+2026-11-25T17:23:58.1632699Z ##[group]GITHUB_TOKEN Permissions
+2026-11-25T17:23:58.1635636Z Contents: read
+2026-11-25T17:23:58.1636451Z Metadata: read
+2026-11-25T17:23:58.1637087Z ##[endgroup]
+2026-11-25T17:23:58.1639853Z Secret source: Dependabot
+2026-11-25T17:23:58.1641096Z Cache mode: write
+2026-11-25T17:23:58.1641990Z Prepare workflow directory
+2026-11-25T17:23:58.2294152Z Prepare all required actions
+2026-11-25T17:23:58.2363260Z Getting action download info
+2026-11-25T17:23:58.6104359Z Download action repository 'actions/checkout@11d5960a326750d5838078e36cf38b85af677262' (SHA:11d5960a326750d5838078e36cf38b85af677262)
+2026-11-25T17:23:58.7006181Z Download action repository 'gitleaks/gitleaks-action@dcedce43c6f43de0b836d1fe38946645c9c638dc' (SHA:dcedce43c6f43de0b836d1fe38946645c9c638dc)
+2026-11-25T17:23:59.4119683Z Complete job name: Secret scanning
+2026-11-25T17:23:59.4877376Z ##[group]Run actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+2026-11-25T17:23:59.4878234Z with:
+2026-11-25T17:23:59.4878599Z   fetch-depth: 0
+2026-11-25T17:23:59.4878979Z   persist-credentials: false
+2026-11-25T17:23:59.4879406Z   repository: SITorch/Warden
+2026-11-25T17:23:59.4882584Z   token: ***
+2026-11-25T17:23:59.4882957Z   ssh-strict: true
+2026-11-25T17:23:59.4883322Z   ssh-user: git
+2026-11-25T17:23:59.4883669Z   clean: true
+2026-11-25T17:23:59.4884034Z   sparse-checkout-cone-mode: true
+2026-11-25T17:23:59.4884462Z   fetch-tags: false
+2026-11-25T17:23:59.4884830Z   show-progress: true
+2026-11-25T17:23:59.4885210Z   lfs: false
+2026-11-25T17:23:59.4885704Z   submodules: false
+2026-11-25T17:23:59.4886090Z   set-safe-directory: true
+2026-11-25T17:23:59.4886508Z   allow-unsafe-pr-checkout: false
+2026-11-25T17:23:59.4887118Z env:
+2026-11-25T17:23:59.4887470Z   CARGO_TERM_COLOR: always
+2026-11-25T17:23:59.4887862Z ##[endgroup]
+2026-11-25T17:23:59.7305158Z Syncing repository: SITorch/Warden
+2026-11-25T17:23:59.7308457Z ##[group]Getting Git version info
+2026-11-25T17:23:59.7309606Z Working directory is '/home/runner/work/Warden/Warden'
+2026-11-25T17:23:59.7311096Z [command]/usr/bin/git version
+2026-11-25T17:23:59.7383852Z git version 2.56.1
+2026-11-25T17:23:59.7424402Z ##[endgroup]
+2026-11-25T17:23:59.7441678Z Temporarily overriding HOME='/home/runner/work/_temp/e04c2adb-0da5-411e-9b9d-88342d6d2e55' before making global git config changes
+2026-11-25T17:23:59.7443841Z Adding repository directory to the temporary git global config as a safe directory
+2026-11-25T17:23:59.7448289Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/Warden/Warden
+2026-11-25T17:23:59.7559841Z Deleting the contents of '/home/runner/work/Warden/Warden'
+2026-11-25T17:23:59.7561394Z ##[group]Initializing the repository
+2026-11-25T17:23:59.7562300Z [command]/usr/bin/git init /home/runner/work/Warden/Warden
+2026-11-25T17:23:59.7668911Z hint: Using 'master' as the name for the initial branch. This default branch name
+2026-11-25T17:23:59.7676557Z hint: will change to "main" in Git 3.0. To configure the initial branch name
+2026-11-25T17:23:59.7679674Z hint: to use in all of your new repositories, which will suppress this warning,
+2026-11-25T17:23:59.7681006Z hint: call:
+2026-11-25T17:23:59.7681876Z hint:
+2026-11-25T17:23:59.7682741Z hint: 	git config --global init.defaultBranch <name>
+2026-11-25T17:23:59.7703007Z hint:
+2026-11-25T17:23:59.7713404Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+2026-11-25T17:23:59.7715428Z hint: 'development'. The just-created branch can be renamed via this command:
+2026-11-25T17:23:59.7716736Z hint:
+2026-11-25T17:23:59.7717645Z hint: 	git branch -m <name>
+2026-11-25T17:23:59.7718730Z hint:
+2026-11-25T17:23:59.7719870Z hint: Disable this message with "git config set advice.defaultBranchName false"
+2026-11-25T17:23:59.7721621Z Initialized empty Git repository in /home/runner/work/Warden/Warden/.git/
+2026-11-25T17:23:59.7725639Z [command]/usr/bin/git remote add origin https://github.com/SITorch/Warden
+2026-11-25T17:23:59.7805534Z ##[endgroup]
+2026-11-25T17:23:59.7807053Z ##[group]Disabling automatic garbage collection
+2026-11-25T17:23:59.7863098Z [command]/usr/bin/git config --local gc.auto 0
+2026-11-25T17:23:59.7866145Z ##[endgroup]
+2026-11-25T17:23:59.7886812Z ##[group]Setting up auth
+2026-11-25T17:23:59.7888112Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-11-25T17:23:59.7957735Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-11-25T17:23:59.8475807Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-11-25T17:23:59.8502688Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-11-25T17:23:59.8800573Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-11-25T17:23:59.8834849Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-11-25T17:23:59.9107291Z [command]/usr/bin/git config --local http.https://github.com/.extraheader AUTHORIZATION: basic ***
+2026-11-25T17:23:59.9167540Z ##[endgroup]
+2026-11-25T17:23:59.9169108Z ##[group]Fetching the repository
+2026-11-25T17:23:59.9178314Z [command]/usr/bin/git -c protocol.version=2 fetch --prune --no-recurse-submodules origin +refs/heads/*:refs/remotes/origin/* +refs/tags/*:refs/tags/* +5c419a975fdb499f33b1982d96370e477c3ebb73:refs/remotes/pull/3/merge
+2026-11-25T17:24:00.9348702Z From https://github.com/SITorch/Warden
+2026-11-25T17:24:00.9351822Z  * [new branch]      dependabot/cargo/aya-0.16.0              -> origin/dependabot/cargo/aya-0.16.0
+2026-11-25T17:24:00.9353942Z  * [new branch]      dependabot/cargo/aya-obj-0.6.0           -> origin/dependabot/cargo/aya-obj-0.6.0
+2026-11-25T17:24:00.9356274Z  * [new branch]      dependabot/cargo/env_logger-0.11.12      -> origin/dependabot/cargo/env_logger-0.11.12
+2026-11-25T17:24:00.9358656Z  * [new branch]      dependabot/cargo/serde_json-1.0.154      -> origin/dependabot/cargo/serde_json-1.0.154
+2026-11-25T17:24:00.9361064Z  * [new branch]      dependabot/cargo/signal-hook-0.4.6       -> origin/dependabot/cargo/signal-hook-0.4.6
+2026-11-25T17:24:00.9364851Z  * [new branch]      dependabot/github_actions/Swatinem/rust-cache-d1527c8f67ef9af357290475d4af4b0fab8f12e0 -> origin/dependabot/github_actions/Swatinem/rust-cache-d1527c8f67ef9af357290475d4af4b0fab8f12e0
+2026-11-25T17:24:00.9370642Z  * [new branch]      dependabot/github_actions/actions/checkout-7.0.1 -> origin/dependabot/github_actions/actions/checkout-7.0.1
+2026-11-25T17:24:00.9378999Z  * [new branch]      dependabot/github_actions/gitleaks/gitleaks-action-ff98106e4c7b2bc287b24eaf42907196329070c7 -> origin/dependabot/github_actions/gitleaks/gitleaks-action-ff98106e4c7b2bc287b24eaf42907196329070c7
+2026-11-25T17:24:00.9384734Z  * [new branch]      main                                     -> origin/main
+2026-11-25T17:24:00.9387344Z  * [new ref]         5c419a975fdb499f33b1982d96370e477c3ebb73 -> pull/3/merge
+2026-11-25T17:24:00.9392335Z ##[endgroup]
+2026-11-25T17:24:00.9394207Z ##[group]Determining the checkout info
+2026-11-25T17:24:00.9396588Z ##[endgroup]
+2026-11-25T17:24:00.9397880Z [command]/usr/bin/git sparse-checkout disable
+2026-11-25T17:24:00.9429712Z [command]/usr/bin/git config --local --unset-all extensions.worktreeConfig
+2026-11-25T17:24:00.9466132Z ##[group]Checking out the ref
+2026-11-25T17:24:00.9468610Z [command]/usr/bin/git checkout --progress --force refs/remotes/pull/3/merge
+2026-11-25T17:24:00.9815573Z Note: switching to 'refs/remotes/pull/3/merge'.
+2026-11-25T17:24:00.9817607Z 
+2026-11-25T17:24:00.9819035Z You are in 'detached HEAD' state. You can look around, make experimental
+2026-11-25T17:24:00.9822071Z changes and commit them, and you can discard any commits you make in this
+2026-11-25T17:24:00.9824972Z state without impacting any branches by switching back to a branch.
+2026-11-25T17:24:00.9827450Z 
+2026-11-25T17:24:00.9828723Z If you want to create a new branch to retain commits you create, you may
+2026-11-25T17:24:00.9831219Z do so (now or later) by using -c with the switch command. Example:
+2026-11-25T17:24:00.9832998Z 
+2026-11-25T17:24:00.9833857Z   git switch -c <new-branch-name>
+2026-11-25T17:24:00.9834973Z 
+2026-11-25T17:24:00.9836041Z Or undo this operation with:
+2026-11-25T17:24:00.9837035Z 
+2026-11-25T17:24:00.9837671Z   git switch -
+2026-11-25T17:24:00.9838528Z 
+2026-11-25T17:24:00.9839863Z Turn off this advice by setting config variable advice.detachedHead to false
+2026-11-25T17:24:00.9841575Z 
+2026-11-25T17:24:00.9843517Z HEAD is now at 5c419a9 Merge 73818f17e56b78792c48b68b6d767c6a5d8a8306 into 895a91d0fb9c032e13cd7b1f79fbc8508a3f6f98
+2026-11-25T17:24:00.9853926Z ##[endgroup]
+2026-11-25T17:24:00.9878719Z [command]/usr/bin/git log -1 --format=%H
+2026-11-25T17:24:00.9909045Z 5c419a975fdb499f33b1982d96370e477c3ebb73
+2026-11-25T17:24:00.9924624Z ##[group]Removing auth
+2026-11-25T17:24:00.9926828Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-11-25T17:24:00.9961182Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-11-25T17:24:01.0242155Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-11-25T17:24:01.0271146Z http.https://github.com/.extraheader
+2026-11-25T17:24:01.0291264Z [command]/usr/bin/git config --local --unset-all http.https://github.com/.extraheader
+2026-11-25T17:24:01.0319457Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-11-25T17:24:01.0593291Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-11-25T17:24:01.0628634Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-11-25T17:24:01.0910333Z ##[endgroup]
+2026-11-25T17:24:01.1179918Z ##[group]Run gitleaks/gitleaks-action@dcedce43c6f43de0b836d1fe38946645c9c638dc
+2026-11-25T17:24:01.1181381Z env:
+2026-11-25T17:24:01.1182102Z   CARGO_TERM_COLOR: always
+2026-11-25T17:24:01.1190737Z   GITHUB_TOKEN: ***
+2026-11-25T17:24:01.1191594Z ##[endgroup]
+2026-11-25T17:24:01.4026219Z (node:2181) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+2026-11-25T17:24:01.4046663Z (Use `node --trace-deprecation ...` to show where the warning was created)
+2026-11-25T17:24:01.5562686Z (node:2181) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+2026-11-25T17:24:02.2117768Z [SITorch] is an individual user. No license key is required.
+2026-11-25T17:24:02.2118621Z gitleaks version: 8.24.3
+2026-11-25T17:24:02.2119657Z Version to install: 8.24.3 (target directory: /tmp/gitleaks-8.24.3)
+2026-11-25T17:24:02.4419921Z Cache hit for: gitleaks-cache-8.24.3-linux-x64
+2026-11-25T17:24:03.4623509Z Received 5713635 of 5713635 (100.0%), 7.0 MBs/sec
+2026-11-25T17:24:03.4720606Z Cache Size: ~5 MB (5713635 B)
+2026-11-25T17:24:03.4746912Z [command]/usr/bin/tar -xf /home/runner/work/_temp/dae15ecb-f7ab-4388-a51b-5f4cada43844/cache.tzst -P -C /home/runner/work/Warden/Warden --use-compress-program unzstd
+2026-11-25T17:24:03.5050029Z Cache restored successfully
+2026-11-25T17:24:03.5056280Z Gitleaks restored from cache
+2026-11-25T17:24:03.5058927Z event type: pull_request
+2026-11-25T17:24:03.8962640Z /home/runner/work/_actions/gitleaks/gitleaks-action/dcedce43c6f43de0b836d1fe38946645c9c638dc/dist/index.js:51503
+2026-11-25T17:24:03.8963732Z       const error = new requestError.RequestError(toErrorMessage(data), status, {
+2026-11-25T17:24:03.8964701Z                     ^
+2026-11-25T17:24:03.8965493Z 
+2026-11-25T17:24:03.8965759Z RequestError [HttpError]: Resource not accessible by integration
+2026-11-25T17:24:03.8966613Z     at /home/runner/work/_actions/gitleaks/gitleaks-action/dcedce43c6f43de0b836d1fe38946645c9c638dc/dist/index.js:51503:21
+2026-11-25T17:24:03.8967304Z     at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+2026-11-25T17:24:03.8968143Z     at async Object.ScanPullRequest (/home/runner/work/_actions/gitleaks/gitleaks-action/dcedce43c6f43de0b836d1fe38946645c9c638dc/dist/index.js:129568:17)
+2026-11-25T17:24:03.8968909Z     at async start (/home/runner/work/_actions/gitleaks/gitleaks-action/dcedce43c6f43de0b836d1fe38946645c9c638dc/dist/index.js:140770:16) {
+2026-11-25T17:24:03.8969381Z   status: 403,
+2026-11-25T17:24:03.8969564Z   response: {
+2026-11-25T17:24:03.8969847Z     url: 'https://api.github.com/repos/SITorch/Warden/pulls/3/commits',
+2026-11-25T17:24:03.8970143Z     status: 403,
+2026-11-25T17:24:03.8970313Z     headers: {
+2026-11-25T17:24:03.8970513Z       'access-control-allow-origin': '*',
+2026-11-25T17:24:03.8971552Z       'access-control-expose-headers': 'ETag, Link, Location, Retry-After, X-GitHub-OTP, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Used, X-RateLimit-Resource, X-RateLimit-Reset, X-OAuth-Scopes, X-Accepted-OAuth-Scopes, X-Poll-Interval, X-GitHub-Media-Type, X-GitHub-SSO, X-GitHub-Request-Id, Deprecation, Sunset, Warning',
+2026-11-25T17:24:03.8972575Z       connection: 'close',
+2026-11-25T17:24:03.8972791Z       'content-encoding': 'gzip',
+2026-11-25T17:24:03.8973047Z       'content-security-policy': "default-src 'none'",
+2026-11-25T17:24:03.8973341Z       'content-type': 'application/json; charset=utf-8',
+2026-11-25T17:24:03.8973605Z       date: 'Wed, 25 Nov 2026 17:24:03 GMT',
+2026-11-25T17:24:03.8973947Z       'referrer-policy': 'origin-when-cross-origin, strict-origin-when-cross-origin',
+2026-11-25T17:24:03.8974278Z       server: 'github.com',
+2026-11-25T17:24:03.8974575Z       'strict-transport-security': 'max-age=31536000; includeSubdomains; preload',
+2026-11-25T17:24:03.8974897Z       'transfer-encoding': 'chunked',
+2026-11-25T17:24:03.8976610Z       vary: 'Accept-Encoding, Accept, X-Requested-With',
+2026-11-25T17:24:03.8977164Z       'x-accepted-github-permissions': 'pull_requests=read',
+2026-11-25T17:24:03.8977604Z       'x-content-type-options': 'nosniff',
+2026-11-25T17:24:03.8978016Z       'x-frame-options': 'deny',
+2026-11-25T17:24:03.8978407Z       'x-github-api-version-selected': '2022-11-28',
+2026-11-25T17:24:03.8978803Z       'x-github-edge-region': 'iad',
+2026-11-25T17:24:03.8979205Z       'x-github-media-type': 'github.v3; format=json',
+2026-11-25T17:24:03.8979683Z       'x-github-request-id': '08C1:3BC316:7F302F7:18E7AFA5:6B0719B3',
+2026-11-25T17:24:03.8980297Z       'x-ratelimit-limit': '5000',
+2026-11-25T17:24:03.8980605Z       'x-ratelimit-remaining': '4993',
+2026-11-25T17:24:03.8980911Z       'x-ratelimit-reset': '1795630697',
+2026-11-25T17:24:03.8981223Z       'x-ratelimit-resource': 'core',
+2026-11-25T17:24:03.8981524Z       'x-ratelimit-used': '7',
+2026-11-25T17:24:03.8981821Z       'x-xss-protection': '0'
+2026-11-25T17:24:03.8982102Z     },
+2026-11-25T17:24:03.8982312Z     data: {
+2026-11-25T17:24:03.8982588Z       message: 'Resource not accessible by integration',
+2026-11-25T17:24:03.8983263Z       documentation_url: 'https://docs.github.com/rest/pulls/pulls#list-commits-on-a-pull-request',
+2026-11-25T17:24:03.8983820Z       status: '403'
+2026-11-25T17:24:03.8984050Z     }
+2026-11-25T17:24:03.8984258Z   },
+2026-11-25T17:24:03.8984467Z   request: {
+2026-11-25T17:24:03.8984708Z     method: 'GET',
+2026-11-25T17:24:03.8985104Z     url: 'https://api.github.com/repos/SITorch/Warden/pulls/3/commits',
+2026-11-25T17:24:03.8985915Z     headers: {
+2026-11-25T17:24:03.8986193Z       accept: 'application/vnd.github.v3+json',
+2026-11-25T17:24:03.8986672Z       'user-agent': 'octokit-rest.js/18.12.0 octokit-core.js/3.6.0 Node.js/24',
+2026-11-25T17:24:03.8987137Z       authorization: 'bearer [REDACTED]'
+2026-11-25T17:24:03.8987460Z     },
+2026-11-25T17:24:03.8987752Z     request: { hook: [Function: bound bound register] }
+2026-11-25T17:24:03.8988142Z   }
+2026-11-25T17:24:03.8988347Z }
+2026-11-25T17:24:03.8988470Z 
+2026-11-25T17:24:03.8988587Z Node.js v24.22.1
+2026-11-25T17:24:03.9177687Z Post job cleanup.
+2026-11-25T17:24:04.0064939Z [command]/usr/bin/git version
+2026-11-25T17:24:04.0142632Z git version 2.56.1
+2026-11-25T17:24:04.0172599Z Temporarily overriding HOME='/home/runner/work/_temp/04acc0a6-da21-4080-af33-958837458774' before making global git config changes
+2026-11-25T17:24:04.0207781Z Adding repository directory to the temporary git global config as a safe directory
+2026-11-25T17:24:04.0226333Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/Warden/Warden
+2026-11-25T17:24:04.0266058Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-11-25T17:24:04.0300293Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-11-25T17:24:04.0768420Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-11-25T17:24:04.0772789Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-11-25T17:24:04.1279805Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-11-25T17:24:04.1307842Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-11-25T17:24:04.1740087Z Cleaning up orphan processes
+2026-11-25T17:24:04.2050722Z ##[warning]Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@11d5960a326750d5838078e36cf38b85af677262, gitleaks/gitleaks-action@dcedce43c6f43de0b836d1fe38946645c9c638dc. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/

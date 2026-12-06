@@ -1,0 +1,374 @@
+{
+  "summary": {
+    "private_ip": 36,
+    "credential_assignment": 6,
+    "home_path": 8,
+    "email": 2
+  },
+  "findings": [
+    {
+      "file": "README.md",
+      "line": 811,
+      "type": "private_ip",
+      "classification": "REVIEW",
+      "resolution": "see audit report"
+    },
+    {
+      "file": "bpf/warden.bpf.c",
+      "line": 812,
+      "type": "private_ip",
+      "classification": "SYNTHETIC_TEST_FIXTURE",
+      "resolution": "retained: required by tests"
+    },
+    {
+      "file": "config/warden.toml",
+      "line": 946,
+      "type": "private_ip",
+      "classification": "REVIEW",
+      "resolution": "see audit report"
+    },
+    {
+      "file": "config/warden.toml",
+      "line": 900,
+      "type": "credential_assignment",
+      "classification": "REVIEW",
+      "resolution": "see audit report"
+    },
+    {
+      "file": "config/warden.toml",
+      "line": 1007,
+      "type": "credential_assignment",
+      "classification": "REVIEW",
+      "resolution": "see audit report"
+    },
+    {
+      "file": "docs/release/PRQ_FINAL_SECRET_AND_HISTORY_AUDIT.md",
+      "line": 55,
+      "type": "private_ip",
+      "classification": "REVIEW",
+      "resolution": "see audit report"
+    },
+    {
+      "file": "src/bridge.rs",
+      "line": 1080,
+      "type": "private_ip",
+      "classification": "SYNTHETIC_TEST_FIXTURE",
+      "resolution": "retained: required by tests"
+    },
+    {
+      "file": "src/bridge.rs",
+      "line": 1081,
+      "type": "private_ip",
+      "classification": "SYNTHETIC_TEST_FIXTURE",
+      "resolution": "retained: required by tests"
+    },
+    {
+      "file": "src/bridge.rs",
+      "line": 1082,
+      "type": "private_ip",
+      "classification": "SYNTHETIC_TEST_FIXTURE",
+      "resolution": "retained: required by tests"
+    },
+    {
+      "file": "src/bridge.rs",
+      "line": 1268,
+      "type": "private_ip",
+      "classification": "SYNTHETIC_TEST_FIXTURE",
+      "resolution": "retained: required by tests"
+    },
+    {
+      "file": "src/bridge.rs",
+      "line": 1269,
+      "type": "private_ip",
+      "classification": "SYNTHETIC_TEST_FIXTURE",
+      "resolution": "retained: required by tests"
+    },
+    {
+      "file": "src/bridge.rs",
+      "line": 1270,
+      "type": "private_ip",
+      "classification": "SYNTHETIC_TEST_FIXTURE",
+      "resolution": "retained: required by tests"
+    },
+    {
+      "file": "src/bridge.rs",
+      "line": 1279,
+      "type": "private_ip",
+      "classification": "SYNTHETIC_TEST_FIXTURE",
+      "resolution": "retained: required by tests"
+    },
+    {
+      "file": "src/config.rs",
+      "line": 1601,
+      "type": "private_ip",
+      "classification": "SYNTHETIC_TEST_FIXTURE",
+      "resolution": "retained: required by tests"
+    },
+    {
+      "file": "src/config.rs",
+      "line": 3066,
+      "type": "private_ip",
+      "classification": "SYNTHETIC_TEST_FIXTURE",
+      "resolution": "retained: required by tests"
+    },
+    {
+      "file": "src/config.rs",
+      "line": 3076,
+      "type": "private_ip",
+      "classification": "SYNTHETIC_TEST_FIXTURE",
+      "resolution": "retained: required by tests"
+    },
+    {
+      "file": "src/config.rs",
+      "line": 3077,
+      "type": "private_ip",
+      "classification": "SYNTHETIC_TEST_FIXTURE",
+      "resolution": "retained: required by tests"
+    },
+    {
+      "file": "src/config.rs",
+      "line": 3078,
+      "type": "private_ip",
+      "classification": "SYNTHETIC_TEST_FIXTURE",
+      "resolution": "retained: required by tests"
+    },
+    {
+      "file": "src/config.rs",
+      "line": 3079,
+      "type": "private_ip",
+      "classification": "SYNTHETIC_TEST_FIXTURE",
+      "resolution": "retained: required by tests"
+    },
+    {
+      "file": "src/config.rs",
+      "line": 3090,
+      "type": "private_ip",
+      "classification": "SYNTHETIC_TEST_FIXTURE",
+      "resolution": "retained: required by tests"
+    },
+    {
+      "file": "src/config.rs",
+      "line": 3133,
+      "type": "private_ip",
+      "classification": "SYNTHETIC_TEST_FIXTURE",
+      "resolution": "retained: required by tests"
+    },
+    {
+      "file": "src/config.rs",
+      "line": 3134,
+      "type": "private_ip",
+      "classification": "SYNTHETIC_TEST_FIXTURE",
+      "resolution": "retained: required by tests"
+    },
+    {
+      "file": "src/config.rs",
+      "line": 3197,
+      "type": "private_ip",
+      "classification": "SYNTHETIC_TEST_FIXTURE",
+      "resolution": "retained: required by tests"
+    },
+    {
+      "file": "src/config.rs",
+      "line": 3198,
+      "type": "private_ip",
+      "classification": "SYNTHETIC_TEST_FIXTURE",
+      "resolution": "retained: required by tests"
+    },
+    {
+      "file": "src/config.rs",
+      "line": 3199,
+      "type": "private_ip",
+      "classification": "SYNTHETIC_TEST_FIXTURE",
+      "resolution": "retained: required by tests"
+    },
+    {
+      "file": "src/config.rs",
+      "line": 3205,
+      "type": "private_ip",
+      "classification": "SYNTHETIC_TEST_FIXTURE",
+      "resolution": "retained: required by tests"
+    },
+    {
+      "file": "src/config.rs",
+      "line": 3234,
+      "type": "private_ip",
+      "classification": "SYNTHETIC_TEST_FIXTURE",
+      "resolution": "retained: required by tests"
+    },
+    {
+      "file": "src/config.rs",
+      "line": 3242,
+      "type": "private_ip",
+      "classification": "SYNTHETIC_TEST_FIXTURE",
+      "resolution": "retained: required by tests"
+    },
+    {
+      "file": "src/config.rs",
+      "line": 3293,
+      "type": "private_ip",
+      "classification": "SYNTHETIC_TEST_FIXTURE",
+      "resolution": "retained: required by tests"
+    },
+    {
+      "file": "src/config.rs",
+      "line": 3344,
+      "type": "private_ip",
+      "classification": "SYNTHETIC_TEST_FIXTURE",
+      "resolution": "retained: required by tests"
+    },
+    {
+      "file": "src/config.rs",
+      "line": 3346,
+      "type": "private_ip",
+      "classification": "SYNTHETIC_TEST_FIXTURE",
+      "resolution": "retained: required by tests"
+    },
+    {
+      "file": "src/config.rs",
+      "line": 3361,
+      "type": "private_ip",
+      "classification": "SYNTHETIC_TEST_FIXTURE",
+      "resolution": "retained: required by tests"
+    },
+    {
+      "file": "src/detect.rs",
+      "line": 1543,
+      "type": "private_ip",
+      "classification": "SYNTHETIC_TEST_FIXTURE",
+      "resolution": "retained: required by tests"
+    },
+    {
+      "file": "src/detect.rs",
+      "line": 3559,
+      "type": "private_ip",
+      "classification": "SYNTHETIC_TEST_FIXTURE",
+      "resolution": "retained: required by tests"
+    },
+    {
+      "file": "src/detect.rs",
+      "line": 3561,
+      "type": "private_ip",
+      "classification": "SYNTHETIC_TEST_FIXTURE",
+      "resolution": "retained: required by tests"
+    },
+    {
+      "file": "src/detect.rs",
+      "line": 4285,
+      "type": "home_path",
+      "classification": "SYNTHETIC_TEST_FIXTURE",
+      "resolution": "retained: required by tests"
+    },
+    {
+      "file": "src/detect.rs",
+      "line": 5111,
+      "type": "home_path",
+      "classification": "SYNTHETIC_TEST_FIXTURE",
+      "resolution": "retained: required by tests"
+    },
+    {
+      "file": "src/detect.rs",
+      "line": 5113,
+      "type": "home_path",
+      "classification": "SYNTHETIC_TEST_FIXTURE",
+      "resolution": "retained: required by tests"
+    },
+    {
+      "file": "src/detect.rs",
+      "line": 5463,
+      "type": "home_path",
+      "classification": "SYNTHETIC_TEST_FIXTURE",
+      "resolution": "retained: required by tests"
+    },
+    {
+      "file": "src/detect.rs",
+      "line": 6466,
+      "type": "home_path",
+      "classification": "SYNTHETIC_TEST_FIXTURE",
+      "resolution": "retained: required by tests"
+    },
+    {
+      "file": "src/detect.rs",
+      "line": 6515,
+      "type": "home_path",
+      "classification": "SYNTHETIC_TEST_FIXTURE",
+      "resolution": "retained: required by tests"
+    },
+    {
+      "file": "src/detect.rs",
+      "line": 6544,
+      "type": "home_path",
+      "classification": "SYNTHETIC_TEST_FIXTURE",
+      "resolution": "retained: required by tests"
+    },
+    {
+      "file": "src/detect.rs",
+      "line": 6451,
+      "type": "email",
+      "classification": "REVIEW",
+      "resolution": "see audit report"
+    },
+    {
+      "file": "src/detect.rs",
+      "line": 6521,
+      "type": "email",
+      "classification": "REVIEW",
+      "resolution": "see audit report"
+    },
+    {
+      "file": "src/events.rs",
+      "line": 1478,
+      "type": "private_ip",
+      "classification": "SYNTHETIC_TEST_FIXTURE",
+      "resolution": "retained: required by tests"
+    },
+    {
+      "file": "src/explain.rs",
+      "line": 1871,
+      "type": "private_ip",
+      "classification": "SYNTHETIC_TEST_FIXTURE",
+      "resolution": "retained: required by tests"
+    },
+    {
+      "file": "src/health.rs",
+      "line": 1543,
+      "type": "credential_assignment",
+      "classification": "SYNTHETIC_TEST_FIXTURE",
+      "resolution": "retained: required by tests"
+    },
+    {
+      "file": "src/health.rs",
+      "line": 1666,
+      "type": "credential_assignment",
+      "classification": "SYNTHETIC_TEST_FIXTURE",
+      "resolution": "retained: required by tests"
+    },
+    {
+      "file": "src/health.rs",
+      "line": 1672,
+      "type": "credential_assignment",
+      "classification": "SYNTHETIC_TEST_FIXTURE",
+      "resolution": "retained: required by tests"
+    },
+    {
+      "file": "src/heartbeat.rs",
+      "line": 652,
+      "type": "credential_assignment",
+      "classification": "SYNTHETIC_TEST_FIXTURE",
+      "resolution": "retained: required by tests"
+    },
+    {
+      "file": "src/net_snap.rs",
+      "line": 2196,
+      "type": "private_ip",
+      "classification": "SYNTHETIC_TEST_FIXTURE",
+      "resolution": "retained: required by tests"
+    },
+    {
+      "file": "src/procscan.rs",
+      "line": 998,
+      "type": "home_path",
+      "classification": "SYNTHETIC_TEST_FIXTURE",
+      "resolution": "retained: required by tests"
+    }
+  ]
+}

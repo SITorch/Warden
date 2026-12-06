@@ -1,0 +1,17 @@
+Warning: Permanently added '192.168.122.3' (ED25519) to the list of known hosts.
+CLASSIFICATION: EXECUTED AND PASSED | config.arm_without_enable | --check refused arm=true with enabled=false, as designed
+CLASSIFICATION: EXECUTED AND PASSED | config.root_cgroup_rejected | --check refused /sys/fs/cgroup as egress.cgroup_path
+CLASSIFICATION: EXECUTED AND PASSED | config.default_inert | --check accepts an empty config (egress disabled by default)
+CLASSIFICATION: EXECUTED AND FAILED | traffic.baseline_no_agent | CONNECT_ERR:111:[Errno 111] Connection refused
+CLASSIFICATION: EXECUTED AND PASSED | environment.client_in_test_cgroup | CLIENT_CGROUP=0::/warden6-75292
+CLASSIFICATION: EXECUTED AND PASSED | traffic.shadow_allows | CONNECT_OK
+CLASSIFICATION: EXECUTED AND PASSED | report.shadow_statement | startup log says SHADOW, not ARMED
+CLASSIFICATION: EXECUTED AND PASSED | counter.shadow_hit | kernel egress_stats recorded a shadow DENY match
+CLASSIFICATION: BLOCKED BY ENVIRONMENT | traffic.armed_attach | agent never reported ARMED readiness; see /var/tmp/warden6-final02/shadow.log
+CLASSIFICATION: EXECUTED AND PASSED | traffic.armed_denies_tcp4 | CONNECT_ERR:1:[Errno 1] Operation not permitted
+CLASSIFICATION: EXECUTED AND PASSED | counter.armed_denial | kernel egress_stats recorded an armed denial
+CLASSIFICATION: EXECUTED AND PASSED | traffic.armed_allows_other_port | CONNECT_OK
+CLASSIFICATION: EXECUTED AND PASSED | traffic.armed_denies_udp4_sendmsg | SEND_ERR:1:[Errno 1] Operation not permitted
+CLASSIFICATION: EXECUTED AND PASSED | traffic.armed_denies_tcp6 | CONNECT_ERR:1:[Errno 1] Operation not permitted
+SUMMARY: log files and full agent output are in /var/tmp/warden6-final02
+HARNESS_EXIT=0

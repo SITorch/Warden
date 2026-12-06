@@ -1,0 +1,235 @@
+=== bpf_rebuild ===
+bpf object is current (all compile inputs + object hashes match bpf/.built-from)
+exit=0
+=== bpf_sha ===
+2461fbcded10b6caacef31d587df007e3ed935740327c47196a50fd7eaae5b3a  bpf/warden.bpf.o
+exit=0
+=== lock_sha ===
+509d60d0d324a152ea174ed68da2bf79dca2dd8716266bc46d8d692946f51a8f  Cargo.lock
+exit=0
+=== fmt ===
+warning: unused config key `net.timeout` in `/home/anonymous/.cargo/config.toml`
+exit=0
+=== check ===
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.26
+    Checking memchr v2.8.3
+   Compiling serde_core v1.0.229
+    Checking equivalent v1.0.2
+   Compiling syn v3.0.6
+   Compiling serde v1.0.229
+    Checking hashbrown v0.17.1
+   Compiling libc v0.2.189
+   Compiling serde_derive v1.0.229
+    Checking indexmap v2.14.2
+   Compiling crc32fast v1.5.2
+   Compiling version_check v0.9.5
+   Compiling core-error v0.0.0
+   Compiling syn v2.0.119
+    Checking aho-corasick v1.1.5
+    Checking cfg-if v1.0.5
+    Checking allocator-api2 v0.2.21
+    Checking regex-syntax v0.8.11
+   Compiling object v0.36.7
+    Checking foldhash v0.1.5
+    Checking log v0.4.34
+   Compiling thiserror v1.0.69
+    Checking regex-automata v0.4.18
+    Checking hashbrown v0.15.5
+   Compiling thiserror-impl v1.0.69
+    Checking utf8parse v0.2.2
+   Compiling zmij v1.0.23
+    Checking regex v1.13.1
+    Checking anstyle-parse v1.0.0
+    Checking toml_datetime v0.6.11
+    Checking serde_spanned v0.6.9
+    Checking errno v0.3.14
+    Checking anstyle-query v1.1.5
+   Compiling signal-hook v0.3.18
+    Checking anstyle v1.0.14
+   Compiling anyhow v1.0.104
+    Checking toml_write v0.1.2
+    Checking winnow v0.7.15
+   Compiling serde_json v1.0.151
+    Checking is_terminal_polyfill v1.70.2
+    Checking colorchoice v1.0.5
+    Checking jiff-core v0.1.1
+    Checking bytes v1.12.1
+    Checking jiff v0.2.37
+    Checking aya-obj v0.2.1
+    Checking anstream v1.0.0
+    Checking toml_edit v0.22.27
+    Checking signal-hook-registry v1.4.8
+    Checking env_filter v2.0.0
+    Checking once_cell v1.21.4
+    Checking itoa v1.0.18
+    Checking bitflags v2.13.2
+    Checking assert_matches v1.5.0
+    Checking aya v0.13.1
+    Checking toml v0.8.23
+    Checking env_logger v0.11.11
+    Checking warden v0.1.0 (/tmp/opencode/osr/osr-final03.m9l70G/candidate/WARDEN)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 47.24s
+exit=0
+=== test ===
+   Compiling memchr v2.8.3
+   Compiling equivalent v1.0.2
+   Compiling serde_core v1.0.229
+   Compiling hashbrown v0.17.1
+   Compiling indexmap v2.14.2
+   Compiling libc v0.2.189
+   Compiling serde v1.0.229
+   Compiling aho-corasick v1.1.5
+   Compiling cfg-if v1.0.5
+   Compiling allocator-api2 v0.2.21
+   Compiling foldhash v0.1.5
+   Compiling regex-syntax v0.8.11
+   Compiling log v0.4.34
+   Compiling regex-automata v0.4.18
+   Compiling hashbrown v0.15.5
+   Compiling crc32fast v1.5.2
+   Compiling utf8parse v0.2.2
+   Compiling anstyle-parse v1.0.0
+   Compiling core-error v0.0.0
+   Compiling thiserror v1.0.69
+   Compiling object v0.36.7
+   Compiling regex v1.13.1
+   Compiling serde_spanned v0.6.9
+   Compiling toml_datetime v0.6.11
+   Compiling errno v0.3.14
+   Compiling bytes v1.12.1
+   Compiling anstyle-query v1.1.5
+   Compiling colorchoice v1.0.5
+   Compiling jiff-core v0.1.1
+   Compiling is_terminal_polyfill v1.70.2
+   Compiling anstyle v1.0.14
+   Compiling toml_write v0.1.2
+   Compiling winnow v0.7.15
+   Compiling jiff v0.2.37
+   Compiling toml_edit v0.22.27
+   Compiling anstream v1.0.0
+   Compiling aya-obj v0.2.1
+   Compiling signal-hook-registry v1.4.8
+   Compiling env_filter v2.0.0
+   Compiling zmij v1.0.23
+   Compiling bitflags v2.13.2
+   Compiling itoa v1.0.18
+   Compiling assert_matches v1.5.0
+   Compiling once_cell v1.21.4
+   Compiling aya v0.13.1
+   Compiling serde_json v1.0.151
+   Compiling env_logger v0.11.11
+   Compiling signal-hook v0.3.18
+   Compiling toml v0.8.23
+   Compiling anyhow v1.0.104
+   Compiling warden v0.1.0 (/tmp/opencode/osr/osr-final03.m9l70G/candidate/WARDEN)
+rustc-LLVM ERROR: IO failure on output stream: No space left on device
+rustc-LLVM ERROR: IO failure on output stream: No space left on device
+error: could not compile `warden` (bin "warden")
+
+Caused by:
+  No space left on device (os error 28)
+
+Caused by:
+  failed to parse process output: `/home/anonymous/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/rustc --crate-name warden --edition=2021 src/main.rs --error-format=json --json=diagnostic-rendered-ansi,artifacts,future-incompat --crate-type bin --emit=dep-info,link -C embed-bitcode=no -C debuginfo=2 --check-cfg 'cfg(docsrs,test)' --check-cfg 'cfg(feature, values())' -C metadata=fb41a125b6f5d2a6 -C extra-filename=-867ec4e8e99e56f5 --out-dir /home/anonymous/.cache/osr-final03-target/debug/deps -C incremental=/home/anonymous/.cache/osr-final03-target/debug/incremental -L dependency=/home/anonymous/.cache/osr-final03-target/debug/deps --extern anyhow=/home/anonymous/.cache/osr-final03-target/debug/deps/libanyhow-f85147e1c9d68eab.rlib --extern aya=/home/anonymous/.cache/osr-final03-target/debug/deps/libaya-c6a0938fee18b49b.rlib --extern env_logger=/home/anonymous/.cache/osr-final03-target/debug/deps/libenv_logger-346830e91bd64975.rlib --extern libc=/home/anonymous/.cache/osr-final03-target/debug/deps/liblibc-ed0a5886fcdbc553.rlib --extern log=/home/anonymous/.cache/osr-final03-target/debug/deps/liblog-bbcaa5ffbeaea19f.rlib --extern serde=/home/anonymous/.cache/osr-final03-target/debug/deps/libserde-bf45926b6726f7c0.rlib --extern serde_json=/home/anonymous/.cache/osr-final03-target/debug/deps/libserde_json-4e7db6d2905dbad1.rlib --extern signal_hook=/home/anonymous/.cache/osr-final03-target/debug/deps/libsignal_hook-ed949ac3b5cbc6c9.rlib --extern toml=/home/anonymous/.cache/osr-final03-target/debug/deps/libtoml-a6adbd55b95c711d.rlib` (exit status: 101)
+warning: build failed, waiting for other jobs to finish...
+error: could not compile `warden` (bin "warden" test)
+
+Caused by:
+  process didn't exit successfully: `/home/anonymous/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/rustc --crate-name warden --edition=2021 src/main.rs --error-format=json --json=diagnostic-rendered-ansi,artifacts,future-incompat --emit=dep-info,link -C embed-bitcode=no -C debuginfo=2 --test --check-cfg 'cfg(docsrs,test)' --check-cfg 'cfg(feature, values())' -C metadata=f1d70ecdfc6b1df4 -C extra-filename=-a9b840875448bf36 --out-dir /home/anonymous/.cache/osr-final03-target/debug/deps -C incremental=/home/anonymous/.cache/osr-final03-target/debug/incremental -L dependency=/home/anonymous/.cache/osr-final03-target/debug/deps --extern anyhow=/home/anonymous/.cache/osr-final03-target/debug/deps/libanyhow-f85147e1c9d68eab.rlib --extern aya=/home/anonymous/.cache/osr-final03-target/debug/deps/libaya-c6a0938fee18b49b.rlib --extern aya_obj=/home/anonymous/.cache/osr-final03-target/debug/deps/libaya_obj-4c25a592a40c0500.rlib --extern env_logger=/home/anonymous/.cache/osr-final03-target/debug/deps/libenv_logger-346830e91bd64975.rlib --extern libc=/home/anonymous/.cache/osr-final03-target/debug/deps/liblibc-ed0a5886fcdbc553.rlib --extern log=/home/anonymous/.cache/osr-final03-target/debug/deps/liblog-bbcaa5ffbeaea19f.rlib --extern serde=/home/anonymous/.cache/osr-final03-target/debug/deps/libserde-bf45926b6726f7c0.rlib --extern serde_json=/home/anonymous/.cache/osr-final03-target/debug/deps/libserde_json-4e7db6d2905dbad1.rlib --extern signal_hook=/home/anonymous/.cache/osr-final03-target/debug/deps/libsignal_hook-ed949ac3b5cbc6c9.rlib --extern toml=/home/anonymous/.cache/osr-final03-target/debug/deps/libtoml-a6adbd55b95c711d.rlib` (exit status: 101)
+exit=101
+=== clippy ===
+warning: unused config key `net.timeout` in `/home/anonymous/.cargo/config.toml`
+error: failed to create directory `/home/anonymous/.cache/osr-final03-target/debug/.fingerprint/warden-aaa9916045553f8e`
+
+Caused by:
+  No space left on device (os error 28)
+exit=101
+=== release ===
+error: failed to create directory `/home/anonymous/.cache/osr-final03-target/release`
+
+Caused by:
+  No space left on device (os error 28)
+exit=101
+=== embedded_object ===
+   Compiling warden v0.1.0 (/tmp/opencode/osr/osr-final03.m9l70G/candidate/WARDEN)
+error: failed to write `/home/anonymous/.cache/osr-final03-target/debug/.fingerprint/warden-61da5e4ade0cd1dd/invoked.timestamp`
+
+Caused by:
+  No space left on device (os error 28)
+warning: build failed, waiting for other jobs to finish...
+error: could not create incremental compilation session directory `/home/anonymous/.cache/osr-final03-target/debug/incremental/warden-2rrvtxt9ox650/s-hohszz3e1e-1j3xbcp-working`: No space left on device (os error 28)
+
+error: could not compile `warden` (bin "warden") due to 1 previous error
+exit=101
+=== debug_build ===
+   Compiling warden v0.1.0 (/tmp/opencode/osr/osr-final03.m9l70G/candidate/WARDEN)
+rustc-LLVM ERROR: IO failure on output stream: No space left on device
+error: could not compile `warden` (bin "warden")
+
+Caused by:
+  process didn't exit successfully: `/home/anonymous/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/rustc --crate-name warden --edition=2021 src/main.rs --error-format=json --json=diagnostic-rendered-ansi,artifacts,future-incompat --crate-type bin --emit=dep-info,link -C embed-bitcode=no -C debuginfo=2 --check-cfg 'cfg(docsrs,test)' --check-cfg 'cfg(feature, values())' -C metadata=fb41a125b6f5d2a6 -C extra-filename=-867ec4e8e99e56f5 --out-dir /home/anonymous/.cache/osr-final03-target/debug/deps -C incremental=/home/anonymous/.cache/osr-final03-target/debug/incremental -L dependency=/home/anonymous/.cache/osr-final03-target/debug/deps --extern anyhow=/home/anonymous/.cache/osr-final03-target/debug/deps/libanyhow-f85147e1c9d68eab.rlib --extern aya=/home/anonymous/.cache/osr-final03-target/debug/deps/libaya-c6a0938fee18b49b.rlib --extern env_logger=/home/anonymous/.cache/osr-final03-target/debug/deps/libenv_logger-346830e91bd64975.rlib --extern libc=/home/anonymous/.cache/osr-final03-target/debug/deps/liblibc-ed0a5886fcdbc553.rlib --extern log=/home/anonymous/.cache/osr-final03-target/debug/deps/liblog-bbcaa5ffbeaea19f.rlib --extern serde=/home/anonymous/.cache/osr-final03-target/debug/deps/libserde-bf45926b6726f7c0.rlib --extern serde_json=/home/anonymous/.cache/osr-final03-target/debug/deps/libserde_json-4e7db6d2905dbad1.rlib --extern signal_hook=/home/anonymous/.cache/osr-final03-target/debug/deps/libsignal_hook-ed949ac3b5cbc6c9.rlib --extern toml=/home/anonymous/.cache/osr-final03-target/debug/deps/libtoml-a6adbd55b95c711d.rlib` (exit status: 101)
+exit=101
+=== config_example ===
+/tmp/opencode/osr/osr-final03.m9l70G/run_gates.sh: line 15: ./target/debug/warden: No such file or directory
+exit=127
+=== config_fixture ===
+/tmp/opencode/osr/osr-final03.m9l70G/run_gates.sh: line 15: ./target/debug/warden: No such file or directory
+exit=127
+=== cli_config ===
+missing warden binary: /tmp/opencode/osr/osr-final03.m9l70G/candidate/WARDEN/target/debug/warden
+exit=1
+=== cli_installer ===
+missing warden binary: /tmp/opencode/osr/osr-final03.m9l70G/candidate/WARDEN/target/debug/warden
+exit=1
+=== privileged_runner ===
+SKIP: not root (CAP_BPF cannot be assumed)
+SKIP: privileged qualification was NOT executed (exit 77); this is not a PASS.
+exit=77
+=== sbom_validation ===
+sbom_sha256=09dd1a06bc11ac6ac7acd995c87b9e1f251c52953f15dc9e9f3820122bdaf218
+spdx_version=SPDX-2.3
+data_license=CC0-1.0
+packages=79
+relationships=78
+SBOM_VALIDATION=PASS
+exit=0
+=== fallback_secret_patterns ===
+fallback_pattern_counts={'parent_area': 7, 'home_path': 9, 'private_ip': 44, 'credential_assignment': 41, 'signed_url': 3}
+credential_assignment_files=10
+  config/warden.toml
+  docs/release/PRQ_FINAL_SECRET_AND_HISTORY_AUDIT.md
+  scripts/live_bridge_check.py
+  src/bridge.rs
+  src/config.rs
+  src/deliver.rs
+  src/explain.rs
+  src/health.rs
+  src/heartbeat.rs
+  src/main.rs
+home_path_files=3
+  docs/release/PRQ_01_PUBLIC_SANITIZATION_REPORT.md
+  src/detect.rs
+  src/procscan.rs
+parent_area_files=4
+  src/deliver.rs
+  src/events.rs
+  tests/connect_outcome_abi.rs
+  tests/network_abi.rs
+private_ip_files=10
+  bpf/warden.bpf.c
+  config/warden.toml
+  docs/release/PRQ_01_PUBLIC_SANITIZATION_REPORT.md
+  scripts/phase6_privileged_validation.sh
+  src/bridge.rs
+  src/config.rs
+  src/detect.rs
+  src/events.rs
+  src/explain.rs
+  src/net_snap.rs
+signed_url_files=2
+  scripts/live_bridge_check.py
+  src/heartbeat.rs
+exit=0
+GATES_DONE 2026-11-25T15:40:33Z

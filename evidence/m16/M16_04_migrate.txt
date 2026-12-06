@@ -1,0 +1,9 @@
+{
+  "schema": "warden.config-migration.v1",
+  "from_version": 0,
+  "to_version": 1,
+  "changed": true,
+  "config_path": "/tmp/opencode/m16-cli/legacy.toml",
+  "backup_path": "/tmp/opencode/m16-cli/legacy.toml.pre-migration.22933.1795444991032730972",
+  "validation_status": "PASS"
+}

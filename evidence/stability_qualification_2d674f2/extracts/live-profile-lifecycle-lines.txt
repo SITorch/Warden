@@ -1,0 +1,24 @@
+=== essential ===
+[2026-12-02T09:38:31.079Z INFO  warden] warden starting: mode=Observe, protect_self=true, bridge=false, heartbeat=false
+[2026-12-02T09:38:31.457Z INFO  warden] BPF-LSM enforcing programs attached (file_open, file_permission, mmap_file, inode_unlink, inode_rename, inode_setattr)
+[2026-12-02T09:38:42.342Z WARN  warden] bpf inventory: programs MATCHED (31 expected, 31 observed, 0 missing, 0 unexpected); links MATCHED (31 expected, 31 observed, 0 missing, 0 unexpected, 0 reassigned, 0 inconsistent ids); maps DRIFT (1 missing, 0 unexpected, 0 shape mismatches, 0 inconsistent ids); map identity DRIFT (1 drift); ownership fd-attributed; read-only, no automatic repair
+[2026-12-02T09:38:51.803Z INFO  warden] shutting down: 110 events, 12 findings (9 repeated journal line(s) suppressed), 0 undecodable, 0 dropped in-kernel
+
+=== balanced ===
+[2026-12-02T09:39:06.500Z INFO  warden] warden starting: mode=Observe, protect_self=true, bridge=false, heartbeat=false
+[2026-12-02T09:39:06.827Z INFO  warden] BPF-LSM enforcing programs attached (file_open, file_permission, mmap_file, inode_unlink, inode_rename, inode_setattr)
+[2026-12-02T09:39:17.429Z WARN  warden] bpf inventory: programs MATCHED (31 expected, 31 observed, 0 missing, 0 unexpected); links MATCHED (31 expected, 31 observed, 0 missing, 0 unexpected, 0 reassigned, 0 inconsistent ids); maps DRIFT (1 missing, 0 unexpected, 0 shape mismatches, 0 inconsistent ids); map identity DRIFT (1 drift); ownership fd-attributed; read-only, no automatic repair
+[2026-12-02T09:39:26.904Z INFO  warden] shutting down: 110 events, 10 findings (8 repeated journal line(s) suppressed), 0 undecodable, 0 dropped in-kernel
+
+=== advanced ===
+[2026-12-02T09:39:41.069Z INFO  warden] warden starting: mode=Observe, protect_self=true, bridge=false, heartbeat=false
+[2026-12-02T09:39:41.332Z INFO  warden] BPF-LSM enforcing programs attached (file_open, file_permission, mmap_file, inode_unlink, inode_rename, inode_setattr)
+[2026-12-02T09:39:51.749Z WARN  warden] bpf inventory: programs MATCHED (31 expected, 31 observed, 0 missing, 0 unexpected); links MATCHED (31 expected, 31 observed, 0 missing, 0 unexpected, 0 reassigned, 0 inconsistent ids); maps DRIFT (1 missing, 0 unexpected, 0 shape mismatches, 0 inconsistent ids); map identity DRIFT (1 drift); ownership fd-attributed; read-only, no automatic repair
+[2026-12-02T09:40:01.285Z INFO  warden] shutting down: 110 events, 10 findings (8 repeated journal line(s) suppressed), 0 undecodable, 0 dropped in-kernel
+
+=== hardened ===
+[2026-12-02T09:40:15.933Z INFO  warden] warden starting: mode=Observe, protect_self=true, bridge=false, heartbeat=false
+[2026-12-02T09:40:16.635Z INFO  warden] BPF-LSM enforcing programs attached (file_open, file_permission, mmap_file, inode_unlink, inode_rename, inode_setattr)
+[2026-12-02T09:40:27.056Z WARN  warden] bpf inventory: programs MATCHED (31 expected, 31 observed, 0 missing, 0 unexpected); links MATCHED (31 expected, 31 observed, 0 missing, 0 unexpected, 0 reassigned, 0 inconsistent ids); maps DRIFT (1 missing, 0 unexpected, 0 shape mismatches, 0 inconsistent ids); map identity DRIFT (1 drift); ownership fd-attributed; read-only, no automatic repair
+[2026-12-02T09:40:36.198Z INFO  warden] shutting down: 108 events, 10 findings (8 repeated journal line(s) suppressed), 0 undecodable, 0 dropped in-kernel
+

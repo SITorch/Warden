@@ -1,0 +1,67 @@
+WARDEN-PRQ-FINAL-02 — disposable-VM armed enforcement evidence
+captured=2026-11-24T19:40:00Z (VM clock; UTC)
+vm=debian13, kernel=6.12.107+deb13-amd64, Debian 13, user=debian (passwordless sudo)
+candidate_bpf_sha256=2461fbcded10b6caacef31d587df007e3ed935740327c47196a50fd7eaae5b3a
+recovery_snapshot=prq_final2_baseline (created, reverted, and verified running afterward)
+
+AXIS 1 — BPF-LSM pre-opened-fd denial: PASS
+  runner: scripts/test-privileged.sh (root, CAP_BPF bit 39, active bpf LSM, shipped object)
+  exit=0
+  test: a_preopened_fd_loses_write_access_when_the_guard_is_armed ... ok
+  assertions: read(2), write(2), ftruncate(2), fchmod(2) through a fd opened
+  BEFORE arming all returned -1/EPERM after runtime_cfg CFG_ENFORCE_ARM=1 and
+  guarded_inodes policy installation. Two LSM programs loaded and attached
+  (file_permission, inode_setattr). Raw: PRQ_FINAL_02_ARMED_LSM.txt
+  note: the first attempt failed only because root's rustup default was unset
+  (cargo exit 1, script exit 1). It was rerun with RUSTUP_HOME/CARGO_HOME set;
+  that rerun is the evidence. The failed attempt is not counted as an enforcement result.
+
+AXIS 2 — cgroup egress armed denial: PASS (with two harness artifacts)
+  runner: scripts/phase6_privileged_validation.sh as root, isolated netns
+  warden6-75292 and cgroup /sys/fs/cgroup/warden6-75292, no host egress.
+  Real results:
+    traffic.shadow_allows = CONNECT_OK, shadow_deny counter incremented
+    traffic.armed_denies_tcp4 = CONNECT_ERR:1 (EPERM)
+    traffic.armed_allows_other_port = CONNECT_OK (exact-rule negative control)
+    traffic.armed_denies_udp4_sendmsg = SEND_ERR:1 (EPERM)
+    traffic.armed_denies_tcp6 = CONNECT_ERR:1 (EPERM)
+    counter.armed_denial = armed_denied=1 in agent log
+  Agent log read-back: "egress enforcement: ARMED, hooks 4/4 attached
+  (cgroup/connect4, cgroup/connect6, cgroup/sendmsg4, cgroup/sendmsg6),
+  policy generation 2 (3 rule(s), ready=true)". Raw:
+  PRQ_FINAL_02_ARMED_EGRESS_LOG_READBACK.txt
+  Harness artifacts (NOT enforcement failures, not counted as PASS):
+    traffic.baseline_no_agent = EXECUTED AND FAILED, CONNECT_ERR:111, because
+      the namespace listener had not bound yet at the 1-second fixed sleep;
+      later shadow/armed traffic to the same listener succeeded.
+    traffic.armed_attach = BLOCKED BY ENVIRONMENT, because the harness greps
+      for the stale literal 'SIGHUP: egress arm=true'. The current binary logs
+      'SIGHUP: egress reload B enabled→enabled: ... egress enforcement: ARMED'.
+      Kernel-verified ARMED state is present in the log read-back above.
+  Still NOT_RUN: direct UDP6 datagram traffic (sendmsg6 hook attached but not
+  directly exercised), forced E-09 insert refusal, exhaustive reload/disarm.
+  Raw: PRQ_FINAL_02_ARMED_EGRESS.txt,
+       PRQ_FINAL_02_ARMED_EGRESS_LOG_READBACK.txt
+
+AXIS 3 — armed kill responder: PASS
+  config: mode=Enforce, [respond] kill_takedown_attacker=true,
+  require_anchored_identity=true, other kill_* false, [enforce] arm=false.
+  throwaway victim: /usr/bin/sleep 600; actor: python3 process that sent
+  SIGTERM and then slept. Signal was sent only after Warden's protected-set
+  refresh had pushed the victim PID into the kernel map.
+  Result: victim died; actor PID 97457 was killed by Warden with SIGKILL via
+  pidfd_send_signal; log line:
+    "ENFORCED: SIGKILL → pid 97457 (python3) via pidfd_send_signal
+     [takedown attempt: pid 97457 (python3) sent SIGTERM to protected pid
+     97147 via kill]"
+    "[critical] endpoint:self_tamper — ... (action=killed)"
+  First attempt was inconclusive because the victim was signalled before the
+  10-second protected-set refresh; it is not counted. PID reuse, exclusions,
+  other kill_* flags and disarm remain NOT_RUN. Raw:
+  PRQ_FINAL_02_ARMED_KILL_RESPONDER.txt
+
+SCOPE LIMIT: these are disposable-VM proofs only. They do not authorize
+production use, do not validate SENTINEL delivery, and do not remove the
+vulnerability-reporting-channel blocker. No host or production service was
+used. Recovery was verified by reverting to prq_final2_baseline and
+re-checking kernel release, BPF SHA-256, binary presence, and SSH reachability.

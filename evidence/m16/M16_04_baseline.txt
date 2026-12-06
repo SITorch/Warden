@@ -1,0 +1,2 @@
+warden: baseline written to /tmp/opencode/m16-cli/baseline.json (schema warden.config-baseline.v1)
+warden: secret-free: content fingerprint, mode, schema version, host capabilities and service state only

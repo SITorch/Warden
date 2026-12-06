@@ -1,0 +1,81 @@
+{
+  "total_count": 1,
+  "jobs": [
+    {
+      "id": 139461171946,
+      "run_id": 45686729234,
+      "workflow_name": "github_actions in / for actions/checkout - Update #1730993592",
+      "head_branch": "main",
+      "run_url": "https://api.github.com/repos/SITorch/Warden/actions/runs/45686729234",
+      "run_attempt": 1,
+      "node_id": "CR_kwDOV757MM8AAAAgeIia6g",
+      "head_sha": "23e57a2821eca4178d1457250d23493c6870cd24",
+      "url": "https://api.github.com/repos/SITorch/Warden/actions/jobs/139461171946",
+      "html_url": "https://github.com/SITorch/Warden/actions/runs/45686729234/job/139461171946",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-11-25T19:35:38Z",
+      "started_at": "2026-11-25T19:35:41Z",
+      "completed_at": "2026-11-25T19:36:21Z",
+      "name": "Dependabot",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-11-25T19:35:42Z",
+          "completed_at": "2026-11-25T19:35:43Z"
+        },
+        {
+          "name": "Start background runner disk cleanup",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-11-25T19:35:43Z",
+          "completed_at": "2026-11-25T19:35:43Z"
+        },
+        {
+          "name": "Create job directory",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-11-25T19:35:43Z",
+          "completed_at": "2026-11-25T19:35:43Z"
+        },
+        {
+          "name": "Run Dependabot",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4,
+          "started_at": "2026-11-25T19:35:43Z",
+          "completed_at": "2026-11-25T19:36:19Z"
+        },
+        {
+          "name": "Post Run Dependabot",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 8,
+          "started_at": "2026-11-25T19:36:19Z",
+          "completed_at": "2026-11-25T19:36:19Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 9,
+          "started_at": "2026-11-25T19:36:19Z",
+          "completed_at": "2026-11-25T19:36:19Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/SITorch/Warden/check-runs/139461171946",
+      "labels": [
+        "ubuntu-latest"
+      ],
+      "runner_id": 1000000050,
+      "runner_name": "GitHub Actions 1000000050",
+      "runner_group_id": 0,
+      "runner_group_name": "GitHub Actions"
+    }
+  ]
+}

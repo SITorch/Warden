@@ -1,0 +1,40 @@
+Warning: Permanently added '192.168.122.3' (ED25519) to the list of known hosts.
+AGENT_PID=97027
+VICTIM_ALIVE_BEFORE=1
+PROTECTED_SET_LINES
+285:[2026-11-24T19:40:00.459Z INFO  warden] protecting 3 pid(s) (3 pushed to kernel)
+444:[2026-11-24T19:40:10.586Z DEBUG warden] protected set changed: 4 pid(s), 2 newly pushed
+/tmp/kill_test.sh: line 51: 97457 Killed                  setsid python3 "$W/sender.py" "$VICTIM" > /dev/null 2>&1
+SENDER_ALIVE_BEFORE=0
+VICTIM_ALIVE_AFTER=0
+SENDER_ALIVE_AFTER=0
+WARDEN_LOG_RELEVANT_LINES
+2:[2026-11-24T19:39:57.450Z WARN  warden] ENFORCE mode: kill_reverse_shell=false, kill_takedown_attacker=true, kill_privilege_escalation=false, kill_ransomware=false, require_anchored_identity=true (a kill whose target the event cannot anchor is WITHHELD)
+258:[2026-11-24T19:39:57.962Z DEBUG aya_obj::relocation] relocating program `warden_on_task_kill` function `warden_on_task_kill` size 188
+259:[2026-11-24T19:39:57.962Z DEBUG aya_obj::relocation] finished relocating program `warden_on_task_kill` function `warden_on_task_kill`
+278:[2026-11-24T19:40:00.449Z INFO  warden] eBPF sensors attached (exec, task_kill, ptrace, connect, connect_result, accept_flow, commit_creds, module_load, inode_rename, inode_unlink, inode_create, socket_listen, bpf, sb_mount)
+551:[2026-11-24T19:40:16.040Z WARN  warden::respond] ENFORCED: SIGKILL → pid 97457 (python3) via pidfd_send_signal [takedown attempt: pid 97457 (python3) sent SIGTERM to protected pid 97147 via kill]
+552:[2026-11-24T19:40:16.040Z WARN  warden] [critical] endpoint:self_tamper — takedown attempt: pid 97457 (python3) sent SIGTERM to protected pid 97147 via kill (action=killed)
+WARDEN_LOG_TAIL
+[2026-11-24T19:40:23.583Z DEBUG warden] inbound flow: pid 2796 (socat) accepted 172.18.0.5:36534 on port 8200/tcp via 4026531840 (this namespace)
+[2026-11-24T19:40:23.583Z DEBUG warden] egress verdict: pid 97686 (socat) dialed 127.0.0.1:8200 -> established (conn_state=S1)
+[2026-11-24T19:40:23.803Z DEBUG warden] inbound flow: pid 2040 (postgres) accepted 172.18.0.5:37860 on port 5432/tcp via 4026533365 (NOT enumerable from /proc/net here)
+[2026-11-24T19:40:23.807Z DEBUG warden] inbound flow: pid 2040 (postgres) accepted 172.18.0.5:37868 on port 5432/tcp via 4026533365 (NOT enumerable from /proc/net here)
+[2026-11-24T19:40:23.812Z DEBUG warden] inbound flow: pid 2040 (postgres) accepted 172.18.0.5:37870 on port 5432/tcp via 4026533365 (NOT enumerable from /proc/net here)
+[2026-11-24T19:40:23.835Z DEBUG warden] inbound flow: pid 2796 (socat) accepted 172.18.0.5:36536 on port 8200/tcp via 4026531840 (this namespace)
+[2026-11-24T19:40:23.837Z DEBUG warden] egress verdict: pid 97694 (socat) dialed 127.0.0.1:8200 -> established (conn_state=S1)
+[2026-11-24T19:40:23.870Z DEBUG warden] inbound flow: pid 2040 (postgres) accepted 172.18.0.5:37874 on port 5432/tcp via 4026533365 (NOT enumerable from /proc/net here)
+[2026-11-24T19:40:23.906Z DEBUG warden] inbound flow: pid 2796 (socat) accepted 172.18.0.5:36552 on port 8200/tcp via 4026531840 (this namespace)
+[2026-11-24T19:40:23.908Z DEBUG warden] egress verdict: pid 97696 (socat) dialed 127.0.0.1:8200 -> established (conn_state=S1)
+[2026-11-24T19:40:23.924Z DEBUG warden] inbound flow: pid 2040 (postgres) accepted 172.18.0.5:37886 on port 5432/tcp via 4026533365 (NOT enumerable from /proc/net here)
+[2026-11-24T19:40:24.156Z DEBUG warden] inbound flow: pid 2796 (socat) accepted 172.18.0.5:36564 on port 8200/tcp via 4026531840 (this namespace)
+[2026-11-24T19:40:24.161Z DEBUG warden] egress verdict: pid 97718 (socat) dialed 127.0.0.1:8200 -> established (conn_state=S1)
+[2026-11-24T19:40:24.197Z DEBUG warden] inbound flow: pid 2040 (postgres) accepted 172.18.0.5:37890 on port 5432/tcp via 4026533365 (NOT enumerable from /proc/net here)
+[2026-11-24T19:40:24.205Z DEBUG warden] inbound flow: pid 2040 (postgres) accepted 172.18.0.5:37892 on port 5432/tcp via 4026533365 (NOT enumerable from /proc/net here)
+[2026-11-24T19:40:24.257Z DEBUG warden] inbound flow: pid 2040 (postgres) accepted 172.18.0.5:37906 on port 5432/tcp via 4026533365 (NOT enumerable from /proc/net here)
+[2026-11-24T19:40:24.346Z DEBUG warden] inbound flow: pid 2040 (postgres) accepted 172.18.0.5:37920 on port 5432/tcp via 4026533365 (NOT enumerable from /proc/net here)
+[2026-11-24T19:40:24.346Z DEBUG warden] inbound flow: pid 2040 (postgres) accepted 172.18.0.5:37928 on port 5432/tcp via 4026533365 (NOT enumerable from /proc/net here)
+[2026-11-24T19:40:24.358Z DEBUG warden] inbound flow: pid 2796 (socat) accepted 172.18.0.5:36568 on port 8200/tcp via 4026531840 (this namespace)
+[2026-11-24T19:40:24.358Z DEBUG warden] egress verdict: pid 97728 (socat) dialed 127.0.0.1:8200 -> established (conn_state=S1)
+AGENT_STOPPED=1
+KILL_TEST_EXIT=0

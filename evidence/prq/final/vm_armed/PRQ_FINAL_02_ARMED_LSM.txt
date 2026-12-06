@@ -1,0 +1,64 @@
+Warning: Permanently added '192.168.122.3' (ED25519) to the list of known hosts.
+PRECONDITIONS: root + CAP_BPF + active bpf LSM + shipped object all present.
+Executing privileged BPF-LSM qualification (ignored test) on 6.12.107+deb13-amd64.
+   Compiling memchr v2.8.3
+   Compiling equivalent v1.0.2
+   Compiling serde_core v1.0.229
+   Compiling hashbrown v0.17.1
+   Compiling indexmap v2.14.2
+   Compiling serde v1.0.229
+   Compiling aho-corasick v1.1.5
+   Compiling libc v0.2.189
+   Compiling cfg-if v1.0.5
+   Compiling regex-syntax v0.8.11
+   Compiling log v0.4.34
+   Compiling foldhash v0.1.5
+   Compiling allocator-api2 v0.2.21
+   Compiling hashbrown v0.15.5
+   Compiling regex-automata v0.4.18
+   Compiling crc32fast v1.5.2
+   Compiling utf8parse v0.2.2
+   Compiling anstyle-parse v1.0.0
+   Compiling object v0.36.7
+   Compiling regex v1.13.1
+   Compiling errno v0.3.14
+   Compiling toml_datetime v0.6.11
+   Compiling serde_spanned v0.6.9
+   Compiling core-error v0.0.0
+   Compiling thiserror v1.0.69
+   Compiling anstyle v1.0.14
+   Compiling is_terminal_polyfill v1.70.2
+   Compiling colorchoice v1.0.5
+   Compiling jiff-core v0.1.1
+   Compiling anstyle-query v1.1.5
+   Compiling winnow v0.7.15
+   Compiling toml_write v0.1.2
+   Compiling bytes v1.12.1
+   Compiling toml_edit v0.22.27
+   Compiling aya-obj v0.2.1
+   Compiling jiff v0.2.37
+   Compiling anstream v1.0.0
+   Compiling signal-hook-registry v1.4.8
+   Compiling env_filter v2.0.0
+   Compiling zmij v1.0.23
+   Compiling itoa v1.0.18
+   Compiling bitflags v2.13.2
+   Compiling assert_matches v1.5.0
+   Compiling once_cell v1.21.4
+   Compiling aya v0.13.1
+   Compiling serde_json v1.0.151
+   Compiling env_logger v0.11.11
+   Compiling signal-hook v0.3.18
+   Compiling toml v0.8.23
+   Compiling anyhow v1.0.104
+   Compiling warden v0.1.0 (/home/debian/warden-final02)
+    Finished `release` profile [optimized] target(s) in 7m 31s
+     Running tests/preopened_fd_guard.rs (/home/debian/warden-final02-target/release/deps/preopened_fd_guard-879e72e76944b818)
+
+running 1 test
+test a_preopened_fd_loses_write_access_when_the_guard_is_armed ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 3.51s
+
+PASS: privileged BPF-LSM pre-opened-fd qualification executed successfully.
+SCRIPT_EXIT=0

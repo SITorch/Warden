@@ -1,0 +1,846 @@
+//! wire_tap.rs — Pure-Rust, zero-unsafe Phase 2 V3 decoder for the kernel
+//! `wire_meta_ring` channel, QUIC Initial metadata parser, RFC 1035 loop-safe
+//! DNS Answer/TTL extractor, and DNS-Pinned Dynamic Egress (`LPM_TRIE`).
+
+use std::collections::{HashMap, HashSet};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+use serde::Serialize;
+
+use crate::egress::{compile_cidr_key, CompiledLpmKey, EgressLpmV4Map, EgressLpmV6Map, LpmRule};
+
+/// Fixed binary record size emitted by `bpf/warden.bpf.c` (`struct warden_wire_meta`).
+pub const WIRE_META_RECORD_BYTES: usize = 448;
+/// Maximum payload bytes copied from the kernel per wire metadata record.
+pub const WIRE_MAX_PAYLOAD: usize = 384;
+/// Config slot index (`CFG_WIRE_TAP_EMIT` in `bpf/warden.h`).
+pub const CFG_WIRE_TAP_EMIT: u32 = 17;
+/// Counter slots (`WARDEN_WIRE_STATS` in `bpf/warden.h`).
+pub const WIRE_STAT_SLOTS: usize = 6;
+/// Hard cap on dynamically pinned FQDN->IP entries tracked in userspace.
+const MAX_PINNED_IPS: usize = 2048;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum WireProtoHint {
+    DnsEgress = 1,
+    DnsIngress = 2,
+    TlsHello = 3,
+    QuicInitial = 4,
+}
+
+impl WireProtoHint {
+    pub fn from_u8(v: u8) -> Option<Self> {
+        match v {
+            1 => Some(Self::DnsEgress),
+            2 => Some(Self::DnsIngress),
+            3 => Some(Self::TlsHello),
+            4 => Some(Self::QuicInitial),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::DnsEgress => "dns_egress",
+            Self::DnsIngress => "dns_ingress",
+            Self::TlsHello => "tls_hello",
+            Self::QuicInitial => "quic_initial",
+        }
+    }
+}
+
+/// Decoded kernel wire metadata record (`struct warden_wire_meta`, 448 bytes).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WireMetaRecord {
+    pub socket_cookie: u64,
+    pub cgroup_id: u64,
+    pub ts_ns: u64,
+    pub pid: u32,
+    pub uid: u32,
+    pub family: u16,
+    pub proto: u8,
+    pub hint: WireProtoHint,
+    pub sport: u16,
+    pub dport: u16,
+    pub peer_ip: IpAddr,
+    pub payload: Vec<u8>,
+}
+
+fn read_u16_le(b: &[u8], off: usize) -> Option<u16> {
+    Some(u16::from_le_bytes(b.get(off..off + 2)?.try_into().ok()?))
+}
+
+fn read_u16_be(b: &[u8], off: usize) -> Option<u16> {
+    Some(u16::from_be_bytes(b.get(off..off + 2)?.try_into().ok()?))
+}
+
+fn read_u32_le(b: &[u8], off: usize) -> Option<u32> {
+    Some(u32::from_le_bytes(b.get(off..off + 4)?.try_into().ok()?))
+}
+
+fn read_u64_le(b: &[u8], off: usize) -> Option<u64> {
+    Some(u64::from_le_bytes(b.get(off..off + 8)?.try_into().ok()?))
+}
+
+impl WireMetaRecord {
+    /// Decode a raw `wire_meta_ring` frame strictly within bounds.
+    pub fn decode(bytes: &[u8]) -> Option<Self> {
+        if bytes.len() < WIRE_META_RECORD_BYTES {
+            return None;
+        }
+        let socket_cookie = read_u64_le(bytes, 0)?;
+        let cgroup_id = read_u64_le(bytes, 8)?;
+        let ts_ns = read_u64_le(bytes, 16)?;
+        let pid = read_u32_le(bytes, 24)?;
+        let uid = read_u32_le(bytes, 28)?;
+        let family = read_u16_le(bytes, 32)?;
+        let proto = *bytes.get(34)?;
+        let hint = WireProtoHint::from_u8(*bytes.get(35)?)?;
+        let sport = read_u16_be(bytes, 36)?;
+        let dport = read_u16_be(bytes, 38)?;
+
+        let peer_slice = bytes.get(40..56)?;
+        let peer_ip = match i32::from(family) {
+            libc::AF_INET => {
+                let raw4: [u8; 4] = peer_slice.get(0..4)?.try_into().ok()?;
+                IpAddr::V4(Ipv4Addr::from(raw4))
+            }
+            libc::AF_INET6 => {
+                let raw6: [u8; 16] = peer_slice.try_into().ok()?;
+                let v6 = Ipv6Addr::from(raw6);
+                match v6.to_ipv4_mapped() {
+                    Some(v4) => IpAddr::V4(v4),
+                    None => IpAddr::V6(v6),
+                }
+            }
+            _ => return None,
+        };
+
+        let payload_len = usize::from(read_u16_le(bytes, 56)?);
+        if payload_len == 0 || payload_len > WIRE_MAX_PAYLOAD {
+            return None;
+        }
+        // bytes 58..60 = _pad, bytes 60..64 = flags, bytes 64..448 = payload
+        let payload = bytes.get(64..64 + payload_len)?.to_vec();
+
+        Some(Self {
+            socket_cookie,
+            cgroup_id,
+            ts_ns,
+            pid,
+            uid,
+            family,
+            proto,
+            hint,
+            sport,
+            dport,
+            peer_ip,
+            payload,
+        })
+    }
+}
+
+/// Aggregated kernel statistics from `wire_meta_stats`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct WireTapStats {
+    pub submitted: u64,
+    pub dropped: u64,
+    pub dns_packets: u64,
+    pub tls_hellos: u64,
+    pub quic_initials: u64,
+    pub sock_updates: u64,
+}
+
+/// One resolved IP + TTL extracted from a DNS Answer RR.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DnsResolvedIp {
+    pub ip: IpAddr,
+    pub ttl_secs: u32,
+}
+
+/// Maximum dynamic TTL (seconds) for DNS-pinned egress LPM rules (10 minutes, H-1).
+pub const MAX_DNS_PIN_TTL_SECS: u64 = 600;
+
+/// Extracted DNS Question + Answer records from a raw DNS wire packet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DnsAnswerSet {
+    pub txid: u16,
+    pub qname: String,
+    pub rcode: u8,
+    pub is_response: bool,
+    pub answers: Vec<DnsResolvedIp>,
+}
+
+/// Decode a compressed RFC 1035 domain name safely (bounded pointer hops <= 8).
+fn read_dns_name(pkt: &[u8], start: usize) -> Option<(String, usize)> {
+    let mut labels: Vec<String> = Vec::new();
+    let mut pos = start;
+    let mut jumped = false;
+    let mut end_pos = start;
+    let mut hops = 0usize;
+
+    loop {
+        if hops > 8 || labels.len() > 64 {
+            return None;
+        }
+        let len = *pkt.get(pos)?;
+        if len == 0 {
+            if !jumped {
+                end_pos = pos + 1;
+            }
+            break;
+        }
+        if (len & 0xC0) == 0xC0 {
+            let b2 = *pkt.get(pos + 1)?;
+            let ptr = usize::from(((u16::from(len & 0x3F)) << 8) | u16::from(b2));
+            if ptr >= pkt.len() || ptr == pos {
+                return None;
+            }
+            if !jumped {
+                end_pos = pos + 2;
+                jumped = true;
+            }
+            pos = ptr;
+            hops += 1;
+            continue;
+        }
+        if (len & 0xC0) != 0 {
+            return None;
+        }
+        let llen = usize::from(len);
+        pos += 1;
+        let slice = pkt.get(pos..pos + llen)?;
+        if slice
+            .iter()
+            .any(|b| !b.is_ascii_alphanumeric() && *b != b'-' && *b != b'_')
+        {
+            return None;
+        }
+        labels.push(std::str::from_utf8(slice).ok()?.to_ascii_lowercase());
+        pos += llen;
+        if !jumped {
+            end_pos = pos;
+        }
+    }
+    if labels.is_empty() {
+        return None;
+    }
+    let name = labels.join(".");
+    if name.len() > 253 {
+        return None;
+    }
+    Some((name, end_pos))
+}
+
+/// Extract DNS query domain, response code, and `A`/`AAAA` answers with TTLs.
+/// Handles raw UDP DNS and TCP DNS (with 2-byte length prefix when `proto == IPPROTO_TCP`).
+pub fn parse_dns_answers(raw: &[u8], proto: u8) -> Option<DnsAnswerSet> {
+    let pkt = if proto == libc::IPPROTO_TCP as u8 && raw.len() >= 14 {
+        let tcp_len = usize::from(u16::from_be_bytes([raw[0], raw[1]]));
+        let rest = raw.get(2..)?;
+        if tcp_len >= 12 && tcp_len <= rest.len() {
+            &rest[..tcp_len]
+        } else {
+            rest
+        }
+    } else {
+        raw
+    };
+
+    if pkt.len() < 12 {
+        return None;
+    }
+    let txid = u16::from_be_bytes([pkt[0], pkt[1]]);
+    let flags = u16::from_be_bytes([pkt[2], pkt[3]]);
+    let is_response = (flags & 0x8000) != 0;
+    let rcode = (flags & 0x000F) as u8;
+    let qdcount = usize::from(u16::from_be_bytes([pkt[4], pkt[5]]));
+    let ancount = usize::from(u16::from_be_bytes([pkt[6], pkt[7]]));
+    if qdcount == 0 || qdcount > 8 || ancount > 32 {
+        return None;
+    }
+
+    let (qname, after_q) = read_dns_name(pkt, 12)?;
+    let mut cursor = after_q.checked_add(4)?; // QTYPE (2) + QCLASS (2)
+    for _ in 1..qdcount {
+        let (_, next) = read_dns_name(pkt, cursor)?;
+        cursor = next.checked_add(4)?;
+    }
+
+    let mut answers = Vec::new();
+    if is_response {
+        for _ in 0..ancount {
+            let Some((_, after_name)) = read_dns_name(pkt, cursor) else {
+                break;
+            };
+            let Some(hdr_end) = after_name.checked_add(10) else {
+                break;
+            };
+            if hdr_end > pkt.len() {
+                break;
+            }
+            let rtype = u16::from_be_bytes([pkt[after_name], pkt[after_name + 1]]);
+            let rclass = u16::from_be_bytes([pkt[after_name + 2], pkt[after_name + 3]]);
+            let ttl = u32::from_be_bytes([
+                pkt[after_name + 4],
+                pkt[after_name + 5],
+                pkt[after_name + 6],
+                pkt[after_name + 7],
+            ]);
+            let rdlen = usize::from(u16::from_be_bytes([
+                pkt[after_name + 8],
+                pkt[after_name + 9],
+            ]));
+            let Some(rdata_end) = hdr_end.checked_add(rdlen) else {
+                break;
+            };
+            if rdata_end > pkt.len() {
+                break;
+            }
+            let rdata = &pkt[hdr_end..rdata_end];
+            if rclass == 1 {
+                match (rtype, rdlen) {
+                    (1, 4) => {
+                        let ip = IpAddr::V4(Ipv4Addr::new(rdata[0], rdata[1], rdata[2], rdata[3]));
+                        answers.push(DnsResolvedIp { ip, ttl_secs: ttl });
+                    }
+                    (28, 16) => {
+                        if let Ok(octets) = <[u8; 16]>::try_from(rdata) {
+                            let v6 = Ipv6Addr::from(octets);
+                            let ip = match v6.to_ipv4_mapped() {
+                                Some(v4) => IpAddr::V4(v4),
+                                None => IpAddr::V6(v6),
+                            };
+                            answers.push(DnsResolvedIp { ip, ttl_secs: ttl });
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            cursor = rdata_end;
+        }
+    }
+
+    Some(DnsAnswerSet {
+        txid,
+        qname,
+        rcode,
+        is_response,
+        answers,
+    })
+}
+
+/// Extracted metadata from a QUIC Initial long-header packet (RFC 9000 / 9369).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct QuicInitialMeta {
+    pub version: u32,
+    pub dcid_hex: String,
+    pub scid_len: u8,
+}
+
+/// Safely decode a QUIC long-header Initial packet without allocating unboundedly.
+pub fn parse_quic_initial(pkt: &[u8]) -> Option<QuicInitialMeta> {
+    if pkt.len() < 7 {
+        return None;
+    }
+    let first = pkt[0];
+    // Long header bit (0x80) and Initial packet type bits (0b00 in 0x30)
+    if (first & 0x80) == 0 || ((first & 0x30) >> 4) != 0 {
+        return None;
+    }
+    let version = u32::from_be_bytes([pkt[1], pkt[2], pkt[3], pkt[4]]);
+    if version == 0 {
+        return None;
+    }
+    let dcid_len = usize::from(*pkt.get(5)?);
+    if dcid_len > 20 {
+        return None;
+    }
+    let dcid_end = 6 + dcid_len;
+    let dcid = pkt.get(6..dcid_end)?;
+    let scid_len = *pkt.get(dcid_end)?;
+    if usize::from(scid_len) > 20 || dcid_end + 1 + usize::from(scid_len) > pkt.len() {
+        return None;
+    }
+    Some(QuicInitialMeta {
+        version,
+        dcid_hex: crate::hmac::hex(dcid),
+        scid_len,
+    })
+}
+
+/// Match `fqdn` against exact domain or `*.suffix` pattern (case-insensitive).
+pub fn domain_matches_pattern(fqdn: &str, pattern: &str) -> bool {
+    let host = fqdn.trim().trim_end_matches('.').to_ascii_lowercase();
+    let pat = pattern.trim().trim_end_matches('.').to_ascii_lowercase();
+    if host.is_empty() || pat.is_empty() {
+        return false;
+    }
+    if let Some(suffix) = pat.strip_prefix("*.") {
+        host == suffix || (host.len() > suffix.len() && host.ends_with(&format!(".{suffix}")))
+    } else {
+        host == pat
+    }
+}
+
+/// Result of evaluating a resolved FQDN against `[dpi].dns_pin_*` policy.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DnsPinOutcome {
+    pub domain: String,
+    pub pinned_ips: Vec<IpAddr>,
+    pub skipped_protected: usize,
+    pub enforced: bool,
+    pub ttl_secs: u64,
+}
+
+/// Dynamically pins resolved FQDN IPs into `egress_lpm_v4|v6` with kernel TTL expiry.
+///
+/// Anti-Self-DoS invariants (H-1):
+/// - Requires a valid non-zero `cgroup_id` (pins strictly per-cgroup, never host-wide `cgid=0`).
+/// - When `enforce` is true, requires source IP to match `trusted_resolvers`.
+/// - Caps pin TTL strictly at [`MAX_DNS_PIN_TTL_SECS`] (600s max, never 24h).
+/// - Never overwrites explicit allow (`deny == 0`) or static (`expires_ns == 0`) LPM rules.
+#[derive(Debug, Default)]
+pub struct DnsPinnedPolicyEngine {
+    pin_deny: Vec<String>,
+    pin_allow: Vec<String>,
+    enforce: bool,
+    protected_ips: HashSet<IpAddr>,
+    trusted_resolvers: HashSet<IpAddr>,
+    /// Map `(cgroup_id, IP) -> expires_ns` for bounding total dynamic pins.
+    active_pins: HashMap<(u64, IpAddr), u64>,
+    generation: u32,
+}
+
+impl DnsPinnedPolicyEngine {
+    pub fn new(pin_deny: Vec<String>, pin_allow: Vec<String>, enforce: bool) -> Self {
+        Self {
+            pin_deny,
+            pin_allow,
+            enforce,
+            protected_ips: HashSet::new(),
+            trusted_resolvers: HashSet::new(),
+            active_pins: HashMap::new(),
+            generation: 1,
+        }
+    }
+
+    fn canonicalize_ip(ip: IpAddr) -> IpAddr {
+        match ip {
+            IpAddr::V6(v6) => v6
+                .to_ipv4_mapped()
+                .map(IpAddr::V4)
+                .unwrap_or(IpAddr::V6(v6)),
+            v4 => v4,
+        }
+    }
+
+    /// Populate `trusted_resolvers` from explicit config entries or `/etc/resolv.conf`.
+    /// Each trusted resolver is also automatically added to `protected_ips`.
+    pub fn load_trusted_resolvers(&mut self, configured: &[String]) {
+        self.trusted_resolvers.clear();
+        for raw in configured {
+            if let Ok(ip) = raw.trim().parse::<IpAddr>() {
+                let canon = Self::canonicalize_ip(ip);
+                self.trusted_resolvers.insert(canon);
+                self.protected_ips.insert(canon);
+            }
+        }
+        if self.trusted_resolvers.is_empty() {
+            if let Ok(resolv) = std::fs::read_to_string("/etc/resolv.conf") {
+                for line in resolv.lines() {
+                    let trimmed = line.trim();
+                    if let Some(rest) = trimmed.strip_prefix("nameserver") {
+                        if let Some(tok) = rest.split_whitespace().next() {
+                            if let Ok(ip) = tok.parse::<IpAddr>() {
+                                let canon = Self::canonicalize_ip(ip);
+                                self.trusted_resolvers.insert(canon);
+                                self.protected_ips.insert(canon);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn protect_ip(&mut self, raw: &str) {
+        let trimmed = raw.trim().trim_start_matches('[').trim_end_matches(']');
+        if let Ok(ip) = trimmed.parse::<IpAddr>() {
+            self.protected_ips.insert(Self::canonicalize_ip(ip));
+        }
+    }
+
+    pub fn reload(&mut self, pin_deny: Vec<String>, pin_allow: Vec<String>, enforce: bool) {
+        self.pin_deny = pin_deny;
+        self.pin_allow = pin_allow;
+        self.enforce = enforce;
+        self.generation = self.generation.wrapping_add(1).max(1);
+    }
+
+    fn is_protected_or_local(ip: IpAddr, protected: &HashSet<IpAddr>) -> bool {
+        let canon = Self::canonicalize_ip(ip);
+        if protected.contains(&canon) {
+            return true;
+        }
+        match canon {
+            IpAddr::V4(v4) => {
+                v4.is_loopback() || v4.is_unspecified() || v4.is_multicast() || v4.is_link_local()
+            }
+            IpAddr::V6(v6) => {
+                v6.is_loopback()
+                    || v6.is_unspecified()
+                    || v6.is_multicast()
+                    || ((v6.segments()[0] & 0xffc0) == 0xfe80)
+            }
+        }
+    }
+
+    /// Evaluate resolved DNS answers against FQDN pin rules, scoped strictly to
+    /// the requesting `cgroup_id` and verified resolver `src_ip` (H-1).
+    pub fn apply_dns_answers_scoped(
+        &mut self,
+        src_ip: IpAddr,
+        cgroup_id: u64,
+        answers: &DnsAnswerSet,
+        now_ns: u64,
+        mut maps: Option<(&mut dyn EgressLpmV4Map, &mut dyn EgressLpmV6Map)>,
+    ) -> Option<DnsPinOutcome> {
+        if !answers.is_response
+            || answers.rcode != 0
+            || answers.answers.is_empty()
+            || self.pin_deny.is_empty()
+            || cgroup_id == 0
+        {
+            return None;
+        }
+        let canon_src = Self::canonicalize_ip(src_ip);
+        if self.enforce && !self.trusted_resolvers.contains(&canon_src) {
+            log::warn!(
+                "wire_tap [dns_pin]: ignoring unverified DNS responder {canon_src} for {}",
+                answers.qname
+            );
+            return None;
+        }
+        if self
+            .pin_allow
+            .iter()
+            .any(|pat| domain_matches_pattern(&answers.qname, pat))
+        {
+            return None;
+        }
+        if !self
+            .pin_deny
+            .iter()
+            .any(|pat| domain_matches_pattern(&answers.qname, pat))
+        {
+            return None;
+        }
+
+        // Reap expired tracked pins in memory.
+        if now_ns > 0 {
+            self.active_pins.retain(|_, exp| *exp > now_ns);
+        }
+
+        let (existing_v4, existing_v6) = if let Some((ref map4, ref map6)) = maps {
+            (
+                map4.entries().unwrap_or_default(),
+                map6.entries().unwrap_or_default(),
+            )
+        } else {
+            (Default::default(), Default::default())
+        };
+
+        let mut pinned_ips = Vec::new();
+        let mut skipped_protected = 0usize;
+        let mut max_ttl_secs = 0u64;
+        let eff_now = now_ns.max(1);
+
+        for ans in &answers.answers {
+            if Self::is_protected_or_local(ans.ip, &self.protected_ips) {
+                skipped_protected += 1;
+                continue;
+            }
+            let pin_key = (cgroup_id, ans.ip);
+            if !self.active_pins.contains_key(&pin_key) && self.active_pins.len() >= MAX_PINNED_IPS
+            {
+                break;
+            }
+            let ttl_secs = u64::from(ans.ttl_secs).clamp(30, MAX_DNS_PIN_TTL_SECS);
+            let expires_ns = eff_now.saturating_add(ttl_secs.saturating_mul(1_000_000_000));
+            max_ttl_secs = max_ttl_secs.max(ttl_secs);
+
+            if self.enforce {
+                if let Some((ref mut map4, ref mut map6)) = maps {
+                    let cidr = match ans.ip {
+                        IpAddr::V4(v4) => format!("{v4}/32"),
+                        IpAddr::V6(v6) => format!("{v6}/128"),
+                    };
+                    if let Ok(compiled) = compile_cidr_key(&cidr, cgroup_id) {
+                        let preserves_static = match &compiled {
+                            CompiledLpmKey::V4(k) => existing_v4
+                                .get(k)
+                                .is_some_and(|r| r.deny == 0 || r.expires_ns == 0),
+                            CompiledLpmKey::V6(k) => existing_v6
+                                .get(k)
+                                .is_some_and(|r| r.deny == 0 || r.expires_ns == 0),
+                        };
+                        if preserves_static {
+                            skipped_protected += 1;
+                            continue;
+                        }
+                        let rule = LpmRule {
+                            deny: 1,
+                            generation: self.generation,
+                            expires_ns,
+                            port: 0,
+                            proto: 0,
+                            pkt_enforce: 1,
+                            _pad: 0,
+                        };
+                        let ok = match compiled {
+                            CompiledLpmKey::V4(k) => map4.insert(&k, &rule).is_ok(),
+                            CompiledLpmKey::V6(k) => map6.insert(&k, &rule).is_ok(),
+                        };
+                        if ok {
+                            self.active_pins.insert(pin_key, expires_ns);
+                            pinned_ips.push(ans.ip);
+                        }
+                    }
+                }
+            } else {
+                self.active_pins.insert(pin_key, expires_ns);
+                pinned_ips.push(ans.ip);
+            }
+        }
+
+        if pinned_ips.is_empty() && skipped_protected == 0 {
+            return None;
+        }
+        let enforced = self.enforce && !pinned_ips.is_empty();
+        Some(DnsPinOutcome {
+            domain: answers.qname.clone(),
+            pinned_ips,
+            skipped_protected,
+            enforced,
+            ttl_secs: max_ttl_secs,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::egress::{LpmV4KeySpec, LpmV6KeySpec};
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn wire_meta_decode_round_trip_and_fuzz_no_panic() {
+        let mut raw = vec![0u8; WIRE_META_RECORD_BYTES];
+        raw[0..8].copy_from_slice(&0x1122_3344_5566_7788u64.to_le_bytes());
+        raw[8..16].copy_from_slice(&999u64.to_le_bytes());
+        raw[16..24].copy_from_slice(&123_456_789u64.to_le_bytes());
+        raw[24..28].copy_from_slice(&4242u32.to_le_bytes());
+        raw[28..32].copy_from_slice(&33u32.to_le_bytes());
+        raw[32..34].copy_from_slice(&(libc::AF_INET as u16).to_le_bytes());
+        raw[34] = libc::IPPROTO_UDP as u8;
+        raw[35] = WireProtoHint::DnsIngress as u8;
+        raw[36..38].copy_from_slice(&53u16.to_be_bytes());
+        raw[38..40].copy_from_slice(&51234u16.to_be_bytes());
+        raw[40..44].copy_from_slice(&[1, 1, 1, 1]);
+        raw[56..58].copy_from_slice(&12u16.to_le_bytes());
+
+        let rec = WireMetaRecord::decode(&raw).expect("valid wire frame must decode");
+        assert_eq!(rec.socket_cookie, 0x1122_3344_5566_7788);
+        assert_eq!(rec.pid, 4242);
+        assert_eq!(rec.sport, 53);
+        assert_eq!(rec.peer_ip, IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1)));
+        assert_eq!(rec.payload.len(), 12);
+
+        // Property fuzz over 4096 malformed/random byte frames: zero panics.
+        for i in 0..4096u64 {
+            let mut a = crate::arb::Arb::new(0xDEAD_BEEF + i);
+            let b = a.bytes_below(WIRE_META_RECORD_BYTES + 32);
+            let _ = WireMetaRecord::decode(&b);
+            let _ = parse_dns_answers(&b, libc::IPPROTO_UDP as u8);
+            let _ = parse_quic_initial(&b);
+        }
+    }
+
+    #[test]
+    fn dns_answer_parser_rejects_cyclic_compression_and_extracts_ttl_ips() {
+        // Cyclic compression pointer at offset 12 -> points back to 12.
+        let mut cyclic = vec![0x12, 0x34, 0x81, 0x80, 0, 1, 0, 0, 0, 0, 0, 0];
+        cyclic.extend_from_slice(&[0xC0, 0x0C, 0, 1, 0, 1]);
+        assert!(parse_dns_answers(&cyclic, 17).is_none());
+
+        // Valid DNS response for bad.c2.example -> A 203.0.113.55 (TTL=120)
+        let mut pkt = vec![0xAB, 0xCD, 0x81, 0x80, 0, 1, 0, 1, 0, 0, 0, 0];
+        pkt.extend_from_slice(b"\x03bad\x02c2\x07example\x00");
+        pkt.extend_from_slice(&[0, 1, 0, 1]); // QTYPE=A, QCLASS=IN
+        pkt.extend_from_slice(&[0xC0, 0x0C]); // Name ptr -> offset 12
+        pkt.extend_from_slice(&[0, 1, 0, 1]); // TYPE=A, CLASS=IN
+        pkt.extend_from_slice(&120u32.to_be_bytes()); // TTL=120
+        pkt.extend_from_slice(&4u16.to_be_bytes()); // RDLEN=4
+        pkt.extend_from_slice(&[203, 0, 113, 55]);
+
+        let parsed = parse_dns_answers(&pkt, 17).expect("valid DNS response must parse");
+        assert_eq!(parsed.qname, "bad.c2.example");
+        assert_eq!(parsed.answers.len(), 1);
+        assert_eq!(parsed.answers[0].ttl_secs, 120);
+        assert_eq!(
+            parsed.answers[0].ip,
+            IpAddr::V4(Ipv4Addr::new(203, 0, 113, 55))
+        );
+    }
+
+    #[derive(Default)]
+    struct MockLpm4(BTreeMap<LpmV4KeySpec, LpmRule>);
+    impl EgressLpmV4Map for MockLpm4 {
+        fn entries(&self) -> anyhow::Result<BTreeMap<LpmV4KeySpec, LpmRule>> {
+            Ok(self.0.clone())
+        }
+        fn insert(&mut self, key: &LpmV4KeySpec, value: &LpmRule) -> anyhow::Result<()> {
+            self.0.insert(*key, *value);
+            Ok(())
+        }
+        fn remove(&mut self, key: &LpmV4KeySpec) -> anyhow::Result<()> {
+            self.0.remove(key);
+            Ok(())
+        }
+    }
+
+    #[derive(Default)]
+    struct MockLpm6(BTreeMap<LpmV6KeySpec, LpmRule>);
+    impl EgressLpmV6Map for MockLpm6 {
+        fn entries(&self) -> anyhow::Result<BTreeMap<LpmV6KeySpec, LpmRule>> {
+            Ok(self.0.clone())
+        }
+        fn insert(&mut self, key: &LpmV6KeySpec, value: &LpmRule) -> anyhow::Result<()> {
+            self.0.insert(*key, *value);
+            Ok(())
+        }
+        fn remove(&mut self, key: &LpmV6KeySpec) -> anyhow::Result<()> {
+            self.0.remove(key);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn dns_pinned_engine_installs_lpm_ttl_and_blocks_poisoning() {
+        let mut engine = DnsPinnedPolicyEngine::new(
+            vec!["*.c2.example".into()],
+            vec!["safe.c2.example".into()],
+            true,
+        );
+        engine.protect_ip("198.51.100.10");
+        engine.load_trusted_resolvers(&["9.9.9.9".into()]);
+
+        let mut m4 = MockLpm4::default();
+        let mut m6 = MockLpm6::default();
+        let trusted_resolver: IpAddr = "9.9.9.9".parse().unwrap();
+        let spoofed_resolver: IpAddr = "192.0.2.66".parse().unwrap();
+
+        let answers = DnsAnswerSet {
+            txid: 0xABCD,
+            qname: "dropper.c2.example".into(),
+            rcode: 0,
+            is_response: true,
+            answers: vec![
+                DnsResolvedIp {
+                    ip: IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)),
+                    ttl_secs: 60,
+                },
+                DnsResolvedIp {
+                    ip: IpAddr::V4(Ipv4Addr::new(198, 51, 100, 10)),
+                    ttl_secs: 60,
+                },
+                DnsResolvedIp {
+                    ip: IpAddr::V4(Ipv4Addr::new(203, 0, 113, 99)),
+                    ttl_secs: 86_400, // must clamp down to 600s max!
+                },
+            ],
+        };
+
+        // Untrusted resolver must be refused (H-1).
+        assert!(engine
+            .apply_dns_answers_scoped(
+                spoofed_resolver,
+                42,
+                &answers,
+                1_000_000_000,
+                Some((&mut m4, &mut m6)),
+            )
+            .is_none());
+
+        // Host-wide cgroup_id=0 must be refused (H-1).
+        assert!(engine
+            .apply_dns_answers_scoped(
+                trusted_resolver,
+                0,
+                &answers,
+                1_000_000_000,
+                Some((&mut m4, &mut m6)),
+            )
+            .is_none());
+
+        // Explicit static allow (deny=0) in target cgroup must not be overwritten.
+        let allow_k = compile_cidr_key("203.0.113.100/32", 42).unwrap();
+        if let CompiledLpmKey::V4(k) = allow_k {
+            m4.0.insert(
+                k,
+                LpmRule {
+                    deny: 0,
+                    generation: 1,
+                    expires_ns: 0,
+                    port: 0,
+                    proto: 0,
+                    pkt_enforce: 0,
+                    _pad: 0,
+                },
+            );
+        }
+
+        let out = engine
+            .apply_dns_answers_scoped(
+                trusted_resolver,
+                42,
+                &answers,
+                1_000_000_000,
+                Some((&mut m4, &mut m6)),
+            )
+            .expect("denylisted FQDN from trusted resolver must pin cgroup-scoped IP");
+        assert!(out.enforced);
+        assert_eq!(out.skipped_protected, 2);
+        assert_eq!(out.ttl_secs, 600);
+        assert_eq!(
+            out.pinned_ips,
+            vec![IpAddr::V4(Ipv4Addr::new(203, 0, 113, 99))]
+        );
+        let pinned_key = compile_cidr_key("203.0.113.99/32", 42).unwrap();
+        let CompiledLpmKey::V4(k4) = pinned_key else {
+            panic!("expected v4");
+        };
+        let rule =
+            m4.0.get(&k4)
+                .expect("pinned entry must be scoped to cgroup 42");
+        assert_eq!(rule.expires_ns, 601_000_000_000);
+        assert_eq!(rule.pkt_enforce, 1);
+
+        // Allow exception must exempt matching subdomain cleanly.
+        let safe = DnsAnswerSet {
+            qname: "safe.c2.example".into(),
+            ..answers
+        };
+        assert!(engine
+            .apply_dns_answers_scoped(
+                trusted_resolver,
+                42,
+                &safe,
+                2_000_000_000,
+                Some((&mut m4, &mut m6)),
+            )
+            .is_none());
+    }
+}

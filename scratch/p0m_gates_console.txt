@@ -1,0 +1,47 @@
+MUTATED line 1042: 'e.actor_pid == 1' -> 'e.actor_pid == 2'
+init_pid           red-ok test result: FAILED. 486 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 5.99s |  detect::tests::the_service_manager_tearing_down_its_unit_is_not_a_takedown
+MUTATED line 979: 'libc::SIGKILL | libc::SIGTERM | libc::SIGSTOP | libc::SIGQUIT | libc::SIGABRT' -> 'libc::SIGKILL | libc::SIGTERM | libc::SIGQUIT | libc::SIGABRT'
+kill_arming        red-ok test result: FAILED. 485 passed; 2 failed; 1 ignored; 0 measured; 0 filtered out; finished in 5.63s |  detect::tests::a_number_the_kernel_would_not_act_on_is_recorded_at_info, detect::tests::the_responders_arm_list_is_exactly_the_five_numbers_it_has_always_been
+MUTATED line 407: 'libc::SIGCHLD | libc::SIGCONT | libc::SIGURG | libc::SIGWINCH' -> 'libc::SIGCHLD | libc::SIGCONT | libc::SIGURG'
+effect_inert       red-ok test result: FAILED. 485 passed; 2 failed; 1 ignored; 0 measured; 0 filtered out; finished in 6.28s |  detect::tests::a_number_the_kernel_would_not_act_on_is_recorded_at_info, detect::tests::only_the_freeze_and_resume_numbers_are_inert
+MUTATED line 402: 'libc::SIGSTOP | libc::SIGTSTP | libc::SIGTTIN | libc::SIGTTOU' -> 'libc::SIGTSTP | libc::SIGTTIN | libc::SIGTTOU'
+effect_freeze      red-ok test result: FAILED. 484 passed; 3 failed; 1 ignored; 0 measured; 0 filtered out; finished in 7.92s |  detect::tests::a_number_the_kernel_would_not_act_on_is_recorded_at_info, detect::tests::only_the_freeze_and_resume_numbers_are_inert, detect::tests::the_service_manager_tearing_down_its_unit_is_not_a_takedown
+MUTATED line 1053: '} else if effect.stops_the_target() {' -> '} else if true {'
+sev_effect         red-ok test result: FAILED. 486 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 4.26s |  detect::tests::a_number_the_kernel_would_not_act_on_is_recorded_at_info
+MUTATED line 1128: '} else if effect.stops_the_target() {' -> '} else if false {'
+summary_effect     red-ok test result: FAILED. 484 passed; 3 failed; 1 ignored; 0 measured; 0 filtered out; finished in 3.99s |  detect::tests::a_class_whose_actor_may_name_no_sender_never_gets_the_self_termination_pass, detect::tests::the_delivery_class_names_the_call_without_softening_an_outside_attack, detect::tests::the_reload_pass_applies_only_to_the_target_whose_handlers_we_can_state
+MUTATED line 1090: 'if effect.stops_the_target() {' -> 'if true {'
+reason_effect      red-ok test result: FAILED. 486 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 6.39s |  detect::tests::a_number_the_kernel_would_not_act_on_is_recorded_at_info
+MUTATED line 1035: 'sig as i32 == libc::SIGHUP' -> 'sig as i32 == libc::SIGINT'
+own_reload_sig     red-ok test result: FAILED. 486 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 3.85s |  detect::tests::the_reload_pass_applies_only_to_the_target_whose_handlers_we_can_state
+MUTATED line 1035: 'e.target_pid == self.self_pid' -> 'e.target_pid == self.self_pid + 1'
+own_reload_pid     red-ok test result: FAILED. 484 passed; 3 failed; 1 ignored; 0 measured; 0 filtered out; finished in 4.55s |  detect::tests::the_reload_pass_applies_only_to_the_target_whose_handlers_we_can_state, explain::tests::a_delivery_label_from_a_journal_line_is_re_enterable_and_a_wrong_one_is_refused_by_name, explain::tests::the_signal_probe_reports_the_self_directed_downgrade_as_an_event_change_not_a_knob
+MUTATED line 1028: 'e.actor_pid == e.target_pid &&' -> 'e.actor_pid == e.target_pid + 1 &&'
+self_directed      red-ok test result: FAILED. 484 passed; 3 failed; 1 ignored; 0 measured; 0 filtered out; finished in 3.87s |  detect::tests::a_class_whose_actor_may_name_no_sender_never_gets_the_self_termination_pass, detect::tests::a_process_that_aimed_a_lethal_signal_at_itself_is_not_an_attack, detect::tests::the_reload_pass_applies_only_to_the_target_whose_handlers_we_can_state
+MUTATED line 1028: '&& delivery.actor_names_the_sender();' -> '&& true;'
+sender_class       red-ok test result: FAILED. 486 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 4.76s |  detect::tests::a_class_whose_actor_may_name_no_sender_never_gets_the_self_termination_pass
+MUTATED line 435: 'identity NOT verified' -> 'identity VERIFIED'
+identity_note      red-ok test result: FAILED. 486 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 4.34s |  detect::tests::a_borrowed_service_name_gets_no_demotion_without_the_number
+MUTATED line 1171: 'wants_kill: !self_directed' -> 'wants_kill: true'
+wk_self            red-ok test result: FAILED. 485 passed; 2 failed; 1 ignored; 0 measured; 0 filtered out; finished in 4.17s |  detect::tests::a_class_whose_actor_may_name_no_sender_never_gets_the_self_termination_pass, detect::tests::a_process_that_aimed_a_lethal_signal_at_itself_is_not_an_attack
+MUTATED line 1172: '&& !own_reload' -> '&& true'
+wk_reload          GREEN-BAD test result: ok. 487 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 8.35s | none-named
+MUTATED line 1173: '&& !init_controlled' -> '&& true'
+wk_init            red-ok test result: FAILED. 486 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 7.27s |  detect::tests::the_service_manager_tearing_down_its_unit_is_not_a_takedown
+MUTATED line 1279: 'let severity = if is_attach {' -> 'let severity = if false {'
+attach_severity    red-ok test result: FAILED. 485 passed; 2 failed; 1 ignored; 0 measured; 0 filtered out; finished in 7.91s |  detect::tests::a_ptrace_attach_on_the_protected_pid_is_high, detect::tests::an_attach_from_a_verified_reader_is_high_and_never_called_observation
+MUTATED line 1243: 'let (reason, note) = if is_attach {' -> 'let (reason, note) = if false {'
+attach_reason      red-ok test result: FAILED. 486 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 6.31s |  detect::tests::an_attach_from_a_verified_reader_is_high_and_never_called_observation
+MUTATED line 1239: 'proc.exe.is_some()' -> 'true'
+rv_exe             red-ok test result: FAILED. 486 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 5.98s |  detect::tests::an_unreadable_reader_identity_is_not_evidence_of_good_behaviour
+MUTATED line 1240: 'proc.cgroup.is_some()' -> 'true'
+rv_cgroup          red-ok test result: FAILED. 486 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 6.05s |  detect::tests::an_unreadable_reader_identity_is_not_evidence_of_good_behaviour
+MUTATED line 1241: '!self.cfg.app.cgroup_contains.is_empty()' -> 'true'
+rv_needles         red-ok test result: FAILED. 486 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 5.18s |  detect::tests::an_unconfigured_app_cgroup_demotes_no_reader
+MUTATED line 1242: '!self.actor_in_app_cgroup(&proc)' -> 'true'
+rv_inapp           red-ok test result: FAILED. 486 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 6.32s |  detect::tests::a_reader_inside_the_application_cgroup_is_the_app_poking_a_neighbour
+MUTATED line 1278: 'reader_verified && !is_attach' -> 'reader_verified'
+routine_attach     red-ok test result: FAILED. 486 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 6.66s |  detect::tests::an_attach_from_a_verified_reader_is_high_and_never_called_observation
+MUTATED line 1254: '} else if proc.exe.is_none() || proc.cgroup.is_none() {' -> '} else if false {'
+unverified_branch  red-ok test result: FAILED. 486 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 5.42s |  detect::tests::an_unreadable_reader_identity_is_not_evidence_of_good_behaviour
+restored: test result: ok. 487 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 5.51s

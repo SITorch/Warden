@@ -1211,10 +1211,23 @@ pub struct DpiUnixSocketTap {
 
 impl DpiUnixSocketTap {
     /// Safely bind a non-blocking, owner-only (`0600`) Unix datagram socket.
-    /// Refuses relative paths, `..` traversal, symlinked parents, and never
-    /// unlinks an existing regular file, directory, or symlink.
+    /// Refuses relative paths, `..` traversal, symlinked/unowned/group-or-world-writable
+    /// parents, and applies `umask(0o077)` around `bind()` to eliminate pre-chmod races (M-4).
     pub fn bind(path: &std::path::Path) -> std::io::Result<Self> {
-        use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+        use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
+        static UMASK_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+        struct UmaskGuard {
+            prev: libc::mode_t,
+        }
+        impl Drop for UmaskGuard {
+            fn drop(&mut self) {
+                // SAFETY: restoring process umask saved immediately before `bind()`.
+                unsafe {
+                    libc::umask(self.prev);
+                }
+            }
+        }
 
         if !path.is_absolute()
             || path
@@ -1234,6 +1247,21 @@ impl DpiUnixSocketTap {
                     "dpi socket parent must be a real non-symlink directory",
                 ));
             }
+            // SAFETY: `geteuid()` has no memory invariants.
+            let my_uid = unsafe { libc::geteuid() };
+            let owner_uid = pmeta.uid();
+            if owner_uid != 0 && owner_uid != my_uid {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "dpi socket parent directory is not owned by root or current user",
+                ));
+            }
+            if (pmeta.mode() & 0o022) != 0 {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "dpi socket parent directory must not be group- or world-writable",
+                ));
+            }
         }
         if let Ok(meta) = std::fs::symlink_metadata(path) {
             if !meta.file_type().is_socket() {
@@ -1244,7 +1272,15 @@ impl DpiUnixSocketTap {
             }
             std::fs::remove_file(path)?;
         }
-        let sock = std::os::unix::net::UnixDatagram::bind(path)?;
+        let sock = {
+            let _guard = UMASK_LOCK
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            // SAFETY: setting restrictive `0o077` umask while holding UMASK_LOCK.
+            let prev = unsafe { libc::umask(0o077) };
+            let _restore = UmaskGuard { prev };
+            std::os::unix::net::UnixDatagram::bind(path)?
+        };
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
         sock.set_nonblocking(true)?;
         Ok(Self {
@@ -1497,6 +1533,11 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("warden-dpi-tap-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
+
+        // 0. Refuses group/world-writable parent directories (M-4)
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o777)).expect("chmod 0777");
+        assert!(DpiUnixSocketTap::bind(&dir.join("unsafe.sock")).is_err());
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).expect("chmod 0700");
 
         // 1. Refuses to unlink an existing regular file
         let reg = dir.join("not_a_socket");

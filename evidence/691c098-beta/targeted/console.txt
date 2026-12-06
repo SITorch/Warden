@@ -1,0 +1,46 @@
+commit=691c098
+base=/root/warden-targeted-691c098-QtqXPD out=/home/debian/warden-qual/enforcement/targeted-691c098-warden-targeted-691c098-QtqXPD service_stopped=OK
+binary_sha=3d28a64795e8c5393f996ea4d3b7105835eceaadd71a41d2223a7b7fd93dedb3
+binary_version=warden 0.1.0 — eBPF object 1272024 bytes (fnv-1a 6610d0bf5a612d93)
+check_exit=0
+warden: config OK (mode=Observe)
+warden: WARNING: [network_rules].app_egress_only and [listen_rules].app_listen_only judge only the app cgroup and `[app].cgroup_contains` is empty, so every CONNECT/LISTEN record is dropped after being read. Name the app cgroup, or set the flag to false to police the whole host.
+agent_pid=34561
+  [2026-12-02T16:04:58.679Z INFO  warden] warden starting: mode=Observe, protect_self=false, bridge=false, heartbeat=false
+  [2026-12-02T16:04:59.036Z INFO  warden] BPF-LSM enforcing programs attached (file_open, file_permission, mmap_file, inode_unlink, inode_rename, inode_setattr)
+=== counters before storm (kinds 1=exec 17=fork 18=exit 19=mprotect) ===
+ringbuf_events[1]=14
+ringbuf_events[17]=15
+ringbuf_events[18]=13
+ringbuf_events[19]=1
+ringbuf_drops[1]=0
+ringbuf_drops[17]=0
+ringbuf_drops[18]=0
+ringbuf_drops[19]=0
+=== fork/exec/exit storm ===
+=== counters after storm ===
+ringbuf_events[1]=822
+ringbuf_events[17]=766
+ringbuf_events[18]=765
+ringbuf_events[19]=1
+ringbuf_drops[1]=0
+ringbuf_drops[17]=0
+ringbuf_drops[18]=0
+ringbuf_drops[19]=0
+process_creation_findings=4
+  [2026-12-02T16:05:03.140Z WARN  warden] [event_id=pending] high endpoint:process_creation action=observed pid=1105
+  [2026-12-02T16:05:04.942Z WARN  warden] [event_id=pending] medium endpoint:process_creation action=observed pid=34593
+  [2026-12-02T16:05:04.968Z WARN  warden] [event_id=pending] medium endpoint:process_creation action=observed pid=34601
+  [2026-12-02T16:05:05.025Z WARN  warden] [event_id=pending] medium endpoint:process_creation action=observed pid=34620
+fork_exit_storm_alive=PASS
+ring_line=[2026-12-02T16:05:09.689Z DEBUG warden] ringbuf: clean — 2344 received, 0 dropped in the last 10s (0 dropped since start; 2344 record(s) submitted by the kernel since start))
+ring_drops_zero=PASS
+attach_or_verifier_error_lines=0
+lifecycle_programs_live=3
+RESULT targeted DONE
+=== restore ===
+restored_service_active=active
+restored_service_pid=35373
+installed_sha256=3d28a64795e8c5393f996ea4d3b7105835eceaadd71a41d2223a7b7fd93dedb3
+config_sha256=a1a4ed5558beaf7a3d8f5392b4400e7aebd86f677cc95a3c20a670ffbfe8eec8
+PUBLISHED=/home/debian/warden-qual/enforcement/targeted-691c098-warden-targeted-691c098-QtqXPD

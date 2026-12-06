@@ -486,12 +486,11 @@ fn the_volume_sensor_adds_programs_without_touching_the_record_abi() {
     );
     assert_eq!(
         obj.programs.len(),
-        42,
-        "the program count includes the original observation/volume set, Phase 7's four \
-         optional cgroup egress hooks, the two IPv6 datagram volume hooks, the fork/exit \
-         lifecycle hooks, the mprotect kprobe, and the security_mmap_file kprobe; a different \
-         count means a program was lost or added without the loader and the runbook changing \
-         with it"
+        47,
+        "the program count includes all 47 documented sensors, volume counters, \
+         7 BPF-LSM file guards, egress cgroup/cgroup_skb hooks, and optional xdp; \
+         a different count means a program was lost or added without updating \
+         the loader and capability matrix"
     );
 }
 

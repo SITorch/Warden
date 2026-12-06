@@ -62,7 +62,7 @@ fn section_names(elf: &[u8]) -> Vec<String> {
         let start = str_off + name_off;
         let end = elf[start..].iter().position(|&c| c == 0).expect("NUL") + start;
         let name = String::from_utf8_lossy(&elf[start..end]).into_owned();
-        if name.contains('/') && !name.starts_with('.') {
+        if name == "xdp" || (name.contains('/') && !name.starts_with('.')) {
             out.push(name);
         }
     }
@@ -92,6 +92,9 @@ fn the_documented_network_programs_are_the_ones_that_ship() {
         "cgroup/connect6",
         "cgroup/sendmsg4",
         "cgroup/sendmsg6",
+        "cgroup_skb/egress",
+        "cgroup_skb/ingress",
+        "xdp",
     ] {
         assert!(
             sections.iter().any(|s| s == expected),
@@ -117,10 +120,25 @@ fn only_the_documented_cgroup_egress_hooks_ship_and_they_are_gated() {
     // capability and must fail this contract before it can be described as safe.
     for token in [
         "CFG_EGRESS_ARM = 13",
+        "CFG_EGRESS_PKT_ARM",
+        "CFG_WIRE_TAP_EMIT",
+        "CFG_XDP_MODE",
+        "CFG_XDP_SYNPROXY_ARM",
         "egress_policy SEC",
+        "egress_lpm_v4 SEC",
+        "egress_lpm_v6 SEC",
+        "sock_proc_map SEC",
+        "wire_meta_ring SEC",
         "egress_stats SEC",
+        "xdp_allow_v4 SEC",
+        "xdp_shun_v4 SEC",
+        "xdp_rl_v4 SEC",
+        "xdp_stats SEC",
         "SEC(\"cgroup/connect4\")",
         "SEC(\"cgroup/sendmsg6\")",
+        "SEC(\"cgroup_skb/egress\")",
+        "SEC(\"cgroup_skb/ingress\")",
+        "SEC(\"xdp\")",
     ] {
         assert!(
             BPF_H.contains(token) || BPF_C.contains(token),
@@ -147,7 +165,7 @@ fn no_packet_level_hook_sneaks_in() {
     // cgroup/sock_addr sees the *intended destination* of connect/sendmsg before
     // a route is chosen; it is not a packet-level filter. These families remain
     // unsupported, exactly as the coverage matrix says.
-    for forbidden in ["xdp", "sockops", "lsm/socket", "lsm/sendmsg"] {
+    for forbidden in ["sockops", "lsm/socket", "lsm/sendmsg"] {
         let hits: Vec<&String> = sections
             .iter()
             .filter(|s| s.to_ascii_lowercase().contains(forbidden))

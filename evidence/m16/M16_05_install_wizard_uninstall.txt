@@ -1,0 +1,2 @@
+warden-install: uninstall: removed WARDEN binary, unit and docs; policy under /tmp/opencode/m16-install/etc/warden was kept
+warden-install: uninstall: run 'systemctl daemon-reload' if the removed unit was registered

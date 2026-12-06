@@ -1,0 +1,919 @@
+warning: unused config key `net.timeout` in `/home/anonymous/.cargo/config.toml`
+Diff in /home/anonymous/Desktop/Project/Warden/src/config.rs:2313:
+                 "schema_version = {} is not supported by this build (supports {}); \
+                  run `warden --config-migrate --target-version {}` after backing up the file, \
+                  or restore a known-good version",
+[31m-                self.schema_version, CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION
+(B[m[32m+                self.schema_version,
+(B[m[32m+                CURRENT_SCHEMA_VERSION,
+(B[m[32m+                CURRENT_SCHEMA_VERSION
+(B[m             );
+         }
+         // Phase 9: these numbers are a promise about the shipped unit, not a
+Diff in /home/anonymous/Desktop/Project/Warden/src/config_engine.rs:24:
+ use anyhow::{anyhow, bail, Context};
+ use serde::{Deserialize, Serialize};
+ 
+[31m-use crate::config::{
+(B[m[31m-    unread_keys, Config, Mode, CURRENT_SCHEMA_VERSION, LEGACY_SCHEMA_VERSION,
+(B[m[31m-};
+(B[m[32m+use crate::config::{unread_keys, Config, Mode, CURRENT_SCHEMA_VERSION, LEGACY_SCHEMA_VERSION};
+(B[m 
+ /// Profile names accepted by `--profile`. `Custom` is not generated from a
+ /// template: it validates an existing file and leaves its policy untouched.
+Diff in /home/anonymous/Desktop/Project/Warden/src/config_engine.rs:257:
+ impl HostCapabilities {
+     pub fn detect() -> Self {
+         let mut capabilities = Vec::new();
+[31m-        let kernel_release = read_first_line("/proc/sys/kernel/osrelease")
+(B[m[31m-            .unwrap_or_else(|_| "UNKNOWN".to_string());
+(B[m[32m+        let kernel_release =
+(B[m[32m+            read_first_line("/proc/sys/kernel/osrelease").unwrap_or_else(|_| "UNKNOWN".to_string());
+(B[m         let architecture = std::env::consts::ARCH.to_string();
+ 
+         let btf_path = crate::btf_compat::BTF_PATH;
+Diff in /home/anonymous/Desktop/Project/Warden/src/config_engine.rs:283:
+             required_for: "CO-RE relocation and raw prototype preflight".into(),
+         });
+ 
+[31m-        let (cgroup_state, cgroup_detail) = match fs::File::open("/sys/fs/cgroup/cgroup.controllers")
+(B[m[31m-        {
+(B[m[31m-            Ok(_) => (
+(B[m[31m-                CapabilityState::Verified,
+(B[m[31m-                "/sys/fs/cgroup/cgroup.controllers is readable".into(),
+(B[m[31m-            ),
+(B[m[31m-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (
+(B[m[31m-                CapabilityState::Unavailable,
+(B[m[31m-                "no cgroup v2 controllers file at the standard mount".into(),
+(B[m[31m-            ),
+(B[m[31m-            Err(e) => (
+(B[m[31m-                CapabilityState::Unknown,
+(B[m[31m-                format!("cgroup v2 controllers file could not be read: {e}"),
+(B[m[31m-            ),
+(B[m[31m-        };
+(B[m[32m+        let (cgroup_state, cgroup_detail) =
+(B[m[32m+            match fs::File::open("/sys/fs/cgroup/cgroup.controllers") {
+(B[m[32m+                Ok(_) => (
+(B[m[32m+                    CapabilityState::Verified,
+(B[m[32m+                    "/sys/fs/cgroup/cgroup.controllers is readable".into(),
+(B[m[32m+                ),
+(B[m[32m+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => (
+(B[m[32m+                    CapabilityState::Unavailable,
+(B[m[32m+                    "no cgroup v2 controllers file at the standard mount".into(),
+(B[m[32m+                ),
+(B[m[32m+                Err(e) => (
+(B[m[32m+                    CapabilityState::Unknown,
+(B[m[32m+                    format!("cgroup v2 controllers file could not be read: {e}"),
+(B[m[32m+                ),
+(B[m[32m+            };
+(B[m         capabilities.push(Capability {
+             name: "cgroup_v2".into(),
+             state: cgroup_state,
+Diff in /home/anonymous/Desktop/Project/Warden/src/config_engine.rs:306:
+         });
+ 
+         let (bpffs_state, bpffs_detail) = match fs::read_to_string("/proc/mounts") {
+[31m-            Ok(mounts) if mounts.lines().any(|l| {
+(B[m[31m-                let f: Vec<&str> = l.split_whitespace().collect();
+(B[m[31m-                f.len() > 2 && f[1] == "/sys/fs/bpf" && f[2] == "bpf"
+(B[m[31m-            }) =>
+(B[m[32m+            Ok(mounts)
+(B[m[32m+                if mounts.lines().any(|l| {
+(B[m[32m+                    let f: Vec<&str> = l.split_whitespace().collect();
+(B[m[32m+                    f.len() > 2 && f[1] == "/sys/fs/bpf" && f[2] == "bpf"
+(B[m[32m+                }) =>
+(B[m             {
+                 (
+                     CapabilityState::Verified,
+Diff in /home/anonymous/Desktop/Project/Warden/src/config_engine.rs:333:
+         });
+ 
+         let (lsm_state, lsm_detail) = match fs::read_to_string("/sys/kernel/security/lsm") {
+[31m-            Ok(list) if list.split(|c: char| c == ',' || c.is_whitespace()).any(|x| x == "bpf") => {
+(B[m[32m+            Ok(list)
+(B[m[32m+                if list
+(B[m[32m+                    .split(|c: char| c == ',' || c.is_whitespace())
+(B[m[32m+                    .any(|x| x == "bpf") =>
+(B[m[32m+            {
+(B[m                 (
+                     CapabilityState::Verified,
+                     format!("active LSM list contains bpf: {}", list.trim()),
+Diff in /home/anonymous/Desktop/Project/Warden/src/config_engine.rs:626:
+         notes.push("SENTINEL bridge not configured: findings go to the journal only".into());
+     }
+ 
+[31m-    cfg.validate().map_err(|e| anyhow!("generated profile is invalid: {e}"))?;
+(B[m[32m+    cfg.validate()
+(B[m[32m+        .map_err(|e| anyhow!("generated profile is invalid: {e}"))?;
+(B[m     let toml = toml::to_string_pretty(&cfg).context("serializing generated config")?;
+     // A generated document must be re-readable through the exact load path the
+     // daemon uses. This is a self-check of the engine, not a runtime claim.
+Diff in /home/anonymous/Desktop/Project/Warden/src/config_engine.rs:712:
+                             severity: DiagnosticSeverity::Error,
+                             field: "TOML syntax".into(),
+                             problem: e.to_string(),
+[31m-                            security_consequence: "the daemon cannot load policy and will not start".into(),
+(B[m[31m-                            suggested_correction: "fix the reported line and rerun --config-validate".into(),
+(B[m[32m+                            security_consequence:
+(B[m[32m+                                "the daemon cannot load policy and will not start".into(),
+(B[m[32m+                            suggested_correction:
+(B[m[32m+                                "fix the reported line and rerun --config-validate".into(),
+(B[m                         });
+                         return ValidationReport {
+                             config_path: Some(p.display().to_string()),
+Diff in /home/anonymous/Desktop/Project/Warden/src/config_engine.rs:742:
+                 };
+             }
+         },
+[31m-        None => (Some(Config::safe_default()), Vec::new(), CURRENT_SCHEMA_VERSION, None),
+(B[m[32m+        None => (
+(B[m[32m+            Some(Config::safe_default()),
+(B[m[32m+            Vec::new(),
+(B[m[32m+            CURRENT_SCHEMA_VERSION,
+(B[m[32m+            None,
+(B[m[32m+        ),
+(B[m     };
+     let cfg = cfg.expect("the no-path branch always produces a config");
+ 
+Diff in /home/anonymous/Desktop/Project/Warden/src/config_engine.rs:752:
+             field: "schema_version".into(),
+             problem: "no schema_version key (legacy version 0)".into(),
+             security_consequence: "migration and drift cannot anchor to an explicit version".into(),
+[31m-            suggested_correction: "back up the file, then run warden --config-migrate --target-version 1".into(),
+(B[m[32m+            suggested_correction:
+(B[m[32m+                "back up the file, then run warden --config-migrate --target-version 1".into(),
+(B[m         });
+     }
+     if let Err(e) = cfg.validate() {
+Diff in /home/anonymous/Desktop/Project/Warden/src/config_engine.rs:761:
+             field: "configuration".into(),
+             problem: e.to_string(),
+             security_consequence: "the daemon refuses this policy at startup/reload".into(),
+[31m-            suggested_correction: "correct the field named in the message and validate again".into(),
+(B[m[32m+            suggested_correction: "correct the field named in the message and validate again"
+(B[m[32m+                .into(),
+(B[m         });
+     }
+     let has_credentials = cfg.bridge.is_some() || cfg.heartbeat.is_some();
+Diff in /home/anonymous/Desktop/Project/Warden/src/config_engine.rs:783:
+                 severity: DiagnosticSeverity::Warning,
+                 field: "config file permissions".into(),
+                 problem: format!("mode {:04o} is world-readable", mode & 0o777),
+[31m-                security_consequence: "bridge credentials in this file may be readable by other local users".into(),
+(B[m[32m+                security_consequence:
+(B[m[32m+                    "bridge credentials in this file may be readable by other local users".into(),
+(B[m                 suggested_correction: "chmod 0640 the file".into(),
+             });
+         }
+Diff in /home/anonymous/Desktop/Project/Warden/src/config_engine.rs:797:
+             },
+             field: key.clone(),
+             problem: "this key is not read by this build".into(),
+[31m-            security_consequence: "Warden runs its default for that setting, not the written value".into(),
+(B[m[31m-            suggested_correction: "check the section header, spelling and this build's config reference".into(),
+(B[m[32m+            security_consequence: "Warden runs its default for that setting, not the written value"
+(B[m[32m+                .into(),
+(B[m[32m+            suggested_correction:
+(B[m[32m+                "check the section header, spelling and this build's config reference".into(),
+(B[m         });
+     }
+     if cfg.app.cgroup_contains.is_empty()
+Diff in /home/anonymous/Desktop/Project/Warden/src/config_engine.rs:807:
+         diagnostics.push(Diagnostic {
+             severity: DiagnosticSeverity::Warning,
+             field: "app.cgroup_contains".into(),
+[31m-            problem: "app cgroup matchers are empty while app-only egress/listen judgement is on".into(),
+(B[m[31m-            security_consequence: "CONNECT/LISTEN records are read then discarded; quiet logs are not clean logs".into(),
+(B[m[31m-            suggested_correction: "name the application cgroup, or explicitly set the app_only flags to false".into(),
+(B[m[32m+            problem: "app cgroup matchers are empty while app-only egress/listen judgement is on"
+(B[m[32m+                .into(),
+(B[m[32m+            security_consequence:
+(B[m[32m+                "CONNECT/LISTEN records are read then discarded; quiet logs are not clean logs"
+(B[m[32m+                    .into(),
+(B[m[32m+            suggested_correction:
+(B[m[32m+                "name the application cgroup, or explicitly set the app_only flags to false".into(),
+(B[m         });
+     }
+     if cfg.mode == Mode::Enforce
+Diff in /home/anonymous/Desktop/Project/Warden/src/config_engine.rs:845:
+                 "guarded-file denial is armed while bpf LSM is {}",
+                 caps.state("bpf_lsm").word()
+             ),
+[31m-            security_consequence: "the policy claims in-kernel denial that this host cannot establish".into(),
+(B[m[31m-            suggested_correction: "set enforce.arm=false until the active LSM list includes bpf".into(),
+(B[m[32m+            security_consequence:
+(B[m[32m+                "the policy claims in-kernel denial that this host cannot establish".into(),
+(B[m[32m+            suggested_correction: "set enforce.arm=false until the active LSM list includes bpf"
+(B[m[32m+                .into(),
+(B[m         });
+     }
+     if cfg.egress.enabled && caps.state("cgroup_v2") != CapabilityState::Verified {
+Diff in /home/anonymous/Desktop/Project/Warden/src/config_engine.rs:853:
+         diagnostics.push(Diagnostic {
+             severity: DiagnosticSeverity::Error,
+             field: "egress.enabled".into(),
+[31m-            problem: "cgroup egress programs are enabled on a host without verified cgroup v2".into(),
+(B[m[31m-            security_consequence: "attachment cannot succeed; a running agent may report a policy it cannot enforce".into(),
+(B[m[32m+            problem: "cgroup egress programs are enabled on a host without verified cgroup v2"
+(B[m[32m+                .into(),
+(B[m[32m+            security_consequence:
+(B[m[32m+                "attachment cannot succeed; a running agent may report a policy it cannot enforce"
+(B[m[32m+                    .into(),
+(B[m             suggested_correction: "use cgroup v2, or set egress.enabled=false".into(),
+         });
+     }
+Diff in /home/anonymous/Desktop/Project/Warden/src/config_engine.rs:952:
+     }
+ 
+     let mut risks = vec![
+[31m-        "the BPF ring is lossy by design; per-sensor drop counters are the evidence of pressure".into(),
+(B[m[32m+        "the BPF ring is lossy by design; per-sensor drop counters are the evidence of pressure"
+(B[m[32m+            .into(),
+(B[m         "C2 cadence similarity is suspicion, not proof of command and control".into(),
+     ];
+     if cfg.app.cgroup_contains.is_empty() {
+Diff in /home/anonymous/Desktop/Project/Warden/src/config_engine.rs:1019:
+             "target schema {target_version} is not supported; this build migrates to {CURRENT_SCHEMA_VERSION}"
+         );
+     }
+[31m-    let original = fs::read_to_string(path)
+(B[m[31m-        .with_context(|| format!("reading config {}", path.display()))?;
+(B[m[32m+    let original =
+(B[m[32m+        fs::read_to_string(path).with_context(|| format!("reading config {}", path.display()))?;
+(B[m     let from = declared_schema_version(&original)?;
+     if from != LEGACY_SCHEMA_VERSION && from != CURRENT_SCHEMA_VERSION {
+         bail!("refusing ambiguous migration from schema version {from}");
+Diff in /home/anonymous/Desktop/Project/Warden/src/config_engine.rs:1028:
+     // Validate before touching the file. The default makes legacy documents
+     // loadable, so this catches an unrelated unsafe edit before a backup is made.
+     let pre: Config = toml::from_str(&original).context("parsing config before migration")?;
+[31m-    pre.validate().map_err(|e| anyhow!("pre-migration validation failed: {e}"))?;
+(B[m[32m+    pre.validate()
+(B[m[32m+        .map_err(|e| anyhow!("pre-migration validation failed: {e}"))?;
+(B[m 
+     if from == CURRENT_SCHEMA_VERSION {
+         return Ok(MigrationReport {
+Diff in /home/anonymous/Desktop/Project/Warden/src/config_engine.rs:1068:
+         Err(e) => {
+             let _ = fs::copy(&backup, path);
+             let _ = fs::set_permissions(path, fs::Permissions::from_mode(mode));
+[31m-            Err(anyhow!("post-migration validation failed, original restored: {e}"))
+(B[m[32m+            Err(anyhow!(
+(B[m[32m+                "post-migration validation failed, original restored: {e}"
+(B[m[32m+            ))
+(B[m         }
+     }
+ }
+Diff in /home/anonymous/Desktop/Project/Warden/src/config_engine.rs:1118:
+         Err(e) => {
+             let _ = fs::copy(&safety, target);
+             let _ = fs::set_permissions(target, fs::Permissions::from_mode(current_mode));
+[31m-            Err(anyhow!("post-rollback validation failed, current file restored: {e}"))
+(B[m[32m+            Err(anyhow!(
+(B[m[32m+                "post-rollback validation failed, current file restored: {e}"
+(B[m[32m+            ))
+(B[m         }
+     }
+ }
+Diff in /home/anonymous/Desktop/Project/Warden/src/config_engine.rs:1147:
+     let capabilities: serde_json::Value = caps
+         .capabilities
+         .iter()
+[31m-        .map(|c| (c.name.clone(), serde_json::json!({"state": c.state.word(), "detail": c.detail})))
+(B[m[32m+        .map(|c| {
+(B[m[32m+            (
+(B[m[32m+                c.name.clone(),
+(B[m[32m+                serde_json::json!({"state": c.state.word(), "detail": c.detail}),
+(B[m[32m+            )
+(B[m[32m+        })
+(B[m         .collect::<serde_json::Map<_, _>>()
+         .into();
+     Ok(StateSnapshot {
+Diff in /home/anonymous/Desktop/Project/Warden/src/config_engine.rs:1246:
+         .map(|m| m.keys().cloned().collect())
+         .unwrap_or_default();
+     for name in names {
+[31m-        let before = baseline.capabilities.get(&name).and_then(|v| v.get("state"))
+(B[m[31m-            .and_then(|v| v.as_str()).unwrap_or("UNKNOWN").to_string();
+(B[m[31m-        let after = current.capabilities.get(&name).and_then(|v| v.get("state"))
+(B[m[31m-            .and_then(|v| v.as_str()).unwrap_or("UNKNOWN").to_string();
+(B[m[31m-        push(&format!("capability.{name}"), before, after, {
+(B[m[31m-            let b = baseline.capabilities.get(&name).and_then(|v| v.get("detail"))
+(B[m[31m-                .and_then(|v| v.as_str()).unwrap_or("");
+(B[m[31m-            let a = current.capabilities.get(&name).and_then(|v| v.get("detail"))
+(B[m[31m-                .and_then(|v| v.as_str()).unwrap_or("");
+(B[m[31m-            b == a
+(B[m[31m-        }, true);
+(B[m[32m+        let before = baseline
+(B[m[32m+            .capabilities
+(B[m[32m+            .get(&name)
+(B[m[32m+            .and_then(|v| v.get("state"))
+(B[m[32m+            .and_then(|v| v.as_str())
+(B[m[32m+            .unwrap_or("UNKNOWN")
+(B[m[32m+            .to_string();
+(B[m[32m+        let after = current
+(B[m[32m+            .capabilities
+(B[m[32m+            .get(&name)
+(B[m[32m+            .and_then(|v| v.get("state"))
+(B[m[32m+            .and_then(|v| v.as_str())
+(B[m[32m+            .unwrap_or("UNKNOWN")
+(B[m[32m+            .to_string();
+(B[m[32m+        push(
+(B[m[32m+            &format!("capability.{name}"),
+(B[m[32m+            before,
+(B[m[32m+            after,
+(B[m[32m+            {
+(B[m[32m+                let b = baseline
+(B[m[32m+                    .capabilities
+(B[m[32m+                    .get(&name)
+(B[m[32m+                    .and_then(|v| v.get("detail"))
+(B[m[32m+                    .and_then(|v| v.as_str())
+(B[m[32m+                    .unwrap_or("");
+(B[m[32m+                let a = current
+(B[m[32m+                    .capabilities
+(B[m[32m+                    .get(&name)
+(B[m[32m+                    .and_then(|v| v.get("detail"))
+(B[m[32m+                    .and_then(|v| v.as_str())
+(B[m[32m+                    .unwrap_or("");
+(B[m[32m+                b == a
+(B[m[32m+            },
+(B[m[32m+            true,
+(B[m[32m+        );
+(B[m     }
+     match (baseline.service_active, current.service_active) {
+         (Some(before), Some(after)) => push(
+Diff in /home/anonymous/Desktop/Project/Warden/src/config_engine.rs:1268:
+         ),
+         _ => push(
+             "service.warden.active",
+[31m-            baseline.service_active.map(|v| v.to_string()).unwrap_or_else(|| "UNKNOWN".into()),
+(B[m[31m-            current.service_active.map(|v| v.to_string()).unwrap_or_else(|| "UNKNOWN".into()),
+(B[m[32m+            baseline
+(B[m[32m+                .service_active
+(B[m[32m+                .map(|v| v.to_string())
+(B[m[32m+                .unwrap_or_else(|| "UNKNOWN".into()),
+(B[m[32m+            current
+(B[m[32m+                .service_active
+(B[m[32m+                .map(|v| v.to_string())
+(B[m[32m+                .unwrap_or_else(|| "UNKNOWN".into()),
+(B[m             false,
+             false,
+         ),
+Diff in /home/anonymous/Desktop/Project/Warden/src/config_engine.rs:1341:
+         let report = validate_file(Some(&candidate), &HostCapabilities::detect(), false);
+         add(
+             "configuration",
+[31m-            if report.status == "FAIL" { "FAIL" } else { "PASS" },
+(B[m[32m+            if report.status == "FAIL" {
+(B[m[32m+                "FAIL"
+(B[m[32m+            } else {
+(B[m[32m+                "PASS"
+(B[m[32m+            },
+(B[m             format!("{}: {}", candidate.display(), report.status),
+         );
+         let mode = fs::metadata(&candidate)
+Diff in /home/anonymous/Desktop/Project/Warden/src/config_engine.rs:1350:
+         add(
+             "configuration_permissions",
+             if mode & 0o022 == 0 { "PASS" } else { "FAIL" },
+[31m-            format!("{} mode {:04o} (expected no group/world write)", candidate.display(), mode),
+(B[m[32m+            format!(
+(B[m[32m+                "{} mode {:04o} (expected no group/world write)",
+(B[m[32m+                candidate.display(),
+(B[m[32m+                mode
+(B[m[32m+            ),
+(B[m         );
+     } else {
+         add(
+Diff in /home/anonymous/Desktop/Project/Warden/src/config_engine.rs:1357:
+             "configuration",
+             "UNKNOWN",
+[31m-            format!("{} does not exist; no installed configuration was tested", candidate.display()),
+(B[m[32m+            format!(
+(B[m[32m+                "{} does not exist; no installed configuration was tested",
+(B[m[32m+                candidate.display()
+(B[m[32m+            ),
+(B[m         );
+     }
+ 
+Diff in /home/anonymous/Desktop/Project/Warden/src/config_engine.rs:1363:
+     let caps = HostCapabilities::detect();
+     add(
+         "kernel_release",
+[31m-        if caps.kernel_release == "UNKNOWN" { "UNKNOWN" } else { "PASS" },
+(B[m[32m+        if caps.kernel_release == "UNKNOWN" {
+(B[m[32m+            "UNKNOWN"
+(B[m[32m+        } else {
+(B[m[32m+            "PASS"
+(B[m[32m+        },
+(B[m         format!("kernel {}", caps.kernel_release),
+     );
+     let btf = caps.state("btf");
+Diff in /home/anonymous/Desktop/Project/Warden/src/config_engine.rs:1374:
+             CapabilityState::Unknown => "UNKNOWN",
+             _ => "FAIL",
+         },
+[31m-        caps.capabilities.iter().find(|c| c.name == "btf").map(|c| c.detail.clone()).unwrap_or_default(),
+(B[m[32m+        caps.capabilities
+(B[m[32m+            .iter()
+(B[m[32m+            .find(|c| c.name == "btf")
+(B[m[32m+            .map(|c| c.detail.clone())
+(B[m[32m+            .unwrap_or_default(),
+(B[m     );
+     let hooks: Vec<&Capability> = caps
+         .capabilities
+Diff in /home/anonymous/Desktop/Project/Warden/src/config_engine.rs:1381:
+         .iter()
+         .filter(|c| c.name.starts_with("hook:"))
+         .collect();
+[31m-    let hook_status = if hooks.len() == 6 && hooks.iter().all(|c| c.state == CapabilityState::Verified) {
+(B[m[31m-        "PASS"
+(B[m[31m-    } else if hooks.iter().any(|c| c.state == CapabilityState::Unsupported) {
+(B[m[31m-        "FAIL"
+(B[m[31m-    } else {
+(B[m[31m-        "UNKNOWN"
+(B[m[31m-    };
+(B[m[32m+    let hook_status =
+(B[m[32m+        if hooks.len() == 6 && hooks.iter().all(|c| c.state == CapabilityState::Verified) {
+(B[m[32m+            "PASS"
+(B[m[32m+        } else if hooks
+(B[m[32m+            .iter()
+(B[m[32m+            .any(|c| c.state == CapabilityState::Unsupported)
+(B[m[32m+        {
+(B[m[32m+            "FAIL"
+(B[m[32m+        } else {
+(B[m[32m+            "UNKNOWN"
+(B[m[32m+        };
+(B[m     add(
+         "volume_hook_prototypes",
+         hook_status,
+Diff in /home/anonymous/Desktop/Project/Warden/src/config_engine.rs:1394:
+[31m-        hooks.iter().map(|c| format!("{}={}", c.name, c.state.word())).collect::<Vec<_>>().join(", "),
+(B[m[32m+        hooks
+(B[m[32m+            .iter()
+(B[m[32m+            .map(|c| format!("{}={}", c.name, c.state.word()))
+(B[m[32m+            .collect::<Vec<_>>()
+(B[m[32m+            .join(", "),
+(B[m     );
+ 
+     let unit = Path::new("/etc/systemd/system/warden.service");
+Diff in /home/anonymous/Desktop/Project/Warden/src/config_engine.rs:1398:
+     if unit.is_file() {
+         add("systemd_unit", "PASS", format!("{} exists", unit.display()));
+     } else {
+[31m-        add("systemd_unit", "NOT_APPLICABLE", "no installed systemd unit on this host".into());
+(B[m[32m+        add(
+(B[m[32m+            "systemd_unit",
+(B[m[32m+            "NOT_APPLICABLE",
+(B[m[32m+            "no installed systemd unit on this host".into(),
+(B[m[32m+        );
+(B[m     }
+     add(
+         "kernel_sensor_load",
+Diff in /home/anonymous/Desktop/Project/Warden/src/config_engine.rs:1405:
+         "NOT_RUN",
+[31m-        "requires a privileged disposable VM and is never attempted by this read-only self-test".into(),
+(B[m[32m+        "requires a privileged disposable VM and is never attempted by this read-only self-test"
+(B[m[32m+            .into(),
+(B[m     );
+     add(
+         "runtime_startup",
+Diff in /home/anonymous/Desktop/Project/Warden/src/config_engine.rs:1437:
+             format!(
+                 "bridge configured ({}); this self-test performs no network request; {}",
+                 crate::config::url_host(&bridge.url).unwrap_or_else(|| "unknown host".into()),
+[31m-                crate::deliver::check(&bridge).unwrap_or_else(|e| format!("config check failed: {e}"))
+(B[m[32m+                crate::deliver::check(&bridge)
+(B[m[32m+                    .unwrap_or_else(|e| format!("config check failed: {e}"))
+(B[m             ),
+         ),
+         None => add(
+Diff in /home/anonymous/Desktop/Project/Warden/src/config_engine.rs:1458:
+         .duration_since(UNIX_EPOCH)
+         .unwrap_or_default()
+         .as_nanos();
+[31m-    let backup = PathBuf::from(format!("{}.{}.{}.{}", path.display(), suffix, std::process::id(), stamp));
+(B[m[31m-    fs::copy(path, &backup)
+(B[m[31m-        .with_context(|| format!("creating backup {}", backup.display()))?;
+(B[m[32m+    let backup = PathBuf::from(format!(
+(B[m[32m+        "{}.{}.{}.{}",
+(B[m[32m+        path.display(),
+(B[m[32m+        suffix,
+(B[m[32m+        std::process::id(),
+(B[m[32m+        stamp
+(B[m[32m+    ));
+(B[m[32m+    fs::copy(path, &backup).with_context(|| format!("creating backup {}", backup.display()))?;
+(B[m     let mode = fs::metadata(path)?.permissions().mode() & 0o7777;
+     fs::set_permissions(&backup, fs::Permissions::from_mode(mode))?;
+     Ok(backup)
+Diff in /home/anonymous/Desktop/Project/Warden/src/config_engine.rs:1471:
+         .duration_since(UNIX_EPOCH)
+         .unwrap_or_default()
+         .as_nanos();
+[31m-    let tmp = PathBuf::from(format!("{}.tmp.m16.{}.{}", path.display(), std::process::id(), stamp));
+(B[m[32m+    let tmp = PathBuf::from(format!(
+(B[m[32m+        "{}.tmp.m16.{}.{}",
+(B[m[32m+        path.display(),
+(B[m[32m+        std::process::id(),
+(B[m[32m+        stamp
+(B[m[32m+    ));
+(B[m     let result = (|| -> anyhow::Result<()> {
+         let mut file = OpenOptions::new()
+             .write(true)
+Diff in /home/anonymous/Desktop/Project/Warden/src/config_engine.rs:1507:
+     use super::*;
+ 
+     fn temp_config(body: &str) -> (PathBuf, String) {
+[31m-        let dir = std::env::temp_dir().join(format!("warden-m16-{}-{}", std::process::id(), SYSTEM_TEST_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+(B[m[32m+        let dir = std::env::temp_dir().join(format!(
+(B[m[32m+            "warden-m16-{}-{}",
+(B[m[32m+            std::process::id(),
+(B[m[32m+            SYSTEM_TEST_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+(B[m[32m+        ));
+(B[m         let _ = fs::create_dir_all(&dir);
+         let path = dir.join("warden.toml");
+         fs::write(&path, body).expect("write test config");
+Diff in /home/anonymous/Desktop/Project/Warden/src/config_engine.rs:1518:
+ 
+     #[test]
+     fn profile_names_accept_documented_aliases_and_refuse_typos() {
+[31m-        assert_eq!(ProfileName::parse("simple").unwrap(), ProfileName::Essential);
+(B[m[31m-        assert_eq!(ProfileName::parse("RECOMMENDED").unwrap(), ProfileName::Balanced);
+(B[m[32m+        assert_eq!(
+(B[m[32m+            ProfileName::parse("simple").unwrap(),
+(B[m[32m+            ProfileName::Essential
+(B[m[32m+        );
+(B[m[32m+        assert_eq!(
+(B[m[32m+            ProfileName::parse("RECOMMENDED").unwrap(),
+(B[m[32m+            ProfileName::Balanced
+(B[m[32m+        );
+(B[m         assert_eq!(ProfileName::parse("expert").unwrap(), ProfileName::Advanced);
+         assert!(ProfileName::parse("paranoid").is_err());
+     }
+Diff in /home/anonymous/Desktop/Project/Warden/src/config_engine.rs:1527:
+     #[test]
+     fn every_generated_profile_is_a_real_valid_config_that_round_trips() {
+         let caps = HostCapabilities::detect();
+[31m-        for &name in [ProfileName::Essential, ProfileName::Balanced, ProfileName::Advanced, ProfileName::Hardened].iter() {
+(B[m[32m+        for &name in [
+(B[m[32m+            ProfileName::Essential,
+(B[m[32m+            ProfileName::Balanced,
+(B[m[32m+            ProfileName::Advanced,
+(B[m[32m+            ProfileName::Hardened,
+(B[m[32m+        ]
+(B[m[32m+        .iter()
+(B[m[32m+        {
+(B[m             let generated = generate(name, &caps).unwrap();
+             assert_eq!(generated.config.schema_version, CURRENT_SCHEMA_VERSION);
+             assert_eq!(generated.config.mode, Mode::Observe);
+Diff in /home/anonymous/Desktop/Project/Warden/src/config_engine.rs:1547:
+         let generated = generate(ProfileName::Hardened, &caps).unwrap();
+         assert_eq!(generated.config.net_volume.enabled, caps.volume_supported());
+         if !caps.volume_supported() {
+[31m-            assert!(generated.capability_notes.iter().any(|n| n.contains("left OFF")));
+(B[m[32m+            assert!(generated
+(B[m[32m+                .capability_notes
+(B[m[32m+                .iter()
+(B[m[32m+                .any(|n| n.contains("left OFF")));
+(B[m         }
+     }
+ 
+Diff in /home/anonymous/Desktop/Project/Warden/src/config_engine.rs:1557:
+         fs::set_permissions(&path, fs::Permissions::from_mode(0o666)).unwrap();
+         let report = validate_file(Some(&path), &HostCapabilities::detect(), false);
+         assert_eq!(report.schema_version, LEGACY_SCHEMA_VERSION);
+[31m-        assert!(report.diagnostics.iter().any(|d| d.field == "schema_version"));
+(B[m[31m-        assert!(report.diagnostics.iter().any(|d| d.field == "config file permissions" && d.severity == DiagnosticSeverity::Warning));
+(B[m[32m+        assert!(report
+(B[m[32m+            .diagnostics
+(B[m[32m+            .iter()
+(B[m[32m+            .any(|d| d.field == "schema_version"));
+(B[m[32m+        assert!(report
+(B[m[32m+            .diagnostics
+(B[m[32m+            .iter()
+(B[m[32m+            .any(|d| d.field == "config file permissions"
+(B[m[32m+                && d.severity == DiagnosticSeverity::Warning));
+(B[m     }
+ 
+     #[test]
+Diff in /home/anonymous/Desktop/Project/Warden/src/config_engine.rs:1567:
+         let first = migrate(&path, CURRENT_SCHEMA_VERSION).unwrap();
+         assert!(first.changed);
+         assert!(first.backup_path.is_some());
+[31m-        assert_eq!(declared_schema_version(&fs::read_to_string(&path).unwrap()).unwrap(), CURRENT_SCHEMA_VERSION);
+(B[m[32m+        assert_eq!(
+(B[m[32m+            declared_schema_version(&fs::read_to_string(&path).unwrap()).unwrap(),
+(B[m[32m+            CURRENT_SCHEMA_VERSION
+(B[m[32m+        );
+(B[m         let second = migrate(&path, CURRENT_SCHEMA_VERSION).unwrap();
+         assert!(!second.changed);
+         Config::load(&path).unwrap();
+Diff in /home/anonymous/Desktop/Project/Warden/src/config_engine.rs:1577:
+     fn rollback_refuses_an_unsafe_backup_and_restores_a_safe_one() {
+         let (path, dir) = temp_config("schema_version = 1\nmode = \"observe\"\n");
+         let backup = PathBuf::from(format!("{dir}/backup.toml"));
+[31m-        fs::write(&backup, "schema_version = 1\nmode = \"enforce\"\n[respond]\nkill_reverse_shell = true\n").unwrap();
+(B[m[32m+        fs::write(
+(B[m[32m+            &backup,
+(B[m[32m+            "schema_version = 1\nmode = \"enforce\"\n[respond]\nkill_reverse_shell = true\n",
+(B[m[32m+        )
+(B[m[32m+        .unwrap();
+(B[m         assert!(rollback(&path, &backup).is_err());
+         fs::write(&backup, "schema_version = 1\nmode = \"observe\"\n").unwrap();
+         let value = rollback(&path, &backup).unwrap();
+Diff in /home/anonymous/Desktop/Project/Warden/src/config_engine.rs:1595:
+         assert!(same.rows.iter().all(|r| r.status != "DRIFT"));
+         fs::write(&path, "schema_version = 1\nmode = \"enforce\"\n").unwrap();
+         let changed = drift(&baseline).unwrap();
+[31m-        assert!(changed.rows.iter().any(|r| r.property == "config.content_fingerprint" && r.status == "DRIFT"));
+(B[m[31m-        assert!(changed.not_measured.iter().any(|n| n.contains("ring-buffer")));
+(B[m[32m+        assert!(changed
+(B[m[32m+            .rows
+(B[m[32m+            .iter()
+(B[m[32m+            .any(|r| r.property == "config.content_fingerprint" && r.status == "DRIFT"));
+(B[m[32m+        assert!(changed
+(B[m[32m+            .not_measured
+(B[m[32m+            .iter()
+(B[m[32m+            .any(|n| n.contains("ring-buffer")));
+(B[m     }
+ 
+     #[test]
+Diff in /home/anonymous/Desktop/Project/Warden/src/config_engine.rs:1603:
+     fn self_test_never_reports_a_kernel_load_as_run() {
+         let (path, _dir) = temp_config("schema_version = 1\nmode = \"observe\"\n");
+         let report = self_test(Some(&path));
+[31m-        assert!(report.checks.iter().any(|c| c.name == "kernel_sensor_load" && c.status == "NOT_RUN"));
+(B[m[31m-        assert!(report.checks.iter().any(|c| c.name == "runtime_startup" && c.status == "NOT_RUN"));
+(B[m[31m-        assert!(report.checks.iter().any(|c| c.name == "local_event_pipeline" && c.status == "NOT_RUN"));
+(B[m[32m+        assert!(report
+(B[m[32m+            .checks
+(B[m[32m+            .iter()
+(B[m[32m+            .any(|c| c.name == "kernel_sensor_load" && c.status == "NOT_RUN"));
+(B[m[32m+        assert!(report
+(B[m[32m+            .checks
+(B[m[32m+            .iter()
+(B[m[32m+            .any(|c| c.name == "runtime_startup" && c.status == "NOT_RUN"));
+(B[m[32m+        assert!(report
+(B[m[32m+            .checks
+(B[m[32m+            .iter()
+(B[m[32m+            .any(|c| c.name == "local_event_pipeline" && c.status == "NOT_RUN"));
+(B[m     }
+ 
+     #[test]
+Diff in /home/anonymous/Desktop/Project/Warden/src/main.rs:135:
+     // load (generate it, validate it, plan it, migrate it, watch it, restore
+     // it) and must remain usable when the deployed file is broken.
+     use config_engine::{
+[31m-        drift, generate, migrate, plan, profile_docs, rollback, self_test, snapshot,
+(B[m[31m-        validate_file, HostCapabilities, ProfileName,
+(B[m[32m+        drift, generate, migrate, plan, profile_docs, rollback, self_test, snapshot, validate_file,
+(B[m[32m+        HostCapabilities, ProfileName,
+(B[m     };
+ 
+     if args.profile_list {
+Diff in /home/anonymous/Desktop/Project/Warden/src/main.rs:143:
+         let docs = profile_docs();
+         if args.config_json {
+[31m-            println!("{}", serde_json::to_string_pretty(&serde_json::json!({
+(B[m[31m-                "schema": "warden.profile-catalog.v1",
+(B[m[31m-                "profiles": docs,
+(B[m[31m-            }))?);
+(B[m[32m+            println!(
+(B[m[32m+                "{}",
+(B[m[32m+                serde_json::to_string_pretty(&serde_json::json!({
+(B[m[32m+                    "schema": "warden.profile-catalog.v1",
+(B[m[32m+                    "profiles": docs,
+(B[m[32m+                }))?
+(B[m[32m+            );
+(B[m         } else {
+             for doc in &docs {
+                 println!("warden: profile: {} — {}", doc.name, doc.summary);
+Diff in /home/anonymous/Desktop/Project/Warden/src/main.rs:152:
+                 println!("  enabled: {}", doc.enabled_features.join(", "));
+                 println!("  disabled: {}", doc.disabled_features.join(", "));
+[31m-                println!("  required capabilities: {}", doc.required_capabilities.join(", "));
+(B[m[32m+                println!(
+(B[m[32m+                    "  required capabilities: {}",
+(B[m[32m+                    doc.required_capabilities.join(", ")
+(B[m[32m+                );
+(B[m                 println!("  privileges: {}", doc.privilege_requirements);
+                 println!("  resources: {}", doc.resource_implications);
+                 println!("  risks: {}", doc.operational_risks);
+Diff in /home/anonymous/Desktop/Project/Warden/src/main.rs:168:
+         let caps = HostCapabilities::detect();
+         if chosen == ProfileName::Custom {
+             let path = args.config.as_ref().ok_or_else(|| {
+[31m-                anyhow::anyhow!("--profile custom validates an existing file: also pass --config PATH")
+(B[m[32m+                anyhow::anyhow!(
+(B[m[32m+                    "--profile custom validates an existing file: also pass --config PATH"
+(B[m[32m+                )
+(B[m             })?;
+             let report = validate_file(Some(path), &caps, false);
+             if args.config_json {
+Diff in /home/anonymous/Desktop/Project/Warden/src/main.rs:176:
+             } else {
+                 println!("warden: custom profile: {}", report.status);
+                 for d in &report.diagnostics {
+[31m-                    println!("  {} {} — {}; fix: {}", d.severity.word(), d.field, d.problem, d.suggested_correction);
+(B[m[32m+                    println!(
+(B[m[32m+                        "  {} {} — {}; fix: {}",
+(B[m[32m+                        d.severity.word(),
+(B[m[32m+                        d.field,
+(B[m[32m+                        d.problem,
+(B[m[32m+                        d.suggested_correction
+(B[m[32m+                    );
+(B[m                 }
+             }
+             if report.status == "FAIL" {
+Diff in /home/anonymous/Desktop/Project/Warden/src/main.rs:186:
+         }
+         let generated = generate(chosen, &caps)?;
+         if args.config_json {
+[31m-            println!("{}", serde_json::to_string_pretty(&serde_json::json!({
+(B[m[31m-                "schema": "warden.profile.v1",
+(B[m[31m-                "host_capabilities": caps,
+(B[m[31m-                "generated": generated,
+(B[m[31m-            }))?);
+(B[m[32m+            println!(
+(B[m[32m+                "{}",
+(B[m[32m+                serde_json::to_string_pretty(&serde_json::json!({
+(B[m[32m+                    "schema": "warden.profile.v1",
+(B[m[32m+                    "host_capabilities": caps,
+(B[m[32m+                    "generated": generated,
+(B[m[32m+                }))?
+(B[m[32m+            );
+(B[m         } else {
+             println!("# warden profile: {}", generated.profile.word());
+             for note in &generated.capability_notes {
+Diff in /home/anonymous/Desktop/Project/Warden/src/main.rs:197:
+                 println!("# {note}");
+             }
+[31m-            println!("# capability summary: {}", caps.capabilities.iter()
+(B[m[31m-                .map(|c| format!("{}={}", c.name, c.state.word()))
+(B[m[31m-                .collect::<Vec<_>>().join(", "));
+(B[m[31m-            println!("# Save this output to warden.toml, then: warden --check --strict --config PATH");
+(B[m[32m+            println!(
+(B[m[32m+                "# capability summary: {}",
+(B[m[32m+                caps.capabilities
+(B[m[32m+                    .iter()
+(B[m[32m+                    .map(|c| format!("{}={}", c.name, c.state.word()))
+(B[m[32m+                    .collect::<Vec<_>>()
+(B[m[32m+                    .join(", ")
+(B[m[32m+            );
+(B[m[32m+            println!(
+(B[m[32m+                "# Save this output to warden.toml, then: warden --check --strict --config PATH"
+(B[m[32m+            );
+(B[m             print!("{}", generated.toml);
+         }
+         return Ok(());
+Diff in /home/anonymous/Desktop/Project/Warden/src/main.rs:216:
+                 println!("warden: config file: {path}");
+             }
+             for d in &report.diagnostics {
+[31m-                println!("warden: {} {}: {} — security consequence: {}; correction: {}",
+(B[m[31m-                    d.severity.word(), d.field, d.problem, d.security_consequence, d.suggested_correction);
+(B[m[32m+                println!(
+(B[m[32m+                    "warden: {} {}: {} — security consequence: {}; correction: {}",
+(B[m[32m+                    d.severity.word(),
+(B[m[32m+                    d.field,
+(B[m[32m+                    d.problem,
+(B[m[32m+                    d.security_consequence,
+(B[m[32m+                    d.suggested_correction
+(B[m[32m+                );
+(B[m             }
+             for note in &report.capability_notes {
+                 println!("warden: note: {note}");
+Diff in /home/anonymous/Desktop/Project/Warden/src/main.rs:233:
+         let caps = HostCapabilities::detect();
+         let profile = ProfileName::Custom;
+         let cfg = match &args.config {
+[31m-            Some(p) => Config::load(p).with_context(|| format!("loading config {}", p.display()))?,
+(B[m[32m+            Some(p) => {
+(B[m[32m+                Config::load(p).with_context(|| format!("loading config {}", p.display()))?
+(B[m[32m+            }
+(B[m             None => Config::safe_default(),
+         };
+         let report = validate_file(args.config.as_deref(), &caps, false);
+Diff in /home/anonymous/Desktop/Project/Warden/src/main.rs:263:
+     }
+ 
+     if args.config_migrate {
+[31m-        let path = args.config.as_ref().ok_or_else(|| {
+(B[m[31m-            anyhow::anyhow!("--config-migrate needs --config PATH")
+(B[m[31m-        })?;
+(B[m[31m-        let report = migrate(path, args.target_version.expect("parser requires target version"))?;
+(B[m[32m+        let path = args
+(B[m[32m+            .config
+(B[m[32m+            .as_ref()
+(B[m[32m+            .ok_or_else(|| anyhow::anyhow!("--config-migrate needs --config PATH"))?;
+(B[m[32m+        let report = migrate(
+(B[m[32m+            path,
+(B[m[32m+            args.target_version.expect("parser requires target version"),
+(B[m[32m+        )?;
+(B[m         println!("{}", serde_json::to_string_pretty(&report)?);
+         return Ok(());
+     }
+Diff in /home/anonymous/Desktop/Project/Warden/src/main.rs:273:
+ 
+     if let Some(path) = &args.config_baseline {
+[31m-        let config_path = args.config.as_ref().ok_or_else(|| {
+(B[m[31m-            anyhow::anyhow!("--config-baseline needs --config PATH")
+(B[m[31m-        })?;
+(B[m[32m+        let config_path = args
+(B[m[32m+            .config
+(B[m[32m+            .as_ref()
+(B[m[32m+            .ok_or_else(|| anyhow::anyhow!("--config-baseline needs --config PATH"))?;
+(B[m         let state = snapshot(config_path)?;
+         std::fs::write(path, serde_json::to_vec_pretty(&state)?)
+             .with_context(|| format!("writing baseline {}", path.display()))?;
+Diff in /home/anonymous/Desktop/Project/Warden/src/main.rs:281:
+[31m-        println!("warden: baseline written to {} (schema {})", path.display(), state.schema);
+(B[m[32m+        println!(
+(B[m[32m+            "warden: baseline written to {} (schema {})",
+(B[m[32m+            path.display(),
+(B[m[32m+            state.schema
+(B[m[32m+        );
+(B[m         println!("warden: secret-free: content fingerprint, mode, schema version, host capabilities and service state only");
+         return Ok(());
+     }
+Diff in /home/anonymous/Desktop/Project/Warden/src/main.rs:290:
+         } else {
+             println!("warden: config drift report: {}", report.config_path);
+             for row in &report.rows {
+[31m-                println!("warden: {}: {} — desired={}, observed={}",
+(B[m[31m-                    row.status, row.property, row.desired, row.configured_or_observed);
+(B[m[32m+                println!(
+(B[m[32m+                    "warden: {}: {} — desired={}, observed={}",
+(B[m[32m+                    row.status, row.property, row.desired, row.configured_or_observed
+(B[m[32m+                );
+(B[m             }
+             for item in &report.not_measured {
+                 println!("warden: NOT MEASURED: {item}");
+Diff in /home/anonymous/Desktop/Project/Warden/src/main.rs:301:
+     }
+ 
+     if args.config_rollback {
+[31m-        let target = args.config.as_ref().ok_or_else(|| {
+(B[m[31m-            anyhow::anyhow!("--config-rollback needs --config TARGET_PATH")
+(B[m[31m-        })?;
+(B[m[32m+        let target = args
+(B[m[32m+            .config
+(B[m[32m+            .as_ref()
+(B[m[32m+            .ok_or_else(|| anyhow::anyhow!("--config-rollback needs --config TARGET_PATH"))?;
+(B[m         let backup = args.from.as_ref().expect("parser requires --from");
+         let result = rollback(target, backup)?;
+         println!("{}", serde_json::to_string_pretty(&result)?);
+Diff in /home/anonymous/Desktop/Project/Warden/src/main.rs:335:
+         } else {
+             println!("warden: installation self-test (read-only)");
+             for check in &report.checks {
+[31m-                println!("warden: {}: {} — {}", check.status, check.name, check.detail);
+(B[m[32m+                println!(
+(B[m[32m+                    "warden: {}: {} — {}",
+(B[m[32m+                    check.status, check.name, check.detail
+(B[m[32m+                );
+(B[m             }
+         }
+         if report.checks.iter().any(|c| c.status == "FAIL") {
+Diff in /home/anonymous/Desktop/Project/Warden/src/main.rs:2301:
+                 "--config-plan" => config_plan = true,
+                 "--config-migrate" => config_migrate = true,
+                 "--config-baseline" => {
+[31m-                    config_baseline = Some(PathBuf::from(
+(B[m[31m-                        it.next()
+(B[m[31m-                            .ok_or_else(|| anyhow::anyhow!("--config-baseline needs a path"))?,
+(B[m[31m-                    ));
+(B[m[32m+                    config_baseline =
+(B[m[32m+                        Some(PathBuf::from(it.next().ok_or_else(|| {
+(B[m[32m+                            anyhow::anyhow!("--config-baseline needs a path")
+(B[m[32m+                        })?));
+(B[m                 }
+                 "--config-drift" => {
+[31m-                    config_drift = Some(PathBuf::from(
+(B[m[31m-                        it.next()
+(B[m[31m-                            .ok_or_else(|| anyhow::anyhow!("--config-drift needs a baseline path"))?,
+(B[m[31m-                    ));
+(B[m[32m+                    config_drift =
+(B[m[32m+                        Some(PathBuf::from(it.next().ok_or_else(|| {
+(B[m[32m+                            anyhow::anyhow!("--config-drift needs a baseline path")
+(B[m[32m+                        })?));
+(B[m                 }
+                 "--config-rollback" => config_rollback = true,
+                 "--from" => {
+Diff in /home/anonymous/Desktop/Project/Warden/src/main.rs:2317:
+[31m-                    from = Some(PathBuf::from(
+(B[m[31m-                        it.next()
+(B[m[31m-                            .ok_or_else(|| anyhow::anyhow!("--from needs a backup path"))?,
+(B[m[31m-                    ));
+(B[m[32m+                    from =
+(B[m[32m+                        Some(PathBuf::from(it.next().ok_or_else(|| {
+(B[m[32m+                            anyhow::anyhow!("--from needs a backup path")
+(B[m[32m+                        })?));
+(B[m                 }
+                 "--target-version" => {
+[31m-                    let raw = it.next()
+(B[m[32m+                    let raw = it
+(B[m[32m+                        .next()
+(B[m                         .ok_or_else(|| anyhow::anyhow!("--target-version needs a number"))?;
+                     target_version = Some(raw.parse::<u32>().map_err(|_| {
+                         anyhow::anyhow!("--target-version must be an integer, got {raw:?}")

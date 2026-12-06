@@ -1,0 +1,16 @@
+=== M16 SOURCE TRANSFER TO ISOLATED VM ===
+2026-11-23T14:58:40Z
+Files copied (source tree only; BPF object not touched):
+src/config.rs src/config_engine.rs src/main.rs src/c2.rs src/doctor.rs config/warden.toml Makefile scripts/install_wizard.sh scripts/tests/test_config_engine_cli.sh scripts/tests/test_install_wizard.sh
+host  7eda0c3cb787ee4aa6dcf425f41ece65  vm 7eda0c3cb787ee4aa6dcf425f41ece65  src/config.rs
+host  a0e640719187f5f783afadbae621a812  vm a0e640719187f5f783afadbae621a812  src/config_engine.rs
+host  282f1e5b365131acc11c34b3ef58512b  vm 282f1e5b365131acc11c34b3ef58512b  src/main.rs
+host  7a0cc99dbc818e123b87b41a88021535  vm 7a0cc99dbc818e123b87b41a88021535  src/c2.rs
+host  89f1c29400506b10aced9ce6b9f4471f  vm 89f1c29400506b10aced9ce6b9f4471f  src/doctor.rs
+host  411c2747d1f5fcfd5d25ed54138e186b  vm 411c2747d1f5fcfd5d25ed54138e186b  config/warden.toml
+host  5ff8ce9951c0148b504820dc5006d51e  vm 5ff8ce9951c0148b504820dc5006d51e  Makefile
+host  4c8f4e9db963c34f8dc82c4d78234aae  vm 4c8f4e9db963c34f8dc82c4d78234aae  scripts/install_wizard.sh
+host  e2e975de52bbe1b56968361756cb571e  vm e2e975de52bbe1b56968361756cb571e  scripts/tests/test_config_engine_cli.sh
+host  f866cd20cabd49f9b69d658c8bd05ecc  vm f866cd20cabd49f9b69d658c8bd05ecc  scripts/tests/test_install_wizard.sh
+--- BPF OBJECT AFTER TRANSFER ---
+5e0508c09746ff3e96234fca65a5cc658efc3c8c266e1006ef0c720bbf0e7e4a  /home/debian/m15/build/bpf/warden.bpf.o

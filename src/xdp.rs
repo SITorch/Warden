@@ -1,0 +1,1209 @@
+//! Phase 3 (V3): Line-rate XDP wire shield, anti-lockout LPM allowlist,
+//! dynamic/static TTL shunning, per-IP LRU rate-limiting, and stateless
+//! IPv4 TCP SYNPROXY controller.
+
+use std::collections::{HashMap, HashSet};
+use std::fs::{self, File};
+use std::io::Read;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::path::Path;
+
+use anyhow::{bail, Context, Result};
+use aya::maps::lpm_trie::{Key as LpmKey, LpmTrie};
+use aya::maps::MapData;
+use aya::programs::{xdp::XdpLinkId, Xdp, XdpFlags};
+use aya::Pod;
+
+/// Maximum LPM entries in `xdp_allow_v4` / `xdp_allow_v6` (matches `bpf/warden.h`).
+pub const WARDEN_XDP_ALLOW_MAX: usize = 4096;
+/// Maximum LPM entries in `xdp_shun_v4` / `xdp_shun_v6` (matches `bpf/warden.h`).
+pub const WARDEN_XDP_SHUN_MAX: usize = 65536;
+/// Number of per-CPU stat counters in `xdp_stats` (matches `bpf/warden.h`).
+#[allow(dead_code)]
+pub const WARDEN_XDP_STATS_LEN: usize = 10;
+
+/// Slot index in kernel `runtime_cfg` for XDP mode (`0=disabled`, `1=shadow`, `2=armed`).
+pub const CFG_XDP_MODE: u32 = 18;
+/// Slot index in kernel `runtime_cfg` for stateless IPv4 TCP SYNPROXY arm (`0=off`, `1=armed`).
+pub const CFG_XDP_SYNPROXY_ARM: u32 = 19;
+
+pub const SHUN_REASON_CONFIG: u32 = 1;
+pub const SHUN_REASON_QUARANTINE: u32 = 2;
+#[allow(dead_code)]
+pub const SHUN_REASON_AUTO: u32 = 3;
+
+/// XDP operational gate stored in `runtime_cfg[CFG_XDP_MODE]`.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum XdpMode {
+    #[default]
+    Disabled,
+    Shadow,
+    Armed,
+}
+
+impl XdpMode {
+    pub fn as_u32(self) -> u32 {
+        match self {
+            Self::Disabled => 0,
+            Self::Shadow => 1,
+            Self::Armed => 2,
+        }
+    }
+
+    pub fn from_u32(v: u32) -> Self {
+        match v {
+            1 => Self::Shadow,
+            2 => Self::Armed,
+            _ => Self::Disabled,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Disabled => "disabled",
+            Self::Shadow => "shadow",
+            Self::Armed => "armed",
+        }
+    }
+}
+
+impl std::fmt::Display for XdpMode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Requested XDP attach preference from config.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum XdpAttachModePref {
+    #[default]
+    Native,
+    Offload,
+}
+
+/// Observed kernel/NIC attach mode after probe + attach.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum XdpAttachKind {
+    Offload,
+    NativeDrv,
+    GenericSkb,
+}
+
+impl XdpAttachKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Offload => "xdpoffload",
+            Self::NativeDrv => "xdpdrv",
+            Self::GenericSkb => "xdpgeneric_degraded",
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn is_degraded(self) -> bool {
+        matches!(self, Self::GenericSkb)
+    }
+}
+
+impl std::fmt::Display for XdpAttachKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// ABI mirror of `struct warden_xdp_cfg` in `bpf/warden.h` (32 bytes).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct XdpPolicyCfg {
+    pub cookie_secret_cur: u64,
+    pub cookie_secret_prev: u64,
+    pub rate_pps: u32,
+    pub burst_pkts: u32,
+    pub synproxy_flags: u32,
+    pub epoch: u32,
+}
+
+// SAFETY: `XdpPolicyCfg` is `#[repr(C)]` plain old data with no padding holes
+// (2*u64 + 4*u32 = 32 bytes) matching `struct warden_xdp_cfg`.
+unsafe impl Pod for XdpPolicyCfg {}
+
+/// ABI mirror of `struct warden_xdp_shun_val` in `bpf/warden.h` (16 bytes).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct XdpShunVal {
+    pub expires_ns: u64,
+    pub reason: u32,
+    pub flags: u32,
+}
+
+// SAFETY: `XdpShunVal` is `#[repr(C)]` plain old data with no padding holes
+// (1*u64 + 2*u32 = 16 bytes) matching `struct warden_xdp_shun_val`.
+unsafe impl Pod for XdpShunVal {}
+
+/// ABI mirror of `struct warden_xdp_rl_state` in `bpf/warden.h` (32 bytes).
+#[allow(dead_code)]
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct XdpRlState {
+    pub last_ns: u64,
+    pub tokens_q16: u64,
+    pub blocked_pkts: u64,
+    pub total_pkts: u64,
+}
+
+// SAFETY: `XdpRlState` is `#[repr(C)]` plain old data (4*u64 = 32 bytes).
+unsafe impl Pod for XdpRlState {}
+
+/// Aggregated per-CPU counters read from kernel `xdp_stats` map.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct XdpStats {
+    pub rx_total: u64,
+    pub pass_allowlist: u64,
+    pub pass_normal: u64,
+    pub shadow_would_drop: u64,
+    pub drop_shun: u64,
+    pub drop_ratelimit: u64,
+    pub drop_malformed: u64,
+    pub tx_synack: u64,
+    pub syn_cookie_ok: u64,
+    pub drop_bad_cookie: u64,
+}
+
+impl XdpStats {
+    pub fn total_dropped(&self) -> u64 {
+        self.drop_shun
+            .saturating_add(self.drop_ratelimit)
+            .saturating_add(self.drop_malformed)
+            .saturating_add(self.drop_bad_cookie)
+    }
+}
+
+/// NIC metadata discovered from sysfs before XDP attachment or in `doctor`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct XdpInterfaceReport {
+    pub name: String,
+    pub driver: String,
+    pub rx_queues: usize,
+    pub operstate: String,
+    pub is_virtual: bool,
+    pub likely_native_xdp: bool,
+}
+
+/// Drivers known to ship native `ndo_bpf` XDP support in mainline Linux.
+const KNOWN_NATIVE_XDP_DRIVERS: &[&str] = &[
+    "ixgbe",
+    "i40e",
+    "ice",
+    "igb",
+    "igc",
+    "mlx5_core",
+    "mlx4_en",
+    "ena",
+    "bnxt_en",
+    "virtio_net",
+    "veth",
+    "tun",
+    "aqc111",
+    "atlantic",
+    "r8169",
+    "tg3",
+    "e1000e",
+    "vmxnet3",
+    "hv_netvsc",
+    "mana",
+];
+
+/// Validates a Linux network interface name syntactically (`IFNAMSIZ` < 16).
+pub fn validate_iface_name(iface: &str) -> Result<()> {
+    if iface.is_empty() {
+        bail!("XDP interface name must not be empty");
+    }
+    if iface.len() >= 16 {
+        bail!("XDP interface name {iface:?} exceeds Linux IFNAMSIZ (15 bytes)");
+    }
+    if iface == "." || iface == ".." {
+        bail!("XDP interface name must not be '.' or '..'");
+    }
+    if !iface
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':'))
+    {
+        bail!("XDP interface name {iface:?} contains disallowed characters");
+    }
+    Ok(())
+}
+
+/// Reads NIC driver name, RX queue count, and operstate from `/sys/class/net/<iface>`.
+pub fn inspect_interface(iface: &str) -> Result<XdpInterfaceReport> {
+    inspect_interface_under(Path::new("/sys/class/net"), iface)
+}
+
+pub(crate) fn inspect_interface_under(net_root: &Path, iface: &str) -> Result<XdpInterfaceReport> {
+    validate_iface_name(iface)?;
+    let iface_dir = net_root.join(iface);
+    if !iface_dir.exists() {
+        bail!(
+            "network interface {iface:?} not present under {}",
+            net_root.display()
+        );
+    }
+
+    let operstate = fs::read_to_string(iface_dir.join("operstate"))
+        .map(|s| s.trim().to_string())
+        .unwrap_or_else(|_| "unknown".to_string());
+
+    let driver_link = iface_dir.join("device/driver");
+    let (driver, is_virtual) = match fs::read_link(&driver_link) {
+        Ok(target) => {
+            let name = target
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("unknown")
+                .to_string();
+            (name, false)
+        }
+        Err(_) => {
+            // Virtual interfaces like veth/bridge/dummy have no PCI device/driver link;
+            // check uevent DEVTYPE if present.
+            let uevent = fs::read_to_string(iface_dir.join("uevent")).unwrap_or_default();
+            let devtype = uevent
+                .lines()
+                .find_map(|l| l.strip_prefix("DEVTYPE="))
+                .map(str::trim)
+                .unwrap_or("virtual");
+            (devtype.to_string(), true)
+        }
+    };
+
+    let rx_queues = fs::read_dir(iface_dir.join("queues"))
+        .ok()
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_str()
+                .is_some_and(|n| n.starts_with("rx-"))
+        })
+        .count();
+
+    let likely_native_xdp = KNOWN_NATIVE_XDP_DRIVERS.contains(&driver.as_str()) || !is_virtual;
+
+    Ok(XdpInterfaceReport {
+        name: iface.to_string(),
+        driver,
+        rx_queues,
+        operstate,
+        is_virtual,
+        likely_native_xdp,
+    })
+}
+
+/// Attaches `warden_xdp_shield` to a single network interface.
+///
+/// Honors driver/hardware attachment strictly unless `allow_generic_fallback` is
+/// explicitly enabled. Never falls back silently to slow `SKB_MODE`.
+pub fn attach_xdp_interface(
+    prog: &mut Xdp,
+    iface: &str,
+    pref: XdpAttachModePref,
+    allow_generic_fallback: bool,
+) -> Result<(XdpLinkId, XdpAttachKind)> {
+    validate_iface_name(iface)?;
+    if let Ok(rep) = inspect_interface(iface) {
+        log::info!(
+            "xdp: inspecting iface={} driver={} rx_queues={} operstate={}",
+            rep.name,
+            rep.driver,
+            rep.rx_queues,
+            rep.operstate
+        );
+    }
+
+    match pref {
+        XdpAttachModePref::Offload => {
+            match prog.attach(iface, XdpFlags::HW_MODE) {
+                Ok(id) => Ok((id, XdpAttachKind::Offload)),
+                Err(hw_err) => {
+                    log::warn!(
+                        "xdp: hardware offload attach failed on iface={iface} ({hw_err}); trying native DRV_MODE"
+                    );
+                    if let Ok(id) = prog.attach(iface, XdpFlags::DRV_MODE) {
+                        return Ok((id, XdpAttachKind::NativeDrv));
+                    }
+                    if allow_generic_fallback {
+                        let id = prog.attach(iface, XdpFlags::SKB_MODE).with_context(|| {
+                            format!("attaching XDP SKB_MODE fallback to {iface} after offload+drv failed")
+                        })?;
+                        log::warn!(
+                            "xdp: attached iface={iface} in generic SKB mode (xdpgeneric_degraded)"
+                        );
+                        return Ok((id, XdpAttachKind::GenericSkb));
+                    }
+                    Err(hw_err).with_context(|| {
+                        format!(
+                            "XDP offload/driver attach failed on {iface} and allow_generic_fallback=false"
+                        )
+                    })
+                }
+            }
+        }
+        XdpAttachModePref::Native => match prog.attach(iface, XdpFlags::DRV_MODE) {
+            Ok(id) => Ok((id, XdpAttachKind::NativeDrv)),
+            Err(drv_err) => {
+                if allow_generic_fallback {
+                    let id = prog.attach(iface, XdpFlags::SKB_MODE).with_context(|| {
+                        format!("attaching XDP SKB_MODE fallback to {iface}: drv_err={drv_err}")
+                    })?;
+                    log::warn!(
+                        "xdp: native DRV_MODE failed on iface={iface} ({drv_err}); fell back to xdpgeneric_degraded"
+                    );
+                    Ok((id, XdpAttachKind::GenericSkb))
+                } else {
+                    Err(drv_err).with_context(|| {
+                        format!(
+                            "native XDP DRV_MODE attach failed on {iface} (set allow_generic_fallback=true to permit slow SKB mode)"
+                        )
+                    })
+                }
+            }
+        },
+    }
+}
+
+/// Normalized IPv4/IPv6 CIDR network with host bits masked off.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum CidrNet {
+    V4([u8; 4], u32),
+    V6([u8; 16], u32),
+}
+
+pub fn mask_v4(ip: Ipv4Addr, prefix: u32) -> Result<[u8; 4]> {
+    if prefix > 32 {
+        bail!("invalid IPv4 CIDR prefix length {prefix}");
+    }
+    let raw = u32::from(ip);
+    let mask = if prefix == 0 {
+        0u32
+    } else {
+        !0u32 << (32 - prefix)
+    };
+    Ok((raw & mask).to_be_bytes())
+}
+
+pub fn mask_v6(ip: Ipv6Addr, prefix: u32) -> Result<[u8; 16]> {
+    if prefix > 128 {
+        bail!("invalid IPv6 CIDR prefix length {prefix}");
+    }
+    let raw = u128::from(ip);
+    let mask = if prefix == 0 {
+        0u128
+    } else {
+        !0u128 << (128 - prefix)
+    };
+    Ok((raw & mask).to_be_bytes())
+}
+
+/// Parses either `"10.0.0.0/8"`, `"192.0.2.5"` (defaults to `/32` or `/128`), or IPv6 CIDR.
+pub fn parse_cidr(spec: &str) -> Result<CidrNet> {
+    let trimmed = spec.trim();
+    if trimmed.is_empty() {
+        bail!("empty CIDR entry");
+    }
+    match trimmed.split_once('/') {
+        Some((addr_str, prefix_str)) => {
+            let ip: IpAddr = addr_str
+                .parse()
+                .with_context(|| format!("invalid IP address in CIDR {trimmed:?}"))?;
+            let prefix: u32 = prefix_str
+                .parse()
+                .with_context(|| format!("invalid prefix length in CIDR {trimmed:?}"))?;
+            match ip {
+                IpAddr::V4(v4) => Ok(CidrNet::V4(mask_v4(v4, prefix)?, prefix)),
+                IpAddr::V6(v6) => Ok(CidrNet::V6(mask_v6(v6, prefix)?, prefix)),
+            }
+        }
+        None => {
+            let ip: IpAddr = trimmed
+                .parse()
+                .with_context(|| format!("invalid IP address {trimmed:?}"))?;
+            match ip {
+                IpAddr::V4(v4) => Ok(CidrNet::V4(v4.octets(), 32)),
+                IpAddr::V6(v6) => Ok(CidrNet::V6(v6.octets(), 128)),
+            }
+        }
+    }
+}
+
+/// Mandatory anti-lockout CIDRs that can never be shunned by XDP (`127.0.0.0/8`, `::1/128`).
+pub fn mandatory_anti_lockout_cidrs() -> [CidrNet; 2] {
+    [
+        CidrNet::V4([127, 0, 0, 0], 8),
+        CidrNet::V6(Ipv6Addr::LOCALHOST.octets(), 128),
+    ]
+}
+
+pub type XdpAllowV4Set = HashSet<([u8; 4], u32)>;
+pub type XdpAllowV6Set = HashSet<([u8; 16], u32)>;
+
+/// Splits user-configured allowlist CIDRs plus protected infrastructure IPs
+/// (loopback, control-plane endpoints) into deduplicated V4/V6 LPM sets.
+pub fn build_allow_sets(
+    configured_cidrs: &[String],
+    infra_ips: &[IpAddr],
+) -> Result<(XdpAllowV4Set, XdpAllowV6Set)> {
+    let mut v4 = HashSet::new();
+    let mut v6 = HashSet::new();
+
+    for net in mandatory_anti_lockout_cidrs() {
+        match net {
+            CidrNet::V4(a, p) => {
+                v4.insert((a, p));
+            }
+            CidrNet::V6(a, p) => {
+                v6.insert((a, p));
+            }
+        }
+    }
+
+    for ip in infra_ips {
+        match ip {
+            IpAddr::V4(addr) => {
+                v4.insert((addr.octets(), 32));
+            }
+            IpAddr::V6(addr) => {
+                v6.insert((addr.octets(), 128));
+            }
+        }
+    }
+
+    for raw in configured_cidrs {
+        match parse_cidr(raw)? {
+            CidrNet::V4(a, p) => {
+                v4.insert((a, p));
+            }
+            CidrNet::V6(a, p) => {
+                v6.insert((a, p));
+            }
+        }
+    }
+
+    if v4.len() > WARDEN_XDP_ALLOW_MAX {
+        bail!(
+            "XDP IPv4 allowlist exceeds kernel map capacity ({} > {WARDEN_XDP_ALLOW_MAX})",
+            v4.len()
+        );
+    }
+    if v6.len() > WARDEN_XDP_ALLOW_MAX {
+        bail!(
+            "XDP IPv6 allowlist exceeds kernel map capacity ({} > {WARDEN_XDP_ALLOW_MAX})",
+            v6.len()
+        );
+    }
+
+    Ok((v4, v6))
+}
+
+/// Transactional userspace mirror of `xdp_allow_v4` / `xdp_allow_v6`.
+#[derive(Debug, Default)]
+pub struct XdpAllowState {
+    v4: HashSet<([u8; 4], u32)>,
+    v6: HashSet<([u8; 16], u32)>,
+}
+
+impl XdpAllowState {
+    pub fn sync(
+        &mut self,
+        v4_map: &mut LpmTrie<MapData, [u8; 4], u32>,
+        v6_map: &mut LpmTrie<MapData, [u8; 16], u32>,
+        desired_v4: &HashSet<([u8; 4], u32)>,
+        desired_v6: &HashSet<([u8; 16], u32)>,
+    ) -> Result<()> {
+        if desired_v4.len() > WARDEN_XDP_ALLOW_MAX || desired_v6.len() > WARDEN_XDP_ALLOW_MAX {
+            bail!("XDP allowlist exceeds WARDEN_XDP_ALLOW_MAX");
+        }
+
+        let to_add_v4: Vec<_> = desired_v4.difference(&self.v4).copied().collect();
+        let to_add_v6: Vec<_> = desired_v6.difference(&self.v6).copied().collect();
+
+        let mut added_v4 = Vec::with_capacity(to_add_v4.len());
+        let mut added_v6 = Vec::with_capacity(to_add_v6.len());
+
+        let rollback = |v4_m: &mut LpmTrie<MapData, [u8; 4], u32>,
+                        v6_m: &mut LpmTrie<MapData, [u8; 16], u32>,
+                        av4: &[([u8; 4], u32)],
+                        av6: &[([u8; 16], u32)]| {
+            for (addr, pref) in av4 {
+                let _ = v4_m.remove(&LpmKey::new(*pref, *addr));
+            }
+            for (addr, pref) in av6 {
+                let _ = v6_m.remove(&LpmKey::new(*pref, *addr));
+            }
+        };
+
+        for (addr, pref) in &to_add_v4 {
+            let key = LpmKey::new(*pref, *addr);
+            if let Err(e) = v4_map.insert(&key, 1u32, 0) {
+                rollback(v4_map, v6_map, &added_v4, &added_v6);
+                return Err(e).with_context(|| format!("inserting xdp_allow_v4/{pref}"));
+            }
+            added_v4.push((*addr, *pref));
+        }
+        for (addr, pref) in &to_add_v6 {
+            let key = LpmKey::new(*pref, *addr);
+            if let Err(e) = v6_map.insert(&key, 1u32, 0) {
+                rollback(v4_map, v6_map, &added_v4, &added_v6);
+                return Err(e).with_context(|| format!("inserting xdp_allow_v6/{pref}"));
+            }
+            added_v6.push((*addr, *pref));
+        }
+
+        let to_rm_v4: Vec<_> = self.v4.difference(desired_v4).copied().collect();
+        let to_rm_v6: Vec<_> = self.v6.difference(desired_v6).copied().collect();
+        for (addr, pref) in to_rm_v4 {
+            let _ = v4_map.remove(&LpmKey::new(pref, addr));
+        }
+        for (addr, pref) in to_rm_v6 {
+            let _ = v6_map.remove(&LpmKey::new(pref, addr));
+        }
+
+        self.v4 = desired_v4.clone();
+        self.v6 = desired_v6.clone();
+        Ok(())
+    }
+
+    #[allow(dead_code)]
+    pub fn counts(&self) -> (usize, usize) {
+        (self.v4.len(), self.v6.len())
+    }
+}
+
+/// Transactional userspace mirror of `xdp_shun_v4` / `xdp_shun_v6`, keeping
+/// static configured CIDRs and dynamic quarantine/auto shuns separated by `reason`.
+#[derive(Debug, Default)]
+pub struct XdpShunState {
+    v4: HashMap<([u8; 4], u32), XdpShunVal>,
+    v6: HashMap<([u8; 16], u32), XdpShunVal>,
+}
+
+impl XdpShunState {
+    /// Synchronizes static `[xdp].shun_cidrs` (`reason = SHUN_REASON_CONFIG`)
+    /// without disturbing active dynamic quarantine/auto entries.
+    pub fn sync_static_cidrs(
+        &mut self,
+        v4_map: &mut LpmTrie<MapData, [u8; 4], XdpShunVal>,
+        v6_map: &mut LpmTrie<MapData, [u8; 16], XdpShunVal>,
+        configured_cidrs: &[String],
+    ) -> Result<()> {
+        let mut desired_v4 = HashSet::new();
+        let mut desired_v6 = HashSet::new();
+        for raw in configured_cidrs {
+            match parse_cidr(raw)? {
+                CidrNet::V4(a, p) => {
+                    desired_v4.insert((a, p));
+                }
+                CidrNet::V6(a, p) => {
+                    desired_v6.insert((a, p));
+                }
+            }
+        }
+
+        let static_val = XdpShunVal {
+            expires_ns: 0,
+            reason: SHUN_REASON_CONFIG,
+            flags: 0,
+        };
+
+        // Capacity check before inserting.
+        let new_v4 = desired_v4
+            .iter()
+            .filter(|k| !self.v4.contains_key(*k))
+            .count();
+        let new_v6 = desired_v6
+            .iter()
+            .filter(|k| !self.v6.contains_key(*k))
+            .count();
+        if self.v4.len() + new_v4 > WARDEN_XDP_SHUN_MAX
+            || self.v6.len() + new_v6 > WARDEN_XDP_SHUN_MAX
+        {
+            bail!("XDP shun list exceeds kernel WARDEN_XDP_SHUN_MAX ({WARDEN_XDP_SHUN_MAX})");
+        }
+
+        let mut added_v4: Vec<([u8; 4], u32)> = Vec::new();
+        let mut added_v6: Vec<([u8; 16], u32)> = Vec::new();
+        for k in &desired_v4 {
+            if self.v4.get(k).is_some_and(|v| *v == static_val) {
+                continue;
+            }
+            if !self.v4.contains_key(k) {
+                if let Err(e) = v4_map.insert(&LpmKey::new(k.1, k.0), static_val, 0) {
+                    for ak in &added_v4 {
+                        let _ = v4_map.remove(&LpmKey::new(ak.1, ak.0));
+                    }
+                    return Err(e).context("inserting static xdp_shun_v4");
+                }
+                added_v4.push(*k);
+            } else {
+                v4_map
+                    .insert(&LpmKey::new(k.1, k.0), static_val, 0)
+                    .context("updating static xdp_shun_v4")?;
+            }
+        }
+        for k in &desired_v6 {
+            if self.v6.get(k).is_some_and(|v| *v == static_val) {
+                continue;
+            }
+            if !self.v6.contains_key(k) {
+                if let Err(e) = v6_map.insert(&LpmKey::new(k.1, k.0), static_val, 0) {
+                    for ak in &added_v4 {
+                        let _ = v4_map.remove(&LpmKey::new(ak.1, ak.0));
+                    }
+                    for ak in &added_v6 {
+                        let _ = v6_map.remove(&LpmKey::new(ak.1, ak.0));
+                    }
+                    return Err(e).context("inserting static xdp_shun_v6");
+                }
+                added_v6.push(*k);
+            } else {
+                v6_map
+                    .insert(&LpmKey::new(k.1, k.0), static_val, 0)
+                    .context("updating static xdp_shun_v6")?;
+            }
+        }
+
+        // Delete static entries that are no longer configured.
+        let rm_v4: Vec<_> = self
+            .v4
+            .iter()
+            .filter(|(k, v)| v.reason == SHUN_REASON_CONFIG && !desired_v4.contains(*k))
+            .map(|(k, _)| *k)
+            .collect();
+        let rm_v6: Vec<_> = self
+            .v6
+            .iter()
+            .filter(|(k, v)| v.reason == SHUN_REASON_CONFIG && !desired_v6.contains(*k))
+            .map(|(k, _)| *k)
+            .collect();
+
+        for k in rm_v4 {
+            let _ = v4_map.remove(&LpmKey::new(k.1, k.0));
+            self.v4.remove(&k);
+        }
+        for k in rm_v6 {
+            let _ = v6_map.remove(&LpmKey::new(k.1, k.0));
+            self.v6.remove(&k);
+        }
+        for k in desired_v4 {
+            self.v4.insert(k, static_val);
+        }
+        for k in desired_v6 {
+            self.v6.insert(k, static_val);
+        }
+
+        Ok(())
+    }
+
+    pub fn upsert_ip(
+        &mut self,
+        v4_map: &mut LpmTrie<MapData, [u8; 4], XdpShunVal>,
+        v6_map: &mut LpmTrie<MapData, [u8; 16], XdpShunVal>,
+        ip: IpAddr,
+        expires_ns: u64,
+        reason: u32,
+    ) -> Result<()> {
+        if ip.is_loopback() {
+            bail!("refusing to shun loopback address {ip} via XDP");
+        }
+        let val = XdpShunVal {
+            expires_ns,
+            reason,
+            flags: 0,
+        };
+        match ip {
+            IpAddr::V4(v4) => {
+                let k = (v4.octets(), 32u32);
+                if !self.v4.contains_key(&k) && self.v4.len() >= WARDEN_XDP_SHUN_MAX {
+                    bail!("xdp_shun_v4 map full ({WARDEN_XDP_SHUN_MAX})");
+                }
+                v4_map
+                    .insert(&LpmKey::new(32, v4.octets()), val, 0)
+                    .with_context(|| format!("upserting {v4} in xdp_shun_v4"))?;
+                self.v4.insert(k, val);
+            }
+            IpAddr::V6(v6) => {
+                let k = (v6.octets(), 128u32);
+                if !self.v6.contains_key(&k) && self.v6.len() >= WARDEN_XDP_SHUN_MAX {
+                    bail!("xdp_shun_v6 map full ({WARDEN_XDP_SHUN_MAX})");
+                }
+                v6_map
+                    .insert(&LpmKey::new(128, v6.octets()), val, 0)
+                    .with_context(|| format!("upserting {v6} in xdp_shun_v6"))?;
+                self.v6.insert(k, val);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn upsert_cidr(
+        &mut self,
+        v4_map: &mut LpmTrie<MapData, [u8; 4], XdpShunVal>,
+        v6_map: &mut LpmTrie<MapData, [u8; 16], XdpShunVal>,
+        cidr: CidrNet,
+        expires_ns: u64,
+        reason: u32,
+    ) -> Result<()> {
+        let val = XdpShunVal {
+            expires_ns,
+            reason,
+            flags: 0,
+        };
+        match cidr {
+            CidrNet::V4(net, pref) => {
+                if pref == 0 || net[0] == 127 {
+                    bail!("refusing to shun /0 or loopback IPv4 CIDR via XDP");
+                }
+                let k = (net, pref);
+                if !self.v4.contains_key(&k) && self.v4.len() >= WARDEN_XDP_SHUN_MAX {
+                    bail!("xdp_shun_v4 map full ({WARDEN_XDP_SHUN_MAX})");
+                }
+                v4_map
+                    .insert(&LpmKey::new(pref, net), val, 0)
+                    .with_context(|| format!("upserting v4/{pref} in xdp_shun_v4"))?;
+                self.v4.insert(k, val);
+            }
+            CidrNet::V6(net, pref) => {
+                if pref == 0 || (net == Ipv6Addr::LOCALHOST.octets()) {
+                    bail!("refusing to shun ::/0 or ::1 IPv6 CIDR via XDP");
+                }
+                let k = (net, pref);
+                if !self.v6.contains_key(&k) && self.v6.len() >= WARDEN_XDP_SHUN_MAX {
+                    bail!("xdp_shun_v6 map full ({WARDEN_XDP_SHUN_MAX})");
+                }
+                v6_map
+                    .insert(&LpmKey::new(pref, net), val, 0)
+                    .with_context(|| format!("upserting v6/{pref} in xdp_shun_v6"))?;
+                self.v6.insert(k, val);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn remove_ip(
+        &mut self,
+        v4_map: &mut LpmTrie<MapData, [u8; 4], XdpShunVal>,
+        v6_map: &mut LpmTrie<MapData, [u8; 16], XdpShunVal>,
+        ip: IpAddr,
+    ) {
+        match ip {
+            IpAddr::V4(v4) => {
+                let k = (v4.octets(), 32u32);
+                if self.v4.remove(&k).is_some() {
+                    let _ = v4_map.remove(&LpmKey::new(32, v4.octets()));
+                }
+            }
+            IpAddr::V6(v6) => {
+                let k = (v6.octets(), 128u32);
+                if self.v6.remove(&k).is_some() {
+                    let _ = v6_map.remove(&LpmKey::new(128, v6.octets()));
+                }
+            }
+        }
+    }
+
+    pub fn purge_expired(
+        &mut self,
+        v4_map: &mut LpmTrie<MapData, [u8; 4], XdpShunVal>,
+        v6_map: &mut LpmTrie<MapData, [u8; 16], XdpShunVal>,
+        now_ns: u64,
+    ) -> usize {
+        let mut purged = 0usize;
+        let exp4: Vec<_> = self
+            .v4
+            .iter()
+            .filter(|(_, v)| v.expires_ns > 0 && v.expires_ns <= now_ns)
+            .map(|(k, _)| *k)
+            .collect();
+        for k in exp4 {
+            let _ = v4_map.remove(&LpmKey::new(k.1, k.0));
+            self.v4.remove(&k);
+            purged += 1;
+        }
+        let exp6: Vec<_> = self
+            .v6
+            .iter()
+            .filter(|(_, v)| v.expires_ns > 0 && v.expires_ns <= now_ns)
+            .map(|(k, _)| *k)
+            .collect();
+        for k in exp6 {
+            let _ = v6_map.remove(&LpmKey::new(k.1, k.0));
+            self.v6.remove(&k);
+            purged += 1;
+        }
+        purged
+    }
+
+    pub fn clear_dynamic(
+        &mut self,
+        v4_map: &mut LpmTrie<MapData, [u8; 4], XdpShunVal>,
+        v6_map: &mut LpmTrie<MapData, [u8; 16], XdpShunVal>,
+    ) -> usize {
+        let mut cleared = 0usize;
+        let dyn4: Vec<_> = self
+            .v4
+            .iter()
+            .filter(|(_, v)| v.reason != SHUN_REASON_CONFIG)
+            .map(|(k, _)| *k)
+            .collect();
+        for k in dyn4 {
+            let _ = v4_map.remove(&LpmKey::new(k.1, k.0));
+            self.v4.remove(&k);
+            cleared += 1;
+        }
+        let dyn6: Vec<_> = self
+            .v6
+            .iter()
+            .filter(|(_, v)| v.reason != SHUN_REASON_CONFIG)
+            .map(|(k, _)| *k)
+            .collect();
+        for k in dyn6 {
+            let _ = v6_map.remove(&LpmKey::new(k.1, k.0));
+            self.v6.remove(&k);
+            cleared += 1;
+        }
+        cleared
+    }
+
+    #[allow(dead_code)]
+    pub fn counts(&self) -> (usize, usize) {
+        (self.v4.len(), self.v6.len())
+    }
+}
+
+/// Manages dual-generation cryptographic secrets for stateless SYNPROXY cookies.
+#[derive(Debug)]
+pub struct CookieSecretRotator {
+    cur: u64,
+    prev: u64,
+    epoch: u32,
+}
+
+impl CookieSecretRotator {
+    pub fn new() -> Result<Self> {
+        let cur = read_urandom_u64()?;
+        let prev = read_urandom_u64()?;
+        Ok(Self {
+            cur,
+            prev,
+            epoch: 0,
+        })
+    }
+
+    #[cfg(test)]
+    pub fn from_seeds(cur: u64, prev: u64, epoch: u32) -> Self {
+        Self { cur, prev, epoch }
+    }
+
+    pub fn rotate(&mut self) -> Result<()> {
+        let next = read_urandom_u64()?;
+        self.prev = self.cur;
+        self.cur = next;
+        self.epoch = self.epoch.wrapping_add(1);
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub fn rotate_with(&mut self, next: u64) {
+        self.prev = self.cur;
+        self.cur = next;
+        self.epoch = self.epoch.wrapping_add(1);
+    }
+
+    pub fn current_cfg(&self, rate_pps: u32, burst_pkts: u32, strict_ack: bool) -> XdpPolicyCfg {
+        XdpPolicyCfg {
+            cookie_secret_cur: self.cur,
+            cookie_secret_prev: self.prev,
+            rate_pps,
+            burst_pkts,
+            synproxy_flags: u32::from(strict_ack),
+            epoch: self.epoch,
+        }
+    }
+}
+
+fn read_urandom_u64() -> Result<u64> {
+    let mut f = File::open("/dev/urandom").context("opening /dev/urandom for XDP cookie secret")?;
+    let mut buf = [0u8; 8];
+    f.read_exact(&mut buf)
+        .context("reading 8 bytes from /dev/urandom")?;
+    let v = u64::from_le_bytes(buf);
+    Ok(if v == 0 { 0x9e37_79b9_7f4a_7c15 } else { v })
+}
+
+/// Inspects `net.ipv4.tcp_syncookies` before arming kernel-native XDP SYNPROXY.
+/// Returns `Ok(1)` / `Ok(2)` when enabled (`2` recommended for stateless XDP 3WHS),
+/// or fails closed (`Err`) when disabled (`0`) or unreadable.
+pub fn synproxy_kernel_ready() -> Result<u8> {
+    let raw = fs::read_to_string("/proc/sys/net/ipv4/tcp_syncookies")
+        .context("reading /proc/sys/net/ipv4/tcp_syncookies")?;
+    let val: u8 = raw
+        .trim()
+        .parse()
+        .context("parsing /proc/sys/net/ipv4/tcp_syncookies")?;
+    if val == 0 {
+        bail!(
+            "/proc/sys/net/ipv4/tcp_syncookies is 0; refusing to arm XDP SYNPROXY because \
+             the kernel TCP stack would reject cookie ACKs"
+        );
+    }
+    Ok(val)
+}
+
+/// Userspace mirror of kernel `xdp_syn_cookie` ARX mixer for deterministic verification.
+#[cfg(test)]
+pub fn compute_syn_cookie(
+    secret: u64,
+    saddr_be: u32,
+    daddr_be: u32,
+    sport_be: u16,
+    dport_be: u16,
+    client_seq_host: u32,
+    gen_bit: u32,
+) -> u32 {
+    let mut v0 = secret ^ 0x736f_6d65_7073_6575u64;
+    let mut v1 = ((saddr_be as u64) << 32) | (daddr_be as u64);
+    let mut v2 = ((sport_be as u64) << 48) | ((dport_be as u64) << 32) | (client_seq_host as u64);
+    let mut v3 = secret ^ 0x646f_7261_6e64_6f6du64;
+
+    for _ in 0..4 {
+        v0 = v0.wrapping_add(v1);
+        v1 = v1.rotate_left(13) ^ v0;
+        v0 = v0.rotate_left(32);
+
+        v2 = v2.wrapping_add(v3);
+        v3 = v3.rotate_left(16) ^ v2;
+
+        v0 = v0.wrapping_add(v3);
+        v3 = v3.rotate_left(21) ^ v0;
+
+        v2 = v2.wrapping_add(v1);
+        v1 = v1.rotate_left(17) ^ v2;
+        v2 = v2.rotate_left(32);
+    }
+
+    let mixed = v0 ^ v1 ^ v2 ^ v3;
+    (((mixed >> 32) as u32) & 0xffff_ff00u32) | ((gen_bit & 1) << 7) | 0x05u32
+}
+
+/// Validates an ACK cookie against the 2-generation secret pair matching kernel logic.
+#[cfg(test)]
+pub fn verify_syn_cookie(
+    cfg: &XdpPolicyCfg,
+    saddr_be: u32,
+    daddr_be: u32,
+    sport_be: u16,
+    dport_be: u16,
+    client_seq_host: u32,
+    ack_cookie_host: u32,
+) -> bool {
+    let gen = (ack_cookie_host >> 7) & 1;
+    let sec = if gen == (cfg.epoch & 1) {
+        cfg.cookie_secret_cur
+    } else {
+        cfg.cookie_secret_prev
+    };
+    let expected = compute_syn_cookie(
+        sec,
+        saddr_be,
+        daddr_be,
+        sport_be,
+        dport_be,
+        client_seq_host,
+        gen,
+    );
+    ack_cookie_host == expected
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::mem::size_of;
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn abi_struct_sizes_match_kernel_c() {
+        assert_eq!(size_of::<XdpPolicyCfg>(), 32);
+        assert_eq!(size_of::<XdpShunVal>(), 16);
+        assert_eq!(size_of::<XdpRlState>(), 32);
+    }
+
+    #[test]
+    fn iface_name_validation_rejects_traversal_and_long_names() {
+        assert!(validate_iface_name("eth0").is_ok());
+        assert!(validate_iface_name("ens5f0np0").is_ok());
+        assert!(validate_iface_name("").is_err());
+        assert!(validate_iface_name(".").is_err());
+        assert!(validate_iface_name("..").is_err());
+        assert!(validate_iface_name("eth0/foo").is_err());
+        assert!(validate_iface_name("this_iface_is_way_too_long").is_err());
+    }
+
+    #[test]
+    fn sysfs_interface_inspector_reads_driver_and_rx_queues() {
+        let dir = std::env::temp_dir().join(format!("warden_xdp_sysfs_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let eth = dir.join("ens3");
+        fs::create_dir_all(eth.join("queues/rx-0")).expect("rx0");
+        fs::create_dir_all(eth.join("queues/rx-1")).expect("rx1");
+        fs::create_dir_all(eth.join("queues/tx-0")).expect("tx0");
+        fs::create_dir_all(eth.join("device")).expect("device");
+        fs::write(eth.join("operstate"), "up\n").expect("operstate");
+        symlink("/sys/bus/pci/drivers/ixgbe", eth.join("device/driver")).expect("symlink");
+
+        let rep = inspect_interface_under(&dir, "ens3").expect("inspect");
+        assert_eq!(rep.driver, "ixgbe");
+        assert_eq!(rep.rx_queues, 2);
+        assert_eq!(rep.operstate, "up");
+        assert!(!rep.is_virtual);
+        assert!(rep.likely_native_xdp);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn anti_lockout_always_seeds_loopback_and_infra_ips() {
+        let infra: Vec<IpAddr> = vec![
+            "10.0.0.1".parse().expect("ip"),
+            "2001:db8::1".parse().expect("ip6"),
+        ];
+        let (v4, v6) = build_allow_sets(&["192.168.10.99/24".to_string()], &infra).expect("sets");
+        assert!(v4.contains(&([127, 0, 0, 0], 8)));
+        assert!(v6.contains(&(Ipv6Addr::LOCALHOST.octets(), 128)));
+        assert!(v4.contains(&([10, 0, 0, 1], 32)));
+        assert!(v6.contains(&(
+            "2001:db8::1".parse::<Ipv6Addr>().expect("ip6").octets(),
+            128
+        )));
+        // Host bits in 192.168.10.99/24 must normalize cleanly to .0
+        assert!(v4.contains(&([192, 168, 10, 0], 24)));
+    }
+
+    #[test]
+    fn syn_cookie_dual_generation_survives_secret_rotation() {
+        let mut rot =
+            CookieSecretRotator::from_seeds(0x1111_2222_3333_4444, 0xaaaa_bbbb_cccc_dddd, 0);
+        let cfg0 = rot.current_cfg(1000, 200, true);
+        let saddr = u32::from_be_bytes([203, 0, 113, 9]);
+        let daddr = u32::from_be_bytes([198, 51, 100, 1]);
+        let sport = 54321u16.to_be();
+        let dport = 443u16.to_be();
+        let cseq = 0x1234_5678u32;
+
+        // Cookie minted at epoch 0 (gen 0) with cur secret.
+        let cookie0 = compute_syn_cookie(
+            cfg0.cookie_secret_cur,
+            saddr,
+            daddr,
+            sport,
+            dport,
+            cseq,
+            cfg0.epoch & 1,
+        );
+        assert!(verify_syn_cookie(
+            &cfg0, saddr, daddr, sport, dport, cseq, cookie0
+        ));
+
+        // Rotate secret once: cur moves to prev, epoch becomes 1.
+        // Client ACK from cookie0 MUST STILL verify against `prev`!
+        rot.rotate_with(0x9999_8888_7777_6666);
+        let cfg1 = rot.current_cfg(1000, 200, true);
+        assert!(verify_syn_cookie(
+            &cfg1, saddr, daddr, sport, dport, cseq, cookie0
+        ));
+
+        // Tampered seq or wrong IP must FAIL verification.
+        assert!(!verify_syn_cookie(
+            &cfg1,
+            saddr,
+            daddr,
+            sport,
+            dport,
+            cseq + 1,
+            cookie0
+        ));
+        assert!(!verify_syn_cookie(
+            &cfg1,
+            saddr + 1,
+            daddr,
+            sport,
+            dport,
+            cseq,
+            cookie0
+        ));
+
+        // Rotate again (epoch 2): epoch 0's cookie has aged out and now fails.
+        rot.rotate_with(0x5555_4444_3333_2222);
+        let cfg2 = rot.current_cfg(1000, 200, true);
+        assert!(!verify_syn_cookie(
+            &cfg2, saddr, daddr, sport, dport, cseq, cookie0
+        ));
+    }
+
+    #[test]
+    fn property_test_4096_cidr_normalization_and_cookie_determinism() {
+        let mut rng = 0xdead_beef_cafe_babe_u64;
+        let next_u64 = |s: &mut u64| {
+            *s ^= *s << 13;
+            *s ^= *s >> 7;
+            *s ^= *s << 17;
+            *s
+        };
+
+        for _ in 0..4096 {
+            let ip_raw = next_u64(&mut rng) as u32;
+            let prefix = (next_u64(&mut rng) % 33) as u32;
+            let v4 = Ipv4Addr::from(ip_raw);
+            let spec = format!("{v4}/{prefix}");
+            let CidrNet::V4(net, p) = parse_cidr(&spec).expect("valid v4 cidr") else {
+                panic!("expected v4");
+            };
+            assert_eq!(p, prefix);
+            let net_u32 = u32::from_be_bytes(net);
+            if prefix < 32 {
+                let host_mask = !0u32 >> prefix;
+                assert_eq!(net_u32 & host_mask, 0, "host bits leaked for {spec}");
+            }
+
+            let secret = next_u64(&mut rng) | 1;
+            let cfg = XdpPolicyCfg {
+                cookie_secret_cur: secret,
+                cookie_secret_prev: secret ^ 0xff,
+                rate_pps: 1000,
+                burst_pkts: 100,
+                synproxy_flags: 1,
+                epoch: (next_u64(&mut rng) & 1) as u32,
+            };
+            let sport = (next_u64(&mut rng) as u16).to_be();
+            let dport = (next_u64(&mut rng) as u16).to_be();
+            let cseq = next_u64(&mut rng) as u32;
+            let cookie = compute_syn_cookie(
+                cfg.cookie_secret_cur,
+                ip_raw.to_be(),
+                0x0100007f,
+                sport,
+                dport,
+                cseq,
+                cfg.epoch & 1,
+            );
+            assert!(verify_syn_cookie(
+                &cfg,
+                ip_raw.to_be(),
+                0x0100007f,
+                sport,
+                dport,
+                cseq,
+                cookie
+            ));
+        }
+    }
+}

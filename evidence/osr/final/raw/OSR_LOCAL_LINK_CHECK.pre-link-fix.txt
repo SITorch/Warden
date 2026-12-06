@@ -1,0 +1,7 @@
+markdown_files=54
+local_links_ok=20
+anchors_checked=11
+external_links_not_checked_offline=2
+broken_links=2
+BROKEN README.md | docs/security/WARDEN_MISSION_16_OPERATOR_GUIDE.md | missing file
+BROKEN README.md | docs/security/WARDEN_MISSION_16_OPERATOR_GUIDE.md | missing file

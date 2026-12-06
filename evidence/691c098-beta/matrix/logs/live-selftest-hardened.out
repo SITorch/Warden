@@ -1,0 +1,14 @@
+warden: installation self-test (read-only)
+warden: PASS: binary — current executable exists at /usr/local/sbin/warden
+warden: PASS: artifact_integrity — embedded eBPF object: 1272024 bytes, fnv-1a 6610d0bf5a612d93
+warden: PASS: configuration — /home/debian/warden-qual/configs-691c098/hardened.toml: PASS_WITH_WARNINGS
+warden: PASS: configuration_permissions — /home/debian/warden-qual/configs-691c098/hardened.toml mode 0640 (expected no group/world write)
+warden: PASS: kernel_release — kernel 6.12.107+deb13-amd64
+warden: PASS: btf — /sys/kernel/btf/vmlinux is readable by this process
+warden: PASS: volume_hook_prototypes — hook:tcp_sendmsg=VERIFIED, hook:tcp_cleanup_rbuf=VERIFIED, hook:udp_sendmsg=VERIFIED, hook:udp_recvmsg=VERIFIED, hook:udpv6_sendmsg=VERIFIED, hook:udpv6_recvmsg=VERIFIED
+warden: PASS: systemd_unit — /etc/systemd/system/warden.service exists
+warden: NOT_RUN: kernel_sensor_load — requires a privileged disposable VM and is never attempted by this read-only self-test
+warden: NOT_RUN: runtime_startup — the self-test does not start, stop or restart the service
+warden: PASS: health_report — warden --health rendered 20 claim lines from /proc (no maps read)
+warden: NOT_RUN: local_event_pipeline — a live event requires loaded sensors; no kernel object was loaded here
+warden: NOT_APPLICABLE: sentinel_connectivity — no bridge configured; findings go to the journal only

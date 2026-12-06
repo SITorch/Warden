@@ -1,0 +1,3 @@
+Warden/.github/ISSUE_TEMPLATE/bug_report.md 766
+Warden/.github/PULL_REQUEST_TEMPLATE.md 1116
+Warden/.github/workflows/ci.yml 3743

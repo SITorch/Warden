@@ -1,0 +1,1538 @@
+2026-11-25T17:18:14.1938999Z Current runner version: '2.338.2'
+2026-11-25T17:18:14.2017486Z ##[group]Runner Image Provisioner
+2026-11-25T17:18:14.2018722Z Hosted Compute Agent
+2026-11-25T17:18:14.2019507Z Version: 20261111.635
+2026-11-25T17:18:14.2020485Z Commit: b8a594ea514ff44cadb5342986c68b1eac6e22ed
+2026-11-25T17:18:14.2021742Z Build Date: 2026-11-11T01:49:01Z
+2026-11-25T17:18:14.2023106Z Worker ID: {9f671d20-2fdd-42e3-9c69-c0c7a35bb124}
+2026-11-25T17:18:14.2024164Z Region: eastus2
+2026-11-25T17:18:14.2024912Z Cloud: Azure
+2026-11-25T17:18:14.2025705Z ##[endgroup]
+2026-11-25T17:18:14.2047882Z ##[group]Operating System
+2026-11-25T17:18:14.2048733Z Ubuntu
+2026-11-25T17:18:14.2049475Z 26.04.1
+2026-11-25T17:18:14.2050187Z LTS
+2026-11-25T17:18:14.2050850Z ##[endgroup]
+2026-11-25T17:18:14.2051655Z ##[group]Runner Image
+2026-11-25T17:18:14.2052427Z Image: ubuntu-26.04
+2026-11-25T17:18:14.2053115Z Version: 20261116.202.1
+2026-11-25T17:18:14.2054900Z Included Software: https://github.com/actions/runner-images/blob/ubuntu26/20261116.202/images/ubuntu/Ubuntu2604-Readme.md
+2026-11-25T17:18:14.2057087Z Image Release: https://github.com/actions/runner-images/releases/tag/ubuntu26%2F20261116.202
+2026-11-25T17:18:14.2058631Z ##[endgroup]
+2026-11-25T17:18:14.2060303Z ##[group]GITHUB_TOKEN Permissions
+2026-11-25T17:18:14.2062782Z Contents: read
+2026-11-25T17:18:14.2063652Z Metadata: read
+2026-11-25T17:18:14.2064347Z ##[endgroup]
+2026-11-25T17:18:14.2066875Z Secret source: Actions
+2026-11-25T17:18:14.2088449Z Cache mode: write
+2026-11-25T17:18:14.2089627Z Prepare workflow directory
+2026-11-25T17:18:14.3031073Z Prepare all required actions
+2026-11-25T17:18:14.3120980Z Getting action download info
+2026-11-25T17:18:14.5266196Z Download action repository 'actions/checkout@11d5960a326750d5838078e36cf38b85af677262' (SHA:11d5960a326750d5838078e36cf38b85af677262)
+2026-11-25T17:18:14.6303724Z Download action repository 'dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca' (SHA:39008827e6b4319a349e9a42dfc90579dd25f1ca)
+2026-11-25T17:18:14.7478390Z Download action repository 'Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a' (SHA:e9d7b9f1e587218970671bac74e5511ed9506e6a)
+2026-11-25T17:18:15.0994764Z Complete job name: Format, build, test, config and BPF integrity
+2026-11-25T17:18:15.1805674Z ##[group]Run actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+2026-11-25T17:18:15.1806876Z with:
+2026-11-25T17:18:15.1807548Z   fetch-depth: 1
+2026-11-25T17:18:15.1808104Z   persist-credentials: false
+2026-11-25T17:18:15.1808731Z   repository: SITorch/Warden
+2026-11-25T17:18:15.1813963Z   token: ***
+2026-11-25T17:18:15.1814480Z   ssh-strict: true
+2026-11-25T17:18:15.1815012Z   ssh-user: git
+2026-11-25T17:18:15.1815523Z   clean: true
+2026-11-25T17:18:15.1816066Z   sparse-checkout-cone-mode: true
+2026-11-25T17:18:15.1816734Z   fetch-tags: false
+2026-11-25T17:18:15.1837612Z   show-progress: true
+2026-11-25T17:18:15.1838304Z   lfs: false
+2026-11-25T17:18:15.1838811Z   submodules: false
+2026-11-25T17:18:15.1839363Z   set-safe-directory: true
+2026-11-25T17:18:15.1840001Z   allow-unsafe-pr-checkout: false
+2026-11-25T17:18:15.1841041Z env:
+2026-11-25T17:18:15.1841535Z   CARGO_TERM_COLOR: always
+2026-11-25T17:18:15.1842104Z ##[endgroup]
+2026-11-25T17:18:15.4302499Z Syncing repository: SITorch/Warden
+2026-11-25T17:18:15.4305489Z ##[group]Getting Git version info
+2026-11-25T17:18:15.4307501Z Working directory is '/home/runner/work/Warden/Warden'
+2026-11-25T17:18:15.4310065Z [command]/usr/bin/git version
+2026-11-25T17:18:15.4530918Z git version 2.56.1
+2026-11-25T17:18:15.4536101Z ##[endgroup]
+2026-11-25T17:18:15.4543577Z Temporarily overriding HOME='/home/runner/work/_temp/4aef4c92-dac2-4035-a1be-147a2d5c513e' before making global git config changes
+2026-11-25T17:18:15.4554744Z Adding repository directory to the temporary git global config as a safe directory
+2026-11-25T17:18:15.4557091Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/Warden/Warden
+2026-11-25T17:18:15.4564381Z Deleting the contents of '/home/runner/work/Warden/Warden'
+2026-11-25T17:18:15.4566217Z ##[group]Initializing the repository
+2026-11-25T17:18:15.4567402Z [command]/usr/bin/git init /home/runner/work/Warden/Warden
+2026-11-25T17:18:15.4875866Z hint: Using 'master' as the name for the initial branch. This default branch name
+2026-11-25T17:18:15.4900156Z hint: will change to "main" in Git 3.0. To configure the initial branch name
+2026-11-25T17:18:15.4928547Z hint: to use in all of your new repositories, which will suppress this warning,
+2026-11-25T17:18:15.4944502Z hint: call:
+2026-11-25T17:18:15.4967938Z hint:
+2026-11-25T17:18:15.4983993Z hint: 	git config --global init.defaultBranch <name>
+2026-11-25T17:18:15.4987744Z hint:
+2026-11-25T17:18:15.4989028Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+2026-11-25T17:18:15.4999277Z hint: 'development'. The just-created branch can be renamed via this command:
+2026-11-25T17:18:15.5001311Z hint:
+2026-11-25T17:18:15.5002465Z hint: 	git branch -m <name>
+2026-11-25T17:18:15.5003418Z hint:
+2026-11-25T17:18:15.5004551Z hint: Disable this message with "git config set advice.defaultBranchName false"
+2026-11-25T17:18:15.5006281Z Initialized empty Git repository in /home/runner/work/Warden/Warden/.git/
+2026-11-25T17:18:15.5009976Z [command]/usr/bin/git remote add origin https://github.com/SITorch/Warden
+2026-11-25T17:18:15.5058556Z ##[endgroup]
+2026-11-25T17:18:15.5170383Z ##[group]Disabling automatic garbage collection
+2026-11-25T17:18:15.5171663Z [command]/usr/bin/git config --local gc.auto 0
+2026-11-25T17:18:15.5178376Z ##[endgroup]
+2026-11-25T17:18:15.5179377Z ##[group]Setting up auth
+2026-11-25T17:18:15.5180441Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-11-25T17:18:15.5183174Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-11-25T17:18:15.5502869Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-11-25T17:18:15.5540017Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-11-25T17:18:15.5792283Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-11-25T17:18:15.5825992Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-11-25T17:18:15.6072755Z [command]/usr/bin/git config --local http.https://github.com/.extraheader AUTHORIZATION: basic ***
+2026-11-25T17:18:15.6114315Z ##[endgroup]
+2026-11-25T17:18:15.6116152Z ##[group]Fetching the repository
+2026-11-25T17:18:15.6124295Z [command]/usr/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +895a91d0fb9c032e13cd7b1f79fbc8508a3f6f98:refs/remotes/origin/main
+2026-11-25T17:18:15.9929988Z From https://github.com/SITorch/Warden
+2026-11-25T17:18:15.9931734Z  * [new ref]         895a91d0fb9c032e13cd7b1f79fbc8508a3f6f98 -> origin/main
+2026-11-25T17:18:15.9935317Z ##[endgroup]
+2026-11-25T17:18:15.9937069Z ##[group]Determining the checkout info
+2026-11-25T17:18:15.9939060Z ##[endgroup]
+2026-11-25T17:18:15.9939839Z [command]/usr/bin/git sparse-checkout disable
+2026-11-25T17:18:15.9994613Z [command]/usr/bin/git config --local --unset-all extensions.worktreeConfig
+2026-11-25T17:18:16.0025272Z ##[group]Checking out the ref
+2026-11-25T17:18:16.0028530Z [command]/usr/bin/git checkout --progress --force -B main refs/remotes/origin/main
+2026-11-25T17:18:16.0390454Z Switched to a new branch 'main'
+2026-11-25T17:18:16.0406344Z branch 'main' set up to track 'origin/main'.
+2026-11-25T17:18:16.0409749Z ##[endgroup]
+2026-11-25T17:18:16.0452230Z [command]/usr/bin/git log -1 --format=%H
+2026-11-25T17:18:16.0476329Z 895a91d0fb9c032e13cd7b1f79fbc8508a3f6f98
+2026-11-25T17:18:16.0486888Z ##[group]Removing auth
+2026-11-25T17:18:16.0490665Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-11-25T17:18:16.0523654Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-11-25T17:18:16.0786767Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-11-25T17:18:16.0811924Z http.https://github.com/.extraheader
+2026-11-25T17:18:16.0822245Z [command]/usr/bin/git config --local --unset-all http.https://github.com/.extraheader
+2026-11-25T17:18:16.0854840Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-11-25T17:18:16.1100168Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-11-25T17:18:16.1130791Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-11-25T17:18:16.1382903Z ##[endgroup]
+2026-11-25T17:18:16.1959964Z ##[group]Run dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+2026-11-25T17:18:16.1961348Z with:
+2026-11-25T17:18:16.1962133Z   components: rustfmt, clippy
+2026-11-25T17:18:16.1963058Z   toolchain: stable
+2026-11-25T17:18:16.1963842Z env:
+2026-11-25T17:18:16.1964599Z   CARGO_TERM_COLOR: always
+2026-11-25T17:18:16.1965462Z ##[endgroup]
+2026-11-25T17:18:16.2039156Z ##[start-action display=Parse toolchain version;id=__dtolnay_rust-toolchain.parse]
+2026-11-25T17:18:16.2105226Z ##[group]Run if [[ -z $toolchain ]]; then
+2026-11-25T17:18:16.2106324Z if [[ -z $toolchain ]]; then
+2026-11-25T17:18:16.2108068Z   # GitHub does not enforce `required: true` inputs itself. https://github.com/actions/runner/issues/1070
+2026-11-25T17:18:16.2109802Z   echo "'toolchain' is a required input" >&2
+2026-11-25T17:18:16.2110884Z   exit 1
+2026-11-25T17:18:16.2112033Z elif [[ $toolchain =~ ^stable' '[0-9]+' '(year|month|week|day)s?' 'ago$ ]]; then
+2026-11-25T17:18:16.2113385Z   if [[ Linux == macOS ]]; then
+2026-11-25T17:18:16.2115019Z     echo "toolchain=1.$((($(date -v-$(sed 's/stable \([0-9]*\) \(.\).*/\1\2/' <<< $toolchain) +%s)/60/60/24-16569)/7/6))" >> $GITHUB_OUTPUT
+2026-11-25T17:18:16.2116658Z   else
+2026-11-25T17:18:16.2118067Z     echo "toolchain=1.$((($(date --date "${toolchain#stable }" +%s)/60/60/24-16569)/7/6))" >> $GITHUB_OUTPUT
+2026-11-25T17:18:16.2119569Z   fi
+2026-11-25T17:18:16.2120578Z elif [[ $toolchain =~ ^stable' 'minus' '[0-9]+' 'releases?$ ]]; then
+2026-11-25T17:18:16.2122271Z   echo "toolchain=1.$((($(date +%s)/60/60/24-16569)/7/6-${toolchain//[^0-9]/}))" >> $GITHUB_OUTPUT
+2026-11-25T17:18:16.2123772Z elif [[ $toolchain =~ ^1\.[0-9]+$ ]]; then
+2026-11-25T17:18:16.2125436Z   echo "toolchain=1.$((i=${toolchain#1.}, c=($(date +%s)/60/60/24-16569)/7/6, i+9*i*(10*i<=c)+90*i*(100*i<=c)))" >> $GITHUB_OUTPUT
+2026-11-25T17:18:16.2127059Z else
+2026-11-25T17:18:16.2127882Z   delimiter=EOF
+2026-11-25T17:18:16.2128958Z   while [[ $toolchain == *$delimiter* ]]; do delimiter+=_; done
+2026-11-25T17:18:16.2130614Z   printf 'toolchain<<%s\n%s\n%s\n' "$delimiter" "$toolchain" "$delimiter" >> $GITHUB_OUTPUT
+2026-11-25T17:18:16.2132020Z fi
+2026-11-25T17:18:16.2168447Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-11-25T17:18:16.2169575Z env:
+2026-11-25T17:18:16.2170296Z   CARGO_TERM_COLOR: always
+2026-11-25T17:18:16.2171153Z   toolchain: stable
+2026-11-25T17:18:16.2171921Z ##[endgroup]
+2026-11-25T17:18:16.2299761Z ##[end-action id=__dtolnay_rust-toolchain.parse;outcome=success;conclusion=success;duration_ms=25]
+2026-11-25T17:18:16.2308356Z ##[start-action display=Set $CARGO_HOME;id=__dtolnay_rust-toolchain.__run]
+2026-11-25T17:18:16.2356432Z ##[group]Run echo CARGO_HOME=${CARGO_HOME:-"$HOME/.cargo"} >> $GITHUB_ENV
+2026-11-25T17:18:16.2358113Z echo CARGO_HOME=${CARGO_HOME:-"$HOME/.cargo"} >> $GITHUB_ENV
+2026-11-25T17:18:16.2388637Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-11-25T17:18:16.2389791Z env:
+2026-11-25T17:18:16.2390524Z   CARGO_TERM_COLOR: always
+2026-11-25T17:18:16.2391342Z ##[endgroup]
+2026-11-25T17:18:16.2464884Z ##[end-action id=__dtolnay_rust-toolchain.__run;outcome=success;conclusion=success;duration_ms=15]
+2026-11-25T17:18:16.2470830Z ##[start-action display=Install rustup if needed;id=__dtolnay_rust-toolchain.__run_2]
+2026-11-25T17:18:16.2516907Z ##[group]Run if ! command -v rustup &>/dev/null; then
+2026-11-25T17:18:16.2518326Z if ! command -v rustup &>/dev/null; then
+2026-11-25T17:18:16.2521179Z   curl --proto '=https' --tlsv1.2 --retry 10 --retry-connrefused --location --silent --show-error --fail https://sh.rustup.rs | sh -s -- --default-toolchain none -y
+2026-11-25T17:18:16.2523472Z   echo "$CARGO_HOME/bin" >> $GITHUB_PATH
+2026-11-25T17:18:16.2524472Z fi
+2026-11-25T17:18:16.2553904Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-11-25T17:18:16.2555023Z env:
+2026-11-25T17:18:16.2555738Z   CARGO_TERM_COLOR: always
+2026-11-25T17:18:16.2556608Z   CARGO_HOME: /home/runner/.cargo
+2026-11-25T17:18:16.2557712Z ##[endgroup]
+2026-11-25T17:18:16.2625843Z ##[end-action id=__dtolnay_rust-toolchain.__run_2;outcome=success;conclusion=success;duration_ms=15]
+2026-11-25T17:18:16.2632131Z ##[start-action display=Install rustup if needed on windows;id=__dtolnay_rust-toolchain.__run_3]
+2026-11-25T17:18:16.2645270Z ##[end-action id=__dtolnay_rust-toolchain.__run_3;outcome=skipped;conclusion=skipped;duration_ms=0]
+2026-11-25T17:18:16.2662162Z ##[start-action display=rustup toolchain install stable;id=__dtolnay_rust-toolchain.__run_4]
+2026-11-25T17:18:16.2698854Z ##[group]Run set -f  # split targets and components on commas and whitespace, without glob expansion
+2026-11-25T17:18:16.2700871Z set -f  # split targets and components on commas and whitespace, without glob expansion
+2026-11-25T17:18:16.2702305Z flags=()
+2026-11-25T17:18:16.2703242Z for t in ${targets//,/ }; do flags+=(--target "$t"); done
+2026-11-25T17:18:16.2704598Z for c in ${components//,/ }; do flags+=(--component "$c"); done
+2026-11-25T17:18:16.2706171Z if [[ $toolchain == nightly && -n $components ]]; then flags+=(--allow-downgrade); fi
+2026-11-25T17:18:16.2707710Z log=$(mktemp)
+2026-11-25T17:18:16.2708539Z trap 'rm -f "$log"' EXIT
+2026-11-25T17:18:16.2709455Z for attempt in 1 2 3 4 5; do
+2026-11-25T17:18:16.2711220Z   if rustup toolchain install "$toolchain" "${flags[@]}" --profile minimal --no-self-update --force-non-host 2>&1 | tee "$log"; then
+2026-11-25T17:18:16.2713006Z     break
+2026-11-25T17:18:16.2713730Z   else
+2026-11-25T17:18:16.2714453Z     status=$?
+2026-11-25T17:18:16.2715251Z   fi
+2026-11-25T17:18:16.2716235Z   if [[ $attempt == 5 ]] || ! grep -Fq 'checksum failed for ' "$log" \
+2026-11-25T17:18:16.2718097Z       || ! grep -Fq 'this is likely due to an ongoing update of the official release server' "$log"; then
+2026-11-25T17:18:16.2719609Z     exit "$status"
+2026-11-25T17:18:16.2720419Z   fi
+2026-11-25T17:18:16.2721590Z   echo "Retrying rustup toolchain install in 30 seconds (retry $attempt of 4)" >&2
+2026-11-25T17:18:16.2722962Z   sleep 30
+2026-11-25T17:18:16.2723710Z done
+2026-11-25T17:18:16.2754482Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-11-25T17:18:16.2755579Z env:
+2026-11-25T17:18:16.2756281Z   CARGO_TERM_COLOR: always
+2026-11-25T17:18:16.2757134Z   CARGO_HOME: /home/runner/.cargo
+2026-11-25T17:18:16.2760030Z   toolchain: stable
+2026-11-25T17:18:16.2760780Z   targets: 
+2026-11-25T17:18:16.2761502Z   components: rustfmt, clippy
+2026-11-25T17:18:16.2762602Z   RUSTUP_PERMIT_COPY_RENAME: 1
+2026-11-25T17:18:16.2763452Z ##[endgroup]
+2026-11-25T17:18:16.5050454Z info: syncing channel updates for stable-x86_64-unknown-linux-gnu
+2026-11-25T17:18:16.9233352Z info: latest update on 2026-11-12 for version 1.100.0 (0ef1bc386 2026-11-09)
+2026-11-25T17:18:16.9324781Z info: component clippy is up to date
+2026-11-25T17:18:16.9325663Z info: component rustfmt is up to date
+2026-11-25T17:18:16.9330522Z 
+2026-11-25T17:18:16.9417642Z   stable-x86_64-unknown-linux-gnu unchanged - rustc 1.100.0 (0ef1bc386 2026-11-09)
+2026-11-25T17:18:16.9427767Z 
+2026-11-25T17:18:16.9561823Z ##[end-action id=__dtolnay_rust-toolchain.__run_4;outcome=success;conclusion=success;duration_ms=689]
+2026-11-25T17:18:16.9568182Z ##[start-action display=rustup default stable;id=__dtolnay_rust-toolchain.__run_5]
+2026-11-25T17:18:16.9635852Z ##[group]Run rustup default "$toolchain" --force-non-host
+2026-11-25T17:18:16.9636349Z rustup default "$toolchain" --force-non-host
+2026-11-25T17:18:16.9668230Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-11-25T17:18:16.9668535Z env:
+2026-11-25T17:18:16.9668977Z   CARGO_TERM_COLOR: always
+2026-11-25T17:18:16.9669210Z   CARGO_HOME: /home/runner/.cargo
+2026-11-25T17:18:16.9669470Z   toolchain: stable
+2026-11-25T17:18:16.9669662Z ##[endgroup]
+2026-11-25T17:18:16.9797005Z info: using existing install for stable-x86_64-unknown-linux-gnu
+2026-11-25T17:18:17.0434943Z info: default toolchain set to stable-x86_64-unknown-linux-gnu
+2026-11-25T17:18:17.0435345Z 
+2026-11-25T17:18:17.0516080Z   stable-x86_64-unknown-linux-gnu unchanged - rustc 1.100.0 (0ef1bc386 2026-11-09)
+2026-11-25T17:18:17.0516720Z 
+2026-11-25T17:18:17.0535674Z ##[end-action id=__dtolnay_rust-toolchain.__run_5;outcome=success;conclusion=success;duration_ms=96]
+2026-11-25T17:18:17.0539729Z ##[start-action display=Create cachekey;id=__dtolnay_rust-toolchain.rustc-version]
+2026-11-25T17:18:17.0658049Z ##[group]Run DATE=$(rustc +"$toolchain" --version --verbose | sed -ne 's/^commit-date: \(20[0-9][0-9]\)-\([01][0-9]\)-\([0-3][0-9]\)$/\1\2\3/p')
+2026-11-25T17:18:17.0658807Z DATE=$(rustc +"$toolchain" --version --verbose | sed -ne 's/^commit-date: \(20[0-9][0-9]\)-\([01][0-9]\)-\([0-3][0-9]\)$/\1\2\3/p')
+2026-11-25T17:18:17.0659344Z HASH=$(rustc +"$toolchain" --version --verbose | sed -ne 's/^commit-hash: //p')
+2026-11-25T17:18:17.0659781Z echo "cachekey=$(echo $DATE$HASH | head -c12)" >> $GITHUB_OUTPUT
+2026-11-25T17:18:17.0690407Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-11-25T17:18:17.0690728Z env:
+2026-11-25T17:18:17.0690916Z   CARGO_TERM_COLOR: always
+2026-11-25T17:18:17.0691130Z   CARGO_HOME: /home/runner/.cargo
+2026-11-25T17:18:17.0691343Z   toolchain: stable
+2026-11-25T17:18:17.0691519Z ##[endgroup]
+2026-11-25T17:18:17.1220600Z ##[end-action id=__dtolnay_rust-toolchain.rustc-version;outcome=success;conclusion=success;duration_ms=67]
+2026-11-25T17:18:17.1223062Z ##[start-action display=Disable incremental compilation;id=__dtolnay_rust-toolchain.__run_6]
+2026-11-25T17:18:17.1544713Z ##[group]Run if [ -z "${CARGO_INCREMENTAL+set}" ]; then
+2026-11-25T17:18:17.1545260Z if [ -z "${CARGO_INCREMENTAL+set}" ]; then
+2026-11-25T17:18:17.1545552Z   echo CARGO_INCREMENTAL=0 >> $GITHUB_ENV
+2026-11-25T17:18:17.1545798Z fi
+2026-11-25T17:18:17.1576437Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-11-25T17:18:17.1576728Z env:
+2026-11-25T17:18:17.1576904Z   CARGO_TERM_COLOR: always
+2026-11-25T17:18:17.1577115Z   CARGO_HOME: /home/runner/.cargo
+2026-11-25T17:18:17.1577447Z ##[endgroup]
+2026-11-25T17:18:17.1969435Z ##[end-action id=__dtolnay_rust-toolchain.__run_6;outcome=success;conclusion=success;duration_ms=74]
+2026-11-25T17:18:17.1971710Z ##[start-action display=Enable colors in Cargo output;id=__dtolnay_rust-toolchain.__run_7]
+2026-11-25T17:18:17.2246687Z ##[group]Run if [ -z "${CARGO_TERM_COLOR+set}" ]; then
+2026-11-25T17:18:17.2247073Z if [ -z "${CARGO_TERM_COLOR+set}" ]; then
+2026-11-25T17:18:17.2247773Z   echo CARGO_TERM_COLOR=always >> $GITHUB_ENV
+2026-11-25T17:18:17.2248051Z fi
+2026-11-25T17:18:17.2279018Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-11-25T17:18:17.2279323Z env:
+2026-11-25T17:18:17.2279529Z   CARGO_TERM_COLOR: always
+2026-11-25T17:18:17.2279772Z   CARGO_HOME: /home/runner/.cargo
+2026-11-25T17:18:17.2280005Z   CARGO_INCREMENTAL: 0
+2026-11-25T17:18:17.2280200Z ##[endgroup]
+2026-11-25T17:18:17.2351513Z ##[end-action id=__dtolnay_rust-toolchain.__run_7;outcome=success;conclusion=success;duration_ms=37]
+2026-11-25T17:18:17.2355199Z ##[start-action display=Enable Cargo sparse registry;id=__dtolnay_rust-toolchain.__run_8]
+2026-11-25T17:18:17.2848269Z ##[group]Run # implemented in 1.66, stabilized in 1.68, made default in 1.70
+2026-11-25T17:18:17.2848969Z # implemented in 1.66, stabilized in 1.68, made default in 1.70
+2026-11-25T17:18:17.2849883Z if [ -z "${CARGO_REGISTRIES_CRATES_IO_PROTOCOL+set}" -o -f "/home/runner/work/_temp"/.implicit_cargo_registries_crates_io_protocol ]; then
+2026-11-25T17:18:17.2851026Z   if rustc +"$toolchain" --version --verbose | grep -q '^release: 1\.6[89]\.'; then
+2026-11-25T17:18:17.2851784Z     touch "/home/runner/work/_temp"/.implicit_cargo_registries_crates_io_protocol || true
+2026-11-25T17:18:17.2852458Z     echo CARGO_REGISTRIES_CRATES_IO_PROTOCOL=sparse >> $GITHUB_ENV
+2026-11-25T17:18:17.2853080Z   elif rustc +"$toolchain" --version --verbose | grep -q '^release: 1\.6[67]\.'; then
+2026-11-25T17:18:17.2853824Z     touch "/home/runner/work/_temp"/.implicit_cargo_registries_crates_io_protocol || true
+2026-11-25T17:18:17.2854501Z     echo CARGO_REGISTRIES_CRATES_IO_PROTOCOL=git >> $GITHUB_ENV
+2026-11-25T17:18:17.2854954Z   fi
+2026-11-25T17:18:17.2855200Z fi
+2026-11-25T17:18:17.2885076Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-11-25T17:18:17.2885361Z env:
+2026-11-25T17:18:17.2885557Z   CARGO_TERM_COLOR: always
+2026-11-25T17:18:17.2885781Z   CARGO_HOME: /home/runner/.cargo
+2026-11-25T17:18:17.2886010Z   CARGO_INCREMENTAL: 0
+2026-11-25T17:18:17.2886200Z   toolchain: stable
+2026-11-25T17:18:17.2886382Z ##[endgroup]
+2026-11-25T17:18:17.3672420Z ##[end-action id=__dtolnay_rust-toolchain.__run_8;outcome=success;conclusion=success;duration_ms=131]
+2026-11-25T17:18:17.3676354Z ##[start-action display=Work around spurious network errors in curl 8.0;id=__dtolnay_rust-toolchain.__run_9]
+2026-11-25T17:18:17.3844677Z ##[group]Run # https://rust-lang.zulipchat.com/#narrow/stream/246057-t-cargo/topic/timeout.20investigation
+2026-11-25T17:18:17.3845606Z # https://rust-lang.zulipchat.com/#narrow/stream/246057-t-cargo/topic/timeout.20investigation
+2026-11-25T17:18:17.3846418Z if rustc +"$toolchain" --version --verbose | grep -q '^release: 1\.7[01]\.'; then
+2026-11-25T17:18:17.3847006Z   echo CARGO_HTTP_MULTIPLEXING=false >> $GITHUB_ENV
+2026-11-25T17:18:17.3847601Z fi
+2026-11-25T17:18:17.3881654Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-11-25T17:18:17.3881960Z env:
+2026-11-25T17:18:17.3882137Z   CARGO_TERM_COLOR: always
+2026-11-25T17:18:17.3882358Z   CARGO_HOME: /home/runner/.cargo
+2026-11-25T17:18:17.3882583Z   CARGO_INCREMENTAL: 0
+2026-11-25T17:18:17.3882769Z   toolchain: stable
+2026-11-25T17:18:17.3882944Z ##[endgroup]
+2026-11-25T17:18:17.4911063Z ##[end-action id=__dtolnay_rust-toolchain.__run_9;outcome=success;conclusion=success;duration_ms=123]
+2026-11-25T17:18:17.4915881Z ##[start-action display=rustc +stable --version --verbose;id=__dtolnay_rust-toolchain.__run_10]
+2026-11-25T17:18:17.5886636Z ##[group]Run rustc +"$toolchain" --version --verbose
+2026-11-25T17:18:17.5887338Z rustc +"$toolchain" --version --verbose
+2026-11-25T17:18:17.5927010Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-11-25T17:18:17.5927496Z env:
+2026-11-25T17:18:17.5927674Z   CARGO_TERM_COLOR: always
+2026-11-25T17:18:17.5928089Z   CARGO_HOME: /home/runner/.cargo
+2026-11-25T17:18:17.5928322Z   CARGO_INCREMENTAL: 0
+2026-11-25T17:18:17.5928532Z   toolchain: stable
+2026-11-25T17:18:17.5928712Z ##[endgroup]
+2026-11-25T17:18:17.6474095Z rustc 1.100.0 (0ef1bc386 2026-11-09)
+2026-11-25T17:18:17.6475047Z binary: rustc
+2026-11-25T17:18:17.6475633Z commit-hash: 0ef1bc386059596dada8fb65b50425aab2ea637a
+2026-11-25T17:18:17.6476239Z commit-date: 2026-11-09
+2026-11-25T17:18:17.6476705Z host: x86_64-unknown-linux-gnu
+2026-11-25T17:18:17.6477323Z release: 1.100.0
+2026-11-25T17:18:17.6477742Z LLVM version: 23.1.5
+2026-11-25T17:18:17.6493155Z ##[end-action id=__dtolnay_rust-toolchain.__run_10;outcome=success;conclusion=success;duration_ms=157]
+2026-11-25T17:18:17.7339218Z ##[group]Run sudo apt-get update
+2026-11-25T17:18:17.7339647Z sudo apt-get update
+2026-11-25T17:18:17.7340143Z sudo apt-get install -y --no-install-recommends clang llvm libbpf-dev
+2026-11-25T17:18:17.7374681Z shell: /usr/bin/bash -e {0}
+2026-11-25T17:18:17.7374929Z env:
+2026-11-25T17:18:17.7375115Z   CARGO_TERM_COLOR: always
+2026-11-25T17:18:17.7375330Z   CARGO_HOME: /home/runner/.cargo
+2026-11-25T17:18:17.7375545Z   CARGO_INCREMENTAL: 0
+2026-11-25T17:18:17.7375726Z ##[endgroup]
+2026-11-25T17:18:17.9898986Z Get:1 file:/etc/apt/apt-mirrors.txt Mirrorlist [144 B]
+2026-11-25T17:18:18.0333963Z Get:6 https://packages.microsoft.com/ubuntu/26.04/prod resolute InRelease [3964 B]
+2026-11-25T17:18:18.0751501Z Hit:2 http://azure.archive.ubuntu.com/ubuntu resolute InRelease
+2026-11-25T17:18:18.1143805Z Get:3 http://azure.archive.ubuntu.com/ubuntu resolute-updates InRelease [137 kB]
+2026-11-25T17:18:18.2051028Z Get:4 http://azure.archive.ubuntu.com/ubuntu resolute-backports InRelease [137 kB]
+2026-11-25T17:18:18.2060604Z Get:5 http://azure.archive.ubuntu.com/ubuntu resolute-security InRelease [137 kB]
+2026-11-25T17:18:18.2075683Z Get:7 https://packages.microsoft.com/ubuntu/26.04/prod resolute/main amd64 Packages [190 kB]
+2026-11-25T17:18:18.2328800Z Get:8 http://azure.archive.ubuntu.com/ubuntu resolute-updates/main amd64v3 Packages [917 kB]
+2026-11-25T17:18:18.2398389Z Get:14 https://packages.microsoft.com/ubuntu/26.04/prod resolute/main arm64 Packages [176 kB]
+2026-11-25T17:18:18.2513448Z Get:9 http://azure.archive.ubuntu.com/ubuntu resolute-updates/main Translation-en [202 kB]
+2026-11-25T17:18:18.2586895Z Get:10 http://azure.archive.ubuntu.com/ubuntu resolute-updates/universe amd64v3 Packages [397 kB]
+2026-11-25T17:18:18.2588055Z Get:11 http://azure.archive.ubuntu.com/ubuntu resolute-updates/universe Translation-en [126 kB]
+2026-11-25T17:18:18.2618337Z Get:12 http://azure.archive.ubuntu.com/ubuntu resolute-updates/restricted amd64v3 Packages [640 kB]
+2026-11-25T17:18:18.2754098Z Get:13 http://azure.archive.ubuntu.com/ubuntu resolute-updates/restricted Translation-en [132 kB]
+2026-11-25T17:18:18.2825554Z Get:15 http://azure.archive.ubuntu.com/ubuntu resolute-security/main amd64v3 Packages [753 kB]
+2026-11-25T17:18:18.2848693Z Get:16 http://azure.archive.ubuntu.com/ubuntu resolute-security/main Translation-en [163 kB]
+2026-11-25T17:18:18.2874971Z Get:17 http://azure.archive.ubuntu.com/ubuntu resolute-security/universe amd64v3 Packages [224 kB]
+2026-11-25T17:18:18.2943818Z Get:18 http://azure.archive.ubuntu.com/ubuntu resolute-security/universe Translation-en [73.2 kB]
+2026-11-25T17:18:18.3569265Z Get:19 http://azure.archive.ubuntu.com/ubuntu resolute-security/restricted amd64v3 Packages [618 kB]
+2026-11-25T17:18:18.3575197Z Get:20 http://azure.archive.ubuntu.com/ubuntu resolute-security/restricted Translation-en [128 kB]
+2026-11-25T17:18:21.3279168Z Fetched 5156 kB in 1s (8112 kB/s)
+2026-11-25T17:18:21.9819765Z Reading package lists...
+2026-11-25T17:18:22.0144844Z Reading package lists...
+2026-11-25T17:18:22.2456080Z Building dependency tree...
+2026-11-25T17:18:22.2463705Z Reading state information...
+2026-11-25T17:18:22.3628701Z Solving dependencies...
+2026-11-25T17:18:22.4629767Z The following additional packages will be installed:
+2026-11-25T17:18:22.4639375Z   libelf-dev llvm-runtime
+2026-11-25T17:18:22.4855495Z The following NEW packages will be installed:
+2026-11-25T17:18:22.4868443Z   clang libbpf-dev libelf-dev llvm llvm-runtime
+2026-11-25T17:18:22.5075955Z 0 upgraded, 5 newly installed, 0 to remove and 63 not upgraded.
+2026-11-25T17:18:22.5086621Z Need to get 419 kB of archives.
+2026-11-25T17:18:22.5087527Z After this operation, 1893 kB of additional disk space will be used.
+2026-11-25T17:18:22.5088339Z Get:1 file:/etc/apt/apt-mirrors.txt Mirrorlist [144 B]
+2026-11-25T17:18:22.5357369Z Get:2 http://azure.archive.ubuntu.com/ubuntu resolute/universe amd64v3 clang amd64 1:21.1.6-71 [3904 B]
+2026-11-25T17:18:22.5379863Z Get:3 http://azure.archive.ubuntu.com/ubuntu resolute/main amd64v3 libelf-dev amd64 0.194-4 [124 kB]
+2026-11-25T17:18:22.5510008Z Get:4 http://azure.archive.ubuntu.com/ubuntu resolute/main amd64v3 libbpf-dev amd64 1:1.6.3-1ubuntu1 [283 kB]
+2026-11-25T17:18:22.5793588Z Get:5 http://azure.archive.ubuntu.com/ubuntu resolute/universe amd64v3 llvm-runtime amd64 1:21.1.6-71 [3530 B]
+2026-11-25T17:18:22.5814786Z Get:6 http://azure.archive.ubuntu.com/ubuntu resolute/universe amd64v3 llvm amd64 1:21.1.6-71 [4492 B]
+2026-11-25T17:18:22.8738496Z Fetched 419 kB in 0s (4847 kB/s)
+2026-11-25T17:18:22.8952272Z Selecting previously unselected package clang.
+2026-11-25T17:18:22.9185146Z (Reading database ... 
+2026-11-25T17:18:22.9186000Z (Reading database ... 5%
+2026-11-25T17:18:22.9186389Z (Reading database ... 10%
+2026-11-25T17:18:22.9186746Z (Reading database ... 15%
+2026-11-25T17:18:22.9188114Z (Reading database ... 20%
+2026-11-25T17:18:22.9188393Z (Reading database ... 25%
+2026-11-25T17:18:22.9189400Z (Reading database ... 30%
+2026-11-25T17:18:22.9189718Z (Reading database ... 35%
+2026-11-25T17:18:22.9189974Z (Reading database ... 40%
+2026-11-25T17:18:22.9190285Z (Reading database ... 45%
+2026-11-25T17:18:22.9190641Z (Reading database ... 50%
+2026-11-25T17:18:22.9443348Z (Reading database ... 55%
+2026-11-25T17:18:22.9755537Z (Reading database ... 60%
+2026-11-25T17:18:23.0511447Z (Reading database ... 65%
+2026-11-25T17:18:23.0905214Z (Reading database ... 70%
+2026-11-25T17:18:23.1289642Z (Reading database ... 75%
+2026-11-25T17:18:23.3270102Z (Reading database ... 80%
+2026-11-25T17:18:23.5179653Z (Reading database ... 85%
+2026-11-25T17:18:23.7237563Z (Reading database ... 90%
+2026-11-25T17:18:23.9343965Z (Reading database ... 95%
+2026-11-25T17:18:23.9344591Z (Reading database ... 100%
+2026-11-25T17:18:23.9358380Z (Reading database ... 214296 files and directories currently installed.)
+2026-11-25T17:18:23.9392312Z Preparing to unpack .../clang_1%3a21.1.6-71_amd64v3.deb ...
+2026-11-25T17:18:23.9422215Z Unpacking clang (1:21.1.6-71) ...
+2026-11-25T17:18:23.9757358Z Selecting previously unselected package libelf-dev:amd64.
+2026-11-25T17:18:23.9885460Z Preparing to unpack .../libelf-dev_0.194-4_amd64v3.deb ...
+2026-11-25T17:18:23.9893240Z Unpacking libelf-dev:amd64 (0.194-4) ...
+2026-11-25T17:18:24.0886727Z Selecting previously unselected package libbpf-dev:amd64.
+2026-11-25T17:18:24.1016273Z Preparing to unpack .../libbpf-dev_1%3a1.6.3-1ubuntu1_amd64v3.deb ...
+2026-11-25T17:18:24.1025995Z Unpacking libbpf-dev:amd64 (1:1.6.3-1ubuntu1) ...
+2026-11-25T17:18:24.1328645Z Selecting previously unselected package llvm-runtime:amd64.
+2026-11-25T17:18:24.1444096Z Preparing to unpack .../llvm-runtime_1%3a21.1.6-71_amd64v3.deb ...
+2026-11-25T17:18:24.1451636Z Unpacking llvm-runtime:amd64 (1:21.1.6-71) ...
+2026-11-25T17:18:24.4266768Z Selecting previously unselected package llvm.
+2026-11-25T17:18:24.4400997Z Preparing to unpack .../llvm_1%3a21.1.6-71_amd64v3.deb ...
+2026-11-25T17:18:24.4443693Z Unpacking llvm (1:21.1.6-71) ...
+2026-11-25T17:18:24.6882546Z Setting up clang (1:21.1.6-71) ...
+2026-11-25T17:18:24.7981857Z Setting up llvm-runtime:amd64 (1:21.1.6-71) ...
+2026-11-25T17:18:24.8978873Z Setting up libelf-dev:amd64 (0.194-4) ...
+2026-11-25T17:18:24.8998138Z Setting up llvm (1:21.1.6-71) ...
+2026-11-25T17:18:24.9018680Z Setting up libbpf-dev:amd64 (1:1.6.3-1ubuntu1) ...
+2026-11-25T17:18:24.9080904Z Processing triggers for man-db (2.13.1-1build1) ...
+2026-11-25T17:18:24.9106700Z Not building database; man-db/auto-update is not 'true'.
+2026-11-25T17:18:25.7727744Z 
+2026-11-25T17:18:25.7728590Z Running kernel seems to be up-to-date.
+2026-11-25T17:18:25.7728995Z 
+2026-11-25T17:18:25.7729236Z Restarting services...
+2026-11-25T17:18:25.7816534Z 
+2026-11-25T17:18:25.7816941Z Service restarts being deferred:
+2026-11-25T17:18:25.7819126Z  systemctl restart hosted-compute-agent.service
+2026-11-25T17:18:25.7819540Z 
+2026-11-25T17:18:25.7820010Z No containers need to be restarted.
+2026-11-25T17:18:25.7820235Z 
+2026-11-25T17:18:25.7837762Z No user sessions are running outdated binaries.
+2026-11-25T17:18:25.7857657Z 
+2026-11-25T17:18:25.7857964Z No VM guests are running outdated hypervisor (qemu) binaries on this host.
+2026-11-25T17:18:26.6671452Z ##[group]Run Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a
+2026-11-25T17:18:26.6671782Z with:
+2026-11-25T17:18:26.6671961Z   shared-key: warden-alpha1
+2026-11-25T17:18:26.6672165Z   prefix-key: v0-rust
+2026-11-25T17:18:26.6672340Z   add-job-id-key: true
+2026-11-25T17:18:26.6672538Z   add-rust-environment-hash-key: true
+2026-11-25T17:18:26.6672757Z   cache-targets: true
+2026-11-25T17:18:26.6672930Z   cache-all-crates: false
+2026-11-25T17:18:26.6673121Z   cache-workspace-crates: false
+2026-11-25T17:18:26.6673317Z   save-if: true
+2026-11-25T17:18:26.6673488Z   cache-provider: github
+2026-11-25T17:18:26.6673673Z   cache-bin: true
+2026-11-25T17:18:26.6673839Z   lookup-only: false
+2026-11-25T17:18:26.6674008Z   cmd-format: {0}
+2026-11-25T17:18:26.6674163Z env:
+2026-11-25T17:18:26.6674317Z   CARGO_TERM_COLOR: always
+2026-11-25T17:18:26.6674511Z   CARGO_HOME: /home/runner/.cargo
+2026-11-25T17:18:26.6674719Z   CARGO_INCREMENTAL: 0
+2026-11-25T17:18:26.6674886Z ##[endgroup]
+2026-11-25T17:18:27.6575057Z ##[group]Cache Configuration
+2026-11-25T17:18:27.6575645Z Cache Provider:
+2026-11-25T17:18:27.6576128Z     github
+2026-11-25T17:18:27.6576685Z Workspaces:
+2026-11-25T17:18:27.6577118Z     /home/runner/work/Warden/Warden
+2026-11-25T17:18:27.6577810Z Cache Paths:
+2026-11-25T17:18:27.6578260Z     /home/runner/.cargo/bin
+2026-11-25T17:18:27.6578749Z     /home/runner/.cargo/.crates.toml
+2026-11-25T17:18:27.6579263Z     /home/runner/.cargo/.crates2.json
+2026-11-25T17:18:27.6579754Z     /home/runner/.cargo/registry
+2026-11-25T17:18:27.6580247Z     /home/runner/.cargo/git
+2026-11-25T17:18:27.6580729Z     /home/runner/work/Warden/Warden/target
+2026-11-25T17:18:27.6581214Z Restore Key:
+2026-11-25T17:18:27.6581611Z     v0-rust-warden-alpha1-Linux-x64-2fd77104
+2026-11-25T17:18:27.6582133Z Cache Key:
+2026-11-25T17:18:27.6582607Z     v0-rust-warden-alpha1-Linux-x64-2fd77104-666a223c
+2026-11-25T17:18:27.6583182Z .. Prefix:
+2026-11-25T17:18:27.6583604Z   - v0-rust-warden-alpha1-Linux-x64
+2026-11-25T17:18:27.6584115Z .. Environment considered:
+2026-11-25T17:18:27.6584536Z   - Rust Versions:
+2026-11-25T17:18:27.6585108Z     - 1.100.0 x86_64-unknown-linux-gnu 0ef1bc386059596dada8fb65b50425aab2ea637a
+2026-11-25T17:18:27.6585746Z   - CARGO_HOME
+2026-11-25T17:18:27.6586179Z   - CARGO_INCREMENTAL
+2026-11-25T17:18:27.6586616Z   - CARGO_TERM_COLOR
+2026-11-25T17:18:27.6587054Z .. Lockfiles considered:
+2026-11-25T17:18:27.6587792Z   - /home/runner/work/Warden/Warden/Cargo.lock
+2026-11-25T17:18:27.6588384Z   - /home/runner/work/Warden/Warden/Cargo.toml
+2026-11-25T17:18:27.6589153Z ##[endgroup]
+2026-11-25T17:18:27.6589616Z 
+2026-11-25T17:18:27.6589907Z ... Restoring cache ...
+2026-11-25T17:18:27.7267769Z No cache found.
+2026-11-25T17:18:27.7382712Z ##[group]Run cargo fetch --locked
+2026-11-25T17:18:27.7382969Z cargo fetch --locked
+2026-11-25T17:18:27.7416586Z shell: /usr/bin/bash -e {0}
+2026-11-25T17:18:27.7416801Z env:
+2026-11-25T17:18:27.7416973Z   CARGO_TERM_COLOR: always
+2026-11-25T17:18:27.7417369Z   CARGO_HOME: /home/runner/.cargo
+2026-11-25T17:18:27.7417615Z   CARGO_INCREMENTAL: 0
+2026-11-25T17:18:27.7417817Z   CACHE_ON_FAILURE: false
+2026-11-25T17:18:27.7418001Z ##[endgroup]
+2026-11-25T17:18:27.7917305Z     Updating crates.io index
+2026-11-25T17:18:28.7019240Z  Downloading crates ...
+2026-11-25T17:18:28.8219118Z   Downloaded toml_edit v0.22.27
+2026-11-25T17:18:28.8246823Z   Downloaded memchr v2.8.3
+2026-11-25T17:18:28.8292113Z   Downloaded toml v0.8.23
+2026-11-25T17:18:28.8311018Z   Downloaded winnow v0.7.15
+2026-11-25T17:18:28.8386440Z   Downloaded toml_datetime v0.6.11
+2026-11-25T17:18:28.8468364Z   Downloaded toml_write v0.1.2
+2026-11-25T17:18:28.8563413Z   Downloaded crc32fast v1.5.2
+2026-11-25T17:18:28.8583853Z   Downloaded hashbrown v0.15.5
+2026-11-25T17:18:28.8632555Z   Downloaded is_terminal_polyfill v1.70.2
+2026-11-25T17:18:28.8652711Z   Downloaded anstyle-query v1.1.5
+2026-11-25T17:18:28.8653404Z   Downloaded aya v0.13.1
+2026-11-25T17:18:28.8710944Z   Downloaded cfg-if v1.0.5
+2026-11-25T17:18:28.8721159Z   Downloaded env_filter v2.0.0
+2026-11-25T17:18:28.8733556Z   Downloaded bitflags v2.13.2
+2026-11-25T17:18:28.8768260Z   Downloaded serde_spanned v0.6.9
+2026-11-25T17:18:28.8778770Z   Downloaded aya-obj v0.2.1
+2026-11-25T17:18:28.8813831Z   Downloaded thiserror-impl v1.0.69
+2026-11-25T17:18:28.8824457Z   Downloaded foldhash v0.1.5
+2026-11-25T17:18:28.8852947Z   Downloaded utf8parse v0.2.2
+2026-11-25T17:18:28.8868923Z   Downloaded thiserror-impl v2.0.21
+2026-11-25T17:18:28.8904166Z   Downloaded colorchoice v1.0.5
+2026-11-25T17:18:28.8919935Z   Downloaded equivalent v1.0.2
+2026-11-25T17:18:28.8947729Z   Downloaded errno v0.3.14
+2026-11-25T17:18:28.8963100Z   Downloaded windows-link v0.2.1
+2026-11-25T17:18:28.8968229Z   Downloaded anstyle v1.0.14
+2026-11-25T17:18:28.8987773Z   Downloaded assert_matches v1.5.0
+2026-11-25T17:18:28.9006465Z   Downloaded defmt-parser v1.0.0
+2026-11-25T17:18:28.9018091Z   Downloaded core-error v0.0.0
+2026-11-25T17:18:28.9022537Z   Downloaded signal-hook-registry v1.4.8
+2026-11-25T17:18:28.9023172Z   Downloaded anyhow v1.0.104
+2026-11-25T17:18:28.9023706Z   Downloaded quote v1.0.47
+2026-11-25T17:18:28.9032711Z   Downloaded itoa v1.0.18
+2026-11-25T17:18:28.9044042Z   Downloaded env_logger v0.11.11
+2026-11-25T17:18:28.9064058Z   Downloaded defmt v1.1.1
+2026-11-25T17:18:28.9101374Z   Downloaded thiserror v2.0.21
+2026-11-25T17:18:28.9157074Z   Downloaded bitflags v1.3.2
+2026-11-25T17:18:28.9184047Z   Downloaded anstream v1.0.0
+2026-11-25T17:18:28.9199795Z   Downloaded anstyle-wincon v3.0.11
+2026-11-25T17:18:28.9210803Z   Downloaded once_cell_polyfill v1.70.2
+2026-11-25T17:18:28.9219144Z   Downloaded zmij v1.0.23
+2026-11-25T17:18:28.9232802Z   Downloaded anstyle-parse v1.0.0
+2026-11-25T17:18:28.9245656Z   Downloaded once_cell v1.21.4
+2026-11-25T17:18:28.9265083Z   Downloaded unicode-ident v1.0.26
+2026-11-25T17:18:28.9286282Z   Downloaded serde_derive v1.0.229
+2026-11-25T17:18:28.9310126Z   Downloaded indexmap v2.14.2
+2026-11-25T17:18:28.9343531Z   Downloaded portable-atomic-util v0.2.8
+2026-11-25T17:18:28.9358543Z   Downloaded thiserror v1.0.69
+2026-11-25T17:18:28.9401754Z   Downloaded allocator-api2 v0.2.21
+2026-11-25T17:18:28.9421542Z   Downloaded bytes v1.12.1
+2026-11-25T17:18:28.9448642Z   Downloaded serde v1.0.229
+2026-11-25T17:18:28.9476399Z   Downloaded proc-macro2 v1.0.107
+2026-11-25T17:18:28.9499655Z   Downloaded signal-hook v0.3.18
+2026-11-25T17:18:28.9522969Z   Downloaded log v0.4.34
+2026-11-25T17:18:28.9542437Z   Downloaded jiff-core v0.1.1
+2026-11-25T17:18:28.9570607Z   Downloaded serde_json v1.0.151
+2026-11-25T17:18:28.9627339Z   Downloaded regex v1.13.1
+2026-11-25T17:18:28.9669512Z   Downloaded hashbrown v0.17.1
+2026-11-25T17:18:28.9712164Z   Downloaded portable-atomic v1.15.0
+2026-11-25T17:18:28.9770524Z   Downloaded jiff-static v0.2.37
+2026-11-25T17:18:28.9777906Z   Downloaded defmt-macros v1.1.1
+2026-11-25T17:18:28.9805064Z   Downloaded aho-corasick v1.1.5
+2026-11-25T17:18:28.9846319Z   Downloaded object v0.36.7
+2026-11-25T17:18:28.9929334Z   Downloaded regex-syntax v0.8.11
+2026-11-25T17:18:28.9983852Z   Downloaded syn v2.0.119
+2026-11-25T17:18:29.0067534Z   Downloaded version_check v0.9.5
+2026-11-25T17:18:29.0077335Z   Downloaded serde_core v1.0.229
+2026-11-25T17:18:29.0098759Z   Downloaded syn v3.0.6
+2026-11-25T17:18:29.0186997Z   Downloaded regex-automata v0.4.18
+2026-11-25T17:18:29.0301358Z   Downloaded jiff v0.2.37
+2026-11-25T17:18:29.0423712Z   Downloaded libc v0.2.189
+2026-11-25T17:18:29.0751167Z   Downloaded windows-sys v0.61.2
+2026-11-25T17:18:29.2068156Z ##[group]Run cargo fmt --all -- --check
+2026-11-25T17:18:29.2068598Z cargo fmt --all -- --check
+2026-11-25T17:18:29.2101186Z shell: /usr/bin/bash -e {0}
+2026-11-25T17:18:29.2101393Z env:
+2026-11-25T17:18:29.2101561Z   CARGO_TERM_COLOR: always
+2026-11-25T17:18:29.2101768Z   CARGO_HOME: /home/runner/.cargo
+2026-11-25T17:18:29.2101979Z   CARGO_INCREMENTAL: 0
+2026-11-25T17:18:29.2102159Z   CACHE_ON_FAILURE: false
+2026-11-25T17:18:29.2102350Z ##[endgroup]
+2026-11-25T17:18:30.5924703Z ##[group]Run cargo check --all-targets --locked --offline
+2026-11-25T17:18:30.5925278Z cargo check --all-targets --locked --offline
+2026-11-25T17:18:30.5966954Z shell: /usr/bin/bash -e {0}
+2026-11-25T17:18:30.5967331Z env:
+2026-11-25T17:18:30.5967547Z   CARGO_TERM_COLOR: always
+2026-11-25T17:18:30.5967780Z   CARGO_HOME: /home/runner/.cargo
+2026-11-25T17:18:30.5967991Z   CARGO_INCREMENTAL: 0
+2026-11-25T17:18:30.5968169Z   CACHE_ON_FAILURE: false
+2026-11-25T17:18:30.5968350Z ##[endgroup]
+2026-11-25T17:18:30.6851812Z    Compiling proc-macro2 v1.0.107
+2026-11-25T17:18:30.6898100Z    Compiling quote v1.0.47
+2026-11-25T17:18:36.7786915Z    Compiling unicode-ident v1.0.26
+2026-11-25T17:18:37.0192779Z     Checking memchr v2.8.3
+2026-11-25T17:18:37.4919010Z    Compiling serde_core v1.0.229
+2026-11-25T17:18:37.7718437Z     Checking equivalent v1.0.2
+2026-11-25T17:18:37.7964670Z    Compiling syn v3.0.6
+2026-11-25T17:18:39.5198610Z    Compiling serde v1.0.229
+2026-11-25T17:18:39.6754906Z     Checking hashbrown v0.17.1
+2026-11-25T17:18:39.6886737Z    Compiling libc v0.2.189
+2026-11-25T17:18:39.8981410Z    Compiling serde_derive v1.0.229
+2026-11-25T17:18:40.1334042Z     Checking indexmap v2.14.2
+2026-11-25T17:18:40.6969185Z    Compiling crc32fast v1.5.2
+2026-11-25T17:18:40.8108921Z    Compiling version_check v0.9.5
+2026-11-25T17:18:40.9738659Z    Compiling core-error v0.0.0
+2026-11-25T17:18:42.0519369Z    Compiling syn v2.0.119
+2026-11-25T17:18:42.4992169Z     Checking aho-corasick v1.1.5
+2026-11-25T17:18:43.1310045Z     Checking cfg-if v1.0.5
+2026-11-25T17:18:43.1588476Z     Checking foldhash v0.1.5
+2026-11-25T17:18:43.2246117Z     Checking log v0.4.34
+2026-11-25T17:18:43.3084523Z     Checking allocator-api2 v0.2.21
+2026-11-25T17:18:43.5330555Z    Compiling thiserror v1.0.69
+2026-11-25T17:18:43.6624132Z     Checking regex-syntax v0.8.11
+2026-11-25T17:18:43.8269416Z    Compiling object v0.36.7
+2026-11-25T17:18:43.9502750Z    Compiling thiserror-impl v1.0.69
+2026-11-25T17:18:44.3537893Z     Checking regex-automata v0.4.18
+2026-11-25T17:18:44.7342564Z     Checking hashbrown v0.15.5
+2026-11-25T17:18:45.3914252Z    Compiling zmij v1.0.23
+2026-11-25T17:18:45.5059866Z     Checking utf8parse v0.2.2
+2026-11-25T17:18:45.5439714Z     Checking anstyle-parse v1.0.0
+2026-11-25T17:18:45.6248847Z     Checking regex v1.13.1
+2026-11-25T17:18:45.8382300Z     Checking toml_datetime v0.6.11
+2026-11-25T17:18:45.9239276Z     Checking serde_spanned v0.6.9
+2026-11-25T17:18:45.9598496Z     Checking errno v0.3.14
+2026-11-25T17:18:46.0038865Z    Compiling signal-hook v0.3.18
+2026-11-25T17:18:46.0828615Z     Checking anstyle v1.0.14
+2026-11-25T17:18:46.1738433Z     Checking toml_write v0.1.2
+2026-11-25T17:18:46.2589012Z     Checking colorchoice v1.0.5
+2026-11-25T17:18:46.2908852Z    Compiling serde_json v1.0.151
+2026-11-25T17:18:46.3802439Z     Checking is_terminal_polyfill v1.70.2
+2026-11-25T17:18:46.4101741Z     Checking bytes v1.12.1
+2026-11-25T17:18:46.7247049Z     Checking jiff-core v0.1.1
+2026-11-25T17:18:47.4148817Z     Checking winnow v0.7.15
+2026-11-25T17:18:48.4368520Z     Checking anstyle-query v1.1.5
+2026-11-25T17:18:48.4708502Z    Compiling anyhow v1.0.104
+2026-11-25T17:18:48.5462192Z     Checking toml_edit v0.22.27
+2026-11-25T17:18:48.6489178Z     Checking anstream v1.0.0
+2026-11-25T17:18:48.7598635Z     Checking aya-obj v0.2.1
+2026-11-25T17:18:49.4608485Z     Checking jiff v0.2.37
+2026-11-25T17:18:49.5499066Z     Checking signal-hook-registry v1.4.8
+2026-11-25T17:18:49.6479879Z     Checking env_filter v2.0.0
+2026-11-25T17:18:50.0096632Z     Checking assert_matches v1.5.0
+2026-11-25T17:18:50.0428752Z     Checking bitflags v2.13.2
+2026-11-25T17:18:50.1278729Z     Checking itoa v1.0.18
+2026-11-25T17:18:50.2018485Z     Checking once_cell v1.21.4
+2026-11-25T17:18:50.2451052Z     Checking aya v0.13.1
+2026-11-25T17:18:51.1356160Z     Checking env_logger v0.11.11
+2026-11-25T17:18:51.5463208Z     Checking toml v0.8.23
+2026-11-25T17:18:51.8399470Z     Checking warden v0.1.0 (/home/runner/work/Warden/Warden)
+2026-11-25T17:18:56.4503366Z     Finished `dev` profile [unoptimized + debuginfo] target(s) in 25.83s
+2026-11-25T17:18:56.4626501Z ##[group]Run cargo test --locked --offline
+2026-11-25T17:18:56.4626922Z cargo test --locked --offline
+2026-11-25T17:18:56.4669489Z shell: /usr/bin/bash -e {0}
+2026-11-25T17:18:56.4669703Z env:
+2026-11-25T17:18:56.4669880Z   CARGO_TERM_COLOR: always
+2026-11-25T17:18:56.4670100Z   CARGO_HOME: /home/runner/.cargo
+2026-11-25T17:18:56.4670320Z   CARGO_INCREMENTAL: 0
+2026-11-25T17:18:56.4670503Z   CACHE_ON_FAILURE: false
+2026-11-25T17:18:56.4670700Z ##[endgroup]
+2026-11-25T17:18:56.5203932Z    Compiling memchr v2.8.3
+2026-11-25T17:18:56.5205015Z    Compiling equivalent v1.0.2
+2026-11-25T17:18:56.5560992Z    Compiling serde_core v1.0.229
+2026-11-25T17:18:57.1609442Z    Compiling hashbrown v0.17.1
+2026-11-25T17:18:57.6370288Z    Compiling indexmap v2.14.2
+2026-11-25T17:18:58.1470737Z    Compiling libc v0.2.189
+2026-11-25T17:18:58.4848472Z    Compiling serde v1.0.229
+2026-11-25T17:18:58.9138355Z    Compiling aho-corasick v1.1.5
+2026-11-25T17:18:58.9649698Z    Compiling cfg-if v1.0.5
+2026-11-25T17:18:58.9883360Z    Compiling foldhash v0.1.5
+2026-11-25T17:18:59.0785521Z    Compiling log v0.4.34
+2026-11-25T17:18:59.3198781Z    Compiling allocator-api2 v0.2.21
+2026-11-25T17:18:59.5752628Z    Compiling regex-syntax v0.8.11
+2026-11-25T17:19:00.6945822Z    Compiling regex-automata v0.4.18
+2026-11-25T17:19:01.4739275Z    Compiling hashbrown v0.15.5
+2026-11-25T17:19:01.9098797Z    Compiling crc32fast v1.5.2
+2026-11-25T17:19:02.3721758Z    Compiling utf8parse v0.2.2
+2026-11-25T17:19:02.4160410Z    Compiling anstyle-parse v1.0.0
+2026-11-25T17:19:02.5161689Z    Compiling core-error v0.0.0
+2026-11-25T17:19:02.5419502Z    Compiling thiserror v1.0.69
+2026-11-25T17:19:02.5808979Z    Compiling regex v1.13.1
+2026-11-25T17:19:02.9190044Z    Compiling object v0.36.7
+2026-11-25T17:19:03.7629345Z    Compiling errno v0.3.14
+2026-11-25T17:19:03.8306197Z    Compiling serde_spanned v0.6.9
+2026-11-25T17:19:03.8896776Z    Compiling toml_datetime v0.6.11
+2026-11-25T17:19:04.0530938Z    Compiling bytes v1.12.1
+2026-11-25T17:19:04.5348588Z    Compiling anstyle v1.0.14
+2026-11-25T17:19:04.6570906Z    Compiling colorchoice v1.0.5
+2026-11-25T17:19:04.6992141Z    Compiling jiff-core v0.1.1
+2026-11-25T17:19:05.7138951Z    Compiling is_terminal_polyfill v1.70.2
+2026-11-25T17:19:05.7488608Z    Compiling toml_write v0.1.2
+2026-11-25T17:19:05.8478444Z    Compiling anstyle-query v1.1.5
+2026-11-25T17:19:05.8888649Z    Compiling winnow v0.7.15
+2026-11-25T17:19:06.9658551Z    Compiling aya-obj v0.2.1
+2026-11-25T17:19:07.4358540Z    Compiling toml_edit v0.22.27
+2026-11-25T17:19:09.5299927Z    Compiling anstream v1.0.0
+2026-11-25T17:19:09.7352628Z    Compiling jiff v0.2.37
+2026-11-25T17:19:10.3600247Z    Compiling signal-hook-registry v1.4.8
+2026-11-25T17:19:10.5480377Z    Compiling env_filter v2.0.0
+2026-11-25T17:19:10.7849709Z    Compiling zmij v1.0.23
+2026-11-25T17:19:11.0778743Z    Compiling itoa v1.0.18
+2026-11-25T17:19:11.1823468Z    Compiling once_cell v1.21.4
+2026-11-25T17:19:11.2348674Z    Compiling bitflags v2.13.2
+2026-11-25T17:19:11.3693716Z    Compiling assert_matches v1.5.0
+2026-11-25T17:19:11.3958602Z    Compiling aya v0.13.1
+2026-11-25T17:19:12.9520866Z    Compiling env_logger v0.11.11
+2026-11-25T17:19:13.2345495Z    Compiling serde_json v1.0.151
+2026-11-25T17:19:14.2098556Z    Compiling signal-hook v0.3.18
+2026-11-25T17:19:14.4212389Z    Compiling anyhow v1.0.104
+2026-11-25T17:19:14.6972786Z    Compiling toml v0.8.23
+2026-11-25T17:19:15.0937490Z    Compiling warden v0.1.0 (/home/runner/work/Warden/Warden)
+2026-11-25T17:19:30.4590978Z     Finished `test` profile [unoptimized + debuginfo] target(s) in 33.97s
+2026-11-25T17:19:30.5584074Z      Running unittests src/main.rs (target/debug/build/warden/3d787c0191a65d30/out/warden-3d787c0191a65d30)
+2026-11-25T17:19:30.5613822Z 
+2026-11-25T17:19:30.5614313Z running 659 tests
+2026-11-25T17:19:30.5622187Z test arb::tests::consecutive_seeds_do_not_repeat_the_first_bytes ... ok
+2026-11-25T17:19:30.5623138Z test arb::tests::the_same_seed_replays_the_same_stream ... ok
+2026-11-25T17:19:30.5624139Z test arb::tests::zero_state_is_unreachable ... ok
+2026-11-25T17:19:30.5624820Z test bridge::tests::a_400_without_a_usable_errors_list_is_a_plain_refusal ... ok
+2026-11-25T17:19:30.5626036Z test bridge::tests::a_failed_conversion_ships_no_kernel_lineage_and_does_not_mislabel_the_event ... ok
+2026-11-25T17:19:30.5627341Z test bridge::tests::a_finding_without_a_kernel_event_is_labelled_agent_observed ... ok
+2026-11-25T17:19:30.5630464Z test bridge::tests::a_kernel_stamped_finding_ships_both_clocks_without_substituting_them ... ok
+2026-11-25T17:19:30.5631721Z test bridge::tests::a_publicly_routable_answer_is_refused_at_the_address_the_request_would_use ... ok
+2026-11-25T17:19:30.5633127Z test bridge::tests::a_refused_uplink_is_cached_and_re_refused_rather_than_re_resolved_per_finding ... ok
+2026-11-25T17:19:30.5634576Z test bridge::tests::a_time_namespace_offset_is_detected_before_any_conversion ... ok
+2026-11-25T17:19:30.5635859Z test bridge::tests::accepts_https_only_with_complete_mtls_material ... ok
+2026-11-25T17:19:30.5640914Z test bridge::tests::an_impossible_monotonic_stamp_is_not_converted_to_wall_time ... ok
+2026-11-25T17:19:30.5641967Z test bridge::tests::an_attested_public_path_and_every_trusted_shape_still_resolve ... ok
+2026-11-25T17:19:30.5644806Z test bridge::tests::bracketed_samples_reject_broken_clock_readings_and_report_drift ... ok
+2026-11-25T17:19:30.5647132Z test bridge::tests::defaults_port_80_and_root_path ... ok
+2026-11-25T17:19:30.5893143Z test bridge::tests::any_bytes_a_peer_sends_produce_a_verdict_and_never_a_panic ... ok
+2026-11-25T17:19:30.5894796Z test bridge::tests::every_verdict_the_responder_can_return_rides_the_envelope ... ok
+2026-11-25T17:19:30.5896019Z test bridge::tests::ip_literal_targets_ignore_an_sni_override ... ok
+2026-11-25T17:19:30.5899838Z test bridge::tests::every_status_the_wire_can_carry_gets_exactly_one_retry_verdict ... ok
+2026-11-25T17:19:30.5900535Z test bridge::tests::ipv4_and_hostname_urls_keep_the_old_host_header_shape ... ok
+2026-11-25T17:19:30.5901163Z test bridge::tests::parses_bracketed_ipv6_with_and_without_a_port ... ok
+2026-11-25T17:19:30.5901828Z test bridge::tests::only_named_indices_in_the_batch_become_rejected_records ... ok
+2026-11-25T17:19:30.5902459Z test bridge::tests::parses_per_index_rejections_from_a_400_body ... ok
+2026-11-25T17:19:30.5902963Z test bridge::tests::parses_plain_http_url ... ok
+2026-11-25T17:19:30.5903384Z test bridge::tests::parses_status_line ... ok
+2026-11-25T17:19:30.5903889Z test bridge::tests::rejects_https_without_mtls_material_loudly ... ok
+2026-11-25T17:19:30.5904440Z test bridge::tests::rejects_malformed_ipv6_and_ports_loudly ... ok
+2026-11-25T17:19:30.5904912Z test bridge::tests::rejects_non_http_scheme ... ok
+2026-11-25T17:19:30.5905435Z test bridge::tests::status_classification_matches_the_retry_contract ... ok
+2026-11-25T17:19:30.5906740Z test bridge::tests::the_envelope_carries_the_event_id ... ok
+2026-11-25T17:19:30.5907797Z test bridge::tests::the_envelope_is_versioned_and_carries_a_secret_free_health_snapshot ... ok
+2026-11-25T17:19:30.5909017Z test bridge::tests::the_envelope_says_whether_enforcement_was_ever_on_the_table ... ok
+2026-11-25T17:19:30.5912825Z test bridge::tests::the_host_header_brackets_ipv6_but_the_socket_does_not ... ok
+2026-11-25T17:19:30.5913756Z test bridge::tests::the_refusal_reaches_the_caller_as_a_transient_outcome ... ok
+2026-11-25T17:19:30.5914474Z test btf_compat::tests::a_raw_btf_prototype_is_read_and_compared_without_loading_anything ... ok
+2026-11-25T17:19:30.5927725Z test btf_compat::tests::a_wrong_argument_count_is_an_explicit_incompatibility_not_a_silent_attach_attempt ... ok
+2026-11-25T17:19:30.5934956Z test btf_compat::tests::an_unreadable_btf_is_unknown_for_every_hook ... ok
+2026-11-25T17:19:30.5935718Z test c2::tests::a_benign_burst_never_fires ... ok
+2026-11-25T17:19:30.5936577Z test c2::tests::a_connect_event_without_dns_metadata_cannot_claim_a_dns_query ... ok
+2026-11-25T17:19:30.6011193Z test c2::tests::a_destination_behind_a_long_gap_is_a_new_sequence ... ok
+2026-11-25T17:19:30.6012004Z test c2::tests::a_disabled_detector_records_nothing ... ok
+2026-11-25T17:19:30.6013182Z test c2::tests::a_jittered_cadence_is_detected_with_robust_statistics_and_capped_confidence ... ok
+2026-11-25T17:19:30.6014409Z test c2::tests::a_long_gap_does_not_borrow_the_statistics_of_the_run_after_it ... ok
+2026-11-25T17:19:30.6015525Z test c2::tests::a_recycled_pid_does_not_inherit_history ... ok
+2026-11-25T17:19:30.6016305Z test c2::tests::a_regular_beacon_reaches_a_confidence_bearing_finding ... ok
+2026-11-25T17:19:30.6017521Z test c2::tests::cooldown_prevents_one_finding_per_dial ... ok
+2026-11-25T17:19:30.6018395Z test c2::tests::jitter_does_not_excuse_bursts_or_day_long_gaps ... ok
+2026-11-25T17:19:30.6019476Z test c2::tests::memory_is_bounded_by_actor_and_history_caps ... ok
+2026-11-25T17:19:30.6020631Z test c2::tests::port_53_connects_are_dns_like_never_definitive_dns ... ok
+2026-11-25T17:19:30.6021666Z test c2::tests::random_intervals_do_not_fire ... ok
+2026-11-25T17:19:30.6022462Z test c2::tests::ring_loss_lowers_confidence_and_no_reading_caps_it ... ok
+2026-11-25T17:19:30.6023518Z test c2::tests::short_jittered_runs_stay_below_the_evidence_bar ... ok
+2026-11-25T17:19:30.6025663Z test c2::tests::unsupported_inputs_are_declared_not_guessed ... ok
+2026-11-25T17:19:30.6076476Z test c2::tests::zero_and_rewound_kernel_timestamps_are_never_counted ... ok
+2026-11-25T17:19:30.6078961Z test config::tests::a_burst_rule_with_no_window_is_refused ... ok
+2026-11-25T17:19:30.6079638Z test config::tests::a_cleartext_uplink_to_a_routable_address_is_refused_unless_attested ... ok
+2026-11-25T17:19:30.6080395Z test config::tests::a_deploy_shaped_file_with_bridge_appended_last_is_fully_read ... ok
+2026-11-25T17:19:30.6081057Z test config::tests::a_disabled_burst_rule_may_keep_a_zero_window ... ok
+2026-11-25T17:19:30.6081748Z test config::tests::a_guarded_file_parses_and_its_deny_mask_defaults_to_read_write ... ok
+2026-11-25T17:19:30.6082469Z test config::tests::a_guarded_file_saying_root_is_its_authorised_uid_is_accepted ... ok
+2026-11-25T17:19:30.6083172Z test config::tests::a_guarded_file_whose_uid_contradicts_allow_root_is_refused ... ok
+2026-11-25T17:19:30.6083856Z test config::tests::a_key_inside_a_guard_entry_carries_which_entry_it_was ... ok
+2026-11-25T17:19:30.6084559Z test config::tests::a_key_written_under_the_wrong_section_is_named_with_that_section ... ok
+2026-11-25T17:19:30.6941507Z test btf_compat::tests::a_real_vmlinux_btf_parses_and_checks_all_six_hooks ... ok
+2026-11-25T17:19:30.6946594Z test config::tests::a_misspelled_leaf_key_is_named_exactly ... ok
+2026-11-25T17:19:30.6953629Z test config::tests::a_misspelled_section_is_reported_as_a_whole_unread_section ... ok
+2026-11-25T17:19:30.6959914Z test config::tests::a_name_that_answers_inside_a_trusted_range_is_reported_not_refused ... ok
+2026-11-25T17:19:30.6963935Z test config::tests::a_name_that_resolves_to_a_public_address_is_refused_before_it_sends ... ok
+2026-11-25T17:19:30.6967545Z test config::tests::a_protect_target_parses_and_is_optional_field_by_field ... ok
+2026-11-25T17:19:30.6973525Z test config::tests::a_real_volume_policy_round_trips_through_the_schema ... ok
+2026-11-25T17:19:30.6976084Z test config::tests::a_ring_the_kernel_would_silently_resize_is_refused ... ok
+2026-11-25T17:19:30.6982151Z test config::tests::a_staging_prefix_that_cannot_match_anything_is_refused ... ok
+2026-11-25T17:19:30.6985182Z test config::tests::an_empty_config_and_a_default_one_have_nothing_to_report ... ok
+2026-11-25T17:19:30.6988344Z test config::tests::an_empty_or_blank_protect_target_is_refused ... ok
+2026-11-25T17:19:30.6993901Z test config::tests::an_enabled_snapshot_that_starves_or_says_nothing_is_refused ... ok
+2026-11-25T17:19:30.6999563Z test config::tests::an_enabled_volume_section_that_could_only_ever_report_nothing_is_refused ... ok
+2026-11-25T17:19:30.7006649Z test config::tests::an_ip_literal_uplink_costs_no_dns_lookup_at_all ... ok
+2026-11-25T17:19:30.7012587Z test config::tests::an_unread_key_is_reported_without_stopping_the_agent ... ok
+2026-11-25T17:19:30.7137911Z test config::tests::an_unreadable_deny_list_never_widens_past_the_three_kernel_intents ... ok
+2026-11-25T17:19:30.7141782Z test config::tests::an_unresolvable_name_warns_and_the_host_still_starts ... ok
+2026-11-25T17:19:30.7147619Z test config::tests::bridge_values_that_can_only_fail_are_refused ... ok
+2026-11-25T17:19:30.7150827Z test config::tests::deny_mask_can_express_all_three_intents ... ok
+2026-11-25T17:19:30.7154776Z test config::tests::deny_mask_honours_explicit_intents_and_allow_root ... ok
+2026-11-25T17:19:30.7157808Z test config::tests::enforce_defaults_to_shadow_with_no_guarded_files ... ok
+2026-11-25T17:19:30.7158800Z test config::tests::every_uplink_shape_is_classified_as_the_address_it_really_is ... ok
+2026-11-25T17:19:30.7160952Z test config::tests::omitting_the_protect_table_still_protects_self ... ok
+2026-11-25T17:19:30.7165752Z test config::tests::one_public_answer_in_a_multi_record_name_refuses_the_uplink ... ok
+2026-11-25T17:19:30.7173067Z test config::tests::phase3_deny_destinations_default_empty_and_parse_without_changing_posture ... ok
+2026-11-25T17:19:30.7178224Z test config::tests::phase7_arming_without_enabling_is_rejected ... ok
+2026-11-25T17:19:30.7179072Z test config::tests::phase7_egress_defaults_are_fully_inert ... ok
+2026-11-25T17:19:30.7205882Z test config::tests::phase7_enabling_requires_an_isolated_cgroup_and_a_real_rule ... ok
+2026-11-25T17:19:30.7215306Z test config::tests::phase8_complete_mtls_config_is_accepted_and_the_line_stays_credential_free ... ok
+2026-11-25T17:19:30.7216363Z test config::tests::phase8_group_or_world_readable_agent_key_is_refused ... ok
+2026-11-25T17:19:30.7219718Z test config::tests::phase8_https_without_complete_mtls_material_is_refused ... ok
+2026-11-25T17:19:30.7224058Z test config::tests::phase8_mtls_material_over_cleartext_http_is_refused ... ok
+2026-11-25T17:19:30.7229772Z test config::tests::phase8_partial_mtls_material_is_never_a_silent_downgrade ... ok
+2026-11-25T17:19:30.7232702Z test config::tests::resource_budget_defaults_match_the_unit_and_drift_is_refused ... ok
+2026-11-25T17:19:30.7267598Z test config::tests::shipped_sample_quiets_live_mount_noise_without_disarming_the_carveout ... ok
+2026-11-25T17:19:30.7282900Z test config::tests::the_check_line_names_the_side_of_the_line_for_each_uplink ... ok
+2026-11-25T17:19:30.7755828Z test config::tests::the_config_parser_surves_arbitrary_documents_and_only_refuses ... ok
+2026-11-25T17:19:30.7761417Z test config::tests::the_enrichment_cache_window_is_bounded_or_disabled ... ok
+2026-11-25T17:19:30.7764755Z test config::tests::the_heartbeat_name_gets_the_same_gate_and_both_are_reported_in_order ... ok
+2026-11-25T17:19:30.7772576Z test config::tests::the_loader_exe_allowlist_is_optional_and_its_entries_must_be_paths ... ok
+2026-11-25T17:19:30.7780222Z test config::tests::the_privilege_exe_allowlist_is_optional_and_its_entries_must_be_paths ... ok
+2026-11-25T17:19:30.7787831Z test config::tests::the_pull_path_is_off_until_an_operator_turns_it_on ... ok
+2026-11-25T17:19:30.7798050Z test config::tests::the_real_resolver_answers_a_literal_without_reaching_the_network ... ok
+2026-11-25T17:19:30.7863426Z test config::tests::the_ring_default_is_the_ring_baked_into_the_shipped_object ... ok
+2026-11-25T17:19:30.7866144Z test config::tests::the_runtime_defaults_reproduce_the_shipped_behaviour ... ok
+2026-11-25T17:19:30.7869441Z test config::tests::the_same_zeroes_are_accepted_while_the_sensor_is_off ... ok
+2026-11-25T17:19:30.7940723Z test config::tests::the_shipped_sample_config_leaves_nothing_unread ... ok
+2026-11-25T17:19:30.7944043Z test config::tests::the_staging_prefixes_default_and_the_allowlist_are_optional ... ok
+2026-11-25T17:19:30.7946747Z test config::tests::the_volume_counters_are_off_until_asked_for_and_default_to_a_quiet_cadence ... ok
+2026-11-25T17:19:30.9221213Z test config_engine::tests::every_generated_profile_is_a_real_valid_config_that_round_trips ... ok
+2026-11-25T17:19:30.9247974Z test config_engine::tests::migration_is_backed_up_validated_and_idempotent ... ok
+2026-11-25T17:19:31.0384766Z test config_engine::tests::plan_is_labelled_simulation_and_never_claims_attachment ... ok
+2026-11-25T17:19:31.0393799Z test config_engine::tests::profile_names_accept_documented_aliases_and_refuse_typos ... ok
+2026-11-25T17:19:31.0413111Z test config_engine::tests::rollback_refuses_an_unsafe_backup_and_restores_a_safe_one ... ok
+2026-11-25T17:19:31.2601728Z test config_engine::tests::self_test_never_reports_a_kernel_load_as_run ... ok
+2026-11-25T17:19:31.5355868Z test config_engine::tests::snapshot_and_drift_detect_a_content_change_and_name_unmeasured_state ... ok
+2026-11-25T17:19:31.6288805Z test config_engine::tests::validator_reports_legacy_version_and_world_writable_config ... ok
+2026-11-25T17:19:31.7273310Z test config_engine::tests::volume_counters_are_never_enabled_without_verified_support ... ok
+2026-11-25T17:19:31.7274585Z test deliver::tests::a_batch_request_carries_every_envelope_in_order ... ok
+2026-11-25T17:19:32.3948257Z test deliver::tests::a_burst_larger_than_the_queue_is_spooled_without_loss_or_duplication ... ok
+2026-11-25T17:19:32.3976338Z test deliver::tests::a_full_spool_of_already_delivered_records_still_accepts_a_new_one ... ok
+2026-11-25T17:19:32.4112711Z test config::tests::a_loaded_config_always_passes_validation_and_keeps_the_shadow_default ... ok
+2026-11-25T17:19:32.6065442Z test deliver::tests::a_named_400_dead_letters_only_the_bad_finding_and_delivers_the_rest ... ok
+2026-11-25T17:19:32.8297708Z test deliver::tests::a_recovered_collector_gets_the_backlog_once_in_order ... ok
+2026-11-25T17:19:33.0129626Z test deliver::tests::a_permanent_rejection_is_not_retried ... ok
+2026-11-25T17:19:33.0135105Z test deliver::tests::a_single_record_is_not_wrapped_in_a_batch ... ok
+2026-11-25T17:19:33.0196375Z test deliver::tests::a_spool_line_is_a_record_only_if_its_id_and_bytes_are_intact ... ok
+2026-11-25T17:19:33.0324856Z test deliver::tests::a_restart_delivers_the_recovered_spool_in_produced_order ... ok
+2026-11-25T17:19:33.0331375Z test deliver::tests::a_torn_line_from_a_crash_is_skipped_not_delivered ... ok
+2026-11-25T17:19:33.0563481Z test deliver::tests::a_spooled_record_keeps_its_verdict_through_the_outage ... ok
+2026-11-25T17:19:33.0564414Z test deliver::tests::an_over_long_host_cannot_push_the_id_past_sentinel_s_column ... ok
+2026-11-25T17:19:33.0775600Z test deliver::tests::an_unreachable_endpoint_spools_durably_and_survives_a_restart ... ok
+2026-11-25T17:19:33.0796738Z test deliver::tests::compaction_reclaims_the_file_and_never_loses_an_undelivered_record ... ok
+2026-11-25T17:19:33.0808266Z test deliver::tests::compaction_waits_until_most_of_the_file_is_dead ... ok
+2026-11-25T17:19:33.0831800Z test deliver::tests::drop_front_indices_removes_only_the_named_spool_rows ... ok
+2026-11-25T17:19:33.0850698Z test deliver::tests::event_ids_do_not_repeat_within_a_process ... ok
+2026-11-25T17:19:33.1006263Z test deliver::tests::recovery_keeps_every_whole_line_that_sits_around_arbitrary_garbage ... ok
+2026-11-25T17:19:33.1016246Z test deliver::tests::replay_moves_dead_letters_back_to_the_spool_and_archives_the_file ... ok
+2026-11-25T17:19:33.1017671Z test deliver::tests::self_findings_report_only_a_change_and_never_ask_for_a_kill ... ok
+2026-11-25T17:19:33.1033900Z test deliver::tests::spooled_envelopes_carry_the_live_health_and_never_the_api_key ... ok
+2026-11-25T17:19:33.2555060Z test deliver::tests::a_transient_failure_is_buffered_and_retried_rather_than_dropped ... ok
+2026-11-25T17:19:33.2556084Z test deliver::tests::the_spool_is_readable_only_by_its_owner ... ok
+2026-11-25T17:19:33.2565183Z test deliver::tests::the_spool_survives_a_full_cap_by_refusing_the_newest_and_saying_so ... ok
+2026-11-25T17:19:33.2566633Z test detect::tests::a_benign_prog_type_load_is_silent_whoever_loads_it ... ok
+2026-11-25T17:19:33.2569096Z test detect::tests::a_benign_reader_proc_read_is_silent ... ok
+2026-11-25T17:19:33.2571600Z test detect::tests::a_binary_executed_from_its_installed_path_is_not_staged ... ok
+2026-11-25T17:19:33.2573134Z test detect::tests::a_bind_mount_of_a_watched_host_path_is_a_finding ... ok
+2026-11-25T17:19:33.2574753Z test detect::tests::a_borrowed_service_name_gets_no_demotion_without_the_number ... ok
+2026-11-25T17:19:33.2575980Z test detect::tests::a_bpf_load_by_an_allowlisted_loader_is_silent ... ok
+2026-11-25T17:19:33.2577465Z test detect::tests::a_bpf_load_by_an_unknown_loader_is_critical ... ok
+2026-11-25T17:19:33.2588486Z test detect::tests::a_cached_actor_costs_one_proc_read_per_event_instead_of_four ... ok
+2026-11-25T17:19:33.2591627Z test detect::tests::a_class_whose_actor_may_name_no_sender_never_gets_the_self_termination_pass ... ok
+2026-11-25T17:19:33.2593178Z test detect::tests::a_configured_ignore_prefix_can_be_extended ... ok
+2026-11-25T17:19:33.2596873Z test detect::tests::a_contained_actor_cannot_hide_a_host_bind_behind_proc_self_fd ... ok
+2026-11-25T17:19:33.2599568Z test detect::tests::a_contained_actor_keeps_the_exemption_for_staging_roots ... ok
+2026-11-25T17:19:33.2600631Z test detect::tests::a_container_runtime_read_is_silent_but_only_by_exact_path ... ok
+2026-11-25T17:19:33.2605332Z test detect::tests::a_denied_destination_is_a_critical_observe_only_finding ... ok
+2026-11-25T17:19:33.2606222Z test detect::tests::a_fileless_shell_is_reported_as_fileless ... ok
+2026-11-25T17:19:33.2609101Z test detect::tests::a_forged_comm_does_not_authorize_a_bpf_load ... ok
+2026-11-25T17:19:33.2610767Z test detect::tests::a_forged_privilege_comm_does_not_hide_the_raise ... ok
+2026-11-25T17:19:33.2612478Z test detect::tests::a_forged_snap_named_unit_is_not_allowlisted_past ... ok
+2026-11-25T17:19:33.2657861Z test detect::tests::a_full_cache_is_bounded_rather_than_growing ... ok
+2026-11-25T17:19:33.2659110Z test detect::tests::a_listener_on_a_sanctioned_service_port_is_silent ... ok
+2026-11-25T17:19:33.2662975Z test detect::tests::a_listener_outside_the_app_cgroup_is_silent ... ok
+2026-11-25T17:19:33.2664348Z test detect::tests::a_live_loader_wearing_an_allowlisted_name_is_a_finding ... ok
+2026-11-25T17:19:33.2667822Z test detect::tests::a_load_whose_exe_could_not_be_read_falls_back_to_the_name_and_says_so ... ok
+2026-11-25T17:19:33.2668856Z test detect::tests::a_loopback_listener_is_silent_when_loopback_is_allowed ... ok
+2026-11-25T17:19:33.2672366Z test detect::tests::a_missing_tracepoint_path_still_judges_on_the_resolved_exe ... ok
+2026-11-25T17:19:33.2673215Z test detect::tests::a_modification_burst_from_one_actor_is_critical ... ok
+2026-11-25T17:19:33.2674069Z test detect::tests::a_non_bind_mount_is_judged_when_bind_only_is_off ... ok
+2026-11-25T17:19:33.2675182Z test detect::tests::a_non_bind_mount_of_a_watched_source_is_silent_by_default ... ok
+2026-11-25T17:19:33.2677552Z test detect::tests::a_nonallowlisted_module_still_fires_untainted ... ok
+2026-11-25T17:19:33.2680046Z test detect::tests::a_number_the_kernel_would_not_act_on_is_recorded_at_info ... ok
+2026-11-25T17:19:33.2681562Z test detect::tests::a_parent_reaping_its_own_child_is_not_a_takedown ... ok
+2026-11-25T17:19:33.2682942Z test detect::tests::a_persistence_write_fires_for_any_actor_ignoring_app_cgroup ... ok
+2026-11-25T17:19:33.2684567Z test detect::tests::a_pinned_privilege_exe_authorizes_a_raise_whatever_its_name ... ok
+2026-11-25T17:19:33.2685510Z test detect::tests::a_pinned_privilege_exe_matches_a_deleted_binary ... ok
+2026-11-25T17:19:33.2686877Z test detect::tests::a_pinned_reader_path_silences_a_read_whatever_it_is_called ... ok
+2026-11-25T17:19:33.2689209Z test detect::tests::a_process_that_aimed_a_lethal_signal_at_itself_is_not_an_attack ... ok
+2026-11-25T17:19:33.2690526Z test detect::tests::a_ptrace_attach_on_the_protected_pid_is_high ... ok
+2026-11-25T17:19:33.2692645Z test detect::tests::a_readable_exe_decides_first_and_the_kernel_inode_cannot_overrule_it ... ok
+2026-11-25T17:19:33.2694756Z test detect::tests::a_readable_exe_that_is_not_authorised_is_not_rescued_by_a_matching_inode ... ok
+2026-11-25T17:19:33.2696120Z test detect::tests::a_reader_inside_the_application_cgroup_is_the_app_poking_a_neighbour ... ok
+2026-11-25T17:19:33.2697747Z test detect::tests::a_real_autostart_desktop_file_still_fires ... ok
+2026-11-25T17:19:33.2699953Z test detect::tests::a_real_destination_still_fires_after_the_unconnected_filter ... ok
+2026-11-25T17:19:33.2702098Z test detect::tests::a_real_host_bind_still_fires_after_boundary_matching ... ok
+2026-11-25T17:19:33.2711761Z test detect::tests::a_record_with_no_transport_claim_yields_json_null_never_a_guess ... ok
+2026-11-25T17:19:33.2713629Z test detect::tests::a_recycled_pid_misses_because_the_key_carries_its_start_time ... ok
+2026-11-25T17:19:33.2716841Z test detect::tests::a_recycled_pid_taken_over_by_a_protected_process_still_fires ... ok
+2026-11-25T17:19:33.2719959Z test detect::tests::a_recycled_target_pid_is_not_reported_as_a_takedown ... ok
+2026-11-25T17:19:33.2722059Z test detect::tests::a_rename_into_a_ransom_extension_is_critical ... ok
+2026-11-25T17:19:33.2724301Z test detect::tests::a_renamed_copy_from_tmp_is_flagged_by_where_it_came_from ... ok
+2026-11-25T17:19:33.2726081Z test detect::tests::a_routine_rename_is_silent ... ok
+2026-11-25T17:19:33.2728532Z test detect::tests::a_runtime_module_load_is_critical_by_default ... ok
+2026-11-25T17:19:33.2729886Z test detect::tests::a_shadow_would_deny_access_is_a_medium_finding ... ok
+2026-11-25T17:19:33.2731169Z test detect::tests::a_shell_keeps_its_name_after_the_deleted_suffix_is_stripped ... ok
+2026-11-25T17:19:33.2733101Z test detect::tests::a_shell_named_only_by_its_path_is_still_a_shell ... ok
+2026-11-25T17:19:33.2735083Z test detect::tests::a_spoofed_scanner_comm_does_not_silence_a_read ... ok
+2026-11-25T17:19:33.2737681Z test detect::tests::a_stock_boot_module_is_silent_by_default ... ok
+2026-11-25T17:19:33.2739699Z test detect::tests::a_target_with_the_recorded_start_time_is_still_a_takedown ... ok
+2026-11-25T17:19:33.2741426Z test detect::tests::a_vanished_target_is_never_silenced ... ok
+2026-11-25T17:19:33.2742783Z test detect::tests::a_verified_reader_outside_the_app_cgroup_is_routine_observation ... ok
+2026-11-25T17:19:33.2744307Z test detect::tests::a_watched_name_fires_for_any_actor_even_outside_the_app ... ok
+2026-11-25T17:19:33.2746420Z test detect::tests::a_whole_dev_or_raw_device_bind_still_fires ... ok
+2026-11-25T17:19:33.2748147Z test detect::tests::a_write_into_a_persistence_dir_is_critical_by_default ... ok
+2026-11-25T17:19:33.2916992Z test detect::tests::a_zero_burst_threshold_disables_the_burst_rule ... ok
+2026-11-25T17:19:33.2920379Z test detect::tests::a_zero_window_pays_the_reads_it_always_paid ... ok
+2026-11-25T17:19:33.2922292Z test detect::tests::allowed_port_is_silent_regardless_of_host ... ok
+2026-11-25T17:19:33.2928815Z test detect::tests::allowlisted_destination_is_silent ... ok
+2026-11-25T17:19:33.2929332Z test detect::tests::an_access_event_without_decoded_info_is_silent ... ok
+2026-11-25T17:19:33.2929983Z test detect::tests::an_allowlist_that_resolves_to_no_file_gives_the_kernel_inode_no_verdict ... ok
+2026-11-25T17:19:33.2930592Z test detect::tests::an_allowlisted_module_is_silent ... ok
+2026-11-25T17:19:33.2931354Z test detect::tests::an_allowlisted_mount_source_is_silent ... ok
+2026-11-25T17:19:33.2934030Z test detect::tests::an_allowlisted_name_but_tainted_module_still_fires ... ok
+2026-11-25T17:19:33.2935745Z test detect::tests::an_allowlisted_name_does_not_clear_a_load_whose_kernel_named_file_is_not_authorised ... ok
+2026-11-25T17:19:33.2938075Z test detect::tests::an_allowlisted_persistence_path_is_silent ... ok
+2026-11-25T17:19:33.2940609Z test detect::tests::an_allowlisted_runtime_is_not_reported_as_staged ... ok
+2026-11-25T17:19:33.2942594Z test detect::tests::an_app_listener_on_an_unexpected_port_is_a_high_backdoor_finding ... ok
+2026-11-25T17:19:33.2943920Z test detect::tests::an_armed_guarded_access_denial_is_a_high_finding ... ok
+2026-11-25T17:19:33.2945456Z test detect::tests::an_attach_from_a_verified_reader_is_high_and_never_called_observation ... ok
+2026-11-25T17:19:33.2946868Z test detect::tests::an_empty_bpf_watch_prog_types_disables_the_type_gate ... ok
+2026-11-25T17:19:33.2948273Z test detect::tests::an_empty_loader_list_gives_the_kernel_inode_nothing_to_be_against ... ok
+2026-11-25T17:19:33.2949369Z test detect::tests::an_empty_mount_source_is_silent ... ok
+2026-11-25T17:19:33.2950719Z test detect::tests::an_empty_mount_watch_list_disables_the_verdict ... ok
+2026-11-25T17:19:33.2951775Z test detect::tests::an_empty_persistence_dir_list_disables_the_verdict ... ok
+2026-11-25T17:19:33.2953631Z test detect::tests::an_empty_prefix_list_disables_the_staging_rule ... ok
+2026-11-25T17:19:33.2954603Z test detect::tests::an_empty_service_path_is_silent ... ok
+2026-11-25T17:19:33.2958054Z test detect::tests::an_exe_on_allow_loader_exes_authorizes_the_load_whatever_its_name ... ok
+2026-11-25T17:19:33.2960718Z test detect::tests::an_exec_always_refetches_because_the_key_cannot_see_the_swap ... ok
+2026-11-25T17:19:33.2963948Z test detect::tests::an_indirection_to_an_unwatched_path_stays_silent ... ok
+2026-11-25T17:19:33.2965189Z test detect::tests::an_innocent_name_installed_in_a_system_path_stays_silent ... ok
+2026-11-25T17:19:33.2966423Z test detect::tests::an_ordinary_file_create_outside_persistence_dirs_is_silent ... ok
+2026-11-25T17:19:33.2968023Z test detect::tests::an_outside_actor_keeps_the_sandbox_prefix_exemption ... ok
+2026-11-25T17:19:33.2969343Z test detect::tests::an_unconfigured_app_cgroup_demotes_no_reader ... ok
+2026-11-25T17:19:33.2972277Z test detect::tests::an_unconnected_socket_is_not_egress ... ok
+2026-11-25T17:19:33.2973766Z test detect::tests::an_unknown_actor_proc_read_surfaces_at_medium ... ok
+2026-11-25T17:19:33.2975620Z test detect::tests::an_unknown_module_severity_falls_back_to_critical ... ok
+2026-11-25T17:19:33.2977043Z test detect::tests::an_unreadable_prog_type_fails_toward_surfacing ... ok
+2026-11-25T17:19:33.2979340Z test detect::tests::an_unreadable_reader_identity_is_not_evidence_of_good_behaviour ... ok
+2026-11-25T17:19:33.2980666Z test detect::tests::an_unreadable_start_time_caches_nothing ... ok
+2026-11-25T17:19:33.2983000Z test detect::tests::an_unresolvable_proc_indirection_from_a_contained_actor_fires ... ok
+2026-11-25T17:19:33.2984375Z test detect::tests::an_unwatched_mount_source_is_silent ... ok
+2026-11-25T17:19:33.2985551Z test detect::tests::an_xdg_autostart_generator_leaf_is_silent ... ok
+2026-11-25T17:19:33.2987623Z test detect::tests::app_egress_only_silences_non_app_actors ... ok
+2026-11-25T17:19:33.2989030Z test detect::tests::app_files_only_silences_non_app_actors_for_extension_and_burst ... ok
+2026-11-25T17:19:33.2990924Z test detect::tests::app_privesc_only_silences_non_app_actors ... ok
+2026-11-25T17:19:33.2992954Z test detect::tests::bare_ip_allowlist_matches_any_port ... ok
+2026-11-25T17:19:33.2994688Z test detect::tests::boundary_matching_rejects_sibling_directories ... ok
+2026-11-25T17:19:33.2996680Z test detect::tests::bpf_severity_is_configurable_and_falls_back_to_critical ... ok
+2026-11-25T17:19:33.2999172Z test detect::tests::capability_gain_can_be_disabled_while_root_still_fires ... ok
+2026-11-25T17:19:33.3001235Z test detect::tests::capability_gain_without_root_is_high ... ok
+2026-11-25T17:19:33.3003602Z test detect::tests::deny_rules_override_an_allowlisted_port_but_not_an_unspecified_address ... ok
+2026-11-25T17:19:33.3005685Z test detect::tests::disabling_app_egress_only_flags_any_actor ... ok
+2026-11-25T17:19:33.3007912Z test detect::tests::disabling_app_privesc_only_flags_any_actor ... ok
+2026-11-25T17:19:33.3010789Z test detect::tests::every_implant_capable_prog_type_by_an_unknown_loader_fires ... ok
+2026-11-25T17:19:33.3012447Z test detect::tests::every_judged_finding_inherits_the_kernels_event_timestamp ... ok
+2026-11-25T17:19:33.3014324Z test detect::tests::expected_privilege_daemons_are_silent ... ok
+2026-11-25T17:19:33.3014993Z test detect::tests::has_path_prefix_respects_component_boundaries ... ok
+2026-11-25T17:19:33.3016813Z test detect::tests::loopback_egress_is_silent_by_default ... ok
+2026-11-25T17:19:33.3017831Z test detect::tests::loopback_is_recognised_across_the_whole_block ... ok
+2026-11-25T17:19:33.3019754Z test detect::tests::module_severity_ceiling_is_configurable ... ok
+2026-11-25T17:19:33.3021843Z test detect::tests::mount_allow_actor_exes_is_configurable_and_boundary_safe ... ok
+2026-11-25T17:19:33.3024699Z test detect::tests::mount_raw_disk_and_socket_fire_even_for_allowlisted_exe ... ok
+2026-11-25T17:19:33.3026689Z test detect::tests::mount_suppression_rejects_spoofed_comm ... ok
+2026-11-25T17:19:33.3027608Z test detect::tests::name_and_executable_agreement_is_a_truth_table ... ok
+2026-11-25T17:19:33.3030474Z test detect::tests::new_network_implant_prog_types_fire_for_unknown_loader ... ok
+2026-11-25T17:19:33.3032237Z test detect::tests::non_shell_exec_in_the_app_cgroup_is_silent ... ok
+2026-11-25T17:19:33.3032970Z test detect::tests::only_a_loader_the_kernel_says_is_gone_is_carried_by_its_name ... ok
+2026-11-25T17:19:33.3033910Z test detect::tests::only_the_freeze_and_resume_numbers_are_inert ... ok
+2026-11-25T17:19:33.3038037Z test detect::tests::other_watched_binds_are_unaffected_by_the_pseudo_device_allowlist ... ok
+2026-11-25T17:19:33.3038895Z test detect::tests::persistence_match_requires_component_boundary ... ok
+2026-11-25T17:19:33.3039736Z test detect::tests::persistence_match_requires_the_component_to_end_where_the_pattern_does ... ok
+2026-11-25T17:19:33.3042847Z test detect::tests::phase4_a_regular_beacon_produces_one_confidence_bearing_no_kill_finding ... ok
+2026-11-25T17:19:33.3043790Z test deliver::tests::the_delivered_record_says_what_the_responder_did ... ok
+2026-11-25T17:19:33.3051829Z test detect::tests::pid_zero_names_no_task_and_is_never_called_init ... ok
+2026-11-25T17:19:33.3055029Z test detect::tests::phase4_ring_loss_weakens_the_finding_confidence ... ok
+2026-11-25T17:19:33.3056794Z test detect::tests::plain_shell_with_no_app_cgroup_is_silent ... ok
+2026-11-25T17:19:33.3057809Z test detect::tests::prefix_matching_stops_at_the_directory_boundary ... ok
+2026-11-25T17:19:33.3060626Z test detect::tests::service_severity_is_configurable_and_falls_back_to_critical ... ok
+2026-11-25T17:19:33.3061867Z test detect::tests::sandbox_construction_bind_mounts_are_silent ... ok
+2026-11-25T17:19:33.3063484Z test detect::tests::shell_inside_the_app_cgroup_is_flagged_high ... ok
+2026-11-25T17:19:33.3064246Z test detect::tests::splits_ipv4_and_ipv6_destinations ... ok
+2026-11-25T17:19:33.3066935Z test detect::tests::stale_ops_age_out_of_the_burst_window ... ok
+2026-11-25T17:19:33.3079250Z test detect::tests::the_allowlist_is_never_matched_against_comm ... ok
+2026-11-25T17:19:33.3087582Z test detect::tests::the_delivery_class_names_the_call_without_softening_an_outside_attack ... ok
+2026-11-25T17:19:33.3089272Z test detect::tests::the_docker_socket_bind_is_a_finding ... ok
+2026-11-25T17:19:33.3107861Z test detect::tests::the_egress_finding_carries_the_transport_the_kernel_reported ... ok
+2026-11-25T17:19:33.3113705Z test detect::tests::the_exe_allowlist_suppresses_only_the_path_it_names ... ok
+2026-11-25T17:19:33.3114787Z test detect::tests::the_file_the_kernel_named_authorises_a_load_whose_loader_is_already_gone ... ok
+2026-11-25T17:19:33.3115685Z test detect::tests::the_guardian_reading_its_own_protected_pids_is_silent ... ok
+2026-11-25T17:19:33.3116518Z test detect::tests::the_burst_map_forgets_actors_whose_ops_have_all_aged_out ... ok
+2026-11-25T17:19:33.3117548Z test detect::tests::the_privatedevices_pseudo_device_binds_are_silent ... ok
+2026-11-25T17:19:33.3118575Z test detect::tests::the_pseudo_device_allowlist_is_case_insensitive ... ok
+2026-11-25T17:19:33.3119627Z test detect::tests::the_pseudo_device_allowlist_is_exact_not_a_prefix ... ok
+2026-11-25T17:19:33.3122926Z test detect::tests::the_reload_pass_applies_only_to_the_target_whose_handlers_we_can_state ... ok
+2026-11-25T17:19:33.3124129Z test detect::tests::the_resolved_exe_catches_a_shell_hiding_behind_an_innocent_name ... ok
+2026-11-25T17:19:33.3126014Z test detect::tests::the_resolved_path_outranks_comm_in_the_reported_identity ... ok
+2026-11-25T17:19:33.3134671Z test detect::tests::the_responders_arm_list_is_exactly_the_five_numbers_it_has_always_been ... ok
+2026-11-25T17:19:33.3141191Z test detect::tests::the_service_manager_tearing_down_its_unit_is_not_a_takedown ... ok
+2026-11-25T17:19:33.3150459Z test detect::tests::the_staging_rule_never_arms_the_responder_even_when_kills_are_enabled ... ok
+2026-11-25T17:19:33.3159499Z test detect::tests::the_staging_rule_stays_quiet_without_an_app_cgroup ... ok
+2026-11-25T17:19:33.3165007Z test detect::tests::the_verdict_keys_travel_flat_and_bounded ... ok
+2026-11-25T17:19:33.3176437Z test detect::tests::the_pid_table_answers_alive_and_gone_without_proc ... ok
+2026-11-25T17:19:33.3180627Z test detect::tests::uid_to_root_inside_the_app_is_critical ... ok
+2026-11-25T17:19:33.3181444Z test detect::tests::unlisted_egress_from_the_app_is_flagged_high ... ok
+2026-11-25T17:19:33.3182238Z test detect::tests::watch_overlaps_source_matches_both_directions ... ok
+2026-11-25T17:19:33.3182975Z test doctor::tests::a_process_may_always_ask_about_its_own_signals ... ok
+2026-11-25T17:19:33.3183944Z test doctor::tests::an_empty_scan_says_none_found_and_not_none_exist ... ok
+2026-11-25T17:19:33.3670491Z test detect::tests::the_window_ages_an_entry_out_instead_of_keeping_it_forever ... ok
+2026-11-25T17:19:33.3688174Z test doctor::tests::an_error_that_is_not_missing_is_not_reported_as_missing ... ok
+2026-11-25T17:19:33.3707787Z test doctor::tests::an_unavailable_control_concludes_nothing ... ok
+2026-11-25T17:19:34.5059484Z test doctor::tests::an_empty_source_set_is_cannot_tell_never_absent ... ok
+2026-11-25T17:19:34.5078044Z test doctor::tests::one_agent_beside_the_doctor_run_is_reported_as_healthy ... ok
+2026-11-25T17:19:34.5755104Z test doctor::tests::every_line_is_prefixed_and_the_caveat_is_always_printed ... ok
+2026-11-25T17:19:34.5777994Z test doctor::tests::the_filter_function_scan_reads_the_first_field ... ok
+2026-11-25T17:19:34.5807753Z test doctor::tests::the_gap_line_names_absent_targets_and_nothing_else ... ok
+2026-11-25T17:19:35.6838640Z test doctor::tests::the_coverage_sentence_and_the_doctor_name_the_same_two_functions ... ok
+2026-11-25T17:19:35.6839640Z test doctor::tests::the_observer_kind_comes_from_the_command_line ... ok
+2026-11-25T17:19:35.6857695Z test doctor::tests::the_probe_states_have_four_distinct_words ... ok
+2026-11-25T17:19:35.7638337Z test doctor::tests::the_kill_delivery_line_is_in_the_report_and_claims_nothing_more ... ok
+2026-11-25T17:19:35.7647890Z test doctor::tests::the_same_single_peer_seen_by_an_agent_is_a_pair ... ok
+2026-11-25T17:19:35.7657876Z test doctor::tests::the_scan_matches_exact_names_and_no_neighbours ... ok
+2026-11-25T17:19:35.7677740Z test doctor::tests::the_self_answer_decides_what_the_pid_1_denial_means ... ok
+2026-11-25T17:19:35.7697706Z test doctor::tests::the_target_list_is_every_hook_this_build_attaches ... ok
+2026-11-25T17:19:35.7717558Z test doctor::tests::the_three_states_have_three_distinct_words ... ok
+2026-11-25T17:19:35.7718262Z test doctor::tests::two_agents_get_the_startup_sentence ... ok
+2026-11-25T17:19:35.7737724Z test doctor::tests::zeroed_addresses_from_kptr_restrict_still_match ... ok
+2026-11-25T17:19:35.7757755Z test egress::tests::a_disabling_after_multiple_rules_clears_and_reports_attached_but_disarmed ... ok
+2026-11-25T17:19:35.7777830Z test egress::tests::all_four_egress_families_have_exact_keys_and_real_hook_sections ... ok
+2026-11-25T17:19:35.7778733Z test egress::tests::armed_runtime_still_reports_shadow_when_hooks_are_partial ... ok
+2026-11-25T17:19:35.7798694Z test egress::tests::b_rule_change_while_armed_disarms_syncs_verifies_then_rearms ... ok
+2026-11-25T17:19:35.7817892Z test egress::tests::c_cgroup_path_change_clears_and_requires_a_restart ... ok
+2026-11-25T17:19:35.7837879Z test egress::tests::d_disabled_to_enabled_never_arms_or_writes_rules ... ok
+2026-11-25T17:19:35.7839081Z test egress::tests::disabled_runtime_never_claims_a_kernel_deny_program ... ok
+2026-11-25T17:19:35.7857900Z test egress::tests::disarm_failure_rolls_back_and_preserves_old_runtime ... ok
+2026-11-25T17:19:35.7877914Z test egress::tests::duplicate_rules_collapse_to_one_slot ... ok
+2026-11-25T17:19:35.7878715Z test egress::tests::e_failed_load_preserves_the_old_runtime_exactly ... ok
+2026-11-25T17:19:35.7897968Z test egress::tests::failed_rearm_restores_the_old_arm_bit_and_policy ... ok
+2026-11-25T17:19:35.7917955Z test egress::tests::hooks_require_all_four_to_claim_coverage ... ok
+2026-11-25T17:19:35.7937762Z test egress::tests::insert_failure_rolls_back_the_previous_generation ... ok
+2026-11-25T17:19:35.7938683Z test egress::tests::invalid_addresses_and_oversized_plans_are_refused ... ok
+2026-11-25T17:19:35.7957815Z test egress::tests::key_encoding_matches_the_kernel_abi ... ok
+2026-11-25T17:19:35.7978112Z test egress::tests::refused_insert_during_reload_records_a_single_map_full_counter ... ok
+2026-11-25T17:19:35.7997691Z test egress::tests::refused_insert_records_a_single_map_full_counter ... ok
+2026-11-25T17:19:35.7998549Z test egress::tests::reload_transitions_are_classified_from_the_running_config ... ok
+2026-11-25T17:19:35.8017956Z test egress::tests::remove_failure_rolls_back_the_previous_generation ... ok
+2026-11-25T17:19:35.8037762Z test egress::tests::stat_slots_are_distinct_and_bounded ... ok
+2026-11-25T17:19:35.8057962Z test egress::tests::successful_sync_does_not_record_a_map_full_counter ... ok
+2026-11-25T17:19:35.8058787Z test egress::tests::verification_failure_restores_the_old_generation ... ok
+2026-11-25T17:19:35.8078087Z test events::tests::a_bpfload_record_folds_the_exe_inode_the_kernel_stamped ... ok
+2026-11-25T17:19:35.8098126Z test events::tests::a_comm_containing_a_paren_does_not_end_the_parse_early ... ok
+2026-11-25T17:19:35.8117601Z test events::tests::a_comm_with_spaces_does_not_shift_the_starttime ... ok
+2026-11-25T17:19:35.8118508Z test events::tests::a_decodable_record_keeps_every_scalar_and_folds_exactly_as_documented ... ok
+2026-11-25T17:19:35.8137825Z test events::tests::a_flow_of_an_undecodable_family_keeps_its_port_and_loses_its_address ... ok
+2026-11-25T17:19:35.8157808Z test events::tests::a_flow_record_names_the_peer_the_door_and_the_namespace ... ok
+2026-11-25T17:19:35.8178042Z test events::tests::a_flow_record_never_borrows_a_dial_verdict ... ok
+2026-11-25T17:19:35.8178815Z test events::tests::a_packed_aux2_gives_the_family_and_the_transport ... ok
+2026-11-25T17:19:35.8199394Z test events::tests::a_path_that_does_not_resolve_names_no_file ... ok
+2026-11-25T17:19:35.8217666Z test events::tests::a_protocol_byte_of_zero_is_absence_never_a_claim ... ok
+2026-11-25T17:19:35.8238140Z test events::tests::a_readable_stat_that_does_not_parse_is_not_liveness_evidence ... ok
+2026-11-25T17:19:35.8239133Z test events::tests::a_record_from_before_the_field_existed_keeps_its_family_and_claims_nothing ... ok
+2026-11-25T17:19:35.8258005Z test events::tests::a_service_ladder_of_real_dentry_names_rebuilds_root_first ... ok
+2026-11-25T17:19:35.8277571Z test events::tests::a_truncated_or_malformed_stat_line_yields_nothing ... ok
+2026-11-25T17:19:35.8297658Z test events::tests::a_verdict_number_the_kernel_does_not_stamp_rejects_the_record ... ok
+2026-11-25T17:19:35.8298648Z test events::tests::a_verdict_record_carries_the_endpoint_and_what_the_transport_decided ... ok
+2026-11-25T17:19:35.8317670Z test events::tests::access_hook_and_intent_names_round_trip ... ok
+2026-11-25T17:19:35.8337571Z test events::tests::an_access_record_with_an_unknown_hook_is_rejected ... ok
+2026-11-25T17:19:35.8357685Z test events::tests::an_empty_service_ladder_decodes_to_empty ... ok
+2026-11-25T17:19:35.8359010Z test events::tests::an_unseen_transport_is_other_and_not_silently_dropped ... ok
+2026-11-25T17:19:35.8377667Z test events::tests::an_unstamped_bpfload_record_claims_no_exe_inode ... ok
+2026-11-25T17:19:35.8396512Z test events::tests::assert_abi_size ... ok
+2026-11-25T17:19:35.8417633Z test events::tests::cap_names_renders_known_and_unknown_bits ... ok
+2026-11-25T17:19:35.8418345Z test events::tests::cstr_stops_at_nul ... ok
+2026-11-25T17:19:35.8457910Z test events::tests::decode_never_panics_and_never_breaks_its_own_promise_on_arbitrary_bytes ... ok
+2026-11-25T17:19:35.8458804Z test events::tests::decode_rejects_short_buffer ... ok
+2026-11-25T17:19:35.8477710Z test events::tests::decode_rejects_unknown_kind ... ok
+2026-11-25T17:19:35.8497442Z test events::tests::decodes_a_bpf_prog_load ... ok
+2026-11-25T17:19:35.8517515Z test events::tests::decodes_a_creds_transition_to_root ... ok
+2026-11-25T17:19:35.8518251Z test events::tests::decodes_a_file_rename_with_its_leaf_name ... ok
+2026-11-25T17:19:35.8537631Z test events::tests::decodes_a_mount_with_its_source_device ... ok
+2026-11-25T17:19:35.8557566Z test events::tests::decodes_a_service_create_ladder_into_a_path ... ok
+2026-11-25T17:19:35.8577493Z test events::tests::decodes_a_shadow_would_deny_access ... ok
+2026-11-25T17:19:35.8578158Z test events::tests::decodes_an_armed_access_denial ... ok
+2026-11-25T17:19:35.8597589Z test events::tests::decodes_an_ipv4_listen_endpoint ... ok
+2026-11-25T17:19:35.8617492Z test events::tests::decodes_an_ipv6_listen_endpoint ... ok
+2026-11-25T17:19:35.8637471Z test events::tests::decodes_ipv4_connect_destination ... ok
+2026-11-25T17:19:35.8638137Z test events::tests::decodes_ipv6_connect_destination ... ok
+2026-11-25T17:19:35.8657719Z test events::tests::every_short_buffer_is_rejected_before_the_struct_read ... ok
+2026-11-25T17:19:35.8677669Z test events::tests::every_standard_signal_is_named_and_a_realtime_number_is_rendered_not_dropped ... ok
+2026-11-25T17:19:35.8697534Z test events::tests::no_other_kind_leaks_a_protocol_or_a_family_read ... ok
+2026-11-25T17:19:35.8698430Z test events::tests::of_path_hands_back_the_kernels_dev_encoding_at_its_own_call_site ... ok
+2026-11-25T17:19:35.8717586Z test events::tests::of_path_names_the_file_not_the_name ... ok
+2026-11-25T17:19:35.8737596Z test events::tests::only_a_kind_the_kernel_stamps_can_carry_an_exe_inode ... ok
+2026-11-25T17:19:35.8757534Z test events::tests::only_enoent_means_the_process_is_gone ... ok
+2026-11-25T17:19:35.8758267Z test events::tests::our_own_starttime_is_readable_and_stable ... ok
+2026-11-25T17:19:35.8777533Z test events::tests::service_ladder_skips_empty_and_root_cells ... ok
+2026-11-25T17:19:35.8797604Z test events::tests::signal_delivery_class_decodes_only_for_signal_records ... ok
+2026-11-25T17:19:35.9238136Z test events::tests::starttime_is_field_22_for_every_comm_shape_and_refuses_a_short_line ... ok
+2026-11-25T17:19:35.9239196Z test events::tests::starttime_is_read_from_field_22 ... ok
+2026-11-25T17:19:35.9257960Z test events::tests::the_conn_state_hint_states_only_the_three_verdicts_a_connect_can_prove ... ok
+2026-11-25T17:19:35.9277604Z test events::tests::the_hidden_answer_names_what_the_operator_must_fix ... ok
+2026-11-25T17:19:35.9297607Z test events::tests::the_outcome_labels_are_stable_and_unique ... ok
+2026-11-25T17:19:35.9298479Z test events::tests::the_protocol_labels_are_the_platform_flow_vocabulary ... ok
+2026-11-25T17:19:35.9317783Z test events::tests::the_verdict_bits_mean_nothing_to_a_record_that_has_no_verdict ... ok
+2026-11-25T17:19:35.9337707Z test events::tests::this_process_and_no_process_at_all_are_the_two_live_answers ... ok
+2026-11-25T17:19:35.9357516Z test events::tests::unknown_family_yields_no_destination ... ok
+2026-11-25T17:19:35.9818226Z test events::tests::wire_strings_never_keep_a_nul_and_survive_invalid_utf8 ... ok
+2026-11-25T17:19:35.9819203Z test explain::tests::a_bpf_load_from_a_readable_exe_is_not_authorized_by_its_name ... ok
+2026-11-25T17:19:35.9838564Z test explain::tests::a_delivery_label_from_a_journal_line_is_re_enterable_and_a_wrong_one_is_refused_by_name ... ok
+2026-11-25T17:19:35.9858013Z test explain::tests::a_file_burst_needs_replays_and_the_threshold_probe_shows_the_number ... ok
+2026-11-25T17:19:35.9877847Z test explain::tests::a_misspelled_kind_or_key_is_refused_not_ignored ... ok
+2026-11-25T17:19:35.9878691Z test explain::tests::a_number_copied_out_of_a_finding_is_re_enterable ... ok
+2026-11-25T17:19:35.9897964Z test explain::tests::a_probe_that_could_not_have_done_anything_is_counted_not_reported ... ok
+2026-11-25T17:19:35.9917993Z test explain::tests::an_egress_dial_out_of_the_app_cgroup_is_silenced_and_the_probe_says_so ... ok
+2026-11-25T17:19:35.9937984Z test explain::tests::an_explain_bpfload_reads_the_pasted_pair_back_as_the_kernel_named_verdict ... ok
+2026-11-25T17:19:35.9939036Z test explain::tests::an_unnamed_app_is_the_reason_for_the_silence_and_is_named_as_the_fix ... ok
+2026-11-25T17:19:35.9957979Z test explain::tests::an_unread_cgroup_and_an_absent_cgroup_are_not_the_same_answer ... ok
+2026-11-25T17:19:35.9978045Z test explain::tests::an_unsanctioned_dial_fires_and_the_allowlist_probe_shows_how_to_silence_it ... ok
+2026-11-25T17:19:35.9997933Z test explain::tests::connect_result_and_flow_answer_with_their_design_reason_not_a_bare_no ... ok
+2026-11-25T17:19:35.9998841Z test explain::tests::every_kind_names_an_event_and_accepts_its_own_keys ... ok
+2026-11-25T17:19:36.0017884Z test explain::tests::every_line_is_prefixed_so_the_output_can_be_grepped_or_piped_as_one_voice ... ok
+2026-11-25T17:19:36.0037926Z test explain::tests::the_deleted_exe_outranks_the_name_match_and_is_visible_without_a_config_change ... ok
+2026-11-25T17:19:36.0057769Z test explain::tests::the_mode_line_says_what_the_responder_would_have_been_asked_for ... ok
+2026-11-25T17:19:36.0077755Z test explain::tests::the_prog_type_names_round_trip_through_the_detector_own_rendering ... ok
+2026-11-25T17:19:36.0078720Z test explain::tests::the_record_line_shows_only_the_fields_this_kind_carries ... ok
+2026-11-25T17:19:36.0097896Z test explain::tests::the_shell_exec_needs_both_the_name_and_the_attribution_and_each_is_a_probe ... ok
+2026-11-25T17:19:36.0117839Z test explain::tests::the_signal_probe_reports_the_self_directed_downgrade_as_an_event_change_not_a_knob ... ok
+2026-11-25T17:19:36.0137675Z test explain::tests::the_six_kinds_that_never_had_a_verdict_answer_with_one ... ok
+2026-11-25T17:19:36.0138605Z test explain::tests::the_two_by_design_kinds_are_unfireable_in_the_detector_too ... ok
+2026-11-25T17:19:36.0157829Z test explain::tests::the_verdict_comes_from_the_same_function_the_daemon_calls ... ok
+2026-11-25T17:19:36.0177705Z test guard::tests::abi_struct_sizes_match_the_c_contract ... ok
+2026-11-25T17:19:36.0197699Z test guard::tests::kernel_dev_encoding_handles_a_large_minor_anon_dev ... ok
+2026-11-25T17:19:36.0198577Z test guard::tests::kernel_dev_encoding_round_trips_a_real_block_device ... ok
+2026-11-25T17:19:36.0217662Z test guard::tests::resolve_maps_a_real_file_to_its_inode_and_policy ... ok
+2026-11-25T17:19:36.0237731Z test guard::tests::resolve_skips_a_missing_path_and_guards_nothing_for_it ... ok
+2026-11-25T17:19:36.0257676Z test health::tests::a_config_flag_given_to_this_command_is_named_and_never_used ... ok
+2026-11-25T17:19:36.0258613Z test health::tests::a_deleted_image_is_called_a_replaced_one_and_not_a_match ... ok
+2026-11-25T17:19:36.0277784Z test health::tests::a_healthy_agent_is_described_without_a_single_false_gap ... ok
+2026-11-25T17:19:36.0297676Z test health::tests::a_host_whose_proc_cannot_be_listed_announces_its_own_blindness ... ok
+2026-11-25T17:19:36.0317705Z test health::tests::a_missing_file_is_not_an_unparsable_one ... ok
+2026-11-25T17:19:36.0318582Z test health::tests::a_missing_thread_is_a_gap_only_when_the_file_cannot_be_blamed ... ok
+2026-11-25T17:19:36.0337817Z test health::tests::a_name_match_is_an_introduction_and_only_the_exe_link_is_an_identity ... ok
+2026-11-25T17:19:36.0357711Z test health::tests::a_process_with_no_handler_for_the_reload_signal_is_degraded ... ok
+2026-11-25T17:19:36.0378076Z test health::tests::a_root_owned_agent_seen_by_an_ordinary_user_says_what_it_cannot_see ... ok
+2026-11-25T17:19:36.0379091Z test health::tests::a_same_named_process_running_a_print_and_return_mode_is_a_command ... ok
+2026-11-25T17:19:36.0397858Z test health::tests::a_thread_parked_in_an_uninterruptible_state_degrades_the_thread_claim ... ok
+2026-11-25T17:19:36.0417927Z test health::tests::an_agent_started_without_a_config_file_is_a_posture_nobody_configured ... ok
+2026-11-25T17:19:36.0437757Z test health::tests::an_ambiguous_search_reports_no_agent_rather_than_a_guess ... ok
+2026-11-25T17:19:36.0438639Z test health::tests::an_errno_classified_here_is_classified_identically_by_the_doctor ... ok
+2026-11-25T17:19:36.0457766Z test health::tests::an_unreadable_status_is_cannot_tell_about_the_control_path ... ok
+2026-11-25T17:19:36.0477714Z test health::tests::every_line_is_one_prefixed_claim_with_one_status_word ... ok
+2026-11-25T17:19:36.0497702Z test health::tests::json_is_derived_from_the_text_and_keeps_every_unverified_claim ... ok
+2026-11-25T17:19:36.0498663Z test health::tests::no_line_ever_claims_a_hook_attached_or_a_counter_read ... ok
+2026-11-25T17:19:36.0517687Z test health::tests::parse_line_splits_the_fixed_grammar_once ... ok
+2026-11-25T17:19:36.0537739Z test health::tests::reading_the_live_proc_of_the_test_host_produces_a_wellformed_report ... ok
+2026-11-25T17:19:36.0557723Z test health::tests::redact_secrets_masks_an_api_key_value_but_keeps_the_key_name ... ok
+2026-11-25T17:19:36.0558563Z test health::tests::secret_redaction_covers_all_toml_string_forms_and_keys ... ok
+2026-11-25T17:19:36.0577727Z test health::tests::secret_redaction_leaves_non_secret_detail_untouched ... ok
+2026-11-25T17:19:36.0597692Z test health::tests::the_build_line_names_the_digest_it_actually_has_and_its_limit ... ok
+2026-11-25T17:19:36.0617721Z test health::tests::the_cannot_see_section_is_always_printed_and_names_every_live_source ... ok
+2026-11-25T17:19:36.0618678Z test health::tests::the_command_itself_is_never_the_agent_it_is_looking_for ... ok
+2026-11-25T17:19:36.0637760Z test health::tests::the_config_path_is_the_agents_own_and_last_wins_as_in_the_parser ... ok
+2026-11-25T17:19:36.0697814Z test health::tests::the_entry_point_returns_the_same_prefixed_lines_as_the_renderer ... ok
+2026-11-25T17:19:36.0698869Z test health::tests::the_footer_names_every_command_and_every_privilege_this_one_refused ... ok
+2026-11-25T17:19:36.0717879Z test health::tests::the_freshness_word_moves_only_with_the_two_timestamps_it_has ... ok
+2026-11-25T17:19:36.0728091Z test health::tests::the_kernel_cuts_a_thread_name_and_the_expectation_knows_it ... ok
+2026-11-25T17:19:36.0728915Z test health::tests::the_log_sink_names_a_journal_only_after_seeing_a_pipe ... ok
+2026-11-25T17:19:36.0729659Z test health::tests::the_match_is_an_exact_basename_and_not_a_substring ... ok
+2026-11-25T17:19:36.0730343Z test health::tests::the_presence_words_are_the_doctors_words ... ok
+2026-11-25T17:19:36.0731054Z test health::tests::the_sighup_bit_is_read_from_the_mask_and_not_from_a_name ... ok
+2026-11-25T17:19:36.0731827Z test health::tests::the_thread_expectation_follows_the_file_not_a_wish ... ok
+2026-11-25T17:19:36.0732506Z test heartbeat::tests::a_2xx_status_is_an_accepted_beat ... ok
+2026-11-25T17:19:36.0733130Z test heartbeat::tests::a_rejecting_collector_is_not_a_beat ... ok
+2026-11-25T17:19:36.0733806Z test heartbeat::tests::a_signed_beat_puts_seq_ts_and_mac_on_the_wire ... ok
+2026-11-25T17:19:36.3791264Z test heartbeat::tests::a_silent_collector_is_not_a_beat ... ok
+2026-11-25T17:19:36.3807459Z test heartbeat::tests::an_empty_or_non_http_response_is_not_a_beat ... ok
+2026-11-25T17:19:36.3817808Z test heartbeat::tests::an_ip_literal_is_resolved_without_the_resolver ... ok
+2026-11-25T17:19:36.3837888Z test heartbeat::tests::an_unpersistable_seq_file_reports_why_instead_of_going_silent ... ok
+2026-11-25T17:19:36.3857717Z test heartbeat::tests::an_unsigned_beat_carries_no_mac ... ok
+2026-11-25T17:19:36.3877502Z test heartbeat::tests::none_config_spawns_nothing ... ok
+2026-11-25T17:19:36.4028410Z test heartbeat::tests::only_an_http_status_line_can_ever_count_as_a_beat ... ok
+2026-11-25T17:19:36.4029122Z test heartbeat::tests::parses_heartbeat_url ... ok
+2026-11-25T17:19:36.4029711Z test heartbeat::tests::parses_status_lines ... ok
+2026-11-25T17:19:36.5370358Z test heartbeat::tests::seq_persist_round_trips_and_climbs ... ok
+2026-11-25T17:19:36.5390718Z test heartbeat::tests::signed_beat_mac_is_stable_and_verifiable ... ok
+2026-11-25T17:19:36.5410502Z test heartbeat::tests::the_resolver_pool_refuses_to_stack_stalled_lookups ... ok
+2026-11-25T17:19:36.5427758Z test hmac::tests::hmac_handles_a_key_longer_than_the_block ... ok
+2026-11-25T17:19:36.5447590Z test hmac::tests::hmac_sha256_rfc4231_vectors ... ok
+2026-11-25T17:19:36.5478020Z test hmac::tests::sha256_known_answers ... ok
+2026-11-25T17:19:36.5507840Z test loader::tests::every_decodable_kind_has_a_counter_slot ... ok
+2026-11-25T17:19:36.5508834Z test loader::tests::the_gate_reads_this_host_and_refuses_exactly_when_the_kernel_would ... ok
+2026-11-25T17:19:36.5527766Z test loader::tests::the_perf_gate_refuses_only_when_both_facts_agree ... ok
+2026-11-25T17:19:36.5547742Z test loader::tests::the_refusal_sentence_names_the_knob_the_capability_and_both_remedies ... ok
+2026-11-25T17:19:36.5548709Z test loader::tests::the_unused_slot_is_never_reported_as_a_sensor ... ok
+2026-11-25T17:19:36.5567680Z test loader::tests::the_worst_dropping_sensor_is_named ... ok
+2026-11-25T17:19:36.5587791Z test net_snap::tests::a_listen_record_makes_the_snapshot_stop_calling_it_unseen ... ok
+2026-11-25T17:19:36.5607731Z test net_snap::tests::a_live_tick_always_produces_four_reads_and_a_cost ... ok
+2026-11-25T17:19:36.5608613Z test net_snap::tests::a_rejected_row_is_counted_and_explained_in_the_totals ... ok
+2026-11-25T17:19:36.5627730Z test net_snap::tests::a_reload_reports_only_what_actually_changed ... ok
+2026-11-25T17:19:36.5647762Z test net_snap::tests::a_socket_this_process_is_listening_on_is_in_the_snapshot ... ok
+2026-11-25T17:19:36.5667652Z test net_snap::tests::a_walk_with_nothing_to_find_does_not_open_proc ... ok
+2026-11-25T17:19:36.5668571Z test net_snap::tests::an_added_and_a_removed_listener_are_both_said_with_their_endpoints ... ok
+2026-11-25T17:19:36.5687801Z test net_snap::tests::an_unexplained_new_connection_is_counted_once_not_every_tick ... ok
+2026-11-25T17:19:36.5707668Z test net_snap::tests::an_unknown_state_stays_visible_with_its_number ... ok
+2026-11-25T17:19:36.5727789Z test net_snap::tests::an_unreadable_table_is_reported_as_a_partial_view_never_as_an_empty_host ... ok
+2026-11-25T17:19:36.6196045Z test doctor::tests::the_report_carries_the_co_residency_line ... ok
+2026-11-25T17:19:36.6218026Z test net_snap::tests::each_malformed_field_is_rejected_with_its_own_reason ... ok
+2026-11-25T17:19:36.6218895Z test net_snap::tests::every_report_line_carries_the_module_prefix ... ok
+2026-11-25T17:19:36.6219731Z test net_snap::tests::ipv4_words_are_read_little_endian ... ok
+2026-11-25T17:19:36.6220464Z test net_snap::tests::ipv6_words_are_reversed_one_word_at_a_time ... ok
+2026-11-25T17:19:36.6221239Z test net_snap::tests::only_network_records_become_sightings ... ok
+2026-11-25T17:19:36.6221922Z test net_snap::tests::only_socket_links_are_inodes ... ok
+2026-11-25T17:19:36.6222523Z test net_snap::tests::ports_are_hex_too ... ok
+2026-11-25T17:19:36.6223252Z test net_snap::tests::the_agents_namespace_link_parses_the_way_the_kernel_writes_it ... ok
+2026-11-25T17:19:36.6224129Z test net_snap::tests::the_attribution_line_names_the_reason_for_every_shortfall ... ok
+2026-11-25T17:19:36.6225012Z test net_snap::tests::the_baseline_tick_names_every_pre_existing_listener_once ... ok
+2026-11-25T17:19:36.6225828Z test net_snap::tests::the_check_line_states_the_coverage_of_the_choice ... ok
+2026-11-25T17:19:36.6226564Z test net_snap::tests::the_header_and_blank_lines_are_not_rows ... ok
+2026-11-25T17:19:36.6248013Z test net_snap::tests::the_live_host_table_parses_without_rejecting_its_own_rows ... ok
+2026-11-25T17:19:36.6278178Z test net_snap::tests::the_report_itemises_up_to_its_bound_and_says_what_it_left_out ... ok
+2026-11-25T17:19:36.6297728Z test net_snap::tests::the_snapshot_is_due_once_per_interval_and_never_before ... ok
+2026-11-25T17:19:36.6298375Z test net_snap::tests::udp_is_classified_by_whether_it_has_a_peer ... ok
+2026-11-25T17:19:36.6317863Z test net_snap::tests::udp_sockets_are_never_reported_as_unexplained_dials ... ok
+2026-11-25T17:19:36.6357734Z test net_snap::tests::unclassified_states_are_named_in_their_own_counts ... ok
+2026-11-25T17:19:36.6358462Z test net_snap::tests::unexplained_dials_are_itemised_by_destination_not_per_socket ... ok
+2026-11-25T17:19:36.6377849Z test net_vol::tests::a_cgroup_that_disappears_is_named_as_gone_instead_of_vanishing_from_the_report ... ok
+2026-11-25T17:19:36.6397777Z test net_vol::tests::a_delta_never_wraps_when_the_kernel_counter_goes_backwards ... ok
+2026-11-25T17:19:36.6417729Z test net_vol::tests::a_delta_reports_only_the_movement_and_counts_ops_independently ... ok
+2026-11-25T17:19:36.6418471Z test net_vol::tests::a_hook_that_failed_to_attach_is_written_into_the_line_by_name ... ok
+2026-11-25T17:19:36.6437820Z test net_vol::tests::a_partial_attach_is_reported_as_the_exact_directions_that_are_missing ... ok
+2026-11-25T17:19:36.6457698Z test net_vol::tests::a_quiet_tick_line_and_a_moving_tick_line_are_both_one_line ... ok
+2026-11-25T17:19:36.6477810Z test net_vol::tests::a_request_finer_than_the_refresh_loop_is_reported_as_the_cadence_it_gets ... ok
+2026-11-25T17:19:36.6497717Z test net_vol::tests::a_root_that_does_not_exist_resolves_to_nothing_instead_of_failing ... ok
+2026-11-25T17:19:36.6498788Z test net_vol::tests::a_truncated_report_says_how_many_moved_rather_than_only_how_many_it_named ... ok
+2026-11-25T17:19:36.6517752Z test net_vol::tests::an_off_policy_says_the_totals_are_unanswerable_and_names_the_knob ... ok
+2026-11-25T17:19:36.6537844Z test net_vol::tests::an_on_policy_with_all_hooks_states_the_three_limits_that_change_a_number ... ok
+2026-11-25T17:19:36.6538762Z test net_vol::tests::both_coverage_lines_print_the_delivered_cadence_not_the_requested_one ... ok
+2026-11-25T17:19:36.6539475Z test net_vol::tests::every_hook_names_a_distinct_program_and_function ... ok
+2026-11-25T17:19:36.6540101Z test net_vol::tests::the_datagram_ingress_hooks_are_named_when_absent ... ok
+2026-11-25T17:19:36.6561728Z test net_vol::tests::the_first_sighting_of_a_cgroup_is_not_silently_relabelled_as_a_tick ... ok
+2026-11-25T17:19:36.6577736Z test net_vol::tests::the_floor_drops_small_movement_and_keeps_the_largest_first ... ok
+2026-11-25T17:19:36.6597724Z test net_vol::tests::the_kernel_record_mirror_is_exactly_forty_bytes ... ok
+2026-11-25T17:19:36.6625669Z test net_vol::tests::the_tick_sorts_on_both_directions_together_not_on_egress_alone ... ok
+2026-11-25T17:19:36.6626500Z test net_vol::tests::the_walk_resolves_a_cgroup_directory_by_its_inode_and_bounds_itself ... ok
+2026-11-25T17:19:36.6627323Z test policy::tests::a_deny_decision_never_claims_traffic_was_blocked ... ok
+2026-11-25T17:19:36.6627974Z test policy::tests::a_verified_decision_requires_both_proof_and_an_observed_denial ... ok
+2026-11-25T17:19:36.6628579Z test policy::tests::enforce_requires_all_three_positive_facts ... ok
+2026-11-25T17:19:36.6629151Z test policy::tests::no_rules_is_disabled_and_observe_mode_is_never_enforce ... ok
+2026-11-25T17:19:36.6629692Z test policy::tests::shipped_build_cannot_report_enforce ... ok
+2026-11-25T17:19:36.6630169Z test procscan::tests::a_blank_cgroup_needle_protects_nobody ... ok
+2026-11-25T17:19:36.6630586Z test procscan::tests::a_blank_name_matches_nothing ... ok
+2026-11-25T17:19:36.6631096Z test procscan::tests::a_live_command_line_reads_back_and_an_absent_one_reads_as_nothing ... ok
+2026-11-25T17:19:36.6631663Z test procscan::tests::a_one_sided_identity_read_is_not_a_match ... ok
+2026-11-25T17:19:36.6632221Z test procscan::tests::a_protected_pid_is_immune_only_while_its_start_time_matches ... ok
+2026-11-25T17:19:36.6632792Z test procscan::tests::a_target_matching_nothing_is_reported_rather_than_silent ... ok
+2026-11-25T17:19:36.6633511Z test procscan::tests::a_target_requires_every_field_it_names ... ok
+2026-11-25T17:19:36.6634018Z test procscan::tests::a_target_that_names_nothing_matches_nothing ... ok
+2026-11-25T17:19:36.6634655Z test procscan::tests::an_inspection_mode_is_never_a_peer_even_on_the_same_inode ... ok
+2026-11-25T17:19:36.6635312Z test procscan::tests::an_unreadable_identity_fact_cannot_satisfy_a_target ... ok
+2026-11-25T17:19:36.6635921Z test procscan::tests::an_unreadable_start_time_keeps_immunity ... ok
+2026-11-25T17:19:36.6636495Z test procscan::tests::an_upgraded_binary_still_reads_as_the_same_name ... ok
+2026-11-25T17:19:36.6637079Z test procscan::tests::either_name_half_matches_and_neither_is_proof ... ok
+2026-11-25T17:19:36.6648363Z test procscan::tests::empty_policy_without_self_is_empty ... ok
+2026-11-25T17:19:36.6648966Z test procscan::tests::every_reported_peer_is_another_live_process ... ok
+2026-11-25T17:19:36.6649576Z test procscan::tests::legacy_selectors_still_match_next_to_targets ... ok
+2026-11-25T17:19:36.6650227Z test procscan::tests::one_agent_seen_by_an_inspector_is_not_a_collision ... ok
+2026-11-25T17:19:36.6650883Z test procscan::tests::our_own_identity_is_readable_enough_to_compare ... ok
+2026-11-25T17:19:36.6651418Z test procscan::tests::reads_our_own_identity ... ok
+2026-11-25T17:19:36.6651851Z test procscan::tests::resolves_our_own_comm ... ok
+2026-11-25T17:19:36.6652351Z test procscan::tests::self_is_always_protected_by_default ... ok
+2026-11-25T17:19:36.6652956Z test procscan::tests::the_agent_filter_keeps_the_process_it_is_running_in ... ok
+2026-11-25T17:19:36.6653972Z test procscan::tests::the_identity_is_the_binaries_own_inode_not_the_procfs_symlink ... ok
+2026-11-25T17:19:36.6654664Z test procscan::tests::the_inspection_modes_are_matched_exactly_and_all_of_them ... ok
+2026-11-25T17:19:36.6655308Z test procscan::tests::the_name_half_is_reduced_the_same_way_on_both_sides ... ok
+2026-11-25T17:19:36.6655928Z test procscan::tests::the_notice_says_only_what_the_evidence_supports ... ok
+2026-11-25T17:19:36.6656577Z test procscan::tests::the_recorded_start_time_keeps_absent_apart_from_unknown ... ok
+2026-11-25T17:19:36.6657397Z test procscan::tests::the_same_inode_is_the_same_executable_however_it_is_named ... ok
+2026-11-25T17:19:36.6658054Z test procscan::tests::the_startup_seam_counts_the_process_it_is_running_in ... ok
+2026-11-25T17:19:36.6658654Z test procscan::tests::the_walk_excludes_the_process_doing_the_walk ... ok
+2026-11-25T17:19:36.6659254Z test procscan::tests::two_unreadable_identities_never_prove_the_same_file ... ok
+2026-11-25T17:19:36.6659848Z test procscan::tests::uid_parses_the_real_uid_from_status ... ok
+2026-11-25T17:19:36.6660418Z test resources::tests::a_config_cannot_claim_a_different_resource_envelope ... ok
+2026-11-25T17:19:36.6661062Z test resources::tests::cgroup_limits_use_three_states_and_never_guess ... ok
+2026-11-25T17:19:36.6661663Z test resources::tests::the_declared_budget_reproduces_the_shipped_unit ... ok
+2026-11-25T17:19:36.6662349Z test resources::tests::the_doctor_line_never_claims_to_have_measured_the_daemon ... ok
+2026-11-25T17:19:36.6663080Z test resources::tests::the_observation_always_names_its_source_and_three_controls ... ok
+2026-11-25T17:19:36.6663757Z test respond::tests::a_hidden_target_yields_unverifiable_not_failed ... ok
+2026-11-25T17:19:36.6664332Z test respond::tests::a_live_protected_pid_is_still_refused ... ok
+2026-11-25T17:19:36.6664970Z test respond::tests::a_pid_that_is_already_gone_reports_failed_not_identity_changed ... ok
+2026-11-25T17:19:36.6665667Z test respond::tests::a_pid_that_matches_its_recorded_identity_is_killed ... ok
+2026-11-25T17:19:36.6666389Z test respond::tests::a_pid_that_no_longer_matches_its_recorded_identity_is_not_killed ... ok
+2026-11-25T17:19:36.6667063Z test respond::tests::a_reaped_target_is_not_delivered_to_kill_via ... ok
+2026-11-25T17:19:36.6667879Z test respond::tests::a_recycled_pid_does_not_inherit_protection ... ok
+2026-11-25T17:19:36.6668492Z test respond::tests::an_unanchored_target_is_not_signalled_by_default ... ok
+2026-11-25T17:19:36.6669362Z test respond::tests::an_unreadable_proc_is_never_worded_as_an_exited_process ... ok
+2026-11-25T17:19:36.6669963Z test respond::tests::enforce_kills_a_real_offender ... ok
+2026-11-25T17:19:36.6670472Z test respond::tests::enforce_without_wants_kill_is_observed ... ok
+2026-11-25T17:19:36.6671037Z test respond::tests::observe_mode_leaves_a_real_offender_running ... ok
+2026-11-25T17:19:36.6671563Z test respond::tests::observe_mode_never_kills ... ok
+2026-11-25T17:19:36.6672075Z test respond::tests::only_the_handle_can_turn_enoent_into_an_exit ... ok
+2026-11-25T17:19:36.6672706Z test respond::tests::pidfd_open_keeps_the_errno_that_explains_its_failure ... ok
+2026-11-25T17:19:36.6673233Z test respond::tests::refuses_init ... ok
+2026-11-25T17:19:36.6673609Z test respond::tests::refuses_protected ... ok
+2026-11-25T17:19:36.6673991Z test respond::tests::refuses_self ... ok
+2026-11-25T17:19:36.6674502Z test respond::tests::the_handle_answers_alive_then_dead_for_the_same_process ... ok
+2026-11-25T17:19:36.6675162Z test respond::tests::the_handle_is_opened_before_the_identity_is_read ... ok
+2026-11-25T17:19:36.6676049Z test respond::tests::the_hidepid_enoent_is_not_an_exit ... ignored, needs a hidepid=2 /proc and a foreign-uid target; run on the lab VM
+2026-11-25T17:19:36.6676933Z test respond::tests::the_identity_table_answers_every_combination_once ... ok
+2026-11-25T17:19:36.6677854Z test respond::tests::the_opt_in_still_delivers_the_unanchored_kill ... ok
+2026-11-25T17:19:36.6678686Z test respond::tests::the_refusal_sentence_names_which_file_the_operator_must_fix ... ok
+2026-11-25T17:19:36.6679397Z test respond::tests::the_withheld_sentence_points_at_the_key_that_changes_it ... ok
+2026-11-25T17:19:36.6680036Z test respond::tests::unproven_and_refused_are_not_the_same_word ... ok
+2026-11-25T17:19:36.6680727Z test telemetry::tests::a_declared_blind_spot_is_partially_blind_even_with_clean_counters ... ok
+2026-11-25T17:19:36.6681405Z test telemetry::tests::all_clean_readable_claims_are_healthy ... ok
+2026-11-25T17:19:36.6681979Z test telemetry::tests::an_empty_check_is_unknown_not_healthy ... ok
+2026-11-25T17:19:36.6682557Z test telemetry::tests::an_unreadable_counter_never_becomes_healthy ... ok
+2026-11-25T17:19:36.6683123Z test telemetry::tests::cap_less_report_is_never_healthy ... ok
+2026-11-25T17:19:36.6683656Z test telemetry::tests::degraded_and_critical_claims_escalate ... ok
+2026-11-25T17:19:36.6684253Z test telemetry::tests::live_report_with_a_deaf_loss_counter_is_critical ... ok
+2026-11-25T17:19:36.6684946Z test telemetry::tests::observed_ring_loss_computes_a_rate_and_flags_degradation ... ok
+2026-11-25T17:19:36.6685748Z test telemetry::tests::phase5_sensor_health_is_unknown_until_measured_and_never_carries_a_secret ... ok
+2026-11-25T17:19:36.6686553Z test telemetry::tests::ring_loss_finding_is_a_no_kill_self_signal_without_secrets ... ok
+2026-11-25T17:19:36.6687351Z test telemetry::tests::unknown_ring_loss_has_no_numbers_and_no_rate ... ok
+2026-11-25T17:19:36.6687931Z test tests::a_changed_api_key_is_named_but_never_printed ... ok
+2026-11-25T17:19:36.6688493Z test tests::a_changed_heartbeat_secret_is_named_but_never_printed ... ok
+2026-11-25T17:19:36.6689014Z test tests::a_repointed_bridge_url_is_named ... ok
+2026-11-25T17:19:36.6689512Z test tests::adding_or_removing_a_consumer_needs_a_restart_too ... ok
+2026-11-25T17:19:36.6690124Z test tests::an_event_record_without_the_question_it_belongs_to_is_refused ... ok
+2026-11-25T17:19:36.6690762Z test tests::an_unchanged_restart_required_section_reports_nothing ... ok
+2026-11-25T17:19:36.6691348Z test tests::duplicate_findings_are_logged_once_per_window ... ok
+2026-11-25T17:19:36.6691964Z test tests::explain_takes_a_kind_and_its_event_pairs_and_refuses_to_be_second ... ok
+2026-11-25T17:19:36.6692536Z test tests::json_is_a_modifier_of_health_only ... ok
+2026-11-25T17:19:36.6692987Z test tests::replay_quarantine_is_a_flag_of_its_own ... ok
+2026-11-25T17:19:36.6693515Z test tests::several_changed_bridge_fields_are_reported_together ... ok
+2026-11-25T17:19:36.6694393Z test net_snap::tests::arbitrary_table_text_is_neither_dropped_nor_misfamilied ... ok
+2026-11-25T17:19:36.6695012Z test tests::strict_is_a_modifier_of_check_and_doctor_only ... ok
+2026-11-25T17:19:36.6695561Z test tests::the_doctor_and_version_flags_parse_and_are_distinct ... ok
+2026-11-25T17:19:36.6696163Z test tests::the_health_flag_parses_stays_distinct_and_refuses_company ... ok
+2026-11-25T17:19:36.6732526Z test tests::the_log_throttle_forgets_stale_actors_when_it_grows ... ok
+2026-11-25T17:19:36.6733815Z test tests::the_policy_log_words_a_bool_the_way_the_config_file_does ... ok
+2026-11-25T17:19:36.6734649Z test tests::the_responder_is_rebuilt_when_either_setting_moves ... ok
+2026-11-25T17:19:36.6735640Z test tests::the_socket_snapshot_flag_parses_and_an_unknown_one_still_bails ... ok
+2026-11-25T17:19:36.6736622Z test tests::the_usage_text_names_every_flag_the_parser_accepts ... ok
+2026-11-25T17:19:36.9873897Z test tests::strict_check_fails_on_unread_keys_and_passes_on_a_clean_file ... ok
+2026-11-25T17:19:37.0788915Z test tls::tests::concurrent_connections_do_not_leak_verification_settings ... ok
+2026-11-25T17:19:37.3739970Z test tls::tests::dns_only_san_does_not_authenticate_an_ip_literal ... ok
+2026-11-25T17:19:37.4908446Z test tls::tests::expired_certificate_is_rejected ... ok
+2026-11-25T17:19:37.6948412Z test tls::tests::generated_client_material_loads_and_a_wrong_key_is_refused ... ok
+2026-11-25T17:19:37.7237502Z test tls::tests::failed_handshake_never_returns_a_stream_or_downgrades_to_http ... ok
+2026-11-25T17:19:38.0118440Z test tls::tests::ipv6_ip_san_is_accepted ... ok
+2026-11-25T17:19:38.0618765Z test tls::tests::ipv4_ip_san_is_accepted ... ok
+2026-11-25T17:19:38.0634377Z test tls::tests::missing_material_is_refused_without_touching_a_socket ... ok
+2026-11-25T17:19:38.3408505Z test tls::tests::trusted_ca_and_matching_dns_san_are_accepted ... ok
+2026-11-25T17:19:38.4358650Z test tls::tests::mismatched_ip_san_is_rejected ... ok
+2026-11-25T17:19:38.6578517Z test tls::tests::trusted_ca_with_wrong_dns_san_is_rejected ... ok
+2026-11-25T17:19:38.7381426Z test tls::tests::untrusted_ca_is_rejected ... ok
+2026-11-25T17:19:38.7381993Z 
+2026-11-25T17:19:38.7382655Z test result: ok. 658 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 8.18s
+2026-11-25T17:19:38.7383281Z 
+2026-11-25T17:19:38.7463923Z      Running tests/accept_flow_abi.rs (target/debug/build/warden/e7dedaee20844733/out/accept_flow_abi-e7dedaee20844733)
+2026-11-25T17:19:38.7473265Z 
+2026-11-25T17:19:38.7473608Z running 7 tests
+2026-11-25T17:19:38.7476760Z test a_flow_is_recorded_only_for_an_accept_the_kernel_finished ... ok
+2026-11-25T17:19:38.7498673Z test an_accepted_flow_is_journal_only_by_decision_not_by_omission ... ok
+2026-11-25T17:19:38.7509036Z test the_decoder_reads_exactly_the_slots_the_kernel_wrote ... ok
+2026-11-25T17:19:38.7517819Z test the_flow_kind_and_its_gate_mean_the_same_number_everywhere ... ok
+2026-11-25T17:19:38.7525170Z test the_pair_is_attached_where_the_child_socket_exists_not_at_the_lsm_gate ... ok
+2026-11-25T17:19:38.7526016Z test the_stash_is_drained_before_anything_can_short_circuit_it ... ok
+2026-11-25T17:19:38.7569628Z test no_co_re_relocation_is_resolved_against_a_type_this_object_invents ... ok
+2026-11-25T17:19:38.7570025Z 
+2026-11-25T17:19:38.7570322Z test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+2026-11-25T17:19:38.7570751Z 
+2026-11-25T17:19:38.7572198Z      Running tests/capability_matrix.rs (target/debug/build/warden/3fd4b60feacb6b3d/out/capability_matrix-3fd4b60feacb6b3d)
+2026-11-25T17:19:38.7582637Z 
+2026-11-25T17:19:38.7582909Z running 4 tests
+2026-11-25T17:19:38.7597905Z test every_shipped_program_is_named_in_the_readme ... ok
+2026-11-25T17:19:38.7599177Z test the_only_cgroup_hooks_are_the_four_documented_phase7_egress_programs ... ok
+2026-11-25T17:19:38.7600425Z test the_shipped_program_set_is_exactly_the_documented_thirty_two ... ok
+2026-11-25T17:19:38.7609347Z test the_docs_say_the_cgroup_egress_hooks_are_optional_and_shadow_by_default ... ok
+2026-11-25T17:19:38.7609977Z 
+2026-11-25T17:19:38.7610429Z test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+2026-11-25T17:19:38.7613129Z      Running tests/connect_outcome_abi.rs (target/debug/build/warden/07ab47451b22b671/out/connect_outcome_abi-07ab47451b22b671)
+2026-11-25T17:19:38.7613763Z 
+2026-11-25T17:19:38.7621219Z 
+2026-11-25T17:19:38.7621496Z running 6 tests
+2026-11-25T17:19:38.7637304Z test a_verdict_record_is_read_by_someone ... ok
+2026-11-25T17:19:38.7641496Z test the_attempt_and_the_verdict_agree_on_the_endpoint_and_the_task ... ok
+2026-11-25T17:19:38.7642757Z      Running tests/embedded_object_is_the_shipped_object.rs (target/debug/build/warden/9d2c152a0c25455d/out/embedded_object_is_the_shipped_object-9d2c152a0c25455d)
+2026-11-25T17:19:38.7647746Z test the_conn_state_mapping_names_only_states_this_hook_can_prove ... ok
+2026-11-25T17:19:38.7648471Z test the_kernel_emits_only_for_a_verdict_it_actually_knows ... ok
+2026-11-25T17:19:38.7649213Z test every_outcome_number_means_the_same_thing_on_both_sides ... ok
+2026-11-25T17:19:38.7650031Z test the_stash_is_drained_even_when_the_sensor_has_been_muted ... ok
+2026-11-25T17:19:38.7650546Z 
+2026-11-25T17:19:38.7651056Z test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+2026-11-25T17:19:38.7651624Z 
+2026-11-25T17:19:38.7652742Z 
+2026-11-25T17:19:38.7652853Z running 1 test
+2026-11-25T17:19:38.7738410Z test the_embedded_object_is_byte_for_byte_the_object_on_disk ... ok
+2026-11-25T17:19:38.7739151Z 
+2026-11-25T17:19:38.7739534Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+2026-11-25T17:19:38.7739991Z 
+2026-11-25T17:19:38.7741765Z      Running tests/net_volume_abi.rs (target/debug/build/warden/8015ace3c351630b/out/net_volume_abi-8015ace3c351630b)
+2026-11-25T17:19:38.7750479Z 
+2026-11-25T17:19:38.7750721Z running 8 tests
+2026-11-25T17:19:38.7887977Z test the_embedded_object_carries_the_volume_map_at_the_size_both_sides_agree_on ... ok
+2026-11-25T17:19:38.7907885Z test the_volume_gate_is_rewritten_on_reload_from_the_value_the_kernel_actually_holds ... ok
+2026-11-25T17:19:38.8017794Z test the_volume_gate_slot_is_inside_the_config_array_the_kernel_reads ... ok
+2026-11-25T17:19:38.8097770Z test the_volume_hooks_argument_lists_match_the_kernels_own_btf_prototypes ... ok
+2026-11-25T17:19:38.8197827Z test the_volume_map_is_accompanied_by_its_own_denominator ... ok
+2026-11-25T17:19:38.8289413Z test the_volume_sensor_adds_programs_without_touching_the_record_abi ... ok
+2026-11-25T17:19:38.8308017Z test udp_receive_charges_bytes_the_caller_could_actually_receive ... ok
+2026-11-25T17:19:38.9512565Z test the_six_volume_programs_are_present_and_named_for_their_attach_targets ... ok
+2026-11-25T17:19:38.9513247Z 
+2026-11-25T17:19:38.9513649Z test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+2026-11-25T17:19:38.9514130Z 
+2026-11-25T17:19:38.9519900Z      Running tests/network_abi.rs (target/debug/build/warden/a3c7e3f7475367c2/out/network_abi-a3c7e3f7475367c2)
+2026-11-25T17:19:38.9531129Z 
+2026-11-25T17:19:38.9531406Z running 7 tests
+2026-11-25T17:19:38.9536688Z test a_zero_transport_byte_is_absence_and_is_never_relabelled ... ok
+2026-11-25T17:19:38.9537537Z test an_unreadable_socket_costs_the_claim_not_the_record ... ok
+2026-11-25T17:19:38.9542347Z test both_sides_use_the_kernels_address_family_numbers ... ok
+2026-11-25T17:19:38.9543070Z test every_network_program_stamps_the_same_layout_from_the_socket ... ok
+2026-11-25T17:19:38.9554775Z test the_finding_reports_the_claim_and_the_absence_distinctly ... ok
+2026-11-25T17:19:38.9555643Z test the_transport_labels_are_the_platforms_existing_flow_vocabulary ... ok
+2026-11-25T17:19:38.9557878Z test the_packing_is_the_same_numbers_on_both_sides_of_the_abi ... ok
+2026-11-25T17:19:38.9559450Z      Running tests/network_coverage_matrix.rs (target/debug/build/warden/f1d7ba8911ba8832/out/network_coverage_matrix-f1d7ba8911ba8832)
+2026-11-25T17:19:38.9567677Z 
+2026-11-25T17:19:38.9577782Z test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+2026-11-25T17:19:38.9578328Z 
+2026-11-25T17:19:38.9581693Z 
+2026-11-25T17:19:38.9589546Z running 7 tests
+2026-11-25T17:19:38.9589917Z test no_packet_level_hook_sneaks_in ... ok
+2026-11-25T17:19:38.9590442Z test the_coverage_document_carries_every_limitation_it_claims ... ok
+2026-11-25T17:19:38.9591011Z test the_documented_datagram_gaps_are_closed_and_dns_is_still_absent ... ok
+2026-11-25T17:19:38.9591654Z test the_documented_network_programs_are_the_ones_that_ship ... ok
+2026-11-25T17:19:38.9593028Z test the_event_header_exposes_the_family_proto_and_verdict_bits ... ok
+2026-11-25T17:19:38.9593475Z test vendored_docs_match_the_repository_mirrors_when_present ... ok
+2026-11-25T17:19:38.9595642Z      Running tests/preopened_fd_guard.rs (target/debug/build/warden/6a383669bf00fe95/out/preopened_fd_guard-6a383669bf00fe95)
+2026-11-25T17:19:38.9596494Z test only_the_documented_cgroup_egress_hooks_ship_and_they_are_gated ... ok
+2026-11-25T17:19:38.9597717Z 
+2026-11-25T17:19:38.9598028Z test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+2026-11-25T17:19:38.9598464Z 
+2026-11-25T17:19:38.9604634Z 
+2026-11-25T17:19:38.9604860Z running 4 tests
+2026-11-25T17:19:38.9606129Z test a_preopened_fd_loses_write_access_when_the_guard_is_armed ... ignored, privileged BPF-LSM qualification: run via scripts/test-privileged.sh in a disposable VM
+2026-11-25T17:19:38.9609639Z test the_dev_encoding_matches_the_loader ... ok
+2026-11-25T17:19:38.9610194Z test the_permission_hook_and_its_loader_row_ship ... ok
+2026-11-25T17:19:38.9610823Z test the_privileged_runtime_test_is_excluded_from_the_default_suite ... ok
+2026-11-25T17:19:38.9611291Z 
+2026-11-25T17:19:38.9611663Z test result: ok. 3 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+2026-11-25T17:19:38.9613788Z      Running tests/ring_size_override.rs (target/debug/build/warden/ffcd5b91072258cf/out/ring_size_override-ffcd5b91072258cf)
+2026-11-25T17:19:38.9614404Z 
+2026-11-25T17:19:38.9622375Z 
+2026-11-25T17:19:38.9622622Z running 2 tests
+2026-11-25T17:19:38.9738361Z test the_shipped_object_still_bakes_the_default_ring ... ok
+2026-11-25T17:19:39.1730895Z test the_ring_policy_asks_for_is_the_ring_the_kernel_creates ... ok
+2026-11-25T17:19:39.1735817Z 
+2026-11-25T17:19:39.1736467Z test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.21s
+2026-11-25T17:19:39.1737949Z      Running tests/ringbuf_drop_counter.rs (target/debug/build/warden/98e4416a739f563b/out/ringbuf_drop_counter-98e4416a739f563b)
+2026-11-25T17:19:39.1738618Z 
+2026-11-25T17:19:39.1750559Z 
+2026-11-25T17:19:39.1750809Z running 3 tests
+2026-11-25T17:19:39.1862044Z test the_embedded_object_carries_the_submitted_counter_too ... ok
+2026-11-25T17:19:39.1880716Z test the_embedded_object_carries_the_drop_counter ... ok
+2026-11-25T17:19:39.1937366Z test the_ring_the_counter_counts_for_is_still_the_ring ... ok
+2026-11-25T17:19:39.1937949Z 
+2026-11-25T17:19:39.1938423Z test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+2026-11-25T17:19:39.1939068Z 
+2026-11-25T17:19:39.1942277Z      Running tests/shipped_unit_reaches_failed.rs (target/debug/build/warden/f6a480aa4240cb17/out/shipped_unit_reaches_failed-f6a480aa4240cb17)
+2026-11-25T17:19:39.1951780Z 
+2026-11-25T17:19:39.1952071Z running 7 tests
+2026-11-25T17:19:39.1957611Z test entering_failed_has_an_alert_unit_that_ships ... ok
+2026-11-25T17:19:39.1965392Z test packaging_installs_and_removes_both_units ... ok
+2026-11-25T17:19:39.1966636Z test the_unit_arms_a_start_limiter_in_the_unit_section ... ok
+2026-11-25T17:19:39.1967139Z test the_unit_checks_the_config_before_touching_the_kernel ... ok
+2026-11-25T17:19:39.1977915Z test the_unit_declares_the_phase9_resource_envelope ... ok
+2026-11-25T17:19:39.1978752Z test the_unit_grants_the_capability_the_sensors_actually_need ... ok
+2026-11-25T17:19:39.1979808Z      Running tests/signal_delivery_abi.rs (target/debug/build/warden/5813b9e382d99670/out/signal_delivery_abi-5813b9e382d99670)
+2026-11-25T17:19:39.1980618Z test the_unit_still_restarts_forever_within_the_limiter ... ok
+2026-11-25T17:19:39.1980935Z 
+2026-11-25T17:19:39.1981223Z test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+2026-11-25T17:19:39.1981653Z 
+2026-11-25T17:19:39.1981657Z 
+2026-11-25T17:19:39.1981761Z running 4 tests
+2026-11-25T17:19:39.1987516Z test the_header_records_that_kernel_generated_signals_never_reach_this_hook ... ok
+2026-11-25T17:19:39.1988481Z test the_field_layout_is_the_same_on_both_sides_of_the_abi ... ok
+2026-11-25T17:19:39.1998287Z test the_kernel_maps_si_code_to_the_class_without_silencing_anything ... ok
+2026-11-25T17:19:39.2007780Z test the_self_directed_rule_is_corroborated_and_the_attack_path_is_unchanged ... ok
+2026-11-25T17:19:39.2008202Z 
+2026-11-25T17:19:39.2008505Z test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+2026-11-25T17:19:39.2008834Z 
+2026-11-25T17:19:39.2010441Z      Running tests/uplink_identity_gate.rs (target/debug/build/warden/c070e7709036220d/out/uplink_identity_gate-c070e7709036220d)
+2026-11-25T17:19:39.2019522Z 
+2026-11-25T17:19:39.2019844Z running 4 tests
+2026-11-25T17:19:39.2061792Z test a_public_literal_is_refused_before_the_resolver_is_ever_needed ... ok
+2026-11-25T17:19:39.2070138Z test a_name_that_answers_is_printed_with_its_address ... ok
+2026-11-25T17:19:39.2102376Z test an_ip_literal_uplink_is_never_asked ... ok
+2026-11-25T17:19:39.2164113Z test an_unresolvable_name_is_said_and_the_check_still_passes ... ok
+2026-11-25T17:19:39.2164635Z 
+2026-11-25T17:19:39.2165248Z test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+2026-11-25T17:19:39.2167504Z 
+2026-11-25T17:19:39.3659279Z ##[group]Run cargo clippy --all-targets --all-features --locked --offline -- -D warnings
+2026-11-25T17:19:39.3660059Z cargo clippy --all-targets --all-features --locked --offline -- -D warnings
+2026-11-25T17:19:39.3707119Z shell: /usr/bin/bash -e {0}
+2026-11-25T17:19:39.3707630Z env:
+2026-11-25T17:19:39.3707870Z   CARGO_TERM_COLOR: always
+2026-11-25T17:19:39.3708184Z   CARGO_HOME: /home/runner/.cargo
+2026-11-25T17:19:39.3708489Z   CARGO_INCREMENTAL: 0
+2026-11-25T17:19:39.3708770Z   CACHE_ON_FAILURE: false
+2026-11-25T17:19:39.3709084Z ##[endgroup]
+2026-11-25T17:19:40.0959213Z     Checking warden v0.1.0 (/home/runner/work/Warden/Warden)
+2026-11-25T17:19:44.0071750Z error: using `chunks_exact` with a constant chunk size
+2026-11-25T17:19:44.0088235Z    --> src/btf_compat.rs:335:34
+2026-11-25T17:19:44.0118110Z     |
+2026-11-25T17:19:44.0119012Z 335 |         for param in proto.extra.chunks_exact(8).take(proto.vlen as usize) {
+2026-11-25T17:19:44.0121019Z     |                                  ^^^^^^^^^^^^^^^ help: consider using `as_chunks` instead: `as_chunks::<8>().0.iter()`
+2026-11-25T17:19:44.0122155Z     |
+2026-11-25T17:19:44.0123252Z     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#chunks_exact_to_as_chunks
+2026-11-25T17:19:44.0124567Z     = note: `-D clippy::chunks-exact-to-as-chunks` implied by `-D warnings`
+2026-11-25T17:19:44.0125604Z     = help: to override `-D warnings` add `#[allow(clippy::chunks_exact_to_as_chunks)]`
+2026-11-25T17:19:44.0126205Z 
+2026-11-25T17:19:44.4489234Z error: could not compile `warden` (bin "warden") due to 1 previous error
+2026-11-25T17:19:44.4500292Z warning: build failed, waiting for other jobs to finish...
+2026-11-25T17:19:45.2356456Z error: could not compile `warden` (bin "warden" test) due to 1 previous error
+2026-11-25T17:19:45.2473969Z ##[error]Process completed with exit code 101.
+2026-11-25T17:19:45.2593371Z Post job cleanup.
+2026-11-25T17:19:45.3386222Z [command]/usr/bin/git version
+2026-11-25T17:19:45.3447761Z git version 2.56.1
+2026-11-25T17:19:45.3498178Z Temporarily overriding HOME='/home/runner/work/_temp/0fb0db1f-2900-4b9a-bc1d-2dc98d2e36b2' before making global git config changes
+2026-11-25T17:19:45.3504452Z Adding repository directory to the temporary git global config as a safe directory
+2026-11-25T17:19:45.3505406Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/Warden/Warden
+2026-11-25T17:19:45.3569282Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-11-25T17:19:45.3656177Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-11-25T17:19:45.4043416Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-11-25T17:19:45.4081243Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-11-25T17:19:45.4452502Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-11-25T17:19:45.4507105Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-11-25T17:19:45.5062251Z Cleaning up orphan processes
+2026-11-25T17:19:45.5366302Z ##[warning]Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@11d5960a326750d5838078e36cf38b85af677262. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/

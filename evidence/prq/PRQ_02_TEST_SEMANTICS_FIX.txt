@@ -1,0 +1,17 @@
+=== PRQ DEFECT FIX: privileged test SKIP-as-PASS semantics ===
+captured=2026-11-23T16:46:55Z
+Root cause: a_preopened_fd_loses_write_access_when_the_guard_is_armed printed SKIP and returned normally; Rust harness counted it as ok.
+Fix: #[ignore] on the runtime test; early SKIP returns converted to explicit panic/FAIL; regression guard test added; dedicated runner scripts/test-privileged.sh (0=PASS,1=FAIL,77=SKIP); Makefile test-privileged delegates to runner.
+--- default suite result (preopened_fd_guard target) ---
+running 4 tests
+test a_preopened_fd_loses_write_access_when_the_guard_is_armed ... ignored, privileged BPF-LSM qualification: run via scripts/test-privileged.sh in a disposable VM
+test the_dev_encoding_matches_the_loader ... ok
+test the_permission_hook_and_its_loader_row_ship ... ok
+test the_privileged_runtime_test_is_excluded_from_the_default_suite ... ok
+test result: ok. 3 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.01s
+--- ignored test must be discoverable ---
+a_preopened_fd_loses_write_access_when_the_guard_is_armed: test
+--- runner SKIP on unprivileged host ---
+SKIP: not root (CAP_BPF cannot be assumed)
+SKIP: privileged qualification was NOT executed (exit 77); this is not a PASS.
+runner_exit=77

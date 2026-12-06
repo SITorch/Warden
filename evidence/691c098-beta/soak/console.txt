@@ -1,0 +1,86 @@
+commit=691c098
+base=/root/warden-soak-691c098-IfFC1M cgroup=/sys/fs/cgroup/warden-soak-wardensoak691c098IfFC1M duration=300s post_restart=60s started=2026-12-02T11:12:06-05:00
+kernel=6.12.107+deb13-amd64 lsm=lockdown,capability,landlock,yama,apparmor,bpf,ima,evm
+binary_sha=3d28a64795e8c5393f996ea4d3b7105835eceaadd71a41d2223a7b7fd93dedb3
+binary_version=warden 0.1.0 — eBPF object 1272024 bytes (fnv-1a 6610d0bf5a612d93)
+profile=/home/debian/warden-qual/configs-691c098/hardened.toml profile_sha=d7475a15f1ae5f0b2fd356517fe6a7062c27a53bdde50643cf99736e4c51432a
+cgroup_isolation=PASS path=/sys/fs/cgroup/warden-soak-wardensoak691c098IfFC1M
+check_exit=0
+warden: config OK (mode=Observe)
+warden_pid=35629 config_sha=a984b7019c957f31fea806820f6903dfc0722af872c1b644c4eecd98d48d75d8
+soak.ready=PASS
+  [2026-12-02T16:12:11.633Z INFO  warden] warden starting: mode=Observe, protect_self=true, bridge=true, heartbeat=false
+  [2026-12-02T16:12:12.465Z INFO  warden] protecting 1 immune pid(s), 0 tripwire-only pid(s) (1 pushed to kernel)
+  [2026-12-02T16:12:12.465Z INFO  warden::deliver] bridge: delivering to http://127.0.0.1:9/api/v1/sentinel/host/ as host "debian-soak", queue 4 findings, spool /root/warden-soak-691c098-IfFC1M/spool.jsonl (cap 16777216 bytes), retry 100ms doubling to 1000ms
+driver_pid=35651
+SAMPLE pre t=0s rss=34288KB ticks=183 fds=82 threads=2 spool=34475B/19L dropped=UNKNOWN
+activity_finding_observed=PASS
+SAMPLE soak t=10s rss=34288KB ticks=249 fds=82 threads=2 spool=116975B/61L dropped=0
+SAMPLE soak t=20s rss=34292KB ticks=282 fds=82 threads=2 spool=198096B/103L dropped=0
+SAMPLE soak t=30s rss=34296KB ticks=313 fds=82 threads=2 spool=272577B/142L dropped=0
+SAMPLE soak t=40s rss=34296KB ticks=346 fds=82 threads=2 spool=355383B/185L dropped=0
+SAMPLE soak t=50s rss=34296KB ticks=396 fds=82 threads=2 spool=437730B/228L dropped=0
+SAMPLE soak t=60s rss=34444KB ticks=521 fds=82 threads=2 spool=501160B/261L dropped=0
+SAMPLE soak t=70s rss=34444KB ticks=560 fds=82 threads=2 spool=584181B/304L dropped=0
+SAMPLE soak t=80s rss=34704KB ticks=598 fds=82 threads=2 spool=655694B/341L dropped=0
+SAMPLE soak t=90s rss=34704KB ticks=644 fds=82 threads=2 spool=734825B/382L dropped=0
+SAMPLE soak t=100s rss=34736KB ticks=679 fds=82 threads=2 spool=817386B/425L dropped=0
+SIGHUP_1_sent_at=100s
+SAMPLE soak t=110s rss=39248KB ticks=725 fds=83 threads=2 spool=897976B/467L dropped=0
+SAMPLE soak t=120s rss=39248KB ticks=763 fds=82 threads=2 spool=982705B/511L dropped=0
+SAMPLE soak t=130s rss=39252KB ticks=801 fds=82 threads=2 spool=1056886B/550L dropped=0
+SAMPLE soak t=141s rss=39256KB ticks=827 fds=82 threads=2 spool=1141688B/594L dropped=0
+SAMPLE soak t=151s rss=39256KB ticks=858 fds=82 threads=2 spool=1211270B/630L dropped=0
+SAMPLE soak t=160s rss=39256KB ticks=884 fds=82 threads=2 spool=1284415B/668L dropped=0
+SAMPLE soak t=170s rss=39260KB ticks=914 fds=82 threads=2 spool=1368610B/712L dropped=0
+SAMPLE soak t=180s rss=39260KB ticks=945 fds=82 threads=2 spool=1434001B/746L dropped=0
+SAMPLE soak t=190s rss=39264KB ticks=1006 fds=82 threads=2 spool=1512987B/787L dropped=0
+SAMPLE soak t=200s rss=39264KB ticks=1034 fds=82 threads=2 spool=1588220B/826L dropped=0
+SIGHUP_2_sent_at=200s
+SAMPLE soak t=210s rss=40044KB ticks=1075 fds=82 threads=2 spool=1673336B/871L dropped=0
+SAMPLE soak t=220s rss=40044KB ticks=1100 fds=82 threads=2 spool=1758255B/914L dropped=0
+SAMPLE soak t=230s rss=40048KB ticks=1123 fds=82 threads=2 spool=1833501B/953L dropped=0
+SAMPLE soak t=240s rss=40048KB ticks=1150 fds=82 threads=2 spool=1919797B/998L dropped=0
+SAMPLE soak t=250s rss=40052KB ticks=1178 fds=82 threads=2 spool=1997168B/1038L dropped=0
+SAMPLE soak t=260s rss=40052KB ticks=1206 fds=82 threads=2 spool=2084095B/1083L dropped=0
+SAMPLE soak t=270s rss=40056KB ticks=1247 fds=82 threads=2 spool=2165038B/1125L dropped=0
+SAMPLE soak t=280s rss=40056KB ticks=1275 fds=83 threads=2 spool=2234747B/1161L dropped=0
+SAMPLE soak t=290s rss=40060KB ticks=1305 fds=82 threads=2 spool=2317269B/1205L dropped=0
+SAMPLE end t=300s rss=40060KB ticks=1339 fds=82 threads=2 spool=2405502B/1250L dropped=0
+sighup_observations=6
+  [2026-12-02T16:13:59.034Z INFO  warden] SIGHUP: guarding 0 inode(s); arm=false; observing 0 sensitive inode(s) metadata-only (no denial)
+  [2026-12-02T16:13:59.214Z INFO  warden] SIGHUP: applied mode=Observe, protect (1 pid(s)), enforce (arm=false, 0 guarded inode(s)), runtime (enrich cache = 100 ms), net_volume (kernel gate = true, interval = 60 s)
+  [2026-12-02T16:15:38.317Z INFO  warden] SIGHUP: egress reload egress unchanged: no kernel state changed; egress enforcement: DISABLED (cgroup hooks not attached; observe-only policy only)
+  [2026-12-02T16:15:38.317Z INFO  warden] SIGHUP: guarding 0 inode(s); arm=false; observing 0 sensitive inode(s) metadata-only (no denial)
+  [2026-12-02T16:15:38.478Z INFO  warden] SIGHUP: applied mode=Observe, protect (1 pid(s)), enforce (arm=false, 0 guarded inode(s)), runtime (enrich cache = 100 ms), net_volume (kernel gate = true, interval = 60 s)
+sighup_survived=PASS
+soak.term_exit=PASS after 2790ms
+restart_warden_pid=38813
+soak.restart_ready=PASS
+  [2026-12-02T16:17:21.901Z WARN  warden::deliver] bridge: 1253 finding(s) recovered from /root/warden-soak-691c098-IfFC1M/spool.jsonl and queued for delivery first — they are from an earlier run whose Sentinel uplink failed
+SAMPLE restart t=10s rss=36780KB ticks=82 fds=82 threads=2 spool=2481901B/1290L dropped=0
+SAMPLE restart t=20s rss=36844KB ticks=106 fds=82 threads=2 spool=2557437B/1329L dropped=0
+SAMPLE restart t=30s rss=36844KB ticks=129 fds=82 threads=2 spool=2634413B/1369L dropped=0
+SAMPLE restart t=40s rss=36844KB ticks=152 fds=82 threads=2 spool=2721430B/1414L dropped=0
+SAMPLE restart t=50s rss=36844KB ticks=176 fds=82 threads=2 spool=2800402B/1455L dropped=0
+SAMPLE restart t=60s rss=36844KB ticks=204 fds=83 threads=2 spool=2887130B/1500L dropped=0
+SAMPLE restart_end t=60s rss=36844KB ticks=218 fds=82 threads=2 spool=2903884B/1509L dropped=0
+activity_still_running_after_restart=PASS
+soak.restart_term_exit=PASS
+=== summary ===
+check_exit=0
+duration=300
+post_restart=60
+term_exit_ms=2790
+samples=38
+spool_lines=1509
+spool_bytes=2903884
+RESULT soak DONE
+=== restore ===
+soak_seconds=300
+post_restart_seconds=60
+restored_service_active=active
+restored_service_pid=39476
+installed_sha256=3d28a64795e8c5393f996ea4d3b7105835eceaadd71a41d2223a7b7fd93dedb3
+config_sha256=a1a4ed5558beaf7a3d8f5392b4400e7aebd86f677cc95a3c20a670ffbfe8eec8
+PUBLISHED=/home/debian/warden-qual/enforcement/soak-691c098-warden-soak-691c098-IfFC1M

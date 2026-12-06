@@ -1,0 +1,30 @@
+908:[2026-12-02T10:17:12.742Z WARN  warden::deliver] bridge: still failing (connecting to 127.0.0.1:9: Connection refused (os error 111)); 1301 finding(s) waiting on disk, next attempt in 1.0s
+923:[2026-12-02T10:17:13.768Z WARN  warden::deliver] bridge: still failing (connecting to 127.0.0.1:9: Connection refused (os error 111)); 1305 finding(s) waiting on disk, next attempt in 1.0s
+938:[2026-12-02T10:17:14.800Z WARN  warden::deliver] bridge: still failing (connecting to 127.0.0.1:9: Connection refused (os error 111)); 1309 finding(s) waiting on disk, next attempt in 1.0s
+956:[2026-12-02T10:17:16.232Z WARN  warden::deliver] bridge: still failing (connecting to 127.0.0.1:9: Connection refused (os error 111)); 1312 finding(s) waiting on disk, next attempt in 1.0s
+973:[2026-12-02T10:17:17.424Z WARN  warden::deliver] bridge: still failing (connecting to 127.0.0.1:9: Connection refused (os error 111)); 1317 finding(s) waiting on disk, next attempt in 1.0s
+989:[2026-12-02T10:17:18.492Z WARN  warden::deliver] bridge: still failing (connecting to 127.0.0.1:9: Connection refused (os error 111)); 1321 finding(s) waiting on disk, next attempt in 1.0s
+995:[2026-12-02T10:17:19.097Z DEBUG warden] ringbuf: clean — 461 received, 0 dropped in the last 10s (0 dropped since start; 1778 record(s) submitted by the kernel since start); 0 of 400 dial(s) had a terminal verdict)
+1035:[2026-12-02T10:17:19.493Z WARN  warden::deliver] bridge: still failing (connecting to 127.0.0.1:9: Connection refused (os error 111)); 1323 finding(s) waiting on disk, next attempt in 1.0s
+1052:[2026-12-02T10:17:20.549Z WARN  warden::deliver] bridge: still failing (connecting to 127.0.0.1:9: Connection refused (os error 111)); 1329 finding(s) waiting on disk, next attempt in 1.0s
+1065:[2026-12-02T10:17:21.818Z WARN  warden::deliver] bridge: still failing (connecting to 127.0.0.1:9: Connection refused (os error 111)); 1333 finding(s) waiting on disk, next attempt in 1.0s
+1080:[2026-12-02T10:17:23.025Z WARN  warden::deliver] bridge: still failing (connecting to 127.0.0.1:9: Connection refused (os error 111)); 1337 finding(s) waiting on disk, next attempt in 1.0s
+1094:[2026-12-02T10:17:24.151Z WARN  warden::deliver] bridge: still failing (connecting to 127.0.0.1:9: Connection refused (os error 111)); 1341 finding(s) waiting on disk, next attempt in 1.0s
+1110:[2026-12-02T10:17:25.304Z WARN  warden::deliver] bridge: still failing (connecting to 127.0.0.1:9: Connection refused (os error 111)); 1345 finding(s) waiting on disk, next attempt in 1.0s
+1131:[2026-12-02T10:17:26.802Z WARN  warden::deliver] bridge: still failing (connecting to 127.0.0.1:9: Connection refused (os error 111)); 1351 finding(s) waiting on disk, next attempt in 1.0s
+1151:[2026-12-02T10:17:28.432Z WARN  warden::deliver] bridge: still failing (connecting to 127.0.0.1:9: Connection refused (os error 111)); 1357 finding(s) waiting on disk, next attempt in 1.0s
+1157:[2026-12-02T10:17:29.220Z DEBUG warden] ringbuf: clean — 432 received, 0 dropped in the last 10s (0 dropped since start; 2208 record(s) submitted by the kernel since start); 0 of 492 dial(s) had a terminal verdict)
+1197:[2026-12-02T10:17:29.582Z WARN  warden::deliver] bridge: still failing (connecting to 127.0.0.1:9: Connection refused (os error 111)); 1361 finding(s) waiting on disk, next attempt in 1.0s
+1211:[2026-12-02T10:17:30.764Z WARN  warden::deliver] bridge: still failing (connecting to 127.0.0.1:9: Connection refused (os error 111)); 1363 finding(s) waiting on disk, next attempt in 1.0s
+1228:[2026-12-02T10:17:31.940Z WARN  warden::deliver] bridge: still failing (connecting to 127.0.0.1:9: Connection refused (os error 111)); 1369 finding(s) waiting on disk, next attempt in 1.0s
+1244:[2026-12-02T10:17:33.283Z WARN  warden::deliver] bridge: still failing (connecting to 127.0.0.1:9: Connection refused (os error 111)); 1374 finding(s) waiting on disk, next attempt in 1.0s
+1259:[2026-12-02T10:17:34.449Z WARN  warden::deliver] bridge: still failing (connecting to 127.0.0.1:9: Connection refused (os error 111)); 1378 finding(s) waiting on disk, next attempt in 1.0s
+1272:[2026-12-02T10:17:35.513Z WARN  warden::deliver] bridge: still failing (connecting to 127.0.0.1:9: Connection refused (os error 111)); 1380 finding(s) waiting on disk, next attempt in 1.0s
+1285:[2026-12-02T10:17:36.601Z WARN  warden::deliver] bridge: still failing (connecting to 127.0.0.1:9: Connection refused (os error 111)); 1382 finding(s) waiting on disk, next attempt in 1.0s
+1300:[2026-12-02T10:17:37.670Z WARN  warden::deliver] bridge: still failing (connecting to 127.0.0.1:9: Connection refused (os error 111)); 1385 finding(s) waiting on disk, next attempt in 1.0s
+1320:[2026-12-02T10:17:39.133Z WARN  warden::deliver] bridge: still failing (connecting to 127.0.0.1:9: Connection refused (os error 111)); 1390 finding(s) waiting on disk, next attempt in 1.0s
+1322:[2026-12-02T10:17:39.346Z DEBUG warden] ringbuf: clean — 454 received, 0 dropped in the last 10s (0 dropped since start; 2665 record(s) submitted by the kernel since start); 0 of 591 dial(s) had a terminal verdict)
+1371:[2026-12-02T10:17:40.341Z WARN  warden::deliver] bridge: still failing (connecting to 127.0.0.1:9: Connection refused (os error 111)); 1395 finding(s) waiting on disk, next attempt in 1.0s
+1386:[2026-12-02T10:17:41.482Z WARN  warden::deliver] bridge: still failing (connecting to 127.0.0.1:9: Connection refused (os error 111)); 1400 finding(s) waiting on disk, next attempt in 1.0s
+1400:[2026-12-02T10:17:42.569Z WARN  warden::deliver] bridge: still failing (connecting to 127.0.0.1:9: Connection refused (os error 111)); 1405 finding(s) waiting on disk, next attempt in 1.0s
+1403:[2026-12-02T10:17:42.880Z INFO  warden] shutting down: 2952 events, 220 findings (0 repeated journal line(s) suppressed), 0 undecodable, 0 dropped in-kernel

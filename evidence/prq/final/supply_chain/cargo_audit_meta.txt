@@ -1,0 +1,4 @@
+db_commit=1d328b6bb9f2f350bf65c1c81ab68781cb9e018a
+db_time=2026-11-24T10:21:37+01:00
+lock_sha=509d60d0d324a152ea174ed68da2bf79dca2dd8716266bc46d8d692946f51a8f
+audit_version=cargo-audit 0.23.0

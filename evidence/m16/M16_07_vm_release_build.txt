@@ -1,0 +1,2 @@
+   Compiling warden v0.1.0 (/home/debian/m15/build)
+    Finished `release` profile [optimized] target(s) in 8m 26s

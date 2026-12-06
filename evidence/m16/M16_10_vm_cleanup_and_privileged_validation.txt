@@ -1,0 +1,38 @@
+=== M16 VM CLEANUP + PRIVILEGED CONFIG VALIDATION ===
+2026-11-23T15:09:31Z
+--- Privileged validation of the same throwaway config (root sees perf gate) ---
+warden: config validation: PASS_WITH_WARNINGS
+warden: config file: /home/debian/m16/live/warden.toml
+warden: WARNING app.cgroup_contains: app cgroup matchers are empty while app-only egress/listen judgement is on — security consequence: CONNECT/LISTEN records are read then discarded; quiet logs are not clean logs; correction: name the application cgroup, or explicitly set the app_only flags to false
+warden: note: host capabilities measured for this process: btf=VERIFIED, cgroup_v2=VERIFIED, bpffs=VERIFIED, bpf_lsm=VERIFIED, perf_gate=VERIFIED, process_capabilities=VERIFIED, bpf_syscall=UNKNOWN, hook:tcp_sendmsg=VERIFIED, hook:tcp_cleanup_rbuf=VERIFIED, hook:udp_sendmsg=VERIFIED, hook:udp_recvmsg=VERIFIED, hook:udpv6_sendmsg=VERIFIED, hook:udpv6_recvmsg=VERIFIED
+root_config_validate_exit=0
+--- Unprivileged validation remained FAIL (truthful: perf_gate UNAVAILABLE for euid=1000) ---
+warden: config validation: FAIL
+warden: ERROR net_volume.enabled: volume counters are enabled but not every measured capability is VERIFIED — security consequence: the coverage claim would overstate what this host can deliver; correction: disable net_volume or re-run on a host where BTF, cgroup v2 and all six hooks are VERIFIED
+warden: note: host capabilities measured for this process: btf=VERIFIED, cgroup_v2=VERIFIED, bpffs=VERIFIED, bpf_lsm=VERIFIED, perf_gate=UNAVAILABLE, process_capabilities=VERIFIED, bpf_syscall=UNKNOWN, hook:tcp_sendmsg=VERIFIED, hook:tcp_cleanup_rbuf=VERIFIED, hook:udp_sendmsg=VERIFIED, hook:udp_recvmsg=VERIFIED, hook:udpv6_sendmsg=VERIFIED, hook:udpv6_recvmsg=VERIFIED
+unprivileged_config_validate_exit=1
+--- Kill only the throwaway agent (root-owned child of sudo) ---
+throwaway_pids_before=124776
+throwaway_pids_after=
+throwaway_sudo_wrappers_after=
+--- Remove isolated cgroup ---
+traffic_cgroup_present=no
+--- BPF state after cleanup ---
+prog_total=65
+warden_vol_progs=4
+191: tracing  name warden_vol_tcp_out  tag 1bbe6e48bddccb73  gpl
+192: tracing  name warden_vol_tcp_in  tag f664c21ee44b7214  gpl
+193: tracing  name warden_vol_udp_out  tag 1bbe6e48bddccb73  gpl
+194: tracing  name warden_vol_udp_in  tag aaba3a5a0d2f5906  gpl
+net_volume_maps=2
+63: hash  name net_volume  flags 0x0
+65: percpu_array  name net_volume_stat  flags 0x0
+--- Installed service / artifact integrity after cleanup ---
+active
+MainPID=19319
+NRestarts=0
+19319 /usr/local/sbin/warden --config /etc/warden/warden.toml
+5bd23d60eb92556219e1b26e8cbc1b58  /usr/local/sbin/warden
+41e43da2b7ef4eee05f48307e652f5e4  /etc/warden/warden.toml
+5e0508c09746ff3e96234fca65a5cc658efc3c8c266e1006ef0c720bbf0e7e4a  /home/debian/m15/build/bpf/warden.bpf.o
+=== END CLEANUP EVIDENCE ===
