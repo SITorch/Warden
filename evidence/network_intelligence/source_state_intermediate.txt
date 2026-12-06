@@ -1,0 +1,103 @@
+## feature/warden-deep-network-intelligence-01
+ M Warden/DESIGN.md
+ M Warden/README.md
+ M Warden/bpf/.built-from
+ M Warden/bpf/warden.bpf.c
+ M Warden/bpf/warden.bpf.o
+ M Warden/bpf/warden.h
+ M Warden/config/warden.example.toml
+ M Warden/config/warden.toml
+ M Warden/docs/release/PRQ_00_REPOSITORY_BASELINE.md
+ M Warden/docs/security/WARDEN_NEXT_GEN_FINAL_REPORT.md
+ M Warden/docs/security/warden_coverage_matrix.md
+ M Warden/docs/security/warden_threat_model.md
+ M Warden/scripts/LIVE_VALIDATION.md
+ M Warden/src/config.rs
+ M Warden/src/config_engine.rs
+ M Warden/src/detect.rs
+ M Warden/src/events.rs
+ M Warden/src/explain.rs
+ M Warden/src/guard.rs
+ M Warden/src/health.rs
+ M Warden/src/loader.rs
+ M Warden/src/main.rs
+ M Warden/src/net_snap.rs
+ M Warden/src/telemetry.rs
+ M Warden/tests/accept_flow_abi.rs
+ M Warden/tests/capability_matrix.rs
+ M Warden/tests/embedded_object_is_the_shipped_object.rs
+ M Warden/tests/net_volume_abi.rs
+ M Warden/tests/ringbuf_drop_counter.rs
+ M Warden/tests/signal_delivery_abi.rs
+ M docs/security/warden_coverage_matrix.md
+ M ml_lab/experiments/snie_cross_dataset_failure_forensic_and_iterative_remediation_01/scripts/f02_semantics_shift_and_model.py
+?? Warden/docs/security/WARDEN_PERSISTENCE_FINAL_REPORT.md
+?? Warden/docs/security/WARDEN_PRIVILEGE_CREDENTIAL_DETECTION_FINAL_REPORT.md
+?? Warden/evidence/credential_detection/
+?? Warden/evidence/persistence/
+?? Warden/src/network_intel.rs
+?? Warden/src/persistence.rs
+?? ml_lab/experiments/snie_autonomous_raw_pcap_to_training_readiness_01/
+?? ml_lab/experiments/snie_cross_dataset_failure_forensic_and_iterative_remediation_01/MANIFEST.txt
+?? ml_lab/experiments/snie_cross_dataset_failure_forensic_and_iterative_remediation_01/SHA256SUMS
+?? ml_lab/experiments/snie_cross_dataset_failure_forensic_and_iterative_remediation_01/candidates/
+?? ml_lab/experiments/snie_cross_dataset_failure_forensic_and_iterative_remediation_01/checkpoints/
+?? ml_lab/experiments/snie_cross_dataset_failure_forensic_and_iterative_remediation_01/evidence/f02_semantics_shift_model.json
+?? ml_lab/experiments/snie_cross_dataset_failure_forensic_and_iterative_remediation_01/evidence/f03_v2_regression_dev_validation.json
+?? ml_lab/experiments/snie_cross_dataset_failure_forensic_and_iterative_remediation_01/final_results.json
+?? ml_lab/experiments/snie_cross_dataset_failure_forensic_and_iterative_remediation_01/reports/CANONICAL_FEATURE_FORENSICS.md
+?? ml_lab/experiments/snie_cross_dataset_failure_forensic_and_iterative_remediation_01/reports/DEVELOPMENT_VALIDATION_REPORT.md
+?? ml_lab/experiments/snie_cross_dataset_failure_forensic_and_iterative_remediation_01/reports/DOMAIN_SHIFT_REPORT.md
+?? ml_lab/experiments/snie_cross_dataset_failure_forensic_and_iterative_remediation_01/reports/EXTERNAL_EVALUATION_READINESS.md
+?? ml_lab/experiments/snie_cross_dataset_failure_forensic_and_iterative_remediation_01/reports/FEATURE_DISTRIBUTION_REPORT.md
+?? ml_lab/experiments/snie_cross_dataset_failure_forensic_and_iterative_remediation_01/reports/FINAL_REPORT.md
+?? ml_lab/experiments/snie_cross_dataset_failure_forensic_and_iterative_remediation_01/reports/HYPOTHESIS_REGISTRY.md
+?? ml_lab/experiments/snie_cross_dataset_failure_forensic_and_iterative_remediation_01/reports/LABEL_SEMANTICS_REPORT.md
+?? ml_lab/experiments/snie_cross_dataset_failure_forensic_and_iterative_remediation_01/reports/MODEL_BEHAVIOR_FORENSICS.md
+?? ml_lab/experiments/snie_cross_dataset_failure_forensic_and_iterative_remediation_01/reports/PREPROCESSING_PARITY_REPORT.md
+?? ml_lab/experiments/snie_cross_dataset_failure_forensic_and_iterative_remediation_01/reports/PRIOR_ANCHOR_REHASH.md
+?? ml_lab/experiments/snie_cross_dataset_failure_forensic_and_iterative_remediation_01/reports/REGRESSION_REPORT.md
+?? ml_lab/experiments/snie_cross_dataset_failure_forensic_and_iterative_remediation_01/reports/REMEDIATION_LOG.md
+?? ml_lab/experiments/snie_cross_dataset_failure_forensic_and_iterative_remediation_01/reports/ROOT_CAUSE_LEDGER.md
+?? ml_lab/experiments/snie_cross_dataset_failure_forensic_and_iterative_remediation_01/reports/SANITIZED_EVIDENCE_REPORT.md
+?? ml_lab/experiments/snie_cross_dataset_failure_forensic_and_iterative_remediation_01/reports/SECRET_SCAN_REPORT.md
+?? ml_lab/experiments/snie_cross_dataset_failure_forensic_and_iterative_remediation_01/reports/SPLIT_AND_CAPTURE_FORENSICS.md
+?? ml_lab/experiments/snie_cross_dataset_failure_forensic_and_iterative_remediation_01/reports/TIMESTAMP_IDENTITY_FORENSICS.md
+?? ml_lab/experiments/snie_cross_dataset_failure_forensic_and_iterative_remediation_01/scripts/f03_v2_regression_and_dev_validation.py
+?? ml_lab/experiments/snie_cross_dataset_failure_forensic_and_iterative_remediation_01/tests/
+?? ml_lab/experiments/snie_flow_semantic_harmonization_and_fresh_holdout_qualification_01/
+dbad50704cf6d60b571edddec9b616ae60ac8e16
+feature/warden-deep-network-intelligence-01
+ Warden/DESIGN.md                                   |   60 +-
+ Warden/README.md                                   |   72 +-
+ Warden/bpf/.built-from                             |    2 +-
+ Warden/bpf/warden.bpf.c                            |  292 ++++-
+ Warden/bpf/warden.bpf.o                            |  Bin 1243656 -> 1322264 bytes
+ Warden/bpf/warden.h                                |  118 +-
+ Warden/config/warden.example.toml                  |   42 +-
+ Warden/config/warden.toml                          |   38 +
+ Warden/docs/release/PRQ_00_REPOSITORY_BASELINE.md  |    4 +
+ .../docs/security/WARDEN_NEXT_GEN_FINAL_REPORT.md  |    3 +
+ Warden/docs/security/warden_coverage_matrix.md     |   92 ++
+ Warden/docs/security/warden_threat_model.md        |    3 +-
+ Warden/scripts/LIVE_VALIDATION.md                  |    8 +-
+ Warden/src/config.rs                               |  309 ++++-
+ Warden/src/config_engine.rs                        |   70 +-
+ Warden/src/detect.rs                               | 1305 +++++++++++++++++++-
+ Warden/src/events.rs                               |  526 +++++++-
+ Warden/src/explain.rs                              |  292 ++++-
+ Warden/src/guard.rs                                |  133 +-
+ Warden/src/health.rs                               |    8 +-
+ Warden/src/loader.rs                               |  224 +++-
+ Warden/src/main.rs                                 |  146 ++-
+ Warden/src/net_snap.rs                             |    2 +
+ Warden/src/telemetry.rs                            |  202 ++-
+ Warden/tests/accept_flow_abi.rs                    |    2 +-
+ Warden/tests/capability_matrix.rs                  |   20 +-
+ .../tests/embedded_object_is_the_shipped_object.rs |   14 +-
+ Warden/tests/net_volume_abi.rs                     |   14 +-
+ Warden/tests/ringbuf_drop_counter.rs               |   11 +-
+ Warden/tests/signal_delivery_abi.rs                |   11 +-
+ docs/security/warden_coverage_matrix.md            |   92 ++
+ .../scripts/f02_semantics_shift_and_model.py       |   15 +-
+ 32 files changed, 3913 insertions(+), 217 deletions(-)

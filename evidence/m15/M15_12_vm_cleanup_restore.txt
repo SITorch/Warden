@@ -1,0 +1,21 @@
+=== BEFORE CLEANUP ===
+16752 ./target/release/warden --config /home/debian/m15/vol.toml --debug
+vol_progs=6
+vol_maps=2
+=== STOP THROWAWAY AGENT ===
+agents_after_stop=0
+vol_progs_after_stop=0
+vol_maps_after_stop=0
+=== REMOVE ISOLATED TRAFFIC CGROUP ===
+cgroup_present=no
+=== RESTORE INSTALLED SERVICE ===
+service=active
+19319 /usr/local/sbin/warden --config /etc/warden/warden.toml
+=== POST-RESTORE PROGRAMS (installed unit only) ===
+191: tracing  name warden_vol_tcp_out  tag 1bbe6e48bddccb73  gpl
+192: tracing  name warden_vol_tcp_in  tag f664c21ee44b7214  gpl
+193: tracing  name warden_vol_udp_out  tag 1bbe6e48bddccb73  gpl
+194: tracing  name warden_vol_udp_in  tag aaba3a5a0d2f5906  gpl
+=== POST-RESTORE MAPS (installed unit only) ===
+63: hash  name net_volume  flags 0x0
+65: percpu_array  name net_volume_stat  flags 0x0

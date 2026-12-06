@@ -1,0 +1,41 @@
+============================= test session starts ==============================
+platform linux -- Python 3.13.0, pytest-9.1.1, pluggy-1.6.0
+django: version: 6.0.5, settings: panel.settings (from ini)
+rootdir: /home/anonymous/Desktop/Project/Backend
+configfile: pytest.ini
+plugins: langsmith-0.8.3, asyncio-1.4.0, typeguard-4.5.2, mock-3.15.1, django-4.12.0, cov-7.1.0, anyio-4.13.0
+asyncio: mode=Mode.STRICT, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collected 68 items / 62 deselected / 6 selected
+
+sentinel/tests/test_host_ingest.py ......                                [100%]
+
+=============================== warnings summary ===============================
+sentinel/tests/test_host_ingest.py::test_kernel_stamped_envelope_keeps_the_event_clock_and_its_label
+  /home/anonymous/Desktop/Project/.venv/lib/python3.13/site-packages/websockets/legacy/__init__.py:6: DeprecationWarning: websockets.legacy is deprecated; see https://websockets.readthedocs.io/en/stable/howto/upgrade.html for upgrade instructions
+    warnings.warn(  # deprecated in 14.0 - 2024-11-09
+
+sentinel/tests/test_host_ingest.py::test_kernel_stamped_envelope_keeps_the_event_clock_and_its_label
+  /home/anonymous/Desktop/Project/.venv/lib/python3.13/site-packages/bitcoinlib/db.py:32: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+sentinel/tests/test_host_ingest.py::test_kernel_stamped_envelope_keeps_the_event_clock_and_its_label
+  /home/anonymous/Desktop/Project/.venv/lib/python3.13/site-packages/bitcoinlib/db_cache.py:30: MovedIn20Warning: The ``declarative_base()`` function is now available as sqlalchemy.orm.declarative_base(). (deprecated since: 2.0) (Background on SQLAlchemy 2.0 at: https://sqlalche.me/e/b8d9)
+    Base = declarative_base()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========== 6 passed, 62 deselected, 3 warnings in 149.35s (0:02:29) ===========
+
+=== SELECTED TEST NODE IDS (stored-event readback + digest assertions) ===
+sentinel/tests/test_host_ingest.py::test_kernel_stamped_envelope_keeps_the_event_clock_and_its_label
+sentinel/tests/test_host_ingest.py::test_a_kernel_clock_label_without_its_lineage_is_refused
+sentinel/tests/test_host_ingest.py::test_contradictory_or_wrong_typed_clock_lineage_is_refused
+sentinel/tests/test_host_ingest.py::test_a_successful_clock_conversion_status_is_sealed_with_its_lineage
+sentinel/tests/test_host_ingest.py::test_a_failed_clock_conversion_is_stored_without_kernel_lineage
+sentinel/tests/test_host_ingest.py::test_clock_conversion_status_contradictions_are_refused_whole_batch
+6/68 tests collected (62 deselected)
+
+Each accepted-envelope test POSTs through the Django API client, then reads the
+row back with SecurityEvent.objects.get() and checks event.metadata plus
+digest_matches(). The rejected-envelope tests assert HTTP 400 and no partial
+write. This proves ingest validation and persistence of the clock lineage and
+conversion status; it does not prove a running agent produced that envelope.

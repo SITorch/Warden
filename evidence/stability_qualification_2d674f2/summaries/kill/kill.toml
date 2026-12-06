@@ -1,0 +1,19 @@
+schema_version = 1
+mode = "enforce"
+
+[enforce]
+arm = false
+
+[protect]
+protect_self = true
+
+[[protect.targets]]
+exe = "/root/warden-kill-cHiXs5/victim"
+uid = 65534
+
+[respond]
+kill_reverse_shell = false
+kill_takedown_attacker = true
+kill_privilege_escalation = false
+kill_ransomware = false
+require_anchored_identity = true

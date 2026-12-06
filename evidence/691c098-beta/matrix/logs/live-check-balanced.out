@@ -1,0 +1,15 @@
+warden: config OK (mode=Observe)
+warden: embedded bpf object present (1272024 bytes)
+warden: events ring: 256 KiB requested, 256 KiB on this host's 4096-byte pages
+warden: resource budget: memory 768 MiB, CPU 200% of one CPU, tasks 128, open files 4096, IO weight 20. These are the hard caps declared in [resources] and enforced by the shipped systemd unit; warden --doctor reports what this host's cgroup exposes. LimitMEMLOCK remains unlimited for older kernels' BPF map charging.
+warden: network coverage: egress=OFF, listeners=OFF (app cgroup matchers: 0)
+warden: WARNING: [network_rules].app_egress_only and [listen_rules].app_listen_only judge only the app cgroup and `[app].cgroup_contains` is empty, so every CONNECT/LISTEN record is dropped after being read. Name the app cgroup, or set the flag to false to police the whole host.
+warden: bpf loader authorization: allow_loader_exes is empty, so no loader is authorized by executable identity; a readable-exe implant-capable load always fires, and [bpf_rules].allow_loaders (["warden"]) only carries loads whose /proc/<pid>/exe could not be read (the loader already exited). Pin the sanctioned paths to authorize by identity.
+warden: name-only suppression: [cred_rules].expected_privilege_comms ["sudo", "su", "sshd", "login", "polkitd", "pkexec", "systemd", "systemd-logind"] and [ptrace_rules].benign_reader_comms ["fuser", "systemd-journal", "systemd", "runc", "runc:[1:CHILD]"] clear a privilege raise or a READ-mode ptrace only when /proc/<pid>/exe agrees with the name or could not be read; pin [cred_rules].expected_privilege_exes / [ptrace_rules].benign_reader_exes to authorize by identity.
+warden: egress verdicts: emitted only for a TERMINAL stream connect(); a non-blocking dial (what every connect-with-a-timeout client does) has no outcome yet and a datagram dial never reaches the verdict probe, so fewer verdicts than dials is the normal shape, not a lost sensor
+warden: inbound flows: emitted only for an accept() that returned 0; an -EAGAIN poll with nothing queued, and any datagram socket (there is no accept on one), produce no record — and a FLOW record covers the moment of acceptance only, never the close, so it cannot report a flow's duration or volume
+warden: egress policy: no `[network_rules].egress_allow` entries and no `allow_ports`, so any app dial-out outside loopback is a finding
+warden: socket snapshot (pull path): ON, every 300s, attribution enabled (≤32 socket(s), ≤4096 pid(s) per tick) — it reads only Warden's own network namespace, so sockets inside a container netns stay out of scope, and it reports to the journal only (no finding, no bridge)
+warden: network volume (N-05): ON by policy, but the kernel object is not loaded in this path — the hooks and their totals are unknown here; nothing is being counted until the agent runs
+warden: no uplink configured — findings stop at this host's journal
+warden: bridge not configured (findings go to the journal only)

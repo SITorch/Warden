@@ -1,0 +1,528 @@
+=== VM M16 RELEASE CLI CHECKS (unprivileged user, no service/kernel action) ===
+2026-11-23T15:07:50Z
+kernel=6.12.107+deb13-amd64 user=debian binary=/home/debian/m15/target/release/warden
+2f7173e3a2661b886cfc01d074091ea9  /home/debian/m15/target/release/warden
+--- --version ---
+warden 0.1.0 — eBPF object 1243776 bytes (fnv-1a 12b9ea8166db40df)
+exit=0
+--- --doctor ---
+warden: config OK (mode=Observe)
+warden: embedded bpf object present (1243776 bytes)
+warden: events ring: 256 KiB requested, 256 KiB on this host's 4096-byte pages
+warden: resource budget: memory 768 MiB, CPU 200% of one CPU, tasks 128, open files 4096, IO weight 20. These are the hard caps declared in [resources] and enforced by the shipped systemd unit; warden --doctor reports what this host's cgroup exposes. LimitMEMLOCK remains unlimited for older kernels' BPF map charging.
+warden: network coverage: egress=OFF, listeners=OFF (app cgroup matchers: 0)
+warden: WARNING: [network_rules].app_egress_only and [listen_rules].app_listen_only judge only the app cgroup and `[app].cgroup_contains` is empty, so every CONNECT/LISTEN record is dropped after being read. Name the app cgroup, or set the flag to false to police the whole host.
+warden: bpf loader authorization: allow_loader_exes is empty, so no loader is authorized by executable identity; a readable-exe implant-capable load always fires, and [bpf_rules].allow_loaders (["warden"]) only carries loads whose /proc/<pid>/exe could not be read (the loader already exited). Pin the sanctioned paths to authorize by identity.
+warden: name-only suppression: [cred_rules].expected_privilege_comms ["sudo", "su", "sshd", "login", "polkitd", "pkexec", "systemd", "systemd-logind"] and [ptrace_rules].benign_reader_comms ["fuser", "systemd-journal", "systemd", "runc", "runc:[1:CHILD]"] clear a privilege raise or a READ-mode ptrace only when /proc/<pid>/exe agrees with the name or could not be read; pin [cred_rules].expected_privilege_exes / [ptrace_rules].benign_reader_exes to authorize by identity.
+warden: egress verdicts: emitted only for a TERMINAL stream connect(); a non-blocking dial (what every connect-with-a-timeout client does) has no outcome yet and a datagram dial never reaches the verdict probe, so fewer verdicts than dials is the normal shape, not a lost sensor
+warden: inbound flows: emitted only for an accept() that returned 0; an -EAGAIN poll with nothing queued, and any datagram socket (there is no accept on one), produce no record — and a FLOW record covers the moment of acceptance only, never the close, so it cannot report a flow's duration or volume
+warden: egress policy: no `[network_rules].egress_allow` entries and no `allow_ports`, so any app dial-out outside loopback is a finding
+warden: socket snapshot (pull path): OFF — a listener that predates Warden, and any socket opened while the events ring was full, is invisible to every sensor; set [network_snapshot].enabled = true to reconcile against /proc/net every 300s
+warden: network volume (N-05): OFF — no byte or operation totals are kept, so how much any cgroup moved is unanswerable while this is off; the events ring is the only network evidence and it is lossy (set [net_volume].enabled = true; it then samples every 60s and reports the 8 cgroup(s) per tick that move at least 65536 bytes)
+warden: no uplink configured — findings stop at this host's journal
+warden: bridge not configured (findings go to the journal only)
+[2026-11-23T15:07:50.438Z WARN  warden] no --config given; using safe observe-only defaults
+warden: doctor: build: warden 0.1.0, eBPF object 1243776 bytes (fnv-1a 12b9ea8166db40df). The digest names WHICH object is compiled in: 1243776 bytes is a size, and a comment-only edit to bpf/warden.bpf.c changes the object's bytes without changing its length, so the length alone cannot tell a current build from a stale one.
+warden: doctor: host: kernel 6.12.107+deb13-amd64, page 4096 bytes.
+warden: doctor: BTF (/sys/kernel/btf/vmlinux): present. CO-RE relocations can resolve against it, which every program in the shipped object needs to LOAD.
+warden: doctor: volume fexit BTF ABI preflight: tcp_sendmsg=COMPATIBLE, tcp_cleanup_rbuf=COMPATIBLE, udp_sendmsg=COMPATIBLE, udp_recvmsg=COMPATIBLE, udpv6_sendmsg=COMPATIBLE, udpv6_recvmsg=COMPATIBLE. All six prototypes match this build, so aya may attempt each fexit; this still says nothing about verifier acceptance, attach, or a landed bump.
+warden: doctor: perf gate: kernel.perf_event_paranoid=3, this process holds CAP_SYS_ADMIN=no (measured for the user running --doctor). REFUSED: above 1, the kernel gates perf_event_open() for tracepoints and kprobes on CAP_SYS_ADMIN specifically — CAP_BPF and CAP_PERFMON do not satisfy it — so the exec tracepoint and every security_* kprobe fail with EACCES and Warden attaches nothing. Grant CAP_SYS_ADMIN in the unit's AmbientCapabilities, or set the knob to 1 host-wide (weaker: it opens kernel tracing to every unprivileged process). Loaded::attach refuses the start up front with this same sentence.
+warden: doctor: kill delivery: signal-0 to self=permitted, to pid 1=DENIED. NO DELIVERY TO PROCESSES WE DO NOT OWN: self is permitted and pid 1 is denied (EPERM with errno 1), which is the kernel's ownership check, not a filter. This process could not signal an offender outside its own uid — an unprivileged agent would log a kill it never sent. CAP_KILL (or root) is what changes this answer; whether it is permitted for the daemon is decided by the unit, not by this run. The measurement is of the process running --doctor, not of the daemon: read the unit's User= and AmbientCapabilities before treating any of this as a verdict on the service. Pid 1 is used only as the other-owner control — Warden refuses to signal init on its own, so nothing here proposes killing it.
+warden: doctor: co-resident instances: 1: pid 19319 [exe=UNREADABLE, comm=warden] — the same name only; identity NOT verified. No W2K-43 pair on this host as seen by this reader: what makes the finding is two or more live agents, each enriching its records from /proc while the other reports them, and an instance that loads nothing and delivers nothing is not one of them. A process whose executable and command line are both unreadable, like another user's on a hidepid= host, is not provable and is not listed here; that is a limit of the reader, not a statement about the host. Nothing in this line changes what any instance does.
+warden: doctor: cgroup v2 (/sys/fs/cgroup/cgroup.controllers): present. The volume counters are keyed on a cgroup id, so the totals have a key to sit under on this host.
+warden: doctor: resource cgroup (/proc/self/cgroup → /sys/fs/cgroup/user.slice/user-1000.slice/session-81.scope): memory.max=present (unlimited at this level), pids.max=present (unlimited at this level), cpu.max=present (unlimited at this level). Only memory.max, pids.max and cpu.max are read here; open files and IO weight are declared in the shipped [resources] budget and systemd unit but are NOT measured by --doctor. These are the kernel's values for the process running --doctor, not a measurement of the warden service unless this command was run inside that service's cgroup; a drop-in or an unmounted controller can make the daemon's limits differ from these and from the shipped unit.
+warden: doctor: the 6 volume fexit targets this build attaches: tcp_sendmsg=present, tcp_cleanup_rbuf=present, udp_sendmsg=present, udp_recvmsg=present, udpv6_sendmsg=present, udpv6_recvmsg=present. Source: /proc/kallsyms, which lists names but not whether ftrace can take a probe on them — an ABSENT here is worth re-running as root against available_filter_functions. present here means attachable on this kernel — it does NOT mean counted: only a bump in the right map row is a measurement.
+warden: doctor: what this did NOT do: it loaded nothing, attached nothing, opened no map and started nothing. Three levels decide whether a sensor exists — clang accepts the C, the verifier accepts the bytecode and its BTF relocations, and attach plus a bump in the right row — and only the last is a measurement. The live record for the deployment kernel is §22/§23 of scripts/LIVE_VALIDATION.md; the policy lines above came from the config file and these came from the kernel, and neither is a statement about a Warden that is currently running.
+exit=0
+--- --profile balanced --config-json ---
+{
+  "generated": {
+    "capability_notes": [
+      "cgroup volume counters left OFF: not all required capabilities are VERIFIED (perf_gate=UNAVAILABLE (perf_event_paranoid=3 and this process lacks CAP_SYS_ADMIN; the installed unit's capabilities must be checked separately))",
+      "no kill responder, guarded-file denial or cgroup egress denial is armed; opt in only after observing clean findings",
+      "SENTINEL bridge not configured: findings go to the journal only"
+    ],
+    "config": {
+      "app": {
+        "cgroup_contains": [],
+        "exe_allowlist": []
+      },
+      "bpf_rules": {
+        "allow_loader_exes": [],
+        "allow_loaders": [
+          "warden"
+        ],
+        "severity": "critical",
+        "watch_prog_types": [
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          14,
+          16,
+          17,
+          18,
+          24,
+          26,
+          27,
+          28,
+          29,
+          30,
+          31,
+          32
+        ]
+      },
+      "c2_rules": {
+        "cooldown_secs": 900,
+        "enabled": true,
+        "max_actors": 512,
+        "max_destinations": 32,
+        "max_history": 32,
+        "max_interval_secs": 600,
+        "max_jitter": 0.5,
+        "min_dials": 6,
+        "min_interval_secs": 10,
+        "window_secs": 900
+      },
+      "cred_rules": {
+        "app_privesc_only": true,
+        "expected_privilege_comms": [
+          "sudo",
+          "su",
+          "sshd",
+          "login",
+          "polkitd",
+          "pkexec",
+          "systemd",
+          "systemd-logind"
+        ],
+        "expected_privilege_exes": [],
+        "flag_capability_gain": true
+      },
+      "egress": {
+        "arm": false,
+        "cgroup_path": null,
+        "deny": [],
+        "enabled": false
+      },
+      "enforce": {
+        "arm": false,
+        "guarded_files": []
+      },
+      "exec_rules": {
+        "flag_deleted_exe": true,
+        "shell_comms": [
+          "sh",
+          "bash",
+          "dash",
+          "zsh",
+          "nc",
+          "ncat",
+          "socat",
+          "perl",
+          "ruby"
+        ],
+        "untrusted_exe_prefixes": [
+          "/tmp",
+          "/var/tmp",
+          "/dev/shm",
+          "/run/user"
+        ]
+      },
+      "file_rules": {
+        "app_files_only": true,
+        "burst_threshold": 50,
+        "burst_window_secs": 5,
+        "ransom_extensions": [
+          ".locked",
+          ".encrypted",
+          ".crypt",
+          ".crypto",
+          ".enc",
+          ".locky",
+          ".wncry",
+          ".wcry",
+          ".cerber",
+          ".zepto",
+          ".cryptolocker",
+          ".ryuk",
+          ".conti",
+          ".lockbit"
+        ],
+        "watch_names": []
+      },
+      "listen_rules": {
+        "allow_loopback": true,
+        "allow_ports": [],
+        "app_listen_only": true
+      },
+      "mode": "observe",
+      "module_rules": {
+        "allow_modules": [
+          "nf_conntrack",
+          "nf_tables",
+          "nf_nat",
+          "nf_defrag_ipv4",
+          "nf_defrag_ipv6",
+          "nf_reject_ipv4",
+          "nfnetlink",
+          "nft_chain_nat",
+          "nft_compat",
+          "ip_tables",
+          "ip6_tables",
+          "iptable_filter",
+          "iptable_nat",
+          "x_tables",
+          "xt_tcpudp",
+          "xt_conntrack",
+          "xt_MASQUERADE",
+          "xt_CHECKSUM",
+          "xt_addrtype",
+          "xt_set",
+          "xt_mark",
+          "xt_connmark",
+          "xt_comment",
+          "ipt_REJECT",
+          "ip_set",
+          "bridge",
+          "stp",
+          "llc",
+          "br_netfilter",
+          "wireguard",
+          "libcurve25519",
+          "xfrm_user",
+          "xfrm_algo",
+          "overlay",
+          "veth",
+          "snd_hrtimer",
+          "snd_seq_dummy"
+        ],
+        "severity": "critical"
+      },
+      "mount_rules": {
+        "allow_actor_exes": [
+          "/usr/lib/snapd/snap-confine",
+          "/usr/libexec/snapd/snap-confine"
+        ],
+        "allow_pseudo_device_binds": [
+          "/dev/null",
+          "/dev/zero",
+          "/dev/full",
+          "/dev/random",
+          "/dev/urandom",
+          "/dev/tty",
+          "/dev/pts",
+          "/dev/ptmx",
+          "/dev/shm",
+          "/dev/mqueue",
+          "/dev/hugepages"
+        ],
+        "allow_sources": [],
+        "bind_only": true,
+        "ignore_source_prefixes": [
+          "/oldroot",
+          "/newroot",
+          "/proc/self/fd",
+          "/run/systemd/namespace-",
+          "/run/systemd/unit-root",
+          "/run/user",
+          "/tmp/newroot",
+          "/tmp/.private"
+        ],
+        "severity": "high",
+        "suppress_exempt_sources": [
+          "/dev/sd",
+          "/dev/nvme",
+          "/dev/vd",
+          "/dev/mapper",
+          "/dev/dm-",
+          "/dev/mem",
+          "/dev/kmem",
+          "/dev/port",
+          "/var/run/docker.sock",
+          "/run/docker.sock",
+          "/var/run/containerd",
+          "/run/containerd"
+        ],
+        "watch_sources": [
+          "/dev",
+          "/proc",
+          "/sys",
+          "/etc",
+          "/root",
+          "/var/run/docker.sock",
+          "/run/docker.sock",
+          "/var/run/containerd"
+        ]
+      },
+      "net_volume": {
+        "cgroup_root": "/sys/fs/cgroup",
+        "cgroup_walk_max": 4096,
+        "enabled": false,
+        "interval_secs": 60,
+        "max_rows_per_tick": 8,
+        "report_min_bytes": 65536
+      },
+      "network_rules": {
+        "allow_loopback": true,
+        "allow_ports": [],
+        "app_egress_only": true,
+        "deny_destinations": [],
+        "egress_allow": []
+      },
+      "network_snapshot": {
+        "attribute": true,
+        "attribute_max_pids": 4096,
+        "enabled": true,
+        "interval_secs": 300,
+        "report_max_sockets": 32
+      },
+      "protect": {
+        "cgroup_contains": [],
+        "comms": [
+          "granian",
+          "celery",
+          "daphne"
+        ],
+        "protect_self": true,
+        "targets": []
+      },
+      "ptrace_rules": {
+        "benign_reader_comms": [
+          "fuser",
+          "systemd-journal",
+          "systemd",
+          "runc",
+          "runc:[1:CHILD]"
+        ],
+        "benign_reader_exes": [
+          "/usr/bin/runc",
+          "/usr/bin/crun"
+        ]
+      },
+      "resources": {
+        "cpu_quota_percent": 200,
+        "io_weight": 20,
+        "memory_max_mb": 768,
+        "open_files_max": 4096,
+        "tasks_max": 128
+      },
+      "respond": {
+        "kill_privilege_escalation": false,
+        "kill_ransomware": false,
+        "kill_reverse_shell": false,
+        "kill_takedown_attacker": false,
+        "require_anchored_identity": true
+      },
+      "runtime": {
+        "enrich_cache_ms": 100,
+        "ring_size_kib": 256
+      },
+      "schema_version": 1,
+      "service_rules": {
+        "allow_paths": [],
+        "persistence_dirs": [
+          "systemd/system",
+          "systemd/user",
+          "/cron",
+          "crontab",
+          "autostart",
+          "init.d",
+          "rc.local",
+          "ld.so.preload",
+          "ld.so.conf",
+          "profile.d",
+          "authorized_keys",
+          "sudoers.d"
+        ],
+        "severity": "critical"
+      }
+    },
+    "profile": "balanced",
+    "toml": "schema_version = 1\nmode = \"observe\"\n\n[runtime]\nring_size_kib = 256\nenrich_cache_ms = 100\n\n[resources]\nmemory_max_mb = 768\ncpu_quota_percent = 200\ntasks_max = 128\nopen_files_max = 4096\nio_weight = 20\n\n[protect]\ncomms = [\n    \"granian\",\n    \"celery\",\n    \"daphne\",\n]\ncgroup_contains = []\nprotect_self = true\ntargets = []\n\n[app]\ncgroup_contains = []\nexe_allowlist = []\n\n[exec_rules]\nshell_comms = [\n    \"sh\",\n    \"bash\",\n    \"dash\",\n    \"zsh\",\n    \"nc\",\n    \"ncat\",\n    \"socat\",\n    \"perl\",\n    \"ruby\",\n]\nflag_deleted_exe = true\nuntrusted_exe_prefixes = [\n    \"/tmp\",\n    \"/var/tmp\",\n    \"/dev/shm\",\n    \"/run/user\",\n]\n\n[network_rules]\napp_egress_only = true\negress_allow = []\nallow_ports = []\nallow_loopback = true\ndeny_destinations = []\n\n[c2_rules]\nenabled = true\nmin_dials = 6\nwindow_secs = 900\nmin_interval_secs = 10\nmax_interval_secs = 600\nmax_jitter = 0.5\ncooldown_secs = 900\nmax_actors = 512\nmax_history = 32\nmax_destinations = 32\n\n[cred_rules]\napp_privesc_only = true\nexpected_privilege_comms = [\n    \"sudo\",\n    \"su\",\n    \"sshd\",\n    \"login\",\n    \"polkitd\",\n    \"pkexec\",\n    \"systemd\",\n    \"systemd-logind\",\n]\nexpected_privilege_exes = []\nflag_capability_gain = true\n\n[ptrace_rules]\nbenign_reader_comms = [\n    \"fuser\",\n    \"systemd-journal\",\n    \"systemd\",\n    \"runc\",\n    \"runc:[1:CHILD]\",\n]\nbenign_reader_exes = [\n    \"/usr/bin/runc\",\n    \"/usr/bin/crun\",\n]\n\n[module_rules]\nallow_modules = [\n    \"nf_conntrack\",\n    \"nf_tables\",\n    \"nf_nat\",\n    \"nf_defrag_ipv4\",\n    \"nf_defrag_ipv6\",\n    \"nf_reject_ipv4\",\n    \"nfnetlink\",\n    \"nft_chain_nat\",\n    \"nft_compat\",\n    \"ip_tables\",\n    \"ip6_tables\",\n    \"iptable_filter\",\n    \"iptable_nat\",\n    \"x_tables\",\n    \"xt_tcpudp\",\n    \"xt_conntrack\",\n    \"xt_MASQUERADE\",\n    \"xt_CHECKSUM\",\n    \"xt_addrtype\",\n    \"xt_set\",\n    \"xt_mark\",\n    \"xt_connmark\",\n    \"xt_comment\",\n    \"ipt_REJECT\",\n    \"ip_set\",\n    \"bridge\",\n    \"stp\",\n    \"llc\",\n    \"br_netfilter\",\n    \"wireguard\",\n    \"libcurve25519\",\n    \"xfrm_user\",\n    \"xfrm_algo\",\n    \"overlay\",\n    \"veth\",\n    \"snd_hrtimer\",\n    \"snd_seq_dummy\",\n]\nseverity = \"critical\"\n\n[file_rules]\napp_files_only = true\nwatch_names = []\nransom_extensions = [\n    \".locked\",\n    \".encrypted\",\n    \".crypt\",\n    \".crypto\",\n    \".enc\",\n    \".locky\",\n    \".wncry\",\n    \".wcry\",\n    \".cerber\",\n    \".zepto\",\n    \".cryptolocker\",\n    \".ryuk\",\n    \".conti\",\n    \".lockbit\",\n]\nburst_threshold = 50\nburst_window_secs = 5\n\n[service_rules]\npersistence_dirs = [\n    \"systemd/system\",\n    \"systemd/user\",\n    \"/cron\",\n    \"crontab\",\n    \"autostart\",\n    \"init.d\",\n    \"rc.local\",\n    \"ld.so.preload\",\n    \"ld.so.conf\",\n    \"profile.d\",\n    \"authorized_keys\",\n    \"sudoers.d\",\n]\nallow_paths = []\nseverity = \"critical\"\n\n[listen_rules]\napp_listen_only = true\nallow_ports = []\nallow_loopback = true\n\n[network_snapshot]\nenabled = true\ninterval_secs = 300\nattribute = true\nreport_max_sockets = 32\nattribute_max_pids = 4096\n\n[net_volume]\nenabled = false\ninterval_secs = 60\nreport_min_bytes = 65536\nmax_rows_per_tick = 8\ncgroup_walk_max = 4096\ncgroup_root = \"/sys/fs/cgroup\"\n\n[bpf_rules]\nallow_loaders = [\"warden\"]\nallow_loader_exes = []\nseverity = \"critical\"\nwatch_prog_types = [\n    2,\n    3,\n    4,\n    5,\n    6,\n    7,\n    14,\n    16,\n    17,\n    18,\n    24,\n    26,\n    27,\n    28,\n    29,\n    30,\n    31,\n    32,\n]\n\n[mount_rules]\nbind_only = true\nwatch_sources = [\n    \"/dev\",\n    \"/proc\",\n    \"/sys\",\n    \"/etc\",\n    \"/root\",\n    \"/var/run/docker.sock\",\n    \"/run/docker.sock\",\n    \"/var/run/containerd\",\n]\nallow_sources = []\nignore_source_prefixes = [\n    \"/oldroot\",\n    \"/newroot\",\n    \"/proc/self/fd\",\n    \"/run/systemd/namespace-\",\n    \"/run/systemd/unit-root\",\n    \"/run/user\",\n    \"/tmp/newroot\",\n    \"/tmp/.private\",\n]\nallow_pseudo_device_binds = [\n    \"/dev/null\",\n    \"/dev/zero\",\n    \"/dev/full\",\n    \"/dev/random\",\n    \"/dev/urandom\",\n    \"/dev/tty\",\n    \"/dev/pts\",\n    \"/dev/ptmx\",\n    \"/dev/shm\",\n    \"/dev/mqueue\",\n    \"/dev/hugepages\",\n]\nseverity = \"high\"\nallow_actor_exes = [\n    \"/usr/lib/snapd/snap-confine\",\n    \"/usr/libexec/snapd/snap-confine\",\n]\nsuppress_exempt_sources = [\n    \"/dev/sd\",\n    \"/dev/nvme\",\n    \"/dev/vd\",\n    \"/dev/mapper\",\n    \"/dev/dm-\",\n    \"/dev/mem\",\n    \"/dev/kmem\",\n    \"/dev/port\",\n    \"/var/run/docker.sock\",\n    \"/run/docker.sock\",\n    \"/var/run/containerd\",\n    \"/run/containerd\",\n]\n\n[enforce]\narm = false\nguarded_files = []\n\n[egress]\nenabled = false\narm = false\ndeny = []\n\n[respond]\nkill_reverse_shell = false\nkill_takedown_attacker = false\nkill_privilege_escalation = false\nkill_ransomware = false\nrequire_anchored_identity = true\n"
+  },
+  "host_capabilities": {
+    "architecture": "x86_64",
+    "capabilities": [
+      {
+        "detail": "/sys/kernel/btf/vmlinux is readable by this process",
+        "name": "btf",
+        "required_for": "CO-RE relocation and raw prototype preflight",
+        "state": "VERIFIED"
+      },
+      {
+        "detail": "/sys/fs/cgroup/cgroup.controllers is readable",
+        "name": "cgroup_v2",
+        "required_for": "per-cgroup volume counters and future egress enforcement",
+        "state": "VERIFIED"
+      },
+      {
+        "detail": "/sys/fs/bpf is mounted as bpf in /proc/mounts",
+        "name": "bpffs",
+        "required_for": "persistent BPF object pinning and cgroup egress readiness",
+        "state": "VERIFIED"
+      },
+      {
+        "detail": "active LSM list contains bpf: lockdown,capability,landlock,yama,apparmor,bpf,ima,evm",
+        "name": "bpf_lsm",
+        "required_for": "guarded-file in-kernel denial (BPF-LSM)",
+        "state": "VERIFIED"
+      },
+      {
+        "detail": "perf_event_paranoid=3 and this process lacks CAP_SYS_ADMIN; the installed unit's capabilities must be checked separately",
+        "name": "perf_gate",
+        "required_for": "exec tracepoint and security_* kprobe attachment",
+        "state": "UNAVAILABLE"
+      },
+      {
+        "detail": "this process holds none of CAP_SYS_PTRACE/CAP_SYS_ADMIN/CAP_PERFMON/CAP_BPF; CAP_BPF=no, CAP_PERFMON=no, CAP_SYS_PTRACE=no, CAP_SYS_ADMIN=no (the daemon's unit must be checked separately)",
+        "name": "process_capabilities",
+        "required_for": "BPF load, perf attachment and /proc identity reads",
+        "state": "VERIFIED"
+      },
+      {
+        "detail": "not invoked by this unprivileged planner; verifier/attach requires the privileged VM gate",
+        "name": "bpf_syscall",
+        "required_for": "all eBPF program loading",
+        "state": "UNKNOWN"
+      },
+      {
+        "detail": "BTF proto 104761 matches 3 arguments (sock *, msghdr *, long unsigned int (8B))",
+        "name": "hook:tcp_sendmsg",
+        "required_for": "six-hook cgroup volume accounting",
+        "state": "VERIFIED"
+      },
+      {
+        "detail": "BTF proto 47886 matches 2 arguments (sock *, int (4B))",
+        "name": "hook:tcp_cleanup_rbuf",
+        "required_for": "six-hook cgroup volume accounting",
+        "state": "VERIFIED"
+      },
+      {
+        "detail": "BTF proto 86946 matches 3 arguments (sock *, msghdr *, long unsigned int (8B))",
+        "name": "hook:udp_sendmsg",
+        "required_for": "six-hook cgroup volume accounting",
+        "state": "VERIFIED"
+      },
+      {
+        "detail": "BTF proto 86927 matches 5 arguments (sock *, msghdr *, long unsigned int (8B), int (4B), int *)",
+        "name": "hook:udp_recvmsg",
+        "required_for": "six-hook cgroup volume accounting",
+        "state": "VERIFIED"
+      },
+      {
+        "detail": "BTF proto 86946 matches 3 arguments (sock *, msghdr *, long unsigned int (8B))",
+        "name": "hook:udpv6_sendmsg",
+        "required_for": "six-hook cgroup volume accounting",
+        "state": "VERIFIED"
+      },
+      {
+        "detail": "BTF proto 86927 matches 5 arguments (sock *, msghdr *, long unsigned int (8B), int (4B), int *)",
+        "name": "hook:udpv6_recvmsg",
+        "required_for": "six-hook cgroup volume accounting",
+        "state": "VERIFIED"
+      }
+    ],
+    "kernel_release": "6.12.107+deb13-amd64"
+  },
+  "schema": "warden.profile.v1"
+}
+exit=0
+--- --config-validate --strict (repository sample) ---
+warden: config validation: PASS_WITH_WARNINGS
+warden: config file: config/warden.toml
+warden: WARNING config file permissions: mode 0664 is group/world writable — security consequence: an unprivileged local user can change security policy or inject bridge credentials; correction: chmod 0640 the file and keep it owned by root:warden
+warden: WARNING app.cgroup_contains: app cgroup matchers are empty while app-only egress/listen judgement is on — security consequence: CONNECT/LISTEN records are read then discarded; quiet logs are not clean logs; correction: name the application cgroup, or explicitly set the app_only flags to false
+warden: note: host capabilities measured for this process: btf=VERIFIED, cgroup_v2=VERIFIED, bpffs=VERIFIED, bpf_lsm=VERIFIED, perf_gate=UNAVAILABLE, process_capabilities=VERIFIED, bpf_syscall=UNKNOWN, hook:tcp_sendmsg=VERIFIED, hook:tcp_cleanup_rbuf=VERIFIED, hook:udp_sendmsg=VERIFIED, hook:udp_recvmsg=VERIFIED, hook:udpv6_sendmsg=VERIFIED, hook:udpv6_recvmsg=VERIFIED
+exit=0
+--- --config-plan (repository sample, JSON) ---
+{
+  "profile": "custom",
+  "status": "PASS_WITH_WARNINGS",
+  "simulation_notice": "SIMULATION ONLY: no bpf() call, program load, attach, service change or network request was made. An eBPF attach can be claimed only by the privileged VM gate.",
+  "changes": [
+    "write/keep schema_version = 1",
+    "operating mode = Observe (lowercase in TOML)",
+    "C2 analytics = yes",
+    "socket snapshot = no",
+    "volume counters = no",
+    "BPF-LSM arm = no",
+    "cgroup egress = no"
+  ],
+  "enabled_sensors": [
+    "exec/file/module/mount/persistence/protected-pid detection",
+    "ring buffer event collection",
+    "journal telemetry",
+    "bounded C2 cadence analytics"
+  ],
+  "disabled_sensors": [
+    "periodic /proc socket snapshot",
+    "six-hook per-cgroup volume counters",
+    "BPF-LSM guarded-file denial (shadow/off)",
+    "cgroup egress programs",
+    "SENTINEL bridge (journal only)"
+  ],
+  "required_privileges": [
+    "root or CAP_BPF + CAP_PERFMON + CAP_SYS_PTRACE for the daemon",
+    "CAP_SYS_ADMIN where perf_event_paranoid > 1 (see doctor output)",
+    "no additional privilege is taken by this planner"
+  ],
+  "required_capabilities": [
+    "btf=VERIFIED",
+    "cgroup_v2=VERIFIED",
+    "bpffs=VERIFIED",
+    "bpf_lsm=VERIFIED",
+    "perf_gate=UNAVAILABLE",
+    "process_capabilities=VERIFIED",
+    "bpf_syscall=UNKNOWN",
+    "hook:tcp_sendmsg=VERIFIED",
+    "hook:tcp_cleanup_rbuf=VERIFIED",
+    "hook:udp_sendmsg=VERIFIED",
+    "hook:udp_recvmsg=VERIFIED",
+    "hook:udpv6_sendmsg=VERIFIED",
+    "hook:udpv6_recvmsg=VERIFIED"
+  ],
+  "operational_risks": [
+    "the BPF ring is lossy by design; per-sensor drop counters are the evidence of pressure",
+    "C2 cadence similarity is suspicion, not proof of command and control",
+    "empty app cgroup matchers make app-only egress/listen findings silent"
+  ],
+  "service_actions": [
+    "systemctl daemon-reload after installing a changed unit",
+    "warden --check --config PATH --strict before restart",
+    "systemctl restart warden to apply non-reloadable changes (ring size, bridge)",
+    "SIGHUP reloads policy the daemon supports live; planner does not send it"
+  ],
+  "policy_changes": [
+    "profile selection: custom",
+    "no generated profile arms kill/deny behavior"
+  ]
+}
+exit=0
+--- --self-test (safe 0640 copy) ---
+warden: installation self-test (read-only)
+warden: PASS: binary — current executable exists at /home/debian/m15/target/release/warden
+warden: PASS: artifact_integrity — embedded eBPF object: 1243776 bytes, fnv-1a 12b9ea8166db40df
+warden: PASS: configuration — /home/debian/m16/cli/safe.toml: PASS_WITH_WARNINGS
+warden: PASS: configuration_permissions — /home/debian/m16/cli/safe.toml mode 0640 (expected no group/world write)
+warden: PASS: kernel_release — kernel 6.12.107+deb13-amd64
+warden: PASS: btf — /sys/kernel/btf/vmlinux is readable by this process
+warden: PASS: volume_hook_prototypes — hook:tcp_sendmsg=VERIFIED, hook:tcp_cleanup_rbuf=VERIFIED, hook:udp_sendmsg=VERIFIED, hook:udp_recvmsg=VERIFIED, hook:udpv6_sendmsg=VERIFIED, hook:udpv6_recvmsg=VERIFIED
+warden: PASS: systemd_unit — /etc/systemd/system/warden.service exists
+warden: NOT_RUN: kernel_sensor_load — requires a privileged disposable VM and is never attempted by this read-only self-test
+warden: NOT_RUN: runtime_startup — the self-test does not start, stop or restart the service
+warden: PASS: health_report — warden --health rendered 19 claim lines from /proc (no maps read)
+warden: NOT_RUN: local_event_pipeline — a live event requires loaded sensors; no kernel object was loaded here
+warden: NOT_APPLICABLE: sentinel_connectivity — no bridge configured; findings go to the journal only
+exit=0
+--- shell regressions against the same release binary ---
+ok: config engine CLI regression passed
+config_cli_regression_exit=0
+ok: installer wizard regression passed
+installer_regression_exit=0
+--- installed service after read-only checks ---
+active
+MainPID=19319
+NRestarts=0

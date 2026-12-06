@@ -1,0 +1,279 @@
+=== M16 ISOLATED VM PRIVILEGED LIVE VALIDATION ===
+2026-11-23T15:08:30Z
+VM kernel=6.12.107+deb13-amd64, user=debian, binary=/home/debian/m15/target/release/warden
+--- PRE-RUN CLEANLINESS / INSTALLED SERVICE ---
+active
+MainPID=19319
+NRestarts=0
+19319 /usr/local/sbin/warden --config /etc/warden/warden.toml
+5bd23d60eb92556219e1b26e8cbc1b58  /usr/local/sbin/warden
+41e43da2b7ef4eee05f48307e652f5e4  /etc/warden/warden.toml
+prog_total_before=65 warden_vol_progs_before=4 net_volume_maps_before=2
+191: tracing  name warden_vol_tcp_out  tag 1bbe6e48bddccb73  gpl
+192: tracing  name warden_vol_tcp_in  tag f664c21ee44b7214  gpl
+193: tracing  name warden_vol_udp_out  tag 1bbe6e48bddccb73  gpl
+194: tracing  name warden_vol_udp_in  tag aaba3a5a0d2f5906  gpl
+63: hash  name net_volume  flags 0x0
+65: percpu_array  name net_volume_stat  flags 0x0
+--- THROWAWAY CONFIG (observe-only, no bridge/respond/enforce/egression) ---
+schema_version = 1
+mode = "observe"
+
+[net_volume]
+enabled = true
+interval_secs = 5
+report_min_bytes = 0
+max_rows_per_tick = 8
+cgroup_walk_max = 64
+cgroup_root = "/sys/fs/cgroup"
+640 debian:debian /home/debian/m16/live/warden.toml
+warden: config validation: FAIL
+warden: config file: /home/debian/m16/live/warden.toml
+warden: WARNING app.cgroup_contains: app cgroup matchers are empty while app-only egress/listen judgement is on — security consequence: CONNECT/LISTEN records are read then discarded; quiet logs are not clean logs; correction: name the application cgroup, or explicitly set the app_only flags to false
+warden: ERROR net_volume.enabled: volume counters are enabled but not every measured capability is VERIFIED — security consequence: the coverage claim would overstate what this host can deliver; correction: disable net_volume or re-run on a host where BTF, cgroup v2 and all six hooks are VERIFIED
+warden: note: host capabilities measured for this process: btf=VERIFIED, cgroup_v2=VERIFIED, bpffs=VERIFIED, bpf_lsm=VERIFIED, perf_gate=UNAVAILABLE, process_capabilities=VERIFIED, bpf_syscall=UNKNOWN, hook:tcp_sendmsg=VERIFIED, hook:tcp_cleanup_rbuf=VERIFIED, hook:udp_sendmsg=VERIFIED, hook:udp_recvmsg=VERIFIED, hook:udpv6_sendmsg=VERIFIED, hook:udpv6_recvmsg=VERIFIED
+Error: configuration validation failed
+config_validate_exit=1
+--- ISOLATED TRAFFIC CGROUP ---
+cgroup=/sys/fs/cgroup/m16traffic cgroup_id=24163
+/sys/fs/cgroup/m16traffic inode=24163
+--- START THROWAWAY AGENT (installed service NOT touched) ---
+throwaway_agent_pids=124776
+124773 sudo -n nohup /home/debian/m15/target/release/warden --config /home/debian/m16/live/warden.toml --debug
+124776 /home/debian/m15/target/release/warden --config /home/debian/m16/live/warden.toml --debug
+--- STARTUP LOG ---
+[2026-11-23T15:08:32.653Z INFO  warden] warden starting: mode=Observe, protect_self=true, bridge=false, heartbeat=false
+[2026-11-23T15:08:32.654Z INFO  warden] network policy: action=Allow, enforcement=DISABLED (0 deny rule(s)); traffic will NOT be blocked — findings only
+[2026-11-23T15:08:32.705Z WARN  warden] 2 Warden instances are live on this host: this process (pid 124776) and pid 19319 [exe=/usr/local/sbin/warden, comm=warden] — the same name only; identity NOT verified. Each one enriches its signal and ptrace records from /proc and each writes findings, so the reads of one arrive at the other as activity at a protected pid — measured on the lab VM at ~166 records/s with 26.5% of the kernel ring dropped, with no attacker involved. Detection only: neither instance's protection, kills, or findings were changed by this reading, and folding one in, standing one down, or refusing a second start is the operator's call (W2K-43). Instances run for --check/--doctor/--health/--explain/--version/--socket-snapshot/--event are excluded because they report nothing; a process that is not Warden but carries its name appears as SAME NAME ONLY, never as proof.
+[2026-11-23T15:08:32.774Z DEBUG aya::bpf] BPF Feature Detection: Features {
+        bpf_name: true,
+        bpf_probe_read_kernel: true,
+        bpf_perf_link: true,
+        bpf_global_data: true,
+        bpf_cookie: true,
+        cpumap_prog_id: true,
+        devmap_prog_id: true,
+        prog_info_map_ids: true,
+        prog_info_gpl_compatible: true,
+        btf: Some(
+            BtfFeatures {
+                btf_func: true,
+                btf_func_global: true,
+                btf_datasec: true,
+                btf_float: true,
+                btf_decl_tag: true,
+                btf_type_tag: true,
+                btf_enum64: true,
+            },
+        ),
+after_start prog_total=93 warden_vol_progs=10 net_volume_maps=4
+191: tracing  name warden_vol_tcp_out  tag 1bbe6e48bddccb73  gpl
+192: tracing  name warden_vol_tcp_in  tag f664c21ee44b7214  gpl
+193: tracing  name warden_vol_udp_out  tag 1bbe6e48bddccb73  gpl
+194: tracing  name warden_vol_udp_in  tag aaba3a5a0d2f5906  gpl
+239: tracing  name warden_vol_tcp_out  tag b4b9b6ca6ad75d88  gpl
+240: tracing  name warden_vol_tcp_in  tag 34ea175dc02f05b9  gpl
+241: tracing  name warden_vol_udp_out  tag e30fbab3a0f8a276  gpl
+242: tracing  name warden_vol_udp_in  tag 29a3a5e52d6f0db7  gpl
+243: tracing  name warden_vol_udp6_out  tag 1be2e15b2742bb32  gpl
+244: tracing  name warden_vol_udp6_in  tag 57f0fe5ec523edf2  gpl
+63: hash  name net_volume  flags 0x0
+65: percpu_array  name net_volume_stat  flags 0x0
+78: hash  name net_volume  flags 0x0
+86: percpu_array  name net_volume_stat  flags 0x0
+new_net_volume_map_ids=78 86 
+new_map_line: 78: hash  name net_volume  flags 0x0
+new_map_line: 86: percpu_array  name net_volume_stat  flags 0x0
+throwaway_volume_hash_id=78 throwaway_stats_id=86
+--- MAP DUMPS BEFORE CONTROLLED TRAFFIC (raw files: volume_before.json, stats_before.json) ---
+[{
+        "key": 6922,
+        "value": {
+            "bytes_out": 25311,
+            "ops_out": 109,
+            "bytes_in": 42302,
+            "ops_in": 111,
+            "last_ns": 6796877143204
+        }
+    },{
+        "key": 6850,
+        "value": {
+            "bytes_out": 137398,
+            "ops_out": 706,
+            "bytes_in": 201248,
+            "ops_in": 1273,
+            "last_ns": 6796866921496
+        }
+    },{
+        "key": 6778,
+        "value": {
+            "bytes_out": 5458,
+            "ops_out": 48,
+            "bytes_in": 336,
+            "ops_in": 47,
+            "last_ns": 6796844264260
+        }
+    },{
+        "key": 5806,
+        "value": {
+[{
+        "key": 0,
+        "values": [{
+                "cpu": 0,
+                "value": 0
+            },{
+                "cpu": 1,
+                "value": 0
+            }
+        ]
+    },{
+        "key": 1,
+        "values": [{
+                "cpu": 0,
+                "value": 1996
+            },{
+                "cpu": 1,
+                "value": 2717
+            }
+        ]
+    },{
+        "key": 2,
+        "values": [{
+                "cpu": 0,
+                "value": 630
+            },{
+                "cpu": 1,
+                "value": 874
+            }
+        ]
+--- CONTROLLED LOOPBACK TRAFFIC IN ISOLATED CGROUP ---
+PHASE v4
+v4 expected (5000, 5000)
+PHASE v6
+v6 expected (2800, 2800)
+PHASE mapped
+mapped expected (1500, 1500)
+PHASE trunc
+trunc expected (1000, 1000) charge 64 not 1000
+PHASE peek
+peek expected (300, 300) then peek again; charge 600 total
+peek bytes 300
+read bytes 300
+PHASE zero
+zero expected (0, 0) zero-byte ops
+PHASE tcp
+PHASE concurrent
+concurrent expected (8000, 8000)
+--- MAP DUMPS AFTER CONTROLLED TRAFFIC (raw files: volume_after.json, stats_after.json) ---
+[{
+        "key": 6922,
+        "value": {
+            "bytes_out": 74001,
+            "ops_out": 337,
+            "bytes_in": 141302,
+            "ops_in": 341,
+            "last_ns": 6812568463843
+        }
+    },{
+        "key": 6850,
+        "value": {
+            "bytes_out": 482128,
+            "ops_out": 2442,
+            "bytes_in": 715065,
+            "ops_in": 4460,
+            "last_ns": 6812646160142
+        }
+    },{
+        "key": 6778,
+        "value": {
+            "bytes_out": 45659,
+            "ops_out": 146,
+            "bytes_in": 30533,
+            "ops_in": 147,
+            "last_ns": 6812062768991
+        }
+    },{
+        "key": 6994,
+        "value": {
+[{
+        "key": 0,
+        "values": [{
+                "cpu": 0,
+                "value": 0
+            },{
+                "cpu": 1,
+                "value": 0
+            }
+        ]
+    },{
+        "key": 1,
+        "values": [{
+                "cpu": 0,
+                "value": 6768
+            },{
+                "cpu": 1,
+                "value": 9793
+            }
+        ]
+    },{
+        "key": 2,
+        "values": [{
+                "cpu": 0,
+                "value": 2076
+            },{
+                "cpu": 1,
+                "value": 3099
+            }
+        ]
+--- DERIVED THROWAWAY MAP DELTAS ---
+stat_key_0_refused_new_cgroups: before=0 after=0 delta=0
+stat_key_1_successful_bumps: before=4713 after=16561 delta=11848
+stat_key_2_tcp_sendmsg: before=1504 after=5175 delta=3671
+stat_key_3_tcp_cleanup_rbuf: before=2736 after=9405 delta=6669
+stat_key_4_udp_sendmsg: before=256 after=888 delta=632
+stat_key_5_udp_recvmsg: before=355 after=1217 delta=862
+stat_key_6_udpv6_sendmsg: before=0 after=7 delta=7
+stat_key_7_udpv6_recvmsg: before=0 after=7 delta=7
+cgroup_24163_volume_before=None
+cgroup_24163_volume_after={'bytes_out': 21399, 'ops_out': 60, 'bytes_in': 19263, 'ops_in': 58, 'last_ns': 6805572974083}
+--- AGENT VOLUME REPORT EVIDENCE (log lines) ---
+35:[2026-11-23T15:08:32.774Z DEBUG aya_obj::btf::btf] [DATASEC] .maps: VAR net_volume: fixup offset 240
+36:[2026-11-23T15:08:32.774Z DEBUG aya_obj::btf::btf] [DATASEC] .maps: VAR net_volume_stats: fixup offset 272
+276:[2026-11-23T15:08:33.418Z INFO  warden::loader] net_volume: BTF ABI preflight matched all six fexit prototypes on this kernel
+286:[2026-11-23T15:08:33.855Z INFO  warden] warden: network volume (N-05): ON, 6 hook(s) attached (tcp_sendmsg+tcp_cleanup_rbuf+udp_sendmsg+udp_recvmsg+udpv6_sendmsg+udpv6_recvmsg), totals kept per cgroup and reported every 10s (interval_secs = 5 is finer than the agent's 10s refresh loop, which is what it delivers) with a 0-byte floor. These are not wire bytes and not packets: they are the bytes userspace handed to the kernel at the send/recv call, capped for UDP receives at the caller's buffer length so MSG_TRUNC cannot charge the original datagram size; kernel IP/TCP headers and retransmitted segments are OUTSIDE them while a userspace TLS library's own record framing is INSIDE them. A receive that only PEEKs counts, because the copy into userspace really happened. Sockets addressed with AF_INET6 are sent and read through `udpv6_sendmsg` and `udpv6_recvmsg`, which this build now attaches, so that socket path is targeted in both directions; an IPv4-mapped datagram on such a socket is still IPv6-socket-path accounting, not an IPv6-wire claim, and a hook named above is only an attachment claim, not proof that a bump landed. Loopback is included, and the map holds at most 512 cgroups before new ones are refused and counted as refused
+468:[2026-11-23T15:08:44.008Z INFO  warden] net_volume: 12 cgroup(s) moved since the last tick: /system.slice/vault-bridge-forward.service out 243519B/300 ops, in 243519B/380 ops; /system.slice/docker-d9735877433a550325bb72cd2fc8cc4ec660479d368d8b3b7d6d6b26821a7e2e.scope out 187969B/995 ops, in 277076B/1761 ops; /system.slice/vault.service out 157998B/166 ops, in 85521B/399 ops; /system.slice/docker-d533c397bce2d37f38785f622a2fd1b91f762fdddf326d6c1ba311f64f995d5c.scope out 80176B/436 ops, in 40851B/995 ops; /system.slice/docker-9e689b8e98b208dc7e8b588e3416dd7624cdcf6af761c53428d31f1042f37da2.scope out 33448B/149 ops, in 58439B/153 ops; /system.slice/docker-bb54c29cb417654722f970c9801bcdef398e24ef369ce342251553cad8ca47b5.scope out 36437B/64 ops, in 29907B/64 ops; /m16traffic out 10800B/15 ops, in 9300B/12 ops; /system.slice/docker.service out 6500B/172 ops, in 4448B/306 ops (8 cgroup(s) listed, 14 tracked in total, 6523 lifetime bump(s), 0 refused for want of a map slot; hook invocation(s) total=6661: tcp_sendmsg=2063, tcp_cleanup_rbuf=3720, udp_sendmsg=364, udp_recvmsg=500, udpv6_sendmsg=7, udpv6_recvmsg=7), 8 of 12 named
+675:[2026-11-23T15:08:53.881Z INFO  warden] net_volume: 12 cgroup(s) moved since the last tick: /system.slice/vault-bridge-forward.service out 313122B/366 ops, in 313122B/472 ops; /system.slice/docker-d9735877433a550325bb72cd2fc8cc4ec660479d368d8b3b7d6d6b26821a7e2e.scope out 220441B/1085 ops, in 328086B/2025 ops; /system.slice/vault.service out 203178B/215 ops, in 109944B/470 ops; /system.slice/docker-d533c397bce2d37f38785f622a2fd1b91f762fdddf326d6c1ba311f64f995d5c.scope out 91211B/527 ops, in 78660B/1167 ops; /system.slice/docker-9e689b8e98b208dc7e8b588e3416dd7624cdcf6af761c53428d31f1042f37da2.scope out 30237B/141 ops, in 61405B/141 ops; /system.slice/docker-bf0d58175ad757d1372d4ac821041af0f372986a8a47c6871cea3713a210ac7d.scope out 32958B/58 ops, in 1755B/59 ops; /m16traffic out 10599B/45 ops, in 9963B/46 ops; /system.slice/docker.service out 6840B/180 ops, in 4680B/320 ops (8 cgroup(s) listed, 14 tracked in total, 14111 lifetime bump(s), 0 refused for want of a map slot; hook invocation(s) total=14249: tcp_sendmsg=4416, tcp_cleanup_rbuf=8006, udp_sendmsg=768, udp_recvmsg=1045, udpv6_sendmsg=7, udpv6_recvmsg=7), 8 of 12 named
+--- INSTALLED SERVICE DURING THROWAWAY RUN (must remain active) ---
+active
+MainPID=19319
+NRestarts=0
+--- CLEANUP: STOP ONLY THROWAWAY AGENT ---
+throwaway_agent_pids_before_kill=124776
+force_kill_remaining=124776
+throwaway_agent_pids_after_kill=124776
+traffic_cgroup_present=no
+after_cleanup prog_total=93 warden_vol_progs=10 net_volume_maps=4
+191: tracing  name warden_vol_tcp_out  tag 1bbe6e48bddccb73  gpl
+192: tracing  name warden_vol_tcp_in  tag f664c21ee44b7214  gpl
+193: tracing  name warden_vol_udp_out  tag 1bbe6e48bddccb73  gpl
+194: tracing  name warden_vol_udp_in  tag aaba3a5a0d2f5906  gpl
+239: tracing  name warden_vol_tcp_out  tag b4b9b6ca6ad75d88  gpl
+240: tracing  name warden_vol_tcp_in  tag 34ea175dc02f05b9  gpl
+241: tracing  name warden_vol_udp_out  tag e30fbab3a0f8a276  gpl
+242: tracing  name warden_vol_udp_in  tag 29a3a5e52d6f0db7  gpl
+243: tracing  name warden_vol_udp6_out  tag 1be2e15b2742bb32  gpl
+244: tracing  name warden_vol_udp6_in  tag 57f0fe5ec523edf2  gpl
+63: hash  name net_volume  flags 0x0
+65: percpu_array  name net_volume_stat  flags 0x0
+78: hash  name net_volume  flags 0x0
+86: percpu_array  name net_volume_stat  flags 0x0
+--- POST-CLEANUP INSTALLED SERVICE / ARTIFACT INTEGRITY ---
+active
+MainPID=19319
+NRestarts=0
+19319 /usr/local/sbin/warden --config /etc/warden/warden.toml
+124776 /home/debian/m15/target/release/warden --config /home/debian/m16/live/warden.toml --debug
+5bd23d60eb92556219e1b26e8cbc1b58  /usr/local/sbin/warden
+41e43da2b7ef4eee05f48307e652f5e4  /etc/warden/warden.toml
+5e0508c09746ff3e96234fca65a5cc658efc3c8c266e1006ef0c720bbf0e7e4a  /home/debian/m15/build/bpf/warden.bpf.o
+=== END M16 PRIVILEGED LIVE VALIDATION ===

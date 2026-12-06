@@ -1,0 +1,5 @@
+warden: config validation: PASS_WITH_WARNINGS
+warden: config file: config/warden.toml
+warden: WARNING config file permissions: mode 0664 is group/world writable — security consequence: an unprivileged local user can change security policy or inject bridge credentials; correction: chmod 0640 the file and keep it owned by root:warden
+warden: WARNING app.cgroup_contains: app cgroup matchers are empty while app-only egress/listen judgement is on — security consequence: CONNECT/LISTEN records are read then discarded; quiet logs are not clean logs; correction: name the application cgroup, or explicitly set the app_only flags to false
+warden: note: host capabilities measured for this process: btf=VERIFIED, cgroup_v2=VERIFIED, bpffs=VERIFIED, bpf_lsm=VERIFIED, perf_gate=UNAVAILABLE, process_capabilities=VERIFIED, bpf_syscall=UNKNOWN, hook:tcp_sendmsg=VERIFIED, hook:tcp_cleanup_rbuf=VERIFIED, hook:udp_sendmsg=VERIFIED, hook:udp_recvmsg=VERIFIED, hook:udpv6_sendmsg=VERIFIED, hook:udpv6_recvmsg=VERIFIED

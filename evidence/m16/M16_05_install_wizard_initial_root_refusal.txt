@@ -1,0 +1,5 @@
+warden-install: assessment: os=Ubuntu 26.04.1 LTS arch=x86_64 kernel=7.0.0-15-generic
+warden-install: assessment: BTF=VERIFIED cgroup_v2=VERIFIED bpf_lsm=VERIFIED perf_event_paranoid=4
+warden-install: assessment: cpus=2 mem_available_kib=2393736 euid=1000
+warden-install: profile: selected=balanced (recommended=balanced)
+warden-install: ERROR: installation requires root (euid=1000); preview is available without root

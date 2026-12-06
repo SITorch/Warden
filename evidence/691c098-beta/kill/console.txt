@@ -1,0 +1,46 @@
+commit=691c098
+base=/root/warden-kill-691c098-rvmkbH cgroup=/sys/fs/cgroup/warden-kill-wardenkill691c098rvmkbH started=2026-12-02T11:09:53-05:00
+kernel=6.12.107+deb13-amd64 lsm=lockdown,capability,landlock,yama,apparmor,bpf,ima,evm
+binary_sha=3d28a64795e8c5393f996ea4d3b7105835eceaadd71a41d2223a7b7fd93dedb3
+binary_version=warden 0.1.0 — eBPF object 1272024 bytes (fnv-1a 6610d0bf5a612d93)
+cgroup_isolation=PASS path=/sys/fs/cgroup/warden-kill-wardenkill691c098rvmkbH
+check_exit=0
+warden: config OK (mode=Enforce)
+warden: WARNING: [network_rules].app_egress_only and [listen_rules].app_listen_only judge only the app cgroup and `[app].cgroup_contains` is empty, so every CONNECT/LISTEN record is dropped after being read. Name the app cgroup, or set the flag to false to police the whole host.
+victim_pid=35467 victim_uid=65534 victim_exe=/root/warden-kill-691c098-rvmkbH/victim
+warden_pid=35473
+kill.ready=PASS
+  [2026-12-02T16:10:02.227Z WARN  warden] ENFORCE mode: kill_reverse_shell=false, kill_takedown_attacker=true, kill_privilege_escalation=false, kill_ransomware=false, require_anchored_identity=true (a kill whose target the event cannot anchor is WITHHELD)
+attacker_pid=35484
+/tmp/warden-kill-691c098.sh: line 208: 35484 Killed                  "$@" >> "$BASE/processes.log" 2>&1
+positive_victim_alive_after_signal=YES
+positive_attacker_killed=PASS
+positive_attacker_wait_status=137
+positive_victim_survived=PASS
+control_attacker_alive=PASS
+control_victim_alive=EXPECTED_NO (SIGTERM terminated it)
+=== enforcement evidence ===
+  2:[2026-12-02T16:10:02.227Z WARN  warden] ENFORCE mode: kill_reverse_shell=false, kill_takedown_attacker=true, kill_privilege_escalation=false, kill_ransomware=false, require_anchored_identity=true (a kill whose target the event cannot anchor is WITHHELD)
+  3:[2026-12-02T16:10:02.227Z INFO  warden] network policy: action=Allow, enforcement=DISABLED (0 deny rule(s)); traffic will NOT be blocked — findings only
+  334:[2026-12-02T16:10:02.566Z INFO  warden] network policy: action=Allow, enforcement=DISABLED (0 deny rule(s)); traffic will NOT be blocked — findings only
+  338:[2026-12-02T16:10:02.580Z WARN  warden] [app].cgroup_contains is empty — shell-in-app, egress, privilege-change, listener and file-burst findings cannot be attributed to the application and will NOT fire. Active detections are limited to deleted-exe executions, signal/ptrace at protected pids, module/BPF loads, watched mounts, and persistence creation. Set [app].cgroup_contains (e.g. ["app.service"]) to enable the app-scoped detectors.
+  343:[2026-12-02T16:10:03.859Z WARN  warden::respond] ENFORCED: SIGKILL via pidfd_send_signal [event_id=pending] critical endpoint:self_tamper action=killed pid=35484
+  344:[2026-12-02T16:10:03.859Z WARN  warden] [event_id=pending] critical endpoint:self_tamper action=killed pid=35484
+=== process states ===
+pid 35467 state=S
+pid 35484 state=GONE
+pid 35491 state=S
+=== summary ===
+check_exit=0
+victim_pid=35467
+attacker_pid=35484
+attacker_wait_status=137
+positive_victim_survived=YES
+warden_pid=35473
+RESULT kill-test DONE
+/tmp/warden-kill-691c098.sh: line 42: 35467 Killed                  "$@" >> "$BASE/processes.log" 2>&1
+=== restore ===
+restored_service_active=active
+restored_service_pid=35527
+=== leftover test processes ===
+PUBLISHED=/home/debian/warden-qual/enforcement/kill-691c098-warden-kill-691c098-rvmkbH

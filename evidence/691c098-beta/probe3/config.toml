@@ -1,0 +1,14 @@
+schema_version = 1
+mode = "observe"
+
+[protect]
+protect_self = false
+comms = []
+cgroup_contains = []
+
+[bridge]
+url = "http://127.0.0.1:9/api/v1/sentinel/host/"
+api_key = "probe-key"
+spool_path = "/root/warden-probe3-691c098-t4YrZD/spool.jsonl"
+spool_max_bytes = 8388608
+timeout_ms = 300

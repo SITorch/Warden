@@ -1,0 +1,529 @@
+[2026-12-02T09:41:27.000Z INFO  warden] warden starting: mode=Observe, protect_self=true, bridge=false, heartbeat=false
+[2026-12-02T09:41:27.000Z INFO  warden] network policy: action=Allow, enforcement=DISABLED (0 deny rule(s)); traffic will NOT be blocked — findings only
+[2026-12-02T09:41:27.035Z DEBUG aya::bpf] BPF Feature Detection: Features {
+        bpf_name: true,
+        bpf_probe_read_kernel: true,
+        bpf_perf_link: true,
+        bpf_global_data: true,
+        bpf_cookie: true,
+        cpumap_prog_id: true,
+        devmap_prog_id: true,
+        prog_info_map_ids: true,
+        prog_info_gpl_compatible: true,
+        btf: Some(
+            BtfFeatures {
+                btf_func: true,
+                btf_func_global: true,
+                btf_datasec: true,
+                btf_float: true,
+                btf_decl_tag: true,
+                btf_type_tag: true,
+                btf_enum64: true,
+            },
+        ),
+    }
+[2026-12-02T09:41:27.035Z DEBUG aya_obj::btf::btf] [DATASEC] .maps: fixup size to 368
+[2026-12-02T09:41:27.035Z DEBUG aya_obj::btf::btf] [DATASEC] .maps: VAR events: fixup offset 0
+[2026-12-02T09:41:27.035Z DEBUG aya_obj::btf::btf] [DATASEC] .maps: VAR ringbuf_drops: fixup offset 16
+[2026-12-02T09:41:27.035Z DEBUG aya_obj::btf::btf] [DATASEC] .maps: VAR ringbuf_events: fixup offset 48
+[2026-12-02T09:41:27.035Z DEBUG aya_obj::btf::btf] [DATASEC] .maps: VAR protected_pids: fixup offset 80
+[2026-12-02T09:41:27.035Z DEBUG aya_obj::btf::btf] [DATASEC] .maps: VAR runtime_cfg: fixup offset 112
+[2026-12-02T09:41:27.035Z DEBUG aya_obj::btf::btf] [DATASEC] .maps: VAR guarded_inodes: fixup offset 144
+[2026-12-02T09:41:27.035Z DEBUG aya_obj::btf::btf] [DATASEC] .maps: VAR connect_pending: fixup offset 176
+[2026-12-02T09:41:27.035Z DEBUG aya_obj::btf::btf] [DATASEC] .maps: VAR accept_pending: fixup offset 208
+[2026-12-02T09:41:27.035Z DEBUG aya_obj::btf::btf] [DATASEC] .maps: VAR net_volume: fixup offset 240
+[2026-12-02T09:41:27.035Z DEBUG aya_obj::btf::btf] [DATASEC] .maps: VAR net_volume_stats: fixup offset 272
+[2026-12-02T09:41:27.035Z DEBUG aya_obj::btf::btf] [DATASEC] .maps: VAR egress_policy: fixup offset 304
+[2026-12-02T09:41:27.035Z DEBUG aya_obj::btf::btf] [DATASEC] .maps: VAR egress_stats: fixup offset 336
+[2026-12-02T09:41:27.035Z DEBUG aya_obj::btf::btf] [DATASEC] license: fixup size to 4
+[2026-12-02T09:41:27.035Z DEBUG aya_obj::btf::btf] [DATASEC] license: VAR LICENSE: fixup offset 0
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(49), kind BtfMaps at insn 24 in section 3
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(48), kind BtfMaps at insn 13 in section 3
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(47), kind BtfMaps at insn 5 in section 3
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(50), kind BtfMaps at insn 179 in section 3
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(49), kind BtfMaps at insn 62 in section 5
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(52), kind BtfMaps at insn 14 in section 5
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(48), kind BtfMaps at insn 51 in section 5
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(50), kind BtfMaps at insn 177 in section 5
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(50), kind BtfMaps at insn 119 in section 7
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(52), kind BtfMaps at insn 12 in section 7
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(48), kind BtfMaps at insn 17 in section 7
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(49), kind BtfMaps at insn 28 in section 7
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(49), kind BtfMaps at insn 37 in section 9
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(47), kind BtfMaps at insn 6 in section 9
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(48), kind BtfMaps at insn 26 in section 9
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(50), kind BtfMaps at insn 211 in section 9
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(47), kind BtfMaps at insn 6 in section 11
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(56), kind BtfMaps at insn 99 in section 11
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(56), kind BtfMaps at insn 24 in section 13
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(56), kind BtfMaps at insn 5 in section 13
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(48), kind BtfMaps at insn 81 in section 13
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(47), kind BtfMaps at insn 31 in section 13
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(50), kind BtfMaps at insn 201 in section 13
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(49), kind BtfMaps at insn 92 in section 13
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(59), kind BtfMaps at insn 37 in section 15
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(47), kind BtfMaps at insn 6 in section 15
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(48), kind BtfMaps at insn 97 in section 17
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(59), kind BtfMaps at insn 14 in section 17
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(50), kind BtfMaps at insn 228 in section 17
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(47), kind BtfMaps at insn 21 in section 17
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(59), kind BtfMaps at insn 5 in section 17
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(49), kind BtfMaps at insn 108 in section 17
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(47), kind BtfMaps at insn 17 in section 19
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(63), kind BtfMaps at insn 43 in section 19
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(62), kind BtfMaps at insn 76 in section 19
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(63), kind BtfMaps at insn 28 in section 19
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(63), kind BtfMaps at insn 48 in section 19
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(62), kind BtfMaps at insn 57 in section 19
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(62), kind BtfMaps at insn 5 in section 19
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(63), kind BtfMaps at insn 48 in section 21
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(62), kind BtfMaps at insn 5 in section 21
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(63), kind BtfMaps at insn 28 in section 21
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(62), kind BtfMaps at insn 76 in section 21
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(47), kind BtfMaps at insn 17 in section 21
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(63), kind BtfMaps at insn 43 in section 21
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(62), kind BtfMaps at insn 57 in section 21
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(63), kind BtfMaps at insn 43 in section 23
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(63), kind BtfMaps at insn 28 in section 23
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(63), kind BtfMaps at insn 48 in section 23
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(62), kind BtfMaps at insn 57 in section 23
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(62), kind BtfMaps at insn 76 in section 23
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(47), kind BtfMaps at insn 17 in section 23
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(62), kind BtfMaps at insn 5 in section 23
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(62), kind BtfMaps at insn 80 in section 25
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(63), kind BtfMaps at insn 33 in section 25
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(62), kind BtfMaps at insn 6 in section 25
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(47), kind BtfMaps at insn 22 in section 25
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(63), kind BtfMaps at insn 48 in section 25
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(62), kind BtfMaps at insn 62 in section 25
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(63), kind BtfMaps at insn 53 in section 25
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(63), kind BtfMaps at insn 28 in section 27
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(63), kind BtfMaps at insn 48 in section 27
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(62), kind BtfMaps at insn 76 in section 27
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(62), kind BtfMaps at insn 5 in section 27
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(47), kind BtfMaps at insn 17 in section 27
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(62), kind BtfMaps at insn 57 in section 27
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(63), kind BtfMaps at insn 43 in section 27
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(63), kind BtfMaps at insn 53 in section 29
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(62), kind BtfMaps at insn 62 in section 29
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(47), kind BtfMaps at insn 22 in section 29
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(62), kind BtfMaps at insn 80 in section 29
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(63), kind BtfMaps at insn 33 in section 29
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(62), kind BtfMaps at insn 6 in section 29
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(63), kind BtfMaps at insn 48 in section 29
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(48), kind BtfMaps at insn 62 in section 31
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(49), kind BtfMaps at insn 73 in section 31
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(50), kind BtfMaps at insn 168 in section 31
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(48), kind BtfMaps at insn 13 in section 33
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(50), kind BtfMaps at insn 121 in section 33
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(47), kind BtfMaps at insn 5 in section 33
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(49), kind BtfMaps at insn 24 in section 33
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(49), kind BtfMaps at insn 24 in section 35
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(50), kind BtfMaps at insn 166 in section 35
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(47), kind BtfMaps at insn 6 in section 35
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(48), kind BtfMaps at insn 14 in section 35
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(49), kind BtfMaps at insn 24 in section 37
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(50), kind BtfMaps at insn 168 in section 37
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(48), kind BtfMaps at insn 13 in section 37
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(47), kind BtfMaps at insn 5 in section 37
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(49), kind BtfMaps at insn 24 in section 39
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(47), kind BtfMaps at insn 5 in section 39
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(48), kind BtfMaps at insn 13 in section 39
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(50), kind BtfMaps at insn 189 in section 39
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(48), kind BtfMaps at insn 42 in section 41
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(47), kind BtfMaps at insn 5 in section 41
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(50), kind BtfMaps at insn 176 in section 41
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(49), kind BtfMaps at insn 53 in section 41
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(50), kind BtfMaps at insn 187 in section 43
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(47), kind BtfMaps at insn 6 in section 43
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(48), kind BtfMaps at insn 20 in section 43
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(49), kind BtfMaps at insn 31 in section 43
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(49), kind BtfMaps at insn 25 in section 45
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(47), kind BtfMaps at insn 6 in section 45
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(50), kind BtfMaps at insn 121 in section 45
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(48), kind BtfMaps at insn 14 in section 45
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(47), kind BtfMaps at insn 91 in section 47
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(49), kind BtfMaps at insn 212 in section 47
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(50), kind BtfMaps at insn 198 in section 47
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(48), kind BtfMaps at insn 100 in section 47
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(78), kind BtfMaps at insn 54 in section 47
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(47), kind BtfMaps at insn 73 in section 47
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(47), kind BtfMaps at insn 93 in section 49
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(50), kind BtfMaps at insn 200 in section 49
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(78), kind BtfMaps at insn 56 in section 49
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(49), kind BtfMaps at insn 214 in section 49
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(48), kind BtfMaps at insn 102 in section 49
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(47), kind BtfMaps at insn 75 in section 49
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(48), kind BtfMaps at insn 86 in section 51
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(47), kind BtfMaps at insn 58 in section 51
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(47), kind BtfMaps at insn 78 in section 51
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(50), kind BtfMaps at insn 184 in section 51
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(78), kind BtfMaps at insn 38 in section 51
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(49), kind BtfMaps at insn 198 in section 51
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(78), kind BtfMaps at insn 42 in section 53
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(47), kind BtfMaps at insn 82 in section 53
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(78), kind BtfMaps at insn 248 in section 53
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(47), kind BtfMaps at insn 62 in section 53
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(49), kind BtfMaps at insn 410 in section 53
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(50), kind BtfMaps at insn 189 in section 53
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(48), kind BtfMaps at insn 91 in section 53
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(47), kind BtfMaps at insn 288 in section 53
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(48), kind BtfMaps at insn 296 in section 53
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(49), kind BtfMaps at insn 203 in section 53
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(47), kind BtfMaps at insn 268 in section 53
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(50), kind BtfMaps at insn 394 in section 53
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(50), kind BtfMaps at insn 184 in section 55
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(47), kind BtfMaps at insn 58 in section 55
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(78), kind BtfMaps at insn 38 in section 55
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(47), kind BtfMaps at insn 78 in section 55
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(49), kind BtfMaps at insn 198 in section 55
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(48), kind BtfMaps at insn 86 in section 55
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(47), kind BtfMaps at insn 72 in section 57
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(50), kind BtfMaps at insn 197 in section 57
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(48), kind BtfMaps at insn 99 in section 57
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(49), kind BtfMaps at insn 211 in section 57
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(78), kind BtfMaps at insn 48 in section 57
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(47), kind BtfMaps at insn 90 in section 57
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(85), kind BtfMaps at insn 18 in section 59
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(85), kind BtfMaps at insn 29 in section 59
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(86), kind BtfMaps at insn 41 in section 59
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(86), kind BtfMaps at insn 63 in section 59
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(86), kind BtfMaps at insn 72 in section 59
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(47), kind BtfMaps at insn 53 in section 59
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(86), kind BtfMaps at insn 111 in section 61
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(85), kind BtfMaps at insn 35 in section 61
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(86), kind BtfMaps at insn 130 in section 61
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(85), kind BtfMaps at insn 24 in section 61
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(47), kind BtfMaps at insn 120 in section 61
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(85), kind BtfMaps at insn 69 in section 61
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(85), kind BtfMaps at insn 80 in section 61
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(47), kind BtfMaps at insn 101 in section 61
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(86), kind BtfMaps at insn 139 in section 61
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(86), kind BtfMaps at insn 148 in section 61
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(86), kind BtfMaps at insn 92 in section 61
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(86), kind BtfMaps at insn 47 in section 61
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(85), kind BtfMaps at insn 18 in section 63
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(86), kind BtfMaps at insn 41 in section 63
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(86), kind BtfMaps at insn 63 in section 63
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(85), kind BtfMaps at insn 29 in section 63
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(47), kind BtfMaps at insn 53 in section 63
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(86), kind BtfMaps at insn 72 in section 63
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(85), kind BtfMaps at insn 24 in section 65
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(85), kind BtfMaps at insn 69 in section 65
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(86), kind BtfMaps at insn 111 in section 65
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(47), kind BtfMaps at insn 120 in section 65
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(86), kind BtfMaps at insn 92 in section 65
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(86), kind BtfMaps at insn 139 in section 65
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(86), kind BtfMaps at insn 130 in section 65
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(85), kind BtfMaps at insn 35 in section 65
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(85), kind BtfMaps at insn 80 in section 65
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(47), kind BtfMaps at insn 101 in section 65
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(86), kind BtfMaps at insn 47 in section 65
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(86), kind BtfMaps at insn 148 in section 65
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(50), kind BtfMaps at insn 132 in section 67
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(49), kind BtfMaps at insn 39 in section 67
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(48), kind BtfMaps at insn 28 in section 67
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(47), kind BtfMaps at insn 5 in section 67
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(49), kind BtfMaps at insn 30 in section 69
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(50), kind BtfMaps at insn 116 in section 69
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(47), kind BtfMaps at insn 4 in section 69
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(48), kind BtfMaps at insn 19 in section 69
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(50), kind BtfMaps at insn 166 in section 71
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(47), kind BtfMaps at insn 6 in section 71
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(48), kind BtfMaps at insn 34 in section 71
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating map by symbol index Some(49), kind BtfMaps at insn 45 in section 71
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating program `warden_egress_sendmsg4` function `warden_egress_sendmsg4` size 80
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] finished relocating program `warden_egress_sendmsg4` function `warden_egress_sendmsg4`
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating program `warden_on_accept_start` function `warden_on_accept_start` size 43
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] finished relocating program `warden_on_accept_start` function `warden_on_accept_start`
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating program `warden_vol_udp6_in` function `warden_vol_udp6_in` size 87
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] finished relocating program `warden_vol_udp6_in` function `warden_vol_udp6_in`
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating program `warden_on_ptrace` function `warden_on_ptrace` size 130
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] finished relocating program `warden_on_ptrace` function `warden_on_ptrace`
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating program `warden_on_fork` function `warden_on_fork` size 143
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] finished relocating program `warden_on_fork` function `warden_on_fork`
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating program `warden_guard_file_permission` function `warden_guard_file_permission` size 221
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] finished relocating program `warden_guard_file_permission` function `warden_guard_file_permission`
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating program `warden_vol_udp_out` function `warden_vol_udp_out` size 83
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] finished relocating program `warden_vol_udp_out` function `warden_vol_udp_out`
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating program `warden_on_connect_start` function `warden_on_connect_start` size 105
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] finished relocating program `warden_on_connect_start` function `warden_on_connect_start`
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating program `warden_on_exit` function `warden_on_exit` size 127
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] finished relocating program `warden_on_exit` function `warden_on_exit`
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating program `warden_on_module_load` function `warden_on_module_load` size 132
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] finished relocating program `warden_on_module_load` function `warden_on_module_load`
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating program `warden_on_inode_unlink` function `warden_on_inode_unlink` size 179
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] finished relocating program `warden_on_inode_unlink` function `warden_on_inode_unlink`
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating program `warden_guard_inode_unlink` function `warden_guard_inode_unlink` size 208
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] finished relocating program `warden_guard_inode_unlink` function `warden_guard_inode_unlink`
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating program `warden_guard_mmap_file` function `warden_guard_mmap_file` size 224
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] finished relocating program `warden_guard_mmap_file` function `warden_guard_mmap_file`
+[2026-12-02T09:41:27.242Z DEBUG aya_obj::relocation] relocating program `warden_on_inode_create` function `warden_on_inode_create` size 200
+[2026-12-02T09:41:27.243Z DEBUG aya_obj::relocation] finished relocating program `warden_on_inode_create` function `warden_on_inode_create`
+[2026-12-02T09:41:27.243Z DEBUG aya_obj::relocation] relocating program `warden_on_connect` function `warden_on_connect` size 222
+[2026-12-02T09:41:27.243Z DEBUG aya_obj::relocation] finished relocating program `warden_on_connect` function `warden_on_connect`
+[2026-12-02T09:41:27.243Z DEBUG aya_obj::relocation] relocating program `warden_on_bpf` function `warden_on_bpf` size 198
+[2026-12-02T09:41:27.243Z DEBUG aya_obj::relocation] finished relocating program `warden_on_bpf` function `warden_on_bpf`
+[2026-12-02T09:41:27.243Z DEBUG aya_obj::relocation] relocating program `warden_on_connect_result` function `warden_on_connect_result` size 218
+[2026-12-02T09:41:27.243Z DEBUG aya_obj::relocation] finished relocating program `warden_on_connect_result` function `warden_on_connect_result`
+[2026-12-02T09:41:27.243Z DEBUG aya_obj::relocation] relocating program `warden_on_flow` function `warden_on_flow` size 239
+[2026-12-02T09:41:27.243Z DEBUG aya_obj::relocation] finished relocating program `warden_on_flow` function `warden_on_flow`
+[2026-12-02T09:41:27.243Z DEBUG aya_obj::relocation] relocating program `warden_egress_connect4` function `warden_egress_connect4` size 80
+[2026-12-02T09:41:27.243Z DEBUG aya_obj::relocation] finished relocating program `warden_egress_connect4` function `warden_egress_connect4`
+[2026-12-02T09:41:27.243Z DEBUG aya_obj::relocation] relocating program `warden_guard_inode_rename` function `warden_guard_inode_rename` size 420
+[2026-12-02T09:41:27.243Z DEBUG aya_obj::relocation] finished relocating program `warden_guard_inode_rename` function `warden_guard_inode_rename`
+[2026-12-02T09:41:27.243Z DEBUG aya_obj::relocation] relocating program `warden_on_sb_mount` function `warden_on_sb_mount` size 132
+[2026-12-02T09:41:27.243Z DEBUG aya_obj::relocation] finished relocating program `warden_on_sb_mount` function `warden_on_sb_mount`
+[2026-12-02T09:41:27.243Z DEBUG aya_obj::relocation] relocating program `warden_vol_udp_in` function `warden_vol_udp_in` size 87
+[2026-12-02T09:41:27.243Z DEBUG aya_obj::relocation] finished relocating program `warden_vol_udp_in` function `warden_vol_udp_in`
+[2026-12-02T09:41:27.243Z DEBUG aya_obj::relocation] relocating program `warden_on_task_kill` function `warden_on_task_kill` size 188
+[2026-12-02T09:41:27.243Z DEBUG aya_obj::relocation] finished relocating program `warden_on_task_kill` function `warden_on_task_kill`
+[2026-12-02T09:41:27.243Z DEBUG aya_obj::relocation] relocating program `warden_vol_tcp_in` function `warden_vol_tcp_in` size 83
+[2026-12-02T09:41:27.243Z DEBUG aya_obj::relocation] finished relocating program `warden_vol_tcp_in` function `warden_vol_tcp_in`
+[2026-12-02T09:41:27.243Z DEBUG aya_obj::relocation] relocating program `warden_egress_sendmsg6` function `warden_egress_sendmsg6` size 156
+[2026-12-02T09:41:27.243Z DEBUG aya_obj::relocation] finished relocating program `warden_egress_sendmsg6` function `warden_egress_sendmsg6`
+[2026-12-02T09:41:27.243Z DEBUG aya_obj::relocation] relocating program `warden_on_mprotect` function `warden_on_mprotect` size 177
+[2026-12-02T09:41:27.243Z DEBUG aya_obj::relocation] finished relocating program `warden_on_mprotect` function `warden_on_mprotect`
+[2026-12-02T09:41:27.243Z DEBUG aya_obj::relocation] relocating program `warden_on_commit_creds` function `warden_on_commit_creds` size 179
+[2026-12-02T09:41:27.243Z DEBUG aya_obj::relocation] finished relocating program `warden_on_commit_creds` function `warden_on_commit_creds`
+[2026-12-02T09:41:27.243Z DEBUG aya_obj::relocation] relocating program `warden_vol_udp6_out` function `warden_vol_udp6_out` size 83
+[2026-12-02T09:41:27.243Z DEBUG aya_obj::relocation] finished relocating program `warden_vol_udp6_out` function `warden_vol_udp6_out`
+[2026-12-02T09:41:27.243Z DEBUG aya_obj::relocation] relocating program `warden_egress_connect6` function `warden_egress_connect6` size 156
+[2026-12-02T09:41:27.243Z DEBUG aya_obj::relocation] finished relocating program `warden_egress_connect6` function `warden_egress_connect6`
+[2026-12-02T09:41:27.243Z DEBUG aya_obj::relocation] relocating program `warden_vol_tcp_out` function `warden_vol_tcp_out` size 83
+[2026-12-02T09:41:27.243Z DEBUG aya_obj::relocation] finished relocating program `warden_vol_tcp_out` function `warden_vol_tcp_out`
+[2026-12-02T09:41:27.243Z DEBUG aya_obj::relocation] relocating program `warden_guard_file_open` function `warden_guard_file_open` size 222
+[2026-12-02T09:41:27.243Z DEBUG aya_obj::relocation] finished relocating program `warden_guard_file_open` function `warden_guard_file_open`
+[2026-12-02T09:41:27.243Z DEBUG aya_obj::relocation] relocating program `warden_on_listen` function `warden_on_listen` size 187
+[2026-12-02T09:41:27.243Z DEBUG aya_obj::relocation] finished relocating program `warden_on_listen` function `warden_on_listen`
+[2026-12-02T09:41:27.243Z DEBUG aya_obj::relocation] relocating program `warden_guard_inode_setattr` function `warden_guard_inode_setattr` size 208
+[2026-12-02T09:41:27.243Z DEBUG aya_obj::relocation] finished relocating program `warden_guard_inode_setattr` function `warden_guard_inode_setattr`
+[2026-12-02T09:41:27.243Z DEBUG aya_obj::relocation] relocating program `warden_on_exec` function `warden_on_exec` size 190
+[2026-12-02T09:41:27.243Z DEBUG aya_obj::relocation] finished relocating program `warden_on_exec` function `warden_on_exec`
+[2026-12-02T09:41:27.243Z DEBUG aya_obj::relocation] relocating program `warden_on_inode_rename` function `warden_on_inode_rename` size 177
+[2026-12-02T09:41:27.243Z DEBUG aya_obj::relocation] finished relocating program `warden_on_inode_rename` function `warden_on_inode_rename`
+[2026-12-02T09:41:27.334Z INFO  warden::loader] net_volume: BTF ABI preflight matched all six fexit prototypes on this kernel
+[2026-12-02T09:41:27.533Z WARN  warden::loader] credential_detection: LSM check entry (security_task_fix_setuid/warden_on_fix_setuid_entry) is unavailable: program missing from embedded object. Set*id attempt coverage is DEGRADED; verified commit_creds state remains available.
+[2026-12-02T09:41:27.533Z WARN  warden::loader] credential_detection: LSM check result (security_task_fix_setuid/warden_on_fix_setuid_result) is unavailable: program missing from embedded object. Set*id attempt coverage is DEGRADED; verified commit_creds state remains available.
+[2026-12-02T09:41:27.533Z WARN  warden::loader] credential_detection: LSM check entry (security_task_fix_setgid/warden_on_fix_setgid_entry) is unavailable: program missing from embedded object. Set*id attempt coverage is DEGRADED; verified commit_creds state remains available.
+[2026-12-02T09:41:27.533Z WARN  warden::loader] credential_detection: LSM check result (security_task_fix_setgid/warden_on_fix_setgid_result) is unavailable: program missing from embedded object. Set*id attempt coverage is DEGRADED; verified commit_creds state remains available.
+[2026-12-02T09:41:27.533Z WARN  warden::loader] credential_detection: LSM check entry (security_task_fix_setgroups/warden_on_fix_setgroups_entry) is unavailable: program missing from embedded object. Set*id attempt coverage is DEGRADED; verified commit_creds state remains available.
+[2026-12-02T09:41:27.533Z WARN  warden::loader] credential_detection: LSM check result (security_task_fix_setgroups/warden_on_fix_setgroups_result) is unavailable: program missing from embedded object. Set*id attempt coverage is DEGRADED; verified commit_creds state remains available.
+[2026-12-02T09:41:27.609Z INFO  warden] events ring buffer: 256 KiB
+[2026-12-02T09:41:27.609Z INFO  warden] eBPF sensors attached (exec, task_kill, ptrace, connect, connect_result, accept_flow, commit_creds, module_load, inode_rename, inode_unlink, inode_create, socket_listen, bpf, sb_mount)
+[2026-12-02T09:41:27.609Z INFO  warden] BPF-LSM enforcing programs attached (file_open, file_permission, mmap_file, inode_unlink, inode_rename, inode_setattr)
+[2026-12-02T09:41:27.609Z DEBUG warden] lsm hook warden_guard_file_open: ATTACHED
+[2026-12-02T09:41:27.609Z DEBUG warden] lsm hook warden_guard_mmap_file: ATTACHED
+[2026-12-02T09:41:27.609Z DEBUG warden] lsm hook warden_guard_inode_unlink: ATTACHED
+[2026-12-02T09:41:27.609Z DEBUG warden] lsm hook warden_guard_inode_rename: ATTACHED
+[2026-12-02T09:41:27.609Z DEBUG warden] lsm hook warden_guard_inode_setattr: ATTACHED
+[2026-12-02T09:41:27.609Z DEBUG warden] lsm hook warden_guard_file_permission: ATTACHED
+[2026-12-02T09:41:27.609Z DEBUG warden] network probe connect_start: ATTACHED
+[2026-12-02T09:41:27.609Z DEBUG warden] network probe connect_result: ATTACHED
+[2026-12-02T09:41:27.609Z DEBUG warden] network probe accept_start: ATTACHED
+[2026-12-02T09:41:27.609Z DEBUG warden] network probe accept_flow: ATTACHED
+[2026-12-02T09:41:27.609Z WARN  warden] credential_detection: set*id attempt coverage DEGRADED (0/6 probes attached): security_task_fix_setuid/SetuidEntry (program missing from embedded object), security_task_fix_setuid/SetuidResult (program missing from embedded object), security_task_fix_setgid/SetgidEntry (program missing from embedded object), security_task_fix_setgid/SetgidResult (program missing from embedded object), security_task_fix_setgroups/SetgroupsEntry (program missing from embedded object), security_task_fix_setgroups/SetgroupsResult (program missing from embedded object). Verified commit_creds state remains available; no_new_privs is not observable from the available BTF and is never claimed.
+[2026-12-02T09:41:27.609Z INFO  warden] egress: installed 3 exact deny rule(s)
+[2026-12-02T09:41:27.609Z INFO  warden] egress enforcement: SHADOW, hooks 4/4 attached (cgroup/connect4, cgroup/connect6, cgroup/sendmsg4, cgroup/sendmsg6), policy generation 1 (3 rule(s), ready=true)
+[2026-12-02T09:41:27.609Z INFO  warden] network policy: action=Observe, enforcement=OBSERVE (3 deny rule(s)); traffic will NOT be blocked — findings only
+[2026-12-02T09:41:27.609Z DEBUG warden] egress policy generation at startup: 1
+[2026-12-02T09:41:27.609Z INFO  warden] enforce: guarding 0 inode(s); arm=false (SHADOW — would-denies logged, allowed through); observing 0 sensitive inode(s) metadata-only (no denial)
+[2026-12-02T09:41:27.609Z INFO  warden] protecting 1 immune pid(s), 0 tripwire-only pid(s) (1 pushed to kernel)
+[2026-12-02T09:41:27.609Z WARN  warden] [app].cgroup_contains is empty — shell-in-app, egress, privilege-change, listener and file-burst findings cannot be attributed to the application and will NOT fire. Active detections are limited to deleted-exe executions, signal/ptrace at protected pids, module/BPF loads, watched mounts, and persistence creation. Set [app].cgroup_contains (e.g. ["app.service"]) to enable the app-scoped detectors.
+[2026-12-02T09:41:27.728Z INFO  warden] process_identity: bootstrapped 212 pre-existing process(es) from /proc
+[2026-12-02T09:41:27.997Z INFO  warden] warden: network volume (N-05): OFF — no byte or operation totals are kept, so how much any cgroup moved is unanswerable while this is off; the events ring is the only network evidence and it is lossy (set [net_volume].enabled = true; it then samples every 60s and reports the 8 cgroup(s) per tick that move at least 65536 bytes)
+[2026-12-02T09:41:27.997Z INFO  warden] entering event loop
+[2026-12-02T09:41:28.294Z WARN  warden] [event_id=pending] info endpoint:network_intel action=observed pid=0
+[2026-12-02T09:41:28.294Z DEBUG warden] inbound flow: pid 15380 (python3) accepted 10.99.0.1:43320 on port 4444/tcp via 4026532591 (NOT enumerable from /proc/net here)
+[2026-12-02T09:41:29.729Z WARN  warden] [event_id=pending] high endpoint:process_creation action=observed pid=1105
+[2026-12-02T09:41:38.339Z DEBUG warden] ringbuf: clean — 25 received, 0 dropped in the last 10s (0 dropped since start; 25 record(s) submitted by the kernel since start); 0 of 1 dial(s) had a terminal verdict)
+[2026-12-02T09:41:38.339Z DEBUG warden] visibility: 0 tamper-shaped kernel event(s) observed, 0 finding(s) emitted; an exemption is a verdict, never an erased observation
+[2026-12-02T09:41:38.340Z WARN  warden] bpf inventory: programs MATCHED (35 expected, 35 observed, 0 missing, 0 unexpected); links MATCHED (35 expected, 35 observed, 0 missing, 0 unexpected, 0 reassigned, 0 inconsistent ids); maps DRIFT (1 missing, 0 unexpected, 0 shape mismatches, 0 inconsistent ids); map identity DRIFT (1 drift); ownership fd-attributed; read-only, no automatic repair
+[2026-12-02T09:41:38.340Z DEBUG warden::telemetry] telemetry claim is degraded: pipeline_counters
+[2026-12-02T09:41:38.340Z DEBUG warden::telemetry] telemetry claim is unsupported: full_host_egress_enforcement
+[2026-12-02T09:41:38.340Z DEBUG warden::telemetry] telemetry claim is unsupported: dns_payload
+[2026-12-02T09:41:38.340Z DEBUG warden::telemetry] telemetry claim is unsupported: full_linux_persistence_coverage
+[2026-12-02T09:41:38.340Z DEBUG warden::telemetry] telemetry claim is unsupported: no_new_privs_observation
+[2026-12-02T09:41:38.340Z DEBUG warden::telemetry] telemetry claim is unsupported: setid_probe_coverage
+[2026-12-02T09:41:38.340Z DEBUG warden::telemetry] telemetry claim is unsupported: standalone_mode_change_observation
+[2026-12-02T09:41:38.340Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_dns_query_names
+[2026-12-02T09:41:38.340Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_tls_sni_and_certificates
+[2026-12-02T09:41:38.340Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_application_payloads
+[2026-12-02T09:41:38.340Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_encrypted_content
+[2026-12-02T09:41:38.340Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_per_flow_byte_counts
+[2026-12-02T09:41:38.340Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_full_linux_socket_coverage
+[2026-12-02T09:41:38.340Z DEBUG warden::telemetry] telemetry claim is degraded: bpf_map_inventory
+[2026-12-02T09:41:38.340Z DEBUG warden::telemetry] telemetry claim is degraded: bpf_map_identity
+[2026-12-02T09:41:38.340Z DEBUG warden::telemetry] telemetry claim is degraded: pipeline_counters
+[2026-12-02T09:41:38.340Z DEBUG warden::telemetry] telemetry claim is unsupported: full_host_egress_enforcement
+[2026-12-02T09:41:38.340Z DEBUG warden::telemetry] telemetry claim is unsupported: dns_payload
+[2026-12-02T09:41:38.340Z DEBUG warden::telemetry] telemetry claim is unsupported: full_linux_persistence_coverage
+[2026-12-02T09:41:38.340Z DEBUG warden::telemetry] telemetry claim is unsupported: no_new_privs_observation
+[2026-12-02T09:41:38.340Z DEBUG warden::telemetry] telemetry claim is unsupported: setid_probe_coverage
+[2026-12-02T09:41:38.340Z DEBUG warden::telemetry] telemetry claim is unsupported: standalone_mode_change_observation
+[2026-12-02T09:41:38.340Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_dns_query_names
+[2026-12-02T09:41:38.340Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_tls_sni_and_certificates
+[2026-12-02T09:41:38.340Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_application_payloads
+[2026-12-02T09:41:38.340Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_encrypted_content
+[2026-12-02T09:41:38.340Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_per_flow_byte_counts
+[2026-12-02T09:41:38.340Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_full_linux_socket_coverage
+[2026-12-02T09:41:38.340Z DEBUG warden::telemetry] telemetry claim is degraded: bpf_map_inventory
+[2026-12-02T09:41:38.340Z DEBUG warden::telemetry] telemetry claim is degraded: bpf_map_identity
+[2026-12-02T09:41:38.340Z DEBUG warden] warden telemetry state: DEGRADED (op=DEGRADED, coverage=PARTIALLY_UNSUPPORTED, confidence=UNSUPPORTED, maintenance=INACTIVE)
+[2026-12-02T09:41:38.340Z DEBUG warden] egress: allow_hit=0 shadow_deny=1 armed_denied=0 map_full=0 (SHADOW would-deny hit(s) — traffic was allowed through)
+[2026-12-02T09:41:40.098Z INFO  warden] SIGHUP: egress reload B enabled→enabled: applied from kernel-verified writes; egress enforcement: ARMED, hooks 4/4 attached (cgroup/connect4, cgroup/connect6, cgroup/sendmsg4, cgroup/sendmsg6), policy generation 2 (3 rule(s), ready=true)
+[2026-12-02T09:41:40.098Z INFO  warden] SIGHUP: guarding 0 inode(s); arm=false; observing 0 sensitive inode(s) metadata-only (no denial)
+[2026-12-02T09:41:40.445Z WARN  warden] [app].cgroup_contains is empty — shell-in-app, egress, privilege-change, listener and file-burst findings cannot be attributed to the application and will NOT fire. Active detections are limited to deleted-exe executions, signal/ptrace at protected pids, module/BPF loads, watched mounts, and persistence creation. Set [app].cgroup_contains (e.g. ["app.service"]) to enable the app-scoped detectors.
+[2026-12-02T09:41:40.445Z INFO  warden] SIGHUP: applied mode=Observe, protect (1 pid(s)), enforce (arm=false, 0 guarded inode(s)), runtime (enrich cache = 100 ms), net_volume (kernel gate = false, interval = 60 s)
+[2026-12-02T09:41:48.778Z DEBUG warden] ringbuf: clean — 59 received, 0 dropped in the last 10s (0 dropped since start; 84 record(s) submitted by the kernel since start); 0 of 1 dial(s) had a terminal verdict)
+[2026-12-02T09:41:48.778Z DEBUG warden] visibility: 0 tamper-shaped kernel event(s) observed, 0 finding(s) emitted; an exemption is a verdict, never an erased observation
+[2026-12-02T09:41:48.779Z WARN  warden] bpf inventory: programs MATCHED (35 expected, 35 observed, 0 missing, 0 unexpected); links MATCHED (35 expected, 35 observed, 0 missing, 0 unexpected, 0 reassigned, 0 inconsistent ids); maps DRIFT (1 missing, 0 unexpected, 0 shape mismatches, 0 inconsistent ids); map identity DRIFT (1 drift); ownership fd-attributed; read-only, no automatic repair
+[2026-12-02T09:41:48.779Z DEBUG warden::telemetry] telemetry claim is unsupported: full_host_egress_enforcement
+[2026-12-02T09:41:48.779Z DEBUG warden::telemetry] telemetry claim is unsupported: dns_payload
+[2026-12-02T09:41:48.779Z DEBUG warden::telemetry] telemetry claim is unsupported: full_linux_persistence_coverage
+[2026-12-02T09:41:48.779Z DEBUG warden::telemetry] telemetry claim is unsupported: no_new_privs_observation
+[2026-12-02T09:41:48.779Z DEBUG warden::telemetry] telemetry claim is unsupported: setid_probe_coverage
+[2026-12-02T09:41:48.779Z DEBUG warden::telemetry] telemetry claim is unsupported: standalone_mode_change_observation
+[2026-12-02T09:41:48.779Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_dns_query_names
+[2026-12-02T09:41:48.779Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_tls_sni_and_certificates
+[2026-12-02T09:41:48.779Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_application_payloads
+[2026-12-02T09:41:48.779Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_encrypted_content
+[2026-12-02T09:41:48.779Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_per_flow_byte_counts
+[2026-12-02T09:41:48.779Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_full_linux_socket_coverage
+[2026-12-02T09:41:48.779Z DEBUG warden::telemetry] telemetry claim is degraded: bpf_map_inventory
+[2026-12-02T09:41:48.779Z DEBUG warden::telemetry] telemetry claim is degraded: bpf_map_identity
+[2026-12-02T09:41:48.779Z DEBUG warden::telemetry] telemetry claim is unsupported: full_host_egress_enforcement
+[2026-12-02T09:41:48.779Z DEBUG warden::telemetry] telemetry claim is unsupported: dns_payload
+[2026-12-02T09:41:48.779Z DEBUG warden::telemetry] telemetry claim is unsupported: full_linux_persistence_coverage
+[2026-12-02T09:41:48.779Z DEBUG warden::telemetry] telemetry claim is unsupported: no_new_privs_observation
+[2026-12-02T09:41:48.779Z DEBUG warden::telemetry] telemetry claim is unsupported: setid_probe_coverage
+[2026-12-02T09:41:48.779Z DEBUG warden::telemetry] telemetry claim is unsupported: standalone_mode_change_observation
+[2026-12-02T09:41:48.779Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_dns_query_names
+[2026-12-02T09:41:48.779Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_tls_sni_and_certificates
+[2026-12-02T09:41:48.779Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_application_payloads
+[2026-12-02T09:41:48.779Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_encrypted_content
+[2026-12-02T09:41:48.779Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_per_flow_byte_counts
+[2026-12-02T09:41:48.779Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_full_linux_socket_coverage
+[2026-12-02T09:41:48.779Z DEBUG warden::telemetry] telemetry claim is degraded: bpf_map_inventory
+[2026-12-02T09:41:48.779Z DEBUG warden::telemetry] telemetry claim is degraded: bpf_map_identity
+[2026-12-02T09:41:48.779Z DEBUG warden] warden telemetry state: DEGRADED (op=DEGRADED, coverage=PARTIALLY_UNSUPPORTED, confidence=UNSUPPORTED, maintenance=INACTIVE)
+[2026-12-02T09:41:48.779Z DEBUG warden] egress: allow_hit=0 shadow_deny=1 armed_denied=0 map_full=0 (SHADOW would-deny hit(s) — traffic was allowed through)
+[2026-12-02T09:41:59.041Z DEBUG warden] ringbuf: clean — 61 received, 0 dropped in the last 10s (0 dropped since start; 145 record(s) submitted by the kernel since start); 0 of 1 dial(s) had a terminal verdict)
+[2026-12-02T09:41:59.041Z DEBUG warden] visibility: 0 tamper-shaped kernel event(s) observed, 0 finding(s) emitted; an exemption is a verdict, never an erased observation
+[2026-12-02T09:41:59.042Z WARN  warden] bpf inventory: programs MATCHED (35 expected, 35 observed, 0 missing, 0 unexpected); links MATCHED (35 expected, 35 observed, 0 missing, 0 unexpected, 0 reassigned, 0 inconsistent ids); maps DRIFT (1 missing, 0 unexpected, 0 shape mismatches, 0 inconsistent ids); map identity DRIFT (1 drift); ownership fd-attributed; read-only, no automatic repair
+[2026-12-02T09:41:59.042Z DEBUG warden::telemetry] telemetry claim is degraded: pipeline_counters
+[2026-12-02T09:41:59.042Z DEBUG warden::telemetry] telemetry claim is unsupported: full_host_egress_enforcement
+[2026-12-02T09:41:59.042Z DEBUG warden::telemetry] telemetry claim is unsupported: dns_payload
+[2026-12-02T09:41:59.042Z DEBUG warden::telemetry] telemetry claim is unsupported: full_linux_persistence_coverage
+[2026-12-02T09:41:59.042Z DEBUG warden::telemetry] telemetry claim is unsupported: no_new_privs_observation
+[2026-12-02T09:41:59.042Z DEBUG warden::telemetry] telemetry claim is unsupported: setid_probe_coverage
+[2026-12-02T09:41:59.042Z DEBUG warden::telemetry] telemetry claim is unsupported: standalone_mode_change_observation
+[2026-12-02T09:41:59.042Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_dns_query_names
+[2026-12-02T09:41:59.042Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_tls_sni_and_certificates
+[2026-12-02T09:41:59.042Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_application_payloads
+[2026-12-02T09:41:59.042Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_encrypted_content
+[2026-12-02T09:41:59.042Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_per_flow_byte_counts
+[2026-12-02T09:41:59.042Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_full_linux_socket_coverage
+[2026-12-02T09:41:59.042Z DEBUG warden::telemetry] telemetry claim is degraded: bpf_map_inventory
+[2026-12-02T09:41:59.042Z DEBUG warden::telemetry] telemetry claim is degraded: bpf_map_identity
+[2026-12-02T09:41:59.042Z DEBUG warden::telemetry] telemetry claim is degraded: pipeline_counters
+[2026-12-02T09:41:59.042Z DEBUG warden::telemetry] telemetry claim is unsupported: full_host_egress_enforcement
+[2026-12-02T09:41:59.042Z DEBUG warden::telemetry] telemetry claim is unsupported: dns_payload
+[2026-12-02T09:41:59.042Z DEBUG warden::telemetry] telemetry claim is unsupported: full_linux_persistence_coverage
+[2026-12-02T09:41:59.042Z DEBUG warden::telemetry] telemetry claim is unsupported: no_new_privs_observation
+[2026-12-02T09:41:59.042Z DEBUG warden::telemetry] telemetry claim is unsupported: setid_probe_coverage
+[2026-12-02T09:41:59.042Z DEBUG warden::telemetry] telemetry claim is unsupported: standalone_mode_change_observation
+[2026-12-02T09:41:59.042Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_dns_query_names
+[2026-12-02T09:41:59.042Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_tls_sni_and_certificates
+[2026-12-02T09:41:59.042Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_application_payloads
+[2026-12-02T09:41:59.042Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_encrypted_content
+[2026-12-02T09:41:59.042Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_per_flow_byte_counts
+[2026-12-02T09:41:59.042Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_full_linux_socket_coverage
+[2026-12-02T09:41:59.042Z DEBUG warden::telemetry] telemetry claim is degraded: bpf_map_inventory
+[2026-12-02T09:41:59.042Z DEBUG warden::telemetry] telemetry claim is degraded: bpf_map_identity
+[2026-12-02T09:41:59.042Z DEBUG warden] warden telemetry state: DEGRADED (op=DEGRADED, coverage=PARTIALLY_UNSUPPORTED, confidence=UNSUPPORTED, maintenance=INACTIVE)
+[2026-12-02T09:41:59.042Z DEBUG warden] egress: allow_hit=0 shadow_deny=1 armed_denied=0 map_full=0 (SHADOW would-deny hit(s) — traffic was allowed through)
+[2026-12-02T09:42:09.345Z DEBUG warden] ringbuf: clean — 60 received, 0 dropped in the last 10s (0 dropped since start; 205 record(s) submitted by the kernel since start); 0 of 1 dial(s) had a terminal verdict)
+[2026-12-02T09:42:09.345Z DEBUG warden] visibility: 0 tamper-shaped kernel event(s) observed, 0 finding(s) emitted; an exemption is a verdict, never an erased observation
+[2026-12-02T09:42:09.346Z WARN  warden] bpf inventory: programs MATCHED (35 expected, 35 observed, 0 missing, 0 unexpected); links MATCHED (35 expected, 35 observed, 0 missing, 0 unexpected, 0 reassigned, 0 inconsistent ids); maps DRIFT (1 missing, 0 unexpected, 0 shape mismatches, 0 inconsistent ids); map identity DRIFT (1 drift); ownership fd-attributed; read-only, no automatic repair
+[2026-12-02T09:42:09.346Z DEBUG warden::telemetry] telemetry claim is degraded: pipeline_counters
+[2026-12-02T09:42:09.346Z DEBUG warden::telemetry] telemetry claim is unsupported: full_host_egress_enforcement
+[2026-12-02T09:42:09.346Z DEBUG warden::telemetry] telemetry claim is unsupported: dns_payload
+[2026-12-02T09:42:09.346Z DEBUG warden::telemetry] telemetry claim is unsupported: full_linux_persistence_coverage
+[2026-12-02T09:42:09.346Z DEBUG warden::telemetry] telemetry claim is unsupported: no_new_privs_observation
+[2026-12-02T09:42:09.346Z DEBUG warden::telemetry] telemetry claim is unsupported: setid_probe_coverage
+[2026-12-02T09:42:09.346Z DEBUG warden::telemetry] telemetry claim is unsupported: standalone_mode_change_observation
+[2026-12-02T09:42:09.346Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_dns_query_names
+[2026-12-02T09:42:09.346Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_tls_sni_and_certificates
+[2026-12-02T09:42:09.346Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_application_payloads
+[2026-12-02T09:42:09.346Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_encrypted_content
+[2026-12-02T09:42:09.346Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_per_flow_byte_counts
+[2026-12-02T09:42:09.346Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_full_linux_socket_coverage
+[2026-12-02T09:42:09.346Z DEBUG warden::telemetry] telemetry claim is degraded: bpf_map_inventory
+[2026-12-02T09:42:09.346Z DEBUG warden::telemetry] telemetry claim is degraded: bpf_map_identity
+[2026-12-02T09:42:09.346Z DEBUG warden::telemetry] telemetry claim is degraded: pipeline_counters
+[2026-12-02T09:42:09.346Z DEBUG warden::telemetry] telemetry claim is unsupported: full_host_egress_enforcement
+[2026-12-02T09:42:09.346Z DEBUG warden::telemetry] telemetry claim is unsupported: dns_payload
+[2026-12-02T09:42:09.346Z DEBUG warden::telemetry] telemetry claim is unsupported: full_linux_persistence_coverage
+[2026-12-02T09:42:09.346Z DEBUG warden::telemetry] telemetry claim is unsupported: no_new_privs_observation
+[2026-12-02T09:42:09.346Z DEBUG warden::telemetry] telemetry claim is unsupported: setid_probe_coverage
+[2026-12-02T09:42:09.346Z DEBUG warden::telemetry] telemetry claim is unsupported: standalone_mode_change_observation
+[2026-12-02T09:42:09.346Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_dns_query_names
+[2026-12-02T09:42:09.346Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_tls_sni_and_certificates
+[2026-12-02T09:42:09.346Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_application_payloads
+[2026-12-02T09:42:09.346Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_encrypted_content
+[2026-12-02T09:42:09.346Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_per_flow_byte_counts
+[2026-12-02T09:42:09.346Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_full_linux_socket_coverage
+[2026-12-02T09:42:09.346Z DEBUG warden::telemetry] telemetry claim is degraded: bpf_map_inventory
+[2026-12-02T09:42:09.346Z DEBUG warden::telemetry] telemetry claim is degraded: bpf_map_identity
+[2026-12-02T09:42:09.346Z DEBUG warden] warden telemetry state: DEGRADED (op=DEGRADED, coverage=PARTIALLY_UNSUPPORTED, confidence=UNSUPPORTED, maintenance=INACTIVE)
+[2026-12-02T09:42:09.346Z DEBUG warden] egress: allow_hit=0 shadow_deny=1 armed_denied=0 map_full=0 (SHADOW would-deny hit(s) — traffic was allowed through)
+[2026-12-02T09:42:11.769Z WARN  warden] [event_id=pending] medium endpoint:process_creation action=observed pid=15480
+[2026-12-02T09:42:11.771Z WARN  warden] [event_id=pending] medium endpoint:process_creation action=observed pid=15481
+[2026-12-02T09:42:11.906Z WARN  warden] [event_id=pending] info endpoint:network_intel action=observed pid=0
+[2026-12-02T09:42:11.906Z DEBUG warden] egress verdict: pid 15480 (python3) dialed 10.99.0.1:4444 -> blocked
+[2026-12-02T09:42:11.906Z WARN  warden] [event_id=pending] low endpoint:network_intel action=observed pid=15480
+[2026-12-02T09:42:19.504Z WARN  warden] journal: 1 repeated finding line(s) suppressed in the last 10s — only the first of each (type, pid) was logged. Every finding was still judged and delivered; this throttle is on the journal line, not on detection.
+[2026-12-02T09:42:19.504Z DEBUG warden] ringbuf: clean — 29 received, 0 dropped in the last 10s (0 dropped since start; 234 record(s) submitted by the kernel since start); 1 of 2 dial(s) had a terminal verdict)
+[2026-12-02T09:42:19.504Z DEBUG warden] visibility: 0 tamper-shaped kernel event(s) observed, 0 finding(s) emitted; an exemption is a verdict, never an erased observation
+[2026-12-02T09:42:19.504Z WARN  warden] bpf inventory: programs MATCHED (35 expected, 35 observed, 0 missing, 0 unexpected); links MATCHED (35 expected, 35 observed, 0 missing, 0 unexpected, 0 reassigned, 0 inconsistent ids); maps DRIFT (1 missing, 0 unexpected, 0 shape mismatches, 0 inconsistent ids); map identity DRIFT (1 drift); ownership fd-attributed; read-only, no automatic repair
+[2026-12-02T09:42:19.504Z DEBUG warden::telemetry] telemetry claim is degraded: pipeline_counters
+[2026-12-02T09:42:19.504Z DEBUG warden::telemetry] telemetry claim is unsupported: full_host_egress_enforcement
+[2026-12-02T09:42:19.504Z DEBUG warden::telemetry] telemetry claim is unsupported: dns_payload
+[2026-12-02T09:42:19.504Z DEBUG warden::telemetry] telemetry claim is unsupported: full_linux_persistence_coverage
+[2026-12-02T09:42:19.504Z DEBUG warden::telemetry] telemetry claim is unsupported: no_new_privs_observation
+[2026-12-02T09:42:19.504Z DEBUG warden::telemetry] telemetry claim is unsupported: setid_probe_coverage
+[2026-12-02T09:42:19.504Z DEBUG warden::telemetry] telemetry claim is unsupported: standalone_mode_change_observation
+[2026-12-02T09:42:19.504Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_dns_query_names
+[2026-12-02T09:42:19.504Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_tls_sni_and_certificates
+[2026-12-02T09:42:19.504Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_application_payloads
+[2026-12-02T09:42:19.504Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_encrypted_content
+[2026-12-02T09:42:19.504Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_per_flow_byte_counts
+[2026-12-02T09:42:19.504Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_full_linux_socket_coverage
+[2026-12-02T09:42:19.504Z DEBUG warden::telemetry] telemetry claim is degraded: bpf_map_inventory
+[2026-12-02T09:42:19.504Z DEBUG warden::telemetry] telemetry claim is degraded: bpf_map_identity
+[2026-12-02T09:42:19.504Z DEBUG warden::telemetry] telemetry claim is degraded: pipeline_counters
+[2026-12-02T09:42:19.504Z DEBUG warden::telemetry] telemetry claim is unsupported: full_host_egress_enforcement
+[2026-12-02T09:42:19.504Z DEBUG warden::telemetry] telemetry claim is unsupported: dns_payload
+[2026-12-02T09:42:19.504Z DEBUG warden::telemetry] telemetry claim is unsupported: full_linux_persistence_coverage
+[2026-12-02T09:42:19.504Z DEBUG warden::telemetry] telemetry claim is unsupported: no_new_privs_observation
+[2026-12-02T09:42:19.504Z DEBUG warden::telemetry] telemetry claim is unsupported: setid_probe_coverage
+[2026-12-02T09:42:19.504Z DEBUG warden::telemetry] telemetry claim is unsupported: standalone_mode_change_observation
+[2026-12-02T09:42:19.504Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_dns_query_names
+[2026-12-02T09:42:19.504Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_tls_sni_and_certificates
+[2026-12-02T09:42:19.504Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_application_payloads
+[2026-12-02T09:42:19.504Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_encrypted_content
+[2026-12-02T09:42:19.504Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_per_flow_byte_counts
+[2026-12-02T09:42:19.504Z DEBUG warden::telemetry] telemetry claim is unsupported: network_intel_full_linux_socket_coverage
+[2026-12-02T09:42:19.504Z DEBUG warden::telemetry] telemetry claim is degraded: bpf_map_inventory
+[2026-12-02T09:42:19.504Z DEBUG warden::telemetry] telemetry claim is degraded: bpf_map_identity
+[2026-12-02T09:42:19.504Z DEBUG warden] warden telemetry state: DEGRADED (op=DEGRADED, coverage=PARTIALLY_UNSUPPORTED, confidence=UNSUPPORTED, maintenance=INACTIVE)
+[2026-12-02T09:42:19.504Z DEBUG warden] egress: allow_hit=0 shadow_deny=1 armed_denied=1 map_full=0 (VERIFIED DENIAL(S) — an armed rule returned -EPERM)
+[2026-12-02T09:42:23.942Z WARN  warden] [event_id=pending] medium endpoint:network_intel action=observed pid=15487
+[2026-12-02T09:42:23.975Z DEBUG warden] inbound flow: pid 15381 (python3) accepted 10.99.0.1:51494 on port 4445/tcp via 4026532591 (NOT enumerable from /proc/net here)
+[2026-12-02T09:42:24.062Z WARN  warden] [event_id=pending] medium endpoint:process_creation action=observed pid=15493
+[2026-12-02T09:42:24.515Z WARN  warden] [event_id=pending] medium endpoint:network_intel action=observed pid=15493
+[2026-12-02T09:42:25.165Z WARN  warden] [event_id=pending] medium endpoint:network_intel action=observed pid=15497
+[2026-12-02T09:42:25.165Z DEBUG warden] egress verdict: pid 15497 (python3) dialed [fd00::]:4445 -> blocked
+[2026-12-02T09:42:25.172Z INFO  warden] shutting down: 290 events, 13 findings (3 repeated journal line(s) suppressed), 0 undecodable, 0 dropped in-kernel
+[2026-12-02T09:42:25.172Z INFO  warden] bridge: not configured — findings went to the journal only

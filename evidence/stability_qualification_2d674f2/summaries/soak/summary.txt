@@ -1,0 +1,7 @@
+check_exit=0
+duration=300
+post_restart=60
+term_exit_ms=3462
+samples=38
+spool_lines=1406
+spool_bytes=2698431

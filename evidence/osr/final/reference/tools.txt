@@ -1,0 +1,14 @@
+gitleaks=UNAVAILABLE
+cargo-audit=UNAVAILABLE
+cargo-deny=UNAVAILABLE
+actionlint=UNAVAILABLE
+yamllint=UNAVAILABLE
+python3=/usr/bin/python3
+curl=/usr/bin/curl
+sha256sum=/usr/bin/sha256sum
+GITLEAKS_VERSION
+UNAVAILABLE
+CARGO_AUDIT_VERSION
+UNAVAILABLE
+CARGO_DENY_VERSION
+UNAVAILABLE

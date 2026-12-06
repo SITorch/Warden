@@ -45,19 +45,23 @@ is the authoritative status boundary for this release candidate.
 
 ## What it detects today
 
-Forty-two programs ship in the embedded object: twenty-six observational
-tracepoint/kprobe/kretprobe sensors (including fork/exit lifecycle edges, both
-in-memory execution guards, and six `set*id` entry/return probes), six `fexit`
-volume counters, six BPF-LSM guarded-file programs, and four Phase 7 cgroup
-egress hooks. The cgroup hooks are **disabled by default** — they are compiled in but attach only when `[egress] enabled = true`
-names an isolated cgroup, and deny only when `arm = true` and an exact rule
-matches. Program names are the ELF section names they attach under:
+Forty-eight programs ship in the embedded object: twenty-eight observational
+tracepoints/kprobes/kretprobes (including the fork/exit lifecycle edges, the
+`io_uring` ring-creation sensor, both in-memory exec guards, and the six
+`set*id` LSM check programs), six `fexit` volume counters, seven BPF-LSM
+guarded-file programs, four Phase 7 `cgroup/sock_addr` egress gates, the two V3
+`cgroup_skb` wire-tap hooks, and the optional `xdp` ingress shield. The cgroup
+and XDP programs are **disabled by default** — they are compiled in but attach only
+when `[egress] enabled = true` names an isolated cgroup (or `[xdp] enabled = true`),
+and deny only when `arm = true` and an exact rule matches. Program names are the
+ELF section names they attach under:
 
 | Sensor (eBPF program)                 | Catches                                              | Finding                     |
 |---------------------------------------|------------------------------------------------------|-----------------------------|
 | `tp/sched/sched_process_exec`         | shell spawned inside the app cgroup; a renamed binary staged in a world-writable directory; deleted-on-disk (fileless) binary | `endpoint:process_creation` |
 | `tp/sched/sched_process_fork`         | parent-to-child process lifecycle edge for lineage state; internal event, not a finding | (lineage state) |
 | `tp/sched/sched_process_exit`         | thread-group-leader exit marker; internal lifecycle event, not a finding | (lineage state) |
+| `tp/io_uring/io_uring_create`         | unexpected `io_uring` ring creation (async file/socket I/O that bypasses synchronous syscall monitors); common runtimes are allowlisted by verified executable, not by comm. Best-effort: attached only when the kernel exposes the tracepoint | `endpoint:bpf_load` (`io_uring_evasion_ring_create`, `T1014`/`T1106`) |
 | `kprobe/security_file_mprotect`       | requests `PROT_EXEC` on anonymous memory or simultaneous `PROT_WRITE\|PROT_EXEC` through `mprotect(2)` | `endpoint:process_creation` |
 | `kprobe/security_mmap_file`           | anonymous `mmap(PROT_WRITE\|PROT_EXEC)` staging; file-backed mappings remain with the guarded-file LSM hook | `endpoint:process_creation` |
 | `kprobe/security_task_kill`           | a signal aimed at a **protected** pid (Sentinel/Warden/app) | `endpoint:self_tamper`      |
@@ -77,14 +81,21 @@ matches. Program names are the ELF section names they attach under:
 | `cgroup/connect6`                      | the IPv6 half of the optional connect gate; same two switches, same counting/shadow semantics | journal line + kernel `egress_stats` |
 | `cgroup/sendmsg4`                      | the IPv4 unconnected-UDP destination gate — the only way this build sees a datagram's *destination* before it is sent; still cgroup-scoped and opt-in | journal line + kernel `egress_stats` |
 | `cgroup/sendmsg6`                      | the IPv6 unconnected-UDP destination half; completes the four-hook set so a partial IPv6/IPv4 attach is reported DEGRADED rather than full coverage | journal line + kernel `egress_stats` |
+| `cgroup_skb/egress`                    | optional V3 established-connection packet cutoff (`LPM_TRIE` CIDR + exact policy; double-gated by `arm = true` and `pkt_arm = true`) and the outbound DNS/TLS/QUIC wire-header tap. Off unless `[egress] enabled = true` | journal line + `wire_meta` |
+| `cgroup_skb/ingress`                   | optional V3 inbound DNS response capture, with `socket_cookie` process correlation and TTL-scoped DNS-pinned egress. Off unless `[egress] enabled = true` | journal line + `wire_meta` |
+| `xdp`                                  | optional V3 line-rate XDP ingress shield (`warden_xdp_shield`): anti-lockout LPM allowlist, monotonic-TTL shun, per-IP flood limiter, dual-generation IPv4 TCP SYNPROXY. Disabled by default via `[xdp] enabled = false` | XDP action + statistics (no `endpoint:*` finding) |
 | `kprobe/commit_creds`                 | an app process raising to root or gaining capabilities | `endpoint:privilege_change` |
+| `kprobe/security_task_fix_setuid` + `kretprobe/…` | a `set*id` LSM check entry and its verdict (`WARDEN_CRED_ATTEMPT`) | `endpoint:privilege_change` |
+| `kprobe/security_task_fix_setgid` + `kretprobe/…` | a `setgid` LSM check entry and its verdict (`WARDEN_CRED_ATTEMPT`) | `endpoint:privilege_change` |
+| `kprobe/security_task_fix_setgroups` + `kretprobe/…` | a `setgroups` LSM check entry and its verdict (`WARDEN_CRED_ATTEMPT`) | `endpoint:privilege_change` |
 | `tp/module/module_load`               | a non-allowlisted kernel module loaded at runtime (LKM rootkit) | `endpoint:module_load`      |
 | `kprobe/security_bpf`                 | a BPF program loaded by a loader whose executable is not authorized (in-kernel eBPF implant) | `endpoint:bpf_load`         |
 | `kprobe/security_sb_mount`            | a bind mount grafting a watched host path (container escape) | `endpoint:mount`            |
+| `kprobe/security_move_mount`          | the Linux 5.2+ `open_tree`/`move_mount` new mount API grafting a watched host path | `endpoint:mount`            |
 | `kprobe/security_inode_create`        | a file created in a boot/login-survival location (persistence) | `endpoint:new_service`      |
 | `kprobe/security_inode_rename`        | rename into a ransom extension, watched-name tamper, modification burst | `endpoint:file_tamper`      |
 | `kprobe/security_inode_unlink`        | unlink of a watched-name file, or a burst of destructive ops | `endpoint:file_tamper`      |
-| `lsm/file_permission` (+ the other five `lsm/*` guards) | an actor touching a guarded inode — either denied in-kernel (`arm=true`) or, in the shipped `arm=false` posture, the attempt it **would** have denied | `endpoint:access_denied`    |
+| `lsm/file_permission` (+ the other six `lsm/*` guards) | an actor touching a guarded inode — either denied in-kernel (`arm=true`) or, in the shipped `arm=false` posture, the attempt it **would** have denied | `endpoint:access_denied`    |
 | (periodic delivery tick)              | Warden's own uplink degraded — findings LOST, dead-lettered, or isolated. A delta, not a steady-state heartbeat; no kill intent | `endpoint:self_degraded`   |
 
 Those two `endpoint:self_tamper` rows share one Sentinel slot, so the verdict is
@@ -107,7 +118,7 @@ Two invariants hold across all of them: a `comm` alone never earns a demotion
 what enforcement may do — `kill_takedown_attacker` still fires only for SIGKILL,
 SIGTERM, SIGSTOP, SIGQUIT and SIGABRT from an unauthorized actor.
 
-Two sets of programs can deny: the six `lsm/*` file guards (below) deny
+Two sets of programs can deny: the seven `lsm/*` file guards (below) deny
 **file/inode** access when `[enforce]` is armed and `bpf` is in the kernel's boot
 `lsm=` list; four optional `cgroup/sock_addr` programs deny **egress** when
 `[egress] enabled = true`, `arm = true`, and an exact rule matches (disabled by
@@ -121,6 +132,7 @@ default). Observational kprobes/tracepoints/fexit programs never deny.
 | `lsm/inode_rename`             | a rename of a guarded file                           |
 | `lsm/inode_setattr`            | chmod/chown on a guarded file                        |
 | `lsm/file_permission`          | a read/write through an fd, even one opened before arming |
+| `lsm/file_mprotect`            | an `mprotect()` that turns an already-guarded mapping writable/executable |
 
 The kernel side is deliberately dumb: it observes, does one map lookup (e.g. "is
 the victim protected?" / "is this sensor emitting?"), stamps a fixed 344-byte
@@ -153,6 +165,10 @@ do not expect it.
 | BPF-load detection | Implemented | `kprobe/security_bpf` |
 | Mount / container-escape detection | Implemented | `kprobe/security_sb_mount` |
 | **Egress detection** | Implemented | `kprobe/security_socket_connect` — sees the connect, its destination, and the socket's transport (`tcp`/`udp`/`icmp`/`other`) and judges it. A record written before the field existed decodes with **no** transport (`null` in the finding), never a guessed one. The `sk_protocol` read was checked against the BTF of the build host (`7.0.0-15-generic`) and the deployment host (`6.12.107+deb13-amd64`) only; on any other kernel the object may fail to load and Warden exits rather than run partially — see `docs/release/WARDEN_PUBLIC_LIVE_RUNBOOK.md` §15 before deploying (N-14) |
+| **Cloud IMDS / metadata access** | Implemented, report-only | `src/cloud_ai_defense.rs::analyze_cloud_imds_connect` judges the same kernel connect destination against the link-local metadata services (`169.254.169.254`, `100.100.100.200`, `fd00:ec2::254`) **independently of `cmdline`**, so a shell-less Python/Node/Go/AI agent that fetches credentials is still seen. No payload claim and no block; the finding names the destination the kernel recorded. There is **no built-in allowlist**: legitimate cloud agents (kubelet, cloud-init, waagent, …) match too, so name them in `[[exceptions]]` on hosts where metadata polling is expected |
+| **AI/agent breakout & supply-chain exec** | Implemented, report-only | `analyze_cloud_ai_threat` combines command line, comm, ancestry and cgroup context for K8s token access, package-manager post-install hooks and AI-agent runtimes; verdicts are heuristic and never arm the responder |
+| **Multi-hop recon burst** | Implemented, heuristic | `ReconBurstTracker` keys on `(uid, anchor_pid)` using the immediate parent from the ancestry chain and emits a Medium recon finding when distinct reconnaissance children cluster inside the window. It is correlation, not proof of intent |
+| **Taint lineage** | Implemented, report-only | `src/taint.rs` propagates sensitivity from guarded-key access, RWX/anonymous-exec staging and ptrace injection across forks. All three current sources are high-confidence and carry a 24-hour TTL (the 15-minute constant remains the documented baseline for any future lower-confidence source) so a low-and-slow actor cannot wash taint by sleeping. Exited PIDs are freed immediately, the hop depth is clamped, and the bounded-capacity eviction count is surfaced rather than hidden |
 | **Jittered beacon / C2 cadence detection** | Implemented (offline-validated) | `src/c2.rs` (v2) judges one destination's connect intervals from the **kernel** `ts_ns` on the ring record: median + MAD, 6+ dials inside 900 s, 10–600 s interval band, capped confidence 0.72, and one cooldown per destination. A zero or backwards timestamp is discarded rather than counted. No DNS/SNI/payload claim and no privileged live run in this pass; see `SECURITY.md` and the threat model |
 | **Egress verdict (what the connect did)** | Partial — sensor ships and is measured; no host finding | `kprobe/__inet_stream_connect` + `kretprobe/__inet_stream_connect` stamp the transport's answer into `aux2` bits 24..31, beside the family and transport the dial record already carried. It emits **only for a terminal return**: measured on the deployment kernel (`6.12.107+deb13-amd64`), 116 of 128 live stream connects (91%) returned `-EINPROGRESS` — a non-blocking dial still in flight, which is what every "connect with a timeout" client does, and has no outcome yet. So a CONNECT record with no matching CONNECT_RESULT record is the expected shape, not a lost record. `ConnectOutcome::conn_state_hint()` maps exactly three verdicts to the platform's Zeek-shaped `conn_state` (`S1`/`REJ`/`S0`) and claims nothing for the other seven. It raises no `endpoint:*` finding: the dial-time egress finding already owns that connection, and the flow ingest that would take `conn_state` is not wired from here. The attach target is a kernel *internal* symbol, not a `security_*` hook, so it was measured before shipping — see N-14 and `docs/release/WARDEN_PUBLIC_LIVE_RUNBOOK.md` §16 |
 | **Inbound flow (who was accepted)** | Partial — sensor ships and is measured live; journal-only, no finding | `kprobe/inet_accept` + `kretprobe/inet_accept` record an inbound connection the kernel actually took: the accepting task, the peer endpoint (`daddr`/`aux`, same packing as a dial, so the one formatter renders both), the transport, **which local port accepted it** (`target_pid`) and **which network namespace** the socket lives in (`cap_old` = `net->ns.inum`). It emits only on `rc == 0`: sampled production accepts on the deployment kernel returned `-EAGAIN` 157 times in 4008 calls (3.9%) and those took nothing. The namespace field matters because the two paths see different worlds — the kprobe is global, so it records accepts inside container netnamespaces that `/proc/net` (the pull path above) cannot see at all. It raises **no finding**: the host's own job is accepting connections (≈3.9 accepts/s measured in a quiet window), so an allowlist decision belongs to the platform, not here. Not hooked on `security_socket_accept` — measured there, `newsock->sk` was NULL in 2021/2021 entry and 2184/2184 return probes, so the stable hook has no peer to report. `inet_accept` is a kernel-internal symbol and the `ns.inum` read is a new CO-RE relocation, both verified only on `6.12.107+deb13-amd64` (plus `inet_accept`'s signature on the build host): on another kernel the load fails and Warden exits rather than run partially (N-14). See `docs/release/WARDEN_PUBLIC_LIVE_RUNBOOK.md` §18 and `docs/security/warden_coverage_matrix.md` §1 |
@@ -164,9 +180,9 @@ do not expect it.
 | Destructive-op burst detection | Implemented | `kprobe/security_inode_unlink` + the burst window |
 | Content-entropy ransomware detection | **Not supported** | No entropy is computed anywhere. `lsm/file_permission` learns *that* a guarded inode is being written, but it carries no written bytes and covers only `[[enforce.guarded_files]]`, so it cannot feed an entropy heuristic. `DESIGN.md` T4 names it as a criterion; only the rename/unlink-storm half is real |
 | `kallsyms` / `/dev/mem` open detection | **Not supported** | `DESIGN.md` T6 names them; no hook covers them |
-| Guarded-file open/mmap/permission **denial** | `NOT_RUN` on the current Beta 2 object | Six `lsm/*` programs need `bpf` in the boot `lsm=` list **and** an armed `[enforce]`; unarmed they observe. The pre-opened-fd `-EPERM` result on `6.12.107+deb13-amd64` belongs to the earlier FINAL-02 object and is historical evidence only. The current Beta 2 object has not been re-qualified; other hooks, allowed/event/disarm cases and other kernels remain open. A default `cargo test` pass is not evidence of denial |
-| Retracting access through an fd opened *before* arming | Historical FINAL-02 proof only; current Beta 2 object `NOT_RUN` | The earlier VM runner observed `-EPERM` for `read`, `write`, `ftruncate` and `fchmod` through a pre-armed fd on the prior object. That result does not qualify the subsequently rebuilt Beta 2 object. A writable **mapping** created before arming is still not revoked — page faults bypass the hook |
-| Kill a confirmed offender | Historical FINAL-02 proof only; current Beta 2 object `NOT_RUN` | `src/respond.rs`, opt-in per rule; signals through a `pidfd` where the kernel has one, `kill(2)` otherwise. The earlier VM run killed a throwaway signalling actor via `pidfd_send_signal` and logged `action=killed`; that evidence predates the current Beta 2 object. PID reuse, exclusions, other flags, fallback and current-object qualification remain open. See `docs/release/PRQ_FINAL_ENFORCEMENT_PROOF.md` |
+| Guarded-file open/mmap/permission **denial** | `NOT_RUN` on the current committed object | Seven `lsm/*` programs need `bpf` in the boot `lsm=` list **and** an armed `[enforce]`; unarmed they observe. The pre-opened-fd `-EPERM` result on `6.12.107+deb13-amd64` belongs to the earlier FINAL-02 object and is historical evidence only. The current object (rebuilt with the `io_uring` sensor and the 32-byte guard policy) has not been re-qualified; other hooks, allowed/event/disarm cases and other kernels remain open. A default `cargo test` pass is not evidence of denial |
+| Retracting access through an fd opened *before* arming | Historical FINAL-02 proof only; current object `NOT_RUN` | The earlier VM runner observed `-EPERM` for `read`, `write`, `ftruncate` and `fchmod` through a pre-armed fd on the prior object. That result does not qualify the subsequently rebuilt object. A writable **mapping** created before arming is still not revoked — page faults bypass the hook |
+| Kill a confirmed offender | Historical FINAL-02 proof only; current object `NOT_RUN` | `src/respond.rs`, opt-in per rule; signals through a `pidfd` where the kernel has one, `kill(2)` otherwise. The earlier VM run killed a throwaway signalling actor via `pidfd_send_signal` and logged `action=killed`; that evidence predates the current object. PID reuse, exclusions, other flags, fallback and current-object qualification remain open. See `docs/release/PRQ_FINAL_ENFORCEMENT_PROOF.md` |
 | Kill identity check (pid reuse) | Implemented | The process start time is captured at enrichment and re-verified against a `pidfd` before anything is signalled, so a recycled pid is **refused** rather than killed (W-R3) |
 | Protected-set identity | Partial | `[[protect.targets]]` with `exe`/real `uid`/exact `cgroup` grants immunity (all named fields must hold); F09 excludes `comms` and comm-only targets from immunity while keeping them in the PID-keyed tripwire. Kill-immunity is bound to the pid's start time (W-R4), and the takedown/inspection judges check that same binding before reporting, so a recycled pid no longer produces a false `endpoint:self_tamper` (W2K-10). The kernel's `protected_pids` map is still keyed by pid alone — the record is still emitted for the stale number and is dropped in userspace, with a `debug` line naming why |
 | Kill from inside the kernel | **Planned** | `bpf_send_signal` is not called. `src/config.rs` says so in as many words; `DESIGN.md` §4/§6 describe the host probe |
@@ -456,7 +472,7 @@ daemon; the line says so.
 
 | Command | What it answers | What it does NOT answer |
 |---|---|---|
-| `warden --version` | Identifies the binary and reports the FNV-1a digest of the eBPF object compiled into it. The current committed Beta 2 object is SHA-256 `8f164e0df66342cf812067c3ca78c1292b79c8b90d30f316f968588066a62522`; `bpf/.built-from` records BPF source SHA-256 `e250c42bdc95680a70f80f9018563c8a6771f0b5135ada23c6fd8e579dd2561c` and that object digest. The historical M15/M16 object hashes in PRQ-01 evidence identify a different build and must not be presented as the current Beta 2 object. `make bpf` refreshes the provenance stamp after a source change. | Whether the object loads or is compatible with an untested kernel. |
+| `warden --version` | Which build this is, and the FNV-1a digest of the eBPF object compiled into it. The digest is the part that identifies the object: its **length** does not — a comment-only edit to `bpf/warden.bpf.c` changes the bytes. The current committed object is 1,495,592 bytes, SHA-256 `ef3ca2a7f33a018fec338203711b9a8aadede6af166c402be76c28d392f8f608`, FNV-1a `0xd08811745e935451`; `bpf/.built-from` records the BPF source-hash bundling `c89cd27d…` that produced it. It is built with debug path prefixes relativised via `-fdebug-prefix-map`, so no builder home path is published. This object was rebuilt after the `io_uring` and guard-policy changes, so the historical M15/M16 and FINAL-02 object hashes in the evidence tree identify a **different** build and must not be presented as the current object; their live results do not qualify this one. `make bpf` refreshes the provenance stamp after a source change. | Whether the object loads or is compatible with an untested kernel. |
 | `warden --check` | What the **config** would cover: every coverage sentence the agent will run on, plus the warnings it refuses to keep to itself (unread keys, empty loader allowlist, a plaintext uplink, an empty app cgroup). Reads the file only — safe as `ExecStartPre`, safe in CI, safe unprivileged. | Anything about the kernel. `net_vol`'s line deliberately ends "the hooks and their totals are unknown here". |
 | `warden --check --strict` | The same config audit, but unread keys become a hard failure instead of a warning — for CI and the deploy gate. Names only key names, never values. Refused beside any mode other than `--check`/`--doctor`. | Anything about the kernel; normal startup still uses the non-fatal audit. |
 | `warden --profile-list --config-json` | M16: the five profile contracts (features, prerequisites, risks, enforcement and degradation behavior), machine-readable. | Whether a profile can attach on this kernel; that needs the privileged VM gate. |
@@ -672,7 +688,12 @@ semantics, backup behavior and safe VM procedures.
   `authorized_uid` allowed the denied intents, which `deny` intents
   (`read`/`write`/`exec`) are forbidden to anyone else, and whether `allow_root`
   exempts uid 0 — it does not, by default, so a stolen root shell cannot read a
-  guarded key. Requires `bpf` in the kernel boot `lsm=` list to arm at all.
+  guarded key. An optional `authorized_exe` pins the ONE binary allowed those
+  denied intents: its `(dev, ino)` is compared against `task->mm->exe_file` in
+  the kernel, so a compromised shell running under the same `authorized_uid` is
+  still denied. The path must be absolute (a relative, empty or `/` value is
+  refused at `--check`), and a path that no longer resolves fails closed.
+  Requires `bpf` in the kernel boot `lsm=` list to arm at all.
 - `[respond]` — the opt-in kill responders (all default off).
 - `[bridge]` — the Sentinel uplink (optional; omit for local-log-only).
   **Restart required.** A cleartext `http://` URL is **refused at load** when its
@@ -921,9 +942,11 @@ claim — each scenario lists the exact log lines and the pass condition.
 
 ```
 bpf/warden.h         kernel↔userspace ABI (the 344-byte record)
-bpf/warden.bpf.c     the observational CO-RE sensors, six fexit volume
-                     counters (incl. the IPv6 datagram pair), six LSM
-                     guarded-file programs and four OPTIONAL cgroup egress hooks
+bpf/warden.bpf.c     the observational CO-RE sensors (28, incl. io_uring ring
+                     creation), six fexit volume counters (incl. the IPv6
+                     datagram pair), seven LSM guarded-file programs, four
+                     OPTIONAL cgroup egress hooks, the two cgroup_skb wire taps
+                     and the optional XDP shield
 bpf/vmlinux.h        generated from this host's BTF
 src/events.rs        ABI mirror + /proc enrichment
 src/config.rs        warden.toml policy + cgroup/mTLS validation + schema version

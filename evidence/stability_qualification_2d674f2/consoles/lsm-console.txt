@@ -1,0 +1,33 @@
+=== temp dir /tmp/warden-lsm-AQNBSv ===
+secret_inode=40:1509 config_sha=fd241d2a832748c3199c436cb6ce3e9e0548f92a005d559ec052cce9c2eb2181
+check_exit=0
+warden: config OK (mode=Observe)
+warden: WARNING: [network_rules].app_egress_only and [listen_rules].app_listen_only judge only the app cgroup and `[app].cgroup_contains` is empty, so every CONNECT/LISTEN record is dropped after being read. Name the app cgroup, or set the flag to false to police the whole host.
+agent_pid=15848
+shadow_ready=PASS
+  [2026-12-02T09:46:06.877Z INFO  warden] enforce: guarding 1 inode(s); arm=false (SHADOW — would-denies logged, allowed through); observing 0 sensitive inode(s) metadata-only (no denial)
+shadow_pread_open=ALLOWED
+shadow_control=ALLOWED
+armed_ready=PASS
+  [2026-12-02T09:46:07.294Z INFO  warden] SIGHUP: guarding 1 inode(s); arm=true; observing 0 sensitive inode(s) metadata-only (no denial)
+armed_pread_open=DENIED:1
+armed_pwrite_open=DENIED:1
+armed_ftruncate_open=DENIED:1
+armed_fchmod_open=DENIED:1
+armed_fresh_read=DENIED:1
+armed_fresh_write=DENIED:1
+armed_control_read=ALLOWED
+armed_cat=DENIED
+  cat: /tmp/warden-lsm-AQNBSv/secret: Operation not permitted
+=== access events ===
+  [2026-12-02T09:46:06.404Z INFO  warden] network policy: action=Allow, enforcement=DISABLED (0 deny rule(s)); traffic will NOT be blocked — findings only
+  [2026-12-02T09:46:06.546Z DEBUG aya_obj::btf::btf] [DATASEC] .maps: VAR guarded_inodes: fixup offset 144
+  [2026-12-02T09:46:06.877Z INFO  warden] network policy: action=Allow, enforcement=DISABLED (0 deny rule(s)); traffic will NOT be blocked — findings only
+  [2026-12-02T09:46:07.433Z INFO  warden] SIGHUP: applied mode=Observe, protect (1 pid(s)), enforce (arm=true, 1 guarded inode(s)), runtime (enrich cache = 100 ms), net_volume (kernel gate = false, interval = 60 s)
+  [2026-12-02T09:46:07.433Z WARN  warden] [event_id=pending] medium endpoint:access_denied action=observed pid=15834
+  [2026-12-02T09:46:07.433Z WARN  warden] [event_id=pending] medium endpoint:access_denied action=observed pid=15855
+=== arm log ===
+  [2026-12-02T09:46:06.877Z INFO  warden] BPF-LSM enforcing programs attached (file_open, file_permission, mmap_file, inode_unlink, inode_rename, inode_setattr)
+  [2026-12-02T09:46:06.877Z INFO  warden] enforce: guarding 1 inode(s); arm=false (SHADOW — would-denies logged, allowed through); observing 0 sensitive inode(s) metadata-only (no denial)
+  [2026-12-02T09:46:07.294Z INFO  warden] SIGHUP: guarding 1 inode(s); arm=true; observing 0 sensitive inode(s) metadata-only (no denial)
+RESULT lsm DONE

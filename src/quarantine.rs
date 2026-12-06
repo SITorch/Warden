@@ -19,7 +19,10 @@ use std::net::IpAddr;
 
 use serde::Serialize;
 
-use crate::egress::{EgressKey, EgressPolicyMap, EgressRule};
+use crate::egress::{
+    compile_cidr_key, CompiledLpmKey, EgressKey, EgressLpmV4Map, EgressLpmV6Map, EgressPolicyMap,
+    EgressRule, LpmRule,
+};
 use crate::net_defense::ContainmentProposal;
 
 /// Active quarantine entries are bounded below the 256-slot `egress_policy` BPF
@@ -503,6 +506,157 @@ impl QuarantineController {
         }
         self.active
             .retain(|_, e| e.expires_at_ns == 0 || now_ns < e.expires_at_ns);
+    }
+
+    /// Mirror a runtime quarantine entry into `egress_lpm_v4|v6` with hardware-enforced
+    /// monotonic `expires_ns` and `pkt_enforce = 1` so `cgroup_skb/egress` immediately cuts
+    /// off already-established connections when `pkt_arm` is enabled.
+    pub fn insert_quarantine_lpm(
+        &self,
+        dest_ip: &str,
+        dest_port: Option<u16>,
+        expires_at_ns: u64,
+        maps: Option<(&mut dyn EgressLpmV4Map, &mut dyn EgressLpmV6Map)>,
+    ) {
+        if self.mode != QuarantineMode::Armed || self.is_protected_dest(dest_ip) {
+            return;
+        }
+        let Some((map4, map6)) = maps else {
+            return;
+        };
+        let Ok(compiled) = compile_cidr_key(dest_ip, 0) else {
+            return;
+        };
+        let rule = LpmRule {
+            deny: 1,
+            generation: self.generation,
+            expires_ns: expires_at_ns.max(1),
+            port: dest_port.unwrap_or(0).to_be(),
+            proto: 0,
+            pkt_enforce: 1,
+            _pad: 0,
+        };
+        match compiled {
+            CompiledLpmKey::V4(k) => {
+                if let Err(e) = map4.insert(&k, &rule) {
+                    log::warn!("quarantine: LPM v4 insert failed ({e})");
+                }
+            }
+            CompiledLpmKey::V6(k) => {
+                if let Err(e) = map6.insert(&k, &rule) {
+                    log::warn!("quarantine: LPM v6 insert failed ({e})");
+                }
+            }
+        }
+    }
+
+    /// Re-sync all active quarantine entries to `egress_lpm_v4|v6` after reload.
+    pub fn sync_ttl_lpm(
+        &self,
+        maps: Option<(&mut dyn EgressLpmV4Map, &mut dyn EgressLpmV6Map)>,
+    ) -> usize {
+        if self.mode != QuarantineMode::Armed {
+            return 0;
+        }
+        let Some((map4, map6)) = maps else {
+            return 0;
+        };
+        let mut count = 0usize;
+        for entry in self.active.values() {
+            if let Ok(compiled) = compile_cidr_key(&entry.dest_ip, 0) {
+                let rule = LpmRule {
+                    deny: 1,
+                    generation: self.generation,
+                    expires_ns: entry.expires_at_ns.max(1),
+                    port: entry.dest_port.unwrap_or(0).to_be(),
+                    proto: 0,
+                    pkt_enforce: 1,
+                    _pad: 0,
+                };
+                let ok = match compiled {
+                    CompiledLpmKey::V4(k) => map4.insert(&k, &rule).is_ok(),
+                    CompiledLpmKey::V6(k) => map6.insert(&k, &rule).is_ok(),
+                };
+                if ok {
+                    count += 1;
+                }
+            }
+        }
+        count
+    }
+
+    /// Remove expired dynamic TTL rules (`expires_ns > 0 && now_ns >= expires_ns`) from `egress_lpm_v4|v6`.
+    pub fn purge_expired_lpm(
+        &self,
+        now_ns: u64,
+        maps: Option<(&mut dyn EgressLpmV4Map, &mut dyn EgressLpmV6Map)>,
+    ) -> usize {
+        if now_ns == 0 {
+            return 0;
+        }
+        let Some((map4, map6)) = maps else {
+            return 0;
+        };
+        let mut removed = 0usize;
+        if let Ok(entries4) = map4.entries() {
+            for (k, v) in entries4 {
+                if v.expires_ns > 0 && now_ns >= v.expires_ns && map4.remove(&k).is_ok() {
+                    removed += 1;
+                }
+            }
+        }
+        if let Ok(entries6) = map6.entries() {
+            for (k, v) in entries6 {
+                if v.expires_ns > 0 && now_ns >= v.expires_ns && map6.remove(&k).is_ok() {
+                    removed += 1;
+                }
+            }
+        }
+        removed
+    }
+
+    /// Remove any LPM quarantine entry matching `dest_ip`.
+    pub fn remove_ip_lpm(
+        &self,
+        dest_ip: &str,
+        maps: Option<(&mut dyn EgressLpmV4Map, &mut dyn EgressLpmV6Map)>,
+    ) -> usize {
+        let Some((map4, map6)) = maps else {
+            return 0;
+        };
+        let Ok(compiled) = compile_cidr_key(dest_ip, 0) else {
+            return 0;
+        };
+        match compiled {
+            CompiledLpmKey::V4(k) => usize::from(map4.remove(&k).is_ok()),
+            CompiledLpmKey::V6(k) => usize::from(map6.remove(&k).is_ok()),
+        }
+    }
+
+    /// Flush all dynamic TTL quarantine rules (`expires_ns > 0`) from `egress_lpm_v4|v6`.
+    pub fn emergency_disarm_lpm(
+        &self,
+        maps: Option<(&mut dyn EgressLpmV4Map, &mut dyn EgressLpmV6Map)>,
+    ) -> usize {
+        let Some((map4, map6)) = maps else {
+            return 0;
+        };
+        let mut flushed = 0usize;
+        if let Ok(entries4) = map4.entries() {
+            for (k, v) in entries4 {
+                if v.expires_ns > 0 && map4.remove(&k).is_ok() {
+                    flushed += 1;
+                }
+            }
+        }
+        if let Ok(entries6) = map6.entries() {
+            for (k, v) in entries6 {
+                if v.expires_ns > 0 && map6.remove(&k).is_ok() {
+                    flushed += 1;
+                }
+            }
+        }
+        flushed
     }
 }
 

@@ -1,0 +1,17 @@
+warden-install: assessment: os=Ubuntu 26.04.1 LTS arch=x86_64 kernel=7.0.0-15-generic
+warden-install: assessment: BTF=VERIFIED cgroup_v2=VERIFIED bpf_lsm=VERIFIED perf_event_paranoid=4
+warden-install: assessment: cpus=2 mem_available_kib=2109792 euid=1000
+warden-install: profile: selected=hardened (recommended=hardened)
+warden-install: validation: intended configuration PASS (see generated profile notes above)
+warden-install: preview: binary /home/anonymous/Desktop/Project/Warden/target/debug/warden -> /tmp/opencode/m16-install/prefix/sbin/warden (0755)
+warden-install: preview: config /tmp/warden-install.MguUvqsz/warden.generated.toml -> /tmp/opencode/m16-install/etc/warden/warden.toml (0640; existing config is preserved)
+warden-install: preview: sample -> /tmp/opencode/m16-install/etc/warden/warden.toml.sample (0644)
+warden-install: preview: unit /home/anonymous/Desktop/Project/Warden/systemd/warden.service -> /tmp/opencode/m16-install/etc/systemd/system/warden.service (0644)
+warden-install: preview: docs -> /tmp/opencode/m16-install/share/doc/warden/README.md (0644)
+warden-install: preview: service enable/start = no
+warden-install: preview: uninstall removes only /tmp/opencode/m16-install/prefix/sbin/warden, /tmp/opencode/m16-install/etc/systemd/system/warden.service and installed docs; keeps /tmp/opencode/m16-install/etc/warden/warden.toml
+warden-install: config: kept existing /tmp/opencode/m16-install/etc/warden/warden.toml and refreshed /tmp/opencode/m16-install/etc/warden/warden.toml.sample
+warden-install: service: not touched; next steps: systemctl daemon-reload && systemctl enable --now warden
+warden-install: final report: os=Ubuntu 26.04.1 LTS kernel=7.0.0-15-generic profile=hardened mode=mode = "observe"
+warden-install: final report: installed binary=/tmp/opencode/m16-install/prefix/sbin/warden config=/tmp/opencode/m16-install/etc/warden/warden.toml unit=/tmp/opencode/m16-install/etc/systemd/system/warden.service
+warden-install: final report: validate with '/tmp/opencode/m16-install/prefix/sbin/warden --check --strict --config /tmp/opencode/m16-install/etc/warden/warden.toml'; observe with '/tmp/opencode/m16-install/prefix/sbin/warden --health'

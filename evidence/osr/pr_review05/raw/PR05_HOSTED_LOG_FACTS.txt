@@ -1,0 +1,76 @@
+MISSION=WARDEN-OSR-PR-REVIEW-05
+RUN_ID=45677956220
+--- main job facts ---
+2026-11-25T18:43:02.6299636Z ##[group]Operating System
+2026-11-25T18:43:02.6300400Z Ubuntu
+2026-11-25T18:43:02.6306460Z Included Software: https://github.com/actions/runner-images/blob/ubuntu26/20261116.202/images/ubuntu/Ubuntu2604-Readme.md
+2026-11-25T18:43:07.5244158Z   stable-x86_64-unknown-linux-gnu unchanged - rustc 1.100.0 (0ef1bc386 2026-11-09)
+2026-11-25T18:43:07.5701885Z   stable-x86_64-unknown-linux-gnu unchanged - rustc 1.100.0 (0ef1bc386 2026-11-09)
+2026-11-25T18:43:07.9211154Z rustc 1.100.0 (0ef1bc386 2026-11-09)
+2026-11-25T18:44:32.1002149Z test result: ok. 660 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 8.35s
+2026-11-25T18:44:32.1234894Z test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+2026-11-25T18:44:32.1343457Z test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+2026-11-25T18:44:32.1349576Z test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+2026-11-25T18:44:32.1495253Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+2026-11-25T18:44:32.3860462Z test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.23s
+2026-11-25T18:44:32.3960330Z test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+2026-11-25T18:44:32.4022579Z test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+2026-11-25T18:44:32.4030735Z test result: ok. 3 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+2026-11-25T18:44:32.7248168Z test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.32s
+2026-11-25T18:44:32.7593659Z test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+2026-11-25T18:44:32.7771778Z test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+2026-11-25T18:44:32.7861646Z test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+2026-11-25T18:44:32.7951781Z test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+2026-11-25T18:45:53.5940014Z bpf object is current (all compile inputs + object hashes match bpf/.built-from)
+2026-11-25T18:45:53.6753360Z test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+2026-11-25T18:45:53.6860794Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+2026-11-25T18:45:53.8465181Z warden: config validation: PASS_WITH_WARNINGS
+2026-11-25T18:45:53.9554188Z warden: config validation: PASS_WITH_WARNINGS
+2026-11-25T18:45:55.4251098Z ok: config engine CLI regression passed
+2026-11-25T18:45:56.2618420Z ok: installer wizard regression passed
+2026-11-25T18:45:56.2672064Z echo "privileged runtime test: SKIP (NOT_RUN), not PASS"
+2026-11-25T18:45:56.3322455Z privileged runtime test: SKIP (NOT_RUN), not PASS
+2026-11-25T18:45:56.3380222Z print("SBOM verified: SPDX-2.3, 79 packages, 78 relationships")
+2026-11-25T18:45:56.3667812Z SBOM verified: SPDX-2.3, 79 packages, 78 relationships
+--- dependency job facts ---
+2026-11-25T18:43:04.6584757Z   curl --proto '=https' --tlsv1.2 --retry 10 --retry-connrefused --location --silent --show-error --fail https://sh.rustup.rs | sh -s -- --default-toolchain none -y
+2026-11-25T18:43:05.2121010Z ##[start-action display=Work around spurious network errors in curl 8.0;id=__dtolnay_rust-toolchain.__run_9]
+2026-11-25T18:43:05.5611510Z   Downloaded cargo-audit v0.23.0
+2026-11-25T18:43:05.6050257Z   Installing cargo-audit v0.23.0
+2026-11-25T18:43:06.8119946Z   Downloaded gix-error v0.5.2
+2026-11-25T18:43:06.8473986Z   Downloaded display-error-chain v0.2.2
+2026-11-25T18:43:07.1587660Z   Downloaded thiserror-impl v2.0.21
+2026-11-25T18:43:07.4300267Z   Downloaded thiserror v2.0.21
+2026-11-25T18:43:22.8349774Z    Compiling gix-error v0.5.2
+2026-11-25T18:46:01.6661025Z    Compiling thiserror v2.0.21
+2026-11-25T18:46:50.7610631Z    Compiling thiserror-impl v2.0.21
+2026-11-25T18:48:31.4730220Z    Compiling display-error-chain v0.2.2
+2026-11-25T18:48:32.6279793Z    Compiling cargo-audit v0.23.0
+2026-11-25T18:48:51.3056652Z    Installed package `cargo-audit v0.23.0` (executable `cargo-audit`)
+2026-11-25T18:48:51.8526202Z   Downloaded cargo-deny v0.22.1
+2026-11-25T18:48:51.8892106Z   Installing cargo-deny v0.22.1
+2026-11-25T18:50:25.1223680Z    Compiling cargo-deny v0.22.1
+2026-11-25T18:51:34.7541790Z    Installed package `cargo-deny v0.22.1` (executable `cargo-deny`)
+2026-11-25T18:51:37.3103480Z     Scanning Cargo.lock for vulnerabilities (72 crate dependencies)
+2026-11-25T18:51:37.9860685Z      └── thiserror-impl v1.0.69
+2026-11-25T18:51:37.9861297Z          └── thiserror v1.0.69
+2026-11-25T18:51:38.0039035Z bans ok, licenses ok
+--- secret job facts ---
+2026-11-25T18:43:02.5510133Z Contents: read
+2026-11-25T18:43:02.5510928Z Metadata: read
+2026-11-25T18:43:02.5511685Z PullRequests: read
+2026-11-25T18:43:02.5515084Z Secret source: Actions
+2026-11-25T18:43:04.9692991Z gitleaks version: 8.24.3
+2026-11-25T18:43:05.2129627Z event type: pull_request
+2026-11-25T18:43:05.9255202Z 6:43PM INF 2 commits scanned.
+2026-11-25T18:43:05.9257886Z 6:43PM INF no leaks found
+--- docs job facts ---
+2026-11-25T18:43:03.3822705Z Download action repository 'lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8' (SHA:e7477775783ea5526144ba13e8db5eec57747ce8)
+2026-11-25T18:43:05.1498418Z ##[group]Run lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8
+2026-11-25T18:43:05.6986970Z ##[group]Run /home/runner/work/_actions/lycheeverse/lychee-action/e7477775783ea5526144ba13e8db5eec57747ce8/entrypoint.sh
+2026-11-25T18:43:05.6990380Z /home/runner/work/_actions/lycheeverse/lychee-action/e7477775783ea5526144ba13e8db5eec57747ce8/entrypoint.sh
+--- error lines all jobs ---
+NO_ERROR_LINES
+--- computed hosted test totals ---
+main_test_result_lines=14 passed=723 failed=0 ignored=2
+bpf_integrity_extra_lines=2 passed=5 failed=0 ignored=0

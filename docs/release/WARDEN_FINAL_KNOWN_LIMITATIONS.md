@@ -6,7 +6,7 @@ subsequent source and CI changes do not promote an untested kernel, enforcement
 path, or integration to `PASS`. Only explicitly evidenced cases may be claimed.
 Historical Alpha/PRQ records remain historical and do not override this Beta 2 status.
 
-Current Beta 2 BPF object identity: `8f164e0df66342cf812067c3ca78c1292b79c8b90d30f316f968588066a62522` (from `bpf/.built-from`). The armed VM results below were recorded against the earlier FINAL-02 object. Because the BPF source/object changed afterward, those results are historical and do not qualify the current Beta 2 object; current-object privileged requalification remains `NOT_RUN`.
+Current Beta 2 BPF object identity: `ef3ca2a7f33a018fec338203711b9a8aadede6af166c402be76c28d392f8f608` (from `bpf/.built-from`). The armed VM results below were recorded against the earlier FINAL-02 object. Because the BPF source/object changed afterward, those results are historical and do not qualify the current Beta 2 object; current-object privileged requalification remains `NOT_RUN`.
 
 ## 1. Mandatory capability limits
 
@@ -23,7 +23,7 @@ Current Beta 2 BPF object identity: `8f164e0df66342cf812067c3ca78c1292b79c8b90d3
 
 | Item | Status | Boundary |
 |---|---|---|
-| Full six-hook BPF-LSM armed matrix | `NOT_RUN` on current Beta 2 object | Historical FINAL-02 object: one pre-opened-fd case returned `-EPERM` (`read`/`write`/`ftruncate`/`fchmod`, two programs attached). The current Beta 2 object has not been re-qualified; other hooks, allowed-action, event, unrelated-denial, reload and disarm cases remain open |
+| Full seven-hook BPF-LSM armed matrix | `NOT_RUN` on current Beta 2 object | Historical FINAL-02 object: one pre-opened-fd case returned `-EPERM` (`read`/`write`/`ftruncate`/`fchmod`, two programs attached). The current Beta 2 object has not been re-qualified; other hooks, allowed-action, event, unrelated-denial, reload and disarm cases remain open |
 | Full cgroup egress test matrix | `NOT_RUN` on current Beta 2 object | Historical FINAL-02 object: four hooks attached and ARMED read-back; TCP4/UDP4/TCP6 denial and non-match allow passed. The current Beta 2 object has not been re-qualified; direct UDP6 datagram traffic, exhaustive reload/disarm and scope cases remain open |
 | Armed kill responder matrix | `NOT_RUN` on current Beta 2 object | Historical FINAL-02 object: one throwaway takedown case passed with `pidfd_send_signal` and `action=killed`. The current Beta 2 object has not been re-qualified; PID reuse, exclusions, other `kill_*` flags, repeated events and disarm remain open |
 | Default safety after an armed reload/reboot or disarm | `NOT_RUN` on current Beta 2 object | The historical FINAL-02 VM observed egress SIGHUP reload to `ARMED`; post-arm reboot and disarm were not exercised. Current-object behavior requires requalification |

@@ -24,8 +24,16 @@ use std::collections::HashMap;
 /// Hard cap on simultaneously tracked tainted PIDs.
 pub const MAX_TAINTED_PIDS: usize = 2048;
 
-/// Time-to-live for a taint mark (15 minutes in nanoseconds).
+/// Baseline time-to-live for a taint mark (15 minutes in nanoseconds). Kept as
+/// the documented baseline; the live expiry is per-source via
+/// [`TaintSource::ttl_ns`], which extends high-confidence marks to 24 hours.
+#[allow(dead_code)]
 pub const TAINT_TTL_NS: u64 = 15 * 60 * 1_000_000_000;
+
+/// Extended 24-hour TTL for high-confidence compromise signals (guarded key access,
+/// RWX shellcode staging, ptrace injection) so low-and-slow APT/AI actors cannot
+/// wash taint by sleeping 16 minutes. Exited PIDs are still freed immediately.
+pub const HIGH_RISK_TAINT_TTL_NS: u64 = 24 * 3600 * 1_000_000_000;
 
 /// Maximum fork-chain propagation depth to prevent runaway lineage graphs.
 pub const MAX_TAINT_HOPS: u8 = 16;
@@ -37,6 +45,8 @@ pub enum TaintSource {
     SensitiveInodeAccess,
     /// Process staged RWX memory (`mprotect(RWX)` or anonymous `mmap(RWX)`).
     InMemoryRwxStaging,
+    /// Another process attached to this PID via `ptrace` (T1055.008 code injection risk).
+    PtraceInjection,
 }
 
 impl TaintSource {
@@ -44,6 +54,16 @@ impl TaintSource {
         match self {
             Self::SensitiveInodeAccess => "sensitive_inode_access",
             Self::InMemoryRwxStaging => "in_memory_rwx_staging",
+            Self::PtraceInjection => "ptrace_injection",
+        }
+    }
+
+    /// Return the TTL for this taint source (24h for high-confidence compromise).
+    pub fn ttl_ns(self) -> u64 {
+        match self {
+            Self::SensitiveInodeAccess | Self::InMemoryRwxStaging | Self::PtraceInjection => {
+                HIGH_RISK_TAINT_TTL_NS
+            }
         }
     }
 }
@@ -85,6 +105,7 @@ pub struct TaintTracker {
     entries: HashMap<u32, TaintRecord>,
     pending: Vec<TaintExfilAlert>,
     connect_cooldowns: HashMap<(u32, String), u64>,
+    evictions_total: u64,
 }
 
 impl TaintTracker {
@@ -104,10 +125,15 @@ impl TaintTracker {
         self.entries.is_empty()
     }
 
+    /// Total entries forcefully evicted due to reaching `MAX_TAINTED_PIDS`.
+    pub fn evictions_total(&self) -> u64 {
+        self.evictions_total
+    }
+
     /// Evict expired taint entries and enforce `MAX_TAINTED_PIDS`.
     fn gc(&mut self, now_ns: u64) {
         self.entries
-            .retain(|_, rec| now_ns.saturating_sub(rec.tainted_ts_ns) <= TAINT_TTL_NS);
+            .retain(|_, rec| now_ns.saturating_sub(rec.tainted_ts_ns) <= rec.source.ttl_ns());
         self.connect_cooldowns
             .retain(|_, ts| now_ns.saturating_sub(*ts) < TAINT_CONNECT_COOLDOWN_NS);
         if self.entries.len() >= MAX_TAINTED_PIDS {
@@ -120,7 +146,9 @@ impl TaintTracker {
             by_age.sort_unstable();
             let evict_count = (MAX_TAINTED_PIDS / 4).max(1);
             for (_, pid) in by_age.into_iter().take(evict_count) {
-                self.entries.remove(&pid);
+                if self.entries.remove(&pid).is_some() {
+                    self.evictions_total = self.evictions_total.saturating_add(1);
+                }
             }
         }
     }
@@ -195,13 +223,12 @@ impl TaintTracker {
                 return;
             }
         }
-        if ts_ns.saturating_sub(parent.tainted_ts_ns) > TAINT_TTL_NS {
+        if ts_ns.saturating_sub(parent.tainted_ts_ns) > parent.source.ttl_ns() {
             self.entries.remove(&parent_pid);
             return;
         }
-        if parent.hop_depth >= MAX_TAINT_HOPS {
-            return;
-        }
+        // Clamp hop_depth at MAX_TAINT_HOPS instead of dropping taint so deep
+        // container/CI fork chains cannot silently shed taint tracking.
         if self.entries.len() >= MAX_TAINTED_PIDS {
             self.gc(ts_ns);
         }
@@ -212,7 +239,7 @@ impl TaintTracker {
                 origin_pid: parent.origin_pid,
                 origin_comm: parent.origin_comm,
                 origin_detail: parent.origin_detail,
-                hop_depth: parent.hop_depth.saturating_add(1),
+                hop_depth: parent.hop_depth.saturating_add(1).min(MAX_TAINT_HOPS),
                 tainted_ts_ns: parent.tainted_ts_ns,
                 starttime: child_starttime,
             },
@@ -223,6 +250,30 @@ impl TaintTracker {
     pub fn on_exit(&mut self, pid: u32) {
         self.entries.remove(&pid);
         self.connect_cooldowns.retain(|(p, _), _| *p != pid);
+    }
+
+    /// Propagate cross-process taint into `target_pid` when `actor_pid` attaches
+    /// via `ptrace` (defeats in-memory code injection into authorized binaries).
+    pub fn on_ptrace_attach(
+        &mut self,
+        actor_pid: u32,
+        target_pid: u32,
+        target_starttime: Option<u64>,
+        actor_comm: &str,
+        ts_ns: u64,
+    ) {
+        if target_pid <= 1 || actor_pid == target_pid {
+            return;
+        }
+        let detail = format!("ptrace_from_pid={}({})", actor_pid, actor_comm);
+        self.mark_tainted_anchored(
+            target_pid,
+            target_starttime,
+            actor_comm,
+            TaintSource::PtraceInjection,
+            detail,
+            ts_ns,
+        );
     }
 
     /// Evaluate an outbound connection by `pid`. If `pid` is tainted and `dest`
@@ -256,7 +307,7 @@ impl TaintTracker {
                 return;
             }
         }
-        if ts_ns.saturating_sub(rec.tainted_ts_ns) > TAINT_TTL_NS {
+        if ts_ns.saturating_sub(rec.tainted_ts_ns) > rec.source.ttl_ns() {
             self.entries.remove(&pid);
             return;
         }
@@ -387,6 +438,74 @@ mod tests {
     }
 
     #[test]
+    fn deep_fork_chain_clamps_hop_depth_without_dropping_taint() {
+        let mut tracker = TaintTracker::new();
+        let base_ts = 1_000_000_000u64;
+        tracker.mark_tainted(
+            100,
+            "bash",
+            TaintSource::SensitiveInodeAccess,
+            "tls.key".into(),
+            base_ts,
+        );
+        let mut prev = 100u32;
+        for step in 1..=22u32 {
+            let child = 100 + step;
+            tracker.on_fork(prev, child, base_ts + u64::from(step) * 1000);
+            prev = child;
+        }
+        tracker.on_connect(prev, 0, "curl", "198.51.100.44:443", base_ts + 50_000);
+        let alerts = tracker.drain();
+        assert_eq!(alerts.len(), 1);
+        assert_eq!(alerts[0].hop_depth, MAX_TAINT_HOPS);
+    }
+
+    #[test]
+    fn high_risk_taint_survives_low_and_slow_16min_sleep() {
+        let mut tracker = TaintTracker::new();
+        let t0 = 1_000_000_000u64;
+        tracker.mark_tainted(
+            500,
+            "vault-helper",
+            TaintSource::SensitiveInodeAccess,
+            "tls.key".into(),
+            t0,
+        );
+        // Sleep 2 hours (> old 15-min TTL, < 24h HIGH_RISK_TAINT_TTL_NS)
+        let two_hours = 2 * 3600 * 1_000_000_000u64;
+        tracker.on_connect(
+            500,
+            1000,
+            "vault-helper",
+            "198.51.100.44:443",
+            t0 + two_hours,
+        );
+        let alerts = tracker.drain();
+        assert_eq!(alerts.len(), 1);
+    }
+
+    #[test]
+    fn ptrace_injection_taints_target_process_for_exfil_detection() {
+        let mut tracker = TaintTracker::new();
+        let t0 = 1_000_000_000u64;
+        // Attacker pid 777 injects into authorized daemon pid 888
+        tracker.on_ptrace_attach(777, 888, Some(42), "injector", t0);
+        // Authorized daemon pid 888 later dials an external C2 IP
+        tracker.on_connect_anchored(
+            888,
+            Some(42),
+            999,
+            "vault",
+            "203.0.113.55:443",
+            t0 + 5_000_000,
+        );
+        let alerts = tracker.drain();
+        assert_eq!(alerts.len(), 1);
+        assert_eq!(alerts[0].source, TaintSource::PtraceInjection);
+        assert_eq!(alerts[0].actor_pid, 888);
+    }
+
+    #[test]
     fn expired_taint_does_not_alert() {
         let mut t = TaintTracker::new();
         t.mark_tainted(
@@ -401,7 +520,7 @@ mod tests {
             1000,
             "cat",
             "198.51.100.77:80",
-            1_000 + TAINT_TTL_NS + 1,
+            1_000 + HIGH_RISK_TAINT_TTL_NS + 1,
         );
         assert!(t.drain().is_empty());
     }

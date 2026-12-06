@@ -24,6 +24,8 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use crate::config::{GuardedFile, SensitiveFile, WARDEN_GUARD_ALLOW_ROOT};
 
+pub const WARDEN_GUARD_REQUIRE_EXE: u32 = 0x2;
+
 /// Open `path` without following a final-component symlink (`O_NOFOLLOW`),
 /// without blocking on FIFOs (`O_NONBLOCK`), and verify via `fstat` that it is
 /// a regular file. Eliminates symlink-hijack and FIFO-hang hazards on the 10s
@@ -75,10 +77,12 @@ pub struct GuardPolicy {
     pub deny_intents: u32,
     pub flags: u32,
     pub observe_intents: u32,
+    pub authorized_exe_dev: u64,
+    pub authorized_exe_ino: u64,
 }
 
-// SAFETY: repr(C), fixed-size (four u32s = 16 bytes), all-integer, no invalid bit
-// patterns — the aya::Pod contract, same as InodeKey.
+// SAFETY: repr(C), fixed-size (four u32s + two u64s = 32 bytes), all-integer, no
+// invalid bit patterns — the aya::Pod contract, same as InodeKey.
 unsafe impl aya::Pod for GuardPolicy {}
 
 /// Paths already warned about, so the refresh tick does not repeat the same
@@ -171,11 +175,31 @@ pub fn resolve_with(
         };
         let dev = to_kernel_dev(meta.st_dev());
         let ino = meta.st_ino();
+        let mut flags = g.flags();
+        let (authorized_exe_dev, authorized_exe_ino) = if let Some(ref exe_path) = g.authorized_exe
+        {
+            flags |= WARDEN_GUARD_REQUIRE_EXE;
+            match stat_regular_nofollow(exe_path) {
+                Ok(em) => (to_kernel_dev(em.st_dev()), em.st_ino()),
+                Err(e) => {
+                    log::error!(
+                        "enforce: authorized_exe {:?} for guarded file {:?} could not be resolved ({e});                          failing closed (0, 0) so no binary matches",
+                        exe_path,
+                        g.path
+                    );
+                    (0u64, 0u64)
+                }
+            }
+        } else {
+            (0u64, 0u64)
+        };
         let policy = GuardPolicy {
             authorized_uid: g.authorized_uid,
             deny_intents: g.deny_mask(),
-            flags: g.flags(),
+            flags,
             observe_intents: 0,
+            authorized_exe_dev,
+            authorized_exe_ino,
         };
         // A guarded file that denies NOTHING (empty/unknown deny list) can never
         // block and only adds hot-path lookups; warn but still install it so its
@@ -195,14 +219,55 @@ pub fn resolve_with(
         match out.get_mut(&(dev, ino)) {
             Some(existing) => {
                 let same_owner = existing.authorized_uid == policy.authorized_uid;
-                log::warn!(
-                    "enforce: guarded file {:?} resolves to an inode already guarded \
-                     (dev={dev}, ino={ino}); merging deny masks (same_authorized_uid={same_owner})",
-                    g.path
-                );
+                if !same_owner {
+                    // The numeric uids are deliberately not logged here: CodeQL
+                    // classifies a uid written to a log as cleartext sensitive
+                    // data, and the actionable fact — a duplicate rule pins a
+                    // different owner — does not need the values to be debuggable.
+                    log::error!(
+                        "enforce: guarded file {:?} (dev={dev}, ino={ino}) conflicts on \
+                         authorized_uid (keeping the existing rule, not the duplicate); \
+                         resolve duplicate rules",
+                        g.path
+                    );
+                } else {
+                    log::warn!(
+                        "enforce: guarded file {:?} resolves to an inode already guarded \
+                         (dev={dev}, ino={ino}); merging deny masks (strictest allow_root applies)",
+                        g.path
+                    );
+                }
                 existing.deny_intents |= policy.deny_intents;
-                existing.flags |= policy.flags;
-                existing.authorized_uid = policy.authorized_uid;
+                let existing_pins = existing.flags & WARDEN_GUARD_REQUIRE_EXE != 0;
+                let policy_pins = policy.flags & WARDEN_GUARD_REQUIRE_EXE != 0;
+                // Strictest-wins for root bypass: only permit allow_root when BOTH rules do (M-5).
+                let allow_root_both = (existing.flags & policy.flags) & WARDEN_GUARD_ALLOW_ROOT;
+                existing.flags =
+                    ((existing.flags | policy.flags) & !WARDEN_GUARD_ALLOW_ROOT) | allow_root_both;
+                // Binary-inode pinning is per-rule. If either rule pins an exe, the
+                // merged policy must pin one too. Two DIFFERENT pins cannot both be
+                // authorised, so fail closed ((0,0) matches no binary) rather than
+                // silently keep whichever rule was seen first.
+                if existing_pins || policy_pins {
+                    let same_pin = !existing_pins
+                        || !policy_pins
+                        || (existing.authorized_exe_dev == policy.authorized_exe_dev
+                            && existing.authorized_exe_ino == policy.authorized_exe_ino);
+                    if !same_pin {
+                        log::error!(
+                            "enforce: guarded file {:?} (dev={dev}, ino={ino}) has conflicting \
+                             authorized_exe rules; no single binary can satisfy both, so the \
+                             merged policy fails closed and denies every actor",
+                            g.path
+                        );
+                        existing.authorized_exe_dev = 0;
+                        existing.authorized_exe_ino = 0;
+                    } else if policy_pins && !existing_pins {
+                        existing.authorized_exe_dev = policy.authorized_exe_dev;
+                        existing.authorized_exe_ino = policy.authorized_exe_ino;
+                    }
+                    existing.flags |= WARDEN_GUARD_REQUIRE_EXE;
+                }
             }
             None => {
                 out.insert((dev, ino), policy);
@@ -243,6 +308,8 @@ pub fn resolve_with(
                         deny_intents: 0, // never denied by a sensitive-file rule
                         flags: WARDEN_GUARD_ALLOW_ROOT,
                         observe_intents,
+                        authorized_exe_dev: 0,
+                        authorized_exe_ino: 0,
                     },
                 );
             }
@@ -260,10 +327,47 @@ mod tests {
 
     #[test]
     fn abi_struct_sizes_match_the_c_contract() {
-        // warden_inode_key = two u64 = 16; warden_guard_policy = four u32 = 16.
-        // If these drift the kernel reads garbage keys/policies.
+        // warden_inode_key = two u64 = 16; warden_guard_policy = four u32 + two
+        // u64 = 32. If these drift the kernel reads garbage keys/policies.
         assert_eq!(std::mem::size_of::<InodeKey>(), 16);
-        assert_eq!(std::mem::size_of::<GuardPolicy>(), 16);
+        assert_eq!(std::mem::size_of::<GuardPolicy>(), 32);
+    }
+
+    #[test]
+    fn authorized_exe_pins_binary_inode_and_fails_closed_when_missing() {
+        let dir = std::env::temp_dir();
+        let secret = dir.join(format!("warden_guard_secret_{}.key", std::process::id()));
+        let bin = dir.join(format!("warden_guard_bin_{}", std::process::id()));
+        std::fs::write(&secret, b"secret").unwrap();
+        std::fs::write(&bin, b"elf").unwrap();
+
+        let rule_ok = GuardedFile {
+            path: secret.to_string_lossy().into_owned(),
+            authorized_uid: 1000,
+            deny: vec!["read".into(), "write".into()],
+            allow_root: false,
+            authorized_exe: Some(bin.to_string_lossy().into_owned()),
+        };
+        let map_ok = resolve(&[rule_ok]);
+        let pol_ok = map_ok.values().next().expect("policy resolved");
+        assert_ne!(pol_ok.flags & WARDEN_GUARD_REQUIRE_EXE, 0);
+        assert_ne!(pol_ok.authorized_exe_ino, 0);
+
+        let rule_missing = GuardedFile {
+            path: secret.to_string_lossy().into_owned(),
+            authorized_uid: 1000,
+            deny: vec!["read".into()],
+            allow_root: false,
+            authorized_exe: Some("/nonexistent/warden_missing_bin_99999".into()),
+        };
+        let map_fail = resolve(&[rule_missing]);
+        let pol_fail = map_fail.values().next().expect("fail-closed policy");
+        assert_ne!(pol_fail.flags & WARDEN_GUARD_REQUIRE_EXE, 0);
+        assert_eq!(pol_fail.authorized_exe_dev, 0);
+        assert_eq!(pol_fail.authorized_exe_ino, 0);
+
+        let _ = std::fs::remove_file(&secret);
+        let _ = std::fs::remove_file(&bin);
     }
 
     #[test]
@@ -296,6 +400,7 @@ mod tests {
             authorized_uid: 991,
             deny: vec!["read".into(), "write".into()],
             allow_root: false,
+            authorized_exe: None,
         }];
         assert!(resolve(&files).is_empty());
     }
@@ -316,6 +421,7 @@ mod tests {
             authorized_uid: 991,
             deny: vec!["read".into(), "write".into()],
             allow_root: true,
+            authorized_exe: None,
         }];
         let resolved = resolve(&files);
         std::fs::remove_file(&path).ok();
@@ -370,6 +476,7 @@ mod tests {
                 authorized_uid: 991,
                 deny: vec!["write".into()],
                 allow_root: false,
+                authorized_exe: None,
             }],
             &[SensitiveFile {
                 path: path.to_string_lossy().into_owned(),
@@ -383,5 +490,78 @@ mod tests {
         assert_eq!(policy.deny_intents, WARDEN_INTENT_WRITE);
         assert_eq!(policy.observe_intents, WARDEN_INTENT_READ);
         assert_eq!(policy.authorized_uid, 991);
+    }
+
+    #[test]
+    fn duplicate_guarded_inode_rules_intersect_allow_root_and_preserve_first_uid() {
+        let dir = std::env::temp_dir();
+        let path = dir.join(format!("warden-m5-test-{}", std::process::id()));
+        std::fs::write(&path, b"secret").unwrap();
+        let meta = std::fs::metadata(&path).unwrap();
+        let key = (to_kernel_dev(meta.st_dev()), meta.st_ino());
+
+        let resolved = resolve_with(
+            &[
+                GuardedFile {
+                    path: path.to_string_lossy().into_owned(),
+                    authorized_uid: 991,
+                    deny: vec!["read".into()],
+                    allow_root: false,
+                    authorized_exe: None,
+                },
+                GuardedFile {
+                    path: path.to_string_lossy().into_owned(),
+                    authorized_uid: 1000,
+                    deny: vec!["exec".into()],
+                    allow_root: true,
+                    authorized_exe: None,
+                },
+            ],
+            &[],
+        );
+        std::fs::remove_file(&path).ok();
+
+        let pol = resolved.get(&key).expect("inode must be installed");
+        assert_eq!(pol.authorized_uid, 991);
+        assert_eq!(pol.flags & WARDEN_GUARD_ALLOW_ROOT, 0);
+        assert_eq!(pol.deny_intents, WARDEN_INTENT_READ | WARDEN_INTENT_EXEC);
+    }
+
+    #[test]
+    fn duplicate_rules_merge_or_fail_closed_the_authorized_exe_pin() {
+        let dir = std::env::temp_dir();
+        let suffix = std::process::id();
+        let secret = dir.join(format!("warden-exe-merge-secret-{suffix}"));
+        let bin_a = dir.join(format!("warden-exe-merge-a-{suffix}"));
+        let bin_b = dir.join(format!("warden-exe-merge-b-{suffix}"));
+        std::fs::write(&secret, b"secret").unwrap();
+        std::fs::write(&bin_a, b"a").unwrap();
+        std::fs::write(&bin_b, b"b").unwrap();
+        let meta = std::fs::metadata(&secret).unwrap();
+        let key = (to_kernel_dev(meta.st_dev()), meta.st_ino());
+        let rule = |exe: Option<&std::path::Path>| GuardedFile {
+            path: secret.to_string_lossy().into_owned(),
+            authorized_uid: 1000,
+            deny: vec!["read".into()],
+            allow_root: false,
+            authorized_exe: exe.map(|p| p.to_string_lossy().into_owned()),
+        };
+
+        // One rule pins A, the other does not: the merged policy must still pin A.
+        let merged = resolve(&[rule(Some(&bin_a)), rule(None)]);
+        let pol = merged.get(&key).expect("inode installed");
+        assert_ne!(pol.flags & WARDEN_GUARD_REQUIRE_EXE, 0);
+        assert_ne!(pol.authorized_exe_ino, 0);
+
+        // Two different pins cannot both be satisfied: fail closed to (0,0).
+        let conflict = resolve(&[rule(Some(&bin_a)), rule(Some(&bin_b))]);
+        let pol = conflict.get(&key).expect("inode installed");
+        assert_ne!(pol.flags & WARDEN_GUARD_REQUIRE_EXE, 0);
+        assert_eq!(pol.authorized_exe_dev, 0);
+        assert_eq!(pol.authorized_exe_ino, 0);
+
+        let _ = std::fs::remove_file(&secret);
+        let _ = std::fs::remove_file(&bin_a);
+        let _ = std::fs::remove_file(&bin_b);
     }
 }

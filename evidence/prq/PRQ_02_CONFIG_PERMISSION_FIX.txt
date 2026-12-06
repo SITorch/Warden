@@ -1,0 +1,12 @@
+=== PRQ DEFECT FIX: config permission 0664 -> 0640 ===
+captured=2026-11-23T16:41:04Z
+stat before: mode 0664 (anonymous:anonymous)
+stat after: 640 anonymous:anonymous
+--- config-validate strict ---
+exit=0 result=PASS_WITH_WARNINGS (expected app.cgroup_contains warning)
+--- self-test relevant lines ---
+warden: PASS: configuration — config/warden.toml: PASS_WITH_WARNINGS
+warden: PASS: configuration_permissions — config/warden.toml mode 0640 (expected no group/world write)
+warden: NOT_RUN: kernel_sensor_load — requires a privileged disposable VM and is never attempted by this read-only self-test
+warden: NOT_RUN: runtime_startup — the self-test does not start, stop or restart the service
+selftest_exit=0

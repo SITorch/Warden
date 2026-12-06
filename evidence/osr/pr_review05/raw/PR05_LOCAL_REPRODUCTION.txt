@@ -1,0 +1,242 @@
+MISSION=WARDEN-OSR-PR-REVIEW-05
+INSPECTION_CLONE=/tmp/opencode/osr/prreview05.CQiYJF/WARDEN
+HEAD=b7485e3e6271c83aebb59a5fcb59dd59cc397fd3
+RUSTC=cargo 1.100.0 (3acc79c0c 2026-11-05)
+CARGO_TARGET_DIR=/tmp/opencode/osr/prreview05-target
+--- cargo fmt --all -- --check ---
+warning: unused config key `net.timeout` in `/home/anonymous/.cargo/config.toml`
+cargo fmt --all -- --check exit=0
+--- cargo check --all-targets --locked --offline ---
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.26
+    Checking memchr v2.8.3
+   Compiling serde_core v1.0.229
+    Checking equivalent v1.0.2
+   Compiling syn v3.0.6
+   Compiling serde v1.0.229
+    Checking hashbrown v0.17.1
+   Compiling libc v0.2.189
+   Compiling serde_derive v1.0.229
+    Checking indexmap v2.14.2
+   Compiling crc32fast v1.5.2
+   Compiling version_check v0.9.5
+   Compiling core-error v0.0.0
+   Compiling syn v2.0.119
+    Checking aho-corasick v1.1.5
+    Checking allocator-api2 v0.2.21
+    Checking regex-syntax v0.8.11
+   Compiling object v0.36.7
+    Checking foldhash v0.1.5
+    Checking log v0.4.34
+   Compiling thiserror v1.0.69
+    Checking cfg-if v1.0.5
+    Checking hashbrown v0.15.5
+    Checking regex-automata v0.4.18
+   Compiling thiserror-impl v1.0.69
+    Checking utf8parse v0.2.2
+   Compiling zmij v1.0.23
+    Checking anstyle-parse v1.0.0
+    Checking regex v1.13.1
+    Checking serde_spanned v0.6.9
+    Checking toml_datetime v0.6.11
+    Checking errno v0.3.14
+    Checking colorchoice v1.0.5
+    Checking is_terminal_polyfill v1.70.2
+   Compiling anyhow v1.0.104
+    Checking bytes v1.12.1
+   Compiling signal-hook v0.3.18
+    Checking toml_write v0.1.2
+    Checking anstyle-query v1.1.5
+   Compiling serde_json v1.0.151
+    Checking anstyle v1.0.14
+    Checking jiff-core v0.1.1
+    Checking winnow v0.7.15
+    Checking aya-obj v0.2.1
+    Checking toml_edit v0.22.27
+    Checking jiff v0.2.37
+    Checking anstream v1.0.0
+    Checking signal-hook-registry v1.4.8
+    Checking env_filter v2.0.0
+    Checking itoa v1.0.18
+    Checking once_cell v1.21.4
+    Checking bitflags v2.13.2
+    Checking assert_matches v1.5.0
+    Checking aya v0.13.1
+    Checking env_logger v0.11.11
+    Checking toml v0.8.23
+    Checking warden v0.1.0 (/tmp/opencode/osr/prreview05.CQiYJF/WARDEN)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 52.98s
+cargo check --all-targets --locked --offline exit=0
+--- cargo test --locked --offline ---
+   Compiling memchr v2.8.3
+   Compiling equivalent v1.0.2
+   Compiling serde_core v1.0.229
+   Compiling hashbrown v0.17.1
+   Compiling indexmap v2.14.2
+   Compiling serde v1.0.229
+   Compiling libc v0.2.189
+   Compiling aho-corasick v1.1.5
+   Compiling allocator-api2 v0.2.21
+   Compiling regex-syntax v0.8.11
+   Compiling foldhash v0.1.5
+   Compiling log v0.4.34
+   Compiling cfg-if v1.0.5
+   Compiling crc32fast v1.5.2
+   Compiling hashbrown v0.15.5
+   Compiling regex-automata v0.4.18
+   Compiling utf8parse v0.2.2
+   Compiling anstyle-parse v1.0.0
+   Compiling core-error v0.0.0
+   Compiling thiserror v1.0.69
+   Compiling object v0.36.7
+   Compiling regex v1.13.1
+   Compiling errno v0.3.14
+   Compiling serde_spanned v0.6.9
+   Compiling toml_datetime v0.6.11
+   Compiling jiff-core v0.1.1
+   Compiling winnow v0.7.15
+   Compiling is_terminal_polyfill v1.70.2
+   Compiling bytes v1.12.1
+   Compiling anstyle-query v1.1.5
+   Compiling toml_write v0.1.2
+   Compiling anstyle v1.0.14
+   Compiling colorchoice v1.0.5
+   Compiling toml_edit v0.22.27
+   Compiling anstream v1.0.0
+   Compiling aya-obj v0.2.1
+   Compiling jiff v0.2.37
+   Compiling signal-hook-registry v1.4.8
+   Compiling env_filter v2.0.0
+   Compiling zmij v1.0.23
+   Compiling itoa v1.0.18
+   Compiling assert_matches v1.5.0
+   Compiling once_cell v1.21.4
+   Compiling bitflags v2.13.2
+   Compiling aya v0.13.1
+   Compiling env_logger v0.11.11
+   Compiling serde_json v1.0.151
+   Compiling signal-hook v0.3.18
+   Compiling toml v0.8.23
+   Compiling anyhow v1.0.104
+   Compiling warden v0.1.0 (/tmp/opencode/osr/prreview05.CQiYJF/WARDEN)
+rustc-LLVM ERROR: IO failure on output stream: Disk quota exceeded
+error: failed to write query cache to `/tmp/opencode/osr/prreview05-target/debug/incremental/network_coverage_matrix-2vuq8zd4587sn/s-hohyweuswt-0h2o8mi-working/query-cache.bin`: Disk quota exceeded (os error 122)
+
+rustc-LLVM ERROR: IO failure on output stream: Disk quota exceeded
+error: could not compile `warden` (test "network_coverage_matrix") due to 1 previous error
+warning: build failed, waiting for other jobs to finish...
+error: could not compile `warden` (bin "warden" test)
+
+Caused by:
+  process didn't exit successfully: `/home/anonymous/.rustup/toolchains/1.100.0-x86_64-unknown-linux-gnu/bin/rustc --crate-name warden --edition=2021 src/main.rs --error-format=json --json=diagnostic-rendered-ansi,artifacts,future-incompat,unused-externs-silent --emit=dep-info,link -C embed-bitcode=no -C debuginfo=2 --test --check-cfg 'cfg(docsrs,test)' --check-cfg 'cfg(feature, values())' -C metadata=ea791e41a71d0191 -C extra-filename=-3e304bae41ecaecd --out-dir /tmp/opencode/osr/prreview05-target/debug/build/warden/3e304bae41ecaecd/out -C incremental=/tmp/opencode/osr/prreview05-target/debug/incremental -L dependency=/tmp/opencode/osr/prreview05-target/debug/build/aho-corasick/cd4484693c0b5a32/out -L dependency=/tmp/opencode/osr/prreview05-target/debug/build/allocator-api2/40c9ad9cc741852f/out -L dependency=/tmp/opencode/osr/prreview05-target/debug/build/anstream/fa6c05cf9e3987e6/out -L dependency=/tmp/opencode/osr/prreview05-target/debug/build/anstyle-parse/7d6ae4f767e806f5/out -L dependency=/tmp/opencode/osr/prreview05-target/debug/build/anstyle-query/d05f31e48258dc9d/out -L dependency=/tmp/opencode/osr/prreview05-target/debug/build/anstyle/e21c51149dc66221/out -L dependency=/tmp/opencode/osr/prreview05-target/debug/build/assert_matches/3f411a3af015fe26/out -L dependency=/tmp/opencode/osr/prreview05-target/debug/build/aya-obj/a3bf9ecc754e49a0/out -L dependency=/tmp/opencode/osr/prreview05-target/debug/build/bitflags/9a2257ff216c71a7/out -L dependency=/tmp/opencode/osr/prreview05-target/debug/build/bytes/2f9cef96c3eabfaa/out -L dependency=/tmp/opencode/osr/prreview05-target/debug/build/cfg-if/b7340caefaa515bf/out -L dependency=/tmp/opencode/osr/prreview05-target/debug/build/colorchoice/a8696fcc21fc9ff5/out -L dependency=/tmp/opencode/osr/prreview05-target/debug/build/core-error/03f8afff9cb1e0f8/out -L dependency=/tmp/opencode/osr/prreview05-target/debug/build/crc32fast/21285de611f4810b/out -L dependency=/tmp/opencode/osr/prreview05-target/debug/build/env_filter/48cb655f0bed2968/out -L dependency=/tmp/opencode/osr/prreview05-target/debug/build/equivalent/1257873071e47ce1/out -L dependency=/tmp/opencode/osr/prreview05-target/debug/build/errno/ef0c1c517ef9c217/out -L dependency=/tmp/opencode/osr/prreview05-target/debug/build/foldhash/655e041fdd95600c/out -L dependency=/tmp/opencode/osr/prreview05-target/debug/build/hashbrown/132e9c12be825b95/out -L dependency=/tmp/opencode/osr/prreview05-target/debug/build/hashbrown/ee164fb1d6d90d92/out -L dependency=/tmp/opencode/osr/prreview05-target/debug/build/indexmap/7035f1af803fbb12/out -L dependency=/tmp/opencode/osr/prreview05-target/debug/build/is_terminal_polyfill/0d27aceb98e6c136/out -L dependency=/tmp/opencode/osr/prreview05-target/debug/build/itoa/1eef0d33b6072981/out -L dependency=/tmp/opencode/osr/prreview05-target/debug/build/jiff-core/e9c945fac0f2d16b/out -L dependency=/tmp/opencode/osr/prreview05-target/debug/build/jiff/19ee9443d9f6be2a/out -L dependency=/tmp/opencode/osr/prreview05-target/debug/build/libc/beead72dfce96af5/out -L dependency=/tmp/opencode/osr/prreview05-target/debug/build/log/3a5eaae5b239f225/out -L dependency=/tmp/opencode/osr/prreview05-target/debug/build/memchr/7627f4867e22528a/out -L dependency=/tmp/opencode/osr/prreview05-target/debug/build/object/a54d47dea3c993d3/out -L dependency=/tmp/opencode/osr/prreview05-target/debug/build/once_cell/bad01559c04a1c0e/out -L dependency=/tmp/opencode/osr/prreview05-target/debug/build/regex-automata/381cfbd06f470d64/out -L dependency=/tmp/opencode/osr/prreview05-target/debug/build/regex-syntax/1e507171628a34f0/out -L dependency=/tmp/opencode/osr/prreview05-target/debug/build/regex/32995ef4ec07138a/out -L dependency=/tmp/opencode/osr/prreview05-target/debug/build/serde/2ef117062105a0d8/out -L dependency=/tmp/opencode/osr/prreview05-target/debug/build/serde_core/0ac2b99cb4dbcec9/out -L dependency=/tmp/opencode/osr/prreview05-target/debug/build/serde_derive/42797800ca33e888/out -L dependency=/tmp/opencode/osr/prreview05-target/debug/build/serde_spanned/0c315d1a57af5222/out -L dependency=/tmp/opencode/osr/prreview05-target/debug/build/signal-hook-registry/017ed680c0d9a5d2/out -L dependency=/tmp/opencode/osr/prreview05-target/debug/build/thiserror-impl/e8c88ca594ef5063/out -L dependency=/tmp/opencode/osr/prreview05-target/debug/build/thiserror/371c221183244332/out -L dependency=/tmp/opencode/osr/prreview05-target/debug/build/toml_datetime/ad27a090ed41132b/out -L dependency=/tmp/opencode/osr/prreview05-target/debug/build/toml_edit/a91a84ea481128fb/out -L dependency=/tmp/opencode/osr/prreview05-target/debug/build/toml_write/1317b7af8fb84712/out -L dependency=/tmp/opencode/osr/prreview05-target/debug/build/utf8parse/fd54e25915ea0924/out -L dependency=/tmp/opencode/osr/prreview05-target/debug/build/winnow/02e82dc7be634fd8/out -L dependency=/tmp/opencode/osr/prreview05-target/debug/build/zmij/032728c4c52d8a52/out --extern anyhow=/tmp/opencode/osr/prreview05-target/debug/build/anyhow/c8f75c58206320ba/out/libanyhow-c8f75c58206320ba.rlib --extern aya=/tmp/opencode/osr/prreview05-target/debug/build/aya/987198d5c7ff1aab/out/libaya-987198d5c7ff1aab.rlib --extern aya_obj=/tmp/opencode/osr/prreview05-target/debug/build/aya-obj/a3bf9ecc754e49a0/out/libaya_obj-a3bf9ecc754e49a0.rlib --extern env_logger=/tmp/opencode/osr/prreview05-target/debug/build/env_logger/a9b986f14eb096e0/out/libenv_logger-a9b986f14eb096e0.rlib --extern libc=/tmp/opencode/osr/prreview05-target/debug/build/libc/beead72dfce96af5/out/liblibc-beead72dfce96af5.rlib --extern log=/tmp/opencode/osr/prreview05-target/debug/build/log/3a5eaae5b239f225/out/liblog-3a5eaae5b239f225.rlib --extern serde=/tmp/opencode/osr/prreview05-target/debug/build/serde/2ef117062105a0d8/out/libserde-2ef117062105a0d8.rlib --extern serde_json=/tmp/opencode/osr/prreview05-target/debug/build/serde_json/d7857cb808254d14/out/libserde_json-d7857cb808254d14.rlib --extern signal_hook=/tmp/opencode/osr/prreview05-target/debug/build/signal-hook/6304a5a7b774a748/out/libsignal_hook-6304a5a7b774a748.rlib --extern toml=/tmp/opencode/osr/prreview05-target/debug/build/toml/4c78ef47afe795fc/out/libtoml-4c78ef47afe795fc.rlib --force-warn=unused_crate_dependencies` (exit status: 101)
+cargo test --locked --offline exit=101
+--- retry note ---
+The first local cargo test attempt used a fresh /tmp target directory and failed with "Disk quota exceeded" while writing incremental query-cache files; this is an environment capacity failure, not a source/build defect.
+Retry uses the pre-existing isolated 1.100.0 cargo target cache outside the canonical repository, with CARGO_INCREMENTAL=0.
+--- cargo test retry (cached isolated target, incremental disabled) ---
+cargo test retry exit=101
+--- cargo clippy retry (cached isolated target, incremental disabled) ---
+cargo clippy retry exit=101
+--- focused btf_compat tests (cached isolated target, incremental disabled) ---
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.17s
+     Running unittests src/main.rs (/home/anonymous/.cache/warden-hotfix04-target-1.100/debug/build/warden/3d787c0191a65d30/out/warden-3d787c0191a65d30)
+
+running 6 tests
+test btf_compat::tests::a_raw_btf_prototype_is_read_and_compared_without_loading_anything ... ok
+test btf_compat::tests::a_short_prototype_argument_area_is_still_an_explicit_incompatibility ... ok
+test btf_compat::tests::a_wrong_argument_count_is_an_explicit_incompatibility_not_a_silent_attach_attempt ... ok
+test btf_compat::tests::an_unreadable_btf_is_unknown_for_every_hook ... ok
+test btf_compat::tests::as_chunks_parameter_extraction_preserves_exact_chunk_semantics ... ok
+test btf_compat::tests::a_real_vmlinux_btf_parses_and_checks_all_six_hooks ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 655 filtered out; finished in 0.18s
+
+     Running tests/accept_flow_abi.rs (/home/anonymous/.cache/warden-hotfix04-target-1.100/debug/build/warden/e7dedaee20844733/out/accept_flow_abi-e7dedaee20844733)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s
+
+     Running tests/capability_matrix.rs (/home/anonymous/.cache/warden-hotfix04-target-1.100/debug/build/warden/3fd4b60feacb6b3d/out/capability_matrix-3fd4b60feacb6b3d)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s
+
+     Running tests/connect_outcome_abi.rs (/home/anonymous/.cache/warden-hotfix04-target-1.100/debug/build/warden/07ab47451b22b671/out/connect_outcome_abi-07ab47451b22b671)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s
+
+     Running tests/embedded_object_is_the_shipped_object.rs (/home/anonymous/.cache/warden-hotfix04-target-1.100/debug/build/warden/9d2c152a0c25455d/out/embedded_object_is_the_shipped_object-9d2c152a0c25455d)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+     Running tests/net_volume_abi.rs (/home/anonymous/.cache/warden-hotfix04-target-1.100/debug/build/warden/8015ace3c351630b/out/net_volume_abi-8015ace3c351630b)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.00s
+
+     Running tests/network_abi.rs (/home/anonymous/.cache/warden-hotfix04-target-1.100/debug/build/warden/a3c7e3f7475367c2/out/network_abi-a3c7e3f7475367c2)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s
+
+     Running tests/network_coverage_matrix.rs (/home/anonymous/.cache/warden-hotfix04-target-1.100/debug/build/warden/f1d7ba8911ba8832/out/network_coverage_matrix-f1d7ba8911ba8832)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s
+
+     Running tests/preopened_fd_guard.rs (/home/anonymous/.cache/warden-hotfix04-target-1.100/debug/build/warden/6a383669bf00fe95/out/preopened_fd_guard-6a383669bf00fe95)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s
+
+     Running tests/ring_size_override.rs (/home/anonymous/.cache/warden-hotfix04-target-1.100/debug/build/warden/ffcd5b91072258cf/out/ring_size_override-ffcd5b91072258cf)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
+     Running tests/ringbuf_drop_counter.rs (/home/anonymous/.cache/warden-hotfix04-target-1.100/debug/build/warden/98e4416a739f563b/out/ringbuf_drop_counter-98e4416a739f563b)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+
+     Running tests/shipped_unit_reaches_failed.rs (/home/anonymous/.cache/warden-hotfix04-target-1.100/debug/build/warden/f6a480aa4240cb17/out/shipped_unit_reaches_failed-f6a480aa4240cb17)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s
+
+     Running tests/signal_delivery_abi.rs (/home/anonymous/.cache/warden-hotfix04-target-1.100/debug/build/warden/5813b9e382d99670/out/signal_delivery_abi-5813b9e382d99670)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s
+
+     Running tests/uplink_identity_gate.rs (/home/anonymous/.cache/warden-hotfix04-target-1.100/debug/build/warden/c070e7709036220d/out/uplink_identity_gate-c070e7709036220d)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s
+
+--- clippy (cached isolated target, incremental disabled) ---
+warning: unused config key `net.timeout` in `/home/anonymous/.cargo/config.toml`
+    Checking warden v0.1.0 (/tmp/opencode/osr/prreview05.CQiYJF/WARDEN)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 13.32s
+--- local reproduction summary ---
+fmt=PASS (cargo +1.100.0 fmt --all -- --check, exit 0)
+check=PASS (cargo +1.100.0 check --all-targets --locked --offline, exit 0)
+focused_btf_compat_tests=PASS (6 passed / 0 failed / 655 filtered; includes both new tests)
+clippy=PASS (cargo +1.100.0 clippy --all-targets --all-features --locked --offline -- -D warnings, exit 0)
+full_local_test_suite=ENVIRONMENT_BLOCKED (disk quota exceeded while tests wrote temp files; hosted run on exact SHA succeeded with 723 passed / 0 failed / 2 ignored)

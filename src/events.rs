@@ -174,7 +174,7 @@ impl FileOp {
 
 /// Which BPF-LSM chokepoint produced an `Access` event — mirrors
 /// `enum warden_access_hook` in warden.h. Carried on the wire in `aux`. These are
-/// the six file-access hooks the enforcing layer can DENY at.
+/// the seven file-access hooks the enforcing layer can DENY at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AccessHook {
     Open = 1,
@@ -185,18 +185,21 @@ pub enum AccessHook {
     /// `lsm/file_permission`: a read/write through an fd, including one opened
     /// before the guard was armed (W-R2).
     Permission = 6,
+    /// `lsm/file_mprotect`: mprotect() escalation on an already-mapped guarded file (H-2).
+    Mprotect = 7,
 }
 
 impl AccessHook {
-    /// The six file-access chokepoints the enforcing layer can deny at, in wire
+    /// The seven file-access chokepoints the enforcing layer can deny at, in wire
     /// order. See [`SignalDelivery::ALL`] for why the list is public.
-    pub const ALL: [AccessHook; 6] = [
+    pub const ALL: [AccessHook; 7] = [
         AccessHook::Open,
         AccessHook::Mmap,
         AccessHook::Unlink,
         AccessHook::Rename,
         AccessHook::Setattr,
         AccessHook::Permission,
+        AccessHook::Mprotect,
     ];
 
     pub fn from_u32(v: u32) -> Option<Self> {
@@ -207,6 +210,7 @@ impl AccessHook {
             4 => Some(AccessHook::Rename),
             5 => Some(AccessHook::Setattr),
             6 => Some(AccessHook::Permission),
+            7 => Some(AccessHook::Mprotect),
             _ => None,
         }
     }
@@ -218,6 +222,7 @@ impl AccessHook {
             AccessHook::Rename => "rename",
             AccessHook::Setattr => "setattr",
             AccessHook::Permission => "permission",
+            AccessHook::Mprotect => "mprotect",
         }
     }
 }
@@ -953,6 +958,10 @@ pub struct Event {
     /// of `aux2`. Lets the detector separate a stealth-capable implant (kprobe /
     /// tracepoint / xdp / lsm) from the benign resource filters the init system
     /// loads routinely (cgroup_skb / cgroup_device …). None for every other kind.
+    ///
+    /// The io_uring ring-creation record reuses `BPFLOAD` with
+    /// `filename == "io_uring_create"`; for that record this slot holds the ring
+    /// `flags`, not a program type (see `bpf/warden.h`).
     pub bpf_prog_type: Option<u32>,
     /// BPFLOAD only: the actor's own executable file, named by the kernel inside
     /// the hook (folded out of `cap_old`/`cap_new`). This is the one identity that
@@ -1116,6 +1125,9 @@ impl RawEvent {
         };
         // BPFLOAD carries the program type in aux2 (see warden.h); fold it out so
         // the detector reasons about a named program kind, not a raw wire slot.
+        // The io_uring ring-creation sensor reuses this kind with
+        // filename == "io_uring_create": there aux2 carries the ring `flags` and
+        // aux the sq_entries, so `bpf_prog_type` is a misnomer for that record.
         let bpf_prog_type = if kind == Kind::BpfLoad {
             Some(raw.aux2)
         } else {
@@ -2740,6 +2752,8 @@ mod tests {
              round-trip test with it"
         );
         assert_eq!(AccessHook::Permission.as_str(), "permission");
+        assert_eq!(AccessHook::from_u32(7), Some(AccessHook::Mprotect));
+        assert_eq!(AccessHook::Mprotect.as_str(), "mprotect");
         assert_eq!(AccessHook::from_u32(0), None);
         assert_eq!(AccessHook::Rename.as_str(), "rename");
         assert_eq!(

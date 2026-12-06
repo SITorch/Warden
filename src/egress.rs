@@ -25,9 +25,11 @@
 //! claim instead of silently reporting partial coverage.
 
 use std::collections::BTreeMap;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
+use aya::maps::lpm_trie::{Key as LpmKey, LpmTrie};
 use aya::maps::{Array, HashMap, MapData};
 use serde::{Deserialize, Serialize};
 
@@ -37,18 +39,28 @@ use crate::policy::Preflight;
 /// `bpf/warden.h`, checked against the shipped object by a structural test.
 pub const EGRESS_POLICY_MAX: usize = 256;
 
+/// Capacity of each LPM_TRIE egress map (`egress_lpm_v4`, `egress_lpm_v6`).
+/// Must match `WARDEN_EGRESS_LPM_MAX` in `bpf/warden.h`.
+pub const EGRESS_LPM_MAX: usize = 4096;
+
 /// Slot count of `egress_stats` — must match `WARDEN_EGRESS_STATS`.
-pub const EGRESS_STATS: usize = 4;
+pub const EGRESS_STATS: usize = 6;
 
 /// `enum warden_egress_stat` in warden.h.
 pub const STAT_HIT_ALLOW: u32 = 0;
 pub const STAT_HIT_DENY: u32 = 1;
 pub const STAT_DENIED: u32 = 2;
 pub const STAT_MAP_FULL: u32 = 3;
+pub const STAT_PKT_SHADOW: u32 = 4;
+pub const STAT_PKT_DENIED: u32 = 5;
 
 /// `CFG_EGRESS_ARM` — must match warden.h. The kernel fails closed to SHADOW
 /// when this slot is absent or 0, so an unseeded map can never deny by mistake.
 pub const CFG_EGRESS_ARM: u32 = 13;
+
+/// `CFG_EGRESS_PKT_ARM` — must match warden.h. Controls packet-level drop on
+/// already-established connections in `cgroup_skb/egress` (SHADOW by default).
+pub const CFG_EGRESS_PKT_ARM: u32 = 16;
 
 /// Wire-identical to `struct warden_egress_key` in `bpf/warden.h`.
 ///
@@ -83,6 +95,148 @@ pub struct EgressRule {
 
 // SAFETY: repr(C), two u32s, no padding, every bit pattern valid.
 unsafe impl aya::Pod for EgressRule {}
+
+/// Wire-identical to `struct warden_lpm_v4_data` in `bpf/warden.h` (12 bytes).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct LpmV4Data {
+    pub cgroup_be: [u8; 8],
+    pub addr: [u8; 4],
+}
+
+// SAFETY: repr(C), pure byte arrays, 1-byte alignment, zero padding.
+unsafe impl aya::Pod for LpmV4Data {}
+
+/// Wire-identical to `struct warden_lpm_v6_data` in `bpf/warden.h` (24 bytes).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct LpmV6Data {
+    pub cgroup_be: [u8; 8],
+    pub addr: [u8; 16],
+}
+
+// SAFETY: repr(C), pure byte arrays, 1-byte alignment, zero padding.
+unsafe impl aya::Pod for LpmV6Data {}
+
+/// Wire-identical to `struct warden_lpm_rule` in `bpf/warden.h` (24 bytes).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LpmRule {
+    pub deny: u32,
+    pub generation: u32,
+    pub expires_ns: u64,
+    pub port: u16,
+    pub proto: u8,
+    pub pkt_enforce: u8,
+    pub _pad: u32,
+}
+
+// SAFETY: repr(C), naturally aligned POD integers, zero implicit padding.
+unsafe impl aya::Pod for LpmRule {}
+
+/// Ordered key representation for deterministic userspace snapshot & rollback of
+/// `aya::maps::lpm_trie::Key<LpmV4Data>`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct LpmV4KeySpec {
+    pub prefix_len: u32,
+    pub data: LpmV4Data,
+}
+
+impl LpmV4KeySpec {
+    pub fn to_aya(self) -> LpmKey<LpmV4Data> {
+        LpmKey::new(self.prefix_len, self.data)
+    }
+
+    pub fn from_aya(key: &LpmKey<LpmV4Data>) -> Self {
+        Self {
+            prefix_len: key.prefix_len(),
+            data: key.data(),
+        }
+    }
+}
+
+/// Ordered key representation for deterministic userspace snapshot & rollback of
+/// `aya::maps::lpm_trie::Key<LpmV6Data>`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct LpmV6KeySpec {
+    pub prefix_len: u32,
+    pub data: LpmV6Data,
+}
+
+impl LpmV6KeySpec {
+    pub fn to_aya(self) -> LpmKey<LpmV6Data> {
+        LpmKey::new(self.prefix_len, self.data)
+    }
+
+    pub fn from_aya(key: &LpmKey<LpmV6Data>) -> Self {
+        Self {
+            prefix_len: key.prefix_len(),
+            data: key.data(),
+        }
+    }
+}
+
+/// Typed read/write interface over `egress_lpm_v4`.
+pub trait EgressLpmV4Map {
+    fn entries(&self) -> anyhow::Result<BTreeMap<LpmV4KeySpec, LpmRule>>;
+    fn insert(&mut self, key: &LpmV4KeySpec, value: &LpmRule) -> anyhow::Result<()>;
+    fn remove(&mut self, key: &LpmV4KeySpec) -> anyhow::Result<()>;
+}
+
+impl EgressLpmV4Map for LpmTrie<MapData, LpmV4Data, LpmRule> {
+    fn entries(&self) -> anyhow::Result<BTreeMap<LpmV4KeySpec, LpmRule>> {
+        let mut out = BTreeMap::new();
+        for entry in self.iter() {
+            let (key, val) =
+                entry.map_err(|e| anyhow::anyhow!("could not enumerate egress_lpm_v4: {e}"))?;
+            out.insert(LpmV4KeySpec::from_aya(&key), val);
+        }
+        Ok(out)
+    }
+
+    fn insert(&mut self, key: &LpmV4KeySpec, value: &LpmRule) -> anyhow::Result<()> {
+        let aya_key = key.to_aya();
+        self.insert(&aya_key, *value, 0)
+            .map_err(|e| anyhow::anyhow!("could not insert egress_lpm_v4 rule {key:?}: {e}"))
+    }
+
+    fn remove(&mut self, key: &LpmV4KeySpec) -> anyhow::Result<()> {
+        let aya_key = key.to_aya();
+        self.remove(&aya_key)
+            .map_err(|e| anyhow::anyhow!("could not remove egress_lpm_v4 rule {key:?}: {e}"))
+    }
+}
+
+/// Typed read/write interface over `egress_lpm_v6`.
+pub trait EgressLpmV6Map {
+    fn entries(&self) -> anyhow::Result<BTreeMap<LpmV6KeySpec, LpmRule>>;
+    fn insert(&mut self, key: &LpmV6KeySpec, value: &LpmRule) -> anyhow::Result<()>;
+    fn remove(&mut self, key: &LpmV6KeySpec) -> anyhow::Result<()>;
+}
+
+impl EgressLpmV6Map for LpmTrie<MapData, LpmV6Data, LpmRule> {
+    fn entries(&self) -> anyhow::Result<BTreeMap<LpmV6KeySpec, LpmRule>> {
+        let mut out = BTreeMap::new();
+        for entry in self.iter() {
+            let (key, val) =
+                entry.map_err(|e| anyhow::anyhow!("could not enumerate egress_lpm_v6: {e}"))?;
+            out.insert(LpmV6KeySpec::from_aya(&key), val);
+        }
+        Ok(out)
+    }
+
+    fn insert(&mut self, key: &LpmV6KeySpec, value: &LpmRule) -> anyhow::Result<()> {
+        let aya_key = key.to_aya();
+        self.insert(&aya_key, *value, 0)
+            .map_err(|e| anyhow::anyhow!("could not insert egress_lpm_v6 rule {key:?}: {e}"))
+    }
+
+    fn remove(&mut self, key: &LpmV6KeySpec) -> anyhow::Result<()> {
+        let aya_key = key.to_aya();
+        self.remove(&aya_key)
+            .map_err(|e| anyhow::anyhow!("could not remove egress_lpm_v6 rule {key:?}: {e}"))
+    }
+}
 
 /// The smallest surface of `egress_policy` the reload state machine needs.
 ///
@@ -212,6 +366,182 @@ impl EgressHook {
             EgressHook::Sendmsg4 => "cgroup/sendmsg4",
             EgressHook::Sendmsg6 => "cgroup/sendmsg6",
         }
+    }
+}
+
+/// Optional Phase 1 V3 packet-level `cgroup_skb/egress` hook for cutting off
+/// already-established outbound connections when BOTH `CFG_EGRESS_ARM` and
+/// `CFG_EGRESS_PKT_ARM` are armed.
+pub const EGRESS_PKT_PROGRAM_NAME: &str = "warden_egress_pkt";
+
+/// L4 protocol selector for LPM CIDR rules (`any` matches both TCP and UDP/ICMP).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CidrProto {
+    #[default]
+    Any,
+    Tcp,
+    Udp,
+}
+
+impl CidrProto {
+    pub fn as_u8(self) -> u8 {
+        match self {
+            CidrProto::Any => 0,
+            CidrProto::Tcp => 6,
+            CidrProto::Udp => 17,
+        }
+    }
+}
+
+/// One CIDR-based (or host-scoped) cgroup egress rule backed by `egress_lpm_v4|v6`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EgressCidrRule {
+    pub cidr: String,
+    #[serde(default)]
+    pub port: u16,
+    #[serde(default)]
+    pub protocol: CidrProto,
+    /// Optional cgroup v2 directory scoping this rule; `None` applies across all
+    /// attached cgroups (`cgroup_id = 0`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cgroup_path: Option<PathBuf>,
+    /// Set `true` to carve out an explicit ALLOW exception inside a broader DENY CIDR.
+    #[serde(default)]
+    pub allow: bool,
+    /// Enforce on already-established connections via `cgroup_skb/egress` when armed.
+    #[serde(default = "default_true")]
+    pub pkt_enforce: bool,
+}
+
+const fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompiledLpmKey {
+    V4(LpmV4KeySpec),
+    V6(LpmV6KeySpec),
+}
+
+fn mask_ipv4(ip: Ipv4Addr, prefix: u8) -> Ipv4Addr {
+    let bits = u32::from(ip);
+    let masked = if prefix == 0 {
+        0
+    } else if prefix >= 32 {
+        bits
+    } else {
+        bits & (!0u32 << (32 - u32::from(prefix)))
+    };
+    Ipv4Addr::from(masked)
+}
+
+fn mask_ipv6(ip: Ipv6Addr, prefix: u8) -> Ipv6Addr {
+    let bits = u128::from(ip);
+    let masked = if prefix == 0 {
+        0
+    } else if prefix >= 128 {
+        bits
+    } else {
+        bits & (!0u128 << (128 - u32::from(prefix)))
+    };
+    Ipv6Addr::from(masked)
+}
+
+/// Parse `"a.b.c.d/prefix"`, bare IPv4/IPv6, or `"::ffff:a.b.c.d/prefix"` into
+/// a masked LPM key with `cgroup_id` prefix bits (`0` = wildcard cgroup).
+pub fn compile_cidr_key(raw: &str, cgroup_id: u64) -> anyhow::Result<CompiledLpmKey> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        anyhow::bail!("CIDR cannot be empty");
+    }
+    let (addr_part, prefix_part) = match trimmed.split_once('/') {
+        Some((a, p)) => (a.trim(), Some(p.trim())),
+        None => (trimmed, None),
+    };
+    let ip = IpAddr::from_str(addr_part)
+        .map_err(|e| anyhow::anyhow!("invalid CIDR address {raw:?}: {e}"))?;
+    let cg_be = cgroup_id.to_be_bytes();
+
+    match ip {
+        IpAddr::V4(v4) => {
+            let pfx = match prefix_part {
+                Some(p) => p
+                    .parse::<u8>()
+                    .map_err(|_| anyhow::anyhow!("invalid IPv4 prefix length in {raw:?}"))?,
+                None => 32,
+            };
+            if pfx > 32 {
+                anyhow::bail!("IPv4 prefix /{pfx} exceeds 32 in {raw:?}");
+            }
+            let masked = mask_ipv4(v4, pfx);
+            Ok(CompiledLpmKey::V4(LpmV4KeySpec {
+                prefix_len: 64 + u32::from(pfx),
+                data: LpmV4Data {
+                    cgroup_be: cg_be,
+                    addr: masked.octets(),
+                },
+            }))
+        }
+        IpAddr::V6(v6) => {
+            let pfx = match prefix_part {
+                Some(p) => p
+                    .parse::<u8>()
+                    .map_err(|_| anyhow::anyhow!("invalid IPv6 prefix length in {raw:?}"))?,
+                None => 128,
+            };
+            if pfx > 128 {
+                anyhow::bail!("IPv6 prefix /{pfx} exceeds 128 in {raw:?}");
+            }
+            // Canonicalize `::ffff:a.b.c.d[/p]` where p >= 96 into AF_INET LPM_TRIE
+            // so a dual-stack mapped socket cannot bypass an IPv4 rule.
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                if pfx >= 96 {
+                    let v4_pfx = pfx - 96;
+                    let masked = mask_ipv4(v4, v4_pfx);
+                    return Ok(CompiledLpmKey::V4(LpmV4KeySpec {
+                        prefix_len: 64 + u32::from(v4_pfx),
+                        data: LpmV4Data {
+                            cgroup_be: cg_be,
+                            addr: masked.octets(),
+                        },
+                    }));
+                }
+            }
+            let masked = mask_ipv6(v6, pfx);
+            Ok(CompiledLpmKey::V6(LpmV6KeySpec {
+                prefix_len: 64 + u32::from(pfx),
+                data: LpmV6Data {
+                    cgroup_be: cg_be,
+                    addr: masked.octets(),
+                },
+            }))
+        }
+    }
+}
+
+impl EgressCidrRule {
+    pub fn compile(
+        &self,
+        generation: u32,
+        expires_ns: u64,
+        resolve_cgroup: &dyn Fn(&Path) -> anyhow::Result<u64>,
+    ) -> anyhow::Result<(CompiledLpmKey, LpmRule)> {
+        let cgid = match self.cgroup_path.as_deref() {
+            Some(p) => resolve_cgroup(p)?,
+            None => 0,
+        };
+        let key = compile_cidr_key(&self.cidr, cgid)?;
+        let rule = LpmRule {
+            deny: u32::from(!self.allow),
+            generation,
+            expires_ns,
+            port: self.port.to_be(),
+            proto: self.protocol.as_u8(),
+            pkt_enforce: u8::from(self.pkt_enforce),
+            _pad: 0,
+        };
+        Ok((key, rule))
     }
 }
 
@@ -545,6 +875,8 @@ pub struct EgressStats {
     pub hit_deny: u64,
     pub denied: u64,
     pub map_full: u64,
+    pub pkt_shadow: u64,
+    pub pkt_denied: u64,
 }
 
 impl EgressStats {
@@ -562,14 +894,163 @@ impl EgressStats {
             hit_deny: slots[STAT_HIT_DENY as usize],
             denied: slots[STAT_DENIED as usize],
             map_full: slots[STAT_MAP_FULL as usize],
+            pkt_shadow: slots[STAT_PKT_SHADOW as usize],
+            pkt_denied: slots[STAT_PKT_DENIED as usize],
         })
     }
 
-    /// True when this sample proves an armed rule actually refused an operation.
-    /// A nonzero `hit_deny` alone is only a shadow-mode "would deny"; it must
-    /// never be reported as a block.
+    /// True when this sample proves an armed rule actually refused an operation
+    /// or dropped an established packet. A nonzero `hit_deny`/`pkt_shadow` alone
+    /// is only shadow-mode accounting.
     pub fn has_verified_denial(self) -> bool {
-        self.denied > 0
+        self.denied > 0 || self.pkt_denied > 0
+    }
+}
+
+/// Stateful, rollback-safe synchronizer for `egress_lpm_v4` and `egress_lpm_v6`.
+#[derive(Debug, Clone, Default)]
+pub struct LpmPolicyState {
+    pub generation: u32,
+    pub v4: BTreeMap<LpmV4KeySpec, LpmRule>,
+    pub v6: BTreeMap<LpmV6KeySpec, LpmRule>,
+    pub ready: bool,
+}
+
+impl LpmPolicyState {
+    pub fn new() -> Self {
+        Self {
+            generation: 0,
+            v4: BTreeMap::new(),
+            v6: BTreeMap::new(),
+            ready: true,
+        }
+    }
+
+    pub fn plan(
+        rules: &[EgressCidrRule],
+        generation: u32,
+        resolve_cgroup: &dyn Fn(&Path) -> anyhow::Result<u64>,
+    ) -> anyhow::Result<(
+        BTreeMap<LpmV4KeySpec, LpmRule>,
+        BTreeMap<LpmV6KeySpec, LpmRule>,
+    )> {
+        let mut v4 = BTreeMap::new();
+        let mut v6 = BTreeMap::new();
+        for rule in rules {
+            match rule.compile(generation, 0, resolve_cgroup)? {
+                (CompiledLpmKey::V4(k), v) => {
+                    v4.insert(k, v);
+                }
+                (CompiledLpmKey::V6(k), v) => {
+                    v6.insert(k, v);
+                }
+            }
+        }
+        if v4.len() > EGRESS_LPM_MAX || v6.len() > EGRESS_LPM_MAX {
+            anyhow::bail!(
+                "LPM policy exceeds map capacity {EGRESS_LPM_MAX} (v4={}, v6={})",
+                v4.len(),
+                v6.len()
+            );
+        }
+        Ok((v4, v6))
+    }
+
+    pub fn sync_with_stats<M4: EgressLpmV4Map, M6: EgressLpmV6Map, S: EgressStatsWriter>(
+        &mut self,
+        map4: &mut M4,
+        map6: &mut M6,
+        rules: &[EgressCidrRule],
+        resolve_cgroup: &dyn Fn(&Path) -> anyhow::Result<u64>,
+        stats: &mut S,
+    ) -> anyhow::Result<(usize, usize)> {
+        let next_gen = self.generation.wrapping_add(1).max(1);
+        let (desired_v4, desired_v6) = Self::plan(rules, next_gen, resolve_cgroup)?;
+        let snap_v4 = self.v4.clone();
+        let snap_v6 = self.v6.clone();
+
+        let live_v4 = map4.entries()?;
+        let live_v6 = map6.entries()?;
+
+        let mut fail: Option<anyhow::Error> = None;
+        let mut stats_note: Option<anyhow::Error> = None;
+
+        // Preserve any non-static runtime quarantine rules (`expires_ns != 0`) while
+        // reconciling static generation rules (`expires_ns == 0`).
+        for (k, v) in &live_v4 {
+            if v.expires_ns == 0 && !desired_v4.contains_key(k) && map4.remove(k).is_err() {
+                fail = Some(anyhow::anyhow!("failed to remove stale egress_lpm_v4 rule"));
+                break;
+            }
+        }
+        if fail.is_none() {
+            for (k, v) in &live_v6 {
+                if v.expires_ns == 0 && !desired_v6.contains_key(k) && map6.remove(k).is_err() {
+                    fail = Some(anyhow::anyhow!("failed to remove stale egress_lpm_v6 rule"));
+                    break;
+                }
+            }
+        }
+        if fail.is_none() {
+            for (k, v) in &desired_v4 {
+                if map4.insert(k, v).is_err() {
+                    stats_note = stats.note_map_full().err();
+                    fail = Some(anyhow::anyhow!("failed to insert egress_lpm_v4 rule {k:?}"));
+                    break;
+                }
+            }
+        }
+        if fail.is_none() {
+            for (k, v) in &desired_v6 {
+                if map6.insert(k, v).is_err() {
+                    stats_note = stats.note_map_full().err();
+                    fail = Some(anyhow::anyhow!("failed to insert egress_lpm_v6 rule {k:?}"));
+                    break;
+                }
+            }
+        }
+
+        if let Some(err) = fail {
+            let mut rb_ok = true;
+            for k in desired_v4.keys() {
+                if !snap_v4.contains_key(k) && map4.remove(k).is_err() {
+                    rb_ok = false;
+                }
+            }
+            for (k, v) in &snap_v4 {
+                if map4.insert(k, v).is_err() {
+                    rb_ok = false;
+                }
+            }
+            for k in desired_v6.keys() {
+                if !snap_v6.contains_key(k) && map6.remove(k).is_err() {
+                    rb_ok = false;
+                }
+            }
+            for (k, v) in &snap_v6 {
+                if map6.insert(k, v).is_err() {
+                    rb_ok = false;
+                }
+            }
+            self.ready = false;
+            let s_msg = stats_note
+                .map(|e| format!("; map-full stat write failed: {e}"))
+                .unwrap_or_default();
+            return Err(anyhow::anyhow!(
+                "{err}; LPM rollback {}{s_msg}",
+                if rb_ok {
+                    "restored prior generation"
+                } else {
+                    "INCOMPLETE — DEGRADED"
+                }
+            ));
+        }
+
+        self.v4 = desired_v4;
+        self.v6 = desired_v6;
+        self.generation = next_gen;
+        self.ready = true;
+        Ok((self.v4.len(), self.v6.len()))
     }
 }
 
@@ -579,11 +1060,21 @@ pub struct EgressRuntime {
     pub hooks: EgressHooks,
     pub armed: bool,
     pub enabled: bool,
+    /// True only when `cgroup_skb/egress` attached to all target cgroups.
+    pub pkt_attached: bool,
+    /// Kernel-confirmed `CFG_EGRESS_PKT_ARM` state (established packet cutoff).
+    pub pkt_armed: bool,
+    /// Number of unique non-root cgroups currently holding attached egress hooks.
+    pub attached_cgroups: usize,
+    /// Active `egress_lpm_v4` / `egress_lpm_v6` static rules.
+    pub lpm_v4_rules: usize,
+    pub lpm_v6_rules: usize,
     /// A load-time fact that a reload cannot change must be named in the status
     /// line. This is never a substitute for `enabled`/`armed` — it is the reason
     /// a truthful "DISABLED" line may still mention hooks attached at startup.
     pub note: Option<String>,
     policy: EgressPolicy,
+    lpm_policy: LpmPolicyState,
 }
 
 impl EgressRuntime {
@@ -592,8 +1083,14 @@ impl EgressRuntime {
             hooks: EgressHooks::default(),
             armed,
             enabled,
+            pkt_attached: false,
+            pkt_armed: false,
+            attached_cgroups: 0,
+            lpm_v4_rules: 0,
+            lpm_v6_rules: 0,
             note: None,
             policy: EgressPolicy::default(),
+            lpm_policy: LpmPolicyState::new(),
         }
     }
 
@@ -605,6 +1102,14 @@ impl EgressRuntime {
         &self.policy
     }
 
+    pub fn lpm_policy_mut(&mut self) -> &mut LpmPolicyState {
+        &mut self.lpm_policy
+    }
+
+    pub fn lpm_policy(&self) -> &LpmPolicyState {
+        &self.lpm_policy
+    }
+
     /// Positive proof, assembled from facts the kernel returned — never from
     /// config. An arm bit written by userspace is included because the reader
     /// can confirm it back from `runtime_cfg`; see `Loader::egress_armed`.
@@ -612,7 +1117,7 @@ impl EgressRuntime {
         Preflight::from_facts(
             self.enabled && self.hooks.all(),
             self.hooks.all(),
-            !self.enabled || self.policy.preflight_part(),
+            !self.enabled || (self.policy.preflight_part() && self.lpm_policy.ready),
         )
     }
 
@@ -635,17 +1140,33 @@ impl EgressRuntime {
             }
         } else {
             let mode = if self.armed { "ARMED" } else { "SHADOW" };
-            let rules = if self.policy.is_empty() {
-                "no rules".to_string()
+            let pkt_mode = if self.pkt_attached {
+                if self.armed && self.pkt_armed {
+                    "pkt_cutoff=ARMED"
+                } else {
+                    "pkt_cutoff=SHADOW"
+                }
             } else {
-                format!("{} rule(s)", self.policy.len())
+                "pkt_cutoff=UNATTACHED"
             };
+            let rules =
+                if self.policy.is_empty() && self.lpm_v4_rules == 0 && self.lpm_v6_rules == 0 {
+                    "no rules".to_string()
+                } else {
+                    format!(
+                        "{} exact + {}/{} LPM(v4/v6) rule(s)",
+                        self.policy.len(),
+                        self.lpm_v4_rules,
+                        self.lpm_v6_rules
+                    )
+                };
             format!(
-                "egress enforcement: {mode}, hooks {}/4 attached ({}), policy generation {} ({rules}, ready={})",
+                "egress enforcement: {mode} ({pkt_mode}, cgroups={}), hooks {}/4 attached ({}), policy generation {} ({rules}, ready={})",
+                self.attached_cgroups,
                 self.hooks.count(),
                 self.hooks.summary(),
                 self.policy.generation(),
-                self.policy.ready()
+                self.policy.ready() && self.lpm_policy.ready
             )
         };
         match &self.note {
@@ -1407,13 +1928,164 @@ mod tests {
 
     #[test]
     fn stat_slots_are_distinct_and_bounded() {
-        let all = [STAT_HIT_ALLOW, STAT_HIT_DENY, STAT_DENIED, STAT_MAP_FULL];
+        let all = [
+            STAT_HIT_ALLOW,
+            STAT_HIT_DENY,
+            STAT_DENIED,
+            STAT_MAP_FULL,
+            STAT_PKT_SHADOW,
+            STAT_PKT_DENIED,
+        ];
         let mut seen = std::collections::BTreeSet::new();
         for s in all {
             assert!(s < EGRESS_STATS as u32);
             assert!(seen.insert(s));
         }
         assert_eq!(seen.len(), EGRESS_STATS);
+    }
+
+    #[test]
+    fn lpm_structs_match_kernel_abi_sizes_and_cidr_masking() {
+        assert_eq!(std::mem::size_of::<LpmV4Data>(), 12);
+        assert_eq!(std::mem::size_of::<LpmKey<LpmV4Data>>(), 16);
+        assert_eq!(std::mem::size_of::<LpmV6Data>(), 24);
+        assert_eq!(std::mem::size_of::<LpmKey<LpmV6Data>>(), 28);
+        assert_eq!(std::mem::size_of::<LpmRule>(), 24);
+
+        let k1 = compile_cidr_key("10.1.2.3/8", 0x1122).unwrap();
+        assert_eq!(
+            k1,
+            CompiledLpmKey::V4(LpmV4KeySpec {
+                prefix_len: 72,
+                data: LpmV4Data {
+                    cgroup_be: 0x1122u64.to_be_bytes(),
+                    addr: [10, 0, 0, 0],
+                },
+            })
+        );
+
+        // IPv4-mapped IPv6 CIDR must canonicalize to AF_INET LPM_TRIE.
+        let k2 = compile_cidr_key("::ffff:192.168.1.99/120", 0).unwrap();
+        assert_eq!(
+            k2,
+            CompiledLpmKey::V4(LpmV4KeySpec {
+                prefix_len: 88,
+                data: LpmV4Data {
+                    cgroup_be: [0u8; 8],
+                    addr: [192, 168, 1, 0],
+                },
+            })
+        );
+
+        assert!(compile_cidr_key("not-an-ip/24", 0).is_err());
+        assert!(compile_cidr_key("10.0.0.1/33", 0).is_err());
+    }
+
+    #[derive(Default)]
+    struct FakeLpm4(BTreeMap<LpmV4KeySpec, LpmRule>, Option<LpmV4KeySpec>);
+    impl EgressLpmV4Map for FakeLpm4 {
+        fn entries(&self) -> anyhow::Result<BTreeMap<LpmV4KeySpec, LpmRule>> {
+            Ok(self.0.clone())
+        }
+        fn insert(&mut self, key: &LpmV4KeySpec, value: &LpmRule) -> anyhow::Result<()> {
+            if self.1 == Some(*key) {
+                self.1 = None;
+                anyhow::bail!("injected LPM v4 full");
+            }
+            self.0.insert(*key, *value);
+            Ok(())
+        }
+        fn remove(&mut self, key: &LpmV4KeySpec) -> anyhow::Result<()> {
+            self.0.remove(key);
+            Ok(())
+        }
+    }
+
+    #[derive(Default)]
+    struct FakeLpm6(BTreeMap<LpmV6KeySpec, LpmRule>);
+    impl EgressLpmV6Map for FakeLpm6 {
+        fn entries(&self) -> anyhow::Result<BTreeMap<LpmV6KeySpec, LpmRule>> {
+            Ok(self.0.clone())
+        }
+        fn insert(&mut self, key: &LpmV6KeySpec, value: &LpmRule) -> anyhow::Result<()> {
+            self.0.insert(*key, *value);
+            Ok(())
+        }
+        fn remove(&mut self, key: &LpmV6KeySpec) -> anyhow::Result<()> {
+            self.0.remove(key);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn lpm_sync_rolls_back_and_counts_map_full_without_touching_ttl_quarantine() {
+        let mut st = LpmPolicyState::new();
+        let mut m4 = FakeLpm4::default();
+        let mut m6 = FakeLpm6::default();
+        let mut stats = FakeStats::default();
+
+        // Simulate an active runtime TTL quarantine entry (`expires_ns != 0`)
+        // that must survive static policy reloads.
+        let CompiledLpmKey::V4(q_key) = compile_cidr_key("198.51.100.7/32", 0).unwrap() else {
+            unreachable!()
+        };
+        m4.0.insert(
+            q_key,
+            LpmRule {
+                deny: 1,
+                generation: 99,
+                expires_ns: 999_999,
+                port: 0,
+                proto: 0,
+                pkt_enforce: 1,
+                _pad: 0,
+            },
+        );
+
+        let r1 = EgressCidrRule {
+            cidr: "169.254.169.254/32".into(),
+            port: 80,
+            protocol: CidrProto::Tcp,
+            cgroup_path: None,
+            allow: false,
+            pkt_enforce: true,
+        };
+        let resolve = |_: &Path| Ok(42u64);
+        assert_eq!(
+            st.sync_with_stats(
+                &mut m4,
+                &mut m6,
+                std::slice::from_ref(&r1),
+                &resolve,
+                &mut stats
+            )
+            .unwrap(),
+            (1, 0)
+        );
+        assert!(
+            m4.0.contains_key(&q_key),
+            "TTL rule must survive static reload"
+        );
+
+        // Now inject failure on new rule insert; old static rule + TTL rule must be restored.
+        let r2 = EgressCidrRule {
+            cidr: "10.20.0.0/16".into(),
+            port: 0,
+            protocol: CidrProto::Any,
+            cgroup_path: None,
+            allow: false,
+            pkt_enforce: true,
+        };
+        let CompiledLpmKey::V4(k2) = compile_cidr_key("10.20.0.0/16", 0).unwrap() else {
+            unreachable!()
+        };
+        m4.1 = Some(k2);
+        let err = st.sync_with_stats(&mut m4, &mut m6, &[r1, r2], &resolve, &mut stats);
+        assert!(err.is_err());
+        assert!(!st.ready);
+        assert_eq!(*stats.full.borrow(), 1);
+        assert!(m4.0.contains_key(&q_key));
+        assert!(!m4.0.contains_key(&k2));
     }
 
     #[test]

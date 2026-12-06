@@ -7,13 +7,19 @@
 //! 3. **verification** — whether the primitive is attached and ready;
 //! 4. **reporting** — what Warden is allowed to *claim* about protection.
 //!
-//! The shipped build has no cgroup connect/sendmsg deny program. That is a fact
-//! pinned by `tests/capability_matrix.rs::no_egress_block_program_ships` and
-//! `tests/network_coverage_matrix.rs`. Consequently `Preflight::state()` can
-//! never return `EnforcementState::Enforce` in this build: the only constructor
-//! of that state requires positive proof of a kernel deny primitive. A config
-//! knob cannot manufacture that proof, and a `deny_destinations` rule cannot
-//! silently upgrade "we would like to block this" into "this is blocked".
+//! The `[network_rules].deny_destinations` axis is **not** wired to a kernel
+//! primitive: no program reads that list. Phase 7 does ship four
+//! `cgroup/sock_addr` programs (`cgroup/connect4|6`, `cgroup/sendmsg4|6`), but
+//! they belong to the separate `[egress]` axis, attach only to an explicitly
+//! enabled isolated cgroup, and deny only when armed with their own exact rules.
+//! The handful of tests that pin this split are
+//! `tests/capability_matrix.rs::the_only_cgroup_hooks_are_the_four_documented_phase7_egress_programs`
+//! and `tests/network_coverage_matrix.rs::only_the_documented_cgroup_egress_hooks_ship_and_they_are_gated`.
+//! Consequently a `deny_destinations` rule cannot silently upgrade "we would
+//! like to block this" into "this is blocked": `Preflight::shipped()` (the only
+//! preflight this axis uses) can never return `EnforcementState::Enforce`. The
+//! Enforce state is reachable **only** when Phase 7 hands in positive
+//! [`Preflight::from_facts`] proof for a different set of rules.
 //!
 //! A deny-rule match therefore produces a **critical observe-only finding**
 //! that says, in its own JSON, that traffic was NOT blocked. This is a policy
@@ -48,7 +54,9 @@ pub enum EnforcementState {
     /// Deny rules exist and no kernel deny primitive is available.
     EnforcementUnavailable,
     /// Positive proof of a kernel deny primitive, attachment and policy map.
-    /// Unreachable in the shipped build; see [`Preflight::state`].
+    /// Reachable only through Phase 7 `[egress]` positive facts
+    /// ([`Preflight::from_facts`]); the `deny_destinations` axis always uses
+    /// [`Preflight::shipped`] and never reaches it. See [`Preflight::state`].
     Enforce,
 }
 
@@ -143,11 +151,12 @@ pub struct DenyDecision {
     pub note: &'static str,
 }
 
-/// The startup/reload posture of the network policy, logged so an operator can
-/// see that deny rules are *decisions only* in this build. Constructed from
+/// The startup/reload posture of the `deny_destinations` policy, logged so an
+/// operator can see that those rules are *decisions only*. Constructed from
 /// config, never from a guess: no rule → `Allow`, rules in observe mode →
 /// `Observe`, rules in enforce mode → `Deny` (with an honest, non-Enforce
-/// enforcement state from `Preflight::shipped()`).
+/// enforcement state from `Preflight::shipped()`). Callers that hold Phase 7
+/// proof for the separate `[egress]` axis use [`PolicyPosture::with_preflight`].
 #[derive(Debug, Clone, Serialize)]
 pub struct PolicyPosture {
     pub action: NetworkAction,
@@ -201,9 +210,12 @@ impl PolicyPosture {
 }
 
 impl DenyDecision {
-    /// Build the honest annotation for this build. `traffic_blocked` is always
-    /// false here: there is no primitive to set it true, and hard-coding the
-    /// false is deliberate — no config or caller argument can override it.
+    /// Build the honest annotation for the `deny_destinations` axis.
+    /// `traffic_blocked` is always false here: no kernel program reads that list,
+    /// so there is no primitive that could set it true for this finding, and
+    /// hard-coding the false is deliberate — no config or caller argument can
+    /// override it. (Phase 7's separate `[egress]` axis uses
+    /// [`DenyDecision::verified`] with its own positive kernel evidence.)
     pub fn observe_only(mode: Mode) -> Self {
         let state = Preflight::shipped().state(mode, true);
         Self {

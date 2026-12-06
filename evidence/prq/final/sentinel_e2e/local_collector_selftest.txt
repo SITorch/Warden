@@ -1,0 +1,28 @@
+ok: rejects a wrong api key: got 401, want 401
+ok: refuses post 1 with 503: got 503, want 503
+ok: refuses post 2 with 503: got 503, want 503
+ok: accepts post 3: got 200, want 200
+ok: accepts the same event_id again: got 200, want 200
+ok: rejects a wrong MAC: got 401, want 401
+ok: accepts seq 7: got 200, want 200
+ok: rejects the seq 7 replay: got 401, want 401
+ok: accepts seq 8: got 200, want 200
+ok: rejects seq 6 after seq 8: got 401, want 401
+{
+  "beat_seq_gaps": {
+    "h": []
+  },
+  "beats_accepted": 2,
+  "beats_rejected": 3,
+  "duplicate_deliveries": [
+    "e3"
+  ],
+  "event_ids_delivered": 2,
+  "event_ids_unique": 1,
+  "posts_accepted": 2,
+  "posts_attempted": 4,
+  "posts_invalid": 1,
+  "posts_refused": 2
+}
+log kept at /tmp/warden-live-selftest-x4ovnh9x/collector.jsonl
+SELFTEST PASS

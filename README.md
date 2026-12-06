@@ -2,7 +2,7 @@
 
 **Linux Host Security, Built for Deeper Visibility.**
 
-WARDEN is an open-source Linux host security agent built with **Rust and eBPF**. It collects host-level telemetry and analyzes activity across process execution, privileges, persistence, file integrity, and network behavior.
+WARDEN is an open-source Linux host security agent built with **Rust and CO-RE eBPF** (48 embedded kernel programs). It collects host-level telemetry and analyzes activity across process execution, privileges, persistence, file integrity, taint lineage, and network behavior.
 
 > **EXPERIMENTAL BETA 2 — NOT PRODUCTION QUALIFIED**
 >
@@ -49,13 +49,14 @@ This is an overview, not a promise of complete coverage. Individual sensors have
 <details>
 <summary><strong>Advanced: kernel sensor inventory and capability boundaries</strong></summary>
 
-The following inventory names the 42 programs in the embedded eBPF object. It is intentionally kept separate from the introductory overview; the linked [technical reference](README_TECHNICAL_REFERENCE.md#what-it-detects-today) explains their behavior and limitations in detail.
+The following inventory names the 48 programs in the embedded eBPF object. It is intentionally kept separate from the introductory overview; the linked [technical reference](README_TECHNICAL_REFERENCE.md#what-it-detects-today) explains their behavior and limitations in detail.
 
 | eBPF program | Output / finding |
 |---|---|
 | `tp/sched/sched_process_exec` | `endpoint:process_creation` |
 | `tp/sched/sched_process_fork` | Real-time parent-to-child process lifecycle edge (internal lineage state) |
 | `tp/sched/sched_process_exit` | Thread-group-leader exit marker (internal lifecycle state) |
+| `tp/io_uring/io_uring_create` | `endpoint:bpf_load` (unexpected io_uring ring creation, `T1014`/`T1106`; common runtimes are cleared only by a verified executable, not by `comm`) |
 | `kprobe/security_file_mprotect` | `endpoint:process_creation` (anonymous `PROT_EXEC` / `W^X` guard, `T1055`/`T1620`) |
 | `kprobe/security_mmap_file` | `endpoint:process_creation` (anonymous `mmap(PROT_WRITE\|PROT_EXEC)` staging guard, `T1055`/`T1620`) |
 | `kprobe/security_task_kill` | `endpoint:self_tamper` |
@@ -76,6 +77,9 @@ The following inventory names the 42 programs in the embedded eBPF object. It is
 | `cgroup/connect6` | Optional egress gate; journal and kernel statistics, no `endpoint:*` finding |
 | `cgroup/sendmsg4` | Optional egress gate; journal and kernel statistics, no `endpoint:*` finding |
 | `cgroup/sendmsg6` | Optional egress gate; journal and kernel statistics, no `endpoint:*` finding |
+| `cgroup_skb/egress` | Optional packet cutoff on established connections (`LPM_TRIE` CIDR + exact policy; double-gated by `arm = true` and `pkt_arm = true`) + outbound DNS/TLS/QUIC wire-header tap |
+| `cgroup_skb/ingress` | Optional inbound DNS response capture (`wire_meta_ring`) with `socket_cookie` process correlation and TTL-scoped DNS-pinned egress |
+| `xdp` | Optional line-rate XDP ingress shield (`warden_xdp_shield`, **disabled by default** via `[xdp] enabled = false` / `CFG_XDP_MODE = 0`): anti-lockout LPM allowlist, monotonic-TTL IPv4/IPv6 CIDR shun, LRU per-IP flood rate limiter, and dual-generation stateless IPv4 TCP SYNPROXY (`XDP_TX`) |
 | `kprobe/commit_creds` | `endpoint:privilege_change` |
 | `kprobe/security_task_fix_setuid` | `endpoint:privilege_change` (`set*id` LSM check entry — `WARDEN_CRED_ATTEMPT`) |
 | `kretprobe/security_task_fix_setuid` | `endpoint:privilege_change` (`set*id` LSM check verdict — `WARDEN_CRED_ATTEMPT`) |
@@ -86,12 +90,14 @@ The following inventory names the 42 programs in the embedded eBPF object. It is
 | `tp/module/module_load` | `endpoint:module_load` |
 | `kprobe/security_bpf` | `endpoint:bpf_load` |
 | `kprobe/security_sb_mount` | `endpoint:mount` |
+| `kprobe/security_move_mount` | `endpoint:mount` (Linux 5.2+ `open_tree`/`move_mount` new mount API) |
 | `kprobe/security_inode_create` | `endpoint:new_service` |
 | `kprobe/security_inode_rename` | `endpoint:file_tamper` |
 | `kprobe/security_inode_unlink` | `endpoint:file_tamper` |
 | `lsm/file_open` | `endpoint:access_denied` |
 | `lsm/file_permission` | `endpoint:access_denied` |
 | `lsm/mmap_file` | `endpoint:access_denied` (guarded file-backed mappings) |
+| `lsm/file_mprotect` | `endpoint:access_denied` (`mprotect()` privilege escalation on guarded mappings) |
 | `lsm/inode_unlink` | `endpoint:access_denied` |
 | `lsm/inode_rename` | `endpoint:access_denied` |
 | `lsm/inode_setattr` | `endpoint:access_denied` |

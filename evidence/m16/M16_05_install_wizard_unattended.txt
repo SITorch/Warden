@@ -1,0 +1,33 @@
+warden-install: assessment: os=Ubuntu 26.04.1 LTS arch=x86_64 kernel=7.0.0-15-generic
+warden-install: assessment: BTF=VERIFIED cgroup_v2=VERIFIED bpf_lsm=VERIFIED perf_event_paranoid=4
+warden-install: assessment: cpus=2 mem_available_kib=2237012 euid=1000
+warden-install: profile: selected=balanced (recommended=balanced)
+warden-install: validation: intended configuration PASS (see generated profile notes above)
+warden-install: preview: binary /home/anonymous/Desktop/Project/Warden/target/debug/warden -> /tmp/opencode/m16-install/prefix/sbin/warden (0755)
+warden-install: preview: config /tmp/warden-install.FP6uhUbT/warden.generated.toml -> /tmp/opencode/m16-install/etc/warden/warden.toml (0640; existing config is preserved)
+warden-install: preview: sample -> /tmp/opencode/m16-install/etc/warden/warden.toml.sample (0644)
+warden-install: preview: unit /home/anonymous/Desktop/Project/Warden/systemd/warden.service -> /tmp/opencode/m16-install/etc/systemd/system/warden.service (0644)
+warden-install: preview: docs -> /tmp/opencode/m16-install/share/doc/warden/README.md (0644)
+warden-install: preview: service enable/start = no
+warden-install: preview: uninstall removes only /tmp/opencode/m16-install/prefix/sbin/warden, /tmp/opencode/m16-install/etc/systemd/system/warden.service and installed docs; keeps /tmp/opencode/m16-install/etc/warden/warden.toml
+warden-install: config: installed generated policy at /tmp/opencode/m16-install/etc/warden/warden.toml (0640)
+warden-install: service: not touched; next steps: systemctl daemon-reload && systemctl enable --now warden
+warden-install: self-test results:
+  warden: installation self-test (read-only)
+  warden: PASS: binary — current executable exists at /tmp/opencode/m16-install/prefix/sbin/warden
+  warden: PASS: artifact_integrity — embedded eBPF object: 1243776 bytes, fnv-1a 12b9ea8166db40df
+  warden: PASS: configuration — /tmp/opencode/m16-install/etc/warden/warden.toml: PASS_WITH_WARNINGS
+  warden: PASS: configuration_permissions — /tmp/opencode/m16-install/etc/warden/warden.toml mode 0640 (expected no group/world write)
+  warden: PASS: kernel_release — kernel 7.0.0-15-generic
+  warden: PASS: btf — /sys/kernel/btf/vmlinux is readable by this process
+  warden: PASS: volume_hook_prototypes — hook:tcp_sendmsg=VERIFIED, hook:tcp_cleanup_rbuf=VERIFIED, hook:udp_sendmsg=VERIFIED, hook:udp_recvmsg=VERIFIED, hook:udpv6_sendmsg=VERIFIED, hook:udpv6_recvmsg=VERIFIED
+  warden: PASS: systemd_unit — /etc/systemd/system/warden.service exists
+  warden: NOT_RUN: kernel_sensor_load — requires a privileged disposable VM and is never attempted by this read-only self-test
+  warden: NOT_RUN: runtime_startup — the self-test does not start, stop or restart the service
+  warden: PASS: health_report — warden --health rendered 12 claim lines from /proc (no maps read)
+  warden: NOT_RUN: local_event_pipeline — a live event requires loaded sensors; no kernel object was loaded here
+  warden: NOT_APPLICABLE: sentinel_connectivity — no bridge configured; findings go to the journal only
+warden-install: self-test: no FAIL status (NOT_RUN items remain external validation requirements)
+warden-install: final report: os=Ubuntu 26.04.1 LTS kernel=7.0.0-15-generic profile=balanced mode=mode = "observe"
+warden-install: final report: installed binary=/tmp/opencode/m16-install/prefix/sbin/warden config=/tmp/opencode/m16-install/etc/warden/warden.toml unit=/tmp/opencode/m16-install/etc/systemd/system/warden.service
+warden-install: final report: validate with '/tmp/opencode/m16-install/prefix/sbin/warden --check --strict --config /tmp/opencode/m16-install/etc/warden/warden.toml'; observe with '/tmp/opencode/m16-install/prefix/sbin/warden --health'

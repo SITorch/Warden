@@ -1,0 +1,59 @@
+=== REDACTED FALLBACK DISCLOSURE SCAN ===
+root= /tmp/opencode/prq/public_snapshot/WARDEN
+files_scanned= 112
+findings_by_type= {'private_ip': 36, 'credential_assignment': 6, 'home_path': 8, 'email': 2}
+synthetic_test_findings= 45
+review_findings= 7
+--- locations (values never printed) ---
+REVIEW                   private_ip             README.md:811
+SYNTHETIC_TEST_FIXTURE   private_ip             bpf/warden.bpf.c:812
+REVIEW                   private_ip             config/warden.toml:946
+REVIEW                   credential_assignment  config/warden.toml:900
+REVIEW                   credential_assignment  config/warden.toml:1007
+REVIEW                   private_ip             docs/release/PRQ_FINAL_SECRET_AND_HISTORY_AUDIT.md:55
+SYNTHETIC_TEST_FIXTURE   private_ip             src/bridge.rs:1080
+SYNTHETIC_TEST_FIXTURE   private_ip             src/bridge.rs:1081
+SYNTHETIC_TEST_FIXTURE   private_ip             src/bridge.rs:1082
+SYNTHETIC_TEST_FIXTURE   private_ip             src/bridge.rs:1268
+SYNTHETIC_TEST_FIXTURE   private_ip             src/bridge.rs:1269
+SYNTHETIC_TEST_FIXTURE   private_ip             src/bridge.rs:1270
+SYNTHETIC_TEST_FIXTURE   private_ip             src/bridge.rs:1279
+SYNTHETIC_TEST_FIXTURE   private_ip             src/config.rs:1601
+SYNTHETIC_TEST_FIXTURE   private_ip             src/config.rs:3066
+SYNTHETIC_TEST_FIXTURE   private_ip             src/config.rs:3076
+SYNTHETIC_TEST_FIXTURE   private_ip             src/config.rs:3077
+SYNTHETIC_TEST_FIXTURE   private_ip             src/config.rs:3078
+SYNTHETIC_TEST_FIXTURE   private_ip             src/config.rs:3079
+SYNTHETIC_TEST_FIXTURE   private_ip             src/config.rs:3090
+SYNTHETIC_TEST_FIXTURE   private_ip             src/config.rs:3133
+SYNTHETIC_TEST_FIXTURE   private_ip             src/config.rs:3134
+SYNTHETIC_TEST_FIXTURE   private_ip             src/config.rs:3197
+SYNTHETIC_TEST_FIXTURE   private_ip             src/config.rs:3198
+SYNTHETIC_TEST_FIXTURE   private_ip             src/config.rs:3199
+SYNTHETIC_TEST_FIXTURE   private_ip             src/config.rs:3205
+SYNTHETIC_TEST_FIXTURE   private_ip             src/config.rs:3234
+SYNTHETIC_TEST_FIXTURE   private_ip             src/config.rs:3242
+SYNTHETIC_TEST_FIXTURE   private_ip             src/config.rs:3293
+SYNTHETIC_TEST_FIXTURE   private_ip             src/config.rs:3344
+SYNTHETIC_TEST_FIXTURE   private_ip             src/config.rs:3346
+SYNTHETIC_TEST_FIXTURE   private_ip             src/config.rs:3361
+SYNTHETIC_TEST_FIXTURE   private_ip             src/detect.rs:1543
+SYNTHETIC_TEST_FIXTURE   private_ip             src/detect.rs:3559
+SYNTHETIC_TEST_FIXTURE   private_ip             src/detect.rs:3561
+SYNTHETIC_TEST_FIXTURE   home_path              src/detect.rs:4285
+SYNTHETIC_TEST_FIXTURE   home_path              src/detect.rs:5111
+SYNTHETIC_TEST_FIXTURE   home_path              src/detect.rs:5113
+SYNTHETIC_TEST_FIXTURE   home_path              src/detect.rs:5463
+SYNTHETIC_TEST_FIXTURE   home_path              src/detect.rs:6466
+SYNTHETIC_TEST_FIXTURE   home_path              src/detect.rs:6515
+SYNTHETIC_TEST_FIXTURE   home_path              src/detect.rs:6544
+REVIEW                   email                  src/detect.rs:6451
+REVIEW                   email                  src/detect.rs:6521
+SYNTHETIC_TEST_FIXTURE   private_ip             src/events.rs:1478
+SYNTHETIC_TEST_FIXTURE   private_ip             src/explain.rs:1871
+SYNTHETIC_TEST_FIXTURE   credential_assignment  src/health.rs:1543
+SYNTHETIC_TEST_FIXTURE   credential_assignment  src/health.rs:1666
+SYNTHETIC_TEST_FIXTURE   credential_assignment  src/health.rs:1672
+SYNTHETIC_TEST_FIXTURE   credential_assignment  src/heartbeat.rs:652
+SYNTHETIC_TEST_FIXTURE   private_ip             src/net_snap.rs:2196
+SYNTHETIC_TEST_FIXTURE   home_path              src/procscan.rs:998

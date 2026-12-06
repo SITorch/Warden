@@ -1,0 +1,44 @@
+=== TARGET ===
+6.12.107+deb13-amd64
+ccdf5d7ea5d5c3f28501456d0f4bec1cad4cc6d036cd700b9a25c40452acbdb4  /sys/kernel/btf/vmlinux
+4964214 bytes /sys/kernel/btf/vmlinux
+5e0508c09746ff3e96234fca65a5cc658efc3c8c266e1006ef0c720bbf0e7e4a  bpf/warden.bpf.o
+warden 0.1.0 — eBPF object 1243776 bytes (fnv-1a 12b9ea8166db40df)
+=== REAL-BTF REGRESSION (requires all six COMPATIBLE) ===
+    Blocking waiting for file lock on build directory
+   Compiling anyhow v1.0.104
+   Compiling anstyle-query v1.1.5
+   Compiling anstyle v1.0.14
+   Compiling serde_json v1.0.151
+   Compiling toml_write v0.1.2
+   Compiling bytes v1.12.1
+   Compiling signal-hook v0.3.18
+   Compiling anstream v1.0.0
+   Compiling jiff v0.2.37
+   Compiling aya-obj v0.2.1
+   Compiling toml_edit v0.22.27
+   Compiling env_filter v2.0.0
+   Compiling signal-hook-registry v1.4.8
+   Compiling zmij v1.0.23
+   Compiling assert_matches v1.5.0
+   Compiling bitflags v2.13.2
+   Compiling once_cell v1.21.4
+   Compiling itoa v1.0.18
+   Compiling aya v0.13.1
+   Compiling toml v0.8.23
+   Compiling env_logger v0.11.11
+   Compiling warden v0.1.0 (/home/debian/m15/build)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 5m 43s
+     Running unittests src/main.rs (/home/debian/m15/target/debug/deps/warden-fddc272505253e47)
+
+running 4 tests
+test btf_compat::tests::a_raw_btf_prototype_is_read_and_compared_without_loading_anything ... ok
+test btf_compat::tests::a_wrong_argument_count_is_an_explicit_incompatibility_not_a_silent_attach_attempt ... ok
+test btf_compat::tests::an_unreadable_btf_is_unknown_for_every_hook ... ok
+test btf_compat::tests::a_real_vmlinux_btf_parses_and_checks_all_six_hooks ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 641 filtered out; finished in 0.25s
+
+=== DOCTOR PREFLIGHT AFTER FIX ===
+warden: doctor: volume fexit BTF ABI preflight: tcp_sendmsg=COMPATIBLE, tcp_cleanup_rbuf=COMPATIBLE, udp_sendmsg=COMPATIBLE, udp_recvmsg=COMPATIBLE, udpv6_sendmsg=COMPATIBLE, udpv6_recvmsg=COMPATIBLE. All six prototypes match this build, so aya may attempt each fexit; this still says nothing about verifier acceptance, attach, or a landed bump.
+warden: doctor: the 6 volume fexit targets this build attaches: tcp_sendmsg=present, tcp_cleanup_rbuf=present, udp_sendmsg=present, udp_recvmsg=present, udpv6_sendmsg=present, udpv6_recvmsg=present. Source: /proc/kallsyms, which lists names but not whether ftrace can take a probe on them — an ABSENT here is worth re-running as root against available_filter_functions. present here means attachable on this kernel — it does NOT mean counted: only a bump in the right map row is a measurement.

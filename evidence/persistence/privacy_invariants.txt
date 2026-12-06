@@ -1,0 +1,69 @@
+PRIVACY / NON-REMEDIATION INVARIANTS — ADVANCED PERSISTENCE DETECTION
+Captured 2026-11-28 from Warden/src/persistence.rs and Warden/src/detect.rs.
+
+WHAT THE CODE NEVER READS
+  * /etc/shadow, /etc/gshadow, or any password/hash material.
+  * Private keys, raw authorized_keys lines, or key comments.
+  * PAM input, authentication secrets, or PAM stack/module contents.
+  * Full process environments, argv, or command lines.
+  * File contents, script bodies, config bodies, unit [Install]/Wants lines,
+    crontab schedule lines, or shell profile lines.
+  * Symlink targets. Correlation compares normalized leaf names only; it never
+    opens or resolves the link.
+
+  Code evidence: persistence.rs has no std::fs::File, read_to_string, Command,
+  env access, or path canonicalization. The only normalization is
+  normalize_path (src/persistence.rs:275-289): cut at NUL, replace control
+  characters with '?', collapse duplicate '/'. This is metadata hygiene, not a
+  filesystem read.
+
+WHAT THE CODE NEVER STORES OR SENDS
+  EvidenceRecord (src/persistence.rs:194-201) stores only:
+    ts_ns, source label, normalized operation string, actor pid, actor exe.
+  ActorRecord (:203-210) stores only:
+    pid, uid, comm (truncated to 64 chars), exe, cgroup (truncated to 128).
+  PersistenceEvent (:215-237) adds stage, mechanism, role, normalized path,
+    severity, confidence, stage chain, matched rule, rationale, first/last seen
+    timestamps, and two loss counters. It has no content, argv, env, key,
+    password, or raw-line field.
+  Detector::persistence_finding (src/detect.rs:969-1017) copies only those
+    fields into the shared Finding. It explicitly sets:
+      process.cmdline = None       (:999)
+      target_pid     = None        (:1003)
+      wants_kill     = false       (:1004)
+  No remediation field is armed anywhere in this path.
+
+  Test proof: persistence::tests::serialized_findings_carry_metadata_only
+  (src/persistence.rs:1204-1220) serializes an authorized_keys finding and
+  asserts that the JSON contains the mechanism/role/path metadata but does NOT
+  contain "ssh-rsa", "cmdline", or "PASSWORD".
+
+WHAT IS INHERITED, NOT NEW
+  observe_persistence (src/detect.rs:911-955) uses the process identity that
+  Detector::enrich already provides for the decoded event. It adds no new
+  /proc walk. FILE events call has_leaf_candidate first (:921-928) so the common
+  routine rename/unlink path does not pay an extra enrich solely for lifecycle
+  correlation.
+
+BOUNDS AND HONEST LOSS REPORTING
+  MAX_ARTIFACTS       = 512   distinct artifacts (src/persistence.rs:42)
+  MAX_EVIDENCE        = 16    evidence records per artifact (:45)
+  MAX_ACTORS          = 8     actors per artifact (:47)
+  MAX_PENDING         = 32    undelivered findings (:50)
+  ARTIFACT_TTL_NS     = 24h   artifact retention (:53)
+  ACTIVATION_WINDOW   = 300s  activation correlation (:56)
+  EXECUTION_WINDOW    = 900s  execution correlation (:58)
+
+  Eviction is oldest-last-update first (:661-675) and increments
+  evicted_artifacts. Queue overflow drops the oldest pending finding and
+  increments dropped_findings (:677-687). Counters are stamped on the event
+  after the drop, so the next emitted finding reports the exact loss state of
+  the queue that carries it. A quiet tracker is never presented as a clean
+  host: telemetry publishes `full_linux_persistence_coverage` as unsupported
+  (src/telemetry.rs:373-390).
+
+  Test proof: persistence::tests::artifacts_and_pending_findings_are_bounded_
+  and_loss_is_reported (src/persistence.rs:1166-1189) forces both bounds and
+  asserts the counters reach the drained finding.
+  Test proof: persistence::tests::expired_artifacts_are_pruned_before_new_
+  observations (src/persistence.rs:1191-1202) proves the TTL prune.

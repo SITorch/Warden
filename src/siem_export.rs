@@ -232,6 +232,10 @@ pub struct FleetMetricsSnapshot {
     pub active_quarantines: usize,
     pub audit_chain_seq: u64,
     pub ring_loss_ratio: Option<f64>,
+    pub xdp_rx_total: u64,
+    pub xdp_dropped_total: u64,
+    pub xdp_shadow_would_drop: u64,
+    pub xdp_tx_synack: u64,
 }
 
 /// Render [`FleetMetricsSnapshot`] in standard Prometheus text exposition format.
@@ -274,6 +278,28 @@ pub fn render_prometheus_metrics(m: &FleetMetricsSnapshot) -> String {
         out.push_str("# TYPE warden_ring_loss_ratio gauge\n");
         out.push_str(&format!("warden_ring_loss_ratio {loss:.6}\n"));
     }
+    out.push_str("# HELP warden_xdp_rx_total Total packets inspected by warden_xdp_shield\n");
+    out.push_str("# TYPE warden_xdp_rx_total counter\n");
+    out.push_str(&format!("warden_xdp_rx_total {}\n", m.xdp_rx_total));
+    out.push_str("# HELP warden_xdp_dropped_total Packets dropped at XDP (shun/ratelimit/malformed/bad_cookie)\n");
+    out.push_str("# TYPE warden_xdp_dropped_total counter\n");
+    out.push_str(&format!(
+        "warden_xdp_dropped_total {}\n",
+        m.xdp_dropped_total
+    ));
+    out.push_str(
+        "# HELP warden_xdp_shadow_would_drop Packets that would be dropped in XDP armed mode\n",
+    );
+    out.push_str("# TYPE warden_xdp_shadow_would_drop counter\n");
+    out.push_str(&format!(
+        "warden_xdp_shadow_would_drop {}\n",
+        m.xdp_shadow_would_drop
+    ));
+    out.push_str(
+        "# HELP warden_xdp_tx_synack_total Stateless SYN-ACK cookies transmitted via XDP_TX\n",
+    );
+    out.push_str("# TYPE warden_xdp_tx_synack_total counter\n");
+    out.push_str(&format!("warden_xdp_tx_synack_total {}\n", m.xdp_tx_synack));
     out.push_str("# EOF\n");
     out
 }
@@ -443,9 +469,15 @@ mod tests {
             active_quarantines: 2,
             audit_chain_seq: 120,
             ring_loss_ratio: Some(0.0012),
+            xdp_rx_total: 1000,
+            xdp_dropped_total: 42,
+            xdp_shadow_would_drop: 0,
+            xdp_tx_synack: 7,
         });
         assert!(txt.contains("warden_findings_emitted_total 120\n"));
         assert!(txt.contains("warden_quarantine_active 2\n"));
         assert!(txt.contains("warden_ring_loss_ratio 0.001200\n"));
+        assert!(txt.contains("warden_xdp_rx_total 1000\n"));
+        assert!(txt.contains("warden_xdp_dropped_total 42\n"));
     }
 }

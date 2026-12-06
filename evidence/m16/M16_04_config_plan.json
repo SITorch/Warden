@@ -1,0 +1,62 @@
+{
+  "profile": "custom",
+  "status": "FAIL",
+  "simulation_notice": "SIMULATION ONLY: no bpf() call, program load, attach, service change or network request was made. An eBPF attach can be claimed only by the privileged VM gate.",
+  "changes": [
+    "write/keep schema_version = 1",
+    "operating mode = Observe (lowercase in TOML)",
+    "C2 analytics = yes",
+    "socket snapshot = no",
+    "volume counters = no",
+    "BPF-LSM arm = no",
+    "cgroup egress = no"
+  ],
+  "enabled_sensors": [
+    "exec/file/module/mount/persistence/protected-pid detection",
+    "ring buffer event collection",
+    "journal telemetry",
+    "bounded C2 cadence analytics"
+  ],
+  "disabled_sensors": [
+    "periodic /proc socket snapshot",
+    "six-hook per-cgroup volume counters",
+    "BPF-LSM guarded-file denial (shadow/off)",
+    "cgroup egress programs",
+    "SENTINEL bridge (journal only)"
+  ],
+  "required_privileges": [
+    "root or CAP_BPF + CAP_PERFMON + CAP_SYS_PTRACE for the daemon",
+    "CAP_SYS_ADMIN where perf_event_paranoid > 1 (see doctor output)",
+    "no additional privilege is taken by this planner"
+  ],
+  "required_capabilities": [
+    "btf=VERIFIED",
+    "cgroup_v2=VERIFIED",
+    "bpffs=VERIFIED",
+    "bpf_lsm=VERIFIED",
+    "perf_gate=UNAVAILABLE",
+    "process_capabilities=VERIFIED",
+    "bpf_syscall=UNKNOWN",
+    "hook:tcp_sendmsg=VERIFIED",
+    "hook:tcp_cleanup_rbuf=VERIFIED",
+    "hook:udp_sendmsg=VERIFIED",
+    "hook:udp_recvmsg=VERIFIED",
+    "hook:udpv6_sendmsg=VERIFIED",
+    "hook:udpv6_recvmsg=VERIFIED"
+  ],
+  "operational_risks": [
+    "the BPF ring is lossy by design; per-sensor drop counters are the evidence of pressure",
+    "C2 cadence similarity is suspicion, not proof of command and control",
+    "empty app cgroup matchers make app-only egress/listen findings silent"
+  ],
+  "service_actions": [
+    "systemctl daemon-reload after installing a changed unit",
+    "warden --check --config PATH --strict before restart",
+    "systemctl restart warden to apply non-reloadable changes (ring size, bridge)",
+    "SIGHUP reloads policy the daemon supports live; planner does not send it"
+  ],
+  "policy_changes": [
+    "profile selection: custom",
+    "no generated profile arms kill/deny behavior"
+  ]
+}

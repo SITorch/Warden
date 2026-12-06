@@ -1,0 +1,129 @@
+RESOURCE / AUTHORITY LEDGER — ADVANCED PERSISTENCE DETECTION
+Fetched and checked 2026-11-28. Authority notes distinguish external doctrine
+from the local implementation, which is the ground truth for what Warden does.
+Versions/dates below are from the retrieved pages, not inferred.
+
+────────────────────────────────────────────────────────────────────────────
+1. MITRE ATT&CK, T1543.002 Create or Modify System Process: Systemd Service
+   URL: https://attack.mitre.org/techniques/T1543/002/
+   Version: 1.6. Created 17 Jan 2020. Last Modified 12 May 2026.
+   Authority: vendor-maintained adversary technique knowledge base.
+   Claim supported: systemd unit files in system/user load paths, altered
+   directives, generators, and symlinks can establish persistence. This
+   justifies classifying unit directories and generator paths separately from
+   enablement links/drop-ins.
+   Boundary: ATT&CK is threat doctrine, not a Warden sensor guarantee. It does
+   not prove Warden reads unit contents or resolves symlink targets; it does
+   not.
+
+2. MITRE ATT&CK, T1053.003 Scheduled Task/Job: Cron
+   URL: https://attack.mitre.org/techniques/T1053/003/
+   Version: 1.3. Created 03 Dec 2019. Last Modified 24 Oct 2025.
+   Authority: vendor-maintained adversary technique knowledge base.
+   Claim supported: cron/crontab files provide recurring and reboot execution;
+   detection analytics explicitly pair schedule changes with later execution.
+   This justifies the cron artifact class and cron/crond/anacron activation hint.
+   Boundary: Warden does not parse the crontab line or know which command a
+   schedule will run.
+
+3. MITRE ATT&CK, T1098.004 Account Manipulation: SSH Authorized Keys
+   URL: https://attack.mitre.org/techniques/T1098/004/
+   Version: 1.4. Created 24 Jun 2020. Last Modified 12 May 2026.
+   Authority: vendor-maintained adversary technique knowledge base.
+   Claim supported: modification of <user-home>/.ssh/authorized_keys is a
+   persistence mechanism; sshd_config can enable public-key authentication.
+   This justifies classifying those paths while never reading key material.
+   Boundary: Warden records the path as identity_file metadata only. It does
+   not read raw authorized_keys lines, private keys, or login outcomes.
+
+4. MITRE ATT&CK, T1556.003 Modify Authentication Process: PAM
+   URL: https://attack.mitre.org/techniques/T1556/003/
+   Version: 3.0. Created 26 Jun 2020. Last Modified 12 May 2026.
+   Authority: vendor-maintained adversary technique knowledge base.
+   Claim supported: PAM configuration/module modification is persistence and
+   credential access. This justifies the pam_config path class.
+   Boundary: Warden never reads PAM input or stack contents.
+
+5. MITRE ATT&CK, T1574.006 Hijack Execution Flow: Dynamic Linker Hijacking
+   URL: https://attack.mitre.org/techniques/T1574/006/
+   Version: 3.0. Created 13 Mar 2020. Last Modified 03 Nov 2026.
+   Authority: vendor-maintained adversary technique knowledge base.
+   Claim supported: LD_PRELOAD and /etc/ld.so.preload can inject code into later
+   processes. This justifies the ld_so_preload / ld_so_conf_dir classes.
+   Boundary: Warden observes creation of the config artifact; it does not
+   observe a library being loaded by the dynamic linker.
+
+6. MITRE ATT&CK, T1546.018 Event Triggered Execution: Python Startup Hooks
+   URL: https://attack.mitre.org/techniques/T1546/018/
+   Version: 1.0. Created 22 May 2025. Last Modified 21 Oct 2025.
+   Authority: vendor-maintained adversary technique knowledge base.
+   Claim supported: .pth, sitecustomize.py and usercustomize.py execute on
+   interpreter startup. This justifies the python_site_hook class.
+   Boundary: Python 3.15 adds name.start entry points; Warden does not classify
+   them yet.
+
+7. systemd.unit(5), systemd 262, "latest" documentation
+   URL: https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html
+   Version: page header names systemd 262; latest docs retrieved 2026-11-28.
+   Authority: upstream project manual (primary source).
+   Claim supported: system load path includes /etc/systemd/system,
+   /run/systemd/system, /usr/local/lib/systemd/system, /usr/lib/systemd/system,
+   generator early/normal/late directories; user load paths include
+   ~/.config/systemd/user and /etc/systemd/user. .wants/ and .requires/
+   directories add dependencies via symlinks; foo.service.d/ drop-ins alter an
+   existing unit; /etc precedence exceeds /run which exceeds /usr/lib.
+   Boundary: alias and linked-unit symlink targets are not resolved by Warden;
+   unit contents and [Install]/Wants= directives are not parsed.
+
+8. Python site documentation, Python 3.15.2
+   URL: https://docs.python.org/3/library/site.html
+   Version: Python 3.15.2; page last updated 28 Nov 2026 07:49 UTC.
+   Authority: upstream CPython documentation (primary source).
+   Claim supported: site imports automatically; .pth files extend sys.path and
+   historically execute import lines; sitecustomize/usercustomize are imported
+   at startup; Python 3.15 adds name.start entry points, processed after .pth.
+   Boundary: Warden classifies .pth, sitecustomize.py and usercustomize.py only.
+   name.start is explicitly deferred and listed in the coverage matrix.
+
+9. crontab(5), cronie manual page
+   URL: https://man7.org/linux/man-pages/man5/crontab.5.html
+   Version/source: man7.org copy of cronie page; colophon says page obtained
+   2026-08-03, newest upstream commit found 2025-12-05; HTML created 2026-09-09.
+   Authority: Linux man-pages / cronie primary manual.
+   Claim supported: /etc/crontab, /etc/cron.d and /var/spool/cron hold cron
+   schedules; cron examines entries every minute; @reboot is a supported
+   nickname. This justifies cron path classes and the cron daemon hint.
+   Boundary: Warden does not parse schedule lines or command bodies.
+
+10. Linux Kernel documentation, "LSM BPF Programs"
+    URL: https://docs.kernel.org/bpf/prog_lsm.html
+    Version: Linux 7.4.0-rc4 documentation retrieved 2026-11-28.
+    Authority: upstream kernel documentation (primary source).
+    Claim supported: privileged users can attach eBPF programs to LSM hooks;
+    hook availability is discovered from security/security.c and BTF-aware
+    programs use CO-RE. This grounds the reuse of existing BPF-LSM inode hooks.
+    Boundary: this document does not grant universal hook availability. Warden
+    still relies on local hook verification and the existing loader.
+
+11. Local implementation ground truth
+    Warden/bpf/warden.bpf.c:1686 security_inode_create
+    Warden/bpf/warden.bpf.c:1606 security_inode_rename
+    Warden/bpf/warden.bpf.c:1637 security_inode_unlink
+    Warden/bpf/warden.h  WARDEN_SERVICE / service path ladder ABI
+    Warden/src/events.rs:968 service_path rebuilds leaf + up to three ancestors
+    Warden/src/config.rs  ServiceRules / default_persistence_dirs
+    Authority: the shipped code being changed; final arbiter of actual coverage.
+    Claim supported: only the decoded events listed above feed the persistence
+    tracker. No new BPF program, polling loop, file walker, or content reader
+    was introduced.
+
+12. Prior Warden security documentation
+    Warden/docs/security/warden_threat_model.md
+    Warden/docs/security/warden_coverage_matrix.md
+    Authority: owner's existing internal threat model and coverage record.
+    Claim supported: persistence was previously a declared gap limited to
+    artifact creation; the new module must remain detection-only and must not
+    silently upgrade a path-shape observation into full coverage.
+
+Validation rule applied: authoritative external sources justify *why a path
+shape matters*; only local code and tests justify *what Warden detects*.

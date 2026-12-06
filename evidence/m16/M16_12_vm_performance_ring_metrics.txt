@@ -1,0 +1,7 @@
+ring_submitted_before=2164
+ring_submitted_after=34961
+ring_submitted_delta=32797
+ring_dropped_before=0
+ring_dropped_after=0
+ring_dropped_delta=0
+ring_drop_ratio=0.000000

@@ -1,0 +1,11 @@
+--- /home/anonymous/Desktop/Project/Warden/scripts/phase6_privileged_validation.sh	1980-01-01 00:00:00.000000000 +0330
++++ phase6_patched.sh	2026-12-02 13:13:05.839676949 +0330
+@@ -261,7 +261,7 @@
+ # harness bug that makes a correct agent look broken.
+ write_config shadow true
+ reload_agent
+-if ! wait_for_log "$WORK/shadow.log" 'SIGHUP: egress arm=true' 30; then
++if ! wait_for_log "$WORK/shadow.log" 'egress enforcement: ARMED' 30; then
+     blocked "traffic.armed_attach" "agent never reported ARMED readiness; see $WORK/shadow.log"
+ fi
+ ARMED="$(tcp_connect 10.99.0.1 4444)"

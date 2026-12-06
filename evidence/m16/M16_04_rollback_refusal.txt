@@ -1,0 +1,1 @@
+Error: refusing rollback: the backup arms kill or denial behavior; restore it manually only after reviewing shadow findings

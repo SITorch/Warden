@@ -1,0 +1,72 @@
+=== PRQ CLEAN PUBLIC EXPORT GATES ===
+captured=2026-11-23T21:20:56Z
+source=/tmp/opencode/prq/public_snapshot/WARDEN
+files=95
+bpf_sha256=2461fbcded10b6caacef31d587df007e3ed935740327c47196a50fd7eaae5b3a
+private_home_strings=0
+cargo_target_dir=/home/anonymous/.cache/prq-export-target (outside the public snapshot)
+--- cargo fmt --all -- --check ---
+warning: unused config key `net.timeout` in `/home/anonymous/.cargo/config.toml`
+exit=0
+--- cargo check --all-targets --offline --locked ---
+    Checking warden v0.1.0 (/tmp/opencode/prq/public_snapshot/WARDEN)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 3.84s
+exit=0
+--- cargo test --offline --locked ---
+test a_public_literal_is_refused_before_the_resolver_is_ever_needed ... ok
+test an_ip_literal_uplink_is_never_asked ... ok
+test an_unresolvable_name_is_said_and_the_check_still_passes ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+exit=0
+--- cargo clippy --all-targets --all-features --offline --locked -- -D warnings ---
+warning: unused config key `net.timeout` in `/home/anonymous/.cargo/config.toml`
+    Checking warden v0.1.0 (/tmp/opencode/prq/public_snapshot/WARDEN)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 11.80s
+exit=0
+--- cargo build --release --offline --locked ---
+   Compiling warden v0.1.0 (/tmp/opencode/prq/public_snapshot/WARDEN)
+    Finished `release` profile [optimized] target(s) in 1m 48s
+exit=0
+--- /home/anonymous/.cache/prq-export-target/debug/warden --config-validate --strict --config config/warden.example.toml ---
+warden: config validation: PASS_WITH_WARNINGS
+warden: config file: config/warden.example.toml
+warden: WARNING app.cgroup_contains: app cgroup matchers are empty while app-only egress/listen judgement is on — security consequence: CONNECT/LISTEN records are read then discarded; quiet logs are not clean logs; correction: name the application cgroup, or explicitly set the app_only flags to false
+warden: note: host capabilities measured for this process: btf=VERIFIED, cgroup_v2=VERIFIED, bpffs=VERIFIED, bpf_lsm=VERIFIED, perf_gate=UNAVAILABLE, process_capabilities=VERIFIED, bpf_syscall=UNKNOWN, hook:tcp_sendmsg=VERIFIED, hook:tcp_cleanup_rbuf=VERIFIED, hook:udp_sendmsg=VERIFIED, hook:udp_recvmsg=VERIFIED, hook:udpv6_sendmsg=VERIFIED, hook:udpv6_recvmsg=VERIFIED
+exit=0
+--- /home/anonymous/.cache/prq-export-target/debug/warden --config-validate --strict --config config/warden.toml ---
+warden: config validation: PASS_WITH_WARNINGS
+warden: config file: config/warden.toml
+warden: WARNING app.cgroup_contains: app cgroup matchers are empty while app-only egress/listen judgement is on — security consequence: CONNECT/LISTEN records are read then discarded; quiet logs are not clean logs; correction: name the application cgroup, or explicitly set the app_only flags to false
+warden: note: host capabilities measured for this process: btf=VERIFIED, cgroup_v2=VERIFIED, bpffs=VERIFIED, bpf_lsm=VERIFIED, perf_gate=UNAVAILABLE, process_capabilities=VERIFIED, bpf_syscall=UNKNOWN, hook:tcp_sendmsg=VERIFIED, hook:tcp_cleanup_rbuf=VERIFIED, hook:udp_sendmsg=VERIFIED, hook:udp_recvmsg=VERIFIED, hook:udpv6_sendmsg=VERIFIED, hook:udpv6_recvmsg=VERIFIED
+exit=0
+--- /home/anonymous/.cache/prq-export-target/debug/warden --self-test --config config/warden.example.toml ---
+warden: PASS: systemd_unit — /etc/systemd/system/warden.service exists
+warden: NOT_RUN: kernel_sensor_load — requires a privileged disposable VM and is never attempted by this read-only self-test
+warden: NOT_RUN: runtime_startup — the self-test does not start, stop or restart the service
+warden: PASS: health_report — warden --health rendered 12 claim lines from /proc (no maps read)
+warden: NOT_RUN: local_event_pipeline — a live event requires loaded sensors; no kernel object was loaded here
+warden: NOT_APPLICABLE: sentinel_connectivity — no bridge configured; findings go to the journal only
+exit=0
+--- bash scripts/tests/test_config_engine_cli.sh /home/anonymous/.cache/prq-export-target/debug/warden ---
+ok: config engine CLI regression passed
+exit=0
+--- bash scripts/tests/test_install_wizard.sh /home/anonymous/.cache/prq-export-target/debug/warden ---
+ok: installer wizard regression passed
+exit=0
+--- cargo test --offline --locked --test embedded_object_is_the_shipped_object --test capability_matrix --test network_coverage_matrix ---
+test only_the_documented_cgroup_egress_hooks_ship_and_they_are_gated ... ok
+test vendored_docs_match_the_repository_mirrors_when_present ... ok
+test the_event_header_exposes_the_family_proto_and_verdict_bits ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+exit=0
+--- make bpf ---
+bpf object is current (all compile inputs + object hashes match bpf/.built-from)
+exit=0
+--- bash scripts/test-privileged.sh ---
+SKIP: not root (CAP_BPF cannot be assumed)
+SKIP: privileged qualification was NOT executed (exit 77); this is not a PASS.
+exit=77

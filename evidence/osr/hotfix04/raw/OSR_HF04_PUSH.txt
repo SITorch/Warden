@@ -1,0 +1,6 @@
+remote: 
+remote: Create a pull request for 'fix/osr-hotfix-04' on GitHub by visiting:        
+remote:      https://github.com/SITorch/Warden/pull/new/fix/osr-hotfix-04        
+remote: 
+To https://github.com/SITorch/Warden.git
+ * [new branch]      fix/osr-hotfix-04 -> fix/osr-hotfix-04

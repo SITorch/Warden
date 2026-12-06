@@ -1,0 +1,178 @@
+2026-11-25T17:18:14.6216299Z Current runner version: '2.338.2'
+2026-11-25T17:18:14.6251536Z ##[group]Runner Image Provisioner
+2026-11-25T17:18:14.6252720Z Hosted Compute Agent
+2026-11-25T17:18:14.6253774Z Version: 20261111.635
+2026-11-25T17:18:14.6254800Z Commit: b8a594ea514ff44cadb5342986c68b1eac6e22ed
+2026-11-25T17:18:14.6255952Z Build Date: 2026-11-11T01:49:01Z
+2026-11-25T17:18:14.6257069Z Worker ID: {1b723cd6-deb7-425c-9a50-98658e349964}
+2026-11-25T17:18:14.6258206Z Region: southcentralus
+2026-11-25T17:18:14.6259215Z Cloud: Azure
+2026-11-25T17:18:14.6260094Z ##[endgroup]
+2026-11-25T17:18:14.6262566Z ##[group]Operating System
+2026-11-25T17:18:14.6263709Z Ubuntu
+2026-11-25T17:18:14.6264504Z 26.04.1
+2026-11-25T17:18:14.6265443Z LTS
+2026-11-25T17:18:14.6266327Z ##[endgroup]
+2026-11-25T17:18:14.6267244Z ##[group]Runner Image
+2026-11-25T17:18:14.6268369Z Image: ubuntu-26.04
+2026-11-25T17:18:14.6269263Z Version: 20261116.202.1
+2026-11-25T17:18:14.6271715Z Included Software: https://github.com/actions/runner-images/blob/ubuntu26/20261116.202/images/ubuntu/Ubuntu2604-Readme.md
+2026-11-25T17:18:14.6274405Z Image Release: https://github.com/actions/runner-images/releases/tag/ubuntu26%2F20261116.202
+2026-11-25T17:18:14.6276132Z ##[endgroup]
+2026-11-25T17:18:14.6277807Z ##[group]GITHUB_TOKEN Permissions
+2026-11-25T17:18:14.6281281Z Contents: read
+2026-11-25T17:18:14.6282505Z Metadata: read
+2026-11-25T17:18:14.6283457Z ##[endgroup]
+2026-11-25T17:18:14.6286152Z Secret source: Actions
+2026-11-25T17:18:14.6287680Z Cache mode: write
+2026-11-25T17:18:14.6289100Z Prepare workflow directory
+2026-11-25T17:18:14.6714074Z Prepare all required actions
+2026-11-25T17:18:14.6794339Z Getting action download info
+2026-11-25T17:18:14.9935953Z Download action repository 'actions/checkout@11d5960a326750d5838078e36cf38b85af677262' (SHA:11d5960a326750d5838078e36cf38b85af677262)
+2026-11-25T17:18:15.0811995Z Download action repository 'gitleaks/gitleaks-action@dcedce43c6f43de0b836d1fe38946645c9c638dc' (SHA:dcedce43c6f43de0b836d1fe38946645c9c638dc)
+2026-11-25T17:18:15.6567959Z Complete job name: Secret scanning
+2026-11-25T17:18:15.7568608Z ##[group]Run actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+2026-11-25T17:18:15.7571251Z with:
+2026-11-25T17:18:15.7572672Z   fetch-depth: 0
+2026-11-25T17:18:15.7573963Z   persist-credentials: false
+2026-11-25T17:18:15.7575162Z   repository: SITorch/Warden
+2026-11-25T17:18:15.7585050Z   token: ***
+2026-11-25T17:18:15.7586028Z   ssh-strict: true
+2026-11-25T17:18:15.7587016Z   ssh-user: git
+2026-11-25T17:18:15.7587977Z   clean: true
+2026-11-25T17:18:15.7588997Z   sparse-checkout-cone-mode: true
+2026-11-25T17:18:15.7590232Z   fetch-tags: false
+2026-11-25T17:18:15.7591286Z   show-progress: true
+2026-11-25T17:18:15.7592578Z   lfs: false
+2026-11-25T17:18:15.7593517Z   submodules: false
+2026-11-25T17:18:15.7594548Z   set-safe-directory: true
+2026-11-25T17:18:15.7595715Z   allow-unsafe-pr-checkout: false
+2026-11-25T17:18:15.7597332Z env:
+2026-11-25T17:18:15.7598232Z   CARGO_TERM_COLOR: always
+2026-11-25T17:18:15.7599343Z ##[endgroup]
+2026-11-25T17:18:16.0518278Z Syncing repository: SITorch/Warden
+2026-11-25T17:18:16.0555454Z ##[group]Getting Git version info
+2026-11-25T17:18:16.0557982Z Working directory is '/home/runner/work/Warden/Warden'
+2026-11-25T17:18:16.0612007Z [command]/usr/bin/git version
+2026-11-25T17:18:16.0634924Z git version 2.56.1
+2026-11-25T17:18:16.0666045Z ##[endgroup]
+2026-11-25T17:18:16.0677783Z Temporarily overriding HOME='/home/runner/work/_temp/8e5e03ee-904d-4b64-afbb-8012dd89bf27' before making global git config changes
+2026-11-25T17:18:16.0682969Z Adding repository directory to the temporary git global config as a safe directory
+2026-11-25T17:18:16.0713524Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/Warden/Warden
+2026-11-25T17:18:16.0718767Z Deleting the contents of '/home/runner/work/Warden/Warden'
+2026-11-25T17:18:16.0722446Z ##[group]Initializing the repository
+2026-11-25T17:18:16.0724697Z [command]/usr/bin/git init /home/runner/work/Warden/Warden
+2026-11-25T17:18:16.0793917Z hint: Using 'master' as the name for the initial branch. This default branch name
+2026-11-25T17:18:16.0802790Z hint: will change to "main" in Git 3.0. To configure the initial branch name
+2026-11-25T17:18:16.0806698Z hint: to use in all of your new repositories, which will suppress this warning,
+2026-11-25T17:18:16.0809798Z hint: call:
+2026-11-25T17:18:16.0811678Z hint:
+2026-11-25T17:18:16.0841090Z hint: 	git config --global init.defaultBranch <name>
+2026-11-25T17:18:16.0844302Z hint:
+2026-11-25T17:18:16.0846862Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+2026-11-25T17:18:16.0850181Z hint: 'development'. The just-created branch can be renamed via this command:
+2026-11-25T17:18:16.0852766Z hint:
+2026-11-25T17:18:16.0854213Z hint: 	git branch -m <name>
+2026-11-25T17:18:16.0855896Z hint:
+2026-11-25T17:18:16.0858008Z hint: Disable this message with "git config set advice.defaultBranchName false"
+2026-11-25T17:18:16.0862040Z Initialized empty Git repository in /home/runner/work/Warden/Warden/.git/
+2026-11-25T17:18:16.0867501Z [command]/usr/bin/git remote add origin https://github.com/SITorch/Warden
+2026-11-25T17:18:16.0934189Z ##[endgroup]
+2026-11-25T17:18:16.0955403Z ##[group]Disabling automatic garbage collection
+2026-11-25T17:18:16.0972787Z [command]/usr/bin/git config --local gc.auto 0
+2026-11-25T17:18:16.1013923Z ##[endgroup]
+2026-11-25T17:18:16.1022216Z ##[group]Setting up auth
+2026-11-25T17:18:16.1024932Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-11-25T17:18:16.1103534Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-11-25T17:18:16.1711287Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-11-25T17:18:16.1760025Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-11-25T17:18:16.2074513Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-11-25T17:18:16.2127832Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-11-25T17:18:16.2613506Z [command]/usr/bin/git config --local http.https://github.com/.extraheader AUTHORIZATION: basic ***
+2026-11-25T17:18:16.2663220Z ##[endgroup]
+2026-11-25T17:18:16.2666359Z ##[group]Fetching the repository
+2026-11-25T17:18:16.2675983Z [command]/usr/bin/git -c protocol.version=2 fetch --prune --no-recurse-submodules origin +refs/heads/*:refs/remotes/origin/* +refs/tags/*:refs/tags/*
+2026-11-25T17:18:16.9957460Z From https://github.com/SITorch/Warden
+2026-11-25T17:18:16.9959595Z  * [new branch]      main       -> origin/main
+2026-11-25T17:18:16.9965589Z [command]/usr/bin/git branch --list --remote origin/main
+2026-11-25T17:18:16.9968288Z   origin/main
+2026-11-25T17:18:16.9972583Z [command]/usr/bin/git rev-parse refs/remotes/origin/main
+2026-11-25T17:18:16.9974883Z 895a91d0fb9c032e13cd7b1f79fbc8508a3f6f98
+2026-11-25T17:18:16.9983084Z ##[endgroup]
+2026-11-25T17:18:16.9985343Z ##[group]Determining the checkout info
+2026-11-25T17:18:16.9987678Z ##[endgroup]
+2026-11-25T17:18:16.9989133Z [command]/usr/bin/git sparse-checkout disable
+2026-11-25T17:18:16.9999461Z [command]/usr/bin/git config --local --unset-all extensions.worktreeConfig
+2026-11-25T17:18:17.0037200Z ##[group]Checking out the ref
+2026-11-25T17:18:17.0040223Z [command]/usr/bin/git checkout --progress --force -B main refs/remotes/origin/main
+2026-11-25T17:18:17.0488192Z Switched to a new branch 'main'
+2026-11-25T17:18:17.0492776Z branch 'main' set up to track 'origin/main'.
+2026-11-25T17:18:17.0500982Z ##[endgroup]
+2026-11-25T17:18:17.0554059Z [command]/usr/bin/git log -1 --format=%H
+2026-11-25T17:18:17.0587120Z 895a91d0fb9c032e13cd7b1f79fbc8508a3f6f98
+2026-11-25T17:18:17.0597763Z ##[group]Removing auth
+2026-11-25T17:18:17.0604771Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-11-25T17:18:17.0643045Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-11-25T17:18:17.0964270Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-11-25T17:18:17.0989713Z http.https://github.com/.extraheader
+2026-11-25T17:18:17.1000442Z [command]/usr/bin/git config --local --unset-all http.https://github.com/.extraheader
+2026-11-25T17:18:17.1039486Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-11-25T17:18:17.1351965Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-11-25T17:18:17.1395354Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-11-25T17:18:17.1728986Z ##[endgroup]
+2026-11-25T17:18:17.2001911Z ##[group]Run gitleaks/gitleaks-action@dcedce43c6f43de0b836d1fe38946645c9c638dc
+2026-11-25T17:18:17.2003543Z env:
+2026-11-25T17:18:17.2004348Z   CARGO_TERM_COLOR: always
+2026-11-25T17:18:17.2013385Z   GITHUB_TOKEN: ***
+2026-11-25T17:18:17.2014293Z ##[endgroup]
+2026-11-25T17:18:17.3969976Z (node:2417) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+2026-11-25T17:18:17.3975136Z (Use `node --trace-deprecation ...` to show where the warning was created)
+2026-11-25T17:18:17.4164215Z (node:2417) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+2026-11-25T17:18:17.7703000Z [SITorch] is an individual user. No license key is required.
+2026-11-25T17:18:17.7704628Z gitleaks version: 8.24.3
+2026-11-25T17:18:17.7718037Z Version to install: 8.24.3 (target directory: /tmp/gitleaks-8.24.3)
+2026-11-25T17:18:17.9325136Z Downloading gitleaks from https://github.com/zricethezav/gitleaks/releases/download/v8.24.3/gitleaks_8.24.3_linux_x64.tar.gz
+2026-11-25T17:18:18.2571904Z [command]/usr/bin/tar xz --warning=no-unknown-keyword --overwrite -C /tmp/gitleaks-8.24.3 -f /tmp/gitleaks.tmp
+2026-11-25T17:18:18.3530719Z [command]/usr/bin/tar --posix -cf cache.tzst --exclude cache.tzst -P -C /home/runner/work/Warden/Warden --files-from manifest.txt --use-compress-program zstdmt
+2026-11-25T17:18:19.2096445Z Sent 5713635 of 5713635 (100.0%), 9.1 MBs/sec
+2026-11-25T17:18:19.4348478Z event type: push
+2026-11-25T17:18:19.4349906Z gitleaks cmd: gitleaks detect --redact -v --exit-code=2 --report-format=sarif --report-path=results.sarif --log-level=debug --log-opts=-1
+2026-11-25T17:18:19.4368198Z [command]/tmp/gitleaks-8.24.3/gitleaks detect --redact -v --exit-code=2 --report-format=sarif --report-path=results.sarif --log-level=debug --log-opts=-1
+2026-11-25T17:18:19.7269914Z 
+2026-11-25T17:18:19.7273616Z     ○
+2026-11-25T17:18:19.7274103Z     │╲
+2026-11-25T17:18:19.7274442Z     │ ○
+2026-11-25T17:18:19.7274809Z     ○ ░
+2026-11-25T17:18:19.7275144Z     ░    gitleaks
+2026-11-25T17:18:19.7275397Z 
+2026-11-25T17:18:19.7284657Z 5:18PM DBG using github.com/wasilibs/go-re2 regex engine
+2026-11-25T17:18:19.7286052Z 5:18PM DBG no gitleaks config found in path .gitleaks.toml, using default gitleaks config
+2026-11-25T17:18:19.8720020Z 5:18PM DBG executing: /usr/bin/git -C . log -p -U0 -1
+2026-11-25T17:18:19.8818919Z 5:18PM DBG SCM platform parsed from host host=github.com platform=github
+2026-11-25T17:18:21.0216257Z 5:18PM INF 1 commits scanned.
+2026-11-25T17:18:21.0217556Z 5:18PM DBG Note: this number might be smaller than expected due to commits with no additions
+2026-11-25T17:18:21.0219184Z 5:18PM INF scanned ~6522344 bytes (6.52 MB) in 1.29s
+2026-11-25T17:18:21.0220084Z 5:18PM INF no leaks found
+2026-11-25T17:18:21.0307298Z Artifact name is valid!
+2026-11-25T17:18:21.0309361Z Root directory input is valid!
+2026-11-25T17:18:21.3167060Z Beginning upload of artifact content to blob storage
+2026-11-25T17:18:21.4831055Z Uploaded bytes 6756
+2026-11-25T17:18:21.5261184Z Finished uploading artifact content to blob storage!
+2026-11-25T17:18:21.5262990Z SHA256 digest of uploaded artifact zip is c6d401c33bc39a7363f0077eb739ecc00ba5811a0fc359de2f1c3a860fd4cf8b
+2026-11-25T17:18:21.5264253Z Finalizing artifact upload
+2026-11-25T17:18:21.9698516Z Artifact gitleaks-results.sarif.zip successfully finalized. Artifact ID 15046086715
+2026-11-25T17:18:21.9715735Z ✅ No leaks detected
+2026-11-25T17:18:22.0100947Z Post job cleanup.
+2026-11-25T17:18:22.1102752Z [command]/usr/bin/git version
+2026-11-25T17:18:22.1172158Z git version 2.56.1
+2026-11-25T17:18:22.1272775Z Temporarily overriding HOME='/home/runner/work/_temp/e4b178c5-5967-49a7-8601-4256d066a881' before making global git config changes
+2026-11-25T17:18:22.1292262Z Adding repository directory to the temporary git global config as a safe directory
+2026-11-25T17:18:22.1307352Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/Warden/Warden
+2026-11-25T17:18:22.1362093Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-11-25T17:18:22.1402865Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-11-25T17:18:22.1869352Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-11-25T17:18:22.1944684Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-11-25T17:18:22.2474161Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-11-25T17:18:22.2495515Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-11-25T17:18:22.2978841Z Cleaning up orphan processes
+2026-11-25T17:18:22.3360818Z ##[warning]Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@11d5960a326750d5838078e36cf38b85af677262, gitleaks/gitleaks-action@dcedce43c6f43de0b836d1fe38946645c9c638dc. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/

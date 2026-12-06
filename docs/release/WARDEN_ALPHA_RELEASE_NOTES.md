@@ -40,9 +40,11 @@ this Beta 2 candidate.
 
 ## What is included in this candidate
 
-- 42 CO-RE eBPF programs: 26 observational sensors (including the six
-  `set*id` entry/return credential-attempt probes), 6 volume counters, 6
-  BPF-LSM file guards, and 4 optional cgroup egress hooks.
+- 48 CO-RE eBPF programs: 28 observational sensors (including the six
+  `set*id` entry/return credential-attempt probes, the `io_uring` ring-creation
+  sensor, and both in-memory exec guards), 6 volume counters, 7
+  BPF-LSM file guards, 4 optional cgroup egress hooks, 2 `cgroup_skb` wire
+  taps, and 1 optional XDP ingress shield.
 - Zero-content-read taint tracking with fork/exit propagation and
   `exfiltration_from_tainted_lineage` findings.
 - Anonymous `mmap(PROT_WRITE|PROT_EXEC)` observation through the

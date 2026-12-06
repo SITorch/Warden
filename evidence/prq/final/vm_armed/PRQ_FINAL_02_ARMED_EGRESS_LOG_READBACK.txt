@@ -1,0 +1,14 @@
+Warning: Permanently added '192.168.122.3' (ED25519) to the list of known hosts.
+SHADOW_LOG
+280:[2026-11-24T19:25:14.092Z INFO  warden] egress enforcement: SHADOW, hooks 4/4 attached (cgroup/connect4, cgroup/connect6, cgroup/sendmsg4, cgroup/sendmsg6), policy generation 1 (3 rule(s), ready=true)
+283:[2026-11-24T19:25:14.092Z INFO  warden] enforce: guarding 0 inode(s); arm=false (SHADOW — would-denies logged, allowed through)
+455:[2026-11-24T19:25:24.270Z DEBUG warden] egress: allow_hit=0 shadow_deny=1 armed_denied=0 map_full=0 (SHADOW would-deny hit(s) — traffic was allowed through)
+496:[2026-11-24T19:25:26.521Z INFO  warden] SIGHUP: egress reload B enabled→enabled: applied from kernel-verified writes; egress enforcement: ARMED, hooks 4/4 attached (cgroup/connect4, cgroup/connect6, cgroup/sendmsg4, cgroup/sendmsg6), policy generation 2 (3 rule(s), ready=true)
+497:[2026-11-24T19:25:26.521Z INFO  warden] SIGHUP: guarding 0 inode(s); arm=false
+499:[2026-11-24T19:25:26.521Z INFO  warden] SIGHUP: applied mode=Observe, protect (1 pid(s)), enforce (arm=false, 0 guarded inode(s)), runtime (enrich cache = 100 ms), net_volume (kernel gate = false, interval = 60 s)
+640:[2026-11-24T19:25:34.300Z DEBUG warden] egress: allow_hit=0 shadow_deny=1 armed_denied=0 map_full=0 (SHADOW would-deny hit(s) — traffic was allowed through)
+796:[2026-11-24T19:25:44.306Z DEBUG warden] egress: allow_hit=0 shadow_deny=1 armed_denied=0 map_full=0 (SHADOW would-deny hit(s) — traffic was allowed through)
+927:[2026-11-24T19:25:54.662Z DEBUG warden] egress: allow_hit=0 shadow_deny=1 armed_denied=0 map_full=0 (SHADOW would-deny hit(s) — traffic was allowed through)
+1035:[2026-11-24T19:26:04.776Z DEBUG warden] egress: allow_hit=0 shadow_deny=1 armed_denied=1 map_full=0 (VERIFIED DENIAL(S) — an armed rule returned -EPERM)
+LISTENER4444
+UDP

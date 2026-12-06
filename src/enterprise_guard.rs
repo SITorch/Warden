@@ -50,7 +50,11 @@ pub struct AlertBudgetController {
     per_key_limit: usize,
     global_limit: usize,
     keys: HashMap<String, KeyWindow>,
-    global_ts: VecDeque<u64>,
+    /// Priority-isolated 60s window for Low/Medium findings so noisy alerts
+    /// can never starve High/Critical security findings.
+    low_med_global_ts: VecDeque<u64>,
+    /// Priority-isolated 60s window for High/Critical findings.
+    high_crit_global_ts: VecDeque<u64>,
     total_suppressed: u64,
 }
 
@@ -66,7 +70,8 @@ impl AlertBudgetController {
             per_key_limit: per_key_limit.max(1),
             global_limit: global_limit.max(10),
             keys: HashMap::new(),
-            global_ts: VecDeque::new(),
+            low_med_global_ts: VecDeque::new(),
+            high_crit_global_ts: VecDeque::new(),
             total_suppressed: 0,
         }
     }
@@ -87,10 +92,16 @@ impl AlertBudgetController {
             };
         }
 
-        // Prune global 60s window
-        while let Some(&front) = self.global_ts.front() {
+        // Select priority-isolated global window so Low/Medium floods cannot starve High/Critical alerts
+        let is_high_priority = matches!(finding.severity, Severity::High | Severity::Critical);
+        let active_global = if is_high_priority {
+            &mut self.high_crit_global_ts
+        } else {
+            &mut self.low_med_global_ts
+        };
+        while let Some(&front) = active_global.front() {
             if now_ns.saturating_sub(front) > BUDGET_WINDOW_NS {
-                self.global_ts.pop_front();
+                active_global.pop_front();
             } else {
                 break;
             }
@@ -127,7 +138,11 @@ impl AlertBudgetController {
             finding.severity == Severity::Critical && kw.timestamps_ns.is_empty();
 
         let over_per_key = kw.timestamps_ns.len() >= self.per_key_limit;
-        let over_global = self.global_ts.len() >= self.global_limit;
+        let over_global = if is_high_priority {
+            self.high_crit_global_ts.len() >= self.global_limit
+        } else {
+            self.low_med_global_ts.len() >= self.global_limit
+        };
 
         if (over_per_key || over_global) && !is_first_critical && !is_kill_chain {
             kw.suppressed = kw.suppressed.saturating_add(1);
@@ -138,7 +153,11 @@ impl AlertBudgetController {
         let suppressed_prior = kw.suppressed;
         kw.suppressed = 0;
         kw.timestamps_ns.push_back(now_ns);
-        self.global_ts.push_back(now_ns);
+        if is_high_priority {
+            self.high_crit_global_ts.push_back(now_ns);
+        } else {
+            self.low_med_global_ts.push_back(now_ns);
+        }
 
         BudgetDecision::Emit { suppressed_prior }
     }
@@ -364,6 +383,27 @@ mod tests {
             wants_kill: false,
             detail: serde_json::json!({"reason": reason}),
         }
+    }
+
+    #[test]
+    fn low_severity_storm_never_starves_high_or_critical() {
+        let mut ctrl = AlertBudgetController::new(50, 10);
+        for i in 0..20u32 {
+            let mut f = mk_finding(
+                Severity::Low,
+                1_000_000_000 + u64::from(i) * 1000,
+                "noisy_low",
+            );
+            f.process.pid = 1000 + i;
+            let _ = ctrl.admit(&f);
+        }
+        let mut high_f = mk_finding(Severity::High, 1_000_500_000, "staged_pipe_exec");
+        high_f.process.pid = 9001;
+        assert!(matches!(ctrl.admit(&high_f), BudgetDecision::Emit { .. }));
+
+        let mut crit_f = mk_finding(Severity::Critical, 1_000_600_000, "k8s_token_theft");
+        crit_f.process.pid = 9002;
+        assert!(matches!(ctrl.admit(&crit_f), BudgetDecision::Emit { .. }));
     }
 
     #[test]

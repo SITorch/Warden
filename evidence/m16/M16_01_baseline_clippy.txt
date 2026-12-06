@@ -1,0 +1,51 @@
+warning: unused config key `net.timeout` in `/home/anonymous/.cargo/config.toml`
+    Checking warden v0.1.0 (/home/anonymous/Desktop/Project/Warden)
+error: unnecessary `>= y + 1` or `x - 1 >=`
+   --> src/c2.rs:444:20
+    |
+444 |                 && in_band >= self.min_dials + 1
+    |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: change it to: `in_band > self.min_dials`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.95.0/index.html#int_plus_one
+    = note: `-D clippy::int-plus-one` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::int_plus_one)]`
+
+error: manual implementation of `.is_multiple_of()`
+   --> src/c2.rs:247:8
+    |
+247 |     if sorted.len() % 2 == 0 {
+    |        ^^^^^^^^^^^^^^^^^^^^^ help: replace with: `sorted.len().is_multiple_of(2)`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.95.0/index.html#manual_is_multiple_of
+    = note: `-D clippy::manual-is-multiple-of` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::manual_is_multiple_of)]`
+
+error: manual implementation of `.is_multiple_of()`
+   --> src/c2.rs:264:8
+    |
+264 |     if deviations.len() % 2 == 0 {
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^ help: replace with: `deviations.len().is_multiple_of(2)`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.95.0/index.html#manual_is_multiple_of
+
+error: could not compile `warden` (bin "warden") due to 3 previous errors
+warning: build failed, waiting for other jobs to finish...
+error: useless use of `vec!`
+   --> src/doctor.rs:853:44
+    |
+853 |             missing_target_line(&attached, &vec![State::Unreadable; 6]),
+    |                                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: you can use a slice directly: `&[State::Unreadable; 6]`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.95.0/index.html#useless_vec
+    = note: `-D clippy::useless-vec` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::useless_vec)]`
+
+error: useless use of `vec!`
+   --> src/doctor.rs:859:44
+    |
+859 |             missing_target_line(&attached, &vec![State::Absent; 6])
+    |                                            ^^^^^^^^^^^^^^^^^^^^^^^ help: you can use a slice directly: `&[State::Absent; 6]`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.95.0/index.html#useless_vec
+
+error: could not compile `warden` (bin "warden" test) due to 5 previous errors

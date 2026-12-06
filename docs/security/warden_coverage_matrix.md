@@ -56,18 +56,20 @@ available. A BTF preflight result alone is never a live bump.
 | `fexit/udpv6_sendmsg`, `fexit/udpv6_recvmsg` | Byte/op counters | No | IPv6-socket-path datagrams — live bumps in M15, not pure IPv6 wire bytes |
 | `cgroup/connect4`, `cgroup/connect6` | Destination of an outbound connect | Yes, only when Phase 7 is enabled and armed | IPv4/IPv6 TCP |
 | `cgroup/sendmsg4`, `cgroup/sendmsg6` | Destination of an unconnected sendmsg | Yes, only when Phase 7 is enabled and armed | IPv4/IPv6 UDP |
-| 6 × `lsm/*` file/inode guards | File/inode access | Yes (`-EPERM`) | Not network |
+| `cgroup_skb/egress` | Outbound L3/L4 packet on already-established connections + DNS/TLS/QUIC wire headers | Yes, only when `enabled`, `arm`, and `pkt_arm` are true | IPv4/IPv6 L3+L4 |
+| `cgroup_skb/ingress` | Inbound DNS answer records for `wire_meta_ring` + FQDN->IP TTL pinning | Optional DNS-pinned LPM (gated by `dns_pin_enforce` + `egress.arm`) | IPv4/IPv6 port 53 |
+| `xdp` | Line-rate L2/VLAN/L3/TCP wire headers (`warden_xdp_shield`) | Optional, disabled by default (`CFG_XDP_MODE`, shadow/armed, anti-lockout LPM, TTL shun, LRU flood RL, IPv4 SYNPROXY) | IPv4/IPv6 + Ethernet/VLAN |
+| 7 × `lsm/*` file/inode guards (incl. `lsm/file_mprotect`) | File/inode access & mprotect escalation | Yes (`-EPERM`) | Not network |
 
-The four `cgroup/` programs are **optional and disabled by default**. They are
-not packet filters: no `cgroup_skb`, TC, XDP, `sock_ops`, network-LSM or
-`lsm/socket` program ships. The structural test pins both the presence of the
-four documented cgroup hooks and the absence of every forbidden family.
+The four `cgroup/` programs, `cgroup_skb/*`, and `xdp` are **optional and disabled by default**. No TC, `sock_ops`, or `lsm/socket` program ships. The structural test pins both the presence of these documented hooks and the absence of every forbidden family.
 
 ## 3. Egress enforcement
 
 Egress enforcement is **implemented in the tree but disabled by default**. It is
-not a full-host firewall: it applies only to one named, validated cgroup2
-subtree, and only to exact `(family, protocol, address, port)` rules.
+not a full-host firewall: it applies only to explicitly named, validated cgroup2
+subtrees (`cgroup_path` and optional `extra_cgroups`), backed by exact rules
+(`egress_policy`) and `BPF_MAP_TYPE_LPM_TRIE` CIDR rules (`egress_lpm_v4`/`v6`)
+with optional in-kernel TTL expiry.
 
 | Gate | Requirement | Failure behaviour |
 |---|---|---|
@@ -259,7 +261,7 @@ report-only (`wants_kill=false`, `process.cmdline=None`).
 | Sensitive-file observation | Implemented, NOT validated live | Operator-named exact paths with `observe_intents`, flags `WARDEN_ACCESS_OBSERVED`/`WARDEN_ACCESS_ALLOW_ROOT`, and finding `endpoint:sensitive_file_observed` | Metadata only: no file contents, hashes, protected values, sudo I/O, environment secrets or xattr values; sensitive entries use `deny_intents=0` |
 | Coverage honesty | Implemented, Verified | Telemetry publishes `no_new_privs_observation`, `setid_probe_coverage` and `standalone_mode_change_observation` as `unsupported` | `no_new_privs` has no field in the available BTF; SUID/SGID and file-capability xattr presence are context on a committed transition, not a standalone chmod/setattr sensor |
 
-The embedded object now ships 38 programs and the per-sensor counters have 17
+The embedded object now ships 48 programs and the per-sensor counters have 20
 slots. Neither number is live-attached evidence on this host; structural checks
 validate the object and ABI only. No privileged verifier/attach, controlled
 transition, sensitive-access or soak evidence was collected for this delta.

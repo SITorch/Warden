@@ -295,6 +295,8 @@ pub struct ParseInfo {
     /// expected thread of this agent.
     pub bridge: bool,
     pub heartbeat: bool,
+    pub xdp_summary: String,
+    pub xdp_degraded: bool,
     pub error: String,
 }
 
@@ -559,23 +561,75 @@ fn read_disk_config(path: &str) -> Reading<ParseInfo> {
         return reading_from(&err, path);
     }
     match Config::load(Path::new(path)) {
-        Ok(cfg) => Reading::Seen(ParseInfo {
-            parses: true,
-            mode: format!("{:?}", cfg.mode),
-            unread_keys: cfg.unread_keys.len(),
-            bridge: cfg.bridge.is_some(),
-            heartbeat: cfg.heartbeat.is_some(),
-            error: String::new(),
-        }),
+        Ok(cfg) => {
+            let (xdp_summary, xdp_degraded) = xdp_health_summary(&cfg);
+            Reading::Seen(ParseInfo {
+                parses: true,
+                mode: format!("{:?}", cfg.mode),
+                unread_keys: cfg.unread_keys.len(),
+                bridge: cfg.bridge.is_some(),
+                heartbeat: cfg.heartbeat.is_some(),
+                xdp_summary,
+                xdp_degraded,
+                error: String::new(),
+            })
+        }
         Err(err) => Reading::Seen(ParseInfo {
             parses: false,
             mode: String::new(),
             unread_keys: 0,
             bridge: false,
             heartbeat: false,
+            xdp_summary: String::new(),
+            xdp_degraded: false,
             error: err.to_string().replace(['\r', '\n'], " "),
         }),
     }
+}
+
+fn xdp_health_summary(cfg: &Config) -> (String, bool) {
+    if !cfg.xdp.enabled {
+        return ("disabled (CFG_XDP_MODE=0; passive)".to_string(), false);
+    }
+    let mut parts = Vec::with_capacity(cfg.xdp.interfaces.len());
+    let mut degraded = false;
+    for iface in &cfg.xdp.interfaces {
+        match crate::xdp::inspect_interface(iface) {
+            Ok(rep) => {
+                let mode_tag =
+                    if matches!(cfg.xdp.attach_mode, crate::xdp::XdpAttachModePref::Offload)
+                        && rep.likely_native_xdp
+                    {
+                        "xdpoffload"
+                    } else if rep.likely_native_xdp {
+                        "xdpdrv"
+                    } else if cfg.xdp.allow_generic_fallback {
+                        degraded = true;
+                        "xdpgeneric_degraded"
+                    } else {
+                        degraded = true;
+                        "native_xdp_unavailable"
+                    };
+                parts.push(format!(
+                    "{iface}={mode_tag}(drv={},rxq={})",
+                    rep.driver, rep.rx_queues
+                ));
+            }
+            Err(_) => {
+                degraded = true;
+                parts.push(format!("{iface}=missing_in_sysfs"));
+            }
+        }
+    }
+    (
+        format!(
+            "enabled=true mode={} synproxy={} interfaces=[{}]",
+            cfg.xdp.mode,
+            cfg.xdp.synproxy,
+            parts.join(", ")
+        ),
+        degraded,
+    )
 }
 
 fn mtime_epoch(path: &str) -> Option<u64> {
@@ -1299,6 +1353,15 @@ pub fn render(snap: &Snapshot) -> Vec<String> {
                             info.mode, info.bridge, info.heartbeat, unread
                         ),
                     ));
+                    out.push(line(
+                        "config/xdp",
+                        if info.xdp_degraded {
+                            Verdict::Degraded
+                        } else {
+                            Verdict::Present
+                        },
+                        info.xdp_summary.clone(),
+                    ));
                     let (fv, note) = freshness_verdict(file_newer, true);
                     out.push(line(
                         "config/freshness",
@@ -1412,7 +1475,7 @@ fn not_seen(snap: &Snapshot) -> Vec<String> {
     let items: [(&str, String, Verdict); 7] = [
         (
             "attached programs",
-            "Which of the sensor programs and the six `lsm/*` enforcing programs are attached, \
+            "Which of the sensor programs and the seven `lsm/*` enforcing programs are attached, \
              and whether BPF-LSM took at all. `--doctor` says which functions THIS kernel has; \
              only a `bpf()` syscall (`BPF_PROG_GET_NEXT_ID` / `BPF_OBJ_GET_INFO_BY_FD`) says what \
              this agent attached, and that needs CAP_BPF — exactly the privilege this command is \
@@ -1728,6 +1791,8 @@ mod tests {
                 unread_keys: 0,
                 bridge: true,
                 heartbeat: true,
+                xdp_summary: "disabled (CFG_XDP_MODE=0; passive)".to_string(),
+                xdp_degraded: false,
                 error: String::new(),
             }),
             mtime_epoch: Some(1_793_699_000),

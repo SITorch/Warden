@@ -1,0 +1,117 @@
+{
+  "mission_id": "WARDEN-OSR-HOTFIX-04",
+  "generated": "2026-11-25",
+  "repository": "SITorch/Warden",
+  "visibility": "private",
+  "baseline_commit": "895a91d0fb9c032e13cd7b1f79fbc8508a3f6f98",
+  "remediation_branch": "fix/osr-hotfix-04",
+  "intermediate_commit": "8e3f19d0da7f57d93860503c2ce4bce3f48b4a47",
+  "final_commit": "b7485e3e6271c83aebb59a5fcb59dd59cc397fd3",
+  "main_commit_final": "895a91d0fb9c032e13cd7b1f79fbc8508a3f6f98",
+  "pull_request": {
+    "number": 9,
+    "url": "https://github.com/SITorch/Warden/pull/9",
+    "state": "open",
+    "merged": false,
+    "base": "main",
+    "head": "fix/osr-hotfix-04",
+    "head_sha": "b7485e3e6271c83aebb59a5fcb59dd59cc397fd3"
+  },
+  "hosted_ci": {
+    "initial_failed_run": "45663293297",
+    "first_remediation_failed_run": "45675557663",
+    "final_run_id": "45677956220",
+    "final_run_url": "https://github.com/SITorch/Warden/actions/runs/45677956220",
+    "final_run_conclusion": "success",
+    "event": "pull_request",
+    "actor": "SITorch",
+    "head_sha": "b7485e3e6271c83aebb59a5fcb59dd59cc397fd3",
+    "status": "PASS",
+    "jobs": [
+      {
+        "id": "139430467918",
+        "name": "Dependency audit and license policy",
+        "status": "PASS"
+      },
+      {
+        "id": "139430468346",
+        "name": "Documentation link check",
+        "status": "PASS"
+      },
+      {
+        "id": "139430468586",
+        "name": "Secret scanning",
+        "status": "PASS"
+      },
+      {
+        "id": "139430468684",
+        "name": "Format, build, test, config and BPF integrity",
+        "status": "PASS"
+      }
+    ]
+  },
+  "statuses": {
+    "BASELINE_VERIFICATION": "PASS",
+    "CLIPPY": "PASS",
+    "LICENSE_POLICY": "PASS",
+    "GITLEAKS_PUSH": "NOT_RUN",
+    "GITLEAKS_NORMAL_PR": "PASS",
+    "GITLEAKS_DEPENDABOT_PR": "NOT_RUN",
+    "LOCAL_GATES": "PASS",
+    "PRIVILEGED_RUNNER": "SKIP",
+    "HOSTED_CI": "PASS",
+    "REMOTE_BRANCH": "PASS",
+    "REMOTE_TREE_MATCH": "PASS",
+    "CANDIDATE_MANIFEST": "PASS",
+    "SBOM_VALIDATION": "PASS",
+    "BRANCH_PROTECTION": "BLOCKED",
+    "PVR": "BLOCKED",
+    "BINARY_DISTRIBUTION": "BLOCKED",
+    "PRODUCTION": "BLOCKED"
+  },
+  "qualifiers": {
+    "LOCAL_GATES": "PASS applies to all applicable local gates; privileged runner is separately SKIP / NOT_RUN and is not counted as PASS.",
+    "PRIVILEGED_RUNNER": "scripts/test-privileged.sh exit 77; no armed enforcement was executed.",
+    "GITLEAKS_PUSH": "Workflow push filter is branches: [main]; no remediation-branch push event was generated.",
+    "GITLEAKS_DEPENDABOT_PR": "No real Dependabot PR exists on the fixed commit; no event was fabricated.",
+    "BRANCH_PROTECTION": "Private-repository API returned HTTP 403: upgrade or public visibility required.",
+    "PVR": "Security-advisories API returned HTTP 404; BLOCKED / NOT_TESTED.",
+    "BINARY_DISTRIBUTION": "LEGAL_REVIEW_REQUIRED because native runtime libraries are NOASSERTION.",
+    "PRODUCTION": "NOT_QUALIFIED / BLOCKED; no armed, multi-kernel, soak, or clean-host qualification."
+  },
+  "actions_not_performed": {
+    "MAIN_MODIFIED": false,
+    "FORCE_PUSH": false,
+    "BRANCH_DELETION": false,
+    "TAG_CREATED": false,
+    "PR_MERGED": false,
+    "PUBLIC_VISIBILITY_CHANGE": false,
+    "RELEASE_OR_PACKAGE_PUBLISHED": false,
+    "SECRET_OR_SETTINGS_CHANGE": false,
+    "PVR_ENABLED": false,
+    "BRANCH_PROTECTION_CHANGED": false
+  },
+  "candidate": {
+    "path": "/tmp/opencode/osr/hotfix04.Cbcpsv/candidate/HOTFIX04_FINAL",
+    "manifest": "raw/OSR_HF04_FINAL_CANDIDATE_MANIFEST.sha256",
+    "files": 119,
+    "bytes": 7769064,
+    "symlinks": 0,
+    "executables": 5,
+    "forbidden_files": 0,
+    "xattrs": 0,
+    "manifest_verification": "119/119 OK",
+    "bpf_object_sha256": "2461fbcded10b6caacef31d587df007e3ed935740327c47196a50fd7eaae5b3a",
+    "cargo_lock_sha256": "509d60d0d324a152ea174ed68da2bf79dca2dd8716266bc46d8d692946f51a8f",
+    "deny_toml_sha256": "02d5de79f19e1fbe2ba1d7221125a68e1ad2afa02f5f20a1133ad190023aaf96",
+    "cargo_toml_sha256": "9976c4def287c1ff21d34e8094d968f855486af70eafc5a492243f838f6d573b",
+    "ci_workflow_sha256": "0c2608624698c388fa1b1ac32388b202dcd9d0c473563287b577f51748955527",
+    "btf_compat_sha256": "23367501ae18f685477f9c75b7219231129fb54a433b82c4f6074390098152e8"
+  },
+  "final_changed_files_vs_baseline": [
+    ".github/workflows/ci.yml",
+    "Cargo.toml",
+    "src/btf_compat.rs"
+  ],
+  "evidence_root": "/home/anonymous/Desktop/Project/Warden/evidence/osr/hotfix04"
+}

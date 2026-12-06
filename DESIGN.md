@@ -379,22 +379,22 @@ permit); this section is what `bpf/warden.bpf.c` and `src/` actually do. The two
 were conflated in earlier drafts, and the difference is the whole point of W-R1.
 
 **Local, in-Warden (immediate, no round-trip):**
-- **Egress block — Phase 7 OPTIONAL, shadow by default, DISABLED unless
-  explicitly configured.** The embedded object now contains four
-  `SEC("cgroup/sock_addr")` programs: `cgroup/connect4`, `cgroup/connect6`,
-  `cgroup/sendmsg4` and `cgroup/sendmsg6`. Their mere presence is *not* an
+- **Egress block — Phase 7 + V3 Phase 1 OPTIONAL, shadow by default, DISABLED unless
+  explicitly configured.** The embedded object contains four
+  `SEC("cgroup/sock_addr")` programs (`cgroup/connect4`, `cgroup/connect6`,
+  `cgroup/sendmsg4`, `cgroup/sendmsg6`) plus `cgroup_skb/egress` (established
+  connection packet cutoff) backed by `egress_policy` and `LPM_TRIE`
+  (`egress_lpm_v4`/`egress_lpm_v6`). Their mere presence is *not* an
   enforcement claim, which is exactly the mistake W-R1 existed to prevent:
   1. `src/loader.rs` attaches them **only** when `[egress] enabled = true` names
-     an absolute, non-root cgroup path (a test/tenant cgroup, never the host
-     root). With no config, no hook is loaded and `policy::Preflight` reports
-     the shipped observe-only posture.
-  2. `CFG_EGRESS_ARM` is 0 in every default map. Attaching with `arm = false`
-     counts would-denies in `egress_stats` but returns 0 (allow) to the kernel.
-     Denial requires `arm = true`, which is rejected by `Config::validate`
-     unless `enabled = true` as well.
-  3. A matching exact `(family, protocol, address, port)` DENY rule must be in
-     `egress_policy`. There is no hostname, CIDR or process-name wildcard;
-     `port = 0` is the only wildcard and is consulted after exact-port misses.
+     an absolute, non-root `cgroup_path` (plus optional `extra_cgroups`). With
+     no config, no hook is loaded and `policy::Preflight` reports the shipped
+     observe-only posture.
+  2. `CFG_EGRESS_ARM` (and `CFG_EGRESS_PKT_ARM`) are 0 in every default map.
+     Attaching with `arm = false` counts would-denies in `egress_stats` and
+     permits traffic; packet cutoff additionally requires `pkt_arm = true`.
+  3. Exact rules live in `egress_policy`, and CIDR/multi-cgroup/TTL rules live
+     in `egress_lpm_v4`/`egress_lpm_v6` (`host-name` wildcards remain disallowed).
   Only the conjunction of all three (plus a `Preflight` built from verified
   kernel facts) may produce a `traffic_blocked: true` finding. The old
   `kprobe/security_socket_connect` remains an observer and the old
@@ -402,6 +402,14 @@ were conflated in earlier drafts, and the difference is the whole point of W-R1.
   neither gained kill intent or a traffic claim. See
   `docs/security/warden_phase7_egress_enforcement.md` for the contract and
   `docs/release/WARDEN_PUBLIC_LIVE_RUNBOOK.md` and `docs/security/warden_coverage_matrix.md` for the privileged-evidence boundary.
+- **Line-rate XDP ingress shield — V3 Phase 3 OPTIONAL, disabled by default (`[xdp].enabled = false`).**
+  `bpf/warden.bpf.c` includes `SEC("xdp")` (`warden_xdp_shield`) gated by `CFG_XDP_MODE`
+  (`0 = disabled`, `1 = shadow`, `2 = armed`) and `CFG_XDP_SYNPROXY_ARM` (`0 = off`, `1 = armed`).
+  Requires explicit NIC list and attaches in `DRV_MODE` (`xdpdrv`) or `HW_MODE` (`xdpoffload`) unless
+  `allow_generic_fallback = true`. Anti-lockout LPM allowlist (`xdp_allow_v4|v6`, always seeded
+  with `127.0.0.0/8`, `::1/128`, and `[bridge]`/`[heartbeat]` IPs) runs before Land-Attack checks,
+  monotonic-TTL LPM shunning (`xdp_shun_v4|v6`), fixed-point `LRU_HASH` rate limiting (`xdp_rl_v4|v6`),
+  and dual-generation stateless IPv4 TCP SYNPROXY (`XDP_TX` cookie validation).
 - **Process kill — IMPLEMENTED (userspace); the in-kernel path is PLANNED.**
   A confirmed T1/T3 (reverse shell, fileless exec) can be killed via userspace
   signalling in `src/respond.rs`, gated on `mode = "enforce"` and an opt-in
@@ -481,20 +489,22 @@ were conflated in earlier drafts, and the difference is the whole point of W-R1.
   belongs to the heartbeat / dead-man's-switch path. An `si_code` that cannot be read
   decodes to `kill`, the attack class: Warden does not trade a false negative for a
   quieter log.
-- **Guarded-file denial — PARTIAL, opt-in, needs one reboot to arm.** Six LSM
+- **Guarded-file denial — PARTIAL, opt-in, needs one reboot to arm.** Seven LSM
   programs ship (`lsm/file_open`, `lsm/file_permission`, `lsm/mmap_file`,
-  `lsm/inode_unlink`, `lsm/inode_rename`, `lsm/inode_setattr` in
-  `bpf/warden.bpf.c`). They deny only files the operator has explicitly guarded,
-  only for the `deny` intents named per file, and only after `[enforce] arm =
-  true`. Until then they run in **shadow** mode: they emit
+  `lsm/file_mprotect`, `lsm/inode_unlink`, `lsm/inode_rename`,
+  `lsm/inode_setattr` in `bpf/warden.bpf.c`). They deny only files the operator
+  has explicitly guarded, only for the `deny` intents named per file, and only
+  after `[enforce] arm = true`. Until then they run in **shadow** mode: they emit
   `endpoint:access_denied` for what they *would* have refused and let the
   operation through. Arming is impossible without `bpf` in the boot `lsm=` list
   (see §6), so the enforcement upgrade costs one reboot. `lsm/file_permission`
   is the per-I/O check: it re-evaluates read/write (including `O_APPEND`) on an
   fd that was opened before arming, closing the "pre-existing descriptor keeps
-  working" half of W-R2. A writable **mapping** created before arming is still
-  not revoked — page faults do not pass through an LSM hook.
-  Not shipped: `bprm_check` (exec denial) — the six above are the whole set.
+  working" half of W-R2. `lsm/file_mprotect` catches an `mprotect()` that turns
+  an already-guarded mapping writable/executable. A writable **mapping** created
+  before arming is still not revoked — page faults do not pass through an LSM
+  hook. Not shipped: `bprm_check` (exec denial) — the seven above are the whole
+  set.
 
 **Remote — the Sentinel bridge (§5).** When a bridge is configured, findings can
 be shipped to Sentinel so host events can land in the same case/notification/SOAR
@@ -706,7 +716,7 @@ README.md's capability matrix; §4 restates the response paths with their status
 | clang / rustc / cargo / bpftool | ✅ clang 21, rustc 1.95, cargo 1.95, bpftool 7.7 | full Rust+aya toolchain present now |
 | cgroup v2 | ✅ `cgroup2fs` | the kernel accepts the four Phase 7 `cgroup/sock_addr` programs; they ship but are **disabled by default**, attach only to a named isolated cgroup, and deny only when armed (§4) |
 | `bpf_send_signal` | ✅ (kernel 7.0) | a probe *could* kill in-kernel — **Warden does not call it**; the kill is userspace `kill(2)` (§4) |
-| `CONFIG_BPF_LSM` | ✅ `=y` compiled; `bpf` active in the boot `lsm=` list on `7.0.0-15` (capability read only) | 6 `lsm/*` guarded-file programs ship. BPF-LSM readiness was observed, but live attach and in-kernel `-EPERM` denial are **NOT verified** on `7.0.0-15`; the runtime test is `#[ignore]`d and requires root/`CAP_BPF` in a disposable VM. A deployment host needs `lsm=…,bpf` + reboot before deny (not shadow) can work |
+| `CONFIG_BPF_LSM` | ✅ `=y` compiled; `bpf` active in the boot `lsm=` list on `7.0.0-15` (capability read only) | 7 `lsm/*` guarded-file programs ship (including `lsm/file_mprotect`). BPF-LSM readiness was observed, but live attach and in-kernel `-EPERM` denial are **NOT verified** on `7.0.0-15`; the runtime test is `#[ignore]`d and requires root/`CAP_BPF` in a disposable VM. A deployment host needs `lsm=…,bpf` + reboot before deny (not shadow) can work |
 | kernel | `7.0.0-15-generic` (very recent) | ring buffer, LSM progs, CO-RE all available — **used** |
 | privilege | dev shell `uid=1000 CapEff=0` | Warden needs its own root/CAP_BPF unit; app stays unprivileged |
 | container | bare host (not docker) | systemd unit is the natural deploy; container path documented as alt |
@@ -770,9 +780,11 @@ Kept as the proposal it was for the record; a reader should not go looking for
 Project/Warden/
   Makefile                     # clang bpf → cargo build → install unit
   bpf/
-    warden.bpf.c               # the ONE object: 14 observational programs (13 sensor
-                               #   sites — the connect verdict is a kprobe+kretprobe pair)
-                               #   + 6 LSM guarded-file programs
+    warden.bpf.c               # the ONE object: 48 CO-RE programs (28 observational
+                               #   tracepoints/kprobes/kretprobes incl. io_uring and the
+                               #   six set*id checks, 6 fexit volume counters, 7 LSM
+                               #   guarded-file programs, 4 optional cgroup/sock_addr
+                               #   gates, 2 cgroup_skb wire taps, 1 optional XDP shield)
     warden.h                   # kernel↔userspace ABI (the 344-byte record)
     vmlinux.h                  # bpftool-generated from this host's BTF
     warden.bpf.o               # built from warden.bpf.c, embedded at compile time
@@ -968,7 +980,7 @@ plan and the build diverged in *capability* (not just ordering) is M3's
   and protected-path reads ship only as the `[[enforce.guarded_files]]` LSM deny
   (§4), not as pattern-matched `.env`/`*.pem` reads.
 - **M5 — rootkit/persistence + optional LSM inline-deny** (documents the reboot).
-  → **Shipped**, with six `lsm/*` guarded-file programs; inline deny arms only
+  → **Shipped**, with seven `lsm/*` guarded-file programs; inline deny arms only
   with `bpf` in the boot `lsm=` list + reboot.
 
 ---
@@ -1068,12 +1080,13 @@ buildable milestone's substance is present. The single ABI carries all sensors;
 
 **Deferred — needs sudo/root, held for the operator:**
 
-- [ ] Live **kernel-load smoke test** of all twenty programs (14 observational + 6
-  LSM guarded-file programs) against the running kernel (CAP_BPF) — the one thing
-  unit tests cannot cover. (`tests/capability_matrix.rs` pins the *shipped set*
-  structurally, but it parses the object without loading it.) On the dev host the
-  privileged `tests/preopened_fd_guard.rs` now loads `file_permission` +
-  `inode_setattr` and observes `-EPERM`; the other eighteen are still not
+- [ ] Live **kernel-load smoke test** of the shipped programs (28 observational +
+  6 `fexit` + 7 BPF-LSM + the optional cgroup/cgroup_skb/XDP hooks) against the
+  running kernel (CAP_BPF) — the one thing unit tests cannot cover.
+  (`tests/capability_matrix.rs` pins the *shipped set* structurally, but it
+  parses the object without loading it.) On the dev host the privileged
+  `tests/preopened_fd_guard.rs` now loads `file_permission` +
+  `inode_setattr` and observes `-EPERM`; the rest of the set is still not
   load-smoked. What IS measured on the deployment kernel is that the object
   *loads* at all: `bpftool prog loadall … autoattach` returned 0 for the
   stage-13 object on `6.12.107+deb13-amd64`, and a *throwaway* kprobe/kretprobe
@@ -1116,7 +1129,7 @@ buildable milestone's substance is present. The single ABI carries all sensors;
   namespace.
 - [ ] `make install` + `systemctl enable --now warden.service`.
 - [ ] **BPF-LSM inline-deny: NOT qualified on the dev host** (kernel `7.0.0-15`):
-  `bpf` presence in the active LSM list and six shipped `lsm/*` programs establish
+  `bpf` presence in the active LSM list and seven shipped `lsm/*` programs establish
   readiness only. The runtime `preopened_fd_guard` case is `#[ignore]`d and reports
   `SKIP` without root/`CAP_BPF`; a default `cargo test` "3 passed" counts two
   structural tests plus a regression guard, not an in-kernel `-EPERM`. Only
@@ -1212,10 +1225,11 @@ measured values and residual limitations.
 - `tp/sched/sched_process_exit` — thread-group-leader exit marker (zero worker-thread flood).
 - `kprobe/security_file_mprotect` — anonymous `PROT_EXEC` and `W^X` (`PROT_WRITE|PROT_EXEC`) in-memory shellcode guard (`T1055`/`T1620`).
 - `kprobe/security_mmap_file` — anonymous `mmap(PROT_WRITE|PROT_EXEC)` staging guard; a kprobe because the trusted LSM `mmap_file` pointer argument cannot observe `file == NULL`.
+- `tp/io_uring/io_uring_create` — best-effort `io_uring` ring-creation sensor (attached only when the tracepoint exists) that reports unexpected ring creation as `endpoint:bpf_load` (`io_uring_evasion_ring_create`, `T1014`/`T1106`). Common runtimes (postgres, nginx, qemu, systemd, …) are cleared only by a verified, non-deleted executable whose path is under a standard system/runtime prefix (plus an explicit staging-prefix rejection) — never by the spoofable `comm` — so a renamed ring builder still surfaces.
 
 
 ### Operational Hardening & ABI Reference (Current Release)
-- **eBPF Kernel Programs**: 36 CO-RE programs (`WARDEN_KIND_SLOTS = 20`, `CFG_SLOT_COUNT = 16` including `CFG_CRED_STATE_EMIT = 14` and `CFG_CRED_ATTEMPT_EMIT = 15`).
+- **eBPF Kernel Programs**: 48 CO-RE programs (`WARDEN_KIND_SLOTS = 20`, `CFG_SLOT_COUNT = 16` including `CFG_CRED_STATE_EMIT = 14` and `CFG_CRED_ATTEMPT_EMIT = 15`).
 - **Process Identity**: Pre-existing `/proc` bootstrap with strict `Tgid == pid` filtering, real UID tracking, kernel-stamped executable `(dev, ino)` on `execve`, and unified lineage (`ProcessIdentityEngine` + `classify_lineage_hops`).
 - **Transactional SIGHUP Reload**: `[threat_intel].ioc_feed_paths` and `[threat_intel].custom_rule_paths` stage into fresh engines first and swap atomically only on full success; any parse or I/O error preserves live IoCs and rules.
 - **DPI Socket Trust**: `[dpi].socket_path` validates non-symlink parent dirs, refuses to unlink non-socket paths, binds with `0600` permissions, enforces `MAX_PAYLOAD_BYTES = 1024`, and removes the socket cleanly on `Drop`.

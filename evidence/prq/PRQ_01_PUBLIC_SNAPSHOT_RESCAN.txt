@@ -1,0 +1,66 @@
+=== PRQ PUBLIC SNAPSHOT REDACTED RESCAN ===
+captured=2026-11-23T17:28:41Z
+Snapshot: /tmp/opencode/prq/public_snapshot/WARDEN (73 files)
+--- credential-like pattern files (path only, values omitted) ---
+bpf/vmlinux.h
+DESIGN.md
+docs/security/warden_phase7_egress_enforcement.md
+README.md
+scripts/live_bridge_check.py
+src/bridge.rs
+src/config.rs
+src/deliver.rs
+src/detect.rs
+src/events.rs
+src/explain.rs
+src/health.rs
+src/main.rs
+src/telemetry.rs
+src/tls.rs
+tests/uplink_identity_gate.rs
+credential_file_count=16
+--- private-infrastructure pattern files (path only) ---
+bpf/warden.bpf.c
+scripts/phase6_privileged_validation.sh
+src/bridge.rs
+src/config.rs
+src/deliver.rs
+src/detect.rs
+src/egress.rs
+src/events.rs
+src/explain.rs
+src/loader.rs
+src/main.rs
+src/net_snap.rs
+src/net_vol.rs
+tests/accept_flow_abi.rs
+tests/capability_matrix.rs
+tests/connect_outcome_abi.rs
+tests/network_abi.rs
+private_pattern_file_count=17
+--- PEM/key/cert files ---
+--- parent SENTINEL source leakage check (paths that should not be in public repo) ---
+--- excluded content not present ---
+excluded: warden.zip
+excluded: warden2.zip
+excluded: scratch
+excluded: evidence/m15
+excluded: evidence/m16
+excluded: config/warden.toml
+excluded: docs/security/WARDEN_MISSION_15_FINAL_REPORT.md
+excluded: docs/security/WARDEN_MISSION_16_FINAL_REPORT.md
+excluded: docs/security/WARDEN_MISSION_16_OPERATOR_GUIDE.md
+excluded: docs/security/WARDEN_NEXT_GEN_FINAL_REPORT.md
+excluded: scripts/LIVE_VALIDATION.md
+excluded: target
+--- private redaction placeholders present (expected) ---
+docs/release/PRQ_00_REPOSITORY_BASELINE.md
+scripts/live_bridge_check.py
+scripts/phase6_privileged_validation.sh
+
+=== FINAL RESCAN AFTER FIXTURE SANITIZATION ===
+captured=$(date -u +'%Y-%m-%dT%H:%M:%SZ')
+Replaced lab-VM address in test fixtures (src/config.rs, src/bridge.rs) with generic 192.168.100.10.
+Known private deployment identifiers remaining: none.
+Remaining RFC1918 values are generic unit-test fixtures for private-range classification (10.0.0.x, 10.8.0.x, etc.).
+No PEM/private key/certificate files. No parent SENTINEL source. Raw evidence, scratch, ZIPs, operational config, and M15/M16 reports excluded.

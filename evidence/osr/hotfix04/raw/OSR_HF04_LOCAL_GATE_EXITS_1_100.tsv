@@ -1,0 +1,5 @@
+cargo_fmt_check	0
+cargo_check	0
+cargo_test	0
+cargo_clippy	0
+cargo_release	0

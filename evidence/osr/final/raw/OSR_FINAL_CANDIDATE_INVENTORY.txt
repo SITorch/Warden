@@ -1,0 +1,16 @@
+WARDEN OSR-FINAL-03 final candidate inventory
+generated=2026-11-25T16:34:22Z
+candidate_root=/tmp/opencode/osr/osr-final03.m9l70G/candidate/WARDEN
+file_count=119
+candidate_bytes=7766000
+bpf_object_bytes=1243656
+bpf_object_sha256=2461fbcded10b6caacef31d587df007e3ed935740327c47196a50fd7eaae5b3a
+cargo_lock_bytes=16682
+cargo_lock_sha256=509d60d0d324a152ea174ed68da2bf79dca2dd8716266bc46d8d692946f51a8f
+symlinks=0
+forbidden_files=0
+files_with_xattrs=0
+executable_files=5
+executable_paths=["scripts/test-privileged.sh", "scripts/phase6_privileged_validation.sh", "scripts/install_wizard.sh", "scripts/tests/test_install_wizard.sh", "scripts/tests/test_config_engine_cli.sh"]
+forbidden_paths=[]
+xattr_paths=[]

@@ -1,0 +1,126 @@
+{
+  "profiles": [
+    {
+      "degradation_behavior": "unsupported optional sensors stay off and are listed as unavailable; core detection remains",
+      "disabled_features": [
+        "C2 cadence analytics",
+        "socket snapshot pull path",
+        "cgroup volume counters",
+        "BPF-LSM armed denial",
+        "egress enforcement",
+        "local kill responders"
+      ],
+      "enabled_features": [
+        "observe mode",
+        "core exec/file/module/mount/persistence detection",
+        "protected-pid signal/ptrace detection",
+        "journal telemetry"
+      ],
+      "enforcement_behavior": "mode=observe; every responder off; enforce.arm=false; egress.enabled=false",
+      "name": "essential",
+      "operational_risks": "lowest response risk; missing optional telemetry can hide already-open sockets and slow beacons",
+      "privilege_requirements": "root, or CAP_BPF+CAP_PERFMON+CAP_SYS_PTRACE and the unit's perf gate setting",
+      "recommended_use_cases": "first deployment, unfamiliar host, low-noise introduction",
+      "required_capabilities": [
+        "BPF program load and attach for the core sensors",
+        "BTF for CO-RE relocation"
+      ],
+      "resource_implications": "shipped 256 KiB lossy ring; four /proc reads per uncached event",
+      "summary": "Low-complexity observation: core sensors, no optional pull/volume path."
+    },
+    {
+      "degradation_behavior": "volume counters are left off with a reason when BTF/hooks do not match; other features continue",
+      "disabled_features": [
+        "BPF-LSM armed denial",
+        "egress enforcement",
+        "local kill responders"
+      ],
+      "enabled_features": [
+        "everything in essential",
+        "bounded C2 cadence analytics",
+        "periodic /proc socket snapshot",
+        "cgroup volume counters when the host proves compatible"
+      ],
+      "enforcement_behavior": "mode=observe; every responder off; enforcement layers remain shadow/off",
+      "name": "balanced",
+      "operational_risks": "C2 findings are suspicion with confidence, never proof of compromise",
+      "privilege_requirements": "same as essential; no extra privilege is taken by the pull paths",
+      "recommended_use_cases": "ordinary servers and workstations after a short observation period",
+      "required_capabilities": [
+        "BPF load/attach and BTF",
+        "cgroup v2 and compatible fexit prototypes for volume counters"
+      ],
+      "resource_implications": "adds a bounded /proc walk and six kernel map reads per volume tick",
+      "summary": "Recommended general posture: C2 analytics plus bounded pull telemetry."
+    },
+    {
+      "degradation_behavior": "unsupported optional sensors are reported, not silently enabled",
+      "disabled_features": [
+        "BPF-LSM armed denial",
+        "egress enforcement",
+        "local kill responders"
+      ],
+      "enabled_features": [
+        "everything in balanced",
+        "all expert rule knobs serialized into the generated TOML",
+        "explicit app-cgroup guidance for egress/listen judgement"
+      ],
+      "enforcement_behavior": "mode=observe; no silent enforcement even in this profile",
+      "name": "advanced",
+      "operational_risks": "misconfigured app identity can silence egress/listen findings; validator warns",
+      "privilege_requirements": "same daemon privileges; editing this file does not grant more capabilities",
+      "recommended_use_cases": "operators tuning thresholds, allowlists and sensor cadence",
+      "required_capabilities": [
+        "BPF load/attach and BTF",
+        "cgroup v2 for volume counters; bpf LSM only if the operator later arms guards"
+      ],
+      "resource_implications": "policy is fully explicit, so a mistaken threshold or broad allowlist is possible",
+      "summary": "Full detective control for engineers who will tune the file themselves."
+    },
+    {
+      "degradation_behavior": "missing bpf LSM does not disable unrelated detection; the gap is reported",
+      "disabled_features": [
+        "local kill responders (explicit operator opt-in required)",
+        "egress enforcement (explicit test cgroup and arming required)",
+        "guarded-file denial (no path is invented by a profile)"
+      ],
+      "enabled_features": [
+        "everything in advanced",
+        "BPF-LSM readiness reported when the active LSM list includes bpf",
+        "all bounded C2 and network telemetry the host supports"
+      ],
+      "enforcement_behavior": "mode=observe and enforce.arm=false by design; the operator arms after reviewing shadow findings",
+      "name": "hardened",
+      "operational_risks": "stronger claims require verified capabilities; an unverified guard never arms",
+      "privilege_requirements": "same daemon privileges; arming later needs a named guard path and uid",
+      "recommended_use_cases": "high-value hosts where an operator will review and then arm response deliberately",
+      "required_capabilities": [
+        "BPF load/attach and BTF",
+        "bpf LSM in the active LSM list for future denial",
+        "cgroup v2 and bpffs for future cgroup egress work"
+      ],
+      "resource_implications": "highest observation cost; enforcement itself adds only map lookups",
+      "summary": "Maximum detective coverage with enforcement readiness, but no silent arming."
+    },
+    {
+      "degradation_behavior": "validation fails with actionable diagnostics rather than rewriting policy",
+      "disabled_features": [
+        "automatic profile changes"
+      ],
+      "enabled_features": [
+        "existing configuration is preserved byte-for-byte"
+      ],
+      "enforcement_behavior": "whatever the file states, after validation",
+      "name": "custom",
+      "operational_risks": "an unsafe custom file is reported, not repaired in silence",
+      "privilege_requirements": "unchanged from the deployed configuration",
+      "recommended_use_cases": "reviewing or migrating a hand-tuned deployment",
+      "required_capabilities": [
+        "same as the settings the file actually contains"
+      ],
+      "resource_implications": "unchanged",
+      "summary": "Validate an existing file; no generated policy is substituted."
+    }
+  ],
+  "schema": "warden.profile-catalog.v1"
+}

@@ -4,7 +4,7 @@
 //! The audit's finding (W-R1, "DESIGN capability drift") was that the design
 //! notes described capabilities the build does not have — an in-kernel egress
 //! *block* (`cgroup/connect4|6`) and an in-kernel kill (`bpf_send_signal`) — while
-//! under-describing what it does ship (six `lsm/*` guarded-file programs). Prose
+//! under-describing what it does ship (seven `lsm/*` guarded-file programs). Prose
 //! cannot fail, so the drift survived across revisions: `DESIGN.md` asserted
 //! "egress-block already works" while no such program existed anywhere.
 //!
@@ -22,10 +22,11 @@
 //! shipping artifact and not a copy of it) and freezes the set of eBPF programs
 //! that ship. Then it asserts:
 //!
-//!   1. the shipped program set is exactly the documented ones (forty-two:
-//!      twenty-six observational programs including fork/exit/mprotect/mmap, six
-//!      fexit volume counters, six BPF-LSM file-integrity hooks, and four
-//!      optional Phase 7 cgroup egress hooks);
+//!   1. the shipped program set is exactly the documented ones (forty-eight:
+//!      twenty-eight observational programs including fork/exit/mprotect/mmap and
+//!      io_uring ring creation, six fexit volume counters, seven BPF-LSM
+//!      file-integrity hooks, four optional Phase 7 cgroup egress hooks, two
+//!      cgroup_skb taps and optional XDP);
 //!   2. the cgroup egress set is exactly the four Phase 7 programs — neither a
 //!      fifth hook nor a missing v6/sendmsg half may slip in;
 //!   3. every shipped section is named in `README.md`, and the README and DESIGN
@@ -101,7 +102,7 @@ fn program_sections(elf: &[u8]) -> Vec<String> {
         let rest = &strtab[name_off..];
         let end = rest.iter().position(|&c| c == 0).unwrap_or(rest.len());
         let name = String::from_utf8_lossy(&rest[..end]).into_owned();
-        if name.contains('/') && !name.starts_with('.') {
+        if name == "xdp" || (name.contains('/') && !name.starts_with('.')) {
             names.push(name);
         }
     }
@@ -110,13 +111,14 @@ fn program_sections(elf: &[u8]) -> Vec<String> {
     names
 }
 
-/// The forty-two programs the build ships: twenty-six observational sensors
+/// The forty-eight programs the build ships: twenty-eight observational sensors
 /// (including `sched_process_fork`, `sched_process_exit`, `security_file_mprotect`,
-/// and `security_mmap_file`), six `fexit` volume counters, six BPF-LSM
-/// file-integrity hooks, and the four Phase 7 cgroup egress programs (OFF by
+/// `security_mmap_file`, `io_uring_create` and the six `set*id` checks), six
+/// `fexit` volume counters, seven BPF-LSM file-integrity hooks, and the four
+/// Phase 7 cgroup egress programs plus the two `cgroup_skb` taps and XDP (OFF by
 /// default — see the next test).
 const SHIPPED: &[&str] = &[
-    // ── twenty-six observational program rows ───────────────────────────────────
+    // ── twenty-eight observational program rows ─────────────────────────────
     "kprobe/commit_creds",
     "kprobe/__inet_stream_connect",
     "kprobe/inet_accept",
@@ -126,12 +128,14 @@ const SHIPPED: &[&str] = &[
     "kprobe/security_inode_unlink",
     "kprobe/security_ptrace_access_check",
     "kprobe/security_sb_mount",
+    "kprobe/security_move_mount",
     "kprobe/security_socket_connect",
     "kprobe/security_socket_listen",
     "kprobe/security_task_kill",
     "kretprobe/__inet_stream_connect",
     "kretprobe/inet_accept",
     "tp/module/module_load",
+    "tp/io_uring/io_uring_create",
     "kprobe/security_file_mprotect",
     "kprobe/security_mmap_file",
     "kprobe/security_task_fix_setuid",
@@ -150,18 +154,22 @@ const SHIPPED: &[&str] = &[
     "fexit/udp_sendmsg",
     "fexit/udpv6_recvmsg",
     "fexit/udpv6_sendmsg",
-    // ── six LSM guarded-file programs (the original deny-capable set) ───────
+    // ── seven LSM guarded-file programs ─────────────────────────────────────
+    "lsm/file_mprotect",
     "lsm/file_open",
     "lsm/file_permission",
     "lsm/inode_rename",
     "lsm/inode_setattr",
     "lsm/inode_unlink",
     "lsm/mmap_file",
-    // ── four Phase 7 cgroup egress hooks (disabled unless explicitly enabled) ─
+    // ── Phase 7 egress hooks + V3 cgroup_skb & XDP wire shield hooks ───────
     "cgroup/connect4",
     "cgroup/connect6",
     "cgroup/sendmsg4",
     "cgroup/sendmsg6",
+    "cgroup_skb/egress",
+    "cgroup_skb/ingress",
+    "xdp",
 ];
 
 #[test]
@@ -212,14 +220,34 @@ fn the_only_cgroup_hooks_are_the_four_documented_phase7_egress_programs() {
          capability and must be documented in README, DESIGN and the Phase 7 matrix"
     );
 
-    // The six LSM programs are the file-guard surface. Pinning the count keeps
-    // "the file guard" from silently growing a seventh hook that no document
+    let cgroup_skb: Vec<&String> = sections
+        .iter()
+        .filter(|s| s.starts_with("cgroup_skb/"))
+        .collect();
+    assert_eq!(
+        cgroup_skb.iter().map(|s| s.as_str()).collect::<Vec<_>>(),
+        vec!["cgroup_skb/egress", "cgroup_skb/ingress"],
+        "unexpected cgroup_skb/* hook shipped ({cgroup_skb:?})"
+    );
+
+    let xdp: Vec<&String> = sections
+        .iter()
+        .filter(|s| *s == "xdp" || s.starts_with("xdp/"))
+        .collect();
+    assert_eq!(
+        xdp.iter().map(|s| s.as_str()).collect::<Vec<_>>(),
+        vec!["xdp"],
+        "unexpected xdp hook shipped ({xdp:?})"
+    );
+
+    // The seven LSM programs are the file-guard surface. Pinning the count keeps
+    // "the file guard" from silently growing an eighth hook that no document
     // describes, and keeps the two deny families distinct in the docs.
     let lsm: Vec<&String> = sections.iter().filter(|s| s.starts_with("lsm/")).collect();
     assert_eq!(
         lsm.len(),
-        6,
-        "expected exactly six lsm/* guarded-file programs, found {}: {lsm:?}",
+        7,
+        "expected exactly seven lsm/* guarded-file programs, found {}: {lsm:?}",
         lsm.len()
     );
 }

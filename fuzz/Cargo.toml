@@ -13,6 +13,7 @@ cargo-fuzz = true
 arbitrary = { version = "1", features = ["derive"] }
 libfuzzer-sys = "0.4"
 serde_json = "1"
+toml = "0.8"
 warden = { path = ".." }
 
 [[bin]]
@@ -38,4 +39,19 @@ doc = false
 [[bin]]
 name = "fuzz_net_parsers"
 path = "fuzz_targets/fuzz_net_parsers.rs"
+doc = false
+
+[[bin]]
+name = "fuzz_binary_and_enterprise"
+path = "fuzz_targets/fuzz_binary_and_enterprise.rs"
+doc = false
+
+[[bin]]
+name = "fuzz_config_and_egress"
+path = "fuzz_targets/fuzz_config_and_egress.rs"
+doc = false
+
+[[bin]]
+name = "fuzz_state_machines"
+path = "fuzz_targets/fuzz_state_machines.rs"
 doc = false

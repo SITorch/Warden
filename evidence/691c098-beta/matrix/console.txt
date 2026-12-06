@@ -1,0 +1,178 @@
+binary_sha=3d28a64795e8c5393f996ea4d3b7105835eceaadd71a41d2223a7b7fd93dedb3
+binary_version=warden 0.1.0 — eBPF object 1272024 bytes (fnv-1a 6610d0bf5a612d93)
+=== matrix start 2026-12-02T10:51:39-05:00 ===
+kernel=6.12.107+deb13-amd64 lsm=lockdown,capability,landlock,yama,apparmor,bpf,ima,evm
+=== profile essential ===
+config_sha=5b39d8173e26099c17d135b1aa222bc607306a7e99b790f8984d38b6d03c341a
+check_exit=0
+plan_exit=0
+agent_pid=32041
+health_exit=0
+warden: health: build: VERIFIED — warden 0.1.0, eBPF object 1272024 bytes (fnv-1a 6610d0bf5a612d93), this command runs from "/usr/local/sbin/warden". VERIFIED of the binary printing this line only: it names the object COMPILED INTO IT, not the one a running agent loaded — that claim is `cannot see/attached programs` below.
+warden: health: process: present — pid 32041 is the agent this report is about — uid 0, cgroup "/user.slice/user-1000.slice/session-280.scope", comm "warden". Found by exact name on "warden" (/proc/<pid>/comm, else the argv[0] basename), never by substring: this command's own pid (32043) is excluded by pid and 0 other same-named process(es) were excluded because their argv carries a print-and-return mode. That is §24 step 6's `pgrep` lesson applied to the search itself, not to the shell command that runs it.
+warden: health: identity: VERIFIED — /proc/32041/exe -> "/usr/local/sbin/warden". The link is readable, so this is the image the kernel is executing, not a name the process chose: is the same file this command runs from (same dev+ino), so the digest on the build line IS the digest of the object embedded in the binary this agent started from. 
+selftest_exit=0
+  warden: PASS: binary — current executable exists at /usr/local/sbin/warden
+  warden: PASS: artifact_integrity — embedded eBPF object: 1272024 bytes, fnv-1a 6610d0bf5a612d93
+  warden: PASS: configuration — /home/debian/warden-qual/configs-691c098/essential.toml: PASS_WITH_WARNINGS
+  warden: PASS: configuration_permissions — /home/debian/warden-qual/configs-691c098/essential.toml mode 0640 (expected no group/world write)
+  warden: PASS: kernel_release — kernel 6.12.107+deb13-amd64
+  warden: PASS: btf — /sys/kernel/btf/vmlinux is readable by this process
+  warden: PASS: volume_hook_prototypes — hook:tcp_sendmsg=VERIFIED, hook:tcp_cleanup_rbuf=VERIFIED, hook:udp_sendmsg=VERIFIED, hook:udp_recvmsg=VERIFIED, hook:udpv6_sendmsg=VERIFIED, hook:udpv6_recvmsg=VERIFIED
+  warden: PASS: systemd_unit — /etc/systemd/system/warden.service exists
+  warden: NOT_RUN: kernel_sensor_load — requires a privileged disposable VM and is never attempted by this read-only self-test
+  warden: NOT_RUN: runtime_startup — the self-test does not start, stop or restart the service
+  warden: PASS: health_report — warden --health rendered 20 claim lines from /proc (no maps read)
+  warden: NOT_RUN: local_event_pipeline — a live event requires loaded sensors; no kernel object was loaded here
+  warden: NOT_APPLICABLE: sentinel_connectivity — no bridge configured; findings go to the journal only
+sensor_self_tamper=PASS
+startup_mode=mode=Observe
+attach_lsm=(file_open, file_permission, mmap_file, inode_unlink, inode_rename, inode_setattr)
+inventory=programs MATCHED (32 expected, 32 observed, 0 missing, 0 unexpected); links MATCHED (32 expected, 32 observed, 0 missing, 0 unexpected, 0 reassigned, 0 inconsistent ids); maps DRIF
+verifier_errors=0
+load_errors=6
+  warn: [2026-12-02T15:51:45.914Z WARN  warden::loader] credential_detection: LSM check entry (security_task_fix_setuid/warden_on_fix_setuid_entry) is unavailable: program missing from embedded object. Set*id attempt coverage is DEGRADED; verified commit_creds state remains available.
+  warn: [2026-12-02T15:51:45.914Z WARN  warden::loader] credential_detection: LSM check result (security_task_fix_setuid/warden_on_fix_setuid_result) is unavailable: program missing from embedded object. Set*id attempt coverage is DEGRADED; verified commit_creds state remains available.
+  warn: [2026-12-02T15:51:45.914Z WARN  warden::loader] credential_detection: LSM check entry (security_task_fix_setgid/warden_on_fix_setgid_entry) is unavailable: program missing from embedded object. Set*id attempt coverage is DEGRADED; verified commit_creds state remains available.
+  warn: [2026-12-02T15:51:45.914Z WARN  warden::loader] credential_detection: LSM check result (security_task_fix_setgid/warden_on_fix_setgid_result) is unavailable: program missing from embedded object. Set*id attempt coverage is DEGRADED; verified commit_creds state remains available.
+  warn: [2026-12-02T15:51:45.914Z WARN  warden::loader] credential_detection: LSM check entry (security_task_fix_setgroups/warden_on_fix_setgroups_entry) is unavailable: program missing from embedded object. Set*id attempt coverage is DEGRADED; verified commit_creds state remains available.
+  warn: [2026-12-02T15:51:45.914Z WARN  warden::loader] credential_detection: LSM check result (security_task_fix_setgroups/warden_on_fix_setgroups_result) is unavailable: program missing from embedded object. Set*id attempt coverage is DEGRADED; verified commit_creds state remains available.
+sighup_alive=PASS
+  reload: [2026-12-02T15:52:02.470Z INFO  warden] SIGHUP: egress reload egress unchanged: no kernel state changed; egress enforcement: DISABLED (cgroup hooks not attached; observe-only policy only)
+  reload: [2026-12-02T15:52:02.470Z INFO  warden] SIGHUP: guarding 0 inode(s); arm=false; observing 0 sensitive inode(s) metadata-only (no denial)
+  reload: [2026-12-02T15:52:03.305Z INFO  warden] SIGHUP: applied mode=Observe, protect (1 pid(s)), enforce (arm=false, 0 guarded inode(s)), runtime (enrich cache = 100 ms), net_volume (kernel gate = false, interval = 60 s)
+term_exit=PASS
+restart_alive=PASS
+RESULT essential DONE
+=== profile balanced ===
+config_sha=82fed2e79f5496c764224cd943db526398238f3f5899f99662f302e3b5f7b989
+check_exit=0
+plan_exit=0
+agent_pid=32099
+health_exit=0
+warden: health: build: VERIFIED — warden 0.1.0, eBPF object 1272024 bytes (fnv-1a 6610d0bf5a612d93), this command runs from "/usr/local/sbin/warden". VERIFIED of the binary printing this line only: it names the object COMPILED INTO IT, not the one a running agent loaded — that claim is `cannot see/attached programs` below.
+warden: health: process: present — pid 32099 is the agent this report is about — uid 0, cgroup "/user.slice/user-1000.slice/session-280.scope", comm "warden". Found by exact name on "warden" (/proc/<pid>/comm, else the argv[0] basename), never by substring: this command's own pid (32101) is excluded by pid and 0 other same-named process(es) were excluded because their argv carries a print-and-return mode. That is §24 step 6's `pgrep` lesson applied to the search itself, not to the shell command that runs it.
+warden: health: identity: VERIFIED — /proc/32099/exe -> "/usr/local/sbin/warden". The link is readable, so this is the image the kernel is executing, not a name the process chose: is the same file this command runs from (same dev+ino), so the digest on the build line IS the digest of the object embedded in the binary this agent started from. 
+selftest_exit=0
+  warden: PASS: binary — current executable exists at /usr/local/sbin/warden
+  warden: PASS: artifact_integrity — embedded eBPF object: 1272024 bytes, fnv-1a 6610d0bf5a612d93
+  warden: PASS: configuration — /home/debian/warden-qual/configs-691c098/balanced.toml: PASS_WITH_WARNINGS
+  warden: PASS: configuration_permissions — /home/debian/warden-qual/configs-691c098/balanced.toml mode 0640 (expected no group/world write)
+  warden: PASS: kernel_release — kernel 6.12.107+deb13-amd64
+  warden: PASS: btf — /sys/kernel/btf/vmlinux is readable by this process
+  warden: PASS: volume_hook_prototypes — hook:tcp_sendmsg=VERIFIED, hook:tcp_cleanup_rbuf=VERIFIED, hook:udp_sendmsg=VERIFIED, hook:udp_recvmsg=VERIFIED, hook:udpv6_sendmsg=VERIFIED, hook:udpv6_recvmsg=VERIFIED
+  warden: PASS: systemd_unit — /etc/systemd/system/warden.service exists
+  warden: NOT_RUN: kernel_sensor_load — requires a privileged disposable VM and is never attempted by this read-only self-test
+  warden: NOT_RUN: runtime_startup — the self-test does not start, stop or restart the service
+  warden: PASS: health_report — warden --health rendered 20 claim lines from /proc (no maps read)
+  warden: NOT_RUN: local_event_pipeline — a live event requires loaded sensors; no kernel object was loaded here
+  warden: NOT_APPLICABLE: sentinel_connectivity — no bridge configured; findings go to the journal only
+sensor_self_tamper=PASS
+startup_mode=mode=Observe
+attach_lsm=(file_open, file_permission, mmap_file, inode_unlink, inode_rename, inode_setattr)
+inventory=programs MATCHED (32 expected, 32 observed, 0 missing, 0 unexpected); links MATCHED (32 expected, 32 observed, 0 missing, 0 unexpected, 0 reassigned, 0 inconsistent ids); maps DRIF
+verifier_errors=0
+load_errors=6
+  warn: [2026-12-02T15:52:20.630Z WARN  warden::loader] credential_detection: LSM check entry (security_task_fix_setuid/warden_on_fix_setuid_entry) is unavailable: program missing from embedded object. Set*id attempt coverage is DEGRADED; verified commit_creds state remains available.
+  warn: [2026-12-02T15:52:20.630Z WARN  warden::loader] credential_detection: LSM check result (security_task_fix_setuid/warden_on_fix_setuid_result) is unavailable: program missing from embedded object. Set*id attempt coverage is DEGRADED; verified commit_creds state remains available.
+  warn: [2026-12-02T15:52:20.630Z WARN  warden::loader] credential_detection: LSM check entry (security_task_fix_setgid/warden_on_fix_setgid_entry) is unavailable: program missing from embedded object. Set*id attempt coverage is DEGRADED; verified commit_creds state remains available.
+  warn: [2026-12-02T15:52:20.630Z WARN  warden::loader] credential_detection: LSM check result (security_task_fix_setgid/warden_on_fix_setgid_result) is unavailable: program missing from embedded object. Set*id attempt coverage is DEGRADED; verified commit_creds state remains available.
+  warn: [2026-12-02T15:52:20.630Z WARN  warden::loader] credential_detection: LSM check entry (security_task_fix_setgroups/warden_on_fix_setgroups_entry) is unavailable: program missing from embedded object. Set*id attempt coverage is DEGRADED; verified commit_creds state remains available.
+  warn: [2026-12-02T15:52:20.630Z WARN  warden::loader] credential_detection: LSM check result (security_task_fix_setgroups/warden_on_fix_setgroups_result) is unavailable: program missing from embedded object. Set*id attempt coverage is DEGRADED; verified commit_creds state remains available.
+sighup_alive=PASS
+  reload: [2026-12-02T15:52:37.609Z INFO  warden] SIGHUP: egress reload egress unchanged: no kernel state changed; egress enforcement: DISABLED (cgroup hooks not attached; observe-only policy only)
+  reload: [2026-12-02T15:52:37.609Z INFO  warden] SIGHUP: guarding 0 inode(s); arm=false; observing 0 sensitive inode(s) metadata-only (no denial)
+  reload: [2026-12-02T15:52:37.833Z INFO  warden] SIGHUP: applied mode=Observe, protect (1 pid(s)), enforce (arm=false, 0 guarded inode(s)), runtime (enrich cache = 100 ms), net_volume (kernel gate = true, interval = 60 s)
+term_exit=PASS
+restart_alive=PASS
+RESULT balanced DONE
+=== profile advanced ===
+config_sha=5efd384f29b14c3744531a3c63b27e630069b89e9256cfc13cadab805f95aca6
+check_exit=0
+plan_exit=0
+agent_pid=32154
+health_exit=0
+warden: health: build: VERIFIED — warden 0.1.0, eBPF object 1272024 bytes (fnv-1a 6610d0bf5a612d93), this command runs from "/usr/local/sbin/warden". VERIFIED of the binary printing this line only: it names the object COMPILED INTO IT, not the one a running agent loaded — that claim is `cannot see/attached programs` below.
+warden: health: process: present — pid 32154 is the agent this report is about — uid 0, cgroup "/user.slice/user-1000.slice/session-280.scope", comm "warden". Found by exact name on "warden" (/proc/<pid>/comm, else the argv[0] basename), never by substring: this command's own pid (32156) is excluded by pid and 0 other same-named process(es) were excluded because their argv carries a print-and-return mode. That is §24 step 6's `pgrep` lesson applied to the search itself, not to the shell command that runs it.
+warden: health: identity: VERIFIED — /proc/32154/exe -> "/usr/local/sbin/warden". The link is readable, so this is the image the kernel is executing, not a name the process chose: is the same file this command runs from (same dev+ino), so the digest on the build line IS the digest of the object embedded in the binary this agent started from. 
+selftest_exit=0
+  warden: PASS: binary — current executable exists at /usr/local/sbin/warden
+  warden: PASS: artifact_integrity — embedded eBPF object: 1272024 bytes, fnv-1a 6610d0bf5a612d93
+  warden: PASS: configuration — /home/debian/warden-qual/configs-691c098/advanced.toml: PASS_WITH_WARNINGS
+  warden: PASS: configuration_permissions — /home/debian/warden-qual/configs-691c098/advanced.toml mode 0640 (expected no group/world write)
+  warden: PASS: kernel_release — kernel 6.12.107+deb13-amd64
+  warden: PASS: btf — /sys/kernel/btf/vmlinux is readable by this process
+  warden: PASS: volume_hook_prototypes — hook:tcp_sendmsg=VERIFIED, hook:tcp_cleanup_rbuf=VERIFIED, hook:udp_sendmsg=VERIFIED, hook:udp_recvmsg=VERIFIED, hook:udpv6_sendmsg=VERIFIED, hook:udpv6_recvmsg=VERIFIED
+  warden: PASS: systemd_unit — /etc/systemd/system/warden.service exists
+  warden: NOT_RUN: kernel_sensor_load — requires a privileged disposable VM and is never attempted by this read-only self-test
+  warden: NOT_RUN: runtime_startup — the self-test does not start, stop or restart the service
+  warden: PASS: health_report — warden --health rendered 20 claim lines from /proc (no maps read)
+  warden: NOT_RUN: local_event_pipeline — a live event requires loaded sensors; no kernel object was loaded here
+  warden: NOT_APPLICABLE: sentinel_connectivity — no bridge configured; findings go to the journal only
+sensor_self_tamper=PASS
+startup_mode=mode=Observe
+attach_lsm=(file_open, file_permission, mmap_file, inode_unlink, inode_rename, inode_setattr)
+inventory=programs MATCHED (32 expected, 32 observed, 0 missing, 0 unexpected); links MATCHED (32 expected, 32 observed, 0 missing, 0 unexpected, 0 reassigned, 0 inconsistent ids); maps DRIF
+verifier_errors=0
+load_errors=6
+  warn: [2026-12-02T15:52:54.911Z WARN  warden::loader] credential_detection: LSM check entry (security_task_fix_setuid/warden_on_fix_setuid_entry) is unavailable: program missing from embedded object. Set*id attempt coverage is DEGRADED; verified commit_creds state remains available.
+  warn: [2026-12-02T15:52:54.911Z WARN  warden::loader] credential_detection: LSM check result (security_task_fix_setuid/warden_on_fix_setuid_result) is unavailable: program missing from embedded object. Set*id attempt coverage is DEGRADED; verified commit_creds state remains available.
+  warn: [2026-12-02T15:52:54.911Z WARN  warden::loader] credential_detection: LSM check entry (security_task_fix_setgid/warden_on_fix_setgid_entry) is unavailable: program missing from embedded object. Set*id attempt coverage is DEGRADED; verified commit_creds state remains available.
+  warn: [2026-12-02T15:52:54.911Z WARN  warden::loader] credential_detection: LSM check result (security_task_fix_setgid/warden_on_fix_setgid_result) is unavailable: program missing from embedded object. Set*id attempt coverage is DEGRADED; verified commit_creds state remains available.
+  warn: [2026-12-02T15:52:54.911Z WARN  warden::loader] credential_detection: LSM check entry (security_task_fix_setgroups/warden_on_fix_setgroups_entry) is unavailable: program missing from embedded object. Set*id attempt coverage is DEGRADED; verified commit_creds state remains available.
+  warn: [2026-12-02T15:52:54.911Z WARN  warden::loader] credential_detection: LSM check result (security_task_fix_setgroups/warden_on_fix_setgroups_result) is unavailable: program missing from embedded object. Set*id attempt coverage is DEGRADED; verified commit_creds state remains available.
+sighup_alive=PASS
+  reload: [2026-12-02T15:53:12.024Z INFO  warden] SIGHUP: egress reload egress unchanged: no kernel state changed; egress enforcement: DISABLED (cgroup hooks not attached; observe-only policy only)
+  reload: [2026-12-02T15:53:12.024Z INFO  warden] SIGHUP: guarding 0 inode(s); arm=false; observing 0 sensitive inode(s) metadata-only (no denial)
+  reload: [2026-12-02T15:53:12.205Z INFO  warden] SIGHUP: applied mode=Observe, protect (1 pid(s)), enforce (arm=false, 0 guarded inode(s)), runtime (enrich cache = 100 ms), net_volume (kernel gate = true, interval = 60 s)
+term_exit=PASS
+restart_alive=PASS
+RESULT advanced DONE
+=== profile hardened ===
+config_sha=d7475a15f1ae5f0b2fd356517fe6a7062c27a53bdde50643cf99736e4c51432a
+check_exit=0
+plan_exit=0
+agent_pid=32209
+health_exit=0
+warden: health: build: VERIFIED — warden 0.1.0, eBPF object 1272024 bytes (fnv-1a 6610d0bf5a612d93), this command runs from "/usr/local/sbin/warden". VERIFIED of the binary printing this line only: it names the object COMPILED INTO IT, not the one a running agent loaded — that claim is `cannot see/attached programs` below.
+warden: health: process: present — pid 32209 is the agent this report is about — uid 0, cgroup "/user.slice/user-1000.slice/session-280.scope", comm "warden". Found by exact name on "warden" (/proc/<pid>/comm, else the argv[0] basename), never by substring: this command's own pid (32211) is excluded by pid and 0 other same-named process(es) were excluded because their argv carries a print-and-return mode. That is §24 step 6's `pgrep` lesson applied to the search itself, not to the shell command that runs it.
+warden: health: identity: VERIFIED — /proc/32209/exe -> "/usr/local/sbin/warden". The link is readable, so this is the image the kernel is executing, not a name the process chose: is the same file this command runs from (same dev+ino), so the digest on the build line IS the digest of the object embedded in the binary this agent started from. 
+selftest_exit=0
+  warden: PASS: binary — current executable exists at /usr/local/sbin/warden
+  warden: PASS: artifact_integrity — embedded eBPF object: 1272024 bytes, fnv-1a 6610d0bf5a612d93
+  warden: PASS: configuration — /home/debian/warden-qual/configs-691c098/hardened.toml: PASS_WITH_WARNINGS
+  warden: PASS: configuration_permissions — /home/debian/warden-qual/configs-691c098/hardened.toml mode 0640 (expected no group/world write)
+  warden: PASS: kernel_release — kernel 6.12.107+deb13-amd64
+  warden: PASS: btf — /sys/kernel/btf/vmlinux is readable by this process
+  warden: PASS: volume_hook_prototypes — hook:tcp_sendmsg=VERIFIED, hook:tcp_cleanup_rbuf=VERIFIED, hook:udp_sendmsg=VERIFIED, hook:udp_recvmsg=VERIFIED, hook:udpv6_sendmsg=VERIFIED, hook:udpv6_recvmsg=VERIFIED
+  warden: PASS: systemd_unit — /etc/systemd/system/warden.service exists
+  warden: NOT_RUN: kernel_sensor_load — requires a privileged disposable VM and is never attempted by this read-only self-test
+  warden: NOT_RUN: runtime_startup — the self-test does not start, stop or restart the service
+  warden: PASS: health_report — warden --health rendered 20 claim lines from /proc (no maps read)
+  warden: NOT_RUN: local_event_pipeline — a live event requires loaded sensors; no kernel object was loaded here
+  warden: NOT_APPLICABLE: sentinel_connectivity — no bridge configured; findings go to the journal only
+sensor_self_tamper=PASS
+startup_mode=mode=Observe
+attach_lsm=(file_open, file_permission, mmap_file, inode_unlink, inode_rename, inode_setattr)
+inventory=programs MATCHED (32 expected, 32 observed, 0 missing, 0 unexpected); links MATCHED (32 expected, 32 observed, 0 missing, 0 unexpected, 0 reassigned, 0 inconsistent ids); maps DRIF
+verifier_errors=0
+load_errors=6
+  warn: [2026-12-02T15:53:29.548Z WARN  warden::loader] credential_detection: LSM check entry (security_task_fix_setuid/warden_on_fix_setuid_entry) is unavailable: program missing from embedded object. Set*id attempt coverage is DEGRADED; verified commit_creds state remains available.
+  warn: [2026-12-02T15:53:29.548Z WARN  warden::loader] credential_detection: LSM check result (security_task_fix_setuid/warden_on_fix_setuid_result) is unavailable: program missing from embedded object. Set*id attempt coverage is DEGRADED; verified commit_creds state remains available.
+  warn: [2026-12-02T15:53:29.548Z WARN  warden::loader] credential_detection: LSM check entry (security_task_fix_setgid/warden_on_fix_setgid_entry) is unavailable: program missing from embedded object. Set*id attempt coverage is DEGRADED; verified commit_creds state remains available.
+  warn: [2026-12-02T15:53:29.548Z WARN  warden::loader] credential_detection: LSM check result (security_task_fix_setgid/warden_on_fix_setgid_result) is unavailable: program missing from embedded object. Set*id attempt coverage is DEGRADED; verified commit_creds state remains available.
+  warn: [2026-12-02T15:53:29.548Z WARN  warden::loader] credential_detection: LSM check entry (security_task_fix_setgroups/warden_on_fix_setgroups_entry) is unavailable: program missing from embedded object. Set*id attempt coverage is DEGRADED; verified commit_creds state remains available.
+  warn: [2026-12-02T15:53:29.548Z WARN  warden::loader] credential_detection: LSM check result (security_task_fix_setgroups/warden_on_fix_setgroups_result) is unavailable: program missing from embedded object. Set*id attempt coverage is DEGRADED; verified commit_creds state remains available.
+sighup_alive=PASS
+  reload: [2026-12-02T15:53:47.167Z INFO  warden] SIGHUP: egress reload egress unchanged: no kernel state changed; egress enforcement: DISABLED (cgroup hooks not attached; observe-only policy only)
+  reload: [2026-12-02T15:53:47.167Z INFO  warden] SIGHUP: guarding 0 inode(s); arm=false; observing 0 sensitive inode(s) metadata-only (no denial)
+  reload: [2026-12-02T15:53:47.575Z INFO  warden] SIGHUP: applied mode=Observe, protect (1 pid(s)), enforce (arm=false, 0 guarded inode(s)), runtime (enrich cache = 100 ms), net_volume (kernel gate = true, interval = 60 s)
+term_exit=PASS
+restart_alive=PASS
+RESULT hardened DONE
+=== leftover processes ===
+none
+=== matrix end 2026-12-02T10:54:06-05:00 ===
+=== restoring service 2026-12-02T10:54:06-05:00 ===
+active
+32268

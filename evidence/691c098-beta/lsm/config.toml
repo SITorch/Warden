@@ -1,0 +1,18 @@
+schema_version = 1
+mode = "observe"
+
+[enforce]
+arm = true
+
+[[enforce.guarded_files]]
+path = "/root/warden-lsm-691c098-voXEiw/secret"
+authorized_uid = 65534
+deny = ["read", "write"]
+allow_root = false
+
+[bridge]
+url = "http://127.0.0.1:9/api/v1/sentinel/host/"
+api_key = "probe-key"
+spool_path = "/root/warden-lsm-691c098-voXEiw/spool.jsonl"
+spool_max_bytes = 8388608
+timeout_ms = 300

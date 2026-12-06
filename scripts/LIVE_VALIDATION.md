@@ -1769,10 +1769,11 @@ object. This revision adds `fexit/udpv6_sendmsg` (`warden_vol_udp6_out`) and
 hooks independently.
 
 **Historical revision record (§55/M16 IPv6 addition).** The program count below
-belongs to that revision and is not the current tree. The current development
-object ships 38 programs: 16 observational sensors, 6 volume counters, 6 LSM
+belongs to that revision and is not the current tree. At that revision the object
+shipped 38 programs: 16 observational sensors, 6 volume counters, 6 LSM
 guarded-file hooks, 4 optional cgroup egress hooks and 6 optional set*id probes.
-Do not reuse this section as live evidence for the credential/sensitive-file delta.
+Do not reuse this section as live evidence for the credential/sensitive-file delta
+or as a program count for the current tree (see `README_TECHNICAL_REFERENCE.md`).
 
 **Status: IMPLEMENTED_NOT_VALIDATED_LIVE.** What was actually done here:
 

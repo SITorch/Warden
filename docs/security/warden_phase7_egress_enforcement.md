@@ -15,7 +15,7 @@ describe "deny":
 * `network_rules.deny_destinations` — a **policy decision** evaluated in
   `src/detect.rs`. It produced a Critical observe-only finding whose JSON said
   `traffic_blocked: false`. It could not alter a syscall.
-* `enforce.guarded_files` — six BPF-LSM programs that can genuinely return
+* `enforce.guarded_files` — seven BPF-LSM programs that can genuinely return
   `-EPERM` for a file operation, but only on the **file** axis.
 
 Phase 7 adds a third mechanism: four cgroup socket-address programs that can

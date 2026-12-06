@@ -1,0 +1,121 @@
+{
+  "schema": "warden.config-drift.v1",
+  "baseline_path": "/tmp/opencode/m16-cli/baseline.json",
+  "config_path": "/tmp/opencode/m16-cli/warden.toml",
+  "rows": [
+    {
+      "property": "config.content_fingerprint",
+      "desired": "fnv1a64:8da76bbb0a5a1105",
+      "configured_or_observed": "fnv1a64:413f88e055e9654b",
+      "status": "DRIFT"
+    },
+    {
+      "property": "config.file_mode",
+      "desired": "0640",
+      "configured_or_observed": "0640",
+      "status": "PASS"
+    },
+    {
+      "property": "config.schema_version",
+      "desired": "1",
+      "configured_or_observed": "1",
+      "status": "PASS"
+    },
+    {
+      "property": "host.kernel_release",
+      "desired": "7.0.0-15-generic",
+      "configured_or_observed": "7.0.0-15-generic",
+      "status": "PASS"
+    },
+    {
+      "property": "capability.bpf_lsm",
+      "desired": "VERIFIED",
+      "configured_or_observed": "VERIFIED",
+      "status": "PASS"
+    },
+    {
+      "property": "capability.bpf_syscall",
+      "desired": "UNKNOWN",
+      "configured_or_observed": "UNKNOWN",
+      "status": "PASS"
+    },
+    {
+      "property": "capability.bpffs",
+      "desired": "VERIFIED",
+      "configured_or_observed": "VERIFIED",
+      "status": "PASS"
+    },
+    {
+      "property": "capability.btf",
+      "desired": "VERIFIED",
+      "configured_or_observed": "VERIFIED",
+      "status": "PASS"
+    },
+    {
+      "property": "capability.cgroup_v2",
+      "desired": "VERIFIED",
+      "configured_or_observed": "VERIFIED",
+      "status": "PASS"
+    },
+    {
+      "property": "capability.hook:tcp_cleanup_rbuf",
+      "desired": "VERIFIED",
+      "configured_or_observed": "VERIFIED",
+      "status": "PASS"
+    },
+    {
+      "property": "capability.hook:tcp_sendmsg",
+      "desired": "VERIFIED",
+      "configured_or_observed": "VERIFIED",
+      "status": "PASS"
+    },
+    {
+      "property": "capability.hook:udp_recvmsg",
+      "desired": "VERIFIED",
+      "configured_or_observed": "VERIFIED",
+      "status": "PASS"
+    },
+    {
+      "property": "capability.hook:udp_sendmsg",
+      "desired": "VERIFIED",
+      "configured_or_observed": "VERIFIED",
+      "status": "PASS"
+    },
+    {
+      "property": "capability.hook:udpv6_recvmsg",
+      "desired": "VERIFIED",
+      "configured_or_observed": "VERIFIED",
+      "status": "PASS"
+    },
+    {
+      "property": "capability.hook:udpv6_sendmsg",
+      "desired": "VERIFIED",
+      "configured_or_observed": "VERIFIED",
+      "status": "PASS"
+    },
+    {
+      "property": "capability.perf_gate",
+      "desired": "UNAVAILABLE",
+      "configured_or_observed": "UNAVAILABLE",
+      "status": "PASS"
+    },
+    {
+      "property": "capability.process_capabilities",
+      "desired": "VERIFIED",
+      "configured_or_observed": "VERIFIED",
+      "status": "PASS"
+    },
+    {
+      "property": "service.warden.active",
+      "desired": "false",
+      "configured_or_observed": "false",
+      "status": "PASS"
+    }
+  ],
+  "not_measured": [
+    "attached BPF programs (needs CAP_BPF and a live map read)",
+    "ring-buffer drop counters",
+    "in-memory effective policy after SIGHUP",
+    "spool contents and bridge delivery"
+  ]
+}

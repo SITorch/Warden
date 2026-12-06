@@ -9,16 +9,68 @@ and the project follows Semantic Versioning.
 
 No unreleased changes recorded yet.
 
+## [Unreleased]
+
+### Added
+
+- `tp/io_uring/io_uring_create` — the 48th embedded program — reports unexpected
+  `io_uring` ring creation as `endpoint:bpf_load`
+  (`io_uring_evasion_ring_create`, `T1014`/`T1106`). The runtime allowlist is
+  decided from a verified, non-deleted executable whose path is under a standard
+  system/runtime prefix (with explicit staging-prefix rejection), never from the
+  spoofable `comm`. The directory test is a path prefix, not an ownership check.
+  The tracepoint is attached best-effort; a kernel without it is reported, not
+  fatal.
+- Guarded-file binary-inode pinning: `[[enforce.guarded_files]].authorized_exe`
+  resolves a single binary to `(dev, ino)` and the BPF-LSM check compares it
+  against `task->mm->exe_file` (`WARDEN_GUARD_REQUIRE_EXE`), so a compromised
+  shell under the same authorized uid is still denied. The per-inode policy is
+  now 32 bytes (four `u32` + `dev`/`ino`); `--check` rejects a non-absolute
+  `authorized_exe` instead of failing closed silently at runtime.
+- Kernel-layer Cloud IMDS detection (`analyze_cloud_imds_connect`) for
+  `169.254.169.254`, `100.100.100.200` and `fd00:ec2::254`, independent of
+  `cmdline`, so shell-less agents are visible.
+- Multi-hop recon-burst correlation (`ReconBurstTracker`) keyed on
+  `(uid, immediate parent)`.
+- High-risk taint TTL of 24 hours for guarded-key access, RWX staging and ptrace
+  injection (baseline remains 15 minutes), with ptrace taint propagation and a
+  surfaced eviction counter.
+
+### Changed
+
+- `AlertBudgetController` now applies its global 60-second cap to Low/Medium and
+  High/Critical findings in separate windows, so a low-severity flood cannot
+  starve critical security findings.
+- `README_TECHNICAL_REFERENCE.md`, `DESIGN.md`,
+  `docs/ARCHITECTURE_V2_WORLD_CLASS.md` and the coverage matrix now describe 48
+  programs, seven LSM guards, the io_uring sensor and the new detection surfaces.
+
 ## [0.1.0-beta.2] — 2026-12-02
 
-Second public beta candidate. Source-only, observe-first, and **not
-production-qualified**. The eBPF suite now ships **42 CO-RE programs**: twenty
-observational sensors, six volume counters, six BPF-LSM file guards, four
-optional (off-by-default) cgroup egress hooks, and six `set*id`
-credential-attempt probes. The capability boundary is pinned by
+Second public beta candidate (`v0.1.0-beta.2`). Source-only, observe-first,
+and hardening toward production qualification. The eBPF suite now ships
+**47 CO-RE programs**: twenty-one observational sensors (adding
+`kprobe/security_move_mount`), six volume counters, seven BPF-LSM file guards
+(adding `lsm/file_mprotect`), four optional `cgroup/sock_addr` egress hooks,
+two `cgroup_skb` packet/wire-tap hooks (`cgroup_skb/egress`,
+`cgroup_skb/ingress`), six `set*id` credential-attempt probes, and one optional
+line-rate XDP shield (`SEC("xdp")`). The capability boundary is pinned by
 `tests/capability_matrix.rs` and described in `README.md` and `DESIGN.md`.
 
 ### Added
+
+- Phase 1–3 Network Plane (`src/egress.rs`, `src/wire_tap.rs`, `src/xdp.rs`,
+  `src/dpi_meta.rs`): multi-cgroup `LPM_TRIE` CIDR egress policy with kernel TTL
+  expiry and `cgroup_skb/egress` packet cutoff, `cgroup_skb/ingress` DNS/TLS/QUIC
+  wire-metadata tap with resolver-verified/cgroup-scoped DNS pinning, and
+  optional line-rate `xdp` wire shield (`xdp_allow_v4|v6`, `xdp_shun_v4|v6`,
+  per-CPU `LRU_PERCPU_HASH` flood rate limiter, kernel-native TCP SYNPROXY).
+- Bidirectional signed control plane (`src/cloud_sync.rs`): Ed25519-verified
+  policy bundles, mTLS with IP-literal SNI suppression, and replay-bounded
+  allowlisted remote defensive actions.
+- Hardening (`lsm/file_mprotect`, `kprobe/security_move_mount`, `O_NOFOLLOW` +
+  `fstat` + `fgetxattr` in `executable_context()`, strict `uid == 0 && fsuid == 0`
+  in `allow_root`, and atomic `umask(0o077)` socket binding in `dpi_meta.rs`).
 
 - Zero-content-read taint tracking (`src/taint.rs`, `src/detect.rs`): processes
   that touch sensitive or guarded inodes, or stage anonymous RWX memory, are

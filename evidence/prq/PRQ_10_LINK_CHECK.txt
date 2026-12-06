@@ -1,0 +1,33 @@
+markdown_files=33
+hard_broken_links=0
+unresolved_backticked_paths=32
+  SOFT docs/release/PRQ_00_REPOSITORY_BASELINE.md -> evidence/prq/PRQ_00_baseline_raw.txt
+  SOFT docs/release/PRQ_00_REPOSITORY_BASELINE.md -> evidence/m16/M16_13_final_gate.txt
+  SOFT docs/release/PRQ_01_EXCLUDED_CONTENT_MANIFEST.md -> docs/security/WARDEN_MISSION_15_FINAL_REPORT.md
+  SOFT docs/release/PRQ_01_PUBLIC_SANITIZATION_REPORT.md -> evidence/prq/PRQ_01_PUBLIC_SNAPSHOT_RESCAN.txt
+  SOFT docs/release/PRQ_01_SECRET_SCAN_REPORT.md -> evidence/prq/PRQ_01_secret_scan_fallback.txt
+  SOFT docs/release/PRQ_01_SECRET_SCAN_REPORT.md -> evidence/prq/PRQ_01_git_history_scan.txt
+  SOFT docs/release/PRQ_02_RUST_RISK_REGISTER.md -> evidence/prq/PRQ_03_BUILD_GATES.txt
+  SOFT docs/release/PRQ_02_RUST_RISK_REGISTER.md -> evidence/prq/PRQ_03_FULL_TEST_SUITE.txt
+  SOFT docs/release/PRQ_03_BUILD_REPRODUCIBILITY_REPORT.md -> evidence/prq/PRQ_03_BUILD_GATES.txt
+  SOFT docs/release/PRQ_03_BUILD_REPRODUCIBILITY_REPORT.md -> evidence/prq/PRQ_03_FULL_TEST_SUITE.txt
+  SOFT docs/release/PRQ_06_ENFORCEMENT_QUALIFICATION.md -> evidence/prq/PRQ_02_TEST_SEMANTICS_FIX.txt
+  SOFT docs/release/PRQ_07_TEST_AND_PERFORMANCE_REPORT.md -> evidence/prq/PRQ_03_FULL_TEST_SUITE.txt
+  SOFT docs/release/PRQ_10_PUBLIC_REPOSITORY_CONTENTS.md -> evidence/prq/PRQ_10_FINAL_VERIFICATION.txt
+  SOFT docs/release/PRQ_10_PUBLIC_REPOSITORY_CONTENTS.md -> net/core/filter.c
+  SOFT docs/release/PRQ_10_PUBLIC_REPOSITORY_CONTENTS.md -> evidence/prq/PRQ_10_LINK_CHECK.txt
+  SOFT docs/release/PRQ_10_PUBLIC_REPOSITORY_CONTENTS.md -> evidence/prq/PRQ_10_CLEAN_EXPORT_GATES.txt
+  SOFT docs/release/PRQ_10_PUBLIC_REPOSITORY_CONTENTS.md -> evidence/prq/PRQ_10_EXPORT_FULL_TEST_SUITE.txt
+  SOFT docs/release/PRQ_FINAL_EVIDENCE_INDEX.md -> evidence/prq/PRQ_00_baseline_raw.txt
+  SOFT docs/release/PRQ_FINAL_EVIDENCE_INDEX.md -> evidence/prq/PRQ_01_secret_scan_fallback.txt
+  SOFT docs/release/PRQ_FINAL_EVIDENCE_INDEX.md -> evidence/prq/PRQ_01_git_history_scan.txt
+  SOFT docs/release/PRQ_FINAL_EVIDENCE_INDEX.md -> evidence/prq/PRQ_01_PUBLIC_SNAPSHOT_RESCAN.txt
+  SOFT docs/release/PRQ_FINAL_EVIDENCE_INDEX.md -> evidence/prq/PRQ_02_CONFIG_PERMISSION_FIX.txt
+  SOFT docs/release/PRQ_FINAL_EVIDENCE_INDEX.md -> evidence/prq/PRQ_02_TEST_SEMANTICS_FIX.txt
+  SOFT docs/release/PRQ_FINAL_EVIDENCE_INDEX.md -> evidence/prq/PRQ_03_BUILD_GATES.txt
+  SOFT docs/release/PRQ_FINAL_EVIDENCE_INDEX.md -> evidence/prq/PRQ_03_FULL_TEST_SUITE.txt
+  SOFT docs/release/PRQ_FINAL_EVIDENCE_INDEX.md -> evidence/prq/PRQ_10_CLEAN_EXPORT_GATES.txt
+  SOFT docs/release/PRQ_FINAL_EVIDENCE_INDEX.md -> evidence/prq/PRQ_10_LINK_CHECK.txt
+  SOFT docs/release/PRQ_FINAL_EVIDENCE_INDEX.md -> evidence/prq/PRQ_10_EXPORT_FULL_TEST_SUITE.txt
+  SOFT docs/release/PRQ_FINAL_EVIDENCE_INDEX.md -> evidence/prq/PRQ_10_FINAL_VERIFICATION.txt
+  SOFT docs/security/warden_phase7_egress_enforcement.md -> net/core/filter.c

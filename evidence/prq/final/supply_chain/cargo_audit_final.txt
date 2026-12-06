@@ -1,0 +1,6 @@
+time=2026-11-24T11:47:25Z
+    Fetching advisory database from `https://github.com/RustSec/advisory-db.git`
+      Loaded 1566 security advisories (from /tmp/opencode/prq/advisory-db)
+    Updating crates.io index
+    Scanning /home/anonymous/Desktop/Project/Warden/Cargo.lock for vulnerabilities (72 crate dependencies)
+audit_exit=0

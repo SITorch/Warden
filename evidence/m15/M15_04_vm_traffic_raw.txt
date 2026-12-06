@@ -1,0 +1,2655 @@
+CGID 29861
+BEFORE_STATS
+[{
+        "key": 0,
+        "values": [{
+                "cpu": 0,
+                "value": 0
+            },{
+                "cpu": 1,
+                "value": 0
+            }
+        ]
+    },{
+        "key": 1,
+        "values": [{
+                "cpu": 0,
+                "value": 208578
+            },{
+                "cpu": 1,
+                "value": 231343
+            }
+        ]
+    },{
+        "key": 2,
+        "values": [{
+                "cpu": 0,
+                "value": 86635
+            },{
+                "cpu": 1,
+                "value": 112453
+            }
+        ]
+    },{
+        "key": 3,
+        "values": [{
+                "cpu": 0,
+                "value": 102521
+            },{
+                "cpu": 1,
+                "value": 99030
+            }
+        ]
+    },{
+        "key": 4,
+        "values": [{
+                "cpu": 0,
+                "value": 7988
+            },{
+                "cpu": 1,
+                "value": 8192
+            }
+        ]
+    },{
+        "key": 5,
+        "values": [{
+                "cpu": 0,
+                "value": 11476
+            },{
+                "cpu": 1,
+                "value": 11732
+            }
+        ]
+    },{
+        "key": 6,
+        "values": [{
+                "cpu": 0,
+                "value": 3
+            },{
+                "cpu": 1,
+                "value": 4
+            }
+        ]
+    },{
+        "key": 7,
+        "values": [{
+                "cpu": 0,
+                "value": 3
+            },{
+                "cpu": 1,
+                "value": 4
+            }
+        ]
+    }
+]
+BEFORE_VOL
+[{
+        "key": 6894,
+        "value": {
+            "bytes_out": 1408082,
+            "ops_out": 7129,
+            "bytes_in": 3312315,
+            "ops_in": 7081,
+            "last_ns": 4768813500056
+        }
+    },{
+        "key": 7038,
+        "value": {
+            "bytes_out": 773511114,
+            "ops_out": 114891,
+            "bytes_in": 2133943,
+            "ops_in": 48045,
+            "last_ns": 4768904849516
+        }
+    },{
+        "key": 29813,
+        "value": {
+            "bytes_out": 1208,
+            "ops_out": 6,
+            "bytes_in": 3248,
+            "ops_in": 4,
+            "last_ns": 4350381650135
+        }
+    },{
+        "key": 29933,
+        "value": {
+            "bytes_out": 1164,
+            "ops_out": 5,
+            "bytes_in": 1040,
+            "ops_in": 5,
+            "last_ns": 4365699946203
+        }
+    },{
+        "key": 7182,
+        "value": {
+            "bytes_out": 51014,
+            "ops_out": 4441,
+            "bytes_in": 439136,
+            "ops_in": 4443,
+            "last_ns": 4768538944578
+        }
+    },{
+        "key": 6822,
+        "value": {
+            "bytes_out": 9310,
+            "ops_out": 42,
+            "bytes_in": 8143,
+            "ops_in": 28,
+            "last_ns": 4746180904704
+        }
+    },{
+        "key": 29861,
+        "value": {
+            "bytes_out": 13399,
+            "ops_out": 22,
+            "bytes_in": 11263,
+            "ops_in": 20,
+            "last_ns": 4730510437562
+        }
+    },{
+        "key": 7110,
+        "value": {
+            "bytes_out": 1205682,
+            "ops_out": 4500,
+            "bytes_in": 817560,
+            "ops_in": 4191,
+            "last_ns": 4768538988316
+        }
+    },{
+        "key": 5458,
+        "value": {
+            "bytes_out": 306635,
+            "ops_out": 8080,
+            "bytes_in": 209810,
+            "ops_in": 15107,
+            "last_ns": 4769012933530
+        }
+    },{
+        "key": 30269,
+        "value": {
+            "bytes_out": 2780,
+            "ops_out": 7,
+            "bytes_in": 300,
+            "ops_in": 3,
+            "last_ns": 4769116346091
+        }
+    },{
+        "key": 29981,
+        "value": {
+            "bytes_out": 6448,
+            "ops_out": 13,
+            "bytes_in": 448,
+            "ops_in": 5,
+            "last_ns": 4365949574082
+        }
+    },{
+        "key": 30029,
+        "value": {
+            "bytes_out": 43364,
+            "ops_out": 119,
+            "bytes_in": 360,
+            "ops_in": 4,
+            "last_ns": 4691645524480
+        }
+    },{
+        "key": 6750,
+        "value": {
+            "bytes_out": 5796,
+            "ops_out": 28,
+            "bytes_in": 5796,
+            "ops_in": 91,
+            "last_ns": 4739371387231
+        }
+    },{
+        "key": 8288,
+        "value": {
+            "bytes_out": 13708740,
+            "ops_out": 17207,
+            "bytes_in": 13708740,
+            "ops_in": 21928,
+            "last_ns": 4769058378651
+        }
+    },{
+        "key": 30173,
+        "value": {
+            "bytes_out": 1736,
+            "ops_out": 6,
+            "bytes_in": 420,
+            "ops_in": 4,
+            "last_ns": 4743128076065
+        }
+    },{
+        "key": 6966,
+        "value": {
+            "bytes_out": 10369697,
+            "ops_out": 48940,
+            "bytes_in": 784048286,
+            "ops_in": 100126,
+            "last_ns": 4769061596004
+        }
+    },{
+        "key": 30221,
+        "value": {
+            "bytes_out": 1628,
+            "ops_out": 7,
+            "bytes_in": 868,
+            "ops_in": 4,
+            "last_ns": 4757345438177
+        }
+    },{
+        "key": 30077,
+        "value": {
+            "bytes_out": 1316,
+            "ops_out": 7,
+            "bytes_in": 436,
+            "ops_in": 4,
+            "last_ns": 4709522658742
+        }
+    },{
+        "key": 4132,
+        "value": {
+            "bytes_out": 27873,
+            "ops_out": 63,
+            "bytes_in": 31374,
+            "ops_in": 440,
+            "last_ns": 4768637989677
+        }
+    },{
+        "key": 29550,
+        "value": {
+            "bytes_out": 4548,
+            "ops_out": 14,
+            "bytes_in": 96,
+            "ops_in": 1,
+            "last_ns": 4331049431199
+        }
+    },{
+        "key": 4422,
+        "value": {
+            "bytes_out": 8895636,
+            "ops_out": 9452,
+            "bytes_in": 4813104,
+            "ops_in": 22932,
+            "last_ns": 4769064926337
+        }
+    },{
+        "key": 6062,
+        "value": {
+            "bytes_out": 97778,
+            "ops_out": 243,
+            "bytes_in": 515,
+            "ops_in": 224,
+            "last_ns": 4755960597906
+        }
+    },{
+        "key": 30125,
+        "value": {
+            "bytes_out": 1420,
+            "ops_out": 7,
+            "bytes_in": 1052,
+            "ops_in": 4,
+            "last_ns": 4730520092455
+        }
+    }
+]
+PHASE v4
+v4 expected (5000, 5000)
+STATS_v4
+[{
+        "key": 0,
+        "values": [{
+                "cpu": 0,
+                "value": 0
+            },{
+                "cpu": 1,
+                "value": 0
+            }
+        ]
+    },{
+        "key": 1,
+        "values": [{
+                "cpu": 0,
+                "value": 209225
+            },{
+                "cpu": 1,
+                "value": 231734
+            }
+        ]
+    },{
+        "key": 2,
+        "values": [{
+                "cpu": 0,
+                "value": 86860
+            },{
+                "cpu": 1,
+                "value": 112581
+            }
+        ]
+    },{
+        "key": 3,
+        "values": [{
+                "cpu": 0,
+                "value": 102894
+            },{
+                "cpu": 1,
+                "value": 99239
+            }
+        ]
+    },{
+        "key": 4,
+        "values": [{
+                "cpu": 0,
+                "value": 8011
+            },{
+                "cpu": 1,
+                "value": 8214
+            }
+        ]
+    },{
+        "key": 5,
+        "values": [{
+                "cpu": 0,
+                "value": 11502
+            },{
+                "cpu": 1,
+                "value": 11764
+            }
+        ]
+    },{
+        "key": 6,
+        "values": [{
+                "cpu": 0,
+                "value": 3
+            },{
+                "cpu": 1,
+                "value": 4
+            }
+        ]
+    },{
+        "key": 7,
+        "values": [{
+                "cpu": 0,
+                "value": 3
+            },{
+                "cpu": 1,
+                "value": 4
+            }
+        ]
+    }
+]
+VOL_v4
+[{
+        "key": 6894,
+        "value": {
+            "bytes_out": 1417974,
+            "ops_out": 7210,
+            "bytes_in": 3377182,
+            "ops_in": 7166,
+            "last_ns": 4770417174571
+        }
+    },{
+        "key": 7038,
+        "value": {
+            "bytes_out": 773520342,
+            "ops_out": 114944,
+            "bytes_in": 2138455,
+            "ops_in": 48171,
+            "last_ns": 4770430020507
+        }
+    },{
+        "key": 29813,
+        "value": {
+            "bytes_out": 1208,
+            "ops_out": 6,
+            "bytes_in": 3248,
+            "ops_in": 4,
+            "last_ns": 4350381650135
+        }
+    },{
+        "key": 29933,
+        "value": {
+            "bytes_out": 1164,
+            "ops_out": 5,
+            "bytes_in": 1040,
+            "ops_in": 5,
+            "last_ns": 4365699946203
+        }
+    },{
+        "key": 7182,
+        "value": {
+            "bytes_out": 51138,
+            "ops_out": 4453,
+            "bytes_in": 440226,
+            "ops_in": 4454,
+            "last_ns": 4770230366377
+        }
+    },{
+        "key": 6822,
+        "value": {
+            "bytes_out": 9310,
+            "ops_out": 42,
+            "bytes_in": 8143,
+            "ops_in": 28,
+            "last_ns": 4746180904704
+        }
+    },{
+        "key": 29861,
+        "value": {
+            "bytes_out": 18399,
+            "ops_out": 27,
+            "bytes_in": 16263,
+            "ops_in": 25,
+            "last_ns": 4769267696360
+        }
+    },{
+        "key": 7110,
+        "value": {
+            "bytes_out": 1236250,
+            "ops_out": 4513,
+            "bytes_in": 847162,
+            "ops_in": 4204,
+            "last_ns": 4770228074840
+        }
+    },{
+        "key": 5458,
+        "value": {
+            "bytes_out": 307547,
+            "ops_out": 8104,
+            "bytes_in": 210434,
+            "ops_in": 15146,
+            "last_ns": 4770423062152
+        }
+    },{
+        "key": 30269,
+        "value": {
+            "bytes_out": 9576,
+            "ops_out": 14,
+            "bytes_in": 300,
+            "ops_in": 3,
+            "last_ns": 4770341140563
+        }
+    },{
+        "key": 29981,
+        "value": {
+            "bytes_out": 6448,
+            "ops_out": 13,
+            "bytes_in": 448,
+            "ops_in": 5,
+            "last_ns": 4365949574082
+        }
+    },{
+        "key": 30029,
+        "value": {
+            "bytes_out": 43364,
+            "ops_out": 119,
+            "bytes_in": 360,
+            "ops_in": 4,
+            "last_ns": 4691645524480
+        }
+    },{
+        "key": 6750,
+        "value": {
+            "bytes_out": 6210,
+            "ops_out": 30,
+            "bytes_in": 6210,
+            "ops_in": 98,
+            "last_ns": 4770014704944
+        }
+    },{
+        "key": 8288,
+        "value": {
+            "bytes_out": 13731981,
+            "ops_out": 17238,
+            "bytes_in": 13731981,
+            "ops_in": 21971,
+            "last_ns": 4770215239344
+        }
+    },{
+        "key": 30173,
+        "value": {
+            "bytes_out": 1736,
+            "ops_out": 6,
+            "bytes_in": 420,
+            "ops_in": 4,
+            "last_ns": 4743128076065
+        }
+    },{
+        "key": 6966,
+        "value": {
+            "bytes_out": 10446589,
+            "ops_out": 49124,
+            "bytes_in": 784083188,
+            "ops_in": 100444,
+            "last_ns": 4770425855595
+        }
+    },{
+        "key": 30221,
+        "value": {
+            "bytes_out": 1628,
+            "ops_out": 7,
+            "bytes_in": 868,
+            "ops_in": 4,
+            "last_ns": 4757345438177
+        }
+    },{
+        "key": 30077,
+        "value": {
+            "bytes_out": 1316,
+            "ops_out": 7,
+            "bytes_in": 436,
+            "ops_in": 4,
+            "last_ns": 4709522658742
+        }
+    },{
+        "key": 4132,
+        "value": {
+            "bytes_out": 27873,
+            "ops_out": 63,
+            "bytes_in": 31374,
+            "ops_in": 440,
+            "last_ns": 4768637989677
+        }
+    },{
+        "key": 29550,
+        "value": {
+            "bytes_out": 4548,
+            "ops_out": 14,
+            "bytes_in": 96,
+            "ops_in": 1,
+            "last_ns": 4331049431199
+        }
+    },{
+        "key": 4422,
+        "value": {
+            "bytes_out": 8910736,
+            "ops_out": 9470,
+            "bytes_in": 4821245,
+            "ops_in": 22970,
+            "last_ns": 4770214307722
+        }
+    },{
+        "key": 6062,
+        "value": {
+            "bytes_out": 98951,
+            "ops_out": 246,
+            "bytes_in": 521,
+            "ops_in": 227,
+            "last_ns": 4769594926986
+        }
+    },{
+        "key": 30125,
+        "value": {
+            "bytes_out": 1420,
+            "ops_out": 7,
+            "bytes_in": 1052,
+            "ops_in": 4,
+            "last_ns": 4730520092455
+        }
+    }
+]
+PHASE v6
+v6 expected (2800, 2800)
+STATS_v6
+[{
+        "key": 0,
+        "values": [{
+                "cpu": 0,
+                "value": 0
+            },{
+                "cpu": 1,
+                "value": 0
+            }
+        ]
+    },{
+        "key": 1,
+        "values": [{
+                "cpu": 0,
+                "value": 209798
+            },{
+                "cpu": 1,
+                "value": 232373
+            }
+        ]
+    },{
+        "key": 2,
+        "values": [{
+                "cpu": 0,
+                "value": 87055
+            },{
+                "cpu": 1,
+                "value": 112788
+            }
+        ]
+    },{
+        "key": 3,
+        "values": [{
+                "cpu": 0,
+                "value": 103227
+            },{
+                "cpu": 1,
+                "value": 99562
+            }
+        ]
+    },{
+        "key": 4,
+        "values": [{
+                "cpu": 0,
+                "value": 8032
+            },{
+                "cpu": 1,
+                "value": 8253
+            }
+        ]
+    },{
+        "key": 5,
+        "values": [{
+                "cpu": 0,
+                "value": 11526
+            },{
+                "cpu": 1,
+                "value": 11826
+            }
+        ]
+    },{
+        "key": 6,
+        "values": [{
+                "cpu": 0,
+                "value": 3
+            },{
+                "cpu": 1,
+                "value": 8
+            }
+        ]
+    },{
+        "key": 7,
+        "values": [{
+                "cpu": 0,
+                "value": 3
+            },{
+                "cpu": 1,
+                "value": 8
+            }
+        ]
+    }
+]
+VOL_v6
+[{
+        "key": 6894,
+        "value": {
+            "bytes_out": 1421028,
+            "ops_out": 7258,
+            "bytes_in": 3429225,
+            "ops_in": 7216,
+            "last_ns": 4771121615273
+        }
+    },{
+        "key": 7038,
+        "value": {
+            "bytes_out": 773534635,
+            "ops_out": 115021,
+            "bytes_in": 2145440,
+            "ops_in": 48337,
+            "last_ns": 4771419593217
+        }
+    },{
+        "key": 29813,
+        "value": {
+            "bytes_out": 1208,
+            "ops_out": 6,
+            "bytes_in": 3248,
+            "ops_in": 4,
+            "last_ns": 4350381650135
+        }
+    },{
+        "key": 29933,
+        "value": {
+            "bytes_out": 1164,
+            "ops_out": 5,
+            "bytes_in": 1040,
+            "ops_in": 5,
+            "last_ns": 4365699946203
+        }
+    },{
+        "key": 7182,
+        "value": {
+            "bytes_out": 51382,
+            "ops_out": 4475,
+            "bytes_in": 442372,
+            "ops_in": 4476,
+            "last_ns": 4771642744087
+        }
+    },{
+        "key": 6822,
+        "value": {
+            "bytes_out": 9310,
+            "ops_out": 42,
+            "bytes_in": 8143,
+            "ops_in": 28,
+            "last_ns": 4746180904704
+        }
+    },{
+        "key": 29861,
+        "value": {
+            "bytes_out": 21199,
+            "ops_out": 31,
+            "bytes_in": 19063,
+            "ops_in": 29,
+            "last_ns": 4770559150257
+        }
+    },{
+        "key": 7110,
+        "value": {
+            "bytes_out": 1238396,
+            "ops_out": 4535,
+            "bytes_in": 847406,
+            "ops_in": 4226,
+            "last_ns": 4771663635200
+        }
+    },{
+        "key": 5458,
+        "value": {
+            "bytes_out": 308535,
+            "ops_out": 8130,
+            "bytes_in": 211110,
+            "ops_in": 15196,
+            "last_ns": 4771233785199
+        }
+    },{
+        "key": 30269,
+        "value": {
+            "bytes_out": 17760,
+            "ops_out": 24,
+            "bytes_in": 300,
+            "ops_in": 3,
+            "last_ns": 4771854702904
+        }
+    },{
+        "key": 29981,
+        "value": {
+            "bytes_out": 6448,
+            "ops_out": 13,
+            "bytes_in": 448,
+            "ops_in": 5,
+            "last_ns": 4365949574082
+        }
+    },{
+        "key": 30029,
+        "value": {
+            "bytes_out": 43364,
+            "ops_out": 119,
+            "bytes_in": 360,
+            "ops_in": 4,
+            "last_ns": 4691645524480
+        }
+    },{
+        "key": 6750,
+        "value": {
+            "bytes_out": 6210,
+            "ops_out": 30,
+            "bytes_in": 6210,
+            "ops_in": 98,
+            "last_ns": 4770014704944
+        }
+    },{
+        "key": 8288,
+        "value": {
+            "bytes_out": 13760688,
+            "ops_out": 17271,
+            "bytes_in": 13760688,
+            "ops_in": 22012,
+            "last_ns": 4771846915859
+        }
+    },{
+        "key": 30173,
+        "value": {
+            "bytes_out": 1736,
+            "ops_out": 6,
+            "bytes_in": 420,
+            "ops_in": 4,
+            "last_ns": 4743128076065
+        }
+    },{
+        "key": 6966,
+        "value": {
+            "bytes_out": 10515265,
+            "ops_out": 49305,
+            "bytes_in": 784119945,
+            "ops_in": 100769,
+            "last_ns": 4771847174006
+        }
+    },{
+        "key": 30221,
+        "value": {
+            "bytes_out": 1628,
+            "ops_out": 7,
+            "bytes_in": 868,
+            "ops_in": 4,
+            "last_ns": 4757345438177
+        }
+    },{
+        "key": 30077,
+        "value": {
+            "bytes_out": 1316,
+            "ops_out": 7,
+            "bytes_in": 436,
+            "ops_in": 4,
+            "last_ns": 4709522658742
+        }
+    },{
+        "key": 4132,
+        "value": {
+            "bytes_out": 27873,
+            "ops_out": 63,
+            "bytes_in": 31374,
+            "ops_in": 440,
+            "last_ns": 4768637989677
+        }
+    },{
+        "key": 29550,
+        "value": {
+            "bytes_out": 4548,
+            "ops_out": 14,
+            "bytes_in": 96,
+            "ops_in": 1,
+            "last_ns": 4331049431199
+        }
+    },{
+        "key": 4422,
+        "value": {
+            "bytes_out": 8929260,
+            "ops_out": 9488,
+            "bytes_in": 4831404,
+            "ops_in": 23014,
+            "last_ns": 4771846657275
+        }
+    },{
+        "key": 6062,
+        "value": {
+            "bytes_out": 100162,
+            "ops_out": 249,
+            "bytes_in": 528,
+            "ops_in": 230,
+            "last_ns": 4770968875932
+        }
+    },{
+        "key": 30125,
+        "value": {
+            "bytes_out": 1420,
+            "ops_out": 7,
+            "bytes_in": 1052,
+            "ops_in": 4,
+            "last_ns": 4730520092455
+        }
+    }
+]
+PHASE mapped
+mapped expected (1500, 1500)
+STATS_mapped
+[{
+        "key": 0,
+        "values": [{
+                "cpu": 0,
+                "value": 0
+            },{
+                "cpu": 1,
+                "value": 0
+            }
+        ]
+    },{
+        "key": 1,
+        "values": [{
+                "cpu": 0,
+                "value": 210262
+            },{
+                "cpu": 1,
+                "value": 232852
+            }
+        ]
+    },{
+        "key": 2,
+        "values": [{
+                "cpu": 0,
+                "value": 87206
+            },{
+                "cpu": 1,
+                "value": 112936
+            }
+        ]
+    },{
+        "key": 3,
+        "values": [{
+                "cpu": 0,
+                "value": 103476
+            },{
+                "cpu": 1,
+                "value": 99851
+            }
+        ]
+    },{
+        "key": 4,
+        "values": [{
+                "cpu": 0,
+                "value": 8057
+            },{
+                "cpu": 1,
+                "value": 8271
+            }
+        ]
+    },{
+        "key": 5,
+        "values": [{
+                "cpu": 0,
+                "value": 11559
+            },{
+                "cpu": 1,
+                "value": 11850
+            }
+        ]
+    },{
+        "key": 6,
+        "values": [{
+                "cpu": 0,
+                "value": 6
+            },{
+                "cpu": 1,
+                "value": 8
+            }
+        ]
+    },{
+        "key": 7,
+        "values": [{
+                "cpu": 0,
+                "value": 6
+            },{
+                "cpu": 1,
+                "value": 8
+            }
+        ]
+    }
+]
+VOL_mapped
+[{
+        "key": 6894,
+        "value": {
+            "bytes_out": 1424732,
+            "ops_out": 7274,
+            "bytes_in": 3436244,
+            "ops_in": 7231,
+            "last_ns": 4772540101655
+        }
+    },{
+        "key": 7038,
+        "value": {
+            "bytes_out": 773544663,
+            "ops_out": 115073,
+            "bytes_in": 2150518,
+            "ops_in": 48451,
+            "last_ns": 4772642793884
+        }
+    },{
+        "key": 29813,
+        "value": {
+            "bytes_out": 1208,
+            "ops_out": 6,
+            "bytes_in": 3248,
+            "ops_in": 4,
+            "last_ns": 4350381650135
+        }
+    },{
+        "key": 29933,
+        "value": {
+            "bytes_out": 1164,
+            "ops_out": 5,
+            "bytes_in": 1040,
+            "ops_in": 5,
+            "last_ns": 4365699946203
+        }
+    },{
+        "key": 7182,
+        "value": {
+            "bytes_out": 51503,
+            "ops_out": 4486,
+            "bytes_in": 443462,
+            "ops_in": 4487,
+            "last_ns": 4772668550500
+        }
+    },{
+        "key": 6822,
+        "value": {
+            "bytes_out": 9310,
+            "ops_out": 42,
+            "bytes_in": 8143,
+            "ops_in": 28,
+            "last_ns": 4746180904704
+        }
+    },{
+        "key": 29861,
+        "value": {
+            "bytes_out": 24199,
+            "ops_out": 37,
+            "bytes_in": 20563,
+            "ops_in": 32,
+            "last_ns": 4771985802904
+        }
+    },{
+        "key": 7110,
+        "value": {
+            "bytes_out": 1239486,
+            "ops_out": 4546,
+            "bytes_in": 847527,
+            "ops_in": 4237,
+            "last_ns": 4772668573398
+        }
+    },{
+        "key": 5458,
+        "value": {
+            "bytes_out": 309295,
+            "ops_out": 8150,
+            "bytes_in": 211630,
+            "ops_in": 15233,
+            "last_ns": 4773025605867
+        }
+    },{
+        "key": 30269,
+        "value": {
+            "bytes_out": 23560,
+            "ops_out": 38,
+            "bytes_in": 300,
+            "ops_in": 3,
+            "last_ns": 4773075519385
+        }
+    },{
+        "key": 29981,
+        "value": {
+            "bytes_out": 6448,
+            "ops_out": 13,
+            "bytes_in": 448,
+            "ops_in": 5,
+            "last_ns": 4365949574082
+        }
+    },{
+        "key": 30029,
+        "value": {
+            "bytes_out": 43364,
+            "ops_out": 119,
+            "bytes_in": 360,
+            "ops_in": 4,
+            "last_ns": 4691645524480
+        }
+    },{
+        "key": 6750,
+        "value": {
+            "bytes_out": 6210,
+            "ops_out": 30,
+            "bytes_in": 6210,
+            "ops_in": 98,
+            "last_ns": 4770014704944
+        }
+    },{
+        "key": 8288,
+        "value": {
+            "bytes_out": 13801254,
+            "ops_out": 17322,
+            "bytes_in": 13801254,
+            "ops_in": 22075,
+            "last_ns": 4773047096052
+        }
+    },{
+        "key": 30173,
+        "value": {
+            "bytes_out": 1736,
+            "ops_out": 6,
+            "bytes_in": 420,
+            "ops_in": 4,
+            "last_ns": 4743128076065
+        }
+    },{
+        "key": 6966,
+        "value": {
+            "bytes_out": 10542131,
+            "ops_out": 49430,
+            "bytes_in": 784160610,
+            "ops_in": 101016,
+            "last_ns": 4773047225157
+        }
+    },{
+        "key": 30221,
+        "value": {
+            "bytes_out": 1628,
+            "ops_out": 7,
+            "bytes_in": 868,
+            "ops_in": 4,
+            "last_ns": 4757345438177
+        }
+    },{
+        "key": 30077,
+        "value": {
+            "bytes_out": 1316,
+            "ops_out": 7,
+            "bytes_in": 436,
+            "ops_in": 4,
+            "last_ns": 4709522658742
+        }
+    },{
+        "key": 4132,
+        "value": {
+            "bytes_out": 27873,
+            "ops_out": 63,
+            "bytes_in": 31374,
+            "ops_in": 440,
+            "last_ns": 4768637989677
+        }
+    },{
+        "key": 29550,
+        "value": {
+            "bytes_out": 4548,
+            "ops_out": 14,
+            "bytes_in": 96,
+            "ops_in": 1,
+            "last_ns": 4331049431199
+        }
+    },{
+        "key": 4422,
+        "value": {
+            "bytes_out": 8955577,
+            "ops_out": 9515,
+            "bytes_in": 4845551,
+            "ops_in": 23082,
+            "last_ns": 4773047316077
+        }
+    },{
+        "key": 6062,
+        "value": {
+            "bytes_out": 100162,
+            "ops_out": 249,
+            "bytes_in": 528,
+            "ops_in": 230,
+            "last_ns": 4770968875932
+        }
+    },{
+        "key": 30125,
+        "value": {
+            "bytes_out": 1420,
+            "ops_out": 7,
+            "bytes_in": 1052,
+            "ops_in": 4,
+            "last_ns": 4730520092455
+        }
+    }
+]
+PHASE trunc
+trunc expected (1000, 1000) charge 64 not 1000
+STATS_trunc
+[{
+        "key": 0,
+        "values": [{
+                "cpu": 0,
+                "value": 0
+            },{
+                "cpu": 1,
+                "value": 0
+            }
+        ]
+    },{
+        "key": 1,
+        "values": [{
+                "cpu": 0,
+                "value": 210856
+            },{
+                "cpu": 1,
+                "value": 233380
+            }
+        ]
+    },{
+        "key": 2,
+        "values": [{
+                "cpu": 0,
+                "value": 87380
+            },{
+                "cpu": 1,
+                "value": 113117
+            }
+        ]
+    },{
+        "key": 3,
+        "values": [{
+                "cpu": 0,
+                "value": 103800
+            },{
+                "cpu": 1,
+                "value": 100154
+            }
+        ]
+    },{
+        "key": 4,
+        "values": [{
+                "cpu": 0,
+                "value": 8099
+            },{
+                "cpu": 1,
+                "value": 8290
+            }
+        ]
+    },{
+        "key": 5,
+        "values": [{
+                "cpu": 0,
+                "value": 11613
+            },{
+                "cpu": 1,
+                "value": 11875
+            }
+        ]
+    },{
+        "key": 6,
+        "values": [{
+                "cpu": 0,
+                "value": 6
+            },{
+                "cpu": 1,
+                "value": 8
+            }
+        ]
+    },{
+        "key": 7,
+        "values": [{
+                "cpu": 0,
+                "value": 6
+            },{
+                "cpu": 1,
+                "value": 8
+            }
+        ]
+    }
+]
+VOL_trunc
+[{
+        "key": 6894,
+        "value": {
+            "bytes_out": 1429092,
+            "ops_out": 7295,
+            "bytes_in": 3445626,
+            "ops_in": 7252,
+            "last_ns": 4774011226802
+        }
+    },{
+        "key": 7038,
+        "value": {
+            "bytes_out": 773559705,
+            "ops_out": 115151,
+            "bytes_in": 2158135,
+            "ops_in": 48626,
+            "last_ns": 4774135354356
+        }
+    },{
+        "key": 29813,
+        "value": {
+            "bytes_out": 1208,
+            "ops_out": 6,
+            "bytes_in": 3248,
+            "ops_in": 4,
+            "last_ns": 4350381650135
+        }
+    },{
+        "key": 29933,
+        "value": {
+            "bytes_out": 1164,
+            "ops_out": 5,
+            "bytes_in": 1040,
+            "ops_in": 5,
+            "last_ns": 4365699946203
+        }
+    },{
+        "key": 7182,
+        "value": {
+            "bytes_out": 51624,
+            "ops_out": 4497,
+            "bytes_in": 444543,
+            "ops_in": 4498,
+            "last_ns": 4773672622791
+        }
+    },{
+        "key": 6822,
+        "value": {
+            "bytes_out": 9310,
+            "ops_out": 42,
+            "bytes_in": 8143,
+            "ops_in": 28,
+            "last_ns": 4746180904704
+        }
+    },{
+        "key": 29861,
+        "value": {
+            "bytes_out": 25199,
+            "ops_out": 38,
+            "bytes_in": 20627,
+            "ops_in": 33,
+            "last_ns": 4773149090425
+        }
+    },{
+        "key": 7110,
+        "value": {
+            "bytes_out": 1240567,
+            "ops_out": 4557,
+            "bytes_in": 847648,
+            "ops_in": 4248,
+            "last_ns": 4773672751553
+        }
+    },{
+        "key": 5458,
+        "value": {
+            "bytes_out": 310435,
+            "ops_out": 8180,
+            "bytes_in": 212410,
+            "ops_in": 15281,
+            "last_ns": 4774079356608
+        }
+    },{
+        "key": 30269,
+        "value": {
+            "bytes_out": 30396,
+            "ops_out": 45,
+            "bytes_in": 300,
+            "ops_in": 3,
+            "last_ns": 4774200234947
+        }
+    },{
+        "key": 29981,
+        "value": {
+            "bytes_out": 6448,
+            "ops_out": 13,
+            "bytes_in": 448,
+            "ops_in": 5,
+            "last_ns": 4365949574082
+        }
+    },{
+        "key": 30029,
+        "value": {
+            "bytes_out": 43364,
+            "ops_out": 119,
+            "bytes_in": 360,
+            "ops_in": 4,
+            "last_ns": 4691645524480
+        }
+    },{
+        "key": 6750,
+        "value": {
+            "bytes_out": 6210,
+            "ops_out": 30,
+            "bytes_in": 6210,
+            "ops_in": 98,
+            "last_ns": 4770014704944
+        }
+    },{
+        "key": 8288,
+        "value": {
+            "bytes_out": 13847916,
+            "ops_out": 17383,
+            "bytes_in": 13847916,
+            "ops_in": 22152,
+            "last_ns": 4774259895360
+        }
+    },{
+        "key": 30173,
+        "value": {
+            "bytes_out": 1736,
+            "ops_out": 6,
+            "bytes_in": 420,
+            "ops_in": 4,
+            "last_ns": 4743128076065
+        }
+    },{
+        "key": 6966,
+        "value": {
+            "bytes_out": 10576201,
+            "ops_out": 49606,
+            "bytes_in": 784211064,
+            "ops_in": 101330,
+            "last_ns": 4774255025341
+        }
+    },{
+        "key": 30221,
+        "value": {
+            "bytes_out": 1628,
+            "ops_out": 7,
+            "bytes_in": 868,
+            "ops_in": 4,
+            "last_ns": 4757345438177
+        }
+    },{
+        "key": 30077,
+        "value": {
+            "bytes_out": 1316,
+            "ops_out": 7,
+            "bytes_in": 436,
+            "ops_in": 4,
+            "last_ns": 4709522658742
+        }
+    },{
+        "key": 4132,
+        "value": {
+            "bytes_out": 27873,
+            "ops_out": 63,
+            "bytes_in": 31374,
+            "ops_in": 440,
+            "last_ns": 4768637989677
+        }
+    },{
+        "key": 29550,
+        "value": {
+            "bytes_out": 4548,
+            "ops_out": 14,
+            "bytes_in": 96,
+            "ops_in": 1,
+            "last_ns": 4331049431199
+        }
+    },{
+        "key": 4422,
+        "value": {
+            "bytes_out": 8985948,
+            "ops_out": 9548,
+            "bytes_in": 4861968,
+            "ops_in": 23162,
+            "last_ns": 4774260175608
+        }
+    },{
+        "key": 6062,
+        "value": {
+            "bytes_out": 100162,
+            "ops_out": 249,
+            "bytes_in": 528,
+            "ops_in": 230,
+            "last_ns": 4770968875932
+        }
+    },{
+        "key": 30125,
+        "value": {
+            "bytes_out": 1420,
+            "ops_out": 7,
+            "bytes_in": 1052,
+            "ops_in": 4,
+            "last_ns": 4730520092455
+        }
+    }
+]
+PHASE peek
+peek expected (300, 300) then peek again; charge 600 total
+peek bytes 300
+read bytes 300
+STATS_peek
+[{
+        "key": 0,
+        "values": [{
+                "cpu": 0,
+                "value": 0
+            },{
+                "cpu": 1,
+                "value": 0
+            }
+        ]
+    },{
+        "key": 1,
+        "values": [{
+                "cpu": 0,
+                "value": 211449
+            },{
+                "cpu": 1,
+                "value": 233944
+            }
+        ]
+    },{
+        "key": 2,
+        "values": [{
+                "cpu": 0,
+                "value": 87575
+            },{
+                "cpu": 1,
+                "value": 113282
+            }
+        ]
+    },{
+        "key": 3,
+        "values": [{
+                "cpu": 0,
+                "value": 104165
+            },{
+                "cpu": 1,
+                "value": 100435
+            }
+        ]
+    },{
+        "key": 4,
+        "values": [{
+                "cpu": 0,
+                "value": 8114
+            },{
+                "cpu": 1,
+                "value": 8337
+            }
+        ]
+    },{
+        "key": 5,
+        "values": [{
+                "cpu": 0,
+                "value": 11631
+            },{
+                "cpu": 1,
+                "value": 11946
+            }
+        ]
+    },{
+        "key": 6,
+        "values": [{
+                "cpu": 0,
+                "value": 6
+            },{
+                "cpu": 1,
+                "value": 8
+            }
+        ]
+    },{
+        "key": 7,
+        "values": [{
+                "cpu": 0,
+                "value": 6
+            },{
+                "cpu": 1,
+                "value": 8
+            }
+        ]
+    }
+]
+VOL_peek
+[{
+        "key": 6894,
+        "value": {
+            "bytes_out": 1434246,
+            "ops_out": 7318,
+            "bytes_in": 3455770,
+            "ops_in": 7274,
+            "last_ns": 4775358780072
+        }
+    },{
+        "key": 7038,
+        "value": {
+            "bytes_out": 773573969,
+            "ops_out": 115226,
+            "bytes_in": 2165545,
+            "ops_in": 48800,
+            "last_ns": 4775558569036
+        }
+    },{
+        "key": 29813,
+        "value": {
+            "bytes_out": 1208,
+            "ops_out": 6,
+            "bytes_in": 3248,
+            "ops_in": 4,
+            "last_ns": 4350381650135
+        }
+    },{
+        "key": 29933,
+        "value": {
+            "bytes_out": 1164,
+            "ops_out": 5,
+            "bytes_in": 1040,
+            "ops_in": 5,
+            "last_ns": 4365699946203
+        }
+    },{
+        "key": 7182,
+        "value": {
+            "bytes_out": 51745,
+            "ops_out": 4508,
+            "bytes_in": 445633,
+            "ops_in": 4509,
+            "last_ns": 4775366944720
+        }
+    },{
+        "key": 6822,
+        "value": {
+            "bytes_out": 9310,
+            "ops_out": 42,
+            "bytes_in": 8143,
+            "ops_in": 28,
+            "last_ns": 4746180904704
+        }
+    },{
+        "key": 29861,
+        "value": {
+            "bytes_out": 25799,
+            "ops_out": 40,
+            "bytes_in": 21527,
+            "ops_in": 36,
+            "last_ns": 4774417710636
+        }
+    },{
+        "key": 7110,
+        "value": {
+            "bytes_out": 1241657,
+            "ops_out": 4568,
+            "bytes_in": 847769,
+            "ops_in": 4259,
+            "last_ns": 4775366989915
+        }
+    },{
+        "key": 5458,
+        "value": {
+            "bytes_out": 311575,
+            "ops_out": 8210,
+            "bytes_in": 213190,
+            "ops_in": 15337,
+            "last_ns": 4775470647712
+        }
+    },{
+        "key": 30269,
+        "value": {
+            "bytes_out": 38516,
+            "ops_out": 73,
+            "bytes_in": 300,
+            "ops_in": 3,
+            "last_ns": 4775560894580
+        }
+    },{
+        "key": 29981,
+        "value": {
+            "bytes_out": 6448,
+            "ops_out": 13,
+            "bytes_in": 448,
+            "ops_in": 5,
+            "last_ns": 4365949574082
+        }
+    },{
+        "key": 30029,
+        "value": {
+            "bytes_out": 43364,
+            "ops_out": 119,
+            "bytes_in": 360,
+            "ops_in": 4,
+            "last_ns": 4691645524480
+        }
+    },{
+        "key": 6750,
+        "value": {
+            "bytes_out": 6210,
+            "ops_out": 30,
+            "bytes_in": 6210,
+            "ops_in": 98,
+            "last_ns": 4770014704944
+        }
+    },{
+        "key": 8288,
+        "value": {
+            "bytes_out": 13888554,
+            "ops_out": 17434,
+            "bytes_in": 13888554,
+            "ops_in": 22221,
+            "last_ns": 4775316975876
+        }
+    },{
+        "key": 30173,
+        "value": {
+            "bytes_out": 1736,
+            "ops_out": 6,
+            "bytes_in": 420,
+            "ops_in": 4,
+            "last_ns": 4743128076065
+        }
+    },{
+        "key": 6966,
+        "value": {
+            "bytes_out": 10608784,
+            "ops_out": 49776,
+            "bytes_in": 784258062,
+            "ops_in": 101627,
+            "last_ns": 4775558675761
+        }
+    },{
+        "key": 30221,
+        "value": {
+            "bytes_out": 1628,
+            "ops_out": 7,
+            "bytes_in": 868,
+            "ops_in": 4,
+            "last_ns": 4757345438177
+        }
+    },{
+        "key": 30077,
+        "value": {
+            "bytes_out": 1316,
+            "ops_out": 7,
+            "bytes_in": 436,
+            "ops_in": 4,
+            "last_ns": 4709522658742
+        }
+    },{
+        "key": 4132,
+        "value": {
+            "bytes_out": 27873,
+            "ops_out": 63,
+            "bytes_in": 31374,
+            "ops_in": 440,
+            "last_ns": 4768637989677
+        }
+    },{
+        "key": 29550,
+        "value": {
+            "bytes_out": 4548,
+            "ops_out": 14,
+            "bytes_in": 96,
+            "ops_in": 1,
+            "last_ns": 4331049431199
+        }
+    },{
+        "key": 4422,
+        "value": {
+            "bytes_out": 9012337,
+            "ops_out": 9578,
+            "bytes_in": 4876217,
+            "ops_in": 23229,
+            "last_ns": 4775504240333
+        }
+    },{
+        "key": 6062,
+        "value": {
+            "bytes_out": 100162,
+            "ops_out": 249,
+            "bytes_in": 528,
+            "ops_in": 230,
+            "last_ns": 4770968875932
+        }
+    },{
+        "key": 30125,
+        "value": {
+            "bytes_out": 1420,
+            "ops_out": 7,
+            "bytes_in": 1052,
+            "ops_in": 4,
+            "last_ns": 4730520092455
+        }
+    }
+]
+PHASE zero
+zero expected (0, 0) zero-byte ops
+STATS_zero
+[{
+        "key": 0,
+        "values": [{
+                "cpu": 0,
+                "value": 0
+            },{
+                "cpu": 1,
+                "value": 0
+            }
+        ]
+    },{
+        "key": 1,
+        "values": [{
+                "cpu": 0,
+                "value": 211994
+            },{
+                "cpu": 1,
+                "value": 234147
+            }
+        ]
+    },{
+        "key": 2,
+        "values": [{
+                "cpu": 0,
+                "value": 87768
+            },{
+                "cpu": 1,
+                "value": 113357
+            }
+        ]
+    },{
+        "key": 3,
+        "values": [{
+                "cpu": 0,
+                "value": 104473
+            },{
+                "cpu": 1,
+                "value": 100556
+            }
+        ]
+    },{
+        "key": 4,
+        "values": [{
+                "cpu": 0,
+                "value": 8132
+            },{
+                "cpu": 1,
+                "value": 8340
+            }
+        ]
+    },{
+        "key": 5,
+        "values": [{
+                "cpu": 0,
+                "value": 11657
+            },{
+                "cpu": 1,
+                "value": 11950
+            }
+        ]
+    },{
+        "key": 6,
+        "values": [{
+                "cpu": 0,
+                "value": 6
+            },{
+                "cpu": 1,
+                "value": 8
+            }
+        ]
+    },{
+        "key": 7,
+        "values": [{
+                "cpu": 0,
+                "value": 6
+            },{
+                "cpu": 1,
+                "value": 8
+            }
+        ]
+    }
+]
+VOL_zero
+[{
+        "key": 6894,
+        "value": {
+            "bytes_out": 1437956,
+            "ops_out": 7334,
+            "bytes_in": 3462796,
+            "ops_in": 7289,
+            "last_ns": 4776804243216
+        }
+    },{
+        "key": 7038,
+        "value": {
+            "bytes_out": 773579599,
+            "ops_out": 115255,
+            "bytes_in": 2168316,
+            "ops_in": 48873,
+            "last_ns": 4776752540108
+        }
+    },{
+        "key": 29813,
+        "value": {
+            "bytes_out": 1208,
+            "ops_out": 6,
+            "bytes_in": 3248,
+            "ops_in": 4,
+            "last_ns": 4350381650135
+        }
+    },{
+        "key": 29933,
+        "value": {
+            "bytes_out": 1164,
+            "ops_out": 5,
+            "bytes_in": 1040,
+            "ops_in": 5,
+            "last_ns": 4365699946203
+        }
+    },{
+        "key": 7182,
+        "value": {
+            "bytes_out": 52065,
+            "ops_out": 4535,
+            "bytes_in": 448244,
+            "ops_in": 4537,
+            "last_ns": 4776699336190
+        }
+    },{
+        "key": 6822,
+        "value": {
+            "bytes_out": 9310,
+            "ops_out": 42,
+            "bytes_in": 8143,
+            "ops_in": 28,
+            "last_ns": 4746180904704
+        }
+    },{
+        "key": 29861,
+        "value": {
+            "bytes_out": 25799,
+            "ops_out": 41,
+            "bytes_in": 21527,
+            "ops_in": 37,
+            "last_ns": 4775697649986
+        }
+    },{
+        "key": 7110,
+        "value": {
+            "bytes_out": 1244268,
+            "ops_out": 4596,
+            "bytes_in": 848089,
+            "ops_in": 4286,
+            "last_ns": 4776699356464
+        }
+    },{
+        "key": 5458,
+        "value": {
+            "bytes_out": 312183,
+            "ops_out": 8226,
+            "bytes_in": 213606,
+            "ops_in": 15369,
+            "last_ns": 4776810806843
+        }
+    },{
+        "key": 30269,
+        "value": {
+            "bytes_out": 44860,
+            "ops_out": 79,
+            "bytes_in": 300,
+            "ops_in": 3,
+            "last_ns": 4776772409980
+        }
+    },{
+        "key": 29981,
+        "value": {
+            "bytes_out": 6448,
+            "ops_out": 13,
+            "bytes_in": 448,
+            "ops_in": 5,
+            "last_ns": 4365949574082
+        }
+    },{
+        "key": 30029,
+        "value": {
+            "bytes_out": 43364,
+            "ops_out": 119,
+            "bytes_in": 360,
+            "ops_in": 4,
+            "last_ns": 4691645524480
+        }
+    },{
+        "key": 6750,
+        "value": {
+            "bytes_out": 6210,
+            "ops_out": 30,
+            "bytes_in": 6210,
+            "ops_in": 98,
+            "last_ns": 4770014704944
+        }
+    },{
+        "key": 8288,
+        "value": {
+            "bytes_out": 13923348,
+            "ops_out": 17475,
+            "bytes_in": 13923348,
+            "ops_in": 22274,
+            "last_ns": 4776688158079
+        }
+    },{
+        "key": 30173,
+        "value": {
+            "bytes_out": 1736,
+            "ops_out": 6,
+            "bytes_in": 420,
+            "ops_in": 4,
+            "last_ns": 4743128076065
+        }
+    },{
+        "key": 6966,
+        "value": {
+            "bytes_out": 10631213,
+            "ops_out": 49870,
+            "bytes_in": 784290444,
+            "ops_in": 101823,
+            "last_ns": 4776810846598
+        }
+    },{
+        "key": 30221,
+        "value": {
+            "bytes_out": 1628,
+            "ops_out": 7,
+            "bytes_in": 868,
+            "ops_in": 4,
+            "last_ns": 4757345438177
+        }
+    },{
+        "key": 30077,
+        "value": {
+            "bytes_out": 1316,
+            "ops_out": 7,
+            "bytes_in": 436,
+            "ops_in": 4,
+            "last_ns": 4709522658742
+        }
+    },{
+        "key": 4132,
+        "value": {
+            "bytes_out": 27873,
+            "ops_out": 63,
+            "bytes_in": 31374,
+            "ops_in": 440,
+            "last_ns": 4768637989677
+        }
+    },{
+        "key": 29550,
+        "value": {
+            "bytes_out": 4548,
+            "ops_out": 14,
+            "bytes_in": 96,
+            "ops_in": 1,
+            "last_ns": 4331049431199
+        }
+    },{
+        "key": 4422,
+        "value": {
+            "bytes_out": 9034915,
+            "ops_out": 9602,
+            "bytes_in": 4888433,
+            "ops_in": 23281,
+            "last_ns": 4776685801316
+        }
+    },{
+        "key": 6062,
+        "value": {
+            "bytes_out": 100162,
+            "ops_out": 249,
+            "bytes_in": 528,
+            "ops_in": 230,
+            "last_ns": 4770968875932
+        }
+    },{
+        "key": 30125,
+        "value": {
+            "bytes_out": 1420,
+            "ops_out": 7,
+            "bytes_in": 1052,
+            "ops_in": 4,
+            "last_ns": 4730520092455
+        }
+    }
+]
+PHASE tcp
+STATS_tcp
+[{
+        "key": 0,
+        "values": [{
+                "cpu": 0,
+                "value": 0
+            },{
+                "cpu": 1,
+                "value": 0
+            }
+        ]
+    },{
+        "key": 1,
+        "values": [{
+                "cpu": 0,
+                "value": 212253
+            },{
+                "cpu": 1,
+                "value": 234649
+            }
+        ]
+    },{
+        "key": 2,
+        "values": [{
+                "cpu": 0,
+                "value": 87868
+            },{
+                "cpu": 1,
+                "value": 113501
+            }
+        ]
+    },{
+        "key": 3,
+        "values": [{
+                "cpu": 0,
+                "value": 104620
+            },{
+                "cpu": 1,
+                "value": 100824
+            }
+        ]
+    },{
+        "key": 4,
+        "values": [{
+                "cpu": 0,
+                "value": 8138
+            },{
+                "cpu": 1,
+                "value": 8374
+            }
+        ]
+    },{
+        "key": 5,
+        "values": [{
+                "cpu": 0,
+                "value": 11663
+            },{
+                "cpu": 1,
+                "value": 12006
+            }
+        ]
+    },{
+        "key": 6,
+        "values": [{
+                "cpu": 0,
+                "value": 6
+            },{
+                "cpu": 1,
+                "value": 8
+            }
+        ]
+    },{
+        "key": 7,
+        "values": [{
+                "cpu": 0,
+                "value": 6
+            },{
+                "cpu": 1,
+                "value": 8
+            }
+        ]
+    }
+]
+VOL_tcp
+[{
+        "key": 6894,
+        "value": {
+            "bytes_out": 1440817,
+            "ops_out": 7346,
+            "bytes_in": 3468284,
+            "ops_in": 7304,
+            "last_ns": 4778091599311
+        }
+    },{
+        "key": 7038,
+        "value": {
+            "bytes_out": 773589519,
+            "ops_out": 115307,
+            "bytes_in": 2173394,
+            "ops_in": 48995,
+            "last_ns": 4778238628827
+        }
+    },{
+        "key": 29813,
+        "value": {
+            "bytes_out": 1208,
+            "ops_out": 6,
+            "bytes_in": 3248,
+            "ops_in": 4,
+            "last_ns": 4350381650135
+        }
+    },{
+        "key": 29933,
+        "value": {
+            "bytes_out": 1164,
+            "ops_out": 5,
+            "bytes_in": 1040,
+            "ops_in": 5,
+            "last_ns": 4365699946203
+        }
+    },{
+        "key": 7182,
+        "value": {
+            "bytes_out": 52186,
+            "ops_out": 4546,
+            "bytes_in": 449228,
+            "ops_in": 4547,
+            "last_ns": 4777701171179
+        }
+    },{
+        "key": 6822,
+        "value": {
+            "bytes_out": 9975,
+            "ops_out": 45,
+            "bytes_in": 8419,
+            "ops_in": 30,
+            "last_ns": 4777316585643
+        }
+    },{
+        "key": 29861,
+        "value": {
+            "bytes_out": 26798,
+            "ops_out": 42,
+            "bytes_in": 22526,
+            "ops_in": 38,
+            "last_ns": 4777172352259
+        }
+    },{
+        "key": 7110,
+        "value": {
+            "bytes_out": 1245252,
+            "ops_out": 4606,
+            "bytes_in": 848210,
+            "ops_in": 4297,
+            "last_ns": 4777701189640
+        }
+    },{
+        "key": 5458,
+        "value": {
+            "bytes_out": 312715,
+            "ops_out": 8240,
+            "bytes_in": 213970,
+            "ops_in": 15398,
+            "last_ns": 4778177025085
+        }
+    },{
+        "key": 30269,
+        "value": {
+            "bytes_out": 56668,
+            "ops_out": 169,
+            "bytes_in": 300,
+            "ops_in": 3,
+            "last_ns": 4778305152538
+        }
+    },{
+        "key": 29981,
+        "value": {
+            "bytes_out": 6448,
+            "ops_out": 13,
+            "bytes_in": 448,
+            "ops_in": 5,
+            "last_ns": 4365949574082
+        }
+    },{
+        "key": 30029,
+        "value": {
+            "bytes_out": 43364,
+            "ops_out": 119,
+            "bytes_in": 360,
+            "ops_in": 4,
+            "last_ns": 4691645524480
+        }
+    },{
+        "key": 6750,
+        "value": {
+            "bytes_out": 6210,
+            "ops_out": 30,
+            "bytes_in": 6210,
+            "ops_in": 98,
+            "last_ns": 4770014704944
+        }
+    },{
+        "key": 8288,
+        "value": {
+            "bytes_out": 13951553,
+            "ops_out": 17510,
+            "bytes_in": 13951553,
+            "ops_in": 22321,
+            "last_ns": 4778306516405
+        }
+    },{
+        "key": 30173,
+        "value": {
+            "bytes_out": 1736,
+            "ops_out": 6,
+            "bytes_in": 420,
+            "ops_in": 4,
+            "last_ns": 4743128076065
+        }
+    },{
+        "key": 6966,
+        "value": {
+            "bytes_out": 10651920,
+            "ops_out": 49976,
+            "bytes_in": 784322041,
+            "ops_in": 102009,
+            "last_ns": 4778295644777
+        }
+    },{
+        "key": 30221,
+        "value": {
+            "bytes_out": 1628,
+            "ops_out": 7,
+            "bytes_in": 868,
+            "ops_in": 4,
+            "last_ns": 4757345438177
+        }
+    },{
+        "key": 30077,
+        "value": {
+            "bytes_out": 1316,
+            "ops_out": 7,
+            "bytes_in": 436,
+            "ops_in": 4,
+            "last_ns": 4709522658742
+        }
+    },{
+        "key": 4132,
+        "value": {
+            "bytes_out": 27873,
+            "ops_out": 63,
+            "bytes_in": 31374,
+            "ops_in": 440,
+            "last_ns": 4768637989677
+        }
+    },{
+        "key": 29550,
+        "value": {
+            "bytes_out": 4548,
+            "ops_out": 14,
+            "bytes_in": 96,
+            "ops_in": 1,
+            "last_ns": 4331049431199
+        }
+    },{
+        "key": 4422,
+        "value": {
+            "bytes_out": 9053487,
+            "ops_out": 9622,
+            "bytes_in": 4898210,
+            "ops_in": 23329,
+            "last_ns": 4778307438703
+        }
+    },{
+        "key": 6062,
+        "value": {
+            "bytes_out": 100162,
+            "ops_out": 249,
+            "bytes_in": 528,
+            "ops_in": 230,
+            "last_ns": 4770968875932
+        }
+    },{
+        "key": 30125,
+        "value": {
+            "bytes_out": 1420,
+            "ops_out": 7,
+            "bytes_in": 1052,
+            "ops_in": 4,
+            "last_ns": 4730520092455
+        }
+    }
+]
+PHASE concurrent
+concurrent expected (8000, 8000)
+STATS_concurrent
+[{
+        "key": 0,
+        "values": [{
+                "cpu": 0,
+                "value": 0
+            },{
+                "cpu": 1,
+                "value": 0
+            }
+        ]
+    },{
+        "key": 1,
+        "values": [{
+                "cpu": 0,
+                "value": 212588
+            },{
+                "cpu": 1,
+                "value": 235043
+            }
+        ]
+    },{
+        "key": 2,
+        "values": [{
+                "cpu": 0,
+                "value": 88038
+            },{
+                "cpu": 1,
+                "value": 113608
+            }
+        ]
+    },{
+        "key": 3,
+        "values": [{
+                "cpu": 0,
+                "value": 104718
+            },{
+                "cpu": 1,
+                "value": 101044
+            }
+        ]
+    },{
+        "key": 4,
+        "values": [{
+                "cpu": 0,
+                "value": 8171
+            },{
+                "cpu": 1,
+                "value": 8401
+            }
+        ]
+    },{
+        "key": 5,
+        "values": [{
+                "cpu": 0,
+                "value": 11697
+            },{
+                "cpu": 1,
+                "value": 12046
+            }
+        ]
+    },{
+        "key": 6,
+        "values": [{
+                "cpu": 0,
+                "value": 6
+            },{
+                "cpu": 1,
+                "value": 8
+            }
+        ]
+    },{
+        "key": 7,
+        "values": [{
+                "cpu": 0,
+                "value": 6
+            },{
+                "cpu": 1,
+                "value": 8
+            }
+        ]
+    }
+]
+VOL_concurrent
+[{
+        "key": 6894,
+        "value": {
+            "bytes_out": 1443069,
+            "ops_out": 7355,
+            "bytes_in": 3472178,
+            "ops_in": 7312,
+            "last_ns": 4779128588300
+        }
+    },{
+        "key": 7038,
+        "value": {
+            "bytes_out": 773594475,
+            "ops_out": 115333,
+            "bytes_in": 2175933,
+            "ops_in": 49056,
+            "last_ns": 4779253533908
+        }
+    },{
+        "key": 29813,
+        "value": {
+            "bytes_out": 1208,
+            "ops_out": 6,
+            "bytes_in": 3248,
+            "ops_in": 4,
+            "last_ns": 4350381650135
+        }
+    },{
+        "key": 29933,
+        "value": {
+            "bytes_out": 1164,
+            "ops_out": 5,
+            "bytes_in": 1040,
+            "ops_in": 5,
+            "last_ns": 4365699946203
+        }
+    },{
+        "key": 7182,
+        "value": {
+            "bytes_out": 52310,
+            "ops_out": 4558,
+            "bytes_in": 450318,
+            "ops_in": 4558,
+            "last_ns": 4779460797935
+        }
+    },{
+        "key": 6822,
+        "value": {
+            "bytes_out": 9975,
+            "ops_out": 45,
+            "bytes_in": 8419,
+            "ops_in": 30,
+            "last_ns": 4777316585643
+        }
+    },{
+        "key": 29861,
+        "value": {
+            "bytes_out": 34798,
+            "ops_out": 82,
+            "bytes_in": 30526,
+            "ops_in": 78,
+            "last_ns": 4778472456184
+        }
+    },{
+        "key": 7110,
+        "value": {
+            "bytes_out": 1246342,
+            "ops_out": 4617,
+            "bytes_in": 848334,
+            "ops_in": 4309,
+            "last_ns": 4779461122954
+        }
+    },{
+        "key": 5458,
+        "value": {
+            "bytes_out": 313095,
+            "ops_out": 8250,
+            "bytes_in": 214230,
+            "ops_in": 15422,
+            "last_ns": 4779205482125
+        }
+    },{
+        "key": 30269,
+        "value": {
+            "bytes_out": 62428,
+            "ops_out": 199,
+            "bytes_in": 300,
+            "ops_in": 3,
+            "last_ns": 4779548537076
+        }
+    },{
+        "key": 29981,
+        "value": {
+            "bytes_out": 6448,
+            "ops_out": 13,
+            "bytes_in": 448,
+            "ops_in": 5,
+            "last_ns": 4365949574082
+        }
+    },{
+        "key": 30029,
+        "value": {
+            "bytes_out": 43364,
+            "ops_out": 119,
+            "bytes_in": 360,
+            "ops_in": 4,
+            "last_ns": 4691645524480
+        }
+    },{
+        "key": 6750,
+        "value": {
+            "bytes_out": 6210,
+            "ops_out": 30,
+            "bytes_in": 6210,
+            "ops_in": 98,
+            "last_ns": 4770014704944
+        }
+    },{
+        "key": 8288,
+        "value": {
+            "bytes_out": 13975539,
+            "ops_out": 17540,
+            "bytes_in": 13975539,
+            "ops_in": 22357,
+            "last_ns": 4779413624663
+        }
+    },{
+        "key": 30173,
+        "value": {
+            "bytes_out": 1736,
+            "ops_out": 6,
+            "bytes_in": 420,
+            "ops_in": 4,
+            "last_ns": 4743128076065
+        }
+    },{
+        "key": 6966,
+        "value": {
+            "bytes_out": 10667160,
+            "ops_out": 50043,
+            "bytes_in": 784344996,
+            "ops_in": 102150,
+            "last_ns": 4779457061790
+        }
+    },{
+        "key": 30221,
+        "value": {
+            "bytes_out": 1628,
+            "ops_out": 7,
+            "bytes_in": 868,
+            "ops_in": 4,
+            "last_ns": 4757345438177
+        }
+    },{
+        "key": 30077,
+        "value": {
+            "bytes_out": 1316,
+            "ops_out": 7,
+            "bytes_in": 436,
+            "ops_in": 4,
+            "last_ns": 4709522658742
+        }
+    },{
+        "key": 4132,
+        "value": {
+            "bytes_out": 27873,
+            "ops_out": 63,
+            "bytes_in": 31374,
+            "ops_in": 440,
+            "last_ns": 4768637989677
+        }
+    },{
+        "key": 29550,
+        "value": {
+            "bytes_out": 4548,
+            "ops_out": 14,
+            "bytes_in": 96,
+            "ops_in": 1,
+            "last_ns": 4331049431199
+        }
+    },{
+        "key": 4422,
+        "value": {
+            "bytes_out": 9068782,
+            "ops_out": 9638,
+            "bytes_in": 4906757,
+            "ops_in": 23369,
+            "last_ns": 4779413677319
+        }
+    },{
+        "key": 6062,
+        "value": {
+            "bytes_out": 100162,
+            "ops_out": 249,
+            "bytes_in": 528,
+            "ops_in": 230,
+            "last_ns": 4770968875932
+        }
+    },{
+        "key": 30125,
+        "value": {
+            "bytes_out": 1420,
+            "ops_out": 7,
+            "bytes_in": 1052,
+            "ops_in": 4,
+            "last_ns": 4730520092455
+        }
+    }
+]

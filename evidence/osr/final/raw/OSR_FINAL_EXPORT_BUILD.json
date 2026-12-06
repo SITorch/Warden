@@ -1,0 +1,13 @@
+{
+  "candidate_root": "/tmp/opencode/osr/osr-final03.m9l70G/candidate/WARDEN",
+  "file_count": 119,
+  "candidate_bytes": 7766000,
+  "allow_list_entries": 119,
+  "xattrs_removed": 0,
+  "redactions": {
+    "home_path": 4,
+    "parent_area": 21
+  },
+  "symlinks": [],
+  "forbidden_files": []
+}

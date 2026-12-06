@@ -1,0 +1,16 @@
+generated=2026-11-25T16:34:22Z
+head=e4d5f7adea0f957d37c70dbc162782583a0ce01c
+branch=main
+status_count=93
+warden_status_count=30
+warden_zip=ABSENT
+warden2_zip=ABSENT
+bpf_canonical_sha256=2461fbcded10b6caacef31d587df007e3ed935740327c47196a50fd7eaae5b3a
+lock_canonical_sha256=509d60d0d324a152ea174ed68da2bf79dca2dd8716266bc46d8d692946f51a8f
+rustc=rustc 1.95.0 (59807616e 2026-04-14)
+cargo=cargo 1.95.0 (f2d3ce0bd 2026-03-21)
+bpftool=bpftool v7.7.0
+clang=Ubuntu clang version 21.1.8 (6ubuntu1)
+gitleaks=8.30.1
+cargo_audit=cargo-audit 0.23.0
+git_diff_check_exit=0

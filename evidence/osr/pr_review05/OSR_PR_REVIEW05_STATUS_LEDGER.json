@@ -1,0 +1,283 @@
+{
+  "mission_id": "WARDEN-OSR-PR-REVIEW-05",
+  "review_date": "2026-11-25",
+  "review_mode": "READ_ONLY_REMOTE_REVIEW_PLUS_LOCAL_REPRODUCTION",
+  "repository": {
+    "full_name": "SITorch/Warden",
+    "visibility": "PRIVATE",
+    "default_branch": "main",
+    "main_sha": "895a91d0fb9c032e13cd7b1f79fbc8508a3f6f98",
+    "head_branch": "fix/osr-hotfix-04",
+    "head_sha": "b7485e3e6271c83aebb59a5fcb59dd59cc397fd3",
+    "tag_count": 0
+  },
+  "pull_request": {
+    "number": 9,
+    "state": "open",
+    "draft": false,
+    "merged": false,
+    "mergeable": true,
+    "rebaseable": true,
+    "mergeable_state": "clean",
+    "base_ref": "main",
+    "base_sha": "895a91d0fb9c032e13cd7b1f79fbc8508a3f6f98",
+    "head_ref": "fix/osr-hotfix-04",
+    "head_sha": "b7485e3e6271c83aebb59a5fcb59dd59cc397fd3",
+    "commits": 2,
+    "changed_files": 3,
+    "additions": 70,
+    "deletions": 6,
+    "reviews": 0,
+    "comments": 0,
+    "merge_conflicts": "NONE"
+  },
+  "compare": {
+    "status": "ahead",
+    "ahead_by": 2,
+    "behind_by": 0,
+    "total_commits": 2,
+    "merge_base_sha": "895a91d0fb9c032e13cd7b1f79fbc8508a3f6f98"
+  },
+  "diff_review": {
+    "status": "PASS",
+    "diff_check_exit": 0,
+    "unexpected_files": 0,
+    "private_evidence_in_pr": 0,
+    "secret_patterns_in_diff": 0,
+    "secret_patterns_in_tree": 0,
+    "changed_files": [
+      {
+        "status": "modified",
+        "filename": ".github/workflows/ci.yml",
+        "additions": 5,
+        "deletions": 2
+      },
+      {
+        "status": "modified",
+        "filename": "Cargo.toml",
+        "additions": 1,
+        "deletions": 1
+      },
+      {
+        "status": "modified",
+        "filename": "src/btf_compat.rs",
+        "additions": 64,
+        "deletions": 3
+      }
+    ],
+    "unchanged_artifacts": [
+      "LICENSE",
+      "deny.toml",
+      "Cargo.lock",
+      "docs/release/warden_alpha1.spdx.json",
+      "bpf/warden.bpf.c",
+      "bpf/warden.h",
+      "bpf/warden.bpf.o"
+    ]
+  },
+  "clippy_review": {
+    "status": "PASS",
+    "replacement": "slice::as_chunks::<8>()",
+    "lint_suppression_added": false,
+    "remainder_semantics_preserved": true,
+    "truncation_error_preserved": true,
+    "new_tests": 2,
+    "declared_msrv": null,
+    "toolchain_verified": "rustc 1.100.0 (0ef1bc386 2026-11-09)"
+  },
+  "license_review": {
+    "status": "PASS",
+    "cargo_metadata": "GPL-2.0-only",
+    "cargo_deny": "PASS",
+    "license_scope_broadened": false,
+    "github_detected_license_spdx_id": "GPL-2.0",
+    "bpf_spdx_headers": "GPL-2.0",
+    "stale_documentation_sentence": "THIRD_PARTY_NOTICES.md still says Cargo.toml declares GPL-2.0; non-blocking follow-up",
+    "binary_distribution": "LEGAL_REVIEW_REQUIRED"
+  },
+  "workflow_security_review": {
+    "status": "PASS",
+    "triggers": [
+      "push branches: [main]",
+      "pull_request",
+      "workflow_dispatch"
+    ],
+    "workflow_permissions": "contents: read",
+    "secret_scan_permissions": "contents: read; pull-requests: read",
+    "write_all": false,
+    "pull_request_target": false,
+    "third_party_actions_full_sha_pins": true,
+    "privileged_exit_77_status": "SKIP / NOT_RUN",
+    "privileged_stage_reported_as_pass": false,
+    "secrets_printed": false
+  },
+  "hosted_ci": {
+    "run_id": 45677956220,
+    "workflow": "warden-ci",
+    "event": "pull_request",
+    "head_sha": "b7485e3e6271c83aebb59a5fcb59dd59cc397fd3",
+    "conclusion": "success",
+    "status": "PASS",
+    "runner_os": "Ubuntu",
+    "runner_image": "ubuntu26/20261116.202",
+    "rustc": "1.100.0 (0ef1bc386 2026-11-09)",
+    "cargo_audit": "0.23.0",
+    "cargo_deny": "0.22.1",
+    "gitleaks": "8.24.3",
+    "jobs": [
+      {
+        "id": 139430467918,
+        "name": "Dependency audit and license policy",
+        "conclusion": "success"
+      },
+      {
+        "id": 139430468346,
+        "name": "Documentation link check",
+        "conclusion": "success"
+      },
+      {
+        "id": 139430468586,
+        "name": "Secret scanning",
+        "conclusion": "success"
+      },
+      {
+        "id": 139430468684,
+        "name": "Format, build, test, config and BPF integrity",
+        "conclusion": "success"
+      }
+    ],
+    "test_totals": {
+      "passed": 723,
+      "failed": 0,
+      "ignored": 2
+    },
+    "bpf_integrity_extra_tests": {
+      "passed": 5,
+      "failed": 0,
+      "ignored": 0
+    },
+    "error_lines_in_logs": 0,
+    "commit_statuses": []
+  },
+  "required_checks": {
+    "status": "UNVERIFIED_API_403_4_CHECKS_SUCCESS",
+    "check_runs_observed_success": [
+      "Format, build, test, config and BPF integrity",
+      "Dependency audit and license policy",
+      "Secret scanning",
+      "Documentation link check"
+    ],
+    "configured_required_checks": "NOT_VERIFIABLE_VIA_API_403"
+  },
+  "secret_scan_coverage": {
+    "GITLEAKS_PUSH": "NOT_RUN",
+    "GITLEAKS_NORMAL_PR": "PASS",
+    "GITLEAKS_DEPENDABOT_PR": "NOT_RUN",
+    "full_git_history_scan": "NOT_CLAIMED",
+    "push_filter": "branches: [main]",
+    "merge_to_main_will_trigger_push_path": true
+  },
+  "branch_governance": {
+    "MAIN_BRANCH_PROTECTED": "NOT_VERIFIABLE_VIA_API_403",
+    "RULESET_STATUS": "NOT_VERIFIABLE_VIA_API_403",
+    "classic_protection_api_http": 403,
+    "rulesets_api_http": 403,
+    "branch_rules_api_http": 403,
+    "prior_report_unprotected": "PRIOR_REPORT_ONLY_NOT_REVALIDATED",
+    "governance_gap": "PROMINENT"
+  },
+  "local_reproduction": {
+    "status": "PARTIAL_PASS_ENVIRONMENT_LIMITATION",
+    "inspection_clone": "/tmp/opencode/osr/prreview05.CQiYJF/WARDEN",
+    "rustc": "rustc 1.100.0",
+    "fmt": "PASS",
+    "check": "PASS",
+    "focused_btf_compat_tests": "PASS: 6 passed / 0 failed",
+    "clippy": "PASS",
+    "full_test_suite": "ENVIRONMENT_BLOCKED_BY_DISK_QUOTA",
+    "hosted_full_suite_used_as_authoritative": true
+  },
+  "release_and_production": {
+    "PUBLIC_RELEASE": "RELEASE_BLOCKED",
+    "PUBLICATION": "NOT_PERFORMED",
+    "PRODUCTION": "NOT_QUALIFIED / BLOCKED",
+    "PVR": "BLOCKED / NOT_TESTED",
+    "security_advisories_api_http": 404,
+    "BINARY_DISTRIBUTION": "LEGAL_REVIEW_REQUIRED"
+  },
+  "decisions": {
+    "PR_REVIEW": "APPROVED_WITH_LIMITATIONS",
+    "MERGE_READINESS": "READY_AFTER_OWNER_ADMIN_ACTION",
+    "final_merge_decision_owner_only": true
+  },
+  "authorization_compliance": {
+    "REMOTE_REVIEW": "COMPLETED_READ_ONLY",
+    "PR_APPROVAL_SUBMITTED": "NO",
+    "MERGE_PERFORMED": "NO",
+    "REMOTE_WRITES": "NONE",
+    "COMMENTS_SUBMITTED": "NO",
+    "SETTINGS_CHANGED": "NO",
+    "VISIBILITY_CHANGED": "NO",
+    "SECRETS_CHANGED": "NO",
+    "TAGS_RELEASES_PACKAGES_CHANGED": "NO",
+    "CANONICAL_WORKTREE_MODIFIED": "NO",
+    "EVIDENCE_COMMITTED_TO_GITHUB": "NO"
+  },
+  "live_recheck": {
+    "recheck_timestamp": "2026-11-25T19:58:54Z",
+    "mode": "READ_ONLY_GITHUB_API_AND_GIT_LS_REMOTE",
+    "current_pr_state": "closed",
+    "pr_merged": true,
+    "pr_merged_at": "2026-11-25T19:34:09Z",
+    "pr_merged_by": "SITorch",
+    "merge_commit_sha": "23e57a2821eca4178d1457250d23493c6870cd24",
+    "merge_commit_parents": [
+      "895a91d0fb9c032e13cd7b1f79fbc8508a3f6f98",
+      "b7485e3e6271c83aebb59a5fcb59dd59cc397fd3"
+    ],
+    "current_main_sha": "23e57a2821eca4178d1457250d23493c6870cd24",
+    "current_compare": {
+      "status": "behind",
+      "ahead_by": 0,
+      "behind_by": 1,
+      "merge_base_sha": "b7485e3e6271c83aebb59a5fcb59dd59cc397fd3"
+    },
+    "post_merge_push_run": {
+      "id": 45686491894,
+      "event": "push",
+      "head_sha": "23e57a2821eca4178d1457250d23493c6870cd24",
+      "conclusion": "success",
+      "status": "PASS"
+    },
+    "post_merge_check_contexts": [
+      "Format, build, test, config and BPF integrity",
+      "Dependency audit and license policy",
+      "Secret scanning",
+      "Documentation link check",
+      "Dependabot"
+    ],
+    "GITLEAKS_PUSH": "PASS_WITH_LIMITATION_EXECUTED_0_COMMITS_SCANNED",
+    "GITLEAKS_DEPENDABOT_PR": "PASS_PR6_1_COMMIT_SCANNED",
+    "dependabot_prs_open": 8,
+    "dependabot_prs_with_latest_failed_run": 7,
+    "dependabot_pr6_success_run": 45686874392,
+    "branch_governance_still_unverifiable": true,
+    "observed_outcome": "MERGED_BY_OWNER",
+    "reviewer_remote_writes": "NONE"
+  },
+  "deliverables": [
+    "OSR_PR_REVIEW05_LIVE_RECHECK_ADDENDUM.md",
+    "OSR_PR_REVIEW05_BASELINE.md",
+    "OSR_PR_REVIEW05_DIFF_REVIEW.md",
+    "OSR_PR_REVIEW05_CLIPPY_REVIEW.md",
+    "OSR_PR_REVIEW05_LICENSE_REVIEW.md",
+    "OSR_PR_REVIEW05_WORKFLOW_SECURITY_REVIEW.md",
+    "OSR_PR_REVIEW05_HOSTED_CI_VERIFICATION.md",
+    "OSR_PR_REVIEW05_SECRET_SCAN_COVERAGE.md",
+    "OSR_PR_REVIEW05_BRANCH_PROTECTION_REVIEW.md",
+    "OSR_PR_REVIEW05_MERGE_READINESS.md",
+    "OSR_PR_REVIEW05_FINAL_REPORT.md",
+    "OSR_PR_REVIEW05_STATUS_LEDGER.json",
+    "OSR_PR_REVIEW05_EVIDENCE_INDEX.md"
+  ]
+}

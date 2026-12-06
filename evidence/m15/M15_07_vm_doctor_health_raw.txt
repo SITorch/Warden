@@ -1,0 +1,74 @@
+===VERSION===
+warden 0.1.0 — eBPF object 1243776 bytes (fnv-1a 12b9ea8166db40df)
+===DOCTOR===
+warden: resource budget: memory 768 MiB, CPU 200% of one CPU, tasks 128, open files 4096, IO weight 20. These are the hard caps declared in [resources] and enforced by the shipped systemd unit; warden --doctor reports what this host's cgroup exposes. LimitMEMLOCK remains unlimited for older kernels' BPF map charging.
+warden: inbound flows: emitted only for an accept() that returned 0; an -EAGAIN poll with nothing queued, and any datagram socket (there is no accept on one), produce no record — and a FLOW record covers the moment of acceptance only, never the close, so it cannot report a flow's duration or volume
+warden: network volume (N-05): OFF — no byte or operation totals are kept, so how much any cgroup moved is unanswerable while this is off; the events ring is the only network evidence and it is lossy (set [net_volume].enabled = true; it then samples every 60s and reports the 8 cgroup(s) per tick that move at least 65536 bytes)
+warden: doctor: host: kernel 6.12.107+deb13-amd64, page 4096 bytes.
+warden: doctor: BTF (/sys/kernel/btf/vmlinux): present. CO-RE relocations can resolve against it, which every program in the shipped object needs to LOAD.
+warden: doctor: volume fexit BTF ABI preflight: tcp_sendmsg=UNKNOWN, tcp_cleanup_rbuf=UNKNOWN, udp_sendmsg=UNKNOWN, udp_recvmsg=UNKNOWN, udpv6_sendmsg=UNKNOWN, udpv6_recvmsg=UNKNOWN. 6 of six hook(s) are not usable on this kernel: tcp_sendmsg=UNKNOWN (cannot parse /sys/kernel/btf/vmlinux: BTF magic is not 0xebf9); tcp_cleanup_rbuf=UNKNOWN (cannot parse /sys/kernel/btf/vmlinux: BTF magic is not 0xebf9); udp_sendmsg=UNKNOWN (cannot parse /sys/kernel/btf/vmlinux: BTF magic is not 0xebf9); udp_recvmsg=UNKNOWN (cannot parse /sys/kernel/btf/vmlinux: BTF magic is not 0xebf9); udpv6_sendmsg=UNKNOWN (cannot parse /sys/kernel/btf/vmlinux: BTF magic is not 0xebf9); udpv6_recvmsg=UNKNOWN (cannot parse /sys/kernel/btf/vmlinux: BTF magic is not 0xebf9). The loader skips only INCOMPATIBLE hooks and names the reason; UNKNOWN means the BTF could not be read.
+warden: doctor: perf gate: kernel.perf_event_paranoid=3, this process holds CAP_SYS_ADMIN=no (measured for the user running --doctor). REFUSED: above 1, the kernel gates perf_event_open() for tracepoints and kprobes on CAP_SYS_ADMIN specifically — CAP_BPF and CAP_PERFMON do not satisfy it — so the exec tracepoint and every security_* kprobe fail with EACCES and Warden attaches nothing. Grant CAP_SYS_ADMIN in the unit's AmbientCapabilities, or set the knob to 1 host-wide (weaker: it opens kernel tracing to every unprivileged process). Loaded::attach refuses the start up front with this same sentence.
+warden: doctor: kill delivery: signal-0 to self=permitted, to pid 1=DENIED. NO DELIVERY TO PROCESSES WE DO NOT OWN: self is permitted and pid 1 is denied (EPERM with errno 1), which is the kernel's ownership check, not a filter. This process could not signal an offender outside its own uid — an unprivileged agent would log a kill it never sent. CAP_KILL (or root) is what changes this answer; whether it is permitted for the daemon is decided by the unit, not by this run. The measurement is of the process running --doctor, not of the daemon: read the unit's User= and AmbientCapabilities before treating any of this as a verdict on the service. Pid 1 is used only as the other-owner control — Warden refuses to signal init on its own, so nothing here proposes killing it.
+warden: doctor: cgroup v2 (/sys/fs/cgroup/cgroup.controllers): present. The volume counters are keyed on a cgroup id, so the totals have a key to sit under on this host.
+warden: doctor: resource cgroup (/proc/self/cgroup → /sys/fs/cgroup/user.slice/user-1000.slice/session-69.scope): memory.max=present (unlimited at this level), pids.max=present (unlimited at this level), cpu.max=present (unlimited at this level). Only memory.max, pids.max and cpu.max are read here; open files and IO weight are declared in the shipped [resources] budget and systemd unit but are NOT measured by --doctor. These are the kernel's values for the process running --doctor, not a measurement of the warden service unless this command was run inside that service's cgroup; a drop-in or an unmounted controller can make the daemon's limits differ from these and from the shipped unit.
+warden: doctor: the 6 volume fexit targets this build attaches: tcp_sendmsg=present, tcp_cleanup_rbuf=present, udp_sendmsg=present, udp_recvmsg=present, udpv6_sendmsg=present, udpv6_recvmsg=present. Source: /proc/kallsyms, which lists names but not whether ftrace can take a probe on them — an ABSENT here is worth re-running as root against available_filter_functions. present here means attachable on this kernel — it does NOT mean counted: only a bump in the right map row is a measurement.
+warden: doctor: what this did NOT do: it loaded nothing, attached nothing, opened no map and started nothing. Three levels decide whether a sensor exists — clang accepts the C, the verifier accepts the bytecode and its BTF relocations, and attach plus a bump in the right row — and only the last is a measurement. The live record for the deployment kernel is §22/§23 of scripts/LIVE_VALIDATION.md; the policy lines above came from the config file and these came from the kernel, and neither is a statement about a Warden that is currently running.
+===HEALTH===
+warden: health: build: VERIFIED — warden 0.1.0, eBPF object 1243776 bytes (fnv-1a 12b9ea8166db40df), this command runs from "/home/debian/m15/target/release/warden". VERIFIED of the binary printing this line only: it names the object COMPILED INTO IT, not the one a running agent loaded — that claim is `cannot see/attached programs` below.
+warden: health: config/parse: VERIFIED — THIS process re-read "/home/debian/m15/vol.toml" and it parses with this binary: mode=Observe, [bridge]=false, [heartbeat]=false, no unread keys. A statement about the file and about this build's parser — NOT about the policy the agent holds in memory, which is `cannot see/the policy in the agent's memory`.
+warden: health: cannot see/attached programs: UNVERIFIED — Which of the sensor programs and the six `lsm/*` enforcing programs are attached, and whether BPF-LSM took at all. `--doctor` says which functions THIS kernel has; only a `bpf()` syscall (`BPF_PROG_GET_NEXT_ID` / `BPF_OBJ_GET_INFO_BY_FD`) says what this agent attached, and that needs CAP_BPF — exactly the privilege this command is built not to take. So a running agent's attach set is UNVERIFIED from here, always: a line that read "sensors up" would be a fabrication, and the absence of such a line is the honest answer.
+warden: health: cannot see/ring buffer: UNVERIFIED — The capacity the kernel actually built and the per-sensor drop/submitted counters (W-02, W2K-14): both are map reads. The journal line the event loop prints every PROTECT_REFRESH carries them, so where to look is the journal — which this command does not read.
+warden: health: cannot see/volume totals: UNVERIFIED — The per-cgroup send/recv totals (N-05), the hooks' attached-or-not state and BTF ABI rejections, the per-hook fexit invocation counts, the refused-bump count and the sampler's previous-read deltas: all of them are kernel map reads or this agent's own memory. `net_vol::coverage_line` and the tick line are the statements the agent makes about them and they live in the journal, not here.
+warden: health: cannot see/protected pid set: UNVERIFIED — The kernel's `protected_pids` map. Re-running `procscan::resolve_protected` in THIS process would answer a different question: with `protect_self` it inserts `std::process::id()`, i.e. the pid of whoever is reading (98464), so its output would be this command's view of the file rather than the agent's map — and "what the file says" is already what `--check` and `--explain` are for.
+warden: health: cannot see/the policy in the agent's memory: UNVERIFIED — What `Detector::new(cfg)` is holding after any number of SIGHUPs. There is no status path: the daemon reads the file at start and on reload and keeps the result in process memory. The file's CURRENT text is reported above, and "the two agree" is only ever implied by the freshness line — never claimed.
+warden: health: cannot see/what the agent logged: UNVERIFIED — Findings raised, journal lines suppressed by the 10 s throttle, bridge spool depth, heartbeat beats. Those are journald's records and files under the service's own StateDirectory (mode 0700); this command spawns no `journalctl` and does not walk a root-owned directory it was not given. An operator who wants them asks journald.
+warden: health: cannot see/the unit's own state: UNSUPPORTED — `ActiveState`, `NRestarts`, `ExecMainPID`, and whether the process reported here is the one systemd thinks it started. All of that is on the bus, and a health command that talked to systemd would be a second control channel — the roadmap's rule is that control happens by SIGHUP and nowhere else.
+warden: health: cannot see/another uid's process: UNAVAILABLE — Every /proc/<pid>/{exe,fd} link of a process owned by another uid needs PTRACE_MODE_READ, and whole entries disappear under a `hidepid=` mount, so a root-owned agent is described here only by the fields that stay world-readable: comm, cmdline, status, stat, cgroup, task/*/comm. The limit is this command's privilege level, not the agent's — run it as the service's own uid and the same lines come back with more of them filled in.
+warden: health: cannot see/sockets outside Warden's namespace: UNAVAILABLE — Sockets in another network namespace — every container's — are invisible to a pull path run from an unprivileged process, so "what is listening" is not a question --health answers about anyone but the agent's own netns. `--socket-snapshot` is the command that answers it, and its own report names what it cannot see there.
+===HEALTH-JSON===
+{
+  "claims": [
+    {
+      "claim": "build",
+      "detail": "warden 0.1.0, eBPF object 1243776 bytes (fnv-1a 12b9ea8166db40df), this command runs from \"/home/debian/m15/target/release/warden\". VERIFIED of the binary printing this line only: it names the object COMPILED INTO IT, not the one a running agent loaded — that claim is `cannot see/attached programs` below.",
+      "status": "VERIFIED"
+    },
+    {
+      "claim": "process",
+      "detail": "pid 81734 is the agent this report is about — uid 0, cgroup \"/user.slice/user-1000.slice/session-56.scope\", comm \"warden\". Found by exact name on \"warden\" (/proc/<pid>/comm, else the argv[0] basename), never by substring: this command's own pid (98466) is excluded by pid and 0 other same-named process(es) were excluded because their argv carries a print-and-return mode. That is §24 step 6's `pgrep` lesson applied to the search itself, not to the shell command that runs it.",
+      "status": "present"
+    },
+    {
+      "claim": "identity",
+      "detail": "/proc/81734/exe: Permission denied (os error 13). A comm match is an introduction, not an identity: `prctl(PR_SET_NAME)` sets comm from inside any process and `argv[0]` is chosen by whoever exec'd it, which is the reason W2K-18 stopped authorizing BPF loaders by comm. So the process at pid 81734 is named \"warden\" and is NOT proven to be Warden: the exe link is the proof and it needs PTRACE_MODE_READ — the CAP_SYS_PTRACE the unit grants the daemon and that this command deliberately does not take. Running `--version` on the path in its argv answers the identity half unprivileged; running THIS command as the service's own uid answers it directly.",
+      "status": "PARTIAL"
+    },
+    {
+      "claim": "control",
+      "detail": "/proc/81734/status SigCgt=0x0000000000004443: SIGHUP handler armed=true, SIGTERM=true, SIGINT=true. So the only control path the unit documents (ExecReload=/bin/kill -HUP $MAINPID) does reach this process. Whether a reload has EVER been delivered is UNVERIFIED and is not observable from /proc: a signal leaves no trace behind, so \"the policy in memory equals the policy on disk\" is not a claim this line makes.",
+      "status": "VERIFIED"
+    },
+    {
+      "claim": "threads",
+      "detail": "/proc/81734/task: 1 thread(s) — tid 81734 warden/S. Expected from the config file read now: \"warden\". Names compared AFTER the kernel's 15-byte cut, so \"warden-heartbea\" is what a live heartbeat thread is actually called. every expected thread is present. no unexplained threads. NOT a liveness proof: a main thread sleeping in `epoll_wait` and a main thread wedged in a syscall are the same character here.",
+      "status": "present"
+    },
+    {
+      "claim": "config/path",
+      "detail": "/proc/81734/cmdline names \"/home/debian/m15/vol.toml\", read from the agent's own argv and never from this command's flags.",
+      "status": "present"
+    },
+    {
+      "claim": "config/parse",
+      "detail": "THIS process re-read \"/home/debian/m15/vol.toml\" and it parses with this binary: mode=Observe, [bridge]=false, [heartbeat]=false, no unread keys. A statement about the file and about this build's parser — NOT about the policy the agent holds in memory, which is `cannot see/the policy in the agent's memory`.",
+      "status": "VERIFIED"
+    },
+    {
+      "claim": "config/freshness",
+      "detail": "file mtime Some(1795438299) vs process start Some(1795437792): unmodified since this agent started, so it is the text the agent read at start. Both from stat() on the path above and from /proc/stat's `btime` plus field 22 of /proc/81734/stat.",
+      "status": "VERIFIED"
+    },
+    {
+      "claim": "log sink",
+      "detail": "/proc/81734/fd/2: /proc/81734/fd/2: Permission denied (os error 13). another uid's /proc/<pid>/fd is mode 0700 and needs PTRACE_MODE_READ, and this command takes no capability, so whether the agent's journal lines are captured or thrown away is not answered",
+      "status": "C

@@ -671,6 +671,33 @@ pub fn report() -> Vec<String> {
         );
     }
 
+    // Phase 3 (V3): enumerate non-loopback network interfaces and report driver / RX queues
+    // so operators know before setting `[xdp]` whether native `xdpdrv` or `xdpgeneric` applies.
+    if let Ok(entries) = std::fs::read_dir("/sys/class/net") {
+        let mut ifaces: Vec<String> = entries
+            .filter_map(|e| e.ok())
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|n| n != "lo")
+            .collect();
+        ifaces.sort();
+        let reports: Vec<String> = ifaces
+            .iter()
+            .filter_map(|iface| crate::xdp::inspect_interface(iface).ok())
+            .map(|r| {
+                format!(
+                    "{}(drv={}, rxq={}, state={}, native={})",
+                    r.name, r.driver, r.rx_queues, r.operstate, r.likely_native_xdp
+                )
+            })
+            .collect();
+        if !reports.is_empty() {
+            lines.push(format!(
+                "warden: doctor: XDP NIC capability scan: {}",
+                reports.join(", ")
+            ));
+        }
+    }
+
     lines.push(
         "warden: doctor: what this did NOT do: it loaded nothing, attached nothing, opened no \
          map and started nothing. Three levels decide whether a sensor exists — clang accepts \

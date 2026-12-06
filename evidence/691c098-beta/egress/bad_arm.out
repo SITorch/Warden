@@ -1,0 +1,5 @@
+[2026-12-02T15:56:45.266Z ERROR warden] warden config load REFUSED (validation): /root/warden-egress-691c098-igsXur/bad_arm.toml; integrity evidence OBSERVED (mode 0644, refusal none); rejected configuration content was not read into the journal — run `warden --check --config /root/warden-egress-691c098-igsXur/bad_arm.toml` for the actionable diagnostic
+Error: loading config /root/warden-egress-691c098-igsXur/bad_arm.toml
+
+Caused by:
+    invalid config /root/warden-egress-691c098-igsXur/bad_arm.toml: egress.arm = true while egress.enabled = false: arming a deny primitive that is never attached would read as protection in the journal while no cgroup hook exists. Set enabled = false and arm = false for observe-only, or enable egress with an explicit cgroup_path.

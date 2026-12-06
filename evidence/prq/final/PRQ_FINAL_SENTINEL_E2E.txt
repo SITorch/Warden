@@ -1,0 +1,72 @@
+=== PRQ-FINAL-02 SENTINEL END-TO-END QUALIFICATION (private raw evidence) ===
+captured=2026-11-24
+environment=Ubuntu 26.04.1 LTS, Linux 7.0.0-15-generic, x86_64, UID 1000 (unprivileged)
+canonical_tree=/home/anonymous/Desktop/Project/Warden
+
+--- authorized live environment ---
+authorized_staging_endpoint=BLOCKED (none provided)
+tenant_or_project_id=BLOCKED
+api_key_hmac_secret_client_cert=BLOCKED (none invented)
+egress_authorization=BLOCKED
+permission_to_create_test_data=BLOCKED
+real_backend_delivery=NOT_RUN
+claim=LIVE_INTEGRATION_VALIDATED NOT awarded
+No credential search was performed outside WARDEN scope; no external service was contacted.
+
+--- local contract evidence ---
+command=python3 scripts/live_bridge_check.py selftest
+exit=0
+result=SELFTEST PASS
+observations=posts_attempted 4, posts_accepted 2, posts_refused 2, posts_invalid 1,
+  duplicate event_id accepted once and reported as duplicate_deliveries=1,
+  wrong MAC rejected 401, heartbeat seq replay rejected 401, out-of-order seq rejected 401
+scope=local loopback collector and synthetic requests; no WARDEN kernel sensor loaded,
+  no real SENTINEL endpoint, no Backend storage
+evidence_file=evidence/prq/final/sentinel_e2e/local_collector_selftest.txt
+
+--- endpoint contract verification (read-only) ---
+Backend/sentinel/urls.py:460 -> path('sentinel/host/', SentinelHostIngestAPI.as_view())
+Backend/sentinel/tests/test_host_ingest.py:30 -> HOST_URL='/api/v1/sentinel/host/'
+Backend/sentinel/tests/test_host_agent_mtls.py:27 -> same path
+Backend/api_module/authentication.py:101-112 -> host-ingest authentication special case
+result=the documented /api/v1/sentinel/host/ path exists in the current private backend
+limitation=source inspection only; no live request, no durable-storage proof
+
+--- in-process contract coverage (part of the full suite) ---
+files=src/bridge.rs, src/deliver.rs, src/heartbeat.rs, tests/uplink_identity_gate.rs
+test_attributes=75
+areas=batching order, single vs batch envelope, durable spool, restart recovery,
+  backlog drain after 503, no loss on 503, spool permissions, replay/dead-letter,
+  duplicate identity, HMAC heartbeat, mTLS requirements, resolver pool, IPv6 host header,
+  strict status-line parsing, retry classification
+Evidence: PRQ_10_EXPORT_FULL_TEST_SUITE.txt (718 passed / 0 failed / 2 ignored)
+
+--- redirect / rejection safety change made in this mission ---
+verified_problem=classify() returned Attempt::Refused for 3xx (safe), but the table-driven
+  regression test did not assert that 301/302/307/308 can never be accepted or retried.
+source=src/bridge.rs status_classification_matches_the_retry_contract
+correction=added explicit 301/302/307/308 cases to the Refused set with a rationale comment;
+  no runtime behaviour change, no new dependency, no architecture change.
+command=cargo test --offline --locked --bin warden status_classification_matches_the_retry_contract
+env=CARGO_TARGET_DIR=/home/anonymous/.cache/prq-export-target
+exit=0
+result=1 passed; 0 failed; 655 filtered out
+residual_risk=the hand-rolled client does not follow redirects; a future refactor that adds
+  redirect following must preserve the "3xx is not acknowledgement" contract and re-run this test.
+
+--- unexecuted Phase D tests (explicitly not claimed) ---
+DNS resolution against authorized collector: NOT_RUN
+TLS validation against real collector certificate: NOT_RUN
+Real authentication with issued credentials: NOT_RUN
+HTTP method/path/headers against live backend: NOT_RUN
+Backend processing and durable storage: NOT_RUN
+Acknowledgment semantics against real backend: NOT_RUN
+Spool growth and recovery under real collector outage: NOT_RUN
+Whole-batch rejection and duplicate behaviour against real backend: NOT_RUN
+Real 301/302/307/308 through a live load balancer: NOT_RUN
+Outage/recovery count reconciliation with Backend storage: NOT_RUN
+
+--- status ---
+local_contract=LOCAL_CONTRACT_VALIDATED
+live_integration=BLOCKED
+traffic_light=NOT_APPLICABLE (no real payload)

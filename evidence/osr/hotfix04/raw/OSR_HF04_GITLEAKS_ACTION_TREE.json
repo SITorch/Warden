@@ -1,0 +1,171 @@
+{
+  "sha": "dcedce43c6f43de0b836d1fe38946645c9c638dc",
+  "url": "https://api.github.com/repos/gitleaks/gitleaks-action/git/trees/dcedce43c6f43de0b836d1fe38946645c9c638dc",
+  "tree": [
+    {
+      "path": ".github",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "a99430dc0253cb70df53858353d928eff607ca2f",
+      "url": "https://api.github.com/repos/gitleaks/gitleaks-action/git/trees/a99430dc0253cb70df53858353d928eff607ca2f"
+    },
+    {
+      "path": ".github/workflows",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "0e5a9fe31e47f70b6c3962fc0d3058cd1b640ea1",
+      "url": "https://api.github.com/repos/gitleaks/gitleaks-action/git/trees/0e5a9fe31e47f70b6c3962fc0d3058cd1b640ea1"
+    },
+    {
+      "path": ".github/workflows/example.yml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "b1bcc8a85465a2144cc563834fc46441cfe5236b",
+      "size": 849,
+      "url": "https://api.github.com/repos/gitleaks/gitleaks-action/git/blobs/b1bcc8a85465a2144cc563834fc46441cfe5236b"
+    },
+    {
+      "path": ".github/workflows/gitleaks-action-HEAD.yml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "e683c0ff69b201cef4d3d0251c5f8eaa7bc85310",
+      "size": 949,
+      "url": "https://api.github.com/repos/gitleaks/gitleaks-action/git/blobs/e683c0ff69b201cef4d3d0251c5f8eaa7bc85310"
+    },
+    {
+      "path": ".gitignore",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "9d37dc9d0e8ee9ee0a6d8d2349d3de2fbe463fc5",
+      "size": 36,
+      "url": "https://api.github.com/repos/gitleaks/gitleaks-action/git/blobs/9d37dc9d0e8ee9ee0a6d8d2349d3de2fbe463fc5"
+    },
+    {
+      "path": ".gitleaksignore",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "b3b96201d18d99dc0ed62264f10605ac08c31e95",
+      "size": 1234,
+      "url": "https://api.github.com/repos/gitleaks/gitleaks-action/git/blobs/b3b96201d18d99dc0ed62264f10605ac08c31e95"
+    },
+    {
+      "path": ".nvmrc",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "08e3ca9b860a9625fa35611743dfcca2779319f8",
+      "size": 7,
+      "url": "https://api.github.com/repos/gitleaks/gitleaks-action/git/blobs/08e3ca9b860a9625fa35611743dfcca2779319f8"
+    },
+    {
+      "path": "CONTRIBUTING.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "1e5d3bcb0cc83ffeba74b931cc004b9d83ca1412",
+      "size": 1625,
+      "url": "https://api.github.com/repos/gitleaks/gitleaks-action/git/blobs/1e5d3bcb0cc83ffeba74b931cc004b9d83ca1412"
+    },
+    {
+      "path": "LICENSE.txt",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "174ea5e1c78a77414e43d239eba26c37ffd947b5",
+      "size": 15634,
+      "url": "https://api.github.com/repos/gitleaks/gitleaks-action/git/blobs/174ea5e1c78a77414e43d239eba26c37ffd947b5"
+    },
+    {
+      "path": "README.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "03735b30b1b5612dbb8efc491e03316897391605",
+      "size": 8015,
+      "url": "https://api.github.com/repos/gitleaks/gitleaks-action/git/blobs/03735b30b1b5612dbb8efc491e03316897391605"
+    },
+    {
+      "path": "action.yml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "6ad15a7e076d4a6c34980a00985c1dd9e9bba5fc",
+      "size": 510,
+      "url": "https://api.github.com/repos/gitleaks/gitleaks-action/git/blobs/6ad15a7e076d4a6c34980a00985c1dd9e9bba5fc"
+    },
+    {
+      "path": "dist",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "881a351a242df681550713c36e9abc6436f570ad",
+      "url": "https://api.github.com/repos/gitleaks/gitleaks-action/git/trees/881a351a242df681550713c36e9abc6436f570ad"
+    },
+    {
+      "path": "dist/index.js",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "47fb272ef2ae61f05b9d889ae0e998fd4906876c",
+      "size": 5226764,
+      "url": "https://api.github.com/repos/gitleaks/gitleaks-action/git/blobs/47fb272ef2ae61f05b9d889ae0e998fd4906876c"
+    },
+    {
+      "path": "package-lock.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "598e20a7dd6ad0c9e93e9b7b8364aa63108a7872",
+      "size": 130414,
+      "url": "https://api.github.com/repos/gitleaks/gitleaks-action/git/blobs/598e20a7dd6ad0c9e93e9b7b8364aa63108a7872"
+    },
+    {
+      "path": "package.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "7654f783a4271c3dfe901910e9819f2915459626",
+      "size": 373,
+      "url": "https://api.github.com/repos/gitleaks/gitleaks-action/git/blobs/7654f783a4271c3dfe901910e9819f2915459626"
+    },
+    {
+      "path": "src",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "565c28e2c7743f29eff2d72ba67c74e83688737c",
+      "url": "https://api.github.com/repos/gitleaks/gitleaks-action/git/trees/565c28e2c7743f29eff2d72ba67c74e83688737c"
+    },
+    {
+      "path": "src/gitleaks.js",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "ee5e10a4e7fcc5e231f7d7dc489d0a2a134aa72c",
+      "size": 9029,
+      "url": "https://api.github.com/repos/gitleaks/gitleaks-action/git/blobs/ee5e10a4e7fcc5e231f7d7dc489d0a2a134aa72c"
+    },
+    {
+      "path": "src/index.js",
+      "mode": "100755",
+      "type": "blob",
+      "sha": "808a16e5c4447c1b7dc451d7ba237d66f30593be",
+      "size": 6439,
+      "url": "https://api.github.com/repos/gitleaks/gitleaks-action/git/blobs/808a16e5c4447c1b7dc451d7ba237d66f30593be"
+    },
+    {
+      "path": "src/keygen.js",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "0a582b4a667802e5109c1ef254b5a823cbcf4295",
+      "size": 5239,
+      "url": "https://api.github.com/repos/gitleaks/gitleaks-action/git/blobs/0a582b4a667802e5109c1ef254b5a823cbcf4295"
+    },
+    {
+      "path": "src/summary.js",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "f4f7ebe3c7b02d2eec2d0d41948e0c60b2ec4dd4",
+      "size": 2629,
+      "url": "https://api.github.com/repos/gitleaks/gitleaks-action/git/blobs/f4f7ebe3c7b02d2eec2d0d41948e0c60b2ec4dd4"
+    },
+    {
+      "path": "v2.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "3ae3165b3f30b002a4ceb518520805144b70bebe",
+      "size": 4473,
+      "url": "https://api.github.com/repos/gitleaks/gitleaks-action/git/blobs/3ae3165b3f30b002a4ceb518520805144b70bebe"
+    }
+  ],
+  "truncated": false
+}

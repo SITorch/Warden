@@ -174,6 +174,11 @@ pub struct Config {
     #[serde(default)]
     pub cloud_control: CloudControl,
 
+    /// Phase 3 (V3) line-rate XDP wire shield, anti-lockout allowlist, LPM shun,
+    /// per-IP flood rate limiter, and stateless SYNPROXY. Disabled by default.
+    #[serde(default)]
+    pub xdp: crate::config::XdpConfig,
+
     /// Optional time-bounded exception / allowlist rules loaded from `[[exceptions]]`.
     #[serde(default)]
     pub exceptions: Vec<crate::enterprise_guard::ExceptionRule>,
@@ -223,11 +228,32 @@ impl Default for SiemExportConfig {
     }
 }
 
-/// Optional live bounded Unix-datagram wire-header tap for DNS/TLS DPI ingestion.
+/// Optional bounded Unix-datagram and/or in-kernel eBPF Wire Metadata Tap
+/// for DNS, TLS ClientHello (SNI/JA4), QUIC Initial, and DNS-Pinned egress.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DpiConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub socket_path: Option<String>,
+    /// Phase 2 V3: enable native in-kernel `cgroup_skb/egress|ingress` wire metadata capture.
+    #[serde(default)]
+    pub in_kernel_tap: bool,
+    /// Non-root cgroup v2 directories to attach the kernel wire tap to when `[egress]`
+    /// is disabled (automatically shares `[egress]` cgroups when `[egress]` is enabled).
+    #[serde(default)]
+    pub tap_cgroups: Vec<PathBuf>,
+    /// FQDN deny patterns (`example.com` or `*.evil.tld`) dynamically pinned via DNS responses.
+    #[serde(default)]
+    pub dns_pin_deny: Vec<String>,
+    /// Explicit FQDN allow carve-outs overriding `dns_pin_deny`.
+    #[serde(default)]
+    pub dns_pin_allow: Vec<String>,
+    /// Authorized DNS resolver IPs permitted to trigger `dns_pin_deny` pinning (H-1).
+    /// When empty, system `/etc/resolv.conf` nameservers are loaded automatically.
+    #[serde(default)]
+    pub dns_trusted_resolvers: Vec<String>,
+    /// Enforce DNS-pinned IPs into `egress_lpm_v4|v6` (requires `[egress] enabled & arm`).
+    #[serde(default)]
+    pub dns_pin_enforce: bool,
 }
 
 fn default_cloud_poll_secs() -> u64 {
@@ -644,12 +670,15 @@ pub struct NetworkRules {
     pub allow_loopback: bool,
 
     /// Destinations the policy says MUST be denied (same "ip:port"/bare-IP
-    /// spelling as `egress_allow`). These do NOT turn into a firewall rule in
-    /// this build: there is no cgroup connect/sendmsg deny program, so a match
-    /// produces a critical observe-only finding that says traffic was NOT
-    /// blocked. The field exists so a policy can be expressed and reviewed
-    /// before a kernel primitive is added; it can never claim enforcement on
-    /// its own. `policy.rs` pins that guarantee with tests.
+    /// spelling as `egress_allow`). This is an observe-only detection policy: a
+    /// match produces a critical finding that says traffic was NOT blocked by
+    /// this rule. Kernel-level blocking is the separate `[egress]` subsystem
+    /// (four `cgroup/sock_addr` programs plus `cgroup_skb`), which denies only
+    /// when `[egress] enabled = true`, `arm = true`, and its own DENY rule
+    /// matches — it never reads this field. Keeping the two apart lets an
+    /// operator express "must not happen" without silently arming a firewall,
+    /// and no value here can claim enforcement on its own. `policy.rs` pins that
+    /// guarantee with tests.
     #[serde(default)]
     pub deny_destinations: Vec<String>,
 }
@@ -687,13 +716,81 @@ pub struct Egress {
     #[serde(default)]
     pub cgroup_path: Option<PathBuf>,
 
+    /// Optional additional isolated cgroup v2 directories to attach the same
+    /// egress hooks to simultaneously (Phase 1 V3 multi-cgroup coverage).
+    #[serde(default)]
+    pub extra_cgroups: Vec<PathBuf>,
+
     #[serde(default)]
     pub arm: bool,
+
+    /// Phase 1 V3: when true alongside `enabled = true` and `arm = true`, arms
+    /// `CFG_EGRESS_PKT_ARM` so `cgroup_skb/egress` drops outbound packets on
+    /// already-established connections matching active DENY rules.
+    #[serde(default)]
+    pub pkt_arm: bool,
 
     /// Exact deny destinations. `port = 0` means any port for that address.
     /// Only IP literals are accepted — a name would be a mutable, ambiguous rule.
     #[serde(default)]
     pub deny: Vec<EgressDeny>,
+
+    /// Phase 1 V3 CIDR / multi-cgroup subnet rules (`egress_lpm_v4|v6`).
+    #[serde(default)]
+    pub cidr_deny: Vec<crate::egress::EgressCidrRule>,
+}
+
+fn default_xdp_secret_rotation_secs() -> u64 {
+    120
+}
+
+/// Phase 3 (V3) line-rate XDP ingress shield configuration (`[xdp]`).
+/// Disabled and pass-only (`mode = "disabled"`) by default.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct XdpConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub mode: crate::xdp::XdpMode,
+    #[serde(default)]
+    pub attach_mode: crate::xdp::XdpAttachModePref,
+    #[serde(default)]
+    pub allow_generic_fallback: bool,
+    #[serde(default)]
+    pub interfaces: Vec<String>,
+    #[serde(default)]
+    pub allow_cidrs: Vec<String>,
+    #[serde(default)]
+    pub shun_cidrs: Vec<String>,
+    #[serde(default)]
+    pub per_ip_pps: u32,
+    #[serde(default)]
+    pub per_ip_burst: u32,
+    #[serde(default)]
+    pub synproxy: bool,
+    #[serde(default)]
+    pub synproxy_strict_ack: bool,
+    #[serde(default = "default_xdp_secret_rotation_secs")]
+    pub secret_rotation_secs: u64,
+}
+
+impl Default for XdpConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            mode: crate::xdp::XdpMode::Disabled,
+            attach_mode: crate::xdp::XdpAttachModePref::Native,
+            allow_generic_fallback: false,
+            interfaces: Vec::new(),
+            allow_cidrs: Vec::new(),
+            shun_cidrs: Vec::new(),
+            per_ip_pps: 0,
+            per_ip_burst: 0,
+            synproxy: false,
+            synproxy_strict_ack: false,
+            secret_rotation_secs: default_xdp_secret_rotation_secs(),
+        }
+    }
 }
 
 /// Local behavioural C2 detection (Phase 4). Deliberately conservative: no
@@ -1554,6 +1651,13 @@ pub struct GuardedFile {
     /// is that root is not implicitly trusted with a guarded secret.
     #[serde(default)]
     pub allow_root: bool,
+
+    /// Optional absolute path to the SOLE authorized executable binary allowed
+    /// to access this guarded file (e.g. "/usr/local/bin/vault"). Resolved to
+    /// kernel `(dev, ino)` and enforced inside BPF-LSM via `task->mm->exe_file`,
+    /// blocking compromised shells running under the same `authorized_uid`.
+    #[serde(default)]
+    pub authorized_exe: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -2901,6 +3005,23 @@ impl Config {
                     g.path
                 );
             }
+            if let Some(exe) = &g.authorized_exe {
+                let trimmed = exe.trim();
+                if trimmed.is_empty()
+                    || trimmed != exe
+                    || !trimmed.starts_with('/')
+                    || trimmed == "/"
+                {
+                    anyhow::bail!(
+                        "enforce.guarded_files[{index}] ({}) has authorized_exe = {exe:?}: it must \
+                         be an absolute file path with no surrounding whitespace. It is stat()ed to \
+                         a (dev, ino) key and compared against `task->mm->exe_file`, so a relative \
+                         path, whitespace, an empty string or '/' can never name the one binary the \
+                         policy permits (and would fail closed at runtime instead of at --check).",
+                        g.path
+                    );
+                }
+            }
         }
 
         // Credential telemetry is report-only, but a misspelled capability name
@@ -3374,11 +3495,16 @@ impl Config {
                  with an explicit cgroup_path."
             );
         }
+        if eg.pkt_arm && (!eg.enabled || !eg.arm) {
+            anyhow::bail!(
+                "egress.pkt_arm = true requires both egress.enabled = true and egress.arm = true"
+            );
+        }
         if eg.enabled {
             let Some(path) = eg.cgroup_path.as_ref() else {
                 anyhow::bail!(
                     "egress.enabled = true requires egress.cgroup_path: Warden attaches cgroup \
-                     socket programs to ONE named cgroup, never to the host root implicitly. \
+                     socket programs to named isolated cgroup(s), never to the host root implicitly. \
                      Name an isolated test/tenant cgroup."
                 );
             };
@@ -3396,11 +3522,19 @@ impl Config {
             crate::loader::open_validated_cgroup(path).map_err(|e| {
                 anyhow::anyhow!("egress.cgroup_path {} is not usable: {e}", path.display())
             })?;
-            if eg.deny.is_empty() {
+            for (i, extra) in eg.extra_cgroups.iter().enumerate() {
+                crate::loader::open_validated_cgroup(extra).map_err(|e| {
+                    anyhow::anyhow!(
+                        "egress.extra_cgroups[{i}] {} is not usable: {e}",
+                        extra.display()
+                    )
+                })?;
+            }
+            if eg.deny.is_empty() && eg.cidr_deny.is_empty() {
                 anyhow::bail!(
-                    "egress.enabled = true with an empty egress.deny list: attaching four cgroup \
-                     programs that can never match a rule is cost without coverage. Add an exact \
-                     deny, or set enabled = false."
+                    "egress.enabled = true with empty egress.deny and egress.cidr_deny: attaching \
+                     cgroup programs that can never match a rule is cost without coverage. Add a \
+                     rule, or set enabled = false."
                 );
             }
             // Reject a bad address here (at --check time) rather than at 03:00 on
@@ -3411,6 +3545,17 @@ impl Config {
             }
             crate::egress::EgressPolicy::plan(&eg.deny, 1)
                 .map_err(|e| anyhow::anyhow!("egress.deny cannot be installed: {e}"))?;
+            let resolve_cg = |p: &std::path::Path| -> anyhow::Result<u64> {
+                let f = crate::loader::open_validated_cgroup(p)?;
+                let meta = f.metadata()?;
+                Ok(std::os::unix::fs::MetadataExt::ino(&meta))
+            };
+            for (i, rule) in eg.cidr_deny.iter().enumerate() {
+                rule.compile(1, 0, &resolve_cg)
+                    .map_err(|e| anyhow::anyhow!("egress.cidr_deny[{i}] is invalid: {e}"))?;
+            }
+            crate::egress::LpmPolicyState::plan(&eg.cidr_deny, 1, &resolve_cg)
+                .map_err(|e| anyhow::anyhow!("egress.cidr_deny cannot be installed: {e}"))?;
         }
 
         if self.siem_export.enabled {
@@ -3449,6 +3594,31 @@ impl Config {
                 anyhow::bail!("dpi.socket_path must be an absolute path without '..'");
             }
         }
+        for (i, res_ip) in self.dpi.dns_trusted_resolvers.iter().enumerate() {
+            if res_ip.trim().parse::<std::net::IpAddr>().is_err() {
+                anyhow::bail!(
+                    "dpi.dns_trusted_resolvers[{i}] ({res_ip:?}) must be a literal IP address"
+                );
+            }
+        }
+        if self.dpi.dns_pin_enforce && (!self.egress.enabled || !self.egress.arm) {
+            anyhow::bail!(
+                "dpi.dns_pin_enforce = true requires [egress] enabled = true and arm = true"
+            );
+        }
+        if self.dpi.in_kernel_tap {
+            let has_egress_cgroups = self.egress.enabled && self.egress.cgroup_path.is_some();
+            if self.dpi.tap_cgroups.is_empty() && !has_egress_cgroups {
+                anyhow::bail!(
+                    "dpi.in_kernel_tap = true requires dpi.tap_cgroups or enabled [egress].cgroup_path"
+                );
+            }
+            for (i, cg) in self.dpi.tap_cgroups.iter().enumerate() {
+                crate::loader::open_validated_cgroup(cg).map_err(|e| {
+                    anyhow::anyhow!("dpi.tap_cgroups[{i}] {} is not usable: {e}", cg.display())
+                })?;
+            }
+        }
         if self.cloud_control.enabled {
             if self.bridge.is_none() {
                 anyhow::bail!("cloud_control.enabled = true requires [bridge] url and api_key");
@@ -3464,6 +3634,44 @@ impl Config {
                     );
                 }
             }
+        }
+
+        // Phase 3 (V3) XDP wire shield validation.
+        if self.xdp.mode == crate::xdp::XdpMode::Armed && !self.xdp.enabled {
+            anyhow::bail!("xdp.mode = 'armed' requires xdp.enabled = true");
+        }
+        if self.xdp.synproxy && !self.xdp.enabled {
+            anyhow::bail!("xdp.synproxy = true requires xdp.enabled = true");
+        }
+        if self.xdp.synproxy_strict_ack && !self.xdp.synproxy {
+            anyhow::bail!("xdp.synproxy_strict_ack = true requires xdp.synproxy = true");
+        }
+        if self.xdp.enabled && self.xdp.interfaces.is_empty() {
+            anyhow::bail!("xdp.enabled = true requires at least one interface in [xdp].interfaces");
+        }
+        for (i, iface) in self.xdp.interfaces.iter().enumerate() {
+            crate::xdp::validate_iface_name(iface)
+                .map_err(|e| anyhow::anyhow!("xdp.interfaces[{i}]: {e}"))?;
+        }
+        for (i, cidr) in self.xdp.allow_cidrs.iter().enumerate() {
+            crate::xdp::parse_cidr(cidr)
+                .map_err(|e| anyhow::anyhow!("xdp.allow_cidrs[{i}]: {e}"))?;
+        }
+        for (i, cidr) in self.xdp.shun_cidrs.iter().enumerate() {
+            crate::xdp::parse_cidr(cidr)
+                .map_err(|e| anyhow::anyhow!("xdp.shun_cidrs[{i}]: {e}"))?;
+        }
+        if self.xdp.per_ip_pps > 10_000_000 {
+            anyhow::bail!("xdp.per_ip_pps exceeds safe cap of 10,000,000 pps");
+        }
+        if self.xdp.per_ip_burst > 1_000_000 {
+            anyhow::bail!("xdp.per_ip_burst exceeds safe cap of 1,000,000 packets");
+        }
+        if self.xdp.per_ip_pps > 0 && self.xdp.per_ip_burst == 0 {
+            anyhow::bail!("xdp.per_ip_pps > 0 requires xdp.per_ip_burst > 0");
+        }
+        if self.xdp.secret_rotation_secs < 10 {
+            anyhow::bail!("xdp.secret_rotation_secs must be >= 10 seconds");
         }
 
         Ok(())
@@ -3507,6 +3715,7 @@ impl Config {
             siem_export: SiemExportConfig::default(),
             dpi: DpiConfig::default(),
             cloud_control: CloudControl::default(),
+            xdp: XdpConfig::default(),
             exceptions: Vec::new(),
             unread_keys: vec![],
         }
@@ -3753,6 +3962,40 @@ authorized_uid = 0
 path = "/var/log/warden/audit.log"
 authorized_uid = 0
 allow_root = true
+"#;
+        let cfg: Config = toml::from_str(toml).unwrap();
+        assert!(cfg.validate().is_ok());
+    }
+
+    #[test]
+    fn a_guarded_file_with_a_non_absolute_authorized_exe_is_refused() {
+        // authorized_exe is stat()ed to a (dev, ino) key and compared against
+        // task->mm->exe_file. '/' or a relative path can never name a binary, and
+        // an empty string would fail closed silently at runtime; reject at --check.
+        for bad in ["", "/", "usr/local/bin/vault", " vault"] {
+            let toml = format!(
+                "[[enforce.guarded_files]]\npath = \"/etc/warden/wallet.key\"\n\
+                 authorized_uid = 1000\nauthorized_exe = {bad:?}\n"
+            );
+            let cfg: Config = toml::from_str(&toml).unwrap();
+            let err = cfg
+                .validate()
+                .expect_err("a non-absolute authorized_exe must be refused")
+                .to_string();
+            assert!(
+                err.contains("authorized_exe") && err.contains("absolute"),
+                "error explains the requirement for {bad:?}: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_guarded_file_with_an_absolute_authorized_exe_is_accepted() {
+        let toml = r#"
+[[enforce.guarded_files]]
+path = "/etc/warden/wallet.key"
+authorized_uid = 1000
+authorized_exe = "/usr/local/bin/vault"
 "#;
         let cfg: Config = toml::from_str(toml).unwrap();
         assert!(cfg.validate().is_ok());
@@ -4746,6 +4989,7 @@ deny = ["read", "write", "exec"]
                 authorized_uid: a.u32_below(70000),
                 deny: words.clone(),
                 allow_root: a.boolean(),
+                authorized_exe: None,
             };
             let mask = g.deny_mask();
             assert_eq!(
@@ -4767,6 +5011,7 @@ deny = ["read", "write", "exec"]
                     authorized_uid: 0,
                     deny: vec![word.clone()],
                     allow_root: false,
+                    authorized_exe: None,
                 };
                 let bit = solo.deny_mask();
                 assert_eq!(
@@ -5089,6 +5334,35 @@ deny = ["read", "write", "exec"]
         let good = toml::from_str::<Config>(&src).unwrap();
         good.validate().unwrap();
         assert_eq!(unread_of(&src), Vec::<String>::new());
+
+        let cidr_src = format!(
+            "[egress]\nenabled = true\ncgroup_path = \"{child}\"\narm = true\npkt_arm = true\n\
+             [[egress.cidr_deny]]\ncidr = \"169.254.169.254/32\"\nport = 80\nprotocol = \"tcp\"\n"
+        );
+        let cidr_cfg = toml::from_str::<Config>(&cidr_src).unwrap();
+        cidr_cfg.validate().unwrap();
+        assert_eq!(unread_of(&cidr_src), Vec::<String>::new());
+
+        let bad_pkt_arm = toml::from_str::<Config>(&format!(
+            "[egress]\nenabled = true\ncgroup_path = \"{child}\"\narm = false\npkt_arm = true\n\
+             [[egress.cidr_deny]]\ncidr = \"10.0.0.0/8\"\n"
+        ))
+        .unwrap();
+        assert!(bad_pkt_arm.validate().is_err());
+
+        let tap_src = format!(
+            "[dpi]\nin_kernel_tap = true\ntap_cgroups = [\"{child}\"]\n\
+             dns_pin_deny = [\"*.c2.example\"]\n"
+        );
+        let tap_cfg = toml::from_str::<Config>(&tap_src).unwrap();
+        tap_cfg.validate().unwrap();
+        assert_eq!(unread_of(&tap_src), Vec::<String>::new());
+
+        let bad_pin = toml::from_str::<Config>(&format!(
+            "[dpi]\nin_kernel_tap = true\ntap_cgroups = [\"{child}\"]\ndns_pin_enforce = true\n"
+        ))
+        .unwrap();
+        assert!(bad_pin.validate().is_err());
     }
 
     /// Phase 8 config tests never place an api_key value in an assertion: the
@@ -5409,5 +5683,47 @@ deny = ["read", "write", "exec"]
         assert!(!finding.wants_kill);
         assert!(finding.summary.contains("REFUSED"));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn xdp_config_defaults_safe_and_validates_invariants() {
+        let def = Config::safe_default();
+        assert!(!def.xdp.enabled);
+        assert_eq!(def.xdp.mode, crate::xdp::XdpMode::Disabled);
+        assert!(!def.xdp.allow_generic_fallback);
+        assert!(!def.xdp.synproxy);
+        assert!(def.validate().is_ok());
+
+        let mut bad_arm = Config::safe_default();
+        bad_arm.xdp.mode = crate::xdp::XdpMode::Armed;
+        assert!(bad_arm.validate().is_err());
+
+        let mut bad_empty_iface = Config::safe_default();
+        bad_empty_iface.xdp.enabled = true;
+        assert!(bad_empty_iface.validate().is_err());
+
+        let mut bad_iface = Config::safe_default();
+        bad_iface.xdp.enabled = true;
+        bad_iface.xdp.interfaces = vec!["eth0/bad".into()];
+        assert!(bad_iface.validate().is_err());
+
+        let mut bad_cidr = Config::safe_default();
+        bad_cidr.xdp.allow_cidrs = vec!["not-a-cidr/33".into()];
+        assert!(bad_cidr.validate().is_err());
+
+        let mut bad_rl = Config::safe_default();
+        bad_rl.xdp.per_ip_pps = 500;
+        assert!(bad_rl.validate().is_err());
+
+        let mut good = Config::safe_default();
+        good.xdp.enabled = true;
+        good.xdp.mode = crate::xdp::XdpMode::Shadow;
+        good.xdp.interfaces = vec!["eth0".into()];
+        good.xdp.allow_cidrs = vec!["10.0.0.0/8".into()];
+        good.xdp.shun_cidrs = vec!["198.51.100.0/24".into()];
+        good.xdp.per_ip_pps = 1000;
+        good.xdp.per_ip_burst = 100;
+        good.xdp.synproxy = true;
+        assert!(good.validate().is_ok());
     }
 }

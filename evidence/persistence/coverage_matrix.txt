@@ -1,0 +1,115 @@
+ADVANCED PERSISTENCE DETECTION — COVERAGE MATRIX
+Captured 2026-11-28 from Warden/src/persistence.rs, Warden/src/detect.rs,
+Warden/src/main.rs and Warden/src/telemetry.rs.
+
+Legend
+  OBSERVED    The stated lifecycle step is derived from an existing decoded event.
+  PARTIAL     Some lifecycle steps are observed; the claim is explicitly bounded.
+  NOT OBSERVED No event or classifier path supports the stated claim today.
+  DEFERRED    Deliberate non-goal; no content read or new sensor was added.
+
+The matrix describes Warden's *observable claim*, not the MITRE technique's full
+scope. A PARTIAL row must not be read as full Linux persistence coverage.
+
+────────────────────────────────────────────────────────────────────────────
+Path-shape mechanisms classified by src/persistence.rs:315-510
+────────────────────────────────────────────────────────────────────────────
+systemd_unit (/etc|/run|/usr/lib|/usr/local systemd/system|user)
+  artifact create       OBSERVED      security_inode_create -> WARDEN_SERVICE
+  registration          PARTIAL       a unit file is Created, not Registered;
+                                      only .wants/.requires/.service.d are
+                                      treated as wiring/enablement evidence
+  activation configured PARTIAL       leaf-only correlation of a second create
+                                      under .wants/.requires or .service.d
+                                      (src/persistence.rs:843-864); symlink target
+                                      is never opened or resolved
+  activation observed   PARTIAL       a systemd exec within the correlation
+                                      window (src/persistence.rs:536-553,945-964)
+  execution observed    PARTIAL       execve target path ends with / contains
+                                      the tracked artifact path (:904-943)
+  content / ExecStart   NOT OBSERVED  unit body is never read
+
+systemd_generator
+  artifact create       OBSERVED      generator path classified as registered on
+                                      create (src/persistence.rs:356-365)
+  activation/execution  PARTIAL       same exec heuristics as systemd_unit
+  generated-unit output NOT OBSERVED  no unit-file output parse
+
+cron (/etc/cron.d, crontabs, cron.{hourly,daily,weekly,monthly})
+  artifact create       OBSERVED      classified registered on create (:366-381)
+  activation observed   PARTIAL       cron/crond/anacron exec within window
+  scheduled payload exec PARTIAL      exec target must match the artifact path;
+                                      a crontab line's command is not parsed
+  content / schedule    NOT OBSERVED  no crontab body or @reboot line is read
+
+init.d / rc.local
+  artifact create       OBSERVED      :382-400, registered on create
+  activation observed   NOT OBSERVED  activation_daemon does not name init/rc
+  execution observed    PARTIAL       exec target path match only
+
+xdg_autostart
+  artifact create       OBSERVED      :402-411, Low sensitivity, registered on create
+  session activation    NOT OBSERVED  no session-manager event correlated
+  execution observed    PARTIAL       exec target path match only
+
+shell_profile / sudoers_dropin
+  artifact create       OBSERVED      :412-430
+  modification of an existing file NOT OBSERVED present file sensor is leaf-only
+                                      on rename/unlink; no content append read
+  activation/execution  NOT OBSERVED  no shell-source or sudo decision event
+
+ld_so_preload / ld_so_conf_dir
+  artifact create       OBSERVED      :432-450
+  library load effect   NOT OBSERVED  no loader/library-load event is correlated
+
+pam_config
+  artifact create       OBSERVED      :452-460
+  PAM module replacement or input NOT OBSERVED PAM input and stack contents are
+                                      never read
+
+sshd_config / authorized_keys
+  artifact create       OBSERVED      :462-481; sshd_config activation via sshd
+                                      exec is PARTIAL
+  key line / auth event NOT OBSERVED  no authorized_keys line, private key, or
+                                      successful-login correlation
+
+git_hook
+  artifact create       OBSERVED      :483-491
+  git-triggered execution PARTIAL     exec target path match only; no git daemon
+                                      activation relationship
+
+python_site_hook
+  .pth / sitecustomize.py / usercustomize.py create OBSERVED (:493-508)
+  name.start entry points NOT OBSERVED Python 3.15 docs confirm this newer hook;
+                                      classifier does not match it
+  interpreter import execution NOT OBSERVED site imports are not execve events
+
+────────────────────────────────────────────────────────────────────────────
+Cross-cutting claims
+────────────────────────────────────────────────────────────────────────────
+Artifact change after create       PARTIAL  only when exactly one tracked leaf
+                                   matches (src/persistence.rs:868-902)
+Artifact disable/unlink            PARTIAL  same leaf-only ambiguity rule
+Rename-into-path install           NOT OBSERVED  rename sensor carries only a
+                                   leaf; it is not attributed to a full path
+Symlink enablement / alias target  NOT OBSERVED  no symlink target extraction
+Full absolute path for deep ladders PARTIAL  four-cell ladder can be truncated;
+                                   findings carry truncated_path_ladder=true
+Package-manager provenance         PARTIAL  actor-exe role context only; narrow
+                                   Medium downgrade for low-sensitivity /usr or
+                                   /lib paths (:555-590, detect.rs:2176-2209);
+                                   no path is silenced by this rule
+In-memory-only persistence         NOT OBSERVED  no new sensor
+Windows / macOS mechanisms         NOT OBSERVED  Linux host agent scope
+Exhaustive Linux boot/login coverage NOT OBSERVED explicit unsupported claim in
+                                   src/telemetry.rs:373-390
+
+────────────────────────────────────────────────────────────────────────────
+Why this is not a full-coverage claim
+────────────────────────────────────────────────────────────────────────────
+The implementation observes path creation in known load locations, a small
+set of second-artifact wiring shapes, activation-daemon execs, and artifact
+path execution. It does not read file contents, parse configs, resolve
+symlinks, inspect library loads, or observe every boot/login mechanism. The
+telemetry surface therefore publishes `full_linux_persistence_coverage` as
+`unsupported` and declares the blind spots verbatim.

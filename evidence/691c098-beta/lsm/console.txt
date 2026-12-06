@@ -1,0 +1,72 @@
+commit=691c098
+base=/root/warden-lsm-691c098-voXEiw
+secret_inode=65025:1083947 config_sha=f3195f4c498b8ebbdd191fe98f9425138a06a0f2bde0b93b7698a85f11661765
+check_exit=0
+warden: config OK (mode=Observe)
+warden: WARNING: [network_rules].app_egress_only and [listen_rules].app_listen_only judge only the app cgroup and `[app].cgroup_contains` is empty, so every CONNECT/LISTEN record is dropped after being read. Name the app cgroup, or set the flag to false to police the whole host.
+agent_pid=31804
+grep: /root/warden-lsm-691c098-voXEiw/agent.log: No such file or directory
+shadow_ready=PASS
+  [2026-12-02T15:44:32.418Z INFO  warden] enforce: guarding 1 inode(s); arm=false (SHADOW — would-denies logged, allowed through); observing 0 sensitive inode(s) metadata-only (no denial)
+  [2026-12-02T15:44:32.418Z INFO  warden] BPF-LSM enforcing programs attached (file_open, file_permission, mmap_file, inode_unlink, inode_rename, inode_setattr)
+=== live hook programs ===
+  3397: kprobe  name warden_on_mprotect  tag e4afe24851ec17da  gpl
+  3398: kprobe  name warden_on_mmap  tag 2c43d67637d8f8ff  gpl
+  3421: lsm  name warden_guard_mmap_file  tag 8904567c8eeab915  gpl
+=== spool before ===
+=== BEFORE: 0 guarded-access finding(s) ===
+holder_ready=PASS
+shadow_pread_open=ALLOWED
+shadow_control=ALLOWED
+armed_ready=PASS
+  [2026-12-02T15:44:35.699Z INFO  warden] SIGHUP: guarding 1 inode(s); arm=true; observing 0 sensitive inode(s) metadata-only (no denial)
+armed_pread_open=DENIED:1
+armed_pwrite_open=DENIED:1
+armed_ftruncate_open=DENIED:1
+armed_fchmod_open=DENIED:1
+armed_fresh_read=DENIED:1
+armed_fresh_write=DENIED:1
+armed_control_read=ALLOWED
+=== file-backed mmap under arm ===
+shadow_file_mmap_secret=ALLOWED
+shadow_file_mmap_control=ALLOWED
+armed_file_mmap_secret=DENIED:1
+armed_file_mmap_control=ALLOWED
+armed_cat=DENIED
+  cat: /root/warden-lsm-691c098-voXEiw/secret: Operation not permitted
+=== settling bridge before spool read ===
+=== spool after arm ===
+=== AFTER_ARM: 13 guarded-access finding(s) ===
+(1796226275414, 31826, 'python3', 0, 'guarded_access_shadow', 'open', 'read', False, 1083947, 'medium')
+(1796226275414, 31826, 'python3', 0, 'guarded_access_shadow', 'mmap', 'read', False, 1083947, 'medium')
+(1796226275427, 31781, 'bash', 0, 'guarded_access_shadow', 'open', 'read', False, 1083947, 'medium')
+(1796226275427, 31781, 'bash', 0, 'guarded_access_shadow', 'open', 'write', False, 1083947, 'medium')
+(1796226275463, 31829, 'python3', 0, 'guarded_access_shadow', 'permission', 'read', False, 1083947, 'medium')
+(1796226275850, 31837, 'python3', 0, 'guarded_access_denied', 'permission', 'read', True, 1083947, 'high')
+(1796226275850, 31837, 'python3', 0, 'guarded_access_denied', 'permission', 'write', True, 1083947, 'high')
+(1796226275850, 31837, 'python3', 0, 'guarded_access_denied', 'setattr', 'write', True, 1083947, 'high')
+(1796226275872, 31837, 'python3', 0, 'guarded_access_denied', 'setattr', 'write', True, 1083947, 'high')
+(1796226275872, 31837, 'python3', 0, 'guarded_access_denied', 'open', 'read', True, 1083947, 'high')
+(1796226275872, 31837, 'python3', 0, 'guarded_access_denied', 'open', 'write', True, 1083947, 'high')
+(1796226275927, 31826, 'python3', 0, 'guarded_access_denied', 'mmap', 'read', True, 1083947, 'high')
+(1796226275959, 31840, 'cat', 0, 'guarded_access_denied', 'open', 'read', True, 1083947, 'high')
+=== access events in log ===
+  [2026-12-02T15:44:31.811Z INFO  warden] network policy: action=Allow, enforcement=DISABLED (0 deny rule(s)); traffic will NOT be blocked — findings only
+  [2026-12-02T15:44:32.418Z INFO  warden] network policy: action=Allow, enforcement=DISABLED (0 deny rule(s)); traffic will NOT be blocked — findings only
+  [2026-12-02T15:44:35.434Z WARN  warden] [event_id=debian:31804:6b103ce3.19de5dfc.0] medium endpoint:access_denied action=observed pid=31826
+  [2026-12-02T15:44:35.434Z WARN  warden] [event_id=debian:31804:6b103ce3.19e3be99.2] medium endpoint:access_denied action=observed pid=31781
+  [2026-12-02T15:44:35.584Z WARN  warden] [event_id=debian:31804:6b103ce3.22dd1f22.4] medium endpoint:access_denied action=observed pid=31829
+  [2026-12-02T15:44:36.072Z WARN  warden] [event_id=debian:31804:6b103ce4.44aaedd.5] high endpoint:access_denied action=observed pid=31837
+  [2026-12-02T15:44:36.072Z WARN  warden] [event_id=debian:31804:6b103ce4.459090f.c] high endpoint:access_denied action=observed pid=31840
+  [2026-12-02T15:44:36.740Z WARN  warden] [event_id=debian:31804:6b103ce4.2c24e737.d] high endpoint:process_creation action=observed pid=1105
+=== arm log ===
+  [2026-12-02T15:44:32.418Z INFO  warden] BPF-LSM enforcing programs attached (file_open, file_permission, mmap_file, inode_unlink, inode_rename, inode_setattr)
+  [2026-12-02T15:44:32.418Z INFO  warden] enforce: guarding 1 inode(s); arm=false (SHADOW — would-denies logged, allowed through); observing 0 sensitive inode(s) metadata-only (no denial)
+  [2026-12-02T15:44:35.699Z INFO  warden] SIGHUP: guarding 1 inode(s); arm=true; observing 0 sensitive inode(s) metadata-only (no denial)
+RESULT lsm-691c098 DONE
+=== restore ===
+restored_service_active=active
+restored_service_pid=31873
+installed_sha256=3d28a64795e8c5393f996ea4d3b7105835eceaadd71a41d2223a7b7fd93dedb3
+config_sha256=a1a4ed5558beaf7a3d8f5392b4400e7aebd86f677cc95a3c20a670ffbfe8eec8
+PUBLISHED=/home/debian/warden-qual/enforcement/lsm-691c098-warden-lsm-691c098-voXEiw

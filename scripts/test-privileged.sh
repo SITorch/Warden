@@ -58,7 +58,14 @@ cargo test --release --locked --offline --test preopened_fd_guard -- \
 rc=$?
 if [[ "$rc" -eq 0 ]]; then
   echo "PASS: privileged BPF-LSM pre-opened-fd qualification executed successfully."
+  echo "Executing privileged XDP_DRV / cgroup_skb qualification (ignored test) on $(uname -r)."
+  cargo test --release --locked --offline --test xdp_cgroup_privileged -- \
+    --ignored --nocapture
+  rc=$?
+fi
+if [[ "$rc" -eq 0 ]]; then
+  echo "PASS: all privileged qualifications executed successfully."
 else
-  echo "FAIL: privileged BPF-LSM qualification failed (cargo exit $rc)." >&2
+  echo "FAIL: privileged qualification failed (cargo exit $rc)." >&2
 fi
 exit "$rc"
