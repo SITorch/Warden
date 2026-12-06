@@ -58,7 +58,7 @@ The verdict words are deliberately separate:
 
 ### Explicitly out of scope
 
-- No process kill, block, quarantine, key rotation, permission/capability change, SUID/SGID change, auth-config change or remediation.
+- No process kill, block, quarantine, key rotation, permission/capability change, SUID/SGID change, auth-config change or remediation. <!-- gitleaks:allow -->
 - No file contents, hashes, password hashes, private keys, cryptographic material, sudo I/O, environment secrets or xattr values.
 - No new denial path: sensitive entries always install `deny_intents=0`.
 - No `no_new_privs` claim; the field is unavailable in the supplied BTF/vmlinux.h.
