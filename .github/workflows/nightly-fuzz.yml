@@ -16,6 +16,7 @@ on:
       - "src/dpi_meta.rs"
       - "src/events.rs"
       - "src/net_snap.rs"
+      - "src/binary_provenance.rs"
       - "src/c2.rs"
       - "src/rule_engine.rs"
       - ".github/workflows/nightly-fuzz.yml"
