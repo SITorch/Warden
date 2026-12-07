@@ -274,9 +274,15 @@ pub fn parse_elf_build_id(buf: &[u8]) -> Option<String> {
                 continue; // PT_NOTE == 4
             }
             let (n_off, n_size) = if class == 2 {
-                (usize::try_from(read_u64(off.checked_add(8)?)?).ok()?, usize::try_from(read_u64(off.checked_add(32)?)?).ok()?)
+                (
+                    usize::try_from(read_u64(off.checked_add(8)?)?).ok()?,
+                    usize::try_from(read_u64(off.checked_add(32)?)?).ok()?,
+                )
             } else {
-                (usize::try_from(read_u32(off.checked_add(4)?)?).ok()?, usize::try_from(read_u32(off.checked_add(16)?)?).ok()?)
+                (
+                    usize::try_from(read_u32(off.checked_add(4)?)?).ok()?,
+                    usize::try_from(read_u32(off.checked_add(16)?)?).ok()?,
+                )
             };
             if let Some(note_slice) = buf.get(n_off..n_off.checked_add(n_size)?) {
                 if let Some(id) = parse_gnu_build_id_note(note_slice, le) {
@@ -309,11 +315,17 @@ pub fn parse_elf_build_id(buf: &[u8]) -> Option<String> {
                 continue; // SHT_NOTE == 7
             }
             let (n_off, n_size) = if class == 2 {
-                (usize::try_from(read_u64(off.checked_add(24)?)?).ok()?, usize::try_from(read_u64(off.checked_add(32)?)?).ok()?)
+                (
+                    usize::try_from(read_u64(off.checked_add(24)?)?).ok()?,
+                    usize::try_from(read_u64(off.checked_add(32)?)?).ok()?,
+                )
             } else {
-                (usize::try_from(read_u32(off.checked_add(16)?)?).ok()?, usize::try_from(read_u32(off.checked_add(20)?)?).ok()?)
+                (
+                    usize::try_from(read_u32(off.checked_add(16)?)?).ok()?,
+                    usize::try_from(read_u32(off.checked_add(20)?)?).ok()?,
+                )
             };
-            if let Some(note_slice) = buf.get(n_off..n_off.saturating_add(n_size)) {
+            if let Some(note_slice) = buf.get(n_off..n_off.checked_add(n_size)?) {
                 if let Some(id) = parse_gnu_build_id_note(note_slice, le) {
                     return Some(id);
                 }
