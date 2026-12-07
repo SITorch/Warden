@@ -19,7 +19,7 @@ and the project follows Semantic Versioning.
 
 ### Changed
 
-- Requalified one portable artifact (`1e19c81b…`, object `253dc6f1…`, 1,534,688 bytes, FNV-1a `2ee7d3726011fb4f`) on five kernels: Debian 12 `6.1.0-57`, Rocky 9.9 `5.14.0-741` (2 `io_uring` SKIPs), Ubuntu 22.04 `5.15.0-208`, Debian 13 `6.12.118`, host `7.0.0-15`. Status remains release candidate; no soak was run.
+- Requalified one portable artifact (`1e19c81b…`, object `253dc6f1…`, 1,534,688 bytes, FNV-1a `2ee7d3726011fb4f`) on five kernels: Debian 12 `6.1.0-57`, Rocky 9.9 `5.14.0-741` (2 `io_uring` SKIPs), Ubuntu 22.04 `5.15.0-208`, Debian 13 `6.12.118`, Ubuntu 26.04 `7.0.0-15-generic`. Status remains release candidate; no soak was run.
 
 ### Added
 

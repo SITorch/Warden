@@ -8,7 +8,7 @@ host.
 
 | Axis | Mechanism | Default | Current status |
 |---|---|---|---|
-| File/inode denial | Six `lsm/*` programs; needs active `bpf` LSM, attach, populated `guarded_inodes`, `CFG_ENFORCE_ARM=1` | `[enforce] arm = false` | `NOT_RUN` live; code ships; readiness observed on `7.0.0-15` only |
+| File/inode denial | Six `lsm/*` programs; needs active `bpf` LSM, attach, populated `guarded_inodes`, `CFG_ENFORCE_ARM=1` | `[enforce] arm = false` | `NOT_RUN` live; code ships; readiness observed on Ubuntu 26.04 `7.0.0-15-generic` only |
 | Egress denial | Four `cgroup/sock_addr` programs; needs `[egress] enabled=true`, attach to isolated cgroup, `arm=true`, exact rule | `[egress] enabled=false, arm=false` | `NOT_RUN` for current source; historical armed `-EPERM` evidence is from an earlier **Phase 6** isolated VM (13/13 executed), not from M16 (observe-only volume accounting), and predates reload/cgroup-fd changes |
 | Kill responder | Userspace signal to a judged process; multiple `kill_*` flags | All false; `mode="observe"` | `NOT_RUN` |
 

@@ -6,7 +6,7 @@ subsequent source and CI changes do not promote an untested kernel, enforcement
 path, or integration to `PASS`. Only explicitly evidenced cases may be claimed.
 Historical Alpha/PRQ records remain historical and do not override this Beta 2 status.
 
-Current Beta 2 BPF object identity: `253dc6f1e2e0bc7e96454a0ca299352737d3566e2a6117a68a666aff2b06f8a5` (1,534,688 bytes, FNV-1a `2ee7d3726011fb4f`; from `bpf/.built-from`). On 2026-12-07 one portable artifact (`1e19c81b…`) was requalified on five kernels — Debian 12 `6.1.0-57`, Rocky 9.9 `5.14.0-741` (2 `io_uring` rows SKIP: kernel `io_uring_disabled=2`), Ubuntu 22.04 `5.15.0-208`, Debian 13 `6.12.118`, host `7.0.0-15` — against the harness rows in `docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md`. That is release-candidate evidence, not a full armed matrix or a soak.
+Current Beta 2 BPF object identity: `253dc6f1e2e0bc7e96454a0ca299352737d3566e2a6117a68a666aff2b06f8a5` (1,534,688 bytes, FNV-1a `2ee7d3726011fb4f`; from `bpf/.built-from`). On 2026-12-07 one portable artifact (`1e19c81b…`) was requalified on five kernels — Debian 12 `6.1.0-57`, Rocky 9.9 `5.14.0-741` (2 `io_uring` rows SKIP: kernel `io_uring_disabled=2`), Ubuntu 22.04 `5.15.0-208`, Debian 13 `6.12.118`, Ubuntu 26.04 `7.0.0-15-generic` — against the harness rows in `docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md`. That is release-candidate evidence, not a full armed matrix or a soak.
 
 ## 1. Mandatory capability limits
 
@@ -29,7 +29,7 @@ Current Beta 2 BPF object identity: `253dc6f1e2e0bc7e96454a0ca299352737d3566e2a6
 | Default safety after an armed reload/reboot or disarm | `NOT_RUN` on current Beta 2 object | The historical FINAL-02 VM observed egress SIGHUP reload to `ARMED`; post-arm reboot and disarm were not exercised. Current-object behavior requires requalification |
 | Fresh disposable-VM snapshot | `PASS` (historical FINAL-02 snapshot) | The snapshot was created, reverted and verified for the FINAL-02 object. It is not a qualification result for the current Beta 2 BPF object |
 | E-09 live insert-refusal telemetry | `NOT_RUN` | Three regressions pass; no VM run forced an insert refusal, so `map_full` remains code-proven only |
-| Additional kernels/distributions | `PARTIAL` | Five kernels are qualified for the current object (Debian 12 6.1, Rocky 9.9 5.14 with two `io_uring` SKIPs, Ubuntu 22.04 5.15, Debian 13 6.12, host 7.0); other distributions and exhaustive per-hook matrices remain `UNKNOWN` |
+| Additional kernels/distributions | `PARTIAL` | Five kernels are qualified for the current object (Debian 12 6.1, Rocky 9.9 5.14 with two `io_uring` SKIPs, Ubuntu 22.04 5.15, Debian 13 6.12, Ubuntu 26.04 7.0); other distributions and exhaustive per-hook matrices remain `UNKNOWN` |
 | Long-duration soak | `UNKNOWN` | No 24-hour or 48–72-hour test; bounded 60 s historical workload only |
 | Real SENTINEL integration | `BLOCKED` / `NOT_RUN` | No authorized endpoint, tenant, credential, CA, egress permission or test-data permission; none invented |
 | Clean-host install/service/reload/deadman | `NOT_RUN` | Installer CLI tests and historical reports only |

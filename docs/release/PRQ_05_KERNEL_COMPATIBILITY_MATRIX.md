@@ -23,7 +23,7 @@ version   warden 0.1.0-beta.2
 | Rocky 9.9, `5.14.0-741.29.1.el9_9.x86_64` | 14 | 0 | 2 | `env.io_uring` + `sensor.io_uring` **SKIP**: kernel `io_uring_disabled=2`; a SKIP is never reported as PASS |
 | Ubuntu 22.04, `5.15.0-208-generic` | 16 | 0 | 0 | full harness |
 | Debian 13, `6.12.118+deb13-amd64` | 16 | 0 | 0 | full harness |
-| Host Ubuntu 26.04, `7.0.0-15-generic` | 16 | 0 | 0 | privileged run on this host (kernel 7.0 LSM `mmap_file` hook takes a nullable `file`; null-check added in `bpf/warden.bpf.c`) |
+| Ubuntu 26.04, `7.0.0-15-generic` | 16 | 0 | 0 | privileged run on the Ubuntu 26.04 host (kernel 7.0 LSM `mmap_file` hook takes a nullable `file`; null-check added in `bpf/warden.bpf.c`) |
 
 Harness rows per kernel: `config.check`, `config.doctor`, `load.observe`,
 `env.io_uring`, `attach.ebpf_sensors`, `attach.bpf_lsm`, `attach.io_uring`,
@@ -32,14 +32,14 @@ Harness rows per kernel: `config.check`, `config.doctor`, `load.observe`,
 
 Raw evidence (per-kernel `RESULT.txt`, `check.log`, `doctor.log`, host run logs):
 `/home/anonymous/Default Project/warden-merge-evidence-final/`
-(`deb12/`, `rocky9/`, `ubu22/`, `deb13/`, `host70/`, plus `ARTIFACT.txt`).
+(`deb12/`, `rocky9/`, `ubu22/`, `deb13/`, `ubu26/`, plus `ARTIFACT.txt`).
 
 ## 2. Historical matrix (pre-fix object)
 
 | Kernel / distribution | Evidence level | Load & attach | Detection | Enforcement | Status |
 |---|---|---|---|---|---|
 | Debian 13, `6.12.107+deb13-amd64` (disposable VM, M15/M16) | Raw privileged evidence: BTF preflight, verifier accept, 6 program attaches on M15; `[::1]` +4/+4 2800 B; 60 s workload. M16 used a schema-v1 **observe-only, no-egress** config and is evidence for volume accounting and the unchanged installed service — **not** armed egress | `PASS` (historical object) | `PASS` (historical object) | Armed kill `NOT_RUN`; BPF-LSM denial `NOT_RUN` in M16; cgroup armed `-EPERM` evidence comes from an earlier **Phase 6** isolated-VM run (13/13 executed, historical/environment-specific), not from M16 | `LAB_VALIDATED` (historical) |
-| Host dev kernel `7.0.0-15-generic` (unprivileged) | Capability read only: `btf=VERIFIED`, `cgroup_v2=VERIFIED`, `bpffs=VERIFIED`, `bpf_lsm=VERIFIED`, `perf_gate=UNAVAILABLE`, `bpf_syscall=UNKNOWN`, six hook capabilities `VERIFIED` in `--config-validate` output | `NOT_RUN` | `NOT_RUN` | `NOT_RUN` | superseded by §1 host row |
+| Ubuntu 26.04 dev kernel `7.0.0-15-generic` (unprivileged) | Capability read only: `btf=VERIFIED`, `cgroup_v2=VERIFIED`, `bpffs=VERIFIED`, `bpf_lsm=VERIFIED`, `perf_gate=UNAVAILABLE`, `bpf_syscall=UNKNOWN`, six hook capabilities `VERIFIED` in `--config-validate` output | `NOT_RUN` | `NOT_RUN` | `NOT_RUN` | superseded by §1 Ubuntu 26.04 row |
 
 These rows describe earlier objects; they are kept for lineage only. The §1 matrix
 supersedes them for the current artifact.

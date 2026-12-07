@@ -3,7 +3,7 @@
 - **Generated (UTC)**: `2026-12-07T19:21:56Z`
 - **Source Revision**: `f914e6abb396cfa97cb8d4c2b915987328b0e3a1`
 - **Rust modules (`src/*.rs`)**: `59`
-- **Qualification Notice**: The current artifact was requalified on 2026-12-07 on five kernels (Debian 12 6.1, Rocky 9.9 5.14 with two `io_uring` SKIPs, Ubuntu 22.04 5.15, Debian 13 6.12, host 7.0) with one portable artifact; see `docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md`. Historical FINAL-02 VM results apply only to the earlier FINAL-02 object and are not carried forward.
+- **Qualification Notice**: The current artifact was requalified on 2026-12-07 on five kernels (Debian 12 6.1, Rocky 9.9 5.14 with two `io_uring` SKIPs, Ubuntu 22.04 5.15, Debian 13 6.12, Ubuntu 26.04 7.0) with one portable artifact; see `docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md`. Historical FINAL-02 VM results apply only to the earlier FINAL-02 object and are not carried forward.
 
 ## Core Build, Deployment, SBOM & eBPF Artifacts
 
