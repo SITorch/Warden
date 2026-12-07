@@ -2013,7 +2013,7 @@ mod tests {
     #[test]
     fn elf_parser_rejects_overflowing_program_header_offsets() {
         let mut elf = vec![0u8; 64];
-        elf[0..4].copy_from_slice(b"\\x7fELF");
+        elf[0..4].copy_from_slice(b"\x7fELF");
         elf[4] = 2; // ELF64
         elf[5] = 1; // little-endian
         elf[32..40].copy_from_slice(&u64::MAX.to_le_bytes());
@@ -2026,7 +2026,7 @@ mod tests {
     #[test]
     fn elf_parser_rejects_overflowing_section_header_field_offsets() {
         let mut elf = vec![0u8; 64];
-        elf[0..4].copy_from_slice(b"\\x7fELF");
+        elf[0..4].copy_from_slice(b"\x7fELF");
         elf[4] = 2; // ELF64
         elf[5] = 1; // little-endian
         elf[40..48].copy_from_slice(&u64::MAX.to_le_bytes());
