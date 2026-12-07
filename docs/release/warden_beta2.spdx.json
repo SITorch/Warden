@@ -10,7 +10,7 @@
       "Tool: warden-prq-01-spdx-fallback-1.0",
       "Organization: WARDEN contributors"
     ],
-    "comment": "Fallback SBOM originally generated from cargo metadata --offline --locked, Cargo.lock checksums, ldd, and BPF object hashes. Refreshed the serde_json component identity and registry checksum against the updated Cargo.lock on 2026-12-07. Package inventory and dependency relationships are retained; this is a lock-aligned metadata refresh, not a new full SBOM scan. Namespace remains a placeholder and is not a published resolvable URI."
+    "comment": "Fallback SBOM originally generated from cargo metadata --offline --locked, Cargo.lock checksums, ldd, and BPF object hashes. Refreshed the serde_json component identity/checksum and the root component's Cargo.lock digest against the updated application lockfile on 2026-12-07. Package inventory and dependency relationships are retained; this is a lock-aligned metadata refresh, not a new full SBOM scan. Namespace remains a placeholder and is not a published resolvable URI."
   },
   "packages": [
     {
@@ -30,7 +30,7 @@
         },
         {
           "algorithm": "SHA256",
-          "checksumValue": "509d60d0d324a152ea174ed68da2bf79dca2dd8716266bc46d8d692946f51a8f"
+          "checksumValue": "98c803af365be1a023ca3015ef130eb6a76c19c36793c9350442908ce43fedfd"
         }
       ]
     },
