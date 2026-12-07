@@ -224,7 +224,7 @@ pub fn parse_elf_build_id(buf: &[u8]) -> Option<String> {
     let le = data == 1;
 
     let read_u16 = |off: usize| -> Option<u16> {
-        let b: [u8; 2] = buf.get(off..off + 2)?.try_into().ok()?;
+        let b: [u8; 2] = buf.get(off..off.checked_add(2)?)?.try_into().ok()?;
         Some(if le {
             u16::from_le_bytes(b)
         } else {
@@ -232,7 +232,7 @@ pub fn parse_elf_build_id(buf: &[u8]) -> Option<String> {
         })
     };
     let read_u32 = |off: usize| -> Option<u32> {
-        let b: [u8; 4] = buf.get(off..off + 4)?.try_into().ok()?;
+        let b: [u8; 4] = buf.get(off..off.checked_add(4)?)?.try_into().ok()?;
         Some(if le {
             u32::from_le_bytes(b)
         } else {
@@ -240,7 +240,7 @@ pub fn parse_elf_build_id(buf: &[u8]) -> Option<String> {
         })
     };
     let read_u64 = |off: usize| -> Option<u64> {
-        let b: [u8; 8] = buf.get(off..off + 8)?.try_into().ok()?;
+        let b: [u8; 8] = buf.get(off..off.checked_add(8)?)?.try_into().ok()?;
         Some(if le {
             u64::from_le_bytes(b)
         } else {
@@ -254,13 +254,13 @@ pub fn parse_elf_build_id(buf: &[u8]) -> Option<String> {
             return None;
         }
         (
-            read_u64(32)? as usize,
+            usize::try_from(read_u64(32)?).ok()?,
             read_u16(54)? as usize,
             read_u16(56)? as usize,
         )
     } else {
         (
-            read_u32(28)? as usize,
+            usize::try_from(read_u32(28)?).ok()?,
             read_u16(42)? as usize,
             read_u16(44)? as usize,
         )
@@ -274,11 +274,11 @@ pub fn parse_elf_build_id(buf: &[u8]) -> Option<String> {
                 continue; // PT_NOTE == 4
             }
             let (n_off, n_size) = if class == 2 {
-                (read_u64(off + 8)? as usize, read_u64(off + 32)? as usize)
+                (usize::try_from(read_u64(off.checked_add(8)?)?).ok()?, usize::try_from(read_u64(off.checked_add(32)?)?).ok()?)
             } else {
-                (read_u32(off + 4)? as usize, read_u32(off + 16)? as usize)
+                (usize::try_from(read_u32(off.checked_add(4)?)?).ok()?, usize::try_from(read_u32(off.checked_add(16)?)?).ok()?)
             };
-            if let Some(note_slice) = buf.get(n_off..n_off.saturating_add(n_size)) {
+            if let Some(note_slice) = buf.get(n_off..n_off.checked_add(n_size)?) {
                 if let Some(id) = parse_gnu_build_id_note(note_slice, le) {
                     return Some(id);
                 }
@@ -289,13 +289,13 @@ pub fn parse_elf_build_id(buf: &[u8]) -> Option<String> {
     // Fallback: walk Section Headers for SHT_NOTE (sh_type == 7)
     let (shoff, shentsize, shnum) = if class == 2 {
         (
-            read_u64(40)? as usize,
+            usize::try_from(read_u64(40)?).ok()?,
             read_u16(58)? as usize,
             read_u16(60)? as usize,
         )
     } else {
         (
-            read_u32(32)? as usize,
+            usize::try_from(read_u32(32)?).ok()?,
             read_u16(46)? as usize,
             read_u16(48)? as usize,
         )
@@ -304,14 +304,14 @@ pub fn parse_elf_build_id(buf: &[u8]) -> Option<String> {
     if shentsize >= 40 && shnum > 0 && shnum <= 512 {
         for i in 0..shnum {
             let off = shoff.checked_add(i.checked_mul(shentsize)?)?;
-            let sh_type = read_u32(off + 4)?;
+            let sh_type = read_u32(off.checked_add(4)?)?;
             if sh_type != 7 {
                 continue; // SHT_NOTE == 7
             }
             let (n_off, n_size) = if class == 2 {
-                (read_u64(off + 24)? as usize, read_u64(off + 32)? as usize)
+                (usize::try_from(read_u64(off.checked_add(24)?)?).ok()?, usize::try_from(read_u64(off.checked_add(32)?)?).ok()?)
             } else {
-                (read_u32(off + 16)? as usize, read_u32(off + 20)? as usize)
+                (usize::try_from(read_u32(off.checked_add(16)?)?).ok()?, usize::try_from(read_u32(off.checked_add(20)?)?).ok()?)
             };
             if let Some(note_slice) = buf.get(n_off..n_off.saturating_add(n_size)) {
                 if let Some(id) = parse_gnu_build_id_note(note_slice, le) {
@@ -328,9 +328,9 @@ fn parse_gnu_build_id_note(note: &[u8], le: bool) -> Option<String> {
     let mut pos = 0usize;
     while pos.saturating_add(12) <= note.len() {
         let namesz = read_u32_slice(note, pos, le)? as usize;
-        let descsz = read_u32_slice(note, pos + 4, le)? as usize;
-        let ntype = read_u32_slice(note, pos + 8, le)?;
-        pos += 12;
+        let descsz = read_u32_slice(note, pos.checked_add(4)?, le)? as usize;
+        let ntype = read_u32_slice(note, pos.checked_add(8)?, le)?;
+        pos = pos.checked_add(12)?;
 
         let name_end = pos.checked_add(namesz)?;
         let name = note.get(pos..name_end)?;
@@ -355,7 +355,7 @@ fn parse_gnu_build_id_note(note: &[u8], le: bool) -> Option<String> {
 }
 
 fn read_u32_slice(buf: &[u8], off: usize, le: bool) -> Option<u32> {
-    let b: [u8; 4] = buf.get(off..off + 4)?.try_into().ok()?;
+    let b: [u8; 4] = buf.get(off..off.checked_add(4)?)?.try_into().ok()?;
     Some(if le {
         u32::from_le_bytes(b)
     } else {
@@ -1996,6 +1996,37 @@ mod tests {
             parse_elf_build_id(&elf).as_deref(),
             Some("deadbeef01234567")
         );
+    }
+
+    #[test]
+    fn elf_parser_rejects_overflowing_program_header_offsets() {
+        let mut elf = vec![0u8; 64];
+        elf[0..4].copy_from_slice(b"\\x7fELF");
+        elf[4] = 2; // ELF64
+        elf[5] = 1; // little-endian
+        elf[32..40].copy_from_slice(&u64::MAX.to_le_bytes());
+        elf[54..56].copy_from_slice(&56u16.to_le_bytes());
+        elf[56..58].copy_from_slice(&1u16.to_le_bytes());
+
+        assert_eq!(parse_elf_build_id(&elf), None);
+    }
+
+    #[test]
+    fn elf_parser_rejects_overflowing_section_header_field_offsets() {
+        let mut elf = vec![0u8; 64];
+        elf[0..4].copy_from_slice(b"\\x7fELF");
+        elf[4] = 2; // ELF64
+        elf[5] = 1; // little-endian
+        elf[40..48].copy_from_slice(&u64::MAX.to_le_bytes());
+        elf[58..60].copy_from_slice(&64u16.to_le_bytes());
+        elf[60..62].copy_from_slice(&1u16.to_le_bytes());
+
+        assert_eq!(parse_elf_build_id(&elf), None);
+    }
+
+    #[test]
+    fn read_u32_slice_rejects_overflowing_offsets() {
+        assert_eq!(read_u32_slice(&[0u8; 4], usize::MAX, true), None);
     }
 
     #[test]
