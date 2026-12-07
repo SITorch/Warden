@@ -5,12 +5,12 @@
   "name": "WARDEN-v0.1.0-beta.2-source-candidate",
   "documentNamespace": "https://example.invalid/spdx/warden/beta2-candidate-20261206",
   "creationInfo": {
-    "created": "2026-11-23T17:36:51Z",
+    "created": "2026-12-07T11:30:00Z",
     "creators": [
       "Tool: warden-prq-01-spdx-fallback-1.0",
       "Organization: WARDEN contributors"
     ],
-    "comment": "Fallback SBOM generated from cargo metadata --offline --locked, Cargo.lock checksums, ldd, and BPF object hashes because no SBOM tool (syft/spdx/sbom4rust) is installed locally. Namespace is a placeholder, not a published URI. BPF object was rebuilt with -fdebug-prefix-map to remove builder paths; program text and BTF types are unchanged from M15/M16 (see PRQ_01_PUBLIC_SANITIZATION_REPORT.md). Refreshed document identity for the v0.1.0-beta.2 public source candidate on 2026-12-06. Package inventory and dependency relationships are retained from the checked-in locked dependency snapshot; this update does not claim a new SBOM scan. Namespace remains a placeholder and is not a published resolvable URI."
+    "comment": "Fallback SBOM originally generated from cargo metadata --offline --locked, Cargo.lock checksums, ldd, and BPF object hashes. Refreshed the serde_json component identity and registry checksum against the updated Cargo.lock on 2026-12-07. Package inventory and dependency relationships are retained; this is a lock-aligned metadata refresh, not a new full SBOM scan. Namespace remains a placeholder and is not a published resolvable URI."
   },
   "packages": [
     {
@@ -1185,9 +1185,9 @@
       ]
     },
     {
-      "SPDXID": "SPDXRef-crate-serde_json-1_0_151",
+      "SPDXID": "SPDXRef-crate-serde_json-1_0_157",
       "name": "serde_json",
-      "versionInfo": "1.0.151",
+      "versionInfo": "1.0.157",
       "downloadLocation": "registry+https://github.com/rust-lang/crates.io-index",
       "filesAnalyzed": false,
       "licenseConcluded": "NOASSERTION",
@@ -1197,13 +1197,13 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:cargo/serde_json@1.0.151"
+          "referenceLocator": "pkg:cargo/serde_json@1.0.157"
         }
       ],
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "c841b55ecdae098c80dcae9cf767f6f8a0c2cdb3416bbef72181df4d0fe73f14"
+          "checksumValue": "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
         }
       ]
     },
@@ -1998,7 +1998,7 @@
     {
       "spdxElementId": "SPDXRef-warden",
       "relationshipType": "DEPENDS_ON",
-      "relatedSpdxElement": "SPDXRef-crate-serde_json-1_0_151"
+      "relatedSpdxElement": "SPDXRef-crate-serde_json-1_0_157"
     },
     {
       "spdxElementId": "SPDXRef-warden",
