@@ -5,12 +5,12 @@
   "name": "WARDEN-v0.1.0-beta.2-source-candidate",
   "documentNamespace": "https://example.invalid/spdx/warden/beta2-candidate-20261206",
   "creationInfo": {
-    "created": "2026-12-07T11:30:00Z",
+    "created": "2026-11-23T17:36:51Z",
     "creators": [
       "Tool: warden-prq-01-spdx-fallback-1.0",
       "Organization: WARDEN contributors"
     ],
-    "comment": "Fallback SBOM originally generated from cargo metadata --offline --locked, Cargo.lock checksums, ldd, and BPF object hashes. Refreshed the serde_json component identity/checksum and the root component's Cargo.lock digest against the updated application lockfile on 2026-12-07. Package inventory and dependency relationships are retained; this is a lock-aligned metadata refresh, not a new full SBOM scan. Namespace remains a placeholder and is not a published resolvable URI."
+    "comment": "Fallback SBOM generated from cargo metadata --offline --locked, Cargo.lock checksums, ldd, and BPF object hashes because no SBOM tool (syft/spdx/sbom4rust) is installed locally. Namespace is a placeholder, not a published URI. BPF object was rebuilt with -fdebug-prefix-map to remove builder paths; program text and BTF types are unchanged from M15/M16 (see PRQ_01_PUBLIC_SANITIZATION_REPORT.md). Refreshed document identity for the v0.1.0-beta.2 public source candidate on 2026-12-06. Package inventory and dependency relationships are retained from the checked-in locked dependency snapshot; this update does not claim a new SBOM scan. Namespace remains a placeholder and is not a published resolvable URI."
   },
   "packages": [
     {
@@ -26,11 +26,11 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "4a0b7785782a25f72b9e1ebd9df9ea604b7fd72c632524416f3666e41c8a086e"
+          "checksumValue": "1e19c81b717cff505abdf4766f2096f3153482879603dcc3002ececd5f14e144"
         },
         {
           "algorithm": "SHA256",
-          "checksumValue": "98c803af365be1a023ca3015ef130eb6a76c19c36793c9350442908ce43fedfd"
+          "checksumValue": "1e19c81b717cff505abdf4766f2096f3153482879603dcc3002ececd5f14e144"
         }
       ]
     },
@@ -1185,9 +1185,9 @@
       ]
     },
     {
-      "SPDXID": "SPDXRef-crate-serde_json-1_0_157",
+      "SPDXID": "SPDXRef-crate-serde_json-1_0_151",
       "name": "serde_json",
-      "versionInfo": "1.0.157",
+      "versionInfo": "1.0.151",
       "downloadLocation": "registry+https://github.com/rust-lang/crates.io-index",
       "filesAnalyzed": false,
       "licenseConcluded": "NOASSERTION",
@@ -1197,13 +1197,13 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:cargo/serde_json@1.0.157"
+          "referenceLocator": "pkg:cargo/serde_json@1.0.151"
         }
       ],
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
+          "checksumValue": "c841b55ecdae098c80dcae9cf767f6f8a0c2cdb3416bbef72181df4d0fe73f14"
         }
       ]
     },
@@ -1738,7 +1738,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "ef3ca2a7f33a018fec338203711b9a8aadede6af166c402be76c28d392f8f608"
+          "checksumValue": "253dc6f1e2e0bc7e96454a0ca299352737d3566e2a6117a68a666aff2b06f8a5"
         }
       ],
       "comment": "Prebuilt 48-program CO-RE eBPF object rebuilt with -fdebug-prefix-map for public release (builder paths removed). Source provenance in bpf/.built-from."
@@ -1998,7 +1998,7 @@
     {
       "spdxElementId": "SPDXRef-warden",
       "relationshipType": "DEPENDS_ON",
-      "relatedSpdxElement": "SPDXRef-crate-serde_json-1_0_157"
+      "relatedSpdxElement": "SPDXRef-crate-serde_json-1_0_151"
     },
     {
       "spdxElementId": "SPDXRef-warden",

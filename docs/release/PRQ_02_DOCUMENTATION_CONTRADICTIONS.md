@@ -58,3 +58,13 @@ have no dead links.
   the mirror-equality test after the canonical restore.
 - Public snapshot rescan confirmed no private identifiers or dead-reference
   targets in the exported docs (final index).
+
+## 5. Current-object update — 2026-12-07
+
+The contradictions above were audited against the FINAL-02/Alpha records. After
+the six live E2E fixes and the kernel-7.0 BPF null-check, the current object
+`253dc6f1…` was requalified on five kernels with one artifact;
+`docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md` is the current matrix and
+`docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md` the current limitation record.
+Statements in this historical report about "current object" status describe the
+object at the time of that audit, not the requalified artifact.

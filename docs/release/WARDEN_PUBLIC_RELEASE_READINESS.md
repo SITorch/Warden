@@ -6,9 +6,11 @@
 > successfully. PVR is API-verified enabled, while notification receipt and one
 > harmless end-to-end report remain `NOT_TESTED`. The FINAL-02 armed VM proofs
 > refer to a prior BPF object and do not qualify the subsequently rebuilt Beta 2
-> object (current SHA-256 `8f164e0d…66a62522`); current-object privileged
-> requalification is `NOT_RUN`. The historic `RELEASE_BLOCKED` verdict below
+> object (then-current SHA-256 `eda09fe6…5d781389`); current-object privileged
+> requalification was `NOT_RUN` at that time (see the 2026-12-07 addendum). The historic `RELEASE_BLOCKED` verdict below
 > describes the earlier tagged-release gate, not public repository visibility.
+
+> **2026-12-07 requalification addendum.** The current object is `253dc6f1e2e0bc7e96454a0ca299352737d3566e2a6117a68a666aff2b06f8a5`; one artifact (`1e19c81b…`) passed the harness on five kernels (see `docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md`). This is release-candidate kernel evidence only: no soak, no exhaustive matrix, and the production/publication decision below is unchanged.
 
 **Public release: `RELEASE_BLOCKED`. Local content readiness: `PASS`.**
 FINAL-02 closes the local secret/advisory gaps without creating any external

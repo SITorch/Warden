@@ -38,7 +38,7 @@ CLANG_FLAGS  := -g -O2 -target bpf -D__TARGET_ARCH_$(ARCH) \
 
 BIN          := target/release/warden
 
-.PHONY: all bpf agent vmlinux check clean install uninstall fmt test test-privileged config-check install-wizard self-test test-cli
+.PHONY: all bpf agent vmlinux check clean install uninstall fmt test test-privileged config-check install-wizard self-test test-cli docs-check docs-sync
 
 all: agent
 
@@ -186,3 +186,18 @@ uninstall:
 clean:
 	$(CARGO) clean
 	rm -f $(BPF_OBJ) $(BPF_STAMP)
+
+.PHONY: sync-provenance docs-check docs-sync
+sync-provenance:
+	python3 scripts/sync_provenance.py --binary $(BIN)
+
+# Artifact-derived documents must never drift silently. `docs-check` is the CI
+# gate; `docs-sync` synchronizes bpf/.built-from, the SBOM, the evidence
+# manifest and current-authority prose, leaving dated addenda and historical
+# records untouched. Run `make docs-sync` after every `make bpf` or release
+# rebuild, then review and commit the diff.
+docs-check:
+	python3 scripts/check_doc_consistency.py
+
+docs-sync:
+	python3 scripts/check_doc_consistency.py --fix

@@ -332,6 +332,7 @@ pub fn parse_dns_answers(raw: &[u8], proto: u8) -> Option<DnsAnswerSet> {
 }
 
 /// Extracted metadata from a QUIC Initial long-header packet (RFC 9000 / 9369).
+#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct QuicInitialMeta {
     pub version: u32,
@@ -340,6 +341,7 @@ pub struct QuicInitialMeta {
 }
 
 /// Safely decode a QUIC long-header Initial packet without allocating unboundedly.
+#[allow(dead_code)]
 pub fn parse_quic_initial(pkt: &[u8]) -> Option<QuicInitialMeta> {
     if pkt.len() < 7 {
         return None;

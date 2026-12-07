@@ -217,9 +217,19 @@ fn a_preopened_fd_loses_write_access_when_the_guard_is_armed() {
         panic!("privileged runtime test: kernel BTF unavailable ({e}); BPF-LSM cannot attach. Qualification FAIL.");
     });
 
+    let setattr_prog = warden::btf_compat::select_host_inode_setattr_variant(
+        warden::btf_compat::BTF_PATH,
+    )
+    .unwrap_or_else(|e| {
+        unsafe { libc::close(fd) };
+        let _ = std::fs::remove_file(&path);
+        panic!("privileged runtime test: inode_setattr BTF arity preflight failed ({e}). Qualification FAIL.");
+    })
+    .prog_name();
+
     for (prog_name, hook) in [
         ("warden_guard_file_permission", "file_permission"),
-        ("warden_guard_inode_setattr", "inode_setattr"),
+        (setattr_prog, "inode_setattr"),
     ] {
         let prog: &mut Lsm = ebpf
             .program_mut(prog_name)

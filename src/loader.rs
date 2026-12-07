@@ -1984,7 +1984,18 @@ impl Loaded {
                         );
                         continue;
                     }
-                    match Self::attach_one_fexit(&mut ebpf, hook, btf) {
+                    let selected_prog = abi
+                        .iter()
+                        .find(|s| s.hook == hook)
+                        .map(|s| s.prog_name())
+                        .unwrap_or_else(|| hook.prog_name());
+                    if selected_prog != hook.prog_name() {
+                        log::info!(
+                            "net_volume: BTF ABI selected cross-kernel variant {selected_prog} for fexit/{}",
+                            hook.func()
+                        );
+                    }
+                    match Self::attach_one_fexit(&mut ebpf, hook, selected_prog, btf) {
                         Ok(()) => volume_hooks.attach(hook),
                         Err(e) => log::warn!(
                             "net_volume: {} could not attach to fexit/{} ({e}); {} will stay \
@@ -2206,36 +2217,59 @@ impl Loaded {
         let mut lsm_hooks = LsmCoverage::new();
         let lsm_attached = match &cached_sys_btf {
             Ok(btf) => {
-                let mut attached_links: Vec<(&'static str, LsmLinkId)> = Vec::new();
+                let mut attached_links: Vec<(&'static str, &'static str, LsmLinkId)> = Vec::new();
                 let mut failure: Option<String> = None;
                 for (prog_name, hook) in LSM_PROGRAMS {
                     lsm_hooks.set(prog_name, LsmHookState::Attaching);
-                    match Self::attach_one_lsm(&mut ebpf, prog_name, hook, btf) {
+                    let actual_prog: &'static str = if *hook == "inode_setattr" {
+                        match crate::btf_compat::select_host_inode_setattr_variant(
+                            crate::btf_compat::BTF_PATH,
+                        ) {
+                            Ok(variant) => {
+                                log::info!(
+                                    "enforce: BTF selected {} for lsm/inode_setattr ({})",
+                                    variant.prog_name(),
+                                    variant.describe()
+                                );
+                                variant.prog_name()
+                            }
+                            Err(e) => {
+                                lsm_hooks.set(prog_name, LsmHookState::Failed);
+                                failure = Some(format!(
+                                    "lsm/inode_setattr BTF arity preflight failed: {e}"
+                                ));
+                                break;
+                            }
+                        }
+                    } else {
+                        prog_name
+                    };
+                    match Self::attach_one_lsm(&mut ebpf, actual_prog, hook, btf) {
                         Ok(link) => {
                             lsm_hooks.set(prog_name, LsmHookState::Attached);
-                            attached_links.push((prog_name, link));
+                            attached_links.push((prog_name, actual_prog, link));
                         }
                         Err(e) => {
                             lsm_hooks.set(prog_name, LsmHookState::Failed);
-                            failure = Some(format!("{prog_name} on lsm/{hook}: {e}"));
+                            failure = Some(format!("{actual_prog} on lsm/{hook}: {e}"));
                             break;
                         }
                     }
                 }
                 if let Some(reason) = failure {
-                    // All six hooks are mandatory for enforcement. Roll back
+                    // All seven hooks are mandatory for enforcement. Roll back
                     // every link that did attach: leaving them live while
                     // reporting "unavailable" was the original false claim.
-                    for (prog_name, link) in attached_links {
-                        match Self::detach_one_lsm(&mut ebpf, prog_name, link) {
-                            Ok(()) => lsm_hooks.set(prog_name, LsmHookState::Detached),
+                    for (logical_name, actual_prog, link) in attached_links {
+                        match Self::detach_one_lsm(&mut ebpf, actual_prog, link) {
+                            Ok(()) => lsm_hooks.set(logical_name, LsmHookState::Detached),
                             Err(e) => {
                                 // The link may still be live: UNKNOWN is the
                                 // only honest state when cleanup cannot be
                                 // confirmed.
-                                lsm_hooks.set(prog_name, LsmHookState::Unknown);
+                                lsm_hooks.set(logical_name, LsmHookState::Unknown);
                                 log::error!(
-                                    "enforce: rollback of {prog_name} failed ({e}); treating its \
+                                    "enforce: rollback of {actual_prog} failed ({e}); treating its \
                                      attachment state as UNKNOWN"
                                 );
                             }
@@ -2709,11 +2743,12 @@ impl Loaded {
     fn attach_one_fexit(
         ebpf: &mut Ebpf,
         hook: net_vol::VolumeHook,
+        prog_name: &str,
         btf: &Btf,
     ) -> anyhow::Result<()> {
         let prog: &mut FExit = ebpf
-            .program_mut(hook.prog_name())
-            .ok_or_else(|| anyhow::anyhow!("program {} missing from object", hook.prog_name()))?
+            .program_mut(prog_name)
+            .ok_or_else(|| anyhow::anyhow!("program {prog_name} missing from object"))?
             .try_into()?;
         prog.load(hook.func(), btf)?;
         prog.attach()?;
@@ -2755,6 +2790,7 @@ impl Loaded {
         Ok(())
     }
 
+
     /// Enable or mute `CFG_WIRE_TAP_EMIT` (Phase 2 native DNS/TLS/QUIC kernel metadata tap).
     pub fn set_wire_tap_emit(&mut self, on: bool) -> anyhow::Result<()> {
         self.runtime_cfg.set(CFG_WIRE_TAP_EMIT, u32::from(on), 0)?;
@@ -2795,6 +2831,89 @@ impl Loaded {
         self.runtime_cfg
             .set(CFG_XDP_SYNPROXY_ARM, u32::from(on), 0)?;
         Ok(())
+    }
+
+    /// Read back `CFG_XDP_SYNPROXY_ARM` directly from kernel `runtime_cfg`.
+    pub fn xdp_synproxy_armed(&self) -> anyhow::Result<bool> {
+        Ok(self.runtime_cfg.get(&CFG_XDP_SYNPROXY_ARM, 0)? == 1)
+    }
+
+    /// Read back `CFG_ENFORCE_ARM` directly from kernel `runtime_cfg`.
+    pub fn enforce_armed(&self) -> anyhow::Result<bool> {
+        Ok(self.runtime_cfg.get(&CFG_ENFORCE_ARM, 0)? == 1)
+    }
+
+    /// Atomically disarm EVERY independent in-kernel enforcement gate and verify
+    /// each slot by reading it back from the kernel `runtime_cfg` map.
+    ///
+    /// Returns `(all_disarmed, detail_summary)`. `all_disarmed` is `true` ONLY
+    /// when every single write succeeded AND every single kernel read-back
+    /// confirmed the inactive state (BUG-01).
+    pub fn disarm_all_enforcement(&mut self) -> (bool, String) {
+        let mut failures: Vec<String> = Vec::new();
+
+        if let Err(e) = self.set_enforce_arm(false) {
+            failures.push(format!("enforce_arm write failed: {e}"));
+        } else {
+            match self.enforce_armed() {
+                Ok(false) => {}
+                Ok(true) => failures.push("enforce_arm read-back still true".into()),
+                Err(e) => failures.push(format!("enforce_arm read-back failed: {e}")),
+            }
+        }
+
+        if let Err(e) = self.set_egress_arm(false) {
+            failures.push(format!("egress_arm write failed: {e}"));
+        } else {
+            match self.egress_armed() {
+                Ok(false) => {}
+                Ok(true) => failures.push("egress_arm read-back still true".into()),
+                Err(e) => failures.push(format!("egress_arm read-back failed: {e}")),
+            }
+        }
+
+        if let Err(e) = self.set_egress_pkt_arm(false) {
+            failures.push(format!("egress_pkt_arm write failed: {e}"));
+        } else {
+            match self.egress_pkt_armed() {
+                Ok(false) => {}
+                Ok(true) => failures.push("egress_pkt_arm read-back still true".into()),
+                Err(e) => failures.push(format!("egress_pkt_arm read-back failed: {e}")),
+            }
+        }
+
+        if let Err(e) = self.set_xdp_synproxy_arm(false) {
+            failures.push(format!("xdp_synproxy_arm write failed: {e}"));
+        } else {
+            match self.xdp_synproxy_armed() {
+                Ok(false) => {}
+                Ok(true) => failures.push("xdp_synproxy_arm read-back still true".into()),
+                Err(e) => failures.push(format!("xdp_synproxy_arm read-back failed: {e}")),
+            }
+        }
+
+        if let Err(e) = self.set_xdp_mode(XdpMode::Disabled) {
+            failures.push(format!("xdp_mode write failed: {e}"));
+        } else {
+            match self.xdp_mode() {
+                Ok(XdpMode::Disabled) => {}
+                Ok(other) => failures.push(format!("xdp_mode read-back still {other:?}")),
+                Err(e) => failures.push(format!("xdp_mode read-back failed: {e}")),
+            }
+        }
+
+        if failures.is_empty() {
+            (
+                true,
+                "all 5 kernel gates verified disarmed (enforce_arm=false, egress_arm=false,                  egress_pkt_arm=false, xdp_synproxy_arm=false, xdp_mode=Disabled)"
+                    .to_string(),
+            )
+        } else {
+            (
+                false,
+                format!("INCOMPLETE disarm ({} failure(s)): {}", failures.len(), failures.join("; ")),
+            )
+        }
     }
 
     /// Push global XDP configuration (rotating SYN-cookie secrets + per-IP RL).

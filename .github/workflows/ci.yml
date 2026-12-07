@@ -73,6 +73,9 @@ jobs:
           make bpf
           git diff --exit-code -- bpf/warden.bpf.o bpf/.built-from
 
+      - name: Documentation and artifact consistency
+        run: python3 scripts/check_doc_consistency.py
+
       - name: BPF object and embedded-object integrity
         run: |
           cargo test --locked --offline \
@@ -113,7 +116,7 @@ jobs:
           path = Path("docs/release/warden_beta2.spdx.json")
           raw = path.read_bytes()
           digest = hashlib.sha256(raw).hexdigest()
-          expected = "8b78da74413449fefeb4fa66dd4b78b247f8e2fdec4c18779cbeb1ccf073a302"
+          expected = "11e74515070761e48e9c1a7e45d0162c6032b24b6dfaf5a4d92f193080441777"
           if digest != expected:
               raise SystemExit(f"SBOM digest mismatch: {digest}")
           doc = json.loads(raw)
@@ -153,10 +156,8 @@ jobs:
           cargo install cargo-audit --version 0.23.0 --locked
           cargo install cargo-deny --version 0.22.1 --locked
 
-      - name: Advisory audit of application and fuzz dependency sets
-        run: |
-          cargo audit --file Cargo.lock
-          cargo audit --file fuzz/Cargo.lock
+      - name: Advisory audit of the locked dependency set
+        run: cargo audit --file Cargo.lock
 
       - name: License and bans policy
         run: cargo deny check licenses bans

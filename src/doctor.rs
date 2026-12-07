@@ -522,6 +522,33 @@ pub fn report() -> Vec<String> {
         &crate::btf_compat::check_all(crate::btf_compat::BTF_PATH),
     ));
 
+    // Enforcement Scope Probe & Host-Wide Egress Readiness (wired into --doctor)
+    let build_profile: &'static str = if cfg!(feature = "enterprise") {
+        "enterprise"
+    } else if cfg!(feature = "network") {
+        "network"
+    } else {
+        "core"
+    };
+    let scope = crate::coverage_upgrade::probe_enforcement_scope(
+        build_profile,
+        Vec::new(),
+        Vec::new(),
+    );
+    let hw = crate::stage3_hardening::build_host_wide_egress_plan(
+        std::path::Path::new("/sys/fs/cgroup"),
+        None,
+        &[],
+    );
+    lines.push(format!(
+        "warden: doctor: enforcement_scope: profile={}, host_wide_egress_ready={} (cgroup_v2={}), coexisting_firewalls={:?}, anti_lockout_cidrs={}.",
+        scope.build_profile,
+        hw.host_wide_ready,
+        hw.cgroup_v2_available,
+        scope.coexisting_firewalls,
+        hw.mandatory_allow_cidrs.len(),
+    ));
+
     // The perf gate, read from the same world-readable files this module is
     // limited to. It is here because it is the one host fact that can stop
     // every sensor from existing, and it is invisible in the failure: an

@@ -67,22 +67,50 @@ pub struct BpfLinkRecord {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct SnapshotCompleteness {
     pub modules_complete: bool,
+    pub sysfs_modules_complete: bool,
     pub bpf_programs_complete: bool,
     pub bpf_maps_complete: bool,
     pub bpf_links_complete: bool,
     pub lsm_complete: bool,
+    pub ftrace_complete: bool,
+}
+
+/// Chained cryptographic attestation digest over a point-in-time kernel
+/// integrity snapshot so off-box verifiers can detect silent Ring-0 history
+/// tampering or rollback.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct KernelAttestationDigest {
+    pub seq: u64,
+    pub prev_digest_hex: String,
+    pub digest_hex: String,
+    pub tainted_mask: Option<u64>,
+    pub lockdown_mode: Option<String>,
+    pub hidden_lkm_count: usize,
+    pub ftrace_sensitive_count: usize,
 }
 
 /// Point-in-time inventory of the host's kernel extensibility surface.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct KernelStateSnapshot {
     pub modules: BTreeMap<String, KernelModuleRecord>,
+    /// Loadable modules visible in `/sys/module/<name>` (those with a `refcnt`
+    /// file, excluding built-ins) for cross-view DKOM hidden-LKM detection.
+    pub sysfs_loadable_modules: BTreeSet<String>,
     pub bpf_programs: BTreeMap<u32, BpfProgramRecord>,
     pub bpf_maps: BTreeMap<u32, BpfMapRecord>,
     pub bpf_links: BTreeMap<u32, BpfLinkRecord>,
     pub lsm_stack: Vec<String>,
     pub lsm_bpf_prog_ids: BTreeSet<u32>,
     pub kernel_tainted: Option<u64>,
+    /// Active kernel lockdown mode parsed from `/sys/kernel/security/lockdown`
+    /// (e.g. `"none"`, `"integrity"`, `"confidentiality"`).
+    pub lockdown_mode: Option<String>,
+    /// Key hardening sysctls (`modules_disabled`, `kexec_load_disabled`,
+    /// `unprivileged_bpf_disabled`, `ftrace_enabled`).
+    pub hardening_sysctls: BTreeMap<String, String>,
+    /// Sensitive kernel symbols currently carrying live ftrace trampolines
+    /// from `/sys/kernel/tracing/enabled_functions` (detects ftrace rootkits).
+    pub ftrace_sensitive_hooks: BTreeSet<String>,
     pub completeness: SnapshotCompleteness,
 }
 
@@ -127,6 +155,7 @@ pub struct KernelDriftEvent {
 pub struct KernelIntegrityReport {
     pub drifts: Vec<KernelDriftEvent>,
     pub completeness: SnapshotCompleteness,
+    pub attestation: KernelAttestationDigest,
 }
 
 impl KernelIntegrityReport {
@@ -142,6 +171,8 @@ impl KernelIntegrityReport {
 pub struct KernelIntegrityMonitor {
     baseline: Option<KernelStateSnapshot>,
     reported_keys: BTreeSet<String>,
+    attestation_seq: u64,
+    prev_attestation_hex: String,
 }
 
 impl KernelIntegrityMonitor {
@@ -167,6 +198,7 @@ impl KernelIntegrityMonitor {
             return KernelIntegrityReport {
                 drifts: Vec::new(),
                 completeness: current.completeness.clone(),
+                attestation: KernelAttestationDigest::default(),
             };
         };
 
@@ -467,17 +499,91 @@ impl KernelIntegrityMonitor {
             }
         }
         if let (Some(bt), Some(ct)) = (base.kernel_tainted, current.kernel_tainted) {
-            if (ct & !bt) != 0 {
+            let gained = ct & !bt;
+            if gained != 0 {
+                let names = decode_taint_bits(gained);
+                let high_risk = (gained & (TAINT_FORCED_MODULE | TAINT_OOT_MODULE | TAINT_UNSIGNED_MODULE | TAINT_LIVEPATCH)) != 0;
                 drifts.push(KernelDriftEvent {
                     domain: "kernel_taint",
                     change: DriftChange::Changed,
                     object_key: format!("taint:{ct}"),
                     mitre_technique: "T1014",
-                    severity: Severity::High,
+                    severity: if high_risk { Severity::Critical } else { Severity::High },
                     summary: format!(
-                        "kernel taint bitmask gained new flags since baseline (0x{bt:x} -> 0x{ct:x})"
+                        "kernel taint bitmask gained new flags since baseline (0x{bt:x} -> 0x{ct:x}; gained=[{}])",
+                        names.join(",")
                     ),
                 });
+            }
+        }
+
+        // 7. Cross-view DKOM hidden LKM detection: `/sys/module/<name>/refcnt` vs `/proc/modules`.
+        let mut hidden_lkm_count = 0usize;
+        if current.completeness.modules_complete && current.completeness.sysfs_modules_complete {
+            for mod_name in &current.sysfs_loadable_modules {
+                if !current.modules.contains_key(mod_name) {
+                    hidden_lkm_count += 1;
+                    drifts.push(KernelDriftEvent {
+                        domain: "hidden_lkm_dkom",
+                        change: DriftChange::Added,
+                        object_key: format!("dkom_lkm:{mod_name}"),
+                        mitre_technique: "T1014",
+                        severity: Severity::Critical,
+                        summary: format!(
+                            "potential DKOM hidden kernel module `{mod_name}`: present in /sys/module with refcnt but absent from /proc/modules"
+                        ),
+                    });
+                }
+            }
+        }
+
+        // 8. Live ftrace syscall/security-hook hijacking detection (catches non-BPF ftrace rootkits).
+        if current.completeness.ftrace_complete {
+            for sym in &current.ftrace_sensitive_hooks {
+                if !base.ftrace_sensitive_hooks.contains(sym) {
+                    drifts.push(KernelDriftEvent {
+                        domain: "ftrace_hook",
+                        change: DriftChange::Attached,
+                        object_key: format!("ftrace:{sym}"),
+                        mitre_technique: "T1014",
+                        severity: Severity::Critical,
+                        summary: format!(
+                            "new live ftrace trampoline attached to sensitive kernel symbol `{sym}` (possible ftrace rootkit)"
+                        ),
+                    });
+                }
+            }
+        }
+
+        // 9. Kernel lockdown & security sysctl weakening detection.
+        if let (Some(base_ld), Some(cur_ld)) = (&base.lockdown_mode, &current.lockdown_mode) {
+            if base_ld != cur_ld && cur_ld == "none" {
+                drifts.push(KernelDriftEvent {
+                    domain: "kernel_lockdown",
+                    change: DriftChange::Changed,
+                    object_key: format!("lockdown:{base_ld}->{cur_ld}"),
+                    mitre_technique: "T1562.001",
+                    severity: Severity::Critical,
+                    summary: format!(
+                        "kernel lockdown mode weakened at runtime ({base_ld} -> {cur_ld})"
+                    ),
+                });
+            }
+        }
+        for (k, base_v) in &base.hardening_sysctls {
+            if let Some(cur_v) = current.hardening_sysctls.get(k) {
+                if cur_v != base_v {
+                    drifts.push(KernelDriftEvent {
+                        domain: "kernel_sysctl",
+                        change: DriftChange::Changed,
+                        object_key: format!("sysctl:{k}:{base_v}->{cur_v}"),
+                        mitre_technique: "T1562.001",
+                        severity: Severity::High,
+                        summary: format!(
+                            "kernel hardening sysctl `{k}` changed at runtime ({base_v} -> {cur_v})"
+                        ),
+                    });
+                }
             }
         }
 
@@ -493,9 +599,12 @@ impl KernelIntegrityMonitor {
             self.reported_keys.insert(dedup)
         });
 
+        let attestation = self.advance_attestation(current, hidden_lkm_count);
+
         KernelIntegrityReport {
             drifts,
             completeness: current.completeness.clone(),
+            attestation,
         }
     }
 
@@ -504,6 +613,134 @@ impl KernelIntegrityMonitor {
         let snap = collect_live_kernel_snapshot();
         self.compare(&snap)
     }
+
+    /// Compute and chain a deterministic SHA-256 attestation digest over the
+    /// live kernel integrity snapshot for off-box tamper-evidence.
+    fn advance_attestation(
+        &mut self,
+        snap: &KernelStateSnapshot,
+        hidden_lkm_count: usize,
+    ) -> KernelAttestationDigest {
+        self.attestation_seq = self.attestation_seq.saturating_add(1);
+        let prev = if self.prev_attestation_hex.is_empty() {
+            "0000000000000000000000000000000000000000000000000000000000000000".to_string()
+        } else {
+            self.prev_attestation_hex.clone()
+        };
+        let mut payload = String::with_capacity(512);
+        payload.push_str(&format!(
+            "seq={}|prev={}|taint={:?}|lockdown={:?}|hidden={}|",
+            self.attestation_seq,
+            prev,
+            snap.kernel_tainted,
+            snap.lockdown_mode,
+            hidden_lkm_count
+        ));
+        for name in snap.modules.keys() {
+            payload.push_str("m:");
+            payload.push_str(name);
+            payload.push(';');
+        }
+        for id in snap.bpf_programs.keys() {
+            payload.push_str(&format!("p:{id};"));
+        }
+        for sym in &snap.ftrace_sensitive_hooks {
+            payload.push_str("f:");
+            payload.push_str(sym);
+            payload.push(';');
+        }
+        let digest = crate::hmac::sha256(payload.as_bytes());
+        let mut digest_hex = String::with_capacity(64);
+        for b in digest {
+            use std::fmt::Write;
+            let _ = write!(&mut digest_hex, "{b:02x}");
+        }
+        self.prev_attestation_hex = digest_hex.clone();
+        KernelAttestationDigest {
+            seq: self.attestation_seq,
+            prev_digest_hex: prev,
+            digest_hex,
+            tainted_mask: snap.kernel_tainted,
+            lockdown_mode: snap.lockdown_mode.clone(),
+            hidden_lkm_count,
+            ftrace_sensitive_count: snap.ftrace_sensitive_hooks.len(),
+        }
+    }
+}
+
+pub const TAINT_FORCED_MODULE: u64 = 1 << 1;
+pub const TAINT_CRAP: u64 = 1 << 10;
+pub const TAINT_OOT_MODULE: u64 = 1 << 12;
+pub const TAINT_UNSIGNED_MODULE: u64 = 1 << 13;
+pub const TAINT_LIVEPATCH: u64 = 1 << 15;
+
+/// Decode Linux kernel taint bitmask into human-readable flag names.
+pub fn decode_taint_bits(mask: u64) -> Vec<&'static str> {
+    let table: [(u64, &'static str); 7] = [
+        (1 << 0, "TAINT_PROPRIETARY_MODULE"),
+        (TAINT_FORCED_MODULE, "TAINT_FORCED_MODULE"),
+        (1 << 2, "TAINT_CPU_OUT_OF_SPEC"),
+        (TAINT_CRAP, "TAINT_CRAP"),
+        (TAINT_OOT_MODULE, "TAINT_OOT_MODULE"),
+        (TAINT_UNSIGNED_MODULE, "TAINT_UNSIGNED_MODULE"),
+        (TAINT_LIVEPATCH, "TAINT_LIVEPATCH"),
+    ];
+    let mut out = Vec::new();
+    for (bit, name) in table {
+        if (mask & bit) != 0 {
+            out.push(name);
+        }
+    }
+    if out.is_empty() && mask != 0 {
+        out.push("TAINT_OTHER");
+    }
+    out
+}
+
+/// Parse active lockdown mode from `/sys/kernel/security/lockdown`, e.g.
+/// `"[none] integrity confidentiality"` -> `Some("none")`.
+pub fn parse_lockdown_mode(content: &str) -> Option<String> {
+    for tok in content.split_whitespace() {
+        if let Some(inner) = tok.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            if !inner.is_empty() {
+                return Some(inner.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Sensitive kernel symbols commonly targeted by ftrace-based LKM rootkits.
+const SENSITIVE_FTRACE_PATTERNS: &[&str] = &[
+    "getdents",
+    "filldir",
+    "tcp4_seq_show",
+    "tcp6_seq_show",
+    "udp4_seq_show",
+    "udp6_seq_show",
+    "commit_creds",
+    "security_file_open",
+    "security_bprm_check",
+    "sys_kill",
+    "bpf_prog_load",
+    "load_module",
+];
+
+/// Extract sensitive hooked symbols from `/sys/kernel/tracing/enabled_functions`.
+pub fn parse_ftrace_sensitive_hooks(content: &str) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for line in content.lines().take(MAX_SCAN_ITEMS * 4) {
+        let Some(sym) = line.split_whitespace().next() else {
+            continue;
+        };
+        if SENSITIVE_FTRACE_PATTERNS.iter().any(|pat| sym.contains(pat)) {
+            out.insert(sym.to_string());
+            if out.len() >= 256 {
+                break;
+            }
+        }
+    }
+    out
 }
 
 /// Convert a [`KernelDriftEvent`] into a flat-ABI Warden [`Finding`] ready for
@@ -610,6 +847,55 @@ pub fn collect_live_kernel_snapshot() -> KernelStateSnapshot {
         snap.kernel_tainted = text.trim().parse::<u64>().ok();
     }
 
+    // 2b. /sys/module/<name>/refcnt cross-view for DKOM hidden-LKM detection.
+    if let Ok(entries) = std::fs::read_dir("/sys/module") {
+        let mut ok = true;
+        let mut count = 0usize;
+        for entry in entries {
+            count += 1;
+            if count > MAX_SCAN_ITEMS {
+                ok = false;
+                break;
+            }
+            if let Ok(ent) = entry {
+                let path = ent.path();
+                if path.join("refcnt").exists() {
+                    if let Some(name) = ent.file_name().to_str() {
+                        snap.sysfs_loadable_modules.insert(name.to_string());
+                    }
+                }
+            }
+        }
+        snap.completeness.sysfs_modules_complete = ok;
+    }
+
+    // 2c. Kernel lockdown mode & hardening sysctls.
+    if let Ok(text) = std::fs::read_to_string("/sys/kernel/security/lockdown") {
+        snap.lockdown_mode = parse_lockdown_mode(&text);
+    }
+    for (name, path) in [
+        ("modules_disabled", "/proc/sys/kernel/modules_disabled"),
+        ("kexec_load_disabled", "/proc/sys/kernel/kexec_load_disabled"),
+        ("unprivileged_bpf_disabled", "/proc/sys/kernel/unprivileged_bpf_disabled"),
+        ("ftrace_enabled", "/proc/sys/kernel/ftrace_enabled"),
+    ] {
+        if let Ok(text) = std::fs::read_to_string(path) {
+            snap.hardening_sysctls
+                .insert(name.to_string(), text.trim().to_string());
+        }
+    }
+
+    // 2d. /sys/kernel/tracing/enabled_functions (bounded no-follow read).
+    if let Some(bytes) = crate::blind_spots::read_bounded_regular_nofollow(
+        "/sys/kernel/tracing/enabled_functions",
+        512 * 1024,
+    ) {
+        if let Ok(text) = std::str::from_utf8(&bytes) {
+            snap.ftrace_sensitive_hooks = parse_ftrace_sensitive_hooks(text);
+            snap.completeness.ftrace_complete = true;
+        }
+    }
+
     // 3. BPF programs
     let mut prog_ok = true;
     for (idx, item) in aya::programs::loaded_programs().enumerate() {
@@ -709,10 +995,12 @@ mod tests {
     fn complete_flags() -> SnapshotCompleteness {
         SnapshotCompleteness {
             modules_complete: true,
+            sysfs_modules_complete: true,
             bpf_programs_complete: true,
             bpf_maps_complete: true,
             bpf_links_complete: true,
             lsm_complete: true,
+            ftrace_complete: true,
         }
     }
 
@@ -866,5 +1154,50 @@ mod tests {
         assert_eq!(f.severity, Severity::Critical);
         assert_eq!(f.detail["mitre_techniques"], serde_json::json!("T1562.001"));
         assert_eq!(f.detail["domain"], serde_json::json!("lsm_hooks"));
+    }
+
+    #[test]
+    fn detects_dkom_hidden_lkm_ftrace_hijack_lockdown_weakening_and_chains_attestation() {
+        let mut base = KernelStateSnapshot::default();
+        base.completeness.modules_complete = true;
+        base.completeness.sysfs_modules_complete = true;
+        base.completeness.ftrace_complete = true;
+        base.kernel_tainted = Some(0);
+        base.lockdown_mode = Some("integrity".to_string());
+        base.hardening_sysctls.insert("unprivileged_bpf_disabled".into(), "2".into());
+
+        let mut mon = KernelIntegrityMonitor::new();
+        mon.set_baseline(base.clone());
+
+        let mut cur = base.clone();
+        // 1. DKOM hidden LKM: visible in /sys/module/diamorphine/refcnt but unlinked from /proc/modules
+        cur.sysfs_loadable_modules.insert("diamorphine".to_string());
+        // 2. Sticky taint gained TAINT_UNSIGNED_MODULE | TAINT_OOT_MODULE
+        cur.kernel_tainted = Some(TAINT_UNSIGNED_MODULE | TAINT_OOT_MODULE);
+        // 3. Ftrace rootkit hooked __x64_sys_getdents64
+        cur.ftrace_sensitive_hooks = parse_ftrace_sensitive_hooks(
+            "__x64_sys_getdents64 (1) R I D
+normal_kernel_func (1)
+"
+        );
+        // 4. Lockdown weakened & sysctl changed
+        cur.lockdown_mode = parse_lockdown_mode("[none] integrity confidentiality");
+        cur.hardening_sysctls.insert("unprivileged_bpf_disabled".into(), "0".into());
+
+        let rep1 = mon.compare(&cur);
+        assert!(rep1.drifts.iter().any(|d| d.domain == "hidden_lkm_dkom" && d.severity == Severity::Critical));
+        assert!(rep1.drifts.iter().any(|d| d.domain == "ftrace_hook" && d.object_key == "ftrace:__x64_sys_getdents64"));
+        assert!(rep1.drifts.iter().any(|d| d.domain == "kernel_lockdown" && d.severity == Severity::Critical));
+        assert!(rep1.drifts.iter().any(|d| d.domain == "kernel_sysctl"));
+        assert!(rep1.drifts.iter().any(|d| d.domain == "kernel_taint" && d.severity == Severity::Critical));
+        assert_eq!(rep1.attestation.seq, 1);
+        assert_eq!(rep1.attestation.hidden_lkm_count, 1);
+        assert_eq!(rep1.attestation.ftrace_sensitive_count, 1);
+        assert_eq!(rep1.attestation.digest_hex.len(), 64);
+
+        let rep2 = mon.compare(&cur);
+        assert_eq!(rep2.attestation.seq, 2);
+        assert_eq!(rep2.attestation.prev_digest_hex, rep1.attestation.digest_hex);
+        assert_ne!(rep2.attestation.digest_hex, rep1.attestation.digest_hex);
     }
 }

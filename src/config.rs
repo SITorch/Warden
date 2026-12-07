@@ -260,6 +260,10 @@ fn default_cloud_poll_secs() -> u64 {
     30
 }
 
+fn default_replay_state_path() -> Option<PathBuf> {
+    Some(PathBuf::from("/var/lib/warden/cloud_replay_ledger.txt"))
+}
+
 /// Optional WardenCloud Phase 4 control-plane client for signed policy bundles
 /// and strictly allowlisted defensive remote commands. Disabled by default.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -270,12 +274,28 @@ pub struct CloudControl {
     pub poll_interval_secs: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub node_id: Option<String>,
+    /// Optional enrolled tenant identifier; when set, signed bundles and shun
+    /// deltas whose `tenant_id` disagrees are rejected fail-closed (BUG-07).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tenant_id: Option<String>,
+    /// Optional enrolled scope identifier; when set, scoped bundles whose
+    /// `scope_id` disagrees (except global/tenant-wide empty scope) are rejected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope_id: Option<String>,
+    /// Optional durable file path for persisting seen remote command IDs across
+    /// restarts (BUG-06).
+    #[serde(default = "default_replay_state_path", skip_serializing_if = "Option::is_none")]
+    pub replay_state_path: Option<PathBuf>,
     #[serde(default = "default_true")]
     pub apply_signed_bundles: bool,
     #[serde(default)]
     pub allow_remote_commands: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pinned_public_key_hex: Option<String>,
+    /// Explicit opt-in for single-tenant/global deployments that intentionally
+    /// omit `tenant_id` when pulling signed bundles without remote commands (P1 #10).
+    #[serde(default)]
+    pub allow_global_unscoped_tenant: bool,
 }
 
 impl Default for CloudControl {
@@ -284,9 +304,13 @@ impl Default for CloudControl {
             enabled: false,
             poll_interval_secs: default_cloud_poll_secs(),
             node_id: None,
+            tenant_id: None,
+            scope_id: None,
+            replay_state_path: default_replay_state_path(),
             apply_signed_bundles: true,
             allow_remote_commands: false,
             pinned_public_key_hex: None,
+            allow_global_unscoped_tenant: false,
         }
     }
 }
@@ -1207,6 +1231,12 @@ pub struct ServiceRules {
     #[serde(default)]
     pub allow_paths: Vec<String>,
 
+    /// Strictly opt-in (default false): when true, performs a 4 KiB-bounded,
+    /// privacy-safe behavioral pattern scan on non-secret persistence files
+    /// (refusing keys, shadow, sudoers, PAM, sshd_config) and emits tags only.
+    #[serde(default)]
+    pub inspect_content_safe: bool,
+
     /// Severity for a non-allowlisted persistence write. A fresh systemd unit or
     /// cron entry on a server whose service set is fixed at provisioning time is
     /// the textbook persistence signature, so this defaults to "critical"; drop it
@@ -1220,6 +1250,7 @@ impl Default for ServiceRules {
         Self {
             persistence_dirs: default_persistence_dirs(),
             allow_paths: vec![],
+            inspect_content_safe: false,
             severity: default_service_severity(),
         }
     }
@@ -2090,7 +2121,23 @@ pub fn uplink_constraint_line(cfg: &Config) -> String {
         }
     }
     if let Some(h) = &cfg.heartbeat {
-        lines.push(describe("heartbeat", &h.url, h.allow_public_plaintext));
+        if h.mtls_enabled() {
+            // Mirror the bridge branch: an mTLS heartbeat does not carry
+            // cleartext, so the cleartext warning below would be a lie
+            // (defect D6).
+            let verified: String = h.tls_sni.clone().unwrap_or_else(|| {
+                url_host(&h.url).unwrap_or_else(|| "the URL host".to_string())
+            });
+            lines.push(format!(
+                "warden: heartbeat transport: MUTUAL TLS to {}, verifying the server certificate \
+                 for {verified:?} against heartbeat.tls_ca_file and presenting the agent certificate \
+                 from heartbeat.tls_cert_file (private key path stays out of this line); the \
+                 W2K-19 cleartext gate does not apply to this transport",
+                h.url
+            ));
+        } else {
+            lines.push(describe("heartbeat", &h.url, h.allow_public_plaintext));
+        }
     }
     if lines.is_empty() {
         "warden: no uplink configured — findings stop at this host's journal".to_string()
@@ -3626,6 +3673,57 @@ impl Config {
             if self.cloud_control.poll_interval_secs < 5 {
                 anyhow::bail!("cloud_control.poll_interval_secs must be >= 5");
             }
+            // P1 #10a: State path MUST be present, absolute, normalized (no `..`), and have a real parent dir
+            // so sibling spools (ACK journal, digest spool, anti-rollback) can NEVER degrade to memory-only.
+            let Some(ref rp) = self.cloud_control.replay_state_path else {
+                anyhow::bail!(
+                    "cloud_control.enabled = true requires an absolute [cloud_control].replay_state_path (P1 #10)"
+                );
+            };
+            if !rp.is_absolute()
+                || rp.parent().map(|d| d.as_os_str().is_empty()).unwrap_or(true)
+                || rp
+                    .components()
+                    .any(|c| matches!(c, std::path::Component::ParentDir))
+            {
+                anyhow::bail!(
+                    "cloud_control.replay_state_path `{}` must be an absolute normalized path with no `..` components (P1 #10)",
+                    rp.display()
+                );
+            }
+            // P1 #10b: Require tenant_id for signed bundles/shuns AND remote commands unless explicit
+            // global-unscoped opt-in is enabled (remote commands ALWAYS require tenant_id).
+            let valid_tenant = self
+                .cloud_control
+                .tenant_id
+                .as_deref()
+                .map(str::trim)
+                .is_some_and(|s| !s.is_empty());
+            if self.cloud_control.allow_remote_commands {
+                let valid_node = self
+                    .cloud_control
+                    .node_id
+                    .as_deref()
+                    .map(str::trim)
+                    .is_some_and(|s| !s.is_empty());
+                if !valid_node {
+                    anyhow::bail!(
+                        "cloud_control.allow_remote_commands = true requires a non-empty [cloud_control].node_id so commands are strictly bound to this node"
+                    );
+                }
+                if !valid_tenant {
+                    anyhow::bail!(
+                        "cloud_control.allow_remote_commands = true requires a non-empty [cloud_control].tenant_id for multi-tenant isolation (WZ-07, P1 #10)"
+                    );
+                }
+            } else if self.cloud_control.apply_signed_bundles
+                && !valid_tenant
+                && !self.cloud_control.allow_global_unscoped_tenant
+            {
+                anyhow::bail!(
+                    "cloud_control.apply_signed_bundles = true requires a non-empty [cloud_control].tenant_id (or explicit allow_global_unscoped_tenant = true) (P1 #10)"
+                );
+            }
             if let Some(ref pk) = self.cloud_control.pinned_public_key_hex {
                 let clean = pk.trim();
                 if clean.len() != 64 || !clean.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -3964,7 +4062,7 @@ authorized_uid = 0
 allow_root = true
 "#;
         let cfg: Config = toml::from_str(toml).unwrap();
-        assert!(cfg.validate().is_ok());
+        cfg.validate().expect("all 3 fields present should pass");
     }
 
     #[test]
@@ -4556,6 +4654,36 @@ burst_window_secs = 0
 
         let none: Config = toml::from_str("mode = \"observe\"\n").unwrap();
         assert!(uplink_constraint_line(&none).contains("no uplink configured"));
+    }
+
+    #[test]
+    fn an_mtls_heartbeat_is_not_described_as_cleartext() {
+        // D6: heartbeat mirrors bridge — a complete mTLS triple means the
+        // cleartext-gate commentary does not apply, even when the URL is a NAME.
+        let mtls: Config = toml::from_str(
+            "[heartbeat]\nurl = \"https://collector.internal/beat\"\n\
+             tls_ca_file = \"/tmp/ca.pem\"\ntls_cert_file = \"/tmp/cert.pem\"\n\
+             tls_key_file = \"/tmp/key.pem\"\n",
+        )
+        .unwrap();
+        let line = uplink_constraint_line(&mtls);
+        assert!(line.contains("heartbeat transport"), "{line}");
+        assert!(line.contains("MUTUAL TLS"), "{line}");
+        assert!(
+            !line.contains("cleartext HTTP"),
+            "an mTLS heartbeat must not be described as cleartext: {line}"
+        );
+
+        // A partial triple is refused by `validate`, never silently downgraded;
+        // the line likewise describes the transport as cleartext.
+        let partial: Config = toml::from_str(
+            "[heartbeat]\nurl = \"https://collector.internal/beat\"\n\
+             tls_ca_file = \"/tmp/ca.pem\"\n",
+        )
+        .unwrap();
+        let line = uplink_constraint_line(&partial);
+        assert!(line.contains("cleartext"), "{line}");
+        assert!(!line.contains("MUTUAL TLS"), "{line}");
     }
 
     #[test]
@@ -5725,5 +5853,73 @@ deny = ["read", "write", "exec"]
         good.xdp.per_ip_burst = 100;
         good.xdp.synproxy = true;
         assert!(good.validate().is_ok());
+    }
+
+    #[test]
+    fn remote_commands_require_node_id_replay_path_and_tenant_id() {
+        let mut cfg = Config::safe_default();
+        cfg.bridge = Some(
+            toml::from_str(
+                r#"
+url = "http://127.0.0.1:8080/api/v1/events"
+api_key = "test-token-1234567890abcdef"
+"#,
+            )
+            .expect("parse bridge"),
+        );
+        cfg.cloud_control.enabled = true;
+        cfg.cloud_control.allow_remote_commands = true;
+        // Missing node_id -> fail
+        assert!(cfg.validate().is_err());
+
+        cfg.cloud_control.node_id = Some("node-01".to_string());
+        // Explicitly cleared replay_state_path (WZ-04) -> fail
+        cfg.cloud_control.replay_state_path = None;
+        assert!(cfg.validate().is_err());
+
+        cfg.cloud_control.replay_state_path = Some(PathBuf::from("/var/lib/warden/replay.txt"));
+        // Missing tenant_id (WZ-07) -> fail
+        assert!(cfg.validate().is_err());
+
+        cfg.cloud_control.tenant_id = Some("tenant-acme".to_string());
+        // All 3 present -> pass
+        assert!(cfg.validate().is_ok());
+    }
+
+    #[test]
+    fn p1_10_cloud_state_path_must_be_absolute_and_tenant_binding_required() {
+        let mut cfg = Config::safe_default();
+        cfg.bridge = Some(
+            toml::from_str(
+                r#"
+url = "http://127.0.0.1:8080/api/v1/events"
+api_key = "test-token-1234567890abcdef"
+"#,
+            )
+            .expect("parse bridge"),
+        );
+        cfg.cloud_control.enabled = true;
+        cfg.cloud_control.apply_signed_bundles = true;
+        cfg.cloud_control.tenant_id = Some("tenant-a".into());
+
+        // Relative path like "ledger.txt" -> MUST fail (P1 #10a)
+        cfg.cloud_control.replay_state_path = Some(PathBuf::from("ledger.txt"));
+        assert!(cfg.validate().is_err());
+
+        // Traversal path -> MUST fail
+        cfg.cloud_control.replay_state_path = Some(PathBuf::from("/var/lib/warden/../evil.txt"));
+        assert!(cfg.validate().is_err());
+
+        // Absolute normalized path -> pass
+        cfg.cloud_control.replay_state_path = Some(PathBuf::from("/var/lib/warden/replay.txt"));
+        assert!(cfg.validate().is_ok());
+
+        // Missing tenant_id with apply_signed_bundles = true -> MUST fail (P1 #10b)
+        cfg.cloud_control.tenant_id = None;
+        assert!(cfg.validate().is_err());
+
+        // Explicit global opt-in -> pass (still preserves empty scope_id)
+        cfg.cloud_control.allow_global_unscoped_tenant = true;
+        assert!(cfg.validate().is_ok());
     }
 }

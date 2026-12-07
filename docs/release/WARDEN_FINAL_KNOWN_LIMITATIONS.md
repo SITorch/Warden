@@ -6,7 +6,7 @@ subsequent source and CI changes do not promote an untested kernel, enforcement
 path, or integration to `PASS`. Only explicitly evidenced cases may be claimed.
 Historical Alpha/PRQ records remain historical and do not override this Beta 2 status.
 
-Current Beta 2 BPF object identity: `ef3ca2a7f33a018fec338203711b9a8aadede6af166c402be76c28d392f8f608` (from `bpf/.built-from`). The armed VM results below were recorded against the earlier FINAL-02 object. Because the BPF source/object changed afterward, those results are historical and do not qualify the current Beta 2 object; current-object privileged requalification remains `NOT_RUN`.
+Current Beta 2 BPF object identity: `253dc6f1e2e0bc7e96454a0ca299352737d3566e2a6117a68a666aff2b06f8a5` (1,534,688 bytes, FNV-1a `2ee7d3726011fb4f`; from `bpf/.built-from`). On 2026-12-07 one portable artifact (`1e19c81b…`) was requalified on five kernels — Debian 12 `6.1.0-57`, Rocky 9.9 `5.14.0-741` (2 `io_uring` rows SKIP: kernel `io_uring_disabled=2`), Ubuntu 22.04 `5.15.0-208`, Debian 13 `6.12.118`, host `7.0.0-15` — against the harness rows in `docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md`. That is release-candidate evidence, not a full armed matrix or a soak.
 
 ## 1. Mandatory capability limits
 
@@ -23,13 +23,13 @@ Current Beta 2 BPF object identity: `ef3ca2a7f33a018fec338203711b9a8aadede6af166
 
 | Item | Status | Boundary |
 |---|---|---|
-| Full seven-hook BPF-LSM armed matrix | `NOT_RUN` on current Beta 2 object | Historical FINAL-02 object: one pre-opened-fd case returned `-EPERM` (`read`/`write`/`ftruncate`/`fchmod`, two programs attached). The current Beta 2 object has not been re-qualified; other hooks, allowed-action, event, unrelated-denial, reload and disarm cases remain open |
-| Full cgroup egress test matrix | `NOT_RUN` on current Beta 2 object | Historical FINAL-02 object: four hooks attached and ARMED read-back; TCP4/UDP4/TCP6 denial and non-match allow passed. The current Beta 2 object has not been re-qualified; direct UDP6 datagram traffic, exhaustive reload/disarm and scope cases remain open |
-| Armed kill responder matrix | `NOT_RUN` on current Beta 2 object | Historical FINAL-02 object: one throwaway takedown case passed with `pidfd_send_signal` and `action=killed`. The current Beta 2 object has not been re-qualified; PID reuse, exclusions, other `kill_*` flags, repeated events and disarm remain open |
+| Full seven-hook BPF-LSM armed matrix | `PARTIAL` on current Beta 2 object | Historical FINAL-02 object: one pre-opened-fd case returned `-EPERM` (`read`/`write`/`ftruncate`/`fchmod`, two programs attached). The current object passed `attach.bpf_lsm`, `guard.deny` and `privileged.preopened_fd` in the 2026-12-07 five-kernel harness; each remaining hook individually, allowed-action, event, unrelated-denial, reload and disarm cases remain open |
+| Full cgroup egress test matrix | `PARTIAL` on current Beta 2 object | Historical FINAL-02 object: four hooks attached and ARMED read-back; TCP4/UDP4/TCP6 denial and non-match allow passed. The current object passed the attachment row (`privileged.xdp_cgroup`) in the 2026-12-07 five-kernel harness; direct UDP6 datagram traffic, exhaustive reload/disarm and scope cases remain open |
+| Armed kill responder matrix | `PARTIAL` on current Beta 2 object | Historical FINAL-02 object: one throwaway takedown case passed with `pidfd_send_signal` and `action=killed`. The current object passed `respond.takedown` in the 2026-12-07 five-kernel harness; PID reuse, exclusions, other `kill_*` flags, repeated events and disarm remain open |
 | Default safety after an armed reload/reboot or disarm | `NOT_RUN` on current Beta 2 object | The historical FINAL-02 VM observed egress SIGHUP reload to `ARMED`; post-arm reboot and disarm were not exercised. Current-object behavior requires requalification |
 | Fresh disposable-VM snapshot | `PASS` (historical FINAL-02 snapshot) | The snapshot was created, reverted and verified for the FINAL-02 object. It is not a qualification result for the current Beta 2 BPF object |
 | E-09 live insert-refusal telemetry | `NOT_RUN` | Three regressions pass; no VM run forced an insert refusal, so `map_full` remains code-proven only |
-| Additional kernels/distributions | `UNKNOWN` | Only historical Debian 13 / `6.12.107+deb13-amd64` is lab-validated for the old object |
+| Additional kernels/distributions | `PARTIAL` | Five kernels are qualified for the current object (Debian 12 6.1, Rocky 9.9 5.14 with two `io_uring` SKIPs, Ubuntu 22.04 5.15, Debian 13 6.12, host 7.0); other distributions and exhaustive per-hook matrices remain `UNKNOWN` |
 | Long-duration soak | `UNKNOWN` | No 24-hour or 48–72-hour test; bounded 60 s historical workload only |
 | Real SENTINEL integration | `BLOCKED` / `NOT_RUN` | No authorized endpoint, tenant, credential, CA, egress permission or test-data permission; none invented |
 | Clean-host install/service/reload/deadman | `NOT_RUN` | Installer CLI tests and historical reports only |
@@ -77,3 +77,9 @@ Whenever a gate above changes, update `WARDEN_FINAL_PRODUCTION_QUALIFICATION.md`
 `WARDEN_FINAL_RELEASE_DECISION.md`, `PRQ_FINAL_EVIDENCE_INDEX.md` and the public
 release readiness record in the same change. A single document must not move a
 status without its evidence.
+
+## Wire Tap Payload Privacy Contract (WZ-14)
+
+- Optional `cgroup_skb` Wire Tap is **disabled by default** (`dpi.wire_tap_enabled = false`).
+- When explicitly enabled by the operator, the eBPF sensor copies at most `WARDEN_WIRE_MAX_PAYLOAD = 384` bytes of initial packet payload (bounded to DNS headers/questions/answers, TLS ClientHello SNI/JA4, and QUIC Initial headers) into the ring buffer for local in-memory parsing.
+- Raw packet payloads are **never** persisted to disk or forwarded verbatim to Warden Cloud; only derived metadata (queried domain, SNI, JA4 fingerprint, QUIC version/ALPN) is surfaced in telemetry. Operators deploying in regulated environments must still account for transient 384-byte in-memory inspection in their data-governance contract.

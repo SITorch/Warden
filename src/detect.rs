@@ -58,6 +58,8 @@ use crate::rootkit_defense::analyze_kernel_threat;
 use crate::rule_engine::CustomRuleEngine;
 use crate::threat_intel::{analyze_exec_behavior, KillChainCorrelator};
 use serde::Serialize;
+use std::net::IpAddr;
+use std::path::{Path, PathBuf};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::ffi::CString;
@@ -477,6 +479,17 @@ pub struct Detector {
     /// supervision (seen live: endpoint:self_tamper at ~50/s). A pid cannot be
     /// spoofed the way a comm can, so this is the precise filter.
     self_pid: u32,
+    /// D4: the control-plane addresses this daemon itself dials. A connect by
+    /// `self_pid` to one of these is Warden's own uplink, not host egress, and
+    /// must not be reported as C2. IP literals are collected from the config in
+    /// [`Detector::new`]; resolved uplink names are added by
+    /// [`Detector::seed_own_uplink_ips`] at daemon startup.
+    own_uplink_ips: RefCell<Vec<IpAddr>>,
+    /// D4: directories this daemon writes itself (bridge spool, replay ledger,
+    /// heartbeat sequence, quarantine and audit-head state). Only writes made
+    /// by `self_pid` under these are treated as bookkeeping; the guard is
+    /// deliberately not a blanket "ignore everything Warden's pid does".
+    own_state_dirs: Vec<PathBuf>,
     /// W2K-10: the protected set exactly as it was when the kernel's pid-keyed
     /// map was last written, each pid bound to the start time it had then.
     ///
@@ -527,6 +540,10 @@ pub struct Detector {
     anomaly: RefCell<BehavioralAnomalyEngine>,
     ransomware: RefCell<RansomwareGuard>,
     audit_chain: RefCell<AuditChain>,
+    /// D3: warn once, not per finding, when the durable chain head cannot be
+    /// written. The chain still advances in memory; the next successful write
+    /// repairs the on-disk position.
+    audit_persist_warned: std::cell::Cell<bool>,
     taint: RefCell<crate::taint::TaintTracker>,
     last_taint_evictions: std::cell::Cell<u64>,
     recon_burst: RefCell<ReconBurstTracker>,
@@ -542,6 +559,14 @@ pub struct Detector {
     dpi_engine: RefCell<DpiIntelligenceEngine>,
     /// Binary Provenance, Execution Trust & Process Lineage Correlator.
     provenance: RefCell<BinaryProvenanceEngine>,
+    /// WZ-11: Post-create `io_uring` behavioral correlation guard (ring bursts + post-ring RWX/C2).
+    io_uring_guard: RefCell<crate::coverage_upgrade::IoUringBehavioralGuard>,
+    /// WZ-11: Adaptive behavioral ransomware engine (canary touch, random suffix, multi-dir fan-out).
+    ransomware_behavior: RefCell<crate::coverage_upgrade::RansomwareBehaviorEngine>,
+    /// Stage 3: Tiered exfiltration evidence correlator (temporal vs volume vs staging vs canary).
+    exfil_correlator: RefCell<crate::stage3_hardening::ExfiltrationEvidenceCorrelator>,
+    /// Stage 3: Calibrated unknown malware/ransomware multi-signal behavioral scorer.
+    unknown_malware: RefCell<crate::stage3_hardening::UnknownMalwareTracker>,
 }
 
 impl Finding {
@@ -788,10 +813,80 @@ pub(crate) fn under_dir(path: &str, dir: &str) -> bool {
             && path.as_bytes().get(dir.len()) == Some(&b'/'))
 }
 
+/// Normalise a configured state file into the directory it lives in.
+///
+/// A bare root (`/`, `/tmp`, `/var`) is refused: treating it as "the daemon's
+/// state dir" would silently excuse every self-write on a common mount point.
+/// Only a nested directory (the shipped `/var/lib/warden`) is narrow enough to
+/// be a bookkeeping boundary.
+fn state_dir_of(path: &Path) -> Option<PathBuf> {
+    let parent = path.parent()?;
+    if parent.components().count() < 2 {
+        return None;
+    }
+    Some(parent.to_path_buf())
+}
+
+fn own_uplink_literal_ips(cfg: &Config) -> Vec<IpAddr> {
+    let mut ips = Vec::new();
+    for url in [
+        cfg.bridge.as_ref().map(|b| b.url.as_str()),
+        cfg.heartbeat.as_ref().map(|h| h.url.as_str()),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if let Some(host) = crate::config::url_host(url) {
+            if let Ok(ip) = host.parse::<IpAddr>() {
+                ips.push(ip);
+            }
+        }
+    }
+    ips
+}
+
+fn own_state_dirs(cfg: &Config) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    let mut add = |path: &Path| {
+        if let Some(dir) = state_dir_of(path) {
+            if !dirs.contains(&dir) {
+                dirs.push(dir);
+            }
+        }
+    };
+    if let Some(b) = cfg.bridge.as_ref() {
+        add(&b.spool_path);
+        if let Some(q) = b.quarantine_path.as_deref() {
+            add(q);
+        }
+    }
+    if let Some(h) = cfg.heartbeat.as_ref() {
+        add(Path::new(&h.seq_file));
+    }
+    if let Some(r) = cfg.cloud_control.replay_state_path.as_deref() {
+        add(r);
+    }
+    // The audit head always lives beside the replay ledger when one is
+    // configured, so its directory is already covered above. Keep the shipped
+    // state root as an explicit member so the daemon recognises its own writes
+    // even when every individual path is at its default.
+    dirs.push(PathBuf::from("/var/lib/warden"));
+    dirs
+}
+
 impl Detector {
     pub fn new(cfg: Config) -> Self {
         let c2 = C2Tracker::new(cfg.c2_rules.clone());
         let exceptions = ExceptionEngine::from_rules(cfg.exceptions.clone());
+        let canary_paths: Vec<String> = cfg
+            .file_rules
+            .watch_names
+            .iter()
+            .filter(|p| p.starts_with('/'))
+            .cloned()
+            .collect();
+        let own_uplink_ips = own_uplink_literal_ips(&cfg);
+        let own_state_dirs = own_state_dirs(&cfg);
         Self {
             cfg,
             visibility: VisibilityLedger::default(),
@@ -802,6 +897,8 @@ impl Detector {
             enrich_hits: Cell::new(0),
             enrich_failed: Cell::new(0),
             self_pid: std::process::id(),
+            own_uplink_ips: RefCell::new(own_uplink_ips),
+            own_state_dirs,
             protected: RefCell::new(Protected::default()),
             fabricated: None,
             c2: RefCell::new(c2),
@@ -816,6 +913,7 @@ impl Detector {
             anomaly: RefCell::new(BehavioralAnomalyEngine::new()),
             ransomware: RefCell::new(RansomwareGuard::new()),
             audit_chain: RefCell::new(AuditChain::new()),
+            audit_persist_warned: std::cell::Cell::new(false),
             taint: RefCell::new(crate::taint::TaintTracker::new()),
             last_taint_evictions: std::cell::Cell::new(0),
             recon_burst: RefCell::new(ReconBurstTracker::new()),
@@ -827,6 +925,16 @@ impl Detector {
             process_engine: RefCell::new(ProcessIdentityEngine::new()),
             dpi_engine: RefCell::new(DpiIntelligenceEngine::new()),
             provenance: RefCell::new(BinaryProvenanceEngine::new()),
+            io_uring_guard: RefCell::new(crate::coverage_upgrade::IoUringBehavioralGuard::new()),
+            ransomware_behavior: RefCell::new(
+                crate::coverage_upgrade::RansomwareBehaviorEngine::new(canary_paths),
+            ),
+            exfil_correlator: RefCell::new(
+                crate::stage3_hardening::ExfiltrationEvidenceCorrelator::new(),
+            ),
+            unknown_malware: RefCell::new(
+                crate::stage3_hardening::UnknownMalwareTracker::new(),
+            ),
         }
     }
 
@@ -949,6 +1057,17 @@ impl Detector {
             );
             if let Some(tag) = seal.hmac_tag {
                 obj.insert("audit_hmac_tag".to_string(), serde_json::json!(tag));
+            }
+        }
+        // D3: persist the advanced head after every seal so a restart resumes
+        // the chain instead of looking like a reset to a Cloud verifier. A
+        // failed write is reported once and is not allowed to drop the finding.
+        if let Err(e) = self.audit_chain.borrow().persist() {
+            if !self.audit_persist_warned.replace(true) {
+                log::warn!(
+                    "audit_chain: cannot persist chain head ({e}); the in-memory chain keeps \
+                     advancing and the on-disk position will be repaired on the next write"
+                );
             }
         }
     }
@@ -1426,6 +1545,48 @@ impl Detector {
     /// reload — the same three places that write the kernel's pid map.
     pub fn set_protected(&mut self, protected: Protected) {
         *self.protected.borrow_mut() = protected;
+    }
+
+    /// D4: add the resolved addresses of the configured control-plane uplinks so
+    /// a connect by this daemon to its own Cloud/bridge/heartbeat endpoint is
+    /// recognised as its own traffic. Called once by `main.rs` after startup
+    /// lookup; names never reach this list unresolved.
+    pub fn seed_own_uplink_ips(&self, ips: impl IntoIterator<Item = IpAddr>) {
+        let mut known = self.own_uplink_ips.borrow_mut();
+        for ip in ips {
+            if !known.contains(&ip) {
+                known.push(ip);
+            }
+        }
+    }
+
+    /// D4: is this a control-plane address the daemon itself dials?
+    fn is_own_uplink_ip(&self, ip: &str) -> bool {
+        let Ok(ip) = ip.parse::<IpAddr>() else {
+            return false;
+        };
+        self.own_uplink_ips.borrow().contains(&ip)
+    }
+
+    /// D4: is this path inside a directory the daemon writes as its own state?
+    ///
+    /// `starts_with` is component-wise, so `/var/lib/warden-old` is not matched
+    /// by `/var/lib/warden`.
+    fn is_own_state_path(&self, path: &str) -> bool {
+        if path.is_empty() {
+            return false;
+        }
+        let path = Path::new(path);
+        self.own_state_dirs
+            .iter()
+            .any(|dir| path.starts_with(dir))
+    }
+
+    /// D3: attach the durable audit-chain head path. Wired only by the daemon,
+    /// so a detector constructed by a library or a test never writes to
+    /// `/var/lib/warden`. A persisted head, when present, is adopted here.
+    pub fn set_audit_chain_state_path(&self, path: Option<PathBuf>) {
+        self.audit_chain.borrow_mut().set_state_path(path);
     }
 
     /// Whether `target_pid` still names the protected process the kernel
@@ -2378,7 +2539,336 @@ impl Detector {
         out.extend(lifecycle.into_iter().map(|p| self.persistence_finding(p)));
         out.extend(self.drain_network_intel());
         out.extend(self.drain_taint_exfil());
+        // WZ-11: Run live coverage-upgrade behavioral engines on the canonical event stream.
+        out.extend(self.evaluate_coverage_upgrade(e));
         out
+    }
+
+    /// WZ-11: Live runtime integration for `IoUringBehavioralGuard`,
+    /// `RansomwareBehaviorEngine`, and `analyze_credential_abuse`.
+    fn evaluate_coverage_upgrade(&self, e: &Event) -> Vec<Finding> {
+        let mut findings = Vec::new();
+        let proc = self.enrich(e);
+        let starttime = proc.starttime.unwrap_or(0);
+        let exe_opt = proc.exe.as_deref();
+
+        match e.kind {
+            Kind::BpfLoad if e.filename == "io_uring_create" => {
+                if let Some(esc) = self.io_uring_guard.borrow_mut().record_ring_create_with_flags(
+                    e.actor_pid,
+                    starttime,
+                    exe_opt,
+                    e.aux,
+                    e.bpf_prog_type.unwrap_or(0),
+                    e.ts_ns,
+                ) {
+                    findings.push(Finding {
+                        source_ts_ns: e.ts_ns,
+                        event_type: FindingType::BpfLoad,
+                        severity: esc.severity,
+                        summary: esc.summary,
+                        detail: serde_json::json!({
+                            "reason": esc.reason,
+                            "mitre": esc.mitre,
+                            "total_rings": esc.total_rings,
+                            "engine": "io_uring_behavioral_guard",
+                        }),
+                        process: proc.clone(),
+                        target_pid: None,
+                        wants_kill: false,
+                    });
+                }
+            }
+            Kind::Mprotect | Kind::Connect => {
+                let is_rwx = e.kind == Kind::Mprotect;
+                let is_ext_connect = e.kind == Kind::Connect
+                    && e.dest
+                        .as_deref()
+                        .is_some_and(|d| !d.starts_with("127.") && !d.starts_with("[::1]"));
+                if let Some(esc) = self.io_uring_guard.borrow_mut().record_post_ring_activity(
+                    e.actor_pid,
+                    starttime,
+                    is_rwx,
+                    is_ext_connect,
+                ) {
+                    findings.push(Finding {
+                        source_ts_ns: e.ts_ns,
+                        event_type: FindingType::BpfLoad,
+                        severity: esc.severity,
+                        summary: esc.summary,
+                        detail: serde_json::json!({
+                            "reason": esc.reason,
+                            "mitre": esc.mitre,
+                            "total_rings": esc.total_rings,
+                            "engine": "io_uring_behavioral_guard",
+                        }),
+                        process: proc.clone(),
+                        target_pid: None,
+                        wants_kill: false,
+                    });
+                }
+            }
+            Kind::File | Kind::Service if !e.filename.is_empty() => {
+                // D4: skip the behavioural engines for the daemon's own state
+                // writes (same narrow pid+state-dir guard as `judge_file`).
+                if e.actor_pid == self.self_pid && self.is_own_state_path(&e.filename) {
+                    return findings;
+                }
+                let op = FileOp::from_u32(e.aux);
+                let is_rename = matches!(op, Some(FileOp::Rename));
+                let is_unlink = matches!(op, Some(FileOp::Unlink));
+                // Content-level & rename/symlink persistence blind-spot closers (Stage 2)
+                if is_rename {
+                    if let Some(pf) = crate::blind_spots::classify_rename_into_persistence("", &e.filename) {
+                        findings.push(Finding {
+                            source_ts_ns: e.ts_ns,
+                            event_type: FindingType::PersistenceChain,
+                            severity: pf.severity,
+                            summary: pf.summary,
+                            detail: serde_json::json!({
+                                "reason": pf.kind,
+                                "mitre": pf.mitre,
+                                "filename": e.filename,
+                                "matched_tags": pf.matched_tags,
+                                "engine": "persistence_content_inspector",
+                            }),
+                            process: proc.clone(),
+                            target_pid: None,
+                            wants_kill: false,
+                        });
+                    }
+                }
+                if !is_unlink && crate::blind_spots::is_persistence_artifact_path(&e.filename) {
+                    if let Some(bytes) = crate::blind_spots::read_bounded_regular_nofollow(&e.filename, 64 * 1024) {
+                        if let Some(pf) = crate::blind_spots::inspect_persistence_content_safe(&e.filename, &bytes) {
+                            findings.push(Finding {
+                                source_ts_ns: e.ts_ns,
+                                event_type: FindingType::PersistenceChain,
+                                severity: pf.severity,
+                                summary: pf.summary,
+                                detail: serde_json::json!({
+                                    "reason": pf.kind,
+                                    "mitre": pf.mitre,
+                                    "filename": e.filename,
+                                    "matched_tags": pf.matched_tags,
+                                    "engine": "persistence_content_inspector",
+                                }),
+                                process: proc.clone(),
+                                target_pid: None,
+                                wants_kill: false,
+                            });
+                        }
+                    }
+                }
+                if e.kind == Kind::File {
+                let sample_entropy = if !is_unlink
+                    && e.filename.starts_with('/')
+                    && !crate::blind_spots::is_persistence_artifact_path(&e.filename)
+                {
+                    crate::blind_spots::read_bounded_regular_nofollow(&e.filename, 4096)
+                        .filter(|b| b.len() >= 256)
+                        .map(|b| crate::coverage_upgrade::shannon_entropy(&b))
+                } else {
+                    None
+                };
+                if let Some(alert) = self.ransomware_behavior.borrow_mut().observe_file_op(
+                    e.actor_pid,
+                    starttime,
+                    exe_opt,
+                    &e.filename,
+                    is_rename,
+                    is_unlink,
+                    sample_entropy,
+                    e.ts_ns,
+                ) {
+                    findings.push(Finding {
+                        source_ts_ns: e.ts_ns,
+                        event_type: FindingType::FileTamper,
+                        severity: alert.severity,
+                        summary: alert.summary,
+                        detail: serde_json::json!({
+                            "reason": alert.reason,
+                            "mitre": alert.mitre,
+                            "distinct_dirs": alert.distinct_dirs,
+                            "ops_in_window": alert.ops_in_window,
+                            "filename": e.filename,
+                            "engine": "ransomware_behavior_engine",
+                        }),
+                        process: proc.clone(),
+                        target_pid: None,
+                        wants_kill: self.cfg.respond.kill_ransomware,
+                    });
+                }
+                }
+            }
+            Kind::Exec | Kind::Creds | Kind::CredAttempt | Kind::CredState => {
+                let attempted_root_raise = matches!(e.kind, Kind::Creds | Kind::CredAttempt | Kind::CredState)
+                    && e.actor_uid != 0;
+                if attempted_root_raise {
+                    if let Some(esc) = self.io_uring_guard.borrow_mut().record_post_ring_sensitive_op(
+                        e.actor_pid,
+                        starttime,
+                        "privilege_raise_after_io_uring_create",
+                    ) {
+                        findings.push(Finding {
+                            source_ts_ns: e.ts_ns,
+                            event_type: FindingType::PrivilegeChange,
+                            severity: esc.severity,
+                            summary: esc.summary,
+                            detail: serde_json::json!({
+                                "reason": esc.reason,
+                                "mitre": esc.mitre,
+                                "total_rings": esc.total_rings,
+                                "engine": "io_uring_behavioral_guard",
+                            }),
+                            process: proc.clone(),
+                            target_pid: None,
+                            wants_kill: false,
+                        });
+                    }
+                }
+                let nnp = if attempted_root_raise {
+                    crate::blind_spots::read_proc_no_new_privs(e.actor_pid)
+                } else {
+                    None
+                };
+                if let Some(cf) = crate::coverage_upgrade::analyze_credential_abuse(
+                    proc.cmdline.as_deref(),
+                    nnp,
+                    attempted_root_raise,
+                ) {
+                    findings.push(Finding {
+                        source_ts_ns: e.ts_ns,
+                        event_type: FindingType::PrivilegeChange,
+                        severity: cf.severity,
+                        summary: cf.summary,
+                        detail: serde_json::json!({
+                            "reason": cf.reason,
+                            "mitre": cf.mitre,
+                            "no_new_privs": nnp,
+                            "engine": "credential_abuse_analyzer",
+                        }),
+                        process: proc.clone(),
+                        target_pid: None,
+                        wants_kill: false,
+                    });
+                }
+            }
+            Kind::Access if !e.filename.is_empty() => {
+                self.exfil_correlator.borrow_mut().record_sensitive_read(
+                    e.actor_pid,
+                    starttime,
+                    &e.filename,
+                    0,
+                    e.ts_ns,
+                );
+            }
+            _ => {}
+        }
+
+        // Stage 3: Live multi-signal unknown malware scoring & tiered exfil staging correlation
+        if let Some(cmd) = proc.cmdline.as_deref() {
+            self.exfil_correlator.borrow_mut().record_staging_cmdline(
+                e.actor_pid,
+                starttime,
+                cmd,
+                e.ts_ns,
+            );
+        }
+        let exe_s = exe_opt.unwrap_or("");
+        let is_deleted = exe_s.ends_with(" (deleted)") || exe_s.starts_with("/memfd:");
+        let is_staging = exe_s.starts_with("/tmp/")
+            || exe_s.starts_with("/dev/shm/")
+            || exe_s.starts_with("/var/tmp/");
+        let is_rwx = e.kind == Kind::Mprotect;
+        let is_uring = e.kind == Kind::BpfLoad && e.filename == "io_uring_create";
+        let is_ext_egress = e.kind == Kind::Connect
+            && e.dest
+                .as_deref()
+                .is_some_and(|d| !d.starts_with("127.") && !d.starts_with("[::1]"));
+        if is_ext_egress {
+            if let Some(dest) = e.dest.as_deref() {
+                if let Some(ex) = self.exfil_correlator.borrow_mut().evaluate_external_egress(
+                    e.actor_pid,
+                    starttime,
+                    dest,
+                    0,
+                    0,
+                    false,
+                    e.ts_ns,
+                ) {
+                    findings.push(Finding {
+                        source_ts_ns: e.ts_ns,
+                        event_type: FindingType::NetworkIntel,
+                        severity: ex.severity,
+                        summary: ex.summary,
+                        detail: serde_json::json!({
+                            "reason": "tiered_exfiltration_assessment",
+                            "tier": ex.tier,
+                            "mitre": ex.mitre,
+                            "sensitive_path": ex.sensitive_path,
+                            "dest": ex.dest,
+                            "tx_bytes": ex.tx_bytes,
+                            "rx_bytes": ex.rx_bytes,
+                            "staging_tool": ex.staging_tool,
+                            "engine": "exfiltration_evidence_correlator",
+                        }),
+                        process: proc.clone(),
+                        target_pid: None,
+                        wants_kill: false,
+                    });
+                }
+            }
+        }
+        if is_deleted || is_staging || is_rwx || is_uring || is_ext_egress {
+            if let Some(verdict) = self.unknown_malware.borrow_mut().update_and_score(
+                e.actor_pid,
+                starttime,
+                |sig| {
+                    if is_deleted {
+                        sig.deleted_or_memfd_exe = true;
+                    }
+                    if is_staging {
+                        sig.staging_path_exec = true;
+                        sig.unpackaged_binary = true;
+                    }
+                    if is_rwx {
+                        sig.rwx_anonymous_mprotect = true;
+                    }
+                    if is_uring {
+                        sig.io_uring_created = true;
+                    }
+                    if is_ext_egress {
+                        sig.external_egress = true;
+                    }
+                },
+            ) {
+                findings.push(Finding {
+                    source_ts_ns: e.ts_ns,
+                    event_type: FindingType::ProcessCreation,
+                    severity: verdict.severity,
+                    summary: format!(
+                        "calibrated unknown malware behavioral threshold exceeded (score={}/{}): pid={} ({}) signals={:?}",
+                        verdict.score,
+                        verdict.threshold,
+                        proc.pid,
+                        proc.comm,
+                        verdict.contributing_signals
+                    ),
+                    detail: serde_json::json!({
+                        "reason": "unknown_malware_calibrated_score",
+                        "score": verdict.score,
+                        "threshold": verdict.threshold,
+                        "signals": verdict.contributing_signals,
+                        "engine": "unknown_malware_tracker",
+                    }),
+                    process: proc,
+                    target_pid: None,
+                    wants_kill: false,
+                });
+            }
+        }
+        findings
     }
 
     /// Phase 5: turn a measured policy-file integrity observation into a
@@ -3480,6 +3970,18 @@ impl Detector {
             None => (None, None),
         };
 
+        // D4: Warden's own poll of its control plane is the daemon doing its
+        // job. Only this process's connects to the exact configured uplink
+        // addresses are exempted; every other process (including a shell
+        // spawned by Warden) is judged normally.
+        if e.actor_pid == self.self_pid {
+            if let Some(ip) = ip.as_deref() {
+                if self.is_own_uplink_ip(ip) {
+                    return None;
+                }
+            }
+        }
+
         // A socket that has not completed `connect()` reports the unspecified
         // address (0.0.0.0 / ::) and often port 0. That is the kernel saying
         // "no peer yet", not a destination, so it is not egress and must not be
@@ -4359,6 +4861,13 @@ impl Detector {
         let name = e.filename.clone();
         let name_l = name.to_ascii_lowercase();
 
+        // D4: the daemon's own writes to its spool, replay ledger, heartbeat
+        // sequence and audit head are bookkeeping, not host file tamper. The
+        // exemption is scoped to this pid AND its configured state dirs.
+        if e.actor_pid == self.self_pid && self.is_own_state_path(&name) {
+            return None;
+        }
+
         // Rule 1: a watched sensitive name, for ANY actor. Substring match so an
         // operator can list "shadow" and catch "/etc/shadow"'s leaf "shadow".
         let watched = !name.is_empty()
@@ -4427,6 +4936,30 @@ impl Detector {
                     process: proc,
                     target_pid: None,
                     wants_kill: self.cfg.respond.kill_ransomware,
+                });
+            }
+            if let Some(ren_f) = crate::blind_spots::classify_rename_into_persistence("", &name) {
+                let proc = self.enrich(e);
+                return Some(Finding {
+                    source_ts_ns: 0,
+                    event_type: FindingType::NewService,
+                    severity: ren_f.severity,
+                    summary: format!(
+                        "persistence rename-into-path ({}): pid {} ({}) renamed into {}",
+                        ren_f.mitre, proc.pid, proc.comm, name
+                    ),
+                    detail: serde_json::json!({
+                        "reason": ren_f.kind,
+                        "operation": "rename",
+                        "filename": name,
+                        "mitre_techniques": ren_f.mitre,
+                        "matched_tags": ren_f.matched_tags,
+                        "no_new_privs": crate::blind_spots::read_proc_no_new_privs(proc.pid),
+                        "in_app_cgroup": self.actor_in_app_cgroup(&proc),
+                    }),
+                    process: proc,
+                    target_pid: None,
+                    wants_kill: false,
                 });
             }
         }
@@ -4643,6 +5176,24 @@ impl Detector {
         let op_str = ServiceOp::from_u32(e.aux)
             .map(|o| o.as_str())
             .unwrap_or("create");
+        let symlink_enablement = crate::blind_spots::classify_symlink_enablement(&path, "").is_some();
+        let no_new_privs = crate::blind_spots::read_proc_no_new_privs(proc.pid);
+        let content_tags: Vec<&'static str> = if rules.inspect_content_safe {
+            crate::blind_spots::read_bounded_regular_nofollow(
+                &path,
+                crate::blind_spots::MAX_CONTENT_INSPECT_BYTES,
+            )
+            .and_then(|bytes| crate::blind_spots::inspect_persistence_content_safe(&path, &bytes))
+                .map(|f| {
+                    if f.severity > severity {
+                        severity = f.severity;
+                    }
+                    f.matched_tags
+                })
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         Some(Finding {
             source_ts_ns: 0,
             event_type: FindingType::NewService,
@@ -4655,6 +5206,9 @@ impl Detector {
                 "reason": "persistence_dir",
                 "operation": op_str,
                 "path": path,
+                "symlink_enablement": symlink_enablement,
+                "no_new_privs": no_new_privs,
+                "content_tags": content_tags,
                 "in_app_cgroup": self.actor_in_app_cgroup(&proc),
                 "severity_reason": severity_reason,
                 "provenance": if provenance { "system_package_manager" } else { "unattributed" },
@@ -10631,5 +11185,148 @@ mod tests {
             serde_json::to_string(&network).unwrap()
         );
         assert!(network.iter().all(|f| !f.wants_kill));
+    }
+
+    #[test]
+    fn wz11_coverage_upgrade_engines_fire_live_through_judge_and_drain() {
+        let det = Detector::new(Config::safe_default());
+        let mk = |kind: Kind, pid: u32, comm: &str, ts_ns: u64| Event {
+            kind,
+            actor_pid: pid,
+            actor_ppid: 1,
+            actor_uid: 1000,
+            target_pid: 0,
+            aux: 0,
+            ts_ns,
+            comm: comm.to_string(),
+            filename: String::new(),
+            dest: None,
+            protocol: None,
+            connect_outcome: None,
+            flow: None,
+            creds: None,
+            cred_state: None,
+            cred_attempt: None,
+            bpf_prog_type: None,
+            actor_exe_file: None,
+            access: None,
+            signal_from_parent: false,
+            signal_delivery: None,
+        };
+        // 1) Random-suffix ransomware rename fires live through judge_and_drain
+        let mut rename_ev = mk(Kind::File, 4444, "enc", 1_000_000_000);
+        rename_ev.aux = FileOp::Rename as u32;
+        rename_ev.filename = "/srv/data/report.pdf.x8k9q2m4".to_string();
+        let findings = det.judge_and_drain(&rename_ev);
+        assert!(
+            findings.iter().any(|f| f.detail.get("engine").and_then(|v| v.as_str()) == Some("ransomware_behavior_engine")),
+            "expected ransomware_behavior_engine finding from live judge_and_drain"
+        );
+
+        // 2) io_uring_create followed by RWX mprotect + external connect fires live
+        let mut ring_ev = mk(Kind::BpfLoad, 5555, "worker", 2_000_000_000);
+        ring_ev.filename = "io_uring_create".to_string();
+        let _ = det.judge_and_drain(&ring_ev);
+
+        let rwx_ev = mk(Kind::Mprotect, 5555, "worker", 2_000_001_000);
+        let _ = det.judge_and_drain(&rwx_ev);
+
+        let mut conn_ev = mk(Kind::Connect, 5555, "worker", 2_000_002_000);
+        conn_ev.dest = Some("198.51.100.7:443".to_string());
+        let chain_findings = det.judge_and_drain(&conn_ev);
+        assert!(
+            chain_findings.iter().any(|f| f.detail.get("reason").and_then(|v| v.as_str()) == Some("io_uring_rwx_and_external_c2_chain")),
+            "expected io_uring_behavioral_guard chain finding from live judge_and_drain"
+        );
+
+        // 3) io_uring IORING_SETUP_SQPOLL flag fires Critical bypass alert live
+        let mut sqpoll_ev = mk(Kind::BpfLoad, 6666, "stealth", 3_000_000_000);
+        sqpoll_ev.filename = "io_uring_create".to_string();
+        sqpoll_ev.aux = 64;
+        sqpoll_ev.bpf_prog_type = Some(crate::coverage_upgrade::IoUringBehavioralGuard::IORING_SETUP_SQPOLL);
+        let sq_findings = det.judge_and_drain(&sqpoll_ev);
+        assert!(
+            sq_findings.iter().any(|f| f.detail.get("reason").and_then(|v| v.as_str()) == Some("io_uring_sqpoll_syscall_bypass")),
+            "expected io_uring_sqpoll_syscall_bypass finding live"
+        );
+
+        // 4) --doctor includes enforcement_scope line
+        let doc_lines = crate::doctor::report();
+        assert!(
+            doc_lines.iter().any(|l| l.starts_with("warden: doctor: enforcement_scope:")),
+            "expected --doctor to report enforcement_scope"
+        );
+    }
+
+    #[test]
+    fn daemon_own_control_plane_traffic_is_not_host_egress() {
+        // D4: the daemon polling its own Cloud/bridge endpoint must not be
+        // reported as host egress. An IP literal in the URL is learned in
+        // `Detector::new`; a connect from any other pid is still judged.
+        let mut cfg = Config::safe_default();
+        cfg.app = AppIdentity {
+            cgroup_contains: vec!["".into()],
+            exe_allowlist: vec![],
+        };
+        cfg.bridge = Some(crate::config::Bridge {
+            url: "https://10.9.8.7:8443".into(),
+            api_key: "k".into(),
+            host: "test-host".into(),
+            timeout_ms: 500,
+            queue_max: 8,
+            spool_path: std::env::temp_dir().join("warden-d4-spool.jsonl"),
+            spool_max_bytes: 1 << 20,
+            backoff_ms: 20,
+            max_backoff_ms: 200,
+            allow_public_plaintext: false,
+            quarantine_path: None,
+            tls_ca_file: None,
+            tls_cert_file: None,
+            tls_key_file: None,
+            tls_sni: None,
+            signing_secret: None,
+        });
+        let det = Detector::new(cfg);
+        assert!(
+            det.judge(&connect_event("10.9.8.7:8443")).is_none(),
+            "the daemon's own uplink connect is not egress"
+        );
+        let f = det
+            .judge(&connect_event("203.0.113.4:443"))
+            .expect("a different destination is still judged");
+        assert!(matches!(f.event_type, FindingType::NetworkConnect));
+    }
+
+    #[test]
+    fn daemon_own_state_writes_are_not_file_tamper() {
+        // D4: the daemon writing its own spool/ledger/head under
+        // `/var/lib/warden` is bookkeeping. The exemption is scoped to that pid
+        // and that directory: another actor touching the same file, and this pid
+        // touching a watched file elsewhere, are both still findings.
+        let mut cfg = Config::safe_default();
+        cfg.file_rules.watch_names = vec!["bridge_spool".into(), "shadow".into()];
+        let det = Detector::new(cfg);
+        let own = std::process::id();
+
+        let state_write = file_event(
+            own,
+            FileOp::Rename,
+            "/var/lib/warden/bridge_spool.jsonl.tmp",
+            1,
+        );
+        assert!(det.judge(&state_write).is_none());
+
+        let mut other_write = state_write.clone();
+        other_write.actor_pid = 4242;
+        assert!(
+            det.judge(&other_write).is_some(),
+            "another actor writing the same watched file is a finding"
+        );
+
+        let outside = file_event(own, FileOp::Unlink, "/etc/shadow", 2);
+        assert!(
+            det.judge(&outside).is_some(),
+            "the self exemption must not cover Warden's pid outside its state dirs"
+        );
     }
 }

@@ -1429,7 +1429,7 @@ pub fn pidfd_liveness(pid: u32) -> Liveness {
 /// contain the final `)` that closes it... except when it can: the kernel
 /// escapes `)` inside comm as `\)`, so the *last* `)` on the line is always the
 /// real terminator.
-fn parse_starttime(stat: &str) -> Option<u64> {
+pub(crate) fn parse_starttime(stat: &str) -> Option<u64> {
     let after_comm = &stat[stat.rfind(')')? + 1..];
     // `after_comm` now begins with field 3 (state), so field 22 (starttime) is
     // at index 22 - 3 = 19 of the whitespace-split remainder.

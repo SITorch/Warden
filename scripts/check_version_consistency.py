@@ -104,7 +104,7 @@ def main() -> int:
     if re.search(r"EXPERIMENTAL ALPHA|Release stage:\*\* Experimental Alpha|\[Alpha release notes\]", readme, re.IGNORECASE):
         errors.append("README.md contains stale Alpha-era release wording")
     if "48 programs" not in readme:
-        errors.append("README.md must identify the 48-program embedded eBPF inventory")
+        errors.append("README.md must identify the 51-program embedded eBPF inventory")
 
     technical = read_text("README_TECHNICAL_REFERENCE.md")
     if re.search(r"PUBLIC ALPHA|EXPERIMENTAL_ALPHA|Thirty-six programs|36 programs|Alpha release notes", technical, re.IGNORECASE):
@@ -116,16 +116,16 @@ def main() -> int:
 
     capability_test = read_text("tests/capability_matrix.rs")
     if "forty-eight" not in capability_test or "twenty-eight observational" not in capability_test:
-        errors.append("tests/capability_matrix.rs inventory comments must match the 48-program object")
+        errors.append("tests/capability_matrix.rs inventory comments must match the 51-program object")
     embedded_test = read_text("tests/embedded_object_is_the_shipped_object.rs")
-    if "obj.programs.len()" not in embedded_test or "        48," not in embedded_test:
-        errors.append("embedded-object test must assert the shipped 48-program count")
+    if "obj.programs.len()" not in embedded_test or "        51," not in embedded_test:
+        errors.append("embedded-object test must assert the shipped 51-program count")
 
     release_notes = read_text("docs/release/WARDEN_ALPHA_RELEASE_NOTES.md")
     if f"v{version}" not in release_notes or "Public Beta 2 Release Notes" not in release_notes:
         errors.append("legacy release-notes path must clearly describe the current Beta 2 candidate")
     if "28 observational sensors" not in release_notes or "48 CO-RE eBPF programs" not in release_notes:
-        errors.append("Beta 2 release notes must match the tested 48-program inventory")
+        errors.append("Beta 2 release notes must match the tested 51-program inventory")
 
     # Bind the public evidence boundary to the exact object shipped by this tree.
     stamp_fields = read_text("bpf/.built-from").split()

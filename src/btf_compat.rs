@@ -77,16 +77,56 @@ impl Compatibility {
     }
 }
 
+/// Embedded BPF program names for dual-arity `fexit` UDP ingress hooks.
+pub const UDP_RECVMSG_PROG_LEGACY: &str = "warden_vol_udp_in_legacy";
+pub const UDP6_RECVMSG_PROG_LEGACY: &str = "warden_vol_udp6_in_legacy";
+
+/// Embedded BPF program names for dual-arity `lsm/inode_setattr` hooks.
+pub const INODE_SETATTR_PROG_3ARG: &str = "warden_guard_inode_setattr";
+pub const INODE_SETATTR_PROG_2ARG: &str = "warden_guard_inode_setattr_legacy";
+
+/// Kernel ABI variant for `bpf_lsm_inode_setattr`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InodeSetattrVariant {
+    /// Linux >= 6.9: `(struct mnt_idmap *idmap, struct dentry *dentry, struct iattr *attr)`.
+    ThreeArgIdmap,
+    /// Linux < 6.9 (5.14, 5.15, 6.1, 6.8): `(struct dentry *dentry, struct iattr *attr)`.
+    TwoArgLegacy,
+}
+
+impl InodeSetattrVariant {
+    pub fn prog_name(self) -> &'static str {
+        match self {
+            Self::ThreeArgIdmap => INODE_SETATTR_PROG_3ARG,
+            Self::TwoArgLegacy => INODE_SETATTR_PROG_2ARG,
+        }
+    }
+
+    pub fn describe(self) -> &'static str {
+        match self {
+            Self::ThreeArgIdmap => "3-arg (mnt_idmap, dentry, iattr) [Linux >= 6.9]",
+            Self::TwoArgLegacy => "2-arg (dentry, iattr) [Linux < 6.9]",
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct HookCompatibility {
     pub hook: VolumeHook,
     pub status: Compatibility,
     pub detail: String,
+    /// Exact embedded BPF program name selected for this kernel's ABI (e.g.,
+    /// `warden_vol_udp_in_legacy` on Linux < 5.19 with 6-arg `udp_recvmsg`).
+    pub selected_prog: Option<&'static str>,
 }
 
 impl HookCompatibility {
     pub fn reason(&self) -> &str {
         &self.detail
+    }
+
+    pub fn prog_name(&self) -> &'static str {
+        self.selected_prog.unwrap_or_else(|| self.hook.prog_name())
     }
 }
 
@@ -397,27 +437,16 @@ fn expected_args(hook: VolumeHook) -> &'static [ExpectedArg] {
     }
 }
 
-fn compare(hook: VolumeHook, sig: &ObservedSignature) -> HookCompatibility {
-    let expected = expected_args(hook);
-    let observed = &sig.args;
-    if observed.len() != expected.len() {
-        return HookCompatibility {
-            hook,
-            status: Compatibility::Incompatible,
-            detail: format!(
-                "{} declares {} arguments, this build's fexit needs {} for BTF proto {} ({})",
-                hook.func(),
-                observed.len(),
-                expected.len(),
-                sig.proto_id,
-                observed
-                    .iter()
-                    .map(ObservedArg::describe)
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ),
-        };
-    }
+const LEGACY_UDP_RECVMSG_ARGS: &[ExpectedArg] = &[
+    ExpectedArg::PointerTo("sock"),
+    ExpectedArg::PointerTo("msghdr"),
+    ExpectedArg::IntegerAtLeast(8), // size_t len
+    ExpectedArg::IntegerExact(4),   // int noblock (Linux < 5.19)
+    ExpectedArg::IntegerExact(4),   // int flags
+    ExpectedArg::PointerTo("int"),  // int *addr_len
+];
+
+fn matches_expected(expected: &[ExpectedArg], observed: &[ObservedArg]) -> Result<(), (usize, ExpectedArg)> {
     for (i, (want, got)) in expected.iter().zip(observed.iter()).enumerate() {
         let ok = match want {
             ExpectedArg::PointerTo(name) => {
@@ -427,33 +456,134 @@ fn compare(hook: VolumeHook, sig: &ObservedSignature) -> HookCompatibility {
             ExpectedArg::IntegerExact(size) => got.kind == KIND_INT && got.size_bytes == *size,
         };
         if !ok {
-            return HookCompatibility {
-                hook,
-                status: Compatibility::Incompatible,
-                detail: format!(
-                    "{} argument {} is {}, which is not {want:?}; BTF proto {}",
-                    hook.func(),
-                    i,
-                    got.describe(),
-                    sig.proto_id
-                ),
-            };
+            return Err((i, *want));
         }
+    }
+    Ok(())
+}
+
+fn legacy_udp_prog(hook: VolumeHook) -> Option<&'static str> {
+    match hook {
+        VolumeHook::UdpRecvMsg => Some(UDP_RECVMSG_PROG_LEGACY),
+        VolumeHook::Udp6RecvMsg => Some(UDP6_RECVMSG_PROG_LEGACY),
+        _ => None,
+    }
+}
+
+fn compare(hook: VolumeHook, sig: &ObservedSignature) -> HookCompatibility {
+    let expected = expected_args(hook);
+    let observed = &sig.args;
+    let desc = observed
+        .iter()
+        .map(ObservedArg::describe)
+        .collect::<Vec<_>>()
+        .join(", ");
+
+    // Check legacy 6-arg UDP recvmsg (< 5.19 with `int noblock`) when applicable.
+    if let Some(legacy_prog) = legacy_udp_prog(hook) {
+        if observed.len() == LEGACY_UDP_RECVMSG_ARGS.len() {
+            if matches_expected(LEGACY_UDP_RECVMSG_ARGS, observed).is_ok() {
+                return HookCompatibility {
+                    hook,
+                    status: Compatibility::Compatible,
+                    detail: format!(
+                        "BTF proto {} matches legacy 6-arg (<5.19 noblock) -> {legacy_prog} ({desc})",
+                        sig.proto_id
+                    ),
+                    selected_prog: Some(legacy_prog),
+                };
+            }
+        }
+    }
+
+    if observed.len() != expected.len() {
+        return HookCompatibility {
+            hook,
+            status: Compatibility::Incompatible,
+            detail: format!(
+                "{} declares {} arguments, this build's fexit needs {} for BTF proto {} ({desc})",
+                hook.func(),
+                observed.len(),
+                expected.len(),
+                sig.proto_id
+            ),
+            selected_prog: None,
+        };
+    }
+    if let Err((i, want)) = matches_expected(expected, observed) {
+        return HookCompatibility {
+            hook,
+            status: Compatibility::Incompatible,
+            detail: format!(
+                "{} argument {} is {}, which is not {want:?}; BTF proto {}",
+                hook.func(),
+                i,
+                observed[i].describe(),
+                sig.proto_id
+            ),
+            selected_prog: None,
+        };
     }
     HookCompatibility {
         hook,
         status: Compatibility::Compatible,
         detail: format!(
-            "BTF proto {} matches {} arguments ({})",
+            "BTF proto {} matches {} arguments ({desc})",
             sig.proto_id,
-            observed.len(),
-            observed
-                .iter()
-                .map(ObservedArg::describe)
-                .collect::<Vec<_>>()
-                .join(", ")
+            observed.len()
         ),
+        selected_prog: Some(hook.prog_name()),
     }
+}
+
+/// Select the exact `lsm/inode_setattr` BPF program variant for this kernel's
+/// `bpf_lsm_inode_setattr` BTF prototype. Fails loudly on any unrecognized
+/// arity or type layout rather than silently attaching a shifted-argument hook.
+pub fn select_inode_setattr_variant(btf: &RawBtf) -> Result<InodeSetattrVariant, String> {
+    let sig = btf
+        .signature("bpf_lsm_inode_setattr")
+        .map_err(|e| format!("cannot inspect bpf_lsm_inode_setattr in kernel BTF: {e}"))?;
+    let observed = &sig.args;
+    let desc = observed
+        .iter()
+        .map(ObservedArg::describe)
+        .collect::<Vec<_>>()
+        .join(", ");
+
+    let is_ptr_to = |arg: &ObservedArg, name: &str| {
+        arg.kind == KIND_PTR && arg.pointee.as_deref() == Some(name)
+    };
+
+    if observed.len() == 3
+        && observed[0].kind == KIND_PTR
+        && is_ptr_to(&observed[1], "dentry")
+        && is_ptr_to(&observed[2], "iattr")
+    {
+        return Ok(InodeSetattrVariant::ThreeArgIdmap);
+    }
+    if observed.len() == 2
+        && is_ptr_to(&observed[0], "dentry")
+        && is_ptr_to(&observed[1], "iattr")
+    {
+        return Ok(InodeSetattrVariant::TwoArgLegacy);
+    }
+
+    Err(format!(
+        "unsupported bpf_lsm_inode_setattr BTF prototype (proto {}, {} args: {desc});          refusing to attach with mismatched arity",
+        sig.proto_id,
+        observed.len()
+    ))
+}
+
+/// Read the running kernel's BTF from `path` (typically `BTF_PATH`) and select
+/// the exact `lsm/inode_setattr` variant. Fails loudly if BTF is unreadable or
+/// has an unexpected signature.
+pub fn select_host_inode_setattr_variant(path: &str) -> Result<InodeSetattrVariant, String> {
+    let bytes = std::fs::read(path)
+        .map_err(|e| format!("cannot read kernel BTF {path} for inode_setattr selection: {e}"))?;
+    let btf = RawBtf::parse(&bytes)
+        .map_err(|e| format!("cannot parse kernel BTF {path} for inode_setattr selection: {e}"))?;
+    select_inode_setattr_variant(&btf)
 }
 
 /// Check one hook against an already-parsed raw BTF image.
@@ -464,6 +594,7 @@ pub fn check_against(btf: &RawBtf, hook: VolumeHook) -> HookCompatibility {
             hook,
             status: Compatibility::Incompatible,
             detail: e.to_string(),
+            selected_prog: None,
         },
     }
 }
@@ -483,6 +614,7 @@ pub fn check_all(path: &str) -> Vec<HookCompatibility> {
                     hook,
                     status: Compatibility::Unknown,
                     detail: reason.clone(),
+                    selected_prog: None,
                 })
                 .collect();
         }
@@ -497,6 +629,7 @@ pub fn check_all(path: &str) -> Vec<HookCompatibility> {
                     hook,
                     status: Compatibility::Unknown,
                     detail: reason.clone(),
+                    selected_prog: None,
                 })
                 .collect();
         }
@@ -766,5 +899,113 @@ mod tests {
         let result = check_against(&btf, VolumeHook::TcpSendMsg);
         assert_eq!(result.status, Compatibility::Incompatible);
         assert!(result.reason().contains("2 arguments"));
+    }
+
+    #[test]
+    fn select_inode_setattr_distinguishes_3arg_2arg_and_fails_loudly_on_unknown() {
+        let build = |n_args: u32| -> RawBtf {
+            let mut strings = vec![0];
+            let idmap = add_string(&mut strings, "mnt_idmap");
+            let dentry = add_string(&mut strings, "dentry");
+            let iattr = add_string(&mut strings, "iattr");
+            let func = add_string(&mut strings, "bpf_lsm_inode_setattr");
+            let int_s = add_string(&mut strings, "int");
+
+            let mut types = Vec::new();
+            types.extend(type_bytes(int_s, KIND_INT, 1, 4, &0u32.to_le_bytes())); // 1
+            types.extend(type_bytes(idmap, KIND_STRUCT, 0, 0, &[])); // 2
+            types.extend(type_bytes(0, KIND_PTR, 0, 2, &[])); // 3 -> mnt_idmap *
+            types.extend(type_bytes(dentry, KIND_STRUCT, 0, 0, &[])); // 4
+            types.extend(type_bytes(0, KIND_PTR, 0, 4, &[])); // 5 -> dentry *
+            types.extend(type_bytes(iattr, KIND_STRUCT, 0, 0, &[])); // 6
+            types.extend(type_bytes(0, KIND_PTR, 0, 6, &[])); // 7 -> iattr *
+            types.extend(type_bytes(func, KIND_FUNC, 0, 9, &[])); // 8 -> proto 9
+
+            let param_ids: Vec<u32> = match n_args {
+                3 => vec![3, 5, 7],
+                2 => vec![5, 7],
+                _ => vec![1, 1, 1, 1],
+            };
+            let mut params = Vec::new();
+            for tid in &param_ids {
+                params.extend_from_slice(&0u32.to_le_bytes());
+                params.extend_from_slice(&tid.to_le_bytes());
+            }
+            types.extend(type_bytes(0, KIND_FUNC_PROTO, param_ids.len() as u32, 1, &params)); // 9
+
+            let mut hdr = Vec::new();
+            hdr.extend_from_slice(&BTF_MAGIC.to_le_bytes());
+            hdr.push(1);
+            hdr.push(0);
+            hdr.extend_from_slice(&24u32.to_le_bytes());
+            hdr.extend_from_slice(&0u32.to_le_bytes());
+            hdr.extend_from_slice(&(types.len() as u32).to_le_bytes());
+            hdr.extend_from_slice(&(types.len() as u32).to_le_bytes());
+            hdr.extend_from_slice(&(strings.len() as u32).to_le_bytes());
+            hdr.extend_from_slice(&types);
+            hdr.extend_from_slice(&strings);
+            RawBtf::parse(&hdr).expect("parse synthetic inode_setattr BTF")
+        };
+
+        assert_eq!(
+            select_inode_setattr_variant(&build(3)).unwrap(),
+            InodeSetattrVariant::ThreeArgIdmap
+        );
+        assert_eq!(
+            select_inode_setattr_variant(&build(2)).unwrap(),
+            InodeSetattrVariant::TwoArgLegacy
+        );
+        let err = select_inode_setattr_variant(&build(4)).unwrap_err();
+        assert!(err.contains("refusing to attach"), "{err}");
+    }
+
+    #[test]
+    fn udp_recvmsg_accepts_legacy_6arg_noblock_and_selects_legacy_prog() {
+        let mut strings = vec![0];
+        let size_t = add_string(&mut strings, "size_t");
+        let int_s = add_string(&mut strings, "int");
+        let sock = add_string(&mut strings, "sock");
+        let msghdr = add_string(&mut strings, "msghdr");
+        let f_v4 = add_string(&mut strings, "udp_recvmsg");
+        let f_v6 = add_string(&mut strings, "udpv6_recvmsg");
+
+        let mut types = Vec::new();
+        types.extend(type_bytes(size_t, KIND_INT, 1, 8, &0u32.to_le_bytes())); // 1
+        types.extend(type_bytes(int_s, KIND_INT, 1, 4, &0u32.to_le_bytes())); // 2
+        types.extend(type_bytes(0, KIND_PTR, 0, 2, &[])); // 3 -> int *
+        types.extend(type_bytes(sock, KIND_STRUCT, 0, 0, &[])); // 4
+        types.extend(type_bytes(0, KIND_PTR, 0, 4, &[])); // 5 -> sock *
+        types.extend(type_bytes(msghdr, KIND_STRUCT, 0, 0, &[])); // 6
+        types.extend(type_bytes(0, KIND_PTR, 0, 6, &[])); // 7 -> msghdr *
+        // 6-arg legacy proto: (sock *, msghdr *, size_t, int noblock, int flags, int *addr_len)
+        let mut params = Vec::new();
+        for tid in [5u32, 7, 1, 2, 2, 3] {
+            params.extend_from_slice(&0u32.to_le_bytes());
+            params.extend_from_slice(&tid.to_le_bytes());
+        }
+        types.extend(type_bytes(0, KIND_FUNC_PROTO, 6, 2, &params)); // 8
+        types.extend(type_bytes(f_v4, KIND_FUNC, 0, 8, &[])); // 9
+        types.extend(type_bytes(f_v6, KIND_FUNC, 0, 8, &[])); // 10
+
+        let mut hdr = Vec::new();
+        hdr.extend_from_slice(&BTF_MAGIC.to_le_bytes());
+        hdr.push(1);
+        hdr.push(0);
+        hdr.extend_from_slice(&24u32.to_le_bytes());
+        hdr.extend_from_slice(&0u32.to_le_bytes());
+        hdr.extend_from_slice(&(types.len() as u32).to_le_bytes());
+        hdr.extend_from_slice(&(types.len() as u32).to_le_bytes());
+        hdr.extend_from_slice(&(strings.len() as u32).to_le_bytes());
+        hdr.extend_from_slice(&types);
+        hdr.extend_from_slice(&strings);
+        let btf = RawBtf::parse(&hdr).expect("parse legacy udp BTF");
+
+        let r4 = check_against(&btf, VolumeHook::UdpRecvMsg);
+        assert_eq!(r4.status, Compatibility::Compatible);
+        assert_eq!(r4.prog_name(), UDP_RECVMSG_PROG_LEGACY);
+
+        let r6 = check_against(&btf, VolumeHook::Udp6RecvMsg);
+        assert_eq!(r6.status, Compatibility::Compatible);
+        assert_eq!(r6.prog_name(), UDP6_RECVMSG_PROG_LEGACY);
     }
 }

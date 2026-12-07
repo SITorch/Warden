@@ -1,8 +1,10 @@
 # WARDEN-PRQ-FINAL-02 — Final Kernel & Distribution Compatibility
 
-status=`PARTIAL`. One disposable-VM kernel now has representative privileged
+status=`PARTIAL` (historical; superseded for the current object on 2026-12-07 — see the requalification note below). One disposable-VM kernel now has representative privileged
 evidence for the exact FINAL-02 candidate; the full hook matrix and all other
 kernels/distributions remain `UNKNOWN` / `NOT_RUN`. Prepared 2026-11-24.
+
+> **2026-12-07 requalification:** this historical PARTIAL record is superseded for the current object by `PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md`. One artifact (`1e19c81b…`, object `253dc6f1…`) passed the harness on five kernels (Debian 12 6.1, Rocky 9.9 5.14 with two `io_uring` SKIPs, Ubuntu 22.04 5.15, Debian 13 6.12, host 7.0). The conservative matrix below describes the earlier FINAL-02/Alpha objects and is retained for lineage.
 
 ## 1. Conservative support matrix
 
