@@ -113,7 +113,7 @@ jobs:
           path = Path("docs/release/warden_beta2.spdx.json")
           raw = path.read_bytes()
           digest = hashlib.sha256(raw).hexdigest()
-          expected = "1b586cddaa67452b8add73631a10865e1390ecfa389968641afcd5a5e9d1fc10"
+          expected = "8b78da74413449fefeb4fa66dd4b78b247f8e2fdec4c18779cbeb1ccf073a302"
           if digest != expected:
               raise SystemExit(f"SBOM digest mismatch: {digest}")
           doc = json.loads(raw)
@@ -153,8 +153,10 @@ jobs:
           cargo install cargo-audit --version 0.23.0 --locked
           cargo install cargo-deny --version 0.22.1 --locked
 
-      - name: Advisory audit of the locked dependency set
-        run: cargo audit --file Cargo.lock
+      - name: Advisory audit of application and fuzz dependency sets
+        run: |
+          cargo audit --file Cargo.lock
+          cargo audit --file fuzz/Cargo.lock
 
       - name: License and bans policy
         run: cargo deny check licenses bans
