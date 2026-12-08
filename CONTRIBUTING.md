@@ -161,6 +161,7 @@ instead of typing it by hand:
 | Source-to-object provenance | `bpf/.built-from` |
 | Release binary SHA-256 and size | `target/release/warden` |
 | Package version | `Cargo.toml` |
+| Published version → tag → artifact mapping | `docs/release/RELEASE_LEDGER.md` |
 
 After any `make bpf` or release rebuild, run:
 
@@ -175,7 +176,12 @@ Commit the resulting diff with the artifact. `make docs-check` fails when:
 - the SBOM or `docs/release/EVIDENCE_MANIFEST.md` pins a different object/binary;
 - `README_TECHNICAL_REFERENCE.md` or `docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md` does not carry the current object identity;
 - `docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md` declares a kernel count that does not match its rows;
-- a current-authority document contains a stale "current object" value or a pre-requalification phrase.
+- a current-authority document contains a stale "current object" value or a pre-requalification phrase;
+- a version in `docs/release/RELEASE_LEDGER.md` is published with two different binaries, or the current PRQ_05 artifact has no matching ledger row.
+
+A published version is immutable: if the bytes change, bump the version. A
+qualification build that reuses an already-published version must say
+`NOT FOR PUBLICATION` and cannot be tagged.
 
 `make sync-provenance` is the data-only subset (`.built-from`, SBOM, manifest);
 it does not rewrite prose.
