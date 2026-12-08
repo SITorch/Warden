@@ -20,7 +20,7 @@ version   warden 0.1.0-beta.2
 | Kernel / distribution | PASS | FAIL | SKIP | Notes |
 |---|---|---|---|---|
 | Debian 12, `6.1.0-57-amd64` | 16 | 0 | 0 | full harness, incl. `io_uring`, LSM guard, XDP DRV + cgroup_skb |
-| Rocky 9.9, `5.14.0-741.29.1.el9_9.x86_64` | 14 | 0 | 2 | `env.io_uring` + `sensor.io_uring` **SKIP**: kernel `io_uring_disabled=2`; a SKIP is never reported as PASS |
+| Rocky Linux 9.9, `5.14.0-741.29.1.el9_9.x86_64` | 14 | 0 | 2 | `env.io_uring` + `sensor.io_uring` **SKIP**: kernel `io_uring_disabled=2`; a SKIP is never reported as PASS |
 | Ubuntu 22.04, `5.15.0-208-generic` | 16 | 0 | 0 | full harness |
 | Debian 13, `6.12.118+deb13-amd64` | 16 | 0 | 0 | full harness |
 | Ubuntu 26.04, `7.0.0-15-generic` | 16 | 0 | 0 | privileged run on the Ubuntu 26.04 host (kernel 7.0 LSM `mmap_file` hook takes a nullable `file`; null-check added in `bpf/warden.bpf.c`) |
@@ -33,6 +33,8 @@ Harness rows per kernel: `config.check`, `config.doctor`, `load.observe`,
 Raw evidence (per-kernel `RESULT.txt`, `check.log`, `doctor.log`, host run logs):
 `/home/anonymous/Default Project/warden-merge-evidence-final/`
 (`deb12/`, `rocky9/`, `ubu22/`, `deb13/`, `ubu26/`, plus `ARTIFACT.txt`).
+Directory names are stable evidence IDs: `deb12` = Debian 12, `rocky9` = Rocky
+Linux 9.9, `ubu22` = Ubuntu 22.04, `deb13` = Debian 13, `ubu26` = Ubuntu 26.04.
 
 ## 2. Historical matrix (pre-fix object)
 

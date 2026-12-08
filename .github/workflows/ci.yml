@@ -74,7 +74,7 @@ jobs:
           git diff --exit-code -- bpf/warden.bpf.o bpf/.built-from
 
       - name: Documentation and artifact consistency
-        run: python3 scripts/check_doc_consistency.py
+        run: make docs-check
 
       - name: BPF object and embedded-object integrity
         run: |

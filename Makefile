@@ -198,6 +198,7 @@ sync-provenance:
 # rebuild, then review and commit the diff.
 docs-check:
 	python3 scripts/check_doc_consistency.py
+	python3 scripts/check_release_ledger.py
 
 docs-sync:
 	python3 scripts/check_doc_consistency.py --fix

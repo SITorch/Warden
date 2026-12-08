@@ -1,0 +1,36 @@
+# Warden Release Ledger
+
+This ledger is the canonical mapping between a public version, its git tag or
+release, and the exact binary artifact. A version string is an immutable
+promise: the same version must never name two different binaries.
+
+An entry in **Published releases** may be cited as a public release. An entry in
+**Qualification builds** may be cited as evidence, but must not be published
+under a version that already names different bytes.
+
+## Published releases
+
+| Version | Tag / release | Date | Artifact SHA-256 | eBPF object SHA-256 | Kernel matrix | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `0.1.0-beta.2` | `v0.1.0-beta.2` (source-only; no git tag) | 2026-12-02 | `source-only` | `source-only` | — | published source-only |
+
+## Qualification builds
+
+| Version | Date | Artifact SHA-256 | eBPF object SHA-256 | Kernel matrix | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `0.1.0-beta.2` | 2026-12-07 | `1e19c81b717cff505abdf4766f2096f3153482879603dcc3002ececd5f14e144` | `253dc6f1e2e0bc7e96454a0ca299352737d3566e2a6117a68a666aff2b06f8a5` | five kernels | qualification-only; NOT FOR PUBLICATION under beta.2 |
+| `0.1.0-rc.1` | — | `pending` | `pending` | — | planned; requires a rebuild over `serde_json` 1.0.157 and a fresh five-kernel run |
+
+## Rules
+
+1. A published version maps to exactly one artifact. Republishing the same
+   version with different bytes is forbidden; bump the version instead.
+2. `0.1.0-beta.2` was published source-only on 2026-12-02. The 2026-12-07
+   binary is a later requalification build and is evidence only; it must not be
+   published as `0.1.0-beta.2`.
+3. The next public binary must use a new version. `0.1.0-rc.1` is the planned
+   version for the rebuild over `serde_json` 1.0.157.
+4. A release tag must point at a commit whose `PRQ_05` and ledger rows name the
+   same artifact and object checksums as the published binary.
+5. `scripts/check_release_ledger.py` enforces these rules in `make docs-check`
+   and CI.

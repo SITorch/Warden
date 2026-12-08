@@ -102,7 +102,7 @@ disposable VMs with verified recovery. `77` is `SKIP`, never a pass.
   rebuilt afterward; those proofs do **not** qualify the current object. **2026-12-07 requalification:** the current object (`253dc6f1…`) passed the harness on five kernels with one artifact (`1e19c81b…`); full exhaustive matrices and soak remain open.
 - Real SENTINEL/cloud delivery is not qualified. The cloud uplink in this
   candidate is new and observe-only by default.
-- Five kernels are qualified for the current object (Debian 12 6.1, Rocky 9.9 5.14 with two `io_uring` SKIPs, Ubuntu 22.04 5.15, Debian 13 6.12, Ubuntu 26.04 7.0); other distributions and long-duration soak remain `UNKNOWN`.
+- Five kernels are qualified for the current object (Debian 12 6.1, Rocky Linux 9.9 5.14 with two `io_uring` SKIPs, Ubuntu 22.04 5.15, Debian 13 6.12, Ubuntu 26.04 7.0); other distributions and long-duration soak remain `UNKNOWN`.
 - Private vulnerability reporting: enabled (API-verified); notification delivery
   and one harmless end-to-end report remain `NOT_TESTED`.
 - Not a complete EDR, host firewall, or intrusion-prevention system.

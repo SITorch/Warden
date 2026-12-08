@@ -1,7 +1,7 @@
 ## Requalification addendum — 2026-12-07
 
 - The Beta 2 tree now builds the eBPF object `253dc6f1e2e0bc7e96454a0ca299352737d3566e2a6117a68a666aff2b06f8a5` (1,534,688 bytes, FNV-1a `2ee7d3726011fb4f`) after the six live-E2E fixes and the kernel-7.0 `lsm/mmap_file` null-check.
-- One portable artifact (`1e19c81b717cff505abdf4766f2096f3153482879603dcc3002ececd5f14e144`) was run on five kernels: Debian 12 `6.1.0-57`, Rocky 9.9 `5.14.0-741` (2 `io_uring` SKIPs), Ubuntu 22.04 `5.15.0-208`, Debian 13 `6.12.118` and Ubuntu 26.04 `7.0.0-15-generic`. Every harness row is PASS except the declared SKIPs; see `docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md`.
+- One portable artifact (`1e19c81b717cff505abdf4766f2096f3153482879603dcc3002ececd5f14e144`) was run on five kernels: Debian 12 `6.1.0-57`, Rocky Linux 9.9 `5.14.0-741` (2 `io_uring` SKIPs), Ubuntu 22.04 `5.15.0-208`, Debian 13 `6.12.118` and Ubuntu 26.04 `7.0.0-15-generic`. Every harness row is PASS except the declared SKIPs; see `docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md`.
 - This is release-candidate evidence. Production remains `NOT QUALIFIED` / `BLOCKED`: no soak test was run. Statements below that name the earlier `eda09fe6…` object are historical.
 
 ---
