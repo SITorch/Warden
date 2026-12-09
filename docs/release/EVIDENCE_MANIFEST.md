@@ -1,7 +1,7 @@
 # Warden Build & Integrity Evidence Manifest (v18)
 
-- **Generated (UTC)**: `2026-12-09T11:44:53Z`
-- **Source Revision**: `facdae82279068cc89b0932f3a885493e88b509c`
+- **Generated (UTC)**: `2026-12-09T11:49:13Z`
+- **Source Revision**: `f4640fec571502468cbf219102d2ee5d0e3c7c81`
 - **Rust modules (`src/*.rs`)**: `59`
 - **Qualification Notice**: The current artifact (`d2dde3fd…`) was requalified on 2026-12-09 on five kernels (Debian 12 6.1, Debian 13 6.12, Rocky Linux 9.9 5.14 with two `io_uring` SKIPs, Ubuntu 22.04 5.15, Ubuntu 26.04 7.0) with one portable artifact; see `docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md`. Historical FINAL-02 VM results apply only to the earlier FINAL-02 object and are not carried forward.
 
