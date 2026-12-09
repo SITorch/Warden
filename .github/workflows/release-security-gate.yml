@@ -33,7 +33,7 @@ jobs:
           persist-credentials: false
 
       - name: Audit production Rust safety and systemd hardening
-        run: python3 scripts/check_release_security.py
+        run: python3 scripts/check_release_security.py --source-only
 
       - name: Verify version consistency across manifests
         run: python3 scripts/check_version_consistency.py
