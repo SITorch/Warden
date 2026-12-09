@@ -1,0 +1,15 @@
+# Optional least-privilege systemd drop-in for WARDEN in Observe-Only mode (P1 #15).
+#
+# Drops CAP_KILL completely so the daemon is structurally unable to terminate
+# any process even if misconfigured. Keep CAP_BPF, CAP_PERFMON, CAP_SYS_PTRACE,
+# and CAP_SYS_ADMIN (required when kernel.perf_event_paranoid > 1).
+#
+# Install:
+#   sudo mkdir -p /etc/systemd/system/warden.service.d
+#   sudo cp systemd/warden-observe-minimal.conf.example /etc/systemd/system/warden.service.d/observe-minimal.conf
+#   sudo systemctl daemon-reload && sudo systemctl restart warden
+[Service]
+AmbientCapabilities=
+AmbientCapabilities=CAP_BPF CAP_PERFMON CAP_SYS_PTRACE CAP_SYS_ADMIN
+CapabilityBoundingSet=
+CapabilityBoundingSet=CAP_BPF CAP_PERFMON CAP_SYS_PTRACE CAP_SYS_ADMIN

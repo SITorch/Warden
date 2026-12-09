@@ -1,50 +1,103 @@
 # WARDEN-PRQ-01 — Phase 5 Kernel / Distribution Compatibility Matrix
 
-status=`PARTIAL` — one privileged kernel has historical evidence; all others are
-`UNKNOWN` or `BLOCKED`. No new kernel test was run in PRQ.
+status=`QUALIFIED — 5 kernels, one artifact` (2026-12-09). One portable artifact was
+run on five kernels and passed the full qualification harness on all of them.
+This is **release-candidate** evidence, not a production stability claim: no soak
+run was executed. See §5.
 
-## 1. Matrix
+## 1. Final-artifact matrix (2026-12-09)
+
+A single portable binary was built in Ubuntu 22.04 (glibc 2.35) with
+`rustc 1.95.0`, its SHA-256 confirmed identical on every target before testing,
+and the same bytes were used for every row below. The embedded eBPF object is
+fixed at 1,534,688 bytes, fnv-1a `2ee7d3726011fb4f`, object SHA-256
+`253dc6f1e2e0bc7e96454a0ca299352737d3566e2a6117a68a666aff2b06f8a5`.
+
+```
+artifact  d2dde3fd418b4f4fe220f2904215034b8151ce496f9056575c4893caa1c83865
+version   warden 0.1.0-rc.1
+```
+
+The artifact is 7,715,776 bytes and requires no symbol newer than
+`GLIBC_2.34` / `OPENSSL_3.0.0`, so the same bytes run on every row (including
+the glibc 2.34 Rocky 9.9 target). A binary built on the Ubuntu 26.04 host would
+require `GLIBC_2.39` and is not portable; that host built no artifact and only
+executed the shared one.
+
+| Kernel / distribution | PASS | FAIL | SKIP | Notes |
+|---|---|---|---|---|
+| Debian 12, `6.1.0-57-amd64` | 16 | 0 | 0 | full harness, incl. `io_uring`, LSM guard, XDP DRV + cgroup_skb |
+| Debian 13, `6.12.118+deb13-amd64` | 16 | 0 | 0 | full harness |
+| Rocky Linux 9.9, `5.14.0-741.29.1.el9_9.x86_64` | 14 | 0 | 2 | `env.io_uring` + `sensor.io_uring` **SKIP**: kernel `io_uring_disabled=2`; a SKIP is never reported as PASS |
+| Ubuntu 22.04, `5.15.0-208-generic` | 16 | 0 | 0 | full harness; the build host, artifact executed as built |
+| Ubuntu 26.04, `7.0.0-15-generic` | 16 | 0 | 0 | privileged run on the Ubuntu 26.04 host (kernel 7.0 LSM `mmap_file` hook takes a nullable `file`; null-check added in `bpf/warden.bpf.c`). Host `/bin/sleep` is a renamed uutils multicoreutils multicall, so the victim launcher falls back to a copied interpreter that still exposes `comm`/`exe` as `wtest-victim` |
+
+Totals: **80 checks, 78 PASS, 0 FAIL, 2 SKIP**, every row on artifact
+`d2dde3fd…`.
+
+Harness rows per kernel: `config.check`, `config.doctor`, `load.observe`,
+`env.io_uring`, `attach.ebpf_sensors`, `attach.bpf_lsm`, `attach.io_uring`,
+`sensor.io_uring`, `sensor.exec`, `sensor.network`, `load.enforce`, `guard.deny`,
+`load.kill`, `respond.takedown`, `privileged.preopened_fd`,
+`privileged.xdp_cgroup`.
+
+### Harness fix during this run
+
+The first Ubuntu 26.04 attempt failed `respond.takedown`, not because Warden
+failed to kill the offender but because the throwaway victim never started: that
+host ships `sleep` as a renamed uutils multicoreutils multicall, which exits
+`coreutils: unknown program 'wtest-victim'` when invoked under a renamed copy.
+The harness now probes the copied launcher and, when it cannot run, falls back
+to a copied Perl interpreter while keeping `comm`/`exe` = `wtest-victim`, so the
+protect identity still anchors. All five rows above were produced with that
+corrected harness. The earlier failed host attempt is not counted as a pass and
+is not part of the matrix.
+
+Raw evidence (per-kernel `RESULT.txt`, `check.log`, `doctor.log`, `kill.log`,
+`enforce.log`, `observe.log`, `artifact-sha256.txt`, plus the harness copies) is
+kept in the release evidence directory `warden-rc1-evidence/` alongside the
+qualification workspace (`deb12/`, `deb13/`, `rocky9/`, `ubu22/`, `ubu26/`, plus
+`harness/` and `host-src/`). Directory names are stable evidence IDs: `deb12` = Debian 12,
+`deb13` = Debian 13, `rocky9` = Rocky Linux 9.9, `ubu22` = Ubuntu 22.04,
+`ubu26` = Ubuntu 26.04. The eBPF object was not rebuilt for this run; it is the
+same object recorded above.
+
+## 2. Historical matrix (pre-fix object)
 
 | Kernel / distribution | Evidence level | Load & attach | Detection | Enforcement | Status |
 |---|---|---|---|---|---|
 | Debian 13, `6.12.107+deb13-amd64` (disposable VM, M15/M16) | Raw privileged evidence: BTF preflight, verifier accept, 6 program attaches on M15; `[::1]` +4/+4 2800 B; 60 s workload. M16 used a schema-v1 **observe-only, no-egress** config and is evidence for volume accounting and the unchanged installed service — **not** armed egress | `PASS` (historical object) | `PASS` (historical object) | Armed kill `NOT_RUN`; BPF-LSM denial `NOT_RUN` in M16; cgroup armed `-EPERM` evidence comes from an earlier **Phase 6** isolated-VM run (13/13 executed, historical/environment-specific), not from M16 | `LAB_VALIDATED` (historical) |
-| Host dev kernel `7.0.0-15-generic` (unprivileged) | Capability read only: `btf=VERIFIED`, `cgroup_v2=VERIFIED`, `bpffs=VERIFIED`, `bpf_lsm=VERIFIED`, `perf_gate=UNAVAILABLE`, `bpf_syscall=UNKNOWN`, six hook capabilities `VERIFIED` in `--config-validate` output | `NOT_RUN` | `NOT_RUN` | `NOT_RUN` | `UNKNOWN` — readiness only |
-| Any other kernel / distribution | None | `NOT_RUN` | `NOT_RUN` | `NOT_RUN` | `UNKNOWN` |
+| Ubuntu 26.04 dev kernel `7.0.0-15-generic` (unprivileged) | Capability read only: `btf=VERIFIED`, `cgroup_v2=VERIFIED`, `bpffs=VERIFIED`, `bpf_lsm=VERIFIED`, `perf_gate=UNAVAILABLE`, `bpf_syscall=UNKNOWN`, six hook capabilities `VERIFIED` in `--config-validate` output | `NOT_RUN` | `NOT_RUN` | `NOT_RUN` | superseded by §1 Ubuntu 26.04 row |
 
-## 2. Important boundaries
+These rows describe earlier objects; they are kept for lineage only. The §1 matrix
+supersedes them for the current artifact.
 
+## 3. Important boundaries
+
+- A `PASS` row means the harness step produced its expected observable effect with
+  raw evidence. A `SKIP` row means the path could not run in that environment for a
+  stated reason (here, the Rocky kernel disables `io_uring`); it is not a pass.
 - `bpf_lsm=VERIFIED` means `bpf` appears in `/sys/kernel/security/lsm`
-  (`src/config_engine.rs:335-359`). It does **not** mean a program attached, a
-  map was populated, or a syscall was denied.
+  (`src/config_engine.rs:335-359`). It does **not** by itself mean a program
+  attached, a map was populated, or a syscall was denied — those are the separate
+  `attach.bpf_lsm` / `guard.deny` rows.
 - CO-RE/BTF compatibility is about compiled field relocations. It does **not**
   guarantee the internal kprobe symbols `__inet_stream_connect` and
   `inet_accept` exist or are attachable; those attach paths fail closed.
-- The public Alpha object was rebuilt with `-fdebug-prefix-map`; program text
-  and BTF type data are byte-identical to the M15/M16 object, so the historical
-  kernel evidence is applicable in substance. This is a lineage statement, not
-  a new test result.
-- The 60 s measured workload is **not** a soak test.
+- The qualification harness is not a soak test. A 60 s measured workload is **not**
+  a soak run.
 
-## 3. Blockers to broader qualification
+## 4. Blockers to broader qualification
 
 | Blocker | Status |
 |---|---|
-| Disposable VM provisioning for additional distributions/kernels | `BLOCKED` — no authorized test environment |
-| Host with `bpf` in boot `lsm=` and `CAP_BPF` for LSM attach | `BLOCKED` |
-| Permission to run privileged enforcement tests on any host | `BLOCKED` — never on active host |
-
-## 4. Required future matrix expansion
-
-For each additional target, run in a disposable VM with recovery:
-
-1. `--config-validate --strict` capability output;
-2. `bpftool btf dump` of host BTF and target-BTF preflight;
-3. load/attach of all structural programs, recording per-hook successes;
-4. bounded event generation and counter deltas;
-5. separate privileged runs for LSM denial, cgroup egress denial, and kill
-   responder, each with explicit PASS/FAIL/SKIP and rollback verification.
+| Additional kernel/distribution coverage beyond the five rows | `OPEN` — add rows with the same artifact |
+| Soak / long-duration run (hours, memory + fd + map growth) | `NOT_RUN` |
+| Production certification | `BLOCKED` pending soak + operational sign-off |
 
 ## 5. Decision
 
-Kernel compatibility is `PARTIAL`. Production qualification across kernels is
-`BLOCKED`; see `WARDEN_PRODUCTION_QUALIFICATION.md`.
+Kernel compatibility is `QUALIFIED` for the five listed kernels with artifact
+`d2dde3fd…`, at release-candidate (`0.1.0-rc.1`) quality. It is **not** labelled
+stable: the soak run required for a stability claim has not been executed. See
+`WARDEN_PRODUCTION_QUALIFICATION.md` for the production gate.

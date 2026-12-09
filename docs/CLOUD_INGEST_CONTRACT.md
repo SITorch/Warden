@@ -2,7 +2,7 @@
 
 This document is the authoritative wire-level contract extracted directly from
 `src/bridge.rs`, `src/heartbeat.rs`, `src/deliver.rs`, `src/tls.rs`,
-`src/audit_chain.rs`, and `src/config.rs` (`warden v0.1.0-beta.2`).
+`src/audit_chain.rs`, and `src/config.rs` (`warden v0.1.0-rc.1`).
 
 ---
 
@@ -25,7 +25,7 @@ This document is the authoritative wire-level contract extracted directly from
 ```http
 POST /api/v1/ingest/findings HTTP/1.1
 Host: ingest.wardencloud.io
-User-Agent: warden/0.1.0-beta.2
+User-Agent: warden/0.1.0-rc.1
 X-Warden-Schema: warden.host-finding.v1
 X-API-Key: <tenant-node-api-key>
 X-Warden-Timestamp: 1796227200
@@ -115,7 +115,7 @@ Connection: close
 ```http
 GET /api/v1/ingest/heartbeat?host=prod-web-01&seq=1042&ts=1796227200&mac=<64-hex-hmac-sha256> HTTP/1.1
 Host: ingest.wardencloud.io
-User-Agent: warden/0.1.0-beta.2
+User-Agent: warden/0.1.0-rc.1
 X-API-Key: <tenant-node-api-key>
 Connection: close
 ```

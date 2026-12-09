@@ -1,0 +1,9 @@
+# Optional systemd drop-in for WARDEN when enabling `[xdp] enabled = true`
+# on kernels/drivers that use the netlink XDP attach path (P1 #15 / WZ-13).
+#
+# Install:
+#   sudo mkdir -p /etc/systemd/system/warden.service.d
+#   sudo cp systemd/warden-xdp.conf.example /etc/systemd/system/warden.service.d/xdp.conf
+#   sudo systemctl daemon-reload && sudo systemctl restart warden
+[Service]
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK

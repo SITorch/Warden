@@ -1845,7 +1845,7 @@ passes on both kernels with `WARDEN_M15_REQUIRE_COMPATIBLE=1`:
 
 | Kernel | Result | Evidence |
 |---|---|---|
-| host `7.0.0-15-generic` | 4 `btf_compat::` tests pass, all six prototypes `COMPATIBLE` | final report (host) |
+| Ubuntu 26.04 `7.0.0-15-generic` | 4 `btf_compat::` tests pass, all six prototypes `COMPATIBLE` | final report (Ubuntu 26.04 host) |
 | VM `6.12.107+deb13-amd64` | 4 tests pass, all six `COMPATIBLE`, doctor prints six `COMPATIBLE` lines | `M15_09_vm_btf_parser_fixed.txt` |
 
 The VM release binary was rebuilt after the parser fixes from the same object:

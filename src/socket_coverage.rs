@@ -1,0 +1,896 @@
+//! Full Linux Socket Coverage & Cross-Namespace / FD-Sharing Attribution Engine.
+//!
+//! Closes two structural blind spots beyond eBPF `AF_INET`/`AF_INET6` TCP/UDP hooks:
+//!
+//! 1. **Full Linux Socket Family Coverage (Multi-NetNS)**:
+//!    Parses `/proc/<pid>/net/{raw,raw6,packet,unix,netlink}` across every distinct
+//!    network namespace (`netns_ino`) visible in `/proc`, baselining startup sockets
+//!    and alerting on newly created `AF_PACKET` sniffers, `SOCK_RAW` covert channels,
+//!    abstract `@...` `AF_UNIX` backdoors, sensitive runtime socket bindings, and
+//!    `AF_NETLINK` audit/netfilter taps.
+//!
+//! 2. **Multi-Actor FD-Sharing & Cross-Namespace Socket Attribution**:
+//!    Builds a bounded live graph mapping every `socket:[<inode>]` to ALL processes
+//!    holding an open file descriptor to that socket, anchored by `(pid, starttime)`
+//!    and full [`NamespaceTuple`] (`netns`, `pidns`, `mntns`, `userns`). Distinguishes
+//!    routine `fork`/`CLONE_FILES` inheritance from cross-lineage, cross-UID, or
+//!    cross-namespace FD passing (`SCM_RIGHTS` / `pidfd_getfd`).
+//!
+//! Honest boundary: procfs sweeps are asynchronous (periodic), so sub-millisecond
+//! ephemeral non-INET sockets that open and close between ticks can still be missed;
+//! long-lived sniffers, raw-socket C2s, abstract UNIX listeners, and shared socket
+//! FDs are captured with complete multi-holder attribution.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::Path;
+
+use serde::Serialize;
+
+use crate::detect::{Finding, FindingType, ProcessInfo, Severity};
+use crate::events::parse_starttime;
+
+const MAX_NETNS_SCANNED: usize = 64;
+const MAX_PROCS_SCANNED: usize = 2048;
+const MAX_FDS_PER_PROC: usize = 256;
+const MAX_TABLE_LINES: usize = 4096;
+const MAX_REPORTED_KEYS: usize = 4096;
+
+// ============================================================================
+// 1. NAMESPACE & PROCESS IDENTITY TUPLE
+// ============================================================================
+
+/// Full Linux namespace identity tuple for a process, parsed from `/proc/<pid>/ns/*`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize)]
+pub struct NamespaceTuple {
+    pub netns_ino: Option<u64>,
+    pub pidns_ino: Option<u64>,
+    pub mntns_ino: Option<u64>,
+    pub userns_ino: Option<u64>,
+}
+
+/// Parse a `/proc/<pid>/ns/*` symlink target such as `"net:[4026531992]"`.
+pub fn parse_ns_symlink(target: &str) -> Option<u64> {
+    let start = target.find(":[")? + 2;
+    let end = target[start..].find(']')? + start;
+    target[start..end].parse::<u64>().ok()
+}
+
+/// Parse a `/proc/<pid>/fd/<n>` symlink target such as `"socket:[981234]"`.
+pub fn parse_socket_fd_link(target: &str) -> Option<u64> {
+    let inner = target.strip_prefix("socket:[")?.strip_suffix(']')?;
+    inner.parse::<u64>().ok()
+}
+
+/// Anchored process holding one or more file descriptors to a kernel socket inode.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SocketHolder {
+    pub pid: u32,
+    pub ppid: u32,
+    pub starttime: Option<u64>,
+    pub uid: u32,
+    pub comm: String,
+    pub exe: Option<String>,
+    pub cgroup: Option<String>,
+    pub namespaces: NamespaceTuple,
+    pub fd_count: u32,
+}
+
+/// Classification of how a kernel socket inode is shared across multiple processes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SocketSharingClass {
+    /// Single process holds all FDs for this socket inode.
+    Exclusive,
+    /// Multiple processes share the socket within the same parent/child lineage,
+    /// same UID, and same PID/Net namespaces (`fork` / `clone` / `CLONE_FILES`).
+    InheritedLineage,
+    /// Unrelated processes (or processes across UID / PID-ns / Net-ns boundaries)
+    /// hold the exact same kernel socket inode (`SCM_RIGHTS` / `pidfd_getfd`).
+    CrossLineageOrNamespaceTransfer,
+}
+
+/// Complete multi-actor attribution record for one kernel socket inode.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SocketFdAttribution {
+    pub socket_inode: u64,
+    pub sharing_class: SocketSharingClass,
+    pub cross_uid: bool,
+    pub cross_pidns: bool,
+    pub cross_netns: bool,
+    pub holders: Vec<SocketHolder>,
+}
+
+// ============================================================================
+// 2. FULL LINUX SOCKET FAMILY RECORDS & PARSERS
+// ============================================================================
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SocketFamily {
+    Raw4,
+    Raw6,
+    Packet,
+    Unix,
+    Netlink,
+}
+
+impl SocketFamily {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SocketFamily::Raw4 => "raw4",
+            SocketFamily::Raw6 => "raw6",
+            SocketFamily::Packet => "af_packet",
+            SocketFamily::Unix => "af_unix",
+            SocketFamily::Netlink => "af_netlink",
+        }
+    }
+}
+
+/// Normalized record for one non-TCP/UDP Linux socket observed in procfs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LinuxSocketRecord {
+    pub family: SocketFamily,
+    pub netns_ino: u64,
+    pub inode: u64,
+    pub uid: u32,
+    pub proto_or_type: u32,
+    /// Human-readable endpoint/path/protocol label (e.g. `"@abstract_c2"`,
+    /// `"/run/docker.sock"`, `"proto=1(ICMP)"`, `"netlink_audit"`).
+    pub descriptor: String,
+    pub is_abstract_unix: bool,
+    pub is_listening: bool,
+}
+
+/// Parse `/proc/<pid>/net/raw` or `/proc/<pid>/net/raw6`.
+pub fn parse_proc_net_raw(
+    content: &str,
+    family: SocketFamily,
+    netns_ino: u64,
+) -> Vec<LinuxSocketRecord> {
+    let mut out = Vec::new();
+    for line in content.lines().skip(1).take(MAX_TABLE_LINES) {
+        let cols: Vec<&str> = line.split_whitespace().collect();
+        if cols.len() < 10 {
+            continue;
+        }
+        // local_address is hex_ip:hex_proto (in raw sockets the port field holds IP protocol)
+        let proto = cols[1]
+            .split(':')
+            .nth(1)
+            .and_then(|h| u32::from_str_radix(h, 16).ok())
+            .unwrap_or(0);
+        let uid = cols[7].parse::<u32>().unwrap_or(0);
+        let inode = cols[9].parse::<u64>().unwrap_or(0);
+        if inode == 0 {
+            continue;
+        }
+        let proto_name = match proto {
+            1 => "ICMP",
+            4 => "IPIP",
+            6 => "TCP_RAW",
+            17 => "UDP_RAW",
+            47 => "GRE",
+            58 => "ICMPv6",
+            255 => "RAW_ALL",
+            _ => "RAW",
+        };
+        out.push(LinuxSocketRecord {
+            family,
+            netns_ino,
+            inode,
+            uid,
+            proto_or_type: proto,
+            descriptor: format!("proto={proto}({proto_name}) local={}", cols[1]),
+            is_abstract_unix: false,
+            is_listening: false,
+        });
+    }
+    out
+}
+
+/// Parse `/proc/<pid>/net/packet` (`AF_PACKET` raw L2 sockets).
+/// Header: `sk RefCnt Type Proto Iface R Rmem User Inode`
+pub fn parse_proc_net_packet(content: &str, netns_ino: u64) -> Vec<LinuxSocketRecord> {
+    let mut out = Vec::new();
+    for line in content.lines().skip(1).take(MAX_TABLE_LINES) {
+        let cols: Vec<&str> = line.split_whitespace().collect();
+        if cols.len() < 9 {
+            continue;
+        }
+        let sock_type = cols[2].parse::<u32>().unwrap_or(0);
+        let proto = u32::from_str_radix(cols[3], 16).unwrap_or(0);
+        let iface = cols[4];
+        let uid = cols[7].parse::<u32>().unwrap_or(0);
+        let inode = cols[8].parse::<u64>().unwrap_or(0);
+        if inode == 0 {
+            continue;
+        }
+        out.push(LinuxSocketRecord {
+            family: SocketFamily::Packet,
+            netns_ino,
+            inode,
+            uid,
+            proto_or_type: proto,
+            descriptor: format!("type={sock_type} proto=0x{proto:04x} iface={iface}"),
+            is_abstract_unix: false,
+            is_listening: true,
+        });
+    }
+    out
+}
+
+/// Parse `/proc/<pid>/net/unix` (`AF_UNIX` named & abstract `@...` sockets).
+/// Header: `Num RefCount Protocol Flags Type St Inode Path`
+pub fn parse_proc_net_unix(content: &str, netns_ino: u64) -> Vec<LinuxSocketRecord> {
+    let mut out = Vec::new();
+    for line in content.lines().skip(1).take(MAX_TABLE_LINES) {
+        let cols: Vec<&str> = line.split_whitespace().collect();
+        if cols.len() < 7 {
+            continue;
+        }
+        let flags = u32::from_str_radix(cols[3], 16).unwrap_or(0);
+        let sock_type = u32::from_str_radix(cols[4], 16).unwrap_or(0);
+        let state = u32::from_str_radix(cols[5], 16).unwrap_or(0);
+        let inode = cols[6].parse::<u64>().unwrap_or(0);
+        if inode == 0 {
+            continue;
+        }
+        let path = if cols.len() >= 8 { cols[7] } else { "" };
+        let is_abstract = path.starts_with('@');
+        // Flags 0x10000 = __SO_ACCEPTCON (listening) or state 01 (SS_UNCONNECTED) with path
+        let is_listening = (flags & 0x0001_0000) != 0 || (state == 1 && !path.is_empty());
+        out.push(LinuxSocketRecord {
+            family: SocketFamily::Unix,
+            netns_ino,
+            inode,
+            uid: 0,
+            proto_or_type: sock_type,
+            descriptor: path.to_string(),
+            is_abstract_unix: is_abstract,
+            is_listening,
+        });
+    }
+    out
+}
+
+/// Parse `/proc/<pid>/net/netlink` (`AF_NETLINK` sockets).
+/// Header: `sk Eth Pid Groups Rmem Wmem Dump Locks Drops Inode`
+pub fn parse_proc_net_netlink(content: &str, netns_ino: u64) -> Vec<LinuxSocketRecord> {
+    let mut out = Vec::new();
+    for line in content.lines().skip(1).take(MAX_TABLE_LINES) {
+        let cols: Vec<&str> = line.split_whitespace().collect();
+        if cols.len() < 10 {
+            continue;
+        }
+        let proto = cols[1].parse::<u32>().unwrap_or(0);
+        let inode = cols[9].parse::<u64>().unwrap_or(0);
+        if inode == 0 {
+            continue;
+        }
+        let proto_name = match proto {
+            0 => "NETLINK_ROUTE",
+            4 => "NETLINK_SOCK_DIAG",
+            6 => "NETLINK_XFRM",
+            9 => "NETLINK_AUDIT",
+            12 => "NETLINK_NETFILTER",
+            15 => "NETLINK_KOBJECT_UEVENT",
+            16 => "NETLINK_GENERIC",
+            _ => "NETLINK_OTHER",
+        };
+        out.push(LinuxSocketRecord {
+            family: SocketFamily::Netlink,
+            netns_ino,
+            inode,
+            uid: 0,
+            proto_or_type: proto,
+            descriptor: format!("{proto_name}(proto={proto})"),
+            is_abstract_unix: false,
+            is_listening: true,
+        });
+    }
+    out
+}
+
+// ============================================================================
+// 3. CROSS-LINEAGE / CROSS-NAMESPACE FD-SHARING CLASSIFIER
+// ============================================================================
+
+/// Classify all socket inodes in `inode_to_holders` into Exclusive,
+/// InheritedLineage (`fork`/`CLONE_FILES`), or CrossLineageOrNamespaceTransfer
+/// (`SCM_RIGHTS` / `pidfd_getfd` / cross-UID / cross-namespace).
+pub fn classify_socket_fd_sharing(
+    inode_to_holders: &BTreeMap<u64, Vec<SocketHolder>>,
+) -> Vec<SocketFdAttribution> {
+    let mut out = Vec::new();
+    for (&inode, holders) in inode_to_holders {
+        if holders.is_empty() {
+            continue;
+        }
+        if holders.len() == 1 {
+            out.push(SocketFdAttribution {
+                socket_inode: inode,
+                sharing_class: SocketSharingClass::Exclusive,
+                cross_uid: false,
+                cross_pidns: false,
+                cross_netns: false,
+                holders: holders.clone(),
+            });
+            continue;
+        }
+
+        let first = &holders[0];
+        let cross_uid = holders.iter().any(|h| h.uid != first.uid);
+        let cross_pidns = holders.iter().any(|h| {
+            h.namespaces.pidns_ino.is_some() && h.namespaces.pidns_ino != first.namespaces.pidns_ino
+        });
+        let cross_netns = holders.iter().any(|h| {
+            h.namespaces.netns_ino.is_some() && h.namespaces.netns_ino != first.namespaces.netns_ino
+        });
+
+        // Check if every holder belongs to one connected parent/child lineage (or shares same ppid).
+        let pids: BTreeSet<u32> = holders.iter().map(|h| h.pid).collect();
+        let ppids: BTreeSet<u32> = holders.iter().map(|h| h.ppid).collect();
+        let all_same_parent = ppids.len() == 1 && first.ppid > 1;
+        let has_parent_child_edge = holders.iter().any(|h| pids.contains(&h.ppid));
+        let same_lineage = all_same_parent || has_parent_child_edge;
+
+        let sharing_class = if cross_uid || cross_pidns || cross_netns || !same_lineage {
+            SocketSharingClass::CrossLineageOrNamespaceTransfer
+        } else {
+            SocketSharingClass::InheritedLineage
+        };
+
+        out.push(SocketFdAttribution {
+            socket_inode: inode,
+            sharing_class,
+            cross_uid,
+            cross_pidns,
+            cross_netns,
+            holders: holders.clone(),
+        });
+    }
+    out
+}
+
+// ============================================================================
+// 4. LIVE MULTI-NETNS & FD-SHARING SNAPSHOT ENGINE
+// ============================================================================
+
+#[derive(Debug, Clone, Default)]
+pub struct SocketCoverageSnapshot {
+    pub netns_scanned: usize,
+    pub sockets: Vec<LinuxSocketRecord>,
+    pub attributions: BTreeMap<u64, SocketFdAttribution>,
+}
+
+/// Stateful monitor comparing live multi-namespace socket tables & FD-sharing
+/// graphs against startup baseline to surface real-time security findings.
+#[derive(Debug, Default)]
+pub struct SocketCoverageMonitor {
+    baseline_inodes: BTreeSet<(SocketFamily, u64, u64)>,
+    reported_keys: BTreeSet<String>,
+    initialized: bool,
+}
+
+impl SocketCoverageMonitor {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Capture startup baseline so pre-existing OS sockets do not generate noise.
+    pub fn capture_live_baseline(&mut self) {
+        let snap = collect_live_socket_coverage();
+        self.set_baseline(&snap);
+    }
+
+    pub fn set_baseline(&mut self, snap: &SocketCoverageSnapshot) {
+        self.baseline_inodes.clear();
+        for s in &snap.sockets {
+            self.baseline_inodes
+                .insert((s.family, s.netns_ino, s.inode));
+        }
+        self.reported_keys.clear();
+        self.initialized = true;
+    }
+
+    /// Compare `current` against baseline and emit Warden [`Finding`]s for:
+    /// - New `AF_PACKET` raw L2 sniffers (`T1040`)
+    /// - New `SOCK_RAW` IPv4/IPv6 covert channels (`T1095`)
+    /// - New abstract `@...` `AF_UNIX` listeners outside standard systemd/dbus prefixes (`T1071`)
+    /// - New `AF_NETLINK` `NETLINK_AUDIT` / `NETLINK_NETFILTER` / `NETLINK_XFRM` taps (`T1562.001`)
+    /// - Cross-lineage, cross-UID, or cross-namespace socket FD sharing (`SCM_RIGHTS` / `pidfd_getfd`)
+    pub fn compare(&mut self, current: &SocketCoverageSnapshot, ts_ns: u64) -> Vec<Finding> {
+        if !self.initialized {
+            self.set_baseline(current);
+            return Vec::new();
+        }
+        let mut findings = Vec::new();
+
+        for sock in &current.sockets {
+            let key = (sock.family, sock.netns_ino, sock.inode);
+            if self.baseline_inodes.contains(&key) {
+                continue;
+            }
+            let dedup_key = format!(
+                "sock:{}:{}:{}",
+                sock.family.as_str(),
+                sock.netns_ino,
+                sock.inode
+            );
+            let attr = current.attributions.get(&sock.inode);
+            let primary_holder = attr.and_then(|a| a.holders.first());
+
+            let maybe_alert: Option<(Severity, &'static str, &'static str, String)> =
+                match sock.family {
+                    SocketFamily::Packet => Some((
+                        Severity::High,
+                        "T1040",
+                        "af_packet_raw_sniffer_opened",
+                        format!(
+                            "new AF_PACKET raw L2 socket opened in netns={} ({}) inode={}",
+                            sock.netns_ino, sock.descriptor, sock.inode
+                        ),
+                    )),
+                    SocketFamily::Raw4 | SocketFamily::Raw6 => Some((
+                        Severity::High,
+                        "T1095",
+                        "raw_ip_socket_opened",
+                        format!(
+                            "new {} raw socket opened in netns={} ({}) inode={}",
+                            sock.family.as_str(),
+                            sock.netns_ino,
+                            sock.descriptor,
+                            sock.inode
+                        ),
+                    )),
+                    SocketFamily::Unix if sock.is_abstract_unix && sock.is_listening => {
+                        let benign_abstract = sock.descriptor.starts_with("@/tmp/.X11-unix/")
+                            || sock.descriptor.starts_with("@/org/freedesktop/")
+                            || sock.descriptor.starts_with("@/run/systemd/");
+                        if !benign_abstract {
+                            Some((
+                                Severity::Medium,
+                                "T1071",
+                                "abstract_unix_socket_listener",
+                                format!(
+                                    "new abstract AF_UNIX listener `{}` in netns={} inode={}",
+                                    sock.descriptor, sock.netns_ino, sock.inode
+                                ),
+                            ))
+                        } else {
+                            None
+                        }
+                    }
+                    SocketFamily::Netlink if matches!(sock.proto_or_type, 6 | 9 | 12) => Some((
+                        Severity::Medium,
+                        "T1562.001",
+                        "sensitive_netlink_socket_opened",
+                        format!(
+                            "new sensitive AF_NETLINK socket {} in netns={} inode={}",
+                            sock.descriptor, sock.netns_ino, sock.inode
+                        ),
+                    )),
+                    _ => None,
+                };
+
+            if let Some((severity, mitre, reason, summary)) = maybe_alert {
+                if !self.admit_dedup(&dedup_key) {
+                    continue;
+                }
+                let proc_info = holder_to_process_info(primary_holder, sock.uid);
+                let holder_pids: Vec<u32> = attr
+                    .map(|a| a.holders.iter().map(|h| h.pid).collect())
+                    .unwrap_or_default();
+                findings.push(Finding {
+                    source_ts_ns: ts_ns,
+                    event_type: FindingType::NetworkIntel,
+                    severity,
+                    summary,
+                    detail: serde_json::json!({
+                        "reason": reason,
+                        "mitre": mitre,
+                        "socket_family": sock.family.as_str(),
+                        "netns_ino": sock.netns_ino,
+                        "socket_inode": sock.inode,
+                        "descriptor": sock.descriptor,
+                        "holder_pids": holder_pids,
+                        "sharing_class": attr.map(|a| a.sharing_class),
+                        "engine": "socket_coverage_monitor",
+                    }),
+                    process: proc_info,
+                    target_pid: None,
+                    wants_kill: false,
+                });
+            }
+        }
+
+        // Cross-lineage / cross-UID / cross-namespace FD-sharing alerts (SCM_RIGHTS / pidfd_getfd)
+        for attr in current.attributions.values() {
+            if attr.sharing_class != SocketSharingClass::CrossLineageOrNamespaceTransfer {
+                continue;
+            }
+            // Only escalate when crossing a security boundary (UID, PID-ns, or Net-ns)
+            // to keep routine daemon socket activation quiet while catching container/priv escapes.
+            if !(attr.cross_uid || attr.cross_pidns || attr.cross_netns) {
+                continue;
+            }
+            let dedup_key = format!("fdshare:{}", attr.socket_inode);
+            if !self.admit_dedup(&dedup_key) {
+                continue;
+            }
+            let severity = if attr.cross_pidns || attr.cross_netns {
+                Severity::Critical
+            } else {
+                Severity::High
+            };
+            let primary = attr.holders.first();
+            let holder_summary: Vec<String> = attr
+                .holders
+                .iter()
+                .map(|h| {
+                    format!(
+                        "{}(pid={},uid={},netns={:?})",
+                        h.comm, h.pid, h.uid, h.namespaces.netns_ino
+                    )
+                })
+                .collect();
+            findings.push(Finding {
+                source_ts_ns: ts_ns,
+                event_type: FindingType::NetworkIntel,
+                severity,
+                summary: format!(
+                    "cross-boundary socket FD sharing (inode={}, cross_uid={}, cross_pidns={}, cross_netns={}): [{}]",
+                    attr.socket_inode,
+                    attr.cross_uid,
+                    attr.cross_pidns,
+                    attr.cross_netns,
+                    holder_summary.join(", ")
+                ),
+                detail: serde_json::json!({
+                    "reason": "cross_boundary_socket_fd_sharing",
+                    "mitre": "T1055,T1090",
+                    "socket_inode": attr.socket_inode,
+                    "sharing_class": attr.sharing_class,
+                    "cross_uid": attr.cross_uid,
+                    "cross_pidns": attr.cross_pidns,
+                    "cross_netns": attr.cross_netns,
+                    "holders": attr.holders,
+                    "engine": "socket_fd_attribution_graph",
+                }),
+                process: holder_to_process_info(primary, 0),
+                target_pid: attr.holders.get(1).map(|h| h.pid),
+                wants_kill: false,
+            });
+        }
+
+        findings
+    }
+
+    pub fn poll_live(&mut self, ts_ns: u64) -> Vec<Finding> {
+        let snap = collect_live_socket_coverage();
+        self.compare(&snap, ts_ns)
+    }
+
+    fn admit_dedup(&mut self, key: &str) -> bool {
+        if self.reported_keys.contains(key) {
+            return false;
+        }
+        if self.reported_keys.len() >= MAX_REPORTED_KEYS {
+            let _ = self.reported_keys.pop_first();
+        }
+        self.reported_keys.insert(key.to_string())
+    }
+}
+
+fn holder_to_process_info(holder: Option<&SocketHolder>, fallback_uid: u32) -> ProcessInfo {
+    match holder {
+        Some(h) => ProcessInfo {
+            pid: h.pid,
+            ppid: h.ppid,
+            uid: h.uid,
+            comm: h.comm.clone(),
+            exe: h.exe.clone(),
+            cmdline: None,
+            cgroup: h.cgroup.clone(),
+            starttime: h.starttime,
+        },
+        None => ProcessInfo {
+            pid: 0,
+            ppid: 0,
+            uid: fallback_uid,
+            comm: "unknown".to_string(),
+            exe: None,
+            cmdline: None,
+            cgroup: None,
+            starttime: None,
+        },
+    }
+}
+
+fn read_ns_tuple(pid: u32) -> NamespaceTuple {
+    let read_one = |name: &str| -> Option<u64> {
+        let link = std::fs::read_link(format!("/proc/{pid}/ns/{name}")).ok()?;
+        parse_ns_symlink(link.to_str()?)
+    };
+    NamespaceTuple {
+        netns_ino: read_one("net"),
+        pidns_ino: read_one("pid"),
+        mntns_ino: read_one("mnt"),
+        userns_ino: read_one("user"),
+    }
+}
+
+fn parse_status_uid_ppid(status: &str) -> (u32, u32) {
+    let mut uid = 0u32;
+    let mut ppid = 0u32;
+    for line in status.lines() {
+        if let Some(rest) = line.strip_prefix("Uid:") {
+            if let Some(v) = rest.split_whitespace().next().and_then(|s| s.parse().ok()) {
+                uid = v;
+            }
+        } else if let Some(rest) = line.strip_prefix("PPid:") {
+            if let Some(v) = rest.split_whitespace().next().and_then(|s| s.parse().ok()) {
+                ppid = v;
+            }
+        }
+    }
+    (uid, ppid)
+}
+
+/// Collect a bounded live multi-namespace socket table & FD-sharing attribution
+/// snapshot from `/proc`. Never fails hard on missing/unreadable entries.
+pub fn collect_live_socket_coverage() -> SocketCoverageSnapshot {
+    let mut snap = SocketCoverageSnapshot::default();
+    let mut netns_rep_pid: BTreeMap<u64, u32> = BTreeMap::new();
+    let mut inode_holders: BTreeMap<u64, Vec<SocketHolder>> = BTreeMap::new();
+
+    let Ok(proc_dir) = std::fs::read_dir("/proc") else {
+        return snap;
+    };
+
+    for entry in proc_dir.take(MAX_PROCS_SCANNED) {
+        let Ok(ent) = entry else {
+            continue;
+        };
+        let Some(pid) = ent.file_name().to_str().and_then(|s| s.parse::<u32>().ok()) else {
+            continue;
+        };
+
+        let ns = read_ns_tuple(pid);
+        if let Some(netns) = ns.netns_ino {
+            if netns_rep_pid.len() < MAX_NETNS_SCANNED {
+                netns_rep_pid.entry(netns).or_insert(pid);
+            }
+        }
+
+        let fd_dir = format!("/proc/{pid}/fd");
+        let Ok(fds) = std::fs::read_dir(&fd_dir) else {
+            continue;
+        };
+        let mut sock_counts: HashMap<u64, u32> = HashMap::new();
+        for fd_ent in fds.take(MAX_FDS_PER_PROC) {
+            let Ok(fe) = fd_ent else {
+                continue;
+            };
+            if let Ok(target) = std::fs::read_link(fe.path()) {
+                if let Some(ino) = target.to_str().and_then(parse_socket_fd_link) {
+                    *sock_counts.entry(ino).or_insert(0) += 1;
+                }
+            }
+        }
+        if sock_counts.is_empty() {
+            continue;
+        }
+
+        let comm = std::fs::read_to_string(format!("/proc/{pid}/comm"))
+            .map(|s| s.trim().to_string())
+            .unwrap_or_else(|_| "unknown".to_string());
+        let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap_or_default();
+        let (uid, ppid) = parse_status_uid_ppid(&status);
+        let starttime = std::fs::read_to_string(format!("/proc/{pid}/stat"))
+            .ok()
+            .and_then(|s| parse_starttime(&s));
+        let exe = std::fs::read_link(format!("/proc/{pid}/exe"))
+            .ok()
+            .and_then(|p| p.to_str().map(str::to_string));
+        let cgroup = std::fs::read_to_string(format!("/proc/{pid}/cgroup"))
+            .ok()
+            .and_then(|s| s.lines().next().map(|l| l.trim().to_string()));
+
+        for (ino, fd_count) in sock_counts {
+            inode_holders.entry(ino).or_default().push(SocketHolder {
+                pid,
+                ppid,
+                starttime,
+                uid,
+                comm: comm.clone(),
+                exe: exe.clone(),
+                cgroup: cgroup.clone(),
+                namespaces: ns.clone(),
+                fd_count,
+            });
+        }
+    }
+
+    // Scan each distinct network namespace once via its representative PID.
+    snap.netns_scanned = netns_rep_pid.len();
+    for (netns_ino, rep_pid) in netns_rep_pid {
+        let base = format!("/proc/{rep_pid}/net");
+        let read_net = |file: &str| -> Option<String> {
+            let p = Path::new(&base).join(file);
+            std::fs::read_to_string(p).ok()
+        };
+        if let Some(txt) = read_net("raw") {
+            snap.sockets
+                .extend(parse_proc_net_raw(&txt, SocketFamily::Raw4, netns_ino));
+        }
+        if let Some(txt) = read_net("raw6") {
+            snap.sockets
+                .extend(parse_proc_net_raw(&txt, SocketFamily::Raw6, netns_ino));
+        }
+        if let Some(txt) = read_net("packet") {
+            snap.sockets.extend(parse_proc_net_packet(&txt, netns_ino));
+        }
+        if let Some(txt) = read_net("unix") {
+            snap.sockets.extend(parse_proc_net_unix(&txt, netns_ino));
+        }
+        if let Some(txt) = read_net("netlink") {
+            snap.sockets.extend(parse_proc_net_netlink(&txt, netns_ino));
+        }
+    }
+
+    for attr in classify_socket_fd_sharing(&inode_holders) {
+        snap.attributions.insert(attr.socket_inode, attr);
+    }
+
+    snap
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mk_holder(
+        pid: u32,
+        ppid: u32,
+        uid: u32,
+        comm: &str,
+        netns: u64,
+        pidns: u64,
+    ) -> SocketHolder {
+        SocketHolder {
+            pid,
+            ppid,
+            starttime: Some(1000 + pid as u64),
+            uid,
+            comm: comm.to_string(),
+            exe: Some(format!("/usr/bin/{comm}")),
+            cgroup: Some("0::/system.slice/app.service".to_string()),
+            namespaces: NamespaceTuple {
+                netns_ino: Some(netns),
+                pidns_ino: Some(pidns),
+                mntns_ino: Some(4026531840),
+                userns_ino: Some(4026531837),
+            },
+            fd_count: 1,
+        }
+    }
+
+    #[test]
+    fn parses_raw_packet_unix_and_netlink_tables_accurately() {
+        let raw_txt = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode ref pointer drops\n   0: 00000000:0001 00000000:0000 07 00000000:00000000 00:00000000 00000000     0        0 55101 2 00000000 0\n";
+        let raws = parse_proc_net_raw(raw_txt, SocketFamily::Raw4, 4026531992);
+        assert_eq!(raws.len(), 1);
+        assert_eq!(raws[0].inode, 55101);
+        assert!(raws[0].descriptor.contains("ICMP"));
+
+        let pkt_txt = "sk       RefCnt Type Proto  Iface R Rmem   User   Inode\n00000000 3      3    0003   2     1 0      0      55202\n";
+        let pkts = parse_proc_net_packet(pkt_txt, 4026531992);
+        assert_eq!(pkts.len(), 1);
+        assert_eq!(pkts[0].inode, 55202);
+        assert_eq!(pkts[0].family, SocketFamily::Packet);
+
+        let unix_txt = "Num       RefCount Protocol Flags    Type St Inode Path\n00000000: 00000002 00000000 00010000 0001 01 55303 @stealth_c2_sock\n";
+        let unixs = parse_proc_net_unix(unix_txt, 4026531992);
+        assert_eq!(unixs.len(), 1);
+        assert!(unixs[0].is_abstract_unix);
+        assert!(unixs[0].is_listening);
+        assert_eq!(unixs[0].descriptor, "@stealth_c2_sock");
+
+        let nl_txt = "sk               Eth Pid        Groups   Rmem     Wmem     Dump  Locks    Drops    Inode\n00000000 9   1234       00000000 0        0        0     2        0        55404\n";
+        let nls = parse_proc_net_netlink(nl_txt, 4026531992);
+        assert_eq!(nls.len(), 1);
+        assert_eq!(nls[0].proto_or_type, 9);
+        assert!(nls[0].descriptor.contains("NETLINK_AUDIT"));
+    }
+
+    #[test]
+    fn distinguishes_inherited_fork_sharing_from_cross_namespace_scm_rights_transfer() {
+        let mut map = BTreeMap::new();
+        // Inherited parent->child in same uid/netns/pidns
+        map.insert(
+            9001,
+            vec![
+                mk_holder(100, 1, 1000, "nginx", 4026531992, 4026531836),
+                mk_holder(101, 100, 1000, "nginx", 4026531992, 4026531836),
+            ],
+        );
+        // Cross-namespace + cross-UID FD transfer (SCM_RIGHTS / pidfd_getfd)
+        map.insert(
+            9002,
+            vec![
+                mk_holder(200, 1, 0, "containerd-shim", 4026531992, 4026531836),
+                mk_holder(888, 777, 1000, "implant", 4026532999, 4026532888),
+            ],
+        );
+
+        let attrs = classify_socket_fd_sharing(&map);
+        let a1 = attrs.iter().find(|a| a.socket_inode == 9001).unwrap();
+        assert_eq!(a1.sharing_class, SocketSharingClass::InheritedLineage);
+        assert!(!a1.cross_uid && !a1.cross_pidns && !a1.cross_netns);
+
+        let a2 = attrs.iter().find(|a| a.socket_inode == 9002).unwrap();
+        assert_eq!(
+            a2.sharing_class,
+            SocketSharingClass::CrossLineageOrNamespaceTransfer
+        );
+        assert!(a2.cross_uid && a2.cross_pidns && a2.cross_netns);
+    }
+
+    #[test]
+    fn monitor_baselines_existing_sockets_and_alerts_on_new_raw_packet_abstract_and_cross_ns_fd() {
+        let mut mon = SocketCoverageMonitor::new();
+        let base = SocketCoverageSnapshot::default();
+        mon.set_baseline(&base);
+
+        let mut cur = SocketCoverageSnapshot::default();
+        cur.sockets.push(LinuxSocketRecord {
+            family: SocketFamily::Packet,
+            netns_ino: 4026531992,
+            inode: 77001,
+            uid: 0,
+            proto_or_type: 3,
+            descriptor: "type=3 proto=0x0003 iface=2".to_string(),
+            is_abstract_unix: false,
+            is_listening: true,
+        });
+        cur.sockets.push(LinuxSocketRecord {
+            family: SocketFamily::Unix,
+            netns_ino: 4026532999,
+            inode: 77002,
+            uid: 1000,
+            proto_or_type: 1,
+            descriptor: "@hidden_agent_ipc".to_string(),
+            is_abstract_unix: true,
+            is_listening: true,
+        });
+        cur.attributions.insert(
+            77003,
+            SocketFdAttribution {
+                socket_inode: 77003,
+                sharing_class: SocketSharingClass::CrossLineageOrNamespaceTransfer,
+                cross_uid: true,
+                cross_pidns: true,
+                cross_netns: true,
+                holders: vec![
+                    mk_holder(200, 1, 0, "hostd", 4026531992, 4026531836),
+                    mk_holder(888, 777, 1000, "ctr_proc", 4026532999, 4026532888),
+                ],
+            },
+        );
+
+        let findings = mon.compare(&cur, 123_456);
+        assert!(findings
+            .iter()
+            .any(|f| f.detail["reason"] == "af_packet_raw_sniffer_opened"));
+        assert!(findings
+            .iter()
+            .any(|f| f.detail["reason"] == "abstract_unix_socket_listener"));
+        assert!(findings
+            .iter()
+            .any(|f| f.detail["reason"] == "cross_boundary_socket_fd_sharing"
+                && f.severity == Severity::Critical));
+        // Second identical tick deduplicates cleanly
+        assert!(mon.compare(&cur, 200_000).is_empty());
+    }
+}

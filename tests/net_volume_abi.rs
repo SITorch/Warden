@@ -486,7 +486,7 @@ fn the_volume_sensor_adds_programs_without_touching_the_record_abi() {
     );
     assert_eq!(
         obj.programs.len(),
-        48,
+        51,
         "the program count includes all 48 documented sensors, volume counters, \
          7 BPF-LSM file guards, egress cgroup/cgroup_skb hooks, the io_uring \
          ring-creation guard, and optional xdp; a different count means a program \

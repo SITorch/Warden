@@ -324,13 +324,16 @@ impl Responder {
             }
         }
 
+        // P1 #11 (R-09): Fail-closed in Enforce mode when pidfd_open is unavailable or denied.
+        // Never downgrade to race-prone kill(2) where PID reuse can hit an unrelated process.
         if let Some(errno) = fallback_reason {
-            log::warn!(
-                "no pidfd for pid {pid}: pidfd_open failed with {} — the signal goes through \
-                 kill(2) instead, so the identity verified above is the only thing separating \
-                 this decision from the process that holds the number when the syscall runs",
+            log::error!(
+                "ENFORCEMENT NOT APPLIED (P1 #11 / R-09): pidfd_open(pid {pid}) failed with {}; \
+                 refusing race-prone kill(2) fallback in Enforce mode. Finding preserved; no signal sent.",
                 std::io::Error::from_raw_os_error(errno)
             );
+            close_pidfd(pidfd);
+            return Action::NotApplied;
         }
 
         let (sig, sig_name, enforced_action) = match self.action {
@@ -498,11 +501,10 @@ fn identity_outcome(
 /// `Unverifiable` all return before any signal. `Unproven` has no anchor at
 /// all, so without a pidfd there is nothing left that binds the number to the
 /// finding — the fallback must be refused, not merely logged.
-fn fallback_proof_sufficient(outcome: IdentityOutcome, fallback_reason: Option<i32>) -> bool {
-    !matches!(
-        (outcome, fallback_reason),
-        (IdentityOutcome::Unproven, Some(_))
-    )
+/// P1 #11 (R-09): Legacy `kill(2)` fallback is NEVER sufficient in Enforce mode
+/// whenever `pidfd_open` failed (`fallback_reason.is_some()`).
+fn fallback_proof_sufficient(_outcome: IdentityOutcome, fallback_reason: Option<i32>) -> bool {
+    fallback_reason.is_none()
 }
 
 /// Why a refusal happened, in the operator's terms. The shapes of
@@ -1374,7 +1376,8 @@ mod tests {
         assert!(fallback_proof_sufficient(IdentityOutcome::Unproven, None));
         // A measured anchor remains enough for the documented compatibility
         // fallback; this change does not expand enforcement anywhere else.
-        assert!(fallback_proof_sufficient(
+        // P1 #11 (R-09): Even with Match, pidfd_open failure MUST refuse race-prone kill(2) fallback.
+        assert!(!fallback_proof_sufficient(
             IdentityOutcome::Match,
             Some(libc::ENOSYS)
         ));

@@ -76,8 +76,9 @@ const CREDENTIAL_BLIND_SPOTS: [&str; 3] = [
 // not a reachability probe; a relay finding is co-occurrence, not forwarding
 // proof; a missing verdict is unknown, never an established connection.
 const NETWORK_INTEL_BLIND_SPOTS: [&str; 4] = [
-    "network intel: no DNS query names, TLS SNI/certificates, application payloads, \
-     encrypted content, or per-flow byte counts",
+    "network intel (base socket path): no DNS query names, TLS SNI/certificates, \
+     application payloads, encrypted content, or per-flow byte counts (optional cgroup_skb \
+     wire tap [dpi].enabled provides bounded DNS/TLS/QUIC header metadata only when armed)",
     "network intel: connect attempts, verdicts, accepted flows and listeners are \
      distinct observations; a missing verdict is unconfirmed, not established",
     "network intel: proxy/bridge and preparation-to-egress findings are temporal \

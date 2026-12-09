@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::net::IpAddr;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::xdp::XdpStats;
 
@@ -17,7 +17,7 @@ pub const MAX_TRACKED_EDGES: usize = 256;
 pub const DIGEST_TOP_TALKERS: usize = 16;
 pub const DIGEST_TOP_EDGES: usize = 32;
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct XdpDigestStats {
     pub rx_total: u64,
     pub pass_allowlist: u64,
@@ -34,7 +34,7 @@ pub struct XdpDigestStats {
     pub uplink_saturation_pct: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TopTalker {
     pub ip: String,
     pub port: u16,
@@ -44,7 +44,7 @@ pub struct TopTalker {
     pub hits: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProcessFlowEdge {
     pub pid: u32,
     pub comm: String,
@@ -55,7 +55,7 @@ pub struct ProcessFlowEdge {
     pub hits: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NetworkTelemetryDigest {
     pub node_id: String,
     pub hostname: String,
@@ -68,24 +68,28 @@ pub struct NetworkTelemetryDigest {
 }
 
 #[derive(Debug, Clone, Hash, PartialEq, Eq)]
+struct TalkerKey {
+    dst_ip: String,
+    dst_port: u16,
+    proto: String,
+    pid: u32,
+    comm: String,
+}
+
+#[derive(Debug, Clone, Hash, PartialEq, Eq)]
 struct EdgeKey {
     pid: u32,
     comm: String,
     dst_ip: String,
     dst_port: u16,
     proto: String,
-}
-
-#[derive(Debug, Clone)]
-struct EdgeAcc {
     socket_cookie: u64,
-    hits: u64,
 }
 
 #[derive(Debug, Default)]
 pub struct NetSketchAggregator {
-    talkers: HashMap<(String, u16, String), (u32, String, u64)>,
-    edges: HashMap<EdgeKey, EdgeAcc>,
+    talkers: HashMap<TalkerKey, u64>,
+    edges: HashMap<EdgeKey, u64>,
     flood_suspects: HashMap<String, u64>,
     prev_xdp: XdpStats,
 }
@@ -107,13 +111,16 @@ impl NetSketchAggregator {
         if dst_ip.is_empty() {
             return;
         }
-        let tk = (dst_ip.to_string(), dst_port, proto.to_string());
+        let tk = TalkerKey {
+            dst_ip: dst_ip.to_string(),
+            dst_port,
+            proto: proto.to_string(),
+            pid,
+            comm: comm.to_string(),
+        };
         if self.talkers.contains_key(&tk) || self.talkers.len() < MAX_TRACKED_DESTS {
-            let entry = self
-                .talkers
-                .entry(tk)
-                .or_insert_with(|| (pid, comm.to_string(), 0));
-            entry.2 = entry.2.saturating_add(1);
+            let hits = self.talkers.entry(tk).or_insert(0);
+            *hits = hits.saturating_add(1);
         }
 
         let ek = EdgeKey {
@@ -122,16 +129,11 @@ impl NetSketchAggregator {
             dst_ip: dst_ip.to_string(),
             dst_port,
             proto: proto.to_string(),
+            socket_cookie,
         };
         if self.edges.contains_key(&ek) || self.edges.len() < MAX_TRACKED_EDGES {
-            let acc = self.edges.entry(ek).or_insert(EdgeAcc {
-                socket_cookie,
-                hits: 0,
-            });
-            acc.hits = acc.hits.saturating_add(1);
-            if socket_cookie != 0 {
-                acc.socket_cookie = socket_cookie;
-            }
+            let hits = self.edges.entry(ek).or_insert(0);
+            *hits = hits.saturating_add(1);
         }
     }
 
@@ -172,12 +174,12 @@ impl NetSketchAggregator {
         let mut talkers: Vec<TopTalker> = self
             .talkers
             .drain()
-            .map(|((ip, port, proto), (pid, comm, hits))| TopTalker {
-                ip,
-                port,
-                proto,
-                comm,
-                pid,
+            .map(|(k, hits)| TopTalker {
+                ip: k.dst_ip,
+                port: k.dst_port,
+                proto: k.proto,
+                comm: k.comm,
+                pid: k.pid,
                 hits,
             })
             .collect();
@@ -187,14 +189,14 @@ impl NetSketchAggregator {
         let mut flow_edges: Vec<ProcessFlowEdge> = self
             .edges
             .drain()
-            .map(|(k, v)| ProcessFlowEdge {
+            .map(|(k, hits)| ProcessFlowEdge {
                 pid: k.pid,
                 comm: k.comm,
                 dst_ip: k.dst_ip,
                 dst_port: k.dst_port,
                 proto: k.proto,
-                socket_cookie: v.socket_cookie,
-                hits: v.hits,
+                socket_cookie: k.socket_cookie,
+                hits,
             })
             .collect();
         flow_edges.sort_by_key(|b| std::cmp::Reverse(b.hits));
@@ -264,5 +266,32 @@ mod tests {
         assert_eq!(d.xdp.drop_pps, 2_500);
         assert_eq!(d.xdp.uplink_saturation_pct, 50);
         assert_eq!(d.flood_suspect_ips, vec!["203.0.113.55".to_string()]);
+    }
+
+    #[test]
+    fn distinct_processes_and_socket_cookies_are_never_conflated() {
+        let mut agg = NetSketchAggregator::new();
+        agg.record_flow(100, "curl", "1.1.1.1", 443, "tcp", 11);
+        agg.record_flow(200, "python3", "1.1.1.1", 443, "tcp", 22);
+        agg.record_flow(100, "curl", "1.1.1.1", 443, "tcp", 33);
+
+        let digest = agg.drain_digest(
+            "node-1",
+            "host-1",
+            1_700_000_000,
+            10,
+            XdpStats::default(),
+            1_000_000,
+        );
+        assert_eq!(
+            digest.top_talkers.len(),
+            2,
+            "distinct PIDs must not merge into first PID"
+        );
+        assert_eq!(
+            digest.flow_edges.len(),
+            3,
+            "distinct socket_cookies must not overwrite each other"
+        );
     }
 }

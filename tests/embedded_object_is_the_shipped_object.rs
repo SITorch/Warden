@@ -64,9 +64,12 @@ fn the_embedded_object_is_byte_for_byte_the_object_on_disk() {
     // cgroup egress programs, two cgroup_skb wire taps, and the optional XDP
     // shield. The cgroup/XDP programs are compiled in but not attached by default.
     let obj = aya_obj::Object::parse(&disk).expect("parse the on-disk eBPF object");
+    // 48 logical hooks + 3 cross-kernel ABI variants
+    // (`warden_guard_inode_setattr_legacy`, `warden_vol_udp_in_legacy`,
+    // `warden_vol_udp6_in_legacy`) = 51 embedded programs.
     assert_eq!(
         obj.programs.len(),
-        48,
-        "the object on disk does not carry the 48 programs the capability matrix documents"
+        51,
+        "the object on disk does not carry the 51 programs (48 logical + 3 cross-kernel ABI variants)"
     );
 }

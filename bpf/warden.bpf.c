@@ -1277,6 +1277,19 @@ int BPF_PROG(warden_vol_udp_in, struct sock *sk, struct msghdr *msg, size_t len,
 	return 0;
 }
 
+/* Pre-5.19 Linux kernels (5.14 RHEL/Rocky 9, 5.15 Ubuntu 22.04) had a 6-arg
+ * udp_recvmsg(struct sock *sk, struct msghdr *msg, size_t len, int noblock,
+ * int flags, int *addr_len). Linux 5.19 folded `noblock` into `flags`.
+ * Loader selects this variant via host BTF `vlen == 6` inspection. */
+SEC("fexit/udp_recvmsg")
+int BPF_PROG(warden_vol_udp_in_legacy, struct sock *sk, struct msghdr *msg, size_t len,
+	     int noblock, int flags, int *addr_len, int ret)
+{
+	net_volume_invoke(WARDEN_NETVOLUME_UDP_IN);
+	net_volume_bump(0, net_volume_recv_bytes(ret, len));
+	return 0;
+}
+
 /* IPv6 datagram egress. §23 measured that an AF_INET6 datagram socket dispatches
  * through `udpv6_sendmsg`, not `udp_sendmsg`, and §24 confirmed the function is in
  * the kernel's ftrace attach list. The arguments restate the `struct proto::sendmsg`
@@ -1315,6 +1328,17 @@ int BPF_PROG(warden_vol_udp6_in, struct sock *sk, struct msghdr *msg, size_t len
 	return 0;
 }
 
+/* Pre-5.19 Linux kernels (5.14, 5.15) 6-arg udpv6_recvmsg with `int noblock`.
+ * Loader selects this variant via host BTF `vlen == 6` inspection. */
+SEC("fexit/udpv6_recvmsg")
+int BPF_PROG(warden_vol_udp6_in_legacy, struct sock *sk, struct msghdr *msg, size_t len,
+	     int noblock, int flags, int *addr_len, int ret)
+{
+	net_volume_invoke(WARDEN_NETVOLUME_UDP6_IN);
+	net_volume_bump(0, net_volume_recv_bytes(ret, len));
+	return 0;
+}
+
 /* ── 5. commit_creds: the privilege-escalation tripwire (T5) ─────────────── */
 /*
  * commit_creds(struct cred *new) is the single chokepoint every credential
@@ -1330,18 +1354,43 @@ int BPF_PROG(warden_vol_udp6_in, struct sock *sk, struct msghdr *msg, size_t len
  * there is no protected-set filter: the actor IS the subject, and every
  * privilege gain on the box is worth surfacing; userspace attributes it.
  */
+/*
+ * Cross-kernel reader for `cred->cap_effective` across Linux < 6.3 and >= 6.3.
+ *
+ * Linux < 6.3 (5.14, 5.15, 6.1) defined:
+ *     typedef struct kernel_cap_struct { __u32 cap[2]; } kernel_cap_t;
+ * Linux >= 6.3 (commit f122a08b197d) replaced it with:
+ *     typedef struct { u64 val; } kernel_cap_t;
+ *
+ * Referencing `.val` in CO-RE fails relocation on < 6.3 kernels. Instead, we
+ * relocate ONLY `struct cred::cap_effective` (whose field name and 8-byte size
+ * are invariant across all kernels) via `__builtin_preserve_access_index` and
+ * read the raw 8 bytes. On little-endian targets (x86_64/arm64 LE), `{cap[0],
+ * cap[1]}` has the identical bit layout to `u64 val`.
+ */
+static __always_inline __u64 read_cap_effective(const struct cred *cred)
+{
+	__u64 val = 0;
+	if (!cred)
+		return 0;
+	const void *ptr = __builtin_preserve_access_index(&cred->cap_effective);
+	bpf_probe_read_kernel(&val, sizeof(val), ptr);
+	return val;
+}
+
 SEC("kprobe/commit_creds")
 int BPF_KPROBE(warden_on_commit_creds, struct cred *new)
 {
 	struct task_struct *task = (struct task_struct *)bpf_get_current_task();
 
 	/* Old credentials: current->real_cred, still in place at probe entry. */
-	__u32 old_euid = BPF_CORE_READ(task, real_cred, euid.val);
-	__u64 cap_old  = BPF_CORE_READ(task, real_cred, cap_effective.val);
+	const struct cred *old_cred = BPF_CORE_READ(task, real_cred);
+	__u32 old_euid = BPF_CORE_READ(old_cred, euid.val);
+	__u64 cap_old  = read_cap_effective(old_cred);
 
 	/* New credentials about to be committed. */
 	__u32 new_euid = BPF_CORE_READ(new, euid.val);
-	__u64 cap_new  = BPF_CORE_READ(new, cap_effective.val);
+	__u64 cap_new  = read_cap_effective(new);
 
 	/* A raise is euid crossing INTO root, or effective caps we didn't hold
 	 * before. Anything else (dropping privilege, unchanged creds) is not a
@@ -1946,12 +1995,16 @@ SEC("lsm/mmap_file")
 int BPF_PROG(warden_guard_mmap_file, struct file *file, unsigned long reqprot,
 	     unsigned long prot, unsigned long flags)
 {
-	/* `file` is an LSM-hook pointer argument, and the kernel BTF spells it
-	 * `file` rather than `file__nullable`. The verifier therefore types it
-	 * PTR_TO_BTF_ID | PTR_TRUSTED and prunes `if (!file)` as a provably false
-	 * branch. Anonymous mmap(RWX) is observed by the security_mmap_file kprobe
-	 * below, where `file` is an ordinary register value; this hook only guards
-	 * file-backed mappings. */
+	/* Linux 7.0 types this hook argument as nullable (an anonymous
+	 * mmap(RWX) really does pass NULL here) and the verifier then refuses
+	 * any pointer arithmetic on `trusted_ptr_or_null_file` before an
+	 * explicit null check: "pointer arithmetic on trusted_ptr_or_null
+	 * prohibited, null-check it first". Older kernels spell the same
+	 * argument as trusted non-null, where this branch is provably dead and
+	 * pruned. The check comes first so the object loads on both. */
+	if (!file)
+		return 0;
+
 	struct inode *inode = BPF_CORE_READ(file, f_inode);
 	unsigned long eff_prot = reqprot | prot;
 
@@ -2037,9 +2090,19 @@ int BPF_PROG(warden_guard_inode_rename, struct inode *old_dir, struct dentry *ol
  * a key might still try to chmod it world-readable, chown it to themselves, or
  * truncate an append-only log to zero — all WRITE-class tampers on the inode.
  */
+/* Linux >= 6.9: security_inode_setattr(struct mnt_idmap *idmap, struct dentry *dentry, struct iattr *attr) */
 SEC("lsm/inode_setattr")
 int BPF_PROG(warden_guard_inode_setattr, struct mnt_idmap *idmap, struct dentry *dentry,
 	     struct iattr *attr)
+{
+	struct inode *inode = BPF_CORE_READ(dentry, d_inode);
+	return guard_inode(inode, WARDEN_INTENT_WRITE, WARDEN_ACCESS_SETATTR);
+}
+
+/* Linux < 6.9 (5.14, 5.15, 6.1, 6.8): security_inode_setattr(struct dentry *dentry, struct iattr *attr)
+ * Selected automatically by userspace via host BTF `bpf_lsm_inode_setattr` vlen/arg inspection. */
+SEC("lsm/inode_setattr")
+int BPF_PROG(warden_guard_inode_setattr_legacy, struct dentry *dentry, struct iattr *attr)
 {
 	struct inode *inode = BPF_CORE_READ(dentry, d_inode);
 	return guard_inode(inode, WARDEN_INTENT_WRITE, WARDEN_ACCESS_SETATTR);
@@ -2353,18 +2416,49 @@ static __always_inline void wire_tap_inspect_skb(struct __sk_buff *skb,
 	m->dport = dport_be;
 	__builtin_memcpy(m->peer_addr, peer_addr, 16);
 
-	volatile __u32 v_copy_len = avail > WARDEN_WIRE_MAX_PAYLOAD ? WARDEN_WIRE_MAX_PAYLOAD : avail;
-	__u32 copy_len = v_copy_len;
+	__u32 copy_len = avail > WARDEN_WIRE_MAX_PAYLOAD ? WARDEN_WIRE_MAX_PAYLOAD : avail;
 	if (copy_len < 1 || copy_len > WARDEN_WIRE_MAX_PAYLOAD) {
 		bpf_ringbuf_discard(m, 0);
 		return;
 	}
-	if (bpf_skb_load_bytes(skb, l7_off, m->payload, copy_len) < 0) {
-		bpf_ringbuf_discard(m, 0);
-		wire_count(WARDEN_WIRE_STAT_DROP);
-		return;
+	/* Verifier-portable copy across Linux 5.14, 5.15, 6.1 and 6.12+.
+	 *
+	 * Older verifiers (5.15/6.1) reject a runtime-variable length passed to
+	 * `bpf_skb_load_bytes(..., ringbuf_ptr, len)` AND reject a variable-offset
+	 * store into the ringbuf reservation (`m->payload[pos]`): a spilled `pos`
+	 * loses its range refinement, yielding "invalid access to memory
+	 * mem_size=448 off=544 size=1". Every call below therefore uses a
+	 * compile-time constant destination offset and a constant copy length. */
+	if (copy_len < 32u) {
+		/* Sub-chunk payloads (e.g. a short DNS query): copy byte-by-byte at
+		 * constant offsets so the exact length is preserved. */
+		#pragma unroll
+		for (__u32 k = 0; k < 32u; k++) {
+			if (k < copy_len) {
+				if (bpf_skb_load_bytes(skb, l7_off + k, &m->payload[k], 1u) < 0) {
+					bpf_ringbuf_discard(m, 0);
+					wire_count(WARDEN_WIRE_STAT_DROP);
+					return;
+				}
+			}
+		}
+		m->payload_len = (__u16)copy_len;
+	} else {
+		/* Capture whole 32-byte chunks only; payload_len is rounded down to a
+		 * 32-byte boundary (at most 31 trailing bytes are not sampled). */
+		__u32 full = copy_len & ~31u;
+		#pragma unroll
+		for (__u32 i = 0; i < WARDEN_WIRE_MAX_PAYLOAD / 32u; i++) {
+			if (i * 32u < full) {
+				if (bpf_skb_load_bytes(skb, l7_off + i * 32u, &m->payload[i * 32u], 32u) < 0) {
+					bpf_ringbuf_discard(m, 0);
+					wire_count(WARDEN_WIRE_STAT_DROP);
+					return;
+				}
+			}
+		}
+		m->payload_len = (__u16)full;
 	}
-	m->payload_len = (__u16)copy_len;
 
 	wire_count(WARDEN_WIRE_STAT_SUBMIT);
 	bpf_ringbuf_submit(m, 0);
@@ -2982,7 +3076,7 @@ static __always_inline int emit_cred_attempt_entry(struct cred *new_cred,
 		rec.egid = BPF_CORE_READ(new_cred, egid.val);
 		rec.sgid = BPF_CORE_READ(new_cred, sgid.val);
 		rec.fsgid = BPF_CORE_READ(new_cred, fsgid.val);
-		rec.new_cap_eff = BPF_CORE_READ(new_cred, cap_effective.val);
+		rec.new_cap_eff = read_cap_effective(new_cred);
 		rec.ngroups = (__u32)BPF_CORE_READ(new_cred, group_info, ngroups);
 	}
 	rec.thread_id = tid;

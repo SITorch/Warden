@@ -1,8 +1,16 @@
+## Requalification addendum — 2026-12-07
+
+- The Beta 2 tree now builds the eBPF object `253dc6f1e2e0bc7e96454a0ca299352737d3566e2a6117a68a666aff2b06f8a5` (1,534,688 bytes, FNV-1a `2ee7d3726011fb4f`) after the six live-E2E fixes and the kernel-7.0 `lsm/mmap_file` null-check.
+- One portable artifact (`1e19c81b717cff505abdf4766f2096f3153482879603dcc3002ececd5f14e144`) was run on five kernels: Debian 12 `6.1.0-57`, Rocky Linux 9.9 `5.14.0-741` (2 `io_uring` SKIPs), Ubuntu 22.04 `5.15.0-208`, Debian 13 `6.12.118` and Ubuntu 26.04 `7.0.0-15-generic`. Every harness row is PASS except the declared SKIPs; see `docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md`.
+- This is release-candidate evidence. Production remains `NOT QUALIFIED` / `BLOCKED`: no soak test was run. Statements below that name the earlier `eda09fe6…` object are historical.
+
+---
+
 ## Current Beta 2 source addendum — 2026-12-06
 
 - PR #39 (Beta 2 version metadata and integrity gates) was merged into `main` as `73141842980bb753fcb47bb83126229890e24781`.
 - The latest observed `main` push at that commit completed four workflow runs successfully: `warden-ci`, Release Security Gate, CodeQL, and Workflow and shell static analysis. This is hosted CI evidence, not privileged kernel qualification.
-- The Beta 2 BPF object was rebuilt after FINAL-02; current object SHA-256 is `8f164e0df66342cf812067c3ca78c1292b79c8b90d30f316f968588066a62522`. FINAL-02 VM `PASS` results remain historical and do not qualify this object. Current-object privileged requalification is `NOT_RUN`.
+- The Beta 2 BPF object was rebuilt after FINAL-02; the then-current object SHA-256 was `eda09fe645e448d8a120d0b67bd8f25b953b63afc1cf320a878a2a5a5d781389`. FINAL-02 VM `PASS` results remain historical and do not qualify that object. Current-object privileged requalification was `NOT_RUN` at that time; see the 2026-12-07 addendum above for the requalified object.
 - PVR remains API-verified enabled; notification receipt and one harmless end-to-end report remain `NOT_TESTED`. Do not treat hosted CI as satisfying those external reporting checks.
 - Production qualification remains `NOT QUALIFIED` / `BLOCKED`.
 

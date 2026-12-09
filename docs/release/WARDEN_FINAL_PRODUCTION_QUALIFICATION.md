@@ -7,7 +7,17 @@ production decision for *this candidate* without reopening M16.
 M16 remains `COMPLETED_WITH_LIMITATIONS` with readiness `LAB_VALIDATED`.
 Nothing in FINAL-02 re-runs, regrades, or upgrades that historical verdict.
 
-> **Subsequent Beta 2 source boundary (2026-12-06):** the public `v0.1.0-beta.2` tree includes later source and BPF-object changes (including the rebuild recorded in `bpf/.built-from`, current object SHA-256 `8f164e0df66342cf812067c3ca78c1292b79c8b90d30f316f968588066a62522`). The VM `PASS` rows below are evidence for the FINAL-02 object and must not be carried forward as qualification of the current Beta 2 object. Current-object privileged requalification is `NOT_RUN`; Beta 2 remains **NOT QUALIFIED**. Hosted CI success does not replace these tests.
+> **Subsequent Beta 2 source boundary (2026-12-06):** the public `v0.1.0-beta.2` tree includes later source and BPF-object changes (including the rebuild recorded in `bpf/.built-from`, then-current object SHA-256 `eda09fe645e448d8a120d0b67bd8f25b953b63afc1cf320a878a2a5a5d781389`). The VM `PASS` rows below are evidence for the FINAL-02 object and must not be carried forward as qualification of the current Beta 2 object. Current-object privileged requalification was `NOT_RUN` at that time (see the 2026-12-07 addendum); Beta 2 remains **NOT QUALIFIED** for production. Hosted CI success does not replace these tests.
+
+> **Release Candidate 1 addendum (2026-12-09):** the tree was rebuilt over
+> `serde_json` 1.0.157 as `v0.1.0-rc.1`; the BPF object is unchanged at
+> `253dc6f1e2e0bc7e96454a0ca299352737d3566e2a6117a68a666aff2b06f8a5`
+> (1,534,688 bytes, fnv-1a `2ee7d3726011fb4f`). One portable artifact
+> (`d2dde3fd…`, 7,715,776 bytes, built in Ubuntu 22.04, maximum `GLIBC_2.34`)
+> was run on five kernels; see `docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md`.
+> The VM `PASS` rows recorded below were produced against the FINAL-02 object and must not be carried forward as qualification of the current Release Candidate 1 object. This is release-candidate harness evidence, not production qualification: no soak run exists and the exhaustive per-hook matrix remains open. Production remains **NOT QUALIFIED**.
+
+> **Requalification addendum (2026-12-07):** the current object is now `253dc6f1e2e0bc7e96454a0ca299352737d3566e2a6117a68a666aff2b06f8a5` (1,534,688 bytes, fnv-1a `2ee7d3726011fb4f`). One portable artifact (`1e19c81b…`) passed the harness on five kernels (Debian 12 6.1, Rocky Linux 9.9 5.14 with two `io_uring` SKIPs, Ubuntu 22.04 5.15, Debian 13 6.12, Ubuntu 26.04 7.0); see `docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md`. This is release-candidate evidence, not production qualification: no soak run and no exhaustive per-hook matrix. Beta 2 remains **NOT QUALIFIED**.
 
 ## 1. Gate-by-gate decision
 

@@ -1,13 +1,13 @@
 # Support
 
-WARDEN is a community-maintained Beta (`v0.1.0-beta.2`). This document describes the
+WARDEN is a community-maintained release candidate (`v0.1.0-rc.1`). This document describes the
 support boundary that actually exists; it does not promise a service level.
 
 ## Supported versions
 
 | Version | Security fixes | General help |
 |---|---|---|
-| `v0.1.0-beta.2` (current candidate) | Best effort on the current Beta line | Current candidate only |
+| `v0.1.0-rc.1` (current candidate) | Best effort on the current candidate line | Current candidate only |
 | development `main` | Preferred target for current-code reports | Current source only |
 | pre-Beta / Alpha internal builds | Not supported | Not supported |
 

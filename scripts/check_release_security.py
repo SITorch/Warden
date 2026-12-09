@@ -116,6 +116,8 @@ def check_elf_hardening(binary: pathlib.Path) -> list[str]:
         errors.append(f"{binary}: executable stack detected (GNU_STACK flags={stack_match.group(1)})")
 
     dyn = subprocess.check_output(["readelf", "-d", str(binary)], text=True)
+    if "BIND_NOW" not in dyn and "NOW" not in dyn:
+        errors.append(f"{binary}: missing BIND_NOW (Full RELRO required)")
     for line in dyn.splitlines():
         if ("RPATH" in line or "RUNPATH" in line) and any(
             bad in line for bad in ("/home/", "/tmp/", ".:", ":.")
@@ -127,14 +129,29 @@ def check_elf_hardening(binary: pathlib.Path) -> list[str]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="WARDEN pre-release security gate")
-    parser.add_argument("--binary", type=pathlib.Path, help="Optional release ELF binary to inspect")
+    parser.add_argument(
+        "--binary",
+        type=pathlib.Path,
+        default=ROOT / "target" / "release" / "warden",
+        help="Release ELF binary to inspect (REQUIRED unless --source-only is passed)",
+    )
+    parser.add_argument(
+        "--source-only",
+        action="store_true",
+        help="Skip ELF binary hardening check (for source-only CI stages only; NOT valid for Release Gate)",
+    )
     args = parser.parse_args()
 
     errors: list[str] = []
     errors.extend(check_rust_safety())
     errors.extend(check_systemd_hardening())
-    if args.binary is not None:
-        errors.extend(check_elf_hardening(args.binary))
+    if not args.source_only:
+        if args.binary is None or not args.binary.is_file():
+            errors.append(
+                f"release gate requires a real compiled ELF binary at {args.binary} (P2 #19); pass --binary <path> after `cargo build --release`"
+            )
+        else:
+            errors.extend(check_elf_hardening(args.binary))
 
     if errors:
         for err in errors:

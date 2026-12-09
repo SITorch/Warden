@@ -9,12 +9,24 @@ mod arb;
 pub mod audit_chain;
 pub mod binary_provenance;
 pub mod bridge;
+/// Active Cargo build profile (`core`, `network`, or `enterprise`).
+pub const BUILD_PROFILE: &str = if cfg!(feature = "enterprise") {
+    "enterprise"
+} else if cfg!(feature = "network") {
+    "network"
+} else {
+    "core"
+};
+
+pub mod blind_spots;
 pub mod btf_compat;
 pub mod c2;
 pub mod cloud_ai_defense;
+#[cfg(feature = "enterprise")]
 pub mod cloud_sync;
 pub mod config;
 pub mod config_engine;
+pub mod coverage_upgrade;
 pub mod deliver;
 pub mod detect;
 pub mod doctor;
@@ -34,6 +46,7 @@ pub mod kernel_integrity;
 pub mod lineage;
 pub mod loader;
 pub mod net_defense;
+#[cfg(feature = "network")]
 pub mod net_sketch;
 pub mod net_snap;
 pub mod net_vol;
@@ -50,7 +63,11 @@ pub mod rootkit_defense;
 pub mod rule_engine;
 pub mod safe_log;
 pub mod secure_fs;
+#[cfg(feature = "enterprise")]
 pub mod siem_export;
+#[cfg(feature = "network")]
+pub mod socket_coverage;
+pub mod stage3_hardening;
 pub mod taint;
 pub mod telemetry;
 pub mod threat_intel;

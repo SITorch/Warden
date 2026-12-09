@@ -8,7 +8,10 @@
 //! of a historical finding breaks the chain and is immediately detectable by
 //! `verify_chain()`.
 
-use serde::Serialize;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
 
 use crate::detect::Finding;
 use crate::hmac::{ct_eq, hex, hmac_sha256, sha256};
@@ -38,12 +41,30 @@ pub struct VerifiableRecord {
     pub summary: String,
 }
 
+/// On-disk chain head: enough to resume the ledger after a restart without
+/// resetting `seq` to 1 (which a Cloud verifier correctly reads as a chain
+/// reset and a tamper signal).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ChainHead {
+    version: u32,
+    next_seq: u64,
+    last_hash: String,
+}
+
+/// Only the chain head is persisted, never the finding bodies: the ledger stays
+/// a cryptographic commitment, not a second copy of the detection data.
+const CHAIN_HEAD_VERSION: u32 = 1;
+const MAX_CHAIN_HEAD_BYTES: usize = 4096;
+
 /// Stateful, tamper-evident hash chain maintained inside `Detector`.
 #[derive(Debug)]
 pub struct AuditChain {
     next_seq: u64,
     last_hash: String,
     signing_key: Option<Vec<u8>>,
+    /// Optional durable chain head. `None` (the default, and always the case
+    /// for a `Detector` built in a test) keeps the chain purely in memory.
+    state_path: Option<PathBuf>,
 }
 
 impl Default for AuditChain {
@@ -63,6 +84,7 @@ impl AuditChain {
             next_seq: 1,
             last_hash: GENESIS_HASH.to_string(),
             signing_key: None,
+            state_path: None,
         }
     }
 
@@ -72,7 +94,78 @@ impl AuditChain {
             next_seq: 1,
             last_hash: GENESIS_HASH.to_string(),
             signing_key: if key.is_empty() { None } else { Some(key) },
+            state_path: None,
         }
+    }
+
+    /// Load a persisted chain head, if one exists and is well-formed.
+    ///
+    /// A corrupt or unreadable head is a hard reset, and it is logged loudly:
+    /// inventing continuity from a file we cannot parse would defeat the point
+    /// of the ledger. The Cloud verifier will see the reset and flag it, which
+    /// is the honest outcome.
+    pub fn load_or_new(path: Option<PathBuf>) -> Self {
+        let Some(ref path) = path else {
+            return Self::new();
+        };
+        let mut chain = Self::new();
+        chain.state_path = Some(path.clone());
+        let Some(bytes) =
+            crate::blind_spots::read_bounded_regular_nofollow_path(path, MAX_CHAIN_HEAD_BYTES)
+        else {
+            return chain;
+        };
+        match serde_json::from_slice::<ChainHead>(&bytes) {
+            Ok(head)
+                if head.version == CHAIN_HEAD_VERSION
+                    && head.next_seq >= 1
+                    && is_sha256_hex(&head.last_hash) =>
+            {
+                chain.next_seq = head.next_seq;
+                chain.last_hash = head.last_hash;
+            }
+            Ok(_) | Err(_) => {
+                log::error!(
+                    "audit_chain: state file {} is corrupt or from another schema; \
+                     starting a NEW chain at seq 1 — the verifier will see the reset",
+                    path.display()
+                );
+            }
+        }
+        chain
+    }
+
+    /// Attach a durable head path to an in-memory chain and adopt the persisted
+    /// position, but only while the chain is still pristine. Called by the
+    /// daemon at startup; never by `Detector::new`, so a library/test detector
+    /// cannot start writing to `/var/lib/warden`.
+    pub fn set_state_path(&mut self, path: Option<PathBuf>) {
+        if self.next_seq != 1 || self.last_hash != GENESIS_HASH {
+            return;
+        }
+        *self = Self::load_or_new(path);
+    }
+
+    /// Persist the current head atomically (`0600`, `O_NOFOLLOW`, no fsync).
+    ///
+    /// Deliberately does NOT fsync: this runs on every sealed finding, on the
+    /// same single-threaded event loop that drains the kernel ring, and an
+    /// `fsync` of file + directory on a slow disk stalls that loop long enough
+    /// to lose sensor events (measured on the qualification VMs: a multi-second
+    /// gap per finding). The head must survive a *process* restart, and the page
+    /// cache provides that; a machine crash can still lose the latest position,
+    /// in which case the verifier sees the gap and says so.
+    pub fn persist(&self) -> io::Result<()> {
+        let Some(ref path) = self.state_path else {
+            return Ok(());
+        };
+        let head = ChainHead {
+            version: CHAIN_HEAD_VERSION,
+            next_seq: self.next_seq,
+            last_hash: self.last_hash.clone(),
+        };
+        let bytes = serde_json::to_vec(&head).map_err(io::Error::other)?;
+        write_head_atomic_fast(path, &bytes)
     }
 
     /// Seal a [`Finding`] into the chain and return its [`AuditSeal`].
@@ -104,6 +197,37 @@ impl AuditChain {
             hmac_tag,
         }
     }
+}
+
+fn is_sha256_hex(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Replace `path` with `data` via a 0600 `O_NOFOLLOW` temp file + `rename`,
+/// without any `fsync`. Atomic against process crashes; not against power loss
+/// (see [`AuditChain::persist`] for why that trade is deliberate).
+fn write_head_atomic_fast(path: &Path, data: &[u8]) -> io::Result<()> {
+    use std::io::Write as _;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let tmp = path.with_extension("json.tmp");
+    let result = (|| {
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .open(&tmp)?;
+        f.write_all(data)?;
+        f.flush()?;
+        drop(f);
+        std::fs::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
 }
 
 fn canonical_preimage(
@@ -232,5 +356,42 @@ mod tests {
         // Deleting a middle record breaks sequence & prev_hash
         let deleted = vec![recs[0].clone(), recs[2].clone()];
         assert!(verify_chain(&deleted, Some(key)).is_err());
+    }
+
+    #[test]
+    fn persisted_head_resumes_after_restart_without_a_gap() {
+        let dir = std::env::temp_dir().join(format!(
+            "warden-audit-head-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("audit_chain_head.json");
+
+        let mut first = AuditChain::load_or_new(Some(path.clone()));
+        assert_eq!(first.seq(), 0);
+        let f1 = mk_finding(100, "before restart");
+        let seal1 = first.seal_finding(&f1);
+        first.persist().expect("persist head");
+        assert_eq!(seal1.seq, 1);
+
+        // A new process (a restart) loads the head and continues the chain:
+        // the next seal is seq 2 and its prev_hash is the persisted record hash.
+        let mut second = AuditChain::load_or_new(Some(path.clone()));
+        assert_eq!(second.seq(), 1);
+        let f2 = mk_finding(200, "after restart");
+        let seal2 = second.seal_finding(&f2);
+        assert_eq!(seal2.seq, 2);
+        assert_eq!(seal2.prev_hash, seal1.record_hash);
+
+        // A truncated head is rejected rather than silently reused.
+        std::fs::write(&path, b"{\"version\":1,\"next_seq\":").unwrap();
+        let reset = AuditChain::load_or_new(Some(path.clone()));
+        assert_eq!(reset.seq(), 0);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

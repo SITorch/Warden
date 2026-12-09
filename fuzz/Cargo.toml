@@ -55,3 +55,8 @@ doc = false
 name = "fuzz_state_machines"
 path = "fuzz_targets/fuzz_state_machines.rs"
 doc = false
+
+[[bin]]
+name = "fuzz_blind_spots_and_coverage"
+path = "fuzz_targets/fuzz_blind_spots_and_coverage.rs"
+doc = false

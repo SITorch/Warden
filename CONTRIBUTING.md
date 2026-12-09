@@ -1,6 +1,6 @@
 # Contributing to WARDEN
 
-WARDEN is experimental Beta software (`v0.1.0-beta.2`). Contributions are welcome, but this is a host-security agent that runs with elevated privileges: changes are reviewed for security impact, not just correctness.
+WARDEN is experimental Beta software (`v0.1.0-rc.1`). Contributions are welcome, but this is a host-security agent that runs with elevated privileges: changes are reviewed for security impact, not just correctness.
 
 ## Development setup
 
@@ -148,6 +148,50 @@ All contributions are subject to maintainer review and the repository's security
 - `Cargo.lock` is committed with checksums. Use `--locked`; release verification additionally uses `cargo fetch --locked` followed by `--offline --locked`.
 - The shipped `bpf/warden.bpf.o` is prebuilt. Editing `bpf/*.c` alone does not change runtime behaviour until `make bpf` rebuilds the object and refreshes `bpf/.built-from`. `tests/embedded_object_is_the_shipped_object.rs` asserts the embedded bytes equal the shipped object.
 - Do not change the object without a corresponding integrity/test update.
+
+## Documentation and artifact consistency
+
+Release documents describe one concrete eBPF object and one release binary. To
+keep them from drifting after a rebuild, derive every identity from the artifact
+instead of typing it by hand:
+
+| Fact | Canonical source |
+|---|---|
+| eBPF object SHA-256, size, FNV-1a | `bpf/warden.bpf.o` |
+| Source-to-object provenance | `bpf/.built-from` |
+| Release binary SHA-256 and size | `target/release/warden` |
+| Package version | `Cargo.toml` |
+| Published version → tag → artifact mapping | `docs/release/RELEASE_LEDGER.md` |
+
+After any `make bpf` or release rebuild, run:
+
+```bash
+make docs-sync     # updates .built-from, SBOM, evidence manifest and current-object prose
+make docs-check    # verifies the result; also runs in CI
+```
+
+Commit the resulting diff with the artifact. `make docs-check` fails when:
+
+- `bpf/.built-from` does not match the live source digest or object SHA-256;
+- the SBOM or `docs/release/EVIDENCE_MANIFEST.md` pins a different object/binary;
+- `README_TECHNICAL_REFERENCE.md` or `docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md` does not carry the current object identity;
+- `docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md` declares a kernel count that does not match its rows;
+- a current-authority document contains a stale "current object" value or a pre-requalification phrase;
+- a version in `docs/release/RELEASE_LEDGER.md` is published with two different binaries, or the current PRQ_05 artifact has no matching ledger row.
+
+A published version is immutable: if the bytes change, bump the version. A
+qualification build that reuses an already-published version must say
+`NOT FOR PUBLICATION` and cannot be tagged.
+
+`make sync-provenance` is the data-only subset (`.built-from`, SBOM, manifest);
+it does not rewrite prose.
+
+Dated addenda and historical snapshots (`WARDEN_MISSION_15/16`, stability
+records, `PRQ_00`/`PRQ_01`, `PRQ_FINAL_ENFORCEMENT_PROOF`, `PRQ_FINAL_KERNEL_COMPATIBILITY`,
+`PRQ_02_DOCUMENTATION_CONTRADICTIONS`, and the dated decision records) are
+deliberately frozen. When a new artifact is qualified, add a new dated note or
+addendum; do not rewrite an old one. The guard exempts them so the historical
+record stays truthful.
 
 ## BPF-specific requirements
 

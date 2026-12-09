@@ -12,7 +12,7 @@ resolution. No formal legal opinion is offered. Prepared 2026-11-24.
 | Proposed release designation | `v0.1.0-alpha.1` (pre-release metadata only; no tag created) |
 | Project license | **GPL-2.0-only** |
 | `LICENSE` | verbatim GNU GPL v2 text; SHA-256 `edaef632cbb643e4e7a221717a6c441a4c1a7c918e6e4d56debc3d8739b233f6` |
-| `Cargo.toml` | `license = "GPL-2.0"` |
+| `Cargo.toml` | `license = "GPL-2.0-only"` |
 | eBPF sources | `SPDX-License-Identifier: GPL-2.0` in `bpf/warden.bpf.c` and `bpf/warden.h` |
 | SBOM | `docs/release/warden_alpha1.spdx.json`; SPDX 2.3; 79 packages; 78 relationships; SHA-256 `09dd1a06bc11ac6ac7acd995c87b9e1f251c52953f15dc9e9f3820122bdaf218` |
 | `Cargo.lock` | 72 packages, 71 with registry checksums, 1 local package; SHA-256 `509d60d0d324a152ea174ed68da2bf79dca2dd8716266bc46d8d692946f51a8f` |
@@ -68,3 +68,9 @@ only the final candidate facts and does not contradict it.
 | Native library license resolution | `PARTIAL` |
 | Ownership / licensing ambiguity that blocks publication | none identified |
 | Binary distribution | `NOT_PERFORMED` |
+
+## P2 #20 Clarification (v18 Release Attribution Audit)
+
+- **`Cargo.toml` License:** Confirmed `license = "GPL-2.0-only"` (aligned with `LICENSE` and SPDX headers in `bpf/warden.bpf.c` / `bpf/warden.h`).
+- **`bpf/vmlinux.h` Provenance:** Generated via `bpftool btf dump file /sys/kernel/btf/vmlinux format c` from Linux kernel BTF type definitions (GPL-2.0-only kernel ABI definitions).
+- **Dynamic OpenSSL 3 Linkage:** `target/release/warden` dynamically links host `libssl.so.3` / `libcrypto.so.3` (OpenSSL 3, Apache-2.0). Commercial binary redistribution requires explicit legal counsel review of GPL-2.0-only + OpenSSL 3 (Apache-2.0) compatibility (or an explicit OpenSSL linking exception / system-library determination) prior to shipping prebuilt binaries.

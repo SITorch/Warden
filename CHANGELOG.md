@@ -7,9 +7,29 @@ and the project follows Semantic Versioning.
 
 ## [Unreleased]
 
-No unreleased changes recorded yet.
+_No unreleased changes._
 
-## [Unreleased]
+## [0.1.0-rc.1] — 2026-12-09
+
+Release Candidate 1 (`v0.1.0-rc.1`) is a source candidate rebuilt over
+`serde_json` 1.0.157. One portable artifact was requalified on five kernels.
+This is release-candidate evidence only: no soak was run, and production
+remains `NOT QUALIFIED`.
+
+### Fixed
+
+- **D1 (agent):** a signed node revocation is now persisted even when a rotation envelope is co-served; a rotation failure after a verified revocation is non-fatal. A revoked identity stops re-pinning a key and stops polling `fleet-security`, so it no longer floods `no_trusted_verification_key_available` every interval.
+- **D2 (agent/server):** the server keeps at-least-once rotation delivery, the agent treats `old_key_id_mismatch` (already on the new key) as a benign no-op, and the server withholds rotation from revoked nodes.
+- **D3 (agent):** the audit chain head (`next_seq`, `last_hash`) is persisted to `/var/lib/warden/audit_chain_head.json` (atomic temp+rename, `0600`, `O_NOFOLLOW`) and resumed on restart, so a routine restart no longer resets the chain and latches `TAMPER_SUSPECTED`.
+- **D4 (agent):** the daemon's own uplink IPs and its own state-dir writes are excluded from network and file-tamper findings (not a blanket PID blind), removing the self-noise that dominated the fleet.
+- **D5 (server):** command creation for a `REVOKED` node returns `409` instead of a signed command that can never be polled.
+- **D6 (agent):** `--check` now reports the heartbeat uplink as `MUTUAL TLS` when it is mTLS, instead of claiming cleartext.
+- **eBPF, kernel 7.0:** null-check the nullable `file` argument of `lsm/mmap_file` before `BPF_CORE_READ`.
+
+### Changed
+
+- Rebuilt over `serde_json` 1.0.157 after the dependency security refresh merged as PR #45, and bumped the package, both lockfiles and the configuration banner to `0.1.0-rc.1`.
+- Requalified one portable artifact (`d2dde3fd…`, object `253dc6f1…`, 1,534,688 bytes, FNV-1a `2ee7d3726011fb4f`) on five kernels: Debian 12 `6.1.0-57`, Rocky Linux 9.9 `5.14.0-741` (2 `io_uring` SKIPs), Ubuntu 22.04 `5.15.0-208`, Debian 13 `6.12.118`, Ubuntu 26.04 `7.0.0-15-generic`. Status remains release candidate; no soak was run.
 
 ### Added
 

@@ -45,12 +45,14 @@ def lock_version() -> str:
 def main() -> int:
     version = cargo_version()
     errors: list[str] = []
-    match = re.fullmatch(r"0\.1\.0-beta\.(\d+)", version)
+    match = re.fullmatch(r"0\.1\.0-(beta|rc)\.(\d+)", version)
     if not match:
-        errors.append(f"Expected current 0.1.0-beta.N version, got {version}")
-        beta_number = "unknown"
+        errors.append(f"Expected current 0.1.0-beta.N or 0.1.0-rc.N version, got {version}")
+        channel, number = "unknown", "0"
     else:
-        beta_number = match.group(1)
+        channel, number = match.groups()
+    candidate = f"{channel}{number}"
+    label = f"Beta {number}" if channel == "beta" else f"Release Candidate {number}"
 
     locked = lock_version()
     if locked != version:
@@ -61,8 +63,8 @@ def main() -> int:
         sbom = json.loads(read_text(sbom_path))
         if sbom.get("name") != f"WARDEN-v{version}-source-candidate":
             errors.append(f"{sbom_path}: document name does not match v{version}")
-        if f"/beta{beta_number}-candidate-" not in sbom.get("documentNamespace", ""):
-            errors.append(f"{sbom_path}: namespace does not identify Beta {beta_number}")
+        if f"/{candidate}-candidate-" not in sbom.get("documentNamespace", ""):
+            errors.append(f"{sbom_path}: namespace does not identify {label}")
         package_versions = [
             p.get("versionInfo") for p in sbom.get("packages", [])
             if p.get("SPDXID") == "SPDXRef-warden"
@@ -104,7 +106,7 @@ def main() -> int:
     if re.search(r"EXPERIMENTAL ALPHA|Release stage:\*\* Experimental Alpha|\[Alpha release notes\]", readme, re.IGNORECASE):
         errors.append("README.md contains stale Alpha-era release wording")
     if "48 programs" not in readme:
-        errors.append("README.md must identify the 48-program embedded eBPF inventory")
+        errors.append("README.md must identify the 51-program embedded eBPF inventory")
 
     technical = read_text("README_TECHNICAL_REFERENCE.md")
     if re.search(r"PUBLIC ALPHA|EXPERIMENTAL_ALPHA|Thirty-six programs|36 programs|Alpha release notes", technical, re.IGNORECASE):
@@ -116,16 +118,17 @@ def main() -> int:
 
     capability_test = read_text("tests/capability_matrix.rs")
     if "forty-eight" not in capability_test or "twenty-eight observational" not in capability_test:
-        errors.append("tests/capability_matrix.rs inventory comments must match the 48-program object")
+        errors.append("tests/capability_matrix.rs inventory comments must match the 51-program object")
     embedded_test = read_text("tests/embedded_object_is_the_shipped_object.rs")
-    if "obj.programs.len()" not in embedded_test or "        48," not in embedded_test:
-        errors.append("embedded-object test must assert the shipped 48-program count")
+    if "obj.programs.len()" not in embedded_test or "        51," not in embedded_test:
+        errors.append("embedded-object test must assert the shipped 51-program count")
 
     release_notes = read_text("docs/release/WARDEN_ALPHA_RELEASE_NOTES.md")
-    if f"v{version}" not in release_notes or "Public Beta 2 Release Notes" not in release_notes:
-        errors.append("legacy release-notes path must clearly describe the current Beta 2 candidate")
+    notes_heading = f"Public {label} Release Notes"
+    if f"v{version}" not in release_notes or notes_heading not in release_notes:
+        errors.append(f"legacy release-notes path must clearly describe the current {label} candidate")
     if "28 observational sensors" not in release_notes or "48 CO-RE eBPF programs" not in release_notes:
-        errors.append("Beta 2 release notes must match the tested 48-program inventory")
+        errors.append(f"{label} release notes must match the tested 51-program inventory")
 
     # Bind the public evidence boundary to the exact object shipped by this tree.
     stamp_fields = read_text("bpf/.built-from").split()
@@ -138,14 +141,14 @@ def main() -> int:
         errors.append("README_TECHNICAL_REFERENCE.md does not identify the current BPF object SHA-256")
     limitations = read_text("docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md")
     if object_sha and object_sha not in limitations:
-        errors.append("authoritative Beta 2 limitations must identify the current BPF object")
-    if not re.search(r"`NOT_RUN` on current Beta 2 object", limitations):
-        errors.append("authoritative Beta 2 limitations must keep current-object privileged qualification explicit")
-    if "must not be carried forward as qualification of the current Beta 2 object" not in read_text("docs/release/WARDEN_FINAL_PRODUCTION_QUALIFICATION.md"):
-        errors.append("FINAL-02 qualification record must distinguish historical VM evidence from Beta 2")
+        errors.append(f"authoritative {label} limitations must identify the current BPF object")
+    if not re.search(rf"`NOT_RUN` on current {re.escape(label)} object", limitations):
+        errors.append(f"authoritative {label} limitations must keep current-object privileged qualification explicit")
+    if f"must not be carried forward as qualification of the current {label} object" not in read_text("docs/release/WARDEN_FINAL_PRODUCTION_QUALIFICATION.md"):
+        errors.append(f"FINAL-02 qualification record must distinguish historical VM evidence from {label}")
     runbook = read_text("docs/release/WARDEN_PUBLIC_LIVE_RUNBOOK.md")
-    if "Public Beta 2" not in runbook or not re.search(r"current\s+object", runbook):
-        errors.append("public live runbook must state the Beta 2/current-object qualification boundary")
+    if f"Public {label}" not in runbook or not re.search(r"current\s+object", runbook):
+        errors.append(f"public live runbook must state the {label}/current-object qualification boundary")
     security = read_text("SECURITY.md")
     if "docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md" not in security:
         errors.append("SECURITY.md must point to the current authoritative limitations")

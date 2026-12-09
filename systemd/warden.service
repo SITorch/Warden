@@ -148,6 +148,9 @@ SystemCallErrorNumber=EPERM
 # Warden only talks to: the bridge/heartbeat over TCP, and journald over its
 # unix socket. No packet sockets (it must not open raw sockets on the host it
 # is watching), no netlink, no AF_VSOCK.
+# Note (WZ-13): If enabling `[xdp]` on kernels/drivers that require netlink
+# XDP attachment (legacy netlink path), add a systemd drop-in extending this
+# directive with `AF_NETLINK` (e.g. `RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK`).
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 
 # ProcSubset=pid is deliberately NOT set: it hides non-pid /proc entries, and

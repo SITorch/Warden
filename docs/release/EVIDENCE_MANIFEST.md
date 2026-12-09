@@ -1,80 +1,98 @@
-# Warden Build & Integrity Evidence Manifest
+# Warden Build & Integrity Evidence Manifest (v18)
 
-- **Generated (UTC)**: `2026-12-02T17:09:19Z`
-- **Rust modules (`src/*.rs`)**: `49`
+- **Generated (UTC)**: `2026-12-09T12:15:52Z`
+- **Source Revision**: `76d227f90b331f5ec3458052b25b0c03eb3e2e70`
+- **Rust modules (`src/*.rs`)**: `59`
+- **Qualification Notice**: The current artifact (`d2dde3fd…`) was requalified on 2026-12-09 on five kernels (Debian 12 6.1, Debian 13 6.12, Rocky Linux 9.9 5.14 with two `io_uring` SKIPs, Ubuntu 22.04 5.15, Ubuntu 26.04 7.0) with one portable artifact; see `docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md`. Historical FINAL-02 VM results apply only to the earlier FINAL-02 object and are not carried forward.
 
-## Core Build & eBPF Artifacts
+## Core Build, Deployment, SBOM & eBPF Artifacts
 
 | File | Size (bytes) | SHA-256 |
 | :--- | ---: | :--- |
-| `Cargo.toml` | 1408 | `01edf193e1b852ebedaabe833ddd4c2f6b326c52b623e03970c45d916ffa785c` |
-| `Cargo.lock` | 16682 | `509d60d0d324a152ea174ed68da2bf79dca2dd8716266bc46d8d692946f51a8f` |
-| `Makefile` | 9408 | `436f05b755558904f81643adbb5d9e2aefc65afe53e1e189d01b0eea3108481f` |
-| `bpf/warden.h` | 45515 | `94878ed80444fc2e81b103513055c0a94f0483ec61e57e91150653cb834dc1ad` |
-| `bpf/warden.bpf.c` | 104881 | `f1519c49690c23a50adb5f005787728bee0cf5a738d9c1e7b0c6ddc6c92db4b3` |
-| `bpf/warden.bpf.o` | 1272024 | `43940bc967b6f621d8746faf526ce02c385e07cfefc6c605ad161bbc68f300ba` |
-| `bpf/.built-from` | 130 | `c65bb2efb919e8a62cb4a4b60ae8efba0725b42a35fc19e9a75cee40c8218d1c` |
+| `Cargo.toml` | 1554 | `9a051dae930f75cfa74f5e682d468ea5847b804da0c90a6cb0b66316aa2f924e` |
+| `Cargo.lock` | 16687 | `9de497d26013fd2a279db31f1bc999626b034552cc1255561ae7bd7321ff3972` |
+| `Makefile` | 10049 | `56924d54474c1f6128c02e57daf9e4b7119e1ceafd13276ccd226cfa5b95115a` |
+| `systemd/warden.service` | 10815 | `f963730217e11aa1bf96b8c61f5e6eeda3f939879e02833cd09443c2ec4e0fe6` |
+| `systemd/warden-xdp.conf.example` | 445 | `d06c2ab41a91b43b03f51e100d81026af9089b1399bc8a6e96c953d88f03fbd8` |
+| `systemd/warden-observe-minimal.conf.example` | 755 | `7b2bf71b94edc307e7f7d2b695173c0875db53eb303f46d85618c06e7cccbb30` |
+| `bpf/warden.h` | 54702 | `36e8b4c23e97768579b5d05fb5819bdacdd25d117b6224e6efc6e99dc22a7c6b` |
+| `bpf/warden.bpf.c` | 146136 | `e8ee8ecdb3711752f9b9a6f4ee41c7dd5fe35fd6c167abd3a5844f34706e0889` |
+| `bpf/warden.bpf.o` | 1534688 | `253dc6f1e2e0bc7e96454a0ca299352737d3566e2a6117a68a666aff2b06f8a5` |
+| `bpf/.built-from` | 130 | `baf36a21243a163b763b7cb325b9e8a19cb4e02fc55a6efc67f26eaedebbf12a` |
+| `docs/release/warden_beta2.spdx.json` | 68588 | `7e5c953ab0eeca058412d593634449b5c6792e8260c8e051cf8eee9c76326087` |
+| `target/release/warden` | 7715776 | `d2dde3fd418b4f4fe220f2904215034b8151ce496f9056575c4893caa1c83865` |
 
 ## Userspace Source Modules (`src/*.rs`)
 
 | File | Size (bytes) | SHA-256 |
 | :--- | ---: | :--- |
-| `src/anomaly.rs` | 10380 | `e97d4adf52b4b10b2ee8dfc16cf96034b9d285c8f42c52a0c1f8ca216bb06371` |
+| `src/anomaly.rs` | 11359 | `a1a3c6c74298e0dfd13784e6bd3125cae002cb059d4bdd1f2d1e53cb77fdcf25` |
 | `src/arb.rs` | 12815 | `589b6f039051368860f71ad868c5b1875f191ecd46e8c810d45efdb378c316c8` |
-| `src/audit_chain.rs` | 7225 | `e7765fc083f85d1cd8f242765c39bfdd3845c74b21b57b03c04295d8062fb153` |
-| `src/binary_provenance.rs` | 75419 | `242f438cb4537aa869dbcbb69e1996a64a8d3e70b24d5a7b39accb1874c2d17e` |
-| `src/bridge.rs` | 99653 | `f57b7158feb600bd8338dd181f670ad640c762c5b880205c252c8118d1757e32` |
-| `src/btf_compat.rs` | 30939 | `23367501ae18f685477f9c75b7219231129fb54a433b82c4f6074390098152e8` |
-| `src/c2.rs` | 53291 | `3845b664f21c8586773a7aea1361f16a7855c914b17e603afb607783b5b56a37` |
-| `src/cloud_ai_defense.rs` | 10907 | `942fd1ba2fc52316c53c6178dac18aa8925a06f6b4d38c7020f0c543cae5c872` |
-| `src/config.rs` | 242729 | `3c0ec5ea3a30d0a9a98e889a84e44357f3974646ff8f4222e3b72b425ade54cd` |
-| `src/config_engine.rs` | 72394 | `83f6aec4a9b970680afb897437497a511877ac4095b936b6c122e2fe3e77fa12` |
-| `src/deliver.rs` | 183010 | `b0546e8f6fded5f9a2281c3468e96a6257cb27f3258512bafd98bdca97cff3f5` |
-| `src/detect.rs` | 438679 | `a1fd4f2faa6c9d0e773dfc08713e1cbf5d03b78d22733eb381a14549a7415c32` |
-| `src/doctor.rs` | 52087 | `224466fabc5f21ec2d6132b2f880aa888c68ce7a55a3c9d89b2793e321aeca4a` |
-| `src/dpi_meta.rs` | 52193 | `83a701142003178667213271a22a225e6e23a6c0cab44dbc64f05dd19033cc73` |
-| `src/egress.rs` | 66305 | `1b20181f8cf8eb22d139a3a2a06e8eaaf6a4302332b60f4e19a1cc03abf5c55e` |
-| `src/enterprise_guard.rs` | 14349 | `c7d85c7870ef99ee903866c5e7747805648b3ce264e62b752ccfd1e471586f95` |
-| `src/events.rs` | 139007 | `fbd2ad2e56a4b1c733f388d743c8d738b611f7c7143e5a1bf7efe931fbfdd30e` |
-| `src/explain.rs` | 110602 | `8bed680262d6741be650ddd60a63c7c9e9f1f19e0160f12427b04a914ef815c2` |
-| `src/fleet_context.rs` | 9855 | `34b14a2bc1c82cd879e3fa1305461715a355346b451c8b8a8cd20c4a73d393c6` |
-| `src/guard.rs` | 15458 | `5049393d084db28eb7bdf32bea2eaab33750fbad043807e7a7a8ee508b53d5e9` |
-| `src/health.rs` | 121021 | `dfaea0de60d45d4c67a70ccfaf6935528c28f7acdfacf1a8cd5c581bb42f78a2` |
-| `src/heartbeat.rs` | 36828 | `f046713795d1ff080513c7fec6fd2fd9a2f41e3a25c2f58e91e799628aacafe0` |
-| `src/hmac.rs` | 13132 | `f19eef239372206774a4d68344c62c354d86c2510f6b53c352877b3b6a4b7d73` |
-| `src/incident.rs` | 11779 | `3953cdd5790777eadb535f68034472025d37ad95e2dab4f40fda03c1b6045410` |
-| `src/ioc_engine.rs` | 19422 | `c885457660c55ff71335b65ab526b0f899be3dfbf78c8e6f4a95db9cf8289034` |
-| `src/kernel_integrity.rs` | 32078 | `a86b593949c354e2921ebe3dd7b11926789f79e927a52ef912ec7dc281413f87` |
-| `src/lineage.rs` | 10091 | `92b5e0a9bdcbb7cb64a28ea418a3369c150d4f3e6b397d848e79013515d606be` |
-| `src/loader.rs` | 149548 | `ff417b352a1bb14f2a52b25ef75b9fda72bba17fbe8c3dbac7592e5231cbdb0b` |
-| `src/main.rs` | 184686 | `a71815ad542dc59b78e27ac77f83eccaf5994a06be63217fcc22661f9275fb69` |
-| `src/net_defense.rs` | 15569 | `644690ec6db4f240df62bd3f071ccc5894fd8b03ac95d725e141143c50f5b859` |
-| `src/net_snap.rs` | 96938 | `fd09c4e0505f20eadccbd6484f130959d6c001c4d49ba512fd015e25a9e679a2` |
-| `src/net_vol.rs` | 45977 | `a800297b82c045f27bb5ca008d216c8ac3344e18a1abb6aefadda26f38972eea` |
+| `src/audit_chain.rs` | 13685 | `7832a521f4c96ecd698f4fd33fa26746b4f71419f1fbf2456864ff26f9d8ba83` |
+| `src/binary_provenance.rs` | 78399 | `51cfe7923c1457720e9ec40835e3cff43808257bfa2357942da904042dae7066` |
+| `src/blind_spots.rs` | 76361 | `761de97bd02d59ad3f4cd5ac26246e5411fbc99a4c57233b951e9b22b9e90373` |
+| `src/bridge.rs` | 104197 | `ab7bb9b496de55c30c3dce22a4f82b8b79a3978d9e0f19e518b1b04b40c9b476` |
+| `src/btf_compat.rs` | 41716 | `c26098ca6cffd0ff1770680c39db099e27a8449a58a04564b287dbd180c5df33` |
+| `src/c2.rs` | 53798 | `c4c484de927cf8e10649ae0441652796907bcea8858387a39209742f062d7715` |
+| `src/cloud_ai_defense.rs` | 20054 | `ececa626eeac465bb41fda6cbf974b89af8c1761f83ddc6bd9c6e78dda00481a` |
+| `src/cloud_sync.rs` | 145638 | `3f80989c17e6b3e61f3f26c6ec0cb03af372158654e5763ef0878e2225fc7c7b` |
+| `src/config.rs` | 269189 | `f9a2b3a6b4cc7a464dbfb64148e951c8f5da287fe374a5a2794c23de03128abb` |
+| `src/config_engine.rs` | 74572 | `cb778f0e637ddc29dfaaff95ed6343005115ebfb80bf67a12c3a2d9720a7ab2b` |
+| `src/coverage_upgrade.rs` | 33879 | `005970137ec192cdabe32238a60070c75040a25a7aef3dbd9c5f28e77afb6e50` |
+| `src/deliver.rs` | 184090 | `3845f1c20ab4693a0db61126c84c44d7cb6f0e925de66ec278f58a15395e85e4` |
+| `src/detect.rs` | 500483 | `c1b8998b88f7470cd4688a732d323f0e5c351410d7383c1edf259367b445fcf9` |
+| `src/doctor.rs` | 54619 | `5519e04f236c643aa0c3b4e6a3db66b2f863d32f7a78d84bfa52dc7864a0ad96` |
+| `src/dpi_meta.rs` | 55831 | `c28d045830eb24f834f5cdaf7c7f6f11fd2834c2ec0b6eb0aa1b7ce507baf50a` |
+| `src/egress.rs` | 88818 | `90c47d3d7e56e8fa55397521cd2de5cac451805b26aa917aaf770ca1a8ee4169` |
+| `src/enterprise_guard.rs` | 16528 | `4de2ec447a96d31bbcc1ff3734678a14e57965048de2fcf884760c18fef13a48` |
+| `src/events.rs` | 140158 | `75bba70a014c09b2c5bc6ee10897567beefc604750a7c2f7957f79a7d1479e4e` |
+| `src/explain.rs` | 110889 | `ea64630f3f88d993188f1a1c3ab7c06fbcc71aa76c2bc57f2121ceebff13d63d` |
+| `src/fleet_context.rs` | 10082 | `7cf952b4cc2d33e00ae28903da35df9f87c7d256972ce63e9c3f955ec055a1bf` |
+| `src/guard.rs` | 25529 | `20f83f6447548c2b7601e7bf58cf17d12cc6d24ec5ec2f54dfcaef14d44ebcea` |
+| `src/health.rs` | 123735 | `e4bc66c93c7e661480bf8312564780eb4ed48053bc43dc625241b015708e4468` |
+| `src/heartbeat.rs` | 39006 | `c52313918e4df6de6a925427bb5c2b1ff1159dd1b2750066fff8ebbc9689ec5c` |
+| `src/hmac.rs` | 13201 | `574605f442ff9f1cfba6062a77768b748b8e0016806136d3872bb9187cb0baa6` |
+| `src/incident.rs` | 13718 | `127864d2158fb1f2f7218b151a359f116e7cab6fab3caf0dca2720fd3213d7c7` |
+| `src/ioc_engine.rs` | 22254 | `b3cbbe2082479181f77ad36a8d8766de937928fec66adf3200efe6be50e7fe38` |
+| `src/kernel_integrity.rs` | 47377 | `b2f9e5c797a5f6d964c7fecde35adc49f8e7ea72d5acda541cf7107a9b48516c` |
+| `src/lib.rs` | 1610 | `8655fefc2b3bfd3fb7dff3811b5ff5a83f917785c29a074d4e25f67a9c2e8038` |
+| `src/lineage.rs` | 10227 | `c6ecae7d16bd510466d6d44214ab8b42642c5314a14c4d8d82a594d72c0336b0` |
+| `src/loader.rs` | 178979 | `937347ffbf3b92d717a3059ee449c3f6b98c9a3efa10a0947b8dc5170497e82f` |
+| `src/main.rs` | 236271 | `8db5b5f23618d6b5c19b51e2278c3073bed9e2201171780b52b804ce65376bd9` |
+| `src/net_defense.rs` | 16764 | `80f3265ea0a69e290a09da24a2d827df025c4a698d72ea440305c237835c1628` |
+| `src/net_sketch.rs` | 8994 | `976a6effe90bbe71277991ac8156ce4928db73c7bd63fc0e682d23d36e8cd79e` |
+| `src/net_snap.rs` | 97042 | `eb5f7a7bddd6b61ad9d84dbc3a22f474e396119f3bed2c0620a4e9794f3ba846` |
+| `src/net_vol.rs` | 46047 | `4dab2d8ba13d958b7f86c89d02637b3c8ecb885a6308517b3728e545fa8088bc` |
 | `src/network_intel.rs` | 58931 | `b923c118fa750206d84d1f20f618865cd1c24e7c6dc45018006786896f2cc908` |
 | `src/persistence.rs` | 57844 | `04c7d08a4e045b0f61695751c7c803cb008107d049b5491ca218b1faa65a07bf` |
-| `src/policy.rs` | 13900 | `d0bd0b1d4cefef015ed8686804c9fdd26554831b97fd2ed1a312f3badab38b0a` |
-| `src/process_identity.rs` | 30105 | `07a3f221ffe62e000215df0442de10930ba21e9d0aa2254db1f8f81e03f4d5a1` |
-| `src/procscan.rs` | 67747 | `b4151a06eb00f1c7d28272c29edd5d4dc6afb5b02e92c0401d76f2e040993567` |
-| `src/quarantine.rs` | 16051 | `4f009eae14ae40edc6631bf6531c47edf8e2ceda7b98037d2eb9dfd4a348edca` |
-| `src/ransomware_defense.rs` | 27697 | `4b0b3eda03fbcc24d74ca6edeac433938d4c6c493d24cf9af041c0d7231acd02` |
+| `src/policy.rs` | 14845 | `a621122f54e645d7127e4ccee72e4f7b07fc00299ddbe201fcc4f9cea6de0605` |
+| `src/process_identity.rs` | 30241 | `a26824d258e01ef51e7c58dd3a99ae9b0f7baf2baa93118e8ae8fe8d42d42f91` |
+| `src/procscan.rs` | 68455 | `608590ab91949137a0192294edf07dc7b2bec7a077ff8ef6c3cb7c6f56c1aa0f` |
+| `src/quarantine.rs` | 26684 | `87d68106b4db39ff8a41024150627f815306b906075e70ea1da90c3547e72129` |
+| `src/ransomware_defense.rs` | 27822 | `037c181216e2c3a98deb76d1520a852302a7899c173a9ce11d4a83ff559620a3` |
 | `src/resources.rs` | 16087 | `8cca29952feb48a1fd2527c653fcde835033cceb3413cc72ba5f25c3e38dc95e` |
-| `src/respond.rs` | 64047 | `adf58a59cc4923583cf28f2b1ddae1866dd0d1e8a7fb3c285d9845c7b9faf089` |
-| `src/rootkit_defense.rs` | 10862 | `61f6083e4ef229db195fdbf8367e3478917edccf875b83f1a64eec47dcc2c2e7` |
-| `src/rule_engine.rs` | 13525 | `2ba2d2540ab5fe003272b882e4f809354fefec41e7b94c34a483ee997979fbac` |
-| `src/safe_log.rs` | 13251 | `21ff97f8d8da45a66456c5d26aa41bafa65c17c214d58789bffa2a430a2ee63a` |
-| `src/secure_fs.rs` | 57158 | `11a5b976faa4dd87839f0a51e2a75027c637427ccbdbabe4aa48d0833a9f9bc9` |
-| `src/siem_export.rs` | 13376 | `cd4b76347fdbb76a4e79a0f5e6425cc5e05fb5998ad4f378d72eaa0f45c5943f` |
-| `src/telemetry.rs` | 53963 | `a4ccacbc6e585fa13eb02225d928bf2c67a92ac819d613502939a4ba85810ddf` |
-| `src/threat_intel.rs` | 32222 | `4b760602c196fb45b0fd65249247f2828d96dc2a5e0687b105bf247efd63d028` |
-| `src/tls.rs` | 39332 | `fa8c7fc7fb87a114fa972dedc76a82daa96e82877bb39bf8c95b0746e3f74989` |
+| `src/respond.rs` | 65961 | `45d9feed10935609e3101b418793cfaf6f8f6d60d61d5244883852500121aaf3` |
+| `src/rootkit_defense.rs` | 12635 | `03fb766c95114e6446ec34e021b7ce56bf523bcc02bf138730c3870803984a28` |
+| `src/rule_engine.rs` | 15377 | `5fcedd01d7b957e7a15fc20bf20e0738be995ce942301cd704f3a85af794b652` |
+| `src/safe_log.rs` | 14665 | `f00aa35f9399df2f49531bf651b5af8b43db5823d39d31d94c437d36cab5023b` |
+| `src/secure_fs.rs` | 57496 | `e37189f10d2dfd5f4cc3a9f9631139c41d753856cfcd1d4091825792c123a36e` |
+| `src/siem_export.rs` | 16705 | `7dcde3e6160056d80c35ba3845142919ba18f1b03a2ac4a0b56867cc0ff4e7bb` |
+| `src/socket_coverage.rs` | 34296 | `b523955283486be51cfb5b9da326bbf475745b2e2b03077c2edf65493369f6b2` |
+| `src/stage3_hardening.rs` | 34735 | `9136cf591068138ac44537b284b09ef0d7f1fe20aee234c84c91d775d816cad8` |
+| `src/taint.rs` | 17853 | `844d29b8c0cc2e791178bbcf0fc63086aa2ae79c3f1cf32702103d99cfd21e33` |
+| `src/telemetry.rs` | 54121 | `9218c8f122814b294a6ba9e0d914fa1649fd45c24e4415ce0a0264e691b82317` |
+| `src/threat_intel.rs` | 33721 | `88aaa68e3f2097b593e98528edd5ab377f8644a2f32e15db757e3e593cb1b745` |
+| `src/tls.rs` | 43774 | `346f27c8c6fe236529b17a3d546ff15434dba7bb6279d899afc07d729c0c5b45` |
+| `src/wire_tap.rs` | 29541 | `0b5065d854ecae410e2360133d9d044897fb49cfcc82aa2f576cc2d480d3b30b` |
+| `src/xdp.rs` | 39143 | `5d3834df12f9c4d49809d3b1aa9b0f414312bc229d3dd3d32b17d183e2ef94e3` |
 
 ## Verification Commands
 
 ```bash
 make bpf
-cargo fmt --all -- --check
-cargo clippy --offline --locked --all-targets -- -D warnings
-cargo test --offline --locked
-cargo build --release --offline --locked
+python3 scripts/sync_provenance.py --binary target/release/warden
+python3 scripts/check_doc_consistency.py
+python3 scripts/check_release_security.py --binary target/release/warden
+python3 scripts/check_version_consistency.py
+python3 scripts/check_sbom_identity.py --artifact SPDXRef-bpf-object=bpf/warden.bpf.o --artifact SPDXRef-warden=target/release/warden
 ```
