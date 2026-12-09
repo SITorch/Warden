@@ -1089,7 +1089,7 @@ impl std::fmt::Display for AtomicWriteError {
             AtomicWriteError::InvalidParentDir(m) => write!(f, "invalid parent directory: {m}"),
             AtomicWriteError::UnsafeParentPermissions { path, mode } => write!(
                 f,
-                "insecure world-writable non-sticky parent directory {} (mode={mode:#o})",
+                "insecure world-writable parent directory {} (mode={mode:#o})",
                 path.display()
             ),
             AtomicWriteError::PreRename(e) => write!(f, "pre-rename atomic write failed: {e}"),
@@ -1184,7 +1184,9 @@ pub fn quarantine_corrupted_state(path: &Path) -> Option<PathBuf> {
 ///
 /// Steps:
 /// 1. Opens parent directory with `O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC`.
-/// 2. Verifies parent directory is not world-writable without sticky bit (`0o002` without `0o1000`).
+/// 2. Verifies parent directory is not world-writable (`0o002`); the sticky bit
+///    does not exempt a parent directory, and group write alone is accepted
+///    when the directory is owned by this process.
 /// 3. Creates unique sibling temp file (`O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC`, mode `0600`).
 /// 4. Writes all bytes and calls `file.sync_all()` (`fsync`).
 /// 5. Atomically renames temp file into `target`.
@@ -1228,9 +1230,19 @@ pub fn atomic_write_0600_nofollow_strict(
                 || msg.contains("group-writable")
                 || msg.contains("world-writable")
             {
+                let parent = target.parent().unwrap_or(target).to_path_buf();
+                #[cfg(unix)]
+                let actual_mode = {
+                    use std::os::unix::fs::MetadataExt;
+                    std::fs::symlink_metadata(&parent)
+                        .map(|m| m.mode() & 0o7777)
+                        .unwrap_or(0o777)
+                };
+                #[cfg(not(unix))]
+                let actual_mode = 0o777;
                 Err(AtomicWriteError::UnsafeParentPermissions {
-                    path: target.parent().unwrap_or(target).to_path_buf(),
-                    mode: 0o777,
+                    path: parent,
+                    mode: actual_mode,
                 })
             } else {
                 Err(AtomicWriteError::PreRename(std::io::Error::other(msg)))
@@ -1990,15 +2002,39 @@ mod tests {
             Err(StateLoadError::SymlinkOrNonRegular)
         );
 
-        // P0 #4: Unsticky world-writable parent dir refused
+        // P0 #4: World-writable parent dir refused; the message must name the
+        // real parent mode and must not imply that a sticky bit would exempt it.
         let ww_dir = dir.join("world_writable");
         std::fs::create_dir_all(&ww_dir).unwrap();
         std::fs::set_permissions(&ww_dir, std::fs::Permissions::from_mode(0o777)).unwrap();
         let ww_res = atomic_write_0600_nofollow_strict(&ww_dir.join("state.json"), b"{}");
+        let ww_err = ww_res.expect_err("world-writable parent must be refused");
         assert!(matches!(
-            ww_res,
-            Err(AtomicWriteError::UnsafeParentPermissions { .. })
+            &ww_err,
+            AtomicWriteError::UnsafeParentPermissions { .. }
         ));
+        let ww_msg = ww_err.to_string();
+        assert!(
+            ww_msg.contains("0o777"),
+            "message must carry the observed parent mode: {ww_msg}"
+        );
+        assert!(
+            ww_msg.contains(&ww_dir.display().to_string()),
+            "message must carry the parent path: {ww_msg}"
+        );
+        assert!(
+            !ww_msg.contains("non-sticky"),
+            "sticky bit does not exempt a parent; message must not imply it: {ww_msg}"
+        );
+
+        // Group write alone is not a refusal: common umask-0002 layouts are
+        // owned by the agent. The message above must not claim group write is
+        // rejected along with world write.
+        let gw_dir = dir.join("group_writable");
+        std::fs::create_dir_all(&gw_dir).unwrap();
+        std::fs::set_permissions(&gw_dir, std::fs::Permissions::from_mode(0o775)).unwrap();
+        atomic_write_0600_nofollow_strict(&gw_dir.join("state.json"), b"{}")
+            .expect("group-writable parent owned by this process is accepted");
 
         // P0 #3: Transactional rollback on write failure (read-only dir) keeps memory == disk
         let ro_dir = dir.join("ro_dir");
