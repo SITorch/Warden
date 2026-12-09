@@ -1,4 +1,4 @@
-# WARDEN Public Beta 2 — sanitized live-validation runbook
+# WARDEN Public Release Candidate 1 — sanitized live-validation runbook
 
 This runbook is the public-facing replacement for excluded raw validation logs
 (`scripts/LIVE_VALIDATION.md`) and superseded operator guides. It describes how
@@ -6,13 +6,14 @@ to reproduce only the read-only checks and the narrowly scoped, disposable-VM
 checks whose sanitized results are summarized in the PRQ reports below. It does
 not contain a raw host log, credential, hostname, account, PID, or private IP.
 
-> **Status boundary:** WARDEN `v0.1.0-beta.2` is experimental and not a
+> **Status boundary:** WARDEN `v0.1.0-rc.1` is experimental and not a
 > production-qualified EDR/XDR replacement. Historical FINAL-02 VM results refer
 > to an earlier BPF object. The current object (`253dc6f1…`) was run through the
-> five-kernel harness on 2026-12-07 (see `PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md`);
-> repeat the full armed matrix against the exact current object before claiming
-> live host-wide enforcement. A skipped or unavailable check is reported
-> as `SKIP`, `BLOCKED`, or `NOT_RUN`; it is never a `PASS`.
+> five-kernel harness with one portable artifact on 2026-12-09 (see
+> `PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md`); repeat the full armed matrix against
+> the exact current object before claiming live host-wide enforcement. A skipped
+> or unavailable check is reported as `SKIP`, `BLOCKED`, or `NOT_RUN`; it is
+> never a `PASS`.
 
 ## 15. Preflight and kernel compatibility
 

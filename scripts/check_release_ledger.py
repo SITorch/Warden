@@ -126,8 +126,12 @@ def main() -> int:
         check_hash(obj, "object", build_version, errors)
         build_entries.append((build_version, date, artifact, obj, status))
 
-    if version not in release_by_version:
-        errors.append(f"Cargo.toml version {version} has no Published releases row")
+    build_versions = {entry[0] for entry in build_entries}
+    if version not in release_by_version and version not in build_versions:
+        errors.append(
+            f"Cargo.toml version {version} has no ledger row "
+            "(Published releases or Qualification builds)"
+        )
 
     if not PRQ05.is_file():
         errors.append(f"{PRQ05.relative_to(ROOT)} is missing")

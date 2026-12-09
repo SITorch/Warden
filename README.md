@@ -4,12 +4,12 @@
 
 WARDEN is an open-source Linux host security agent built with **Rust and CO-RE eBPF** (48 embedded kernel programs). It collects host-level telemetry and analyzes activity across process execution, privileges, persistence, file integrity, taint lineage, and network behavior.
 
-> **EXPERIMENTAL BETA 2 — NOT PRODUCTION QUALIFIED**
+> **EXPERIMENTAL RELEASE CANDIDATE 1 — NOT PRODUCTION QUALIFIED**
 >
-> Current public source candidate: `v0.1.0-beta.2`. WARDEN is an observe-first
+> Current public source candidate: `v0.1.0-rc.1`. WARDEN is an observe-first
 > Linux host security agent; kernel compatibility and enforcement qualification
 > remain limited. It is not a production-ready EDR/XDR replacement. Review the
-> [Beta 2 release notes](docs/release/WARDEN_ALPHA_RELEASE_NOTES.md) and
+> [Release Candidate 1 release notes](docs/release/WARDEN_ALPHA_RELEASE_NOTES.md) and
 > [authoritative known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md)
 > before evaluating it. The legacy release-notes filename is retained for
 > historical link compatibility.
@@ -120,7 +120,7 @@ in this source tree. The Agent contains an optional WARDEN Cloud control-plane
 client for signed policy/IoC synchronization and a narrowly allowlisted set of
 defensive commands, as well as a separate SENTINEL-compatible
 event-delivery interface; both use the configured bridge transport. **Neither live WARDEN Cloud nor SENTINEL delivery is
-production-qualified in this Beta 2 candidate.** Keep external integrations
+production-qualified in this Release Candidate 1 candidate.** Keep external integrations
 disabled unless you are conducting an explicitly authorized, isolated
 integration test. Cloud deployment and availability will be communicated
 separately.
@@ -129,7 +129,7 @@ separately.
 
 WARDEN is intended for Linux environments. Before building or running it, review the platform requirements and operational boundaries in the documentation.
 
-1. Read the [Beta 2 release notes](docs/release/WARDEN_ALPHA_RELEASE_NOTES.md).
+1. Read the [Release Candidate 1 release notes](docs/release/WARDEN_ALPHA_RELEASE_NOTES.md).
 2. Review the [known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md).
 3. Follow the build and run instructions in the [technical reference](README_TECHNICAL_REFERENCE.md).
 4. Use an isolated, disposable lab environment for evaluation. Do not enable response or enforcement on a production host.
@@ -151,13 +151,13 @@ Start with **[CONTRIBUTING.md](CONTRIBUTING.md)**. For focused technical feedbac
 
 If you are evaluating WARDEN for research, testing, or a potential future integration, open a GitHub Discussion or Issue with your use case and technical requirements.
 
-The public WARDEN repository contains the GPL-2.0-only Agent; it does not contain the proprietary WARDEN Cloud service. Cloud availability, deployment status, commercial terms, and support commitments are separate from this repository and must not be inferred from the Agent source. The Beta 2 Agent remains experimental and is not production-qualified.
+The public WARDEN repository contains the GPL-2.0-only Agent; it does not contain the proprietary WARDEN Cloud service. Cloud availability, deployment status, commercial terms, and support commitments are separate from this repository and must not be inferred from the Agent source. The Release Candidate 1 Agent remains experimental and is not production-qualified.
 
 See [SUPPORT.md](SUPPORT.md) for the current support boundaries.
 
 ## Project status and security
 
-- **Release stage:** Experimental Beta 2 (`v0.1.0-beta.2`)
+- **Release stage:** Experimental Release Candidate 1 (`v0.1.0-rc.1`)
 - **Production qualification:** Not achieved
 - **Kernel/live validation:** Limited; consult the current evidence and limitations
 - **License:** GPL-2.0-only

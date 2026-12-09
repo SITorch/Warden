@@ -7,6 +7,15 @@ and the project follows Semantic Versioning.
 
 ## [Unreleased]
 
+_No unreleased changes._
+
+## [0.1.0-rc.1] — 2026-12-09
+
+Release Candidate 1 (`v0.1.0-rc.1`) is a source candidate rebuilt over
+`serde_json` 1.0.157. One portable artifact was requalified on five kernels.
+This is release-candidate evidence only: no soak was run, and production
+remains `NOT QUALIFIED`.
+
 ### Fixed
 
 - **D1 (agent):** a signed node revocation is now persisted even when a rotation envelope is co-served; a rotation failure after a verified revocation is non-fatal. A revoked identity stops re-pinning a key and stops polling `fleet-security`, so it no longer floods `no_trusted_verification_key_available` every interval.
@@ -19,7 +28,8 @@ and the project follows Semantic Versioning.
 
 ### Changed
 
-- Requalified one portable artifact (`1e19c81b…`, object `253dc6f1…`, 1,534,688 bytes, FNV-1a `2ee7d3726011fb4f`) on five kernels: Debian 12 `6.1.0-57`, Rocky Linux 9.9 `5.14.0-741` (2 `io_uring` SKIPs), Ubuntu 22.04 `5.15.0-208`, Debian 13 `6.12.118`, Ubuntu 26.04 `7.0.0-15-generic`. Status remains release candidate; no soak was run.
+- Rebuilt over `serde_json` 1.0.157 after the dependency security refresh merged as PR #45, and bumped the package, both lockfiles and the configuration banner to `0.1.0-rc.1`.
+- Requalified one portable artifact (`d2dde3fd…`, object `253dc6f1…`, 1,534,688 bytes, FNV-1a `2ee7d3726011fb4f`) on five kernels: Debian 12 `6.1.0-57`, Rocky Linux 9.9 `5.14.0-741` (2 `io_uring` SKIPs), Ubuntu 22.04 `5.15.0-208`, Debian 13 `6.12.118`, Ubuntu 26.04 `7.0.0-15-generic`. Status remains release candidate; no soak was run.
 
 ### Added
 

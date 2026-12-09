@@ -1,40 +1,66 @@
 # WARDEN-PRQ-01 — Phase 5 Kernel / Distribution Compatibility Matrix
 
-status=`QUALIFIED — 5 kernels, one artifact` (2026-12-07). One portable artifact was
+status=`QUALIFIED — 5 kernels, one artifact` (2026-12-09). One portable artifact was
 run on five kernels and passed the full qualification harness on all of them.
 This is **release-candidate** evidence, not a production stability claim: no soak
 run was executed. See §5.
 
-## 1. Final-artifact matrix (2026-12-07)
+## 1. Final-artifact matrix (2026-12-09)
 
-A single portable binary was built, its SHA-256 confirmed identical on every target
-before testing, and the same bytes were used for every row below. The embedded eBPF
-object is fixed at 1,534,688 bytes, fnv-1a `2ee7d3726011fb4f`, object SHA-256
+A single portable binary was built in Ubuntu 22.04 (glibc 2.35) with
+`rustc 1.95.0`, its SHA-256 confirmed identical on every target before testing,
+and the same bytes were used for every row below. The embedded eBPF object is
+fixed at 1,534,688 bytes, fnv-1a `2ee7d3726011fb4f`, object SHA-256
 `253dc6f1e2e0bc7e96454a0ca299352737d3566e2a6117a68a666aff2b06f8a5`.
 
 ```
-artifact  1e19c81b717cff505abdf4766f2096f3153482879603dcc3002ececd5f14e144
-version   warden 0.1.0-beta.2
+artifact  d2dde3fd418b4f4fe220f2904215034b8151ce496f9056575c4893caa1c83865
+version   warden 0.1.0-rc.1
 ```
+
+The artifact is 7,715,776 bytes and requires no symbol newer than
+`GLIBC_2.34` / `OPENSSL_3.0.0`, so the same bytes run on every row (including
+the glibc 2.34 Rocky 9.9 target). A binary built on the Ubuntu 26.04 host would
+require `GLIBC_2.39` and is not portable; that host built no artifact and only
+executed the shared one.
 
 | Kernel / distribution | PASS | FAIL | SKIP | Notes |
 |---|---|---|---|---|
 | Debian 12, `6.1.0-57-amd64` | 16 | 0 | 0 | full harness, incl. `io_uring`, LSM guard, XDP DRV + cgroup_skb |
-| Rocky Linux 9.9, `5.14.0-741.29.1.el9_9.x86_64` | 14 | 0 | 2 | `env.io_uring` + `sensor.io_uring` **SKIP**: kernel `io_uring_disabled=2`; a SKIP is never reported as PASS |
-| Ubuntu 22.04, `5.15.0-208-generic` | 16 | 0 | 0 | full harness |
 | Debian 13, `6.12.118+deb13-amd64` | 16 | 0 | 0 | full harness |
-| Ubuntu 26.04, `7.0.0-15-generic` | 16 | 0 | 0 | privileged run on the Ubuntu 26.04 host (kernel 7.0 LSM `mmap_file` hook takes a nullable `file`; null-check added in `bpf/warden.bpf.c`) |
+| Rocky Linux 9.9, `5.14.0-741.29.1.el9_9.x86_64` | 14 | 0 | 2 | `env.io_uring` + `sensor.io_uring` **SKIP**: kernel `io_uring_disabled=2`; a SKIP is never reported as PASS |
+| Ubuntu 22.04, `5.15.0-208-generic` | 16 | 0 | 0 | full harness; the build host, artifact executed as built |
+| Ubuntu 26.04, `7.0.0-15-generic` | 16 | 0 | 0 | privileged run on the Ubuntu 26.04 host (kernel 7.0 LSM `mmap_file` hook takes a nullable `file`; null-check added in `bpf/warden.bpf.c`). Host `/bin/sleep` is a renamed uutils multicoreutils multicall, so the victim launcher falls back to a copied interpreter that still exposes `comm`/`exe` as `wtest-victim` |
+
+Totals: **80 checks, 78 PASS, 0 FAIL, 2 SKIP**, every row on artifact
+`d2dde3fd…`.
 
 Harness rows per kernel: `config.check`, `config.doctor`, `load.observe`,
 `env.io_uring`, `attach.ebpf_sensors`, `attach.bpf_lsm`, `attach.io_uring`,
 `sensor.io_uring`, `sensor.exec`, `sensor.network`, `load.enforce`, `guard.deny`,
-`load.kill`, `respond.takedown`, `privileged.preopened_fd`, `privileged.xdp_cgroup`.
+`load.kill`, `respond.takedown`, `privileged.preopened_fd`,
+`privileged.xdp_cgroup`.
 
-Raw evidence (per-kernel `RESULT.txt`, `check.log`, `doctor.log`, host run logs):
-`/home/anonymous/Default Project/warden-merge-evidence-final/`
-(`deb12/`, `rocky9/`, `ubu22/`, `deb13/`, `ubu26/`, plus `ARTIFACT.txt`).
-Directory names are stable evidence IDs: `deb12` = Debian 12, `rocky9` = Rocky
-Linux 9.9, `ubu22` = Ubuntu 22.04, `deb13` = Debian 13, `ubu26` = Ubuntu 26.04.
+### Harness fix during this run
+
+The first Ubuntu 26.04 attempt failed `respond.takedown`, not because Warden
+failed to kill the offender but because the throwaway victim never started: that
+host ships `sleep` as a renamed uutils multicoreutils multicall, which exits
+`coreutils: unknown program 'wtest-victim'` when invoked under a renamed copy.
+The harness now probes the copied launcher and, when it cannot run, falls back
+to a copied Perl interpreter while keeping `comm`/`exe` = `wtest-victim`, so the
+protect identity still anchors. All five rows above were produced with that
+corrected harness. The earlier failed host attempt is not counted as a pass and
+is not part of the matrix.
+
+Raw evidence (per-kernel `RESULT.txt`, `check.log`, `doctor.log`, `kill.log`,
+`enforce.log`, `observe.log`, `artifact-sha256.txt`, plus the harness copies):
+`/home/anonymous/Default Project/warden-rc1-evidence/`
+(`deb12/`, `deb13/`, `rocky9/`, `ubu22/`, `ubu26/`, plus `harness/` and
+`host-src/`). Directory names are stable evidence IDs: `deb12` = Debian 12,
+`deb13` = Debian 13, `rocky9` = Rocky Linux 9.9, `ubu22` = Ubuntu 22.04,
+`ubu26` = Ubuntu 26.04. The eBPF object was not rebuilt for this run; it is the
+same object recorded above.
 
 ## 2. Historical matrix (pre-fix object)
 
@@ -72,6 +98,6 @@ supersedes them for the current artifact.
 ## 5. Decision
 
 Kernel compatibility is `QUALIFIED` for the five listed kernels with artifact
-`1e19c81b…`, at release-candidate (`0.1.0-beta.2`) quality. It is **not** labelled
+`d2dde3fd…`, at release-candidate (`0.1.0-rc.1`) quality. It is **not** labelled
 stable: the soak run required for a stability claim has not been executed. See
 `WARDEN_PRODUCTION_QUALIFICATION.md` for the production gate.

@@ -52,7 +52,7 @@ def main() -> None:
         f"- **Generated (UTC)**: `{now}`",
         f"- **Source Revision**: `{git_head()}`",
         f"- **Rust modules (`src/*.rs`)**: `{len(src_files)}`",
-        "- **Qualification Notice**: The current artifact was requalified on 2026-12-07 on five kernels (Debian 12 6.1, Rocky Linux 9.9 5.14 with two `io_uring` SKIPs, Ubuntu 22.04 5.15, Debian 13 6.12, Ubuntu 26.04 7.0) with one portable artifact; see `docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md`. Historical FINAL-02 VM results apply only to the earlier FINAL-02 object and are not carried forward.",
+        "- **Qualification Notice**: The current artifact (`d2dde3fd…`) was requalified on 2026-12-09 on five kernels (Debian 12 6.1, Debian 13 6.12, Rocky Linux 9.9 5.14 with two `io_uring` SKIPs, Ubuntu 22.04 5.15, Ubuntu 26.04 7.0) with one portable artifact; see `docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md`. Historical FINAL-02 VM results apply only to the earlier FINAL-02 object and are not carried forward.",
         "",
         "## Core Build, Deployment, SBOM & eBPF Artifacts",
         "",

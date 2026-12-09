@@ -1,27 +1,46 @@
-# WARDEN — Public Beta 2 Release Notes (`v0.1.0-beta.2`)
+# WARDEN — Public Release Candidate 1 Release Notes (`v0.1.0-rc.1`)
 
-> **Legacy path notice:** this filename is retained to preserve historical PRQ and inbound links. The document describes the public Beta 2 candidate, not an Alpha release.
+> **Legacy path notice:** this filename is retained to preserve historical PRQ and inbound links. The document describes the current Release Candidate 1 and retains the earlier Beta 2 notes as a historical appendix.
 
-These notes describe the `v0.1.0-beta.2` source candidate: an **experimental,
+These notes describe the `v0.1.0-rc.1` source candidate: an **experimental,
 observe-first** Linux host sensor with optional, off-by-default enforcement. It
 is **not production-qualified**. The `SITorch/Warden` repository is public, but
 this document does **not** claim that a GitHub Release or version tag has been
-published. The candidate was merged into public `main` as `f5f4af2` through PR
-#33; a tag and GitHub Release are created only after the checks in the status
+published. Release Candidate 1 was rebuilt over `serde_json` 1.0.157 after PR
+#45; a tag and GitHub Release are created only after the checks in the status
 table below pass.
 
-## Status
+## Status (Release Candidate 1)
 
 | Item | State |
 |---|---|
-| Public repository `SITorch/Warden` | Public; latest observed `main` push (`7314184`, 2026-12-05): all four workflow runs completed successfully |
+| Version candidate | `0.1.0-rc.1` (source candidate; no GitHub Release) |
+| Dependency basis | Rebuilt over `serde_json` 1.0.157 (PR #45); `Cargo.toml`, `Cargo.lock` and `fuzz/Cargo.lock` all at `0.1.0-rc.1` |
+| eBPF object | Unchanged at `253dc6f1…` (1,534,688 bytes, FNV-1a `2ee7d3726011fb4f`); no object rebuild |
+| Qualification artifact | `d2dde3fd…`, 7,715,776 bytes, built in Ubuntu 22.04; maximum symbol `GLIBC_2.34` / `OPENSSL_3.0.0` |
+| Five-kernel harness | 78 PASS, 0 FAIL, 2 SKIP (Rocky `io_uring`) on 2026-12-09; see `PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md` |
+| Public repository `SITorch/Warden` | Public |
 | GitHub Private Vulnerability Reporting | Enabled (API-verified 2026-12-02) |
 | PVR notification receipt confirmed | `NOT_TESTED` |
 | One harmless end-to-end PVR report | `NOT_TESTED` |
-| PR #33 candidate checks | PASS (12/12 checks; historical candidate result) |
-| Latest observed `main` CI | PASS (4/4 workflow runs on `7314184`; unprivileged hosted checks only) |
 | Tag / GitHub Release | Not created |
-| Production qualification | Not achieved |
+| Production qualification | Not achieved (`NOT QUALIFIED`) |
+
+## What changed in Release Candidate 1
+
+- Rebased onto public `main` so the release builds over the patched
+  `serde_json` 1.0.157 from PR #45, and bumped the package, both lockfiles and
+  the example-config banner to `0.1.0-rc.1`.
+- Rebuilt one portable artifact in Ubuntu 22.04 (glibc 2.35) so the same bytes
+  run on every tested kernel; the host build on Ubuntu 26.04 requires
+  `GLIBC_2.39` and is deliberately not shipped.
+- Requalified that single artifact on five kernels: Debian 12 `6.1`, Debian 13
+  `6.12`, Rocky Linux 9.9 `5.14` (two `io_uring` SKIPs), Ubuntu 22.04 `5.15`,
+  and Ubuntu 26.04 `7.0`. Totals: 78 PASS, 0 FAIL, 2 SKIP.
+- Fixed the qualification harness victim launcher for hosts whose `/bin/sleep`
+  is a renamed uutils multicoreutils multicall: it now probes the copied
+  launcher and falls back to a copied interpreter while keeping
+  `comm`/`exe` = `wtest-victim`.
 
 ## What WARDEN is
 
@@ -36,7 +55,7 @@ Warden Cloud client for signed policy/IoC synchronization and a fixed allowlist 
 defensive control commands; the Cloud service itself is separate, proprietary,
 and not part of this repository. The SENTINEL event bridge is a distinct optional
 integration. Neither live Cloud nor SENTINEL delivery is production-qualified by
-this Beta 2 candidate.
+this Release Candidate 1.
 
 ## What is included in this candidate
 
@@ -86,28 +105,31 @@ disposable VMs with verified recovery. `77` is `SKIP`, never a pass.
 
 ## Honest status and known limitations
 
-- The latest observed public `main` push (`7314184`, 2026-12-05) has four
-  completed successful workflow runs: `warden-ci`, Release Security Gate,
-  CodeQL, and Workflow and shell static analysis. These are hosted checks, not
-  privileged kernel-enforcement qualification.
 - Repository publication: `PUBLIC` — `https://github.com/SITorch/Warden`.
 - GitHub Release / version tag: not created; do not infer one from repository
   visibility.
-- Public release: source published on `main` (`f5f4af2`); no tag or Release
-  exists.
 - Production: `NOT QUALIFIED`.
+- One portable artifact (`d2dde3fd…`) passed the qualification harness on five
+  kernels on 2026-12-09, against the current object (`253dc6f1…`). This is
+  release-candidate evidence only: full exhaustive per-hook matrices and a soak
+  run remain open.
 - Narrow armed VM proofs exist in the historical FINAL-02 record for one
   Debian 13 kernel and a prior BPF object (pre-opened-fd LSM, selected egress
-  TCP4/UDP4/TCP6 cases, and one kill-takedown case). The Beta 2 BPF object was
-  rebuilt afterward; those proofs do **not** qualify the current object. **2026-12-07 requalification:** the current object (`253dc6f1…`) passed the harness on five kernels with one artifact (`1e19c81b…`); full exhaustive matrices and soak remain open.
+  TCP4/UDP4/TCP6 cases, and one kill-takedown case). The current BPF object was
+  rebuilt afterward; those proofs do **not** qualify the current object. The
+  current object passed the harness rows instead; see
+  `PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md`.
 - Real SENTINEL/cloud delivery is not qualified. The cloud uplink in this
-  candidate is new and observe-only by default.
-- Five kernels are qualified for the current object (Debian 12 6.1, Rocky Linux 9.9 5.14 with two `io_uring` SKIPs, Ubuntu 22.04 5.15, Debian 13 6.12, Ubuntu 26.04 7.0); other distributions and long-duration soak remain `UNKNOWN`.
+  candidate is observe-only by default.
+- Five kernels are qualified for the current object (Debian 12 6.1, Debian 13
+  6.12, Rocky Linux 9.9 5.14 with two `io_uring` SKIPs, Ubuntu 22.04 5.15,
+  Ubuntu 26.04 7.0); other distributions and long-duration soak remain
+  `UNKNOWN`.
 - Private vulnerability reporting: enabled (API-verified); notification delivery
   and one harmless end-to-end report remain `NOT_TESTED`.
 - Not a complete EDR, host firewall, or intrusion-prevention system.
 
-Read the [authoritative Beta 2 limitations](WARDEN_FINAL_KNOWN_LIMITATIONS.md)
+Read the [authoritative Release Candidate 1 limitations](WARDEN_FINAL_KNOWN_LIMITATIONS.md)
 before evaluating. `WARDEN_KNOWN_LIMITATIONS.md` is retained as a historical
 PRQ-01 snapshot and is not the current authority. Historical VM cases are not
 current-object qualification; no host-wide containment, full-matrix denial,
@@ -120,3 +142,31 @@ Vulnerability Reporting (*Security → Report a vulnerability*); do not open a
 public issue for a security finding. Before inviting sensitive reports, confirm
 that notification delivery is monitored and complete one harmless end-to-end
 report. See `SECURITY.md` for scope, triage, and the remaining channel checks.
+
+---
+
+## Appendix — Beta 2 release notes (historical, 2026-12-02)
+
+These notes described the superseded `v0.1.0-beta.2` source candidate: an
+**experimental, observe-first** Linux host sensor with optional, off-by-default
+enforcement. It is kept for lineage only. Beta 2 was **not production-qualified**
+and was published source-only. The candidate was merged into public `main` as
+`f5f4af2` through PR #33.
+
+| Item | State at Beta 2 |
+|---|---|
+| Public repository `SITorch/Warden` | Public; latest observed `main` push (`7314184`, 2026-12-05): all four workflow runs completed successfully |
+| GitHub Private Vulnerability Reporting | Enabled (API-verified 2026-12-02) |
+| PVR notification receipt confirmed | `NOT_TESTED` |
+| One harmless end-to-end PVR report | `NOT_TESTED` |
+| PR #33 candidate checks | PASS (12/12 checks; historical candidate result) |
+| Latest observed `main` CI | PASS (4/4 workflow runs on `7314184`; unprivileged hosted checks only) |
+| Tag / GitHub Release | Not created |
+| Production qualification | Not achieved |
+
+Beta 2 introduced the 48-program object, zero-content-read taint tracking,
+anonymous `mmap` observation, heartbeat mTLS, the hardening set, systemd units,
+the preview-first install wizard, GPL-2.0-only license and an SPDX SBOM. Safe
+defaults were `mode = observe`, `enforce.arm = false`, kill responders off, and
+`[egress] enabled = false`. Beta 2's own BPF object was later replaced; its VM
+results do not qualify the current Release Candidate 1 object.

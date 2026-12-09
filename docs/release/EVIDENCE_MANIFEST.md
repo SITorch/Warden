@@ -1,17 +1,17 @@
 # Warden Build & Integrity Evidence Manifest (v18)
 
-- **Generated (UTC)**: `2026-12-07T19:21:56Z`
-- **Source Revision**: `f914e6abb396cfa97cb8d4c2b915987328b0e3a1`
+- **Generated (UTC)**: `2026-12-09T11:44:53Z`
+- **Source Revision**: `facdae82279068cc89b0932f3a885493e88b509c`
 - **Rust modules (`src/*.rs`)**: `59`
-- **Qualification Notice**: The current artifact was requalified on 2026-12-07 on five kernels (Debian 12 6.1, Rocky Linux 9.9 5.14 with two `io_uring` SKIPs, Ubuntu 22.04 5.15, Debian 13 6.12, Ubuntu 26.04 7.0) with one portable artifact; see `docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md`. Historical FINAL-02 VM results apply only to the earlier FINAL-02 object and are not carried forward.
+- **Qualification Notice**: The current artifact (`d2dde3fd…`) was requalified on 2026-12-09 on five kernels (Debian 12 6.1, Debian 13 6.12, Rocky Linux 9.9 5.14 with two `io_uring` SKIPs, Ubuntu 22.04 5.15, Ubuntu 26.04 7.0) with one portable artifact; see `docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md`. Historical FINAL-02 VM results apply only to the earlier FINAL-02 object and are not carried forward.
 
 ## Core Build, Deployment, SBOM & eBPF Artifacts
 
 | File | Size (bytes) | SHA-256 |
 | :--- | ---: | :--- |
-| `Cargo.toml` | 1550 | `b9ca7d8e6147c855ce9e4c3988a819d6de85333971bd3f1601f47238c326936a` |
-| `Cargo.lock` | 16689 | `f24f256a3370147f0e31c4238a7def0e4f9a3080b42b80bc1c293dd0705f9c46` |
-| `Makefile` | 10008 | `2970d908d0ecdd1935598bc90d064de42f6e3589937a6efc5d937a589f5fd28c` |
+| `Cargo.toml` | 1554 | `9a051dae930f75cfa74f5e682d468ea5847b804da0c90a6cb0b66316aa2f924e` |
+| `Cargo.lock` | 16687 | `9de497d26013fd2a279db31f1bc999626b034552cc1255561ae7bd7321ff3972` |
+| `Makefile` | 10049 | `56924d54474c1f6128c02e57daf9e4b7119e1ceafd13276ccd226cfa5b95115a` |
 | `systemd/warden.service` | 10815 | `f963730217e11aa1bf96b8c61f5e6eeda3f939879e02833cd09443c2ec4e0fe6` |
 | `systemd/warden-xdp.conf.example` | 445 | `d06c2ab41a91b43b03f51e100d81026af9089b1399bc8a6e96c953d88f03fbd8` |
 | `systemd/warden-observe-minimal.conf.example` | 755 | `7b2bf71b94edc307e7f7d2b695173c0875db53eb303f46d85618c06e7cccbb30` |
@@ -19,8 +19,8 @@
 | `bpf/warden.bpf.c` | 146136 | `e8ee8ecdb3711752f9b9a6f4ee41c7dd5fe35fd6c167abd3a5844f34706e0889` |
 | `bpf/warden.bpf.o` | 1534688 | `253dc6f1e2e0bc7e96454a0ca299352737d3566e2a6117a68a666aff2b06f8a5` |
 | `bpf/.built-from` | 130 | `baf36a21243a163b763b7cb325b9e8a19cb4e02fc55a6efc67f26eaedebbf12a` |
-| `docs/release/warden_beta2.spdx.json` | 68869 | `11e74515070761e48e9c1a7e45d0162c6032b24b6dfaf5a4d92f193080441777` |
-| `target/release/warden` | 7752600 | `1e19c81b717cff505abdf4766f2096f3153482879603dcc3002ececd5f14e144` |
+| `docs/release/warden_beta2.spdx.json` | 68588 | `7e5c953ab0eeca058412d593634449b5c6792e8260c8e051cf8eee9c76326087` |
+| `target/release/warden` | 7715776 | `d2dde3fd418b4f4fe220f2904215034b8151ce496f9056575c4893caa1c83865` |
 
 ## Userspace Source Modules (`src/*.rs`)
 

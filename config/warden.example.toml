@@ -23,7 +23,7 @@
 # This is the `balanced` built-in profile emitted by `warden --profile balanced`.
 # It is intentionally generic: replace example process/cgroup names with your
 # own, and see README.md / docs/security/ for the security model and limits.
-# WARDEN IS EXPERIMENTAL BETA SOFTWARE (`v0.1.0-beta.2`) — not a complete EDR or host firewall.
+# WARDEN IS EXPERIMENTAL BETA SOFTWARE (`v0.1.0-rc.1`) — not a complete EDR or host firewall.
 #
 # Strict validation prints PASS_WITH_WARNINGS for this untouched example: the
 # app cgroup matchers are empty while app-only egress/listen judgement is on,

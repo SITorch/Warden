@@ -416,7 +416,7 @@ def check_canonical_docs(facts: Facts, errors: list[str]) -> None:
             if fnv != facts.obj_fnv:
                 errors.append(f"{rel}: current-object fnv-1a {fnv} != {facts.obj_fnv}")
         identity = re.search(
-            r"Current Beta 2 BPF object identity: `([0-9a-f]{64})`"
+            r"Current (?:Beta 2|Release Candidate \d+) BPF object identity: `([0-9a-f]{64})`"
             r"(?: \(([\d,]+) bytes, FNV-1a `([0-9a-f]{8,16})`)?",
             text,
         )
@@ -548,7 +548,7 @@ def fix_canonical_docs(facts: Facts) -> list[str]:
             original,
         )
         text = re.sub(
-            r"(Current Beta 2 BPF object identity: `)[0-9a-f]{64}(`)",
+            r"(Current (?:Beta 2|Release Candidate \d+) BPF object identity: `)[0-9a-f]{64}(`)",
             lambda m: f"{m.group(1)}{facts.obj_sha}{m.group(2)}",
             text,
         )
