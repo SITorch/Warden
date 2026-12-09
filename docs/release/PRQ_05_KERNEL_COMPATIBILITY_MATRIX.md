@@ -54,10 +54,10 @@ corrected harness. The earlier failed host attempt is not counted as a pass and
 is not part of the matrix.
 
 Raw evidence (per-kernel `RESULT.txt`, `check.log`, `doctor.log`, `kill.log`,
-`enforce.log`, `observe.log`, `artifact-sha256.txt`, plus the harness copies):
-`/home/anonymous/Default Project/warden-rc1-evidence/`
-(`deb12/`, `deb13/`, `rocky9/`, `ubu22/`, `ubu26/`, plus `harness/` and
-`host-src/`). Directory names are stable evidence IDs: `deb12` = Debian 12,
+`enforce.log`, `observe.log`, `artifact-sha256.txt`, plus the harness copies) is
+kept in the release evidence directory `warden-rc1-evidence/` alongside the
+qualification workspace (`deb12/`, `deb13/`, `rocky9/`, `ubu22/`, `ubu26/`, plus
+`harness/` and `host-src/`). Directory names are stable evidence IDs: `deb12` = Debian 12,
 `deb13` = Debian 13, `rocky9` = Rocky Linux 9.9, `ubu22` = Ubuntu 22.04,
 `ubu26` = Ubuntu 26.04. The eBPF object was not rebuilt for this run; it is the
 same object recorded above.
