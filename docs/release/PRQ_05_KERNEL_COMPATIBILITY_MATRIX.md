@@ -5,6 +5,10 @@ run on five kernels and passed the full qualification harness on all of them.
 This is **release-candidate** evidence, not a production stability claim: no soak
 run was executed. See §5.
 
+Published as the GitHub pre-release `v0.1.0-rc.1` on 2026-12-09; the tag points
+at a merge commit whose ledger and PRQ rows name the same artifact and object
+checksums.
+
 ## 1. Final-artifact matrix (2026-12-09)
 
 A single portable binary was built in Ubuntu 22.04 (glibc 2.35) with

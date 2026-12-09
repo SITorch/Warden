@@ -13,13 +13,14 @@ under a version that already names different bytes.
 | Version | Tag / release | Date | Artifact SHA-256 | eBPF object SHA-256 | Kernel matrix | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | `0.1.0-beta.2` | `v0.1.0-beta.2` (source-only; no git tag) | 2026-12-02 | `source-only` | `source-only` | — | published source-only |
+| `0.1.0-rc.1` | `v0.1.0-rc.1` (annotated tag; GitHub pre-release) | 2026-12-09 | `d2dde3fd418b4f4fe220f2904215034b8151ce496f9056575c4893caa1c83865` | `253dc6f1e2e0bc7e96454a0ca299352737d3566e2a6117a68a666aff2b06f8a5` | five kernels (78 PASS / 0 FAIL / 2 SKIP) | published as pre-release; production NOT QUALIFIED |
 
 ## Qualification builds
 
 | Version | Date | Artifact SHA-256 | eBPF object SHA-256 | Kernel matrix | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `0.1.0-beta.2` | 2026-12-07 | `1e19c81b717cff505abdf4766f2096f3153482879603dcc3002ececd5f14e144` | `253dc6f1e2e0bc7e96454a0ca299352737d3566e2a6117a68a666aff2b06f8a5` | five kernels | qualification-only; NOT FOR PUBLICATION under beta.2 |
-| `0.1.0-rc.1` | 2026-12-09 | `d2dde3fd418b4f4fe220f2904215034b8151ce496f9056575c4893caa1c83865` | `253dc6f1e2e0bc7e96454a0ca299352737d3566e2a6117a68a666aff2b06f8a5` | five kernels (78 PASS / 0 FAIL / 2 SKIP) | qualification-only; NOT FOR PUBLICATION until a tag is created |
+| `0.1.0-rc.1` | 2026-12-09 | `d2dde3fd418b4f4fe220f2904215034b8151ce496f9056575c4893caa1c83865` | `253dc6f1e2e0bc7e96454a0ca299352737d3566e2a6117a68a666aff2b06f8a5` | five kernels (78 PASS / 0 FAIL / 2 SKIP) | release-candidate build; published as pre-release under `v0.1.0-rc.1` |
 
 ## Rules
 
@@ -28,9 +29,10 @@ under a version that already names different bytes.
 2. `0.1.0-beta.2` was published source-only on 2026-12-02. The 2026-12-07
    binary is a later requalification build and is evidence only; it must not be
    published as `0.1.0-beta.2`.
-3. The next public binary must use a new version. `0.1.0-rc.1` is the current
-   qualification build over `serde_json` 1.0.157; publishing it under a tag
-   requires the same artifact bytes recorded here.
+3. The next public binary must use a new version. `0.1.0-rc.1` is the
+   qualification build over `serde_json` 1.0.157 and was published as the
+   `v0.1.0-rc.1` pre-release on 2026-12-09; publishing it under a tag requires
+   the same artifact bytes recorded here.
 4. A release tag must point at a commit whose `PRQ_05` and ledger rows name the
    same artifact and object checksums as the published binary.
 5. `scripts/check_release_ledger.py` enforces these rules in `make docs-check`
