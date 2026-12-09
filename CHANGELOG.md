@@ -7,7 +7,13 @@ and the project follows Semantic Versioning.
 
 ## [Unreleased]
 
-_No unreleased changes._
+### Fixed
+
+- `AtomicWriteError::UnsafeParentPermissions` now reports the parent
+  directory's real mode instead of a hardcoded `0o777`, and its message no
+  longer implies that a sticky bit would exempt a world-writable parent (it
+  does not) or that group write alone is refused (it is not, when the parent is
+  owned by the agent).
 
 ## [0.1.0-rc.1] — 2026-12-09
 
