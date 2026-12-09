@@ -23,10 +23,11 @@ WARDEN is an open-source Linux host security agent built with **Rust and CO-RE e
 >
 > Current pre-release: [`v0.1.0-rc.1`](https://github.com/SITorch/Warden/releases/tag/v0.1.0-rc.1),
 > published as a GitHub pre-release with a Linux binary, `SHA256SUMS` and an
-> SPDX SBOM. WARDEN is an observe-first
-> Linux host security agent; the five-kernel compatibility result is release-candidate evidence only; it does not
-> qualify every sensor or armed enforcement path. Soak testing and production
-> qualification remain open. It is not a production-ready EDR/XDR replacement. Review the
+> SPDX SBOM for Linux x86_64. WARDEN is an observe-first Linux host security
+> agent. The five-kernel compatibility result is release-candidate evidence
+> only; it does not qualify every sensor or armed enforcement path. Soak testing
+> and production qualification remain open. WARDEN is not a production-ready
+> EDR/XDR replacement. Review the
 > [Release Candidate 1 release notes](docs/release/WARDEN_ALPHA_RELEASE_NOTES.md) and
 > [authoritative known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md)
 > before evaluating it. The legacy release-notes filename is retained for
@@ -47,6 +48,29 @@ WARDEN is an open-source Linux host security agent built with **Rust and CO-RE e
 - **[Review the architecture](README_TECHNICAL_REFERENCE.md#layout)** — inspect the implementation and component map.
 - **[Read the security boundaries](SECURITY.md)** — understand responsible reporting and security limitations.
 - **[Discuss evaluation or collaboration](#evaluation-and-collaboration)** — use the project’s public GitHub channels.
+
+## Quick start
+
+This source-build path ends with read-only checks. It does **not** install a system service, start the agent, load or attach eBPF programs, or enable response/enforcement.
+
+**Prerequisites:** Rust/Cargo 1.88 or newer, GNU Make, Clang with a BPF target, and OpenSSL 3 development libraries. `bpftool` is needed only when regenerating `bpf/vmlinux.h`. The resulting agent dynamically links to the host OpenSSL 3 libraries; it is not a fully static binary. See the [complete build reference](README_TECHNICAL_REFERENCE.md#build) for platform details.
+
+```sh
+git clone https://github.com/SITorch/Warden.git
+cd Warden
+make
+make check
+./target/release/warden --version
+./target/release/warden --doctor
+```
+
+- `make` builds the CO-RE object and Rust agent.
+- `make check` validates the checked-in configuration and toolchain wiring without loading BPF programs or requiring kernel privileges.
+- `--doctor` reports host capability presence; it does **not** prove that sensors attached or are collecting events.
+
+To run the standard test suite after building, use `make test`. Tests that require privileged kernel access are separately gated; a skipped or unexecuted privileged case is not a pass and the suite is not a substitute for live qualification.
+
+For any live evaluation, use an isolated, disposable VM with recovery access. Read the [Release Candidate 1 release notes](docs/release/WARDEN_ALPHA_RELEASE_NOTES.md), [authoritative known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md), [public live runbook](docs/release/WARDEN_PUBLIC_LIVE_RUNBOOK.md), and [operator handoff](docs/release/WARDEN_FINAL_OPERATOR_HANDOFF.md) first. Do not enable response or enforcement on a production host.
 
 ## What WARDEN focuses on
 
@@ -143,29 +167,6 @@ production-qualified in this release candidate.** Keep external integrations
 disabled unless you are conducting an explicitly authorized, isolated
 integration test. Cloud deployment and availability will be communicated
 separately.
-
-## Quick start
-
-This source-build path ends with read-only checks. It does **not** install a system service, start the agent, load or attach eBPF programs, or enable response/enforcement.
-
-**Prerequisites:** Rust/Cargo 1.88 or newer, GNU Make, Clang with a BPF target, and OpenSSL 3 development libraries. `bpftool` is needed only when regenerating `bpf/vmlinux.h`. The resulting agent dynamically links to the host OpenSSL 3 libraries; it is not a fully static binary. See the [complete build reference](README_TECHNICAL_REFERENCE.md#build) for platform details.
-
-```sh
-git clone https://github.com/SITorch/Warden.git
-cd Warden
-make
-make check
-./target/release/warden --version
-./target/release/warden --doctor
-```
-
-- `make` builds the CO-RE object and Rust agent.
-- `make check` validates the checked-in configuration and toolchain wiring without loading BPF programs or requiring kernel privileges.
-- `--doctor` reports host capability presence; it does **not** prove that sensors attached or are collecting events.
-
-To run the standard test suite after building, use `make test`. Tests that require privileged kernel access are separately gated; a skipped or unexecuted privileged case is not a pass and the suite is not a substitute for live qualification.
-
-For any live evaluation, use an isolated, disposable VM with recovery access. Read the [Release Candidate 1 release notes](docs/release/WARDEN_ALPHA_RELEASE_NOTES.md), [authoritative known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md), [public live runbook](docs/release/WARDEN_PUBLIC_LIVE_RUNBOOK.md), and [operator handoff](docs/release/WARDEN_FINAL_OPERATOR_HANDOFF.md) first. Do not enable response or enforcement on a production host.
 
 ## Get involved
 
