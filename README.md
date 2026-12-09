@@ -16,33 +16,61 @@
 
 **Linux Host Security, Built for Deeper Visibility.**
 
-WARDEN is an open-source Linux host security agent built with **Rust and CO-RE eBPF** (48 embedded kernel programs). It collects host-level telemetry and analyzes activity across process execution, privileges, persistence, file integrity, taint lineage, and network behavior.
+WARDEN is an open-source Linux host security agent built with **Rust and CO-RE eBPF**. Its embedded ELF object contains **51 program entries**: 48 programs representing the logical sensors and hooks documented below, plus three cross-kernel ABI compatibility variants (`warden_guard_inode_setattr_legacy`, `warden_vol_udp_in_legacy`, and `warden_vol_udp6_in_legacy`). WARDEN collects selected host-level telemetry across process execution, privilege changes, persistence, file integrity, taint lineage, and network behavior. Sensor availability depends on kernel support and runtime configuration; optional enforcement hooks are not attached by default.
 
 > [!IMPORTANT]
 > **EXPERIMENTAL RELEASE CANDIDATE 1 — NOT PRODUCTION QUALIFIED**
 >
 > Current pre-release: [`v0.1.0-rc.1`](https://github.com/SITorch/Warden/releases/tag/v0.1.0-rc.1),
 > published as a GitHub pre-release with a Linux binary, `SHA256SUMS` and an
-> SPDX SBOM. WARDEN is an observe-first
-> Linux host security agent; kernel compatibility and enforcement qualification
-> remain limited. It is not a production-ready EDR/XDR replacement. Review the
+> SPDX SBOM for Linux x86_64. WARDEN is an observe-first Linux host security
+> agent. The five-kernel compatibility result is release-candidate evidence
+> only; it does not qualify every sensor or armed enforcement path. Soak testing
+> and production qualification remain open. WARDEN is not a production-ready
+> EDR/XDR replacement. Review the
 > [Release Candidate 1 release notes](docs/release/WARDEN_ALPHA_RELEASE_NOTES.md) and
 > [authoritative known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md)
 > before evaluating it. The legacy release-notes filename is retained for
 > historical link compatibility.
 
 <p align="center">
-  <img src="docs/assets/warden-architecture.jpg" alt="WARDEN Architecture" width="100%" />
+  <img src="docs/assets/warden-architecture.jpg" alt="WARDEN architecture diagram showing Linux CO-RE eBPF kernel sensors feeding the Rust agent, host and container-related telemetry, and optional Cloud, SIEM, and metrics integration paths." width="100%" />
+</p>
+<p align="center">
+  <sub>Conceptual architecture: the diagram is not a claim that every sensor is attached or every external integration is production-qualified. See the capability reference and release limitations for the exact boundaries.</sub>
 </p>
 
 ## Explore WARDEN
 
 - **[Understand its capabilities](#what-warden-focuses-on)** — a concise overview of the areas WARDEN currently observes.
-- **[Build and evaluate](#getting-started)** — start with the documented build and validation workflow.
+- **[Quick start](#quick-start)** — build the agent and run read-only preflight checks without installing or starting a service.
 - **[Contribute](CONTRIBUTING.md)** — help improve code, tests, documentation, and compatibility.
 - **[Review the architecture](README_TECHNICAL_REFERENCE.md#layout)** — inspect the implementation and component map.
 - **[Read the security boundaries](SECURITY.md)** — understand responsible reporting and security limitations.
 - **[Discuss evaluation or collaboration](#evaluation-and-collaboration)** — use the project’s public GitHub channels.
+
+## Quick start
+
+This source-build path ends with read-only checks. It does **not** install a system service, start the agent, load or attach eBPF programs, or enable response/enforcement.
+
+**Prerequisites:** Rust/Cargo 1.88 or newer, GNU Make, Clang with a BPF target, and OpenSSL 3 development libraries. `bpftool` is needed only when regenerating `bpf/vmlinux.h`. The resulting agent dynamically links to the host OpenSSL 3 libraries; it is not a fully static binary. See the [complete build reference](README_TECHNICAL_REFERENCE.md#build) for platform details.
+
+```sh
+git clone https://github.com/SITorch/Warden.git
+cd Warden
+make
+make check
+./target/release/warden --version
+./target/release/warden --doctor
+```
+
+- `make` builds the CO-RE object and Rust agent.
+- `make check` validates the checked-in configuration and toolchain wiring without loading BPF programs or requiring kernel privileges.
+- `--doctor` reports host capability presence; it does **not** prove that sensors attached or are collecting events.
+
+To run the standard test suite after building, use `make test`. Tests that require privileged kernel access are separately gated; a skipped or unexecuted privileged case is not a pass and the suite is not a substitute for live qualification.
+
+For any live evaluation, use an isolated, disposable VM with recovery access. Read the [Release Candidate 1 release notes](docs/release/WARDEN_ALPHA_RELEASE_NOTES.md), [authoritative known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md), [public live runbook](docs/release/WARDEN_PUBLIC_LIVE_RUNBOOK.md), and [operator handoff](docs/release/WARDEN_FINAL_OPERATOR_HANDOFF.md) first. Do not enable response or enforcement on a production host.
 
 ## What WARDEN focuses on
 
@@ -64,7 +92,7 @@ This is an overview, not a promise of complete coverage. Individual sensors have
 <details>
 <summary><strong>Advanced: kernel sensor inventory and capability boundaries</strong></summary>
 
-The following inventory names the 48 programs in the embedded eBPF object. It is intentionally kept separate from the introductory overview; the linked [technical reference](README_TECHNICAL_REFERENCE.md#what-it-detects-today) explains their behavior and limitations in detail.
+The table below documents the 48 logical programs. The embedded ELF object contains 51 program entries because it also includes three cross-kernel ABI compatibility variants: `warden_guard_inode_setattr_legacy`, `warden_vol_udp_in_legacy`, and `warden_vol_udp6_in_legacy`. These variants preserve compatibility across kernel ABI differences; they are not three additional logical sensors. This inventory is intentionally kept separate from the introductory overview; the linked [technical reference](README_TECHNICAL_REFERENCE.md#what-it-detects-today) explains each program behavior and limitation.
 
 | eBPF program | Output / finding |
 |---|---|
@@ -140,17 +168,6 @@ disabled unless you are conducting an explicitly authorized, isolated
 integration test. Cloud deployment and availability will be communicated
 separately.
 
-## Getting started
-
-WARDEN is intended for Linux environments. Before building or running it, review the platform requirements and operational boundaries in the documentation.
-
-1. Read the [Release Candidate 1 release notes](docs/release/WARDEN_ALPHA_RELEASE_NOTES.md).
-2. Review the [known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md).
-3. Follow the build and run instructions in the [technical reference](README_TECHNICAL_REFERENCE.md).
-4. Use an isolated, disposable lab environment for evaluation. Do not enable response or enforcement on a production host.
-
-The detailed reference preserves the previous README’s build, run, configuration, sensor, and operational material: **[WARDEN technical reference](README_TECHNICAL_REFERENCE.md)**.
-
 ## Get involved
 
 WARDEN benefits from careful review and practical feedback. Contributions are welcome in areas such as:
@@ -174,9 +191,8 @@ See [SUPPORT.md](SUPPORT.md) for the current support boundaries.
 
 - **Release stage:** Experimental Release Candidate 1 (`v0.1.0-rc.1`)
 - **Production qualification:** Not achieved
-- **Kernel/live validation:** Limited; the five-kernel compatibility matrix and
-  its per-kernel evidence are recorded in the
-  [PRQ_05 kernel compatibility matrix](docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md)
+- **Kernel compatibility evidence:** One unchanged RC.1 artifact completed the five-kernel compatibility harness: **80 checks, 78 PASS, 0 FAIL, 2 SKIP**. Both skips are the `io_uring` environment/sensor checks on Rocky Linux 9.9 because the kernel sets `io_uring_disabled=2`; a SKIP is not a PASS. See the [PRQ_05 kernel compatibility matrix](docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md) for per-kernel results and artifact identity.
+- **Qualification boundary:** This is release-candidate compatibility evidence, not a full armed-enforcement matrix, a soak result, complete sensor-coverage proof, or production qualification. See the [authoritative known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md).
 - **License:** GPL-2.0-only
 
 For vulnerability reporting and the project's security policy, see [SECURITY.md](SECURITY.md). For operational limitations, see the [known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md).
