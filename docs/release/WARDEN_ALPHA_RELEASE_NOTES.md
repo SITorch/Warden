@@ -2,19 +2,18 @@
 
 > **Legacy path notice:** this filename is retained to preserve historical PRQ and inbound links. The document describes the current Release Candidate 1 and retains the earlier Beta 2 notes as a historical appendix.
 
-These notes describe the `v0.1.0-rc.1` source candidate: an **experimental,
+These notes describe the `v0.1.0-rc.1` release candidate: an **experimental,
 observe-first** Linux host sensor with optional, off-by-default enforcement. It
-is **not production-qualified**. The `SITorch/Warden` repository is public, but
-this document does **not** claim that a GitHub Release or version tag has been
-published. Release Candidate 1 was rebuilt over `serde_json` 1.0.157 after PR
-#45; a tag and GitHub Release are created only after the checks in the status
-table below pass.
+is **not production-qualified**. Release Candidate 1 was rebuilt over
+`serde_json` 1.0.157 after PR #45 and was published as a GitHub **pre-release**
+with an annotated `v0.1.0-rc.1` tag on 2026-12-09, after the five-kernel checks
+in the status table below passed.
 
 ## Status (Release Candidate 1)
 
 | Item | State |
 |---|---|
-| Version candidate | `0.1.0-rc.1` (source candidate; no GitHub Release) |
+| Version | `0.1.0-rc.1` (GitHub pre-release; annotated tag `v0.1.0-rc.1`) |
 | Dependency basis | Rebuilt over `serde_json` 1.0.157 (PR #45); `Cargo.toml`, `Cargo.lock` and `fuzz/Cargo.lock` all at `0.1.0-rc.1` |
 | eBPF object | Unchanged at `253dc6f1…` (1,534,688 bytes, FNV-1a `2ee7d3726011fb4f`); no object rebuild |
 | Qualification artifact | `d2dde3fd…`, 7,715,776 bytes, built in Ubuntu 22.04; maximum symbol `GLIBC_2.34` / `OPENSSL_3.0.0` |
@@ -23,7 +22,7 @@ table below pass.
 | GitHub Private Vulnerability Reporting | Enabled (API-verified 2026-12-02) |
 | PVR notification receipt confirmed | `NOT_TESTED` |
 | One harmless end-to-end PVR report | `NOT_TESTED` |
-| Tag / GitHub Release | Not created |
+| Tag / GitHub Release | Annotated tag `v0.1.0-rc.1` and GitHub pre-release, 2026-12-09 |
 | Production qualification | Not achieved (`NOT QUALIFIED`) |
 
 ## What changed in Release Candidate 1
@@ -103,11 +102,24 @@ make bpf   # must report the committed object as current
 `scripts/test-privileged.sh` returns `0` pass, `1` fail, or `77` skip. It is for
 disposable VMs with verified recovery. `77` is `SKIP`, never a pass.
 
+## Release assets
+
+| Asset | SHA-256 | Size |
+| :--- | :--- | ---: |
+| `warden-0.1.0-rc.1-linux-x86_64` | `d2dde3fd418b4f4fe220f2904215034b8151ce496f9056575c4893caa1c83865` | 7,715,776 B |
+| `warden-0.1.0-rc.1.spdx.json` | `7e5c953ab0eeca058412d593634449b5c6792e8260c8e051cf8eee9c76326087` | 68,588 B |
+| `SHA256SUMS` | covers both assets above | — |
+
+The binary is Linux x86_64 only, built in Ubuntu 22.04 (glibc 2.35); it requires
+no symbol newer than `GLIBC_2.34` / `OPENSSL_3.0.0`. Verify with
+`sha256sum -c SHA256SUMS` before use.
+
 ## Honest status and known limitations
 
 - Repository publication: `PUBLIC` — `https://github.com/SITorch/Warden`.
-- GitHub Release / version tag: not created; do not infer one from repository
-  visibility.
+- GitHub Release / version tag: annotated tag `v0.1.0-rc.1` and GitHub
+  **pre-release** published 2026-12-09; the release is marked pre-release, not a
+  stable or production release.
 - Production: `NOT QUALIFIED`.
 - One portable artifact (`d2dde3fd…`) passed the qualification harness on five
   kernels on 2026-12-09, against the current object (`253dc6f1…`). This is
