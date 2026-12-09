@@ -1,12 +1,29 @@
-# WARDEN
+<p align="left">
+  <a href="https://github.com/SITorch/Warden">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/warden-readme-dark.svg" />
+      <source media="(prefers-color-scheme: light)" srcset="docs/assets/brand/warden-readme-light.svg" />
+      <img alt="WARDEN" src="docs/assets/brand/warden-readme-fallback.svg" height="58" />
+    </picture>
+  </a>
+</p>
+
+[![GitHub](https://img.shields.io/badge/GitHub-SITorch%2FWarden-181717?logo=github)](https://github.com/SITorch/Warden)
+[![Language](https://img.shields.io/badge/Rust-eBPF-orange)](https://github.com/SITorch/Warden)
+[![License](https://img.shields.io/badge/License-GPL--2.0--only-blue)](LICENSE)
+
+---
 
 **Linux Host Security, Built for Deeper Visibility.**
 
 WARDEN is an open-source Linux host security agent built with **Rust and CO-RE eBPF** (48 embedded kernel programs). It collects host-level telemetry and analyzes activity across process execution, privileges, persistence, file integrity, taint lineage, and network behavior.
 
+> [!IMPORTANT]
 > **EXPERIMENTAL RELEASE CANDIDATE 1 — NOT PRODUCTION QUALIFIED**
 >
-> Current public source candidate: `v0.1.0-rc.1`. WARDEN is an observe-first
+> Current pre-release: [`v0.1.0-rc.1`](https://github.com/SITorch/Warden/releases/tag/v0.1.0-rc.1),
+> published as a GitHub pre-release with a Linux binary, `SHA256SUMS` and an
+> SPDX SBOM. WARDEN is an observe-first
 > Linux host security agent; kernel compatibility and enforcement qualification
 > remain limited. It is not a production-ready EDR/XDR replacement. Review the
 > [Release Candidate 1 release notes](docs/release/WARDEN_ALPHA_RELEASE_NOTES.md) and
@@ -14,11 +31,9 @@ WARDEN is an open-source Linux host security agent built with **Rust and CO-RE e
 > before evaluating it. The legacy release-notes filename is retained for
 > historical link compatibility.
 
-[![GitHub](https://img.shields.io/badge/GitHub-SITorch%2FWarden-181717?logo=github)](https://github.com/SITorch/Warden)
-[![Language](https://img.shields.io/badge/Rust-eBPF-orange)](https://github.com/SITorch/Warden)
-[![License](https://img.shields.io/badge/License-GPL--2.0--only-blue)](LICENSE)
-
----
+<p align="center">
+  <img src="docs/assets/warden-architecture.jpg" alt="WARDEN Architecture" width="100%" />
+</p>
 
 ## Explore WARDEN
 
@@ -120,7 +135,7 @@ in this source tree. The Agent contains an optional WARDEN Cloud control-plane
 client for signed policy/IoC synchronization and a narrowly allowlisted set of
 defensive commands, as well as a separate SENTINEL-compatible
 event-delivery interface; both use the configured bridge transport. **Neither live WARDEN Cloud nor SENTINEL delivery is
-production-qualified in this Release Candidate 1 candidate.** Keep external integrations
+production-qualified in this release candidate.** Keep external integrations
 disabled unless you are conducting an explicitly authorized, isolated
 integration test. Cloud deployment and availability will be communicated
 separately.
@@ -159,7 +174,9 @@ See [SUPPORT.md](SUPPORT.md) for the current support boundaries.
 
 - **Release stage:** Experimental Release Candidate 1 (`v0.1.0-rc.1`)
 - **Production qualification:** Not achieved
-- **Kernel/live validation:** Limited; consult the current evidence and limitations
+- **Kernel/live validation:** Limited; the five-kernel compatibility matrix and
+  its per-kernel evidence are recorded in the
+  [PRQ_05 kernel compatibility matrix](docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md)
 - **License:** GPL-2.0-only
 
 For vulnerability reporting and the project's security policy, see [SECURITY.md](SECURITY.md). For operational limitations, see the [known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md).
