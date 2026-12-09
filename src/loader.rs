@@ -2790,7 +2790,6 @@ impl Loaded {
         Ok(())
     }
 
-
     /// Enable or mute `CFG_WIRE_TAP_EMIT` (Phase 2 native DNS/TLS/QUIC kernel metadata tap).
     pub fn set_wire_tap_emit(&mut self, on: bool) -> anyhow::Result<()> {
         self.runtime_cfg.set(CFG_WIRE_TAP_EMIT, u32::from(on), 0)?;
@@ -2911,7 +2910,11 @@ impl Loaded {
         } else {
             (
                 false,
-                format!("INCOMPLETE disarm ({} failure(s)): {}", failures.len(), failures.join("; ")),
+                format!(
+                    "INCOMPLETE disarm ({} failure(s)): {}",
+                    failures.len(),
+                    failures.join("; ")
+                ),
             )
         }
     }

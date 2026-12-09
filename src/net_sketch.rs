@@ -275,8 +275,23 @@ mod tests {
         agg.record_flow(200, "python3", "1.1.1.1", 443, "tcp", 22);
         agg.record_flow(100, "curl", "1.1.1.1", 443, "tcp", 33);
 
-        let digest = agg.drain_digest("node-1", "host-1", 1_700_000_000, 10, XdpStats::default(), 1_000_000);
-        assert_eq!(digest.top_talkers.len(), 2, "distinct PIDs must not merge into first PID");
-        assert_eq!(digest.flow_edges.len(), 3, "distinct socket_cookies must not overwrite each other");
+        let digest = agg.drain_digest(
+            "node-1",
+            "host-1",
+            1_700_000_000,
+            10,
+            XdpStats::default(),
+            1_000_000,
+        );
+        assert_eq!(
+            digest.top_talkers.len(),
+            2,
+            "distinct PIDs must not merge into first PID"
+        );
+        assert_eq!(
+            digest.flow_edges.len(),
+            3,
+            "distinct socket_cookies must not overwrite each other"
+        );
     }
 }

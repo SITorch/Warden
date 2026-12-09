@@ -16,10 +16,8 @@ mod anomaly;
 mod arb;
 mod audit_chain;
 mod binary_provenance;
-mod bridge;
 mod blind_spots;
-mod coverage_upgrade;
-mod stage3_hardening;
+mod bridge;
 mod btf_compat;
 mod c2;
 mod cloud_ai_defense;
@@ -27,6 +25,7 @@ mod cloud_ai_defense;
 mod cloud_sync;
 mod config;
 mod config_engine;
+mod coverage_upgrade;
 mod deliver;
 mod detect;
 mod doctor;
@@ -48,8 +47,6 @@ mod loader;
 mod net_defense;
 #[cfg(feature = "network")]
 mod net_sketch;
-#[cfg(feature = "network")]
-mod socket_coverage;
 mod net_snap;
 mod net_vol;
 mod network_intel;
@@ -67,6 +64,9 @@ mod safe_log;
 mod secure_fs;
 #[cfg(feature = "enterprise")]
 mod siem_export;
+#[cfg(feature = "network")]
+mod socket_coverage;
+mod stage3_hardening;
 mod taint;
 mod telemetry;
 mod threat_intel;
@@ -1252,7 +1252,11 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                 "audit_chain_head.json",
             )
         })
-        .or_else(|| Some(std::path::PathBuf::from("/var/lib/warden/audit_chain_head.json")));
+        .or_else(|| {
+            Some(std::path::PathBuf::from(
+                "/var/lib/warden/audit_chain_head.json",
+            ))
+        });
     detector.set_audit_chain_state_path(audit_head);
     // D4: teach the detector which addresses its OWN control-plane sockets go
     // to. IP literals are already known from config; resolve only the NAME
@@ -1983,7 +1987,7 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                     xdp_tx_synack: xdp_stats_snap.tx_synack,
                 });
                 #[cfg(feature = "enterprise")]
-        if let Some(ref cc) = cloud_control_handle {
+                if let Some(ref cc) = cloud_control_handle {
                     let node_id = detector
                         .config()
                         .cloud_control
@@ -2438,7 +2442,7 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                                 now_vol_ns,
                             ) {
                                 stats.findings += 1;
-                #[cfg(feature = "enterprise")]
+                                #[cfg(feature = "enterprise")]
                                 siem_exporter.emit_finding(&exfil_finding, &hostname);
                                 log::warn!(
                                     "[{}] {} — {}",
@@ -2743,7 +2747,8 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                         }
                     }
                 } else if rec.hint == wire_tap::WireProtoHint::QuicInitial {
-                    if let Some(qdeep) = coverage_upgrade::parse_quic_deep(&rec.payload, rec.dport) {
+                    if let Some(qdeep) = coverage_upgrade::parse_quic_deep(&rec.payload, rec.dport)
+                    {
                         if qdeep.anomalous {
                             log::warn!(
                                 "wire_tap [quic_anomalous]: pid={} cookie={} peer={}:{} ver={} (0x{:08x}) dcid={} token={}B conf={:?}",
@@ -2918,7 +2923,7 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                         net_sketch.record_flood_suspect(rec.peer_ip);
                         pending_quarantine.push((dpi_f.detail.clone(), dpi_f.source_ts_ns));
                     }
-                #[cfg(feature = "enterprise")]
+                    #[cfg(feature = "enterprise")]
                     siem_exporter.emit_finding(&dpi_f, &hostname);
                     log::warn!(
                         "[{}|{}] {} — {}",
@@ -2948,7 +2953,7 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                     if dpi_f.detail.get("containment_proposal").is_some() {
                         pending_quarantine.push((dpi_f.detail.clone(), dpi_f.source_ts_ns));
                     }
-                #[cfg(feature = "enterprise")]
+                    #[cfg(feature = "enterprise")]
                     siem_exporter.emit_finding(&dpi_f, &hostname);
                     log::warn!(
                         "[{}] {} — {}",

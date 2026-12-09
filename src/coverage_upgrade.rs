@@ -333,7 +333,9 @@ impl RansomwareBehaviorEngine {
         let Some(p) = exe else {
             return false;
         };
-        BENIGN_HIGH_IO_EXES.iter().any(|&b| p == b || p.starts_with(b))
+        BENIGN_HIGH_IO_EXES
+            .iter()
+            .any(|&b| p == b || p.starts_with(b))
     }
 
     /// Observe a file mutation (`rename`, `unlink`, or `write`) with optional
@@ -538,9 +540,13 @@ pub fn parse_quic_deep(pkt: &[u8], dport: u16) -> Option<QuicDeepMeta> {
             anomalous: false,
         });
     };
-    let after_tok = pos.saturating_add(tok_used).saturating_add(token_len as usize);
+    let after_tok = pos
+        .saturating_add(tok_used)
+        .saturating_add(token_len as usize);
     let payload_len = if after_tok < pkt.len() {
-        decode_quic_varint(&pkt[after_tok..]).map(|(v, _)| v).unwrap_or(0)
+        decode_quic_varint(&pkt[after_tok..])
+            .map(|(v, _)| v)
+            .unwrap_or(0)
     } else {
         0
     };
@@ -766,7 +772,9 @@ mod tests {
 
         // Normal exe creating 4 rings within 10s -> burst alert
         for i in 0..3 {
-            assert!(g.record_ring_create(200, 2, Some("/usr/bin/app"), 10_000 + i * 1000).is_none());
+            assert!(g
+                .record_ring_create(200, 2, Some("/usr/bin/app"), 10_000 + i * 1000)
+                .is_none());
         }
         let burst = g
             .record_ring_create(200, 2, Some("/usr/bin/app"), 14_000)
@@ -785,12 +793,30 @@ mod tests {
     fn ransomware_engine_catches_canary_random_suffix_and_extensionless_multidir() {
         let mut eng = RansomwareBehaviorEngine::new(vec!["/data/.warden_canary.txt".to_string()]);
         let canary = eng
-            .observe_file_op(10, 1, Some("/usr/bin/tar"), "/data/.warden_canary.txt", false, true, None, 100)
+            .observe_file_op(
+                10,
+                1,
+                Some("/usr/bin/tar"),
+                "/data/.warden_canary.txt",
+                false,
+                true,
+                None,
+                100,
+            )
             .expect("canary touch must always alert");
         assert_eq!(canary.severity, Severity::Critical);
 
         let rnd = eng
-            .observe_file_op(20, 2, Some("/tmp/enc"), "/home/u/doc.pdf.k9x4m2q8", true, false, None, 200)
+            .observe_file_op(
+                20,
+                2,
+                Some("/tmp/enc"),
+                "/home/u/doc.pdf.k9x4m2q8",
+                true,
+                false,
+                None,
+                200,
+            )
             .expect("random suffix must alert");
         assert_eq!(rnd.reason, "ransomware_random_suffix_rename");
 
@@ -803,7 +829,16 @@ mod tests {
         let mut alert = None;
         for i in 0..16 {
             let dir = format!("/data/dir{}/file{i}.dat", i % 4);
-            alert = eng.observe_file_op(30, 3, Some("/tmp/crypt"), &dir, false, false, Some(7.9), 1000 + i * 100);
+            alert = eng.observe_file_op(
+                30,
+                3,
+                Some("/tmp/crypt"),
+                &dir,
+                false,
+                false,
+                Some(7.9),
+                1000 + i * 100,
+            );
         }
         assert_eq!(
             alert.expect("extensionless ransomware must trigger").reason,
@@ -838,8 +873,9 @@ mod tests {
             .expect("NoNewPrivs=1 root raise must alert");
         assert_eq!(nnp.severity, Severity::Critical);
 
-        let cap = analyze_credential_abuse(Some("setcap cap_setuid+ep /tmp/py"), Some(false), false)
-            .expect("setcap cap_setuid must alert");
+        let cap =
+            analyze_credential_abuse(Some("setcap cap_setuid+ep /tmp/py"), Some(false), false)
+                .expect("setcap cap_setuid must alert");
         assert_eq!(cap.reason, "dangerous_file_capability_setcap");
 
         let ch = analyze_credential_abuse(Some("chmod +s /tmp/sh"), None, false)
@@ -849,7 +885,11 @@ mod tests {
 
     #[test]
     fn enforcement_scope_report_never_overclaims_host_wide_egress() {
-        let rep = probe_enforcement_scope("enterprise", vec!["/sys/fs/cgroup/app".into()], vec!["eth0".into()]);
+        let rep = probe_enforcement_scope(
+            "enterprise",
+            vec!["/sys/fs/cgroup/app".into()],
+            vec!["eth0".into()],
+        );
         assert!(!rep.host_wide_egress);
         assert_eq!(rep.build_profile, "enterprise");
     }
@@ -863,21 +903,33 @@ mod tests {
             "staging_binary_chown_root"
         );
         assert_eq!(
-            analyze_credential_abuse(Some("capsh --inh=cap_sys_admin --addamb=cap_sys_admin --"), None, false)
-                .unwrap()
-                .reason,
+            analyze_credential_abuse(
+                Some("capsh --inh=cap_sys_admin --addamb=cap_sys_admin --"),
+                None,
+                false
+            )
+            .unwrap()
+            .reason,
             "ambient_capability_escalation_capsh"
         );
         assert_eq!(
-            analyze_credential_abuse(Some("cat /var/run/secrets/kubernetes.io/serviceaccount/token"), None, false)
-                .unwrap()
-                .reason,
+            analyze_credential_abuse(
+                Some("cat /var/run/secrets/kubernetes.io/serviceaccount/token"),
+                None,
+                false
+            )
+            .unwrap()
+            .reason,
             "credential_or_secret_store_harvesting"
         );
         assert_eq!(
-            analyze_credential_abuse(Some("curl http://169.254.169.254/latest/meta-data/"), None, false)
-                .unwrap()
-                .reason,
+            analyze_credential_abuse(
+                Some("curl http://169.254.169.254/latest/meta-data/"),
+                None,
+                false
+            )
+            .unwrap()
+            .reason,
             "credential_or_secret_store_harvesting"
         );
         assert_eq!(

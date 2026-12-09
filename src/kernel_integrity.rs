@@ -502,7 +502,12 @@ impl KernelIntegrityMonitor {
             let gained = ct & !bt;
             if gained != 0 {
                 let names = decode_taint_bits(gained);
-                let high_risk = (gained & (TAINT_FORCED_MODULE | TAINT_OOT_MODULE | TAINT_UNSIGNED_MODULE | TAINT_LIVEPATCH)) != 0;
+                let high_risk = (gained
+                    & (TAINT_FORCED_MODULE
+                        | TAINT_OOT_MODULE
+                        | TAINT_UNSIGNED_MODULE
+                        | TAINT_LIVEPATCH))
+                    != 0;
                 drifts.push(KernelDriftEvent {
                     domain: "kernel_taint",
                     change: DriftChange::Changed,
@@ -630,11 +635,7 @@ impl KernelIntegrityMonitor {
         let mut payload = String::with_capacity(512);
         payload.push_str(&format!(
             "seq={}|prev={}|taint={:?}|lockdown={:?}|hidden={}|",
-            self.attestation_seq,
-            prev,
-            snap.kernel_tainted,
-            snap.lockdown_mode,
-            hidden_lkm_count
+            self.attestation_seq, prev, snap.kernel_tainted, snap.lockdown_mode, hidden_lkm_count
         ));
         for name in snap.modules.keys() {
             payload.push_str("m:");
@@ -733,7 +734,10 @@ pub fn parse_ftrace_sensitive_hooks(content: &str) -> BTreeSet<String> {
         let Some(sym) = line.split_whitespace().next() else {
             continue;
         };
-        if SENSITIVE_FTRACE_PATTERNS.iter().any(|pat| sym.contains(pat)) {
+        if SENSITIVE_FTRACE_PATTERNS
+            .iter()
+            .any(|pat| sym.contains(pat))
+        {
             out.insert(sym.to_string());
             if out.len() >= 256 {
                 break;
@@ -875,8 +879,14 @@ pub fn collect_live_kernel_snapshot() -> KernelStateSnapshot {
     }
     for (name, path) in [
         ("modules_disabled", "/proc/sys/kernel/modules_disabled"),
-        ("kexec_load_disabled", "/proc/sys/kernel/kexec_load_disabled"),
-        ("unprivileged_bpf_disabled", "/proc/sys/kernel/unprivileged_bpf_disabled"),
+        (
+            "kexec_load_disabled",
+            "/proc/sys/kernel/kexec_load_disabled",
+        ),
+        (
+            "unprivileged_bpf_disabled",
+            "/proc/sys/kernel/unprivileged_bpf_disabled",
+        ),
         ("ftrace_enabled", "/proc/sys/kernel/ftrace_enabled"),
     ] {
         if let Ok(text) = std::fs::read_to_string(path) {
@@ -1164,7 +1174,8 @@ mod tests {
         base.completeness.ftrace_complete = true;
         base.kernel_tainted = Some(0);
         base.lockdown_mode = Some("integrity".to_string());
-        base.hardening_sysctls.insert("unprivileged_bpf_disabled".into(), "2".into());
+        base.hardening_sysctls
+            .insert("unprivileged_bpf_disabled".into(), "2".into());
 
         let mut mon = KernelIntegrityMonitor::new();
         mon.set_baseline(base.clone());
@@ -1178,18 +1189,31 @@ mod tests {
         cur.ftrace_sensitive_hooks = parse_ftrace_sensitive_hooks(
             "__x64_sys_getdents64 (1) R I D
 normal_kernel_func (1)
-"
+",
         );
         // 4. Lockdown weakened & sysctl changed
         cur.lockdown_mode = parse_lockdown_mode("[none] integrity confidentiality");
-        cur.hardening_sysctls.insert("unprivileged_bpf_disabled".into(), "0".into());
+        cur.hardening_sysctls
+            .insert("unprivileged_bpf_disabled".into(), "0".into());
 
         let rep1 = mon.compare(&cur);
-        assert!(rep1.drifts.iter().any(|d| d.domain == "hidden_lkm_dkom" && d.severity == Severity::Critical));
-        assert!(rep1.drifts.iter().any(|d| d.domain == "ftrace_hook" && d.object_key == "ftrace:__x64_sys_getdents64"));
-        assert!(rep1.drifts.iter().any(|d| d.domain == "kernel_lockdown" && d.severity == Severity::Critical));
+        assert!(rep1
+            .drifts
+            .iter()
+            .any(|d| d.domain == "hidden_lkm_dkom" && d.severity == Severity::Critical));
+        assert!(rep1
+            .drifts
+            .iter()
+            .any(|d| d.domain == "ftrace_hook" && d.object_key == "ftrace:__x64_sys_getdents64"));
+        assert!(rep1
+            .drifts
+            .iter()
+            .any(|d| d.domain == "kernel_lockdown" && d.severity == Severity::Critical));
         assert!(rep1.drifts.iter().any(|d| d.domain == "kernel_sysctl"));
-        assert!(rep1.drifts.iter().any(|d| d.domain == "kernel_taint" && d.severity == Severity::Critical));
+        assert!(rep1
+            .drifts
+            .iter()
+            .any(|d| d.domain == "kernel_taint" && d.severity == Severity::Critical));
         assert_eq!(rep1.attestation.seq, 1);
         assert_eq!(rep1.attestation.hidden_lkm_count, 1);
         assert_eq!(rep1.attestation.ftrace_sensitive_count, 1);
@@ -1197,7 +1221,10 @@ normal_kernel_func (1)
 
         let rep2 = mon.compare(&cur);
         assert_eq!(rep2.attestation.seq, 2);
-        assert_eq!(rep2.attestation.prev_digest_hex, rep1.attestation.digest_hex);
+        assert_eq!(
+            rep2.attestation.prev_digest_hex,
+            rep1.attestation.digest_hex
+        );
         assert_ne!(rep2.attestation.digest_hex, rep1.attestation.digest_hex);
     }
 }

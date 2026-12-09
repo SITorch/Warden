@@ -446,7 +446,10 @@ const LEGACY_UDP_RECVMSG_ARGS: &[ExpectedArg] = &[
     ExpectedArg::PointerTo("int"),  // int *addr_len
 ];
 
-fn matches_expected(expected: &[ExpectedArg], observed: &[ObservedArg]) -> Result<(), (usize, ExpectedArg)> {
+fn matches_expected(
+    expected: &[ExpectedArg],
+    observed: &[ObservedArg],
+) -> Result<(), (usize, ExpectedArg)> {
     for (i, (want, got)) in expected.iter().zip(observed.iter()).enumerate() {
         let ok = match want {
             ExpectedArg::PointerTo(name) => {
@@ -481,18 +484,18 @@ fn compare(hook: VolumeHook, sig: &ObservedSignature) -> HookCompatibility {
 
     // Check legacy 6-arg UDP recvmsg (< 5.19 with `int noblock`) when applicable.
     if let Some(legacy_prog) = legacy_udp_prog(hook) {
-        if observed.len() == LEGACY_UDP_RECVMSG_ARGS.len() {
-            if matches_expected(LEGACY_UDP_RECVMSG_ARGS, observed).is_ok() {
-                return HookCompatibility {
-                    hook,
-                    status: Compatibility::Compatible,
-                    detail: format!(
-                        "BTF proto {} matches legacy 6-arg (<5.19 noblock) -> {legacy_prog} ({desc})",
-                        sig.proto_id
-                    ),
-                    selected_prog: Some(legacy_prog),
-                };
-            }
+        if observed.len() == LEGACY_UDP_RECVMSG_ARGS.len()
+            && matches_expected(LEGACY_UDP_RECVMSG_ARGS, observed).is_ok()
+        {
+            return HookCompatibility {
+                hook,
+                status: Compatibility::Compatible,
+                detail: format!(
+                    "BTF proto {} matches legacy 6-arg (<5.19 noblock) -> {legacy_prog} ({desc})",
+                    sig.proto_id
+                ),
+                selected_prog: Some(legacy_prog),
+            };
         }
     }
 
@@ -561,9 +564,7 @@ pub fn select_inode_setattr_variant(btf: &RawBtf) -> Result<InodeSetattrVariant,
     {
         return Ok(InodeSetattrVariant::ThreeArgIdmap);
     }
-    if observed.len() == 2
-        && is_ptr_to(&observed[0], "dentry")
-        && is_ptr_to(&observed[1], "iattr")
+    if observed.len() == 2 && is_ptr_to(&observed[0], "dentry") && is_ptr_to(&observed[1], "iattr")
     {
         return Ok(InodeSetattrVariant::TwoArgLegacy);
     }
@@ -931,7 +932,13 @@ mod tests {
                 params.extend_from_slice(&0u32.to_le_bytes());
                 params.extend_from_slice(&tid.to_le_bytes());
             }
-            types.extend(type_bytes(0, KIND_FUNC_PROTO, param_ids.len() as u32, 1, &params)); // 9
+            types.extend(type_bytes(
+                0,
+                KIND_FUNC_PROTO,
+                param_ids.len() as u32,
+                1,
+                &params,
+            )); // 9
 
             let mut hdr = Vec::new();
             hdr.extend_from_slice(&BTF_MAGIC.to_le_bytes());
@@ -977,7 +984,7 @@ mod tests {
         types.extend(type_bytes(0, KIND_PTR, 0, 4, &[])); // 5 -> sock *
         types.extend(type_bytes(msghdr, KIND_STRUCT, 0, 0, &[])); // 6
         types.extend(type_bytes(0, KIND_PTR, 0, 6, &[])); // 7 -> msghdr *
-        // 6-arg legacy proto: (sock *, msghdr *, size_t, int noblock, int flags, int *addr_len)
+                                                          // 6-arg legacy proto: (sock *, msghdr *, size_t, int noblock, int flags, int *addr_len)
         let mut params = Vec::new();
         for tid in [5u32, 7, 1, 2, 2, 3] {
             params.extend_from_slice(&0u32.to_le_bytes());

@@ -58,11 +58,11 @@ use crate::rootkit_defense::analyze_kernel_threat;
 use crate::rule_engine::CustomRuleEngine;
 use crate::threat_intel::{analyze_exec_behavior, KillChainCorrelator};
 use serde::Serialize;
-use std::net::IpAddr;
-use std::path::{Path, PathBuf};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::ffi::CString;
+use std::net::IpAddr;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 /// Severity ladder — mirrors the strings Sentinel's host-ingest expects.
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq, PartialOrd, Ord)]
@@ -932,9 +932,7 @@ impl Detector {
             exfil_correlator: RefCell::new(
                 crate::stage3_hardening::ExfiltrationEvidenceCorrelator::new(),
             ),
-            unknown_malware: RefCell::new(
-                crate::stage3_hardening::UnknownMalwareTracker::new(),
-            ),
+            unknown_malware: RefCell::new(crate::stage3_hardening::UnknownMalwareTracker::new()),
         }
     }
 
@@ -1577,9 +1575,7 @@ impl Detector {
             return false;
         }
         let path = Path::new(path);
-        self.own_state_dirs
-            .iter()
-            .any(|dir| path.starts_with(dir))
+        self.own_state_dirs.iter().any(|dir| path.starts_with(dir))
     }
 
     /// D3: attach the durable audit-chain head path. Wired only by the daemon,
@@ -2554,14 +2550,18 @@ impl Detector {
 
         match e.kind {
             Kind::BpfLoad if e.filename == "io_uring_create" => {
-                if let Some(esc) = self.io_uring_guard.borrow_mut().record_ring_create_with_flags(
-                    e.actor_pid,
-                    starttime,
-                    exe_opt,
-                    e.aux,
-                    e.bpf_prog_type.unwrap_or(0),
-                    e.ts_ns,
-                ) {
+                if let Some(esc) = self
+                    .io_uring_guard
+                    .borrow_mut()
+                    .record_ring_create_with_flags(
+                        e.actor_pid,
+                        starttime,
+                        exe_opt,
+                        e.aux,
+                        e.bpf_prog_type.unwrap_or(0),
+                        e.ts_ns,
+                    )
+                {
                     findings.push(Finding {
                         source_ts_ns: e.ts_ns,
                         event_type: FindingType::BpfLoad,
@@ -2619,7 +2619,9 @@ impl Detector {
                 let is_unlink = matches!(op, Some(FileOp::Unlink));
                 // Content-level & rename/symlink persistence blind-spot closers (Stage 2)
                 if is_rename {
-                    if let Some(pf) = crate::blind_spots::classify_rename_into_persistence("", &e.filename) {
+                    if let Some(pf) =
+                        crate::blind_spots::classify_rename_into_persistence("", &e.filename)
+                    {
                         findings.push(Finding {
                             source_ts_ns: e.ts_ns,
                             event_type: FindingType::PersistenceChain,
@@ -2639,8 +2641,13 @@ impl Detector {
                     }
                 }
                 if !is_unlink && crate::blind_spots::is_persistence_artifact_path(&e.filename) {
-                    if let Some(bytes) = crate::blind_spots::read_bounded_regular_nofollow(&e.filename, 64 * 1024) {
-                        if let Some(pf) = crate::blind_spots::inspect_persistence_content_safe(&e.filename, &bytes) {
+                    if let Some(bytes) =
+                        crate::blind_spots::read_bounded_regular_nofollow(&e.filename, 64 * 1024)
+                    {
+                        if let Some(pf) = crate::blind_spots::inspect_persistence_content_safe(
+                            &e.filename,
+                            &bytes,
+                        ) {
                             findings.push(Finding {
                                 source_ts_ns: e.ts_ns,
                                 event_type: FindingType::PersistenceChain,
@@ -2661,55 +2668,60 @@ impl Detector {
                     }
                 }
                 if e.kind == Kind::File {
-                let sample_entropy = if !is_unlink
-                    && e.filename.starts_with('/')
-                    && !crate::blind_spots::is_persistence_artifact_path(&e.filename)
-                {
-                    crate::blind_spots::read_bounded_regular_nofollow(&e.filename, 4096)
-                        .filter(|b| b.len() >= 256)
-                        .map(|b| crate::coverage_upgrade::shannon_entropy(&b))
-                } else {
-                    None
-                };
-                if let Some(alert) = self.ransomware_behavior.borrow_mut().observe_file_op(
-                    e.actor_pid,
-                    starttime,
-                    exe_opt,
-                    &e.filename,
-                    is_rename,
-                    is_unlink,
-                    sample_entropy,
-                    e.ts_ns,
-                ) {
-                    findings.push(Finding {
-                        source_ts_ns: e.ts_ns,
-                        event_type: FindingType::FileTamper,
-                        severity: alert.severity,
-                        summary: alert.summary,
-                        detail: serde_json::json!({
-                            "reason": alert.reason,
-                            "mitre": alert.mitre,
-                            "distinct_dirs": alert.distinct_dirs,
-                            "ops_in_window": alert.ops_in_window,
-                            "filename": e.filename,
-                            "engine": "ransomware_behavior_engine",
-                        }),
-                        process: proc.clone(),
-                        target_pid: None,
-                        wants_kill: self.cfg.respond.kill_ransomware,
-                    });
-                }
+                    let sample_entropy = if !is_unlink
+                        && e.filename.starts_with('/')
+                        && !crate::blind_spots::is_persistence_artifact_path(&e.filename)
+                    {
+                        crate::blind_spots::read_bounded_regular_nofollow(&e.filename, 4096)
+                            .filter(|b| b.len() >= 256)
+                            .map(|b| crate::coverage_upgrade::shannon_entropy(&b))
+                    } else {
+                        None
+                    };
+                    if let Some(alert) = self.ransomware_behavior.borrow_mut().observe_file_op(
+                        e.actor_pid,
+                        starttime,
+                        exe_opt,
+                        &e.filename,
+                        is_rename,
+                        is_unlink,
+                        sample_entropy,
+                        e.ts_ns,
+                    ) {
+                        findings.push(Finding {
+                            source_ts_ns: e.ts_ns,
+                            event_type: FindingType::FileTamper,
+                            severity: alert.severity,
+                            summary: alert.summary,
+                            detail: serde_json::json!({
+                                "reason": alert.reason,
+                                "mitre": alert.mitre,
+                                "distinct_dirs": alert.distinct_dirs,
+                                "ops_in_window": alert.ops_in_window,
+                                "filename": e.filename,
+                                "engine": "ransomware_behavior_engine",
+                            }),
+                            process: proc.clone(),
+                            target_pid: None,
+                            wants_kill: self.cfg.respond.kill_ransomware,
+                        });
+                    }
                 }
             }
             Kind::Exec | Kind::Creds | Kind::CredAttempt | Kind::CredState => {
-                let attempted_root_raise = matches!(e.kind, Kind::Creds | Kind::CredAttempt | Kind::CredState)
-                    && e.actor_uid != 0;
+                let attempted_root_raise =
+                    matches!(e.kind, Kind::Creds | Kind::CredAttempt | Kind::CredState)
+                        && e.actor_uid != 0;
                 if attempted_root_raise {
-                    if let Some(esc) = self.io_uring_guard.borrow_mut().record_post_ring_sensitive_op(
-                        e.actor_pid,
-                        starttime,
-                        "privilege_raise_after_io_uring_create",
-                    ) {
+                    if let Some(esc) = self
+                        .io_uring_guard
+                        .borrow_mut()
+                        .record_post_ring_sensitive_op(
+                            e.actor_pid,
+                            starttime,
+                            "privilege_raise_after_io_uring_create",
+                        )
+                    {
                         findings.push(Finding {
                             source_ts_ns: e.ts_ns,
                             event_type: FindingType::PrivilegeChange,
@@ -2821,28 +2833,28 @@ impl Detector {
             }
         }
         if is_deleted || is_staging || is_rwx || is_uring || is_ext_egress {
-            if let Some(verdict) = self.unknown_malware.borrow_mut().update_and_score(
-                e.actor_pid,
-                starttime,
-                |sig| {
-                    if is_deleted {
-                        sig.deleted_or_memfd_exe = true;
-                    }
-                    if is_staging {
-                        sig.staging_path_exec = true;
-                        sig.unpackaged_binary = true;
-                    }
-                    if is_rwx {
-                        sig.rwx_anonymous_mprotect = true;
-                    }
-                    if is_uring {
-                        sig.io_uring_created = true;
-                    }
-                    if is_ext_egress {
-                        sig.external_egress = true;
-                    }
-                },
-            ) {
+            if let Some(verdict) =
+                self.unknown_malware
+                    .borrow_mut()
+                    .update_and_score(e.actor_pid, starttime, |sig| {
+                        if is_deleted {
+                            sig.deleted_or_memfd_exe = true;
+                        }
+                        if is_staging {
+                            sig.staging_path_exec = true;
+                            sig.unpackaged_binary = true;
+                        }
+                        if is_rwx {
+                            sig.rwx_anonymous_mprotect = true;
+                        }
+                        if is_uring {
+                            sig.io_uring_created = true;
+                        }
+                        if is_ext_egress {
+                            sig.external_egress = true;
+                        }
+                    })
+            {
                 findings.push(Finding {
                     source_ts_ns: e.ts_ns,
                     event_type: FindingType::ProcessCreation,
@@ -5176,7 +5188,8 @@ impl Detector {
         let op_str = ServiceOp::from_u32(e.aux)
             .map(|o| o.as_str())
             .unwrap_or("create");
-        let symlink_enablement = crate::blind_spots::classify_symlink_enablement(&path, "").is_some();
+        let symlink_enablement =
+            crate::blind_spots::classify_symlink_enablement(&path, "").is_some();
         let no_new_privs = crate::blind_spots::read_proc_no_new_privs(proc.pid);
         let content_tags: Vec<&'static str> = if rules.inspect_content_safe {
             crate::blind_spots::read_bounded_regular_nofollow(
@@ -5184,13 +5197,13 @@ impl Detector {
                 crate::blind_spots::MAX_CONTENT_INSPECT_BYTES,
             )
             .and_then(|bytes| crate::blind_spots::inspect_persistence_content_safe(&path, &bytes))
-                .map(|f| {
-                    if f.severity > severity {
-                        severity = f.severity;
-                    }
-                    f.matched_tags
-                })
-                .unwrap_or_default()
+            .map(|f| {
+                if f.severity > severity {
+                    severity = f.severity;
+                }
+                f.matched_tags
+            })
+            .unwrap_or_default()
         } else {
             Vec::new()
         };
@@ -11219,7 +11232,10 @@ mod tests {
         rename_ev.filename = "/srv/data/report.pdf.x8k9q2m4".to_string();
         let findings = det.judge_and_drain(&rename_ev);
         assert!(
-            findings.iter().any(|f| f.detail.get("engine").and_then(|v| v.as_str()) == Some("ransomware_behavior_engine")),
+            findings
+                .iter()
+                .any(|f| f.detail.get("engine").and_then(|v| v.as_str())
+                    == Some("ransomware_behavior_engine")),
             "expected ransomware_behavior_engine finding from live judge_and_drain"
         );
 
@@ -11235,7 +11251,10 @@ mod tests {
         conn_ev.dest = Some("198.51.100.7:443".to_string());
         let chain_findings = det.judge_and_drain(&conn_ev);
         assert!(
-            chain_findings.iter().any(|f| f.detail.get("reason").and_then(|v| v.as_str()) == Some("io_uring_rwx_and_external_c2_chain")),
+            chain_findings
+                .iter()
+                .any(|f| f.detail.get("reason").and_then(|v| v.as_str())
+                    == Some("io_uring_rwx_and_external_c2_chain")),
             "expected io_uring_behavioral_guard chain finding from live judge_and_drain"
         );
 
@@ -11243,17 +11262,23 @@ mod tests {
         let mut sqpoll_ev = mk(Kind::BpfLoad, 6666, "stealth", 3_000_000_000);
         sqpoll_ev.filename = "io_uring_create".to_string();
         sqpoll_ev.aux = 64;
-        sqpoll_ev.bpf_prog_type = Some(crate::coverage_upgrade::IoUringBehavioralGuard::IORING_SETUP_SQPOLL);
+        sqpoll_ev.bpf_prog_type =
+            Some(crate::coverage_upgrade::IoUringBehavioralGuard::IORING_SETUP_SQPOLL);
         let sq_findings = det.judge_and_drain(&sqpoll_ev);
         assert!(
-            sq_findings.iter().any(|f| f.detail.get("reason").and_then(|v| v.as_str()) == Some("io_uring_sqpoll_syscall_bypass")),
+            sq_findings
+                .iter()
+                .any(|f| f.detail.get("reason").and_then(|v| v.as_str())
+                    == Some("io_uring_sqpoll_syscall_bypass")),
             "expected io_uring_sqpoll_syscall_bypass finding live"
         );
 
         // 4) --doctor includes enforcement_scope line
         let doc_lines = crate::doctor::report();
         assert!(
-            doc_lines.iter().any(|l| l.starts_with("warden: doctor: enforcement_scope:")),
+            doc_lines
+                .iter()
+                .any(|l| l.starts_with("warden: doctor: enforcement_scope:")),
             "expected --doctor to report enforcement_scope"
         );
     }

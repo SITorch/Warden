@@ -530,11 +530,8 @@ pub fn report() -> Vec<String> {
     } else {
         "core"
     };
-    let scope = crate::coverage_upgrade::probe_enforcement_scope(
-        build_profile,
-        Vec::new(),
-        Vec::new(),
-    );
+    let scope =
+        crate::coverage_upgrade::probe_enforcement_scope(build_profile, Vec::new(), Vec::new());
     let hw = crate::stage3_hardening::build_host_wide_egress_plan(
         std::path::Path::new("/sys/fs/cgroup"),
         None,

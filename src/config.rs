@@ -284,7 +284,10 @@ pub struct CloudControl {
     pub scope_id: Option<String>,
     /// Optional durable file path for persisting seen remote command IDs across
     /// restarts (BUG-06).
-    #[serde(default = "default_replay_state_path", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default = "default_replay_state_path",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub replay_state_path: Option<PathBuf>,
     #[serde(default = "default_true")]
     pub apply_signed_bundles: bool,
@@ -2125,9 +2128,10 @@ pub fn uplink_constraint_line(cfg: &Config) -> String {
             // Mirror the bridge branch: an mTLS heartbeat does not carry
             // cleartext, so the cleartext warning below would be a lie
             // (defect D6).
-            let verified: String = h.tls_sni.clone().unwrap_or_else(|| {
-                url_host(&h.url).unwrap_or_else(|| "the URL host".to_string())
-            });
+            let verified: String = h
+                .tls_sni
+                .clone()
+                .unwrap_or_else(|| url_host(&h.url).unwrap_or_else(|| "the URL host".to_string()));
             lines.push(format!(
                 "warden: heartbeat transport: MUTUAL TLS to {}, verifying the server certificate \
                  for {verified:?} against heartbeat.tls_ca_file and presenting the agent certificate \
@@ -3681,7 +3685,10 @@ impl Config {
                 );
             };
             if !rp.is_absolute()
-                || rp.parent().map(|d| d.as_os_str().is_empty()).unwrap_or(true)
+                || rp
+                    .parent()
+                    .map(|d| d.as_os_str().is_empty())
+                    .unwrap_or(true)
                 || rp
                     .components()
                     .any(|c| matches!(c, std::path::Component::ParentDir))

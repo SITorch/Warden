@@ -15,13 +15,13 @@
 //!    (`reload_policy`, `quarantine_ip`, `unquarantine_ip`, `emergency_disarm`,
 //!    `collect_diagnostics`). Arbitrary command execution is structurally absent.
 
-use std::path::PathBuf;
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::ffi::c_int;
 use std::ffi::c_void;
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::path::Path;
+use std::path::PathBuf;
 use std::ptr;
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::thread;
@@ -895,7 +895,10 @@ impl AckJournal {
 
     /// Enqueue a new ACK; if active queue is full, atomically moves oldest active
     /// ACK into `dead_letter` inside the exact same file commit (P0 #8).
-    pub(crate) fn enqueue(&mut self, ack: CommandAck) -> Result<(), crate::blind_spots::SpoolError> {
+    pub(crate) fn enqueue(
+        &mut self,
+        ack: CommandAck,
+    ) -> Result<(), crate::blind_spots::SpoolError> {
         let mut cand = self.data.clone();
         if cand.active.len() >= self.active_cap {
             if let Some(evicted) = cand.active.pop_front() {
@@ -904,7 +907,8 @@ impl AckJournal {
                 }
                 cand.dead_letter.push_back(evicted);
                 cand.metrics.evicted_total = cand.metrics.evicted_total.saturating_add(1);
-                cand.metrics.dead_lettered_total = cand.metrics.dead_lettered_total.saturating_add(1);
+                cand.metrics.dead_lettered_total =
+                    cand.metrics.dead_lettered_total.saturating_add(1);
             }
         }
         cand.active.push_back(TrackedAck {
@@ -937,7 +941,9 @@ impl AckJournal {
     }
 
     /// Atomically move front active ACK into `dead_letter` in ONE file commit (P0 #8).
-    pub(crate) fn move_front_to_deadletter(&mut self) -> Result<(), crate::blind_spots::SpoolError> {
+    pub(crate) fn move_front_to_deadletter(
+        &mut self,
+    ) -> Result<(), crate::blind_spots::SpoolError> {
         let mut cand = self.data.clone();
         if let Some(item) = cand.active.pop_front() {
             if cand.dead_letter.len() >= self.dead_cap {
@@ -1042,7 +1048,9 @@ impl DurableCommandInbox {
                     ))
                 })?
             }
-            Err(crate::blind_spots::StateLoadError::NotFoundFirstRun) => CommandInboxDisk::default(),
+            Err(crate::blind_spots::StateLoadError::NotFoundFirstRun) => {
+                CommandInboxDisk::default()
+            }
             Err(e) => return Err(e),
         };
         Ok(Self {
@@ -1248,10 +1256,11 @@ pub fn apply_signed_fleet_security_update(
     }
     if let Some(ref pinned) = trusted_pub_hex {
         let clean = pinned.trim().to_ascii_lowercase();
-        if !clean.is_empty() && !verify_keys.contains(&clean) {
-            if !fleet_identity.as_ref().is_some_and(|fi| fi.node_revoked) {
-                verify_keys.push(clean);
-            }
+        if !clean.is_empty()
+            && !verify_keys.contains(&clean)
+            && !fleet_identity.as_ref().is_some_and(|fi| fi.node_revoked)
+        {
+            verify_keys.push(clean);
         }
     }
     if verify_keys.is_empty() {
@@ -1390,6 +1399,7 @@ pub(crate) fn archive_poison_digest(
 }
 
 /// Apply one receipt from `main.rs` into the poller's authoritative high-water state (P0 #1, P0 #2).
+#[allow(clippy::too_many_arguments)]
 fn apply_receipt(
     receipt: ApplyReceipt,
     last_etag: &mut Option<String>,
@@ -1548,7 +1558,9 @@ fn run_poller(
         }
     };
     let mut pending_apply = load_pending_apply_state(&pending_apply_path);
-    if pending_apply.pending_bundle_version.is_some() || pending_apply.pending_shun_version.is_some() {
+    if pending_apply.pending_bundle_version.is_some()
+        || pending_apply.pending_shun_version.is_some()
+    {
         log::warn!(
             "cloud_control: recovered interrupted pending apply state after crash (bundle={:?}, shun={:?}); high-water marks remain uncommitted for safe idempotent re-apply",
             pending_apply.pending_bundle_version,
@@ -1561,18 +1573,20 @@ fn run_poller(
     let mut last_bundle_version: Option<i64> = anti_rollback.last_bundle_version;
     let mut last_shun_version: Option<u64> = anti_rollback.last_shun_version;
 
-    let (mut seen_cmd_queue, mut seen_cmd_set) =
-        match load_replay_ledger_strict(&effective_replay_path, MAX_SEEN_COMMANDS) {
-            Ok(pair) => pair,
-            Err(e) => {
-                let q = crate::blind_spots::quarantine_corrupted_state(&effective_replay_path);
-                log::error!(
+    let (mut seen_cmd_queue, mut seen_cmd_set) = match load_replay_ledger_strict(
+        &effective_replay_path,
+        MAX_SEEN_COMMANDS,
+    ) {
+        Ok(pair) => pair,
+        Err(e) => {
+            let q = crate::blind_spots::quarantine_corrupted_state(&effective_replay_path);
+            log::error!(
                     "cloud_control: CRITICAL replay ledger load failed ({e}); quarantined={q:?}; entering FAIL-CLOSED state_degraded mode"
                 );
-                state_degraded = true;
-                (VecDeque::new(), HashSet::new())
-            }
-        };
+            state_degraded = true;
+            (VecDeque::new(), HashSet::new())
+        }
+    };
 
     let mut ack_journal = match AckJournal::open_strict(
         ack_journal_path.clone(),
@@ -1612,7 +1626,8 @@ fn run_poller(
     };
 
     let command_inbox_path = state_dir.join("cloud_command_inbox.json");
-    let mut command_inbox = match DurableCommandInbox::open_strict(command_inbox_path.clone(), 256) {
+    let mut command_inbox = match DurableCommandInbox::open_strict(command_inbox_path.clone(), 256)
+    {
         Ok(inbox) => inbox,
         Err(e) => {
             let q = crate::blind_spots::quarantine_corrupted_state(&command_inbox_path);
@@ -1700,7 +1715,10 @@ fn run_poller(
                 .map(|d| d.as_secs() as i64)
                 .unwrap_or(0);
             if let Err(e) = command_inbox.mark_completed(&ack, now_ack) {
-                log::error!("cloud_control: command inbox mark_completed failed for {}: {e}", ack.command_id);
+                log::error!(
+                    "cloud_control: command inbox mark_completed failed for {}: {e}",
+                    ack.command_id
+                );
             }
             in_flight_cmd_ids.remove(&ack.command_id);
             if let Err(e) = ack_journal.enqueue(ack) {
@@ -1821,7 +1839,9 @@ fn run_poller(
                         }
                     }
                     Err(e) => {
-                        log::error!("cloud_control: command inbox stale expiration commit failed: {e}");
+                        log::error!(
+                            "cloud_control: command inbox stale expiration commit failed: {e}"
+                        );
                     }
                 }
                 for rec_cmd in command_inbox.recoverable_commands(now_tick) {
@@ -1848,7 +1868,10 @@ fn run_poller(
             }
 
             // 3. Pull & Ed25519-verify signed policy/IoC/exception bundle (P0 #1: PENDING until receipt).
-            if cfg.apply_signed_bundles && !node_revoked && pending_apply.pending_bundle_version.is_none() {
+            if cfg.apply_signed_bundles
+                && !node_revoked
+                && pending_apply.pending_bundle_version.is_none()
+            {
                 if let Some(ref pub_hex) = trusted_pub_hex {
                     let mut hdrs = Vec::new();
                     if let Some(ref etag) = last_etag {
@@ -1869,7 +1892,9 @@ fn run_poller(
                                 let mut next_pending = pending_apply.clone();
                                 next_pending.pending_bundle_version = Some(next_ver);
                                 next_pending.pending_bundle_etag = Some(next_etag);
-                                if let Err(e) = persist_pending_apply_state(&pending_apply_path, &next_pending) {
+                                if let Err(e) =
+                                    persist_pending_apply_state(&pending_apply_path, &next_pending)
+                                {
                                     log::error!("cloud_control: failed to persist pending bundle v{next_ver}: {e}; deferring");
                                 } else {
                                     match updates_tx.try_send(ControlPlaneUpdate::Bundle(vb)) {
@@ -1877,7 +1902,10 @@ fn run_poller(
                                             pending_apply = next_pending;
                                         }
                                         Err(mpsc::TrySendError::Full(_)) => {
-                                            let _ = persist_pending_apply_state(&pending_apply_path, &pending_apply);
+                                            let _ = persist_pending_apply_state(
+                                                &pending_apply_path,
+                                                &pending_apply,
+                                            );
                                             log::warn!("cloud_control: update channel full; bundle v{next_ver} retry next tick");
                                         }
                                         Err(mpsc::TrySendError::Disconnected(_)) => return,
@@ -1939,7 +1967,9 @@ fn run_poller(
                                         }
                                         // Finding #4: Persist command durably in RECEIVED state FIRST so a crash
                                         // after Replay Ledger commit never loses the command.
-                                        if let Err(e) = command_inbox.record_received(cmd.clone(), now_unix) {
+                                        if let Err(e) =
+                                            command_inbox.record_received(cmd.clone(), now_unix)
+                                        {
                                             log::error!(
                                                 "cloud_control: CRITICAL failed to persist command {} in DurableCommandInbox: {e}; command REFUSED fail-closed",
                                                 cmd.id
@@ -1962,9 +1992,12 @@ fn run_poller(
                                         let cmd_id = cmd.id.clone();
                                         seen_cmd_set.insert(cmd_id.clone());
                                         seen_cmd_queue = cand_q;
-                                        match updates_tx.try_send(ControlPlaneUpdate::Command(cmd)) {
+                                        match updates_tx.try_send(ControlPlaneUpdate::Command(cmd))
+                                        {
                                             Ok(()) => {
-                                                if let Err(e) = command_inbox.mark_executing(&cmd_id, now_unix) {
+                                                if let Err(e) =
+                                                    command_inbox.mark_executing(&cmd_id, now_unix)
+                                                {
                                                     log::error!(
                                                         "cloud_control: failed to mark command {cmd_id} EXECUTING: {e}"
                                                     );
@@ -1984,7 +2017,9 @@ fn run_poller(
                                     }
                                 }
                                 Err(e) => {
-                                    log::error!("cloud_control: command poll verification error: {e}")
+                                    log::error!(
+                                        "cloud_control: command poll verification error: {e}"
+                                    )
                                 }
                             }
                         }
@@ -2068,8 +2103,10 @@ fn run_poller(
                             Ok((code, _)) => {
                                 digest_consecutive_failures =
                                     digest_consecutive_failures.saturating_add(1);
-                                digest_backoff_ticks =
-                                    compute_backoff_ticks(digest_consecutive_failures, pending_digests.len() as u64);
+                                digest_backoff_ticks = compute_backoff_ticks(
+                                    digest_consecutive_failures,
+                                    pending_digests.len() as u64,
+                                );
                                 log::warn!(
                                     "cloud_control: net-telemetry push transient HTTP {code}; backing off {digest_backoff_ticks} tick(s) (queued={}, dropped_total={dropped_digests})",
                                     pending_digests.len()
@@ -2079,8 +2116,10 @@ fn run_poller(
                             Err(e) => {
                                 digest_consecutive_failures =
                                     digest_consecutive_failures.saturating_add(1);
-                                digest_backoff_ticks =
-                                    compute_backoff_ticks(digest_consecutive_failures, pending_digests.len() as u64);
+                                digest_backoff_ticks = compute_backoff_ticks(
+                                    digest_consecutive_failures,
+                                    pending_digests.len() as u64,
+                                );
                                 log::warn!(
                                     "cloud_control: net-telemetry push failed ({e}); backing off {digest_backoff_ticks} tick(s) (queued={}, dropped_total={dropped_digests})",
                                     pending_digests.len()
@@ -2098,7 +2137,8 @@ fn run_poller(
 
         // 6. Poll Ed25519-verified Ephemeral Shun Deltas (P0 #2: PENDING until Applied receipt!).
         let node_revoked_for_shun = fleet_identity.as_ref().is_some_and(|fi| fi.node_revoked);
-        if !state_degraded && !node_revoked_for_shun && pending_apply.pending_shun_version.is_none() {
+        if !state_degraded && !node_revoked_for_shun && pending_apply.pending_shun_version.is_none()
+        {
             if let Some(ref pub_hex) = trusted_pub_hex {
                 let mut hdrs = Vec::new();
                 if let Some(ref etag) = last_shun_etag {
@@ -2117,7 +2157,9 @@ fn run_poller(
                             let mut next_pending = pending_apply.clone();
                             next_pending.pending_shun_version = Some(next_ver);
                             next_pending.pending_shun_etag = Some(next_etag);
-                            if let Err(e) = persist_pending_apply_state(&pending_apply_path, &next_pending) {
+                            if let Err(e) =
+                                persist_pending_apply_state(&pending_apply_path, &next_pending)
+                            {
                                 log::error!("cloud_control: failed to persist pending shun-delta v{next_ver}: {e}; deferring");
                             } else {
                                 match updates_tx.try_send(ControlPlaneUpdate::ShunDelta(delta)) {
@@ -2125,7 +2167,10 @@ fn run_poller(
                                         pending_apply = next_pending;
                                     }
                                     Err(mpsc::TrySendError::Full(_)) => {
-                                        let _ = persist_pending_apply_state(&pending_apply_path, &pending_apply);
+                                        let _ = persist_pending_apply_state(
+                                            &pending_apply_path,
+                                            &pending_apply,
+                                        );
                                         log::warn!(
                                             "cloud_control: updates queue full; deferring shun-delta v{next_ver} (ETag unchanged)"
                                         );
@@ -2227,7 +2272,9 @@ fn load_anti_rollback_state_strict(
                 ))
             })
         }
-        Err(crate::blind_spots::StateLoadError::NotFoundFirstRun) => Ok(AntiRollbackState::default()),
+        Err(crate::blind_spots::StateLoadError::NotFoundFirstRun) => {
+            Ok(AntiRollbackState::default())
+        }
         Err(e) => Err(e),
     }
 }
@@ -2426,6 +2473,7 @@ fn prune_expired_replay_entries(
 }
 
 /// Strict fail-closed replay ledger loader (P0 #5, P0 #7).
+#[allow(clippy::type_complexity)]
 fn load_replay_ledger_strict(
     path: &std::path::Path,
     cap: usize,
@@ -2461,10 +2509,9 @@ fn load_replay_ledger_strict(
                         .bytes()
                         .any(|b| !b.is_ascii_alphanumeric() && b != b'-' && b != b'_')
                 {
-                    return Err(crate::blind_spots::StateLoadError::CorruptedFormat(format!(
-                        "replay ledger line {} invalid command id",
-                        lineno + 1
-                    )));
+                    return Err(crate::blind_spots::StateLoadError::CorruptedFormat(
+                        format!("replay ledger line {} invalid command id", lineno + 1),
+                    ));
                 }
                 if set.contains(id) {
                     continue;
@@ -2643,9 +2690,7 @@ fn verify_and_parse_commands(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .ok_or_else(|| {
-            anyhow::anyhow!(
-                "refusing remote commands without a configured [cloud_control].node_id"
-            )
+            anyhow::anyhow!("refusing remote commands without a configured [cloud_control].node_id")
         })?;
     let list: WireCommandList = serde_json::from_slice(body)?;
     let mut out = Vec::new();
@@ -2928,13 +2973,19 @@ mod tests {
 
     #[test]
     fn replay_ledger_persists_and_reloads_atomically() {
-        let path = std::env::temp_dir().join(format!("warden-replay-test-{}.log", std::process::id()));
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = std::env::temp_dir().join(format!("warden-replay-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create test dir");
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))
+            .expect("restrict test dir");
+        let path = dir.join("replay.log");
         let mut q = VecDeque::new();
         q.push_back(("cmd-1".to_string(), 1_700_000_000));
         q.push_back(("cmd-2".to_string(), 1_700_000_001));
         persist_replay_ledger(Some(&path), &q);
         let (loaded_q, loaded_set) = load_replay_ledger(Some(&path), 16);
-        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(loaded_q.len(), 2);
         assert!(loaded_set.contains("cmd-1"));
         assert!(loaded_set.contains("cmd-2"));
@@ -2945,8 +2996,9 @@ mod tests {
         let err = verify_and_parse_commands("00".repeat(32).as_str(), None, 1_700_000_000, b"{}")
             .unwrap_err();
         assert!(err.to_string().contains("node_id"), "{err}");
-        let err2 = verify_and_parse_commands("00".repeat(32).as_str(), Some("  "), 1_700_000_000, b"{}")
-            .unwrap_err();
+        let err2 =
+            verify_and_parse_commands("00".repeat(32).as_str(), Some("  "), 1_700_000_000, b"{}")
+                .unwrap_err();
         assert!(err2.to_string().contains("node_id"), "{err2}");
     }
 
@@ -2969,7 +3021,10 @@ mod tests {
         // WZ-08: symlinked anti-rollback state refused
         let sym_ar = dir.join("sym_ar.json");
         std::os::unix::fs::symlink(&ar_path, &sym_ar).unwrap();
-        assert_eq!(load_anti_rollback_state(Some(&sym_ar)), AntiRollbackState::default());
+        assert_eq!(
+            load_anti_rollback_state(Some(&sym_ar)),
+            AntiRollbackState::default()
+        );
 
         // WZ-05 + WZ-08: timestamped replay ledger round-trip & symlink refusal
         let rl_path = dir.join("replay.txt");
@@ -3051,7 +3106,12 @@ mod tests {
         );
         assert_eq!(last_bver, Some(10));
         assert_eq!(last_etag.as_deref(), Some("\"hash10\""));
-        assert_eq!(load_anti_rollback_state_strict(&ar_path).unwrap().last_bundle_version, Some(10));
+        assert_eq!(
+            load_anti_rollback_state_strict(&ar_path)
+                .unwrap()
+                .last_bundle_version,
+            Some(10)
+        );
 
         // 3. Deferred & PartialFailed ShunDelta must NOT advance version or ETag
         for st in [ShunApplyStatus::Deferred, ShunApplyStatus::PartialFailed] {
@@ -3098,7 +3158,12 @@ mod tests {
         );
         assert_eq!(last_sver, Some(7));
         assert_eq!(last_setag.as_deref(), Some("\"shun-v7\""));
-        assert_eq!(load_anti_rollback_state_strict(&ar_path).unwrap().last_shun_version, Some(7));
+        assert_eq!(
+            load_anti_rollback_state_strict(&ar_path)
+                .unwrap()
+                .last_shun_version,
+            Some(7)
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -3219,7 +3284,10 @@ mod tests {
         // Lock dead-letter directory read-only to simulate disk/permission failure.
         std::fs::set_permissions(&ro_dl_dir, std::fs::Permissions::from_mode(0o500)).unwrap();
         let res = archive_poison_digest(&mut primary, &mut deadletter, digest.clone());
-        assert!(res.is_err(), "dead-letter write into read-only dir must fail");
+        assert!(
+            res.is_err(),
+            "dead-letter write into read-only dir must fail"
+        );
         assert_eq!(
             primary.len(),
             1,
@@ -3251,7 +3319,11 @@ mod tests {
         let pinned = Some("c".repeat(64));
 
         // A healthy identity with a pinned key keeps polling for rotation.
-        assert!(should_poll_fleet_security(&Some(fi.clone()), &pinned, 1_000));
+        assert!(should_poll_fleet_security(
+            &Some(fi.clone()),
+            &pinned,
+            1_000
+        ));
 
         // Once revoked the identity trusts no key; polling must stop even though
         // the loop may have re-pinned a server key in the same tick. Before the
@@ -3395,7 +3467,8 @@ mod tests {
         )
         .unwrap());
         assert_eq!(trusted_pub.as_deref(), Some(pub2.as_str()));
-        let reloaded = crate::stage3_hardening::FleetIdentityState::load_strict(&fleet_path).unwrap();
+        let reloaded =
+            crate::stage3_hardening::FleetIdentityState::load_strict(&fleet_path).unwrap();
         assert_eq!(reloaded.active_key_id, "key-2");
         assert_eq!(reloaded.active_pub_hex, pub2);
 
@@ -3536,8 +3609,13 @@ mod tests {
             let mut inbox = DurableCommandInbox::open_strict(inbox_path.clone(), 64).unwrap();
             assert!(inbox.record_received(cmd1.clone(), 1_400_000_000).unwrap());
             assert!(!inbox.record_received(cmd1.clone(), 1_400_000_001).unwrap()); // idempotent
-            assert!(inbox.record_received(cmd_expired.clone(), 1_400_000_000).unwrap());
-            assert_eq!(inbox.status_of("cmd-crash-1"), Some(CommandInboxStatus::Received));
+            assert!(inbox
+                .record_received(cmd_expired.clone(), 1_400_000_000)
+                .unwrap());
+            assert_eq!(
+                inbox.status_of("cmd-crash-1"),
+                Some(CommandInboxStatus::Received)
+            );
         }
 
         // 2. Restart after crash at t=1_600_000_000: cmd_expired emits failure ACK, cmd1 is recovered.
@@ -3556,13 +3634,19 @@ mod tests {
         assert_eq!(recovered[0], cmd1);
 
         // 3. Mark EXECUTING -> simulate second crash -> still recoverable until ACK completes.
-        assert!(inbox_restarted.mark_executing("cmd-crash-1", 1_600_000_005).unwrap());
-        let mut inbox_restarted_2 = DurableCommandInbox::open_strict(inbox_path.clone(), 64).unwrap();
+        assert!(inbox_restarted
+            .mark_executing("cmd-crash-1", 1_600_000_005)
+            .unwrap());
+        let mut inbox_restarted_2 =
+            DurableCommandInbox::open_strict(inbox_path.clone(), 64).unwrap();
         assert_eq!(
             inbox_restarted_2.status_of("cmd-crash-1"),
             Some(CommandInboxStatus::Executing)
         );
-        assert_eq!(inbox_restarted_2.recoverable_commands(1_600_000_010).len(), 1);
+        assert_eq!(
+            inbox_restarted_2.recoverable_commands(1_600_000_010).len(),
+            1
+        );
 
         // 4. Mark SUCCEEDED on ACK -> no longer re-dispatched.
         assert!(inbox_restarted_2
@@ -3579,7 +3663,9 @@ mod tests {
             inbox_restarted_2.status_of("cmd-crash-1"),
             Some(CommandInboxStatus::Succeeded)
         );
-        assert!(inbox_restarted_2.recoverable_commands(1_600_000_025).is_empty());
+        assert!(inbox_restarted_2
+            .recoverable_commands(1_600_000_025)
+            .is_empty());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

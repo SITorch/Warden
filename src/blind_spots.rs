@@ -136,9 +136,7 @@ impl SocketLifecycleTracker {
 
             if entry.creator.same_process(&actor) {
                 entry.last_actor = actor;
-            } else if actor_ppid == Some(entry.creator.pid)
-                || actor_ppid == Some(entry.owner.pid)
-            {
+            } else if actor_ppid == Some(entry.creator.pid) || actor_ppid == Some(entry.owner.pid) {
                 if entry.confidence == AttributionConfidence::Exact {
                     entry.confidence = AttributionConfidence::Inherited;
                 }
@@ -263,7 +261,7 @@ pub fn classify_encrypted_dns(
     }
     if dst_port == 443 && (p == "tcp" || p == "udp") {
         let ip_clean = dst_ip.trim();
-        if KNOWN_DOH_IPS.iter().any(|&known| known == ip_clean) {
+        if KNOWN_DOH_IPS.contains(&ip_clean) {
             return Some(EncryptedDnsKind::DnsOverHttps);
         }
         if let Some(host) = sni.map(|s| s.trim().to_ascii_lowercase()) {
@@ -407,51 +405,45 @@ pub fn inspect_tls_handshake(payload: &[u8]) -> TlsHandshakeInspection {
         out.extension_count = out.extension_count.saturating_add(1);
         let body = &payload[pos..pos + ext_len];
         match ext_type {
-            0x000a => {
+            0x000a if body.len() >= 2 => {
                 // supported_groups: detect Post-Quantum hybrid KEX (X25519MLKEM768=0x11ec, X25519Kyber768=0x6399)
-                if body.len() >= 2 {
-                    let list_len = u16::from_be_bytes([body[0], body[1]]) as usize;
-                    let end = (2 + list_len).min(body.len());
-                    let mut gp = 2usize;
-                    while gp + 2 <= end {
-                        let grp = u16::from_be_bytes([body[gp], body[gp + 1]]);
-                        if grp == 0x11ec || grp == 0x6399 {
-                            out.post_quantum_kex = true;
-                        }
-                        gp += 2;
+                let list_len = u16::from_be_bytes([body[0], body[1]]) as usize;
+                let end = (2 + list_len).min(body.len());
+                let mut gp = 2usize;
+                while gp + 2 <= end {
+                    let grp = u16::from_be_bytes([body[gp], body[gp + 1]]);
+                    if grp == 0x11ec || grp == 0x6399 {
+                        out.post_quantum_kex = true;
                     }
+                    gp += 2;
                 }
             }
-            0x0000 => {
+            0x0000 if body.len() >= 5 && body[2] == 0x00 => {
                 // Server Name Indication (SNI)
-                if body.len() >= 5 && body[2] == 0x00 {
-                    let name_len = u16::from_be_bytes([body[3], body[4]]) as usize;
-                    if 5 + name_len <= body.len() {
-                        if let Ok(name) = std::str::from_utf8(&body[5..5 + name_len]) {
-                            if !name.is_empty() {
-                                out.sni = Some(name.to_ascii_lowercase());
-                            }
+                let name_len = u16::from_be_bytes([body[3], body[4]]) as usize;
+                if 5 + name_len <= body.len() {
+                    if let Ok(name) = std::str::from_utf8(&body[5..5 + name_len]) {
+                        if !name.is_empty() {
+                            out.sni = Some(name.to_ascii_lowercase());
                         }
                     }
                 }
             }
-            0x0010 => {
+            0x0010 if body.len() >= 2 => {
                 // Application-Layer Protocol Negotiation (ALPN)
-                if body.len() >= 2 {
-                    let list_len = u16::from_be_bytes([body[0], body[1]]) as usize;
-                    let mut p = 2usize;
-                    let end = (2 + list_len).min(body.len());
-                    while p < end && out.alpn_protocols.len() < 8 {
-                        let plen = body[p] as usize;
-                        p += 1;
-                        if plen == 0 || p + plen > end {
-                            break;
-                        }
-                        if let Ok(proto_s) = std::str::from_utf8(&body[p..p + plen]) {
-                            out.alpn_protocols.push(proto_s.to_string());
-                        }
-                        p += plen;
+                let list_len = u16::from_be_bytes([body[0], body[1]]) as usize;
+                let mut p = 2usize;
+                let end = (2 + list_len).min(body.len());
+                while p < end && out.alpn_protocols.len() < 8 {
+                    let plen = body[p] as usize;
+                    p += 1;
+                    if plen == 0 || p + plen > end {
+                        break;
                     }
+                    if let Ok(proto_s) = std::str::from_utf8(&body[p..p + plen]) {
+                        out.alpn_protocols.push(proto_s.to_string());
+                    }
+                    p += plen;
                 }
             }
             TLS_EXT_ENCRYPTED_CLIENT_HELLO | 0xfe0e => {
@@ -768,9 +760,7 @@ pub fn classify_rename_into_persistence(
     if !is_persist {
         return None;
     }
-    let from_staging = STAGING_PREFIXES
-        .iter()
-        .any(|p| old_path.starts_with(p));
+    let from_staging = STAGING_PREFIXES.iter().any(|p| old_path.starts_with(p));
     let severity = if from_staging {
         Severity::Critical
     } else {
@@ -803,9 +793,7 @@ pub fn classify_symlink_enablement(
     if !(is_systemd_wants || is_rc_start || is_autostart) {
         return None;
     }
-    let target_suspicious = STAGING_PREFIXES
-        .iter()
-        .any(|p| target_path.starts_with(p))
+    let target_suspicious = STAGING_PREFIXES.iter().any(|p| target_path.starts_with(p))
         || target_path.starts_with("/home/");
     let severity = if target_suspicious {
         Severity::Critical
@@ -914,13 +902,13 @@ pub fn inspect_persistence_content_safe(
     let mut tags: Vec<&'static str> = Vec::new();
     let path_l = path.to_ascii_lowercase();
     // Any non-comment shared library entry in /etc/ld.so.preload is Critical (T1574.006).
-    if path_l == "/etc/ld.so.preload" {
-        if text.lines().any(|l| {
+    if path_l == "/etc/ld.so.preload"
+        && text.lines().any(|l| {
             let t = l.trim();
             !t.is_empty() && !t.starts_with('#') && t.contains(".so")
-        }) {
-            tags.push("etc_ld_so_preload_entry");
-        }
+        })
+    {
+        tags.push("etc_ld_so_preload_entry");
     }
     // modprobe.d `install <mod> <cmd>` arbitrary command execution persistence.
     if path_l.starts_with("/etc/modprobe.d/")
@@ -951,7 +939,8 @@ pub fn inspect_persistence_content_safe(
                 | "systemd_exec_from_shm"
                 | "netcat_reverse_shell"
         )
-    }) || (tags.contains(&"remote_fetch_curl") && tags.contains(&"piped_shell_exec"));
+    }) || (tags.contains(&"remote_fetch_curl")
+        && tags.contains(&"piped_shell_exec"));
 
     Some(PersistenceBlindSpotFinding {
         kind: "persistence_content_suspicious",
@@ -995,8 +984,8 @@ pub fn analyze_mode_change(path: &str, new_mode: u32) -> Option<PrivilegeModeFin
     if !setuid && !setgid {
         return None;
     }
-    let in_staging = STAGING_PREFIXES.iter().any(|p| path.starts_with(p))
-        || path.starts_with("/home/");
+    let in_staging =
+        STAGING_PREFIXES.iter().any(|p| path.starts_with(p)) || path.starts_with("/home/");
     let world_writable = (new_mode & MODE_IWOTH) != 0;
     let severity = if in_staging || world_writable {
         Severity::Critical
@@ -1128,7 +1117,10 @@ impl std::fmt::Display for SpoolError {
             SpoolError::Serialization(m) => write!(f, "spool serialization failed: {m}"),
             SpoolError::Persistence(e) => write!(f, "spool persistence failed: {e}"),
             SpoolError::MemoryOnlyDisallowed => {
-                write!(f, "memory-only spool is disallowed for security-critical state")
+                write!(
+                    f,
+                    "memory-only spool is disallowed for security-critical state"
+                )
             }
         }
     }
@@ -1202,7 +1194,11 @@ pub fn atomic_write_0600_nofollow_strict(
     target: &Path,
     data: &[u8],
 ) -> Result<(), AtomicWriteError> {
-    if target.parent().map(|d| d.as_os_str().is_empty()).unwrap_or(true) {
+    if target
+        .parent()
+        .map(|d| d.as_os_str().is_empty())
+        .unwrap_or(true)
+    {
         return Err(AtomicWriteError::InvalidParentDir(format!(
             "target {} has no explicit parent directory",
             target.display()
@@ -1222,14 +1218,16 @@ pub fn atomic_write_0600_nofollow_strict(
                 std::io::Error::other("renameat succeeded but parent dir_fd fsync failed"),
             ))
         }
-        Ok(crate::secure_fs::WriteOutcome::NotPublished) => {
-            Err(AtomicWriteError::PreRename(std::io::Error::other(
-                "atomic_write did not publish",
-            )))
-        }
+        Ok(crate::secure_fs::WriteOutcome::NotPublished) => Err(AtomicWriteError::PreRename(
+            std::io::Error::other("atomic_write did not publish"),
+        )),
         Err(e) => {
             let msg = e.to_string();
-            if msg.contains("world writable") || msg.contains("group/world-writable") || msg.contains("group-writable") || msg.contains("world-writable") {
+            if msg.contains("world writable")
+                || msg.contains("group/world-writable")
+                || msg.contains("group-writable")
+                || msg.contains("world-writable")
+            {
                 Err(AtomicWriteError::UnsafeParentPermissions {
                     path: target.parent().unwrap_or(target).to_path_buf(),
                     mode: 0o777,
@@ -1541,7 +1539,10 @@ mod tests {
 
         // Unrelated process operates on same cookie (SCM_RIGHTS) -> SharedOrTransferred
         let shared = tracker.observe(42, actor(999, 900, "implant"), Some(1), 30);
-        assert_eq!(shared.confidence, AttributionConfidence::SharedOrTransferred);
+        assert_eq!(
+            shared.confidence,
+            AttributionConfidence::SharedOrTransferred
+        );
         assert_eq!(shared.creator.pid, 100);
         assert_eq!(shared.last_actor.pid, 999);
         assert!(shared.shared_actor_pids.contains(&999));
@@ -1583,7 +1584,7 @@ mod tests {
         ch.push(0); // session_id_len = 0
         ch.extend_from_slice(&[0x00, 0x02, 0x13, 0x01]); // 1 cipher suite
         ch.extend_from_slice(&[0x01, 0x00]); // 1 compression method
-        // Extensions: total=8, ext=0xfe0d, len=4, body=4 bytes
+                                             // Extensions: total=8, ext=0xfe0d, len=4, body=4 bytes
         ch.extend_from_slice(&[0x00, 0x08, 0xfe, 0x0d, 0x00, 0x04, 1, 2, 3, 4]);
         let rec_len = (ch.len() - 5) as u16;
         ch[3..5].copy_from_slice(&rec_len.to_be_bytes());
@@ -1654,16 +1655,18 @@ mod tests {
             parse_proc_status_no_new_privs("Name:\tbash\nNoNewPrivs:\t0\n"),
             Some(false)
         );
-        assert_eq!(read_proc_no_new_privs(std::process::id()).is_some(), true);
+        assert!(read_proc_no_new_privs(std::process::id()).is_some());
     }
 
     #[test]
     fn durable_spool_survives_restart_and_counts_drops() {
-        let path = std::env::temp_dir().join(format!(
-            "warden-durable-spool-{}.jsonl",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_file(&path);
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = std::env::temp_dir().join(format!("warden-durable-spool-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create test dir");
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))
+            .expect("restrict test dir");
+        let path = dir.join("spool.jsonl");
 
         {
             let mut sp: DurableSpool<String> = DurableSpool::open(Some(path.clone()), 2);
@@ -1680,7 +1683,7 @@ mod tests {
         assert_eq!(reloaded.pop_front().as_deref(), Some("ack-2"));
         assert_eq!(reloaded.pop_front().as_deref(), Some("ack-3"));
         assert!(reloaded.is_empty());
-        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1700,7 +1703,10 @@ mod tests {
         assert_eq!(got.len(), MAX_CONTENT_INSPECT_BYTES);
 
         // Must REFUSE symlink (O_NOFOLLOW)
-        assert!(read_bounded_regular_nofollow(link.to_str().unwrap(), MAX_CONTENT_INSPECT_BYTES).is_none());
+        assert!(
+            read_bounded_regular_nofollow(link.to_str().unwrap(), MAX_CONTENT_INSPECT_BYTES)
+                .is_none()
+        );
 
         let _ = std::fs::remove_file(&link);
         let _ = std::fs::remove_file(&big);
@@ -1710,13 +1716,17 @@ mod tests {
     #[test]
     fn atomic_write_0600_nofollow_enforces_strict_permissions() {
         use std::os::unix::fs::PermissionsExt;
-        let path = std::env::temp_dir().join(format!("warden-adv02-{}.state", std::process::id()));
-        let _ = std::fs::remove_file(&path);
+        let dir = std::env::temp_dir().join(format!("warden-adv02-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create test dir");
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))
+            .expect("restrict test dir");
+        let path = dir.join("state");
         atomic_write_0600_nofollow(&path, b"cmd-1\n").expect("atomic write");
         let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600, "state file must be 0600, got {mode:#o}");
         assert_eq!(std::fs::read(&path).unwrap(), b"cmd-1\n");
-        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1750,7 +1760,10 @@ mod tests {
         let reopened_after_commit: DurableSpool<(String, u32)> =
             DurableSpool::open(Some(spool_path.clone()), 8);
         assert_eq!(reopened_after_commit.len(), 1);
-        assert_eq!(reopened_after_commit.peek_front().unwrap(), &("cmd-1".to_string(), 1));
+        assert_eq!(
+            reopened_after_commit.peek_front().unwrap(),
+            &("cmd-1".to_string(), 1)
+        );
 
         // WZ-08: symlink must be refused by O_NOFOLLOW reader
         let sym_path = dir.join("symlink_spool.jsonl");
@@ -1765,20 +1778,48 @@ mod tests {
     fn stage2_encrypted_dns_deep_flow_reassembly_ech_and_content_persistence() {
         // 1. All 5 encrypted DNS channels
         assert_eq!(
-            classify_encrypted_dns_deep("tcp", "198.51.100.1", 443, Some("odoh.cloudflare-dns.com"), &[], None),
+            classify_encrypted_dns_deep(
+                "tcp",
+                "198.51.100.1",
+                443,
+                Some("odoh.cloudflare-dns.com"),
+                &[],
+                None
+            ),
             Some(EncryptedDnsKind::ObliviousDoH)
         );
         assert_eq!(
-            classify_encrypted_dns_deep("tcp", "198.51.100.2", 443, None, &["dot".to_string()], None),
+            classify_encrypted_dns_deep(
+                "tcp",
+                "198.51.100.2",
+                443,
+                None,
+                &["dot".to_string()],
+                None
+            ),
             Some(EncryptedDnsKind::DnsOverTls)
         );
         assert_eq!(
-            classify_encrypted_dns_deep("udp", "198.51.100.3", 443, None, &["doq".to_string()], None),
+            classify_encrypted_dns_deep(
+                "udp",
+                "198.51.100.3",
+                443,
+                None,
+                &["doq".to_string()],
+                None
+            ),
             Some(EncryptedDnsKind::DnsOverQuic)
         );
         let dnscrypt_pkt = vec![0x71u8; 96];
         assert_eq!(
-            classify_encrypted_dns_deep("udp", "198.51.100.4", 4433, None, &[], Some(&dnscrypt_pkt)),
+            classify_encrypted_dns_deep(
+                "udp",
+                "198.51.100.4",
+                4433,
+                None,
+                &[],
+                Some(&dnscrypt_pkt)
+            ),
             Some(EncryptedDnsKind::DnsCrypt)
         );
 
@@ -1818,14 +1859,21 @@ mod tests {
         ch.extend_from_slice(&(rec_len as u16).to_be_bytes());
         ch.push(0x01);
         let hl = hs.len();
-        ch.extend_from_slice(&[((hl >> 16) & 0xff) as u8, ((hl >> 8) & 0xff) as u8, (hl & 0xff) as u8]);
+        ch.extend_from_slice(&[
+            ((hl >> 16) & 0xff) as u8,
+            ((hl >> 8) & 0xff) as u8,
+            (hl & 0xff) as u8,
+        ]);
         ch.extend_from_slice(&hs);
 
         let split = ch.len() / 2;
         let mut reasm = FlowReassembler::new();
         let (buf1, f1) = reasm.ingest(42, "1.1.1.1", 853, 6, &ch[..split], 1_000);
         assert_eq!(f1, 1);
-        assert_eq!(inspect_tls_handshake(&buf1).confidence, TlsParseConfidence::TruncatedOrFragmented);
+        assert_eq!(
+            inspect_tls_handshake(&buf1).confidence,
+            TlsParseConfidence::TruncatedOrFragmented
+        );
 
         let (buf2, f2) = reasm.ingest(42, "1.1.1.1", 853, 6, &ch[split..], 2_000);
         assert_eq!(f2, 2);
@@ -1836,16 +1884,31 @@ mod tests {
         assert_eq!(insp.alpn_protocols, vec!["dot".to_string()]);
 
         // 3. Comprehensive content-level persistence
-        assert!(inspect_persistence_content_safe("/etc/ld.so.preload", b"/tmp/evil.so\n")
-            .is_some_and(|f| f.severity == Severity::Critical));
-        assert!(inspect_persistence_content_safe("/etc/udev/rules.d/99-evil.rules", b"ACTION==\"add\", RUN+=\"/tmp/pwn.sh\"\n")
-            .is_some());
+        assert!(
+            inspect_persistence_content_safe("/etc/ld.so.preload", b"/tmp/evil.so\n")
+                .is_some_and(|f| f.severity == Severity::Critical)
+        );
+        assert!(inspect_persistence_content_safe(
+            "/etc/udev/rules.d/99-evil.rules",
+            b"ACTION==\"add\", RUN+=\"/tmp/pwn.sh\"\n"
+        )
+        .is_some());
         // Privacy boundary: /etc/pam.d/ and authorized_keys stay refused for raw content reads
-        assert!(inspect_persistence_content_safe("/etc/pam.d/sshd", b"auth optional pam_exec.so /tmp/steal.sh\n").is_none());
-        assert!(inspect_persistence_content_safe("/etc/modprobe.d/evil.conf", b"install usb-storage /tmp/pwn.sh\n")
-            .is_some_and(|f| f.severity == Severity::Critical));
-        assert!(inspect_persistence_content_safe("/etc/apt/apt.conf.d/99backdoor", b"DPkg::Pre-Invoke {\"/tmp/pwn.sh\";};\n")
-            .is_some_and(|f| f.severity == Severity::Critical));
+        assert!(inspect_persistence_content_safe(
+            "/etc/pam.d/sshd",
+            b"auth optional pam_exec.so /tmp/steal.sh\n"
+        )
+        .is_none());
+        assert!(inspect_persistence_content_safe(
+            "/etc/modprobe.d/evil.conf",
+            b"install usb-storage /tmp/pwn.sh\n"
+        )
+        .is_some_and(|f| f.severity == Severity::Critical));
+        assert!(inspect_persistence_content_safe(
+            "/etc/apt/apt.conf.d/99backdoor",
+            b"DPkg::Pre-Invoke {\"/tmp/pwn.sh\";};\n"
+        )
+        .is_some_and(|f| f.severity == Severity::Critical));
         assert!(is_persistence_artifact_path("/etc/ld.so.preload"));
         assert!(!is_persistence_artifact_path("/etc/shadow"));
     }
@@ -1856,12 +1919,24 @@ mod tests {
         // PID 500 uses normal port-53 DNS -> never flagged on 443
         det.record_port53(500, 100);
         for _ in 0..6 {
-            assert_eq!(det.observe_small_443_exchange(500, "203.0.113.99", 443, 320), None);
+            assert_eq!(
+                det.observe_small_443_exchange(500, "203.0.113.99", 443, 320),
+                None
+            );
         }
         // PID 600 bypasses port-53 completely and bursts small TLS packets to unlisted 443 host
-        assert_eq!(det.observe_small_443_exchange(600, "198.51.100.77", 443, 280), None);
-        assert_eq!(det.observe_small_443_exchange(600, "198.51.100.77", 443, 310), None);
-        assert_eq!(det.observe_small_443_exchange(600, "198.51.100.77", 443, 290), None);
+        assert_eq!(
+            det.observe_small_443_exchange(600, "198.51.100.77", 443, 280),
+            None
+        );
+        assert_eq!(
+            det.observe_small_443_exchange(600, "198.51.100.77", 443, 310),
+            None
+        );
+        assert_eq!(
+            det.observe_small_443_exchange(600, "198.51.100.77", 443, 290),
+            None
+        );
         assert_eq!(
             det.observe_small_443_exchange(600, "198.51.100.77", 443, 300),
             Some(EncryptedDnsKind::SuspectedCustomDoHBypass)
@@ -1937,9 +2012,17 @@ mod tests {
         // Make parent dir read-only to inject persistence failure
         std::fs::set_permissions(&ro_dir, std::fs::Permissions::from_mode(0o500)).unwrap();
         assert!(sp.try_push_back("item-2".to_string()).is_err());
-        assert_eq!(sp.len(), 1, "memory must stay untouched after failed push_back");
+        assert_eq!(
+            sp.len(),
+            1,
+            "memory must stay untouched after failed push_back"
+        );
         assert!(sp.try_commit_front().is_err());
-        assert_eq!(sp.len(), 1, "memory must stay untouched after failed commit_front");
+        assert_eq!(
+            sp.len(),
+            1,
+            "memory must stay untouched after failed commit_front"
+        );
         assert_eq!(sp.peek_front().map(String::as_str), Some("item-1"));
 
         // Restore permissions and clean up

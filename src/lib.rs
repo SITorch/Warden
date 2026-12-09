@@ -19,8 +19,6 @@ pub const BUILD_PROFILE: &str = if cfg!(feature = "enterprise") {
 };
 
 pub mod blind_spots;
-pub mod coverage_upgrade;
-pub mod stage3_hardening;
 pub mod btf_compat;
 pub mod c2;
 pub mod cloud_ai_defense;
@@ -28,6 +26,7 @@ pub mod cloud_ai_defense;
 pub mod cloud_sync;
 pub mod config;
 pub mod config_engine;
+pub mod coverage_upgrade;
 pub mod deliver;
 pub mod detect;
 pub mod doctor;
@@ -49,8 +48,6 @@ pub mod loader;
 pub mod net_defense;
 #[cfg(feature = "network")]
 pub mod net_sketch;
-#[cfg(feature = "network")]
-pub mod socket_coverage;
 pub mod net_snap;
 pub mod net_vol;
 pub mod network_intel;
@@ -68,6 +65,9 @@ pub mod safe_log;
 pub mod secure_fs;
 #[cfg(feature = "enterprise")]
 pub mod siem_export;
+#[cfg(feature = "network")]
+pub mod socket_coverage;
+pub mod stage3_hardening;
 pub mod taint;
 pub mod telemetry;
 pub mod threat_intel;

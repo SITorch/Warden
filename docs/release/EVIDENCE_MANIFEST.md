@@ -1,7 +1,7 @@
 # Warden Build & Integrity Evidence Manifest (v18)
 
-- **Generated (UTC)**: `2026-12-09T11:49:13Z`
-- **Source Revision**: `f4640fec571502468cbf219102d2ee5d0e3c7c81`
+- **Generated (UTC)**: `2026-12-09T12:15:52Z`
+- **Source Revision**: `76d227f90b331f5ec3458052b25b0c03eb3e2e70`
 - **Rust modules (`src/*.rs`)**: `59`
 - **Qualification Notice**: The current artifact (`d2dde3fd…`) was requalified on 2026-12-09 on five kernels (Debian 12 6.1, Debian 13 6.12, Rocky Linux 9.9 5.14 with two `io_uring` SKIPs, Ubuntu 22.04 5.15, Ubuntu 26.04 7.0) with one portable artifact; see `docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md`. Historical FINAL-02 VM results apply only to the earlier FINAL-02 object and are not carried forward.
 
@@ -30,18 +30,18 @@
 | `src/arb.rs` | 12815 | `589b6f039051368860f71ad868c5b1875f191ecd46e8c810d45efdb378c316c8` |
 | `src/audit_chain.rs` | 13685 | `7832a521f4c96ecd698f4fd33fa26746b4f71419f1fbf2456864ff26f9d8ba83` |
 | `src/binary_provenance.rs` | 78399 | `51cfe7923c1457720e9ec40835e3cff43808257bfa2357942da904042dae7066` |
-| `src/blind_spots.rs` | 75045 | `197eea2ab6f8c55f671a63a3ef2fed8de8c4868188e802ccdac6f403812db2c2` |
+| `src/blind_spots.rs` | 76361 | `761de97bd02d59ad3f4cd5ac26246e5411fbc99a4c57233b951e9b22b9e90373` |
 | `src/bridge.rs` | 104197 | `ab7bb9b496de55c30c3dce22a4f82b8b79a3978d9e0f19e518b1b04b40c9b476` |
-| `src/btf_compat.rs` | 41620 | `d8e17faf5a430a137f1a9be3e55e38a297404626e58b1aa0b4ab34616db4ec2a` |
+| `src/btf_compat.rs` | 41716 | `c26098ca6cffd0ff1770680c39db099e27a8449a58a04564b287dbd180c5df33` |
 | `src/c2.rs` | 53798 | `c4c484de927cf8e10649ae0441652796907bcea8858387a39209742f062d7715` |
 | `src/cloud_ai_defense.rs` | 20054 | `ececa626eeac465bb41fda6cbf974b89af8c1761f83ddc6bd9c6e78dda00481a` |
-| `src/cloud_sync.rs` | 143718 | `10087e6fed502a90c9dc47b21d8db9e3feec96115884bc0a7fb1e99bb8948b6c` |
-| `src/config.rs` | 269085 | `d61f7acd109eff629ba5f38e1bf7191b6556574b568440d7df2f3742fe7f9537` |
+| `src/cloud_sync.rs` | 145638 | `3f80989c17e6b3e61f3f26c6ec0cb03af372158654e5763ef0878e2225fc7c7b` |
+| `src/config.rs` | 269189 | `f9a2b3a6b4cc7a464dbfb64148e951c8f5da287fe374a5a2794c23de03128abb` |
 | `src/config_engine.rs` | 74572 | `cb778f0e637ddc29dfaaff95ed6343005115ebfb80bf67a12c3a2d9720a7ab2b` |
-| `src/coverage_upgrade.rs` | 33121 | `7be3299c5d902f73425fb57cf75b6f80223b726263636491e12ad84662712567` |
+| `src/coverage_upgrade.rs` | 33879 | `005970137ec192cdabe32238a60070c75040a25a7aef3dbd9c5f28e77afb6e50` |
 | `src/deliver.rs` | 184090 | `3845f1c20ab4693a0db61126c84c44d7cb6f0e925de66ec278f58a15395e85e4` |
-| `src/detect.rs` | 499708 | `e7e5ef3275028520ba99a312af3b163af22aa118989deb0b4b9eea0567ab6579` |
-| `src/doctor.rs` | 54642 | `310e4fada0966759405091e9bd00db96d7ad20d9d3161c29197dbeee740174ce` |
+| `src/detect.rs` | 500483 | `c1b8998b88f7470cd4688a732d323f0e5c351410d7383c1edf259367b445fcf9` |
+| `src/doctor.rs` | 54619 | `5519e04f236c643aa0c3b4e6a3db66b2f863d32f7a78d84bfa52dc7864a0ad96` |
 | `src/dpi_meta.rs` | 55831 | `c28d045830eb24f834f5cdaf7c7f6f11fd2834c2ec0b6eb0aa1b7ce507baf50a` |
 | `src/egress.rs` | 88818 | `90c47d3d7e56e8fa55397521cd2de5cac451805b26aa917aaf770ca1a8ee4169` |
 | `src/enterprise_guard.rs` | 16528 | `4de2ec447a96d31bbcc1ff3734678a14e57965048de2fcf884760c18fef13a48` |
@@ -54,13 +54,13 @@
 | `src/hmac.rs` | 13201 | `574605f442ff9f1cfba6062a77768b748b8e0016806136d3872bb9187cb0baa6` |
 | `src/incident.rs` | 13718 | `127864d2158fb1f2f7218b151a359f116e7cab6fab3caf0dca2720fd3213d7c7` |
 | `src/ioc_engine.rs` | 22254 | `b3cbbe2082479181f77ad36a8d8766de937928fec66adf3200efe6be50e7fe38` |
-| `src/kernel_integrity.rs` | 46992 | `b1b2cedd043a0bdbc5365293771d92c0f84fa9ab4648298f6da380583d3744a4` |
-| `src/lib.rs` | 1610 | `5af2f1df2f363603d2c7762a3eceff96b447bfe4424f2b4e388a09bb7cb39491` |
+| `src/kernel_integrity.rs` | 47377 | `b2f9e5c797a5f6d964c7fecde35adc49f8e7ea72d5acda541cf7107a9b48516c` |
+| `src/lib.rs` | 1610 | `8655fefc2b3bfd3fb7dff3811b5ff5a83f917785c29a074d4e25f67a9c2e8038` |
 | `src/lineage.rs` | 10227 | `c6ecae7d16bd510466d6d44214ab8b42642c5314a14c4d8d82a594d72c0336b0` |
-| `src/loader.rs` | 178902 | `f5f720a3e5f635d7d0b355da1a192121189abe703c51352939aac02eccd83b60` |
-| `src/main.rs` | 236164 | `b0044b89b72cfd1ccb4ea4302476ddcaf6f257c7f56143f6c6cdd02f34634dba` |
+| `src/loader.rs` | 178979 | `937347ffbf3b92d717a3059ee449c3f6b98c9a3efa10a0947b8dc5170497e82f` |
+| `src/main.rs` | 236271 | `8db5b5f23618d6b5c19b51e2278c3073bed9e2201171780b52b804ce65376bd9` |
 | `src/net_defense.rs` | 16764 | `80f3265ea0a69e290a09da24a2d827df025c4a698d72ea440305c237835c1628` |
-| `src/net_sketch.rs` | 8819 | `df0819800d0e7b73d19b2263d3a769833fcbbde8c97e2e898f6a6bf54255fbde` |
+| `src/net_sketch.rs` | 8994 | `976a6effe90bbe71277991ac8156ce4928db73c7bd63fc0e682d23d36e8cd79e` |
 | `src/net_snap.rs` | 97042 | `eb5f7a7bddd6b61ad9d84dbc3a22f474e396119f3bed2c0620a4e9794f3ba846` |
 | `src/net_vol.rs` | 46047 | `4dab2d8ba13d958b7f86c89d02637b3c8ecb885a6308517b3728e545fa8088bc` |
 | `src/network_intel.rs` | 58931 | `b923c118fa750206d84d1f20f618865cd1c24e7c6dc45018006786896f2cc908` |
@@ -77,8 +77,8 @@
 | `src/safe_log.rs` | 14665 | `f00aa35f9399df2f49531bf651b5af8b43db5823d39d31d94c437d36cab5023b` |
 | `src/secure_fs.rs` | 57496 | `e37189f10d2dfd5f4cc3a9f9631139c41d753856cfcd1d4091825792c123a36e` |
 | `src/siem_export.rs` | 16705 | `7dcde3e6160056d80c35ba3845142919ba18f1b03a2ac4a0b56867cc0ff4e7bb` |
-| `src/socket_coverage.rs` | 33575 | `7715f217fc3e0ec6284c14d3274dc13274e01a9a681c3840df5588619e6aa64c` |
-| `src/stage3_hardening.rs` | 32795 | `ac9117e681cecf1f01ea94db32963473a0615b2d76c5b546d3ce4dffe8d0cec6` |
+| `src/socket_coverage.rs` | 34296 | `b523955283486be51cfb5b9da326bbf475745b2e2b03077c2edf65493369f6b2` |
+| `src/stage3_hardening.rs` | 34735 | `9136cf591068138ac44537b284b09ef0d7f1fe20aee234c84c91d775d816cad8` |
 | `src/taint.rs` | 17853 | `844d29b8c0cc2e791178bbcf0fc63086aa2ae79c3f1cf32702103d99cfd21e33` |
 | `src/telemetry.rs` | 54121 | `9218c8f122814b294a6ba9e0d914fa1649fd45c24e4415ce0a0264e691b82317` |
 | `src/threat_intel.rs` | 33721 | `88aaa68e3f2097b593e98528edd5ab377f8644a2f32e15db757e3e593cb1b745` |

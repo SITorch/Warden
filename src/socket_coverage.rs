@@ -142,7 +142,11 @@ pub struct LinuxSocketRecord {
 }
 
 /// Parse `/proc/<pid>/net/raw` or `/proc/<pid>/net/raw6`.
-pub fn parse_proc_net_raw(content: &str, family: SocketFamily, netns_ino: u64) -> Vec<LinuxSocketRecord> {
+pub fn parse_proc_net_raw(
+    content: &str,
+    family: SocketFamily,
+    netns_ino: u64,
+) -> Vec<LinuxSocketRecord> {
     let mut out = Vec::new();
     for line in content.lines().skip(1).take(MAX_TABLE_LINES) {
         let cols: Vec<&str> = line.split_whitespace().collect();
@@ -316,12 +320,12 @@ pub fn classify_socket_fd_sharing(
 
         let first = &holders[0];
         let cross_uid = holders.iter().any(|h| h.uid != first.uid);
-        let cross_pidns = holders
-            .iter()
-            .any(|h| h.namespaces.pidns_ino.is_some() && h.namespaces.pidns_ino != first.namespaces.pidns_ino);
-        let cross_netns = holders
-            .iter()
-            .any(|h| h.namespaces.netns_ino.is_some() && h.namespaces.netns_ino != first.namespaces.netns_ino);
+        let cross_pidns = holders.iter().any(|h| {
+            h.namespaces.pidns_ino.is_some() && h.namespaces.pidns_ino != first.namespaces.pidns_ino
+        });
+        let cross_netns = holders.iter().any(|h| {
+            h.namespaces.netns_ino.is_some() && h.namespaces.netns_ino != first.namespaces.netns_ino
+        });
 
         // Check if every holder belongs to one connected parent/child lineage (or shares same ppid).
         let pids: BTreeSet<u32> = holders.iter().map(|h| h.pid).collect();
@@ -382,7 +386,8 @@ impl SocketCoverageMonitor {
     pub fn set_baseline(&mut self, snap: &SocketCoverageSnapshot) {
         self.baseline_inodes.clear();
         for s in &snap.sockets {
-            self.baseline_inodes.insert((s.family, s.netns_ino, s.inode));
+            self.baseline_inodes
+                .insert((s.family, s.netns_ino, s.inode));
         }
         self.reported_keys.clear();
         self.initialized = true;
@@ -406,58 +411,67 @@ impl SocketCoverageMonitor {
             if self.baseline_inodes.contains(&key) {
                 continue;
             }
-            let dedup_key = format!("sock:{}:{}:{}", sock.family.as_str(), sock.netns_ino, sock.inode);
+            let dedup_key = format!(
+                "sock:{}:{}:{}",
+                sock.family.as_str(),
+                sock.netns_ino,
+                sock.inode
+            );
             let attr = current.attributions.get(&sock.inode);
             let primary_holder = attr.and_then(|a| a.holders.first());
 
-            let maybe_alert: Option<(Severity, &'static str, &'static str, String)> = match sock.family {
-                SocketFamily::Packet => Some((
-                    Severity::High,
-                    "T1040",
-                    "af_packet_raw_sniffer_opened",
-                    format!(
-                        "new AF_PACKET raw L2 socket opened in netns={} ({}) inode={}",
-                        sock.netns_ino, sock.descriptor, sock.inode
-                    ),
-                )),
-                SocketFamily::Raw4 | SocketFamily::Raw6 => Some((
-                    Severity::High,
-                    "T1095",
-                    "raw_ip_socket_opened",
-                    format!(
-                        "new {} raw socket opened in netns={} ({}) inode={}",
-                        sock.family.as_str(), sock.netns_ino, sock.descriptor, sock.inode
-                    ),
-                )),
-                SocketFamily::Unix if sock.is_abstract_unix && sock.is_listening => {
-                    let benign_abstract = sock.descriptor.starts_with("@/tmp/.X11-unix/")
-                        || sock.descriptor.starts_with("@/org/freedesktop/")
-                        || sock.descriptor.starts_with("@/run/systemd/");
-                    if !benign_abstract {
-                        Some((
-                            Severity::Medium,
-                            "T1071",
-                            "abstract_unix_socket_listener",
-                            format!(
-                                "new abstract AF_UNIX listener `{}` in netns={} inode={}",
-                                sock.descriptor, sock.netns_ino, sock.inode
-                            ),
-                        ))
-                    } else {
-                        None
+            let maybe_alert: Option<(Severity, &'static str, &'static str, String)> =
+                match sock.family {
+                    SocketFamily::Packet => Some((
+                        Severity::High,
+                        "T1040",
+                        "af_packet_raw_sniffer_opened",
+                        format!(
+                            "new AF_PACKET raw L2 socket opened in netns={} ({}) inode={}",
+                            sock.netns_ino, sock.descriptor, sock.inode
+                        ),
+                    )),
+                    SocketFamily::Raw4 | SocketFamily::Raw6 => Some((
+                        Severity::High,
+                        "T1095",
+                        "raw_ip_socket_opened",
+                        format!(
+                            "new {} raw socket opened in netns={} ({}) inode={}",
+                            sock.family.as_str(),
+                            sock.netns_ino,
+                            sock.descriptor,
+                            sock.inode
+                        ),
+                    )),
+                    SocketFamily::Unix if sock.is_abstract_unix && sock.is_listening => {
+                        let benign_abstract = sock.descriptor.starts_with("@/tmp/.X11-unix/")
+                            || sock.descriptor.starts_with("@/org/freedesktop/")
+                            || sock.descriptor.starts_with("@/run/systemd/");
+                        if !benign_abstract {
+                            Some((
+                                Severity::Medium,
+                                "T1071",
+                                "abstract_unix_socket_listener",
+                                format!(
+                                    "new abstract AF_UNIX listener `{}` in netns={} inode={}",
+                                    sock.descriptor, sock.netns_ino, sock.inode
+                                ),
+                            ))
+                        } else {
+                            None
+                        }
                     }
-                }
-                SocketFamily::Netlink if matches!(sock.proto_or_type, 6 | 9 | 12) => Some((
-                    Severity::Medium,
-                    "T1562.001",
-                    "sensitive_netlink_socket_opened",
-                    format!(
-                        "new sensitive AF_NETLINK socket {} in netns={} inode={}",
-                        sock.descriptor, sock.netns_ino, sock.inode
-                    ),
-                )),
-                _ => None,
-            };
+                    SocketFamily::Netlink if matches!(sock.proto_or_type, 6 | 9 | 12) => Some((
+                        Severity::Medium,
+                        "T1562.001",
+                        "sensitive_netlink_socket_opened",
+                        format!(
+                            "new sensitive AF_NETLINK socket {} in netns={} inode={}",
+                            sock.descriptor, sock.netns_ino, sock.inode
+                        ),
+                    )),
+                    _ => None,
+                };
 
             if let Some((severity, mitre, reason, summary)) = maybe_alert {
                 if !self.admit_dedup(&dedup_key) {
@@ -513,7 +527,12 @@ impl SocketCoverageMonitor {
             let holder_summary: Vec<String> = attr
                 .holders
                 .iter()
-                .map(|h| format!("{}(pid={},uid={},netns={:?})", h.comm, h.pid, h.uid, h.namespaces.netns_ino))
+                .map(|h| {
+                    format!(
+                        "{}(pid={},uid={},netns={:?})",
+                        h.comm, h.pid, h.uid, h.namespaces.netns_ino
+                    )
+                })
                 .collect();
             findings.push(Finding {
                 source_ts_ns: ts_ns,
@@ -702,10 +721,12 @@ pub fn collect_live_socket_coverage() -> SocketCoverageSnapshot {
             std::fs::read_to_string(p).ok()
         };
         if let Some(txt) = read_net("raw") {
-            snap.sockets.extend(parse_proc_net_raw(&txt, SocketFamily::Raw4, netns_ino));
+            snap.sockets
+                .extend(parse_proc_net_raw(&txt, SocketFamily::Raw4, netns_ino));
         }
         if let Some(txt) = read_net("raw6") {
-            snap.sockets.extend(parse_proc_net_raw(&txt, SocketFamily::Raw6, netns_ino));
+            snap.sockets
+                .extend(parse_proc_net_raw(&txt, SocketFamily::Raw6, netns_ino));
         }
         if let Some(txt) = read_net("packet") {
             snap.sockets.extend(parse_proc_net_packet(&txt, netns_ino));
@@ -729,7 +750,14 @@ pub fn collect_live_socket_coverage() -> SocketCoverageSnapshot {
 mod tests {
     use super::*;
 
-    fn mk_holder(pid: u32, ppid: u32, uid: u32, comm: &str, netns: u64, pidns: u64) -> SocketHolder {
+    fn mk_holder(
+        pid: u32,
+        ppid: u32,
+        uid: u32,
+        comm: &str,
+        netns: u64,
+        pidns: u64,
+    ) -> SocketHolder {
         SocketHolder {
             pid,
             ppid,
@@ -802,7 +830,10 @@ mod tests {
         assert!(!a1.cross_uid && !a1.cross_pidns && !a1.cross_netns);
 
         let a2 = attrs.iter().find(|a| a.socket_inode == 9002).unwrap();
-        assert_eq!(a2.sharing_class, SocketSharingClass::CrossLineageOrNamespaceTransfer);
+        assert_eq!(
+            a2.sharing_class,
+            SocketSharingClass::CrossLineageOrNamespaceTransfer
+        );
         assert!(a2.cross_uid && a2.cross_pidns && a2.cross_netns);
     }
 
@@ -849,9 +880,16 @@ mod tests {
         );
 
         let findings = mon.compare(&cur, 123_456);
-        assert!(findings.iter().any(|f| f.detail["reason"] == "af_packet_raw_sniffer_opened"));
-        assert!(findings.iter().any(|f| f.detail["reason"] == "abstract_unix_socket_listener"));
-        assert!(findings.iter().any(|f| f.detail["reason"] == "cross_boundary_socket_fd_sharing" && f.severity == Severity::Critical));
+        assert!(findings
+            .iter()
+            .any(|f| f.detail["reason"] == "af_packet_raw_sniffer_opened"));
+        assert!(findings
+            .iter()
+            .any(|f| f.detail["reason"] == "abstract_unix_socket_listener"));
+        assert!(findings
+            .iter()
+            .any(|f| f.detail["reason"] == "cross_boundary_socket_fd_sharing"
+                && f.severity == Severity::Critical));
         // Second identical tick deduplicates cleanly
         assert!(mon.compare(&cur, 200_000).is_empty());
     }

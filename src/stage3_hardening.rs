@@ -123,13 +123,7 @@ impl ExfiltrationEvidenceCorrelator {
         st.last_ts_ns = ts_ns;
     }
 
-    pub fn record_staging_cmdline(
-        &mut self,
-        pid: u32,
-        starttime: u64,
-        cmdline: &str,
-        ts_ns: u64,
-    ) {
+    pub fn record_staging_cmdline(&mut self, pid: u32, starttime: u64, cmdline: &str, ts_ns: u64) {
         let lower = cmdline.to_ascii_lowercase();
         let tool = if lower.contains("tar ") && (lower.contains("-c") || lower.contains("czf")) {
             Some("tar")
@@ -162,6 +156,7 @@ impl ExfiltrationEvidenceCorrelator {
 
     /// Evaluate an external network egress event with optional measured TX/RX
     /// byte counters and optional inline canary match.
+    #[allow(clippy::too_many_arguments)]
     pub fn evaluate_external_egress(
         &mut self,
         pid: u32,
@@ -182,7 +177,11 @@ impl ExfiltrationEvidenceCorrelator {
         st.tx_bytes = st.tx_bytes.saturating_add(tx_delta);
         st.rx_bytes = st.rx_bytes.saturating_add(rx_delta);
         let ratio = if st.rx_bytes == 0 {
-            if st.tx_bytes > 0 { st.tx_bytes as f64 } else { 0.0 }
+            if st.tx_bytes > 0 {
+                st.tx_bytes as f64
+            } else {
+                0.0
+            }
         } else {
             st.tx_bytes as f64 / st.rx_bytes as f64
         };
@@ -190,13 +189,29 @@ impl ExfiltrationEvidenceCorrelator {
         let volume_corroborated = st.tx_bytes >= min_vol && ratio >= 3.0;
 
         let (tier, severity, mitre) = if canary_matched {
-            (ExfilEvidenceTier::Tier4DirectCanaryConfirmed, Severity::Critical, "T1041")
+            (
+                ExfilEvidenceTier::Tier4DirectCanaryConfirmed,
+                Severity::Critical,
+                "T1041",
+            )
         } else if st.staging_tool.is_some() && (volume_corroborated || st.tx_bytes >= 1024) {
-            (ExfilEvidenceTier::Tier3StagingArchiveAndEgress, Severity::Critical, "T1560,T1041")
+            (
+                ExfilEvidenceTier::Tier3StagingArchiveAndEgress,
+                Severity::Critical,
+                "T1560,T1041",
+            )
         } else if volume_corroborated {
-            (ExfilEvidenceTier::Tier2AsymmetricVolumeCorroborated, Severity::High, "T1041")
+            (
+                ExfilEvidenceTier::Tier2AsymmetricVolumeCorroborated,
+                Severity::High,
+                "T1041",
+            )
         } else {
-            (ExfilEvidenceTier::Tier1TemporalCorrelation, Severity::Medium, "T1041")
+            (
+                ExfilEvidenceTier::Tier1TemporalCorrelation,
+                Severity::Medium,
+                "T1041",
+            )
         };
 
         Some(ExfilAssessment {
@@ -599,7 +614,8 @@ impl FleetIdentityState {
             keys.push(self.active_pub_hex.clone());
         }
         if now_unix <= self.grace_until_unix {
-            if let (Some(prev_id), Some(prev_pub)) = (&self.previous_key_id, &self.previous_pub_hex) {
+            if let (Some(prev_id), Some(prev_pub)) = (&self.previous_key_id, &self.previous_pub_hex)
+            {
                 if !self.revoked_key_ids.contains(prev_id) && !keys.contains(prev_pub) {
                     keys.push(prev_pub.clone());
                 }
@@ -674,7 +690,10 @@ mod tests {
         let t2 = c
             .evaluate_external_egress(101, 5000, "203.0.113.5:443", 32_768, 512, false, 3_000)
             .unwrap();
-        assert_eq!(t2.tier, ExfilEvidenceTier::Tier2AsymmetricVolumeCorroborated);
+        assert_eq!(
+            t2.tier,
+            ExfilEvidenceTier::Tier2AsymmetricVolumeCorroborated
+        );
 
         // Tier 3: staging archive tool + outbound upload
         c.record_staging_cmdline(101, 5000, "tar -czf /tmp/out.tgz /etc/secrets", 3_500);
@@ -698,10 +717,17 @@ mod tests {
             Some("https://10.0.0.50:8443/api/v1/events"),
             &["10.0.0.0/8".to_string()],
         );
-        assert!(plan.mandatory_allow_cidrs.contains(&"127.0.0.0/8".to_string()));
+        assert!(plan
+            .mandatory_allow_cidrs
+            .contains(&"127.0.0.0/8".to_string()));
         assert!(plan.mandatory_allow_cidrs.contains(&"::1/128".to_string()));
-        assert!(plan.mandatory_allow_cidrs.contains(&"10.0.0.0/8".to_string()));
-        assert_eq!(plan.protected_control_plane_hosts, vec!["10.0.0.50".to_string()]);
+        assert!(plan
+            .mandatory_allow_cidrs
+            .contains(&"10.0.0.0/8".to_string()));
+        assert_eq!(
+            plan.protected_control_plane_hosts,
+            vec!["10.0.0.50".to_string()]
+        );
     }
 
     #[test]
@@ -709,59 +735,158 @@ mod tests {
         // 10 realistic unknown malware / ransomware chains (ground truth = true)
         let malicious_cases: Vec<MalwareBehaviorSignals> = vec![
             // 1. Fileless memfd + RWX C2 implant
-            MalwareBehaviorSignals { deleted_or_memfd_exe: true, rwx_anonymous_mprotect: true, external_egress: true, ..Default::default() },
+            MalwareBehaviorSignals {
+                deleted_or_memfd_exe: true,
+                rwx_anonymous_mprotect: true,
+                external_egress: true,
+                ..Default::default()
+            },
             // 2. Unknown extensionless ransomware in /tmp
-            MalwareBehaviorSignals { staging_path_exec: true, unpackaged_binary: true, high_entropy_or_multidir_churn: true, ..Default::default() },
+            MalwareBehaviorSignals {
+                staging_path_exec: true,
+                unpackaged_binary: true,
+                high_entropy_or_multidir_churn: true,
+                ..Default::default()
+            },
             // 3. io_uring stealth dropper + RWX + C2
-            MalwareBehaviorSignals { io_uring_created: true, rwx_anonymous_mprotect: true, external_egress: true, ..Default::default() },
+            MalwareBehaviorSignals {
+                io_uring_created: true,
+                rwx_anonymous_mprotect: true,
+                external_egress: true,
+                ..Default::default()
+            },
             // 4. Staged unpackaged cryptominer + persistence
-            MalwareBehaviorSignals { staging_path_exec: true, unpackaged_binary: true, persistence_or_cred_tamper: true, ..Default::default() },
+            MalwareBehaviorSignals {
+                staging_path_exec: true,
+                unpackaged_binary: true,
+                persistence_or_cred_tamper: true,
+                ..Default::default()
+            },
             // 5. Fileless persistence installer
-            MalwareBehaviorSignals { deleted_or_memfd_exe: true, persistence_or_cred_tamper: true, ..Default::default() },
+            MalwareBehaviorSignals {
+                deleted_or_memfd_exe: true,
+                persistence_or_cred_tamper: true,
+                ..Default::default()
+            },
             // 6. Unpackaged RWX + egress loader
-            MalwareBehaviorSignals { unpackaged_binary: true, rwx_anonymous_mprotect: true, external_egress: true, ..Default::default() },
+            MalwareBehaviorSignals {
+                unpackaged_binary: true,
+                rwx_anonymous_mprotect: true,
+                external_egress: true,
+                ..Default::default()
+            },
             // 7. Ransomware from custom path with cred tamper
-            MalwareBehaviorSignals { unpackaged_binary: true, high_entropy_or_multidir_churn: true, persistence_or_cred_tamper: true, ..Default::default() },
+            MalwareBehaviorSignals {
+                unpackaged_binary: true,
+                high_entropy_or_multidir_churn: true,
+                persistence_or_cred_tamper: true,
+                ..Default::default()
+            },
             // 8. Deleted binary encrypting files
-            MalwareBehaviorSignals { deleted_or_memfd_exe: true, high_entropy_or_multidir_churn: true, ..Default::default() },
+            MalwareBehaviorSignals {
+                deleted_or_memfd_exe: true,
+                high_entropy_or_multidir_churn: true,
+                ..Default::default()
+            },
             // 9. Staging binary with RWX + io_uring
-            MalwareBehaviorSignals { staging_path_exec: true, rwx_anonymous_mprotect: true, io_uring_created: true, ..Default::default() },
+            MalwareBehaviorSignals {
+                staging_path_exec: true,
+                rwx_anonymous_mprotect: true,
+                io_uring_created: true,
+                ..Default::default()
+            },
             // 10. Unpackaged binary with cred tamper + external egress
-            MalwareBehaviorSignals { unpackaged_binary: true, persistence_or_cred_tamper: true, external_egress: true, ..Default::default() },
+            MalwareBehaviorSignals {
+                unpackaged_binary: true,
+                persistence_or_cred_tamper: true,
+                external_egress: true,
+                ..Default::default()
+            },
         ];
 
         // 10 noisy benign server workloads (ground truth = false)
         let benign_cases: Vec<MalwareBehaviorSignals> = vec![
             // 1. postgres with io_uring
-            MalwareBehaviorSignals { io_uring_created: true, packaged_trusted_system_bin: true, ..Default::default() },
+            MalwareBehaviorSignals {
+                io_uring_created: true,
+                packaged_trusted_system_bin: true,
+                ..Default::default()
+            },
             // 2. curl healthcheck
-            MalwareBehaviorSignals { external_egress: true, packaged_trusted_system_bin: true, ..Default::default() },
+            MalwareBehaviorSignals {
+                external_egress: true,
+                packaged_trusted_system_bin: true,
+                ..Default::default()
+            },
             // 3. apt upgrade touching persistence
-            MalwareBehaviorSignals { persistence_or_cred_tamper: true, external_egress: true, packaged_trusted_system_bin: true, ..Default::default() },
+            MalwareBehaviorSignals {
+                persistence_or_cred_tamper: true,
+                external_egress: true,
+                packaged_trusted_system_bin: true,
+                ..Default::default()
+            },
             // 4. gcc compiling in /tmp
-            MalwareBehaviorSignals { staging_path_exec: true, packaged_trusted_system_bin: true, ..Default::default() },
+            MalwareBehaviorSignals {
+                staging_path_exec: true,
+                packaged_trusted_system_bin: true,
+                ..Default::default()
+            },
             // 5. docker pull external egress
-            MalwareBehaviorSignals { external_egress: true, io_uring_created: true, packaged_trusted_system_bin: true, ..Default::default() },
+            MalwareBehaviorSignals {
+                external_egress: true,
+                io_uring_created: true,
+                packaged_trusted_system_bin: true,
+                ..Default::default()
+            },
             // 6. custom unpackaged Go microservice making outbound API calls
-            MalwareBehaviorSignals { unpackaged_binary: true, external_egress: true, ..Default::default() },
+            MalwareBehaviorSignals {
+                unpackaged_binary: true,
+                external_egress: true,
+                ..Default::default()
+            },
             // 7. Node/JIT runtime with RWX pages (no deleted exe, no staging, no churn)
-            MalwareBehaviorSignals { rwx_anonymous_mprotect: true, external_egress: true, ..Default::default() },
+            MalwareBehaviorSignals {
+                rwx_anonymous_mprotect: true,
+                external_egress: true,
+                ..Default::default()
+            },
             // 8. systemd reload
-            MalwareBehaviorSignals { persistence_or_cred_tamper: true, packaged_trusted_system_bin: true, ..Default::default() },
+            MalwareBehaviorSignals {
+                persistence_or_cred_tamper: true,
+                packaged_trusted_system_bin: true,
+                ..Default::default()
+            },
             // 9. rsync backup over SSH
-            MalwareBehaviorSignals { external_egress: true, packaged_trusted_system_bin: true, ..Default::default() },
+            MalwareBehaviorSignals {
+                external_egress: true,
+                packaged_trusted_system_bin: true,
+                ..Default::default()
+            },
             // 10. local unpackaged CI script in /tmp (no RWX, no persistence, no churn)
-            MalwareBehaviorSignals { staging_path_exec: true, unpackaged_binary: true, ..Default::default() },
+            MalwareBehaviorSignals {
+                staging_path_exec: true,
+                unpackaged_binary: true,
+                ..Default::default()
+            },
         ];
 
-        let tp = malicious_cases.iter().filter(|c| score_unknown_malware(c).malicious).count();
+        let tp = malicious_cases
+            .iter()
+            .filter(|c| score_unknown_malware(c).malicious)
+            .count();
         let fn_count = malicious_cases.len() - tp;
-        let fp = benign_cases.iter().filter(|c| score_unknown_malware(c).malicious).count();
+        let fp = benign_cases
+            .iter()
+            .filter(|c| score_unknown_malware(c).malicious)
+            .count();
         let tn = benign_cases.len() - fp;
 
         let recall = tp as f64 / malicious_cases.len() as f64;
         let fpr = fp as f64 / benign_cases.len() as f64;
-        assert!(recall >= 0.90, "recall too low: {recall} (tp={tp}, fn={fn_count})");
+        assert!(
+            recall >= 0.90,
+            "recall too low: {recall} (tp={tp}, fn={fn_count})"
+        );
         assert!(fpr <= 0.05, "FPR too high: {fpr} (fp={fp}, tn={tn})");
     }
 
@@ -798,7 +923,10 @@ mod tests {
         // During grace: both k2 and k1 are trusted
         assert_eq!(loaded.trusted_public_keys(1_700_002_000).len(), 2);
         // After grace: only k2 is trusted
-        assert_eq!(loaded.trusted_public_keys(1_700_010_000), vec!["22".repeat(32)]);
+        assert_eq!(
+            loaded.trusted_public_keys(1_700_010_000),
+            vec!["22".repeat(32)]
+        );
 
         // Revoke k2 -> zero trusted keys
         loaded.apply_verified_revocation(&RevocationEnvelope {
