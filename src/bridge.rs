@@ -1,4 +1,4 @@
-//! bridge.rs — the Sentinel uplink: how one judged Finding becomes one request,
+//! bridge.rs — the WardenCloud uplink: how one judged Finding becomes one request,
 //! and what the answer to that request is taken to mean.
 //!
 //! Deliberately a hand-rolled HTTP/1.1 POST over a byte stream: this daemon must
@@ -78,7 +78,7 @@ fn validate_request_target(path: &str) -> anyhow::Result<()> {
     reject_control_or_space(path, "bridge.url path", MAX_REQUEST_PATH_BYTES)
 }
 
-/// Version of the host-finding JSON envelope. Sentinel stores it as-is and
+/// Version of the host-finding JSON envelope. WardenCloud stores it as-is and
 /// tolerates both an absent value (a sensor older than this field) and an
 /// unfamiliar one (a newer sensor); the version exists so a future change can
 /// be recognised rather than guessed from the presence of a key.
@@ -91,7 +91,7 @@ pub const HOST_FINDING_SCHEMA_VERSION: &str = "warden.host-finding.v1";
 pub const TIMENS_OFFSETS_PATH: &str = "/proc/self/timens_offsets";
 
 /// What happened to one attempted kernel-event clock conversion. These are
-/// wire values: Sentinel stores the word, so a failed conversion can never be
+/// wire values: WardenCloud stores the word, so a failed conversion can never be
 /// mistaken for an absent kernel event or for an agent observation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClockConversionStatus {
@@ -477,7 +477,7 @@ pub struct Record {
 /// real chance of landing later, so the record is worth keeping and retrying. A
 /// permanent one means the server read the request and refused it: replaying it
 /// forever would fill the disk with something that can never be accepted, and
-/// would bury the real signal — a Warden/Sentinel contract mismatch — under a
+/// would bury the real signal — a Warden/WardenCloud contract mismatch — under a
 /// retry storm. Retrying only what can succeed is the difference between a
 /// durable queue and a stuck one.
 #[derive(Debug)]
@@ -485,7 +485,7 @@ pub enum Outcome {
     Delivered,
     Transient(String),
     Permanent(String),
-    /// Sentinel answered 400 and NAMED the findings it refused. Those rows are
+    /// WardenCloud answered 400 and NAMED the findings it refused. Those rows are
     /// dead-lettered at 0600; the rest of the batch is retried, so one bad
     /// finding can no longer cost the up to 63 good ones beside it.
     Isolated {
@@ -526,7 +526,7 @@ enum Attempt {
     NamedRejections(Vec<Rejection>, String),
 }
 
-/// The JSON envelope Sentinel's host-ingest expects. `source` marks these as
+/// The JSON envelope WardenCloud's ingest expects. `source` marks these as
 /// first-party host findings (distinct from network NDR ingest), `host` stamps
 /// the asset so the platform can attribute per-box, and `event_id` identifies
 /// *this* finding across retries so a redelivery after a timeout — where the
@@ -557,7 +557,7 @@ enum Attempt {
 /// - `schema_version` names the envelope contract, so a backend can tell an
 ///   old spooled line from a new one without inferring it from missing keys.
 /// - `agent_id` is the operator's logical asset label (`bridge.host`). It is
-///   **not** a cryptographic identity: the uplink uses one shared Sentinel
+///   **not** a cryptographic identity: when legacy shared-key mode is used without mTLS the uplink uses one shared WardenCloud
 ///   service key and there is no per-agent enrollment/PKI in this build. The
 ///   backend therefore stores it as evidence, never as an authentication fact.
 /// - `sensor_health` is the Phase 1 trust state at the moment of enqueue. A
@@ -995,7 +995,7 @@ impl BridgeClient {
     /// `{"findings": [...]}` batch shape (bounded by MAX_FINDINGS_PER_BATCH on
     /// the far side). One finding is the single shape; zero is a no-op.
     ///
-    /// Sentinel used to validate a batch all-or-nothing, and Warden treated
+    /// WardenCloud validates batch rows cleanly: a 400 carries
     /// every 4xx as Permanent and dropped the whole batch. Now a 400 carries
     /// `errors[].index`; the named findings are reported as `Isolated` for
     /// 0600 dead-lettering and the rest are retried. One malformed finding can
@@ -1251,7 +1251,7 @@ impl BridgeClient {
             return match parse_rejections(&buf) {
                 Some((rejections, detail)) => Attempt::NamedRejections(rejections, detail),
                 None => Attempt::Refused(
-                    "Sentinel host-ingest returned HTTP 400 without a usable errors[] list"
+                    "WardenCloud ingest returned HTTP 400 without a usable errors[] list"
                         .to_string(),
                 ),
             };
@@ -1396,7 +1396,7 @@ fn parse_rejections(resp: &[u8]) -> Option<(Vec<Rejection>, String)> {
         return None;
     }
     let detail = format!(
-        "Sentinel host-ingest returned HTTP 400: {}",
+        "WardenCloud ingest returned HTTP 400: {}",
         reasons.join("; ")
     );
     Some((rejections, detail))
@@ -1414,9 +1414,9 @@ fn classify(status: u16) -> Attempt {
     // malformed envelope, a revoked key, an unknown event type — and none of
     // those is repaired by sending it again.
     if status == 408 || status == 425 || status == 429 || status >= 500 {
-        Attempt::Retry(format!("Sentinel host-ingest returned HTTP {status}"))
+        Attempt::Retry(format!("WardenCloud ingest returned HTTP {status}"))
     } else {
-        Attempt::Refused(format!("Sentinel host-ingest returned HTTP {status}"))
+        Attempt::Refused(format!("WardenCloud ingest returned HTTP {status}"))
     }
 }
 
@@ -1428,7 +1428,7 @@ fn classify(status: u16) -> Attempt {
 /// `proxy 200` — or a load balancer's non-HTTP banner — read as a successful
 /// delivery and the record was dropped from the spool even though nothing
 /// confirmed it. A reply we cannot parse is retried instead, which is safe
-/// because Sentinel deduplicates on the event id; a reply we wrongly accept is
+/// because WardenCloud deduplicates on the event id; a reply we wrongly accept is
 /// lost.
 fn parse_status(resp: &[u8]) -> anyhow::Result<u16> {
     let head = resp
@@ -1460,10 +1460,10 @@ mod tests {
 
     #[test]
     fn parses_plain_http_url() {
-        let t = Target::parse("http://127.0.0.1:8000/api/v1/sentinel/host/", false).unwrap();
+        let t = Target::parse("http://127.0.0.1:8000/api/v1/ingest/findings", false).unwrap();
         assert_eq!(t.host, "127.0.0.1");
         assert_eq!(t.port, 8000);
-        assert_eq!(t.path, "/api/v1/sentinel/host/");
+        assert_eq!(t.path, "/api/v1/ingest/findings");
     }
 
     #[test]
@@ -1482,11 +1482,11 @@ mod tests {
         // read `[::1]`, so every delivery failed to resolve and the spool grew.
         for (url, expected_host, expected_header, expected_port, expected_path) in [
             (
-                "http://[::1]:9099/api/v1/sentinel/host/",
+                "http://[::1]:9099/api/v1/ingest/findings",
                 "::1",
                 "[::1]",
                 9099,
-                "/api/v1/sentinel/host/",
+                "/api/v1/ingest/findings",
             ),
             ("http://[fd00::5]/api/", "fd00::5", "[fd00::5]", 80, "/api/"),
             (
@@ -1509,7 +1509,7 @@ mod tests {
     fn ipv4_and_hostname_urls_keep_the_old_host_header_shape() {
         // The fix must not change what the deployed bridge already sends.
         for url in [
-            "http://127.0.0.1:9099/api/v1/sentinel/host/",
+            "http://127.0.0.1:9099/api/v1/ingest/findings",
             "http://ingest.internal/api/",
         ] {
             let t = Target::parse(url, false).unwrap();
@@ -1582,7 +1582,7 @@ mod tests {
 
     #[test]
     fn request_head_refuses_an_injected_host_without_echoing_the_key() {
-        const SECRET: &str = "SENTINEL_PHASE7_TEST_SECRET";
+        const SECRET: &str = "WARDENCLOUD_PHASE7_TEST_SECRET";
         let mut cfg = bridge_cfg("http://127.0.0.1:9099/api/", "");
         cfg.api_key = SECRET.to_string();
         let client = client_at(cfg, "127.0.0.1\r\nX-Injected: yes");
@@ -1652,15 +1652,18 @@ mod tests {
     #[test]
     fn ip_literal_targets_ignore_an_sni_override() {
         assert_eq!(
-            tls_identity("127.0.0.1", Some("sentinel.internal")),
+            tls_identity("127.0.0.1", Some("cloud.warden.internal")),
             "127.0.0.1"
         );
-        assert_eq!(tls_identity("::1", Some("sentinel.internal")), "::1");
+        assert_eq!(tls_identity("::1", Some("cloud.warden.internal")), "::1");
         assert_eq!(
-            tls_identity("sentinel.internal", Some("cert.internal")),
+            tls_identity("cloud.warden.internal", Some("cert.internal")),
             "cert.internal"
         );
-        assert_eq!(tls_identity("sentinel.internal", None), "sentinel.internal");
+        assert_eq!(
+            tls_identity("cloud.warden.internal", None),
+            "cloud.warden.internal"
+        );
     }
 
     #[test]
@@ -1849,7 +1852,7 @@ mod tests {
         );
 
         for url in [
-            "http://127.0.0.1:9099/api/v1/sentinel/host/",
+            "http://127.0.0.1:9099/api/v1/ingest/findings",
             "http://192.168.100.10:9099/api/",
             "http://10.8.0.5:9099/api/",
             "http://100.64.0.10/api/",
@@ -2166,7 +2169,7 @@ mod tests {
     }
 
     /// The event id has to be in the envelope, because that is the only place
-    /// the far side can read it: Sentinel has no header for it, and a body field
+    /// the far side can read it: WardenCloud has no header for it, and a body field
     /// the backend does not know about is dropped silently (which is why the
     /// backend change accompanies this one).
     #[test]
@@ -2355,7 +2358,7 @@ mod tests {
             assert_eq!(
                 env["action"],
                 the_word_this_verdict_sends(action),
-                "{action:?} must reach Sentinel as a word, and the wire and the journal must \
+                "{action:?} must reach WardenCloud as a word, and the wire and the journal must \
                  not be able to disagree about which one"
             );
             assert_eq!(

@@ -27,7 +27,7 @@ This campaign uses self-protection in the detection sense: Warden can see and re
 - Heartbeat sequence state uses predictable names and lacks `O_NOFOLLOW`, `O_EXCL` and fsync.
 - Guard path resolution follows symlinks at startup/reload to pin `(dev, ino)`; this is existing behavior and is not closed here.
 - Startup config-load refusal can occur before the integrity finding call site.
-- No live Sentinel endpoint or kernel enforcement test was executed.
+- No live WardenCloud endpoint or kernel enforcement test was executed.
 
 ## 4. Claim discipline
 

@@ -22,12 +22,11 @@ signals and ptrace against protected processes, connect/listen activity,
 credential changes, module and BPF-program loads, container mounts, persistence
 writes, destructive file operations, and optional cgroup egress. The kernel
 programs emit compact records; all judgement lives in the Rust userspace agent.
-[Local-only reporting is the default](#sentinel-bridge). No external platform
+[Local-only reporting is the default](#wardencloud-bridge). No external platform
 contact is required for the supported local checks.
 
-WARDEN is separate from SENTINEL. SENTINEL is a different platform; WARDEN can
-optionally ship findings to a SENTINEL-compatible ingest endpoint when a bridge
-is configured. **Live SENTINEL delivery is not qualified in this Release Candidate 1
+WARDEN can optionally ship findings to a WardenCloud ingest endpoint when a
+`[bridge]` is configured. **Live WardenCloud delivery is not qualified in this Release Candidate 1
 candidate** and is reported as `BLOCKED / NOT_RUN`.
 
 ## Start here
@@ -64,7 +63,7 @@ ELF section names they attach under:
 | `tp/io_uring/io_uring_create`         | unexpected `io_uring` ring creation (async file/socket I/O that bypasses synchronous syscall monitors); common runtimes are allowlisted by verified executable, not by comm. Best-effort: attached only when the kernel exposes the tracepoint | `endpoint:bpf_load` (`io_uring_evasion_ring_create`, `T1014`/`T1106`) |
 | `kprobe/security_file_mprotect`       | requests `PROT_EXEC` on anonymous memory or simultaneous `PROT_WRITE\|PROT_EXEC` through `mprotect(2)` | `endpoint:process_creation` |
 | `kprobe/security_mmap_file`           | anonymous `mmap(PROT_WRITE\|PROT_EXEC)` staging; file-backed mappings remain with the guarded-file LSM hook | `endpoint:process_creation` |
-| `kprobe/security_task_kill`           | a signal aimed at a **protected** pid (Sentinel/Warden/app) | `endpoint:self_tamper`      |
+| `kprobe/security_task_kill`           | a signal aimed at a **protected** pid (Warden/protected app) | `endpoint:self_tamper`      |
 | `kprobe/security_ptrace_access_check` | a ptrace aimed at a **protected** pid                | `endpoint:self_tamper`      |
 | `kprobe/security_socket_connect`      | egress from the app cgroup outside the allowlist (C2/exfil), carrying the destination **and the socket's transport** (`tcp`/`udp`/`icmp`/`other`; no claim on a record from an older object). **Observes the connect — it does not stop it**; see [Capability status](#capability-status) | `endpoint:network_connect`  |
 | `kprobe/security_socket_listen`       | a bind shell / reverse-shell listener on a non-allowlisted port, with the bound endpoint and its transport | `endpoint:listen`           |
@@ -98,7 +97,7 @@ ELF section names they attach under:
 | `lsm/file_permission` (+ the other six `lsm/*` guards) | an actor touching a guarded inode — either denied in-kernel (`arm=true`) or, in the shipped `arm=false` posture, the attempt it **would** have denied | `endpoint:access_denied`    |
 | (periodic delivery tick)              | Warden's own uplink degraded — findings LOST, dead-lettered, or isolated. A delta, not a steady-state heartbeat; no kill intent | `endpoint:self_degraded`   |
 
-Those two `endpoint:self_tamper` rows share one Sentinel slot, so the verdict is
+Those two `endpoint:self_tamper` rows share one WardenCloud slot, so the verdict is
 carried inside the record rather than in a new event type. `detail.reason` names
 the class and `detail.authorization` says who was believed and how:
 
@@ -173,16 +172,16 @@ do not expect it.
 | **Egress verdict (what the connect did)** | Partial — sensor ships and is measured; no host finding | `kprobe/__inet_stream_connect` + `kretprobe/__inet_stream_connect` stamp the transport's answer into `aux2` bits 24..31, beside the family and transport the dial record already carried. It emits **only for a terminal return**: measured on the deployment kernel (`6.12.107+deb13-amd64`), 116 of 128 live stream connects (91%) returned `-EINPROGRESS` — a non-blocking dial still in flight, which is what every "connect with a timeout" client does, and has no outcome yet. So a CONNECT record with no matching CONNECT_RESULT record is the expected shape, not a lost record. `ConnectOutcome::conn_state_hint()` maps exactly three verdicts to the platform's Zeek-shaped `conn_state` (`S1`/`REJ`/`S0`) and claims nothing for the other seven. It raises no `endpoint:*` finding: the dial-time egress finding already owns that connection, and the flow ingest that would take `conn_state` is not wired from here. The attach target is a kernel *internal* symbol, not a `security_*` hook, so it was measured before shipping — see N-14 and `docs/release/WARDEN_PUBLIC_LIVE_RUNBOOK.md` §16 |
 | **Inbound flow (who was accepted)** | Partial — sensor ships and is measured live; journal-only, no finding | `kprobe/inet_accept` + `kretprobe/inet_accept` record an inbound connection the kernel actually took: the accepting task, the peer endpoint (`daddr`/`aux`, same packing as a dial, so the one formatter renders both), the transport, **which local port accepted it** (`target_pid`) and **which network namespace** the socket lives in (`cap_old` = `net->ns.inum`). It emits only on `rc == 0`: sampled production accepts on the deployment kernel returned `-EAGAIN` 157 times in 4008 calls (3.9%) and those took nothing. The namespace field matters because the two paths see different worlds — the kprobe is global, so it records accepts inside container netnamespaces that `/proc/net` (the pull path above) cannot see at all. It raises **no finding**: the host's own job is accepting connections (≈3.9 accepts/s measured in a quiet window), so an allowlist decision belongs to the platform, not here. Not hooked on `security_socket_accept` — measured there, `newsock->sk` was NULL in 2021/2021 entry and 2184/2184 return probes, so the stable hook has no peer to report. `inet_accept` is a kernel-internal symbol and the `ns.inum` read is a new CO-RE relocation, both verified only on `6.12.107+deb13-amd64` (plus `inet_accept`'s signature on the build host): on another kernel the load fails and Warden exits rather than run partially (N-14). See `docs/release/WARDEN_PUBLIC_LIVE_RUNBOOK.md` §18 and `docs/security/warden_coverage_matrix.md` §1 |
 | **Socket inventory (the pull path)** | Partial — implemented, off by default, journal-only | Every `kprobe`/`lsm` sensor above reports a *transition*, so none can see what was already true before Warden attached. `[network_snapshot]` reconciles `/proc/net/{tcp,tcp6,udp,udp6}` — kernel *state* — against the previous tick and against the sensors' own account, and names any listener or connection no sensor reported: pre-start sockets, records lost to a full ring, sockets whose sensor is muted. It needs no capability the unit does not already grant, attaches nothing, and cannot enforce anything. Boundaries, all stated in its own journal line: **off by default** (the walk runs inside the loop that drains the ring — release build, build host at load 3.33, seven samples each: **0–2 ms to read all four tables**, **21–71 ms with inode→pid attribution** (median 25 ms); the `/proc/<pid>/fd` walk is the cost, not the tables, and `attribute_max_pids` bounds it), **Warden's own network namespace only** (container sockets are not in this file), **it samples** (a socket that opens and closes between ticks is in no snapshot), and **no finding** — the bridge's batch contract is an open decision, so a coverage statement does not get to make it. Prove it on any host without privileges: `warden --socket-snapshot` |
-| **Egress blocking** | Optional — **disabled by default**, shadow until armed | Phase 7 ships four `cgroup/sock_addr` programs (`cgroup/connect4`, `cgroup/connect6`, `cgroup/sendmsg4`, `cgroup/sendmsg6`), but they are not attached unless `[egress] enabled = true` names an **isolated cgroup** (never the host root). Attaching with `arm = false` (the default) is **shadow only**: a matching DENY is counted, not refused. Denial needs `arm = true` **and** an exact `(family, protocol, address, port)` rule; a denied operation returns `-EPERM` from the kernel hook. A DENY rule in `[network_rules].deny_destinations` remains an observe-only policy decision and never becomes a traffic claim. Historical FINAL-02 VM evidence recorded armed TCP4/UDP4/TCP6 denial and a non-match allow on a prior object. The Release Candidate 1 object was rebuilt afterward. The current object (`253dc6f1…`) passed the egress/attachment harness row (`privileged.xdp_cgroup`: XDP DRV + cgroup_skb attach) on all five kernels on 2026-12-09, but the exhaustive armed-denial matrix (direct UDP6, every family/port, reload/disarm) remains open before any live-denial claim. See `docs/release/PRQ_FINAL_ENFORCEMENT_PROOF.md`, `docs/security/warden_phase7_egress_enforcement.md` and `docs/release/WARDEN_PUBLIC_LIVE_RUNBOOK.md` §15/§17 |
+| **Egress blocking** | Optional — **disabled by default**, shadow until armed | Phase 7 ships four `cgroup/sock_addr` programs (`cgroup/connect4`, `cgroup/connect6`, `cgroup/sendmsg4`, `cgroup/sendmsg6`), but they are not attached unless `[egress] enabled = true` names an **isolated cgroup** (never the host root). Attaching with `arm = false` (the default) is **shadow only**: a matching DENY is counted, not refused. Denial needs `arm = true` **and** an exact `(family, protocol, address, port)` rule; a denied operation returns `-EPERM` from the kernel hook. A DENY rule in `[network_rules].deny_destinations` remains an observe-only policy decision and never becomes a traffic claim. Historical FINAL-02 VM evidence recorded armed TCP4/UDP4/TCP6 denial and a non-match allow on a prior object. The Release Candidate 1 object was rebuilt afterward. The rc.1 object (`253dc6f1…`) passed the egress/attachment harness row (`privileged.xdp_cgroup`: XDP DRV + cgroup_skb attach) on all five kernels on 2026-12-09, but the exhaustive armed-denial matrix (direct UDP6, every family/port, reload/disarm) remains open before any live-denial claim. See `docs/release/PRQ_FINAL_ENFORCEMENT_PROOF.md`, `docs/security/warden_phase7_egress_enforcement.md` and `docs/release/WARDEN_PUBLIC_LIVE_RUNBOOK.md` §15/§17 |
 | Persistence **creation** detection | Implemented | `kprobe/security_inode_create` in watched dirs |
 | Persistence **modification** detection | **Not supported** | The persistence directories are not `guarded_files`, and `lsm/file_permission` only acts on operator-enumerated guarded inodes, so overwriting an existing file in a watched location (`~/.bashrc`, a systemd unit, `authorized_keys`) is invisible |
 | Ransom-extension / rename-storm detection | Implemented | `kprobe/security_inode_rename` + the burst window |
 | Destructive-op burst detection | Implemented | `kprobe/security_inode_unlink` + the burst window |
-| Content-entropy ransomware detection | **Not supported** | No entropy is computed anywhere. `lsm/file_permission` learns *that* a guarded inode is being written, but it carries no written bytes and covers only `[[enforce.guarded_files]]`, so it cannot feed an entropy heuristic. `DESIGN.md` T4 names it as a criterion; only the rename/unlink-storm half is real |
+| Content-entropy ransomware detection | **Bounded userspace sampling** | `shannon_entropy` samples up to 4 KiB (with `O_NOFOLLOW`, minimum 256 B) on `Kind::File` non-unlink events once the 4-level path ladder resolves an absolute path, strictly after `is_privacy_refused_path()` and `!is_persistence_artifact_path()` refuse sensitive/persistence paths. `lsm/file_permission` itself still carries no written bytes |
 | `kallsyms` / `/dev/mem` open detection | **Not supported** | `DESIGN.md` T6 names them; no hook covers them |
-| Guarded-file open/mmap/permission **denial** | `PASS` (harness) on the current built object | Seven `lsm/*` programs need `bpf` in the boot `lsm=` list **and** an armed `[enforce]`; unarmed they observe. The pre-opened-fd `-EPERM` result on `6.12.107+deb13-amd64` belongs to the earlier FINAL-02 object and is historical evidence only. On 2026-12-09 the current object (`253dc6f1…`) passed `attach.bpf_lsm` and `guard.deny` (read+write denied) on five kernels; the remaining seven-hook matrix (each program individually, allowed/event/disarm cases) and broader kernels remain open. A default `cargo test` pass is not evidence of denial |
-| Retracting access through an fd opened *before* arming | `PASS` (harness) on current object | The earlier VM runner observed `-EPERM` for `read`, `write`, `ftruncate` and `fchmod` through a pre-armed fd on the prior object. The current object (`253dc6f1…`) passed `privileged.preopened_fd` (read/write/ftruncate/fchmod denied with EPERM) on five kernels on 2026-12-09. A writable **mapping** created before arming is still not revoked — page faults bypass the hook |
-| Kill a confirmed offender | `PASS` (harness) on current object | `src/respond.rs`, opt-in per rule; signals through a `pidfd` where the kernel has one, `kill(2)` otherwise. The earlier VM run killed a throwaway signalling actor via `pidfd_send_signal` and logged `action=killed`; the current object (`253dc6f1…`) passed `respond.takedown` (attacker terminated) on five kernels on 2026-12-09. PID reuse, exclusions, other flags, repeated events, disarm and fallback remain open. See `docs/release/PRQ_FINAL_ENFORCEMENT_PROOF.md` |
+| Guarded-file open/mmap/permission **denial** | `PASS` (harness) on the rc.1 object | Seven `lsm/*` programs need `bpf` in the boot `lsm=` list **and** an armed `[enforce]`; unarmed they observe. The pre-opened-fd `-EPERM` result on `6.12.107+deb13-amd64` belongs to the earlier FINAL-02 object and is historical evidence only. On 2026-12-09 the current object (`253dc6f1…`) passed `attach.bpf_lsm` and `guard.deny` (read+write denied) on five kernels; the remaining seven-hook matrix (each program individually, allowed/event/disarm cases) and broader kernels remain open. A default `cargo test` pass is not evidence of denial |
+| Retracting access through an fd opened *before* arming | `PASS` (harness) on the rc.1 object | The earlier VM runner observed `-EPERM` for `read`, `write`, `ftruncate` and `fchmod` through a pre-armed fd on the prior object. The rc.1 object (`253dc6f1…`) passed `privileged.preopened_fd` (read/write/ftruncate/fchmod denied with EPERM) on five kernels on 2026-12-09. A writable **mapping** created before arming is still not revoked — page faults bypass the hook |
+| Kill a confirmed offender | `PASS` (harness) on the rc.1 object | `src/respond.rs`, opt-in per rule; signals through a `pidfd` where the kernel has one, `kill(2)` otherwise. The earlier VM run killed a throwaway signalling actor via `pidfd_send_signal` and logged `action=killed`; the current object (`253dc6f1…`) passed `respond.takedown` (attacker terminated) on five kernels on 2026-12-09. PID reuse, exclusions, other flags, repeated events, disarm and fallback remain open. See `docs/release/PRQ_FINAL_ENFORCEMENT_PROOF.md` |
 | Kill identity check (pid reuse) | Implemented | The process start time is captured at enrichment and re-verified against a `pidfd` before anything is signalled, so a recycled pid is **refused** rather than killed (W-R3) |
 | Protected-set identity | Partial | `[[protect.targets]]` with `exe`/real `uid`/exact `cgroup` grants immunity (all named fields must hold); F09 excludes `comms` and comm-only targets from immunity while keeping them in the PID-keyed tripwire. Kill-immunity is bound to the pid's start time (W-R4), and the takedown/inspection judges check that same binding before reporting, so a recycled pid no longer produces a false `endpoint:self_tamper` (W2K-10). The kernel's `protected_pids` map is still keyed by pid alone — the record is still emitted for the stale number and is dropped in userspace, with a `debug` line naming why |
 | Kill from inside the kernel | **Planned** | `bpf_send_signal` is not called. `src/config.rs` says so in as many words; `DESIGN.md` §4/§6 describe the host probe |
@@ -190,7 +189,7 @@ do not expect it.
 | Ring size and per-event `/proc` cost | Implemented, load path unverified on a non-root host | `[runtime] ring_size_kib` sizes the events ring when its map is created, so the shipped object no longer fixes the capacity; `[runtime] enrich_cache_ms` collapses the four `/proc` reads per event into one, keyed on `(pid, start time)` and always bypassed for `execve` (W2K-13). `tests/ring_size_override.rs` checks the capacity the kernel actually creates, and prints SKIPPED instead of passing when it cannot load |
 | Durable finding spool + retry | Implemented | `src/deliver.rs` (W-05) |
 | Heartbeat HMAC authentication | Implemented | `src/hmac.rs` |
-| Transport encryption | Optional mTLS; cleartext is the default | Direct mutual TLS is supported when `[bridge]` has `tls_ca_file`, `tls_cert_file` and `tls_key_file` and `url` is `https://`. Verification is mandatory, hostname/IP matching is per connection, IP literals send no SNI, and a failed handshake sends no findings. Without that explicit triple, the shipped cleartext HTTP path applies and must be a trusted local path — see [Sentinel bridge](#sentinel-bridge) |
+| Transport encryption | Optional mTLS; cleartext is the default | Direct mutual TLS is supported when `[bridge]` has `tls_ca_file`, `tls_cert_file` and `tls_key_file` and `url` is `https://`. Verification is mandatory, hostname/IP matching is per connection, IP literals send no SNI, and a failed handshake sends no findings. Without that explicit triple, the shipped cleartext HTTP path applies and must be a trusted local path — see [WardenCloud bridge](#wardencloud-bridge) |
 
 `tests/capability_matrix.rs` freezes the shipped hook list against this table, so
 a program added or removed in `bpf/warden.bpf.c` cannot leave the two disagreeing.
@@ -286,12 +285,12 @@ more capable than the build:
   it may name no sender, so that class never gets the self-termination pass (W2K-04).
 - **Durability has a latency edge.** The healthy delivery path is a bounded,
   non-blocking hand-off to the sender thread. When the in-memory queue is full
-  during a Sentinel outage, the event-loop thread appends **and fsyncs** the
+  during a WardenCloud outage, the event-loop thread appends **and fsyncs** the
   finding to the spool itself, so a long outage at high event rate can delay
   ring draining by disk latency. Size `queue_max`, the ring buffer, and the
   spool's storage for the burst you must absorb. A full spool and a hard kill
   can still lose findings; both are counted and logged, never silent.
-- **A refused finding is dead-lettered, not dropped.** Sentinel's `400` now names
+- **A refused finding is dead-lettered, not dropped.** WardenCloud's `400` now names
   the offending entries in `errors[].index`; Warden removes only those from the
   batch and retries the rest (one bad finding can no longer cost the up to 63
   good ones beside it). The named findings go to a sibling
@@ -301,7 +300,7 @@ more capable than the build:
 
 ### Replaying dead-lettered findings
 
-After the Warden/Sentinel contract is fixed, an operator can put the refused
+After the Warden/WardenCloud contract is fixed, an operator can put the refused
 findings back in the delivery queue:
 
 ```
@@ -311,7 +310,7 @@ systemctl start warden
 ```
 
 Replay appends each original envelope to the spool (keeping its `event_id`, so
-Sentinel's redelivery dedupe still recognises it), then renames the dead-letter
+WardenCloud's redelivery dedupe still recognises it), then renames the dead-letter
 file to `bridge_quarantine.jsonl.replayed.<ts>` — the original is **archived,
 never erased**, so a second invocation cannot replay the same rows twice. The
 command refuses to run while `warden.service` is active: the sender holds the
@@ -340,7 +339,7 @@ If no `[bridge]` is configured there is nothing to replay.
         ┌────────────────────── userspace (Rust) ──────────────────┘ records
         │  loader (aya)  →  decode  →  detect  →  ┬─ log (journald)
         │                                          ├─ respond (kill, opt-in)
-        │                                          └─ bridge → Sentinel host-ingest
+        │                                          └─ bridge → WardenCloud ingest
         │  heartbeat thread ─────────────────────────→ off-box collector
         └───────────────────────────────────────────────────────────┘
 ```
@@ -472,15 +471,15 @@ daemon; the line says so.
 
 | Command | What it answers | What it does NOT answer |
 |---|---|---|
-| `warden --version` | Which build this is, and the FNV-1a digest of the eBPF object compiled into it. The digest is the part that identifies the object: its **length** does not — a comment-only edit to `bpf/warden.bpf.c` changes the bytes. The current built object is 1,534,688 bytes, SHA-256 `253dc6f1e2e0bc7e96454a0ca299352737d3566e2a6117a68a666aff2b06f8a5`, FNV-1a `2ee7d3726011fb4f`; `bpf/.built-from` records the BPF source-hash bundling `86c3d749…` that produced it. It was requalified on 2026-12-09 on five kernels (`docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md`). It is built with debug path prefixes relativised via `-fdebug-prefix-map`, so no builder home path is published. This object was rebuilt after the `io_uring` and guard-policy changes, so the historical M15/M16 and FINAL-02 object hashes in the evidence tree identify a **different** build and must not be presented as the current object; their live results do not qualify this one. `make bpf` refreshes the provenance stamp after a source change. | Whether the object loads or is compatible with an untested kernel. |
+| `warden --version` | Which build this is, and the FNV-1a digest of the eBPF object compiled into it. The digest is the part that identifies the object: its **length** does not — a comment-only edit to `bpf/warden.bpf.c` changes the bytes. The current built object is 1,575,416 bytes, SHA-256 `1f6fc86834875152e8c2790b1dd9efc9dfbfdd3e356b79b73e40ea0f3f4a93b0`, FNV-1a `6b0cec4a5ca83a98`; `bpf/.built-from` records the BPF source-hash bundling `4745c193…` that produced it. It has not been requalified: the 2026-12-09 five-kernel run (`docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md`) belongs to the previous object `253dc6f1…`, so treat this object as unqualified until the matrix is re-run. It is built with debug path prefixes relativised via `-fdebug-prefix-map`, so no builder home path is published. This object was rebuilt after the `io_uring` and guard-policy changes, so the historical M15/M16 and FINAL-02 object hashes in the evidence tree identify a **different** build and must not be presented as the current object; their live results do not qualify this one. `make bpf` refreshes the provenance stamp after a source change. | Whether the object loads or is compatible with an untested kernel. |
 | `warden --check` | What the **config** would cover: every coverage sentence the agent will run on, plus the warnings it refuses to keep to itself (unread keys, empty loader allowlist, a plaintext uplink, an empty app cgroup). Reads the file only — safe as `ExecStartPre`, safe in CI, safe unprivileged. | Anything about the kernel. `net_vol`'s line deliberately ends "the hooks and their totals are unknown here". |
 | `warden --check --strict` | The same config audit, but unread keys become a hard failure instead of a warning — for CI and the deploy gate. Names only key names, never values. Refused beside any mode other than `--check`/`--doctor`. | Anything about the kernel; normal startup still uses the non-fatal audit. |
 | `warden --profile-list --config-json` | M16: the five profile contracts (features, prerequisites, risks, enforcement and degradation behavior), machine-readable. | Whether a profile can attach on this kernel; that needs the privileged VM gate. |
 | `warden --profile NAME [--config-json]` | M16: generate a complete, validated, capability-aware TOML document from `essential`, `balanced`, `advanced` or `hardened`; `custom` validates an existing file. No kill/denial is armed. | A runtime claim: the output is a plan, not an attached agent. |
-| `warden --config-validate --strict --config PATH [--config-json]` | M16: exact diagnostics with field, security consequence and correction; checks schema, permissions, unread keys, capability mismatches and unsafe combinations. | Kernel attach, service state or live SENTINEL delivery. |
+| `warden --config-validate --strict --config PATH [--config-json]` | M16: exact diagnostics with field, security consequence and correction; checks schema, permissions, unread keys, capability mismatches and unsafe combinations. | Kernel attach, service state or live WardenCloud delivery. |
 | `warden --config-plan --config PATH [--config-json]` | M16: explicit simulation of sensors, privileges, risks and service actions. | Any bpf() call; the output says `SIMULATION ONLY`. |
 | `warden --config-baseline PATH` / `warden --config-drift PATH` | M16: write/compare a secret-free state snapshot (content fingerprint, mode, schema, measured host facts, service state); unmeasured runtime state is named, not guessed. | In-memory policy after SIGHUP, ring counters and spool contents. |
-| `warden --self-test --config PATH` | M16: read-only installation report using `PASS`, `FAIL`, `UNKNOWN`, `NOT_RUN` and `NOT_APPLICABLE`. | Kernel load, service start or SENTINEL connectivity; those are explicitly `NOT_RUN`/`NOT_APPLICABLE`. |
+| `warden --self-test --config PATH` | M16: read-only installation report using `PASS`, `FAIL`, `UNKNOWN`, `NOT_RUN` and `NOT_APPLICABLE`. | Kernel load, service start or WardenCloud connectivity; those are explicitly `NOT_RUN`/`NOT_APPLICABLE`. |
 | `warden --doctor` | `--check`'s lines **plus this host**: kernel release, page size, BTF, cgroup v2, the perf gate, whether this process may deliver a signal at all, and per fexit target one of `present` / `ABSENT` / `CANNOT TELL` — read from `/sys/kernel/tracing/available_filter_functions` when it can (the list ftrace itself accepts) and from `/proc/kallsyms` when it cannot. It also answers one question the running agent answered only in its own startup journal: how many other Warden instances are live on this host, each named by pid, exe and `comm`, and each marked `the same executable file (dev/ino match)` or `the same name only; identity NOT verified` according to what this reader could actually read (W2K-43). | Whether a hook attached. Presence is one of three levels — clang accepts the C, the verifier accepts the bytecode and its BTF relocations, attach plus a bump in the right map row — and only the last is a measurement. `docs/release/WARDEN_PUBLIC_LIVE_RUNBOOK.md` §22/§23 is the live record for the deployment kernel. Nor is the delivery probe a verdict on the daemon: it answers for the uid that ran `--doctor`, and the service runs under its own `User=` and `AmbientCapabilities`. Nor is the co-residency count a claim that no others exist: an instance whose exe and command line are both unreadable — another user's on a `hidepid=` host — cannot be proved and is not listed. |
 | `warden --health` | What a **running agent** can be seen to be from outside, right now: its pid, uid, cgroup and `comm`; its argv, and the config path that argv names (never this command's `--config`, which is reported as unused if it differs); whether that file still parses for this binary and whether it is newer than the process; its threads from `/proc/<pid>/task`, compared after the kernel's 15-byte `TASK_COMM_LEN` cut, so `warden-heartbea` is what a live heartbeat thread is actually called; `SigCgt:`, i.e. whether the SIGHUP reload path really reaches it; its age from `/proc/uptime` minus field 22 of `stat`; and the FNV-1a digest of the object compiled into **this** binary. Cap-less and `/proc`-only: no `bpf()` syscall, no map read, nothing attached, no capability taken, no signal sent, no subprocess. One line per claim, one evidence word per line. | Anything inside the kernel: the attach set, the ring buffer's capacity and drop/submitted counters, the net-volume totals and their deltas, the `protected_pids` map — all of them map reads that need `CAP_BPF`/`CAP_PERFMON`. Also the policy the agent holds in memory after a reload (there is no status path), what it logged (journald's file, and this command spawns no `journalctl`), and the unit's `ActiveState`/`NRestarts` (the bus, a second control channel). On a root-owned agent its `exe` link and `fd` table need `PTRACE_MODE_READ` too, so identity drops to `PARTIAL` and the log sink to `CANNOT TELL`. Each of these is printed as a `cannot see/…` line naming the privilege it would take — never a reassuring count. |
 | `warden --health --json` | The **same** claims as `--health`, as `warden.health.v1` JSON: an ordered `claims` array of `{claim, status, detail}` plus a `by_status` tally. Derived from the rendered lines, so text and JSON cannot disagree; `cannot see/…` lines keep their `UNVERIFIED` status rather than being dropped to look healthier. A config parse error quoting an `api_key` line is redacted. | Any claim the cap-less text view cannot make — JSON does not invent evidence. Refused without `--health`. |
@@ -695,11 +694,11 @@ semantics, backup behavior and safe VM procedures.
   refused at `--check`), and a path that no longer resolves fails closed.
   Requires `bpf` in the kernel boot `lsm=` list to arm at all.
 - `[respond]` — the opt-in kill responders (all default off).
-- `[bridge]` — the Sentinel uplink (optional; omit for local-log-only).
+- `[bridge]` — the WardenCloud uplink (optional; omit for local-log-only).
   **Restart required.** A cleartext `http://` URL is **refused at load** when its
   host is a publicly routable IP literal (W2K-19) or a name whose one startup
   lookup answers publicly (W2K-28); see
-  [Sentinel bridge](#sentinel-bridge) for the classification table and the
+  [WardenCloud bridge](#wardencloud-bridge) for the classification table and the
   `allow_public_plaintext` attestation.
 - `[heartbeat]` — the off-box dead-man's-switch (optional). **Restart required.**
   Same transport rule as the bridge, with its own refusal text — a readable beat
@@ -804,14 +803,14 @@ separate from this repository; this public tree contains the Agent client only.
 See the [Cloud ingest contract](docs/CLOUD_INGEST_CONTRACT.md). Live WARDEN Cloud
 delivery/control-plane operation is not qualified by this Release Candidate 1 candidate.
 
-## Sentinel bridge
+## WardenCloud bridge
 
 When `[bridge]` is set, every finding is POSTed to
-`POST /api/v1/sentinel/host/`. The default authentication is an `X-API-Key`
-(a Sentinel client key whose service is `sentinel`); an explicitly configured
+`POST /api/v1/ingest/findings`. The default authentication is an `X-API-Key`
+(an enrolled WardenCloud node key), paired with `X-Warden-Signature` when a signing secret is configured; an explicitly configured
 mTLS transport additionally authenticates the agent with its own certificate.
 Findings arrive marked `source: "warden"` and stamped with the host id, and
-Sentinel records them as first-party `endpoint:*` events.
+WardenCloud records them as first-party `endpoint:*` events.
 
 Each envelope also carries **what this box did about the finding**: `action` is
 the responder's verdict — one of `observed`, `killed`, `refused`,
@@ -832,7 +831,7 @@ the boot-time offset), while `observed_at_unix_ms` is the agent's wall clock at
 judgement. The raw `kernel_event_ts_ns`, its converted `kernel_event_unix_ms`,
 and the `kernel_event_clock` / `event_time_clock` labels ship beside them; a
 record with no usable kernel stamp says `event_time_source = "agent_observed_at"`
-instead of inventing one. Sentinel stores the lineage and **rejects a batch** that
+instead of inventing one. WardenCloud stores the lineage and **rejects a batch** that
 claims a kernel clock without its raw stamp, or whose claimed wall time and raw
 stamp disagree with the boot-time conversion. Legacy envelopes without the new
 fields still ingest. This is provenance, not synchronisation: the host's clock can
@@ -921,7 +920,7 @@ python3 scripts/live_bridge_check.py summarize --log /tmp/warden-live.jsonl
 `summarize` exits non-zero if a beat was rejected or a host's accepted `seq`
 values are not strictly increasing. Duplicate `event_id`s are reported but do
 not fail the run: delivery is at-least-once by design, and the id is what makes
-a redelivery idempotent on the Sentinel side.
+a redelivery idempotent on the WardenCloud side.
 
 The collector can check itself before it is trusted with a live run:
 
@@ -956,7 +955,7 @@ src/procscan.rs      resolve protect policy → concrete tgids
 src/loader.rs        aya: load object, attach programs, own the maps
 src/detect.rs        events → judged Findings
 src/respond.rs       the opt-in kill responder
-src/bridge.rs        the Sentinel uplink (cleartext or optional mTLS)
+src/bridge.rs        the WardenCloud uplink (cleartext or optional mTLS)
 src/tls.rs           per-connection OpenSSL verification for direct mTLS
 src/egress.rs        cgroup egress policy, A–E reload state machine, rollback
 src/resources.rs     resource budget + honest --doctor reporting

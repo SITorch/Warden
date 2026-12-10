@@ -24,7 +24,7 @@ use crate::events::{identity_of, ProcIdentity};
 use crate::procscan::Protected;
 
 /// Why a kill was or wasn't performed — surfaced in the log line and shipped to
-/// Sentinel as the envelope's `action` key, so every enforcement decision is
+/// WardenCloud as the envelope's `action` key, so every enforcement decision is
 /// auditable from the platform rather than only from this box. `Action::as_str`
 /// is the one mapping both surfaces read (W2K-27).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1387,7 +1387,7 @@ mod tests {
     fn not_applied_is_a_distinct_wire_word_and_not_a_successful_kill() {
         // The finding is still shipped through the ordinary enqueue path in
         // main.rs; this is the verdict that accompanies it, so "no signal" can
-        // never be read as "killed" from either the journal or Sentinel.
+        // never be read as "killed" from either the journal or WardenCloud.
         assert_ne!(Action::NotApplied, Action::Killed);
         assert_ne!(Action::NotApplied, Action::Unproven);
         assert_eq!(Action::NotApplied.as_str(), "not-applied");

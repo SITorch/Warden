@@ -509,6 +509,7 @@ fn scenario(cfg: &Config, req: &Request) -> Result<Scenario> {
     let text = |key: &str| req.get(key).map(str::to_string);
 
     let ev = Event {
+        file_inode: None,
         kind: req.kind,
         actor_pid: req.num_u32("pid")?,
         actor_ppid: req.num_u32("ppid")?,
@@ -1658,7 +1659,7 @@ fn stops_target(sig: u32) -> bool {
     crate::detect::signal_stops_target(sig)
 }
 
-/// Render one verdict the way the operator needs to read it: the Sentinel slot,
+/// Render one verdict the way the operator needs to read it: the WardenCloud slot,
 /// the tier, the sentence the agent would have logged, and the fields the finding
 /// itself carries — which is where "which matcher" is answered in the engine's
 /// own words rather than in a re-derived one.
@@ -2597,6 +2598,7 @@ mod tests {
             cgroup: Some("/sys/fs/cgroup/wallet.slice/app".to_string()),
         };
         let mut ev = Event {
+            file_inode: None,
             kind: Kind::Connect,
             actor_pid: 4711,
             actor_ppid: 1,

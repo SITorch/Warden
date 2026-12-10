@@ -195,7 +195,6 @@ impl RansomwareGuard {
     /// Register an optional decoy/canary file by filesystem path.
     /// Uses `std::fs::symlink_metadata` ONLY to capture `(dev, ino)` — never
     /// opens or reads file contents.
-    #[allow(dead_code)]
     pub fn register_canary_path(&mut self, path: &str, label: impl Into<String>) {
         if self.canaries.len() >= MAX_CANARIES || path.is_empty() {
             return;

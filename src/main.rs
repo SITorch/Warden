@@ -1,7 +1,7 @@
 //! main.rs — Warden: a host-level runtime security guardian.
 //!
 //! Pipeline: in-kernel eBPF sensors → ring buffer → decode → judge → (log +
-//! optionally act + ship to Sentinel). A background heartbeat is the off-box
+//! optionally act + ship to WardenCloud). A background heartbeat is the off-box
 //! dead-man's-switch; SIGHUP reloads policy; SIGTERM/SIGINT exit cleanly.
 //!
 //! Run as root (or with CAP_BPF+CAP_PERFMON+CAP_SYS_PTRACE). Observe-only by
@@ -1193,7 +1193,7 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
         log::info!("heartbeat thread running");
     }
 
-    // Delivery to Sentinel (optional). A bad URL — or an unopenable spool — is
+    // Delivery to WardenCloud (optional). A bad URL — or an unopenable spool — is
     // fatal here, not silently per-event: this process is the only place a
     // finding exists, and a bridge that cannot keep one should not come up
     // looking healthy. `Deliverer` owns the queue, the retry loop and the
@@ -1202,7 +1202,7 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
     // the queue is full it fsyncs the record to the spool on this thread, so a
     // long outage with a full queue can delay the drain loop by disk latency.
     let mut deliverer = match cfg.bridge.clone() {
-        Some(b) => Some(Deliverer::start(b).context("starting Sentinel delivery")?),
+        Some(b) => Some(Deliverer::start(b).context("starting WardenCloud bridge delivery")?),
         None => None,
     };
     #[cfg(feature = "enterprise")]
@@ -2138,7 +2138,7 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                             pct = (dropped as f64 / attempted as f64) * 100.0,
                         );
                         // Phase 1: the journal line above is invisible to
-                        // Sentinel. Ship the same loss as a self-degraded
+                        // WardenCloud. Ship the same loss as a self-degraded
                         // finding so a sensor that went deaf never looks like
                         // a quiet host on the platform. It takes the ordinary
                         // enqueue path (spools if the bridge is the broken
@@ -2345,7 +2345,7 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
 
             // W-05: delivery health, on the same tick and for the same reason as
             // the ring-drop report — the failure this exists to break is silence.
-            // A non-empty spool means findings exist that Sentinel has not seen;
+            // A non-empty spool means findings exist that WardenCloud has not seen;
             // a non-zero `lost` means some never will. Both are stated plainly
             // rather than folded into one "bridge: ok".
             if let Some(d) = &deliverer {
@@ -2356,7 +2356,7 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                 if lost_now > 0 {
                     log::error!(
                         "bridge: {lost_now} finding(s) LOST in the last {}s — never accepted by \
-                         Sentinel and not on disk ({total} lost since start). The spool is full, \
+                         WardenCloud and not on disk ({total} lost since start). The spool is full, \
                          or cannot be written; see the preceding spool error. The platform's \
                          record of this host now has gaps.",
                         PROTECT_REFRESH.as_secs(),
@@ -2364,7 +2364,7 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                     );
                 }
                 // Self-observability: the same degradation the journal reports
-                // is also shipped to Sentinel as a finding, so a sensor whose
+                // is also shipped to WardenCloud as a finding, so a sensor whose
                 // uplink is failing does not look like a healthy quiet host.
                 // Only on a tick where something actually changed — a healthy
                 // steady state mints no row. The finding takes the ordinary
@@ -2378,7 +2378,7 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                 last_delivery = Some(s);
                 if s.pending_on_disk > 0 {
                     log::warn!(
-                        "bridge: Sentinel has not accepted {} finding(s) — {} bytes buffered on \
+                        "bridge: WardenCloud has not accepted {} finding(s) — {} bytes buffered on \
                          disk, {} waiting in memory. Retrying with backoff; nothing is lost \
                          unless the spool fills.",
                         s.pending_on_disk,
@@ -3265,7 +3265,7 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
     if let Some(s) = &delivery {
         if s.dropped > 0 {
             log::error!(
-                "bridge: {} finding(s) were LOST during this run — Sentinel never accepted them \
+                "bridge: {} finding(s) were LOST during this run — WardenCloud never accepted them \
                  and they are not on disk. The platform's record of this host has permanent gaps; \
                  raise bridge.spool_max_bytes or fix the spool's writability.",
                 s.dropped
@@ -3274,7 +3274,7 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
         if s.pending_on_disk > 0 {
             log::warn!(
                 "bridge: {} finding(s) ({} bytes) are in {} and will be delivered on the next \
-                 start — Sentinel has not seen them yet. They are not lost.",
+                 start — WardenCloud has not seen them yet. They are not lost.",
                 s.pending_on_disk,
                 s.spool_bytes,
                 cfg.bridge
@@ -3851,7 +3851,7 @@ struct Args {
     /// Machine-readable form of `--health`. Modifier only; a scraper can parse
     /// the same evidence-word claims the human view prints.
     json: bool,
-    /// Replay 0600-dead-lettered findings into the spool after the Sentinel
+    /// Replay 0600-dead-lettered findings into the spool after the WardenCloud
     /// contract is fixed. Warden must be stopped first; see `deliver::replay_quarantine`.
     replay_quarantine: bool,
 
@@ -3897,7 +3897,7 @@ warden [--config PATH] [--check] [--doctor] [--health] [--explain KIND] [--event
 \x20 --explain KIND: ask what THIS config would say about an event that is not happening (exec, connect, listen, module, bpfload, mount, creds, signal, ptrace, file, service, access). Calls the same detector the agent calls, loads nothing, and names the knob that decided the answer. Feed the record with repeated --event key=value; --event without --explain is refused rather than dropped.
 \x20 --version: the version and the digest of the embedded eBPF object, which is what identifies the object rather than its size.
 \x20 --socket-snapshot: take one /proc/net snapshot, attribute it per policy, print the report and exit. Reads a world-readable file, loads no kernel object, needs no privilege.
-\x20 --replay-quarantine: STOP warden first, then append findings Sentinel refused with a named HTTP 400 back to the spool for delivery on the next start. The dead-letter file is archived, never truncated. Do not run while warden is active — the sender holds the spool open.
+\x20 --replay-quarantine: STOP warden first, then append findings WardenCloud refused with a named HTTP 400 back to the spool for delivery on the next start. The dead-letter file is archived, never truncated. Do not run while warden is active — the sender holds the spool open.
 \x20 --profile NAME: generate one canonical, validated configuration from essential|balanced|advanced|hardened (custom validates an existing file). Capability-aware: unsupported optional sensors stay off with a reason. No kill/denial is armed.
 \x20 --profile-list: print the five profile contracts (features, prerequisites, risks, enforcement and degradation behavior) as JSON.
 \x20 --config-validate: dedicated validator for the file named by --config. Reports exact fields, consequences and corrections; checks permissions, schema version, unread keys, capability mismatches and unsafe combinations. Use --config-json for machine-readable output.
@@ -3906,7 +3906,7 @@ warden [--config PATH] [--check] [--doctor] [--health] [--explain KIND] [--event
 \x20 --config-baseline PATH: write a secret-free state baseline (content fingerprint, mode, schema, host capabilities, service state). Use --config-json for JSON.
 \x20 --config-drift PATH: compare the current config and measured host facts against that baseline, naming unmeasured runtime state instead of guessing.
 \x20 --config-rollback --from BACKUP: restore a validated configuration backup atomically. Refuses backups that arm kill/denial behavior; keeps a safety backup of the current file.
-\x20 --self-test: read-only installation self-test with explicit PASS/FAIL/UNKNOWN/NOT_RUN/NOT_APPLICABLE statuses. Never loads BPF, starts services or contacts SENTINEL.
+\x20 --self-test: read-only installation self-test with explicit PASS/FAIL/UNKNOWN/NOT_RUN/NOT_APPLICABLE statuses. Never loads BPF, starts services or contacts WardenCloud.
 \x20 --config-json: machine-readable output for --profile, --profile-list, --config-validate, --config-plan, --config-drift and --self-test. It does not change --health's --json schema.";
 
 impl Args {

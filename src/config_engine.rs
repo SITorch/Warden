@@ -11,7 +11,7 @@
 //! * a capability that was not measured is `UNKNOWN`, never `PASS`;
 //! * a plan is a simulation and never claims an eBPF attach succeeded;
 //! * the self-test reports `NOT_RUN` for kernel load, runtime startup, local
-//!   event pipeline and live SENTINEL connectivity;
+//!   event pipeline and live WardenCloud connectivity;
 //! * no generated profile silently arms killing, in-kernel denial or cgroup
 //!   egress enforcement.
 
@@ -646,7 +646,7 @@ pub fn generate(profile: ProfileName, caps: &HostCapabilities) -> anyhow::Result
         }
     }
     if cfg.bridge.is_none() {
-        notes.push("SENTINEL bridge not configured: findings go to the journal only".into());
+        notes.push("WardenCloud bridge not configured: findings go to the journal only".into());
     }
 
     cfg.validate()
@@ -1027,9 +1027,9 @@ pub fn plan(
         disabled.push("cgroup egress programs".into());
     }
     if cfg.bridge.is_some() {
-        enabled.push("SENTINEL bridge (configured; connectivity not tested here)".into());
+        enabled.push("WardenCloud bridge (configured; connectivity not tested here)".into());
     } else {
-        disabled.push("SENTINEL bridge (journal only)".into());
+        disabled.push("WardenCloud bridge (journal only)".into());
     }
 
     let mut risks = vec![
@@ -1606,7 +1606,7 @@ pub fn self_test(config_path: Option<&Path>) -> SelfTestReport {
         .and_then(|c| c.bridge)
     {
         Some(bridge) => add(
-            "sentinel_connectivity",
+            "cloud_connectivity",
             "NOT_RUN",
             format!(
                 "bridge configured ({}); this self-test performs no network request; {}",
@@ -1616,7 +1616,7 @@ pub fn self_test(config_path: Option<&Path>) -> SelfTestReport {
             ),
         ),
         None => add(
-            "sentinel_connectivity",
+            "cloud_connectivity",
             "NOT_APPLICABLE",
             "no bridge configured; findings go to the journal only".into(),
         ),

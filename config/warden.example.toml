@@ -4,7 +4,7 @@
 # SIGHUP. Copy it to /etc/warden/warden.toml and adjust for your host.
 #
 # DEFAULT POSTURE: observe-only. No kill responder, guarded-file denial, or
-# cgroup egress denial is armed. Findings go to the journal only; no SENTINEL
+# cgroup egress denial is armed. Findings go to the journal only; no WardenCloud
 # bridge or heartbeat endpoint is configured. This file passes
 #   warden --config-validate --strict --config warden.example.toml
 # without any edits.
@@ -35,7 +35,7 @@
 # warden profile: balanced
 # cgroup volume counters left OFF: not all required capabilities are VERIFIED (perf_gate=UNAVAILABLE (perf_event_paranoid=4 and this process lacks CAP_SYS_ADMIN; the installed unit's capabilities must be checked separately))
 # no kill responder, guarded-file denial or cgroup egress denial is armed; opt in only after observing clean findings
-# SENTINEL bridge not configured: findings go to the journal only
+# WardenCloud bridge not configured: findings go to the journal only
 # capability summary: btf=VERIFIED, cgroup_v2=VERIFIED, bpffs=VERIFIED, bpf_lsm=VERIFIED, perf_gate=UNAVAILABLE, process_capabilities=VERIFIED, bpf_syscall=UNKNOWN, hook:tcp_sendmsg=VERIFIED, hook:tcp_cleanup_rbuf=VERIFIED, hook:udp_sendmsg=VERIFIED, hook:udp_recvmsg=VERIFIED, hook:udpv6_sendmsg=VERIFIED, hook:udpv6_recvmsg=VERIFIED
 # Save this output to warden.toml, then: warden --check --strict --config PATH
 schema_version = 1

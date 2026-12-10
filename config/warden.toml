@@ -4,7 +4,7 @@
 # on SIGHUP. Ship it to /etc/warden/warden.toml (see systemd/warden.service).
 #
 # The default posture below is OBSERVE-ONLY: Warden watches, judges, logs, and
-# (if a bridge is configured) reports to Sentinel — but never kills anything.
+# (if a bridge is configured) reports to WardenCloud — but never kills anything.
 # Flip to enforce + opt into individual responders only once you trust the
 # findings on your box.
 #
@@ -127,7 +127,7 @@ io_weight = 20            # IOWeight=20 (relative, 1..10000)
 # kernel-side limitation, documented in DESIGN.md); F09 does not change it.
 [protect]
 comms = ["granian", "celery", "daphne"]   # tripwire only; not kill-immunity
-cgroup_contains = []                        # e.g. ["sentinel.service"] to match a unit
+cgroup_contains = []                        # e.g. ["app.service"] to match a unit
 protect_self = true
 
 # Identity target — uncomment and edit. Every named field must hold, so a
@@ -884,8 +884,8 @@ kill_ransomware = false             # kills a process mid-burst — highest bene
 # refused as `unverifiable`).
 require_anchored_identity = true
 
-# ── Sentinel bridge (optional) ──────────────────────────────────────────────
-# Ships every finding to the platform's host-ingest endpoint. Cleartext HTTP is
+# ── WardenCloud bridge (optional) ───────────────────────────────────────────
+# Ships every finding to WardenCloud's ingest endpoint. Cleartext HTTP is
 # the DEFAULT — point it at the internal address; TLS terminates at the edge
 # (reverse proxy / tunnel), as elsewhere in this deployment. Phase 8 adds an
 # optional direct mutual-TLS transport (below); it is off unless all three
@@ -898,19 +898,19 @@ require_anchored_identity = true
 # reload warden` logs a warning naming the changed fields and repeats it on every
 # reload until you `systemctl restart warden`. After a restart, confirm delivery:
 # the startup line names the sections it picked up ("warden starting: …,
-# bridge=true, …"), and a bridge Sentinel is refusing to accept announces itself
-# as "bridge: Sentinel has not accepted N finding(s) …". A healthy uplink logs
+# bridge=true, …"), and a bridge WardenCloud is refusing to accept announces itself
+# as "bridge: WardenCloud has not accepted N finding(s) …". A healthy uplink logs
 # nothing at the default level, so silence plus that startup line is the good case.
 # [bridge]
-# url = "http://127.0.0.1:8000/api/v1/sentinel/host/"
-# api_key = "REPLACE_WITH_SENTINEL_CLIENT_API_KEY"   # service must be "sentinel"
+# url = "https://ingest.wardencloud.io/api/v1/ingest/findings"
+# api_key = "REPLACE_WITH_WARDENCLOUD_NODE_API_KEY"
 # host = "prod-web-01"                                 # asset id stamped on findings
 # timeout_ms = 15000       # ONE budget for the whole attempt: resolve+connect+write+read.
 #                          # Keep it above the receiver's p100: a budget shorter than a
 #                          # batch that will commit anyway makes every retry overlap the
 #                          # attempt it is retrying (measured: 64 findings = 3.4 s).
 #
-# Delivery is durable (W-05): a finding Sentinel does not accept is retried with
+# Delivery is durable (W-05): a finding WardenCloud does not accept is retried with
 # backoff, buffered on disk, and delivered on a later start. These five keys bound
 # that, and the defaults are what the shipped systemd unit expects.
 # queue_max = 1024                        # findings held in memory before the spool
@@ -941,7 +941,7 @@ require_anchored_identity = true
 # tls_ca_file = "/etc/warden/tls/ca.pem"           # trust anchor for the server
 # tls_cert_file = "/etc/warden/tls/agent.pem"      # per-agent client certificate
 # tls_key_file = "/etc/warden/tls/agent.key"       # mode 0600, no key bytes in config
-# tls_sni = "sentinel.internal"                    # optional; defaults to URL host
+# tls_sni = "cloud.warden.internal"                # optional; defaults to URL host
 #
 # That trusted-path sentence used to be only a sentence. W2K-19 made it a rule the config has to
 # satisfy: `warden --check` and startup classify the HOST OF `url` by the address it
@@ -953,13 +953,13 @@ require_anchored_identity = true
 # tunnel, so the private line says so out loud) load and print how they were
 # classified.
 #
-# A host NAME used to be the hole in that rule (W2K-28): `http://sentinel.example.com`
+# A host NAME used to be the hole in that rule (W2K-28): `http://cloud.example.com`
 # is not an IP literal, so nothing classified it, and the same key and the same
 # finding bodies would have gone to a public address because the URL was spelled with
 # letters. Now Warden resolves each configured uplink NAME ONCE at startup, with a
 # 2-second deadline, and applies the same refusal to the answer:
 #
-#   warden: bridge uplink host sentinel.example.com resolved to 1.1.1.1 (PUBLICLY ROUTABLE)
+#   warden: bridge uplink host cloud.example.com resolved to 1.1.1.1 (PUBLICLY ROUTABLE)
 #
 # If the name does not answer — a dead resolver, an NXDOMAIN, a deadline — Warden
 # still starts and says it could not classify the path. That is deliberate: refusing

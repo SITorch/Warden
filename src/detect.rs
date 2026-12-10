@@ -64,7 +64,7 @@ use std::ffi::CString;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-/// Severity ladder — mirrors the strings Sentinel's host-ingest expects.
+/// Severity ladder — mirrors the strings WardenCloud's ingest expects.
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "lowercase")]
 pub enum Severity {
@@ -87,7 +87,7 @@ impl Severity {
     }
 }
 
-/// The Sentinel `endpoint:*` event taxonomy (the reserved kill-chain slots).
+/// The Warden `endpoint:*` event taxonomy (the reserved kill-chain slots).
 #[derive(Debug, Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FindingType {
@@ -183,7 +183,7 @@ pub struct ProcessInfo {
     pub starttime: Option<u64>,
 }
 
-/// A judged finding, ready to log, act on, and ship to Sentinel.
+/// A judged finding, ready to log, act on, and ship to WardenCloud.
 #[derive(Debug, Clone, Serialize)]
 pub struct Finding {
     pub event_type: FindingType,
@@ -885,6 +885,10 @@ impl Detector {
             .filter(|p| p.starts_with('/'))
             .cloned()
             .collect();
+        let mut ransomware_guard = RansomwareGuard::new();
+        for cp in &canary_paths {
+            ransomware_guard.register_canary_path(cp, cp.as_str());
+        }
         let own_uplink_ips = own_uplink_literal_ips(&cfg);
         let own_state_dirs = own_state_dirs(&cfg);
         Self {
@@ -911,7 +915,7 @@ impl Detector {
             net_defense: RefCell::new(NetworkDefenseEngine::new()),
             quarantine: RefCell::new(QuarantineController::new(QuarantineMode::Shadow)),
             anomaly: RefCell::new(BehavioralAnomalyEngine::new()),
-            ransomware: RefCell::new(RansomwareGuard::new()),
+            ransomware: RefCell::new(ransomware_guard),
             audit_chain: RefCell::new(AuditChain::new()),
             audit_persist_warned: std::cell::Cell::new(false),
             taint: RefCell::new(crate::taint::TaintTracker::new()),
@@ -2536,7 +2540,29 @@ impl Detector {
         out.extend(self.drain_network_intel());
         out.extend(self.drain_taint_exfil());
         // WZ-11: Run live coverage-upgrade behavioral engines on the canonical event stream.
-        out.extend(self.evaluate_coverage_upgrade(e));
+        //
+        // Two engines own a canary rule (RansomwareGuard in the primary judge and
+        // RansomwareBehaviorEngine here) and both paths classify a rename into a
+        // persistence directory. A single file operation is one fact, so emit it
+        // once: if the primary judge already reported it, drop the duplicate from
+        // the coverage upgrade instead of double-counting a Critical.
+        let guard_canary = out.iter().any(|f| {
+            f.detail.get("reason").and_then(|v| v.as_str()) == Some("canary_file_tampered")
+        });
+        let guard_rename_into = out.iter().any(|f| {
+            matches!(f.event_type, FindingType::NewService)
+                && f.summary.contains("persistence rename-into-path")
+        });
+        for f in self.evaluate_coverage_upgrade(e) {
+            let reason = f.detail.get("reason").and_then(|v| v.as_str());
+            if guard_canary && reason == Some("ransomware_canary_file_touched") {
+                continue;
+            }
+            if guard_rename_into && reason == Some("persistence_rename_into_path") {
+                continue;
+            }
+            out.push(f);
+        }
         out
     }
 
@@ -2670,6 +2696,7 @@ impl Detector {
                 if e.kind == Kind::File {
                     let sample_entropy = if !is_unlink
                         && e.filename.starts_with('/')
+                        && !crate::blind_spots::is_privacy_refused_path(&e.filename)
                         && !crate::blind_spots::is_persistence_artifact_path(&e.filename)
                     {
                         crate::blind_spots::read_bounded_regular_nofollow(&e.filename, 4096)
@@ -3044,7 +3071,7 @@ impl Detector {
             }),
         };
         // One authority for the verdict, shared with the wire envelope, so the
-        // finding's own detail and what Sentinel sees cannot disagree.
+        // finding's own detail and what WardenCloud sees cannot disagree.
         let consistency = crate::bridge::identity_consistency(&finding);
         if let Some(obj) = finding.detail.as_object_mut() {
             obj.insert(
@@ -3724,7 +3751,7 @@ impl Detector {
                 delivery.as_str()
             )
         };
-        // `endpoint:self_tamper` is the only host slot Sentinel's allowlist accepts for
+        // `endpoint:self_tamper` is the only host slot WardenCloud's allowlist accepts for
         // a signal against a protected pid, so every verdict travels inside the record:
         // the severity alone cannot distinguish a crash from a `kill -9`, and a summary
         // alone cannot say who was allowed to send it.
@@ -5017,12 +5044,20 @@ impl Detector {
             Some(FileOp::Unlink) => FileOpStage::Unlink,
             None => FileOpStage::Create,
         };
+        // The rename/unlink hooks stamped the victim inode, and the rename event
+        // names the destination — so this is the only identity that still names
+        // a canary the actor is renaming away from. Without it, `match_canary`
+        // compares the destination path and misses the source entirely.
+        let file_id = e.file_inode.map(|i| FileId {
+            dev: i.dev,
+            ino: i.ino,
+        });
         if let Some(rw) = self.ransomware.borrow_mut().observe_file_lifecycle(
             e.actor_pid,
             actor_starttime,
             stage,
             &name,
-            None,
+            file_id,
             e.ts_ns,
         ) {
             let proc = self.enrich(e);
@@ -6289,7 +6324,7 @@ mod tests {
     };
     use crate::events::{
         cap_bit, current_user_ns_inum, AccessHook, AccessInfo, CredAttempt, CredChange,
-        CredSnapshot, FileOp, GidQuad, IdQuad, Kind, WARDEN_CRED_ATTEMPT_ENTRY,
+        CredSnapshot, FileOp, GidQuad, IdQuad, InodeId, Kind, WARDEN_CRED_ATTEMPT_ENTRY,
         WARDEN_CRED_ATTEMPT_RESULT, WARDEN_CRED_ATTEMPT_SETUID, WARDEN_INTENT_READ,
         WARDEN_INTENT_WRITE,
     };
@@ -6298,6 +6333,7 @@ mod tests {
     /// cgroup or not by choosing a cgroup string the config will/won't match.
     fn connect_event(dest: &str) -> Event {
         Event {
+            file_inode: None,
             kind: Kind::Connect,
             actor_pid: std::process::id(),
             actor_ppid: 1,
@@ -6327,6 +6363,7 @@ mod tests {
     /// so set `signal_delivery` on the result for a `tkill`/`sigqueue`/timer shape.
     fn signal_event(actor_pid: u32, comm: &str, sig: u32, target_pid: u32) -> Event {
         Event {
+            file_inode: None,
             kind: Kind::Signal,
             actor_pid,
             actor_ppid: 1,
@@ -6356,6 +6393,7 @@ mod tests {
     /// so the "" cgroup match in `detector_with` counts it as in-app.
     fn creds_event(comm: &str, old_uid: u32, new_uid: u32, cap_old: u64, cap_new: u64) -> Event {
         Event {
+            file_inode: None,
             kind: Kind::Creds,
             actor_pid: std::process::id(),
             actor_ppid: 1,
@@ -6433,6 +6471,7 @@ mod tests {
     /// with prctl, `filename` is what was actually executed.
     fn exec_event_at(comm: &str, filename: &str) -> Event {
         Event {
+            file_inode: None,
             kind: Kind::Exec,
             actor_pid: std::process::id(),
             actor_ppid: 1,
@@ -6956,6 +6995,7 @@ mod tests {
         let det = detector_with(NetworkRules::default());
         let f = det
             .judge(&Event {
+                file_inode: None,
                 protocol: Some(Protocol::Udp),
                 ..connect_event("203.0.113.4:53")
             })
@@ -6991,6 +7031,7 @@ mod tests {
         // And when the record does carry one, the listener finding says so.
         let lf = ldet
             .judge(&Event {
+                file_inode: None,
                 protocol: Some(Protocol::Tcp),
                 ..listen_event("granian", "0.0.0.0:4444")
             })
@@ -7431,6 +7472,7 @@ mod tests {
     /// it; there is no per-process attribution for a host-global module load.
     fn module_event(module: &str, taints: u32) -> Event {
         Event {
+            file_inode: None,
             kind: Kind::Module,
             actor_pid: std::process::id(),
             actor_ppid: 1,
@@ -7515,6 +7557,7 @@ mod tests {
     /// `file_detector_with` counts it as in-app.
     fn file_event(pid: u32, op: FileOp, name: &str, ts_ns: u64) -> Event {
         Event {
+            file_inode: None,
             kind: Kind::File,
             actor_pid: pid,
             actor_ppid: 1,
@@ -7699,6 +7742,7 @@ mod tests {
     /// persistence-dir list.
     fn service_event(pid: u32, path: &str) -> Event {
         Event {
+            file_inode: None,
             kind: Kind::Service,
             actor_pid: pid,
             actor_ppid: 1,
@@ -7987,6 +8031,7 @@ mod tests {
     /// so an "" app-cgroup match counts it as in-app.
     fn listen_event(comm: &str, endpoint: &str) -> Event {
         Event {
+            file_inode: None,
             kind: Kind::Listen,
             actor_pid: std::process::id(),
             actor_ppid: 1,
@@ -8087,6 +8132,7 @@ mod tests {
     /// couldn't read the type" case that must fail toward surfacing.
     fn bpf_event(comm: &str) -> Event {
         Event {
+            file_inode: None,
             kind: Kind::BpfLoad,
             actor_pid: 4242,
             actor_ppid: 1,
@@ -8115,6 +8161,7 @@ mod tests {
     /// dimension the sensor uses to tell an implant hook from a benign filter.
     fn bpf_event_typed(comm: &str, prog_type: u32) -> Event {
         Event {
+            file_inode: None,
             bpf_prog_type: Some(prog_type),
             ..bpf_event(comm)
         }
@@ -8131,6 +8178,7 @@ mod tests {
     /// that says whether userspace could read the loader's identity at enrichment time.
     fn bpf_event_from(comm: &str, prog_type: u32, pid: u32) -> Event {
         Event {
+            file_inode: None,
             actor_pid: pid,
             ..bpf_event_typed(comm, prog_type)
         }
@@ -8174,6 +8222,7 @@ mod tests {
     /// `filename` sentinel and the ring shape in `aux`/`aux2`.
     fn io_uring_event(comm: &str) -> Event {
         Event {
+            file_inode: None,
             kind: Kind::BpfLoad,
             aux: 256, // sq_entries
             comm: comm.into(),
@@ -8468,6 +8517,7 @@ mod tests {
     /// it and the test above is the two `__u64` slots.
     fn bpf_event_kernel_named(comm: &str, exe: ExeIdentity) -> Event {
         Event {
+            file_inode: None,
             actor_exe_file: Some(exe),
             ..bpf_event_from(comm, 2, DEAD_PID)
         }
@@ -8620,6 +8670,7 @@ mod tests {
         };
         let det = Detector::new(cfg);
         let alive = Event {
+            file_inode: None,
             actor_exe_file: Some(exe_identity_of("/bin/true")),
             ..bpf_event_from("totally-untrusted", 2, std::process::id())
         };
@@ -8648,6 +8699,7 @@ mod tests {
         let det = Detector::new(cfg);
         let f = det
             .judge(&Event {
+                file_inode: None,
                 actor_exe_file: Some(exe_identity_of("/bin/cat")),
                 ..bpf_event_from("warden", 2, std::process::id())
             })
@@ -8753,6 +8805,7 @@ mod tests {
     /// these exercise the source/flags rules that are the whole verdict.
     fn mount_event(source: &str, flags: u32) -> Event {
         Event {
+            file_inode: None,
             kind: Kind::Mount,
             actor_pid: 4242,
             actor_ppid: 1,
@@ -9180,6 +9233,7 @@ mod tests {
     /// the decode folds them out of the overloaded raw slots.
     fn access_event(hook: AccessHook, intent: u32, denied: bool, actor_uid: u32) -> Event {
         Event {
+            file_inode: None,
             kind: Kind::Access,
             actor_pid: 6060,
             actor_ppid: 1,
@@ -9340,6 +9394,7 @@ mod tests {
     /// reaching the judge already means the target is protected.
     fn ptrace_event(comm: &str, mode: u32) -> Event {
         Event {
+            file_inode: None,
             kind: Kind::Ptrace,
             // A pid no kernel can allocate, so `/proc/<pid>/exe` is unreadable here
             // for the same reason the bpf fixtures pin it: whether the reader's
@@ -9510,7 +9565,7 @@ mod tests {
         assert_eq!(f.detail["reason"], "self_termination");
         assert_eq!(f.detail["delivery"], "tkill");
         assert!(f.summary.contains("self-termination"));
-        // The label is deliberately the one Sentinel's allowlist already accepts: there
+        // The label is deliberately the one WardenCloud's allowlist already accepts: there
         // is no host slot for "the process ended itself", and inventing one gets the
         // WHOLE batch refused (§38 / F-38.1 of the evaluation report).
         assert!(matches!(f.event_type, FindingType::SelfTamper));
@@ -10377,6 +10432,7 @@ mod tests {
     /// by `mount_suppression_rejects_spoofed_comm` (comm set, exe not allowlisted).
     fn mount_event_by(comm: &str, pid: u32, source: &str, flags: u32) -> Event {
         Event {
+            file_inode: None,
             comm: comm.into(),
             actor_pid: pid,
             ..mount_event(source, flags)
@@ -10576,6 +10632,7 @@ mod tests {
     /// whose `/proc` entries this suite can count on reading.
     fn actor_event(kind: Kind) -> Event {
         Event {
+            file_inode: None,
             kind,
             ..signal_event(std::process::id(), "granian", 0, 0)
         }
@@ -10622,6 +10679,7 @@ mod tests {
         // call that returns an unanchored ProcessInfo must raise the measured
         // failure counter, so an unreadable /proc never reads as a clean fetch.
         let event = Event {
+            file_inode: None,
             kind: Kind::File,
             ..signal_event(0, "swapper", 0, 0)
         };
@@ -10803,6 +10861,7 @@ mod tests {
 
     fn cred_state_event(snap: CredSnapshot, ts_ns: u64) -> Event {
         Event {
+            file_inode: None,
             kind: Kind::CredState,
             actor_pid: std::process::id(),
             actor_ppid: 1,
@@ -10829,6 +10888,7 @@ mod tests {
 
     fn cred_attempt_event(a: CredAttempt, ts_ns: u64) -> Event {
         Event {
+            file_inode: None,
             kind: Kind::CredAttempt,
             ..cred_state_event(CredSnapshot::default(), ts_ns)
         }
@@ -11204,6 +11264,7 @@ mod tests {
     fn wz11_coverage_upgrade_engines_fire_live_through_judge_and_drain() {
         let det = Detector::new(Config::safe_default());
         let mk = |kind: Kind, pid: u32, comm: &str, ts_ns: u64| Event {
+            file_inode: None,
             kind,
             actor_pid: pid,
             actor_ppid: 1,
@@ -11353,5 +11414,216 @@ mod tests {
             det.judge(&outside).is_some(),
             "the self exemption must not cover Warden's pid outside its state dirs"
         );
+    }
+
+    #[test]
+    fn rc2_multidir_ransomware_fanout_fires_with_full_file_paths() {
+        let mut cfg = Config::safe_default();
+        cfg.file_rules.app_files_only = false;
+        cfg.file_rules.burst_threshold = 0;
+        cfg.respond.kill_ransomware = true;
+        let det = Detector::new(cfg);
+
+        // 15 file mutations (renames + unlinks) across 4 distinct directories
+        let mut fired_engine = false;
+        for i in 0..16u64 {
+            let dir = format!("/var/data/dir{}", i % 4);
+            let op = if i % 2 == 0 {
+                FileOp::Rename
+            } else {
+                FileOp::Unlink
+            };
+            let path = format!("{dir}/doc_{i}.txt");
+            let ev = file_event(9011, op, &path, 1_000_000_000 + i * 1_000_000);
+            for f in det.judge_and_drain(&ev) {
+                if f.detail.get("engine").and_then(|v| v.as_str())
+                    == Some("ransomware_behavior_engine")
+                    && f.detail.get("reason").and_then(|v| v.as_str())
+                        == Some("ransomware_extensionless_multidir_behavior")
+                {
+                    assert!(
+                        f.wants_kill,
+                        "kill_ransomware must propagate on Engine multidir critical alert"
+                    );
+                    assert!(
+                        f.detail
+                            .get("distinct_dirs")
+                            .and_then(|v| v.as_u64())
+                            .unwrap_or(0)
+                            >= 3
+                    );
+                    fired_engine = true;
+                }
+            }
+        }
+        assert!(
+            fired_engine,
+            "RansomwareBehaviorEngine multi-dir fan-out must fire on full paths"
+        );
+    }
+
+    #[test]
+    fn rc2_canary_paths_wired_into_both_engine_and_guard() {
+        let mut cfg = Config::safe_default();
+        cfg.file_rules.app_files_only = false;
+        cfg.file_rules.watch_names = vec!["/srv/decoy/canary.docx".into()];
+        let det = Detector::new(cfg);
+
+        // Verify RansomwareGuard actually registered the canary in production init
+        assert_eq!(
+            det.ransomware
+                .borrow()
+                .match_canary(None, Some("/srv/decoy/canary.docx")),
+            Some("/srv/decoy/canary.docx")
+        );
+
+        // Verify RansomwareBehaviorEngine fires Critical on full canary path
+        let ev = file_event(
+            9022,
+            FileOp::Rename,
+            "/srv/decoy/canary.docx",
+            2_000_000_000,
+        );
+        let findings = det.judge_and_drain(&ev);
+        assert!(
+            findings.iter().any(|f| {
+                f.severity == Severity::Critical
+                    && f.detail.get("reason").and_then(|v| v.as_str())
+                        == Some("ransomware_canary_file_touched")
+            }),
+            "Engine canary rule must fire on full path; got {:?}",
+            findings.iter().map(|f| &f.detail).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn rc2_entropy_sampling_refuses_privacy_sensitive_paths() {
+        assert!(crate::blind_spots::is_privacy_refused_path("/etc/shadow"));
+        assert!(crate::blind_spots::is_privacy_refused_path(
+            "/root/.ssh/id_rsa"
+        ));
+        assert!(crate::blind_spots::is_privacy_refused_path(
+            "/etc/ssl/private/server.pem"
+        ));
+        assert!(!crate::blind_spots::is_privacy_refused_path(
+            "/tmp/warden_entropy_sample.bin"
+        ));
+    }
+
+    #[test]
+    fn rc2_high_entropy_renames_reach_the_behavior_engine() {
+        // Drive the real detector path (not just the entropy math): 15 renames
+        // across 3 directories, each destination a high-entropy file that exists
+        // when the event is judged. The only rule that can fire here is the
+        // multi-directory + high-entropy branch — there is no rename/unlink
+        // storm — so a finding proves the 4 KiB sample reached the engine.
+        let root = std::env::temp_dir().join(format!("warden_rc2_ent_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mut cfg = Config::safe_default();
+        cfg.file_rules.app_files_only = false;
+        cfg.file_rules.burst_threshold = 0;
+        cfg.respond.kill_ransomware = true;
+        let det = Detector::new(cfg);
+
+        let mut fired = false;
+        for i in 0..15u64 {
+            let dir = root.join(format!("dir{}", i % 3));
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = dir.join(format!("doc_{i}.bin"));
+            let mut buf = Vec::with_capacity(4096);
+            let mut x: u64 = 0x9e3779b97f4a7c15 ^ i;
+            for _ in 0..4096 {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                buf.push((x & 0xff) as u8);
+            }
+            std::fs::write(&path, &buf).unwrap();
+            assert!(crate::coverage_upgrade::shannon_entropy(&buf) >= 7.5);
+            let ev = file_event(
+                9999,
+                FileOp::Rename,
+                &path.to_string_lossy(),
+                4_000_000_000 + i * 1_000_000,
+            );
+            for f in det.judge_and_drain(&ev) {
+                if f.detail.get("reason").and_then(|v| v.as_str())
+                    == Some("ransomware_extensionless_multidir_behavior")
+                {
+                    assert!(f.wants_kill, "kill_ransomware must propagate");
+                    fired = true;
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(
+            fired,
+            "high-entropy sampled renames must drive the multidir rule; \
+             if this fails the sample never reached the engine"
+        );
+    }
+
+    #[test]
+    fn rc2_canary_rename_away_matches_the_source_inode() {
+        use std::os::unix::fs::MetadataExt;
+
+        let root = std::env::temp_dir().join(format!("warden_rc2_canary_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let canary = root.join("decoy.docx");
+        std::fs::write(&canary, b"decoy").unwrap();
+        let meta = std::fs::symlink_metadata(&canary).unwrap();
+
+        let mut cfg = Config::safe_default();
+        cfg.file_rules.app_files_only = false;
+        cfg.file_rules.burst_threshold = 0;
+        cfg.file_rules.watch_names = vec![canary.to_string_lossy().into_owned()];
+        let det = Detector::new(cfg);
+
+        // The rename event names the DESTINATION; only the stamped source inode
+        // can still identify the canary being renamed away.
+        let dest = root.join("renamed.bin");
+        let mut ev = file_event(9999, FileOp::Rename, &dest.to_string_lossy(), 5_000_000_000);
+        ev.file_inode = Some(InodeId {
+            dev: meta.dev(),
+            ino: meta.ino(),
+        });
+        let findings = det.judge_and_drain(&ev);
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(
+            findings.iter().any(|f| {
+                f.severity == Severity::Critical
+                    && f.detail.get("reason").and_then(|v| v.as_str())
+                        == Some("canary_file_tampered")
+            }),
+            "rename-away of a canary must match by source inode; got {:?}",
+            findings
+                .iter()
+                .map(|f| (&f.summary, f.detail.get("reason")))
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn rc2_rename_into_persistence_fires_with_full_path_ladder() {
+        let mut cfg = Config::safe_default();
+        cfg.file_rules.app_files_only = false;
+        let det = Detector::new(cfg);
+
+        for target in [
+            "/etc/cron.d/evil_job",
+            "/etc/systemd/system/backdoor.service",
+        ] {
+            let ev = file_event(9033, FileOp::Rename, target, 3_000_000_000);
+            let findings = det.judge_and_drain(&ev);
+            assert!(
+                findings.iter().any(|f| {
+                    matches!(f.event_type, FindingType::NewService)
+                        && f.summary.contains("persistence rename-into-path")
+                }),
+                "rename-into persistence must fire for {target}; got {:?}",
+                findings.iter().map(|f| &f.summary).collect::<Vec<_>>()
+            );
+        }
     }
 }

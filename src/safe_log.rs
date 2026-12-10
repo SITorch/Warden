@@ -1,6 +1,6 @@
 //! Safe, allowlisted rendering for operational log lines.
 //!
-//! WARDEN's journal is a different exposure boundary from the Sentinel
+//! WARDEN's journal is a different exposure boundary from the WardenCloud
 //! envelope. Remote telemetry retains the full finding (subject to its own
 //! transport policy); a local line needs only enough context to correlate an
 //! event with the decision taken on this host. Nothing here accepts a raw

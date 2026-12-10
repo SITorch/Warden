@@ -1484,6 +1484,32 @@ int warden_on_module_load(struct trace_event_raw_module_load *ctx)
  *                       struct inode *new_dir, struct dentry *new_dentry, ...)
  * The NEW name is the tell (the attacker chose it), so we read new_dentry.
  */
+/*
+ * Pack a fixed, verifier-unrolled 4-level dentry path ladder (leaf + 3 nearest
+ * ancestors, each in a WARDEN_SVC_SLOT-byte cell of e->filename[]). Shared by
+ * inode_create, inode_rename (destination new_dentry), and inode_unlink so
+ * userspace receives directory context for multi-dir ransomware fan-out,
+ * canary matching, and rename-into-persistence detection without any BPF loop.
+ */
+static __always_inline void fill_dentry_ladder(struct warden_event *e,
+					       struct dentry *dentry)
+{
+	struct dentry *d0 = dentry;
+	struct dentry *d1 = BPF_CORE_READ(d0, d_parent);
+	struct dentry *d2 = BPF_CORE_READ(d1, d_parent);
+	struct dentry *d3 = BPF_CORE_READ(d2, d_parent);
+
+	const unsigned char *n0 = BPF_CORE_READ(d0, d_name.name);
+	const unsigned char *n1 = BPF_CORE_READ(d1, d_name.name);
+	const unsigned char *n2 = BPF_CORE_READ(d2, d_name.name);
+	const unsigned char *n3 = BPF_CORE_READ(d3, d_name.name);
+
+	bpf_probe_read_kernel_str(&e->filename[0 * WARDEN_SVC_SLOT], WARDEN_SVC_SLOT, n0);
+	bpf_probe_read_kernel_str(&e->filename[1 * WARDEN_SVC_SLOT], WARDEN_SVC_SLOT, n1);
+	bpf_probe_read_kernel_str(&e->filename[2 * WARDEN_SVC_SLOT], WARDEN_SVC_SLOT, n2);
+	bpf_probe_read_kernel_str(&e->filename[3 * WARDEN_SVC_SLOT], WARDEN_SVC_SLOT, n3);
+}
+
 SEC("kprobe/security_inode_rename")
 int BPF_KPROBE(warden_on_inode_rename, struct inode *old_dir, struct dentry *old_dentry,
 	       struct inode *new_dir, struct dentry *new_dentry)
@@ -1502,10 +1528,7 @@ int BPF_KPROBE(warden_on_inode_rename, struct inode *old_dir, struct dentry *old
 	fill_actor(e);
 	e->aux = WARDEN_FILE_RENAME;
 	fill_dentry_inode(e, old_dentry);
-
-	/* d_name.name is a pointer to the leaf bytes; read the string it points at. */
-	const unsigned char *name = BPF_CORE_READ(new_dentry, d_name.name);
-	bpf_probe_read_kernel_str(&e->filename, sizeof(e->filename), name);
+	fill_dentry_ladder(e, new_dentry);
 
 	count_submit(WARDEN_FILE);
 	bpf_ringbuf_submit(e, 0);
@@ -1514,7 +1537,7 @@ int BPF_KPROBE(warden_on_inode_rename, struct inode *old_dir, struct dentry *old
 
 /*
  * security_inode_unlink(struct inode *dir, struct dentry *dentry)
- * The removed file's name is what matters — that's the victim.
+ * The removed file's name and parent ladder are what matter — that's the victim.
  */
 SEC("kprobe/security_inode_unlink")
 int BPF_KPROBE(warden_on_inode_unlink, struct inode *dir, struct dentry *dentry)
@@ -1533,9 +1556,7 @@ int BPF_KPROBE(warden_on_inode_unlink, struct inode *dir, struct dentry *dentry)
 	fill_actor(e);
 	e->aux = WARDEN_FILE_UNLINK;
 	fill_dentry_inode(e, dentry);
-
-	const unsigned char *name = BPF_CORE_READ(dentry, d_name.name);
-	bpf_probe_read_kernel_str(&e->filename, sizeof(e->filename), name);
+	fill_dentry_ladder(e, dentry);
 
 	count_submit(WARDEN_FILE);
 	bpf_ringbuf_submit(e, 0);
@@ -1583,24 +1604,7 @@ int BPF_KPROBE(warden_on_inode_create, struct inode *dir, struct dentry *dentry,
 	fill_actor(e);
 	e->aux = WARDEN_SERVICE_CREATE;
 
-	/* Walk up a fixed, unrolled ladder of dentries. Each BPF_CORE_READ chain is
-	 * a constant number of dereferences the verifier fully unrolls; a NULL or
-	 * self-referential root just yields an empty/repeated cell userspace ignores.
-	 * Cell 0 = leaf, 1 = parent, 2 = grandparent, 3 = great-grandparent. */
-	struct dentry *d0 = dentry;
-	struct dentry *d1 = BPF_CORE_READ(d0, d_parent);
-	struct dentry *d2 = BPF_CORE_READ(d1, d_parent);
-	struct dentry *d3 = BPF_CORE_READ(d2, d_parent);
-
-	const unsigned char *n0 = BPF_CORE_READ(d0, d_name.name);
-	const unsigned char *n1 = BPF_CORE_READ(d1, d_name.name);
-	const unsigned char *n2 = BPF_CORE_READ(d2, d_name.name);
-	const unsigned char *n3 = BPF_CORE_READ(d3, d_name.name);
-
-	bpf_probe_read_kernel_str(&e->filename[0 * WARDEN_SVC_SLOT], WARDEN_SVC_SLOT, n0);
-	bpf_probe_read_kernel_str(&e->filename[1 * WARDEN_SVC_SLOT], WARDEN_SVC_SLOT, n1);
-	bpf_probe_read_kernel_str(&e->filename[2 * WARDEN_SVC_SLOT], WARDEN_SVC_SLOT, n2);
-	bpf_probe_read_kernel_str(&e->filename[3 * WARDEN_SVC_SLOT], WARDEN_SVC_SLOT, n3);
+	fill_dentry_ladder(e, dentry);
 
 	count_submit(WARDEN_SERVICE);
 	bpf_ringbuf_submit(e, 0);

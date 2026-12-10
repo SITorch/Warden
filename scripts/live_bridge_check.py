@@ -41,7 +41,7 @@ Examples
         --fail-first 3 --log /tmp/warden-live.jsonl
 
     # 2. start Warden with a config pointing bridge.url at
-    #    http://127.0.0.1:9099/api/v1/sentinel/host/ and heartbeat.url at
+    #    http://127.0.0.1:9099/api/v1/ingest/findings and heartbeat.url at
     #    http://127.0.0.1:9099/beat, generate findings, then stop Warden.
 
     # 3. report what the collector saw
@@ -439,7 +439,7 @@ def selftest(_args: argparse.Namespace) -> int:
     log_path = os.path.join(workdir, "collector.jsonl")
     ns = argparse.Namespace(
         bind="127.0.0.1", port=0, log=log_path,
-        post_path="/api/v1/sentinel/host/", beat_path=DEFAULT_BEAT_PATH,
+        post_path="/api/v1/ingest/findings", beat_path=DEFAULT_BEAT_PATH,
         api_key="k", secret="s", fail_first=2, fail_until_file=None,
         max_body=DEFAULT_MAX_BODY, stop_after_posts=0, stop_after_beats=0,
     )
@@ -536,7 +536,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--port", type=int, default=0,
                    help="0 picks a free port and prints it")
     s.add_argument("--log", default="warden-live.jsonl")
-    s.add_argument("--post-path", default="/api/v1/sentinel/host/")
+    s.add_argument("--post-path", default="/api/v1/ingest/findings")
     s.add_argument("--beat-path", default=DEFAULT_BEAT_PATH)
     s.add_argument("--api-key", default=None,
                    help="if set, POSTs must carry a matching X-API-Key")

@@ -95,7 +95,7 @@ See `evidence/warden_post_pr24_trust_boundary_reconciliation_hardening_02/`
 - `fchmod` cannot revoke an fd an attacker already opened.
 - The `renameat2` fallback is not atomic.
 - A partial replay retry can resubmit already-synced rows; stable event ids and
-  Sentinel idempotency are the mitigation, not a new local duplicate store.
+  WardenCloud idempotency are the mitigation, not a new local duplicate store.
 - Archive directory-sync failure returns an error after rename; durability is
   explicitly unconfirmed rather than claimed.
 

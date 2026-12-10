@@ -11,7 +11,7 @@ does not grant kernel, live, production, or enforcement qualification.
 | Kernel sensors | BPF programs and maps loaded by the agent | Per-hook load/attach state and per-sensor counters when the kernel reports them |
 | Decode/enrichment | Ring record → `Event` → `/proc`-derived metadata | Which record was decoded, which fields were present, and where enrichment could not resolve identity |
 | Detection | One `Detector::judge_and_drain` seam | A verdict, a finding stream, and an observation ledger; no second detector or correlation engine |
-| Delivery | Findings → journal → spool → Sentinel | Produced/delivered/replayed/isolated/quarantined/durable counts and explicit loss |
+| Delivery | Findings → journal → spool → WardenCloud | Produced/delivered/replayed/isolated/quarantined/durable counts and explicit loss |
 | Diagnostics | `--check`, `--doctor`, `--health`, telemetry lines | What this process could observe; UNVERIFIED where privilege was not available |
 
 ## 2. State vocabulary

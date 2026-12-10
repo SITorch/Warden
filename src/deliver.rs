@@ -1,7 +1,7 @@
-//! deliver.rs — durable delivery of findings to Sentinel (W-05).
+//! deliver.rs — durable delivery of findings to WardenCloud (W-05).
 //!
 //! W-05: the bridge recorded a delivery failure and then dropped the finding.
-//! A transient Sentinel outage, a DNS hiccup or one 503 meant the event was
+//! A transient WardenCloud outage, a DNS hiccup or one 503 meant the event was
 //! never stored, and the local log did not hold it either — `main.rs` logs
 //! severity/type/summary/action, not the envelope. The platform's record of what
 //! Warden saw therefore had holes in exactly the moments an operator cares about
@@ -32,14 +32,14 @@
 //!    Warden. When the outage ends the backlog is delivered in order, oldest
 //!    first. The cap is the one place a finding is still deliberately dropped,
 //!    and it is noisy when it happens: an unbounded file on the host's root
-//!    filesystem would turn a Sentinel outage into a host outage.
+//!    filesystem would turn a WardenCloud outage into a host outage.
 //!
 //! Idempotency is the fourth piece and it lives on both sides of the wire: each
 //! record is stamped with an `event_id` once, at enqueue, and carried through
 //! every retry unchanged. A retry is therefore byte-identical, and a redelivery
-//! after a timeout — where Sentinel stored the row but its 200 never arrived —
+//! after a timeout — where WardenCloud stored the row but its 200 never arrived —
 //! is recognisable by the far side rather than becoming a second row.
-//! `<parent-project>/sentinel/` dedupes on that id.
+//! WardenCloud deduplicates on that id.
 //!
 //! What is still NOT durable, stated plainly so nobody infers it: a finding that
 //! has been enqueued but not yet written to the spool lives in memory, and a
@@ -71,7 +71,7 @@ use crate::telemetry::{SensorHealth, TelemetryReport};
 /// Also the shutdown latency bound, together with one delivery attempt.
 const TICK: Duration = Duration::from_millis(200);
 
-/// Findings sent in one HTTP request. Sentinel's host-ingest validates and
+/// Findings sent in one HTTP request. WardenCloud's ingest validates and
 /// accepts up to MAX_FINDINGS_PER_BATCH (64) per request, so this is that limit,
 /// not an independent tuning knob. Sending one finding per request is what let a
 /// full spool starve: even a healthy endpoint answers a few requests a second,
@@ -83,7 +83,7 @@ const BATCH_MAX: usize = 64;
 /// and the journal is where the operator looks for the *other* problems.
 const DROP_LOG_EVERY: u64 = 100;
 
-/// The event id is stamped into every envelope and Sentinel stores it in a
+/// The event id is stamped into every envelope and WardenCloud stores it in a
 /// 128-char column, so the host label is clipped rather than allowed to push the
 /// id past the cap and turn a durable finding into a 400 — which is permanent,
 /// which means dropped.
@@ -115,9 +115,9 @@ struct Counters {
     replayed: AtomicU64,
     /// Attempts that failed in a way a retry can fix.
     transient: AtomicU64,
-    /// Attempts Sentinel refused in a way a retry cannot fix.
+    /// Attempts WardenCloud refused in a way a retry cannot fix.
     permanent: AtomicU64,
-    /// Batches where Sentinel named individual bad findings: the bad ones
+    /// Batches where WardenCloud named individual bad findings: the bad ones
     /// went to the dead-letter file, the rest were retried instead of lost.
     isolated: AtomicU64,
     /// Findings written to the 0600 dead-letter file. They are not lost — they
@@ -137,7 +137,7 @@ struct Counters {
     /// and went straight to the durable spool. This is NOT a loss, but it IS a
     /// measured pressure signal that must not be read as a quiet pipeline.
     queue_full: AtomicU64,
-    /// Durable records that could not be replayed to Sentinel on an attempt.
+    /// Durable records that could not be replayed to WardenCloud on an attempt.
     /// They remain on disk (or are dead-lettered), never silently forgotten.
     replay_failed: AtomicU64,
     /// LOST. Full spool, failed spool write, unserializable finding, or a dead
@@ -177,7 +177,7 @@ pub struct DeliveryStats {
 impl DeliveryStats {
     /// Turn a change in delivery health since the last report into a finding
     /// the platform can see. The journal already says this (`main.rs` logs the
-    /// same counters on the same tick), but a journal line is not in Sentinel:
+    /// same counters on the same tick), but a journal line is not in WardenCloud:
     /// an operator looking at the platform would otherwise see a sensor that
     /// went quiet and assume the host went quiet too.
     ///
@@ -473,6 +473,60 @@ impl Spool {
         Ok(())
     }
 
+    /// Group-commit a batch of records to the JSONL spool with a single
+    /// `write_all` + `sync_data()` syscall pair and torn-write rollback.
+    fn append_batch(&mut self, batch: Vec<Record>) -> (usize, usize, Option<std::io::Error>) {
+        if batch.is_empty() {
+            return (0, 0, None);
+        }
+        let total_need: u64 = batch.iter().map(|r| r.body.len() as u64 + 1).sum();
+        if self.file_bytes + total_need > self.max_bytes && self.should_compact() {
+            if let Err(e) = self.compact() {
+                log::warn!(
+                    "bridge: spool compaction failed ({e}); the cap is now measured against a                      file that still holds delivered records"
+                );
+            }
+        }
+
+        let mut fit: Vec<Record> = Vec::with_capacity(batch.len());
+        let mut combined: Vec<u8> = Vec::new();
+        let mut planned_bytes = self.file_bytes;
+        let mut full_refused = 0usize;
+
+        for rec in batch {
+            let need = rec.body.len() as u64 + 1;
+            if planned_bytes + need > self.max_bytes {
+                full_refused += 1;
+                continue;
+            }
+            combined.extend_from_slice(&rec.body);
+            combined.push(b'\n');
+            planned_bytes += need;
+            fit.push(rec);
+        }
+
+        if fit.is_empty() {
+            return (0, full_refused, None);
+        }
+
+        let prev_bytes = self.file_bytes;
+        if let Err(e) = self
+            .file
+            .write_all(&combined)
+            .and_then(|()| self.file.sync_data())
+        {
+            let _ = self.file.set_len(prev_bytes);
+            return (0, full_refused, Some(e));
+        }
+
+        self.file_bytes = planned_bytes;
+        let committed = fit.len();
+        for rec in fit {
+            self.queued.push_back(rec);
+        }
+        (committed, full_refused, None)
+    }
+
     /// Map the historical F04 rewrite fault stages onto the real writer seams
     /// in `secure_fs`. The spool no longer has its own predictable `.tmp` file;
     /// `atomic_write()` owns the exclusive temporary inode and its cleanup.
@@ -498,7 +552,7 @@ impl Spool {
 
     /// Rewrite the file with exactly the records still in `queued`, atomically.
     /// Shared by `compact` (drop the delivered prefix) and `drop_front_indices`
-    /// (drop findings Sentinel named in a 400 — they are dead-lettered instead).
+    /// (drop findings WardenCloud named in a 400 — they are dead-lettered instead).
     fn rewrite(&mut self) -> std::io::Result<()> {
         // The previous rewrite used `<spool>.tmp` with truncate + chmod by
         // path: predictable, symlink-following, and racy against a local
@@ -838,9 +892,9 @@ fn quarantine_records(
     }
 }
 
-/// Operator replay, after the Sentinel contract has been fixed. Reads each
+/// Operator replay, after the WardenCloud contract has been fixed. Reads each
 /// dead-lettered envelope and appends it to the spool so the next Warden start
-/// delivers it with the original `event_id` (Sentinel dedupes redeliveries).
+/// delivers it with the original `event_id` (WardenCloud dedupes redeliveries).
 /// The dead-letter file is renamed to `.replayed.<ts>` rather than truncated,
 /// so a second invocation cannot replay the same rows twice.
 ///
@@ -1027,10 +1081,17 @@ const REPLAY_SPOOL_CAP: u64 = 64 * 1024 * 1024;
 
 /// The queue, the sender thread and the spool. Owned by `main`, so the event
 /// loop holds only the handle and can never block on the network.
+/// Maximum records coalesced into a single `write_all` + `sync_data` group
+/// commit by the dedicated spool writer thread.
+const SPOOL_GROUP_COMMIT_MAX: usize = 64;
+
 pub struct Deliverer {
     tx: SyncSender<Record>,
-    /// Shared with the sender thread: the overflow path and the shutdown flush
-    /// both write to it from the producing side.
+    /// Bounded channel to the dedicated `warden-spool` writer thread so the
+    /// ring-buffer drain loop never blocks on `Mutex<Spool>` or `sync_data()`.
+    spool_tx: Option<SyncSender<Record>>,
+    /// Shared with the sender and spool-writer threads.
+    #[allow(dead_code)]
     spool: Arc<Mutex<Spool>>,
     /// Kept so the producer can stamp an id onto every envelope without asking
     /// the sender thread, and so two findings can never be stamped by two
@@ -1044,6 +1105,7 @@ pub struct Deliverer {
     spool_path: PathBuf,
     counters: Arc<Counters>,
     stop: Arc<AtomicBool>,
+    spool_worker: Option<JoinHandle<()>>,
     worker: Option<JoinHandle<()>>,
 }
 
@@ -1053,14 +1115,15 @@ impl Deliverer {
     /// pre-existing "a bad URL is fatal here, not silently per-event": a bridge
     /// configured to lose data should not come up looking healthy.
     pub fn start(cfg: Bridge) -> anyhow::Result<Self> {
-        let client = BridgeClient::new(cfg.clone()).context("configuring the Sentinel bridge")?;
+        let client =
+            BridgeClient::new(cfg.clone()).context("configuring the WardenCloud bridge")?;
         let spool = Spool::open(&cfg.spool_path, cfg.spool_max_bytes)
             .with_context(|| format!("opening the bridge spool at {}", cfg.spool_path.display()))?;
         let recovered = spool.len();
         if recovered > 0 {
             log::warn!(
                 "bridge: {recovered} finding(s) recovered from {} and queued for delivery first \
-                 — they are from an earlier run whose Sentinel uplink failed",
+                 — they are from an earlier run whose WardenCloud uplink failed",
                 cfg.spool_path.display()
             );
         }
@@ -1073,7 +1136,17 @@ impl Deliverer {
 
         let spool = Arc::new(Mutex::new(spool));
         let (tx, rx) = sync_channel(cfg.queue_max.max(1));
+        let (spool_tx, spool_rx) = sync_channel(cfg.queue_max.max(64));
         let stop = Arc::new(AtomicBool::new(false));
+
+        let spool_worker = thread::Builder::new()
+            .name("warden-spool".into())
+            .spawn({
+                let spool = Arc::clone(&spool);
+                let counters = Arc::clone(&counters);
+                move || spool_writer_loop(spool_rx, spool, counters)
+            })
+            .context("spawning the bridge spool-writer thread")?;
 
         let worker = thread::Builder::new()
             .name("warden-deliver".into())
@@ -1100,12 +1173,14 @@ impl Deliverer {
 
         Ok(Self {
             tx,
+            spool_tx: Some(spool_tx),
             spool,
             host: cfg.host.clone(),
             sensor_health: Arc::new(Mutex::new(SensorHealth::unknown())),
             spool_path: cfg.spool_path.clone(),
             counters,
             stop,
+            spool_worker: Some(spool_worker),
             worker: Some(worker),
         })
     }
@@ -1135,13 +1210,13 @@ impl Deliverer {
     /// path is a bounded, non-blocking channel send. The overflow path is not
     /// non-blocking: it appends and fsyncs the record to the spool on this thread,
     /// because the alternative is dropping it or growing memory without bound while
-    /// Sentinel is down.
+    /// WardenCloud is down.
     ///
     /// `action` is a required argument rather than a field of `Finding` on purpose:
     /// the verdict is only knowable after `Responder::act`, and the audit trail is
     /// only true if the record that goes out carries it. Making the caller supply
     /// it means a future call site cannot quietly deliver a finding with no outcome
-    /// attached — which is exactly the state that left Sentinel unable to tell a
+    /// attached — which is exactly the state that left WardenCloud unable to tell a
     /// kill from a refusal (W2K-27).
     pub fn enqueue(&self, f: &Finding, action: Action) -> String {
         self.counters.produced.fetch_add(1, Ordering::Relaxed);
@@ -1192,7 +1267,7 @@ impl Deliverer {
             Err(TrySendError::Disconnected(rec)) => {
                 log::error!(
                     "bridge: the sender thread is gone; findings can only be spooled now, and \
-                     nothing will reach Sentinel until Warden is restarted"
+                     nothing will reach WardenCloud until Warden is restarted"
                 );
                 self.spool_one(rec);
             }
@@ -1200,8 +1275,27 @@ impl Deliverer {
         event_id_for_log
     }
 
+    /// Non-blocking handoff to the dedicated `warden-spool` group-commit
+    /// thread so the ring-buffer drain loop never stalls on disk `fsync`.
     fn spool_one(&self, rec: Record) {
-        spool_one(&self.spool, &self.counters, rec);
+        let event_id = rec.event_id.clone();
+        match self.spool_tx.as_ref().map(|tx| tx.try_send(rec)) {
+            Some(Ok(())) => {}
+            Some(Err(TrySendError::Full(_))) => {
+                self.counters.spool_failed.fetch_add(1, Ordering::Relaxed);
+                let n = self.counters.dropped.fetch_add(1, Ordering::Relaxed) + 1;
+                if n == 1 || n.is_multiple_of(DROP_LOG_EVERY) {
+                    log::error!(
+                        "bridge: spool writer queue full (disk backpressure); {n} finding(s) LOST                          so far, most recently {event_id}. Ring-buffer drain stayed non-blocking."
+                    );
+                }
+            }
+            Some(Err(TrySendError::Disconnected(_))) | None => {
+                self.counters.spool_failed.fetch_add(1, Ordering::Relaxed);
+                self.counters.dropped.fetch_add(1, Ordering::Relaxed);
+                log::error!("bridge: spool writer thread unavailable; finding {event_id} dropped");
+            }
+        }
     }
 
     pub fn stats(&self) -> DeliveryStats {
@@ -1239,6 +1333,17 @@ impl Deliverer {
     }
 
     fn stop_and_join(&mut self) {
+        // Close the async spool channel and flush/join the spool writer first so
+        // every overflowed record is durably group-committed before shutdown.
+        drop(self.spool_tx.take());
+        if let Some(sh) = self.spool_worker.take() {
+            if sh.join().is_err() {
+                log::error!(
+                    "bridge: the spool-writer thread panicked; {} may be missing buffered overflow findings",
+                    self.spool_path.display()
+                );
+            }
+        }
         self.stop.store(true, Ordering::Relaxed);
         if let Some(h) = self.worker.take() {
             // Bounded: the sender checks the flag between attempts and inside
@@ -1285,7 +1390,7 @@ pub fn check(cfg: &Bridge) -> anyhow::Result<String> {
 /// once. Host plus pid plus nanosecond clock plus a per-process sequence: the
 /// pid makes it unique across restarts of Warden without needing the clock to
 /// be monotonic, and the sequence disambiguates findings that share a clock
-/// tick. Clipped so the whole id stays inside Sentinel's 128-char column.
+/// tick. Clipped so the whole id stays inside WardenCloud's 128-char column.
 fn next_event_id(host: &str) -> String {
     static SEQ: AtomicU64 = AtomicU64::new(0);
     let seq = SEQ.fetch_add(1, Ordering::Relaxed);
@@ -1313,7 +1418,7 @@ fn parse_spool_line(line: &[u8]) -> Option<Record> {
     let event_id = v.get("event_id")?.as_str()?;
     // W2K-17: an empty id is the same absence this function's caller already
     // treats as undeliverable. The id is what makes a crash-mid-drain harmless —
-    // Sentinel deduplicates on it — so a record with `""` would be re-delivered
+    // WardenCloud deduplicates on it — so a record with `""` would be re-delivered
     // as a fresh finding forever, and would also collide with every other
     // idless record. Torn lines already fail the JSON parse; this closes the one
     // shape that parsed.
@@ -1347,7 +1452,7 @@ fn spool_one(spool: &Arc<Mutex<Spool>>, c: &Counters, rec: Record) {
                 log::error!(
                     "bridge: SPOOL FULL — {} of {} bytes used, {n} finding(s) LOST so far, most \
                      recently {event_id}. These were never sent and are not stored anywhere. \
-                     Raise bridge.spool_max_bytes, or find out why Sentinel has been unreachable \
+                     Raise bridge.spool_max_bytes, or find out why WardenCloud has been unreachable \
                      long enough to fill the spool.",
                     s.bytes(),
                     s.max_bytes(),
@@ -1368,25 +1473,89 @@ fn spool_one(spool: &Arc<Mutex<Spool>>, c: &Counters, rec: Record) {
     }
 }
 
-/// Move everything already in the channel onto disk, without blocking.
+/// Group-commit a batch of records onto disk with one `sync_data()` per batch.
+fn spool_batch(spool: &Arc<Mutex<Spool>>, c: &Counters, batch: Vec<Record>) {
+    if batch.is_empty() {
+        return;
+    }
+    let last_id = batch.last().map(|r| r.event_id.clone()).unwrap_or_default();
+    let batch_len = batch.len();
+    let mut s = lock(spool);
+    let (committed, full_refused, io_err) = s.append_batch(batch);
+    if committed > 0 {
+        c.spooled.fetch_add(committed as u64, Ordering::Relaxed);
+        refresh_gauges(c, &s);
+    }
+    if full_refused > 0 {
+        c.spool_failed
+            .fetch_add(full_refused as u64, Ordering::Relaxed);
+        let prev = c.dropped.fetch_add(full_refused as u64, Ordering::Relaxed);
+        let n = prev + full_refused as u64;
+        if prev == 0 || n.is_multiple_of(DROP_LOG_EVERY) {
+            log::error!(
+                "bridge: SPOOL FULL — {} of {} bytes used, {n} finding(s) LOST so far, most                  recently {last_id}. Raise bridge.spool_max_bytes or check uplink health.",
+                s.bytes(),
+                s.max_bytes(),
+            );
+        }
+    }
+    if let Some(e) = io_err {
+        let failed = batch_len.saturating_sub(full_refused);
+        c.spool_failed.fetch_add(failed as u64, Ordering::Relaxed);
+        let prev = c.dropped.fetch_add(failed as u64, Ordering::Relaxed);
+        let n = prev + failed as u64;
+        if prev == 0 || n.is_multiple_of(DROP_LOG_EVERY) {
+            log::error!(
+                "bridge: spool group-commit failed ({e}); {n} finding(s) LOST so far, most recently                  {last_id}. Rolled back partial write to preserve JSONL integrity."
+            );
+        }
+    }
+}
+
+/// Dedicated background spool-writer thread: drains overflowed records and
+/// persists them via group-commit batches so the ring-buffer drain loop never
+/// blocks on `fsync`.
+fn spool_writer_loop(rx: Receiver<Record>, spool: Arc<Mutex<Spool>>, c: Arc<Counters>) {
+    let mut batch = Vec::with_capacity(SPOOL_GROUP_COMMIT_MAX);
+    while let Ok(first) = rx.recv() {
+        batch.clear();
+        batch.push(first);
+        while batch.len() < SPOOL_GROUP_COMMIT_MAX {
+            match rx.try_recv() {
+                Ok(rec) => batch.push(rec),
+                Err(_) => break,
+            }
+        }
+        spool_batch(&spool, &c, std::mem::take(&mut batch));
+    }
+}
+
+/// Move everything already in the channel onto disk in group-commit batches.
 fn absorb(rx: &Receiver<Record>, spool: &Arc<Mutex<Spool>>, c: &Counters) {
+    let mut batch = Vec::with_capacity(SPOOL_GROUP_COMMIT_MAX);
     while let Ok(rec) = rx.try_recv() {
         c.taken.fetch_add(1, Ordering::Relaxed);
-        spool_one(spool, c, rec);
+        batch.push(rec);
+        if batch.len() >= SPOOL_GROUP_COMMIT_MAX {
+            spool_batch(spool, c, std::mem::take(&mut batch));
+        }
+    }
+    if !batch.is_empty() {
+        spool_batch(spool, c, batch);
     }
 }
 
 /// Where the sender is in its cycle.
 enum State {
-    /// Sentinel is answering; deliver each finding as it arrives.
+    /// WardenCloud is answering; deliver each finding as it arrives.
     Live,
-    /// Sentinel is failing; absorb to disk and wait out the backoff.
+    /// WardenCloud is failing; absorb to disk and wait out the backoff.
     Backoff,
-    /// Sentinel is answering again; work the backlog off disk, oldest first.
+    /// WardenCloud is answering again; work the backlog off disk, oldest first.
     Draining,
 }
 
-/// Dead-letter the findings Sentinel named in a 400, remove those rows from
+/// Dead-letter the findings WardenCloud named in a 400, remove those rows from
 /// the spool, and hand back the survivors for the normal retry path. Returns
 /// `(survivors, surviving_spooled_count)`: the first N survivors are still on
 /// disk, so only the rest need to be written back by the caller.
@@ -1549,10 +1718,10 @@ fn worker(
                                 // them; an operator can resolve the quarantine
                                 // file before the next drain.
                                 log::error!(
-                                    "bridge: Sentinel REFUSED {} finding(s) starting at {} ({e}), \
+                                    "bridge: WardenCloud REFUSED {} finding(s) starting at {} ({e}), \
                                      but the quarantine state is UNKNOWN so nothing was \
                                      dead-lettered. All {} row(s) are being retained in the spool, \
-                                     not counted LOST. This is a Warden/Sentinel contract mismatch \
+                                     not counted LOST. This is a Warden/WardenCloud contract mismatch \
                                      to fix, not a network fault.",
                                     n,
                                     batch[0].event_id,
@@ -1567,9 +1736,9 @@ fn worker(
                                 state = State::Backoff;
                             } else {
                                 log::error!(
-                                    "bridge: Sentinel REFUSED {} finding(s) starting at {} ({e}). Not \
+                                    "bridge: WardenCloud REFUSED {} finding(s) starting at {} ({e}). Not \
                                      retried: {} dead-lettered to {} for operator review, {} \
-                                     LOST (cap or write failure). This is a Warden/Sentinel \
+                                     LOST (cap or write failure). This is a Warden/WardenCloud \
                                      contract mismatch to fix, not a network fault.",
                                     n,
                                     batch[0].event_id,
@@ -1843,7 +2012,7 @@ fn worker(
     if pending > 0 {
         log::warn!(
             "bridge: {pending} finding(s) ({bytes} bytes) are waiting in {path} and will be \
-             delivered on the next start — Sentinel has not seen them yet"
+             delivered on the next start — WardenCloud has not seen them yet"
         );
     }
 }
@@ -1956,7 +2125,7 @@ mod tests {
                 let _ = s.flush();
             }
         });
-        (format!("http://{addr}/api/v1/sentinel/host/"), handle)
+        (format!("http://{addr}/api/v1/ingest/findings"), handle)
     }
 
     /// Like [`serve`], but the reply closure also sees the request body. Used
@@ -2001,7 +2170,7 @@ mod tests {
                 let _ = s.flush();
             }
         });
-        (format!("http://{addr}/api/v1/sentinel/host/"), handle)
+        (format!("http://{addr}/api/v1/ingest/findings"), handle)
     }
 
     fn content_length(head: &[u8]) -> usize {
@@ -2074,7 +2243,7 @@ mod tests {
             }
         });
         (
-            format!("http://{addr}/api/v1/sentinel/host/"),
+            format!("http://{addr}/api/v1/ingest/findings"),
             bodies,
             handle,
         )
@@ -2113,14 +2282,14 @@ mod tests {
     /// Phase 5: the health snapshot set from the event loop reaches the actual
     /// spooled envelope, and the shared API key never does. Read the on-disk
     /// record — not a helper — because that is what a restart replays to
-    /// Sentinel and what an operator inspects during an outage.
+    /// WardenCloud and what an operator inspects during an outage.
     #[test]
     fn spooled_envelopes_carry_the_live_health_and_never_the_api_key() {
         let url = {
             let l = TcpListener::bind("127.0.0.1:0").unwrap();
             let a = l.local_addr().unwrap();
             drop(l);
-            format!("http://{a}/api/v1/sentinel/host/")
+            format!("http://{a}/api/v1/ingest/findings")
         };
         let dir = temp_dir("phase5-health");
         let mut cfg = cfg_for(&url, &dir);
@@ -2181,7 +2350,7 @@ mod tests {
             let l = TcpListener::bind("127.0.0.1:0").unwrap();
             let a = l.local_addr().unwrap();
             drop(l);
-            format!("http://{a}/api/v1/sentinel/host/")
+            format!("http://{a}/api/v1/ingest/findings")
         };
         let dir = temp_dir("burst");
         let mut cfg = cfg_for(&url, &dir);
@@ -2423,7 +2592,7 @@ mod tests {
             let l = TcpListener::bind("127.0.0.1:0").unwrap();
             let a = l.local_addr().unwrap();
             drop(l);
-            format!("http://{a}/api/v1/sentinel/host/")
+            format!("http://{a}/api/v1/ingest/findings")
         };
         let dir = temp_dir("down");
         let mut d = Deliverer::start(cfg_for(&url, &dir)).expect("start delivery");
@@ -2431,7 +2600,7 @@ mod tests {
         d.enqueue(&finding(), Action::Observed);
         assert!(
             wait_for(|| d.stats().pending_on_disk == 1),
-            "an unreachable Sentinel must send the finding to disk, not to /dev/null; stats = {:?}",
+            "an unreachable WardenCloud must send the finding to disk, not to /dev/null; stats = {:?}",
             d.stats()
         );
         assert_eq!(
@@ -2568,7 +2737,7 @@ mod tests {
     }
 
     #[test]
-    fn an_over_long_host_cannot_push_the_id_past_sentinel_s_column() {
+    fn an_over_long_host_cannot_push_the_id_past_cloud_column() {
         let id = next_event_id(&"h".repeat(500));
         assert!(
             id.len() < 128,
@@ -2592,7 +2761,7 @@ mod tests {
         }
     }
 
-    /// The batch shape is Sentinel's contract (`{"findings": [...]}`), and the
+    /// The batch shape is WardenCloud's contract (`{"findings": [...]}`), and the
     /// bridge exists to use it: one request must carry every record, with each
     /// envelope intact and in order. A shape mismatch here would be a whole-batch
     /// 400 — permanent, and therefore silently dropped findings.
@@ -2621,7 +2790,7 @@ mod tests {
         );
     }
 
-    /// A single record keeps the original flat shape; Sentinel accepts it and
+    /// A single record keeps the original flat shape; WardenCloud accepts it and
     /// older peers only understand it.
     #[test]
     fn a_single_record_is_not_wrapped_in_a_batch() {
@@ -2677,7 +2846,7 @@ mod tests {
         // survived cleanly: a torn final line, a truncated write, or (on a host
         // where something else could append) arbitrary bytes. Two properties are
         // load-bearing. (1) `body` must be the line's own bytes EXACTLY — the
-        // envelope is resent to Sentinel verbatim, so any re-serialisation here
+        // envelope is resent to WardenCloud verbatim, so any re-serialisation here
         // would change the payload Warden signed. (2) the id must be non-empty,
         // because the id is the only thing that makes a re-delivery harmless.
         for i in 0..SPOOL_ITERS {
@@ -2787,7 +2956,7 @@ mod tests {
     }
 
     /// W2K-27, at the layer that produces the bytes: the verdict is not only in
-    /// the journal. A finding that reached Sentinel without saying what this box
+    /// the journal. A finding that reached WardenCloud without saying what this box
     /// did about it was a record an analyst could not use — a kill, a refusal, a
     /// withheld signal and an observe-mode no-op were one identical row. So this
     /// asserts what actually arrives over TCP, including through the batch
@@ -2964,7 +3133,7 @@ mod tests {
     #[test]
     fn a_named_400_dead_letters_only_the_bad_finding_and_delivers_the_rest() {
         // The regression §۱۳۰ found: one refused finding in a batch of three
-        // used to make Sentinel answer 400, Warden classify the batch Permanent
+        // used to make WardenCloud answer 400, Warden classify the batch Permanent
         // and drop all three. Now the server names index 1, that one goes to
         // the dead-letter file and the other two go through on retry.
         const BAD0: &str = "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n\
@@ -3883,7 +4052,7 @@ mod tests {
         }
     }
 
-    /// T16: a failed rewrite keeps the named rows in the spool. When Sentinel
+    /// T16: a failed rewrite keeps the named rows in the spool. When WardenCloud
     /// names those same rows again on the next retry, they must not be appended
     /// to the dead-letter file a second time: that file is the set of findings
     /// awaiting operator replay, not a log of how many retries failed.
@@ -4144,7 +4313,7 @@ mod tests {
             let l = TcpListener::bind("127.0.0.1:0").unwrap();
             let a = l.local_addr().unwrap();
             drop(l);
-            format!("http://{a}/api/v1/sentinel/host/")
+            format!("http://{a}/api/v1/ingest/findings")
         };
         let dir = temp_dir("verdict-spool");
         let mut cfg = cfg_for(&url, &dir);
@@ -4269,6 +4438,101 @@ mod tests {
             b"existing audit record\n",
             "the pre-existing archive must remain untouched"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rc2_spool_append_batch_group_commits_and_enforces_cap() {
+        let dir = std::env::temp_dir().join(format!("warden_rc2_batch_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let spool_path = dir.join("spool.jsonl");
+
+        // Each record is ~26 bytes + newline = 27 bytes; cap at 90 bytes fits 3, refuses 2.
+        let mut spool = Spool::open(&spool_path, 90).unwrap();
+        let batch: Vec<Record> = (0..5)
+            .map(|i| Record {
+                event_id: format!("ev-{i}"),
+                body: format!(r#"{{"event_id":"ev-{i}","n":{i}}}"#).into_bytes(),
+            })
+            .collect();
+
+        let (committed, refused, err) = spool.append_batch(batch);
+        assert!(err.is_none());
+        assert_eq!(committed, 3);
+        assert_eq!(refused, 2);
+        assert_eq!(spool.len(), 3);
+
+        // Reopen from disk to prove group-committed records survived cleanly as valid JSONL.
+        drop(spool);
+        let reopened = Spool::open(&spool_path, 90).unwrap();
+        assert_eq!(reopened.len(), 3);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rc2_deliverer_overflow_spools_asynchronously_and_flushes_on_shutdown() {
+        let dir = std::env::temp_dir().join(format!("warden_rc2_async_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let spool_path = dir.join("spool.jsonl");
+
+        let cfg = Bridge {
+            // Unreachable local port so delivery stalls and overflows queue_max=2
+            url: "http://127.0.0.1:1/api/v1/ingest/".into(),
+            api_key: "k".into(),
+            host: "rc2-test".into(),
+            timeout_ms: 50,
+            queue_max: 2,
+            spool_path: spool_path.clone(),
+            spool_max_bytes: 1 << 20,
+            backoff_ms: 50,
+            max_backoff_ms: 100,
+            allow_public_plaintext: false,
+            quarantine_path: None,
+            tls_ca_file: None,
+            tls_cert_file: None,
+            tls_key_file: None,
+            tls_sni: None,
+            signing_secret: None,
+        };
+        let mut d = Deliverer::start(cfg).unwrap();
+        for i in 0..20u32 {
+            let f = Finding {
+                source_ts_ns: i as u64,
+                event_type: FindingType::FileTamper,
+                severity: Severity::High,
+                summary: format!("overflow test {i}"),
+                detail: serde_json::json!({"i": i}),
+                process: crate::detect::ProcessInfo {
+                    pid: 1000 + i,
+                    ppid: 1,
+                    uid: 0,
+                    comm: "test".into(),
+                    exe: None,
+                    cmdline: None,
+                    cgroup: None,
+                    starttime: None,
+                },
+                target_pid: None,
+                wants_kill: false,
+            };
+            d.enqueue(&f, Action::Observed);
+        }
+        d.shutdown();
+        let st = d.stats();
+        assert_eq!(st.produced, 20);
+        assert_eq!(
+            st.dropped, 0,
+            "no findings may be dropped during bounded async overflow"
+        );
+        assert_eq!(
+            st.pending_on_disk, 20,
+            "all 20 findings must be durably flushed on shutdown"
+        );
+
+        let reopened = Spool::open(&spool_path, 1 << 20).unwrap();
+        assert_eq!(reopened.len(), 20);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

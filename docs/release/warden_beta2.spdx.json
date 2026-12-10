@@ -1734,7 +1734,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "253dc6f1e2e0bc7e96454a0ca299352737d3566e2a6117a68a666aff2b06f8a5"
+          "checksumValue": "1f6fc86834875152e8c2790b1dd9efc9dfbfdd3e356b79b73e40ea0f3f4a93b0"
         }
       ],
       "comment": "Prebuilt 48-program CO-RE eBPF object rebuilt with -fdebug-prefix-map for public release (builder paths removed). Source provenance in bpf/.built-from."

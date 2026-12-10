@@ -1229,7 +1229,32 @@ pub struct FleetSecurityUpdate {
     #[serde(default)]
     pub rotation: Option<crate::stage3_hardening::KeyRotationEnvelope>,
     #[serde(default)]
+    pub rotations: Vec<crate::stage3_hardening::KeyRotationEnvelope>,
+    #[serde(default)]
     pub revocation: Option<crate::stage3_hardening::RevocationEnvelope>,
+}
+
+/// Collect all currently trusted Ed25519 verification keys (active key plus any
+/// in-grace previous key) while failing closed if the node identity is revoked.
+pub(crate) fn trusted_verification_keys(
+    fleet_identity: &Option<crate::stage3_hardening::FleetIdentityState>,
+    trusted_pub_hex: &Option<String>,
+    now_unix: i64,
+) -> Vec<String> {
+    if fleet_identity.as_ref().is_some_and(|fi| fi.node_revoked) {
+        return Vec::new();
+    }
+    let mut keys = Vec::new();
+    if let Some(ref fi) = fleet_identity {
+        keys.extend(fi.trusted_public_keys(now_unix));
+    }
+    if let Some(ref pinned) = trusted_pub_hex {
+        let clean = pinned.trim().to_ascii_lowercase();
+        if !clean.is_empty() && !keys.contains(&clean) {
+            keys.push(clean);
+        }
+    }
+    keys
 }
 
 /// Verify Ed25519 signature(s) on a [`FleetSecurityUpdate`], persist updated
@@ -1246,7 +1271,7 @@ pub fn apply_signed_fleet_security_update(
     now_unix: i64,
     update: &FleetSecurityUpdate,
 ) -> Result<bool, String> {
-    if update.rotation.is_none() && update.revocation.is_none() {
+    if update.rotation.is_none() && update.rotations.is_empty() && update.revocation.is_none() {
         return Ok(false);
     }
 
@@ -1267,6 +1292,7 @@ pub fn apply_signed_fleet_security_update(
         return Err("no_trusted_verification_key_available".to_string());
     }
 
+    let first_rot = update.rotations.first().or(update.rotation.as_ref());
     let mut cand = match fleet_identity.clone() {
         Some(fi) => fi,
         None => crate::stage3_hardening::FleetIdentityState {
@@ -1274,9 +1300,7 @@ pub fn apply_signed_fleet_security_update(
             tenant_id: tenant_id.unwrap_or("").to_string(),
             scope_id: scope_id.map(|s| s.to_string()),
             enrolled_at_unix: now_unix,
-            active_key_id: update
-                .rotation
-                .as_ref()
+            active_key_id: first_rot
                 .map(|r| r.old_key_id.clone())
                 .unwrap_or_else(|| "initial".to_string()),
             active_pub_hex: verify_keys[0].clone(),
@@ -1314,42 +1338,77 @@ pub fn apply_signed_fleet_security_update(
         }
     }
 
-    if let Some(ref rot) = update.rotation {
+    let chain: Vec<&crate::stage3_hardening::KeyRotationEnvelope> = if !update.rotations.is_empty()
+    {
+        update.rotations.iter().collect()
+    } else {
+        update.rotation.iter().collect()
+    };
+
+    if !chain.is_empty() {
         // A revoked node has no reason to adopt a new signing key, and the
         // rotation envelope must not veto the revocation already persisted
         // above. Treat it as a benign no-op.
         if cand.node_revoked {
             log::debug!(
-                "cloud_control: ignoring rotation envelope {}->{}: node is revoked",
-                rot.old_key_id,
-                rot.new_key_id
+                "cloud_control: ignoring {} rotation envelope(s): node is revoked",
+                chain.len(),
             );
             return Ok(changed);
         }
-        let msg = rot.canonical_sign_payload();
-        let sig_ok = verify_keys
+
+        if let Some(start_idx) = chain
             .iter()
-            .any(|pk| verify_ed25519_hex(pk, msg.as_bytes(), &rot.signature_hex));
-        if !sig_ok {
-            return Err("invalid_rotation_ed25519_signature".to_string());
-        }
-        match cand.apply_verified_rotation(rot, now_unix) {
-            Ok(()) => {
-                changed = true;
-                rotation_applied = true;
+            .position(|r| r.old_key_id == cand.active_key_id)
+        {
+            for rot in &chain[start_idx..] {
+                let mut step_keys = cand.trusted_public_keys(now_unix);
+                for k in &verify_keys {
+                    if !step_keys.contains(k) && !cand.revoked_key_ids.contains(&cand.active_key_id)
+                    {
+                        step_keys.push(k.clone());
+                    }
+                }
+                let msg = rot.canonical_sign_payload();
+                let sig_ok = step_keys
+                    .iter()
+                    .any(|pk| verify_ed25519_hex(pk, msg.as_bytes(), &rot.signature_hex));
+                if !sig_ok {
+                    return Err("invalid_rotation_ed25519_signature".to_string());
+                }
+                match cand.apply_verified_rotation(rot, now_unix) {
+                    Ok(()) => {
+                        changed = true;
+                        rotation_applied = true;
+                    }
+                    Err(e) => return Err(format!("rotation_rejected:{e}")),
+                }
             }
-            // The server re-serves the last rotation envelope on every poll
-            // (at-least-once delivery). Once the agent has advanced to
-            // `new_key_id`, re-applying the same envelope is a no-op, not an
-            // error (defect D2).
-            Err("old_key_id_mismatch") if rot.new_key_id == cand.active_key_id => {
-                log::debug!(
-                    "cloud_control: rotation envelope {}->{} already applied",
-                    rot.old_key_id,
-                    rot.new_key_id
-                );
+        } else if let Some(applied_rot) = chain.iter().rfind(|r| r.new_key_id == cand.active_key_id)
+        {
+            // At-least-once delivery: the agent already sits on `new_key_id`
+            // (either the single rotation or the tip/suffix of a rotation chain).
+            let msg = applied_rot.canonical_sign_payload();
+            let sig_ok = verify_keys
+                .iter()
+                .any(|pk| verify_ed25519_hex(pk, msg.as_bytes(), &applied_rot.signature_hex));
+            if !sig_ok {
+                return Err("invalid_rotation_ed25519_signature".to_string());
             }
-            Err(e) => return Err(format!("rotation_rejected:{e}")),
+            log::debug!(
+                "cloud_control: rotation chain up to {} already applied",
+                cand.active_key_id
+            );
+        } else {
+            let rot = chain[0];
+            let msg = rot.canonical_sign_payload();
+            let sig_ok = verify_keys
+                .iter()
+                .any(|pk| verify_ed25519_hex(pk, msg.as_bytes(), &rot.signature_hex));
+            if !sig_ok {
+                return Err("invalid_rotation_ed25519_signature".to_string());
+            }
+            return Err("rotation_rejected:old_key_id_mismatch".to_string());
         }
     }
 
@@ -1872,14 +1931,16 @@ fn run_poller(
                 && !node_revoked
                 && pending_apply.pending_bundle_version.is_none()
             {
-                if let Some(ref pub_hex) = trusted_pub_hex {
+                let verify_keys =
+                    trusted_verification_keys(&fleet_identity, &trusted_pub_hex, now_tick);
+                if !verify_keys.is_empty() {
                     let mut hdrs = Vec::new();
                     if let Some(ref etag) = last_etag {
                         hdrs.push(("If-None-Match", etag.as_str()));
                     }
                     match client.request("GET", "/api/v1/agent/bundle", &hdrs, None) {
-                        Ok((200, body)) => match verify_and_parse_bundle_scoped(
-                            pub_hex,
+                        Ok((200, body)) => match verify_and_parse_bundle_scoped_with_keys(
+                            &verify_keys,
                             cfg.tenant_id.as_deref(),
                             cfg.scope_id.as_deref(),
                             last_bundle_version,
@@ -1930,15 +1991,17 @@ fn run_poller(
             // 4. Poll & Ed25519-verify allowlisted remote commands
             // (P0 #6, P0 #7, Finding #4: DurableCommandInbox RECEIVED -> Replay Ledger -> EXECUTING).
             if cfg.allow_remote_commands && !node_revoked {
-                if let Some(ref pub_hex) = trusted_pub_hex {
+                let verify_keys =
+                    trusted_verification_keys(&fleet_identity, &trusted_pub_hex, now_tick);
+                if !verify_keys.is_empty() {
                     match client.request("GET", "/api/v1/agent/commands", &[], None) {
                         Ok((200, body)) => {
                             let now_unix = SystemTime::now()
                                 .duration_since(UNIX_EPOCH)
                                 .map(|d| d.as_secs() as i64)
                                 .unwrap_or(0);
-                            match verify_and_parse_commands(
-                                pub_hex,
+                            match verify_and_parse_commands_with_keys(
+                                &verify_keys,
                                 cfg.node_id.as_deref(),
                                 now_unix,
                                 &body,
@@ -2139,14 +2202,20 @@ fn run_poller(
         let node_revoked_for_shun = fleet_identity.as_ref().is_some_and(|fi| fi.node_revoked);
         if !state_degraded && !node_revoked_for_shun && pending_apply.pending_shun_version.is_none()
         {
-            if let Some(ref pub_hex) = trusted_pub_hex {
+            let now_shun_tick = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
+            let verify_keys =
+                trusted_verification_keys(&fleet_identity, &trusted_pub_hex, now_shun_tick);
+            if !verify_keys.is_empty() {
                 let mut hdrs = Vec::new();
                 if let Some(ref etag) = last_shun_etag {
                     hdrs.push(("If-None-Match", etag.as_str()));
                 }
                 match client.request("GET", "/api/v1/agent/shun-deltas", &hdrs, None) {
-                    Ok((200, body)) => match verify_and_parse_shun_delta_scoped(
-                        pub_hex,
+                    Ok((200, body)) => match verify_and_parse_shun_delta_scoped_with_keys(
+                        &verify_keys,
                         cfg.tenant_id.as_deref(),
                         last_shun_version,
                         &body,
@@ -2588,6 +2657,25 @@ fn verify_and_parse_bundle_scoped(
     last_applied_version: Option<i64>,
     body: &[u8],
 ) -> anyhow::Result<VerifiedBundle> {
+    verify_and_parse_bundle_scoped_with_keys(
+        &[pub_hex.to_string()],
+        expected_tenant_id,
+        expected_scope_id,
+        last_applied_version,
+        body,
+    )
+}
+
+fn verify_and_parse_bundle_scoped_with_keys(
+    trusted_keys: &[String],
+    expected_tenant_id: Option<&str>,
+    expected_scope_id: Option<&str>,
+    last_applied_version: Option<i64>,
+    body: &[u8],
+) -> anyhow::Result<VerifiedBundle> {
+    if trusted_keys.is_empty() {
+        anyhow::bail!("no trusted Ed25519 verification keys available for bundle");
+    }
     let body_str = std::str::from_utf8(body)?;
     let wire: WireBundle = serde_json::from_str(body_str)?;
     if !wire.active {
@@ -2622,12 +2710,22 @@ fn verify_and_parse_bundle_scoped(
             );
         }
     }
-    if !wire.public_key_ed25519.is_empty()
-        && !ct_eq(
-            wire.public_key_ed25519.to_ascii_lowercase().as_bytes(),
-            pub_hex.to_ascii_lowercase().as_bytes(),
-        )
-    {
+    let wire_pk_lower = wire.public_key_ed25519.trim().to_ascii_lowercase();
+    let candidate_keys: Vec<&str> = if wire_pk_lower.is_empty() {
+        trusted_keys.iter().map(String::as_str).collect()
+    } else {
+        trusted_keys
+            .iter()
+            .map(String::as_str)
+            .filter(|pk| {
+                ct_eq(
+                    wire_pk_lower.as_bytes(),
+                    pk.trim().to_ascii_lowercase().as_bytes(),
+                )
+            })
+            .collect()
+    };
+    if candidate_keys.is_empty() {
         anyhow::bail!("bundle signer public key mismatch against trusted key");
     }
 
@@ -2649,7 +2747,10 @@ fn verify_and_parse_bundle_scoped(
     ) {
         anyhow::bail!("bundle SHA-256 digest mismatch");
     }
-    if !verify_ed25519_hex(pub_hex, computed.as_bytes(), &wire.signature_ed25519) {
+    if !candidate_keys
+        .iter()
+        .any(|pk| verify_ed25519_hex(pk, computed.as_bytes(), &wire.signature_ed25519))
+    {
         anyhow::bail!("bundle Ed25519 signature verification FAILED");
     }
     Ok(VerifiedBundle {
@@ -2678,12 +2779,25 @@ fn canonical_payload_sha256(payload: &serde_json::Value) -> anyhow::Result<Strin
     Ok(hex(&sha256(serialized.as_bytes())))
 }
 
+#[allow(dead_code)]
 fn verify_and_parse_commands(
     pub_hex: &str,
     expected_node_id: Option<&str>,
     now_unix: i64,
     body: &[u8],
 ) -> anyhow::Result<Vec<VerifiedCommand>> {
+    verify_and_parse_commands_with_keys(&[pub_hex.to_string()], expected_node_id, now_unix, body)
+}
+
+fn verify_and_parse_commands_with_keys(
+    trusted_keys: &[String],
+    expected_node_id: Option<&str>,
+    now_unix: i64,
+    body: &[u8],
+) -> anyhow::Result<Vec<VerifiedCommand>> {
+    if trusted_keys.is_empty() {
+        anyhow::bail!("no trusted Ed25519 verification keys available for commands");
+    }
     // BUG-08: Fail closed if no local node_id is configured — never execute
     // unbound remote commands on an unidentified host.
     let expected = expected_node_id
@@ -2740,7 +2854,10 @@ fn verify_and_parse_commands(
             cmd.payload_sha256.to_ascii_lowercase(),
             exp_unix
         );
-        if !verify_ed25519_hex(pub_hex, sign_msg.as_bytes(), &cmd.signature_ed25519) {
+        if !trusted_keys
+            .iter()
+            .any(|pk| verify_ed25519_hex(pk, sign_msg.as_bytes(), &cmd.signature_ed25519))
+        {
             log::error!(
                 "cloud_control: REJECTED command {} (invalid Ed25519 signature)",
                 cmd.id
@@ -2822,6 +2939,23 @@ fn verify_and_parse_shun_delta_scoped(
     last_applied_version: Option<u64>,
     body: &[u8],
 ) -> anyhow::Result<VerifiedShunDelta> {
+    verify_and_parse_shun_delta_scoped_with_keys(
+        &[pub_hex.to_string()],
+        expected_tenant_id,
+        last_applied_version,
+        body,
+    )
+}
+
+fn verify_and_parse_shun_delta_scoped_with_keys(
+    trusted_keys: &[String],
+    expected_tenant_id: Option<&str>,
+    last_applied_version: Option<u64>,
+    body: &[u8],
+) -> anyhow::Result<VerifiedShunDelta> {
+    if trusted_keys.is_empty() {
+        anyhow::bail!("no trusted Ed25519 verification keys available for shun-delta");
+    }
     let body_str = std::str::from_utf8(body)?;
     let wire: WireShunDelta = serde_json::from_str(body_str)?;
     if let Some(want_tenant) = expected_tenant_id.map(str::trim).filter(|s| !s.is_empty()) {
@@ -2843,12 +2977,22 @@ fn verify_and_parse_shun_delta_scoped(
             );
         }
     }
-    if !wire.public_key_ed25519.is_empty()
-        && !ct_eq(
-            wire.public_key_ed25519.to_ascii_lowercase().as_bytes(),
-            pub_hex.as_bytes(),
-        )
-    {
+    let wire_pk_lower = wire.public_key_ed25519.trim().to_ascii_lowercase();
+    let candidate_keys: Vec<&str> = if wire_pk_lower.is_empty() {
+        trusted_keys.iter().map(String::as_str).collect()
+    } else {
+        trusted_keys
+            .iter()
+            .map(String::as_str)
+            .filter(|pk| {
+                ct_eq(
+                    wire_pk_lower.as_bytes(),
+                    pk.trim().to_ascii_lowercase().as_bytes(),
+                )
+            })
+            .collect()
+    };
+    if candidate_keys.is_empty() {
         anyhow::bail!("shun-delta public_key mismatch against trusted Ed25519 key");
     }
     let expected_digest = compute_shun_delta_digest(&wire.tenant_id, wire.version, &wire.entries);
@@ -2858,7 +3002,10 @@ fn verify_and_parse_shun_delta_scoped(
     ) {
         anyhow::bail!("shun-delta SHA-256 digest mismatch");
     }
-    if !verify_ed25519_hex(pub_hex, expected_digest.as_bytes(), &wire.signature_ed25519) {
+    if !candidate_keys
+        .iter()
+        .any(|pk| verify_ed25519_hex(pk, expected_digest.as_bytes(), &wire.signature_ed25519))
+    {
         anyhow::bail!("shun-delta Ed25519 signature verification failed");
     }
     let mut out = Vec::with_capacity(wire.entries.len());
@@ -3437,6 +3584,7 @@ mod tests {
             &FleetSecurityUpdate {
                 rotation: Some(forged_rot),
                 revocation: None,
+                ..Default::default()
             },
         )
         .is_err());
@@ -3463,6 +3611,7 @@ mod tests {
             &FleetSecurityUpdate {
                 rotation: Some(valid_rot.clone()),
                 revocation: None,
+                ..Default::default()
             },
         )
         .unwrap());
@@ -3494,6 +3643,7 @@ mod tests {
                     signature_hex: sign_msg_hex(&key1_pem, &valid_rot.canonical_sign_payload()),
                 }),
                 revocation: None,
+                ..Default::default()
             },
         )
         .expect("a repeat of an already-applied rotation is benign"));
@@ -3541,6 +3691,7 @@ mod tests {
             &FleetSecurityUpdate {
                 rotation: Some(bogus_rot),
                 revocation: Some(revoke_key),
+                ..Default::default()
             },
         );
         assert!(d1_res.is_err(), "the rejected rotation is still an error");
@@ -3569,6 +3720,7 @@ mod tests {
             &FleetSecurityUpdate {
                 rotation: None,
                 revocation: Some(valid_rev),
+                ..Default::default()
             },
         )
         .unwrap());
@@ -3666,6 +3818,142 @@ mod tests {
         assert!(inbox_restarted_2
             .recoverable_commands(1_600_000_025)
             .is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn multi_hop_rotation_chain_and_grace_key_verification_work() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::process::Command;
+
+        let dir = std::env::temp_dir().join(format!("warden_multirot_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        let key1_pem = dir.join("k1.pem");
+        let key2_pem = dir.join("k2.pem");
+        let key3_pem = dir.join("k3.pem");
+        for kp in [&key1_pem, &key2_pem, &key3_pem] {
+            assert!(Command::new("openssl")
+                .args(["genpkey", "-algorithm", "ED25519", "-out"])
+                .arg(kp)
+                .status()
+                .unwrap()
+                .success());
+        }
+        let extract_pub_hex = |pem: &std::path::Path| -> String {
+            let out = Command::new("openssl")
+                .args(["pkey", "-in"])
+                .arg(pem)
+                .args(["-pubout", "-outform", "DER"])
+                .output()
+                .unwrap();
+            assert!(out.status.success());
+            hex(&out.stdout[out.stdout.len() - 32..])
+        };
+        let sign_msg_hex = |pem: &std::path::Path, msg: &[u8]| -> String {
+            let msg_path = dir.join("msg.bin");
+            let sig_path = dir.join("sig.bin");
+            std::fs::write(&msg_path, msg).unwrap();
+            assert!(Command::new("openssl")
+                .args(["pkeyutl", "-sign", "-inkey"])
+                .arg(pem)
+                .args(["-rawin", "-in"])
+                .arg(&msg_path)
+                .arg("-out")
+                .arg(&sig_path)
+                .status()
+                .unwrap()
+                .success());
+            hex(&std::fs::read(&sig_path).unwrap())
+        };
+
+        let pub1 = extract_pub_hex(&key1_pem);
+        let pub2 = extract_pub_hex(&key2_pem);
+        let pub3 = extract_pub_hex(&key3_pem);
+        let fleet_path = dir.join("cloud_fleet_identity.json");
+        let mut fleet_id = Some(crate::stage3_hardening::FleetIdentityState {
+            node_id: "node-offline".into(),
+            tenant_id: "tenant-1".into(),
+            scope_id: Some("prod".into()),
+            enrolled_at_unix: 1_700_000_000,
+            active_key_id: "key-1".into(),
+            active_pub_hex: pub1.clone(),
+            ..Default::default()
+        });
+        let mut trusted_pub = Some(pub1.clone());
+
+        let mut rot12 = crate::stage3_hardening::KeyRotationEnvelope {
+            old_key_id: "key-1".into(),
+            new_key_id: "key-2".into(),
+            new_pub_hex: pub2.clone(),
+            grace_secs: 3600,
+            issued_at_unix: 1_700_000_100,
+            signature_hex: String::new(),
+        };
+        rot12.signature_hex = sign_msg_hex(&key1_pem, rot12.canonical_sign_payload().as_bytes());
+        let mut rot23 = crate::stage3_hardening::KeyRotationEnvelope {
+            old_key_id: "key-2".into(),
+            new_key_id: "key-3".into(),
+            new_pub_hex: pub3.clone(),
+            grace_secs: 3600,
+            issued_at_unix: 1_700_000_200,
+            signature_hex: String::new(),
+        };
+        rot23.signature_hex = sign_msg_hex(&key2_pem, rot23.canonical_sign_payload().as_bytes());
+
+        // Offline node caught up across key-1 -> key-2 -> key-3 in a single poll.
+        assert!(apply_signed_fleet_security_update(
+            &mut fleet_id,
+            &fleet_path,
+            &mut trusted_pub,
+            Some("node-offline"),
+            Some("tenant-1"),
+            Some("prod"),
+            1_700_000_300,
+            &FleetSecurityUpdate {
+                rotation: Some(rot23.clone()),
+                rotations: vec![rot12.clone(), rot23.clone()],
+                revocation: None,
+            },
+        )
+        .unwrap());
+        assert_eq!(fleet_id.as_ref().unwrap().active_key_id, "key-3");
+        assert_eq!(trusted_pub.as_deref(), Some(pub3.as_str()));
+
+        // Trusted keys now contain both key-3 (active) AND key-2 (in-grace), so
+        // a bundle signed by key-2 verifies cleanly via _with_keys.
+        let verify_keys = trusted_verification_keys(&fleet_id, &trusted_pub, 1_700_000_350);
+        assert!(verify_keys.contains(&pub3) && verify_keys.contains(&pub2));
+
+        let digest = compute_bundle_digest("tenant-1", 5, "tenant", "", "", "", "[]");
+        let sig_by_k2 = sign_msg_hex(&key2_pem, digest.as_bytes());
+        let bundle_json = serde_json::json!({
+            "id": "b-grace-1",
+            "tenant_id": "tenant-1",
+            "version": 5,
+            "scope_type": "tenant",
+            "scope_id": "",
+            "rules_toml": "",
+            "ioc_csv": "",
+            "exceptions_json": [],
+            "sha256_hex": digest,
+            "signature_ed25519": sig_by_k2,
+            "public_key_ed25519": pub2,
+            "active": true
+        })
+        .to_string();
+        let parsed = verify_and_parse_bundle_scoped_with_keys(
+            &verify_keys,
+            Some("tenant-1"),
+            Some("prod"),
+            Some(4),
+            bundle_json.as_bytes(),
+        )
+        .expect("bundle signed by in-grace key-2 must verify");
+        assert_eq!(parsed.version, 5);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

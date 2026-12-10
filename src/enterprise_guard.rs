@@ -1,6 +1,6 @@
 //! enterprise_guard.rs — High-traffic & enterprise-scale protection layer:
 //! 1. Per-key & global Alert-Storm Circuit-Breaker (`AlertBudgetController`)
-//!    so noisy web/K8s servers never flood Sentinel/SIEM or saturate CPU/disk.
+//!    so noisy web/K8s servers never flood WardenCloud/SIEM or saturate CPU/disk.
 //! 2. Time-bounded Policy-as-Code Exception Engine (`ExceptionEngine`) with
 //!    automatic expiration so temporary maintenance exceptions never become
 //!    permanent blind spots.

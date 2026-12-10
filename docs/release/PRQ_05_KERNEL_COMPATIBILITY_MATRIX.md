@@ -1,15 +1,27 @@
 # WARDEN-PRQ-01 — Phase 5 Kernel / Distribution Compatibility Matrix
 
-status=`QUALIFIED — 5 kernels, one artifact` (2026-12-09). One portable artifact was
-run on five kernels and passed the full qualification harness on all of them.
-This is **release-candidate** evidence, not a production stability claim: no soak
-run was executed. See §5.
+status=`NOT_QUALIFIED — current working-tree object has no qualification run`
 
-Published as the GitHub pre-release `v0.1.0-rc.1` on 2026-12-09; the tag points
-at a merge commit whose ledger and PRQ rows name the same artifact and object
-checksums.
+The current working-tree eBPF object is 1,575,416 bytes, SHA-256
+`1f6fc86834875152e8c2790b1dd9efc9dfbfdd3e356b79b73e40ea0f3f4a93b0`, FNV-1a
+`6b0cec4a5ca83a98`. It was rebuilt after the RC2 pre-freeze fixes and has **no**
+multi-kernel run: nothing on this page qualifies it. The hashes below must not be
+re-stamped and presented as qualification.
 
-## 1. Final-artifact matrix (2026-12-09)
+The `v0.1.0-rc.1` pre-release published on 2026-12-09 was qualified on the
+**previous** object `253dc6f1…`; that matrix is preserved verbatim in §2 for
+lineage. Because the object changed, run the full matrix (including Rocky Linux
+10 and Ubuntu 24.04) against the current object before freezing RC2.
+
+## 1. Current working-tree object (unqualified)
+
+No qualification run exists for object
+`1f6fc86834875152e8c2790b1dd9efc9dfbfdd3e356b79b73e40ea0f3f4a93b0`. The
+2026-12-09 evidence in §2 belongs to `253dc6f1…` and does **not** transfer. The
+`rc.1` artifact identity below is retained only so the published record keeps its
+own provenance; it is not a claim about the current object.
+
+## 2. Published rc.1 artifact matrix (2026-12-09, previous object)
 
 A single portable binary was built in Ubuntu 22.04 (glibc 2.35) with
 `rustc 1.95.0`, its SHA-256 confirmed identical on every target before testing,
@@ -66,7 +78,7 @@ qualification workspace (`deb12/`, `deb13/`, `rocky9/`, `ubu22/`, `ubu26/`, plus
 `ubu26` = Ubuntu 26.04. The eBPF object was not rebuilt for this run; it is the
 same object recorded above.
 
-## 2. Historical matrix (pre-fix object)
+## 3. Historical matrix (pre-fix object)
 
 | Kernel / distribution | Evidence level | Load & attach | Detection | Enforcement | Status |
 |---|---|---|---|---|---|
@@ -76,7 +88,7 @@ same object recorded above.
 These rows describe earlier objects; they are kept for lineage only. The §1 matrix
 supersedes them for the current artifact.
 
-## 3. Important boundaries
+## 4. Important boundaries
 
 - A `PASS` row means the harness step produced its expected observable effect with
   raw evidence. A `SKIP` row means the path could not run in that environment for a
@@ -91,7 +103,7 @@ supersedes them for the current artifact.
 - The qualification harness is not a soak test. A 60 s measured workload is **not**
   a soak run.
 
-## 4. Blockers to broader qualification
+## 5. Blockers to broader qualification
 
 | Blocker | Status |
 |---|---|
@@ -99,9 +111,12 @@ supersedes them for the current artifact.
 | Soak / long-duration run (hours, memory + fd + map growth) | `NOT_RUN` |
 | Production certification | `BLOCKED` pending soak + operational sign-off |
 
-## 5. Decision
+## 6. Decision
 
-Kernel compatibility is `QUALIFIED` for the five listed kernels with artifact
-`d2dde3fd…`, at release-candidate (`0.1.0-rc.1`) quality. It is **not** labelled
-stable: the soak run required for a stability claim has not been executed. See
-`WARDEN_PRODUCTION_QUALIFICATION.md` for the production gate.
+The published `v0.1.0-rc.1` artifact `d2dde3fd…` is `QUALIFIED` for the five
+kernels in §2, on the previous object `253dc6f1…`. That evidence does **not**
+qualify the current working-tree object `1f6fc868…`, which has no run at all and
+must be treated as `NOT_QUALIFIED` until the matrix is re-executed against it.
+Neither claim is a production-stability claim: the soak run required for that has
+not been executed. See `WARDEN_PRODUCTION_QUALIFICATION.md` for the production
+gate.
