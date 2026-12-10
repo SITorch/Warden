@@ -21,6 +21,7 @@ fn base_event(kind: Kind, pid: u32, uid: u32, comm: &str, ts_ns: u64) -> Event {
         ts_ns,
         comm: comm.to_string(),
         filename: String::new(),
+        file_inode: None,
         dest: None,
         protocol: None,
         connect_outcome: None,

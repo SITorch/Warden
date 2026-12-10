@@ -7,7 +7,7 @@
 //!   kernel BPF map unless an operator explicitly arms `QuarantineMode::Armed`.
 //! * **Anti-self-lockout:** refuses loopback, link-local, multicast,
 //!   unspecified, RFC1918/ULA, and any operator-protected IP (such as the
-//!   Sentinel bridge endpoint or DNS resolver).
+//!   WardenCloud bridge endpoint or DNS resolver).
 //! * **Bounded & rate-limited:** hard cap of `MAX_ACTIVE_ENTRIES` (256) and
 //!   `MAX_ADMISSIONS_PER_MIN` (16) so an alert storm cannot exhaust BPF map
 //!   capacity or isolate the host.
@@ -138,7 +138,7 @@ impl QuarantineController {
         }
     }
 
-    /// Register an IP literal (e.g., Sentinel bridge or management bastion)
+    /// Register an IP literal (e.g., WardenCloud bridge or management bastion)
     /// that the quarantine controller must NEVER block. Canonicalizes IPv6
     /// spellings and `::ffff:` mapped forms.
     #[allow(dead_code)]

@@ -158,12 +158,12 @@ Not every sensor produces an `endpoint:*` finding: some feed paired sensors, and
 - **Observe-first approach** with response and enforcement features disabled or opt-in by default, subject to their individual configuration and limitations.
 
 WARDEN is a standalone Linux **Agent**. The public repository contains the
-Agent only; WARDEN Cloud is a separate proprietary product and is not included
-in this source tree. The Agent contains an optional WARDEN Cloud control-plane
-client for signed policy/IoC synchronization and a narrowly allowlisted set of
-defensive commands, as well as a separate SENTINEL-compatible
-event-delivery interface; both use the configured bridge transport. **Neither live WARDEN Cloud nor SENTINEL delivery is
-production-qualified in this release candidate.** Keep external integrations
+Agent only; WARDEN Cloud is a separate proprietary product (`WardenCloud`, the
+control-plane/console) and is not included in this source tree. The Agent
+contains an integrated WARDEN Cloud client
+for host-finding ingestion, dead-man's-switch heartbeats, signed policy/IoC synchronization, and a narrowly allowlisted set of
+defensive commands over the configured bridge transport. **Live WARDEN Cloud delivery is
+not production-qualified in this release candidate.** Keep external integrations
 disabled unless you are conducting an explicitly authorized, isolated
 integration test. Cloud deployment and availability will be communicated
 separately.

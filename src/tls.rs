@@ -1,4 +1,4 @@
-//! tls.rs — optional mutual TLS for the Sentinel bridge, without a TLS crate.
+//! tls.rs — optional mutual TLS for the WardenCloud bridge, without a TLS crate.
 //!
 //! Phase 8 needs the agent to authenticate with its OWN certificate, not with a
 //! shared `X-API-Key` string. The offline build has no rustls/native-tls crate

@@ -118,7 +118,7 @@ observe-only decision and never becomes `traffic_blocked: true`.
 | QUIC metadata | Unsupported | No QUIC-aware collector |
 | HTTP/application payload | Unsupported | No payload interception; no invasive decryption |
 
-The optional bridge mTLS transport (`src/tls.rs`) authenticates the Sentinel
+The optional bridge mTLS transport (`src/tls.rs`) authenticates the WardenCloud
 server and presents a per-agent client certificate. It protects the delivery
 hop; it is not network telemetry and does not give Warden SNI, ALPN or DNS
 payload visibility. Its TLS handshake has no insecure fallback: DNS names are
@@ -128,7 +128,7 @@ parameters are set on the per-connection `SSL` object, and a failed handshake
 sends no request bytes.
 
 The backend NDR `dns_tunnel` and `dga` detectors consume `DnsQuery` rows from a
-separate `/sentinel/ndr/` telemetry path. They are not fed by Warden host
+separate external NDR telemetry path. They are not fed by Warden host
 ingest and must not be described as Warden DNS detection.
 
 ## 5. Namespaces and containers
@@ -204,7 +204,7 @@ omits them is incomplete even if compilation succeeds elsewhere.
 ## 10. Mission 16 delta
 
 The coverage facts above are unchanged: M16 did not alter the BPF object, the
-event schema, the six network hooks or the SENTINEL wire contract. It added the
+event schema, the six network hooks or the WardenCloud wire contract. It added the
 configuration UX and evidence around them.
 
 - `schema_version = 1` is now an explicit document anchor; legacy version 0
@@ -224,7 +224,7 @@ configuration UX and evidence around them.
   submissions and 0 drops for that workload, 3.400 s agent CPU and a 732 KiB
   RSS increase. These are one-VM observations, not throughput limits, universal
   thresholds or a long-duration soak. Long-duration soak remains `UNKNOWN`.
-- Live SENTINEL platform boundary remains `BLOCKED`; stored-event ingest
+- Live WardenCloud platform boundary remains `BLOCKED`; stored-event ingest
   evidence from M15 is historical and is not relabelled as live delivery.
 
 ## 11. Persistence lifecycle delta (bounded, detection-only)

@@ -73,7 +73,7 @@ The following documented product limitations are not private security bugs (they
   firewall; it is not enabled by default.
 - IPv6 volume accounting is IPv6-**socket-path** accounting, not all IPv6 wire
   traffic. UDP counts are per `sendmsg`/`recvmsg` operation, not per packet.
-- Live SENTINEL delivery, multi-kernel compatibility, and long-duration soak are
+- Live WardenCloud delivery, multi-kernel compatibility, and long-duration soak are
   not yet qualified.
 
 Reports that only restate these known limits are useful as documentation

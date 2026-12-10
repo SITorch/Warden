@@ -167,7 +167,7 @@ pub struct C2Assessment {
     pub technique_name: &'static str,
     pub tactic: &'static str,
     /// Structured destination for the backend's cross-layer join. The summary
-    /// is prose and capped; this is the field Sentinel anchors on so a local
+    /// is prose and capped; this is the field WardenCloud anchors on so a local
     /// beacon and an NDR beacon to the same IP become one story.
     pub dest_ip: String,
     pub dest_port: Option<u16>,

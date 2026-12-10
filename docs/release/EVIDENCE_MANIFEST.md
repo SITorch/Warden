@@ -17,7 +17,7 @@
 | `systemd/warden-observe-minimal.conf.example` | 755 | `7b2bf71b94edc307e7f7d2b695173c0875db53eb303f46d85618c06e7cccbb30` |
 | `bpf/warden.h` | 54702 | `36e8b4c23e97768579b5d05fb5819bdacdd25d117b6224e6efc6e99dc22a7c6b` |
 | `bpf/warden.bpf.c` | 146136 | `e8ee8ecdb3711752f9b9a6f4ee41c7dd5fe35fd6c167abd3a5844f34706e0889` |
-| `bpf/warden.bpf.o` | 1534688 | `253dc6f1e2e0bc7e96454a0ca299352737d3566e2a6117a68a666aff2b06f8a5` |
+| `bpf/warden.bpf.o` | 1575416 | `1f6fc86834875152e8c2790b1dd9efc9dfbfdd3e356b79b73e40ea0f3f4a93b0` |
 | `bpf/.built-from` | 130 | `baf36a21243a163b763b7cb325b9e8a19cb4e02fc55a6efc67f26eaedebbf12a` |
 | `docs/release/warden_beta2.spdx.json` | 68588 | `7e5c953ab0eeca058412d593634449b5c6792e8260c8e051cf8eee9c76326087` |
 | `target/release/warden` | 7715776 | `d2dde3fd418b4f4fe220f2904215034b8151ce496f9056575c4893caa1c83865` |

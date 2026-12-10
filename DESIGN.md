@@ -3,7 +3,9 @@
 > **Historical status note (original design session 2026-09-26; build
 > 2026-09-27):** at that time the full suite was 195 unit + 8 integration tests
 > and the sudo/root deployment was still pending. This header is retained for
-> provenance only. The current authoritative test count, kernel evidence and
+> provenance only. The legacy `Sentinel` backend described in this historical
+> design narrative has since been superseded by `WardenCloud` (see
+> `docs/CLOUD_INGEST_CONTRACT.md` for the current wire contract). The current authoritative test count, kernel evidence and
 > release decisions are in `docs/release/PRQ_FINAL_EVIDENCE_INDEX.md`,
 > `PRQ_07_TEST_AND_PERFORMANCE_REPORT.md`, `PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md`
 > and `WARDEN_FINAL_RELEASE_DECISION.md`.
@@ -54,7 +56,7 @@ the app boundary. Concrete adversary scenarios, each mapped to a sensor:
 | T1 | **RCE / reverse shell** (web proc popped) | a process inside the app cgroup `execve`s `sh -i`/`bash -i`/`nc`/`socat`/`python -c`/`perl -e`, matched on the exec's **identity** — the resolved `/proc/<pid>/exe`, the path the tracepoint saw, then comm — because comm is a 15-byte label the process sets itself; plus a renamed copy executed out of a world-writable staging directory (`exec_rules.untrusted_exe_prefixes`) | `tp/sched/sched_process_exec` | **Implemented** — the staging half reports Medium and never arms the responder. Residual: a copy renamed to a non-shell name and placed outside the listed prefixes (say `/usr/local/bin/svc-agent`) is still missed; the rule narrows the evasion, it does not close it |
 | T2 | **Data exfiltration / C2** | egress connect from the app cgroup to an IP:port **outside** the allowlist (only Postgres, Redis, price-API egress, DNS are sanctioned) | `kprobe/security_socket_connect`, the dial's outcome from `kprobe`+`kretprobe/__inet_stream_connect`, and — since Phase 7 — four optional `cgroup/sock_addr` programs | **Detection Implemented; blocking Optional (Phase 7, off by default)** — the kprobe still only observes; the four cgroup hooks deny only when enabled, armed and matched (§4). The outcome pair sees only a *terminal* return: measured, 91% of live dials on the deployment host are non-blocking and emit no verdict record. `src/c2.rs` v2 adds local cadence detection over the kernel `ts_ns` of CONNECT records (median/MAD, 6+ dials, 900 s window, capped 0.72 confidence); it is **offline-validated only** in this pass, with no privileged live evidence |
 | T3 | **Backdoor / implant** | a new listening socket bound by any proc that isn't the known server; a process whose backing executable was **unlinked from disk** but is still running (fileless); and — since the accept pair — **who actually connected to a listener**, with the accepting task, the peer endpoint, the local port and the socket's network namespace | `kprobe/security_socket_listen`, `kprobe`+`kretprobe/inet_accept`, `tp/sched/sched_process_exec` | Implemented — the listen half judges and finds; the accept half is **journal-only, by policy**: this host's job is accepting connections (≈3.9 accepts/s measured in a quiet window on the deployment host), so a finding per accept would bury the detector. Deciding "this peer is not one of this listener's sanctioned peers" is the platform's allowlist, not a host rule. It sees what the `/proc/net` pull path cannot: accepts inside container network namespaces (the kprobe is global; the pull path reads only Warden's own netns) |
-| T4 | **Ransomware** | one process rewriting many files fast, rename-to-new-extension storms, or deleting shadow/backup dirs | `kprobe/security_inode_rename`, `kprobe/security_inode_unlink` (+ burst window) | **Partial** — rename/unlink storms ship; **"high Shannon entropy of written bytes" does Not: no entropy is computed, and `lsm/file_permission` carries no written bytes** (it sees I/O on guarded inodes only) |
+| T4 | **Ransomware** | one process rewriting many files fast, rename-to-new-extension storms, or deleting shadow/backup dirs | `kprobe/security_inode_rename`, `kprobe/security_inode_unlink` (+ burst window) | **Partial** — rename/unlink storms ship; **bounded 4 KiB userspace Shannon entropy (`shannon_entropy`) is sampled on `Kind::File` non-unlink events with full 4-level paths after passing `is_privacy_refused_path()` and `!is_persistence_artifact_path()`; `lsm/file_permission` itself still carries no written bytes** (guarded inodes only) |
 | T5 | **Credential theft** | a **non-app** process (uid, cgroup, or exe path not on the allowlist) opening `.env`, `*.pem`, `*.key`, Postgres/Redis creds, Django `SECRET_KEY` | `lsm/file_open`, `lsm/mmap_file`, `lsm/file_permission` (guarded inodes only) | **Partial** — reads and writes are denied only for files the operator enumerates in `[[enforce.guarded_files]]` and only when armed; **no `.env`/`*.pem` pattern matching exists**. `lsm/file_permission` re-checks I/O through an fd opened before arming, so "already open" no longer keeps access (W-R2); a writable mapping created before arming is still not revoked |
 | T6 | **Rootkit / kernel tamper** | `finit_module`/`init_module`/`bpf(BPF_PROG_LOAD)` from anything but the package manager or Warden itself | `tp/module/module_load`, `kprobe/security_bpf` | **Partial** — both ship; **`kallsyms` / `/dev/mem` opens are Not supported** (no hook) |
 | T7 | **Insider / privilege abuse** | unexpected `setuid(0)`, `sudo`/`su` outside a maintenance window, `ptrace` across users | `kprobe/commit_creds`, `tp/sched/sched_process_exec`, `kprobe/security_ptrace_access_check` | **Partial** — `commit_creds` ships; `sudo`/`su` ride the exec shell-list; **`ptrace` fires only when the target is a protected pid**, so cross-user ptrace of an unprotected process is invisible |
@@ -170,7 +172,7 @@ the W-R1 finding:
 |---|---|
 | Responder "local: kill" | ✅ yes — userspace, `src/respond.rs`: `pidfd_send_signal` where the kernel has it, `kill(2)` otherwise, and the target's identity (pid + start time) is re-verified first (W-R3) |
 | Responder "connect-block" | ⚠️ **optional since Phase 7** — four `cgroup/sock_addr` programs ship but are disabled by default; they require `[egress] enabled = true` on an isolated cgroup and `arm = true` plus an exact rule to deny (§4). Not part of the always-on shipped posture |
-| Detector "entropy" | ❌ **no** — no entropy is computed anywhere; T4's entropy half is unbuilt |
+| Detector "entropy" | ✅ **bounded userspace sample (4 KiB)** — `shannon_entropy` runs on `Kind::File` non-unlink full paths after `is_privacy_refused_path()` and `!is_persistence_artifact_path()`; kernel `lsm/file_permission` carries no written bytes |
 | Detector "rate" / "graph" | ⚠️ partial — a per-actor burst *window* ships for rename/unlink; no cross-process graph |
 | Transport "HTTPS X-API-Key" | ⚠️ **optional since Phase 8** — the default bridge is cleartext HTTP with `X-API-Key` and a trusted-path rule; direct mutual TLS is supported only when `tls_ca_file` + `tls_cert_file` + `tls_key_file` and an `https://` URL are all configured. Verification is mandatory and per connection, DNS names are matched as DNS SANs and sent as SNI, IP literals are matched as IP SANs with no SNI, and no downgrade exists. The cleartext gate (W2K-19/W2K-28) still classifies the address a cleartext request would use and refuses a public one; it does not apply to a verified mTLS transport |
 
@@ -923,8 +925,9 @@ to be confirmed when built.
   operator set. On this host, 51 events from one process went from 204 `/proc`
   operations to 54 (`strace`-counted). There is no
   `vfs_write` payload hook and no sampling of one: `lsm/file_permission` sees
-  the *permission* decision for guarded inodes, never the bytes written, so no
-  write path can be sampled for entropy.
+  the *permission* decision for guarded inodes, never the bytes written. The
+  only entropy sample is the bounded userspace read of a `Kind::File` rename
+  destination; the write path itself is never sampled.
 - **Untrusted-input parsers are a real surface, and they are tested as
   properties, not as examples.** Four places take bytes this process did not
   author: the ring-buffer record decode (`src/events.rs`), the spool line reader
@@ -976,8 +979,9 @@ plan and the build diverged in *capability* (not just ordering) is M3's
   shadow-by-default, and only an explicitly enabled + armed isolated-cgroup
   deployment denies (§4). The original kprobe remains observe-only.
 - **M4 — ransomware + credential-theft:** entropy/rate + protected-path reads. →
-  **Partial.** The rename/unlink-storm *rate* half shipped; **entropy did not**,
-  and protected-path reads ship only as the `[[enforce.guarded_files]]` LSM deny
+  **Partial.** The rename/unlink-storm *rate* half shipped; **entropy is a
+  bounded userspace sample of a `Kind::File` rename destination** (§3/§9a),
+  never of the write path, and protected-path reads ship only as the `[[enforce.guarded_files]]` LSM deny
   (§4), not as pattern-matched `.env`/`*.pem` reads.
 - **M5 — rootkit/persistence + optional LSM inline-deny** (documents the reboot).
   → **Shipped**, with seven `lsm/*` guarded-file programs; inline deny arms only

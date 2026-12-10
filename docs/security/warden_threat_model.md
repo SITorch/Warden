@@ -26,7 +26,7 @@ What it can do, when correctly deployed:
 3. Optionally deny a small, explicitly enumerated set of file accesses by
    `(dev, ino)` via BPF-LSM, and optionally deny exact egress destinations for
    one validated, isolated cgroup via cgroup socket-address programs.
-4. Report findings durably to SENTINEL and report *its own* sensor degradation
+4. Report findings durably to WardenCloud and report *its own* sensor degradation
    rather than appearing healthy while blind.
 
 What it explicitly cannot do: inspect packet payloads, see DNS queries, read TLS
@@ -63,7 +63,7 @@ kernel compromise, or observe sockets inside every container network namespace.
 2. **Agent → enforcement maps.** Configuration is *not* policy truth. Truth is
    what was written to, and read back from, the BPF map plus the verified attach
    state. A missing cgroup identity never authorizes enforcement.
-3. **Agent → SENTINEL.** The bridge is an authenticated delivery hop (shared key
+3. **Agent → WardenCloud.** The bridge is an authenticated delivery hop (shared key
    or optional mTLS), not an identity authority. An `agent_id` field is a label
    until a unique per-agent credential is verified by the collector. The clock
    lineage in the envelope (`observed_at_unix_ms`, `kernel_event_ts_ns`,

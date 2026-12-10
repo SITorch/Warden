@@ -6,7 +6,7 @@
 //! "still alive" ping to mask a takedown. That needs HMAC — so we implement
 //! SHA-256 and HMAC-SHA256 here against the FIPS-180-4 / RFC-2104 specs, pinned
 //! by known-answer tests (NIST "abc", empty, and RFC-4231 HMAC vectors). This is
-//! the same pure-stdlib stance the Sentinel SDK took for its byte-exact HMAC.
+//! the same pure-stdlib stance the WardenCloud wire SDK uses for its byte-exact HMAC.
 //!
 //! This is a MAC for liveness authentication, not confidentiality — the beat body
 //! is not secret, only its origin and freshness are. A monotonic sequence number

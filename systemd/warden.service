@@ -106,7 +106,7 @@ NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 # Warden writes exactly one thing to disk: the bridge spool (W-05). A finding
-# Sentinel did not accept is buffered there and delivered on a later start, so it
+# WardenCloud did not accept is buffered there and delivered on a later start, so it
 # is the difference between "the platform has this event" and "it never did".
 # `ProtectSystem=strict` makes everything else read-only, so the spool needs a
 # writable path — StateDirectory is that path, and systemd creates it owned by

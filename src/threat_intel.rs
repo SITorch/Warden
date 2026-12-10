@@ -7,7 +7,7 @@
 //!   180-second monotonic sliding window) — immune to event-flood OOM.
 //! * Safe-by-default: behavioral and correlation enrichments NEVER set
 //!   `wants_kill = true` on their own; they elevate visibility, risk score,
-//!   MITRE ATT&CK attribution, and severity for SOC/Sentinel triage.
+//!   MITRE ATT&CK attribution, and severity for SOC/WardenCloud triage.
 
 use std::collections::{HashMap, VecDeque};
 

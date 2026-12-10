@@ -64,6 +64,12 @@ if [[ "$rc" -eq 0 ]]; then
   rc=$?
 fi
 if [[ "$rc" -eq 0 ]]; then
+  echo "Executing privileged RC2 UDP6 loopback qualification (ignored test) on $(uname -r)."
+  cargo test --release --locked --offline --test rc2_network_and_lsm_matrix -- \
+    --ignored --nocapture
+  rc=$?
+fi
+if [[ "$rc" -eq 0 ]]; then
   echo "PASS: all privileged qualifications executed successfully."
 else
   echo "FAIL: privileged qualification failed (cargo exit $rc)." >&2

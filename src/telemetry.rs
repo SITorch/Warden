@@ -684,7 +684,7 @@ impl PipelineCounters {
 /// the JSON schema is stable while individual measurements evolve.
 #[derive(Debug, Clone, Serialize)]
 pub struct TelemetryReport {
-    /// Conserved legacy aggregate for existing SENTINEL consumers.
+    /// Conserved legacy aggregate for existing WardenCloud consumers.
     pub state: TelemetryState,
     /// Independent dimensions. Present alongside `state`, never instead of it.
     pub dimensions: VisibilityDimensions,
@@ -837,7 +837,7 @@ impl TelemetryReport {
 }
 
 /// The small, secret-free summary of sensor trust that rides on EVERY host
-/// finding (Phase 5). Sentinel must be able to tell "this box was deaf while it
+/// finding (Phase 5). WardenCloud must be able to tell "this box was deaf while it
 /// reported nothing" from "this box was quiet": an absent or unmeasured health
 /// block is `UNKNOWN`, never `HEALTHY`. Only words and optional counters cross
 /// the wire — never a config path, an API key, a command line or a pid.

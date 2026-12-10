@@ -916,6 +916,18 @@ impl ExeIdentity {
     }
 }
 
+/// FILE (rename/unlink) only: the `(s_dev, i_ino)` pair the kernel stamped into
+/// `cap_old`/`cap_new` before the operation took the victim path out of
+/// userspace view. The rename event carries the *destination* path, so the
+/// source inode is the only identity that can still name a canary the actor is
+/// renaming away; for an unlink it names the removed file. `ino == 0` is the
+/// no-claim encoding (an object built before the kernel stamped it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InodeId {
+    pub dev: u64,
+    pub ino: u64,
+}
+
 /// A decoded, owned event — strings resolved, kind typed. What the rest of the
 /// agent reasons about. This is a curated view, not a full mirror of `RawEvent`:
 /// per-kind raw fields (the address family, the raw address bytes, the cred
@@ -931,6 +943,10 @@ pub struct Event {
     pub ts_ns: u64,
     pub comm: String,
     pub filename: String,
+    /// FILE (rename/unlink) only: the victim inode the kernel stamped before the
+    /// path moved or disappeared. None for every other kind and for an unstamped
+    /// record. See [`InodeId`].
+    pub file_inode: Option<InodeId>,
     /// CONNECT: the resolved remote destination "ip:port" (e.g. "203.0.113.4:443").
     /// LISTEN: the resolved local bound endpoint "ip:port" (e.g. "0.0.0.0:4444").
     /// None for every other kind, and for a socket whose family we don't decode.
@@ -1017,6 +1033,21 @@ fn service_path(bytes: &[u8; MAX_FILENAME]) -> String {
     }
     parts.reverse(); // stored leaf-first; a filesystem path reads root-first
     format!("/{}", parts.join("/"))
+}
+
+/// Decode a `Kind::File` filename buffer. Current eBPF objects pack the same
+/// 4-level dentry ladder used by `Kind::Service` (cell 0 = leaf, cells 1..3 =
+/// ancestors) for both `inode_rename` and `inode_unlink`. If any ancestor cell
+/// is populated (including `"/"` for a root-level file), reconstruct the
+/// trailing absolute path via [`service_path`]; otherwise fall back to
+/// `cstr(bytes)` so legacy single-slot buffers decode cleanly.
+fn file_path(bytes: &[u8; MAX_FILENAME]) -> String {
+    let has_ladder = (1..WARDEN_SVC_DEPTH).any(|i| bytes[i * WARDEN_SVC_SLOT] != 0);
+    if has_ladder {
+        service_path(bytes)
+    } else {
+        cstr(bytes)
+    }
 }
 
 /// Address families as the kernel numbers them (`AF_INET`/`AF_INET6`). The
@@ -1197,10 +1228,24 @@ impl RawEvent {
         // raw NUL-delimited cells.
         let filename = if kind == Kind::Service {
             service_path(&raw.filename)
+        } else if kind == Kind::File {
+            file_path(&raw.filename)
         } else if kind == Kind::Mprotect && raw.aux2 == 2 {
             "mmap_anon_rwx".to_string()
         } else {
             cstr(&raw.filename)
+        };
+        // The rename/unlink hooks stamp the *victim* inode into cap_old/cap_new
+        // before the path becomes unreadable. Surface it for FILE only: the
+        // same two slots mean the actor's exe on BPFLOAD and the guarded inode
+        // on ACCESS.
+        let file_inode = if kind == Kind::File && raw.cap_new != 0 {
+            Some(InodeId {
+                dev: raw.cap_old,
+                ino: raw.cap_new,
+            })
+        } else {
+            None
         };
         Some(Event {
             kind,
@@ -1212,6 +1257,7 @@ impl RawEvent {
             ts_ns: raw.ts_ns,
             comm: cstr(&raw.comm),
             filename,
+            file_inode,
             dest,
             protocol,
             connect_outcome,
@@ -2275,6 +2321,73 @@ mod tests {
         assert_eq!(ev.filename, "report.docx.locked");
         assert_eq!(FileOp::from_u32(ev.aux), Some(FileOp::Rename));
         assert!(ev.creds.is_none() && ev.dest.is_none());
+    }
+
+    #[test]
+    fn decodes_a_file_rename_and_unlink_with_four_level_path_ladder() {
+        let pack = |slots: &[&[u8]]| {
+            let mut filename = [0u8; MAX_FILENAME];
+            for (i, s) in slots.iter().enumerate() {
+                let start = i * WARDEN_SVC_SLOT;
+                filename[start..start + s.len()].copy_from_slice(s);
+            }
+            filename
+        };
+        let make_raw = |op: FileOp, filename: [u8; MAX_FILENAME]| RawEvent {
+            kind: Kind::File as u32,
+            actor_pid: 8888,
+            actor_tid: 8888,
+            actor_ppid: 1,
+            actor_uid: 0,
+            target_pid: 0,
+            aux: op as u32,
+            aux2: 0,
+            ts_ns: 456,
+            cap_old: 0,
+            cap_new: 0,
+            daddr: [0u8; WARDEN_ADDR_LEN],
+            comm: [0u8; TASK_COMM_LEN],
+            filename,
+        };
+
+        let raw_ren = make_raw(
+            FileOp::Rename,
+            pack(&[b"backdoor", b"cron.d", b"etc", b"/"]),
+        );
+        let bytes_ren = unsafe {
+            std::slice::from_raw_parts(
+                &raw_ren as *const RawEvent as *const u8,
+                std::mem::size_of::<RawEvent>(),
+            )
+        };
+        assert_eq!(
+            RawEvent::decode(bytes_ren).unwrap().filename,
+            "/etc/cron.d/backdoor"
+        );
+
+        let raw_un = make_raw(
+            FileOp::Unlink,
+            pack(&[b"report.docx", b"dir1", b"data", b"var"]),
+        );
+        let bytes_un = unsafe {
+            std::slice::from_raw_parts(
+                &raw_un as *const RawEvent as *const u8,
+                std::mem::size_of::<RawEvent>(),
+            )
+        };
+        assert_eq!(
+            RawEvent::decode(bytes_un).unwrap().filename,
+            "/var/data/dir1/report.docx"
+        );
+
+        let raw_root = make_raw(FileOp::Rename, pack(&[b"evil.txt", b"/", b"/", b"/"]));
+        let bytes_root = unsafe {
+            std::slice::from_raw_parts(
+                &raw_root as *const RawEvent as *const u8,
+                std::mem::size_of::<RawEvent>(),
+            )
+        };
+        assert_eq!(RawEvent::decode(bytes_root).unwrap().filename, "/evil.txt");
     }
 
     /// Pack a leaf-first component ladder into a SERVICE record's filename, the

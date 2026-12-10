@@ -42,7 +42,7 @@ response-time commitment is claimed by this candidate.
 ## What is not in scope
 
 - Production deployment design, tuning, or incident response.
-- Live SENTINEL integration; it is `BLOCKED / NOT_RUN` in this Beta candidate.
+- Live WardenCloud integration; it is `BLOCKED / NOT_RUN` in this Beta candidate.
 - Multi-kernel compatibility certification or long-duration soak qualification.
 - Privileged testing on a shared, production, or sole SSH-accessible host.
 - Third-party kernel, OpenSSL, systemd, or distribution issues.

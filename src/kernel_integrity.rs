@@ -748,7 +748,7 @@ pub fn parse_ftrace_sensitive_hooks(content: &str) -> BTreeSet<String> {
 }
 
 /// Convert a [`KernelDriftEvent`] into a flat-ABI Warden [`Finding`] ready for
-/// journal logging and Sentinel delivery.
+/// journal logging and WardenCloud delivery.
 pub fn drift_to_finding(drift: &KernelDriftEvent, ts_ns: u64) -> Finding {
     let event_type = match drift.domain {
         "kernel_module" => FindingType::ModuleLoad,

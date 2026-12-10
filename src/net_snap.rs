@@ -2425,6 +2425,7 @@ mod tests {
 
     fn event(kind: Kind, dest: &str) -> Event {
         Event {
+            file_inode: None,
             kind,
             actor_pid: std::process::id(),
             actor_ppid: 1,

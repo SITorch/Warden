@@ -732,16 +732,18 @@ pub struct PersistenceBlindSpotFinding {
 
 const STAGING_PREFIXES: &[&str] = &["/tmp/", "/var/tmp/", "/dev/shm/", "/run/shm/"];
 
-/// Detect atomic rename-into-persistence attacks (e.g. `/tmp/.stage` renamed
-/// into `/etc/systemd/system/backdoor.service` or `/etc/cron.d/job`).
-pub fn classify_rename_into_persistence(
-    old_path: &str,
-    new_path: &str,
-) -> Option<PersistenceBlindSpotFinding> {
-    let is_persist = [
+/// True when a (possibly truncation-limited) rename destination names a
+/// persistence directory. Bare `contains()` matched `/srv/etc/cron.d/x`, whose
+/// literal path merely *contains* "/etc/cron"; anchoring directory prefixes at
+/// a component boundary keeps `/etc/cron.d/x` and drops that alias. The
+/// `.wants` / user-unit forms are matched as suffixes because a path deeper
+/// than four components loses its leading directories to the BPF ladder.
+fn rename_targets_persistence(path: &str) -> bool {
+    const PREFIXES: &[&str] = &[
         "/etc/systemd/system/",
         "/usr/lib/systemd/system/",
         "/lib/systemd/system/",
+        "/systemd/system/",
         "/etc/cron",
         "/var/spool/cron",
         "/etc/init.d/",
@@ -750,13 +752,30 @@ pub fn classify_rename_into_persistence(
         "/etc/sudoers",
         "/etc/ld.so.preload",
         "/etc/pam.d/",
+    ];
+    const SUFFIXES: &[&str] = &[
         "/autostart/",
         "/.config/systemd/user/",
         "/.ssh/authorized_keys",
         "/.git/hooks/",
-    ]
-    .iter()
-    .any(|p| new_path.contains(p));
+        "/cron/crontabs/",
+    ];
+    PREFIXES.iter().any(|p| path.starts_with(p)) || SUFFIXES.iter().any(|p| path.contains(p))
+}
+
+/// Detect atomic rename-into-persistence attacks (e.g. `/tmp/.stage` renamed
+/// into `/etc/systemd/system/backdoor.service` or `/etc/cron.d/job`).
+///
+/// The live `Kind::File` rename hook carries only the destination path, so
+/// callers pass `old_path = ""`; the staging-origin escalation to Critical is
+/// therefore reachable only for a caller that actually knows the source (e.g.
+/// a direct classification or a test). The live path reports **High**, which
+/// still fires; it does not silently claim a staging origin it cannot see.
+pub fn classify_rename_into_persistence(
+    old_path: &str,
+    new_path: &str,
+) -> Option<PersistenceBlindSpotFinding> {
+    let is_persist = rename_targets_persistence(new_path);
     if !is_persist {
         return None;
     }
@@ -818,7 +837,7 @@ pub const MAX_CONTENT_INSPECT_BYTES: usize = 4096;
 
 /// Paths that may contain credentials/secrets and are ALWAYS refused by the
 /// privacy-safe content inspector.
-fn is_privacy_refused_path(path: &str) -> bool {
+pub fn is_privacy_refused_path(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
     lower.contains("authorized_keys")
         || lower.contains("shadow")
@@ -1627,6 +1646,23 @@ mod tests {
         )
         .expect("rename from /tmp into systemd");
         assert_eq!(ren.severity, Severity::Critical);
+
+        // A literal (not truncated) path that merely contains a persistence
+        // directory mid-string must not be treated as one.
+        assert!(
+            classify_rename_into_persistence("", "/srv/etc/cron.d/x").is_none(),
+            "/srv/etc/cron.d/x is not /etc/cron.d/x"
+        );
+        // A path deeper than four components is decoded as a trailing suffix;
+        // the .wants form must still match without the /etc prefix.
+        assert!(
+            classify_rename_into_persistence(
+                "",
+                "/systemd/system/multi-user.target.wants/x.service"
+            )
+            .is_some(),
+            "truncated .wants unit must still match"
+        );
 
         let sym = classify_symlink_enablement(
             "/etc/systemd/system/multi-user.target.wants/evil.service",

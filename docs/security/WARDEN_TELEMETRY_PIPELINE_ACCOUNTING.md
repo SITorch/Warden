@@ -20,7 +20,7 @@ counter degrades the state. Missing stages are declared, not averaged away.
 | Durable spool | `spool_failed` | `DeliveryStats::spool_failed` delta | Delta over report window | Finding accepted by the agent but not written to disk |
 | Quarantine | `quarantined` | `DeliveryStats::quarantined` delta | Delta over report window | Finding withheld from normal delivery by policy/safety gate |
 | Replay | `replay_failed` | Not measured | `None` | Unknown; never zero |
-| Remote delivery | `dropped`, `delivered`, `replayed`, `pending_on_disk` | Existing delivery stats | Deltas plus lifetime where meaningful | Finding never accepted by Sentinel and not durable |
+| Remote delivery | `dropped`, `delivered`, `replayed`, `pending_on_disk` | Existing delivery stats | Deltas plus lifetime where meaningful | Finding never accepted by WardenCloud and not durable |
 | Hook state | LSM/network claims | Loader-confirmed states | Per-hook at load time | Missing/degraded sensor; not an event loss count |
 | Live re-attachment | `live_hook_reattach_check` | No source | UNKNOWN claim | Continuous attestation unavailable |
 

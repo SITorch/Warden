@@ -55,7 +55,7 @@ pub struct Config {
     #[serde(default)]
     pub resources: ResourceBudget,
 
-    /// How Warden finds the processes it must protect (Sentinel + itself).
+    /// How Warden finds the processes it must protect (critical services + itself).
     #[serde(default)]
     pub protect: Protect,
 
@@ -150,7 +150,7 @@ pub struct Config {
     #[serde(default)]
     pub respond: Respond,
 
-    /// The Sentinel bridge. If absent, findings only hit the local log.
+    /// The WardenCloud bridge. If absent, findings only hit the local log.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bridge: Option<Bridge>,
 
@@ -1842,9 +1842,9 @@ impl Default for Respond {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Bridge {
-    /// Full URL of the Sentinel host-ingest endpoint.
+    /// Full URL of the WardenCloud findings ingest endpoint.
     pub url: String,
-    /// X-API-Key value (a Sentinel ClientAPIKey with service == "sentinel").
+    /// X-API-Key value for the enrolled WardenCloud node key.
     pub api_key: String,
     /// Logical host/asset id to stamp on every finding.
     #[serde(default = "default_host")]
@@ -1861,7 +1861,7 @@ pub struct Bridge {
     /// discarded, and if the spool is full too it is dropped and counted.
     #[serde(default = "default_queue_max")]
     pub queue_max: usize,
-    /// Where undelivered findings wait out a Sentinel outage. Append-only, one
+    /// Where undelivered findings wait out a WardenCloud outage. Append-only, one
     /// JSON envelope per line, mode 0600 — it holds process paths, command
     /// lines and pids, so it is as sensitive as the journal and is treated that
     /// way. Under systemd this lives in the service's StateDirectory.
@@ -1870,7 +1870,7 @@ pub struct Bridge {
     /// Hard cap on the spool's size on disk. Reaching it is the one case where a
     /// finding is dropped outright during an outage, and it is logged as such:
     /// the alternative — an unbounded file on the host's root filesystem — turns
-    /// a Sentinel outage into a host outage.
+    /// a WardenCloud outage into a host outage.
     #[serde(default = "default_spool_max_bytes")]
     pub spool_max_bytes: u64,
     /// First retry delay after a transient failure. Doubles per consecutive
@@ -1893,7 +1893,7 @@ pub struct Bridge {
     /// tunnel, a provider-private VPC); it is an attestation, not a transport.
     #[serde(default)]
     pub allow_public_plaintext: bool,
-    /// Where findings Sentinel REFUSED with a per-index HTTP 400 are kept.
+    /// Where findings WardenCloud REFUSED with a per-index HTTP 400 are kept.
     /// A 400 means the server read the finding and named it unacceptable; the
     /// old code dropped the whole batch, including up to 63 good findings.
     /// Named findings now go here — append-only JSON lines, mode 0600, exact
@@ -1903,7 +1903,7 @@ pub struct Bridge {
     /// edit; the `unread_keys` audit knows the field either way.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quarantine_path: Option<PathBuf>,
-    /// Phase 8: CA certificate used to verify the Sentinel server. Together
+    /// Phase 8: CA certificate used to verify the WardenCloud server. Together
     /// with the two fields below this turns the bridge into a mutual-TLS client
     /// instead of a cleartext HTTP client. All three are required; a partial
     /// triple is a config error, never a silent downgrade.
@@ -1964,7 +1964,7 @@ pub struct Heartbeat {
     /// this host is alive, which is precisely what a dead-man's switch must not do.
     #[serde(default)]
     pub allow_public_plaintext: bool,
-    /// Optional `X-API-Key` header for authenticated Cloud/Sentinel heartbeat
+    /// Optional `X-API-Key` header for authenticated WardenCloud heartbeat
     /// collectors.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key: Option<String>,
@@ -2190,7 +2190,7 @@ pub fn lookup_uplink_host(host: &str) -> anyhow::Result<Vec<IpAddr>> {
 ///
 /// `validate()` refuses cleartext HTTP to a publicly routable address, but it can
 /// only classify a URL written as an IP literal — so a NAME was a way around the
-/// gate: `http://sentinel.example.com` answered by a record that points at the
+/// gate: `http://cloud.example.com` answered by a record that points at the
 /// public internet loaded, started, and put `X-API-Key` plus every finding's command
 /// line, executable path and pid on that path unencrypted, with nothing said.
 ///
@@ -2681,8 +2681,8 @@ fn default_spool_path() -> PathBuf {
 }
 fn default_spool_max_bytes() -> u64 {
     // 64 MiB. At roughly 600 bytes per envelope that is ~100k findings — far more
-    // than a Sentinel outage is expected to generate, and small enough to be a
-    // rounding error on any host. The cap exists so that "Sentinel is down for a
+    // than a WardenCloud outage is expected to generate, and small enough to be a
+    // rounding error on any host. The cap exists so that "WardenCloud is down for a
     // week" cannot become "the root filesystem is full".
     64 * 1024 * 1024
 }
@@ -2771,7 +2771,7 @@ fn diff_unread(written: &toml::Value, read: &toml::Value, path: &str, out: &mut 
 /// Read-only observation of the policy file's integrity. Produced for
 /// anti-tampering findings without reading a single byte of configuration
 /// content: a credential or a shell snippet in a malformed file must not be
-/// copied into Sentinel because someone changed its mode or swapped a link.
+/// copied into WardenCloud because someone changed its mode or swapped a link.
 #[derive(Debug, Clone, Serialize)]
 pub struct ConfigIntegrityObservation {
     pub path: String,
@@ -2801,7 +2801,7 @@ impl ConfigIntegrityObservation {
     }
 
     /// Journal-safe description of the observation. It carries the same
-    /// measured facts as the Sentinel finding except for the numeric owner
+    /// measured facts as the WardenCloud finding except for the numeric owner
     /// uid: a uid in a log line is flagged as sensitive by static analysis,
     /// and the authoritative record already travels in the delivery envelope.
     pub fn journal_summary(&self) -> String {
@@ -3308,13 +3308,13 @@ impl Config {
             if b.spool_max_bytes == 0 {
                 anyhow::bail!(
                     "bridge.spool_max_bytes must be greater than 0: a zero cap refuses \
-                     every finding as soon as Sentinel is unreachable."
+                     every finding as soon as WardenCloud is unreachable."
                 );
             }
             if b.timeout_ms == 0 {
                 anyhow::bail!(
                     "bridge.timeout_ms must be greater than 0: a zero budget expires \
-                     before the request can reach Sentinel, so nothing is ever delivered."
+                     before the request can reach WardenCloud, so nothing is ever delivered."
                 );
             }
 
@@ -4334,8 +4334,8 @@ burst_window_secs = 0
             ("http://user:pass@8.8.4.4:8080/p", UplinkTarget::Public),
             ("http://8.8.4.4", UplinkTarget::Public),
             // Not classifiable — reported as a name, and never refused on a guess.
-            ("http://sentinel.internal:9099/api/", UplinkTarget::Name),
-            ("sentinel:9099", UplinkTarget::Name),
+            ("http://cloud.warden.internal:9099/api/", UplinkTarget::Name),
+            ("cloud:9099", UplinkTarget::Name),
             ("http:///no-host", UplinkTarget::Name),
         ];
         for (url, want) in cases {
@@ -4371,11 +4371,11 @@ burst_window_secs = 0
         )
         .is_none());
         for url in [
-            "http://127.0.0.1:9099/api/v1/sentinel/host/",
+            "http://127.0.0.1:9099/api/v1/ingest/findings",
             "http://192.168.100.10:9099/api/",
             "http://100.64.0.10/api/",
             "http://[::1]:9099/api/",
-            "http://sentinel.internal:9099/api/",
+            "http://cloud.warden.internal:9099/api/",
         ] {
             assert!(public(url, "").is_none(), "{url} must load");
         }
@@ -4403,7 +4403,7 @@ burst_window_secs = 0
         // literal, so spelling the same destination as a NAME walked around it. The
         // answer of one bounded startup lookup is now judged by the same rule.
         let cfg: Config = toml::from_str(
-            "[bridge]\nurl = \"http://sentinel.internal:9099/api/\"\napi_key = \"k\"\nspool_path = \"/tmp/t\"\n",
+            "[bridge]\nurl = \"http://cloud.warden.internal:9099/api/\"\napi_key = \"k\"\nspool_path = \"/tmp/t\"\n",
         )
         .unwrap();
         let err = resolve_uplink_names(&cfg, |_| Ok(vec!["8.8.8.8".parse().unwrap()]))
@@ -4420,7 +4420,7 @@ burst_window_secs = 0
         // and says so in the note, because the flag is a claim about a path Warden
         // cannot see, not a transport.
         let cfg: Config = toml::from_str(
-            "[bridge]\nurl = \"http://sentinel.internal:9099/api/\"\napi_key = \"k\"\nspool_path = \"/tmp/t\"\nallow_public_plaintext = true\n",
+            "[bridge]\nurl = \"http://cloud.warden.internal:9099/api/\"\napi_key = \"k\"\nspool_path = \"/tmp/t\"\nallow_public_plaintext = true\n",
         )
         .unwrap();
         let notes = resolve_uplink_names(&cfg, |_| Ok(vec!["8.8.8.8".parse().unwrap()]))
@@ -4447,7 +4447,7 @@ burst_window_secs = 0
             ("::ffff:10.8.0.5", "private range"),
         ] {
             let cfg: Config = toml::from_str(
-                "[bridge]\nurl = \"http://sentinel.internal:9099/api/\"\napi_key = \"k\"\nspool_path = \"/tmp/t\"\n",
+                "[bridge]\nurl = \"http://cloud.warden.internal:9099/api/\"\napi_key = \"k\"\nspool_path = \"/tmp/t\"\n",
             )
             .unwrap();
             let ip: IpAddr = answer.parse().unwrap();
@@ -4468,7 +4468,7 @@ burst_window_secs = 0
         // public record is therefore a name that can answer publicly, so the gate
         // asks whether ANY answer is routable — not whether the first one was.
         let cfg: Config = toml::from_str(
-            "[bridge]\nurl = \"http://sentinel.internal:9099/api/\"\napi_key = \"k\"\nspool_path = \"/tmp/t\"\n",
+            "[bridge]\nurl = \"http://cloud.warden.internal:9099/api/\"\napi_key = \"k\"\nspool_path = \"/tmp/t\"\n",
         )
         .unwrap();
         let err = resolve_uplink_names(&cfg, |_| {
@@ -4499,7 +4499,7 @@ burst_window_secs = 0
         // (P0-1) is why a config gate that depends on the network has to be able to
         // say "unknown" without stopping the process.
         let cfg: Config = toml::from_str(
-            "[bridge]\nurl = \"http://sentinel.internal:9099/api/\"\napi_key = \"k\"\nspool_path = \"/tmp/t\"\n",
+            "[bridge]\nurl = \"http://cloud.warden.internal:9099/api/\"\napi_key = \"k\"\nspool_path = \"/tmp/t\"\n",
         )
         .unwrap();
         let notes = resolve_uplink_names(&cfg, |_| {
@@ -4578,11 +4578,11 @@ burst_window_secs = 0
         );
 
         let both: Config = toml::from_str(
-            "[bridge]\nurl = \"http://sentinel.internal:9099/api/\"\napi_key = \"k\"\nspool_path = \"/tmp/t\"\n[heartbeat]\nurl = \"http://collector.internal:9000/beat\"\n",
+            "[bridge]\nurl = \"http://cloud.warden.internal:9099/api/\"\napi_key = \"k\"\nspool_path = \"/tmp/t\"\n[heartbeat]\nurl = \"http://collector.internal:9000/beat\"\n",
         )
         .unwrap();
         let notes = resolve_uplink_names(&both, |host| {
-            Ok(vec![if host.starts_with("sentinel") {
+            Ok(vec![if host.starts_with("cloud") {
                 "10.8.0.5".parse().unwrap()
             } else {
                 "100.64.0.10".parse().unwrap()
@@ -4591,7 +4591,7 @@ burst_window_secs = 0
         .unwrap();
         assert_eq!(notes.len(), 2, "{notes:?}");
         assert!(
-            notes[0].contains("bridge uplink host sentinel.internal"),
+            notes[0].contains("bridge uplink host cloud.warden.internal"),
             "{}",
             notes[0]
         );
@@ -4643,7 +4643,7 @@ burst_window_secs = 0
         assert!(!line.contains("PUBLIC"), "{line}");
 
         let named: Config = toml::from_str(
-            "[bridge]\nurl = \"http://sentinel.internal:9099/x\"\napi_key = \"k\"\nspool_path = \"/tmp/t\"\nallow_public_plaintext = true\n",
+            "[bridge]\nurl = \"http://cloud.warden.internal:9099/x\"\napi_key = \"k\"\nspool_path = \"/tmp/t\"\nallow_public_plaintext = true\n",
         )
         .unwrap();
         let line = uplink_constraint_line(&named);
@@ -5521,8 +5521,8 @@ deny = ["read", "write", "exec"]
         let cert = dir.join("cert.pem").display().to_string();
         let key = dir.join("key.pem").display().to_string();
         let toml_src = format!(
-            "[bridge]\nurl = \"https://sentinel.internal:8443/api/\"\n\
-             api_key = \"SENTINEL_TEST_CREDENTIAL\"\n\
+            "[bridge]\nurl = \"https://cloud.warden.internal:8443/api/\"\n\
+             api_key = \"WARDENCLOUD_TEST_CREDENTIAL\"\n\
              spool_path = \"/tmp/warden-cfg-spool\"\ntls_ca_file = \"{ca}\"\n\
              tls_cert_file = \"{cert}\"\ntls_key_file = \"{key}\"\n"
         );
@@ -5532,7 +5532,7 @@ deny = ["read", "write", "exec"]
     #[test]
     fn phase8_https_without_complete_mtls_material_is_refused() {
         let cfg = toml::from_str::<Config>(
-            "[bridge]\nurl = \"https://sentinel.internal/api/\"\napi_key = \"k\"\n\
+            "[bridge]\nurl = \"https://cloud.warden.internal/api/\"\napi_key = \"k\"\n\
              spool_path = \"/tmp/warden-cfg-spool\"\n",
         )
         .unwrap();
@@ -5577,7 +5577,7 @@ deny = ["read", "write", "exec"]
         assert!(cfg.bridge.as_ref().unwrap().mtls_enabled());
         let line = uplink_constraint_line(&cfg);
         assert!(line.contains("MUTUAL TLS"), "{line}");
-        assert!(!line.contains("SENTINEL_TEST_CREDENTIAL"), "{line}");
+        assert!(!line.contains("WARDENCLOUD_TEST_CREDENTIAL"), "{line}");
         assert!(!line.contains("key.pem"), "{line}");
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -5776,7 +5776,7 @@ deny = ["read", "write", "exec"]
         let path = dir.join("warden.toml");
         std::fs::write(
             &path,
-            b"api_key = \"SENTINEL_TEST_CREDENTIAL_DO_NOT_COPY\"\n",
+            b"api_key = \"WARDENCLOUD_TEST_CREDENTIAL_DO_NOT_COPY\"\n",
         )
         .unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o664)).unwrap();
@@ -5795,7 +5795,7 @@ deny = ["read", "write", "exec"]
         );
         let wire = serde_json::to_string(&finding).unwrap();
         assert!(
-            !wire.contains("SENTINEL_TEST_CREDENTIAL_DO_NOT_COPY"),
+            !wire.contains("WARDENCLOUD_TEST_CREDENTIAL_DO_NOT_COPY"),
             "an integrity finding must never carry a policy secret"
         );
         let _ = std::fs::remove_dir_all(dir);

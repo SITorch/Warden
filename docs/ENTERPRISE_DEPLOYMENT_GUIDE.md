@@ -22,4 +22,4 @@ This guide summarizes the enterprise hardening additions built into Warden V2 fo
 ## 5. Recommended Phased Enterprise Rollout
 1. **Canary (1% of fleet, 72h):** `mode = "observe"`, `QuarantineMode::Shadow`, monitor `warden_ring_loss_ratio` and `warden_alerts_suppressed_budget_total`.
 2. **Staging (10% of fleet, 7d):** Tune time-bounded `ExceptionRule` entries for monitoring/backup daemons; verify OCSF/CEF ingestion and `audit_chain::verify_chain`.
-3. **Production (100%):** Roll out `observe` + `Shadow` quarantine fleet-wide; opt into `QuarantineMode::Armed` only on isolated high-risk cgroups with Sentinel/DNS IPs registered in `protected_ips`.
+3. **Production (100%):** Roll out `observe` + `Shadow` quarantine fleet-wide; opt into `QuarantineMode::Armed` only on isolated high-risk cgroups with WardenCloud/DNS IPs registered in `protected_ips`.
