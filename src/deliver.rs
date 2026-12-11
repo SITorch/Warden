@@ -2104,6 +2104,7 @@ mod tests {
     use std::os::unix::fs::{symlink, PermissionsExt};
 
     fn temp_dir(tag: &str) -> PathBuf {
+        use std::os::unix::fs::DirBuilderExt;
         static N: AtomicU64 = AtomicU64::new(0);
         let mut p = std::env::temp_dir();
         p.push(format!(
@@ -2112,7 +2113,13 @@ mod tests {
             N.fetch_add(1, Ordering::Relaxed)
         ));
         let _ = std::fs::remove_dir_all(&p);
-        std::fs::create_dir_all(&p).expect("create the test's own temp dir");
+        // The spool deliberately refuses group- or world-writable ancestors.
+        // Create this fixture 0700 explicitly so the test does not depend on
+        // the runner's umask (GitHub Actions uses 0022, many dev shells 0002).
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&p)
+            .expect("create the test's own temp dir");
         p
     }
 
