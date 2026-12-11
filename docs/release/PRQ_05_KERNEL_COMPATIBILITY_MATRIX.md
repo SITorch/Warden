@@ -53,11 +53,13 @@ Two honesty notes:
 - **Ubuntu 24.04 LSM enablement.** The stock image has `CONFIG_BPF_LSM=y` but
   `CONFIG_LSM="landlock,lockdown,yama,integrity,apparmor"`, so `bpf` is absent
   from `/sys/kernel/security/lsm`. The first run therefore recorded
-  `guard.deny` FAIL and `privileged.preopened_fd` SKIP; those results are kept
-  as history, not overwritten. The guest was rebooted with
-  `lsm=lockdown,capability,landlock,yama,apparmor,bpf`; the row above is the
-  second run, where `bpf` is active. This is guest configuration, not a Warden
-  code change.
+  `guard.deny` FAIL and `privileged.preopened_fd` SKIP. That state was
+  reproduced deliberately after the fact and its raw logs are kept in
+  `warden-rc2-evidence/ubu24-pre-lsm/` (15 PASS / 1 FAIL / 1 SKIP), so the
+  history is evidenced rather than overwritten. The guest was then rebooted
+  with `lsm=lockdown,capability,landlock,yama,apparmor,bpf`; the row above is
+  the second run, where `bpf` is active. This is guest configuration, not a
+  Warden code change.
 - **Exec-probe determinism.** A single sub-millisecond `bash -c 'exit 0'` can
   exit before userspace reads `/proc/<pid>/cgroup`, so the first Debian 13
   attempt recorded `sensor.exec` FAIL while the in-kernel ringbuf counter showed
