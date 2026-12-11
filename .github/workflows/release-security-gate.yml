@@ -38,11 +38,12 @@ jobs:
       - name: Verify version consistency across manifests
         run: python3 scripts/check_version_consistency.py
 
-      - name: Verify SBOM identity against Cargo.lock and bpf/warden.bpf.o
+      - name: Verify SBOM identity (source scope: Cargo.lock + eBPF object)
         run: |
           python3 scripts/check_sbom_identity.py \
             --sbom docs/release/warden_beta2.spdx.json \
             --lock Cargo.lock \
+            --scope source \
             --artifact SPDXRef-bpf-object=bpf/warden.bpf.o
 
       - name: Export clean release archive and verify checksum

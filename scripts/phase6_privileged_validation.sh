@@ -51,7 +51,10 @@ if [ -e "$WORK" ]; then
         exit 2
     fi
 else
-    mkdir -p -m 0700 "$WORK"
+    # SC2174-safe: `mkdir -m` only affects the deepest component once `-p` is
+    # given. Set the umask in a subshell so every created component starts
+    # private; the explicit chmod after this block pins the final mode.
+    ( umask 077; mkdir -p "$WORK" )
     if [ "$(stat -c '%u' "$WORK")" != "0" ]; then
         echo "ERROR: WORK path '$WORK' must be owned by root (uid 0)" >&2
         exit 2
@@ -142,6 +145,8 @@ PY
 # own pid to the cgroup first and `exec` preserves that membership into python.
 run_in_test_scope() { # script args...
     local script="$1"; shift
+    # shellcheck disable=SC2016 # intentional: $$ and $1..$@ must expand in the
+    # child `sh` after nsenter, not in this script.
     nsenter --net="/run/netns/$NS" sh -c \
         'cg="$1"; script="$2"; shift 2; echo "$$" > "$cg/cgroup.procs"; exec python3 "$script" "$@"' \
         sh "$CG" "$script" "$@" 2>&1

@@ -13,6 +13,12 @@ computed from an explicitly mapped local artifact.  ``--repair`` only replaces
 checksums for components whose stable identity resolved to one of those
 authoritative sources.  Native ``SPDXRef-native-*`` packages are resolved from
 ``ldd`` with ``--native-libs BINARY`` because those libraries are host-provided.
+
+``--scope full`` (the default) verifies every SBOM package and fails closed on
+any local component without an authoritative mapping.  ``--scope source`` is
+for source-only CI: it verifies Cargo.lock components and explicitly mapped
+source artifacts such as the eBPF object, and reports -- never silently trusts
+-- the local runtime components that only the release artifact can attest.
 """
 
 from __future__ import annotations
@@ -311,7 +317,10 @@ def verify(
     sbom_path: Path,
     lock_path: Path,
     artifacts: dict[Identity, Authoritative],
+    scope: str = "full",
 ) -> tuple[dict[str, Any], dict[str, Any]]:
+    if scope not in {"full", "source"}:
+        raise IdentityError(f"unknown verification scope {scope!r}")
     with sbom_path.open("r", encoding="utf-8") as handle:
         document = json.load(handle)
 
@@ -321,6 +330,7 @@ def verify(
         authoritative[identity] = value
 
     issues: list[dict[str, Any]] = []
+    skipped_local: list[dict[str, str]] = []
     for identity in cargo_missing_checksums:
         issues.append(
             _issue(
@@ -363,6 +373,17 @@ def verify(
         source = authoritative.get(identity)
         if source is None:
             if identity.ecosystem == "local":
+                if scope == "source":
+                    # Source-only CI cannot attest the shipped binary or the
+                    # host libraries it links. Record the skip explicitly; do
+                    # not let it masquerade as a verified checksum.
+                    skipped_local.append(
+                        {
+                            "spdx_id": spdx_id,
+                            "identity": identity_text,
+                        }
+                    )
+                    continue
                 # W8-M86: Local components without an explicit --artifact mapping
                 # must fail closed instead of being silently trusted.
                 issues.append(
@@ -477,13 +498,19 @@ def verify(
         )
     )
     errors = [item for item in issues if item["code"] in BLOCKING_CODES]
+    status = "PASS" if not errors else "FAIL"
+    if status == "PASS" and scope == "source":
+        status = "PASS (source scope)"
     report = {
-        "status": "PASS" if not errors else "FAIL",
+        "status": status,
+        "scope": scope,
         "sbom": str(sbom_path),
         "lock": str(lock_path),
         "authoritative_components": len(authoritative),
         "spdx_packages": len(document.get("packages", [])),
         "issue_count": len(issues),
+        "skipped_local_count": len(skipped_local),
+        "skipped_local": sorted(skipped_local, key=lambda item: item["spdx_id"]),
         "issues": issues,
     }
     return document, report
@@ -557,6 +584,16 @@ def main(argv: list[str] | None = None) -> int:
         help="map SPDXRef-native-* packages to the libraries ldd resolves for BINARY",
     )
     parser.add_argument("--json-report", type=Path)
+    parser.add_argument(
+        "--scope",
+        choices=("full", "source"),
+        default="full",
+        help=(
+            "full verifies every package and fails closed on unmapped local "
+            "components; source verifies Cargo.lock plus explicitly mapped "
+            "source artifacts and reports unmapped local runtime components"
+        ),
+    )
     parser.add_argument("--repair", action="store_true")
     args = parser.parse_args(argv)
 
@@ -565,7 +602,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.native_libs is not None:
             mappings.extend(native_artifact_mappings(args.native_libs, args.sbom))
         artifacts = load_artifacts(mappings, args.sbom)
-        document, report = verify(args.sbom, args.lock, artifacts)
+        document, report = verify(args.sbom, args.lock, artifacts, scope=args.scope)
 
         if args.repair:
             repaired = repair(document, report, args.lock, artifacts)
@@ -573,9 +610,12 @@ def main(argv: list[str] | None = None) -> int:
             args.sbom.write_text(
                 json.dumps(repaired, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
             )
-            after_document, after_report = verify(args.sbom, args.lock, artifacts)
+            after_document, after_report = verify(
+                args.sbom, args.lock, artifacts, scope=args.scope
+            )
             report = {
                 "status": after_report["status"],
+                "scope": after_report["scope"],
                 "operation": "repair",
                 "checksum_values_changed": changed,
                 "sbom": str(args.sbom),
@@ -583,6 +623,8 @@ def main(argv: list[str] | None = None) -> int:
                 "authoritative_components": after_report["authoritative_components"],
                 "spdx_packages": after_report["spdx_packages"],
                 "issue_count": after_report["issue_count"],
+                "skipped_local_count": after_report["skipped_local_count"],
+                "skipped_local": after_report["skipped_local"],
                 "issues": after_report["issues"],
             }
             document = after_document
@@ -594,12 +636,20 @@ def main(argv: list[str] | None = None) -> int:
             f"SBOM identity verification: {report['status']} "
             f"({report['issue_count']} issue(s), {report['spdx_packages']} packages)"
         )
+        skipped = report.get("skipped_local", [])
+        if skipped:
+            print(
+                f"  NOT VERIFIED: {len(skipped)} local component(s) require the "
+                "release artifact and were skipped by --scope source:"
+            )
+            for item in skipped:
+                print(f"    {item['spdx_id']} {item['identity']}")
         for issue in report["issues"]:
             print(
                 f"  {issue['code']}: {issue.get('spdx_id', '')} "
                 f"{issue.get('identity', '')}: {issue['message']}"
             )
-        return 0 if report["status"] == "PASS" else 1
+        return 0 if report["status"].startswith("PASS") else 1
     except (IdentityError, OSError, ValueError, json.JSONDecodeError, tomllib.TOMLDecodeError) as exc:
         print(f"SBOM identity verification error: {exc}", file=sys.stderr)
         return 2

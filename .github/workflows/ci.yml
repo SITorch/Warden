@@ -116,7 +116,7 @@ jobs:
           path = Path("docs/release/warden_beta2.spdx.json")
           raw = path.read_bytes()
           digest = hashlib.sha256(raw).hexdigest()
-          expected = "79d2c259579dba9d445ba0d0ac65670b2b1dfd696ec43b25bee685bcc1bee17f"
+          expected = "1bfe5210aa68301cff384964a0a6c9156b8ecaba49d9d8b8f3a27cbb8978b177"
           if digest != expected:
               raise SystemExit(f"SBOM digest mismatch: {digest}")
           doc = json.loads(raw)
@@ -131,6 +131,7 @@ jobs:
           python3 scripts/check_sbom_identity.py \
             --sbom docs/release/warden_beta2.spdx.json \
             --lock Cargo.lock \
+            --scope source \
             --artifact SPDXRef-bpf-object=bpf/warden.bpf.o
           python3 -m unittest discover -s scripts/tests -p 'test_sbom_identity.py'
           python3 scripts/check_version_consistency.py

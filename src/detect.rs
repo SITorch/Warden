@@ -12449,7 +12449,7 @@ mod tests {
         let dest = root.join("renamed.bin");
         let mut ev = file_event(9999, FileOp::Rename, &dest.to_string_lossy(), 5_000_000_000);
         ev.file_inode = Some(InodeId {
-            dev: meta.dev(),
+            dev: crate::guard::to_kernel_dev(meta.dev()),
             ino: meta.ino(),
         });
         let findings = det.judge_and_drain(&ev);
