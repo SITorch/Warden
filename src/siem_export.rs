@@ -112,7 +112,10 @@ pub fn to_ocsf_finding(
             p_map.insert("file".to_string(), serde_json::json!({ "path": exe }));
         }
         if let Some(ref cmd) = finding.process.cmdline {
-            p_map.insert("cmd_line".to_string(), serde_json::json!(cmd));
+            p_map.insert(
+                "cmd_line".to_string(),
+                serde_json::json!(crate::safe_log::redact_secrets(cmd)),
+            );
         }
     }
 
@@ -130,7 +133,7 @@ pub fn to_ocsf_finding(
         "severity": finding.severity.as_str(),
         "status_id": 1,
         "status": "New",
-        "message": finding.summary,
+        "message": crate::safe_log::redact_secrets(&finding.summary),
         "metadata": {
             "version": "1.1.0",
             "product": {
@@ -155,8 +158,29 @@ pub fn to_ocsf_finding(
         "actor": {
             "process": proc_obj
         },
-        "unmapped": finding.detail,
+        "unmapped": redact_json_value(&finding.detail),
     })
+}
+
+/// W8-M41: Recursively scrub secrets from every string leaf inside `finding.detail`
+/// before exporting to SIEM JSONL files.
+fn redact_json_value(v: &serde_json::Value) -> serde_json::Value {
+    match v {
+        serde_json::Value::String(s) => {
+            serde_json::Value::String(crate::safe_log::redact_secrets(s))
+        }
+        serde_json::Value::Array(arr) => {
+            serde_json::Value::Array(arr.iter().map(redact_json_value).collect())
+        }
+        serde_json::Value::Object(map) => {
+            let mut out = serde_json::Map::with_capacity(map.len());
+            for (k, val) in map {
+                out.insert(k.clone(), redact_json_value(val));
+            }
+            serde_json::Value::Object(out)
+        }
+        other => other.clone(),
+    }
 }
 
 /// Escape CEF header fields (`|` and `\`) and strip CR/LF control bytes to
@@ -194,18 +218,19 @@ fn cef_escape_ext(s: &str) -> String {
 #[allow(dead_code)]
 pub fn to_cef_line(finding: &Finding, hostname: &str) -> String {
     let sig_id = cef_escape_header(finding.event_type.as_str());
-    let name = cef_escape_header(&finding.summary);
+    let redacted_summary = crate::safe_log::redact_secrets(&finding.summary);
+    let name = cef_escape_header(&redacted_summary);
     let sev = cef_severity(finding.severity);
     let host = cef_escape_ext(hostname);
     let comm = cef_escape_ext(&finding.process.comm);
     let exe = cef_escape_ext(finding.process.exe.as_deref().unwrap_or("unknown"));
-    let reason = cef_escape_ext(
-        finding
-            .detail
-            .get("reason")
-            .and_then(|v| v.as_str())
-            .unwrap_or("unknown"),
-    );
+    let raw_reason = finding
+        .detail
+        .get("reason")
+        .and_then(|v| v.as_str())
+        .unwrap_or("unknown");
+    let redacted_reason = crate::safe_log::redact_secrets(raw_reason);
+    let reason = cef_escape_ext(&redacted_reason);
 
     format!(
         "CEF:0|Warden|WardenEDR|{}|{}|{}|{}|dvchost={} sproc={} filePath={} spid={} suid={} reason={}",
@@ -304,36 +329,93 @@ pub fn render_prometheus_metrics(m: &FleetMetricsSnapshot) -> String {
     out
 }
 
+/// Default per-file SIEM rotation cap (64 MiB).
+pub const DEFAULT_SIEM_MAX_BYTES: u64 = 64 * 1024 * 1024;
+
 /// Production file-backed SIEM exporter writing OCSF v1.1 JSONL and/or CEF
-/// lines (symlink-safe `O_NOFOLLOW | O_APPEND | O_CREAT | O_CLOEXEC`, mode 0640)
-/// plus atomic Prometheus OpenMetrics textfile snapshots.
-#[derive(Debug, Clone)]
+/// lines through `secure_fs`-validated parents (`O_NOFOLLOW | O_APPEND | O_CREAT | O_CLOEXEC`,
+/// mode 0600), with `max_bytes` rotation, rate-limited I/O error telemetry, and
+/// atomic Prometheus OpenMetrics textfile snapshots.
+#[derive(Debug)]
 pub struct SiemFileExporter {
     pub enabled: bool,
     pub format: String,
     pub output_path: Option<String>,
     pub prometheus_path: Option<String>,
+    pub max_bytes: u64,
+    write_errors: std::sync::atomic::AtomicU64,
+}
+
+impl Clone for SiemFileExporter {
+    fn clone(&self) -> Self {
+        Self {
+            enabled: self.enabled,
+            format: self.format.clone(),
+            output_path: self.output_path.clone(),
+            prometheus_path: self.prometheus_path.clone(),
+            max_bytes: self.max_bytes,
+            write_errors: std::sync::atomic::AtomicU64::new(
+                self.write_errors.load(std::sync::atomic::Ordering::Relaxed),
+            ),
+        }
+    }
 }
 
 impl SiemFileExporter {
+    #[allow(dead_code)]
     pub fn new(
         enabled: bool,
         format: String,
         output_path: Option<String>,
         prometheus_path: Option<String>,
     ) -> Self {
+        Self::with_max_bytes(
+            enabled,
+            format,
+            output_path,
+            prometheus_path,
+            DEFAULT_SIEM_MAX_BYTES,
+        )
+    }
+
+    pub fn with_max_bytes(
+        enabled: bool,
+        format: String,
+        output_path: Option<String>,
+        prometheus_path: Option<String>,
+        max_bytes: u64,
+    ) -> Self {
         Self {
             enabled,
             format,
             output_path,
             prometheus_path,
+            max_bytes: max_bytes.max(4096),
+            write_errors: std::sync::atomic::AtomicU64::new(0),
+        }
+    }
+
+    /// Total SIEM/Prometheus write or validation errors observed so far (W8-M42).
+    #[allow(dead_code)]
+    pub fn write_error_count(&self) -> u64 {
+        self.write_errors.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn record_error(&self, ctx: &str, path: &str, detail: &str) {
+        let count = self
+            .write_errors
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            .saturating_add(1);
+        if count <= 5 || count == 10 || count == 100 || count.is_multiple_of(1000) {
+            log::warn!("siem_export: {ctx} failed for {path:?} (error #{count}): {detail}");
         }
     }
 
     /// Append a Finding in OCSF v1.1 JSONL and/or CEF format to `output_path`.
+    /// Validates parent via `secure_fs`, enforces `max_bytes` rotation, and
+    /// surfaces write/flush errors via rate-limited logging and `write_error_count()`.
     pub fn emit_finding(&self, finding: &Finding, hostname: &str) {
         use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
 
         if !self.enabled {
             return;
@@ -341,19 +423,67 @@ impl SiemFileExporter {
         let Some(ref path) = self.output_path else {
             return;
         };
-        let Ok(mut f) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .mode(0o640)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
-            .open(path)
-        else {
-            log::warn!("siem_export: unable to open SIEM output file {path:?}");
+        let p = std::path::Path::new(path);
+        // V9-L06: Hold the validated parent directory fd across open, rotation (`renameat`),
+        // and reopen so no path-rebind TOCTOU window exists in SiemFileExporter.
+        let dir = match crate::secure_fs::open_secure_parent(
+            p,
+            crate::secure_fs::TrustPolicy::config(),
+        ) {
+            Ok(d) => d,
+            Err(e) => {
+                self.record_error("parent_validation", path, &e.to_string());
+                return;
+            }
+        };
+        let Some(fname) = p.file_name().and_then(|n| n.to_str()) else {
+            self.record_error(
+                "parent_validation",
+                path,
+                "SIEM output path has no valid filename",
+            );
             return;
         };
-        if let Ok(meta) = f.metadata() {
-            if !meta.file_type().is_file() {
-                log::warn!("siem_export: refusing non-regular SIEM output file {path:?}");
+
+        let mut f = match crate::secure_fs::open_trusted_append_in(
+            &dir,
+            p,
+            crate::secure_fs::TrustPolicy::config(),
+        ) {
+            Ok(file) => file,
+            Err(e) => {
+                self.record_error("open", path, &e.to_string());
+                return;
+            }
+        };
+        match f.metadata() {
+            Ok(meta) => {
+                if !meta.file_type().is_file() {
+                    self.record_error("fstat", path, "refusing non-regular SIEM output file");
+                    return;
+                }
+                if meta.len() >= self.max_bytes {
+                    let rotated_name = format!("{fname}.1");
+                    drop(f);
+                    if let Err(e) = crate::secure_fs::rename_in_dir(&dir, fname, &rotated_name) {
+                        self.record_error("rotate", path, &e.to_string());
+                        return;
+                    }
+                    f = match crate::secure_fs::open_trusted_append_in(
+                        &dir,
+                        p,
+                        crate::secure_fs::TrustPolicy::config(),
+                    ) {
+                        Ok(file) => file,
+                        Err(e) => {
+                            self.record_error("reopen_after_rotate", path, &e.to_string());
+                            return;
+                        }
+                    };
+                }
+            }
+            Err(e) => {
+                self.record_error("fstat", path, &e.to_string());
                 return;
             }
         }
@@ -363,15 +493,28 @@ impl SiemFileExporter {
             .take(128)
             .collect();
         let fmt = self.format.to_ascii_lowercase();
+        let mut payload = String::new();
         if fmt == "ocsf" || fmt == "both" {
             let ocsf = to_ocsf_finding(finding, &safe_host, "production", None);
-            if let Ok(line) = serde_json::to_string(&ocsf) {
-                let _ = writeln!(f, "{line}");
+            match serde_json::to_string(&ocsf) {
+                Ok(line) => {
+                    payload.push_str(&line);
+                    payload.push('\n');
+                }
+                Err(e) => {
+                    self.record_error("serialize_ocsf", path, &e.to_string());
+                }
             }
         }
         if fmt == "cef" || fmt == "both" {
             let cef = to_cef_line(finding, &safe_host);
-            let _ = writeln!(f, "{cef}");
+            payload.push_str(&cef);
+            payload.push('\n');
+        }
+        if !payload.is_empty() {
+            if let Err(e) = f.write_all(payload.as_bytes()).and_then(|()| f.flush()) {
+                self.record_error("write_flush", path, &e.to_string());
+            }
         }
     }
 
@@ -386,26 +529,35 @@ impl SiemFileExporter {
         let Some(ref path) = self.prometheus_path else {
             return;
         };
+        let p = std::path::Path::new(path);
+        if let Err(e) =
+            crate::secure_fs::open_secure_parent(p, crate::secure_fs::TrustPolicy::config())
+        {
+            self.record_error("prometheus_parent_validation", path, &e.to_string());
+            return;
+        }
         static PROM_NONCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let body = render_prometheus_metrics(snap);
         let nonce = PROM_NONCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let tmp = format!("{path}.tmp.{}.{nonce}", std::process::id());
-        if let Ok(mut f) = std::fs::OpenOptions::new()
+        match std::fs::OpenOptions::new()
             .create_new(true)
             .write(true)
             .mode(0o644)
             .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
             .open(&tmp)
         {
-            if f.write_all(body.as_bytes())
-                .and_then(|()| f.sync_all())
-                .is_ok()
-            {
-                if std::fs::rename(&tmp, path).is_err() {
+            Ok(mut f) => {
+                if let Err(e) = f.write_all(body.as_bytes()).and_then(|()| f.sync_all()) {
                     let _ = std::fs::remove_file(&tmp);
+                    self.record_error("prometheus_write", path, &e.to_string());
+                } else if let Err(e) = std::fs::rename(&tmp, path) {
+                    let _ = std::fs::remove_file(&tmp);
+                    self.record_error("prometheus_rename", path, &e.to_string());
                 }
-            } else {
-                let _ = std::fs::remove_file(&tmp);
+            }
+            Err(e) => {
+                self.record_error("prometheus_open_tmp", path, &e.to_string());
             }
         }
     }

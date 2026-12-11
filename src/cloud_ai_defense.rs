@@ -56,6 +56,7 @@ pub fn analyze_cloud_ai_threat(
     // 1. Kubernetes & Cloud-Native credential / token / API server exploitation
     if !cmd_l.is_empty() {
         if cmd_l.contains("/var/run/secrets/kubernetes.io/serviceaccount")
+            || cmd_l.contains("/run/secrets/kubernetes.io/serviceaccount")
             || (cmd_l.contains("kubectl")
                 && cmd_l.contains("secret")
                 && (cmd_l.contains("get ") || cmd_l.contains("describe ")))
@@ -181,7 +182,15 @@ pub fn analyze_cloud_ai_file_access(
         return None;
     }
     let p_l = path.to_ascii_lowercase();
+    // W8-M66: Match Kubernetes ServiceAccount paths reachable within the 4-component
+    // BPF dentry depth (`kubernetes.io/serviceaccount/token`, `/kubernetes.io/serviceaccount/...`)
+    // in addition to the full `/var/run/secrets/kubernetes.io/serviceaccount` prefix.
     let is_k8s_secret = p_l.contains("/var/run/secrets/kubernetes.io/serviceaccount")
+        || p_l.contains("/run/secrets/kubernetes.io/serviceaccount")
+        || p_l.contains("/kubernetes.io/serviceaccount/")
+        || p_l.starts_with("kubernetes.io/serviceaccount/")
+        || p_l.ends_with("/kubernetes.io/serviceaccount")
+        || p_l == "kubernetes.io/serviceaccount"
         || p_l.ends_with("/.kube/config");
     let is_cloud_secret = p_l.ends_with("/.aws/credentials")
         || p_l.ends_with("/.docker/config.json")
@@ -255,8 +264,22 @@ pub fn analyze_cloud_imds_connect(
     } else {
         trimmed
     };
-    let ip_l = ip_part.to_ascii_lowercase();
-    let is_imds = ip_l == "169.254.169.254" || ip_l == "100.100.100.200" || ip_l == "fd00:ec2::254";
+    let bare_ip = ip_part.split('%').next().unwrap_or(ip_part);
+    let is_imds = match bare_ip.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(v4)) => {
+            v4 == std::net::Ipv4Addr::new(169, 254, 169, 254)
+                || v4 == std::net::Ipv4Addr::new(100, 100, 100, 200)
+        }
+        Ok(std::net::IpAddr::V6(v6)) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                v4 == std::net::Ipv4Addr::new(169, 254, 169, 254)
+                    || v4 == std::net::Ipv4Addr::new(100, 100, 100, 200)
+            } else {
+                v6 == std::net::Ipv6Addr::new(0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254)
+            }
+        }
+        Err(_) => false,
+    };
     if !is_imds {
         return None;
     }
@@ -340,7 +363,20 @@ impl ReconBurstTracker {
         if bit == 0 {
             return None;
         }
-        let anchor_pid = ancestors.last().map(|a| a.pid).unwrap_or(proc.ppid);
+        // W8-L12: `ProcessIdentityEngine::ancestry` and `LineageTracker::analyze`
+        // return `ancestors` ordered oldest -> immediate parent (and stop before PID 1).
+        // Anchor on the immediate parent PID (`proc.ppid` when > 1, otherwise the newest
+        // non-PID-1 ancestor hop) so multi-hop chains never collapse onto PID 1.
+        let anchor_pid = if proc.ppid > 1 {
+            proc.ppid
+        } else {
+            ancestors
+                .iter()
+                .rev()
+                .find(|a| a.pid > 1)
+                .map(|a| a.pid)
+                .unwrap_or(proc.ppid)
+        };
         let key = (proc.uid, anchor_pid);
 
         if !self.actors.contains_key(&key) && self.actors.len() >= MAX_RECON_ACTORS {
@@ -545,5 +581,21 @@ mod tests {
         );
         let s2 = analyze_cloud_ai_threat(&azure, &[]).expect("Azure IMDS token theft must trigger");
         assert_eq!(s2.id, "cloud_credential_or_iac_theft");
+    }
+
+    #[test]
+    fn sec_m11_ipv4_mapped_and_non_canonical_ipv6_imds_are_detected() {
+        let proc = ProcessInfo {
+            pid: 99,
+            ppid: 1,
+            uid: 1000,
+            comm: "python3".to_string(),
+            exe: Some("/usr/bin/python3".to_string()),
+            cmdline: None,
+            cgroup: None,
+            starttime: Some(1),
+        };
+        assert!(analyze_cloud_imds_connect("[::ffff:169.254.169.254]:80", &proc, &[]).is_some());
+        assert!(analyze_cloud_imds_connect("[fd00:0ec2::0254]:80", &proc, &[]).is_some());
     }
 }

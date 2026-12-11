@@ -32,6 +32,11 @@ const SECRET_KEYS: &[&str] = &[
     "root_token",
     "hmac_secret",
     "signing_secret",
+    "mac",
+    "access_token",
+    "refresh_token",
+    "auth_token",
+    "session_id",
 ];
 
 /// Markers whose *remainder of line* is never safe to print. This covers HTTP
@@ -53,6 +58,9 @@ const VALUE_MARKERS: &[&str] = &[
     "private_key:",
     "private-key:",
     "x-warden-signature:",
+    "cookie:",
+    "set-cookie:",
+    "basic ",
 ];
 
 /// Redact credential material from text that may reach a log or an assertion
@@ -61,7 +69,55 @@ const VALUE_MARKERS: &[&str] = &[
 /// This is deliberately over-inclusive. A whole line after an auth marker is
 /// dropped, and a document containing a PEM private-key header is replaced in
 /// its entirety. Missing a secret is worse than hiding a benign suffix.
-pub(crate) fn redact_secrets(text: &str) -> String {
+/// W8-M44: Strip URL userinfo (`user:pass@`), query strings (`?token=...`),
+/// and fragments (`#...`) from any URL before printing to stdout, journald,
+/// or error messages (`scheme://host[:port]/path`).
+pub fn redact_url_for_display(url: &str) -> String {
+    let trimmed = url.trim();
+    if let Some(scheme_pos) = trimmed.find("://") {
+        let scheme = &trimmed[..scheme_pos];
+        let rest = &trimmed[scheme_pos + 3..];
+        let no_frag = rest.split('#').next().unwrap_or(rest);
+        let no_query = no_frag.split('?').next().unwrap_or(no_frag);
+        let (authority, path) = match no_query.find('/') {
+            Some(i) => (&no_query[..i], &no_query[i..]),
+            None => (no_query, ""),
+        };
+        let host_port = match authority.rfind('@') {
+            Some(at) => &authority[at + 1..],
+            None => authority,
+        };
+        return format!("{scheme}://{host_port}{path}");
+    }
+    redact_secrets(trimmed)
+}
+
+/// Scrub `scheme://user:pass@host` userinfo credentials embedded inside free text.
+fn scrub_url_userinfo(body: &str) -> String {
+    let mut out = String::with_capacity(body.len());
+    let mut rest = body;
+    while let Some(pos) = rest.find("://") {
+        out.push_str(&rest[..pos + 3]);
+        rest = &rest[pos + 3..];
+        // Authority ends at first '/', '?', '#', whitespace, or quote
+        let auth_end = rest
+            .find(['/', '?', '#', ' ', '\t', '"', '\'', ')', '>', ','])
+            .unwrap_or(rest.len());
+        let auth = &rest[..auth_end];
+        if let Some(at) = auth.rfind('@') {
+            out.push_str(REDACTED);
+            out.push('@');
+            out.push_str(&auth[at + 1..]);
+        } else {
+            out.push_str(auth);
+        }
+        rest = &rest[auth_end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+pub fn redact_secrets(text: &str) -> String {
     let lower = text.to_ascii_lowercase();
     if lower.contains("-----begin") && lower.contains("private key") {
         return "[REDACTED: PRIVATE KEY MATERIAL]".to_string();
@@ -97,22 +153,50 @@ pub(crate) fn redact_secrets(text: &str) -> String {
 
 fn redact_line(line: &str) -> String {
     let newline = if line.ends_with('\n') { "\n" } else { "" };
-    let body = line.strip_suffix('\n').unwrap_or(line);
+    let raw_body = line.strip_suffix('\n').unwrap_or(line);
+    // W8-M45: First scrub embedded URL userinfo (`scheme://user:pass@host`).
+    let body_owned = scrub_url_userinfo(raw_body);
+    let body = body_owned.as_str();
     let lower = body.to_ascii_lowercase();
 
-    // 1. Credential assignment (`key = ...` or JSON/YAML `"key": ...` / `key: ...`).
+    // 1. Credential assignment (`key = ...`, JSON `"key": ...`, JSON-escaped `\"key\":...`,
+    //    query param `?mac=...`, or suffixed keys like `secret_key` / `api_key_v2`).
     let mut assignment: Option<(usize, char)> = None;
     for key in SECRET_KEYS {
         let mut search = 0usize;
         while let Some(rel) = lower[search..].find(key) {
             let p = search + rel;
-            let preceded_ok = p == 0 || {
-                let b = lower.as_bytes()[p - 1];
-                !(b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-            };
-            let after_key = &lower[p + key.len()..];
-            let trimmed = if after_key.starts_with('"') || after_key.starts_with('\'') {
-                after_key[1..].trim_start()
+            // WRD-30: Allow `_` or `-` immediately before a secret key suffix so
+            // prefixed keys (`cloud_api_key`, `bridge-token`, `db_password`) are redacted.
+            let preceded_ok = p == 0 || !lower.as_bytes()[p - 1].is_ascii_alphanumeric();
+            // W8-M45: Also allow suffixed identifier characters (`_v2`, `_key`, `-id`)
+            // after the matched key (except for short `"mac"` which must end cleanly
+            // to avoid false positives on `"machine"`/`"macro"`).
+            let mut key_end = p + key.len();
+            if *key != "mac" {
+                while key_end < lower.len() {
+                    let b = lower.as_bytes()[key_end];
+                    if b.is_ascii_alphanumeric() || b == b'_' || b == b'-' {
+                        key_end += 1;
+                    } else {
+                        break;
+                    }
+                }
+            } else if key_end < lower.len()
+                && (lower.as_bytes()[key_end].is_ascii_alphanumeric()
+                    || lower.as_bytes()[key_end] == b'_')
+            {
+                search = p + key.len();
+                continue;
+            }
+            let after_key = &lower[key_end..];
+            // Strip optional closing quote or JSON-escaped quote `\"`
+            let trimmed = if let Some(r) = after_key.strip_prefix("\\\"") {
+                r.trim_start()
+            } else if let Some(r) = after_key.strip_prefix('"') {
+                r.trim_start()
+            } else if let Some(r) = after_key.strip_prefix('\'') {
+                r.trim_start()
             } else {
                 after_key.trim_start()
             };
@@ -123,9 +207,8 @@ fn redact_line(line: &str) -> String {
             } else {
                 None
             };
-            if preceded_ok && sep.is_some() && assignment.is_none_or(|(old, _)| p + key.len() < old)
-            {
-                assignment = sep.map(|c| (p + key.len(), c));
+            if preceded_ok && sep.is_some() && assignment.is_none_or(|(old, _)| key_end < old) {
+                assignment = sep.map(|c| (key_end, c));
                 break;
             }
             search = p + key.len();
@@ -157,7 +240,7 @@ fn redact_line(line: &str) -> String {
         end = end.min(p + n);
     }
     if end == body.len() && assignment.is_none() && marker.is_none() {
-        return line.to_string();
+        return format!("{body}{newline}");
     }
 
     let mut out = String::with_capacity(body.len() + 16);

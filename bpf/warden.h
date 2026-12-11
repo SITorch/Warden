@@ -27,6 +27,10 @@
 #define WARDEN_SVC_SLOT  64                        /* bytes per path component */
 #define WARDEN_SVC_DEPTH (MAX_FILENAME / WARDEN_SVC_SLOT)  /* leaf + 3 ancestors */
 
+/* W8-H02: Synthetic flag stamped into e->aux by warden_on_move_mount(2) so
+ * userspace judge_mount never discards detached open_tree+move_mount under bind_only=true. */
+#define WARDEN_MOUNT_MOVE_MOUNT 0x80000000U
+
 /* What kind of host event this record describes. Numbered, never reordered:
  * new kinds only ever append, so an old userspace decoding a new record simply
  * rejects an unknown kind rather than misreading one. */
@@ -238,6 +242,7 @@ enum warden_signal_delivery {
 #define WARDEN_ACCESS_DENIED     0x100u
 #define WARDEN_ACCESS_OBSERVED   0x200u
 #define WARDEN_ACCESS_ALLOW_ROOT 0x400u
+#define WARDEN_ACCESS_WOULD_DENY 0x800u /* W8-M04: unauthorized deny intent even in shadow mode */
 
 /* Which persistence-write operation a WARDEN_SERVICE record describes. Carried
  * in `aux`, numbered append-only like every other Warden enum. Today we watch
@@ -246,7 +251,9 @@ enum warden_signal_delivery {
  * rc/preload file). Renaming a staged file into such a directory is a planned
  * second op; the slot is reserved so userspace never has to guess. */
 enum warden_service_op {
-	WARDEN_SERVICE_CREATE = 1, /* security_inode_create — a new file in a persistence dir */
+	WARDEN_SERVICE_CREATE  = 1, /* security_inode_create — a new file in a persistence dir */
+	WARDEN_SERVICE_LINK    = 2, /* W8-M05: security_inode_link — hardlink / O_TMPFILE materialization */
+	WARDEN_SERVICE_SYMLINK = 3, /* W8-M05: security_inode_symlink — symlink in a persistence dir */
 };
 
 /* Which destructive file operation a WARDEN_FILE record describes. Carried in
@@ -293,6 +300,7 @@ struct warden_guard_policy {
 /* warden_guard_policy.flags bits. */
 #define WARDEN_GUARD_ALLOW_ROOT  0x1u /* uid 0 is also allowed (for files the app runs as root must touch) */
 #define WARDEN_GUARD_REQUIRE_EXE 0x2u /* require task->mm->exe_file (dev, ino) to match authorized_exe_* (fail-closed) */
+#define WARDEN_GUARD_DIR_NO_RENAME 0x4u /* WARDEN-V6-03: ancestor dir inode — deny unauthorized rename/unlink only */
 
 /* ── the CONNECT/LISTEN `aux2` packing (append-only; the numbers are ABI) ────
  * The two network kinds used the whole of `aux2` for the address family, which
@@ -657,11 +665,25 @@ _Static_assert(sizeof(struct warden_lpm_rule) == 24,
  *   - First TLS ClientHello per socket cookie (SNI/ALPN/JA4),
  *   - First QUIC Initial header per socket cookie (DCID/version). */
 #define WARDEN_SOCK_CTX_MAX      32768
-#define WARDEN_WIRE_MAX_PAYLOAD  384
+/* V9-H02: 1024B payload cap preserves full 512B DNS and standard EDNS0 answers
+ * without truncating trailing A/AAAA records (32 x 32B verifier-unrolled chunks). */
+#define WARDEN_WIRE_MAX_PAYLOAD  1024
 #define WARDEN_WIRE_RING_BYTES   (512 * 1024)
+#define WARDEN_WIRE_FLAG_TRUNCATED 0x1u
 
 #define WARDEN_SOCK_TLS_SENT     0x1u
 #define WARDEN_SOCK_QUIC_SENT    0x2u
+#define WARDEN_SOCK_TLS_SPLIT    0x4u
+/* WARDEN-V6-09: 3-bit TLS ClientHello segment counter packed in sock_ctx.flags
+ * (bits 8..10) so 2-segment (>=6B), 3+ segment, and PQ-TLS ClientHellos are
+ * captured up to WARDEN_SOCK_TLS_MAX_SEGS segments for FlowReassembler. */
+#define WARDEN_SOCK_TLS_SEG_SHIFT 8u
+#define WARDEN_SOCK_TLS_SEG_MASK  0x7u
+#define WARDEN_SOCK_TLS_MAX_SEGS  4u
+/* WRD-04: Sentinel stored at port=0 in egress_policy when a port-specific DENY
+ * exists for (family, protocol, addr) so ext_overflow/fragmented packets fail closed
+ * without blocking non-denied ports on normal packets. */
+#define WARDEN_EGRESS_HINT_PORT_DENY 2u
 
 enum warden_wire_proto_hint {
 	WARDEN_WIRE_DNS_EGRESS   = 1,
@@ -702,15 +724,15 @@ struct warden_wire_meta {
 	__u16 dport;       /* network byte order */
 	__u8  peer_addr[WARDEN_ADDR_LEN];
 	__u16 payload_len;
-	__u16 _pad;
+	__u16 wire_len;    /* V9-H02: original L7 wire length clamped to 65535 */
 	__u32 flags;
 	__u8  payload[WARDEN_WIRE_MAX_PAYLOAD];
 };
 
 _Static_assert(sizeof(struct warden_sock_ctx) == 32,
 	       "warden_sock_ctx ABI must remain 32 bytes");
-_Static_assert(sizeof(struct warden_wire_meta) == 448,
-	       "warden_wire_meta ABI must remain 448 bytes");
+_Static_assert(sizeof(struct warden_wire_meta) == 1088,
+	       "warden_wire_meta ABI must remain 1088 bytes");
 
 /* ── the per-cgroup network volume counters (N-05, stage 16b) ───────────────
  *
@@ -804,7 +826,7 @@ struct warden_net_volume {
  * grow kernel memory without limit, and so the reader has a number to quote
  * when it says "the totals you are reading may be incomplete". Sized generously
  * against the deployment host, which measured a few hundred cgroups. */
-#define WARDEN_NET_VOLUME_MAX 512
+#define WARDEN_NET_VOLUME_MAX 4096
 
 /* Health slots for the volume map, in a PERCPU_ARRAY so the data path never
  * takes a lock to report its own health. Same lesson as W2K-14: a counter with
@@ -835,6 +857,54 @@ enum warden_net_volume_stat {
 
 
 /* ── set*id LSM attempt/result payload (64 bytes, matches events.rs CredAttempt) ─ */
+/* W8-M02: Verified before/after credential snapshot packed into WARDEN_CRED_STATE
+ * `filename[]`, matching Rust `CredSnapshot::from_bytes` byte-for-byte (192 bytes). */
+#define WARDEN_CRED_SNAPSHOT_VERSION 1u
+#define WARDEN_CRED_CHANGE_UID        0x001u
+#define WARDEN_CRED_CHANGE_GID        0x002u
+#define WARDEN_CRED_CHANGE_EUID       0x004u
+#define WARDEN_CRED_CHANGE_SUID       0x008u
+#define WARDEN_CRED_CHANGE_FSUID      0x010u
+#define WARDEN_CRED_CHANGE_EGID       0x020u
+#define WARDEN_CRED_CHANGE_SGID       0x040u
+#define WARDEN_CRED_CHANGE_FSGID      0x080u
+#define WARDEN_CRED_CHANGE_CAPS       0x100u
+#define WARDEN_CRED_CHANGE_SECUREBITS 0x200u
+#define WARDEN_CRED_CHANGE_NS         0x400u
+#define WARDEN_CRED_CHANGE_NSUPP      0x800u
+
+struct warden_cred_snapshot {
+	__u32 version;
+	__u32 change_mask;
+	__u32 old_uid;
+	__u32 old_euid;
+	__u32 old_suid;
+	__u32 old_fsuid;
+	__u32 new_uid;
+	__u32 new_euid;
+	__u32 new_suid;
+	__u32 new_fsuid;
+	__u32 old_gid;
+	__u32 old_egid;
+	__u32 old_sgid;
+	__u32 old_fsgid;
+	__u32 new_gid;
+	__u32 new_egid;
+	__u32 new_sgid;
+	__u32 new_fsgid;
+	__u64 old_caps[5];
+	__u64 new_caps[5];
+	__u32 old_securebits;
+	__u32 new_securebits;
+	__u32 old_nsupp;
+	__u32 new_nsupp;
+	__u64 user_ns_inum;
+	__u64 parent_user_ns_inum;
+	__u32 thread_id;
+	__u32 _pad;
+};
+_Static_assert(sizeof(struct warden_cred_snapshot) == 192, "warden_cred_snapshot ABI must be 192 bytes");
+
 #define WARDEN_CRED_ATTEMPT_ENTRY     1u
 #define WARDEN_CRED_ATTEMPT_RESULT    2u
 #define WARDEN_CRED_ATTEMPT_SETUID    1u

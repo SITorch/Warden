@@ -128,7 +128,21 @@ impl Responder {
     /// Decide and act on one finding. `protected` is the current protected set,
     /// so we never kill a process we're supposed to be guarding (an attacker
     /// spoofing a protected comm can't turn us into their weapon).
+    #[allow(dead_code)]
     pub fn act(&self, f: &Finding, protected: &Protected) -> Action {
+        self.act_with_protect(f, protected, None)
+    }
+
+    /// DEFECT-05: Same as [`act`], plus an optional live on-demand check against
+    /// the current `[protect]` config so a freshly spawned protected worker
+    /// (created within the 10-second `PROTECT_REFRESH` window) is never killed
+    /// because it has not yet entered the cached `Protected` snapshot.
+    pub fn act_with_protect(
+        &self,
+        f: &Finding,
+        protected: &Protected,
+        protect_cfg: Option<&crate::config::Protect>,
+    ) -> Action {
         // Gate 1+2 already folded into wants_kill by the detector; gate on mode.
         if self.mode != Mode::Enforce || !f.wants_kill {
             return Action::Observed;
@@ -189,6 +203,21 @@ impl Responder {
             );
             close_pidfd(pidfd);
             return Action::Refused;
+        }
+
+        // DEFECT-05: If the cached `Protected` snapshot missed a freshly spawned
+        // protected worker within the PROTECT_REFRESH window, verify live /proc/<pid>
+        // against `[protect]` before delivering SIGKILL.
+        if let Some(cfg) = protect_cfg {
+            if crate::procscan::is_pid_protected_live(cfg, pid) {
+                log::warn!(
+                    "refusing to kill pid {} ({}): protected (live on-demand check)",
+                    pid,
+                    f.process.comm
+                );
+                close_pidfd(pidfd);
+                return Action::Refused;
+            }
         }
 
         // Nothing to signal, and said accurately: the earlier shape reached this

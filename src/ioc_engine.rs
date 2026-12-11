@@ -43,6 +43,10 @@ pub struct FeedLoadReport {
     pub sha256: String,
     pub loaded: usize,
     pub skipped_expired: usize,
+    /// W8-M75: Count of malformed feed lines or invalid indicator values skipped.
+    pub skipped_malformed: usize,
+    /// W8-M75: Count of valid indicators dropped because table capacity was reached.
+    pub skipped_capacity: usize,
 }
 
 /// Structured match returned when live telemetry hits a tracked IoC.
@@ -100,19 +104,29 @@ impl IocEngine {
     /// Add an IPv4 or IPv6 CIDR block (e.g., `"198.51.100.0/24"` or `"2001:db8::/32"`).
     #[allow(dead_code)]
     pub fn add_cidr(&mut self, cidr: &str, meta: IocMeta) -> bool {
+        // V9-L06: Validate CIDR syntax and prefix bounds completely BEFORE checking
+        // capacity so malformed entries never conflate with capacity limits.
+        let cidr = cidr.trim();
         let Some((ip_str, prefix_str)) = cidr.split_once('/') else {
             return false;
         };
+        if prefix_str.contains('/') {
+            return false;
+        }
         let Ok(prefix) = prefix_str.parse::<u32>() else {
             return false;
         };
-        match ip_str.parse::<IpAddr>() {
-            Ok(IpAddr::V4(v4)) if prefix <= 32 && self.cidrs_v4.len() < MAX_CIDRS => {
-                let mask = if prefix == 0 {
-                    0
-                } else {
-                    u32::MAX << (32 - prefix)
-                };
+        let Ok(ip) = ip_str.parse::<IpAddr>() else {
+            return false;
+        };
+        match ip {
+            // WRD-27: Reject `/0` CIDRs (`0.0.0.0/0`) so a malformed or poisoned
+            // feed can never match every IPv4 destination and trigger alert/quarantine DoS.
+            IpAddr::V4(v4) => {
+                if !(1..=32).contains(&prefix) || self.cidrs_v4.len() >= MAX_CIDRS {
+                    return false;
+                }
+                let mask = u32::MAX << (32 - prefix);
                 let net = u32::from(v4) & mask;
                 self.cidrs_v4.push(CidrV4 {
                     network: net,
@@ -122,12 +136,36 @@ impl IocEngine {
                 });
                 true
             }
-            Ok(IpAddr::V6(v6)) if prefix <= 128 && self.cidrs_v6.len() < MAX_CIDRS => {
-                let mask = if prefix == 0 {
-                    0
-                } else {
-                    u128::MAX << (128 - prefix)
-                };
+            // WRD-27: Reject `/0` CIDRs (`::/0`) so a malformed or poisoned
+            // feed can never match every IPv6 destination.
+            IpAddr::V6(v6) => {
+                if !(1..=128).contains(&prefix) {
+                    return false;
+                }
+                // WARDEN-V6-27: Canonicalize IPv4-mapped IPv6 CIDRs (`::ffff:a.b.c.d/N`
+                // with N >= 96) into `cidrs_v4` so `match_ip()` (which canonicalizes
+                // mapped IPv6 addresses to `IpAddr::V4`) actually matches them.
+                if let Some(v4) = v6.to_ipv4_mapped() {
+                    if prefix >= 96 {
+                        let v4_prefix = prefix - 96;
+                        if !(1..=32).contains(&v4_prefix) || self.cidrs_v4.len() >= MAX_CIDRS {
+                            return false;
+                        }
+                        let mask = u32::MAX << (32 - v4_prefix);
+                        let net = u32::from(v4) & mask;
+                        self.cidrs_v4.push(CidrV4 {
+                            network: net,
+                            mask,
+                            label: cidr.to_string(),
+                            meta,
+                        });
+                        return true;
+                    }
+                }
+                if self.cidrs_v6.len() >= MAX_CIDRS {
+                    return false;
+                }
+                let mask = u128::MAX << (128 - prefix);
                 let net = u128::from(v6) & mask;
                 self.cidrs_v6.push(CidrV6 {
                     network: net,
@@ -137,7 +175,6 @@ impl IocEngine {
                 });
                 true
             }
-            _ => false,
         }
     }
 
@@ -171,11 +208,18 @@ impl IocEngine {
         }
     }
 
-    /// Load newline-delimited IoC feed lines in `type,indicator,actor,mitre`
-    /// format (ignoring `#` comments and blank lines). Returns count loaded.
-    #[allow(dead_code)]
-    pub fn load_feed_lines(&mut self, feed_name: &str, text: &str) -> usize {
+    /// W8-M75: Load newline-delimited IoC feed lines with expiration filtering at
+    /// `now_epoch` and exact `(loaded, skipped_malformed, skipped_capacity, skipped_expired)` accounting.
+    pub fn load_feed_lines_at(
+        &mut self,
+        feed_name: &str,
+        text: &str,
+        now_epoch: u64,
+    ) -> FeedLoadReport {
         let mut loaded = 0usize;
+        let mut skipped_expired = 0usize;
+        let mut skipped_malformed = 0usize;
+        let mut skipped_capacity = 0usize;
         for raw in text.lines() {
             let line = raw.trim();
             if line.is_empty() || line.starts_with('#') {
@@ -183,6 +227,7 @@ impl IocEngine {
             }
             let parts: Vec<&str> = line.split(',').map(str::trim).collect();
             if parts.len() < 2 {
+                skipped_malformed += 1;
                 continue;
             }
             let kind = parts[0].to_ascii_lowercase();
@@ -193,6 +238,12 @@ impl IocEngine {
                 .get(4)
                 .and_then(|s| s.trim().parse::<u64>().ok())
                 .filter(|&ts| ts > 0);
+            if let Some(exp) = expires_at_epoch {
+                if now_epoch > 0 && exp <= now_epoch {
+                    skipped_expired += 1;
+                    continue;
+                }
+            }
             let meta = IocMeta {
                 feed: feed_name.to_string(),
                 threat_actor: actor.to_string(),
@@ -200,35 +251,86 @@ impl IocEngine {
                 severity: Severity::Critical,
                 source_path: None,
                 feed_sha256: None,
-                loaded_at_epoch: 0,
+                loaded_at_epoch: now_epoch,
                 expires_at_epoch,
             };
             match kind.as_str() {
-                "ip" => {
-                    if let Ok(ip) = val.parse::<IpAddr>() {
-                        self.add_ip(ip, meta);
+                "ip" => match val.parse::<IpAddr>() {
+                    Ok(ip) => {
+                        let canon = canonical_ip(ip);
+                        if self.ips.contains_key(&canon) || self.ips.len() < MAX_EXACT_IOCS {
+                            self.ips.insert(canon, meta);
+                            loaded += 1;
+                        } else {
+                            skipped_capacity += 1;
+                        }
+                    }
+                    Err(_) => skipped_malformed += 1,
+                },
+                "cidr" => {
+                    if self.add_cidr(val, meta) {
                         loaded += 1;
+                    } else if self.cidrs_v4.len() >= MAX_CIDRS || self.cidrs_v6.len() >= MAX_CIDRS {
+                        skipped_capacity += 1;
+                    } else {
+                        skipped_malformed += 1;
                     }
                 }
-                "cidr" if self.add_cidr(val, meta.clone()) => {
-                    loaded += 1;
-                }
                 "domain" => {
-                    self.add_domain(val, meta);
-                    loaded += 1;
+                    let clean = val.trim().trim_end_matches('.').to_ascii_lowercase();
+                    if clean.is_empty() {
+                        skipped_malformed += 1;
+                    } else if self.domains.contains_key(&clean)
+                        || self.domains.len() < MAX_EXACT_IOCS
+                    {
+                        self.domains.insert(clean, meta);
+                        loaded += 1;
+                    } else {
+                        skipped_capacity += 1;
+                    }
                 }
                 "ja4" => {
-                    self.add_ja4(val, meta);
-                    loaded += 1;
+                    let clean = val.trim().to_ascii_lowercase();
+                    if clean.is_empty() {
+                        skipped_malformed += 1;
+                    } else if self.ja4s.contains_key(&clean) || self.ja4s.len() < MAX_EXACT_IOCS {
+                        self.ja4s.insert(clean, meta);
+                        loaded += 1;
+                    } else {
+                        skipped_capacity += 1;
+                    }
                 }
                 "sha256" => {
-                    self.add_sha256(val, meta);
-                    loaded += 1;
+                    let clean = val.trim().to_ascii_lowercase();
+                    if clean.len() != 64 || !clean.bytes().all(|b| b.is_ascii_hexdigit()) {
+                        skipped_malformed += 1;
+                    } else if self.sha256s.contains_key(&clean)
+                        || self.sha256s.len() < MAX_EXACT_IOCS
+                    {
+                        self.sha256s.insert(clean, meta);
+                        loaded += 1;
+                    } else {
+                        skipped_capacity += 1;
+                    }
                 }
-                _ => {}
+                _ => skipped_malformed += 1,
             }
         }
-        loaded
+        FeedLoadReport {
+            path: feed_name.to_string(),
+            sha256: String::new(),
+            loaded,
+            skipped_expired,
+            skipped_malformed,
+            skipped_capacity,
+        }
+    }
+
+    /// Load newline-delimited IoC feed lines in `type,indicator,actor,mitre`
+    /// format (ignoring `#` comments and blank lines). Returns count loaded.
+    #[allow(dead_code)]
+    pub fn load_feed_lines(&mut self, feed_name: &str, text: &str) -> usize {
+        self.load_feed_lines_at(feed_name, text, 0).loaded
     }
 
     /// Match an IP string against exact IP and CIDR IoC tables (handles `%zone` and `::ffff:`).
@@ -349,12 +451,10 @@ impl IocEngine {
         now_epoch: u64,
     ) -> Result<FeedLoadReport, String> {
         use std::io::Read;
-        use std::os::unix::fs::OpenOptionsExt;
 
-        let f = std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
-            .open(path)
+        // W8-M77: Open through `secure_fs` (O_NOFOLLOW | O_NONBLOCK + parent dir
+        // + owner/mode/hardlink checks) to prevent FIFO hangs and symlink/untrusted-file reads.
+        let f = crate::secure_fs::open_trusted_read(path, crate::secure_fs::TrustPolicy::config())
             .map_err(|e| format!("open {}: {e}", path.display()))?;
         let meta = f
             .metadata()
@@ -380,6 +480,8 @@ impl IocEngine {
 
         let mut loaded = 0usize;
         let mut skipped_expired = 0usize;
+        let mut skipped_malformed = 0usize;
+        let mut skipped_capacity = 0usize;
         for line in text.lines() {
             let trimmed = line.trim();
             if trimmed.is_empty() || trimmed.starts_with('#') {
@@ -387,6 +489,7 @@ impl IocEngine {
             }
             let parts: Vec<&str> = trimmed.split(',').map(str::trim).collect();
             if parts.len() < 2 {
+                skipped_malformed += 1;
                 continue;
             }
             let kind = parts[0].to_ascii_lowercase();
@@ -414,28 +517,65 @@ impl IocEngine {
                 expires_at_epoch: expires,
             };
             match kind.as_str() {
-                "ip" => {
-                    if let Ok(ip) = val.parse::<IpAddr>() {
-                        self.add_ip(ip, imeta);
+                "ip" => match val.parse::<IpAddr>() {
+                    Ok(ip) => {
+                        let canon = canonical_ip(ip);
+                        if self.ips.contains_key(&canon) || self.ips.len() < MAX_EXACT_IOCS {
+                            self.ips.insert(canon, imeta);
+                            loaded += 1;
+                        } else {
+                            skipped_capacity += 1;
+                        }
+                    }
+                    Err(_) => skipped_malformed += 1,
+                },
+                "cidr" => {
+                    if self.add_cidr(val, imeta) {
                         loaded += 1;
+                    } else if self.cidrs_v4.len() >= MAX_CIDRS || self.cidrs_v6.len() >= MAX_CIDRS {
+                        skipped_capacity += 1;
+                    } else {
+                        skipped_malformed += 1;
                     }
                 }
-                "cidr" if self.add_cidr(val, imeta.clone()) => {
-                    loaded += 1;
-                }
                 "domain" => {
-                    self.add_domain(val, imeta);
-                    loaded += 1;
+                    let clean = val.trim().trim_end_matches('.').to_ascii_lowercase();
+                    if clean.is_empty() {
+                        skipped_malformed += 1;
+                    } else if self.domains.contains_key(&clean)
+                        || self.domains.len() < MAX_EXACT_IOCS
+                    {
+                        self.domains.insert(clean, imeta);
+                        loaded += 1;
+                    } else {
+                        skipped_capacity += 1;
+                    }
                 }
                 "ja4" => {
-                    self.add_ja4(val, imeta);
-                    loaded += 1;
+                    let clean = val.trim().to_ascii_lowercase();
+                    if clean.is_empty() {
+                        skipped_malformed += 1;
+                    } else if self.ja4s.contains_key(&clean) || self.ja4s.len() < MAX_EXACT_IOCS {
+                        self.ja4s.insert(clean, imeta);
+                        loaded += 1;
+                    } else {
+                        skipped_capacity += 1;
+                    }
                 }
                 "sha256" => {
-                    self.add_sha256(val, imeta);
-                    loaded += 1;
+                    let clean = val.trim().to_ascii_lowercase();
+                    if clean.len() != 64 || !clean.bytes().all(|b| b.is_ascii_hexdigit()) {
+                        skipped_malformed += 1;
+                    } else if self.sha256s.contains_key(&clean)
+                        || self.sha256s.len() < MAX_EXACT_IOCS
+                    {
+                        self.sha256s.insert(clean, imeta);
+                        loaded += 1;
+                    } else {
+                        skipped_capacity += 1;
+                    }
                 }
-                _ => {}
+                _ => skipped_malformed += 1,
             }
         }
         Ok(FeedLoadReport {
@@ -443,6 +583,8 @@ impl IocEngine {
             sha256: digest,
             loaded,
             skipped_expired,
+            skipped_malformed,
+            skipped_capacity,
         })
     }
 
@@ -516,8 +658,11 @@ impl IocEngine {
             for item in arr {
                 if let Some(s) = item.as_str() {
                     if let Ok(ip) = s.trim().parse::<IpAddr>() {
-                        self.add_ip(ip, default_meta("T1071"));
-                        loaded += 1;
+                        let canon = canonical_ip(ip);
+                        if self.ips.contains_key(&canon) || self.ips.len() < MAX_EXACT_IOCS {
+                            self.ips.insert(canon, default_meta("T1071"));
+                            loaded += 1;
+                        }
                     }
                 }
             }
@@ -534,24 +679,42 @@ impl IocEngine {
         if let Some(arr) = json_val.get("domains").and_then(|v| v.as_array()) {
             for item in arr {
                 if let Some(s) = item.as_str() {
-                    self.add_domain(s, default_meta("T1071.001"));
-                    loaded += 1;
+                    let clean = s.trim().trim_end_matches('.').to_ascii_lowercase();
+                    if !clean.is_empty()
+                        && (self.domains.contains_key(&clean)
+                            || self.domains.len() < MAX_EXACT_IOCS)
+                    {
+                        self.domains.insert(clean, default_meta("T1071.001"));
+                        loaded += 1;
+                    }
                 }
             }
         }
         if let Some(arr) = json_val.get("ja4s").and_then(|v| v.as_array()) {
             for item in arr {
                 if let Some(s) = item.as_str() {
-                    self.add_ja4(s, default_meta("T1071.001"));
-                    loaded += 1;
+                    let clean = s.trim().to_ascii_lowercase();
+                    if !clean.is_empty()
+                        && (self.ja4s.contains_key(&clean) || self.ja4s.len() < MAX_EXACT_IOCS)
+                    {
+                        self.ja4s.insert(clean, default_meta("T1071.001"));
+                        loaded += 1;
+                    }
                 }
             }
         }
         if let Some(arr) = json_val.get("sha256s").and_then(|v| v.as_array()) {
             for item in arr {
                 if let Some(s) = item.as_str() {
-                    self.add_sha256(s, default_meta("T1204.002"));
-                    loaded += 1;
+                    let clean = s.trim().to_ascii_lowercase();
+                    if clean.len() == 64
+                        && clean.bytes().all(|b| b.is_ascii_hexdigit())
+                        && (self.sha256s.contains_key(&clean)
+                            || self.sha256s.len() < MAX_EXACT_IOCS)
+                    {
+                        self.sha256s.insert(clean, default_meta("T1204.002"));
+                        loaded += 1;
+                    }
                 }
             }
         }

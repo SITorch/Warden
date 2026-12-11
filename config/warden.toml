@@ -661,8 +661,7 @@ bind_only = true             # only judge BIND mounts (MS_BIND) — the escape s
 watch_sources = ["/dev", "/proc", "/sys", "/etc", "/root",
                  "/var/run/docker.sock", "/run/docker.sock", "/var/run/containerd"]
 ignore_source_prefixes = ["/oldroot", "/newroot", "/proc/self/fd",
-                          "/run/systemd/namespace-", "/run/systemd/unit-root",
-                          "/run/user", "/tmp/newroot", "/tmp/.private"]
+                          "/run/systemd/namespace-", "/run/systemd/unit-root"]
 allow_pseudo_device_binds = ["/dev/null", "/dev/zero", "/dev/full",
                              "/dev/random", "/dev/urandom", "/dev/tty",
                              "/dev/pts", "/dev/ptmx", "/dev/shm",
@@ -692,7 +691,6 @@ allow_actor_exes = [
     "/usr/lib/snapd/snap-confine", "/usr/libexec/snapd/snap-confine",
     "/usr/lib/systemd/systemd", "/usr/lib/systemd/systemd-executor",
     "/usr/bin/dockerd", "/usr/bin/containerd", "/usr/bin/runc",
-    "/usr/bin/socat1",
 ]
 # suppress_exempt_sources: never-benign bind sources that fire EVEN from an
 # allow_actor_exes actor — raw disks, kernel memory, device-mapper, and the

@@ -118,7 +118,11 @@ test-cli: agent
 	bash scripts/tests/test_install_wizard.sh $(abspath $(BIN))
 
 test: bpf
-	$(CARGO) test --locked
+# `secure_fs` correctly refuses group-writable parent directories (WRD-24), and
+# many tests create their fixtures under `TMPDIR`. Pin the umask so `make test`
+# does not inherit a desktop `umask 002` and fail fixtures that are 0775 by
+# accident. Direct `cargo test` runs should set `umask 022` for the same reason.
+	umask 022 && $(CARGO) test --locked
 
 # Privileged integration test. The BPF-LSM runtime case is #[ignore]d so a
 # default `cargo test` can never count an unexecuted kernel qualification as
@@ -147,16 +151,22 @@ install:
 		echo "      sudo make install"; \
 		exit 1; \
 	}
-	install -d $(SBINDIR) $(CONFDIR) $(DOCDIR)
+	@getent group warden >/dev/null 2>&1 || groupadd --system warden
+	@id -u warden >/dev/null 2>&1 || useradd --system --gid warden --home-dir /var/lib/warden --no-create-home --shell /usr/sbin/nologin warden
+	install -d $(SBINDIR) $(DOCDIR)
+	install -d -m 0750 -o root -g warden $(CONFDIR)
 	install -m 0755 $(BIN) $(SBINDIR)/warden
 	@if [ -f $(CONFDIR)/warden.toml ]; then \
 		echo "keeping existing $(CONFDIR)/warden.toml (new sample at $(CONFDIR)/warden.toml.sample)"; \
-		install -m 0640 config/warden.toml $(CONFDIR)/warden.toml.sample; \
+		install -m 0640 -o root -g warden config/warden.toml $(CONFDIR)/warden.toml.sample; \
 	else \
-		install -m 0640 config/warden.toml $(CONFDIR)/warden.toml; \
+		install -m 0640 -o root -g warden config/warden.toml $(CONFDIR)/warden.toml; \
 	fi
 	install -m 0644 systemd/warden.service $(UNITDIR)/warden.service
 	install -m 0644 systemd/warden-deadman@.service $(UNITDIR)/warden-deadman@.service
+	@if [ -d /usr/lib/sysusers.d ] && [ -r systemd/warden.sysusers ]; then \
+		install -m 0644 systemd/warden.sysusers /usr/lib/sysusers.d/warden.conf; \
+	fi
 	install -m 0644 README.md $(DOCDIR)/README.md
 	@# These two files are compiled into tests/network_coverage_matrix.rs; the
 	@# standalone archive must ship them or its structural contract will not build.

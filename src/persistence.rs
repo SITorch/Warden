@@ -337,10 +337,33 @@ fn normalize_path(path: &str) -> String {
             out.push(ch);
         }
     }
-    while out.contains("//") {
-        out = out.replace("//", "/");
+    // WARDEN-V6-28: Lexically resolve `.` and `..` components so dot-segment
+    // execve paths (e.g. `/etc/cron.d/./evil` or `/etc/foo/../cron.d/evil`)
+    // cannot evade ExecutionObserved escalation.
+    let abs = out.starts_with('/');
+    let mut parts: Vec<&str> = Vec::new();
+    for seg in out.split('/') {
+        match seg {
+            "" | "." => continue,
+            ".." => {
+                if !parts.is_empty() && *parts.last().unwrap_or(&"") != ".." {
+                    parts.pop();
+                } else if !abs {
+                    parts.push("..");
+                }
+            }
+            other => parts.push(other),
+        }
     }
-    out
+    if abs {
+        if parts.is_empty() {
+            "/".to_string()
+        } else {
+            format!("/{}", parts.join("/"))
+        }
+    } else {
+        parts.join("/")
+    }
 }
 
 /// The four-cell path ladder is truncated for deeply nested paths. We cannot
@@ -614,12 +637,22 @@ fn low_sensitivity_package_path(path: &str) -> bool {
     p.starts_with("/usr/lib/systemd/system/")
         || p.starts_with("/usr/share/")
         || p.starts_with("/lib/systemd/system/")
-        || p.contains("/lib/systemd/system/")
 }
 
-/// Known package-manager executables, matched by executable path basename.
+/// Known package-manager executables, restricted to canonical system binary
+/// directories (`/usr/bin/`, `/bin/`, `/usr/sbin/`, `/sbin/`) so a binary in
+/// `/tmp/dpkg` cannot downgrade persistence severity.
 pub(crate) fn is_package_manager(exe: &str) -> bool {
-    let name = basename(&normalize_path(exe)).to_ascii_lowercase();
+    let norm = normalize_path(exe);
+    let lower_norm = lower(&norm);
+    let in_trusted_bin = lower_norm.starts_with("/usr/bin/")
+        || lower_norm.starts_with("/bin/")
+        || lower_norm.starts_with("/usr/sbin/")
+        || lower_norm.starts_with("/sbin/");
+    if !in_trusted_bin {
+        return false;
+    }
+    let name = basename(&norm).to_ascii_lowercase();
     matches!(
         name.as_str(),
         "dpkg"
@@ -812,11 +845,11 @@ impl PersistenceTracker {
         // the same measured kernel anchor. Any unknown anchor or a second
         // anchor for the same pid makes the actor claim explicitly unresolved.
         let attribution_confidence = if !snapshot.actors.is_empty()
-            && snapshot
-                .actors
-                .iter()
-                .all(|a| a.starttime == snapshot.actors[0].starttime && a.starttime.is_some())
-        {
+            && snapshot.actors.iter().all(|a| {
+                a.pid == snapshot.actors[0].pid
+                    && a.starttime == snapshot.actors[0].starttime
+                    && a.starttime.is_some()
+            }) {
             "measured"
         } else {
             "unresolved"
@@ -899,7 +932,25 @@ impl PersistenceTracker {
                 reported_stages: Vec::new(),
                 truncated_path_ladder: looks_truncated(&path),
             });
+        // WRD-28: If a previously Disabled/unlinked persistence artifact is
+        // re-created at the same path, reset its lifecycle stage so it is not
+        // blinded for the remainder of the 24-hour TTL.
+        if entry.stage == LifecycleStage::Disabled {
+            entry.stage = LifecycleStage::Created;
+            entry.reported_stages.clear();
+            entry.activation_deadline_ns = None;
+            entry.execution_deadline_ns = None;
+        }
         Self::record_evidence(entry, obs, "created", now);
+        // W8-M58: Initialize activation & execution correlation windows uniformly
+        // for all persistence mechanisms (including `registered_on_create: true`)
+        // so ActivationObserved / ExecutionObserved are reachable across all 14 mechanisms.
+        if entry.activation_deadline_ns.is_none() {
+            entry.activation_deadline_ns = Some(now.saturating_add(ACTIVATION_WINDOW_NS));
+        }
+        if entry.execution_deadline_ns.is_none() {
+            entry.execution_deadline_ns = Some(now.saturating_add(EXECUTION_WINDOW_NS));
+        }
         if class.registered_on_create && entry.stage < LifecycleStage::Registered {
             entry.stage = LifecycleStage::Registered;
         }
@@ -945,36 +996,57 @@ impl PersistenceTracker {
 
     fn observe_file(&mut self, obs: &Observation<'_>) {
         let clean = normalize_path(obs.path);
-        let leaf = lower(basename(&clean));
-        let candidates: Vec<String> = self
-            .artifacts
-            .iter()
-            .filter(|(_, a)| lower(basename(&a.path)) == leaf)
-            .map(|(k, _)| k.clone())
-            .collect();
-        // Ambiguous leaf ⇒ no claim. The file sensor carries only a leaf, so a
-        // name shared by several tracked artifacts cannot be attributed.
+        let is_full_path = clean.starts_with('/');
+        let candidates: Vec<String> = if is_full_path {
+            // W8-M57: When a full canonical path is available, require exact path equality.
+            let clean_l = lower(&clean);
+            self.artifacts
+                .iter()
+                .filter(|(_, a)| lower(&a.path) == clean_l)
+                .map(|(k, _)| k.clone())
+                .collect()
+        } else {
+            let leaf = lower(basename(&clean));
+            self.artifacts
+                .iter()
+                .filter(|(_, a)| lower(basename(&a.path)) == leaf)
+                .map(|(k, _)| k.clone())
+                .collect()
+        };
         if candidates.len() != 1 {
             return;
         }
         let key = candidates[0].clone();
+        // W8-M57: A decoy leaf-only unlink (e.g. `rm /tmp/foo.service`) MUST NEVER
+        // transition a real tracked persistence artifact to `Disabled` for 24 hours.
+        // Only record leaf-only evidence without mutating lifecycle state to Disabled.
+        if !is_full_path && obs.operation == "unlink" {
+            let now = self.clock_ns;
+            if let Some(state) = self.artifacts.get_mut(&key) {
+                Self::record_evidence(state, obs, "leaf_only_unlink_unverified", now);
+            }
+            return;
+        }
         let stage = if obs.operation == "unlink" {
             LifecycleStage::Disabled
         } else {
             LifecycleStage::Modified
         };
-        // A leaf-only observation cannot prove full-path identity. Report it
-        // only when the artifact already reached a meaningful stage.
+        let detail = if is_full_path {
+            "full_path"
+        } else {
+            "leaf_only"
+        };
         let already_interesting = self
             .artifacts
             .get(&key)
             .is_some_and(|a| a.stage >= LifecycleStage::Registered);
         if already_interesting {
-            self.advance(&key, stage, obs, "medium", "leaf_only");
+            self.advance(&key, stage, obs, "medium", detail);
         } else {
             let now = self.clock_ns;
             if let Some(state) = self.artifacts.get_mut(&key) {
-                Self::record_evidence(state, obs, "leaf_only", now);
+                Self::record_evidence(state, obs, detail, now);
             }
         }
     }
@@ -1020,13 +1092,37 @@ impl PersistenceTracker {
             }
         }
 
-        if let Some(_daemon) = activation_daemon(&target).or_else(|| activation_daemon(&actor)) {
+        if let Some(daemon) = activation_daemon(&target).or_else(|| activation_daemon(&actor)) {
+            let daemon_matches = |m: Mechanism| -> bool {
+                match daemon {
+                    "systemd manager start" => matches!(
+                        m,
+                        Mechanism::SystemdUnit
+                            | Mechanism::SystemdGenerator
+                            | Mechanism::InitScript
+                            | Mechanism::RcLocal
+                            | Mechanism::Autostart
+                            | Mechanism::LoaderConfig
+                    ),
+                    "cron daemon wake" | "anacron run" => matches!(m, Mechanism::Cron),
+                    "sshd restart" => matches!(
+                        m,
+                        Mechanism::Sshd | Mechanism::AuthorizedKeys | Mechanism::Pam
+                    ),
+                    "login service" => matches!(
+                        m,
+                        Mechanism::Pam | Mechanism::ShellProfile | Mechanism::Sudoers
+                    ),
+                    _ => true,
+                }
+            };
             let targets: Vec<String> = self
                 .artifacts
                 .iter()
                 .filter(|(_, a)| {
                     a.stage >= LifecycleStage::Registered
                         && a.activation_deadline_ns.is_some_and(|d| d >= now)
+                        && daemon_matches(a.class.mechanism)
                 })
                 .map(|(k, _)| k.clone())
                 .collect();
@@ -1489,7 +1585,8 @@ mod tests {
         first.actor_starttime = Some(100);
         // Unlink is a LATER lifecycle stage than Registered, so it emits a new
         // event whose actor set spans both anchors.
-        let mut recycled = file_op("recycle", "unlink", 2_000);
+        // W8-M57: Full-path unlink transitions to Disabled; leaf-only unlinks never disarm tracked artifacts.
+        let mut recycled = file_op("/etc/cron.d/recycle", "unlink", 2_000);
         recycled.actor_pid = 4242;
         recycled.actor_starttime = Some(200);
         t.observe(&first);
@@ -1500,5 +1597,21 @@ mod tests {
             anchors.iter().any(Option::is_none),
             "a chain spanning a recycled pid must stay unresolved: {anchors:?}"
         );
+    }
+
+    #[test]
+    fn sec_m11_spoofed_package_manager_and_unanchored_systemd_path_are_rejected() {
+        assert!(!package_write_is_low_risk(
+            "/tmp/dpkg",
+            "/usr/lib/systemd/system/foo.service"
+        ));
+        assert!(!package_write_is_low_risk(
+            "/usr/bin/dpkg",
+            "/tmp/lib/systemd/system/evil.service"
+        ));
+        assert!(package_write_is_low_risk(
+            "/usr/bin/dpkg",
+            "/usr/lib/systemd/system/foo.service"
+        ));
     }
 }

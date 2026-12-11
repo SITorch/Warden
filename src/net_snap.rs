@@ -33,6 +33,26 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::io::Read;
+
+/// W8-M24: Hard bounds for `/proc/net/*` reads and per-process FD walks so a
+/// huge socket table or FD-flooded process cannot stall the snapshot path.
+pub const MAX_PROC_NET_BYTES: usize = 4 * 1024 * 1024;
+pub const MAX_PROC_NET_LINES: usize = 16_384;
+pub const MAX_FDS_PER_PROC_SNAP: usize = 4096;
+
+/// Bounded read of a `/proc/net/*` pseudo-file. Returns `(content, truncated)`.
+pub fn read_bounded_proc_net(path: &str) -> std::io::Result<(String, bool)> {
+    let file = fs::File::open(path)?;
+    let mut buf = Vec::new();
+    file.take(MAX_PROC_NET_BYTES as u64 + 1)
+        .read_to_end(&mut buf)?;
+    let truncated = buf.len() > MAX_PROC_NET_BYTES;
+    if truncated {
+        buf.truncate(MAX_PROC_NET_BYTES);
+    }
+    Ok((String::from_utf8_lossy(&buf).into_owned(), truncated))
+}
 use std::net::IpAddr;
 use std::time::Instant;
 
@@ -198,6 +218,7 @@ pub enum Reject {
     BadState,
     BadUid,
     BadInode,
+    Truncated,
 }
 
 impl Reject {
@@ -210,6 +231,7 @@ impl Reject {
             Reject::BadState => "state is not hex",
             Reject::BadUid => "uid is not a number",
             Reject::BadInode => "inode is not a number",
+            Reject::Truncated => "table truncated at bound",
         }
     }
 }
@@ -287,9 +309,12 @@ impl Snapshot {
     pub fn take() -> Self {
         let mut out = Snapshot::default();
         for table in Table::ALL {
-            match fs::read_to_string(table.path()) {
-                Ok(text) => {
-                    let (sockets, rejected) = parse_table(&text, table);
+            match read_bounded_proc_net(table.path()) {
+                Ok((text, truncated)) => {
+                    let (sockets, mut rejected) = parse_table(&text, table);
+                    if truncated {
+                        rejected.push(Reject::Truncated);
+                    }
                     let n = sockets.len();
                     out.sockets.extend(sockets);
                     out.reads.push(TableRead::read(table, n, rejected));
@@ -337,7 +362,11 @@ pub fn parse_table(text: &str, table: Table) -> (Vec<Socket>, Vec<Reject>) {
     if !cfg!(target_endian = "little") {
         return (sockets, rejected);
     }
-    for line in text.lines() {
+    for (idx, line) in text.lines().enumerate() {
+        if idx >= MAX_PROC_NET_LINES {
+            rejected.push(Reject::Truncated);
+            break;
+        }
         let line = line.trim_start();
         if line.is_empty() {
             continue;
@@ -554,7 +583,11 @@ impl Walk {
                 walk.denied_pids += 1;
                 continue;
             };
-            for fd in dir.flatten() {
+            for (fds_scanned, fd) in dir.flatten().enumerate() {
+                if fds_scanned >= MAX_FDS_PER_PROC_SNAP {
+                    walk.budget_hit = true;
+                    break;
+                }
                 let Ok(link) = fs::read_link(fd.path()) else {
                     continue;
                 };
@@ -1094,6 +1127,27 @@ impl Reconciler {
         }
     }
 
+    /// W8-M24: Merge sightings captured on the eBPF event loop into a background
+    /// worker's `Reconciler` instance before running `tick()`.
+    pub fn merge_sightings(&mut self, sightings: Sightings) {
+        for l in sightings.listens {
+            if self.listens.len() < 8192 {
+                self.listens.insert(l);
+            }
+        }
+        for d in sightings.dests {
+            if self.dests.len() < 8192 {
+                self.dests.insert(d);
+            }
+        }
+    }
+
+    /// W8-M24: Advance the schedule timer on the main loop when a snapshot job
+    /// has been dispatched to the background worker thread.
+    pub fn mark_dispatched(&mut self, now: Instant) {
+        self.last = Some(now);
+    }
+
     /// What changed in policy since the loop last said so.
     pub fn sync_policy(&mut self, policy: &NetworkSnapshot) -> Option<String> {
         let next = Applied {
@@ -1399,7 +1453,9 @@ mod tests {
         let (sockets, rejected) = parse_table(&body, Table::Tcp6);
         assert!(rejected.is_empty(), "unexpected rejects: {rejected:?}");
         assert_eq!(sockets[0].local, "[::1]:22");
-        assert_eq!(sockets[1].local, "[::ffff:127.0.0.1]:8080");
+        // W8-M17: IPv4-mapped IPv6 addresses canonicalize to IPv4 so snapshot and
+        // sensor endpoint strings match uniformly across dual-stack sockets.
+        assert_eq!(sockets[1].local, "127.0.0.1:8080");
         assert_eq!(sockets[2].local, "[::]:53");
         // The bracketed form is what `dest_of` writes for v6, so the snapshot's
         // strings and the sensor's strings are the same strings.

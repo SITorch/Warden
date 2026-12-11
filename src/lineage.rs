@@ -214,13 +214,23 @@ fn is_database_server(comm: &str) -> bool {
     )
 }
 
+fn exe_basename(exe: Option<&str>) -> Option<&str> {
+    exe.and_then(|p| p.rsplit('/').next())
+        .filter(|s| !s.is_empty())
+}
+
 fn classify_lineage(ancestors: &[AncestorHop], child: &ProcessInfo) -> Option<LineageAlert> {
-    if ancestors.is_empty() || !is_shell_or_offensive_lolbin(&child.comm) {
+    // WRD-28: Check both comm and exe basename so prctl(PR_SET_NAME) cannot bypass lineage detection.
+    let child_exe_name = exe_basename(child.exe.as_deref());
+    let child_is_lolbin = is_shell_or_offensive_lolbin(&child.comm)
+        || child_exe_name.is_some_and(is_shell_or_offensive_lolbin);
+    if ancestors.is_empty() || !child_is_lolbin {
         return None;
     }
     for (idx, hop) in ancestors.iter().enumerate() {
         let depth = ancestors.len() - idx;
-        if is_web_or_app_server(&hop.comm) {
+        let hop_exe_name = exe_basename(hop.exe.as_deref());
+        if is_web_or_app_server(&hop.comm) || hop_exe_name.is_some_and(is_web_or_app_server) {
             return Some(LineageAlert {
                 pattern: "web_server_to_shell_or_lolbin",
                 mitre_technique: "T1190",
@@ -229,7 +239,7 @@ fn classify_lineage(ancestors: &[AncestorHop], child: &ProcessInfo) -> Option<Li
                 summary: "web/application server lineage spawned an interactive shell or network/scripting LOLBin",
             });
         }
-        if is_database_server(&hop.comm) {
+        if is_database_server(&hop.comm) || hop_exe_name.is_some_and(is_database_server) {
             return Some(LineageAlert {
                 pattern: "database_to_shell_or_lolbin",
                 mitre_technique: "T1059",

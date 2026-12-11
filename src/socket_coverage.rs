@@ -23,17 +23,23 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde::Serialize;
 
 use crate::detect::{Finding, FindingType, ProcessInfo, Severity};
 use crate::events::parse_starttime;
 
-const MAX_NETNS_SCANNED: usize = 64;
-const MAX_PROCS_SCANNED: usize = 2048;
-const MAX_FDS_PER_PROC: usize = 256;
-const MAX_TABLE_LINES: usize = 4096;
+const MAX_NETNS_SCANNED: usize = 128;
+const MAX_PROCS_SCANNED: usize = 8192;
+const MAX_FDS_PER_PROC: usize = 4096;
+const MAX_TABLE_LINES: usize = 16384;
+const MAX_NETNS_REP_CANDIDATES: usize = 4;
 const MAX_REPORTED_KEYS: usize = 4096;
+
+/// W8-M25: Rotating PID cursor so hosts with >MAX_PROCS_SCANNED processes sweep
+/// all PIDs across consecutive ticks rather than starving low-PID daemons.
+static PID_SCAN_CURSOR: AtomicUsize = AtomicUsize::new(0);
 
 // ============================================================================
 // 1. NAMESPACE & PROCESS IDENTITY TUPLE
@@ -65,9 +71,11 @@ pub fn parse_socket_fd_link(target: &str) -> Option<u64> {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SocketHolder {
     pub pid: u32,
-    pub ppid: u32,
+    /// W8-M25: `Option<u32>` so missing/unreadable `/proc/<pid>/status` never fabricates `ppid=0`.
+    pub ppid: Option<u32>,
     pub starttime: Option<u64>,
-    pub uid: u32,
+    /// W8-M25: `Option<u32>` so missing/unreadable `/proc/<pid>/status` never fabricates `uid=0` (root).
+    pub uid: Option<u32>,
     pub comm: String,
     pub exe: Option<String>,
     pub cgroup: Option<String>,
@@ -319,7 +327,8 @@ pub fn classify_socket_fd_sharing(
         }
 
         let first = &holders[0];
-        let cross_uid = holders.iter().any(|h| h.uid != first.uid);
+        let known_uids: BTreeSet<u32> = holders.iter().filter_map(|h| h.uid).collect();
+        let cross_uid = known_uids.len() > 1;
         let cross_pidns = holders.iter().any(|h| {
             h.namespaces.pidns_ino.is_some() && h.namespaces.pidns_ino != first.namespaces.pidns_ino
         });
@@ -328,11 +337,20 @@ pub fn classify_socket_fd_sharing(
         });
 
         // Check if every holder belongs to one connected parent/child lineage (or shares same ppid).
+        // WRD-29 & W8-M25: Require ALL holders to have known ppid and belong to a single
+        // connected lineage tree (at most one root whose ppid is outside `pids`) or share
+        // the exact same non-init parent, so missing status never fabricates ppid=0.
         let pids: BTreeSet<u32> = holders.iter().map(|h| h.pid).collect();
-        let ppids: BTreeSet<u32> = holders.iter().map(|h| h.ppid).collect();
-        let all_same_parent = ppids.len() == 1 && first.ppid > 1;
-        let has_parent_child_edge = holders.iter().any(|h| pids.contains(&h.ppid));
-        let same_lineage = all_same_parent || has_parent_child_edge;
+        let all_ppids_known = holders.iter().all(|h| h.ppid.is_some());
+        let ppids: BTreeSet<u32> = holders.iter().filter_map(|h| h.ppid).collect();
+        let all_same_parent =
+            all_ppids_known && ppids.len() == 1 && first.ppid.is_some_and(|p| p > 1);
+        let root_count = holders
+            .iter()
+            .filter(|h| h.ppid.is_none_or(|pp| !pids.contains(&pp)))
+            .count();
+        let all_connected_tree = all_ppids_known && holders.len() >= 2 && root_count <= 1;
+        let same_lineage = all_same_parent || all_connected_tree;
 
         let sharing_class = if cross_uid || cross_pidns || cross_netns || !same_lineage {
             SocketSharingClass::CrossLineageOrNamespaceTransfer
@@ -361,6 +379,9 @@ pub struct SocketCoverageSnapshot {
     pub netns_scanned: usize,
     pub sockets: Vec<LinuxSocketRecord>,
     pub attributions: BTreeMap<u64, SocketFdAttribution>,
+    /// W8-M25: Explicit coverage-truncation telemetry when any proc/FD/netns/table cap is hit.
+    pub coverage_truncated: bool,
+    pub truncated_reasons: Vec<String>,
 }
 
 /// Stateful monitor comparing live multi-namespace socket tables & FD-sharing
@@ -444,9 +465,25 @@ impl SocketCoverageMonitor {
                         ),
                     )),
                     SocketFamily::Unix if sock.is_abstract_unix && sock.is_listening => {
-                        let benign_abstract = sock.descriptor.starts_with("@/tmp/.X11-unix/")
+                        // W8-M25: Gate abstract UNIX exemptions on verified privileged/system
+                        // owner UID (0 or system UID < 1000) rather than path prefix alone,
+                        // preventing unprivileged local users from hiding behind `@/run/systemd/`.
+                        let owner_uid = primary_holder.and_then(|h| h.uid);
+                        let is_system_owner = match owner_uid {
+                            Some(0) => true,
+                            Some(u)
+                                if u < 1000
+                                    && (sock.descriptor.starts_with("@/org/freedesktop/")
+                                        || sock.descriptor.starts_with("@/tmp/.X11-unix/")) =>
+                            {
+                                true
+                            }
+                            _ => false,
+                        };
+                        let benign_prefix = sock.descriptor.starts_with("@/tmp/.X11-unix/")
                             || sock.descriptor.starts_with("@/org/freedesktop/")
                             || sock.descriptor.starts_with("@/run/systemd/");
+                        let benign_abstract = benign_prefix && is_system_owner;
                         if !benign_abstract {
                             Some((
                                 Severity::Medium,
@@ -529,7 +566,7 @@ impl SocketCoverageMonitor {
                 .iter()
                 .map(|h| {
                     format!(
-                        "{}(pid={},uid={},netns={:?})",
+                        "{}(pid={},uid={:?},netns={:?})",
                         h.comm, h.pid, h.uid, h.namespaces.netns_ino
                     )
                 })
@@ -563,6 +600,29 @@ impl SocketCoverageMonitor {
             });
         }
 
+        // W8-M25: Surface explicit telemetry when socket coverage caps were hit.
+        if current.coverage_truncated && self.admit_dedup("socket_coverage:truncated") {
+            findings.push(Finding {
+                source_ts_ns: ts_ns,
+                event_type: FindingType::NetworkIntel,
+                severity: Severity::Low,
+                summary: format!(
+                    "socket coverage scan truncated ({})",
+                    current.truncated_reasons.join("; ")
+                ),
+                detail: serde_json::json!({
+                    "reason": "socket_coverage_truncated",
+                    "coverage_truncated": true,
+                    "truncated_reasons": current.truncated_reasons,
+                    "netns_scanned": current.netns_scanned,
+                    "engine": "socket_coverage_monitor",
+                }),
+                process: holder_to_process_info(None, 0),
+                target_pid: None,
+                wants_kill: false,
+            });
+        }
+
         findings
     }
 
@@ -586,8 +646,8 @@ fn holder_to_process_info(holder: Option<&SocketHolder>, fallback_uid: u32) -> P
     match holder {
         Some(h) => ProcessInfo {
             pid: h.pid,
-            ppid: h.ppid,
-            uid: h.uid,
+            ppid: h.ppid.unwrap_or(0),
+            uid: h.uid.unwrap_or(fallback_uid),
             comm: h.comm.clone(),
             exe: h.exe.clone(),
             cmdline: None,
@@ -620,17 +680,17 @@ fn read_ns_tuple(pid: u32) -> NamespaceTuple {
     }
 }
 
-fn parse_status_uid_ppid(status: &str) -> (u32, u32) {
-    let mut uid = 0u32;
-    let mut ppid = 0u32;
+pub fn parse_status_uid_ppid(status: &str) -> (Option<u32>, Option<u32>) {
+    let mut uid = None;
+    let mut ppid = None;
     for line in status.lines() {
         if let Some(rest) = line.strip_prefix("Uid:") {
             if let Some(v) = rest.split_whitespace().next().and_then(|s| s.parse().ok()) {
-                uid = v;
+                uid = Some(v);
             }
         } else if let Some(rest) = line.strip_prefix("PPid:") {
             if let Some(v) = rest.split_whitespace().next().and_then(|s| s.parse().ok()) {
-                ppid = v;
+                ppid = Some(v);
             }
         }
     }
@@ -641,25 +701,48 @@ fn parse_status_uid_ppid(status: &str) -> (u32, u32) {
 /// snapshot from `/proc`. Never fails hard on missing/unreadable entries.
 pub fn collect_live_socket_coverage() -> SocketCoverageSnapshot {
     let mut snap = SocketCoverageSnapshot::default();
-    let mut netns_rep_pid: BTreeMap<u64, u32> = BTreeMap::new();
+    // W8-M25: Keep up to MAX_NETNS_REP_CANDIDATES live PIDs per netns so if the
+    // newest ephemeral PID exits (ENOENT), we transparently retry another PID in that netns.
+    let mut netns_rep_pids: BTreeMap<u64, Vec<u32>> = BTreeMap::new();
     let mut inode_holders: BTreeMap<u64, Vec<SocketHolder>> = BTreeMap::new();
 
     let Ok(proc_dir) = std::fs::read_dir("/proc") else {
         return snap;
     };
 
-    for entry in proc_dir.take(MAX_PROCS_SCANNED) {
-        let Ok(ent) = entry else {
-            continue;
-        };
-        let Some(pid) = ent.file_name().to_str().and_then(|s| s.parse::<u32>().ok()) else {
-            continue;
-        };
-
+    // WRD-29 & W8-M25: Sort numeric PIDs deterministically (newest first), and when
+    // total processes exceed MAX_PROCS_SCANNED, advance a rotating cursor across ticks
+    // and mark `coverage_truncated = true`.
+    let mut pids_to_scan: Vec<u32> = proc_dir
+        .filter_map(|e| e.ok())
+        .filter_map(|e| e.file_name().to_str().and_then(|s| s.parse::<u32>().ok()))
+        .collect();
+    pids_to_scan.sort_unstable_by(|a, b| b.cmp(a));
+    if pids_to_scan.len() > MAX_PROCS_SCANNED {
+        snap.coverage_truncated = true;
+        snap.truncated_reasons.push(format!(
+            "procs_capped:{}/{}",
+            MAX_PROCS_SCANNED,
+            pids_to_scan.len()
+        ));
+        let start =
+            PID_SCAN_CURSOR.fetch_add(MAX_PROCS_SCANNED, Ordering::Relaxed) % pids_to_scan.len();
+        pids_to_scan.rotate_left(start);
+        pids_to_scan.truncate(MAX_PROCS_SCANNED);
+    }
+    let mut fd_cap_hits = 0usize;
+    let mut netns_capped = false;
+    for pid in pids_to_scan {
         let ns = read_ns_tuple(pid);
         if let Some(netns) = ns.netns_ino {
-            if netns_rep_pid.len() < MAX_NETNS_SCANNED {
-                netns_rep_pid.entry(netns).or_insert(pid);
+            if let Some(cands) = netns_rep_pids.get_mut(&netns) {
+                if cands.len() < MAX_NETNS_REP_CANDIDATES {
+                    cands.push(pid);
+                }
+            } else if netns_rep_pids.len() < MAX_NETNS_SCANNED {
+                netns_rep_pids.insert(netns, vec![pid]);
+            } else {
+                netns_capped = true;
             }
         }
 
@@ -668,7 +751,11 @@ pub fn collect_live_socket_coverage() -> SocketCoverageSnapshot {
             continue;
         };
         let mut sock_counts: HashMap<u64, u32> = HashMap::new();
-        for fd_ent in fds.take(MAX_FDS_PER_PROC) {
+        for (fds_seen, fd_ent) in fds.enumerate() {
+            if fds_seen >= MAX_FDS_PER_PROC {
+                fd_cap_hits += 1;
+                break;
+            }
             let Ok(fe) = fd_ent else {
                 continue;
             };
@@ -712,31 +799,63 @@ pub fn collect_live_socket_coverage() -> SocketCoverageSnapshot {
         }
     }
 
-    // Scan each distinct network namespace once via its representative PID.
-    snap.netns_scanned = netns_rep_pid.len();
-    for (netns_ino, rep_pid) in netns_rep_pid {
-        let base = format!("/proc/{rep_pid}/net");
+    if fd_cap_hits > 0 {
+        snap.coverage_truncated = true;
+        snap.truncated_reasons.push(format!(
+            "fds_capped:{fd_cap_hits}_procs_at_{MAX_FDS_PER_PROC}"
+        ));
+    }
+    if netns_capped {
+        snap.coverage_truncated = true;
+        snap.truncated_reasons
+            .push(format!("netns_capped_at_{MAX_NETNS_SCANNED}"));
+    }
+
+    // W8-M25: Scan each distinct network namespace via candidate PIDs with ENOENT fallback.
+    snap.netns_scanned = netns_rep_pids.len();
+    let mut table_truncated = false;
+    for (netns_ino, cand_pids) in netns_rep_pids {
         let read_net = |file: &str| -> Option<String> {
-            let p = Path::new(&base).join(file);
-            std::fs::read_to_string(p).ok()
+            for &rep_pid in &cand_pids {
+                let p = Path::new(&format!("/proc/{rep_pid}/net")).join(file);
+                if let Ok(txt) = std::fs::read_to_string(p) {
+                    return Some(txt);
+                }
+            }
+            None
+        };
+        let mut check_trunc = |txt: &str| {
+            if txt.lines().skip(1).nth(MAX_TABLE_LINES).is_some() {
+                table_truncated = true;
+            }
         };
         if let Some(txt) = read_net("raw") {
+            check_trunc(&txt);
             snap.sockets
                 .extend(parse_proc_net_raw(&txt, SocketFamily::Raw4, netns_ino));
         }
         if let Some(txt) = read_net("raw6") {
+            check_trunc(&txt);
             snap.sockets
                 .extend(parse_proc_net_raw(&txt, SocketFamily::Raw6, netns_ino));
         }
         if let Some(txt) = read_net("packet") {
+            check_trunc(&txt);
             snap.sockets.extend(parse_proc_net_packet(&txt, netns_ino));
         }
         if let Some(txt) = read_net("unix") {
+            check_trunc(&txt);
             snap.sockets.extend(parse_proc_net_unix(&txt, netns_ino));
         }
         if let Some(txt) = read_net("netlink") {
+            check_trunc(&txt);
             snap.sockets.extend(parse_proc_net_netlink(&txt, netns_ino));
         }
+    }
+    if table_truncated {
+        snap.coverage_truncated = true;
+        snap.truncated_reasons
+            .push(format!("table_lines_capped_at_{MAX_TABLE_LINES}"));
     }
 
     for attr in classify_socket_fd_sharing(&inode_holders) {
@@ -760,9 +879,9 @@ mod tests {
     ) -> SocketHolder {
         SocketHolder {
             pid,
-            ppid,
+            ppid: Some(ppid),
             starttime: Some(1000 + pid as u64),
-            uid,
+            uid: Some(uid),
             comm: comm.to_string(),
             exe: Some(format!("/usr/bin/{comm}")),
             cgroup: Some("0::/system.slice/app.service".to_string()),

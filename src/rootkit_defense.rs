@@ -148,10 +148,27 @@ fn analyze_module_load(finding: &Finding) -> Option<KernelThreatSignal> {
         });
     }
 
-    let comm_l = finding.process.comm.to_ascii_lowercase();
+    // H-18: Never exempt a tainted kernel module load by `comm` alone — any
+    // process can spoof `comm` via `prctl(PR_SET_NAME, "modprobe")`. Require a
+    // canonical system kmod executable path.
+    let exe_l = finding
+        .process
+        .exe
+        .as_deref()
+        .unwrap_or("")
+        .to_ascii_lowercase();
     let standard_loader = matches!(
-        comm_l.as_str(),
-        "modprobe" | "insmod" | "systemd-udevd" | "systemd-modules" | "kmod"
+        exe_l.as_str(),
+        "/usr/bin/kmod"
+            | "/bin/kmod"
+            | "/usr/sbin/modprobe"
+            | "/sbin/modprobe"
+            | "/usr/sbin/insmod"
+            | "/sbin/insmod"
+            | "/usr/lib/systemd/systemd-udevd"
+            | "/lib/systemd/systemd-udevd"
+            | "/usr/lib/systemd/systemd-modules-load"
+            | "/lib/systemd/systemd-modules-load"
     );
     if tainted && !standard_loader {
         return Some(KernelThreatSignal {
@@ -167,11 +184,14 @@ fn analyze_module_load(finding: &Finding) -> Option<KernelThreatSignal> {
 }
 
 fn analyze_mount_escape(finding: &Finding) -> Option<KernelThreatSignal> {
+    // W8-M64: Extract non-empty string from `resolved_source` BEFORE falling back to `source`
+    // so JSON `"resolved_source": null` does not short-circuit the fallback to `source`.
     let source = finding
         .detail
         .get("resolved_source")
-        .or_else(|| finding.detail.get("source"))
         .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .or_else(|| finding.detail.get("source").and_then(|v| v.as_str()))
         .unwrap_or("")
         .to_ascii_lowercase();
 
@@ -274,7 +294,57 @@ fn analyze_privilege_change(finding: &Finding) -> Option<KernelThreatSignal> {
         .get("reason")
         .and_then(|v| v.as_str())
         .unwrap_or("");
+    // W8-M65: Parse the actual `judge_cred_state` JSON schema (`uid_after.euid == 0 &&
+    // uid_before.euid != 0`, non-empty `sensitive_capabilities_gained` / `gained_capabilities`
+    // objects or arrays) in addition to legacy flat fields.
+    let cred_state_json_escalated = if reason == "credential_state_committed" {
+        let uid_after_euid = finding
+            .detail
+            .get("uid_after")
+            .and_then(|u| u.get("euid"))
+            .and_then(|v| v.as_u64());
+        let uid_before_euid = finding
+            .detail
+            .get("uid_before")
+            .and_then(|u| u.get("euid"))
+            .and_then(|v| v.as_u64());
+        let became_root_nested =
+            uid_after_euid == Some(0) && uid_before_euid.is_some_and(|b| b != 0);
+
+        let val_non_empty = |v: &serde_json::Value| -> bool {
+            match v {
+                serde_json::Value::String(s) => !s.trim().is_empty(),
+                serde_json::Value::Array(a) => !a.is_empty(),
+                serde_json::Value::Object(m) => m.values().any(|inner| match inner {
+                    serde_json::Value::String(s) => !s.trim().is_empty(),
+                    serde_json::Value::Array(a) => !a.is_empty(),
+                    _ => false,
+                }),
+                _ => false,
+            }
+        };
+        let sensitive_caps_non_empty = finding
+            .detail
+            .get("sensitive_capabilities_gained")
+            .is_some_and(val_non_empty);
+        let gained_caps_non_empty =
+            finding
+                .detail
+                .get("gained_capabilities")
+                .is_some_and(|gc| match gc {
+                    serde_json::Value::Object(m) => ["effective", "permitted", "ambient"]
+                        .iter()
+                        .any(|k| m.get(*k).is_some_and(val_non_empty)),
+                    other => val_non_empty(other),
+                });
+
+        became_root_nested || sensitive_caps_non_empty || gained_caps_non_empty
+    } else {
+        false
+    };
+
     let escalated = matches!(reason, "uid_zero" | "uid_to_root" | "capability_gain")
+        || cred_state_json_escalated
         || (reason == "credential_state_committed"
             && (finding
                 .detail
@@ -285,7 +355,18 @@ fn analyze_privilege_change(finding: &Finding) -> Option<KernelThreatSignal> {
                     .detail
                     .get("any_sensitive")
                     .and_then(|v| v.as_bool())
-                    .unwrap_or(false)));
+                    .unwrap_or(false)
+                || finding
+                    .detail
+                    .get("uid_to_root")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false)
+                || finding
+                    .detail
+                    .get("cap_gained")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false)
+                || finding.detail.get("new_euid").and_then(|v| v.as_u64()) == Some(0)));
     if !escalated {
         return None;
     }
@@ -370,5 +451,26 @@ mod tests {
         let s2 = analyze_kernel_threat(&priv_f).expect("tmp exploit privesc must flag");
         assert_eq!(s2.indicator, "ephemeral_binary_privilege_escalation");
         assert_eq!(s2.mitre_technique, "T1068");
+    }
+
+    #[test]
+    fn sec_h18_comm_spoofed_modprobe_is_not_exempt_and_privesc_schema_fires() {
+        let f = mk_finding(
+            FindingType::ModuleLoad,
+            "/opt/attacker/payload",
+            "modprobe",
+            serde_json::json!({"tainted": true}),
+        );
+        let sig = analyze_kernel_threat(&f).expect("spoofed comm must not exempt tainted LKM");
+        assert_eq!(sig.indicator, "tainted_lkm_from_nonstandard_loader");
+
+        let p = mk_finding(
+            FindingType::PrivilegeChange,
+            "/tmp/exploit",
+            "exp",
+            serde_json::json!({"reason": "credential_state_committed", "uid_to_root": true}),
+        );
+        let psig = analyze_kernel_threat(&p).expect("uid_to_root credential commit must fire");
+        assert_eq!(psig.indicator, "ephemeral_binary_privilege_escalation");
     }
 }

@@ -7,6 +7,8 @@ production decision for *this candidate* without reopening M16.
 M16 remains `COMPLETED_WITH_LIMITATIONS` with readiness `LAB_VALIDATED`.
 Nothing in FINAL-02 re-runs, regrades, or upgrades that historical verdict.
 
+> **Release Candidate 2 addendum (2026-12-11):** the working tree is `v0.1.0-rc.2`; the BPF object is `1433eda336014abd9d3e63275a280d999a29f2a7a2d6e0d242f149e87648ba89` (1,783,880 bytes, fnv-1a `42b8253480540a0c`). No privileged qualification has been run against this object. The 2026-12-09 five-kernel rows belong to the previous rc.1 object (`253dc6f1…`) and must not be carried forward as qualification of the current Release Candidate 2 object. RC.2 remains **NOT QUALIFIED** for production; no soak run exists and the exhaustive per-hook matrix remains open.
+
 > **Subsequent Beta 2 source boundary (2026-12-06):** the public `v0.1.0-beta.2` tree includes later source and BPF-object changes (including the rebuild recorded in `bpf/.built-from`, then-current object SHA-256 `eda09fe645e448d8a120d0b67bd8f25b953b63afc1cf320a878a2a5a5d781389`). The VM `PASS` rows below are evidence for the FINAL-02 object and must not be carried forward as qualification of the current Beta 2 object. Current-object privileged requalification was `NOT_RUN` at that time (see the 2026-12-07 addendum); Beta 2 remains **NOT QUALIFIED** for production. Hosted CI success does not replace these tests.
 
 > **Release Candidate 1 addendum (2026-12-09):** the tree was rebuilt over

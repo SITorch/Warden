@@ -185,8 +185,8 @@ fn main() -> anyhow::Result<()> {
     // load (generate it, validate it, plan it, migrate it, watch it, restore
     // it) and must remain usable when the deployed file is broken.
     use config_engine::{
-        drift, generate, migrate, plan, profile_docs, rollback, self_test, snapshot, validate_file,
-        HostCapabilities, ProfileName,
+        drift_with_config, generate, migrate, plan, profile_docs, rollback, self_test, snapshot,
+        validate_file, HostCapabilities, ProfileName,
     };
 
     if args.profile_list {
@@ -351,7 +351,8 @@ fn main() -> anyhow::Result<()> {
             .ok_or_else(|| anyhow::anyhow!("--config-migrate needs --config PATH"))?;
         let report = migrate(
             path,
-            args.target_version.expect("parser requires target version"),
+            args.target_version
+                .ok_or_else(|| anyhow::anyhow!("--config-migrate requires target version"))?,
         )?;
         println!("{}", serde_json::to_string_pretty(&report)?);
         return Ok(());
@@ -363,23 +364,15 @@ fn main() -> anyhow::Result<()> {
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("--config-baseline needs --config PATH"))?;
         let state = snapshot(config_path)?;
-        {
-            use std::io::Write;
-            use std::os::unix::fs::OpenOptionsExt;
-            let bytes = serde_json::to_vec_pretty(&state)?;
-            let mut f = std::fs::OpenOptions::new()
-                .create(true)
-                .write(true)
-                .truncate(true)
-                .mode(0o640)
-                .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
-                .open(path)
-                .with_context(|| {
-                    format!("opening baseline {} (symlinks refused)", path.display())
-                })?;
-            f.write_all(&bytes)
-                .with_context(|| format!("writing baseline {}", path.display()))?;
-        }
+        // W8-M79: Write baseline atomically through `secure_fs` with 0640 max mode.
+        let bytes = serde_json::to_vec_pretty(&state)?;
+        warden::secure_fs::atomic_write(
+            path,
+            &bytes,
+            0o640,
+            warden::secure_fs::TrustPolicy::config(),
+        )
+        .with_context(|| format!("atomically writing baseline {}", path.display()))?;
         println!(
             "warden: baseline written to {} (schema {})",
             path.display(),
@@ -390,7 +383,8 @@ fn main() -> anyhow::Result<()> {
     }
 
     if let Some(baseline) = &args.config_drift {
-        let report = drift(baseline)?;
+        // W8-M79: Honor explicit `--config` when supplied, rejecting mismatched baselines.
+        let report = drift_with_config(baseline, args.config.as_deref())?;
         if args.config_json {
             println!("{}", serde_json::to_string_pretty(&report)?);
         } else {
@@ -413,9 +407,36 @@ fn main() -> anyhow::Result<()> {
             .config
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("--config-rollback needs --config TARGET_PATH"))?;
-        let backup = args.from.as_ref().expect("parser requires --from");
+        let backup = args
+            .from
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("--config-rollback requires --from"))?;
+        // W8-M82: Validate the backup with `--check --strict` BEFORE overwriting `target`.
+        if let Ok(exe) = std::env::current_exe() {
+            match std::process::Command::new(&exe)
+                .args(["--check", "--strict", "--config"])
+                .arg(backup)
+                .output()
+            {
+                Ok(out) if out.status.success() => {}
+                Ok(out) => {
+                    eprint!("{}", String::from_utf8_lossy(&out.stderr));
+                    anyhow::bail!(
+                        "pre-rollback strict check failed for backup {}; target {} was not modified",
+                        backup.display(),
+                        target.display()
+                    );
+                }
+                Err(e) => {
+                    anyhow::bail!(
+                        "pre-rollback strict check could not run ({e}); target not modified"
+                    );
+                }
+            }
+        }
         let result = rollback(target, backup)?;
-        println!("{}", serde_json::to_string_pretty(&result)?);
+        // W8-M82: Verify `target` with `--check --strict` BEFORE emitting `"status": "PASS"`.
+        // If verification fails, restore `safety_backup` so `target` is never left broken.
         match std::env::current_exe() {
             Ok(exe) => {
                 let check = std::process::Command::new(exe)
@@ -423,16 +444,58 @@ fn main() -> anyhow::Result<()> {
                     .arg(target)
                     .output();
                 match check {
-                    Ok(out) if out.status.success() => println!("warden: post-rollback health check: PASS (warden --check --strict)"),
-                    Ok(out) => {
-                        println!("warden: post-rollback health check: FAIL (warden --check --strict)");
-                        eprint!("{}", String::from_utf8_lossy(&out.stderr));
-                        anyhow::bail!("post-rollback health check failed; safety backup retained");
+                    Ok(out) if out.status.success() => {
+                        println!("{}", serde_json::to_string_pretty(&result)?);
+                        println!(
+                            "warden: post-rollback health check: PASS (warden --check --strict)"
+                        );
                     }
-                    Err(e) => println!("warden: post-rollback health check: UNKNOWN ({e}); run `warden --check --strict --config {}`", target.display()),
+                    Ok(out) => {
+                        if let Some(safety_str) =
+                            result.get("safety_backup").and_then(|v| v.as_str())
+                        {
+                            let safety_path = std::path::Path::new(safety_str);
+                            if let Ok(mut f) = warden::secure_fs::open_trusted_read(
+                                safety_path,
+                                warden::secure_fs::TrustPolicy::config(),
+                            ) {
+                                use std::io::Read;
+                                let mut buf = Vec::new();
+                                if f.read_to_end(&mut buf).is_ok() {
+                                    // V9-L03: Preserve existing config mode (e.g. 0o640 root:warden)
+                                    // clamped to non-world-accessible bits instead of hardcoding 0o600.
+                                    use std::os::unix::fs::MetadataExt;
+                                    let restore_mode = std::fs::metadata(target)
+                                        .or_else(|_| f.metadata())
+                                        .ok()
+                                        .map(|m| m.mode() & 0o640)
+                                        .filter(|&m| m >= 0o600)
+                                        .unwrap_or(0o640);
+                                    let _ = warden::secure_fs::atomic_write(
+                                        target,
+                                        &buf,
+                                        restore_mode,
+                                        warden::secure_fs::TrustPolicy::config(),
+                                    );
+                                }
+                            }
+                        }
+                        println!(
+                            "warden: post-rollback health check: FAIL (warden --check --strict)"
+                        );
+                        eprint!("{}", String::from_utf8_lossy(&out.stderr));
+                        anyhow::bail!("post-rollback health check failed; previous config restored from safety backup");
+                    }
+                    Err(e) => {
+                        println!("{}", serde_json::to_string_pretty(&result)?);
+                        println!("warden: post-rollback health check: UNKNOWN ({e}); run `warden --check --strict --config {}`", target.display());
+                    }
                 }
             }
-            Err(e) => println!("warden: post-rollback health check: UNKNOWN ({e})"),
+            Err(e) => {
+                println!("{}", serde_json::to_string_pretty(&result)?);
+                println!("warden: post-rollback health check: UNKNOWN ({e})");
+            }
         }
         return Ok(());
     }
@@ -485,7 +548,12 @@ fn main() -> anyhow::Result<()> {
             );
             return Ok(());
         }
-        if std::process::Command::new("systemctl")
+        let systemctl_bin = if std::path::Path::new("/usr/bin/systemctl").is_file() {
+            "/usr/bin/systemctl"
+        } else {
+            "/bin/systemctl"
+        };
+        if std::process::Command::new(systemctl_bin)
             .args(["is-active", "--quiet", "warden"])
             .status()
             .map(|s| s.success())
@@ -1168,7 +1236,7 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
     }
 
     let resolution = procscan::resolve_protected(&cfg.protect);
-    let n = loaded.sync_protected(&resolution.all_pids())?;
+    let n = loaded.sync_protected_prioritized(&resolution.prioritized_pids(4096))?;
     let kernel_identity = resolution.kernel_identity();
     log_protect_policy(&cfg.protect, &resolution);
     log::info!(
@@ -1188,9 +1256,17 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
         .as_ref()
         .map(|b| b.host.clone())
         .unwrap_or_else(config::hostname);
-    let mut hb = heartbeat::spawn(cfg.heartbeat.clone(), host)?;
+    // W8-M35: Couple dead-man's-switch heartbeat to main event-loop liveness.
+    let main_loop_liveness = Arc::new(std::sync::atomic::AtomicU64::new(
+        heartbeat::monotonic_now_ns(),
+    ));
+    let mut hb = heartbeat::spawn_with_liveness(
+        cfg.heartbeat.clone(),
+        host,
+        Some(Arc::clone(&main_loop_liveness)),
+    )?;
     if hb.is_some() {
-        log::info!("heartbeat thread running");
+        log::info!("heartbeat thread running (coupled to main event-loop liveness)");
     }
 
     // Delivery to WardenCloud (optional). A bad URL — or an unopenable spool — is
@@ -1206,7 +1282,7 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
         None => None,
     };
     #[cfg(feature = "enterprise")]
-    let cloud_control_handle = if cfg.cloud_control.enabled {
+    let mut cloud_control_handle = if cfg.cloud_control.enabled {
         match cfg.bridge.as_ref() {
             Some(b) => match cloud_sync::spawn(&cfg.cloud_control, b) {
                 Ok(h) => {
@@ -1286,14 +1362,54 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
     // to tell a takedown from a recycled pid. The responder still receives only
     // `protected`, never this broader table.
     detector.set_protected(kernel_identity);
+    let hostname = std::fs::read_to_string("/etc/hostname")
+        .map(|h| h.trim().to_string())
+        .unwrap_or_else(|_| "warden-host".to_string());
+    #[cfg(feature = "enterprise")]
+    let mut siem_exporter = siem_export::SiemFileExporter::with_max_bytes(
+        cfg.siem_export.enabled,
+        cfg.siem_export.format.clone(),
+        cfg.siem_export.output_path.clone(),
+        cfg.siem_export.prometheus_path.clone(),
+        cfg.siem_export.max_bytes,
+    );
     if let Some(path) = args.config.as_ref() {
-        report_config_integrity(path, &mut deliverer);
+        report_config_integrity(
+            path,
+            &detector,
+            #[cfg(feature = "enterprise")]
+            &siem_exporter,
+            #[cfg(feature = "enterprise")]
+            &hostname,
+            &mut deliverer,
+        );
     }
     warn_if_no_app_cgroup(&cfg);
     // The pull path. Its state is the previous snapshot plus everything the
     // sensors named, because the report is a comparison of those two and not a
     // dump of /proc.
     let mut snap = net_snap::Reconciler::new(&cfg.network_snapshot);
+    // W8-M24: Offload periodic `/proc/net/*` & `/proc/<pid>/fd` snapshot walks to
+    // a dedicated background worker thread so the eBPF ring-buffer event loop never stalls.
+    let (net_snap_req_tx, net_snap_req_rx) =
+        std::sync::mpsc::sync_channel::<(config::NetworkSnapshot, net_snap::Sightings, Instant)>(1);
+    let (net_snap_res_tx, net_snap_res_rx) =
+        std::sync::mpsc::sync_channel::<(net_snap::Report, Vec<String>, config::NetworkSnapshot)>(
+            2,
+        );
+    {
+        let initial_policy = cfg.network_snapshot.clone();
+        let _ = std::thread::Builder::new()
+            .name("warden-net-snap".to_string())
+            .spawn(move || {
+                let mut worker_snap = net_snap::Reconciler::new(&initial_policy);
+                while let Ok((policy, sightings, now)) = net_snap_req_rx.recv() {
+                    worker_snap.merge_sightings(sightings);
+                    let (report, notes) = worker_snap.tick(&policy, now);
+                    let _ = net_snap_res_tx.try_send((report, notes, policy));
+                }
+            });
+    }
     // One readlink at start-up, not one per accepted flow: FLOW records carry the
     // namespace inode the kernel saw, and this is the only number it can be
     // compared against to say "this accept happened here" vs "…in a namespace
@@ -1377,16 +1493,56 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
             .unwrap_or(0)
     };
     detector.reload_intel_and_rules(&cfg, wall_epoch_now());
-    let hostname = std::fs::read_to_string("/etc/hostname")
-        .map(|h| h.trim().to_string())
-        .unwrap_or_else(|_| "warden-host".to_string());
+    // W8-H19: Re-verify and hydrate persisted signed cloud policy bundle and
+    // non-expired fleet XDP shuns immediately on startup so restarts never
+    // wipe active fleet policy while anti-rollback versions are persisted.
     #[cfg(feature = "enterprise")]
-    let mut siem_exporter = siem_export::SiemFileExporter::new(
-        cfg.siem_export.enabled,
-        cfg.siem_export.format.clone(),
-        cfg.siem_export.output_path.clone(),
-        cfg.siem_export.prometheus_path.clone(),
-    );
+    if cfg.cloud_control.enabled {
+        let (cached_bundle, cached_shun) = cloud_sync::hydrate_active_cloud_state_from_disk(
+            &cfg.cloud_control,
+            wall_epoch_now() as i64,
+        );
+        if let Some(b) = cached_bundle {
+            match detector.apply_signed_cloud_bundle(&b.rules_toml, &b.ioc_csv, &b.exceptions_json)
+            {
+                Ok((r, i, ex)) => {
+                    log::info!(
+                        "cloud_control: hydrated cached signed bundle {} v{} on startup (rules={}, iocs={}, exceptions={})",
+                        b.bundle_id, b.version, r, i, ex
+                    );
+                }
+                Err(e) => {
+                    log::error!(
+                        "cloud_control: failed to apply hydrated cached bundle {}: {e}",
+                        b.bundle_id
+                    );
+                }
+            }
+        }
+        if let Some(delta) = cached_shun {
+            // V9-M02: Require effective XDP attachment before applying cached shuns.
+            if cfg.xdp.enabled && loaded.xdp_effective() && !cloud_emergency_disarmed {
+                let now_ns = monotonic_now_ns();
+                let mut applied = 0usize;
+                for (cidr, ttl_secs, _reason) in &delta.entries {
+                    let exp_ns = now_ns.saturating_add(ttl_secs.saturating_mul(1_000_000_000));
+                    if loaded
+                        .xdp_upsert_shun_cidr(*cidr, exp_ns, xdp::SHUN_REASON_AUTO)
+                        .is_ok()
+                    {
+                        applied += 1;
+                    }
+                }
+                log::info!(
+                    "cloud_control: hydrated cached signed shun-delta {} v{} on startup ({applied}/{} active CIDRs)",
+                    delta.id,
+                    delta.version,
+                    delta.entries.len()
+                );
+            }
+        }
+    }
+
     let dpi_tap =
         cfg.dpi.socket_path.as_deref().and_then(
             |sock_path| match dpi_meta::DpiUnixSocketTap::bind(std::path::Path::new(sock_path)) {
@@ -1421,23 +1577,31 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
         quarantine::QuarantineMode::Shadow
     };
     let mut quarantine_ctrl = quarantine::QuarantineController::new(initial_q_mode);
+    // WRD-02: Seed static egress_policy keys so dynamic quarantine never overwrites
+    // or deletes static DENY rules on TTL expiry or disarm.
+    // W8-H05: Export only enforcing static DENY keys (rule.deny == 1), excluding
+    // non-enforcing port=0 lookup hints (rule.deny == 2 = WARDEN_EGRESS_HINT_PORT_DENY).
+    if let Ok(static_map) = egress::EgressPolicy::plan(&cfg.egress.deny, 1) {
+        quarantine_ctrl.set_static_keys(
+            static_map
+                .into_iter()
+                .filter(|(_, rule)| rule.deny == 1)
+                .map(|(k, _)| k),
+        );
+    }
     let mut dns_pin_engine = wire_tap::DnsPinnedPolicyEngine::new(
         cfg.dpi.dns_pin_deny.clone(),
         cfg.dpi.dns_pin_allow.clone(),
         cfg.dpi.dns_pin_enforce,
     );
     dns_pin_engine.load_trusted_resolvers(&cfg.dpi.dns_trusted_resolvers);
-    if let Some(ref b) = cfg.bridge {
-        if let Some(host) = config::url_host(&b.url) {
-            quarantine_ctrl.protect_ip(&host);
-            dns_pin_engine.protect_ip(&host);
-        }
-    }
-    if let Some(ref h) = cfg.heartbeat {
-        if let Some(host) = config::url_host(&h.url) {
-            quarantine_ctrl.protect_ip(&host);
-            dns_pin_engine.protect_ip(&host);
-        }
+    // W8-M13 / V9-M08: Protect all resolved infrastructure IPs (bridge/cloud-control,
+    // heartbeat, /etc/resolv.conf, and dns_trusted_resolvers) from quarantine and
+    // DNS-pin self-lockout (passing resolved IPs rather than raw hostnames).
+    for infra_ip in extract_infra_ips(&cfg) {
+        let ip_s = infra_ip.to_string();
+        quarantine_ctrl.protect_ip(&ip_s);
+        dns_pin_engine.protect_ip(&ip_s);
     }
     let mut last_volume = Instant::now();
     // Said once here, and again by `--check`, because the six fexit programs may
@@ -1480,7 +1644,10 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
     let mut last_suppressed = 0u64;
 
     log::info!("entering event loop");
+    main_loop_liveness.store(heartbeat::monotonic_now_ns(), Ordering::Relaxed);
     while !shutdown.load(Ordering::Relaxed) {
+        // W8-M35: Record forward progress of the main eBPF event loop.
+        main_loop_liveness.store(heartbeat::monotonic_now_ns(), Ordering::Relaxed);
         // Policy reload on SIGHUP.
         // BUG-02: NEVER clear `cloud_emergency_disarmed` automatically on SIGHUP;
         // an emergency disarm is a sticky safety latch that must not be silently
@@ -1531,7 +1698,9 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                     // rather than going quiet after one report.
                     let unapplied = unapplied_reload_changes(&cfg, &fresh);
                     let protect_resolution = procscan::resolve_protected(&fresh.protect);
-                    if let Err(e) = loaded.sync_protected(&protect_resolution.all_pids()) {
+                    if let Err(e) = loaded
+                        .sync_protected_prioritized(&protect_resolution.prioritized_pids(4096))
+                    {
                         log::error!("SIGHUP: sync_protected failed: {e}");
                     }
                     let reload_kernel_identity = protect_resolution.kernel_identity();
@@ -1573,6 +1742,27 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                                     loaded.sync_egress_lpm_policy(&fresh_egress_cidr_denies)
                                 {
                                     log::error!("SIGHUP: sync_egress_lpm_policy failed: {e}");
+                                }
+                            }
+                            // WRD-02: Refresh protected static egress_policy keys on SIGHUP reload.
+                            // W8-H05: Export only enforcing static DENY keys (rule.deny == 1).
+                            if let Ok(static_map) =
+                                egress::EgressPolicy::plan(&fresh_egress_denies, 1)
+                            {
+                                quarantine_ctrl.set_static_keys(
+                                    static_map
+                                        .into_iter()
+                                        .filter(|(_, rule)| rule.deny == 1)
+                                        .map(|(k, _)| k),
+                                );
+                            }
+                            if !loaded.egress_runtime().enabled {
+                                let purged_lpm = quarantine_ctrl
+                                    .emergency_disarm_lpm(Some(loaded.lpm_maps_ungated()));
+                                if purged_lpm > 0 {
+                                    log::info!(
+                                        "SIGHUP: purged {purged_lpm} dynamic LPM entry/entries after egress disable/change"
+                                    );
                                 }
                             }
                             let synced_q = quarantine_ctrl
@@ -1661,13 +1851,20 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                     // that had gone quiet, and disabled → enabled printed a tick whose
                     // totals could not have moved.
                     if fresh.net_volume.enabled != volume_emit {
-                        loaded.set_net_volume_emit(fresh.net_volume.enabled)?;
-                        log::warn!(
-                            "SIGHUP: net_volume emit gate {} → {}, applied now",
-                            yes_no(volume_emit),
-                            yes_no(fresh.net_volume.enabled)
-                        );
-                        volume_emit = fresh.net_volume.enabled;
+                        // DEFECT-09: Log SIGHUP BPF map error instead of propagating `?`
+                        // out of the main loop and bypassing graceful shutdown / spool flush.
+                        if let Err(e) = loaded.set_net_volume_emit(fresh.net_volume.enabled) {
+                            log::error!(
+                                "SIGHUP: failed to update net_volume emit gate ({e}); keeping previous state"
+                            );
+                        } else {
+                            log::warn!(
+                                "SIGHUP: net_volume emit gate {} → {}, applied now",
+                                yes_no(volume_emit),
+                                yes_no(fresh.net_volume.enabled)
+                            );
+                            volume_emit = fresh.net_volume.enabled;
+                        }
                         // The coverage line is the sentence that says what the gate costs
                         // and what question it answers. It was stated once at boot, about
                         // the posture that has now changed, so state it again about this
@@ -1731,6 +1928,13 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                         fresh.dpi.dns_pin_enforce,
                     );
                     dns_pin_engine.load_trusted_resolvers(&fresh.dpi.dns_trusted_resolvers);
+                    // V9-M08: Re-protect all resolved infrastructure IPs (bridge/cloud-control,
+                    // heartbeat, and DNS resolvers) on every SIGHUP reload.
+                    for infra_ip in extract_infra_ips(&fresh) {
+                        let ip_s = infra_ip.to_string();
+                        quarantine_ctrl.protect_ip(&ip_s);
+                        dns_pin_engine.protect_ip(&ip_s);
+                    }
                     let preserved_audit_chain = detector.take_audit_chain();
                     drop(detector);
                     detector = Detector::new(fresh);
@@ -1740,13 +1944,70 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                     detector.load_host_provenance_databases();
                     let _ = detector.bootstrap_process_identity(monotonic_now_ns());
                     detector.reload_intel_and_rules(detector.config(), wall_epoch_now());
+                    // W8-H19: Re-verify and re-hydrate persisted signed cloud policy
+                    // bundle and non-expired fleet XDP shuns across SIGHUP reload.
+                    #[cfg(feature = "enterprise")]
+                    if detector.config().cloud_control.enabled {
+                        let (cached_bundle, cached_shun) =
+                            cloud_sync::hydrate_active_cloud_state_from_disk(
+                                &detector.config().cloud_control,
+                                wall_epoch_now() as i64,
+                            );
+                        if let Some(b) = cached_bundle {
+                            match detector.apply_signed_cloud_bundle(
+                                &b.rules_toml,
+                                &b.ioc_csv,
+                                &b.exceptions_json,
+                            ) {
+                                Ok((r, i, ex)) => {
+                                    log::info!(
+                                        "SIGHUP: re-hydrated cached signed bundle {} v{} (rules={}, iocs={}, exceptions={})",
+                                        b.bundle_id, b.version, r, i, ex
+                                    );
+                                }
+                                Err(e) => {
+                                    log::error!(
+                                        "SIGHUP: failed to re-hydrate cached bundle {}: {e}",
+                                        b.bundle_id
+                                    );
+                                }
+                            }
+                        }
+                        if let Some(delta) = cached_shun {
+                            // V9-M02: Require effective XDP attachment before re-applying cached shuns.
+                            if detector.config().xdp.enabled
+                                && loaded.xdp_effective()
+                                && !cloud_emergency_disarmed
+                            {
+                                let now_ns = monotonic_now_ns();
+                                let mut applied = 0usize;
+                                for (cidr, ttl_secs, _reason) in &delta.entries {
+                                    let exp_ns = now_ns
+                                        .saturating_add(ttl_secs.saturating_mul(1_000_000_000));
+                                    if loaded
+                                        .xdp_upsert_shun_cidr(*cidr, exp_ns, xdp::SHUN_REASON_AUTO)
+                                        .is_ok()
+                                    {
+                                        applied += 1;
+                                    }
+                                }
+                                log::info!(
+                                    "SIGHUP: re-hydrated cached signed shun-delta {} v{} ({applied}/{} active CIDRs)",
+                                    delta.id,
+                                    delta.version,
+                                    delta.entries.len()
+                                );
+                            }
+                        }
+                    }
                     #[cfg(feature = "enterprise")]
                     {
-                        siem_exporter = siem_export::SiemFileExporter::new(
+                        siem_exporter = siem_export::SiemFileExporter::with_max_bytes(
                             detector.config().siem_export.enabled,
                             detector.config().siem_export.format.clone(),
                             detector.config().siem_export.output_path.clone(),
                             detector.config().siem_export.prometheus_path.clone(),
+                            detector.config().siem_export.max_bytes,
                         );
                     }
                     // A fresh detector means a fresh identity table too — the new
@@ -1843,7 +2104,15 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                         config_load_failure_class(&e)
                     );
                     if let Some(path) = args.config.as_ref() {
-                        report_config_integrity(path, &mut deliverer);
+                        report_config_integrity(
+                            path,
+                            &detector,
+                            #[cfg(feature = "enterprise")]
+                            &siem_exporter,
+                            #[cfg(feature = "enterprise")]
+                            &hostname,
+                            &mut deliverer,
+                        );
                     }
                     let preserved = egress::EgressReloadReport::preserved(
                         egress::EgressReloadTransition::FailedConfig,
@@ -1888,6 +2157,16 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
             }
             let ki_report = kernel_monitor.poll_live();
             let ki_now_ns = monotonic_now_ns();
+            // WRD-12: Surface incomplete kernel integrity walks explicitly in main loop.
+            if !ki_report.completeness.bpf_programs_complete
+                || !ki_report.completeness.bpf_maps_complete
+            {
+                log::warn!(
+                    "kernel_integrity: live poll hit scan cap (programs_complete={}, maps_complete={})",
+                    ki_report.completeness.bpf_programs_complete,
+                    ki_report.completeness.bpf_maps_complete
+                );
+            }
             if !ki_report.drifts.is_empty() {
                 log::warn!(
                     "kernel_attestation: seq={} digest={} hidden_lkm={} ftrace_hooks={}",
@@ -1900,50 +2179,44 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
             for drift in &ki_report.drifts {
                 let mut ki_finding = kernel_integrity::drift_to_finding(drift, ki_now_ns);
                 detector.seal_and_attach_audit(&mut ki_finding);
-                stats.findings += 1;
-                #[cfg(feature = "enterprise")]
-                siem_exporter.emit_finding(&ki_finding, &hostname);
-                log::warn!(
-                    "[{}] {} — {}",
-                    ki_finding.severity_str(),
-                    ki_finding.event_type_str(),
-                    ki_finding.summary
+                emit_auxiliary_finding(
+                    &ki_finding,
+                    &deliverer,
+                    #[cfg(feature = "enterprise")]
+                    &siem_exporter,
+                    #[cfg(feature = "enterprise")]
+                    &hostname,
+                    &mut log_throttle,
+                    &mut stats,
                 );
-                if let Some(d) = &deliverer {
-                    d.enqueue(&ki_finding, respond::Action::Observed);
-                }
             }
             #[cfg(feature = "network")]
             for mut sc_finding in socket_cov_monitor.poll_live(ki_now_ns) {
                 detector.seal_and_attach_audit(&mut sc_finding);
-                stats.findings += 1;
-                #[cfg(feature = "enterprise")]
-                siem_exporter.emit_finding(&sc_finding, &hostname);
-                log::warn!(
-                    "[{}] {} — {}",
-                    sc_finding.severity_str(),
-                    sc_finding.event_type_str(),
-                    sc_finding.summary
+                emit_auxiliary_finding(
+                    &sc_finding,
+                    &deliverer,
+                    #[cfg(feature = "enterprise")]
+                    &siem_exporter,
+                    #[cfg(feature = "enterprise")]
+                    &hostname,
+                    &mut log_throttle,
+                    &mut stats,
                 );
-                if let Some(d) = &deliverer {
-                    d.enqueue(&sc_finding, respond::Action::Observed);
-                }
             }
             for pa in provenance_monitor.poll_suid_cap_inventory() {
                 let mut pa_finding = binary_provenance::alert_to_finding(&pa, ki_now_ns);
                 detector.seal_and_attach_audit(&mut pa_finding);
-                stats.findings += 1;
-                #[cfg(feature = "enterprise")]
-                siem_exporter.emit_finding(&pa_finding, &hostname);
-                log::warn!(
-                    "[{}] {} — {}",
-                    pa_finding.severity_str(),
-                    pa_finding.event_type_str(),
-                    pa_finding.summary
+                emit_auxiliary_finding(
+                    &pa_finding,
+                    &deliverer,
+                    #[cfg(feature = "enterprise")]
+                    &siem_exporter,
+                    #[cfg(feature = "enterprise")]
+                    &hostname,
+                    &mut log_throttle,
+                    &mut stats,
                 );
-                if let Some(d) = &deliverer {
-                    d.enqueue(&pa_finding, respond::Action::Observed);
-                }
             }
             let expired_iocs = detector.prune_expired_iocs(wall_epoch_now());
             if expired_iocs > 0 {
@@ -2006,12 +2279,12 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                 }
             }
             let fresh = procscan::resolve_protected(&detector.config().protect);
-            let pids = fresh.all_pids();
+            let pids = fresh.prioritized_pids(4096);
             // Reconcile unconditionally. `sync_protected` diffs against the
             // kernel map itself, so an unchanged set costs no writes; comparing
             // against the userspace *immunity* set here would silently leave a
             // removed tripwire-only pid in the kernel map (F09).
-            match loaded.sync_protected(&pids) {
+            match loaded.sync_protected_prioritized(&pids) {
                 Ok(added) if added > 0 => {
                     log::debug!(
                         "protected set reconciled: {} pid(s), {} newly pushed",
@@ -2143,14 +2416,18 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                         // a quiet host on the platform. It takes the ordinary
                         // enqueue path (spools if the bridge is the broken
                         // thing) and carries no kill intent or credential.
+                        // W8-M38: Seal SelfDegraded finding and emit to SIEM even if deliverer is None.
+                        let mut f = telemetry::ring_loss_finding(
+                            dropped,
+                            received,
+                            total,
+                            worst.as_str(),
+                            &ring_note,
+                        );
+                        detector.seal_and_attach_audit(&mut f);
+                        #[cfg(feature = "enterprise")]
+                        siem_exporter.emit_finding(&f, &hostname);
                         if let Some(d) = &deliverer {
-                            let f = telemetry::ring_loss_finding(
-                                dropped,
-                                received,
-                                total,
-                                worst.as_str(),
-                                &ring_note,
-                            );
                             d.enqueue(&f, crate::respond::Action::Observed);
                         }
                     } else {
@@ -2233,6 +2510,12 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                          {findings_from_tamper} finding(s) emitted; an exemption is a verdict, \
                          never an erased observation"
                     );
+                    if !loaded.on_exit_attached() {
+                        let reaped = loaded.drain_stale_stash_maps();
+                        if reaped > 0 {
+                            log::info!("wrd-22: reaped {reaped} stale BPF stash entry/entries");
+                        }
+                    }
                     let reconciliation = loaded.reconcile_bpf();
                     if reconciliation.verdict != loader::BpfReconciliationVerdict::Matched {
                         log::warn!("{}", reconciliation.summary());
@@ -2294,8 +2577,54 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                     // false claim about the current window.
                     // P1 #12: Unreadable counter -> None/Unknown so stale ratio never persists.
                     detector.set_ring_loss_ratio(compute_ring_loss_ratio(false, 0, 0));
+                    // W8-M39: Escalate unreadable ring drop counter via TelemetryReport::live
+                    // with ring_counter_unreadable = true (CRITICAL) rather than UNKNOWN.
                     if let Some(d) = &deliverer {
-                        d.set_sensor_health_unknown();
+                        let delivery_now = Some(d.stats());
+                        let enrichment_now = detector.enrichment_counts().2;
+                        let pipeline = telemetry::PipelineCounters::measured(
+                            Some(stats.undecodable.saturating_sub(last_undecodable)),
+                            Some(enrichment_now.saturating_sub(last_enrichment_failed)),
+                            delivery_now.map(|s| {
+                                s.queue_full
+                                    .saturating_sub(last_delivery.map_or(0, |p| p.queue_full))
+                            }),
+                            delivery_now.map(|s| {
+                                s.spool_failed
+                                    .saturating_sub(last_delivery.map_or(0, |p| p.spool_failed))
+                            }),
+                            delivery_now.map(|s| {
+                                s.quarantined
+                                    .saturating_sub(last_delivery.map_or(0, |p| p.quarantined))
+                            }),
+                            None,
+                        );
+                        let delivery_degraded = delivery_now.map_or(0, |s| {
+                            s.dropped
+                                .saturating_sub(last_delivery.map_or(0, |p| p.dropped))
+                        }) > 0;
+                        let reconciliation = loaded.reconcile_bpf();
+                        let mut sensor_claims = vec![
+                            telemetry::CoverageClaim::verified(
+                                "lsm_hook_attachment",
+                                !loaded.lsm_hooks.complete(),
+                            ),
+                            telemetry::CoverageClaim::verified(
+                                "network_hook_attachment",
+                                !(loaded.network_hooks.connect_pair_complete()
+                                    && loaded.network_hooks.accept_pair_complete()),
+                            ),
+                            telemetry::CoverageClaim::verified("tamper_shaped_observation", false),
+                        ];
+                        sensor_claims.extend(reconciliation.claims());
+                        let live = telemetry::TelemetryReport::live(
+                            telemetry::RingLoss::unknown(),
+                            pipeline,
+                            delivery_degraded,
+                            true,
+                            &sensor_claims,
+                        );
+                        d.set_sensor_health(&live);
                     }
                 }
             }
@@ -2371,7 +2700,10 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                 // enqueue path: if the bridge is what is broken, it spools and
                 // waits exactly like any other finding.
                 if let Some(prev) = last_delivery {
-                    if let Some(f) = s.self_finding(&prev) {
+                    if let Some(mut f) = s.self_finding(&prev) {
+                        detector.seal_and_attach_audit(&mut f);
+                        #[cfg(feature = "enterprise")]
+                        siem_exporter.emit_finding(&f, &hostname);
                         d.enqueue(&f, crate::respond::Action::Observed);
                     }
                 }
@@ -2397,18 +2729,30 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
             // tell "nothing is listening" from "nothing was listening while I was
             // watching". Its own interval gates it, so a 10s tick loop can carry a
             // 5-minute snapshot without either number moving the other.
-            let snap_policy = &detector.config().network_snapshot;
-            let now = Instant::now();
-            if snap.due(snap_policy, now) {
-                let (report, notes) = snap.tick(snap_policy, now);
+            // Drain any completed background network snapshot reports without blocking.
+            while let Ok((report, notes, report_policy)) = net_snap_res_rx.try_recv() {
                 for note in notes {
                     log::warn!("{note}");
                 }
-                for line in report.lines(snap_policy) {
+                for line in report.lines(&report_policy) {
                     // `info`, not `debug`: these lines are the evidence that the
                     // pull path ran and what it found. A coverage report nobody can
                     // see at a default log level is the silence N-11 describes.
                     log::info!("{line}");
+                }
+            }
+            let snap_policy = &detector.config().network_snapshot;
+            let now = Instant::now();
+            if snap.due(snap_policy, now) {
+                match net_snap_req_tx.try_send((snap_policy.clone(), snap.sightings(), now)) {
+                    Ok(()) => snap.mark_dispatched(now),
+                    Err(std::sync::mpsc::TrySendError::Full(_)) => {
+                        log::debug!("net_snap background worker busy; deferring tick");
+                    }
+                    Err(std::sync::mpsc::TrySendError::Disconnected(_)) => {
+                        log::warn!("net_snap background worker disconnected");
+                        snap.mark_dispatched(now);
+                    }
                 }
             }
 
@@ -2441,18 +2785,16 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                                 row.delta.bytes_in,
                                 now_vol_ns,
                             ) {
-                                stats.findings += 1;
-                                #[cfg(feature = "enterprise")]
-                                siem_exporter.emit_finding(&exfil_finding, &hostname);
-                                log::warn!(
-                                    "[{}] {} — {}",
-                                    exfil_finding.severity_str(),
-                                    exfil_finding.event_type_str(),
-                                    exfil_finding.summary
+                                emit_auxiliary_finding(
+                                    &exfil_finding,
+                                    &deliverer,
+                                    #[cfg(feature = "enterprise")]
+                                    &siem_exporter,
+                                    #[cfg(feature = "enterprise")]
+                                    &hostname,
+                                    &mut log_throttle,
+                                    &mut stats,
                                 );
-                                if let Some(d) = &deliverer {
-                                    d.enqueue(&exfil_finding, respond::Action::Observed);
-                                }
                             }
                         }
                         let moved = rows.len();
@@ -2532,13 +2874,30 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
             quarantine::QuarantineMode::Shadow
         };
         let prev_q_mode = quarantine_ctrl.mode();
+        if prev_q_mode == quarantine::QuarantineMode::Armed
+            && live_q_mode != quarantine::QuarantineMode::Armed
+        {
+            // BUG-01: Flush kernel-enforced dynamic quarantine entries on Armed -> Shadow
+            // transitions so previously armed rules do not stay active or orphaned in kernel maps.
+            let flushed_q = quarantine_ctrl.emergency_disarm_all(loaded.egress_policy_map());
+            let flushed_lpm = quarantine_ctrl.emergency_disarm_lpm(Some(loaded.lpm_maps_ungated()));
+            let flushed_xdp = loaded.xdp_clear_dynamic_shuns();
+            if flushed_q > 0 || flushed_lpm > 0 || flushed_xdp > 0 {
+                log::info!(
+                    "quarantine: disarmed Armed->Shadow and flushed {flushed_q}+{flushed_lpm}lpm+{flushed_xdp}xdp kernel rule(s)"
+                );
+            }
+        }
         quarantine_ctrl.set_mode(live_q_mode);
         if prev_q_mode != quarantine::QuarantineMode::Armed
             && live_q_mode == quarantine::QuarantineMode::Armed
         {
             let resynced = quarantine_ctrl.sync_active_to_map(loaded.armed_egress_policy_map());
-            if resynced > 0 {
-                log::info!("quarantine: armed and synced {resynced} active rule(s) to kernel map");
+            let resynced_lpm = quarantine_ctrl.sync_ttl_lpm(loaded.armed_lpm_maps());
+            if resynced > 0 || resynced_lpm > 0 {
+                log::info!(
+                    "quarantine: armed and synced {resynced}+{resynced_lpm}lpm active rule(s) to kernel maps"
+                );
             }
         }
         let mut pending_quarantine: Vec<(serde_json::Value, u64)> = Vec::new();
@@ -2653,7 +3012,11 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                 let action = if cloud_emergency_disarmed {
                     respond::Action::Observed
                 } else {
-                    responder.act(&finding, &protected)
+                    responder.act_with_protect(
+                        &finding,
+                        &protected,
+                        Some(&detector.config().protect),
+                    )
                 };
                 if finding.detail.get("containment_proposal").is_some() {
                     pending_quarantine.push((finding.detail.clone(), finding.source_ts_ns));
@@ -2728,6 +3091,17 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                     }
                 };
                 if rec.hint == wire_tap::WireProtoHint::DnsIngress && rec.sport == 53 {
+                    if dns_pin_engine.record_dns_truncation(&rec) {
+                        log::warn!(
+                            "wire_tap [dns_truncated]: pid={} cgroup={} resolver={} wire_len={} captured={} total_truncated={}",
+                            rec.pid,
+                            rec.cgroup_id,
+                            peer_str,
+                            rec.wire_len,
+                            rec.payload.len(),
+                            dns_pin_engine.truncated_dns_count()
+                        );
+                    }
                     if let Some(ans) = wire_tap::parse_dns_answers(&rec.payload, rec.proto) {
                         if let Some(pin_out) = dns_pin_engine.apply_dns_answers_scoped(
                             rec.peer_ip,
@@ -2894,47 +3268,84 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                     proto_str,
                     rec.socket_cookie,
                 );
-                if let Some(mut dpi_f) = detector.inspect_wire_payload(
-                    &wire_proc,
-                    &peer_str,
-                    Some(rec.dport),
-                    &rec.payload,
-                    rec.ts_ns,
-                ) {
-                    if let Some(obj) = dpi_f.detail.as_object_mut() {
-                        obj.insert(
-                            "socket_attribution_confidence".to_string(),
-                            serde_json::json!(sock_life.confidence),
-                        );
-                        obj.insert(
-                            "socket_creator_pid".to_string(),
-                            serde_json::json!(sock_life.creator.pid),
-                        );
-                        if let Some(edns) = encrypted_dns {
-                            obj.insert("encrypted_dns".to_string(), serde_json::json!(edns));
-                        }
-                        if let Some(conf) = tls_conf {
-                            obj.insert("tls_parse_confidence".to_string(), serde_json::json!(conf));
-                        }
+                // W8-H10: Pass reassembled `effective_payload` (not raw `&rec.payload`)
+                // to DPI, deferring still-fragmented TLS ClientHellos until reassembly
+                // finishes or hits the 4-segment cap, and strip the 2-byte RFC 1035 TCP
+                // length prefix on DNS-over-TCP frames.
+                let defer_tls_frag = rec.hint == wire_tap::WireProtoHint::TlsHello
+                    && tls_conf == Some(blind_spots::TlsParseConfidence::TruncatedOrFragmented)
+                    && frags_merged < 4
+                    && effective_payload.len() < dpi_meta::MAX_PAYLOAD_BYTES;
+                let dpi_slice: &[u8] = if rec.proto == 6
+                    && matches!(
+                        rec.hint,
+                        wire_tap::WireProtoHint::DnsEgress | wire_tap::WireProtoHint::DnsIngress
+                    )
+                    && effective_payload.len() >= 14
+                {
+                    let declared = usize::from(u16::from_be_bytes([
+                        effective_payload[0],
+                        effective_payload[1],
+                    ]));
+                    if declared >= 12 && declared <= effective_payload.len() - 2 {
+                        &effective_payload[2..2 + declared]
+                    } else if declared >= 12 {
+                        &effective_payload[2..]
+                    } else {
+                        &effective_payload
                     }
-                    stats.findings += 1;
-                    if dpi_f.detail.get("containment_proposal").is_some() {
+                } else {
+                    &effective_payload
+                };
+                // W8-M37: Build wire-tap attribution/TLS/encrypted-DNS metadata
+                // *before* calling inspect_wire_payload_with_extra so all detail
+                // keys are sealed inside audit_chain::seal_and_attach_audit().
+                let mut wt_extra = serde_json::Map::new();
+                wt_extra.insert(
+                    "socket_attribution_confidence".to_string(),
+                    serde_json::json!(sock_life.confidence),
+                );
+                wt_extra.insert(
+                    "socket_creator_pid".to_string(),
+                    serde_json::json!(sock_life.creator.pid),
+                );
+                if let Some(edns) = encrypted_dns {
+                    wt_extra.insert("encrypted_dns".to_string(), serde_json::json!(edns));
+                }
+                if let Some(conf) = tls_conf {
+                    wt_extra.insert("tls_parse_confidence".to_string(), serde_json::json!(conf));
+                }
+                if let Some(dpi_f) = if defer_tls_frag {
+                    None
+                } else {
+                    detector.inspect_wire_payload_with_extra(
+                        &wire_proc,
+                        &peer_str,
+                        Some(rec.dport),
+                        dpi_slice,
+                        rec.ts_ns,
+                        Some(&wt_extra),
+                    )
+                } {
+                    let is_dns_hint = matches!(
+                        rec.hint,
+                        wire_tap::WireProtoHint::DnsEgress | wire_tap::WireProtoHint::DnsIngress
+                    );
+                    if !is_dns_hint && dpi_f.detail.get("containment_proposal").is_some() {
                         #[cfg(feature = "network")]
                         net_sketch.record_flood_suspect(rec.peer_ip);
                         pending_quarantine.push((dpi_f.detail.clone(), dpi_f.source_ts_ns));
                     }
-                    #[cfg(feature = "enterprise")]
-                    siem_exporter.emit_finding(&dpi_f, &hostname);
-                    log::warn!(
-                        "[{}|{}] {} — {}",
-                        dpi_f.severity_str(),
-                        rec.hint.as_str(),
-                        dpi_f.event_type_str(),
-                        dpi_f.summary
+                    emit_auxiliary_finding(
+                        &dpi_f,
+                        &deliverer,
+                        #[cfg(feature = "enterprise")]
+                        &siem_exporter,
+                        #[cfg(feature = "enterprise")]
+                        &hostname,
+                        &mut log_throttle,
+                        &mut stats,
                     );
-                    if let Some(d) = &deliverer {
-                        d.enqueue(&dpi_f, respond::Action::Observed);
-                    }
                 }
             }
         }
@@ -2949,21 +3360,19 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                     &pkt.payload,
                     pkt.ts_ns,
                 ) {
-                    stats.findings += 1;
                     if dpi_f.detail.get("containment_proposal").is_some() {
                         pending_quarantine.push((dpi_f.detail.clone(), dpi_f.source_ts_ns));
                     }
-                    #[cfg(feature = "enterprise")]
-                    siem_exporter.emit_finding(&dpi_f, &hostname);
-                    log::warn!(
-                        "[{}] {} — {}",
-                        dpi_f.severity_str(),
-                        dpi_f.event_type_str(),
-                        dpi_f.summary
+                    emit_auxiliary_finding(
+                        &dpi_f,
+                        &deliverer,
+                        #[cfg(feature = "enterprise")]
+                        &siem_exporter,
+                        #[cfg(feature = "enterprise")]
+                        &hostname,
+                        &mut log_throttle,
+                        &mut stats,
                     );
-                    if let Some(d) = &deliverer {
-                        d.enqueue(&dpi_f, respond::Action::Observed);
-                    }
                 }
             }
         }
@@ -3009,7 +3418,10 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                     cloud_sync::ControlPlaneUpdate::ShunDelta(delta) => {
                         let etag = format!("\"shun-v{}\"", delta.version);
                         let total = delta.entries.len();
-                        if !detector.config().xdp.enabled || cloud_emergency_disarmed {
+                        if !detector.config().xdp.enabled
+                            || !loaded.xdp_effective()
+                            || cloud_emergency_disarmed
+                        {
                             log::warn!(
                                 "cloud_control: deferring EphemeralShunDelta {} v{} (xdp_enabled={}, emergency_disarmed={})",
                                 delta.id,
@@ -3078,7 +3490,11 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                                     q_now,
                                     loaded.armed_egress_policy_map(),
                                 );
-                                if q_dec.status == "armed_enforced" {
+                                if matches!(
+                                    q_dec.status,
+                                    "armed_enforced" | "already_quarantined_ttl_refreshed"
+                                ) && q_dec.mode == quarantine::QuarantineMode::Armed
+                                {
                                     let exp_ns = q_now.saturating_add(q_dec.ttl_secs.saturating_mul(1_000_000_000));
                                     quarantine_ctrl.insert_quarantine_lpm(
                                         &q_dec.dest_ip,
@@ -3129,10 +3545,11 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                             }
                             cloud_sync::RemoteAction::EmergencyDisarm => {
                                 cloud_emergency_disarmed = true;
+                                pending_quarantine.clear();
                                 let flushed = quarantine_ctrl
                                     .emergency_disarm_all(loaded.egress_policy_map());
-                                let flushed_lpm =
-                                    quarantine_ctrl.emergency_disarm_lpm(loaded.lpm_maps());
+                                let flushed_lpm = quarantine_ctrl
+                                    .emergency_disarm_lpm(Some(loaded.lpm_maps_ungated()));
                                 let flushed_xdp = loaded.xdp_clear_dynamic_shuns();
                                 let (all_disarmed, gate_report) = loaded.disarm_all_enforcement();
                                 if !all_disarmed {
@@ -3180,7 +3597,11 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                 q_ts_ns,
                 loaded.armed_egress_policy_map(),
             ) {
-                if q_dec.status == "armed_enforced" {
+                if matches!(
+                    q_dec.status,
+                    "armed_enforced" | "already_quarantined_ttl_refreshed"
+                ) && q_dec.mode == quarantine::QuarantineMode::Armed
+                {
                     let eff_now = if q_ts_ns > 0 {
                         q_ts_ns
                     } else {
@@ -3284,6 +3705,10 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
             );
         }
     }
+    #[cfg(feature = "enterprise")]
+    if let Some(ref mut cc) = cloud_control_handle {
+        cc.shutdown();
+    }
     if let Some(h) = hb.as_mut() {
         h.stop();
     }
@@ -3321,50 +3746,94 @@ fn unapplied_bridge_changes(
         (None, Some(_)) => vec!["[bridge] was added (not started)".to_string()],
         (Some(_), None) => vec!["[bridge] was removed (still sending)".to_string()],
         (Some(a), Some(b)) => {
+            // W8-M83: Exhaustive destructuring (no `..`) ensures every field of
+            // `config::Bridge` is compared on SIGHUP reload, including
+            // `quarantine_path` and `signing_secret`. Only field NAMES are
+            // emitted, never secret values.
+            let config::Bridge {
+                url: a_url,
+                api_key: a_api_key,
+                host: a_host,
+                timeout_ms: a_timeout_ms,
+                queue_max: a_queue_max,
+                spool_path: a_spool_path,
+                spool_max_bytes: a_spool_max_bytes,
+                backoff_ms: a_backoff_ms,
+                max_backoff_ms: a_max_backoff_ms,
+                allow_public_plaintext: a_allow_public_plaintext,
+                quarantine_path: a_quarantine_path,
+                tls_ca_file: a_tls_ca_file,
+                tls_cert_file: a_tls_cert_file,
+                tls_key_file: a_tls_key_file,
+                tls_sni: a_tls_sni,
+                signing_secret: a_signing_secret,
+            } = a;
+            let config::Bridge {
+                url: b_url,
+                api_key: b_api_key,
+                host: b_host,
+                timeout_ms: b_timeout_ms,
+                queue_max: b_queue_max,
+                spool_path: b_spool_path,
+                spool_max_bytes: b_spool_max_bytes,
+                backoff_ms: b_backoff_ms,
+                max_backoff_ms: b_max_backoff_ms,
+                allow_public_plaintext: b_allow_public_plaintext,
+                quarantine_path: b_quarantine_path,
+                tls_ca_file: b_tls_ca_file,
+                tls_cert_file: b_tls_cert_file,
+                tls_key_file: b_tls_key_file,
+                tls_sni: b_tls_sni,
+                signing_secret: b_signing_secret,
+            } = b;
             let mut fields = Vec::new();
-            if a.url != b.url {
+            if a_url != b_url {
                 fields.push("url");
             }
-            if a.api_key != b.api_key {
+            if a_api_key != b_api_key {
                 fields.push("api_key");
             }
-            if a.host != b.host {
+            if a_host != b_host {
                 fields.push("host");
             }
-            if a.timeout_ms != b.timeout_ms {
+            if a_timeout_ms != b_timeout_ms {
                 fields.push("timeout_ms");
             }
-            if a.queue_max != b.queue_max {
+            if a_queue_max != b_queue_max {
                 fields.push("queue_max");
             }
-            if a.spool_path != b.spool_path {
+            if a_spool_path != b_spool_path {
                 fields.push("spool_path");
             }
-            if a.spool_max_bytes != b.spool_max_bytes {
+            if a_spool_max_bytes != b_spool_max_bytes {
                 fields.push("spool_max_bytes");
             }
-            if a.backoff_ms != b.backoff_ms {
+            if a_backoff_ms != b_backoff_ms {
                 fields.push("backoff_ms");
             }
-            if a.max_backoff_ms != b.max_backoff_ms {
+            if a_max_backoff_ms != b_max_backoff_ms {
                 fields.push("max_backoff_ms");
             }
-            if a.allow_public_plaintext != b.allow_public_plaintext {
+            if a_allow_public_plaintext != b_allow_public_plaintext {
                 fields.push("allow_public_plaintext");
             }
-            // Phase 8: names only. A changed key PATH is safe to print, but a
-            // changed key VALUE is not; this diff never reads file contents.
-            if a.tls_ca_file != b.tls_ca_file {
+            if a_quarantine_path != b_quarantine_path {
+                fields.push("quarantine_path");
+            }
+            if a_tls_ca_file != b_tls_ca_file {
                 fields.push("tls_ca_file");
             }
-            if a.tls_cert_file != b.tls_cert_file {
+            if a_tls_cert_file != b_tls_cert_file {
                 fields.push("tls_cert_file");
             }
-            if a.tls_key_file != b.tls_key_file {
+            if a_tls_key_file != b_tls_key_file {
                 fields.push("tls_key_file");
             }
-            if a.tls_sni != b.tls_sni {
+            if a_tls_sni != b_tls_sni {
                 fields.push("tls_sni");
+            }
+            if a_signing_secret != b_signing_secret {
+                fields.push("signing_secret");
             }
             if fields.is_empty() {
                 Vec::new()
@@ -3378,9 +3847,9 @@ fn unapplied_bridge_changes(
 
 /// `[heartbeat]` settings a SIGHUP could not apply. Same contract as
 /// [`unapplied_bridge_changes`], and the same reason: the beat runs on a thread
-/// spawned once with its configuration, so `url`, `interval_secs`, `secret` and
-/// `seq_file` are fixed for the life of the process. A changed `secret` is
-/// reported by name only — never its value, which is the whole point of it.
+/// spawned once with its configuration, so all `[heartbeat]` fields are fixed
+/// for the life of the process. Sensitive fields (`secret`, `api_key`, TLS paths)
+/// are reported by name only — never their values.
 fn unapplied_heartbeat_changes(
     running: Option<&config::Heartbeat>,
     fresh: Option<&config::Heartbeat>,
@@ -3389,18 +3858,62 @@ fn unapplied_heartbeat_changes(
         (None, Some(_)) => vec!["[heartbeat] was added (not beating)".to_string()],
         (Some(_), None) => vec!["[heartbeat] was removed (still beating)".to_string()],
         (Some(a), Some(b)) => {
+            // W8-M83: Exhaustive destructuring (no `..`) ensures every field of
+            // `config::Heartbeat` is compared on SIGHUP reload.
+            let config::Heartbeat {
+                url: a_url,
+                interval_secs: a_interval_secs,
+                secret: a_secret,
+                seq_file: a_seq_file,
+                allow_public_plaintext: a_allow_public_plaintext,
+                api_key: a_api_key,
+                tls_ca_file: a_tls_ca_file,
+                tls_cert_file: a_tls_cert_file,
+                tls_key_file: a_tls_key_file,
+                tls_sni: a_tls_sni,
+            } = a;
+            let config::Heartbeat {
+                url: b_url,
+                interval_secs: b_interval_secs,
+                secret: b_secret,
+                seq_file: b_seq_file,
+                allow_public_plaintext: b_allow_public_plaintext,
+                api_key: b_api_key,
+                tls_ca_file: b_tls_ca_file,
+                tls_cert_file: b_tls_cert_file,
+                tls_key_file: b_tls_key_file,
+                tls_sni: b_tls_sni,
+            } = b;
             let mut fields = Vec::new();
-            if a.url != b.url {
+            if a_url != b_url {
                 fields.push("url");
             }
-            if a.interval_secs != b.interval_secs {
+            if a_interval_secs != b_interval_secs {
                 fields.push("interval_secs");
             }
-            if a.secret != b.secret {
+            if a_secret != b_secret {
                 fields.push("secret");
             }
-            if a.seq_file != b.seq_file {
+            if a_seq_file != b_seq_file {
                 fields.push("seq_file");
+            }
+            if a_allow_public_plaintext != b_allow_public_plaintext {
+                fields.push("allow_public_plaintext");
+            }
+            if a_api_key != b_api_key {
+                fields.push("api_key");
+            }
+            if a_tls_ca_file != b_tls_ca_file {
+                fields.push("tls_ca_file");
+            }
+            if a_tls_cert_file != b_tls_cert_file {
+                fields.push("tls_cert_file");
+            }
+            if a_tls_key_file != b_tls_key_file {
+                fields.push("tls_key_file");
+            }
+            if a_tls_sni != b_tls_sni {
+                fields.push("tls_sni");
             }
             if fields.is_empty() {
                 Vec::new()
@@ -3480,17 +3993,65 @@ fn load_startup_config(path: &Path) -> anyhow::Result<Config> {
 /// self-tamper finding. Called at startup and after a failed SIGHUP reload.
 /// It never repairs, reloads, or blocks anything: an operator decides what a
 /// symlink or a loose mode means, and the previous policy stays in force.
-fn report_config_integrity(path: &Path, deliverer: &mut Option<Deliverer>) {
+fn report_config_integrity(
+    path: &Path,
+    detector: &Detector,
+    #[cfg(feature = "enterprise")] siem_exporter: &siem_export::SiemFileExporter,
+    #[cfg(feature = "enterprise")] hostname: &str,
+    deliverer: &mut Option<Deliverer>,
+) {
     let observed = Config::inspect_integrity(path);
     if !observed.degraded() {
         return;
     }
-    let finding = Detector::config_integrity_finding(&observed);
+    // W8-M38: Seal SelfTamper finding and export to SIEM independently of deliverer.
+    let mut finding = Detector::config_integrity_finding(&observed);
+    detector.seal_and_attach_audit(&mut finding);
     log::warn!("{}", observed.journal_summary());
+    #[cfg(feature = "enterprise")]
+    siem_exporter.emit_finding(&finding, hostname);
     if let Some(d) = deliverer.as_mut() {
         // This is an observation, not a responder decision: nothing was asked
         // to kill, so the envelope must not claim enforcement was unverifiable.
         d.enqueue(&finding, Action::Observed);
+    }
+}
+
+/// W8-M40: Centralized finding emission helper for auxiliary sensors so every
+/// finding is exported to SIEM, enqueued to the bridge first, and logged through
+/// `FindingLogThrottle` + `safe_log::FindingLog` (never raw `finding.summary`).
+#[allow(clippy::too_many_arguments)]
+fn emit_auxiliary_finding(
+    finding: &detect::Finding,
+    deliverer: &Option<Deliverer>,
+    #[cfg(feature = "enterprise")] siem_exporter: &siem_export::SiemFileExporter,
+    #[cfg(feature = "enterprise")] hostname: &str,
+    log_throttle: &mut FindingLogThrottle,
+    stats: &mut Stats,
+) {
+    stats.findings += 1;
+    #[cfg(feature = "enterprise")]
+    siem_exporter.emit_finding(finding, hostname);
+    let event_id = deliverer
+        .as_ref()
+        .map(|d| d.enqueue(finding, respond::Action::Observed));
+    if log_throttle.admit(
+        finding.process.pid,
+        finding.event_type_str(),
+        Instant::now(),
+    ) {
+        log::warn!(
+            "{}",
+            safe_log::FindingLog::new(
+                event_id.as_deref(),
+                finding.severity_str(),
+                finding.event_type_str(),
+                respond::Action::Observed.as_str(),
+                finding.process.pid,
+            )
+        );
+    } else {
+        stats.suppressed_logs += 1;
     }
 }
 
@@ -3627,18 +4188,65 @@ fn unapplied_reload_changes(running: &Config, fresh: &Config) -> Vec<String> {
 
 /// Extracts literal IP hosts from `[bridge].url` and `[heartbeat].url` so
 /// telemetry/control-plane uplinks are automatically included in XDP's anti-lockout allowlist.
-fn extract_infra_ips(cfg: &config::Config) -> Vec<std::net::IpAddr> {
+/// W8-M13: Parse system DNS resolver IPs from `/etc/resolv.conf` plus
+/// `[dpi].dns_trusted_resolvers` so armed quarantine and XDP can never
+/// self-blackout host DNS resolution.
+fn extract_dns_resolver_ips(cfg: &config::Config) -> Vec<std::net::IpAddr> {
     let mut out = Vec::new();
+    if let Ok(content) = std::fs::read_to_string("/etc/resolv.conf") {
+        for line in content.lines() {
+            let trimmed = line.trim();
+            if let Some(rest) = trimmed.strip_prefix("nameserver") {
+                if let Some(tok) = rest.split_whitespace().next() {
+                    if let Ok(ip) = tok.parse::<std::net::IpAddr>() {
+                        if !out.contains(&ip) {
+                            out.push(ip);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for r in &cfg.dpi.dns_trusted_resolvers {
+        if let Ok(ip) = r.trim().parse::<std::net::IpAddr>() {
+            if !out.contains(&ip) {
+                out.push(ip);
+            }
+        }
+    }
+    out
+}
+
+fn extract_infra_ips(cfg: &config::Config) -> Vec<std::net::IpAddr> {
+    let mut out = extract_dns_resolver_ips(cfg);
     let mut push_url = |raw: &str| {
         let no_scheme = raw.split_once("://").map(|(_, rest)| rest).unwrap_or(raw);
         let authority = no_scheme.split(['/', '?', '#']).next().unwrap_or("");
-        let host_part = if let Some(stripped) = authority.strip_prefix('[') {
+        // W8-M16: Strip optional userinfo (`user:pass@`) before extracting host,
+        // and resolve DNS hostname uplinks via `config::lookup_uplink_host` so
+        // hostname-based bridge/heartbeat collectors are protected against
+        // self-lockout in XDP, quarantine, and DNS-pin maps.
+        let hostport = authority
+            .rsplit_once('@')
+            .map(|(_, h)| h)
+            .unwrap_or(authority);
+        let host_part = if let Some(stripped) = hostport.strip_prefix('[') {
             stripped.split(']').next().unwrap_or("")
         } else {
-            authority.split(':').next().unwrap_or("")
+            hostport.split(':').next().unwrap_or("")
         };
         if let Ok(ip) = host_part.parse::<std::net::IpAddr>() {
-            out.push(ip);
+            if !out.contains(&ip) {
+                out.push(ip);
+            }
+        } else if !host_part.is_empty() {
+            if let Ok(resolved) = config::lookup_uplink_host(host_part) {
+                for ip in resolved {
+                    if !out.contains(&ip) {
+                        out.push(ip);
+                    }
+                }
+            }
         }
     };
     if let Some(b) = &cfg.bridge {
@@ -3727,6 +4335,9 @@ struct FindingLogThrottle {
 /// stale entries are dropped on the periodic tick; below it, admission is one
 /// hash lookup per finding.
 const LOG_THROTTLE_PRUNE_AT: usize = 4096;
+/// W8-L24: Hard upper cap on `FindingLogThrottle::seen` entries; overflow actors
+/// coalesce onto `(0, kind)` so PID churn cannot cause unbounded heap growth.
+const LOG_THROTTLE_MAX_ENTRIES: usize = 8192;
 
 impl FindingLogThrottle {
     fn new(window: Duration) -> Self {
@@ -3737,10 +4348,27 @@ impl FindingLogThrottle {
     }
 
     fn admit(&mut self, actor: u32, kind: &'static str, now: Instant) -> bool {
-        match self.seen.get(&(actor, kind)) {
+        if let Some(&last) = self.seen.get(&(actor, kind)) {
+            if now.duration_since(last) < self.window {
+                return false;
+            }
+            self.seen.insert((actor, kind), now);
+            return true;
+        }
+        if self.seen.len() >= LOG_THROTTLE_MAX_ENTRIES {
+            let window = self.window;
+            self.seen
+                .retain(|_, last| now.duration_since(*last) < window);
+        }
+        let key = if self.seen.len() >= LOG_THROTTLE_MAX_ENTRIES {
+            (0, kind)
+        } else {
+            (actor, kind)
+        };
+        match self.seen.get(&key) {
             Some(&last) if now.duration_since(last) < self.window => false,
             _ => {
-                self.seen.insert((actor, kind), now);
+                self.seen.insert(key, now);
                 true
             }
         }
@@ -3751,6 +4379,9 @@ impl FindingLogThrottle {
             let window = self.window;
             self.seen
                 .retain(|_, last| now.duration_since(*last) < window);
+            if self.seen.capacity() > LOG_THROTTLE_PRUNE_AT * 2 {
+                self.seen.shrink_to(LOG_THROTTLE_PRUNE_AT);
+            }
         }
     }
 }

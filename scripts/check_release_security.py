@@ -31,10 +31,12 @@ UNSAFE_ALLOWLIST = frozenset(
         "src/egress.rs",
         "src/events.rs",
         "src/guard.rs",
+    "src/secure_fs.rs",
         "src/health.rs",
         "src/heartbeat.rs",
         "src/hmac.rs",
         "src/loader.rs",
+        "src/main.rs",
         "src/net_vol.rs",
         "src/respond.rs",
         "src/telemetry.rs",
@@ -43,40 +45,174 @@ UNSAFE_ALLOWLIST = frozenset(
     }
 )
 
-REQUIRED_SYSTEMD_DIRECTIVES = (
-    "NoNewPrivileges=true",
-    "CapabilityBoundingSet=",
-    "ProtectSystem=",
-    "PrivateTmp=",
-    "OnFailure=warden-deadman@%n.service",
-)
+REQUIRED_SYSTEMD_VALUES: dict[str, set[str]] = {
+    "NoNewPrivileges": {"true", "yes", "1"},
+    "ProtectSystem": {"strict", "full"},
+    "ProtectKernelTunables": {"true", "yes", "1"},
+    "ProtectKernelModules": {"true", "yes", "1"},
+    "PrivateDevices": {"true", "yes", "1"},
+    "PrivateTmp": {"true", "yes", "1"},
+    "OnFailure": {"warden-deadman@%n.service"},
+}
+
+FORBIDDEN_SYSTEMD_CAPS = frozenset({"CAP_DAC_OVERRIDE", "CAP_SYS_MODULE"})
+
+SAFE_RPATH_PREFIXES = ("/lib", "/lib64", "/usr/lib", "/usr/lib64", "/usr/local/lib")
 
 
-def production_lines(path: pathlib.Path) -> list[str]:
+def _strip_rust_literals_and_comments(
+    line: str, block_comment_depth: int, raw_str_hashes: int | None, in_string: bool
+) -> tuple[str, int, int | None, bool]:
+    """W8-M85: Lexer-aware stripping of comments, multi-line string literals,
+    raw strings, and char literals so `{` / `}` inside them cannot desync
+    `#[cfg(test)]` brace tracking."""
+    out: list[str] = []
+    i = 0
+    n = len(line)
+    while i < n:
+        if block_comment_depth > 0:
+            if line[i : i + 2] == "/*":
+                block_comment_depth += 1
+                i += 2
+            elif line[i : i + 2] == "*/":
+                block_comment_depth -= 1
+                i += 2
+            else:
+                i += 1
+            continue
+        if raw_str_hashes is not None:
+            if line[i] == '"' and line[i + 1 : i + 1 + raw_str_hashes] == "#" * raw_str_hashes:
+                i += 1 + raw_str_hashes
+                raw_str_hashes = None
+            else:
+                i += 1
+            continue
+        if in_string:
+            if line[i] == "\\":
+                i += 2
+            elif line[i] == '"':
+                in_string = False
+                i += 1
+            else:
+                i += 1
+            continue
+        # Line comment
+        if line[i : i + 2] == "//":
+            break
+        # Block comment start
+        if line[i : i + 2] == "/*":
+            block_comment_depth += 1
+            i += 2
+            continue
+        # Raw string literal: r#"..."# or br#"..."#
+        if line[i] in ("r", "b") and (i == 0 or not (line[i - 1].isalnum() or line[i - 1] == "_")):
+            j = i + 1
+            if line[i] == "b" and j < n and line[j] == "r":
+                j += 1
+            elif line[i] == "b":
+                j = -1
+            if j > 0:
+                hashes = 0
+                while j < n and line[j] == "#":
+                    hashes += 1
+                    j += 1
+                if j < n and line[j] == '"':
+                    raw_str_hashes = hashes
+                    i = j + 1
+                    continue
+        # Normal (possibly multi-line) string literal
+        if line[i] == '"':
+            in_string = True
+            i += 1
+            continue
+        # Char literal (distinguish from lifetime like `'a`)
+        if line[i] == "'":
+            if i + 2 < n and line[i + 1] == "\\":
+                end = line.find("'", i + 3)
+                if end != -1 and end - i <= 10:
+                    i = end + 1
+                    continue
+            elif i + 2 < n and line[i + 2] == "'":
+                i += 3
+                continue
+        out.append(line[i])
+        i += 1
+    return "".join(out), block_comment_depth, raw_str_hashes, in_string
+
+
+def production_lines(path: pathlib.Path) -> list[tuple[int, str, str]]:
+    """W8-M85 / V9-M05: Skip `#[cfg(test)]` items using lexer-aware brace tracking
+    and return `(lineno, stripped_code, raw_line)` so comments/string literals
+    cannot trigger false-positive `unsafe`/`.unwrap()` matches."""
     lines = path.read_text(encoding="utf-8").splitlines()
-    for idx, line in enumerate(lines):
-        if re.match(r"^\s*#\[cfg\(test\)\]", line):
-            return lines[:idx]
-    return lines
+    out: list[tuple[int, str, str]] = []
+    skip_cfg_test = False
+    brace_depth = 0
+    seen_open_brace = False
+    block_comment_depth = 0
+    raw_str_hashes: int | None = None
+    in_string = False
+    for idx, line in enumerate(lines, start=1):
+        code, block_comment_depth, raw_str_hashes, in_string = _strip_rust_literals_and_comments(
+            line, block_comment_depth, raw_str_hashes, in_string
+        )
+        if not skip_cfg_test:
+            m = re.match(r"^\s*#\[cfg\(test\)\](.*)$", code)
+            if m:
+                skip_cfg_test = True
+                brace_depth = 0
+                seen_open_brace = False
+                tail = m.group(1)
+                opens = tail.count("{")
+                closes = tail.count("}")
+                if opens > 0:
+                    seen_open_brace = True
+                brace_depth += opens - closes
+                if (seen_open_brace and brace_depth <= 0) or (
+                    not seen_open_brace and tail.rstrip().endswith(";")
+                ):
+                    skip_cfg_test = False
+                continue
+            out.append((idx, code, line))
+        else:
+            opens = code.count("{")
+            closes = code.count("}")
+            if opens > 0:
+                seen_open_brace = True
+            brace_depth += opens - closes
+            if seen_open_brace and brace_depth <= 0:
+                skip_cfg_test = False
+            elif not seen_open_brace and code.rstrip().endswith(";"):
+                skip_cfg_test = False
+    return out
 
 
 def check_rust_safety() -> list[str]:
     errors: list[str] = []
-    for path in sorted((ROOT / "src").glob("*.rs")):
+    # W8-M85: Recursive glob so nested modules under `src/` are scanned too.
+    for path in sorted((ROOT / "src").rglob("*.rs")):
         rel = path.relative_to(ROOT).as_posix()
         prod = production_lines(path)
         unwrap_lines = [
-            idx + 1
-            for idx, line in enumerate(prod)
-            if ".unwrap(" in line and not line.lstrip().startswith("//")
+            lineno
+            for lineno, code, _raw in prod
+            if ".unwrap(" in code
         ]
         if unwrap_lines:
             errors.append(f"{rel}: production .unwrap() found at lines {unwrap_lines}")
 
+        expect_lines = [
+            lineno
+            for lineno, code, raw in prod
+            if ".expect(" in code and "ALLOW-EXPECT" not in raw
+        ]
+        if expect_lines:
+            errors.append(f"{rel}: production .expect() found at lines {expect_lines}")
+
         unsafe_lines = [
-            idx + 1
-            for idx, line in enumerate(prod)
-            if re.search(r"\bunsafe\b", line) and not line.lstrip().startswith("//")
+            lineno
+            for lineno, code, _raw in prod
+            if re.search(r"\bunsafe\b", code)
         ]
         if unsafe_lines and rel not in UNSAFE_ALLOWLIST:
             errors.append(
@@ -87,12 +223,40 @@ def check_rust_safety() -> list[str]:
 
 
 def check_systemd_hardening() -> list[str]:
+    """W8-M85: Validate exact systemd key=value hardening directives."""
     errors: list[str] = []
     unit_path = ROOT / "systemd" / "warden.service"
-    text = unit_path.read_text(encoding="utf-8")
-    for directive in REQUIRED_SYSTEMD_DIRECTIVES:
-        if directive not in text:
-            errors.append(f"systemd/warden.service: missing hardening directive '{directive}'")
+    directives: dict[str, list[str]] = {}
+    for raw in unit_path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith(("#", ";", "[")):
+            continue
+        if "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        directives.setdefault(key.strip(), []).append(value.strip())
+
+    for key, allowed in REQUIRED_SYSTEMD_VALUES.items():
+        vals = directives.get(key)
+        if not vals:
+            errors.append(f"systemd/warden.service: missing active hardening directive '{key}'")
+            continue
+        effective = vals[-1]
+        if effective not in allowed:
+            errors.append(
+                f"systemd/warden.service: '{key}={effective}' is not in allowed hardened values {sorted(allowed)}"
+            )
+
+    cap_vals = directives.get("CapabilityBoundingSet")
+    if not cap_vals or not cap_vals[-1]:
+        errors.append("systemd/warden.service: missing non-empty 'CapabilityBoundingSet='")
+    else:
+        caps = set(cap_vals[-1].split())
+        bad_caps = sorted(caps & FORBIDDEN_SYSTEMD_CAPS)
+        if bad_caps:
+            errors.append(
+                f"systemd/warden.service: CapabilityBoundingSet contains forbidden capabilities {bad_caps}"
+            )
     return errors
 
 
@@ -116,13 +280,36 @@ def check_elf_hardening(binary: pathlib.Path) -> list[str]:
         errors.append(f"{binary}: executable stack detected (GNU_STACK flags={stack_match.group(1)})")
 
     dyn = subprocess.check_output(["readelf", "-d", str(binary)], text=True)
-    if "BIND_NOW" not in dyn and "NOW" not in dyn:
-        errors.append(f"{binary}: missing BIND_NOW (Full RELRO required)")
+    # W8-M85: Require exact dynamic section BIND_NOW / FLAGS* NOW tag rather than
+    # bare substring matching on "NOW".
+    has_bind_now = bool(
+        re.search(
+            r"\(BIND_NOW\)|\((?:FLAGS|FLAGS_1)\)\s+[^\n]*\b(?:BIND_NOW|NOW)\b",
+            dyn,
+        )
+    )
+    if not has_bind_now:
+        errors.append(f"{binary}: missing exact BIND_NOW/FLAGS_1 NOW tag (Full RELRO required)")
     for line in dyn.splitlines():
-        if ("RPATH" in line or "RUNPATH" in line) and any(
-            bad in line for bad in ("/home/", "/tmp/", ".:", ":.")
-        ):
-            errors.append(f"{binary}: unsafe RPATH/RUNPATH entry: {line.strip()}")
+        if re.search(r"\((?:RPATH|RUNPATH)\)", line):
+            m = re.search(r"\[(.*)\]", line)
+            raw_paths = m.group(1) if m else ""
+            entries = raw_paths.split(":") if raw_paths else [""]
+            for entry in entries:
+                parts = entry.split("/")
+                is_safe = (
+                    entry.startswith("/")
+                    and ".." not in parts
+                    and "." not in parts
+                    and any(
+                        entry == prefix or entry.startswith(prefix + "/")
+                        for prefix in SAFE_RPATH_PREFIXES
+                    )
+                )
+                if not is_safe:
+                    errors.append(
+                        f"{binary}: unsafe RPATH/RUNPATH entry '{entry}' in {line.strip()}"
+                    )
 
     return errors
 

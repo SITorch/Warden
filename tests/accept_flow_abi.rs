@@ -360,7 +360,7 @@ fn the_stash_is_drained_before_anything_can_short_circuit_it() {
     let map = &BPF[open..close];
     assert!(
         map.contains("__uint(max_entries, 4096)")
-            && map.contains("__uint(type, BPF_MAP_TYPE_HASH)"),
+            && map.contains("__uint(type, BPF_MAP_TYPE_LRU_HASH)"),
         "the accept stash map is no longer a bounded hash: {map}"
     );
 }

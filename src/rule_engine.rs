@@ -85,13 +85,7 @@ impl CustomRuleEngine {
     pub fn load_toml(&mut self, toml_str: &str) -> anyhow::Result<usize> {
         let pack: RulePackToml = toml::from_str(toml_str)?;
         for rule in &pack.rules {
-            if validate_rule_severity(&rule.severity).is_none() {
-                anyhow::bail!(
-                    "rule '{}' has invalid severity '{}' (expected info|low|medium|high|critical)",
-                    rule.id,
-                    rule.severity
-                );
-            }
+            validate_custom_rule(rule)?;
         }
         let count = pack.rules.len();
         self.rules.extend(pack.rules);
@@ -109,13 +103,7 @@ impl CustomRuleEngine {
             anyhow::bail!("rule pack JSON must be an array or an object with 'rules'");
         };
         for rule in &rules {
-            if validate_rule_severity(&rule.severity).is_none() {
-                anyhow::bail!(
-                    "rule '{}' has invalid severity '{}' (expected info|low|medium|high|critical)",
-                    rule.id,
-                    rule.severity
-                );
-            }
+            validate_custom_rule(rule)?;
         }
         let count = rules.len();
         self.rules.extend(rules);
@@ -127,15 +115,13 @@ impl CustomRuleEngine {
         self.rules.push(rule);
     }
 
-    /// Load a TOML custom rule pack from disk (symlink-safe `O_NOFOLLOW`, 4 MiB cap).
+    /// W8-M77: Load a TOML custom rule pack from disk via `secure_fs`
+    /// (`O_NOFOLLOW | O_NONBLOCK`, parent-dir verification, owner/mode/hardlink
+    /// checks, and a 4 MiB cap).
     pub fn load_toml_file(&mut self, path: &std::path::Path) -> anyhow::Result<usize> {
         use std::io::Read;
-        use std::os::unix::fs::OpenOptionsExt;
 
-        let f = std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
-            .open(path)?;
+        let f = crate::secure_fs::open_trusted_read(path, crate::secure_fs::TrustPolicy::config())?;
         let meta = f.metadata()?;
         const MAX_RULE_BYTES: u64 = 4 * 1024 * 1024;
         if !meta.is_file() || meta.len() > MAX_RULE_BYTES {
@@ -196,7 +182,13 @@ impl CustomRuleEngine {
                 continue;
             }
             if let Some(ref pfx) = rule.exe_prefix {
-                if !exe.starts_with(pfx.as_str()) {
+                // W8-L13: Enforce path-component boundary matching on `exe_prefix`
+                // so `/usr/bin/py` does not match `/usr/bin/python3`.
+                let matched = exe == pfx.as_str()
+                    || (pfx.ends_with('/') && exe.starts_with(pfx.as_str()))
+                    || (exe.starts_with(pfx.as_str())
+                        && exe.as_bytes().get(pfx.len()) == Some(&b'/'));
+                if !matched {
                     continue;
                 }
             }
@@ -250,6 +242,57 @@ impl CustomRuleEngine {
         }
         best
     }
+}
+
+const KNOWN_RULE_EVENT_TYPES: &[&str] = &[
+    "endpoint:process_creation",
+    "endpoint:self_tamper",
+    "endpoint:privilege_change",
+    "endpoint:network_connect",
+    "endpoint:c2_beaconing",
+    "endpoint:module_load",
+    "endpoint:file_tamper",
+    "endpoint:new_service",
+    "endpoint:listen",
+    "endpoint:bpf_load",
+    "endpoint:mount",
+    "endpoint:access_denied",
+    "endpoint:self_degraded",
+    "endpoint:persistence_chain",
+    "endpoint:sensitive_file_observed",
+    "endpoint:network_intel",
+];
+
+fn validate_custom_rule(rule: &CustomRule) -> anyhow::Result<()> {
+    if validate_rule_severity(&rule.severity).is_none() {
+        anyhow::bail!(
+            "rule '{}' has invalid severity '{}' (expected info|low|medium|high|critical)",
+            rule.id,
+            rule.severity
+        );
+    }
+    for et in &rule.event_types {
+        if !KNOWN_RULE_EVENT_TYPES.contains(&et.as_str()) {
+            anyhow::bail!("rule '{}' references unknown event_type '{}'", rule.id, et);
+        }
+    }
+    let has_predicate = !rule.comm_in.is_empty()
+        || rule.exe_prefix.as_deref().is_some_and(|s| !s.is_empty())
+        || rule
+            .cgroup_contains
+            .as_deref()
+            .is_some_and(|s| !s.is_empty())
+        || rule.uid_equals.is_some()
+        || !rule.dest_ports.is_empty()
+        || !rule.cmdline_contains_all.is_empty()
+        || !rule.cmdline_contains_any.is_empty();
+    if !has_predicate {
+        anyhow::bail!(
+            "rule '{}' is vacuous (must specify at least one match predicate)",
+            rule.id
+        );
+    }
+    Ok(())
 }
 
 fn validate_rule_severity(s: &str) -> Option<Severity> {

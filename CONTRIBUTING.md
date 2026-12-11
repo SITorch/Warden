@@ -1,6 +1,6 @@
 # Contributing to WARDEN
 
-WARDEN is experimental Beta software (`v0.1.0-rc.1`). Contributions are welcome, but this is a host-security agent that runs with elevated privileges: changes are reviewed for security impact, not just correctness.
+WARDEN is experimental Beta software (`v0.1.0-rc.2`). Contributions are welcome, but this is a host-security agent that runs with elevated privileges: changes are reviewed for security impact, not just correctness.
 
 ## Development setup
 
@@ -196,7 +196,7 @@ record stays truthful.
 ## BPF-specific requirements
 
 - Keep ABI structs in `bpf/warden.h` and their Rust mirrors in `src/events.rs` / tests in sync. ABI drift is guarded by `tests/*abi*.rs`.
-- The seven `lsm/*` programs are deny-capable only when the `bpf` LSM is active, the program is attached, `guarded_inodes` is populated, and `CFG_ENFORCE_ARM` is set. The four `cgroup/sock_addr` programs are a separate denial axis. Neither may be described as "always on" or as full-host protection.
+- The eight `lsm/*` programs (seven required plus the optional `inode_rmdir` hook) are deny-capable only when the `bpf` LSM is active, the program is attached, `guarded_inodes` is populated, and `CFG_ENFORCE_ARM` is set. The four `cgroup/sock_addr` programs are a separate denial axis. Neither may be described as "always on" or as full-host protection.
 
 ## Privileged test requirements
 

@@ -93,8 +93,15 @@ RestartSec=2
 # that are not world-readable as a uid-0 process with a reduced set (a guarded
 # file at 0600, an application's 0700 binary — see the loader-authorization
 # findings). That read is a claim Warden should make explicitly, not inherit.
-AmbientCapabilities=CAP_BPF CAP_PERFMON CAP_SYS_PTRACE CAP_KILL CAP_SYS_ADMIN
-CapabilityBoundingSet=CAP_BPF CAP_PERFMON CAP_SYS_PTRACE CAP_KILL CAP_SYS_ADMIN
+# WARDEN-V6-23: Run as a dedicated unprivileged account (`warden:warden`) without
+# CAP_DAC_OVERRIDE so even with CAP_SYS_PTRACE (needed for /proc/<pid>/exe),
+# openat/pwrite64 on root-owned /proc/<pid>/mem is denied by DAC. For defense in
+# depth, pair with an AppArmor/SELinux profile denying `deny /proc/*/mem w,`.
+User=warden
+Group=warden
+# W8-H11: Include CAP_NET_ADMIN for CgroupSockAddr/CgroupSkb/XDP BPF_PROG_ATTACH.
+AmbientCapabilities=CAP_BPF CAP_PERFMON CAP_SYS_PTRACE CAP_KILL CAP_SYS_ADMIN CAP_NET_ADMIN
+CapabilityBoundingSet=CAP_BPF CAP_PERFMON CAP_SYS_PTRACE CAP_KILL CAP_SYS_ADMIN CAP_NET_ADMIN
 
 # On older kernels (< 5.8) without CAP_BPF/CAP_PERFMON, comment the two lines
 # above and uncomment the next one — BPF load then needs full CAP_SYS_ADMIN:
@@ -119,6 +126,9 @@ StateDirectory=warden
 StateDirectoryMode=0700
 ReadOnlyPaths=/etc/warden
 PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+PrivateDevices=true
 ProtectKernelLogs=true
 ProtectControlGroups=true
 ProtectClock=true
@@ -176,9 +186,9 @@ IOWeight=20
 # unlimited: a capped MEMLOCK is an outage on those kernels, not hardening.
 LimitMEMLOCK=infinity
 
-# Run as root by default (BPF load is simplest there); the capability set above
-# is still the effective privilege ceiling. To run as an unprivileged user with
-# just the ambient caps, set User=/Group= to a dedicated account.
+# Runs as the dedicated unprivileged `warden:warden` account above with only the
+# listed ambient capabilities (no CAP_DAC_OVERRIDE), preventing post-compromise
+# writes to root-owned /proc/<pid>/mem. Ensure /etc/warden is 0750 root:warden.
 
 [Install]
 WantedBy=multi-user.target

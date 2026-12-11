@@ -1,0 +1,2 @@
+# W8-L29: Dedicated system account for Warden runtime security daemon
+u warden - "Warden eBPF Runtime Security Agent" /var/lib/warden /usr/sbin/nologin

@@ -654,7 +654,8 @@ pub fn generate(profile: ProfileName, caps: &HostCapabilities) -> anyhow::Result
     let toml = toml::to_string_pretty(&cfg).context("serializing generated config")?;
     // A generated document must be re-readable through the exact load path the
     // daemon uses. This is a self-check of the engine, not a runtime claim.
-    let parsed: Config = toml::from_str(&toml).context("parsing generated config")?;
+    let parsed: Config = toml::from_str(&toml)
+        .map_err(|e| crate::config::toml_parse_error(Path::new("<generated>"), &toml, &e))?;
     parsed
         .validate()
         .map_err(|e| anyhow!("generated config failed reload validation: {e}"))?;
@@ -705,7 +706,8 @@ pub struct ValidationReport {
 
 /// Schema version written in the document, before serde's default is applied.
 pub fn declared_schema_version(text: &str) -> anyhow::Result<u32> {
-    let value: toml::Value = toml::from_str(text).context("parsing TOML")?;
+    let value: toml::Value = toml::from_str(text)
+        .map_err(|e| crate::config::toml_parse_error(Path::new("<config>"), text, &e))?;
     match value.get("schema_version") {
         None => Ok(LEGACY_SCHEMA_VERSION),
         Some(toml::Value::Integer(v)) if *v >= 0 => Ok(*v as u32),
@@ -741,7 +743,7 @@ pub fn validate_file(
                         diagnostics.push(Diagnostic {
                             severity: DiagnosticSeverity::Error,
                             field: "TOML syntax".into(),
-                            problem: e.to_string(),
+                            problem: crate::config::toml_parse_error(p, &text, &e).to_string(),
                             security_consequence:
                                 "the daemon cannot load policy and will not start".into(),
                             suggested_correction:
@@ -781,7 +783,7 @@ pub fn validate_file(
             None,
         ),
     };
-    let cfg = cfg.expect("the no-path branch always produces a config");
+    let cfg = cfg.expect("the no-path branch always produces a config"); // ALLOW-EXPECT: path=None branch unconditionally returns Some
 
     if declared == LEGACY_SCHEMA_VERSION {
         diagnostics.push(Diagnostic {
@@ -803,7 +805,9 @@ pub fn validate_file(
                 .into(),
         });
     }
-    let has_credentials = cfg.bridge.is_some() || cfg.heartbeat.is_some();
+    // WRD-24: Include `[cloud_control]` API keys in credential-bearing config check.
+    let has_credentials =
+        cfg.bridge.is_some() || cfg.heartbeat.is_some() || cfg.cloud_control.enabled;
     if let Some(mode) = mode_bits {
         if mode & 0o022 != 0 {
             diagnostics.push(Diagnostic {
@@ -819,7 +823,11 @@ pub fn validate_file(
             });
         } else if mode & 0o007 != 0 {
             diagnostics.push(Diagnostic {
-                severity: DiagnosticSeverity::Warning,
+                severity: if has_credentials {
+                    DiagnosticSeverity::Error
+                } else {
+                    DiagnosticSeverity::Warning
+                },
                 field: "config file permissions".into(),
                 problem: format!("mode {:04o} is world-readable", mode & 0o777),
                 security_consequence:
@@ -1115,15 +1123,20 @@ pub fn migrate(path: &Path, target_version: u32) -> anyhow::Result<MigrationRepo
     }
     let (original_bytes, orig_mode) = read_regular_file_bounded(path, MAX_ENGINE_FILE_BYTES)
         .with_context(|| format!("reading config {}", path.display()))?;
-    let original = String::from_utf8(original_bytes)
+    let original = String::from_utf8(original_bytes.clone())
         .with_context(|| format!("config {} is not valid UTF-8", path.display()))?;
     let from = declared_schema_version(&original)?;
     if from != LEGACY_SCHEMA_VERSION && from != CURRENT_SCHEMA_VERSION {
         bail!("refusing ambiguous migration from schema version {from}");
     }
-    // Validate before touching the file. The default makes legacy documents
-    // loadable, so this catches an unrelated unsafe edit before a backup is made.
-    let pre: Config = toml::from_str(&original).context("parsing config before migration")?;
+    // W8-M82: Validate before touching the file, normalizing explicit legacy
+    // `schema_version = 0` to `target_version` so pre-migration validation
+    // catches unrelated unsafe edits without rejecting the legacy version itself.
+    let mut pre: Config = toml::from_str(&original)
+        .map_err(|e| crate::config::toml_parse_error(path, &original, &e))?;
+    if from == LEGACY_SCHEMA_VERSION {
+        pre.schema_version = target_version;
+    }
     pre.validate()
         .map_err(|e| anyhow!("pre-migration validation failed: {e}"))?;
 
@@ -1139,7 +1152,9 @@ pub fn migrate(path: &Path, target_version: u32) -> anyhow::Result<MigrationRepo
         });
     }
 
-    let backup = backup_file(path, "pre-migration")?;
+    // W8-M79: Single-buffer read — write the backup directly from `original_bytes`
+    // rather than re-reading `path` by name.
+    let backup = write_backup_bytes(path, "pre-migration", &original_bytes, orig_mode)?;
     // Comment out any explicit legacy `schema_version = 0` assignment before
     // prepending the target `schema_version = 1` key to avoid duplicate-key errors.
     let mut cleaned_lines: Vec<String> = Vec::with_capacity(original.lines().count());
@@ -1197,8 +1212,8 @@ pub fn rollback(target: &Path, backup: &Path) -> anyhow::Result<serde_json::Valu
         .with_context(|| format!("reading rollback source {}", backup.display()))?;
     let body = String::from_utf8(body_bytes)
         .with_context(|| format!("rollback source {} is not valid UTF-8", backup.display()))?;
-    let from_backup: Config = toml::from_str(&body)
-        .with_context(|| format!("parsing rollback source {}", backup.display()))?;
+    let from_backup: Config =
+        toml::from_str(&body).map_err(|e| crate::config::toml_parse_error(backup, &body, &e))?;
     from_backup
         .validate()
         .map_err(|e| anyhow!("refusing rollback to an invalid backup: {e}"))?;
@@ -1208,7 +1223,10 @@ pub fn rollback(target: &Path, backup: &Path) -> anyhow::Result<serde_json::Valu
             || from_backup.respond.kill_privilege_escalation
             || from_backup.respond.kill_ransomware))
         || from_backup.enforce.arm
-        || from_backup.egress.arm;
+        || from_backup.egress.arm
+        || (from_backup.xdp.enabled && from_backup.xdp.mode == crate::xdp::XdpMode::Armed)
+        || from_backup.xdp.synproxy
+        || from_backup.cloud_control.allow_remote_commands;
     if unsafe_backup {
         bail!(
             "refusing rollback: the backup arms kill or denial behavior; restore it manually only after reviewing shadow findings"
@@ -1217,7 +1235,8 @@ pub fn rollback(target: &Path, backup: &Path) -> anyhow::Result<serde_json::Valu
 
     let (current_bytes, current_mode) = read_regular_file_bounded(target, MAX_ENGINE_FILE_BYTES)
         .with_context(|| format!("reading current config {}", target.display()))?;
-    let safety = backup_file(target, "pre-rollback")?;
+    // W8-M79: Single-buffer safety backup without re-reading `target`.
+    let safety = write_backup_bytes(target, "pre-rollback", &current_bytes, current_mode)?;
     if let Err(e) = atomic_write(target, body.as_bytes(), current_mode) {
         let _ = atomic_write(target, &current_bytes, current_mode);
         return Err(e.context("rollback write failed; current file preserved"));
@@ -1256,10 +1275,12 @@ pub struct StateSnapshot {
 }
 
 pub fn snapshot(path: &Path) -> anyhow::Result<StateSnapshot> {
-    let (bytes, _) = read_regular_file_bounded(path, MAX_ENGINE_FILE_BYTES)
+    // WARDEN-V6-31: Use the fstat mode returned from the opened fd rather than re-statting by path.
+    let (bytes, file_mode) = read_regular_file_bounded(path, MAX_ENGINE_FILE_BYTES)
         .with_context(|| format!("reading config for baseline {}", path.display()))?;
     let text = String::from_utf8_lossy(&bytes);
-    let cfg: Config = toml::from_str(&text).context("parsing config for baseline")?;
+    let cfg: Config =
+        toml::from_str(&text).map_err(|e| crate::config::toml_parse_error(path, &text, &e))?;
     cfg.validate().context("validating config for baseline")?;
     let caps = HostCapabilities::detect();
     let capabilities: serde_json::Value = caps
@@ -1279,7 +1300,7 @@ pub fn snapshot(path: &Path) -> anyhow::Result<StateSnapshot> {
         schema_version: declared_schema_version(&text)?,
         content_fingerprint: fnv1a64(&bytes),
         content_length: bytes.len(),
-        file_mode: fs::metadata(path)?.permissions().mode() & 0o7777,
+        file_mode: file_mode & 0o7777,
         kernel_release: caps.kernel_release,
         capabilities,
         service_active: service_is_active("warden"),
@@ -1309,7 +1330,18 @@ pub struct DriftReport {
     pub not_measured: Vec<String>,
 }
 
+#[allow(dead_code)]
 pub fn drift(baseline_path: &Path) -> anyhow::Result<DriftReport> {
+    drift_with_config(baseline_path, None)
+}
+
+/// W8-M79: Compare a baseline against the current config. When `expected_config`
+/// is supplied via CLI `--config`, verify that it matches `baseline.config_path`
+/// and read from `expected_config` instead of blindly trusting the JSON payload.
+pub fn drift_with_config(
+    baseline_path: &Path,
+    expected_config: Option<&Path>,
+) -> anyhow::Result<DriftReport> {
     let (baseline_bytes, _) = read_regular_file_bounded(baseline_path, MAX_ENGINE_FILE_BYTES)
         .with_context(|| format!("reading baseline {}", baseline_path.display()))?;
     let baseline: StateSnapshot =
@@ -1317,7 +1349,23 @@ pub fn drift(baseline_path: &Path) -> anyhow::Result<DriftReport> {
     if baseline.schema != "warden.config-baseline.v1" {
         bail!("unsupported baseline schema {}", baseline.schema);
     }
-    let target = PathBuf::from(&baseline.config_path);
+    let baseline_cfg = PathBuf::from(&baseline.config_path);
+    let target = if let Some(cli_cfg) = expected_config {
+        let same = match (fs::canonicalize(cli_cfg), fs::canonicalize(&baseline_cfg)) {
+            (Ok(a), Ok(b)) => a == b,
+            _ => cli_cfg == baseline_cfg.as_path(),
+        };
+        if !same {
+            bail!(
+                "refusing drift check: baseline config_path ({}) does not match explicit --config ({})",
+                baseline.config_path,
+                cli_cfg.display()
+            );
+        }
+        cli_cfg.to_path_buf()
+    } else {
+        baseline_cfg
+    };
     let current = snapshot(&target)?;
     let mut rows = Vec::new();
     let mut push = |property: &str, desired: String, actual: String, same: bool, measured: bool| {
@@ -1479,38 +1527,80 @@ pub fn self_test(config_path: Option<&Path>) -> SelfTestReport {
     let candidate = config_path
         .map(Path::to_path_buf)
         .unwrap_or_else(|| PathBuf::from("/etc/warden/warden.toml"));
-    if candidate.is_file() {
-        let report = validate_file(Some(&candidate), &HostCapabilities::detect(), false);
-        add(
-            "configuration",
-            if report.status == "FAIL" {
-                "FAIL"
+    let mut parsed_self_test_cfg: Option<Config> = None;
+    // WARDEN-V6-31: Open with O_NOFOLLOW + bounded read + fstat mode rather than
+    // following symlinks or re-statting by path.
+    match read_regular_file_bounded(&candidate, MAX_ENGINE_FILE_BYTES) {
+        Ok((bytes, raw_mode)) => {
+            let report = validate_file(Some(&candidate), &HostCapabilities::detect(), false);
+            add(
+                "configuration",
+                if report.status == "FAIL" {
+                    "FAIL"
+                } else {
+                    "PASS"
+                },
+                format!("{}: {}", candidate.display(), report.status),
+            );
+            let parsed_cfg = std::str::from_utf8(&bytes)
+                .ok()
+                .and_then(|txt| toml::from_str::<Config>(txt).ok());
+            let has_credentials = parsed_cfg.as_ref().is_some_and(|c| {
+                c.bridge.is_some() || c.heartbeat.is_some() || c.cloud_control.enabled
+            });
+            parsed_self_test_cfg = parsed_cfg;
+            let mode = raw_mode & 0o777;
+            let perm_ok = if has_credentials {
+                mode & 0o027 == 0
             } else {
-                "PASS"
-            },
-            format!("{}: {}", candidate.display(), report.status),
-        );
-        let mode = fs::metadata(&candidate)
-            .map(|m| m.permissions().mode() & 0o777)
-            .unwrap_or(0);
-        add(
-            "configuration_permissions",
-            if mode & 0o022 == 0 { "PASS" } else { "FAIL" },
-            format!(
-                "{} mode {:04o} (expected no group/world write)",
-                candidate.display(),
-                mode
-            ),
-        );
-    } else {
-        add(
-            "configuration",
-            "UNKNOWN",
-            format!(
-                "{} does not exist; no installed configuration was tested",
-                candidate.display()
-            ),
-        );
+                mode & 0o022 == 0
+            };
+            add(
+                "configuration_permissions",
+                if perm_ok { "PASS" } else { "FAIL" },
+                if has_credentials {
+                    format!(
+                        "{} mode {:04o} (credential-bearing config must not be group/world writable or world-readable)",
+                        candidate.display(),
+                        mode
+                    )
+                } else {
+                    format!(
+                        "{} mode {:04o} (expected no group/world write)",
+                        candidate.display(),
+                        mode
+                    )
+                },
+            );
+        }
+        Err(e)
+            if e.downcast_ref::<std::io::Error>()
+                .is_some_and(|ioe| ioe.kind() == std::io::ErrorKind::NotFound) =>
+        {
+            add(
+                "configuration",
+                "UNKNOWN",
+                format!(
+                    "{} does not exist; no installed configuration was tested",
+                    candidate.display()
+                ),
+            );
+        }
+        Err(e) => {
+            add(
+                "configuration",
+                "FAIL",
+                format!("{}: rejected ({e})", candidate.display()),
+            );
+            add(
+                "configuration_permissions",
+                "FAIL",
+                format!(
+                    "{}: could not safely inspect regular file ({e})",
+                    candidate.display()
+                ),
+            );
+        }
     }
 
     let caps = HostCapabilities::detect();
@@ -1600,21 +1690,27 @@ pub fn self_test(config_path: Option<&Path>) -> SelfTestReport {
         "NOT_RUN",
         "a live event requires loaded sensors; no kernel object was loaded here".into(),
     );
-    match config_path
-        .and_then(|p| fs::read_to_string(p).ok())
-        .and_then(|s| toml::from_str::<Config>(&s).ok())
-        .and_then(|c| c.bridge)
-    {
-        Some(bridge) => add(
-            "cloud_connectivity",
-            "NOT_RUN",
-            format!(
-                "bridge configured ({}); this self-test performs no network request; {}",
-                crate::config::url_host(&bridge.url).unwrap_or_else(|| "unknown host".into()),
-                crate::deliver::check(&bridge)
-                    .unwrap_or_else(|e| format!("config check failed: {e}"))
-            ),
-        ),
+    // W8-M81: Match explicitly on `deliver::check(&bridge)` and record FAIL
+    // when mTLS, bridge, or spool validation fails instead of masking as NOT_RUN.
+    match parsed_self_test_cfg.and_then(|c| c.bridge) {
+        Some(bridge) => {
+            let host =
+                crate::config::url_host(&bridge.url).unwrap_or_else(|| "unknown host".into());
+            match crate::deliver::check(&bridge) {
+                Ok(detail) => add(
+                    "cloud_connectivity",
+                    "NOT_RUN",
+                    format!(
+                        "bridge configured ({host}); this self-test performs no network request; {detail}"
+                    ),
+                ),
+                Err(e) => add(
+                    "cloud_connectivity",
+                    "FAIL",
+                    format!("bridge configuration check failed ({host}): {e}"),
+                ),
+            }
+        }
         None => add(
             "cloud_connectivity",
             "NOT_APPLICABLE",
@@ -1628,7 +1724,12 @@ pub fn self_test(config_path: Option<&Path>) -> SelfTestReport {
     }
 }
 
-fn backup_file(path: &Path, suffix: &str) -> anyhow::Result<PathBuf> {
+fn write_backup_bytes(
+    path: &Path,
+    suffix: &str,
+    bytes: &[u8],
+    mode: u32,
+) -> anyhow::Result<PathBuf> {
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -1640,25 +1741,20 @@ fn backup_file(path: &Path, suffix: &str) -> anyhow::Result<PathBuf> {
         std::process::id(),
         stamp
     ));
-    let (bytes, mode) = read_regular_file_bounded(path, MAX_ENGINE_FILE_BYTES)
-        .with_context(|| format!("reading source for backup {}", path.display()))?;
-    atomic_write(&backup, &bytes, mode)
+    atomic_write(&backup, bytes, mode)
         .with_context(|| format!("creating backup {}", backup.display()))?;
     Ok(backup)
 }
 
 const MAX_ENGINE_FILE_BYTES: u64 = 2 * 1024 * 1024;
 
-/// Open a regular file without following symlinks (`O_NOFOLLOW | O_CLOEXEC`),
-/// verify via `fstat` that it is a regular file, and read at most `max_bytes`.
+/// W8-M79: Open a regular file through `secure_fs` (parent-dir walk with
+/// `O_NOFOLLOW`, ownership/mode/hardlink verification, `O_NONBLOCK`), and read
+/// at most `max_bytes`.
 fn read_regular_file_bounded(path: &Path, max_bytes: u64) -> anyhow::Result<(Vec<u8>, u32)> {
     use std::io::Read;
-    use std::os::unix::fs::OpenOptionsExt;
-    let file = fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
-        .open(path)
-        .with_context(|| format!("opening regular file {}", path.display()))?;
+    let file = crate::secure_fs::open_trusted_read(path, crate::secure_fs::TrustPolicy::config())
+        .with_context(|| format!("opening trusted regular file {}", path.display()))?;
     let meta = file
         .metadata()
         .with_context(|| format!("fstat {}", path.display()))?;
@@ -1682,12 +1778,10 @@ fn read_regular_file_bounded(path: &Path, max_bytes: u64) -> anyhow::Result<(Vec
 fn atomic_write(path: &Path, bytes: &[u8], mode: u32) -> anyhow::Result<()> {
     // Shared descriptor-aware writer: O_EXCL|O_NOFOLLOW temp in the same
     // directory, fchmod on the descriptor, renameat against the held dirfd.
-    // Previously this used a predictable `<path>.tmp.m16.<pid>.<stamp>` and
-    // chmod-by-path, both of which are racy against a local attacker.
     //
-    // A migration/rollback that inherits a loose mode must not publish that
-    // looseness again: tightening to 0600 is the safe direction and preserves
-    // the daemon's ability to load the file it just wrote.
+    // W8-M78: Never publish group/world-writable OR world-readable modes.
+    // Tighten group/world-writable to 0600, and strip `other` bits (0o007)
+    // so persisted config/backup files are at most 0640 / 0600.
     let mode = if mode & 0o022 != 0 {
         log::warn!(
             "{}: tightened inherited mode {:04o} to 0600 while publishing policy",
@@ -1695,6 +1789,15 @@ fn atomic_write(path: &Path, bytes: &[u8], mode: u32) -> anyhow::Result<()> {
             mode
         );
         0o600
+    } else if mode & 0o007 != 0 {
+        let clamped = mode & !0o007;
+        log::warn!(
+            "{}: tightened world-accessible inherited mode {:04o} to {:04o} while publishing policy",
+            path.display(),
+            mode,
+            clamped
+        );
+        clamped
     } else {
         mode
     };

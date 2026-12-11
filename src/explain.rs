@@ -685,6 +685,7 @@ fn creds_for(req: &Request) -> Result<Option<CredChange>> {
         new_uid: req.num("new_uid")? as u32,
         cap_old: req.num("cap_old")?,
         cap_new: req.num("cap_new")?,
+        user_ns_changed: false,
     }))
 }
 
@@ -874,6 +875,7 @@ fn access_for(req: &Request) -> Result<Option<AccessInfo>> {
         // Defaulting it to false keeps a shadow would-deny an enforcement finding
         // and lets the operator explicitly ask about a sensitive-file observation.
         observed: req.boolean("observed")?,
+        would_deny: false,
         dev: req.num("dev")?,
         ino: req.num("ino")?,
         authorized_uid: req.num("guard_uid")? as u32,

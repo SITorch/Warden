@@ -1,12 +1,12 @@
-# WARDEN — Release Candidate 1 Authoritative Known Limitations
+# WARDEN — Release Candidate 2 Authoritative Known Limitations
 
-This is the consolidated public limitation record for WARDEN `v0.1.0-rc.1`.
+This is the consolidated public limitation record for WARDEN `v0.1.0-rc.2`.
 It preserves the narrow proof boundaries from the FINAL-02 qualification work;
 subsequent source and CI changes do not promote an untested kernel, enforcement
 path, or integration to `PASS`. Only explicitly evidenced cases may be claimed.
-Historical Alpha/PRQ records remain historical and do not override this Release Candidate 1 status.
+Historical Alpha/PRQ records remain historical and do not override this Release Candidate 2 status.
 
-Release Candidate 1 shipped with BPF object `253dc6f1…` (1,534,688 bytes, FNV-1a `2ee7d3726011fb4f`; from `bpf/.built-from`). The current working-tree object is 1,575,416 bytes, SHA-256 `1f6fc86834875152e8c2790b1dd9efc9dfbfdd3e356b79b73e40ea0f3f4a93b0`, FNV-1a `6b0cec4a5ca83a98`; it has not been requalified, so the 2026-12-09 five-kernel run (`d2dde3fd…`, Debian 12 `6.1.0-57`, Rocky Linux 9.9 `5.14.0-741` with two `io_uring` SKIPs, Ubuntu 22.04 `5.15.0-208`, Debian 13 `6.12.118`, Ubuntu 26.04 `7.0.0-15-generic`) and every current-object row below apply to the previous object only. That is release-candidate evidence, not a full armed matrix or a soak.
+Release Candidate 1 shipped with BPF object `253dc6f1…` (1,534,688 bytes, FNV-1a `2ee7d3726011fb4f`; from `bpf/.built-from`). The current working-tree object (`0.1.0-rc.2`) is 1,783,880 bytes, SHA-256 `1433eda336014abd9d3e63275a280d999a29f2a7a2d6e0d242f149e87648ba89`, FNV-1a `42b8253480540a0c`; it has not been requalified. The 2026-12-09 five-kernel run (`d2dde3fd…`, Debian 12 `6.1.0-57`, Rocky Linux 9.9 `5.14.0-741` with two `io_uring` SKIPs, Ubuntu 22.04 `5.15.0-208`, Debian 13 `6.12.118`, Ubuntu 26.04 `7.0.0-15-generic`) was produced against the previous RC.1 object. Every current-object row below is therefore `NOT_RUN`; the rc.1 evidence is release-candidate harness evidence only, not a full armed matrix or a soak, and does not qualify RC.2.
 
 ## 1. Mandatory capability limits
 
@@ -24,14 +24,14 @@ Release Candidate 1 shipped with BPF object `253dc6f1…` (1,534,688 bytes, FNV-
 
 | Item | Status | Boundary |
 |---|---|---|
-| Full seven-hook BPF-LSM armed matrix | `PARTIAL` on current Release Candidate 1 object | Historical FINAL-02 object: one pre-opened-fd case returned `-EPERM` (`read`/`write`/`ftruncate`/`fchmod`, two programs attached). The rc.1 object passed `attach.bpf_lsm`, `guard.deny` and `privileged.preopened_fd` in the 2026-12-09 five-kernel harness; each remaining hook individually, allowed-action, event, unrelated-denial, reload and disarm cases remain open |
-| Full cgroup egress test matrix | `PARTIAL` on current Release Candidate 1 object | Historical FINAL-02 object: four hooks attached and ARMED read-back; TCP4/UDP4/TCP6 denial and non-match allow passed. The rc.1 object passed the attachment row (`privileged.xdp_cgroup`) in the 2026-12-09 five-kernel harness; direct UDP6 datagram traffic, exhaustive reload/disarm and scope cases remain open |
-| Armed kill responder matrix | `PARTIAL` on current Release Candidate 1 object | Historical FINAL-02 object: one throwaway takedown case passed with `pidfd_send_signal` and `action=killed`. The rc.1 object passed `respond.takedown` in the 2026-12-09 five-kernel harness; PID reuse, exclusions, other `kill_*` flags, repeated events and disarm remain open |
-| Default safety after an armed reload/reboot or disarm | `NOT_RUN` on current Release Candidate 1 object | The historical FINAL-02 VM observed egress SIGHUP reload to `ARMED`; post-arm reboot and disarm were not exercised. Current-object behavior requires requalification |
-| Fresh disposable-VM snapshot | `PASS` (historical FINAL-02 snapshot) | The snapshot was created, reverted and verified for the FINAL-02 object. It is not a qualification result for the current Release Candidate 1 BPF object |
+| Full eight-hook BPF-LSM armed matrix | `NOT_RUN` on current Release Candidate 2 object | Historical FINAL-02 object: one pre-opened-fd case returned `-EPERM` (`read`/`write`/`ftruncate`/`fchmod`, two programs attached). The rc.1 object passed `attach.bpf_lsm`, `guard.deny` and `privileged.preopened_fd` in the 2026-12-09 five-kernel harness; the rc.2 object has no run. Each hook individually, allowed-action, event, unrelated-denial, reload and disarm cases remain open |
+| Full cgroup egress test matrix | `NOT_RUN` on current Release Candidate 2 object | Historical FINAL-02 object: four hooks attached and ARMED read-back; TCP4/UDP4/TCP6 denial and non-match allow passed. The rc.1 object passed the attachment row (`privileged.xdp_cgroup`) in the 2026-12-09 five-kernel harness; the rc.2 object has no run. Direct UDP6 datagram traffic, exhaustive reload/disarm and scope cases remain open |
+| Armed kill responder matrix | `NOT_RUN` on current Release Candidate 2 object | Historical FINAL-02 object: one throwaway takedown case passed with `pidfd_send_signal` and `action=killed`. The rc.1 object passed `respond.takedown` in the 2026-12-09 five-kernel harness; the rc.2 object has no run. PID reuse, exclusions, other `kill_*` flags, repeated events and disarm remain open |
+| Default safety after an armed reload/reboot or disarm | `NOT_RUN` on current Release Candidate 2 object | The historical FINAL-02 VM observed egress SIGHUP reload to `ARMED`; post-arm reboot and disarm were not exercised. Current-object behavior requires requalification |
+| Fresh disposable-VM snapshot | `PASS` (historical FINAL-02 snapshot) | The snapshot was created, reverted and verified for the FINAL-02 object. It is not a qualification result for the current Release Candidate 2 BPF object |
 | E-09 live insert-refusal telemetry | `NOT_RUN` | Three regressions pass; no VM run forced an insert refusal, so `map_full` remains code-proven only |
 | Rename-into-persistence staging-origin escalation | `PARTIAL` | The live `Kind::File` rename record carries only the destination ladder, so userspace cannot see the source directory. The live finding is `High`; the `Critical` staging-origin branch is reachable only from a caller that already knows the old path (e.g. direct classification), not from the kernel rename event |
-| Additional kernels/distributions | `PARTIAL` | Five kernels are qualified for the **previous** object (Debian 12 6.1, Rocky Linux 9.9 5.14 with two `io_uring` SKIPs, Ubuntu 22.04 5.15, Debian 13 6.12, Ubuntu 26.04 7.0); the current working-tree object has no run, and other distributions and exhaustive per-hook matrices remain `UNKNOWN` |
+| Additional kernels/distributions | `PARTIAL` | Five kernels were exercised with release-candidate harness evidence on the **previous** rc.1 object (Debian 12 6.1, Rocky Linux 9.9 5.14 with two `io_uring` SKIPs, Ubuntu 22.04 5.15, Debian 13 6.12, Ubuntu 26.04 7.0); the rc.2 object has no run, and other distributions and exhaustive per-hook matrices remain `UNKNOWN` |
 | Long-duration soak | `UNKNOWN` | No 24-hour or 48–72-hour test; bounded 60 s historical workload only |
 | Real SENTINEL integration | `BLOCKED` / `NOT_RUN` | No authorized endpoint, tenant, credential, CA, egress permission or test-data permission; none invented |
 | Clean-host install/service/reload/deadman | `NOT_RUN` | Installer CLI tests and historical reports only |
@@ -83,5 +83,15 @@ status without its evidence.
 ## Wire Tap Payload Privacy Contract (WZ-14)
 
 - Optional `cgroup_skb` Wire Tap is **disabled by default** (`dpi.wire_tap_enabled = false`).
-- When explicitly enabled by the operator, the eBPF sensor copies at most `WARDEN_WIRE_MAX_PAYLOAD = 384` bytes of initial packet payload (bounded to DNS headers/questions/answers, TLS ClientHello SNI/JA4, and QUIC Initial headers) into the ring buffer for local in-memory parsing.
-- Raw packet payloads are **never** persisted to disk or forwarded verbatim to Warden Cloud; only derived metadata (queried domain, SNI, JA4 fingerprint, QUIC version/ALPN) is surfaced in telemetry. Operators deploying in regulated environments must still account for transient 384-byte in-memory inspection in their data-governance contract.
+- When explicitly enabled by the operator, the eBPF sensor copies at most `WARDEN_WIRE_MAX_PAYLOAD = 1024` bytes of initial packet payload (bounded to DNS headers/questions/answers, TLS ClientHello SNI/JA4, and QUIC Initial headers) into the ring buffer for local in-memory parsing.
+- Raw packet payloads are **never** persisted to disk or forwarded verbatim to Warden Cloud; only derived metadata (queried domain, SNI, JA4 fingerprint, QUIC version/ALPN) is surfaced in telemetry. Operators deploying in regulated environments must still account for transient 1,024-byte in-memory inspection in their data-governance contract.
+
+## TLS Server Certificate Inspection (`Detector::inspect_cert_metadata`, W8-L17)
+
+- `Detector::inspect_cert_metadata` and `dpi_meta::parse_cert_metadata` are implemented and unit-tested as library-level primitives for evaluating TLS server certificates (self-signed, weak keys, expired/throwaway validity, default C2 CNs, and SNI-vs-SAN mismatches).
+- **Current runtime status**: **Unwired** in the live `wire_tap` capture path. The current passive wire tap extracts outbound TLS `ClientHello` headers (SNI, ALPN, JA4) and DNS queries/responses (up to 1,024 bytes per frame as of `0.1.0-rc.2`), and does not yet reassemble inbound server-side TLS `Certificate` handshake records across TCP segments.
+- Operators should treat server-side TLS certificate anomaly detection as planned/library-only until inbound TLS handshake reassembly is enabled.
+
+## `lsm/inode_rmdir` Guard (`warden_guard_inode_rmdir`, W8-L01 / V9-M04)
+
+- As of `0.1.0-rc.2` (`warden_v9.1`), `bpf/warden.bpf.o` is rebuilt with `SEC("lsm/inode_rmdir") warden_guard_inode_rmdir` compiled in (54 total eBPF programs: 51 logical hooks + 3 cross-kernel ABI variants) and attached via `OPTIONAL_LSM_PROGRAMS` on supporting kernels.

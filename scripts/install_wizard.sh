@@ -81,10 +81,23 @@ if [[ -z "$DOC_DIR" ]]; then DOC_DIR="$PREFIX/share/doc/warden"; fi
 if [[ "$PREFIX" == "/" || "$CONFIG_DIR" == "/" || "$UNIT_DIR" == "/" ]]; then
   fail "refusing '/' as an installation root"
 fi
-for p in "$PREFIX" "$CONFIG_DIR" "$UNIT_DIR" "$DOC_DIR"; do
+SBINDIR_CHECK="$PREFIX/sbin"
+for p in "$PREFIX" "$SBINDIR_CHECK" "$CONFIG_DIR" "$UNIT_DIR" "$DOC_DIR"; do
   [[ "$p" == *".."* ]] && fail "refusing a path containing '..': $p"
+  # WRD-30 / WARDEN-V6-31: Refuse symlinked installation targets (including $SBINDIR) unconditionally.
+  [[ -L "$p" ]] && fail "refusing symlink target directory: $p"
 done
 if ((ENABLE_SERVICE && UNINSTALL)); then fail "--enable-service is invalid with --uninstall"; fi
+
+# H-21: Enforce --test-mode canonical /tmp containment BEFORE --uninstall so
+# symlinked or non-/tmp targets cannot escape during test-mode uninstall.
+if ((TEST_MODE)); then
+  for p in "$PREFIX" "$SBINDIR_CHECK" "$CONFIG_DIR" "$UNIT_DIR" "$DOC_DIR"; do
+    resolved="$(realpath -m -- "$p")"
+    [[ "$resolved" == /tmp/* ]] || fail "--test-mode targets must all resolve under /tmp: $p -> $resolved"
+  done
+  if ((ENABLE_SERVICE)); then fail "--test-mode cannot enable or start services"; fi
+fi
 
 # Uninstall is handled before binary/config generation: it needs no profile,
 # never validates a new policy, and must work even if the binary is gone.
@@ -92,27 +105,28 @@ if ((UNINSTALL)); then
   SBINDIR_EARLY="$PREFIX/sbin"
   TARGET_BIN_EARLY="$SBINDIR_EARLY/warden"
   TARGET_UNIT_EARLY="$UNIT_DIR/warden.service"
+  TARGET_DEADMAN_EARLY="$UNIT_DIR/warden-deadman@.service"
   TARGET_DOC_EARLY="$DOC_DIR/README.md"
   if ((UID_NOW_EARLY != 0)) && ((YES == 0)) && ((TEST_MODE == 0)); then
     log "preview only: uninstall requires root or --yes; nothing removed"
     exit 0
   fi
+  for target_early in "$TARGET_BIN_EARLY" "$TARGET_UNIT_EARLY" "$TARGET_DEADMAN_EARLY" "$TARGET_DOC_EARLY"; do
+    [[ -L "$target_early" ]] && fail "refusing to remove symlink target file: $target_early"
+    if ((TEST_MODE)); then
+      resolved="$(realpath -m -- "$target_early")"
+      [[ "$resolved" == /tmp/* ]] || fail "--test-mode uninstall target escapes /tmp: $target_early -> $resolved"
+    fi
+  done
   if ((YES == 0)); then
-    read -r -p "Type UNINSTALL to remove only $TARGET_BIN_EARLY, $TARGET_UNIT_EARLY and $TARGET_DOC_EARLY: " ANSWER
+    read -r -p "Type UNINSTALL to remove only $TARGET_BIN_EARLY, $TARGET_UNIT_EARLY, $TARGET_DEADMAN_EARLY and $TARGET_DOC_EARLY: " ANSWER
     [[ "$ANSWER" == "UNINSTALL" ]] || fail "authorization not given; nothing removed"
   fi
-  rm -f "$TARGET_BIN_EARLY" "$TARGET_UNIT_EARLY" "$TARGET_DOC_EARLY"
+  rm -f "$TARGET_BIN_EARLY" "$TARGET_UNIT_EARLY" "$TARGET_DEADMAN_EARLY" "$TARGET_DOC_EARLY"
   rmdir "$DOC_DIR" 2>/dev/null || true
-  log "uninstall: removed WARDEN binary, unit and docs; policy under $CONFIG_DIR was kept"
-  log "uninstall: run 'systemctl daemon-reload' if the removed unit was registered"
+  log "uninstall: removed WARDEN binary, units and docs; policy under $CONFIG_DIR was kept"
+  log "uninstall: run 'systemctl daemon-reload' if the removed units were registered"
   exit 0
-fi
-
-if ((TEST_MODE)); then
-  for p in "$PREFIX" "$CONFIG_DIR" "$UNIT_DIR" "$DOC_DIR"; do
-    [[ "$p" == /tmp/* ]] || fail "--test-mode targets must all be under /tmp: $p"
-  done
-  if ((ENABLE_SERVICE)); then fail "--test-mode cannot enable or start services"; fi
 fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -192,8 +206,8 @@ fi
   || { cat "$WORK_DIR/validate.txt" >&2; fail "intended configuration did not validate"; }
 log "validation: intended configuration PASS (see generated profile notes above)"
 log "preview: binary $BINARY -> $TARGET_BIN (0755)"
-log "preview: config $GENERATED -> $TARGET_CONF (0640; existing config is preserved)"
-log "preview: sample -> $TARGET_SAMPLE (0640)"
+log "preview: config $GENERATED -> $TARGET_CONF (0600; existing config is preserved)"
+log "preview: sample -> $TARGET_SAMPLE (0600)"
 log "preview: unit $UNIT_SOURCE -> $TARGET_UNIT (0644)"
 log "preview: docs -> $TARGET_DOC (0644)"
 log "preview: service enable/start = $([[ $ENABLE_SERVICE -eq 1 ]] && echo requested || echo no)"
@@ -204,22 +218,54 @@ if ((YES == 0)); then
   [[ "$ANSWER" == "INSTALL" ]] || fail "authorization not given; nothing changed"
 fi
 
-mkdir -p "$SBINDIR" "$CONFIG_DIR" "$UNIT_DIR" "$DOC_DIR"
+TARGET_DEADMAN="$UNIT_DIR/warden-deadman@.service"
+STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+TARGET_BACKUP="$TARGET_CONF.before-wizard.$STAMP"
+for target_file in "$SBINDIR" "$TARGET_BIN" "$TARGET_CONF" "$TARGET_SAMPLE" "$TARGET_UNIT" "$TARGET_DEADMAN" "$TARGET_DOC" "$TARGET_BACKUP"; do
+  [[ -L "$target_file" ]] && fail "refusing to overwrite symlink target: $target_file"
+  if ((TEST_MODE)); then
+    resolved="$(realpath -m -- "$target_file")"
+    [[ "$resolved" == /tmp/* ]] || fail "--test-mode target escapes /tmp: $target_file -> $resolved"
+  fi
+done
+# W8-L29: Idempotently provision dedicated `warden:warden` system account
+# and enforce 0750 root:warden on $CONFIG_DIR + 0640 root:warden on warden.toml
+# when installing as root outside --test-mode.
+CONF_MODE="0600"
+CONF_OWNER_ARGS=()
+if ((UID_NOW == 0)) && ((TEST_MODE == 0)); then
+  if ! getent group warden >/dev/null 2>&1; then
+    groupadd --system warden
+  fi
+  if ! id -u warden >/dev/null 2>&1; then
+    useradd --system --gid warden --home-dir /var/lib/warden --no-create-home --shell /usr/sbin/nologin warden
+  fi
+  CONF_MODE="0640"
+  CONF_OWNER_ARGS=(-o root -g warden)
+  if [[ -d /usr/lib/sysusers.d && -r "$REPO_DIR/systemd/warden.sysusers" ]]; then
+    install -m 0644 "$REPO_DIR/systemd/warden.sysusers" /usr/lib/sysusers.d/warden.conf
+  fi
+fi
+
+mkdir -p "$SBINDIR" "$UNIT_DIR" "$DOC_DIR"
+install -d -m 0750 "${CONF_OWNER_ARGS[@]}" "$CONFIG_DIR"
 install -m 0755 "$BINARY" "$TARGET_BIN"
 install -m 0644 "$UNIT_SOURCE" "$TARGET_UNIT"
+if [[ -r "$REPO_DIR/systemd/warden-deadman@.service" ]]; then
+  install -m 0644 "$REPO_DIR/systemd/warden-deadman@.service" "$TARGET_DEADMAN"
+fi
 install -m 0644 "$REPO_DIR/README.md" "$TARGET_DOC"
 
-STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 if [[ -f "$TARGET_CONF" ]] && ((REPLACE_CONFIG == 0)); then
-  install -m 0640 "$GENERATED" "$TARGET_SAMPLE"
-  log "config: kept existing $TARGET_CONF and refreshed $TARGET_SAMPLE (0640)"
+  install -m "$CONF_MODE" "${CONF_OWNER_ARGS[@]}" "$GENERATED" "$TARGET_SAMPLE"
+  log "config: kept existing $TARGET_CONF and refreshed $TARGET_SAMPLE ($CONF_MODE)"
 elif [[ -f "$TARGET_CONF" ]] && ((REPLACE_CONFIG == 1)); then
-  cp -p "$TARGET_CONF" "$TARGET_CONF.before-wizard.$STAMP"
-  install -m 0640 "$GENERATED" "$TARGET_CONF"
-  log "config: backed up previous file to $TARGET_CONF.before-wizard.$STAMP and installed generated policy"
+  install -m "$CONF_MODE" "${CONF_OWNER_ARGS[@]}" "$TARGET_CONF" "$TARGET_BACKUP"
+  install -m "$CONF_MODE" "${CONF_OWNER_ARGS[@]}" "$GENERATED" "$TARGET_CONF"
+  log "config: backed up previous file to $TARGET_BACKUP ($CONF_MODE) and installed generated policy ($CONF_MODE)"
 else
-  install -m 0640 "$GENERATED" "$TARGET_CONF"
-  log "config: installed generated policy at $TARGET_CONF (0640)"
+  install -m "$CONF_MODE" "${CONF_OWNER_ARGS[@]}" "$GENERATED" "$TARGET_CONF"
+  log "config: installed generated policy at $TARGET_CONF ($CONF_MODE)"
 fi
 
 if ((ENABLE_SERVICE)); then
@@ -232,13 +278,25 @@ else
 fi
 
 if ((SELF_TEST)); then
-  "$TARGET_BIN" --self-test --config "$TARGET_CONF" >"$WORK_DIR/selftest.txt" 2>&1 || true
+  # W8-M84: Capture the real exit code instead of swallowing failures with `|| true`,
+  # and require both the expected header and at least one PASS line.
+  rc=0
+  "$TARGET_BIN" --self-test --config "$TARGET_CONF" >"$WORK_DIR/selftest.txt" 2>&1 || rc=$?
   log "self-test results:"
   sed 's/^/  /' "$WORK_DIR/selftest.txt"
+  if ((rc != 0)); then
+    fail "installation self-test exited with status $rc; review the output above"
+  fi
   if grep -q '^warden: FAIL:' "$WORK_DIR/selftest.txt"; then
     fail "installation self-test reported FAIL; review the output above"
   fi
-  log "self-test: no FAIL status (NOT_RUN items remain external validation requirements)"
+  if ! grep -q '^warden: installation self-test' "$WORK_DIR/selftest.txt"; then
+    fail "installation self-test did not emit expected header; output may be truncated or invalid"
+  fi
+  if ! grep -q '^warden: PASS:' "$WORK_DIR/selftest.txt"; then
+    fail "installation self-test reported zero PASS checks; review the output above"
+  fi
+  log "self-test: passed (exit 0, no FAIL status; NOT_RUN items remain external validation requirements)"
 fi
 
 log "final report: os=$OS_NAME kernel=$KERNEL profile=${PROFILE:-$RECOMMENDED} mode=$(grep -m1 '^mode' "$TARGET_CONF" | tr -d '\r')"

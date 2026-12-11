@@ -319,6 +319,21 @@ class SbomIdentityTests(unittest.TestCase):
         self.assertEqual(report["status"], "FAIL")
         self.assertIn("CHECKSUM_MISMATCH", codes(report))
 
+    def test_ldd_native_paths_extracts_only_resolved_libraries(self) -> None:
+        output = """\tlinux-vdso.so.1 (0x00007fff)
+\tlibcrypto.so.3 => /usr/lib/x86_64-linux-gnu/libcrypto.so.3 (0x00007f00)
+\tlibc.so.6 => /usr/lib/x86_64-linux-gnu/libc.so.6 (0x00007f01)
+\t/lib64/ld-linux-x86-64.so.2 (0x00007f02)
+\tlibmissing.so => not found
+"""
+        self.assertEqual(
+            csi.ldd_native_paths(output),
+            {
+                "libcrypto.so.3": "/usr/lib/x86_64-linux-gnu/libcrypto.so.3",
+                "libc.so.6": "/usr/lib/x86_64-linux-gnu/libc.so.6",
+            },
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,27 +1,39 @@
 # WARDEN-PRQ-01 — Phase 5 Kernel / Distribution Compatibility Matrix
 
-status=`NOT_QUALIFIED — current working-tree object has no qualification run`
+status=`NOT_QUALIFIED — current Release Candidate 2 candidate has no qualification run`
 
-The current working-tree eBPF object is 1,575,416 bytes, SHA-256
-`1f6fc86834875152e8c2790b1dd9efc9dfbfdd3e356b79b73e40ea0f3f4a93b0`, FNV-1a
-`6b0cec4a5ca83a98`. It was rebuilt after the RC2 pre-freeze fixes and has **no**
+The current working-tree eBPF object (`0.1.0-rc.2` / `warden_v9.1`) is 1,783,880
+bytes, eBPF object SHA-256
+`1433eda336014abd9d3e63275a280d999a29f2a7a2d6e0d242f149e87648ba89`, FNV-1a
+`42b8253480540a0c`. It was rebuilt after the RC2 pre-freeze fixes and has **no**
 multi-kernel run: nothing on this page qualifies it. The hashes below must not be
 re-stamped and presented as qualification.
 
 The `v0.1.0-rc.1` pre-release published on 2026-12-09 was qualified on the
-**previous** object `253dc6f1…`; that matrix is preserved verbatim in §2 for
-lineage. Because the object changed, run the full matrix (including Rocky Linux
-10 and Ubuntu 24.04) against the current object before freezing RC2.
+**previous** object `253dc6f1…`; that matrix is preserved in §2 for lineage.
+Because the object changed, run the full matrix (including Rocky Linux 10 and
+Ubuntu 24.04) against the current object before freezing RC2.
 
-## 1. Current working-tree object (unqualified)
+## 1. Current Release Candidate 2 candidate artifact (unqualified)
 
-No qualification run exists for object
-`1f6fc86834875152e8c2790b1dd9efc9dfbfdd3e356b79b73e40ea0f3f4a93b0`. The
-2026-12-09 evidence in §2 belongs to `253dc6f1…` and does **not** transfer. The
-`rc.1` artifact identity below is retained only so the published record keeps its
-own provenance; it is not a claim about the current object.
+No qualification run exists for the current object
+`1433eda336014abd9d3e63275a280d999a29f2a7a2d6e0d242f149e87648ba89`. The artifact
+identity below is a **candidate build** produced from the current tree on
+2026-12-11. It is neither published nor qualified, and no row on this page was
+executed against it.
 
-## 2. Published rc.1 artifact matrix (2026-12-09, previous object)
+```
+artifact  e822247460f68e0222f1bf979bfc87c010f138b5572bc4295a51fc44d0122282
+version   warden 0.1.0-rc.2
+```
+
+That build is 8,420,696 bytes. It was produced on the Ubuntu 26.04 host, so it
+requires `GLIBC_2.39` / `OPENSSL_3.0.0` and is **not** the portable qualification
+artifact. Before RC2 is frozen, rebuild one portable binary in Ubuntu 22.04,
+record its identity here, and run the full matrix against that exact artifact.
+Until then this document makes no kernel-compatibility claim for RC2.
+
+## 2. Published rc.1 artifact matrix (2026-12-09, superseded object)
 
 A single portable binary was built in Ubuntu 22.04 (glibc 2.35) with
 `rustc 1.95.0`, its SHA-256 confirmed identical on every target before testing,
@@ -29,10 +41,10 @@ and the same bytes were used for every row below. The embedded eBPF object is
 fixed at 1,534,688 bytes, fnv-1a `2ee7d3726011fb4f`, object SHA-256
 `253dc6f1e2e0bc7e96454a0ca299352737d3566e2a6117a68a666aff2b06f8a5`.
 
-```
-artifact  d2dde3fd418b4f4fe220f2904215034b8151ce496f9056575c4893caa1c83865
-version   warden 0.1.0-rc.1
-```
+| Artifact | SHA-256 | Size |
+| :--- | :--- | ---: |
+| `warden-0.1.0-rc.1-linux-x86_64` | `d2dde3fd418b4f4fe220f2904215034b8151ce496f9056575c4893caa1c83865` | 7,715,776 B |
+| version | `warden 0.1.0-rc.1` | — |
 
 The artifact is 7,715,776 bytes and requires no symbol newer than
 `GLIBC_2.34` / `OPENSSL_3.0.0`, so the same bytes run on every row (including
@@ -83,10 +95,10 @@ same object recorded above.
 | Kernel / distribution | Evidence level | Load & attach | Detection | Enforcement | Status |
 |---|---|---|---|---|---|
 | Debian 13, `6.12.107+deb13-amd64` (disposable VM, M15/M16) | Raw privileged evidence: BTF preflight, verifier accept, 6 program attaches on M15; `[::1]` +4/+4 2800 B; 60 s workload. M16 used a schema-v1 **observe-only, no-egress** config and is evidence for volume accounting and the unchanged installed service — **not** armed egress | `PASS` (historical object) | `PASS` (historical object) | Armed kill `NOT_RUN`; BPF-LSM denial `NOT_RUN` in M16; cgroup armed `-EPERM` evidence comes from an earlier **Phase 6** isolated-VM run (13/13 executed, historical/environment-specific), not from M16 | `LAB_VALIDATED` (historical) |
-| Ubuntu 26.04 dev kernel `7.0.0-15-generic` (unprivileged) | Capability read only: `btf=VERIFIED`, `cgroup_v2=VERIFIED`, `bpffs=VERIFIED`, `bpf_lsm=VERIFIED`, `perf_gate=UNAVAILABLE`, `bpf_syscall=UNKNOWN`, six hook capabilities `VERIFIED` in `--config-validate` output | `NOT_RUN` | `NOT_RUN` | `NOT_RUN` | superseded by §1 Ubuntu 26.04 row |
+| Ubuntu 26.04 dev kernel `7.0.0-15-generic` (unprivileged) | Capability read only: `btf=VERIFIED`, `cgroup_v2=VERIFIED`, `bpffs=VERIFIED`, `bpf_lsm=VERIFIED`, `perf_gate=UNAVAILABLE`, `bpf_syscall=UNKNOWN`, six hook capabilities `VERIFIED` in `--config-validate` output | `NOT_RUN` | `NOT_RUN` | `NOT_RUN` | superseded by §2 Ubuntu 26.04 row |
 
-These rows describe earlier objects; they are kept for lineage only. The §1 matrix
-supersedes them for the current artifact.
+These rows describe earlier objects; they are kept for lineage only. The §2
+matrix supersedes them for the published rc.1 artifact.
 
 ## 4. Important boundaries
 
@@ -115,7 +127,7 @@ supersedes them for the current artifact.
 
 The published `v0.1.0-rc.1` artifact `d2dde3fd…` is `QUALIFIED` for the five
 kernels in §2, on the previous object `253dc6f1…`. That evidence does **not**
-qualify the current working-tree object `1f6fc868…`, which has no run at all and
+qualify the current working-tree object `1433eda3…`, which has no run at all and
 must be treated as `NOT_QUALIFIED` until the matrix is re-executed against it.
 Neither claim is a production-stability claim: the soak run required for that has
 not been executed. See `WARDEN_PRODUCTION_QUALIFICATION.md` for the production

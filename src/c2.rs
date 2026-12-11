@@ -232,6 +232,9 @@ struct ActorState {
     /// evaluating it only on the latest dial would always say "seen before"
     /// by the time enough evidence accumulates.
     observations: VecDeque<(u64, String, bool, Option<u16>)>,
+    /// WARDEN-V6-22: Destination-stratified timestamp rings so rapid dials to
+    /// 1-2 decoy IPs cannot flush slow C2 timestamps out of the 32-entry shared deque.
+    dest_rings: HashMap<String, VecDeque<(u64, bool, Option<u16>)>>,
     known_destinations: VecDeque<String>,
     last_seen_ns: u64,
     reported: HashMap<String, u64>,
@@ -241,6 +244,7 @@ impl ActorState {
     fn new(now: u64) -> Self {
         Self {
             observations: VecDeque::new(),
+            dest_rings: HashMap::new(),
             known_destinations: VecDeque::new(),
             last_seen_ns: now,
             reported: HashMap::new(),
@@ -419,6 +423,11 @@ pub struct C2Tracker {
     /// Bounded host-wide index (`dest_ip -> actor_key -> last_ts_ns`) for
     /// cross-process C2 convergence detection (capped at 1024 destinations).
     dest_actors: HashMap<String, HashMap<(u32, Option<u64>), u64>>,
+    /// W8-M20: Secondary `(normalized_dest, port)` beacon ring to catch fork-per-beacon
+    /// implants that spawn a fresh `(pid, starttime)` on every dial, with independent
+    /// pruning and cooldown tracking.
+    comm_dest_rings: HashMap<(String, Option<u16>), VecDeque<u64>>,
+    comm_reported: HashMap<(String, Option<u16>), u64>,
 }
 
 impl C2Tracker {
@@ -436,6 +445,8 @@ impl C2Tracker {
             max_destinations: rules.max_destinations.max(1),
             actors: HashMap::new(),
             dest_actors: HashMap::new(),
+            comm_dest_rings: HashMap::new(),
+            comm_reported: HashMap::new(),
         }
     }
 
@@ -455,6 +466,19 @@ impl C2Tracker {
                 break;
             }
         }
+        // W8-M20: Prune stale fork-per-beacon rings and cooldown entries.
+        self.comm_dest_rings.retain(|_, q| {
+            while let Some(&front) = q.front() {
+                if front < cutoff {
+                    q.pop_front();
+                } else {
+                    break;
+                }
+            }
+            !q.is_empty()
+        });
+        let cd_cutoff = now.saturating_sub(self.cooldown.as_nanos() as u64);
+        self.comm_reported.retain(|_, ts| *ts >= cd_cutoff);
         self.enforce_actor_cap();
     }
 
@@ -520,6 +544,30 @@ impl C2Tracker {
             while state.observations.len() > self.max_history {
                 state.observations.pop_front();
             }
+            // WARDEN-V6-22: Mirror into destination-stratified ring (bounded to max_destinations).
+            if !state.dest_rings.contains_key(&sample.destination)
+                && state.dest_rings.len() >= self.max_destinations
+            {
+                // W8-M20: Evict lowest-count (decoy) destination ring first,
+                // breaking ties by oldest timestamp so active multi-dial C2
+                // beacon histories are protected from single-hit decoy churn.
+                if let Some(oldest_d) = state
+                    .dest_rings
+                    .iter()
+                    .min_by_key(|(_, q)| (q.len(), q.back().map_or(0, |(t, _, _)| *t)))
+                    .map(|(d, _)| d.clone())
+                {
+                    state.dest_rings.remove(&oldest_d);
+                }
+            }
+            let dring = state
+                .dest_rings
+                .entry(sample.destination.clone())
+                .or_default();
+            dring.push_back((sample.ts_ns, novelty, sample.port));
+            while dring.len() > self.max_history {
+                dring.pop_front();
+            }
 
             // Record host-wide convergence for this destination (bounded inner map).
             let cutoff = sample.ts_ns.saturating_sub(self.window.as_nanos() as u64);
@@ -544,12 +592,18 @@ impl C2Tracker {
                 entry.values().filter(|&&ts| ts >= cutoff).count()
             };
 
+            // WARDEN-V6-22: Read per-destination samples from the stratified ring so
+            // decoy IPs cannot flush slow C2 cadence out of `observations`.
             let samples: Vec<(u64, bool, Option<u16>)> = state
-                .observations
-                .iter()
-                .filter(|(ts, d, _, _)| *ts >= cutoff && d == &sample.destination)
-                .map(|(ts, _, new, p)| (*ts, *new, *p))
-                .collect();
+                .dest_rings
+                .get(&sample.destination)
+                .map(|q| {
+                    q.iter()
+                        .filter(|(ts, _, _)| *ts >= cutoff)
+                        .copied()
+                        .collect()
+                })
+                .unwrap_or_default();
             let distinct_ports = samples
                 .iter()
                 .filter_map(|(_, _, p)| *p)
@@ -573,15 +627,44 @@ impl C2Tracker {
             let mut times: Vec<u64> = samples.iter().map(|(ts, _, _)| *ts).collect();
             let mut sequence_novelty = samples.first().is_some_and(|(_, new, _)| *new);
             let mut rotating_mode = false;
+            let mut fork_per_beacon_mode = false;
 
             // If single-destination dials haven't crossed min_dials, check if the
             // actor is rotating across >= 3 distinct external destinations on a
             // rhythmic actor-wide cadence (MITRE T1568 / T1008).
+            // WARDEN-V6-22: Record in bounded `(comm, dest)` secondary ring for
+            // fork-per-beacon detection across short-lived child PIDs.
+            let comm_times: Vec<u64> = {
+                let ckey = (sample.destination.to_ascii_lowercase(), sample.port);
+                if !self.comm_dest_rings.contains_key(&ckey) && self.comm_dest_rings.len() >= 256 {
+                    if let Some(oldest_ck) = self
+                        .comm_dest_rings
+                        .iter()
+                        .min_by_key(|(_, q)| q.back().copied().unwrap_or(0))
+                        .map(|(k, _)| k.clone())
+                    {
+                        self.comm_dest_rings.remove(&oldest_ck);
+                    }
+                }
+                let q = self.comm_dest_rings.entry(ckey).or_default();
+                if q.back().is_none_or(|&last| sample.ts_ns >= last) {
+                    q.push_back(sample.ts_ns);
+                    while q.len() > self.max_history {
+                        q.pop_front();
+                    }
+                }
+                q.iter().copied().filter(|&ts| ts >= cutoff).collect()
+            };
+
             if times.len() <= self.min_dials {
                 if rotating_destinations >= 3 && actor_window.len() > self.min_dials {
                     times = actor_window.iter().map(|(ts, _, _)| *ts).collect();
                     sequence_novelty = actor_window.first().is_some_and(|(_, _, new)| *new);
                     rotating_mode = true;
+                } else if convergent_actors >= self.min_dials && comm_times.len() > self.min_dials {
+                    times = comm_times;
+                    sequence_novelty = true;
+                    fork_per_beacon_mode = true;
                 } else {
                     break 'evaluate None;
                 }
@@ -793,9 +876,41 @@ impl C2Tracker {
             if confidence < 0.45 {
                 break 'evaluate None;
             }
+            // W8-M20: Enforce host-wide cooldown for fork-per-beacon detections so
+            // fresh PIDs cannot bypass cooldown on every dial.
+            if fork_per_beacon_mode {
+                let fkey = (sample.destination.to_ascii_lowercase(), sample.port);
+                if let Some(&last) = self.comm_reported.get(&fkey) {
+                    if sample.ts_ns.saturating_sub(last) < self.cooldown.as_nanos() as u64 {
+                        break 'evaluate None;
+                    }
+                }
+                if self.comm_reported.len() >= 256 && !self.comm_reported.contains_key(&fkey) {
+                    if let Some(oldest_k) = self
+                        .comm_reported
+                        .iter()
+                        .min_by_key(|(_, &ts)| ts)
+                        .map(|(k, _)| k.clone())
+                    {
+                        self.comm_reported.remove(&oldest_k);
+                    }
+                }
+                self.comm_reported.insert(fkey, sample.ts_ns);
+            }
             if let Some(&last) = state.reported.get(&cooldown_key) {
                 if sample.ts_ns.saturating_sub(last) < self.cooldown.as_nanos() as u64 {
                     break 'evaluate None;
+                }
+            }
+            // WRD-30: Bound per-actor `reported` map to 256 entries to prevent memory growth.
+            if state.reported.len() >= 256 && !state.reported.contains_key(&cooldown_key) {
+                if let Some(oldest_k) = state
+                    .reported
+                    .iter()
+                    .min_by_key(|(_, &ts)| ts)
+                    .map(|(k, _)| k.clone())
+                {
+                    state.reported.remove(&oldest_k);
                 }
             }
             state.reported.insert(cooldown_key, sample.ts_ns);

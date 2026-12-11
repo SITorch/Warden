@@ -32,19 +32,24 @@ use crate::detect::Severity;
 // 1. DEEP IO_URING POST-CREATE BEHAVIORAL GUARD
 // ============================================================================
 
-const MAX_IOURING_HOLDERS: usize = 512;
+const MAX_IOURING_HOLDERS: usize = 2048;
 const IOURING_BURST_WINDOW_NS: u64 = 10_000_000_000; // 10s
+const IOURING_HOLDER_TTL_NS: u64 = 1_800_000_000_000; // 30m idle TTL
 const IOURING_BURST_THRESHOLD: usize = 4;
+
+/// W8-L11: Per-holder cap on `ring_timestamps_ns` to prevent unbounded growth.
+pub const MAX_IOURING_RING_TIMESTAMPS: usize = 64;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct IoUringHolderState {
     pub pid: u32,
     pub starttime: u64,
     pub exe: Option<String>,
-    pub ring_timestamps_ns: Vec<u64>,
+    pub ring_timestamps_ns: VecDeque<u64>,
     pub total_rings: u64,
     pub post_ring_rwx: bool,
     pub post_ring_ext_connect: bool,
+    pub last_activity_ns: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -60,11 +65,38 @@ pub struct IoUringEscalation {
 pub struct IoUringBehavioralGuard {
     holders: HashMap<(u32, u64), IoUringHolderState>,
     order: VecDeque<(u32, u64)>,
+    /// W8-M53: Telemetry counter of holders evicted at capacity.
+    pub evicted_holders: u64,
 }
 
 impl IoUringBehavioralGuard {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// W8-M53: Clean up exited processes on `Kind::ProcExit` so short-lived
+    /// child ring creators cannot permanently occupy or evict live parent holders.
+    pub fn on_exit(&mut self, pid: u32, starttime: Option<u64>) {
+        if let Some(st) = starttime {
+            self.holders.remove(&(pid, st));
+            self.order.retain(|k| *k != (pid, st));
+        } else {
+            self.holders.retain(|&(p, _), _| p != pid);
+            self.order.retain(|&(p, _)| p != pid);
+        }
+    }
+
+    /// W8-M53: Prune idle/stale holders past `IOURING_HOLDER_TTL_NS`.
+    pub fn prune_stale(&mut self, now_ns: u64) {
+        if now_ns == 0 {
+            return;
+        }
+        self.holders.retain(|_, st| {
+            st.last_activity_ns == 0
+                || now_ns.saturating_sub(st.last_activity_ns) <= IOURING_HOLDER_TTL_NS
+        });
+        let holders = &self.holders;
+        self.order.retain(|k| holders.contains_key(k));
     }
 
     /// Record an `io_uring_create` event for `(pid, starttime)`. Escalates on
@@ -78,9 +110,24 @@ impl IoUringBehavioralGuard {
     ) -> Option<IoUringEscalation> {
         let key = (pid, starttime);
         if !self.holders.contains_key(&key) {
+            if self.holders.len() >= MAX_IOURING_HOLDERS {
+                self.prune_stale(ts_ns);
+            }
             while self.holders.len() >= MAX_IOURING_HOLDERS {
-                if let Some(old) = self.order.pop_front() {
-                    self.holders.remove(&old);
+                // Prefer evicting idle holders without post-ring RWX/C2 activity first.
+                let idle_pos = self.order.iter().position(|k| {
+                    self.holders
+                        .get(k)
+                        .is_none_or(|st| !st.post_ring_rwx && !st.post_ring_ext_connect)
+                });
+                let old = match idle_pos {
+                    Some(pos) => self.order.remove(pos),
+                    None => self.order.pop_front(),
+                };
+                if let Some(old_k) = old {
+                    if self.holders.remove(&old_k).is_some() {
+                        self.evicted_holders = self.evicted_holders.saturating_add(1);
+                    }
                 } else {
                     break;
                 }
@@ -92,19 +139,24 @@ impl IoUringBehavioralGuard {
                     pid,
                     starttime,
                     exe: exe.map(str::to_string),
-                    ring_timestamps_ns: Vec::new(),
+                    ring_timestamps_ns: VecDeque::new(),
                     total_rings: 0,
                     post_ring_rwx: false,
                     post_ring_ext_connect: false,
+                    last_activity_ns: ts_ns,
                 },
             );
         }
 
         let st = self.holders.get_mut(&key)?;
+        st.last_activity_ns = st.last_activity_ns.max(ts_ns);
         st.total_rings = st.total_rings.saturating_add(1);
         st.ring_timestamps_ns
             .retain(|&t| ts_ns.saturating_sub(t) <= IOURING_BURST_WINDOW_NS);
-        st.ring_timestamps_ns.push(ts_ns);
+        while st.ring_timestamps_ns.len() >= MAX_IOURING_RING_TIMESTAMPS {
+            st.ring_timestamps_ns.pop_front();
+        }
+        st.ring_timestamps_ns.push_back(ts_ns);
 
         let exe_s = st.exe.as_deref().unwrap_or("");
         let deleted_or_staging = exe_s.ends_with(" (deleted)")
@@ -185,10 +237,14 @@ impl IoUringBehavioralGuard {
         ts_ns: u64,
     ) -> Option<IoUringEscalation> {
         let base_esc = self.record_ring_create(pid, starttime, exe, ts_ns);
-        if base_esc.is_some() {
-            return base_esc;
-        }
-        if (flags & Self::IORING_SETUP_SQPOLL) != 0 {
+        // W8-L11: Evaluate `IORING_SETUP_SQPOLL` (`Critical`) ahead of lower-severity
+        // escalations such as `io_uring_ring_spawn_burst` (`High`) so burst alerts
+        // never shadow a Critical SQPOLL syscall-bypass event.
+        if (flags & Self::IORING_SETUP_SQPOLL) != 0
+            && base_esc
+                .as_ref()
+                .is_none_or(|esc| esc.severity < Severity::Critical)
+        {
             let total_rings = self
                 .holders
                 .get(&(pid, starttime))
@@ -205,7 +261,7 @@ impl IoUringBehavioralGuard {
                 ),
             });
         }
-        None
+        base_esc
     }
 
     /// Correlate post-ring privileged or destructive activity (file tamper or
@@ -296,13 +352,24 @@ pub fn looks_like_random_ransom_suffix(filename: &str) -> bool {
     all_alnum && has_alpha && has_digit
 }
 
+const MAX_RANSOM_OPS_PER_ACTOR: usize = 512;
+
+#[derive(Debug, Clone)]
+struct RansomOpRecord {
+    ts_ns: u64,
+    is_rename: bool,
+    is_unlink: bool,
+    high_entropy: bool,
+    dir: Option<String>,
+}
+
 #[derive(Debug, Default)]
 struct RansomActorWindow {
-    ops_ns: VecDeque<u64>,
-    distinct_dirs: HashSet<String>,
-    rename_ops: u32,
-    unlink_ops: u32,
-    high_entropy_writes: u32,
+    /// W8-M54: Bounded sliding-window operation log so all behavioral counters
+    /// (`rename_ops`, `unlink_ops`, `high_entropy_writes`, `distinct_dirs`) expire
+    /// cleanly after `RANSOM_WINDOW_NS` and never grow unboundedly.
+    ops: VecDeque<RansomOpRecord>,
+    last_ts_ns: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -377,30 +444,68 @@ impl RansomwareBehaviorEngine {
             });
         }
 
+        // W8-M54: Replace whole-map `actors.clear()` with expired + oldest-actor LRU eviction
+        // so unrelated process churn can never wipe active ransomware tracking state.
         if self.actors.len() >= MAX_RANSOM_ACTORS && !self.actors.contains_key(&(pid, starttime)) {
-            self.actors.clear();
+            if ts_ns > 0 {
+                self.actors.retain(|_, w| {
+                    w.last_ts_ns > 0 && ts_ns.saturating_sub(w.last_ts_ns) <= RANSOM_WINDOW_NS * 2
+                });
+            }
+            if self.actors.len() >= MAX_RANSOM_ACTORS {
+                if let Some(oldest_k) = self
+                    .actors
+                    .iter()
+                    .min_by_key(|(_, w)| w.last_ts_ns)
+                    .map(|(k, _)| *k)
+                {
+                    self.actors.remove(&oldest_k);
+                }
+            }
         }
         let w = self.actors.entry((pid, starttime)).or_default();
-        while let Some(&front) = w.ops_ns.front() {
-            if ts_ns.saturating_sub(front) > RANSOM_WINDOW_NS {
-                w.ops_ns.pop_front();
+        w.last_ts_ns = w.last_ts_ns.max(ts_ns);
+        while let Some(front) = w.ops.front() {
+            if ts_ns.saturating_sub(front.ts_ns) > RANSOM_WINDOW_NS {
+                w.ops.pop_front();
             } else {
                 break;
             }
         }
-        w.ops_ns.push_back(ts_ns);
-        if is_rename {
-            w.rename_ops = w.rename_ops.saturating_add(1);
+        if w.ops.len() >= MAX_RANSOM_OPS_PER_ACTOR {
+            w.ops.pop_front();
         }
-        if is_unlink {
-            w.unlink_ops = w.unlink_ops.saturating_add(1);
-        }
-        if sample_entropy.is_some_and(|e| e >= 7.5) {
-            w.high_entropy_writes = w.high_entropy_writes.saturating_add(1);
-        }
-        if let Some(dir) = path.rsplit_once('/').map(|(d, _)| d) {
-            if !dir.is_empty() && w.distinct_dirs.len() < 32 {
-                w.distinct_dirs.insert(dir.to_string());
+        let dir = path
+            .rsplit_once('/')
+            .map(|(d, _)| d)
+            .filter(|d| !d.is_empty())
+            .map(str::to_string);
+        w.ops.push_back(RansomOpRecord {
+            ts_ns,
+            is_rename,
+            is_unlink,
+            high_entropy: sample_entropy.is_some_and(|e| e >= 7.5),
+            dir,
+        });
+
+        let mut rename_ops = 0u32;
+        let mut unlink_ops = 0u32;
+        let mut high_entropy_writes = 0u32;
+        let mut distinct_dirs: HashSet<&str> = HashSet::new();
+        for op in &w.ops {
+            if op.is_rename {
+                rename_ops = rename_ops.saturating_add(1);
+            }
+            if op.is_unlink {
+                unlink_ops = unlink_ops.saturating_add(1);
+            }
+            if op.high_entropy {
+                high_entropy_writes = high_entropy_writes.saturating_add(1);
+            }
+            if let Some(ref d) = op.dir {
+                if distinct_dirs.len() < 32 {
+                    distinct_dirs.insert(d.as_str());
+                }
             }
         }
 
@@ -409,23 +514,23 @@ impl RansomwareBehaviorEngine {
         let op_thresh = if relaxed { 60 } else { 15 };
 
         // 3. Extensionless in-place encryption: multi-directory fan-out + high-entropy writes OR rename+unlink storm.
-        if w.distinct_dirs.len() >= dir_thresh
-            && w.ops_ns.len() >= op_thresh
-            && (w.high_entropy_writes >= 3 || (w.rename_ops >= 5 && w.unlink_ops >= 5))
+        if distinct_dirs.len() >= dir_thresh
+            && w.ops.len() >= op_thresh
+            && (high_entropy_writes >= 3 || (rename_ops >= 5 && unlink_ops >= 5))
         {
             return Some(RansomwareBehaviorAlert {
                 mitre: "T1486",
                 severity: Severity::Critical,
                 reason: "ransomware_extensionless_multidir_behavior",
-                distinct_dirs: w.distinct_dirs.len(),
-                ops_in_window: w.ops_ns.len(),
+                distinct_dirs: distinct_dirs.len(),
+                ops_in_window: w.ops.len(),
                 summary: format!(
                     "extensionless ransomware behavior: pid={pid} mutated {} files across {} dirs (high_entropy={}, rename={}, unlink={})",
-                    w.ops_ns.len(),
-                    w.distinct_dirs.len(),
-                    w.high_entropy_writes,
-                    w.rename_ops,
-                    w.unlink_ops
+                    w.ops.len(),
+                    distinct_dirs.len(),
+                    high_entropy_writes,
+                    rename_ops,
+                    unlink_ops
                 ),
             });
         }

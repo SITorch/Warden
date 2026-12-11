@@ -66,6 +66,17 @@ impl TaintSource {
             }
         }
     }
+
+    /// WARDEN-V6-19: Distinct eviction priority tiers (lower = evicted first) so
+    /// a mass flood of RWX `mprotect` processes cannot wash out higher-severity
+    /// `SensitiveInodeAccess` or `PtraceInjection` taints.
+    pub fn eviction_priority(self) -> u8 {
+        match self {
+            Self::InMemoryRwxStaging => 1,
+            Self::SensitiveInodeAccess => 2,
+            Self::PtraceInjection => 3,
+        }
+    }
 }
 
 /// Minimum repeat interval before re-alerting the same tainted `(pid, dest)` pair (60s).
@@ -137,15 +148,34 @@ impl TaintTracker {
         self.connect_cooldowns
             .retain(|_, ts| now_ns.saturating_sub(*ts) < TAINT_CONNECT_COOLDOWN_NS);
         if self.entries.len() >= MAX_TAINTED_PIDS {
-            // Evict the oldest 25% deterministically by timestamp.
-            let mut by_age: Vec<(u64, u32)> = self
+            // WARDEN-V6-19 + W8-L08: Reclaim already-exited or PID-reused anchored
+            // PIDs by verifying live `/proc/<pid>/stat` starttime equality before
+            // forcefully evicting live high-risk taints.
+            self.entries.retain(|&pid, rec| {
+                let Some(expected_st) = rec.starttime else {
+                    return true;
+                };
+                crate::events::starttime_of(pid) == Some(expected_st)
+            });
+        }
+        if self.entries.len() >= MAX_TAINTED_PIDS {
+            // WARDEN-V6-19: Evict lowest-priority tier (`InMemoryRwxStaging` < `SensitiveInodeAccess`
+            // < `PtraceInjection`), deepest fork hop, and oldest timestamp first.
+            let mut by_priority: Vec<(u8, std::cmp::Reverse<u8>, u64, u32)> = self
                 .entries
                 .iter()
-                .map(|(&pid, rec)| (rec.tainted_ts_ns, pid))
+                .map(|(&pid, rec)| {
+                    (
+                        rec.source.eviction_priority(),
+                        std::cmp::Reverse(rec.hop_depth),
+                        rec.tainted_ts_ns,
+                        pid,
+                    )
+                })
                 .collect();
-            by_age.sort_unstable();
+            by_priority.sort_unstable();
             let evict_count = (MAX_TAINTED_PIDS / 4).max(1);
-            for (_, pid) in by_age.into_iter().take(evict_count) {
+            for (_, _, _, pid) in by_priority.into_iter().take(evict_count) {
                 if self.entries.remove(&pid).is_some() {
                     self.evictions_total = self.evictions_total.saturating_add(1);
                 }
@@ -181,6 +211,21 @@ impl TaintTracker {
         }
         if self.entries.len() >= MAX_TAINTED_PIDS {
             self.gc(ts_ns);
+        }
+        // W8-L08: Preserve higher-priority taint source/origin/hop_depth when
+        // marking the same live process again (i.e. not a recycled PID).
+        if let Some(existing) = self.entries.get_mut(&pid) {
+            let pid_reused = match (existing.starttime, starttime) {
+                (Some(a), Some(b)) => a != b,
+                _ => false,
+            };
+            if !pid_reused && existing.source.eviction_priority() > source.eviction_priority() {
+                existing.tainted_ts_ns = existing.tainted_ts_ns.max(ts_ns);
+                if existing.starttime.is_none() {
+                    existing.starttime = starttime;
+                }
+                return;
+            }
         }
         self.entries.insert(
             pid,

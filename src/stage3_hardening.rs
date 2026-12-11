@@ -55,7 +55,25 @@ struct ExfilActorState {
     staging_tool: Option<String>,
     tx_bytes: u64,
     rx_bytes: u64,
+    canary_touched: bool,
+    io_baseline_rchar: Option<u64>,
+    io_baseline_wchar: Option<u64>,
     last_ts_ns: u64,
+}
+
+/// Best-effort read of `/proc/<pid>/io` `(rchar, wchar)` counters for volume delta tracking.
+pub fn read_proc_io_rw(pid: u32) -> Option<(u64, u64)> {
+    let raw = std::fs::read_to_string(format!("/proc/{pid}/io")).ok()?;
+    let mut rchar = None;
+    let mut wchar = None;
+    for line in raw.lines() {
+        if let Some(v) = line.strip_prefix("rchar:") {
+            rchar = v.trim().parse::<u64>().ok();
+        } else if let Some(v) = line.strip_prefix("wchar:") {
+            wchar = v.trim().parse::<u64>().ok();
+        }
+    }
+    Some((rchar?, wchar?))
 }
 
 const MAX_EXFIL_ACTORS: usize = 512;
@@ -94,6 +112,9 @@ impl ExfiltrationEvidenceCorrelator {
                     staging_tool: None,
                     tx_bytes: 0,
                     rx_bytes: 0,
+                    canary_touched: false,
+                    io_baseline_rchar: None,
+                    io_baseline_wchar: None,
                     last_ts_ns: ts_ns,
                 },
             );
@@ -105,10 +126,14 @@ impl ExfiltrationEvidenceCorrelator {
             staging_tool: None,
             tx_bytes: 0,
             rx_bytes: 0,
+            canary_touched: false,
+            io_baseline_rchar: None,
+            io_baseline_wchar: None,
             last_ts_ns: ts_ns,
         })
     }
 
+    #[allow(dead_code)]
     pub fn record_sensitive_read(
         &mut self,
         pid: u32,
@@ -117,9 +142,30 @@ impl ExfiltrationEvidenceCorrelator {
         file_bytes: u64,
         ts_ns: u64,
     ) {
+        self.record_sensitive_read_with_canary(pid, starttime, path, file_bytes, false, ts_ns);
+    }
+
+    /// W8-M62: Record a sensitive file read with optional canary flag and `/proc/<pid>/io` baseline.
+    pub fn record_sensitive_read_with_canary(
+        &mut self,
+        pid: u32,
+        starttime: u64,
+        path: &str,
+        file_bytes: u64,
+        is_canary: bool,
+        ts_ns: u64,
+    ) {
+        let io_snap = read_proc_io_rw(pid);
         let st = self.touch_actor(pid, starttime, ts_ns);
         st.sensitive_path = path.to_string();
         st.sensitive_file_bytes = st.sensitive_file_bytes.max(file_bytes);
+        st.canary_touched = st.canary_touched || is_canary;
+        if let Some((rc, wc)) = io_snap {
+            if st.io_baseline_rchar.is_none() {
+                st.io_baseline_rchar = Some(rc);
+                st.io_baseline_wchar = Some(wc);
+            }
+        }
         st.last_ts_ns = ts_ns;
     }
 
@@ -174,8 +220,25 @@ impl ExfiltrationEvidenceCorrelator {
         {
             return None;
         }
-        st.tx_bytes = st.tx_bytes.saturating_add(tx_delta);
-        st.rx_bytes = st.rx_bytes.saturating_add(rx_delta);
+        // W8-M62: If caller did not supply explicit network byte deltas, derive
+        // live I/O deltas from `/proc/<pid>/io` against the read baseline.
+        let (eff_tx, eff_rx) = if tx_delta == 0 && rx_delta == 0 {
+            if let (Some(base_r), Some(base_w), Some((cur_r, cur_w))) = (
+                st.io_baseline_rchar,
+                st.io_baseline_wchar,
+                read_proc_io_rw(pid),
+            ) {
+                st.io_baseline_rchar = Some(cur_r);
+                st.io_baseline_wchar = Some(cur_w);
+                (cur_w.saturating_sub(base_w), cur_r.saturating_sub(base_r))
+            } else {
+                (0, 0)
+            }
+        } else {
+            (tx_delta, rx_delta)
+        };
+        st.tx_bytes = st.tx_bytes.saturating_add(eff_tx);
+        st.rx_bytes = st.rx_bytes.saturating_add(eff_rx);
         let ratio = if st.rx_bytes == 0 {
             if st.tx_bytes > 0 {
                 st.tx_bytes as f64
@@ -187,8 +250,9 @@ impl ExfiltrationEvidenceCorrelator {
         };
         let min_vol = (st.sensitive_file_bytes / 2).max(4096);
         let volume_corroborated = st.tx_bytes >= min_vol && ratio >= 3.0;
+        let is_canary = canary_matched || st.canary_touched;
 
-        let (tier, severity, mitre) = if canary_matched {
+        let (tier, severity, mitre) = if is_canary {
             (
                 ExfilEvidenceTier::Tier4DirectCanaryConfirmed,
                 Severity::Critical,
@@ -532,7 +596,34 @@ pub struct KeyRotationEnvelope {
     pub signature_hex: String,
 }
 
+fn has_envelope_delimiter(s: &str) -> bool {
+    s.bytes()
+        .any(|b| b == b'|' || b == 0x0a || b == 0x0d || b == 0)
+}
+
 impl KeyRotationEnvelope {
+    /// WARDEN-V6-13: Reject pipe/newline/NUL delimiter smuggling in all envelope
+    /// fields and enforce bounded `issued_at_unix` freshness.
+    pub fn validate_fields(&self, now_unix: i64) -> Result<(), &'static str> {
+        if self.old_key_id.is_empty()
+            || self.new_key_id.is_empty()
+            || self.new_pub_hex.is_empty()
+            || has_envelope_delimiter(&self.old_key_id)
+            || has_envelope_delimiter(&self.new_key_id)
+            || has_envelope_delimiter(&self.new_pub_hex)
+        {
+            return Err("invalid_rotation_envelope_field_delimiter");
+        }
+        if now_unix > 0
+            && (self.issued_at_unix <= 0
+                || self.issued_at_unix > now_unix.saturating_add(300)
+                || now_unix.saturating_sub(self.issued_at_unix) > 7 * 86_400)
+        {
+            return Err("rotation_envelope_timestamp_out_of_window");
+        }
+        Ok(())
+    }
+
     pub fn canonical_sign_payload(&self) -> String {
         format!(
             "rotate|{}|{}|{}|{}|{}",
@@ -556,6 +647,31 @@ pub struct RevocationEnvelope {
 }
 
 impl RevocationEnvelope {
+    /// WARDEN-V6-13: Reject pipe/newline/NUL delimiter smuggling in all envelope
+    /// fields and enforce bounded `issued_at_unix` freshness.
+    pub fn validate_fields(&self, now_unix: i64) -> Result<(), &'static str> {
+        if self
+            .revoke_key_id
+            .as_deref()
+            .is_some_and(has_envelope_delimiter)
+            || self
+                .revoke_node_id
+                .as_deref()
+                .is_some_and(has_envelope_delimiter)
+            || has_envelope_delimiter(&self.reason)
+        {
+            return Err("invalid_revocation_envelope_field_delimiter");
+        }
+        if now_unix > 0
+            && (self.issued_at_unix <= 0
+                || self.issued_at_unix > now_unix.saturating_add(300)
+                || now_unix.saturating_sub(self.issued_at_unix) > 7 * 86_400)
+        {
+            return Err("revocation_envelope_timestamp_out_of_window");
+        }
+        Ok(())
+    }
+
     pub fn canonical_sign_payload(&self) -> String {
         format!(
             "revoke|{}|{}|{}|{}",
@@ -605,6 +721,22 @@ impl FleetIdentityState {
 
     /// Return all currently trusted verification public keys (active + in-grace
     /// previous key, excluding any revoked key). Returns empty if node is revoked.
+    /// WARDEN-V6-02: Return ONLY the currently active signing key (never the retiring
+    /// grace-window `previous_pub_hex`). Key rotation and revocation envelopes MUST be
+    /// verified strictly against this authority key, reserving `previous_pub_hex` for
+    /// in-flight policy/shun bundles only.
+    pub fn active_authority_key(&self) -> Option<String> {
+        // W8-L22: A revoked node must never return an active authority key.
+        if self.node_revoked {
+            return None;
+        }
+        if !self.active_pub_hex.is_empty() && !self.revoked_key_ids.contains(&self.active_key_id) {
+            Some(self.active_pub_hex.clone())
+        } else {
+            None
+        }
+    }
+
     pub fn trusted_public_keys(&self, now_unix: i64) -> Vec<String> {
         if self.node_revoked {
             return Vec::new();

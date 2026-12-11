@@ -75,6 +75,46 @@ pub struct SnapshotCompleteness {
     pub ftrace_complete: bool,
 }
 
+impl SnapshotCompleteness {
+    /// W8-M10: Returns true only when every kernel inventory walk completed
+    /// without truncation or read failure.
+    pub fn all_complete(&self) -> bool {
+        self.modules_complete
+            && self.sysfs_modules_complete
+            && self.bpf_programs_complete
+            && self.bpf_maps_complete
+            && self.bpf_links_complete
+            && self.lsm_complete
+            && self.ftrace_complete
+    }
+
+    pub fn incomplete_domains(&self) -> Vec<&'static str> {
+        let mut out = Vec::new();
+        if !self.modules_complete {
+            out.push("modules");
+        }
+        if !self.sysfs_modules_complete {
+            out.push("sysfs_modules");
+        }
+        if !self.bpf_programs_complete {
+            out.push("bpf_programs");
+        }
+        if !self.bpf_maps_complete {
+            out.push("bpf_maps");
+        }
+        if !self.bpf_links_complete {
+            out.push("bpf_links");
+        }
+        if !self.lsm_complete {
+            out.push("lsm");
+        }
+        if !self.ftrace_complete {
+            out.push("ftrace");
+        }
+        out
+    }
+}
+
 /// Chained cryptographic attestation digest over a point-in-time kernel
 /// integrity snapshot so off-box verifiers can detect silent Ring-0 history
 /// tampering or rollback.
@@ -161,7 +201,7 @@ pub struct KernelIntegrityReport {
 impl KernelIntegrityReport {
     #[allow(dead_code)]
     pub fn is_clean(&self) -> bool {
-        self.drifts.is_empty()
+        self.drifts.is_empty() && self.completeness.all_complete()
     }
 }
 
@@ -264,7 +304,9 @@ impl KernelIntegrityMonitor {
         }
 
         // 2. BPF Programs: Added / Removed / Replaced (grouping by truncated 15-char name)
-        if base.completeness.bpf_programs_complete && current.completeness.bpf_programs_complete {
+        if base.completeness.bpf_programs_complete
+            && (current.completeness.bpf_programs_complete || !current.bpf_programs.is_empty())
+        {
             let mut base_by_name: BTreeMap<&str, Vec<&BpfProgramRecord>> = BTreeMap::new();
             for p in base.bpf_programs.values().filter(|p| !p.name.is_empty()) {
                 base_by_name.entry(p.name.as_str()).or_default().push(p);
@@ -328,60 +370,66 @@ impl KernelIntegrityMonitor {
                 }
             }
 
-            for (id, base_p) in &base.bpf_programs {
-                if !current.bpf_programs.contains_key(id) && !replaced_ids.contains(id) {
-                    let sev = if base_p.name.starts_with("warden_") {
-                        Severity::Critical
-                    } else {
-                        Severity::Medium
-                    };
-                    drifts.push(KernelDriftEvent {
-                        domain: "bpf_program",
-                        change: DriftChange::Removed,
-                        object_key: format!("prog:{}:{}", id, base_p.name),
-                        mitre_technique: "T1562.001",
-                        severity: sev,
-                        summary: format!(
-                            "baseline BPF program vanished: id={} name='{}'",
-                            id, base_p.name
-                        ),
-                    });
+            if current.completeness.bpf_programs_complete {
+                for (id, base_p) in &base.bpf_programs {
+                    if !current.bpf_programs.contains_key(id) && !replaced_ids.contains(id) {
+                        let sev = if base_p.name.starts_with("warden_") {
+                            Severity::Critical
+                        } else {
+                            Severity::Medium
+                        };
+                        drifts.push(KernelDriftEvent {
+                            domain: "bpf_program",
+                            change: DriftChange::Removed,
+                            object_key: format!("prog:{}:{}", id, base_p.name),
+                            mitre_technique: "T1562.001",
+                            severity: sev,
+                            summary: format!(
+                                "baseline BPF program vanished: id={} name='{}'",
+                                id, base_p.name
+                            ),
+                        });
+                    }
                 }
             }
         }
-
         // 3. BPF Maps: Added / Removed / Replaced (shape or id swap on named map)
         if base.completeness.bpf_maps_complete && current.completeness.bpf_maps_complete {
-            let base_maps_by_name: BTreeMap<&str, &BpfMapRecord> = base
-                .bpf_maps
-                .values()
-                .filter(|m| !m.name.is_empty())
-                .map(|m| (m.name.as_str(), m))
-                .collect();
-            let cur_maps_by_name: BTreeMap<&str, &BpfMapRecord> = current
-                .bpf_maps
-                .values()
-                .filter(|m| !m.name.is_empty())
-                .map(|m| (m.name.as_str(), m))
-                .collect();
+            // WRD-12: Group by map name into vectors so two distinct maps sharing
+            // a 15-byte truncated kernel name never overwrite each other in a map.
+            let mut base_maps_by_name: BTreeMap<&str, Vec<&BpfMapRecord>> = BTreeMap::new();
+            for m in base.bpf_maps.values().filter(|m| !m.name.is_empty()) {
+                base_maps_by_name
+                    .entry(m.name.as_str())
+                    .or_default()
+                    .push(m);
+            }
+            let mut cur_maps_by_name: BTreeMap<&str, Vec<&BpfMapRecord>> = BTreeMap::new();
+            for m in current.bpf_maps.values().filter(|m| !m.name.is_empty()) {
+                cur_maps_by_name.entry(m.name.as_str()).or_default().push(m);
+            }
             let mut replaced_map_ids = BTreeSet::new();
 
-            for (name, cur_m) in &cur_maps_by_name {
-                if let Some(base_m) = base_maps_by_name.get(name) {
-                    if base_m != cur_m {
-                        replaced_map_ids.insert(cur_m.id);
-                        replaced_map_ids.insert(base_m.id);
-                        drifts.push(KernelDriftEvent {
-                            domain: "bpf_map",
-                            change: DriftChange::Replaced,
-                            object_key: (*name).to_string(),
-                            mitre_technique: "T1014",
-                            severity: Severity::Critical,
-                            summary: format!(
-                                "BPF map '{}' was replaced or altered (id {} -> id {})",
-                                name, base_m.id, cur_m.id
-                            ),
-                        });
+            for (name, cur_list) in &cur_maps_by_name {
+                if let Some(base_list) = base_maps_by_name.get(name) {
+                    if base_list.len() == 1 && cur_list.len() == 1 {
+                        let base_m = base_list[0];
+                        let cur_m = cur_list[0];
+                        if base_m != cur_m {
+                            replaced_map_ids.insert(cur_m.id);
+                            replaced_map_ids.insert(base_m.id);
+                            drifts.push(KernelDriftEvent {
+                                domain: "bpf_map",
+                                change: DriftChange::Replaced,
+                                object_key: (*name).to_string(),
+                                mitre_technique: "T1014",
+                                severity: Severity::Critical,
+                                summary: format!(
+                                    "BPF map '{}' was replaced or altered (id {} -> id {})",
+                                    name, base_m.id, cur_m.id
+                                ),
+                            });
+                        }
                     }
                 }
             }
@@ -592,9 +640,69 @@ impl KernelIntegrityMonitor {
             }
         }
 
+        // WRD-12 / WARDEN-V6-16: Emit a High `integrity_coverage_gap` drift event
+        // whenever BPF enumeration hits the MAX_SCAN_ITEMS truncation ceiling
+        // (distinct from an empty EPERM/unreadable walk).
+        let bpf_truncated = (!current.completeness.bpf_programs_complete
+            && current.bpf_programs.len() >= MAX_SCAN_ITEMS)
+            || (!current.completeness.bpf_maps_complete
+                && current.bpf_maps.len() >= MAX_SCAN_ITEMS)
+            || (!current.completeness.bpf_links_complete
+                && current.bpf_links.len() >= MAX_SCAN_ITEMS);
+        if bpf_truncated {
+            drifts.push(KernelDriftEvent {
+                domain: "integrity_coverage_gap",
+                change: DriftChange::Changed,
+                severity: Severity::High,
+                object_key: "bpf_inventory_cap".to_string(),
+                mitre_technique: "T1562.001",
+                summary: format!(
+                    "BPF inventory scan truncated at MAX_SCAN_ITEMS ({MAX_SCAN_ITEMS}): progs={} maps={} links={}",
+                    current.bpf_programs.len(),
+                    current.bpf_maps.len(),
+                    current.bpf_links.len()
+                ),
+            });
+        }
+        // W8-M10 & W8-L06: Always emit a deduplicated `integrity_coverage_gap`
+        // drift event and warning whenever non-BPF or any kernel snapshot walk
+        // (including modules_complete, sysfs_modules_complete, ftrace_complete)
+        // is incomplete — even if BPF truncation also occurred.
+        let non_bpf_incomplete = !current.completeness.modules_complete
+            || !current.completeness.sysfs_modules_complete
+            || !current.completeness.ftrace_complete
+            || !current.completeness.lsm_complete;
+        if (!bpf_truncated && !current.completeness.all_complete()) || non_bpf_incomplete {
+            let missing = current.completeness.incomplete_domains();
+            log::warn!(
+                "kernel_integrity: incomplete snapshot coverage gap in: {}",
+                missing.join(", ")
+            );
+            drifts.push(KernelDriftEvent {
+                domain: "integrity_coverage_gap",
+                change: DriftChange::Changed,
+                severity: Severity::Medium,
+                object_key: format!("incomplete:{}", missing.join(",")),
+                mitre_technique: "T1562.001",
+                summary: format!(
+                    "kernel integrity scan incomplete (coverage gap in: {}) — removal drift checks partially skipped",
+                    missing.join(", ")
+                ),
+            });
+        }
+
         // Deduplicate already-reported drift keys across periodic ticks (bounded).
+        // WRD-12: Include a short hash of `d.summary` so a subsequent state change
+        // on the same object_key (e.g., a second BPF-LSM hook mutation) is never suppressed.
         drifts.retain(|d| {
-            let dedup = format!("{}|{}|{}", d.domain, d.change.as_str(), d.object_key);
+            let sig = crate::hmac::hex(&crate::hmac::sha256(d.summary.as_bytes()));
+            let dedup = format!(
+                "{}|{}|{}|{}",
+                d.domain,
+                d.change.as_str(),
+                d.object_key,
+                &sig[..12]
+            );
             if self.reported_keys.contains(&dedup) {
                 return false;
             }
@@ -902,7 +1010,9 @@ pub fn collect_live_kernel_snapshot() -> KernelStateSnapshot {
     ) {
         if let Ok(text) = std::str::from_utf8(&bytes) {
             snap.ftrace_sensitive_hooks = parse_ftrace_sensitive_hooks(text);
-            snap.completeness.ftrace_complete = true;
+            // WARDEN-V6-16: Mark ftrace_complete = false if the 512 KiB or line cap truncated the file.
+            snap.completeness.ftrace_complete =
+                bytes.len() < 512 * 1024 && text.lines().count() <= MAX_SCAN_ITEMS * 4;
         }
     }
 
@@ -1146,8 +1256,25 @@ mod tests {
         mon.set_baseline(base);
 
         // Empty snapshot marked incomplete (e.g., unreadable /proc or EPERM on bpf())
+        // W8-M10: Must NOT raise false Removed/Detached alarms, AND must NOT report is_clean() == true.
         let empty_incomplete = KernelStateSnapshot::default();
-        assert!(mon.compare(&empty_incomplete).is_clean());
+        let rep = mon.compare(&empty_incomplete);
+        assert!(
+            !rep.is_clean(),
+            "W8-M10: incomplete snapshot must never report is_clean()"
+        );
+        assert!(
+            !rep.drifts
+                .iter()
+                .any(|d| matches!(d.change, DriftChange::Removed | DriftChange::Detached)),
+            "incomplete walk must not raise false Removed/Detached alarms"
+        );
+        assert!(
+            rep.drifts
+                .iter()
+                .any(|d| d.domain == "integrity_coverage_gap"),
+            "W8-M10: incomplete walk must emit integrity_coverage_gap status"
+        );
     }
 
     #[test]

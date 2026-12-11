@@ -20,8 +20,8 @@ use std::net::IpAddr;
 use serde::Serialize;
 
 use crate::egress::{
-    compile_cidr_key, CompiledLpmKey, EgressKey, EgressLpmV4Map, EgressLpmV6Map, EgressPolicyMap,
-    EgressRule, LpmRule,
+    compile_cidr_key, lpm_v4_key_covers, lpm_v6_key_covers, CompiledLpmKey, EgressKey,
+    EgressLpmV4Map, EgressLpmV6Map, EgressPolicyMap, EgressRule, LpmRule,
 };
 use crate::net_defense::ContainmentProposal;
 
@@ -82,6 +82,11 @@ struct ActiveQuarantine {
     expires_at_ns: u64,
     #[allow(dead_code)]
     reason: &'static str,
+    /// BUG-01: True if this entry was written into the kernel `egress_policy`
+    /// map and has not yet been removed via `reconcile_expired` / `remove_ip` /
+    /// `emergency_disarm_all`. Prevents `prune_expired_in_memory` from dropping
+    /// a kernel-resident rule after an `Armed -> Shadow` mode transition.
+    kernel_synced: bool,
 }
 
 /// Build an exact-destination `EgressKey` (matching `bpf/warden.bpf.c`
@@ -116,6 +121,9 @@ pub struct QuarantineController {
     generation: u32,
     protected_ips: HashSet<IpAddr>,
     protected_raw: HashSet<String>,
+    /// WRD-02: Static `egress_policy` keys that dynamic quarantine must never
+    /// overwrite or delete on TTL expiry / disarm / unquarantine.
+    static_keys: std::collections::BTreeSet<EgressKey>,
     active: BTreeMap<EgressKey, ActiveQuarantine>,
     recent_admissions_ns: VecDeque<u64>,
 }
@@ -133,9 +141,19 @@ impl QuarantineController {
             generation: 1,
             protected_ips: HashSet::new(),
             protected_raw: HashSet::new(),
+            static_keys: std::collections::BTreeSet::new(),
             active: BTreeMap::new(),
             recent_admissions_ns: VecDeque::new(),
         }
+    }
+
+    /// WRD-02: Register static `egress_policy` keys so dynamic quarantine never
+    /// overwrites them or deletes them upon TTL expiry / disarm.
+    pub fn set_static_keys<I: IntoIterator<Item = EgressKey>>(&mut self, keys: I) {
+        self.static_keys = keys.into_iter().collect();
+        // WARDEN-V6-14: Prune any pre-existing dynamic entry that now collides
+        // with a static egress_policy key so later expiry/disarm cannot delete it.
+        self.active.retain(|k, _| !self.static_keys.contains(k));
     }
 
     /// Register an IP literal (e.g., WardenCloud bridge or management bastion)
@@ -190,8 +208,9 @@ impl QuarantineController {
             generation: self.generation,
         };
         let mut pushed = 0usize;
-        for key in self.active.keys() {
+        for (key, entry) in self.active.iter_mut() {
             if policy_map.insert(key, &rule).is_ok() {
+                entry.kernel_synced = true;
                 pushed += 1;
             }
         }
@@ -294,6 +313,20 @@ impl QuarantineController {
             };
         };
 
+        // WRD-02: Never overwrite or adopt a static `egress_policy` DENY key
+        // into dynamic quarantine (otherwise TTL expiry or disarm would delete it).
+        if self.static_keys.contains(&key) {
+            return QuarantineDecision {
+                status: "covered_by_static_policy",
+                mode: self.mode,
+                dest_ip: proposal.dest_ip.clone(),
+                dest_port: proposal.dest_port,
+                ttl_secs,
+                active_count: self.active.len(),
+                note: Some("destination key is already enforced by static egress_policy"),
+            };
+        }
+
         let expires_at_ns = now_ns.saturating_add(ttl_secs.saturating_mul(1_000_000_000));
 
         // Deduplicate: refresh TTL if already quarantined, and ensure Armed map
@@ -317,6 +350,9 @@ impl QuarantineController {
                             note: Some("egress_policy BPF map rejected re-insert"),
                         };
                     }
+                    // BUG-001: Mark kernel_synced=true so a subsequent Armed->Shadow
+                    // transition still reconciles and removes this kernel DENY rule.
+                    existing.kernel_synced = true;
                 }
             }
             return QuarantineDecision {
@@ -365,24 +401,36 @@ impl QuarantineController {
             }
         }
 
+        let mut kernel_synced = false;
         if self.mode == QuarantineMode::Armed {
-            if let Some(policy_map) = map {
-                let rule = EgressRule {
-                    deny: 1,
-                    generation: self.generation,
+            let Some(policy_map) = map else {
+                // W8-M11: Never claim "armed_enforced" when no egress_policy map handle is available.
+                return QuarantineDecision {
+                    status: "armed_map_unavailable",
+                    mode: self.mode,
+                    dest_ip: proposal.dest_ip.clone(),
+                    dest_port: proposal.dest_port,
+                    ttl_secs,
+                    active_count: self.active.len(),
+                    note: Some("egress_policy BPF map handle unavailable while armed"),
                 };
-                if policy_map.insert(&key, &rule).is_err() {
-                    return QuarantineDecision {
-                        status: "kernel_map_insert_failed",
-                        mode: self.mode,
-                        dest_ip: proposal.dest_ip.clone(),
-                        dest_port: proposal.dest_port,
-                        ttl_secs,
-                        active_count: self.active.len(),
-                        note: Some("egress_policy BPF map rejected insert"),
-                    };
-                }
+            };
+            let rule = EgressRule {
+                deny: 1,
+                generation: self.generation,
+            };
+            if policy_map.insert(&key, &rule).is_err() {
+                return QuarantineDecision {
+                    status: "kernel_map_insert_failed",
+                    mode: self.mode,
+                    dest_ip: proposal.dest_ip.clone(),
+                    dest_port: proposal.dest_port,
+                    ttl_secs,
+                    active_count: self.active.len(),
+                    note: Some("egress_policy BPF map rejected insert"),
+                };
             }
+            kernel_synced = true;
         }
 
         self.active.insert(
@@ -393,6 +441,7 @@ impl QuarantineController {
                 dest_port: proposal.dest_port,
                 expires_at_ns,
                 reason: proposal.reason,
+                kernel_synced,
             },
         );
         if now_ns > 0 {
@@ -435,12 +484,21 @@ impl QuarantineController {
             .collect();
         let mut removed = 0usize;
         for key in &expired {
-            if let Some(ref mut policy_map) = map {
-                if let Err(e) = policy_map.remove(key) {
-                    log::warn!(
-                        "quarantine: failed to remove expired kernel rule ({e}); will retry"
-                    );
-                    continue;
+            let synced = self.active.get(key).is_some_and(|e| e.kernel_synced);
+            if synced && !self.static_keys.contains(key) {
+                if let Some(ref mut policy_map) = map {
+                    if let Err(e) = policy_map.remove(key) {
+                        let msg = e.to_string().to_ascii_lowercase();
+                        if !msg.contains("no such file")
+                            && !msg.contains("not found")
+                            && !msg.contains("enoent")
+                        {
+                            log::warn!(
+                                "quarantine: failed to remove expired kernel rule ({e}); will retry"
+                            );
+                            continue;
+                        }
+                    }
                 }
             }
             self.active.remove(key);
@@ -456,10 +514,19 @@ impl QuarantineController {
         let keys: Vec<EgressKey> = self.active.keys().copied().collect();
         let mut flushed = 0usize;
         for key in &keys {
-            if let Some(ref mut policy_map) = map {
-                if let Err(e) = policy_map.remove(key) {
-                    log::warn!("quarantine: emergency disarm failed to remove rule ({e})");
-                    continue;
+            let synced = self.active.get(key).is_some_and(|e| e.kernel_synced);
+            if synced && !self.static_keys.contains(key) {
+                if let Some(ref mut policy_map) = map {
+                    if let Err(e) = policy_map.remove(key) {
+                        let msg = e.to_string().to_ascii_lowercase();
+                        if !msg.contains("no such file")
+                            && !msg.contains("not found")
+                            && !msg.contains("enoent")
+                        {
+                            log::warn!("quarantine: emergency disarm failed to remove rule ({e})");
+                            continue;
+                        }
+                    }
                 }
             }
             self.active.remove(key);
@@ -487,10 +554,19 @@ impl QuarantineController {
             .collect();
         let mut removed = 0usize;
         for key in &keys {
-            if let Some(ref mut policy_map) = map {
-                if let Err(e) = policy_map.remove(key) {
-                    log::warn!("quarantine: unquarantine {target_ip} failed ({e})");
-                    continue;
+            let synced = self.active.get(key).is_some_and(|e| e.kernel_synced);
+            if synced && !self.static_keys.contains(key) {
+                if let Some(ref mut policy_map) = map {
+                    if let Err(e) = policy_map.remove(key) {
+                        let msg = e.to_string().to_ascii_lowercase();
+                        if !msg.contains("no such file")
+                            && !msg.contains("not found")
+                            && !msg.contains("enoent")
+                        {
+                            log::warn!("quarantine: unquarantine {target_ip} failed ({e})");
+                            continue;
+                        }
+                    }
                 }
             }
             self.active.remove(key);
@@ -504,8 +580,11 @@ impl QuarantineController {
             // Armed entries must be expired via `reconcile_expired` with the map handle.
             return;
         }
+        // BUG-01: Never drop an entry that is still present in the kernel map
+        // (e.g. after an Armed -> Shadow transition); `reconcile_expired` must
+        // remove it from the kernel map first.
         self.active
-            .retain(|_, e| e.expires_at_ns == 0 || now_ns < e.expires_at_ns);
+            .retain(|_, e| e.kernel_synced || e.expires_at_ns == 0 || now_ns < e.expires_at_ns);
     }
 
     /// Mirror a runtime quarantine entry into `egress_lpm_v4|v6` with hardware-enforced
@@ -536,14 +615,83 @@ impl QuarantineController {
             pkt_enforce: 1,
             _pad: 0,
         };
+        // SEC-03: Refuse to insert a timed or port-scoped /32 (/128) rule when
+        // a covering permanent wildcard DENY CIDR already exists in the trie;
+        // otherwise LPM longest-prefix lookup would match this narrower rule and
+        // punch an allow-hole on non-matching ports or after TTL expiry.
         match compiled {
             CompiledLpmKey::V4(k) => {
-                if let Err(e) = map4.insert(&k, &rule) {
+                let mut merged = rule;
+                if let Ok(entries) = map4.entries() {
+                    for (ek, ev) in &entries {
+                        // W8-M14: Never overwrite a covering permanent static ALLOW carve-out.
+                        if ev.deny == 0 && ev.expires_ns == 0 && lpm_v4_key_covers(ek, &k, false) {
+                            log::debug!(
+                                "quarantine: skipping LPM v4 insert for {dest_ip} (protected by permanent static ALLOW)"
+                            );
+                            return;
+                        }
+                        if ev.deny == 1 && lpm_v4_key_covers(ek, &k, false) {
+                            // V9-L04: Only elide when permanent DENY covers the candidate's
+                            // protocol AND port scope (never elide port B when permanent DENY is port A).
+                            if ev.expires_ns == 0
+                                && (ev.proto == 0 || ev.proto == merged.proto)
+                                && (ev.port == 0 || ev.port == merged.port)
+                            {
+                                log::debug!(
+                                    "quarantine: skipping LPM v4 insert for {dest_ip} (already covered by permanent CIDR DENY)"
+                                );
+                                return;
+                            }
+                            // WRD-16 / V9-L04: Merge overlapping DENY rules — preserve max TTL
+                            // and widen differing port/proto to wildcard (0) so a /32 quarantine
+                            // never shadows a covering port-scoped permanent CIDR DENY.
+                            merged.expires_ns = merged.expires_ns.max(ev.expires_ns);
+                            if ev.port == 0 || merged.port == 0 || ev.port != merged.port {
+                                merged.port = 0;
+                            }
+                            if ev.proto == 0 || merged.proto == 0 || ev.proto != merged.proto {
+                                merged.proto = 0;
+                            }
+                        }
+                    }
+                }
+                if let Err(e) = map4.insert(&k, &merged) {
                     log::warn!("quarantine: LPM v4 insert failed ({e})");
                 }
             }
             CompiledLpmKey::V6(k) => {
-                if let Err(e) = map6.insert(&k, &rule) {
+                let mut merged = rule;
+                if let Ok(entries) = map6.entries() {
+                    for (ek, ev) in &entries {
+                        // W8-M14: Never overwrite a covering permanent static ALLOW carve-out.
+                        if ev.deny == 0 && ev.expires_ns == 0 && lpm_v6_key_covers(ek, &k, false) {
+                            log::debug!(
+                                "quarantine: skipping LPM v6 insert for {dest_ip} (protected by permanent static ALLOW)"
+                            );
+                            return;
+                        }
+                        if ev.deny == 1 && lpm_v6_key_covers(ek, &k, false) {
+                            // V9-L04: Only elide when permanent DENY covers the candidate's
+                            // protocol AND port scope.
+                            if ev.expires_ns == 0
+                                && (ev.proto == 0 || ev.proto == merged.proto)
+                                && (ev.port == 0 || ev.port == merged.port)
+                            {
+                                log::debug!(
+                                    "quarantine: skipping LPM v6 insert for {dest_ip} (already covered by permanent CIDR DENY)"
+                                );
+                                return;
+                            }
+                            // WRD-16: Merge overlapping timed DENY rules — preserve max TTL and broadest port.
+                            merged.expires_ns = merged.expires_ns.max(ev.expires_ns);
+                            if ev.port == 0 || merged.port == 0 || ev.port != merged.port {
+                                merged.port = 0;
+                            }
+                        }
+                    }
+                }
+                if let Err(e) = map6.insert(&k, &merged) {
                     log::warn!("quarantine: LPM v6 insert failed ({e})");
                 }
             }
@@ -551,6 +699,10 @@ impl QuarantineController {
     }
 
     /// Re-sync all active quarantine entries to `egress_lpm_v4|v6` after reload.
+    /// WARDEN-V6-14: Aggregates multiple active entries targeting the same IP
+    /// (preserving maximum `expires_ns` and widening differing ports to `0`) and
+    /// merges with any existing timed LPM rule so narrower/shorter entries never
+    /// overwrite broader/longer ones.
     pub fn sync_ttl_lpm(
         &self,
         maps: Option<(&mut dyn EgressLpmV4Map, &mut dyn EgressLpmV6Map)>,
@@ -561,10 +713,13 @@ impl QuarantineController {
         let Some((map4, map6)) = maps else {
             return 0;
         };
-        let mut count = 0usize;
+        let existing_v4 = map4.entries().unwrap_or_default();
+        let existing_v6 = map6.entries().unwrap_or_default();
+        let mut agg_v4: Vec<(crate::egress::LpmV4KeySpec, LpmRule)> = Vec::new();
+        let mut agg_v6: Vec<(crate::egress::LpmV6KeySpec, LpmRule)> = Vec::new();
         for entry in self.active.values() {
             if let Ok(compiled) = compile_cidr_key(&entry.dest_ip, 0) {
-                let rule = LpmRule {
+                let cand = LpmRule {
                     deny: 1,
                     generation: self.generation,
                     expires_ns: entry.expires_at_ns.max(1),
@@ -573,13 +728,87 @@ impl QuarantineController {
                     pkt_enforce: 1,
                     _pad: 0,
                 };
-                let ok = match compiled {
-                    CompiledLpmKey::V4(k) => map4.insert(&k, &rule).is_ok(),
-                    CompiledLpmKey::V6(k) => map6.insert(&k, &rule).is_ok(),
-                };
-                if ok {
-                    count += 1;
+                match compiled {
+                    CompiledLpmKey::V4(k) => {
+                        if let Some((_, existing)) = agg_v4.iter_mut().find(|(ek, _)| {
+                            ek.prefix_len == k.prefix_len && ek.data.addr == k.data.addr
+                        }) {
+                            existing.expires_ns = existing.expires_ns.max(cand.expires_ns);
+                            if existing.port != cand.port {
+                                existing.port = 0;
+                            }
+                        } else {
+                            agg_v4.push((k, cand));
+                        }
+                    }
+                    CompiledLpmKey::V6(k) => {
+                        if let Some((_, existing)) = agg_v6.iter_mut().find(|(ek, _)| {
+                            ek.prefix_len == k.prefix_len && ek.data.addr == k.data.addr
+                        }) {
+                            existing.expires_ns = existing.expires_ns.max(cand.expires_ns);
+                            if existing.port != cand.port {
+                                existing.port = 0;
+                            }
+                        } else {
+                            agg_v6.push((k, cand));
+                        }
+                    }
                 }
+            }
+        }
+        let mut count = 0usize;
+        for (k, mut rule) in agg_v4 {
+            let covered = existing_v4.iter().any(|(ek, ev)| {
+                ev.expires_ns == 0
+                    && lpm_v4_key_covers(ek, &k, false)
+                    && (ev.deny == 0
+                        || (ev.deny == 1
+                            && (ev.proto == 0 || ev.proto == rule.proto)
+                            && (ev.port == 0 || ev.port == rule.port)))
+            });
+            if covered {
+                continue;
+            }
+            if let Some((_, prev)) = existing_v4.iter().find(|(ek, ev)| {
+                ev.deny == 1
+                    && ev.expires_ns > 0
+                    && ek.prefix_len == k.prefix_len
+                    && ek.data.addr == k.data.addr
+            }) {
+                rule.expires_ns = rule.expires_ns.max(prev.expires_ns);
+                if prev.port != rule.port {
+                    rule.port = 0;
+                }
+            }
+            if map4.insert(&k, &rule).is_ok() {
+                count += 1;
+            }
+        }
+        for (k, mut rule) in agg_v6 {
+            let covered = existing_v6.iter().any(|(ek, ev)| {
+                ev.expires_ns == 0
+                    && lpm_v6_key_covers(ek, &k, false)
+                    && (ev.deny == 0
+                        || (ev.deny == 1
+                            && (ev.proto == 0 || ev.proto == rule.proto)
+                            && (ev.port == 0 || ev.port == rule.port)))
+            });
+            if covered {
+                continue;
+            }
+            if let Some((_, prev)) = existing_v6.iter().find(|(ek, ev)| {
+                ev.deny == 1
+                    && ev.expires_ns > 0
+                    && ek.prefix_len == k.prefix_len
+                    && ek.data.addr == k.data.addr
+            }) {
+                rule.expires_ns = rule.expires_ns.max(prev.expires_ns);
+                if prev.port != rule.port {
+                    rule.port = 0;
+                }
+            }
+            if map6.insert(&k, &rule).is_ok() {
+                count += 1;
             }
         }
         count
@@ -615,7 +844,9 @@ impl QuarantineController {
         removed
     }
 
-    /// Remove any LPM quarantine entry matching `dest_ip`.
+    /// Remove any dynamic TTL LPM quarantine entry (`expires_ns > 0`) matching
+    /// single-host `dest_ip`. Never deletes permanent static CIDR rules (`expires_ns == 0`)
+    /// and never accepts arbitrary CIDR prefixes.
     pub fn remove_ip_lpm(
         &self,
         dest_ip: &str,
@@ -624,12 +855,45 @@ impl QuarantineController {
         let Some((map4, map6)) = maps else {
             return 0;
         };
-        let Ok(compiled) = compile_cidr_key(dest_ip, 0) else {
+        let host = dest_ip
+            .trim()
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .split('%')
+            .next()
+            .unwrap_or("");
+        let Ok(parsed) = host.parse::<IpAddr>() else {
+            return 0;
+        };
+        let canonical = canonical_ip(parsed).to_string();
+        let Ok(compiled) = compile_cidr_key(&canonical, 0) else {
             return 0;
         };
         match compiled {
-            CompiledLpmKey::V4(k) => usize::from(map4.remove(&k).is_ok()),
-            CompiledLpmKey::V6(k) => usize::from(map6.remove(&k).is_ok()),
+            CompiledLpmKey::V4(k) => {
+                let is_dynamic = map4
+                    .entries()
+                    .ok()
+                    .and_then(|e| e.get(&k).copied())
+                    .is_some_and(|r| r.expires_ns > 0);
+                if is_dynamic {
+                    usize::from(map4.remove(&k).is_ok())
+                } else {
+                    0
+                }
+            }
+            CompiledLpmKey::V6(k) => {
+                let is_dynamic = map6
+                    .entries()
+                    .ok()
+                    .and_then(|e| e.get(&k).copied())
+                    .is_some_and(|r| r.expires_ns > 0);
+                if is_dynamic {
+                    usize::from(map6.remove(&k).is_ok())
+                } else {
+                    0
+                }
+            }
         }
     }
 
@@ -728,5 +992,245 @@ mod tests {
             }
         }
         assert_eq!(ctrl.active_count(), MAX_ADMISSIONS_PER_MIN);
+    }
+
+    #[derive(Default)]
+    struct MockLpm4(BTreeMap<crate::egress::LpmV4KeySpec, LpmRule>);
+    impl EgressLpmV4Map for MockLpm4 {
+        fn entries(&self) -> anyhow::Result<BTreeMap<crate::egress::LpmV4KeySpec, LpmRule>> {
+            Ok(self.0.clone())
+        }
+        fn insert(
+            &mut self,
+            key: &crate::egress::LpmV4KeySpec,
+            value: &LpmRule,
+        ) -> anyhow::Result<()> {
+            self.0.insert(*key, *value);
+            Ok(())
+        }
+        fn remove(&mut self, key: &crate::egress::LpmV4KeySpec) -> anyhow::Result<()> {
+            self.0.remove(key);
+            Ok(())
+        }
+    }
+
+    #[derive(Default)]
+    struct MockLpm6(BTreeMap<crate::egress::LpmV6KeySpec, LpmRule>);
+    impl EgressLpmV6Map for MockLpm6 {
+        fn entries(&self) -> anyhow::Result<BTreeMap<crate::egress::LpmV6KeySpec, LpmRule>> {
+            Ok(self.0.clone())
+        }
+        fn insert(
+            &mut self,
+            key: &crate::egress::LpmV6KeySpec,
+            value: &LpmRule,
+        ) -> anyhow::Result<()> {
+            self.0.insert(*key, *value);
+            Ok(())
+        }
+        fn remove(&mut self, key: &crate::egress::LpmV6KeySpec) -> anyhow::Result<()> {
+            self.0.remove(key);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn sec_03_quarantine_lpm_refuses_to_shadow_permanent_cidr_deny() {
+        let ctrl = QuarantineController::new(QuarantineMode::Armed);
+        let mut m4 = MockLpm4::default();
+        let mut m6 = MockLpm6::default();
+
+        // Seed a permanent broad CIDR DENY (203.0.113.0/24, all ports/protos).
+        let CompiledLpmKey::V4(broad_k) = compile_cidr_key("203.0.113.0/24", 0).unwrap() else {
+            panic!("expected v4");
+        };
+        m4.0.insert(
+            broad_k,
+            LpmRule {
+                deny: 1,
+                generation: 1,
+                expires_ns: 0,
+                port: 0,
+                proto: 0,
+                pkt_enforce: 1,
+                _pad: 0,
+            },
+        );
+
+        // Attempt to insert a port-scoped, TTL-bounded /32 inside 203.0.113.0/24.
+        ctrl.insert_quarantine_lpm(
+            "203.0.113.55",
+            Some(443),
+            99_000_000_000,
+            Some((&mut m4, &mut m6)),
+        );
+        assert_eq!(
+            m4.0.len(),
+            1,
+            "must NOT insert /32 that would shadow permanent /24 DENY"
+        );
+
+        // Uncovered IP must still be inserted normally.
+        ctrl.insert_quarantine_lpm(
+            "198.51.100.77",
+            Some(443),
+            99_000_000_000,
+            Some((&mut m4, &mut m6)),
+        );
+        assert_eq!(
+            m4.0.len(),
+            2,
+            "uncovered IP must still be quarantined in LPM"
+        );
+    }
+
+    #[test]
+    fn bug_01_armed_to_shadow_transition_does_not_orphan_expired_kernel_rules() {
+        let mut ctrl = QuarantineController::new(QuarantineMode::Armed);
+        let mut map = MockPolicyMap::default();
+        let p1 = propose_egress_containment("198.51.100.44", Some(443), "c2", 60);
+        let d1 = ctrl.evaluate_proposal(&p1, 10_000_000_000, Some(&mut map));
+        assert_eq!(d1.status, "armed_enforced");
+        assert_eq!(map.entries.len(), 1);
+
+        // Transition Armed -> Shadow without flushing, then evaluate another proposal after TTL expiry.
+        ctrl.set_mode(QuarantineMode::Shadow);
+        let p2 = propose_egress_containment("198.51.100.45", Some(80), "c2", 60);
+        let _ = ctrl.evaluate_proposal(&p2, 200_000_000_000, None);
+
+        // Reconcile must still see the kernel-synced expired rule and remove it from `map`!
+        let removed = ctrl.reconcile_expired(200_000_000_000, Some(&mut map));
+        assert_eq!(
+            removed, 1,
+            "expired kernel-synced rule must be reaped after Armed->Shadow"
+        );
+        assert!(
+            map.entries.is_empty(),
+            "kernel egress_policy map must not retain orphaned expired rule"
+        );
+    }
+
+    #[test]
+    fn bug_001_shadow_admitted_then_armed_refresh_reaps_on_armed_to_shadow() {
+        let mut ctrl = QuarantineController::new(QuarantineMode::Shadow);
+        let mut map = MockPolicyMap::default();
+        let p = propose_egress_containment("198.51.100.77", Some(443), "c2", 120);
+
+        // 1. Admit in Shadow mode -> kernel_synced == false, not in kernel map.
+        let d1 = ctrl.evaluate_proposal(&p, 1_000_000_000, None);
+        assert_eq!(d1.status, "shadow_admitted");
+        assert!(map.entries.is_empty());
+
+        // 2. Transition to Armed and refresh same proposal -> writes to kernel map AND sets kernel_synced=true.
+        ctrl.set_mode(QuarantineMode::Armed);
+        let d2 = ctrl.evaluate_proposal(&p, 2_000_000_000, Some(&mut map));
+        assert_eq!(d2.status, "already_quarantined_ttl_refreshed");
+        assert_eq!(map.entries.len(), 1);
+
+        // 3. Transition back to Shadow, then advance past expiry and admit another proposal
+        // (triggers prune_expired_in_memory). Entry MUST remain tracked because kernel_synced==true.
+        ctrl.set_mode(QuarantineMode::Shadow);
+        let after_exp = 200_000_000_000u64;
+        let other = propose_egress_containment("198.51.100.88", Some(443), "c2", 120);
+        let _ = ctrl.evaluate_proposal(&other, after_exp, None);
+        assert_eq!(
+            ctrl.active_count(),
+            2,
+            "expired kernel_synced entry must NOT be silently pruned before reconcile_expired"
+        );
+
+        // 4. reconcile_expired removes the kernel map rule cleanly.
+        let reaped = ctrl.reconcile_expired(after_exp, Some(&mut map));
+        assert_eq!(reaped, 1);
+        assert!(
+            map.entries.is_empty(),
+            "kernel DENY rule must not be orphaned after Shadow->Armed(refresh)->Shadow"
+        );
+    }
+
+    #[test]
+    fn finding_002_and_p2_01_lpm_protects_port_scoped_perm_deny_and_static_unquarantine() {
+        let ctrl = QuarantineController::new(QuarantineMode::Armed);
+        let mut map4 = MockLpm4::default();
+        let mut map6 = MockLpm6::default();
+
+        // Install a permanent port-443 DENY CIDR on 198.51.100.0/24.
+        let perm_cidr = match compile_cidr_key("198.51.100.0/24", 0).unwrap() {
+            CompiledLpmKey::V4(k) => k,
+            _ => unreachable!(),
+        };
+        map4.0.insert(
+            perm_cidr,
+            LpmRule {
+                deny: 1,
+                generation: 1,
+                expires_ns: 0,
+                port: 443u16.to_be(),
+                proto: 6,
+                pkt_enforce: 1,
+                _pad: 0,
+            },
+        );
+
+        // FINDING-002 / V9-L04: Timed quarantine on 198.51.100.55:80 over a permanent
+        // port-443 DENY CIDR must widen to port=0 (all ports) so port 80 is quarantined
+        // without shadowing/allowing the permanent port-443 DENY.
+        ctrl.insert_quarantine_lpm(
+            "198.51.100.55",
+            Some(80),
+            999_000_000_000,
+            Some((&mut map4, &mut map6)),
+        );
+        assert_eq!(map4.0.len(), 2);
+        assert!(
+            map4.0
+                .values()
+                .any(|r| r.expires_ns > 0 && r.port == 0 && r.proto == 0),
+            "timed /32 quarantine over different-port permanent DENY must widen to port=0/proto=0"
+        );
+
+        // P2-01: Install a permanent static /32 rule and a dynamic /32 rule.
+        let perm_host = match compile_cidr_key("203.0.113.10/32", 0).unwrap() {
+            CompiledLpmKey::V4(k) => k,
+            _ => unreachable!(),
+        };
+        map4.0.insert(
+            perm_host,
+            LpmRule {
+                deny: 1,
+                generation: 1,
+                expires_ns: 0,
+                port: 0,
+                proto: 0,
+                pkt_enforce: 1,
+                _pad: 0,
+            },
+        );
+        ctrl.insert_quarantine_lpm(
+            "203.0.113.20",
+            None,
+            999_000_000_000,
+            Some((&mut map4, &mut map6)),
+        );
+        assert_eq!(map4.0.len(), 4);
+
+        // remove_ip_lpm must refuse CIDR strings and refuse deleting permanent static /32 rules.
+        assert_eq!(
+            ctrl.remove_ip_lpm("198.51.100.0/24", Some((&mut map4, &mut map6))),
+            0
+        );
+        assert_eq!(
+            ctrl.remove_ip_lpm("203.0.113.10", Some((&mut map4, &mut map6))),
+            0
+        );
+        assert!(map4.0.contains_key(&perm_cidr));
+        assert!(map4.0.contains_key(&perm_host));
+
+        // remove_ip_lpm still removes dynamic timed /32 entries cleanly.
+        assert_eq!(
+            ctrl.remove_ip_lpm("203.0.113.20", Some((&mut map4, &mut map6))),
+            1
+        );
+        assert_eq!(map4.0.len(), 3);
     }
 }

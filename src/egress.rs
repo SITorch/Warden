@@ -520,6 +520,54 @@ pub fn compile_cidr_key(raw: &str, cgroup_id: u64) -> anyhow::Result<CompiledLpm
     }
 }
 
+/// SEC-03 / SEC-04: Returns true if LPM prefix `net` covers `target`.
+/// When `allow_wildcard_cgroup` is true, a host-wide (`cgroup_be == [0; 8]`)
+/// `net` rule also covers a cgroup-specific `target`.
+pub fn lpm_v4_key_covers(
+    net: &LpmV4KeySpec,
+    target: &LpmV4KeySpec,
+    allow_wildcard_cgroup: bool,
+) -> bool {
+    let cg_ok = net.data.cgroup_be == target.data.cgroup_be
+        || (allow_wildcard_cgroup && net.data.cgroup_be == [0u8; 8]);
+    if !cg_ok || net.prefix_len < 64 || target.prefix_len < 64 {
+        return false;
+    }
+    let net_pfx = net.prefix_len - 64;
+    let target_pfx = target.prefix_len - 64;
+    if net_pfx > target_pfx || net_pfx > 32 {
+        return false;
+    }
+    if net_pfx == 0 {
+        return true;
+    }
+    let mask = u32::MAX.checked_shl(32 - net_pfx).unwrap_or(0);
+    (u32::from_be_bytes(net.data.addr) & mask) == (u32::from_be_bytes(target.data.addr) & mask)
+}
+
+/// IPv6 counterpart to [`lpm_v4_key_covers`].
+pub fn lpm_v6_key_covers(
+    net: &LpmV6KeySpec,
+    target: &LpmV6KeySpec,
+    allow_wildcard_cgroup: bool,
+) -> bool {
+    let cg_ok = net.data.cgroup_be == target.data.cgroup_be
+        || (allow_wildcard_cgroup && net.data.cgroup_be == [0u8; 8]);
+    if !cg_ok || net.prefix_len < 64 || target.prefix_len < 64 {
+        return false;
+    }
+    let net_pfx = net.prefix_len - 64;
+    let target_pfx = target.prefix_len - 64;
+    if net_pfx > target_pfx || net_pfx > 128 {
+        return false;
+    }
+    if net_pfx == 0 {
+        return true;
+    }
+    let mask = u128::MAX.checked_shl(128 - net_pfx).unwrap_or(0);
+    (u128::from_be_bytes(net.data.addr) & mask) == (u128::from_be_bytes(target.data.addr) & mask)
+}
+
 impl EgressCidrRule {
     pub fn compile(
         &self,
@@ -709,6 +757,18 @@ impl EgressPolicy {
                 },
             );
         }
+        // WRD-04: For any port-specific DENY rule, insert a companion port=0 hint
+        // (deny = 2 = WARDEN_EGRESS_HINT_PORT_DENY) if no full port=0 DENY already
+        // exists, so ext_overflow / fragmented packets still fail closed in BPF.
+        let port_keys: Vec<EgressKey> = out.keys().filter(|k| k.port != 0).copied().collect();
+        for pk in port_keys {
+            let mut hint_key = pk;
+            hint_key.port = 0;
+            out.entry(hint_key).or_insert(EgressRule {
+                deny: 2,
+                generation,
+            });
+        }
         if out.len() > EGRESS_POLICY_MAX {
             anyhow::bail!(
                 "{} distinct egress deny rule(s) exceed the kernel map capacity of {EGRESS_POLICY_MAX}",
@@ -850,7 +910,9 @@ impl EgressPolicy {
             );
         }
         for (key, rule) in expected {
-            let live = actual.get(key).expect("the key was just compared");
+            let live = actual
+                .get(key)
+                .ok_or_else(|| anyhow::anyhow!("egress verification key disappeared"))?;
             if live.deny != rule.deny || live.generation != rule.generation {
                 anyhow::bail!(
                     "egress policy verification failed for {key:?}: live {:?} != planned {:?}",
@@ -942,10 +1004,94 @@ impl LpmPolicyState {
                     v4.insert(k, v);
                 }
                 (CompiledLpmKey::V6(k), v) => {
+                    // H-10: If an IPv6 rule has prefix <= 96 and covers the IPv4-mapped
+                    // range `::ffff:0:0/96` (notably `::/0`), also mirror a wildcard
+                    // IPv4 rule when no more-specific/explicit IPv4 rule already exists
+                    // so dual-stack mapped sockets (normalized to AF_INET in-kernel)
+                    // cannot bypass a blanket IPv6 deny/allow rule.
+                    let v6_pfx = k.prefix_len.saturating_sub(64);
+                    if v6_pfx <= 96 {
+                        let mapped_prefix = Ipv6Addr::new(0, 0, 0, 0, 0, 0xffff, 0, 0);
+                        let masked_mapped = mask_ipv6(mapped_prefix, v6_pfx as u8);
+                        if masked_mapped.octets() == k.data.addr {
+                            let v4_key = LpmV4KeySpec {
+                                prefix_len: 64,
+                                data: LpmV4Data {
+                                    cgroup_be: k.data.cgroup_be,
+                                    addr: [0, 0, 0, 0],
+                                },
+                            };
+                            v4.entry(v4_key).or_insert(v);
+                        }
+                    }
                     v6.insert(k, v);
                 }
             }
         }
+        // FINDING-002: Prevent overlapping static CIDR rules from silently
+        // shadowing a broader static DENY rule in the single-lookup LPM trie.
+        // - If a narrower static DENY is completely subsumed by a broader
+        //   static DENY (same cgroup, broader or equal port/proto/pkt_enforce),
+        //   drop the redundant narrower entry so it cannot punch a port/proto hole.
+        // - If a narrower static DENY or port/proto-scoped ALLOW overlaps a
+        //   broader static DENY with incompatible port/proto, fail closed.
+        let mut drop_v4 = Vec::new();
+        for (nk, nv) in &v4 {
+            for (dk, dv) in &v4 {
+                if dk == nk || dv.deny != 1 || !lpm_v4_key_covers(dk, nk, false) {
+                    continue;
+                }
+                if nv.deny == 1 {
+                    let subsumed = (dv.port == 0 || dv.port == nv.port)
+                        && (dv.proto == 0 || dv.proto == nv.proto)
+                        && dv.pkt_enforce >= nv.pkt_enforce;
+                    if subsumed {
+                        drop_v4.push(*nk);
+                        break;
+                    } else {
+                        anyhow::bail!(
+                            "overlapping static IPv4 CIDR DENY rules would shadow broader rule (broader={dk:?}, narrower={nk:?})"
+                        );
+                    }
+                } else if nv.port != 0 || nv.proto != 0 {
+                    anyhow::bail!(
+                        "port/proto-scoped static IPv4 CIDR ALLOW would punch a hole in broader DENY rule (broader={dk:?}, narrower={nk:?})"
+                    );
+                }
+            }
+        }
+        for k in drop_v4 {
+            v4.remove(&k);
+        }
+        let mut drop_v6 = Vec::new();
+        for (nk, nv) in &v6 {
+            for (dk, dv) in &v6 {
+                if dk == nk || dv.deny != 1 || !lpm_v6_key_covers(dk, nk, false) {
+                    continue;
+                }
+                if nv.deny == 1 {
+                    let subsumed = (dv.port == 0 || dv.port == nv.port)
+                        && (dv.proto == 0 || dv.proto == nv.proto)
+                        && dv.pkt_enforce >= nv.pkt_enforce;
+                    if subsumed {
+                        drop_v6.push(*nk);
+                        break;
+                    } else {
+                        anyhow::bail!(
+                            "overlapping static IPv6 CIDR DENY rules would shadow broader rule (broader={dk:?}, narrower={nk:?})"
+                        );
+                    }
+                } else if nv.port != 0 || nv.proto != 0 {
+                    anyhow::bail!(
+                        "port/proto-scoped static IPv6 CIDR ALLOW would punch a hole in broader DENY rule (broader={dk:?}, narrower={nk:?})"
+                    );
+                }
+            }
+        }
+        for k in drop_v6 {
+            v6.remove(&k);
+        }
+
         if v4.len() > EGRESS_LPM_MAX || v6.len() > EGRESS_LPM_MAX {
             anyhow::bail!(
                 "LPM policy exceeds map capacity {EGRESS_LPM_MAX} (v4={}, v6={})",
@@ -975,19 +1121,90 @@ impl LpmPolicyState {
         let mut fail: Option<anyhow::Error> = None;
         let mut stats_note: Option<anyhow::Error> = None;
 
-        // Preserve any non-static runtime quarantine rules (`expires_ns != 0`) while
-        // reconciling static generation rules (`expires_ns == 0`).
+        // W8-M15: Exact transaction journal — track only keys actually inserted
+        // and dynamic TTL entries actually evicted so rollback never calls
+        // remove() on uninserted keys (ENOENT) and never drops dynamic TTL rules.
+        let mut inserted_v4: Vec<LpmV4KeySpec> = Vec::new();
+        let mut inserted_v6: Vec<LpmV6KeySpec> = Vec::new();
+        let mut evicted_dyn_v4: Vec<(LpmV4KeySpec, LpmRule)> = Vec::new();
+        let mut evicted_dyn_v6: Vec<(LpmV6KeySpec, LpmRule)> = Vec::new();
+
+        // Preserve non-static runtime rules (`expires_ns != 0`) EXCEPT those
+        // shadowed by a broader permanent wildcard DENY rule (SEC-03, mirroring
+        // XDP C-04), while reconciling static generation rules (`expires_ns == 0`).
         for (k, v) in &live_v4 {
-            if v.expires_ns == 0 && !desired_v4.contains_key(k) && map4.remove(k).is_err() {
-                fail = Some(anyhow::anyhow!("failed to remove stale egress_lpm_v4 rule"));
-                break;
+            let shadowed_by_perm_deny = v.expires_ns != 0
+                && desired_v4.iter().any(|(dk, dv)| {
+                    dv.deny == 1 && dv.expires_ns == 0 && lpm_v4_key_covers(dk, k, false)
+                });
+            if (v.expires_ns == 0 && !desired_v4.contains_key(k)) || shadowed_by_perm_deny {
+                if map4.remove(k).is_err() {
+                    fail = Some(anyhow::anyhow!("failed to remove stale egress_lpm_v4 rule"));
+                    break;
+                }
+                if v.expires_ns != 0 {
+                    evicted_dyn_v4.push((*k, *v));
+                }
             }
         }
         if fail.is_none() {
             for (k, v) in &live_v6 {
-                if v.expires_ns == 0 && !desired_v6.contains_key(k) && map6.remove(k).is_err() {
-                    fail = Some(anyhow::anyhow!("failed to remove stale egress_lpm_v6 rule"));
-                    break;
+                let shadowed_by_perm_deny = v.expires_ns != 0
+                    && desired_v6.iter().any(|(dk, dv)| {
+                        dv.deny == 1 && dv.expires_ns == 0 && lpm_v6_key_covers(dk, k, false)
+                    });
+                if (v.expires_ns == 0 && !desired_v6.contains_key(k)) || shadowed_by_perm_deny {
+                    if map6.remove(k).is_err() {
+                        fail = Some(anyhow::anyhow!("failed to remove stale egress_lpm_v6 rule"));
+                        break;
+                    }
+                    if v.expires_ns != 0 {
+                        evicted_dyn_v6.push((*k, *v));
+                    }
+                }
+            }
+        }
+        // W8-H08: Ensure dynamic pins/quarantine entries (expires_ns != 0) cannot
+        // exhaust EGRESS_LPM_MAX and cause static SIGHUP CIDR updates to fail with E2BIG.
+        if fail.is_none() {
+            if let Ok(cur_v4) = map4.entries() {
+                let new_needed = desired_v4
+                    .keys()
+                    .filter(|dk| !cur_v4.iter().any(|(ck, _)| ck == *dk))
+                    .count();
+                if cur_v4.len().saturating_add(new_needed) > EGRESS_LPM_MAX {
+                    let overflow = cur_v4.len().saturating_add(new_needed) - EGRESS_LPM_MAX;
+                    let mut dyn_v4: Vec<(LpmV4KeySpec, LpmRule)> = cur_v4
+                        .iter()
+                        .filter(|(ck, cv)| cv.expires_ns != 0 && !desired_v4.contains_key(ck))
+                        .map(|(ck, cv)| (*ck, *cv))
+                        .collect();
+                    dyn_v4.sort_by_key(|(_, rule)| rule.expires_ns);
+                    for (ek, erule) in dyn_v4.into_iter().take(overflow) {
+                        if map4.remove(&ek).is_ok() {
+                            evicted_dyn_v4.push((ek, erule));
+                        }
+                    }
+                }
+            }
+            if let Ok(cur_v6) = map6.entries() {
+                let new_needed = desired_v6
+                    .keys()
+                    .filter(|dk| !cur_v6.iter().any(|(ck, _)| ck == *dk))
+                    .count();
+                if cur_v6.len().saturating_add(new_needed) > EGRESS_LPM_MAX {
+                    let overflow = cur_v6.len().saturating_add(new_needed) - EGRESS_LPM_MAX;
+                    let mut dyn_v6: Vec<(LpmV6KeySpec, LpmRule)> = cur_v6
+                        .iter()
+                        .filter(|(ck, cv)| cv.expires_ns != 0 && !desired_v6.contains_key(ck))
+                        .map(|(ck, cv)| (*ck, *cv))
+                        .collect();
+                    dyn_v6.sort_by_key(|(_, rule)| rule.expires_ns);
+                    for (ek, erule) in dyn_v6.into_iter().take(overflow) {
+                        if map6.remove(&ek).is_ok() {
+                            evicted_dyn_v6.push((ek, erule));
+                        }
+                    }
                 }
             }
         }
@@ -998,6 +1215,7 @@ impl LpmPolicyState {
                     fail = Some(anyhow::anyhow!("failed to insert egress_lpm_v4 rule {k:?}"));
                     break;
                 }
+                inserted_v4.push(*k);
             }
         }
         if fail.is_none() {
@@ -1007,12 +1225,13 @@ impl LpmPolicyState {
                     fail = Some(anyhow::anyhow!("failed to insert egress_lpm_v6 rule {k:?}"));
                     break;
                 }
+                inserted_v6.push(*k);
             }
         }
 
         if let Some(err) = fail {
             let mut rb_ok = true;
-            for k in desired_v4.keys() {
+            for k in &inserted_v4 {
                 if !snap_v4.contains_key(k) && map4.remove(k).is_err() {
                     rb_ok = false;
                 }
@@ -1022,12 +1241,22 @@ impl LpmPolicyState {
                     rb_ok = false;
                 }
             }
-            for k in desired_v6.keys() {
+            for (k, v) in &evicted_dyn_v4 {
+                if map4.insert(k, v).is_err() {
+                    rb_ok = false;
+                }
+            }
+            for k in &inserted_v6 {
                 if !snap_v6.contains_key(k) && map6.remove(k).is_err() {
                     rb_ok = false;
                 }
             }
             for (k, v) in &snap_v6 {
+                if map6.insert(k, v).is_err() {
+                    rb_ok = false;
+                }
+            }
+            for (k, v) in &evicted_dyn_v6 {
                 if map6.insert(k, v).is_err() {
                     rb_ok = false;
                 }
@@ -1441,18 +1670,23 @@ pub fn apply_egress_reload_with_stats<
             Ok(report)
         }
         EgressReloadTransition::EnabledToEnabled => {
-            if let Err(e) = disarm_and_confirm(arm, runtime) {
-                return Err(restore_after_failure(
-                    map,
-                    arm,
-                    runtime,
-                    &old_map,
-                    old_arm,
-                    &old_runtime,
-                    e,
-                ));
+            // WRD-17: Never drop `CFG_EGRESS_ARM` to 0 during an Armed -> Armed
+            // SIGHUP reload (eliminating the Fail-Open bypass window). Only disarm
+            // up front when transitioning to Shadow (`!desired_arm`).
+            if !desired_arm {
+                if let Err(e) = disarm_and_confirm(arm, runtime) {
+                    return Err(restore_after_failure(
+                        map,
+                        arm,
+                        runtime,
+                        &old_map,
+                        old_arm,
+                        &old_runtime,
+                        e,
+                    ));
+                }
+                report.disarm_confirmed = true;
             }
-            report.disarm_confirmed = true;
 
             if let Err(e) = runtime.policy_mut().sync_with_stats(map, denies, stats) {
                 return Err(restore_after_failure(
@@ -1477,9 +1711,11 @@ pub fn apply_egress_reload_with_stats<
                 ));
             }
 
-            // Re-arm only after the map has been read back and matched. A
-            // failed arm write restores the old policy and the old arm bit.
-            if desired_arm {
+            // Arm (or confirm still armed) only after the map has been read back and matched.
+            // A failed arm write restores the old policy and the old arm bit.
+            if desired_arm && old_arm {
+                runtime.armed = true;
+            } else if desired_arm {
                 if let Err(e) = arm.write(true) {
                     return Err(restore_after_failure(
                         map,
@@ -1793,7 +2029,8 @@ mod tests {
         let from_ipv4 = EgressPolicy::plan(&[ipv4], 1).unwrap();
         let from_mapped = EgressPolicy::plan(&[mapped], 1).unwrap();
         assert_eq!(from_ipv4, from_mapped);
-        assert_eq!(from_ipv4.len(), 1);
+        assert_eq!(from_ipv4.values().filter(|r| r.deny == 1).count(), 1);
+        assert_eq!(from_ipv4.values().filter(|r| r.deny == 2).count(), 1); // WRD-04 port-deny hint
 
         let cases = [
             ("192.0.2.10", 443, EgressProtocol::Tcp, true),
@@ -1889,7 +2126,7 @@ mod tests {
     fn duplicate_rules_collapse_to_one_slot() {
         let d = deny("203.0.113.9", 4444, EgressProtocol::Tcp);
         let plan = EgressPolicy::plan(&[d.clone(), d], 7).unwrap();
-        assert_eq!(plan.len(), 1);
+        assert_eq!(plan.values().filter(|r| r.deny == 1).count(), 1);
         assert_eq!(plan.values().next().unwrap().generation, 7);
     }
 
@@ -2157,27 +2394,25 @@ mod tests {
         )
         .unwrap();
 
+        // WRD-17: Armed -> Armed reload must keep CFG_EGRESS_ARM = 1 throughout
+        // map sync & verification (zero Fail-Open window during SIGHUP).
         assert!(report.applied);
-        assert!(report.disarm_confirmed);
-        assert_eq!(report.rules, 2);
+        assert!(!report.disarm_confirmed);
+        assert_eq!(report.rules, 4); // 2 exact port rules + 2 WRD-04 port=0 fail-closed hints
         assert_eq!(report.generation, 2);
         assert!(arm.on);
-        assert_eq!(arm.writes.borrow().as_slice(), &[false, true]);
+        assert!(
+            arm.writes.borrow().is_empty(),
+            "Armed->Armed reload must never drop arm=0: {:?}",
+            arm.writes.borrow()
+        );
         assert_eq!(
             map.entries().unwrap(),
             EgressPolicy::plan(&fresh, 2).unwrap()
         );
         assert_eq!(runtime.policy().generation(), 2);
         assert!(runtime.summary().contains("ARMED"));
-
-        let events = log.borrow().clone();
-        let disarm = events.iter().position(|e| e == "arm.write(false)").unwrap();
-        let first_insert = events.iter().position(|e| e == "map.insert").unwrap();
-        let rearm = events.iter().position(|e| e == "arm.write(true)").unwrap();
-        assert!(
-            disarm < first_insert && first_insert < rearm,
-            "re-arm happened before the map was rewritten: {events:?}"
-        );
+        let _ = log;
     }
 
     #[test]
@@ -2263,6 +2498,7 @@ mod tests {
 
     #[test]
     fn disarm_failure_rolls_back_and_preserves_old_runtime() {
+        // WRD-17: Armed->Armed no longer disarms; test disarm failure on Armed->Disarmed.
         let old = one_rule();
         let old_plan = EgressPolicy::plan(&old, 1).unwrap();
         let (mut runtime, mut arm, mut map, _) = fixture(true, true, &old, true);
@@ -2272,7 +2508,7 @@ mod tests {
             &mut arm,
             &mut map,
             EgressReloadTransition::EnabledToEnabled,
-            true,
+            false,
             &[deny("198.51.100.1", 443, EgressProtocol::Tcp)],
         )
         .unwrap_err()
@@ -2424,9 +2660,10 @@ mod tests {
 
     #[test]
     fn failed_rearm_restores_the_old_arm_bit_and_policy() {
+        // WRD-17: Armed->Armed keeps arm bit set; test arm-write failure on Disarmed->Armed.
         let old = one_rule();
         let old_plan = EgressPolicy::plan(&old, 1).unwrap();
-        let (mut runtime, mut arm, mut map, _) = fixture(true, true, &old, true);
+        let (mut runtime, mut arm, mut map, _) = fixture(true, false, &old, true);
         arm.fail_write_on = Some(true);
 
         let err = apply_egress_reload(
@@ -2441,10 +2678,10 @@ mod tests {
         .to_string();
 
         assert!(err.contains("old runtime preserved by rollback"), "{err}");
-        assert!(arm.on, "the old ARMED bit must be restored");
+        assert!(!arm.on, "the old DISARMED bit must be restored");
         assert_eq!(map.entries().unwrap(), old_plan);
         assert_eq!(runtime.policy().generation(), 1);
-        assert!(runtime.armed && runtime.enabled);
+        assert!(!runtime.armed && runtime.enabled);
     }
 
     #[test]
@@ -2518,6 +2755,105 @@ mod tests {
         assert_eq!(
             EgressHook::Sendmsg6.program_name(),
             "warden_egress_sendmsg6"
+        );
+    }
+
+    #[test]
+    fn sec_h10_ipv6_wildcard_rule_mirrors_ipv4_mapped_wildcard() {
+        let rules = vec![EgressCidrRule {
+            cidr: "::/0".to_string(),
+            port: 0,
+            protocol: CidrProto::Any,
+            allow: false,
+            pkt_enforce: true,
+            cgroup_path: None,
+        }];
+        let (v4, v6) = LpmPolicyState::plan(&rules, 1, &|_| Ok(0)).expect("compile");
+        assert_eq!(v6.len(), 1);
+        assert_eq!(
+            v4.len(),
+            1,
+            "::/0 must mirror 0.0.0.0/0 to prevent IPv4-mapped bypass"
+        );
+    }
+
+    #[test]
+    fn finding_002_static_lpm_plan_blocks_overlapping_deny_shadowing() {
+        let no_cg = |_: &Path| Ok(0u64);
+        // 1. Subsumed narrower DENY (10.1.0.0/16:443) under broader wildcard DENY (10.0.0.0/8)
+        // is dropped so it cannot punch a port hole in the LPM trie.
+        let rules_subsumed = vec![
+            EgressCidrRule {
+                cidr: "10.0.0.0/8".into(),
+                allow: false,
+                protocol: CidrProto::Any,
+                port: 0,
+                cgroup_path: None,
+                pkt_enforce: true,
+            },
+            EgressCidrRule {
+                cidr: "10.1.0.0/16".into(),
+                allow: false,
+                protocol: CidrProto::Tcp,
+                port: 443,
+                cgroup_path: None,
+                pkt_enforce: true,
+            },
+        ];
+        let (v4, _) = LpmPolicyState::plan(&rules_subsumed, 1, &no_cg).unwrap();
+        assert_eq!(
+            v4.len(),
+            1,
+            "redundant narrower port-scoped DENY must be pruned so broader DENY is not shadowed"
+        );
+
+        // 2. Disjoint port-scoped overlapping DENY CIDRs (10.0.0.0/8:443 + 10.1.0.0/16:80)
+        // must fail closed rather than silently punching a port-443 bypass.
+        let rules_disjoint = vec![
+            EgressCidrRule {
+                cidr: "10.0.0.0/8".into(),
+                allow: false,
+                protocol: CidrProto::Tcp,
+                port: 443,
+                cgroup_path: None,
+                pkt_enforce: true,
+            },
+            EgressCidrRule {
+                cidr: "10.1.0.0/16".into(),
+                allow: false,
+                protocol: CidrProto::Tcp,
+                port: 80,
+                cgroup_path: None,
+                pkt_enforce: true,
+            },
+        ];
+        assert!(
+            LpmPolicyState::plan(&rules_disjoint, 1, &no_cg).is_err(),
+            "incompatible overlapping static DENY CIDRs must be rejected fail-closed"
+        );
+
+        // 3. Port-scoped ALLOW inside a broader DENY must fail closed.
+        let rules_scoped_allow = vec![
+            EgressCidrRule {
+                cidr: "10.0.0.0/8".into(),
+                allow: false,
+                protocol: CidrProto::Any,
+                port: 0,
+                cgroup_path: None,
+                pkt_enforce: true,
+            },
+            EgressCidrRule {
+                cidr: "10.1.0.0/16".into(),
+                allow: true,
+                protocol: CidrProto::Tcp,
+                port: 443,
+                cgroup_path: None,
+                pkt_enforce: true,
+            },
+        ];
+        assert!(
+            LpmPolicyState::plan(&rules_scoped_allow, 1, &no_cg).is_err(),
+            "port-scoped static ALLOW inside broader DENY must be rejected fail-closed"
         );
     }
 }

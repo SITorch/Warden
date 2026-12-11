@@ -25,22 +25,140 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 use crate::config::{GuardedFile, SensitiveFile, WARDEN_GUARD_ALLOW_ROOT};
 
 pub const WARDEN_GUARD_REQUIRE_EXE: u32 = 0x2;
+/// WARDEN-V6-03: Wire-identical to `WARDEN_GUARD_DIR_NO_RENAME` in `bpf/warden.h`.
+pub const WARDEN_GUARD_DIR_NO_RENAME: u32 = 0x4;
 
 /// Open `path` without following a final-component symlink (`O_NOFOLLOW`),
 /// without blocking on FIFOs (`O_NONBLOCK`), and verify via `fstat` that it is
 /// a regular file. Eliminates symlink-hijack and FIFO-hang hazards on the 10s
 /// refresh tick.
-fn stat_regular_nofollow(path: &str) -> std::io::Result<Metadata> {
-    let c_path = CString::new(path).map_err(|_| {
-        std::io::Error::new(std::io::ErrorKind::InvalidInput, "path contains NUL byte")
-    })?;
-    let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK;
-    let fd = unsafe { libc::open(c_path.as_ptr(), flags) };
-    if fd < 0 {
-        return Err(std::io::Error::last_os_error());
+/// WARDEN-V6-03: Collect `(dev, ino)` of every non-root ancestor directory of an
+/// absolute path using component-by-component `openat(O_PATH | O_NOFOLLOW | O_DIRECTORY)`.
+fn stat_ancestor_dirs_nofollow(path: &str) -> Vec<(u64, u64)> {
+    use std::ffi::CString;
+    use std::fs::File;
+    use std::os::unix::fs::MetadataExt;
+    use std::os::unix::io::FromRawFd;
+
+    let mut out = Vec::new();
+    if !path.starts_with('/') {
+        return out;
     }
-    // SAFETY: `fd` is a valid newly-opened file descriptor owned exclusively here.
-    let file = unsafe { File::from_raw_fd(fd) };
+    let components: Vec<&str> = path.split('/').filter(|c| !c.is_empty()).collect();
+    if components.len() <= 1 {
+        return out;
+    }
+    let root_fd = unsafe {
+        libc::open(
+            c"/".as_ptr(),
+            libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC,
+        )
+    };
+    if root_fd < 0 {
+        return out;
+    }
+    let mut dir_file = unsafe { File::from_raw_fd(root_fd) };
+    for comp in &components[..components.len() - 1] {
+        let Ok(c_comp) = CString::new(*comp) else {
+            break;
+        };
+        let next_fd = unsafe {
+            libc::openat(
+                std::os::unix::io::AsRawFd::as_raw_fd(&dir_file),
+                c_comp.as_ptr(),
+                libc::O_PATH | libc::O_NOFOLLOW | libc::O_DIRECTORY | libc::O_CLOEXEC,
+            )
+        };
+        if next_fd < 0 {
+            break;
+        }
+        dir_file = unsafe { File::from_raw_fd(next_fd) };
+        if let Ok(m) = dir_file.metadata() {
+            out.push((to_kernel_dev(m.dev()), m.ino()));
+        }
+    }
+    out
+}
+
+fn stat_regular_nofollow(path: &str) -> std::io::Result<Metadata> {
+    if path.as_bytes().contains(&0) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "path contains NUL byte",
+        ));
+    }
+    // C-02 + WRD-22: Traverse absolute paths component-by-component with
+    // `openat(..., O_PATH | O_NOFOLLOW | O_CLOEXEC)` so neither intermediate
+    // directories nor the final target can be redirected via a symlink swap,
+    // and `O_PATH` never invokes `security_file_open` or blocks on FIFOs.
+    let file = if let Some(rest) = path.strip_prefix('/') {
+        let components: Vec<&str> = rest
+            .split('/')
+            .filter(|c| !c.is_empty() && *c != ".")
+            .collect();
+        if components.is_empty() || components.contains(&"..") {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "invalid guarded file path",
+            ));
+        }
+        let root_c = CString::new("/").expect("static root"); // ALLOW-EXPECT: compile-time NUL-free literal
+        let root_fd = unsafe {
+            libc::open(
+                root_c.as_ptr(),
+                libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC,
+            )
+        };
+        if root_fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let mut dir_file = unsafe { File::from_raw_fd(root_fd) };
+        let last_idx = components.len() - 1;
+        for comp in &components[..last_idx] {
+            let c_comp = CString::new(*comp).map_err(|_| {
+                std::io::Error::new(std::io::ErrorKind::InvalidInput, "path contains NUL byte")
+            })?;
+            let next_fd = unsafe {
+                libc::openat(
+                    std::os::unix::io::AsRawFd::as_raw_fd(&dir_file),
+                    c_comp.as_ptr(),
+                    libc::O_PATH | libc::O_NOFOLLOW | libc::O_DIRECTORY | libc::O_CLOEXEC,
+                )
+            };
+            if next_fd < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            dir_file = unsafe { File::from_raw_fd(next_fd) };
+        }
+        let c_leaf = CString::new(components[last_idx]).map_err(|_| {
+            std::io::Error::new(std::io::ErrorKind::InvalidInput, "path contains NUL byte")
+        })?;
+        let leaf_fd = unsafe {
+            libc::openat(
+                std::os::unix::io::AsRawFd::as_raw_fd(&dir_file),
+                c_leaf.as_ptr(),
+                libc::O_PATH | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            )
+        };
+        if leaf_fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        unsafe { File::from_raw_fd(leaf_fd) }
+    } else {
+        let c_path = CString::new(path).map_err(|_| {
+            std::io::Error::new(std::io::ErrorKind::InvalidInput, "path contains NUL byte")
+        })?;
+        let fd = unsafe {
+            libc::open(
+                c_path.as_ptr(),
+                libc::O_PATH | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            )
+        };
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        unsafe { File::from_raw_fd(fd) }
+    };
     let meta = file.metadata()?;
     if !meta.file_type().is_file() {
         return Err(std::io::Error::new(
@@ -278,6 +396,67 @@ pub fn resolve_with(
     // Sensitive files are OBSERVE-ONLY by construction: deny_intents stays 0 and
     // ALLOW_ROOT is set so the authorized-actor short circuit cannot suppress an
     // observation. No value from this loop can produce a -EPERM in the kernel.
+    // WARDEN-V6-03 / W8-H03: Pin non-root ancestor directory inodes of enforced
+    // files with WARDEN_GUARD_DIR_NO_RENAME, propagating WARDEN_GUARD_REQUIRE_EXE
+    // + authorized_exe_dev/ino from the resolved leaf policy and merging shared
+    // ancestors by strictest intersection (never first-wins or_insert).
+    for g in files {
+        let leaf_meta = match stat_regular_nofollow(&g.path) {
+            Ok(m) => m,
+            Err(_) => continue,
+        };
+        let leaf_key = (to_kernel_dev(leaf_meta.st_dev()), leaf_meta.st_ino());
+        let leaf_pol = match out.get(&leaf_key).copied() {
+            Some(pol) => pol,
+            None => continue,
+        };
+        let dir_pol = GuardPolicy {
+            authorized_uid: leaf_pol.authorized_uid,
+            deny_intents: crate::config::WARDEN_INTENT_WRITE,
+            flags: (leaf_pol.flags & (WARDEN_GUARD_ALLOW_ROOT | WARDEN_GUARD_REQUIRE_EXE))
+                | WARDEN_GUARD_DIR_NO_RENAME,
+            observe_intents: 0,
+            authorized_exe_dev: leaf_pol.authorized_exe_dev,
+            authorized_exe_ino: leaf_pol.authorized_exe_ino,
+        };
+        for anc_key in stat_ancestor_dirs_nofollow(&g.path) {
+            match out.get_mut(&anc_key) {
+                Some(existing) => {
+                    existing.deny_intents |= dir_pol.deny_intents;
+                    // Strictest-wins for allow_root: keep only when BOTH rules permit root.
+                    let allow_root_both =
+                        (existing.flags & dir_pol.flags) & WARDEN_GUARD_ALLOW_ROOT;
+                    existing.flags = ((existing.flags | dir_pol.flags) & !WARDEN_GUARD_ALLOW_ROOT)
+                        | allow_root_both
+                        | WARDEN_GUARD_DIR_NO_RENAME;
+                    // Conflicting UIDs on a shared ancestor fail closed (u32::MAX matches nobody).
+                    if existing.authorized_uid != dir_pol.authorized_uid {
+                        existing.authorized_uid = u32::MAX;
+                    }
+                    // Propagate exe pinning; conflicting pins fail closed ((0, 0)).
+                    let existing_pins = existing.flags & WARDEN_GUARD_REQUIRE_EXE != 0;
+                    let policy_pins = dir_pol.flags & WARDEN_GUARD_REQUIRE_EXE != 0;
+                    if existing_pins || policy_pins {
+                        let same_pin = !existing_pins
+                            || !policy_pins
+                            || (existing.authorized_exe_dev == dir_pol.authorized_exe_dev
+                                && existing.authorized_exe_ino == dir_pol.authorized_exe_ino);
+                        if !same_pin {
+                            existing.authorized_exe_dev = 0;
+                            existing.authorized_exe_ino = 0;
+                        } else if policy_pins && !existing_pins {
+                            existing.authorized_exe_dev = dir_pol.authorized_exe_dev;
+                            existing.authorized_exe_ino = dir_pol.authorized_exe_ino;
+                        }
+                        existing.flags |= WARDEN_GUARD_REQUIRE_EXE;
+                    }
+                }
+                None => {
+                    out.insert(anc_key, dir_pol);
+                }
+            }
+        }
+    }
     for s in sensitive {
         let meta = match stat_regular_nofollow(&s.path) {
             Ok(m) => {
@@ -349,7 +528,10 @@ mod tests {
             authorized_exe: Some(bin.to_string_lossy().into_owned()),
         };
         let map_ok = resolve(&[rule_ok]);
-        let pol_ok = map_ok.values().next().expect("policy resolved");
+        let pol_ok = map_ok
+            .values()
+            .find(|p| p.flags & WARDEN_GUARD_DIR_NO_RENAME == 0)
+            .expect("policy resolved");
         assert_ne!(pol_ok.flags & WARDEN_GUARD_REQUIRE_EXE, 0);
         assert_ne!(pol_ok.authorized_exe_ino, 0);
 
@@ -361,7 +543,10 @@ mod tests {
             authorized_exe: Some("/nonexistent/warden_missing_bin_99999".into()),
         };
         let map_fail = resolve(&[rule_missing]);
-        let pol_fail = map_fail.values().next().expect("fail-closed policy");
+        let pol_fail = map_fail
+            .values()
+            .find(|p| p.flags & WARDEN_GUARD_DIR_NO_RENAME == 0)
+            .expect("fail-closed policy");
         assert_ne!(pol_fail.flags & WARDEN_GUARD_REQUIRE_EXE, 0);
         assert_eq!(pol_fail.authorized_exe_dev, 0);
         assert_eq!(pol_fail.authorized_exe_ino, 0);
@@ -426,7 +611,19 @@ mod tests {
         let resolved = resolve(&files);
         std::fs::remove_file(&path).ok();
 
-        assert_eq!(resolved.len(), 1);
+        assert_eq!(
+            resolved
+                .values()
+                .filter(|p| p.flags & WARDEN_GUARD_DIR_NO_RENAME == 0)
+                .count(),
+            1
+        );
+        assert!(
+            resolved
+                .values()
+                .any(|p| p.flags & WARDEN_GUARD_DIR_NO_RENAME != 0),
+            "WARDEN-V6-03: ancestor directory inode must be pinned with DIR_NO_RENAME"
+        );
         let pol = resolved
             .get(&want_key)
             .expect("resolved to the stat'd inode");

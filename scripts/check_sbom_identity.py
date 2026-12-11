@@ -11,7 +11,8 @@ or the same name in two ecosystems.
 No checksum is invented: every authoritative value is read from Cargo.lock or
 computed from an explicitly mapped local artifact.  ``--repair`` only replaces
 checksums for components whose stable identity resolved to one of those
-authoritative sources.
+authoritative sources.  Native ``SPDXRef-native-*`` packages are resolved from
+``ldd`` with ``--native-libs BINARY`` because those libraries are host-provided.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import subprocess
 import sys
 import tomllib
 from dataclasses import dataclass
@@ -38,6 +40,11 @@ BLOCKING_CODES = {
     "UNVERIFIED_CHECKSUM_ALGORITHM",
     "MALFORMED_CHECKSUM",
     "CONFLICTING_CHECKSUMS",
+    # W8-M86: Fail closed on unverified local components, missing Cargo.lock
+    # entries in the SBOM, and non-root Cargo.lock packages lacking checksums.
+    "UNVERIFIED_LOCAL_COMPONENT",
+    "MISSING_LOCKFILE_COMPONENT",
+    "MISSING_CARGO_CHECKSUM",
 }
 
 
@@ -189,11 +196,16 @@ def identity_of(package: dict[str, Any]) -> Identity:
     )
 
 
-def load_cargo_lock(path: Path) -> dict[Identity, Authoritative]:
+def load_cargo_lock_detailed(
+    path: Path,
+) -> tuple[dict[Identity, Authoritative], list[Identity]]:
+    """W8-M86: Load all non-root Cargo.lock packages, returning both verified
+    checksummed components and any non-root packages missing checksums."""
     with path.open("rb") as handle:
         document = tomllib.load(handle)
 
     index: dict[Identity, Authoritative] = {}
+    missing_checksums: list[Identity] = []
     for package in document.get("package", []):
         name = str(package.get("name") or "")
         version = str(package.get("version") or "")
@@ -215,7 +227,54 @@ def load_cargo_lock(path: Path) -> dict[Identity, Authoritative]:
                     break
         if checksums:
             index[identity] = Authoritative(checksums, f"Cargo.lock:{name}@{version}")
+        elif source:
+            # Non-root dependency (has an external source) with no checksum.
+            missing_checksums.append(identity)
+    return index, missing_checksums
+
+
+def load_cargo_lock(path: Path) -> dict[Identity, Authoritative]:
+    index, _ = load_cargo_lock_detailed(path)
     return index
+
+
+def ldd_native_paths(ldd_output: str) -> dict[str, str]:
+    """Return ``library name -> resolved path`` pairs from ``ldd`` output."""
+    paths: dict[str, str] = {}
+    for line in ldd_output.splitlines():
+        parts = line.split()
+        if len(parts) >= 3 and parts[1] == "=>" and parts[2].startswith("/"):
+            paths[parts[0]] = parts[2]
+    return paths
+
+
+def native_artifact_mappings(binary: Path, sbom_path: Path) -> list[str]:
+    """Map each ``SPDXRef-native-*`` package to the library ``ldd`` resolves.
+
+    Native libraries are host-provided, so their checksums are only meaningful
+    against the build host that produced the release binary. Resolving them
+    from ``ldd`` keeps the documented gate reproducible without hard-coding
+    distro-specific paths.
+    """
+    with sbom_path.open("r", encoding="utf-8") as handle:
+        document = json.load(handle)
+    native_ids = {
+        str(package.get("name") or ""): str(package.get("SPDXID") or "")
+        for package in document.get("packages", [])
+        if str(package.get("SPDXID") or "").startswith("SPDXRef-native-")
+        and package.get("name")
+    }
+    result = subprocess.run(
+        ["ldd", str(binary)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return [
+        f"{native_ids[name]}={path}"
+        for name, path in ldd_native_paths(result.stdout).items()
+        if name in native_ids
+    ]
 
 
 def load_artifacts(mappings: list[str], sbom_path: Path) -> dict[Identity, Authoritative]:
@@ -256,11 +315,20 @@ def verify(
     with sbom_path.open("r", encoding="utf-8") as handle:
         document = json.load(handle)
 
-    authoritative = dict(load_cargo_lock(lock_path))
+    cargo_auth, cargo_missing_checksums = load_cargo_lock_detailed(lock_path)
+    authoritative = dict(cargo_auth)
     for identity, value in artifacts.items():
         authoritative[identity] = value
 
     issues: list[dict[str, Any]] = []
+    for identity in cargo_missing_checksums:
+        issues.append(
+            _issue(
+                "MISSING_CARGO_CHECKSUM",
+                "non-root Cargo.lock dependency has no SHA-256 checksum",
+                identity=identity.text(),
+            )
+        )
     seen: dict[Identity, str] = {}
     for package in document.get("packages", []):
         spdx_id = str(package.get("SPDXID") or "<no SPDXID>")
@@ -294,29 +362,36 @@ def verify(
 
         source = authoritative.get(identity)
         if source is None:
-            if checksums:
-                if identity.ecosystem == "local":
-                    # The document subject and other local entries carry
-                    # provenance checksums with no single authoritative file.
-                    # They are reported, not silently trusted or rejected.
-                    issues.append(
-                        _issue(
-                            "UNVERIFIED_LOCAL_COMPONENT",
-                            "local component checksums have no authoritative source mapping; "
-                            "map it with --artifact to verify them",
-                            spdx_id=spdx_id,
-                            identity=identity_text,
-                        )
+            if identity.ecosystem == "local":
+                # W8-M86: Local components without an explicit --artifact mapping
+                # must fail closed instead of being silently trusted.
+                issues.append(
+                    _issue(
+                        "UNVERIFIED_LOCAL_COMPONENT",
+                        "local component has no authoritative source mapping; "
+                        "map it with --artifact to verify it",
+                        spdx_id=spdx_id,
+                        identity=identity_text,
                     )
-                else:
-                    issues.append(
-                        _issue(
-                            "NO_AUTHORITATIVE_CHECKSUM",
-                            "package carries checksums but no Cargo.lock or mapped artifact source",
-                            spdx_id=spdx_id,
-                            identity=identity_text,
-                        )
+                )
+            elif checksums:
+                issues.append(
+                    _issue(
+                        "NO_AUTHORITATIVE_CHECKSUM",
+                        "package carries checksums but no Cargo.lock or mapped artifact source",
+                        spdx_id=spdx_id,
+                        identity=identity_text,
                     )
+                )
+            else:
+                issues.append(
+                    _issue(
+                        "MISSING_CHECKSUM",
+                        "non-root SBOM package has no SHA-256 checksum and no authoritative source",
+                        spdx_id=spdx_id,
+                        identity=identity_text,
+                    )
+                )
             continue
 
         reported: dict[str, list[str]] = {}
@@ -381,6 +456,17 @@ def verify(
                         algorithm=algorithm,
                     )
                 )
+
+    # W8-M86: Bidirectional Cargo.lock <-> SBOM set equality check.
+    for lock_identity in sorted(cargo_auth):
+        if lock_identity not in seen:
+            issues.append(
+                _issue(
+                    "MISSING_LOCKFILE_COMPONENT",
+                    "Cargo.lock dependency is missing from the SBOM",
+                    identity=lock_identity.text(),
+                )
+            )
 
     issues.sort(
         key=lambda item: (
@@ -464,12 +550,21 @@ def main(argv: list[str] | None = None) -> int:
         metavar="SPDXID=PATH",
         help="map an SPDX local artifact to a file whose SHA-256 is authoritative",
     )
+    parser.add_argument(
+        "--native-libs",
+        type=Path,
+        metavar="BINARY",
+        help="map SPDXRef-native-* packages to the libraries ldd resolves for BINARY",
+    )
     parser.add_argument("--json-report", type=Path)
     parser.add_argument("--repair", action="store_true")
     args = parser.parse_args(argv)
 
     try:
-        artifacts = load_artifacts(args.artifact, args.sbom)
+        mappings = list(args.artifact)
+        if args.native_libs is not None:
+            mappings.extend(native_artifact_mappings(args.native_libs, args.sbom))
+        artifacts = load_artifacts(mappings, args.sbom)
         document, report = verify(args.sbom, args.lock, artifacts)
 
         if args.repair:

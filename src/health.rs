@@ -66,6 +66,27 @@ const HEARTBEAT_THREAD: &str = "warden-heartbeat";
 /// The cgroup a systemd-managed agent lives under. Substring, because the prefix
 /// depends on the slice; the unit name is specific enough to disambiguate.
 const UNIT_CGROUP_NEEDLE: &str = "warden.service";
+
+/// W8-M46: Anchor `warden.service` matching to system-slice segment boundaries
+/// and explicitly reject `/user.slice/` (or `/user@`) so an unprivileged user-slice
+/// process cannot spoof `warden.service` identity in health telemetry.
+pub fn cgroup_matches_warden_unit(cg: &str) -> bool {
+    if cg.contains("/user.slice/") || cg.contains("/user@") || cg.contains("user.slice") {
+        return false;
+    }
+    let trimmed = cg.trim();
+    // Strip cgroupv2 `0::` or cgroupv1 `<id>:<subsys>:` prefix if present.
+    let path = trimmed.rsplit(':').next().unwrap_or(trimmed);
+    let mut prev_is_system_slice = false;
+    for seg in path.split('/').filter(|s| !s.is_empty()) {
+        if seg == UNIT_CGROUP_NEEDLE && prev_is_system_slice {
+            return true;
+        }
+        prev_is_system_slice =
+            seg == "system.slice" || seg.ends_with(".slice") && !seg.starts_with("user");
+    }
+    false
+}
 /// The modes that print and return: a same-named process running one of these is
 /// a *command*, not the agent, and must never be mistaken for it. This is
 /// `docs/release/WARDEN_PUBLIC_LIVE_RUNBOOK.md` §24 step 6's `pgrep` trap solved structurally
@@ -249,23 +270,19 @@ pub fn pick(candidates: Vec<Candidate>, proc_walkable: bool) -> Pick {
         0 => Pick::None,
         1 => Pick::One {
             others: 0,
-            agent: candidates.into_iter().next().expect("len 1"),
+            agent: candidates.into_iter().next().expect("len 1"), // ALLOW-EXPECT: guarded by match len == 1
         },
         _ => {
             let under_unit: Vec<Candidate> = candidates
                 .iter()
-                .filter(|c| {
-                    c.cgroup
-                        .as_deref()
-                        .is_some_and(|cg| cg.contains(UNIT_CGROUP_NEEDLE))
-                })
+                .filter(|c| c.cgroup.as_deref().is_some_and(cgroup_matches_warden_unit))
                 .cloned()
                 .collect();
             let others = candidates.len() - 1;
             if under_unit.len() == 1 {
                 return Pick::One {
                     others,
-                    agent: under_unit.into_iter().next().expect("one under the unit"),
+                    agent: under_unit.into_iter().next().expect("one under the unit"), // ALLOW-EXPECT: guarded by under_unit.len() == 1
                 };
             }
             Pick::Several(candidates)
@@ -855,6 +872,10 @@ pub fn thread_gap_verdict(file_older_than_start: Option<bool>) -> Verdict {
 pub fn identity_verdict(exe: &Reading<ExeInfo>) -> Verdict {
     match exe {
         Reading::Seen(info) if info.deleted => Verdict::Degraded,
+        // WARDEN-V6-24: A process whose /proc/<pid>/exe does not match this
+        // binary's dev+ino (e.g. an unprivileged decoy named `warden`) must not
+        // be reported as VERIFIED.
+        Reading::Seen(info) if !info.same_file_as_self => Verdict::Partial,
         Reading::Seen(_) => Verdict::Verified,
         Reading::Absent => Verdict::Absent,
         Reading::Blind(_) => Verdict::Partial,
@@ -1069,7 +1090,17 @@ pub fn render(snap: &Snapshot) -> Vec<String> {
     };
 
     // Identity: the exe link, and what it can and cannot prove.
-    let id_verdict = identity_verdict(&ag.exe);
+    // WARDEN-V6-24: Also factor in whether the candidate runs inside the
+    // expected systemd unit cgroup so a standalone decoy outside warden.service
+    // cannot look healthy.
+    let outside_unit = matches!(&ag.cgroup, Some(cg) if !cgroup_matches_warden_unit(cg));
+    let id_verdict = match (identity_verdict(&ag.exe), outside_unit) {
+        (Verdict::Verified, true) => Verdict::Partial,
+        (Verdict::Partial, true) if matches!(&ag.exe, Reading::Seen(info) if !info.same_file_as_self) => {
+            Verdict::Degraded
+        }
+        (v, _) => v,
+    };
     match &ag.exe {
         Reading::Seen(info) => {
             let same = if info.same_file_as_self {
@@ -1475,7 +1506,7 @@ fn not_seen(snap: &Snapshot) -> Vec<String> {
     let items: [(&str, String, Verdict); 7] = [
         (
             "attached programs",
-            "Which of the sensor programs and the seven `lsm/*` enforcing programs are attached, \
+            "Which of the sensor programs and the `lsm/*` enforcing programs (seven required plus optional `inode_rmdir`) are attached, \
              and whether BPF-LSM took at all. `--doctor` says which functions THIS kernel has; \
              only a `bpf()` syscall (`BPF_PROG_GET_NEXT_ID` / `BPF_OBJ_GET_INFO_BY_FD`) says what \
              this agent attached, and that needs CAP_BPF — exactly the privilege this command is \
@@ -1656,7 +1687,23 @@ fn json_from_lines(lines: &[String]) -> serde_json::Value {
     // telemetry state. The cap-less baseline stays UNKNOWN for everything that
     // needs a live map; a claim that is explicitly DEGRADED or UNAVAILABLE is
     // carried through so JSON cannot look healthier than the text it came from.
+    let process_absent = claims
+        .iter()
+        .any(|c| c["claim"] == "process" && c["status"] == "ABSENT");
     let mut overrides: Vec<crate::telemetry::CoverageClaim> = Vec::new();
+    // WARDEN-V6-24: An ABSENT daemon process is a critical telemetry outage,
+    // not an unknown cap-less state.
+    if process_absent {
+        overrides.push(crate::telemetry::CoverageClaim::critical(
+            "daemon_process_absent",
+            true,
+        ));
+    } else if by_status.get("ABSENT").copied().unwrap_or(0) > 0 {
+        overrides.push(crate::telemetry::CoverageClaim::verified(
+            "observed_absent_claim",
+            true,
+        ));
+    }
     if by_status.get("DEGRADED").copied().unwrap_or(0) > 0 {
         overrides.push(crate::telemetry::CoverageClaim::verified(
             "observed_degraded_claim",
@@ -2198,7 +2245,7 @@ mod tests {
     fn a_missing_file_is_not_an_unparsable_one() {
         assert!(
             matches!(
-                read_disk_config("/proc/self/nope/cannot-open.toml"),
+                read_disk_config("/tmp/warden-nonexistent-missing-dir-12345/cannot-open.toml"),
                 Reading::Absent
             ),
             "a failed read must not become a parse failure"

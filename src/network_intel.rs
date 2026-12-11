@@ -632,7 +632,10 @@ impl NetworkIntelTracker {
         let (Some(ip), Some(port)) = (ip, port) else {
             return;
         };
-        if !discovery_candidate(&ip) || (obs.loopback_allowed && is_loopback(&ip)) {
+        // W8-M23: Only skip allowlisted loopback here; do NOT drop link-local
+        // (e.g. Cloud IMDS 169.254.169.254) or non-allowlisted loopback relays
+        // before ShellEgress / PreparationToEgress / PossibleRelay / ConnectLifecycle.
+        if obs.loopback_allowed && is_loopback(&ip) {
             return;
         }
 
@@ -680,7 +683,9 @@ impl NetworkIntelTracker {
         };
 
         let mut history_dropped = 0u64;
-        let st = self.ensure_actor(obs).expect("starttime was just checked");
+        let Some(st) = self.ensure_actor(obs) else {
+            return;
+        };
         st.connects.push_back(ConnectAttempt {
             ts_ns: obs.ts_ns,
             dest: obs.dest.unwrap_or("").to_string(),
@@ -696,29 +701,32 @@ impl NetworkIntelTracker {
         }
 
         let shell = obs.shell_match.is_some();
-        if let Some((signal, detail)) = Self::discovery_signal(st, &ip, port, shell, obs.ts_ns) {
-            let dedup = match signal {
-                Signal::HorizontalDiscovery => format!("horizontal:{port}"),
-                _ => format!("vertical:{ip}"),
-            };
-            queued.push((
-                event(
-                    signal,
-                    1,
-                    "low",
-                    format!(
-                        "possible {} pattern from pid {} ({})",
-                        signal.as_str().replace('_', " "),
-                        obs.pid,
-                        obs.comm
+        if discovery_candidate(&ip) {
+            if let Some((signal, detail)) = Self::discovery_signal(st, &ip, port, shell, obs.ts_ns)
+            {
+                let dedup = match signal {
+                    Signal::HorizontalDiscovery => format!("horizontal:{port}"),
+                    _ => format!("vertical:{ip}"),
+                };
+                queued.push((
+                    event(
+                        signal,
+                        1,
+                        "low",
+                        format!(
+                            "possible {} pattern from pid {} ({})",
+                            signal.as_str().replace('_', " "),
+                            obs.pid,
+                            obs.comm
+                        ),
+                        obs.ts_ns,
+                        snapshot_from_state(st),
+                        loss,
+                        detail,
                     ),
-                    obs.ts_ns,
-                    snapshot_from_state(st),
-                    loss,
-                    detail,
-                ),
-                dedup,
-            ));
+                    dedup,
+                ));
+            }
         }
         if let Some(detail) = Self::relay_detail(st, &ip, port, obs.ts_ns) {
             queued.push((
@@ -895,7 +903,9 @@ impl NetworkIntelTracker {
             return;
         };
         let loss = self.loss;
-        let st = self.ensure_actor(obs).expect("starttime was just checked");
+        let Some(st) = self.ensure_actor(obs) else {
+            return;
+        };
         let dest = obs.dest.unwrap_or("");
         let matched = st
             .connects
@@ -1001,7 +1011,9 @@ impl NetworkIntelTracker {
         };
         let loss = self.loss;
         let mut history_dropped = 0u64;
-        let st = self.ensure_actor(obs).expect("starttime was just checked");
+        let Some(st) = self.ensure_actor(obs) else {
+            return;
+        };
         st.accepts.push_back(AcceptObs {
             ts_ns: obs.ts_ns,
             local_port: port,

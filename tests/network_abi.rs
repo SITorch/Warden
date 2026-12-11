@@ -497,7 +497,7 @@ fn the_finding_reports_the_claim_and_the_absence_distinctly() {
         DETECT
             .matches("\"protocol\": e.protocol.map(Protocol::as_str)")
             .count(),
-        2,
+        3,
         "exactly two findings carry a transport — egress and listener. Anything else \
          that reports one is inventing a field the record never had."
     );

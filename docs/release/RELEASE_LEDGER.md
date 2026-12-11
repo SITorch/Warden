@@ -21,6 +21,7 @@ under a version that already names different bytes.
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `0.1.0-beta.2` | 2026-12-07 | `1e19c81b717cff505abdf4766f2096f3153482879603dcc3002ececd5f14e144` | `253dc6f1e2e0bc7e96454a0ca299352737d3566e2a6117a68a666aff2b06f8a5` | five kernels | qualification-only; NOT FOR PUBLICATION under beta.2 |
 | `0.1.0-rc.1` | 2026-12-09 | `d2dde3fd418b4f4fe220f2904215034b8151ce496f9056575c4893caa1c83865` | `253dc6f1e2e0bc7e96454a0ca299352737d3566e2a6117a68a666aff2b06f8a5` | five kernels (78 PASS / 0 FAIL / 2 SKIP) | release-candidate build; published as pre-release under `v0.1.0-rc.1` |
+| `0.1.0-rc.2` | 2026-12-11 | `e822247460f68e0222f1bf979bfc87c010f138b5572bc4295a51fc44d0122282` | `1433eda336014abd9d3e63275a280d999a29f2a7a2d6e0d242f149e87648ba89` | no run (`NOT_RUN`); 5-kernel requalification pending | candidate host build (`v9.1` security hardening), 8,420,696 B on Ubuntu 26.04; NOT FOR PUBLICATION, NOT YET PUBLISHED |
 
 ## Rules
 

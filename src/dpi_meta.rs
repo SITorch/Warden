@@ -28,7 +28,8 @@ use crate::detect::{ProcessInfo, Severity};
 use crate::hmac::{hex, sha256};
 
 /// Maximum wire header bytes accepted by the bounded ingestion path.
-pub const MAX_PAYLOAD_BYTES: usize = 1024;
+// W8-H10: Match FlowReassembler MAX_REASSEMBLY_BYTES (4096) so 4-segment PQ-TLS ClientHellos are not dropped.
+pub const MAX_PAYLOAD_BYTES: usize = 4096;
 /// Maximum queued raw records in the ingestion ring.
 const MAX_INGEST_QUEUE: usize = 512;
 /// Maximum records admitted per 1-second window before rate-limiting drops.
@@ -87,26 +88,29 @@ impl DpiIngestionPipeline {
             self.stats.dropped_oversized = self.stats.dropped_oversized.saturating_add(1);
             return false;
         }
-        if pkt.ts_ns > 0 {
-            while let Some(&front) = self.recent_sec_ns.front() {
-                if pkt.ts_ns.saturating_sub(front) > ONE_SEC_NS {
-                    self.recent_sec_ns.pop_front();
-                } else {
-                    break;
-                }
+        // WRD-30: Never bypass rate-limiting when pkt.ts_ns == 0; anchor zero-timestamp
+        // packets to the latest observed timestamp (or 1) so they still count against MAX_INGEST_PER_SEC.
+        let eff_ts = if pkt.ts_ns > 0 {
+            pkt.ts_ns
+        } else {
+            self.recent_sec_ns.back().copied().unwrap_or(1)
+        };
+        while let Some(&front) = self.recent_sec_ns.front() {
+            if eff_ts.saturating_sub(front) > ONE_SEC_NS {
+                self.recent_sec_ns.pop_front();
+            } else {
+                break;
             }
-            if self.recent_sec_ns.len() >= MAX_INGEST_PER_SEC {
-                self.stats.dropped_rate_limited = self.stats.dropped_rate_limited.saturating_add(1);
-                return false;
-            }
+        }
+        if self.recent_sec_ns.len() >= MAX_INGEST_PER_SEC {
+            self.stats.dropped_rate_limited = self.stats.dropped_rate_limited.saturating_add(1);
+            return false;
         }
         if self.queue.len() >= MAX_INGEST_QUEUE {
             self.stats.dropped_queue_full = self.stats.dropped_queue_full.saturating_add(1);
             return false;
         }
-        if pkt.ts_ns > 0 {
-            self.recent_sec_ns.push_back(pkt.ts_ns);
-        }
+        self.recent_sec_ns.push_back(eff_ts);
         self.queue.push_back(pkt);
         self.stats.accepted = self.stats.accepted.saturating_add(1);
         true
@@ -141,8 +145,32 @@ pub fn parse_tls_client_hello(buf: &[u8]) -> Option<TlsClientHelloMeta> {
     if buf.len() < 5 || buf[0] != 0x16 {
         return None;
     }
-    let rec_len = u16::from_be_bytes([buf[3], buf[4]]) as usize;
-    let rec = buf.get(5..5 + rec_len.min(buf.len() - 5))?;
+    // W8-M18: Deframe consecutive TLS Handshake (0x16) records into one contiguous
+    // handshake message (capped at 16 KiB) so multi-record ClientHello fragmentation
+    // cannot blind SNI/ALPN/JA4 extraction.
+    let first_len = u16::from_be_bytes([buf[3], buf[4]]) as usize;
+    let first_end = 5usize.saturating_add(first_len).min(buf.len());
+    let owned_reasm: Vec<u8>;
+    let rec: &[u8] = if first_end < buf.len() && buf.get(first_end) == Some(&0x16) {
+        const MAX_TLS_HS_BYTES: usize = 16 * 1024;
+        let mut assembled = Vec::with_capacity(buf.len().min(MAX_TLS_HS_BYTES));
+        let mut off = 0usize;
+        while off + 5 <= buf.len() && buf[off] == 0x16 && assembled.len() < MAX_TLS_HS_BYTES {
+            let rlen = u16::from_be_bytes([buf[off + 3], buf[off + 4]]) as usize;
+            let start = off + 5;
+            let end = start.saturating_add(rlen).min(buf.len());
+            let take = (MAX_TLS_HS_BYTES - assembled.len()).min(end - start);
+            assembled.extend_from_slice(&buf[start..start + take]);
+            if end < start.saturating_add(rlen) {
+                break;
+            }
+            off = end;
+        }
+        owned_reasm = assembled;
+        &owned_reasm
+    } else {
+        buf.get(5..first_end)?
+    };
 
     if rec.len() < 4 || rec[0] != 0x01 {
         return None;
@@ -171,6 +199,9 @@ pub fn parse_tls_client_hello(buf: &[u8]) -> Option<TlsClientHelloMeta> {
 
     let comp_len = *rec.get(pos)? as usize;
     pos = pos.checked_add(1)?.checked_add(comp_len)?;
+    if pos > rec.len() {
+        return None;
+    }
 
     let mut sni: Option<String> = None;
     let mut alpn_first: Option<String> = None;
@@ -199,9 +230,14 @@ pub fn parse_tls_client_hello(buf: &[u8]) -> Option<TlsClientHelloMeta> {
                 0x0000 if ext_data.len() >= 5 => {
                     let name_type = ext_data[2];
                     let name_len = u16::from_be_bytes([ext_data[3], ext_data[4]]) as usize;
-                    if name_type == 0x00 && 5 + name_len <= ext_data.len() {
+                    // W8-L19: Explicitly reject 0-length SNI so empty SNI never sets 'd'.
+                    if name_type == 0x00 && name_len > 0 && 5 + name_len <= ext_data.len() {
                         if let Ok(host) = std::str::from_utf8(&ext_data[5..5 + name_len]) {
-                            sni = Some(host.to_string());
+                            // W8-M18: Strip ASCII control characters from parsed SNI.
+                            let clean: String = host.chars().filter(|c| !c.is_control()).collect();
+                            if !clean.is_empty() {
+                                sni = Some(clean);
+                            }
                         }
                     }
                 }
@@ -209,16 +245,23 @@ pub fn parse_tls_client_hello(buf: &[u8]) -> Option<TlsClientHelloMeta> {
                     let proto_len = ext_data[2] as usize;
                     if 3 + proto_len <= ext_data.len() {
                         if let Ok(p) = std::str::from_utf8(&ext_data[3..3 + proto_len]) {
-                            alpn_first = Some(p.to_string());
+                            // W8-M18: Strip ASCII control characters from parsed ALPN.
+                            let clean: String = p.chars().filter(|c| !c.is_control()).collect();
+                            if !clean.is_empty() {
+                                alpn_first = Some(clean);
+                            }
                         }
                     }
                 }
                 0x002b if !ext_data.is_empty() => {
                     let list_len = ext_data[0] as usize;
                     if list_len < ext_data.len() {
+                        // W8-L19: Only promote `highest_ver` for known TLS 1.0–1.3
+                        // versions (0x0301..=0x0304) so unknown/draft values never
+                        // clobber a known TLS version into "00".
                         for pair in ext_data[1..1 + list_len].as_chunks::<2>().0 {
                             let v = u16::from_be_bytes(*pair);
-                            if !is_grease(v) && v > highest_ver {
+                            if !is_grease(v) && (0x0301..=0x0304).contains(&v) && v > highest_ver {
                                 highest_ver = v;
                             }
                         }
@@ -410,11 +453,22 @@ pub fn analyze_certificate_metadata(
         });
     }
 
+    // W8-M19: Classify IPv6 ULA (fc00::/7), link-local (fe80::/10), and
+    // IPv4-mapped private/loopback/link-local addresses as non-external.
     let is_external = dest_ip
         .parse::<IpAddr>()
         .map(|ip| match ip {
             IpAddr::V4(v4) => !v4.is_loopback() && !v4.is_private() && !v4.is_link_local(),
-            IpAddr::V6(v6) => !v6.is_loopback() && !v6.is_unspecified(),
+            IpAddr::V6(v6) => {
+                if let Some(v4) = v6.to_ipv4_mapped() {
+                    !v4.is_loopback() && !v4.is_private() && !v4.is_link_local()
+                } else {
+                    let seg0 = v6.segments()[0];
+                    let is_ula = (seg0 & 0xfe00) == 0xfc00;
+                    let is_link_local = (seg0 & 0xffc0) == 0xfe80;
+                    !v6.is_loopback() && !v6.is_unspecified() && !is_ula && !is_link_local
+                }
+            }
         })
         .unwrap_or(true);
 
@@ -603,20 +657,30 @@ pub fn analyze_dns_domain(domain: &str) -> Option<DnsThreatSignal> {
         return None;
     }
     let labels: Vec<&str> = clean.split('.').collect();
-    let max_label_len = labels.iter().map(|l| l.len()).max().unwrap_or(0);
+    let non_tld = if labels.len() > 1 {
+        &labels[..labels.len() - 1]
+    } else {
+        &labels[..]
+    };
+    let max_label_len = non_tld.iter().map(|l| l.len()).max().unwrap_or(0);
+    // W8-L19: Compute max Shannon entropy across all non-TLD labels (not only
+    // the leftmost label) so multi-label tunneling payloads cannot hide behind
+    // a short low-entropy prefix label.
+    let max_label_entropy = non_tld
+        .iter()
+        .map(|l| shannon_entropy(l))
+        .fold(0.0_f64, f64::max);
 
-    if let Some(leftmost) = labels.first() {
-        let left_entropy = shannon_entropy(leftmost);
-        if (max_label_len >= 42 && left_entropy >= 3.3) || clean.len() >= 95 {
-            return Some(DnsThreatSignal {
-                kind: "dns_tunneling_exfiltration",
-                mitre_technique: "T1071.004",
-                domain: clean,
-                shannon_entropy: left_entropy,
-                max_label_len,
-                summary: "excessively long high-entropy DNS label indicative of DNS tunneling/exfiltration",
-            });
-        }
+    if (max_label_len >= 42 && max_label_entropy >= 3.3) || clean.len() >= 95 {
+        return Some(DnsThreatSignal {
+            kind: "dns_tunneling_exfiltration",
+            mitre_technique: "T1071.004",
+            domain: clean,
+            shannon_entropy: max_label_entropy,
+            max_label_len,
+            summary:
+                "excessively long high-entropy DNS label indicative of DNS tunneling/exfiltration",
+        });
     }
 
     if labels.len() >= 2 {
@@ -733,6 +797,7 @@ struct DnsActorWindow {
     last_seen_ns: u64,
     last_nxdomain_alert_ns: u64,
     last_tunnel_alert_ns: u64,
+    last_single_domain_alert_ns: u64,
 }
 
 #[derive(Debug, Default)]
@@ -784,10 +849,11 @@ pub struct DpiIntelligenceEngine {
     pub pipeline: DpiIngestionPipeline,
     dns_actors: HashMap<(u32, Option<u64>), DnsActorWindow>,
     tls_profiles: HashMap<String, ServiceTlsProfile>,
-    /// Keyed by `(pid, dest_ip)` -> latest domain/JA4/ALPN context.
-    conn_bindings: HashMap<(u32, String), DomainBinding>,
-    /// Latest domain queried/referenced by a process (for DNS→CONNECT join).
-    actor_last_domain: HashMap<u32, (String, u64)>,
+    /// W8-L16: Keyed by `(pid, starttime, dest_ip)` -> latest domain/JA4/ALPN context
+    /// so recycled PIDs cannot inherit a prior process's TLS/DNS bindings.
+    conn_bindings: HashMap<(u32, Option<u64>, String), DomainBinding>,
+    /// W8-L16: Latest domain queried/referenced by `(pid, starttime)` (for DNS→CONNECT join).
+    actor_last_domain: HashMap<(u32, Option<u64>), (String, u64)>,
 }
 
 impl DpiIntelligenceEngine {
@@ -795,7 +861,29 @@ impl DpiIntelligenceEngine {
         Self::default()
     }
 
-    fn record_actor_domain(&mut self, pid: u32, domain: String, ts_ns: u64) {
+    /// W8-L16: Reclaim per-process DPI bindings on `Kind::ProcExit` so exited
+    /// PIDs cannot leak domain/JA4 context to recycled PIDs.
+    pub fn on_proc_exit(&mut self, pid: u32, starttime: Option<u64>) {
+        if let Some(st) = starttime {
+            self.conn_bindings
+                .retain(|(p, s, _), _| !(*p == pid && (*s == Some(st) || s.is_none())));
+            self.actor_last_domain.remove(&(pid, Some(st)));
+            self.actor_last_domain.remove(&(pid, None));
+            self.dns_actors.remove(&(pid, Some(st)));
+        } else {
+            self.conn_bindings.retain(|(p, _, _), _| *p != pid);
+            self.actor_last_domain.retain(|(p, _), _| *p != pid);
+            self.dns_actors.retain(|(p, _), _| *p != pid);
+        }
+    }
+
+    fn record_actor_domain(
+        &mut self,
+        pid: u32,
+        starttime: Option<u64>,
+        domain: String,
+        ts_ns: u64,
+    ) {
         if self.actor_last_domain.len() >= MAX_DOMAIN_BINDINGS {
             self.actor_last_domain.retain(|_, (_, t)| {
                 ts_ns == 0 || *t == 0 || ts_ns.saturating_sub(*t) <= BINDING_TTL_NS
@@ -804,7 +892,8 @@ impl DpiIntelligenceEngine {
                 self.actor_last_domain.clear();
             }
         }
-        self.actor_last_domain.insert(pid, (domain, ts_ns));
+        self.actor_last_domain
+            .insert((pid, starttime), (domain, ts_ns));
     }
 
     /// Observe a domain extracted from a live process command line (and update
@@ -819,19 +908,31 @@ impl DpiIntelligenceEngine {
         if clean.is_empty() {
             return None;
         }
-        self.record_actor_domain(proc.pid, clean.clone(), ts_ns);
+        self.record_actor_domain(proc.pid, proc.starttime, clean.clone(), ts_ns);
         self.record_dns_query(proc.pid, proc.starttime, &clean, 0, 1, ts_ns)
     }
 
     /// Bind an explicit DNS resolution `domain -> resolved_ip` for a process.
     #[allow(dead_code)]
     pub fn record_domain_ip_binding(&mut self, pid: u32, domain: &str, dest_ip: &str, ts_ns: u64) {
+        self.record_domain_ip_binding_anchored(pid, None, domain, dest_ip, ts_ns);
+    }
+
+    /// W8-L16: Bind an explicit DNS resolution `domain -> resolved_ip` anchored to `(pid, starttime)`.
+    pub fn record_domain_ip_binding_anchored(
+        &mut self,
+        pid: u32,
+        starttime: Option<u64>,
+        domain: &str,
+        dest_ip: &str,
+        ts_ns: u64,
+    ) {
         if self.conn_bindings.len() >= MAX_DOMAIN_BINDINGS {
             self.prune_bindings(ts_ns);
         }
         let entry = self
             .conn_bindings
-            .entry((pid, dest_ip.to_string()))
+            .entry((pid, starttime, dest_ip.to_string()))
             .or_insert_with(|| DomainBinding {
                 domain: None,
                 ja4: None,
@@ -844,28 +945,80 @@ impl DpiIntelligenceEngine {
 
     /// Look up correlated Domain / JA4 / ALPN context for an outbound connection
     /// `(pid, dest_ip)` inside `Detector::judge_connect`.
+    #[allow(dead_code)]
     pub fn correlate_connection(
         &self,
         pid: u32,
         dest_ip: &str,
         now_ns: u64,
     ) -> Option<ConnectionDpiContext> {
-        if let Some(b) = self.conn_bindings.get(&(pid, dest_ip.to_string())) {
-            if b.ts_ns == 0 || now_ns == 0 || now_ns.saturating_sub(b.ts_ns) <= BINDING_TTL_NS {
-                return Some(ConnectionDpiContext {
+        self.correlate_connection_anchored(pid, None, dest_ip, now_ns)
+    }
+
+    /// W8-L16: Look up correlated Domain / JA4 / ALPN context anchored to `(pid, starttime, dest_ip)`.
+    pub fn correlate_connection_anchored(
+        &self,
+        pid: u32,
+        starttime: Option<u64>,
+        dest_ip: &str,
+        now_ns: u64,
+    ) -> Option<ConnectionDpiContext> {
+        let lookup_binding = |st: Option<u64>| {
+            self.conn_bindings
+                .get(&(pid, st, dest_ip.to_string()))
+                .filter(|b| {
+                    b.ts_ns == 0 || now_ns == 0 || now_ns.saturating_sub(b.ts_ns) <= BINDING_TTL_NS
+                })
+                .map(|b| ConnectionDpiContext {
                     domain: b.domain.clone(),
                     ja4: b.ja4.clone(),
                     alpn: b.alpn.clone(),
-                });
-            }
+                })
+        };
+        if let Some(ctx) = lookup_binding(starttime) {
+            return Some(ctx);
         }
-        if let Some((dom, ts)) = self.actor_last_domain.get(&pid) {
-            if *ts == 0 || now_ns == 0 || now_ns.saturating_sub(*ts) <= BINDING_TTL_NS {
-                return Some(ConnectionDpiContext {
+        if starttime.is_some() {
+            if let Some(ctx) = lookup_binding(None) {
+                return Some(ctx);
+            }
+        } else if let Some(b) = self
+            .conn_bindings
+            .iter()
+            .filter(|((p, _, ip), b)| {
+                *p == pid
+                    && ip == dest_ip
+                    && (b.ts_ns == 0
+                        || now_ns == 0
+                        || now_ns.saturating_sub(b.ts_ns) <= BINDING_TTL_NS)
+            })
+            .max_by_key(|(_, b)| b.ts_ns)
+            .map(|(_, b)| b)
+        {
+            return Some(ConnectionDpiContext {
+                domain: b.domain.clone(),
+                ja4: b.ja4.clone(),
+                alpn: b.alpn.clone(),
+            });
+        }
+        let lookup_actor = |st: Option<u64>| {
+            self.actor_last_domain
+                .get(&(pid, st))
+                .filter(|(_, ts)| {
+                    *ts == 0 || now_ns == 0 || now_ns.saturating_sub(*ts) <= BINDING_TTL_NS
+                })
+                .map(|(dom, _)| ConnectionDpiContext {
                     domain: Some(dom.clone()),
                     ja4: None,
                     alpn: None,
-                });
+                })
+        };
+        if let Some(ctx) = lookup_actor(starttime) {
+            return Some(ctx);
+        }
+        if starttime.is_some() {
+            if let Some(ctx) = lookup_actor(None) {
+                return Some(ctx);
             }
         }
         None
@@ -888,7 +1041,7 @@ impl DpiIntelligenceEngine {
             }
             let b = self
                 .conn_bindings
-                .entry((p.pid, p.dest_ip.clone()))
+                .entry((p.pid, p.starttime, p.dest_ip.clone()))
                 .or_insert_with(|| DomainBinding {
                     domain: None,
                     ja4: None,
@@ -933,7 +1086,7 @@ impl DpiIntelligenceEngine {
         // 2. Try RFC 1035 DNS message
         if let Some(dns_meta) = parse_dns_message(&p.payload) {
             if dns_meta.rcode == 0 {
-                self.record_actor_domain(p.pid, dns_meta.qname.clone(), p.ts_ns);
+                self.record_actor_domain(p.pid, p.starttime, dns_meta.qname.clone(), p.ts_ns);
             }
             return self.record_dns_query(
                 p.pid,
@@ -958,18 +1111,9 @@ impl DpiIntelligenceEngine {
         qtype: u16,
         ts_ns: u64,
     ) -> Option<DpiIntelAlert> {
-        // Immediate single-domain DGA / long-label tunneling check
-        if let Some(sig) = analyze_dns_domain(qname) {
-            return Some(DpiIntelAlert {
-                kind: sig.kind,
-                mitre_technique: sig.mitre_technique,
-                severity: Severity::High,
-                domain: Some(sig.domain),
-                ja4: None,
-                summary: sig.summary.to_string(),
-            });
-        }
-
+        // W8-M19: Always record the query in the actor window BEFORE evaluating
+        // single-domain heuristics so per-query DGA alerts never starve the
+        // higher-severity NXDOMAIN burst or subdomain-cardinality accumulators.
         let key = (pid, starttime);
         if !self.dns_actors.contains_key(&key) && self.dns_actors.len() >= MAX_DNS_ACTORS {
             if let Some(oldest) = self
@@ -989,6 +1133,7 @@ impl DpiIntelligenceEngine {
                 last_seen_ns: ts_ns,
                 last_nxdomain_alert_ns: 0,
                 last_tunnel_alert_ns: 0,
+                last_single_domain_alert_ns: 0,
             });
         win.last_seen_ns = win.last_seen_ns.max(ts_ns);
         if ts_ns > 0 {
@@ -1036,7 +1181,10 @@ impl DpiIntelligenceEngine {
             let unique_subs: HashSet<&str> = win
                 .queries
                 .iter()
-                .filter(|(_, d, _, _)| d.ends_with(&base) && d.len() > base.len() + 1)
+                .filter(|(_, d, _, _)| {
+                    d.strip_suffix(&base)
+                        .is_some_and(|prefix| prefix.ends_with('.') && prefix.len() > 1)
+                })
                 .map(|(_, d, _, _)| d.as_str())
                 .collect();
             let tun_cd_ok = win.last_tunnel_alert_ns == 0
@@ -1055,6 +1203,24 @@ impl DpiIntelligenceEngine {
                         unique_subs.len(),
                         base
                     ),
+                });
+            }
+        }
+
+        // 3. Single-domain DGA / long-label tunneling check with independent cooldown.
+        if let Some(sig) = analyze_dns_domain(qname) {
+            let single_cd_ok = win.last_single_domain_alert_ns == 0
+                || ts_ns == 0
+                || ts_ns.saturating_sub(win.last_single_domain_alert_ns) >= DPI_ALERT_COOLDOWN_NS;
+            if single_cd_ok {
+                win.last_single_domain_alert_ns = ts_ns;
+                return Some(DpiIntelAlert {
+                    kind: sig.kind,
+                    mitre_technique: sig.mitre_technique,
+                    severity: Severity::High,
+                    domain: Some(sig.domain),
+                    ja4: None,
+                    summary: sig.summary.to_string(),
                 });
             }
         }

@@ -406,6 +406,35 @@ pub fn mask_v6(ip: Ipv6Addr, prefix: u32) -> Result<[u8; 16]> {
     Ok((raw & mask).to_be_bytes())
 }
 
+/// W8-H09: Unwrap IPv4-mapped IPv6 (`::ffff:a.b.c.d`) into native `IpAddr::V4`
+/// so dual-stack sockets target `xdp_shun_v4` / `xdp_allow_v4` and loopback checks hold.
+pub fn canonicalize_ip(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => IpAddr::V4(v4),
+            None => IpAddr::V6(v6),
+        },
+        v4 => v4,
+    }
+}
+
+/// W8-H09: Unwrap IPv4-mapped IPv6 CIDRs (`::ffff:a.b.c.d/96..=128`) into native `CidrNet::V4`.
+pub fn canonicalize_cidr(cidr: CidrNet) -> CidrNet {
+    match cidr {
+        CidrNet::V6(octets, prefix) if prefix >= 96 => {
+            let v6 = Ipv6Addr::from(octets);
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                let p4 = prefix - 96;
+                if let Ok(m4) = mask_v4(v4, p4) {
+                    return CidrNet::V4(m4, p4);
+                }
+            }
+            CidrNet::V6(octets, prefix)
+        }
+        other => other,
+    }
+}
+
 /// Parses either `"10.0.0.0/8"`, `"192.0.2.5"` (defaults to `/32` or `/128`), or IPv6 CIDR.
 pub fn parse_cidr(spec: &str) -> Result<CidrNet> {
     let trimmed = spec.trim();
@@ -422,7 +451,7 @@ pub fn parse_cidr(spec: &str) -> Result<CidrNet> {
                 .with_context(|| format!("invalid prefix length in CIDR {trimmed:?}"))?;
             match ip {
                 IpAddr::V4(v4) => Ok(CidrNet::V4(mask_v4(v4, prefix)?, prefix)),
-                IpAddr::V6(v6) => Ok(CidrNet::V6(mask_v6(v6, prefix)?, prefix)),
+                IpAddr::V6(v6) => Ok(canonicalize_cidr(CidrNet::V6(mask_v6(v6, prefix)?, prefix))),
             }
         }
         None => {
@@ -431,7 +460,7 @@ pub fn parse_cidr(spec: &str) -> Result<CidrNet> {
                 .with_context(|| format!("invalid IP address {trimmed:?}"))?;
             match ip {
                 IpAddr::V4(v4) => Ok(CidrNet::V4(v4.octets(), 32)),
-                IpAddr::V6(v6) => Ok(CidrNet::V6(v6.octets(), 128)),
+                IpAddr::V6(v6) => Ok(canonicalize_cidr(CidrNet::V6(v6.octets(), 128))),
             }
         }
     }
@@ -469,7 +498,7 @@ pub fn build_allow_sets(
     }
 
     for ip in infra_ips {
-        match ip {
+        match canonicalize_ip(*ip) {
             IpAddr::V4(addr) => {
                 v4.insert((addr.octets(), 32));
             }
@@ -588,7 +617,44 @@ pub struct XdpShunState {
     v6: HashMap<([u8; 16], u32), XdpShunVal>,
 }
 
+fn ipv4_prefix_covers(net: [u8; 4], net_pfx: u32, target: [u8; 4], target_pfx: u32) -> bool {
+    if net_pfx > target_pfx || net_pfx > 32 {
+        return false;
+    }
+    if net_pfx == 0 {
+        return true;
+    }
+    let mask = u32::MAX.checked_shl(32 - net_pfx).unwrap_or(0);
+    (u32::from_be_bytes(net) & mask) == (u32::from_be_bytes(target) & mask)
+}
+
+fn ipv6_prefix_covers(net: [u8; 16], net_pfx: u32, target: [u8; 16], target_pfx: u32) -> bool {
+    if net_pfx > target_pfx || net_pfx > 128 {
+        return false;
+    }
+    if net_pfx == 0 {
+        return true;
+    }
+    let mask = u128::MAX.checked_shl(128 - net_pfx).unwrap_or(0);
+    (u128::from_be_bytes(net) & mask) == (u128::from_be_bytes(target) & mask)
+}
+
 impl XdpShunState {
+    /// C-04: Returns true if any permanent (`expires_ns == 0`) LPM rule already
+    /// covers `(addr, prefix)`. Inserting a timed more-specific entry underneath
+    /// a permanent CIDR would shadow the permanent rule once the timer expires.
+    pub fn is_covered_by_permanent_v4(&self, addr: [u8; 4], prefix: u32) -> bool {
+        self.v4.iter().any(|((net, pfx), val)| {
+            val.expires_ns == 0 && ipv4_prefix_covers(*net, *pfx, addr, prefix)
+        })
+    }
+
+    pub fn is_covered_by_permanent_v6(&self, addr: [u8; 16], prefix: u32) -> bool {
+        self.v6.iter().any(|((net, pfx), val)| {
+            val.expires_ns == 0 && ipv6_prefix_covers(*net, *pfx, addr, prefix)
+        })
+    }
+
     /// Synchronizes static `[xdp].shun_cidrs` (`reason = SHUN_REASON_CONFIG`)
     /// without disturbing active dynamic quarantine/auto entries.
     pub fn sync_static_cidrs(
@@ -616,64 +682,8 @@ impl XdpShunState {
             flags: 0,
         };
 
-        // Capacity check before inserting.
-        let new_v4 = desired_v4
-            .iter()
-            .filter(|k| !self.v4.contains_key(*k))
-            .count();
-        let new_v6 = desired_v6
-            .iter()
-            .filter(|k| !self.v6.contains_key(*k))
-            .count();
-        if self.v4.len() + new_v4 > WARDEN_XDP_SHUN_MAX
-            || self.v6.len() + new_v6 > WARDEN_XDP_SHUN_MAX
-        {
-            bail!("XDP shun list exceeds kernel WARDEN_XDP_SHUN_MAX ({WARDEN_XDP_SHUN_MAX})");
-        }
-
-        let mut added_v4: Vec<([u8; 4], u32)> = Vec::new();
-        let mut added_v6: Vec<([u8; 16], u32)> = Vec::new();
-        for k in &desired_v4 {
-            if self.v4.get(k).is_some_and(|v| *v == static_val) {
-                continue;
-            }
-            if !self.v4.contains_key(k) {
-                if let Err(e) = v4_map.insert(&LpmKey::new(k.1, k.0), static_val, 0) {
-                    for ak in &added_v4 {
-                        let _ = v4_map.remove(&LpmKey::new(ak.1, ak.0));
-                    }
-                    return Err(e).context("inserting static xdp_shun_v4");
-                }
-                added_v4.push(*k);
-            } else {
-                v4_map
-                    .insert(&LpmKey::new(k.1, k.0), static_val, 0)
-                    .context("updating static xdp_shun_v4")?;
-            }
-        }
-        for k in &desired_v6 {
-            if self.v6.get(k).is_some_and(|v| *v == static_val) {
-                continue;
-            }
-            if !self.v6.contains_key(k) {
-                if let Err(e) = v6_map.insert(&LpmKey::new(k.1, k.0), static_val, 0) {
-                    for ak in &added_v4 {
-                        let _ = v4_map.remove(&LpmKey::new(ak.1, ak.0));
-                    }
-                    for ak in &added_v6 {
-                        let _ = v6_map.remove(&LpmKey::new(ak.1, ak.0));
-                    }
-                    return Err(e).context("inserting static xdp_shun_v6");
-                }
-                added_v6.push(*k);
-            } else {
-                v6_map
-                    .insert(&LpmKey::new(k.1, k.0), static_val, 0)
-                    .context("updating static xdp_shun_v6")?;
-            }
-        }
-
-        // Delete static entries that are no longer configured.
+        // W8-L04: Identify stale static entries first so post-removal capacity
+        // (`len - rm + new`) is evaluated accurately during rotations near capacity.
         let rm_v4: Vec<_> = self
             .v4
             .iter()
@@ -687,6 +697,95 @@ impl XdpShunState {
             .map(|(k, _)| *k)
             .collect();
 
+        let new_v4 = desired_v4
+            .iter()
+            .filter(|k| !self.v4.contains_key(*k))
+            .count();
+        let new_v6 = desired_v6
+            .iter()
+            .filter(|k| !self.v6.contains_key(*k))
+            .count();
+        if self.v4.len().saturating_sub(rm_v4.len()) + new_v4 > WARDEN_XDP_SHUN_MAX
+            || self.v6.len().saturating_sub(rm_v6.len()) + new_v6 > WARDEN_XDP_SHUN_MAX
+        {
+            bail!("XDP shun list exceeds kernel WARDEN_XDP_SHUN_MAX ({WARDEN_XDP_SHUN_MAX})");
+        }
+
+        // W8-L05: Snapshot overwritten pre-existing entries (e.g. dynamic shuns)
+        // so partial-failure rollback restores them cleanly.
+        let mut added_v4: Vec<([u8; 4], u32)> = Vec::new();
+        let mut added_v6: Vec<([u8; 16], u32)> = Vec::new();
+        let mut overwritten_v4: Vec<(([u8; 4], u32), XdpShunVal)> = Vec::new();
+        let mut overwritten_v6: Vec<(([u8; 16], u32), XdpShunVal)> = Vec::new();
+        for k in &desired_v4 {
+            if self.v4.get(k).is_some_and(|v| *v == static_val) {
+                continue;
+            }
+            if let Some(prev) = self.v4.get(k).copied() {
+                if let Err(e) = v4_map.insert(&LpmKey::new(k.1, k.0), static_val, 0) {
+                    for ak in &added_v4 {
+                        let _ = v4_map.remove(&LpmKey::new(ak.1, ak.0));
+                    }
+                    for (ok, ov) in &overwritten_v4 {
+                        let _ = v4_map.insert(&LpmKey::new(ok.1, ok.0), *ov, 0);
+                    }
+                    return Err(e).context("updating static xdp_shun_v4");
+                }
+                overwritten_v4.push((*k, prev));
+            } else {
+                if let Err(e) = v4_map.insert(&LpmKey::new(k.1, k.0), static_val, 0) {
+                    for ak in &added_v4 {
+                        let _ = v4_map.remove(&LpmKey::new(ak.1, ak.0));
+                    }
+                    for (ok, ov) in &overwritten_v4 {
+                        let _ = v4_map.insert(&LpmKey::new(ok.1, ok.0), *ov, 0);
+                    }
+                    return Err(e).context("inserting static xdp_shun_v4");
+                }
+                added_v4.push(*k);
+            }
+        }
+        for k in &desired_v6 {
+            if self.v6.get(k).is_some_and(|v| *v == static_val) {
+                continue;
+            }
+            if let Some(prev) = self.v6.get(k).copied() {
+                if let Err(e) = v6_map.insert(&LpmKey::new(k.1, k.0), static_val, 0) {
+                    for ak in &added_v4 {
+                        let _ = v4_map.remove(&LpmKey::new(ak.1, ak.0));
+                    }
+                    for (ok, ov) in &overwritten_v4 {
+                        let _ = v4_map.insert(&LpmKey::new(ok.1, ok.0), *ov, 0);
+                    }
+                    for ak in &added_v6 {
+                        let _ = v6_map.remove(&LpmKey::new(ak.1, ak.0));
+                    }
+                    for (ok, ov) in &overwritten_v6 {
+                        let _ = v6_map.insert(&LpmKey::new(ok.1, ok.0), *ov, 0);
+                    }
+                    return Err(e).context("updating static xdp_shun_v6");
+                }
+                overwritten_v6.push((*k, prev));
+            } else {
+                if let Err(e) = v6_map.insert(&LpmKey::new(k.1, k.0), static_val, 0) {
+                    for ak in &added_v4 {
+                        let _ = v4_map.remove(&LpmKey::new(ak.1, ak.0));
+                    }
+                    for (ok, ov) in &overwritten_v4 {
+                        let _ = v4_map.insert(&LpmKey::new(ok.1, ok.0), *ov, 0);
+                    }
+                    for ak in &added_v6 {
+                        let _ = v6_map.remove(&LpmKey::new(ak.1, ak.0));
+                    }
+                    for (ok, ov) in &overwritten_v6 {
+                        let _ = v6_map.insert(&LpmKey::new(ok.1, ok.0), *ov, 0);
+                    }
+                    return Err(e).context("inserting static xdp_shun_v6");
+                }
+                added_v6.push(*k);
+            }
+        }
+
         for k in rm_v4 {
             let _ = v4_map.remove(&LpmKey::new(k.1, k.0));
             self.v4.remove(&k);
@@ -695,11 +794,42 @@ impl XdpShunState {
             let _ = v6_map.remove(&LpmKey::new(k.1, k.0));
             self.v6.remove(&k);
         }
-        for k in desired_v4 {
-            self.v4.insert(k, static_val);
+        for k in &desired_v4 {
+            self.v4.insert(*k, static_val);
         }
-        for k in desired_v6 {
-            self.v6.insert(k, static_val);
+        for k in &desired_v6 {
+            self.v6.insert(*k, static_val);
+        }
+        // C-04: Prune any timed dynamic entries now shadowed by a permanent CIDR.
+        let shadowed_v4: Vec<_> = self
+            .v4
+            .iter()
+            .filter(|((a, p), v)| {
+                v.expires_ns != 0
+                    && desired_v4
+                        .iter()
+                        .any(|(na, np)| ipv4_prefix_covers(*na, *np, *a, *p))
+            })
+            .map(|(k, _)| *k)
+            .collect();
+        for k in shadowed_v4 {
+            let _ = v4_map.remove(&LpmKey::new(k.1, k.0));
+            self.v4.remove(&k);
+        }
+        let shadowed_v6: Vec<_> = self
+            .v6
+            .iter()
+            .filter(|((a, p), v)| {
+                v.expires_ns != 0
+                    && desired_v6
+                        .iter()
+                        .any(|(na, np)| ipv6_prefix_covers(*na, *np, *a, *p))
+            })
+            .map(|(k, _)| *k)
+            .collect();
+        for k in shadowed_v6 {
+            let _ = v6_map.remove(&LpmKey::new(k.1, k.0));
+            self.v6.remove(&k);
         }
 
         Ok(())
@@ -713,6 +843,7 @@ impl XdpShunState {
         expires_ns: u64,
         reason: u32,
     ) -> Result<()> {
+        let ip = canonicalize_ip(ip);
         if ip.is_loopback() {
             bail!("refusing to shun loopback address {ip} via XDP");
         }
@@ -723,24 +854,66 @@ impl XdpShunState {
         };
         match ip {
             IpAddr::V4(v4) => {
+                if expires_ns != 0 && self.is_covered_by_permanent_v4(v4.octets(), 32) {
+                    return Ok(());
+                }
                 let k = (v4.octets(), 32u32);
                 if !self.v4.contains_key(&k) && self.v4.len() >= WARDEN_XDP_SHUN_MAX {
                     bail!("xdp_shun_v4 map full ({WARDEN_XDP_SHUN_MAX})");
                 }
+                // WRD-16: Preserve maximum TTL across identical or covering timed shuns.
+                let mut merged = val;
+                if let Some(prev) = self.v4.get(&k) {
+                    merged.expires_ns = if prev.expires_ns == 0 || merged.expires_ns == 0 {
+                        0
+                    } else {
+                        prev.expires_ns.max(merged.expires_ns)
+                    };
+                }
+                for (&(pnet, ppref), pval) in &self.v4 {
+                    if ppref < 32 && ipv4_prefix_covers(pnet, ppref, v4.octets(), 32) {
+                        merged.expires_ns = if pval.expires_ns == 0 || merged.expires_ns == 0 {
+                            0
+                        } else {
+                            pval.expires_ns.max(merged.expires_ns)
+                        };
+                    }
+                }
                 v4_map
-                    .insert(&LpmKey::new(32, v4.octets()), val, 0)
+                    .insert(&LpmKey::new(32, v4.octets()), merged, 0)
                     .with_context(|| format!("upserting {v4} in xdp_shun_v4"))?;
-                self.v4.insert(k, val);
+                self.v4.insert(k, merged);
             }
             IpAddr::V6(v6) => {
+                if expires_ns != 0 && self.is_covered_by_permanent_v6(v6.octets(), 128) {
+                    return Ok(());
+                }
                 let k = (v6.octets(), 128u32);
                 if !self.v6.contains_key(&k) && self.v6.len() >= WARDEN_XDP_SHUN_MAX {
                     bail!("xdp_shun_v6 map full ({WARDEN_XDP_SHUN_MAX})");
                 }
+                // WRD-16: Preserve maximum TTL across identical or covering timed shuns.
+                let mut merged = val;
+                if let Some(prev) = self.v6.get(&k) {
+                    merged.expires_ns = if prev.expires_ns == 0 || merged.expires_ns == 0 {
+                        0
+                    } else {
+                        prev.expires_ns.max(merged.expires_ns)
+                    };
+                }
+                for (&(pnet, ppref), pval) in &self.v6 {
+                    if ppref < 128 && ipv6_prefix_covers(pnet, ppref, v6.octets(), 128) {
+                        merged.expires_ns = if pval.expires_ns == 0 || merged.expires_ns == 0 {
+                            0
+                        } else {
+                            pval.expires_ns.max(merged.expires_ns)
+                        };
+                    }
+                }
                 v6_map
-                    .insert(&LpmKey::new(128, v6.octets()), val, 0)
+                    .insert(&LpmKey::new(128, v6.octets()), merged, 0)
                     .with_context(|| format!("upserting {v6} in xdp_shun_v6"))?;
-                self.v6.insert(k, val);
+                self.v6.insert(k, merged);
             }
         }
         Ok(())
@@ -754,6 +927,7 @@ impl XdpShunState {
         expires_ns: u64,
         reason: u32,
     ) -> Result<()> {
+        let cidr = canonicalize_cidr(cidr);
         let val = XdpShunVal {
             expires_ns,
             reason,
@@ -761,51 +935,144 @@ impl XdpShunState {
         };
         match cidr {
             CidrNet::V4(net, pref) => {
-                if pref == 0 || net[0] == 127 {
-                    bail!("refusing to shun /0 or loopback IPv4 CIDR via XDP");
+                if pref == 0 || ipv4_prefix_covers(net, pref, [127, 0, 0, 1], 32) {
+                    bail!("refusing to shun /0 or loopback-covering IPv4 CIDR via XDP");
+                }
+                // FINDING-003 (C-04 parity): Never let a timed CIDR shadow a broader
+                // permanent static shun or downgrade/overwrite an identical permanent
+                // static shun with a TTL that purge_expired would later delete.
+                if expires_ns != 0 && self.is_covered_by_permanent_v4(net, pref) {
+                    return Ok(());
                 }
                 let k = (net, pref);
                 if !self.v4.contains_key(&k) && self.v4.len() >= WARDEN_XDP_SHUN_MAX {
                     bail!("xdp_shun_v4 map full ({WARDEN_XDP_SHUN_MAX})");
                 }
+                // WRD-16: Preserve maximum TTL across identical or covering timed CIDRs.
+                let mut merged = val;
+                if let Some(prev) = self.v4.get(&k) {
+                    merged.expires_ns = if prev.expires_ns == 0 || merged.expires_ns == 0 {
+                        0
+                    } else {
+                        prev.expires_ns.max(merged.expires_ns)
+                    };
+                }
+                for (&(pnet, ppref), pval) in &self.v4 {
+                    if ppref < pref && ipv4_prefix_covers(pnet, ppref, net, pref) {
+                        merged.expires_ns = if pval.expires_ns == 0 || merged.expires_ns == 0 {
+                            0
+                        } else {
+                            pval.expires_ns.max(merged.expires_ns)
+                        };
+                    }
+                }
                 v4_map
-                    .insert(&LpmKey::new(pref, net), val, 0)
+                    .insert(&LpmKey::new(pref, net), merged, 0)
                     .with_context(|| format!("upserting v4/{pref} in xdp_shun_v4"))?;
-                self.v4.insert(k, val);
+                self.v4.insert(k, merged);
+                // WARDEN-V6-08: Evict narrower covered timed entries whose expiry is
+                // <= the newly inserted broader CIDR so their earlier expiry cannot
+                // shadow the active broader shun until the next 10s purge tick.
+                let subsumed_v4: Vec<([u8; 4], u32)> = self
+                    .v4
+                    .iter()
+                    .filter(|(&(cnet, cpref), cval)| {
+                        cpref > pref
+                            && ipv4_prefix_covers(net, pref, cnet, cpref)
+                            && cval.expires_ns != 0
+                            && (merged.expires_ns == 0 || cval.expires_ns <= merged.expires_ns)
+                    })
+                    .map(|(&ck, _)| ck)
+                    .collect();
+                for (cnet, cpref) in subsumed_v4 {
+                    let _ = v4_map.remove(&LpmKey::new(cpref, cnet));
+                    self.v4.remove(&(cnet, cpref));
+                }
             }
             CidrNet::V6(net, pref) => {
-                if pref == 0 || (net == Ipv6Addr::LOCALHOST.octets()) {
-                    bail!("refusing to shun ::/0 or ::1 IPv6 CIDR via XDP");
+                if pref == 0 || ipv6_prefix_covers(net, pref, Ipv6Addr::LOCALHOST.octets(), 128) {
+                    bail!("refusing to shun ::/0 or loopback-covering IPv6 CIDR via XDP");
+                }
+                if expires_ns != 0 && self.is_covered_by_permanent_v6(net, pref) {
+                    return Ok(());
                 }
                 let k = (net, pref);
                 if !self.v6.contains_key(&k) && self.v6.len() >= WARDEN_XDP_SHUN_MAX {
                     bail!("xdp_shun_v6 map full ({WARDEN_XDP_SHUN_MAX})");
                 }
+                // WRD-16: Preserve maximum TTL across identical or covering timed IPv6 CIDRs.
+                let mut merged = val;
+                if let Some(prev) = self.v6.get(&k) {
+                    merged.expires_ns = if prev.expires_ns == 0 || merged.expires_ns == 0 {
+                        0
+                    } else {
+                        prev.expires_ns.max(merged.expires_ns)
+                    };
+                }
+                for (&(pnet, ppref), pval) in &self.v6 {
+                    if ppref < pref && ipv6_prefix_covers(pnet, ppref, net, pref) {
+                        merged.expires_ns = if pval.expires_ns == 0 || merged.expires_ns == 0 {
+                            0
+                        } else {
+                            pval.expires_ns.max(merged.expires_ns)
+                        };
+                    }
+                }
                 v6_map
-                    .insert(&LpmKey::new(pref, net), val, 0)
+                    .insert(&LpmKey::new(pref, net), merged, 0)
                     .with_context(|| format!("upserting v6/{pref} in xdp_shun_v6"))?;
-                self.v6.insert(k, val);
+                self.v6.insert(k, merged);
+                // WARDEN-V6-08: Evict narrower covered IPv6 timed entries subsumed by
+                // this broader CIDR so they cannot create a TTL-shadowing bypass window.
+                let subsumed_v6: Vec<([u8; 16], u32)> = self
+                    .v6
+                    .iter()
+                    .filter(|(&(cnet, cpref), cval)| {
+                        cpref > pref
+                            && ipv6_prefix_covers(net, pref, cnet, cpref)
+                            && cval.expires_ns != 0
+                            && (merged.expires_ns == 0 || cval.expires_ns <= merged.expires_ns)
+                    })
+                    .map(|(&ck, _)| ck)
+                    .collect();
+                for (cnet, cpref) in subsumed_v6 {
+                    let _ = v6_map.remove(&LpmKey::new(cpref, cnet));
+                    self.v6.remove(&(cnet, cpref));
+                }
             }
         }
         Ok(())
     }
 
+    /// Remove a dynamic single-IP shun entry. Never removes permanent static
+    /// `[xdp].shun_cidrs` entries (`expires_ns == 0` or `SHUN_REASON_CONFIG`).
     pub fn remove_ip(
         &mut self,
         v4_map: &mut LpmTrie<MapData, [u8; 4], XdpShunVal>,
         v6_map: &mut LpmTrie<MapData, [u8; 16], XdpShunVal>,
         ip: IpAddr,
     ) {
+        let ip = canonicalize_ip(ip);
         match ip {
             IpAddr::V4(v4) => {
                 let k = (v4.octets(), 32u32);
-                if self.v4.remove(&k).is_some() {
+                let removable = self
+                    .v4
+                    .get(&k)
+                    .is_some_and(|v| v.expires_ns != 0 && v.reason != SHUN_REASON_CONFIG);
+                if removable {
+                    self.v4.remove(&k);
                     let _ = v4_map.remove(&LpmKey::new(32, v4.octets()));
                 }
             }
             IpAddr::V6(v6) => {
                 let k = (v6.octets(), 128u32);
-                if self.v6.remove(&k).is_some() {
+                let removable = self
+                    .v6
+                    .get(&k)
+                    .is_some_and(|v| v.expires_ns != 0 && v.reason != SHUN_REASON_CONFIG);
+                if removable {
+                    self.v6.remove(&k);
                     let _ = v6_map.remove(&LpmKey::new(128, v6.octets()));
                 }
             }
@@ -1205,5 +1472,46 @@ mod tests {
                 cookie
             ));
         }
+    }
+
+    #[test]
+    fn sec_c04_permanent_cidr_blocks_timed_more_specific_shadowing() {
+        let mut state = XdpShunState::default();
+        state.v4.insert(
+            ([198, 51, 100, 0], 24),
+            XdpShunVal {
+                expires_ns: 0,
+                reason: SHUN_REASON_CONFIG,
+                flags: 0,
+            },
+        );
+        assert!(state.is_covered_by_permanent_v4([198, 51, 100, 42], 32));
+        assert!(!state.is_covered_by_permanent_v4([203, 0, 113, 42], 32));
+    }
+
+    #[test]
+    fn finding_003_and_p2_01_xdp_permanent_cidr_and_loopback_guards() {
+        let mut st = XdpShunState::default();
+        st.v4.insert(
+            ([198, 51, 100, 0], 24),
+            XdpShunVal {
+                expires_ns: 0,
+                reason: SHUN_REASON_CONFIG,
+                flags: 0,
+            },
+        );
+        // Identical permanent CIDR and narrower CIDR must both be detected as covered.
+        assert!(st.is_covered_by_permanent_v4([198, 51, 100, 0], 24));
+        assert!(st.is_covered_by_permanent_v4([198, 51, 100, 128], 25));
+        assert!(!st.is_covered_by_permanent_v4([203, 0, 113, 0], 24));
+
+        // Loopback-covering broad CIDRs (126.0.0.0/7 and ::/127) must be caught.
+        assert!(ipv4_prefix_covers([126, 0, 0, 0], 7, [127, 0, 0, 1], 32));
+        assert!(ipv6_prefix_covers(
+            [0u8; 16],
+            127,
+            Ipv6Addr::LOCALHOST.octets(),
+            128
+        ));
     }
 }
