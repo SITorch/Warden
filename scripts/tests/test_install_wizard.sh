@@ -27,8 +27,12 @@ printf 'NO\n' | "$WIZARD" --profile balanced --binary "$BIN" \
   >"$WORK/install.txt"
 [[ -x "$PREFIX/sbin/warden" ]] || { echo "FAIL: binary missing" >&2; exit 1; }
 [[ -f "$CONF_DIR/warden.toml" ]] || { echo "FAIL: config missing" >&2; exit 1; }
-[[ "$(stat -c '%a' "$CONF_DIR/warden.toml")" == 640 ]] || {
-  echo "FAIL: config mode is not 0640" >&2; exit 1;
+# W8-L29: a test-mode install never provisions the system account and keeps
+# the generated policy owner-only (0600). The root:warden 0640 hardening only
+# applies to a real root install outside --test-mode, which this unprivileged
+# regression cannot exercise.
+[[ "$(stat -c '%a' "$CONF_DIR/warden.toml")" == 600 ]] || {
+  echo "FAIL: test-mode config mode is not 0600" >&2; exit 1;
 }
 [[ -f "$UNIT_DIR/warden.service" ]] || { echo "FAIL: unit missing" >&2; exit 1; }
 
