@@ -1,0 +1,8 @@
+warden (0.1.0~rc.2-1) unstable; urgency=medium
+
+  * Release-candidate 2 candidate package built from the qualified portable
+    artifact f170751f6c6b1f6312c6b17b9a6128228b2daefd977963b7641d93cc0e85f79e.
+  * Installs the daemon, systemd units, sysusers entry, observe-mode policy
+    and documentation. Does not enable or start the service.
+
+ -- Warden Release Engineering <release@warden.invalid>  Sat, 12 Dec 2026 00:00:00 +0000

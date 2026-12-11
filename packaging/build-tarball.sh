@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# Build the portable tarball from the verified artifact.
+#
+#   ./packaging/build-tarball.sh [OUTPUT_DIR]
+#
+# Reproducible by construction: sorted member order, root:root ownership,
+# a fixed mtime from SOURCE_DATE_EPOCH (default: HEAD commit time) and
+# `gzip -n` so the archive carries no timestamp.
+set -euo pipefail
+. "$(dirname "$0")/lib.sh"
+
+OUT=${1:-$REPO_ROOT/dist}
+check_version
+BIN=$(resolve_binary)
+mkdir -p "$OUT"
+
+NAME="warden-${WARDEN_VERSION}-linux-x86_64"
+WORK=$(make_workdir)
+trap 'rm -rf "$WORK"' EXIT
+STAGE="$WORK/$NAME"
+
+install -d -m 0755 "$STAGE"/{systemd,config,docs/security}
+install -m 0755 "$BIN" "$STAGE/warden"
+install -m 0644 "$REPO_ROOT/systemd/warden.service" "$STAGE/systemd/warden.service"
+install -m 0644 "$REPO_ROOT/systemd/warden-deadman@.service" \
+    "$STAGE/systemd/warden-deadman@.service"
+install -m 0644 "$REPO_ROOT/systemd/warden.sysusers" "$STAGE/systemd/warden.sysusers"
+install -m 0644 "$REPO_ROOT/config/warden.toml" "$STAGE/config/warden.toml"
+install -m 0644 "$REPO_ROOT/README.md" "$STAGE/README.md"
+install -m 0644 "$REPO_ROOT/CHANGELOG.md" "$STAGE/CHANGELOG.md"
+install -m 0644 "$REPO_ROOT/LICENSE" "$STAGE/LICENSE"
+install -m 0644 "$REPO_ROOT/THIRD_PARTY_NOTICES.md" "$STAGE/THIRD_PARTY_NOTICES.md"
+install -m 0644 "$REPO_ROOT/docs/security/warden_coverage_matrix.md" \
+    "$STAGE/docs/security/warden_coverage_matrix.md"
+install -m 0644 "$REPO_ROOT/docs/security/warden_phase7_egress_enforcement.md" \
+    "$STAGE/docs/security/warden_phase7_egress_enforcement.md"
+install -m 0755 "$PKG_DIR/tarball/install.sh" "$STAGE/install.sh"
+
+# Normalise modes: `install -d` creates parents with 0777 & ~umask.
+find "$STAGE" -type d -exec chmod 0755 {} +
+find "$STAGE" -type f -exec chmod 0644 {} +
+chmod 0755 "$STAGE/warden" "$STAGE/install.sh"
+
+(
+    cd "$STAGE"
+    find . -type f ! -name SHA256SUMS -print0 \
+        | sort -z \
+        | xargs -0 sha256sum \
+        | sed 's|  \./|  |' >SHA256SUMS
+)
+
+EPOCH=${SOURCE_DATE_EPOCH:-$(git -C "$REPO_ROOT" log -1 --format=%ct 2>/dev/null || echo 0)}
+case "$EPOCH" in
+    ''|*[!0-9]*) die "SOURCE_DATE_EPOCH must be a Unix timestamp, got '$EPOCH'" ;;
+esac
+
+TARBALL="$OUT/$NAME.tar.gz"
+tar --sort=name --owner=0 --group=0 --numeric-owner \
+    --mtime="@$EPOCH" -C "$WORK" -cf - "$NAME" \
+    | gzip -9n >"$TARBALL"
+
+log "built $TARBALL"
+sha256sum "$TARBALL"

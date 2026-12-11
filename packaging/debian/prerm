@@ -1,0 +1,8 @@
+#!/bin/sh
+# Stop the daemon only on removal. An upgrade must not create a coverage gap.
+set -e
+
+if [ "$1" = "remove" ] && [ -d /run/systemd/system ]; then
+    systemctl stop warden.service >/dev/null 2>&1 || true
+fi
+exit 0

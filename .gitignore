@@ -53,6 +53,11 @@ warden.spool*
 *.raw
 *.img
 
+# Package build output (never commit built packages)
+/dist/
+*.deb
+*.rpm
+
 # Secret-scan / raw local evidence output (sanitized summaries live in docs/)
 /evidence/prq/*_raw.txt
 /evidence/prq/*scan*.txt
