@@ -8,7 +8,7 @@ not contain a raw host log, credential, hostname, account, PID, or private IP.
 
 > **Status boundary:** WARDEN `v0.1.0-rc.2` is experimental and not a
 > production-qualified EDR/XDR replacement. Historical FINAL-02 VM results refer
-> to an earlier BPF object. The current object (`1433eda3…`, 1,783,880 bytes) has
+> to an earlier BPF object. The current object (`1433eda3…`, 1,672,728 bytes) has
 > not been run through the harness. The 2026-12-09 five-kernel result was produced
 > with one portable artifact against the previous rc.1 object (`253dc6f1…`); see
 > `PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md`. Repeat the full armed matrix against

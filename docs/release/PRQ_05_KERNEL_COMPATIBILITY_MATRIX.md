@@ -1,37 +1,80 @@
 # WARDEN-PRQ-01 — Phase 5 Kernel / Distribution Compatibility Matrix
 
-status=`NOT_QUALIFIED — current Release Candidate 2 candidate has no qualification run`
+status=`PARTIAL — RC.2 portable artifact passed 5 of 7 rows; Rocky Linux 10 BLOCKED (host CPU); Ubuntu 26.04 host row pending`
 
-The current working-tree eBPF object (`0.1.0-rc.2` / `warden_v9.1`) is 1,783,880
-bytes, eBPF object SHA-256
-`1433eda336014abd9d3e63275a280d999a29f2a7a2d6e0d242f149e87648ba89`, FNV-1a
-`42b8253480540a0c`. It was rebuilt after the RC2 pre-freeze fixes and has **no**
-multi-kernel run: nothing on this page qualifies it. The hashes below must not be
-re-stamped and presented as qualification.
-
-The `v0.1.0-rc.1` pre-release published on 2026-12-09 was qualified on the
-**previous** object `253dc6f1…`; that matrix is preserved in §2 for lineage.
-Because the object changed, run the full matrix (including Rocky Linux 10 and
-Ubuntu 24.04) against the current object before freezing RC2.
-
-## 1. Current Release Candidate 2 candidate artifact (unqualified)
-
-No qualification run exists for the current object
-`1433eda336014abd9d3e63275a280d999a29f2a7a2d6e0d242f149e87648ba89`. The artifact
-identity below is a **candidate build** produced from the current tree on
-2026-12-11. It is neither published nor qualified, and no row on this page was
-executed against it.
+The `0.1.0-rc.2` portable artifact is 8,304,912 bytes, SHA-256
+`f170751f6c6b1f6312c6b17b9a6128228b2daefd977963b7641d93cc0e85f79e`,
+`--version` = `warden 0.1.0-rc.2 — eBPF object 1672728 bytes (fnv-1a
+e11c42ed061bc706)`. It was built in Ubuntu 22.04.5 (glibc 2.35) with
+`rustc 1.95.0` and requires no symbol newer than `GLIBC_2.34` /
+`OPENSSL_3.0.0`, so the same bytes run on every row below. The embedded eBPF
+object is 1,672,728 bytes; eBPF object SHA-256
+`1343ce72e4daee3cb9f9591ef324a23a44fa938309ec5bb47e1939a7fc57623e`,
+FNV-1a `e11c42ed061bc706`.
 
 ```
-artifact  e822247460f68e0222f1bf979bfc87c010f138b5572bc4295a51fc44d0122282
+artifact  f170751f6c6b1f6312c6b17b9a6128228b2daefd977963b7641d93cc0e85f79e
 version   warden 0.1.0-rc.2
 ```
 
-That build is 8,420,696 bytes. It was produced on the Ubuntu 26.04 host, so it
-requires `GLIBC_2.39` / `OPENSSL_3.0.0` and is **not** the portable qualification
-artifact. Before RC2 is frozen, rebuild one portable binary in Ubuntu 22.04,
-record its identity here, and run the full matrix against that exact artifact.
-Until then this document makes no kernel-compatibility claim for RC2.
+The test binaries exported from the same build are also max `GLIBC_2.34`:
+`preopened_fd_guard` `4ea8d9573ab142a137c031dfa6a14306b2aa421c6b7dcc7ed1853640cc65d511`,
+`xdp_cgroup_privileged` `3172b99804a9d6f9510a9649ea36faed3ea690c31e4e1ebb590e403f238271df`,
+`rc2_network_and_lsm_matrix` `f8bd0e14d927cc2a0a11d4bedab33fb796158f588a7fb4020945b31e4d53bb22`.
+Every row below ran the identical artifact SHA-256, re-checked by the harness
+before the first classification.
+
+The `v0.1.0-rc.1` pre-release published on 2026-12-09 was qualified on the
+**previous** object `253dc6f1…`; that matrix is preserved in §2 for lineage.
+
+## 1. Release Candidate 2 portable artifact (partial qualification)
+
+Portable artifact `f170751f…`; embedded eBPF object
+`1343ce72e4daee3cb9f9591ef324a23a44fa938309ec5bb47e1939a7fc57623e`
+(1,672,728 bytes, FNV-1a `e11c42ed061bc706`).
+
+| Kernel / distribution | PASS | FAIL | SKIP | Notes |
+|---|---|---|---|---|
+| Debian 12, `6.1.0-57-amd64` | 17 | 0 | 0 | full harness, incl. `io_uring`, LSM guard, XDP DRV + cgroup_skb |
+| Debian 13, `6.12.118+deb13-amd64` | 17 | 0 | 0 | full harness |
+| Rocky Linux 9.9, `5.14.0-741.29.1.el9_9.x86_64` | 15 | 0 | 2 | `env.io_uring` + `sensor.io_uring` **SKIP**: kernel sets `io_uring_disabled=2`; a SKIP is never reported as PASS |
+| Ubuntu 22.04.5, `5.15.0-208-generic` | 17 | 0 | 0 | full harness; the build host, artifact executed as built |
+| Ubuntu 24.04.5, `6.8.0-155-generic` | 17 | 0 | 0 | full harness after enabling `bpf` in the guest LSM list (see below) |
+| Rocky Linux 10 (cached 2026-12-09 image) | — | — | — | **BLOCKED** before boot: UEFI `X64 Exception Type - 06 (#UD)` on the lab host CPU; no check ran and no row is claimed |
+| Ubuntu 26.04, `7.0.0-15-generic` (host) | — | — | — | **PENDING**: operator-run host row (`warden-rc2-evidence/run-host-rc2.sh`); must not be counted until its raw `RESULT.txt` exists |
+
+Totals for the five executed rows: **85 checks, 83 PASS, 0 FAIL, 2 SKIP**.
+Every executed row is recorded in `warden-rc2-evidence/<row>/RESULT.txt` with
+`check.log`, `doctor.log`, `observe.log`, `enforce.log`, `kill.log`,
+`preopened.out`, `xdp.out`, `rc2_net.out`, `io_uring.out`, plus the run log.
+
+Two honesty notes:
+
+- **Ubuntu 24.04 LSM enablement.** The stock image has `CONFIG_BPF_LSM=y` but
+  `CONFIG_LSM="landlock,lockdown,yama,integrity,apparmor"`, so `bpf` is absent
+  from `/sys/kernel/security/lsm`. The first run therefore recorded
+  `guard.deny` FAIL and `privileged.preopened_fd` SKIP; those results are kept
+  as history, not overwritten. The guest was rebooted with
+  `lsm=lockdown,capability,landlock,yama,apparmor,bpf`; the row above is the
+  second run, where `bpf` is active. This is guest configuration, not a Warden
+  code change.
+- **Exec-probe determinism.** A single sub-millisecond `bash -c 'exit 0'` can
+  exit before userspace reads `/proc/<pid>/cgroup`, so the first Debian 13
+  attempt recorded `sensor.exec` FAIL while the in-kernel ringbuf counter showed
+  the event was submitted. The harness now performs three shell execs (two
+  exited, one `sleep 0.2`) and records
+  `exec_probe_findings=N of 3`; every final row recorded 3 of 3. The original
+  failure is not counted as a pass.
+
+`privileged.udp6_liveness` is a liveness check only: an IPv6 `::1` datagram
+round-trip proves the guest network stack works, **not** that Warden's hooks
+fired. It is not kernel qualification.
+
+Rocky Linux 10 never reached userspace. The cached image's UEFI bootloader
+raises `#UD` on the lab host's Intel Pentium G2020, which lacks AVX2; a second
+cached image and `virtio-blk` / `boot.priority` changes behaved the same. This
+is a hardware/image limitation outside Warden and is recorded `BLOCKED`, not
+`PASS` and not `SKIP`.
 
 ## 2. Published rc.1 artifact matrix (2026-12-09, superseded object)
 
@@ -119,16 +162,19 @@ matrix supersedes them for the published rc.1 artifact.
 
 | Blocker | Status |
 |---|---|
-| Additional kernel/distribution coverage beyond the five rows | `OPEN` — add rows with the same artifact |
+| Rocky Linux 10 row | `BLOCKED` — image bootloader `#UD` on the lab host CPU (no AVX2); needs different hardware or an image built for this CPU |
+| Ubuntu 26.04 host row | `PENDING` — operator-run with sudo; not counted until raw evidence exists |
+| Additional kernel/distribution coverage beyond the seven rows | `OPEN` — add rows with the same artifact |
 | Soak / long-duration run (hours, memory + fd + map growth) | `NOT_RUN` |
 | Production certification | `BLOCKED` pending soak + operational sign-off |
 
 ## 6. Decision
 
-The published `v0.1.0-rc.1` artifact `d2dde3fd…` is `QUALIFIED` for the five
-kernels in §2, on the previous object `253dc6f1…`. That evidence does **not**
-qualify the current working-tree object `1433eda3…`, which has no run at all and
-must be treated as `NOT_QUALIFIED` until the matrix is re-executed against it.
-Neither claim is a production-stability claim: the soak run required for that has
-not been executed. See `WARDEN_PRODUCTION_QUALIFICATION.md` for the production
-gate.
+The `0.1.0-rc.2` portable artifact `f170751f…` is **qualified on five of the
+seven planned rows** (Debian 12, Debian 13, Rocky Linux 9.9, Ubuntu 22.04,
+Ubuntu 24.04) with 83 PASS / 0 FAIL / 2 SKIP. The Rocky Linux 10 row is
+`BLOCKED` by the lab hardware and the Ubuntu 26.04 host row is still `PENDING`;
+neither is counted. The result is **not** a production qualification: the
+harness is not a soak, the remaining two rows are open, and operational
+sign-off has not happened. See `WARDEN_PRODUCTION_QUALIFICATION.md` for the
+production gate.

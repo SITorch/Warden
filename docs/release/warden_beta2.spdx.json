@@ -26,7 +26,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "e822247460f68e0222f1bf979bfc87c010f138b5572bc4295a51fc44d0122282"
+          "checksumValue": "f170751f6c6b1f6312c6b17b9a6128228b2daefd977963b7641d93cc0e85f79e"
         }
       ]
     },
@@ -1770,7 +1770,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "1433eda336014abd9d3e63275a280d999a29f2a7a2d6e0d242f149e87648ba89"
+          "checksumValue": "1343ce72e4daee3cb9f9591ef324a23a44fa938309ec5bb47e1939a7fc57623e"
         }
       ],
       "comment": "Prebuilt 48-program CO-RE eBPF object rebuilt with -fdebug-prefix-map for public release (builder paths removed). Source provenance in bpf/.built-from."

@@ -2637,14 +2637,14 @@ static __always_inline void wire_tap_inspect_skb(struct __sk_buff *skb,
 		return;
 	}
 
-	/* V9-H02: Zero 1088B ringbuf reservation in <=256B chunks so clang BPF
-	 * lowers all stores inline without emitting an unsupported `memset` call. */
+	/* Clear the fixed 64-byte header. The payload is fully written by the
+	 * bounded copy below, and userspace reads only `payload_len` bytes
+	 * (`WireMetaRecord::decode` slices 64..64+payload_len); ringbuf data pages
+	 * are allocated with __GFP_ZERO, so the tail of the reservation cannot
+	 * disclose kernel memory. Do not unroll a full 1088-byte clear here: every
+	 * additional store is multiplied by the egress program's verifier state
+	 * count and pushes Linux 5.15 past its 1M processed-instruction budget. */
 	__builtin_memset(m, 0, 64);
-	#pragma unroll
-	for (__u32 z = 0; z < WARDEN_WIRE_MAX_PAYLOAD; z += 64u) {
-		__builtin_memset(&m->payload[z], 0, 64u);
-		asm volatile("" ::: "memory");
-	}
 	m->socket_cookie = cookie;
 	m->cgroup_id = sctx ? sctx->cgroup_id : bpf_skb_cgroup_id(skb);
 	m->ts_ns = bpf_ktime_get_ns();
@@ -2657,96 +2657,44 @@ static __always_inline void wire_tap_inspect_skb(struct __sk_buff *skb,
 	m->dport = dport_be;
 	__builtin_memcpy(m->peer_addr, peer_addr, 16);
 
-	__u32 copy_len = avail > WARDEN_WIRE_MAX_PAYLOAD ? WARDEN_WIRE_MAX_PAYLOAD : avail;
-	if (copy_len < 1 || copy_len > WARDEN_WIRE_MAX_PAYLOAD) {
-		bpf_ringbuf_discard(m, 0);
-		return;
-	}
+	/* Clamp in place (not into a `min()` temporary) behind an optimization
+	 * barrier: clang otherwise folds this test into the unrelated
+	 * `avail > MAX` truncation test and hands the *unclamped* spilled `avail`
+	 * slot to the helper as ARG_CONST_SIZE, which the 5.15 verifier sees as
+	 * umax=U32_MAX and rejects ("invalid access to memory, mem_size=1088
+	 * off=64 size=0"). The barriered value is the one the verifier refines. */
+	__u32 copy_len = avail;
+	asm volatile("" : "+r"(copy_len));
+	if (copy_len > WARDEN_WIRE_MAX_PAYLOAD)
+		copy_len = WARDEN_WIRE_MAX_PAYLOAD;
+	/* Force the verifier-visible range to 1..MAX with exact ALU operations.
+	 * A `copy_len < 1` test is compiled to `JNE 0`, which refines only the
+	 * tnum, so umin_value stays 0 and 5.15 rejects ARG_CONST_SIZE with
+	 * "invalid access to memory, mem_size=1088 off=64 size=0". `&= MAX-1`
+	 * (1024 is a power of two) and `+ 1` are modelled exactly: umin=1,
+	 * umax=1024. A zero `copy_len` (avail == 0) becomes 1024; the helper
+	 * load then fails and the record is discarded exactly as before. */
+	copy_len = ((copy_len - 1u) & (WARDEN_WIRE_MAX_PAYLOAD - 1u)) + 1u;
+	asm volatile("" : "+r"(copy_len));
 	/* V9-H02: Record true L7 wire length and truncation bit so userspace can
 	 * detect and emit telemetry if an oversized DNS/TLS payload was truncated. */
 	m->wire_len = avail > 0xFFFFu ? 0xFFFFu : (__u16)avail;
 	if (avail > WARDEN_WIRE_MAX_PAYLOAD)
 		m->flags |= WARDEN_WIRE_FLAG_TRUNCATED;
-	/* Verifier-portable copy across Linux 5.14, 5.15, 6.1 and 6.12+.
-	 *
-	 * Older verifiers (5.15/6.1) reject a runtime-variable length passed to
-	 * `bpf_skb_load_bytes(..., ringbuf_ptr, len)` AND reject a variable-offset
-	 * store into the ringbuf reservation (`m->payload[pos]`): a spilled `pos`
-	 * loses its range refinement, yielding "invalid access to memory
-	 * mem_size=448 off=544 size=1". Every call below therefore uses a
-	 * compile-time constant destination offset and a constant copy length. */
-	if (copy_len < 32u) {
-		/* Sub-chunk payloads (e.g. a short DNS query): copy byte-by-byte at
-		 * constant offsets so the exact length is preserved. */
-		#pragma unroll
-		for (__u32 k = 0; k < 32u; k++) {
-			if (k < copy_len) {
-				if (bpf_skb_load_bytes(skb, l7_off + k, &m->payload[k], 1u) < 0) {
-					bpf_ringbuf_discard(m, 0);
-					wire_count(WARDEN_WIRE_STAT_DROP);
-					return;
-				}
-			}
-		}
-		m->payload_len = (__u16)copy_len;
-	} else {
-		/* WRD-18: Capture 32-byte chunks PLUS the exact trailing 1..31 bytes via
-		 * constant-size power-of-two loads (16/8/4/2/1) so DNS A/AAAA answers at
-		 * the tail of packets are never truncated while staying verifier-clean. */
-		__u32 full = copy_len & ~31u;
-		#pragma unroll
-		for (__u32 i = 0; i < WARDEN_WIRE_MAX_PAYLOAD / 32u; i++) {
-			if (i * 32u < full) {
-				if (bpf_skb_load_bytes(skb, l7_off + i * 32u, &m->payload[i * 32u], 32u) < 0) {
-					bpf_ringbuf_discard(m, 0);
-					wire_count(WARDEN_WIRE_STAT_DROP);
-					return;
-				}
-			}
-		}
-		__u32 off = full;
-		if (copy_len - off >= 16u && off <= WARDEN_WIRE_MAX_PAYLOAD - 16u) {
-			if (bpf_skb_load_bytes(skb, l7_off + off, &m->payload[off], 16u) < 0) {
-				bpf_ringbuf_discard(m, 0);
-				wire_count(WARDEN_WIRE_STAT_DROP);
-				return;
-			}
-			off += 16u;
-		}
-		if (copy_len - off >= 8u && off <= WARDEN_WIRE_MAX_PAYLOAD - 8u) {
-			if (bpf_skb_load_bytes(skb, l7_off + off, &m->payload[off], 8u) < 0) {
-				bpf_ringbuf_discard(m, 0);
-				wire_count(WARDEN_WIRE_STAT_DROP);
-				return;
-			}
-			off += 8u;
-		}
-		if (copy_len - off >= 4u && off <= WARDEN_WIRE_MAX_PAYLOAD - 4u) {
-			if (bpf_skb_load_bytes(skb, l7_off + off, &m->payload[off], 4u) < 0) {
-				bpf_ringbuf_discard(m, 0);
-				wire_count(WARDEN_WIRE_STAT_DROP);
-				return;
-			}
-			off += 4u;
-		}
-		if (copy_len - off >= 2u && off <= WARDEN_WIRE_MAX_PAYLOAD - 2u) {
-			if (bpf_skb_load_bytes(skb, l7_off + off, &m->payload[off], 2u) < 0) {
-				bpf_ringbuf_discard(m, 0);
-				wire_count(WARDEN_WIRE_STAT_DROP);
-				return;
-			}
-			off += 2u;
-		}
-		if (copy_len - off >= 1u && off <= WARDEN_WIRE_MAX_PAYLOAD - 1u) {
-			if (bpf_skb_load_bytes(skb, l7_off + off, &m->payload[off], 1u) < 0) {
-				bpf_ringbuf_discard(m, 0);
-				wire_count(WARDEN_WIRE_STAT_DROP);
-				return;
-			}
-			off += 1u;
-		}
-		m->payload_len = (__u16)off;
+	/* One bounded copy: the destination is the constant `&m->payload[0]` and
+	 * `copy_len` is clamped to 1..1024 above, so the 5.15/6.1 verifier sees a
+	 * constant pointer plus a bounded size (not a variable-offset pointer).
+	 * Earlier chunked copies made the egress program's verifier state explode
+	 * past the 1M processed-instruction budget on 5.15. The empty asm is a
+	 * compiler barrier: it pins the clamped value in a register so clang cannot
+	 * substitute the original unclamped `avail` at the call site. */
+	asm volatile("" : "+r"(copy_len));
+	if (bpf_skb_load_bytes(skb, l7_off, &m->payload[0], copy_len) < 0) {
+		bpf_ringbuf_discard(m, 0);
+		wire_count(WARDEN_WIRE_STAT_DROP);
+		return;
 	}
+	m->payload_len = (__u16)copy_len;
 
 	wire_count(WARDEN_WIRE_STAT_SUBMIT);
 	bpf_ringbuf_submit(m, 0);
@@ -3984,9 +3932,11 @@ int warden_xdp_shield(struct xdp_md *ctx)
 			struct tcphdr *tcph = (void *)(iph + 1);
 			if ((void *)(tcph + 1) > data_end)
 				return xdp_verdict_drop(WARDEN_XDP_STAT_DROP_MALFORMED, mode);
-			/* H-08: Validate TCP data offset and pass actual header length
-			 * (`doff * 4`) to kernel syncookie helpers so TCP options (MSS/WScale/TS)
-			 * are honored and malformed doff < 5 packets are dropped. */
+			/* H-08: Validate TCP data offset and pass the actual header length
+			 * (`doff * 4`) to `bpf_tcp_gen_syncookie` so TCP options (MSS) are
+			 * honored, and malformed doff < 5 packets are dropped. The cookie
+			 * *check* helper does not parse options, so it is passed the fixed
+			 * 20-byte header length (see the verifier bound below). */
 			__u32 th_len = ((__u32)tcph->doff) * 4u;
 			if (th_len < sizeof(*tcph) || th_len > 60u ||
 			    (void *)tcph + th_len > data_end)
@@ -4015,9 +3965,37 @@ int warden_xdp_shield(struct xdp_md *ctx)
 						if (mode != WARDEN_XDP_ARMED) {
 							bpf_sk_release(sk);
 						} else {
-						__s64 cookie_mss = bpf_tcp_gen_syncookie(
-							sk, iph, sizeof(*iph), tcph, th_len);
-						bpf_sk_release(sk);
+							/* H-08 (verifier): a variable th_len is accepted only when
+							 * the packet range proved past tcph covers its maximum (60).
+							 * Grow the frame to that bound, re-fetch the packet pointers,
+							 * and re-prove 20 bytes for iph and 60 bytes for tcph. The
+							 * SYN-ACK rewrite below truncates the frame again. */
+							long need = (long)l3_off + (long)sizeof(*iph) + 60L -
+								((long)data_end - (long)data);
+							if (need > 0 && bpf_xdp_adjust_tail(ctx, (int)need) < 0) {
+								bpf_sk_release(sk);
+								xdp_stat_inc(WARDEN_XDP_STAT_PASS_NORMAL);
+								return XDP_PASS;
+							}
+							data = (void *)(long)ctx->data;
+							data_end = (void *)(long)ctx->data_end;
+							struct iphdr *iph2 = (void *)(data + l3_off);
+							struct tcphdr *tcph2 = (void *)(iph2 + 1);
+							if ((void *)(iph2 + 1) > data_end ||
+							    (void *)tcph2 + 60 > data_end) {
+								bpf_sk_release(sk);
+								return xdp_verdict_drop(WARDEN_XDP_STAT_DROP_MALFORMED, mode);
+							}
+							/* Recompute the bounded length after adjust_tail so the
+							 * verifier holds it in a register at the helper call. */
+							__u32 th_len2 = ((__u32)tcph2->doff) * 4u;
+							if (th_len2 < sizeof(*tcph2) || th_len2 > 60u) {
+								bpf_sk_release(sk);
+								return xdp_verdict_drop(WARDEN_XDP_STAT_DROP_MALFORMED, mode);
+							}
+							__s64 cookie_mss = bpf_tcp_gen_syncookie(
+								sk, iph2, sizeof(*iph2), tcph2, th_len2);
+							bpf_sk_release(sk);
 						if (cookie_mss >= 0) {
 							__u32 cookie = (__u32)cookie_mss;
 							/* WRD-20: Preserve upper 32-bit MSS returned by bpf_tcp_gen_syncookie. */
@@ -4090,7 +4068,7 @@ int warden_xdp_shield(struct xdp_md *ctx)
 						}
 					} else if (tcph->ack && !tcph->syn && !tcph->rst && !tcph->fin) {
 						long c_res = bpf_tcp_check_syncookie(
-							sk, iph, sizeof(*iph), tcph, th_len);
+							sk, iph, sizeof(*iph), tcph, sizeof(*tcph));
 						bpf_sk_release(sk);
 						if (c_res == 0) {
 							xdp_stat_inc(WARDEN_XDP_STAT_SYN_COOKIE_OK);
@@ -4258,8 +4236,33 @@ int warden_xdp_shield(struct xdp_md *ctx)
 							if (mode != WARDEN_XDP_ARMED) {
 								bpf_sk_release(sk);
 							} else {
+								/* H-08 (verifier): see the IPv4 branch: grow the frame so
+								 * the proved range past tcph covers a variable th_len. */
+								long need = (long)l4_off + 60L -
+									((long)data_end - (long)data);
+								if (need > 0 && bpf_xdp_adjust_tail(ctx, (int)need) < 0) {
+									bpf_sk_release(sk);
+									xdp_stat_inc(WARDEN_XDP_STAT_PASS_NORMAL);
+									return XDP_PASS;
+								}
+								data = (void *)(long)ctx->data;
+								data_end = (void *)(long)ctx->data_end;
+								struct ipv6hdr *ip6h2 = (void *)(data + l3_off);
+								struct tcphdr *tcph2 = (void *)(data + l4_off);
+								if ((void *)(ip6h2 + 1) > data_end ||
+								    (void *)tcph2 + 60 > data_end) {
+									bpf_sk_release(sk);
+									return xdp_verdict_drop(WARDEN_XDP_STAT_DROP_MALFORMED, mode);
+								}
+								/* Recompute the bounded length after adjust_tail so the
+								 * verifier holds it in a register at the helper call. */
+								__u32 th_len2 = ((__u32)tcph2->doff) * 4u;
+								if (th_len2 < sizeof(*tcph2) || th_len2 > 60u) {
+									bpf_sk_release(sk);
+									return xdp_verdict_drop(WARDEN_XDP_STAT_DROP_MALFORMED, mode);
+								}
 								__s64 cookie_mss = bpf_tcp_gen_syncookie(
-									sk, ip6h, sizeof(*ip6h), tcph, th_len);
+									sk, ip6h2, sizeof(*ip6h2), tcph2, th_len2);
 								bpf_sk_release(sk);
 								if (cookie_mss >= 0) {
 									__u32 cookie = (__u32)cookie_mss;
@@ -4329,7 +4332,7 @@ int warden_xdp_shield(struct xdp_md *ctx)
 							}
 						} else if (tcph->ack && !tcph->syn && !tcph->rst && !tcph->fin) {
 							long c_res = bpf_tcp_check_syncookie(
-								sk, ip6h, sizeof(*ip6h), tcph, th_len);
+								sk, ip6h, sizeof(*ip6h), tcph, sizeof(*tcph));
 							bpf_sk_release(sk);
 							if (c_res == 0) {
 								xdp_stat_inc(WARDEN_XDP_STAT_SYN_COOKIE_OK);

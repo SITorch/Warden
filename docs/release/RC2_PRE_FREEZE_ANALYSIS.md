@@ -49,3 +49,36 @@ This document records the concrete code fixes, verification tests, and architect
 - **What this is not**: the 7-hook "matrix" is a static ELF parse of the shipped object plus a synthetic userspace decode; it is not a live LSM-enforcement run. The only `#[ignore]` test sends a UDP datagram over `::1` and **does not attach any BPF program**, so on its own it proves the host's IPv6 stack, not Warden's hooks. It is a liveness smoke, not kernel qualification.
 - **Re-qualification note**: Because `bpf/warden.bpf.o` changed, run the full multi-kernel VM qualification matrix (including Rocky Linux 10 and Ubuntu 24.04) against the new object hash before freezing RC2. The current object `1f6fc868…` has zero runs; `PRQ_05` is intentionally `NOT_QUALIFIED` until that run happens.
 - **Verification hygiene**: edited sources carried `mtime=1980-01-01`, so `cargo` reused stale test binaries and `cargo test` silently listed **zero** `rc2_` tests. Touch the sources (or `cargo clean`) and confirm `cargo test -- --list | grep rc2_` is non-empty before trusting a green run.
+
+## Addendum — 2026-12-12: RC.2 portable artifact and kernel matrix
+
+This addendum supersedes the "zero runs" status in §5 for the **current**
+object; the earlier text is left as written because it records the state at the
+time of the pre-freeze analysis.
+
+- **Final eBPF object**: `bpf/warden.bpf.o` is now 1,672,728 bytes, SHA-256
+  `1343ce72e4daee3cb9f9591ef324a23a44fa938309ec5bb47e1939a7fc57623e`,
+  FNV-1a `e11c42ed061bc706`. It fixes two 5.15 verifier issues in the wire
+  payload path: a barriered in-place clamp, the
+  `copy_len = ((copy_len - 1u) & 1023u) + 1u` bound, and zeroing only the
+  64-byte header (full 1,088-byte clearing exceeded the 1M-instruction verifier
+  budget; ringbuf data pages are `__GFP_ZERO` and userspace reads only
+  `payload_len`, so there is no kernel-memory disclosure).
+- **Portable artifact**: 8,304,912 bytes, SHA-256
+  `f170751f6c6b1f6312c6b17b9a6128228b2daefd977963b7641d93cc0e85f79e`,
+  built in Ubuntu 22.04.5 (glibc 2.35) with `rustc 1.95.0`, maximum required
+  symbol `GLIBC_2.34`. The Ubuntu 26.04 host build (`GLIBC_2.39`) is retained
+  only as build evidence and is not the qualification artifact.
+- **Matrix**: 5 of 7 planned rows executed against the exact portable bytes —
+  Debian 12 (17 PASS), Debian 13 (17 PASS), Rocky Linux 9.9 (15 PASS / 2 SKIP,
+  `io_uring` disabled), Ubuntu 22.04 (17 PASS), Ubuntu 24.04 (17 PASS).
+  Totals 83 PASS / 0 FAIL / 2 SKIP. Rocky Linux 10 is **BLOCKED** before boot
+  by a UEFI `#UD` on the lab host CPU (Intel Pentium G2020, no AVX2); the
+  Ubuntu 26.04 host row is operator-run and pending. Neither is counted.
+- **Harness correction**: the first Debian 13 `sensor.exec` result was a
+  single-shot attribution race; the final harness performs three shell execs
+  and records `exec_probe_findings=N of 3`. The original FAIL is kept in the
+  history and is not re-labeled a pass.
+- **Honest boundary**: `PRQ_05` remains `PARTIAL`, not `QUALIFIED`, until the
+  host row exists and the blocked row is either run elsewhere or explicitly
+  accepted. Production remains `NOT QUALIFIED`; no soak has been run.

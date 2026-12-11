@@ -6,7 +6,9 @@ subsequent source and CI changes do not promote an untested kernel, enforcement
 path, or integration to `PASS`. Only explicitly evidenced cases may be claimed.
 Historical Alpha/PRQ records remain historical and do not override this Release Candidate 2 status.
 
-Release Candidate 1 shipped with BPF object `253dc6f1…` (1,534,688 bytes, FNV-1a `2ee7d3726011fb4f`; from `bpf/.built-from`). The current working-tree object (`0.1.0-rc.2`) is 1,783,880 bytes, SHA-256 `1433eda336014abd9d3e63275a280d999a29f2a7a2d6e0d242f149e87648ba89`, FNV-1a `42b8253480540a0c`; it has not been requalified. The 2026-12-09 five-kernel run (`d2dde3fd…`, Debian 12 `6.1.0-57`, Rocky Linux 9.9 `5.14.0-741` with two `io_uring` SKIPs, Ubuntu 22.04 `5.15.0-208`, Debian 13 `6.12.118`, Ubuntu 26.04 `7.0.0-15-generic`) was produced against the previous RC.1 object. Every current-object row below is therefore `NOT_RUN`; the rc.1 evidence is release-candidate harness evidence only, not a full armed matrix or a soak, and does not qualify RC.2.
+Release Candidate 1 shipped with BPF object `253dc6f1…` (1,534,688 bytes, FNV-1a `2ee7d3726011fb4f`; from `bpf/.built-from`). The current working-tree object (`0.1.0-rc.2`) is 1,672,728 bytes, SHA-256 `1343ce72e4daee3cb9f9591ef324a23a44fa938309ec5bb47e1939a7fc57623e`, FNV-1a `e11c42ed061bc706`.
+
+That object was executed on five of the seven planned rows (Debian 12, Debian 13, Rocky Linux 9.9, Ubuntu 22.04, Ubuntu 24.04; `PRQ_05` §1). Rocky Linux 10 is blocked by the lab host CPU and the Ubuntu 26.04 host row is pending, so the current object is not requalified. Production remains **NOT QUALIFIED** and no soak has been run. Every row not listed in `PRQ_05` §1 stays `NOT_RUN`; the earlier rc.1 five-kernel evidence belongs to the previous object and does not qualify this one.
 
 ## 1. Mandatory capability limits
 

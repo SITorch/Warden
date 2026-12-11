@@ -21,7 +21,7 @@ under a version that already names different bytes.
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `0.1.0-beta.2` | 2026-12-07 | `1e19c81b717cff505abdf4766f2096f3153482879603dcc3002ececd5f14e144` | `253dc6f1e2e0bc7e96454a0ca299352737d3566e2a6117a68a666aff2b06f8a5` | five kernels | qualification-only; NOT FOR PUBLICATION under beta.2 |
 | `0.1.0-rc.1` | 2026-12-09 | `d2dde3fd418b4f4fe220f2904215034b8151ce496f9056575c4893caa1c83865` | `253dc6f1e2e0bc7e96454a0ca299352737d3566e2a6117a68a666aff2b06f8a5` | five kernels (78 PASS / 0 FAIL / 2 SKIP) | release-candidate build; published as pre-release under `v0.1.0-rc.1` |
-| `0.1.0-rc.2` | 2026-12-11 | `e822247460f68e0222f1bf979bfc87c010f138b5572bc4295a51fc44d0122282` | `1433eda336014abd9d3e63275a280d999a29f2a7a2d6e0d242f149e87648ba89` | no run (`NOT_RUN`); 5-kernel requalification pending | candidate host build (`v9.1` security hardening), 8,420,696 B on Ubuntu 26.04; NOT FOR PUBLICATION, NOT YET PUBLISHED |
+| `0.1.0-rc.2` | 2026-12-11 | `f170751f6c6b1f6312c6b17b9a6128228b2daefd977963b7641d93cc0e85f79e` | `1343ce72e4daee3cb9f9591ef324a23a44fa938309ec5bb47e1939a7fc57623e` | 5 of 7 rows run (83 PASS / 0 FAIL / 2 SKIP); Rocky 10 BLOCKED, Ubuntu 26.04 host row pending | portable build (`v9.1` security hardening), 8,304,912 B on Ubuntu 22.04.5, max `GLIBC_2.34`; NOT FOR PUBLICATION, NOT YET PUBLISHED |
 
 ## Rules
 

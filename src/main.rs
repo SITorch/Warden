@@ -970,7 +970,7 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
     }
     log::info!("eBPF sensors attached (exec, task_kill, ptrace, connect, connect_result, accept_flow, commit_creds, module_load, inode_rename, inode_unlink, inode_create, socket_listen, bpf, sb_mount)");
     if loaded.lsm_attached {
-        log::info!("BPF-LSM enforcing programs attached (file_open, file_permission, mmap_file, inode_unlink, inode_rename, inode_setattr)");
+        log::info!("BPF-LSM enforcing programs attached (file_open, file_permission, mmap_file, file_mprotect, inode_unlink, inode_rename, inode_setattr)");
     } else {
         log::warn!(
             "BPF-LSM enforcing programs NOT attached — running detection-only. \

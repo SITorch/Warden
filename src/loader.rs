@@ -444,8 +444,8 @@ pub const LSM_PROGRAMS: &[(&str, &str)] = &[
 /// W8-L01: Optional additive LSM hooks attached whenever present in the BPF object.
 pub const OPTIONAL_LSM_PROGRAMS: &[(&str, &str)] = &[("warden_guard_inode_rmdir", "inode_rmdir")];
 
-/// Per-hook lifecycle state. An earlier implementation attached these six
-/// programs in sequence and flipped one boolean only after all six succeeded;
+/// Per-hook lifecycle state. An earlier implementation attached these seven
+/// programs in sequence and flipped one boolean only after all of them succeeded;
 /// a late failure left the early links live while the agent reported
 /// "enforcement unavailable". That is a false statement about kernel state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -532,7 +532,7 @@ impl NetworkHookCoverage {
     }
 }
 
-/// Exact per-hook truth for the six enforcing LSM programs. `complete()` is the
+/// Exact per-hook truth for the seven enforcing LSM programs. `complete()` is the
 /// only predicate allowed to produce "guarded-inode capability available".
 #[derive(Debug, Clone)]
 pub struct LsmCoverage {
