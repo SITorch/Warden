@@ -8,7 +8,7 @@ Historical Alpha/PRQ records remain historical and do not override this Release 
 
 Release Candidate 1 shipped with BPF object `253dc6f1…` (1,534,688 bytes, FNV-1a `2ee7d3726011fb4f`; from `bpf/.built-from`). The current working-tree object (`0.1.0-rc.2`) is 1,672,728 bytes, SHA-256 `1343ce72e4daee3cb9f9591ef324a23a44fa938309ec5bb47e1939a7fc57623e`, FNV-1a `e11c42ed061bc706`.
 
-That object was executed on five of the seven planned rows (Debian 12, Debian 13, Rocky Linux 9.9, Ubuntu 22.04, Ubuntu 24.04; `PRQ_05` §1). Rocky Linux 10 is blocked by the lab host CPU and the Ubuntu 26.04 host row is pending, so the current object is not requalified. Production remains **NOT QUALIFIED** and no soak has been run. Every row not listed in `PRQ_05` §1 stays `NOT_RUN`; the earlier rc.1 five-kernel evidence belongs to the previous object and does not qualify this one.
+That object was executed on six of the seven planned rows (Debian 12, Debian 13, Rocky Linux 9.9, Ubuntu 22.04, Ubuntu 24.04, and the Ubuntu 26.04.1 host; `PRQ_05` §1). Rocky Linux 10 is blocked by the lab host CPU, so the seventh row is missing and the current object is not requalified. Production remains **NOT QUALIFIED** and no soak has been run. Every row not listed in `PRQ_05` §1 stays `NOT_RUN`; the earlier rc.1 five-kernel evidence belongs to the previous object and does not qualify this one.
 
 ## 1. Mandatory capability limits
 

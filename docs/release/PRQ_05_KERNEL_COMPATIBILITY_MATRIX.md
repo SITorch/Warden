@@ -1,6 +1,6 @@
 # WARDEN-PRQ-01 — Phase 5 Kernel / Distribution Compatibility Matrix
 
-status=`PARTIAL — RC.2 portable artifact passed 5 of 7 rows; Rocky Linux 10 BLOCKED (host CPU); Ubuntu 26.04 host row pending`
+status=`PARTIAL — RC.2 portable artifact passed 6 of 7 rows; Rocky Linux 10 BLOCKED (host CPU)`
 
 The `0.1.0-rc.2` portable artifact is 8,304,912 bytes, SHA-256
 `f170751f6c6b1f6312c6b17b9a6128228b2daefd977963b7641d93cc0e85f79e`,
@@ -41,14 +41,14 @@ Portable artifact `f170751f…`; embedded eBPF object
 | Ubuntu 22.04.5, `5.15.0-208-generic` | 17 | 0 | 0 | full harness; the build host, artifact executed as built |
 | Ubuntu 24.04.5, `6.8.0-155-generic` | 17 | 0 | 0 | full harness after enabling `bpf` in the guest LSM list (see below) |
 | Rocky Linux 10 (cached 2026-12-09 image) | — | — | — | **BLOCKED** before boot: UEFI `X64 Exception Type - 06 (#UD)` on the lab host CPU; no check ran and no row is claimed |
-| Ubuntu 26.04, `7.0.0-15-generic` (host) | — | — | — | **PENDING**: operator-run host row (`warden-rc2-evidence/run-host-rc2.sh`); must not be counted until its raw `RESULT.txt` exists |
+| Ubuntu 26.04.1, `7.0.0-15-generic` (host) | 17 | 0 | 0 | privileged run on the real host (`anonymous-System-Product-Name`), glibc 2.43, `bpf` active; multicall `sleep` fallback to a copied Perl victim |
 
-Totals for the five executed rows: **85 checks, 83 PASS, 0 FAIL, 2 SKIP**.
+Totals for the six executed rows: **102 checks, 100 PASS, 0 FAIL, 2 SKIP**.
 Every executed row is recorded in `warden-rc2-evidence/<row>/RESULT.txt` with
 `check.log`, `doctor.log`, `observe.log`, `enforce.log`, `kill.log`,
 `preopened.out`, `xdp.out`, `rc2_net.out`, `io_uring.out`, plus the run log.
 
-Two honesty notes:
+Three honesty notes:
 
 - **Ubuntu 24.04 LSM enablement.** The stock image has `CONFIG_BPF_LSM=y` but
   `CONFIG_LSM="landlock,lockdown,yama,integrity,apparmor"`, so `bpf` is absent
@@ -65,8 +65,15 @@ Two honesty notes:
   attempt recorded `sensor.exec` FAIL while the in-kernel ringbuf counter showed
   the event was submitted. The harness now performs three shell execs (two
   exited, one `sleep 0.2`) and records
-  `exec_probe_findings=N of 3`; every final row recorded 3 of 3. The original
+  `exec_probe_findings=N of 3`; every final VM row recorded 3 of 3. The original
   failure is not counted as a pass.
+- **Host row specifics.** Ubuntu 26.04's `/bin/sleep` is a renamed uutils
+  multicall, so the victim launcher probe fell back to a copied Perl
+  interpreter while keeping `comm`/`exe` = `wtest-victim`, exactly as in the
+  rc.1 host row. The raw `exec_probe_findings` grep read `6` on this busy host
+  because other shell execs in the same window were also detected; the check
+  only requires the sensor to emit, and `sensor.exec` is PASS on the raw
+  `observe.log` evidence. The "N of 3" label is a log-window grep, not a cap.
 
 `privileged.udp6_liveness` is a liveness check only: an IPv6 `::1` datagram
 round-trip proves the guest network stack works, **not** that Warden's hooks
@@ -165,18 +172,16 @@ matrix supersedes them for the published rc.1 artifact.
 | Blocker | Status |
 |---|---|
 | Rocky Linux 10 row | `BLOCKED` — image bootloader `#UD` on the lab host CPU (no AVX2); needs different hardware or an image built for this CPU |
-| Ubuntu 26.04 host row | `PENDING` — operator-run with sudo; not counted until raw evidence exists |
 | Additional kernel/distribution coverage beyond the seven rows | `OPEN` — add rows with the same artifact |
 | Soak / long-duration run (hours, memory + fd + map growth) | `NOT_RUN` |
 | Production certification | `BLOCKED` pending soak + operational sign-off |
 
 ## 6. Decision
 
-The `0.1.0-rc.2` portable artifact `f170751f…` is **qualified on five of the
+The `0.1.0-rc.2` portable artifact `f170751f…` is **qualified on six of the
 seven planned rows** (Debian 12, Debian 13, Rocky Linux 9.9, Ubuntu 22.04,
-Ubuntu 24.04) with 83 PASS / 0 FAIL / 2 SKIP. The Rocky Linux 10 row is
-`BLOCKED` by the lab hardware and the Ubuntu 26.04 host row is still `PENDING`;
-neither is counted. The result is **not** a production qualification: the
-harness is not a soak, the remaining two rows are open, and operational
-sign-off has not happened. See `WARDEN_PRODUCTION_QUALIFICATION.md` for the
-production gate.
+Ubuntu 24.04, Ubuntu 26.04 host) with 100 PASS / 0 FAIL / 2 SKIP. The Rocky
+Linux 10 row is `BLOCKED` by the lab hardware and is not counted. The result is
+**not** a production qualification: the harness is not a soak, one planned row
+remains blocked, and operational sign-off has not happened. See
+`WARDEN_PRODUCTION_QUALIFICATION.md` for the production gate.

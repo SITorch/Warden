@@ -69,16 +69,17 @@ time of the pre-freeze analysis.
   built in Ubuntu 22.04.5 (glibc 2.35) with `rustc 1.95.0`, maximum required
   symbol `GLIBC_2.34`. The Ubuntu 26.04 host build (`GLIBC_2.39`) is retained
   only as build evidence and is not the qualification artifact.
-- **Matrix**: 5 of 7 planned rows executed against the exact portable bytes —
+- **Matrix**: 6 of 7 planned rows executed against the exact portable bytes —
   Debian 12 (17 PASS), Debian 13 (17 PASS), Rocky Linux 9.9 (15 PASS / 2 SKIP,
-  `io_uring` disabled), Ubuntu 22.04 (17 PASS), Ubuntu 24.04 (17 PASS).
-  Totals 83 PASS / 0 FAIL / 2 SKIP. Rocky Linux 10 is **BLOCKED** before boot
-  by a UEFI `#UD` on the lab host CPU (Intel Pentium G2020, no AVX2); the
-  Ubuntu 26.04 host row is operator-run and pending. Neither is counted.
+  `io_uring` disabled), Ubuntu 22.04 (17 PASS), Ubuntu 24.04 (17 PASS), and the
+  Ubuntu 26.04.1 host on `7.0.0-15-generic` (17 PASS, glibc 2.43, `bpf` LSM
+  active). Totals 100 PASS / 0 FAIL / 2 SKIP. Rocky Linux 10 is **BLOCKED**
+  before boot by a UEFI `#UD` on the lab host CPU (Intel Pentium G2020, no
+  AVX2); it is not counted.
 - **Harness correction**: the first Debian 13 `sensor.exec` result was a
   single-shot attribution race; the final harness performs three shell execs
   and records `exec_probe_findings=N of 3`. The original FAIL is kept in the
   history and is not re-labeled a pass.
-- **Honest boundary**: `PRQ_05` remains `PARTIAL`, not `QUALIFIED`, until the
-  host row exists and the blocked row is either run elsewhere or explicitly
+- **Honest boundary**: `PRQ_05` remains `PARTIAL`, not `QUALIFIED`, because the
+  Rocky Linux 10 row is blocked and has not been run elsewhere or explicitly
   accepted. Production remains `NOT QUALIFIED`; no soak has been run.

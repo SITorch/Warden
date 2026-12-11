@@ -1,7 +1,7 @@
 # Warden Build & Integrity Evidence Manifest (v18)
 
-- **Generated (UTC)**: `2026-12-11T21:05:24Z`
-- **Source Revision**: `b7d636c6aa142d9818032a9adcade96d0b76aed3`
+- **Generated (UTC)**: `2026-12-11T21:30:56Z`
+- **Source Revision**: `7861b3e67e364c86f6286eae6ecb324ec27023cb`
 - **Rust modules (`src/*.rs`)**: `59`
 - **Qualification Notice**: Current artifact digest `f170751f6c6b…` (`warden`) (full SHA-256: `f170751f6c6b1f6312c6b17b9a6128228b2daefd977963b7641d93cc0e85f79e`). Multi-kernel qualification records live in `docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md` and apply only to matching digests.
 
