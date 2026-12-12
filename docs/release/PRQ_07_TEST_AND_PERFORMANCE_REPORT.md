@@ -47,7 +47,7 @@ object equals shipped object, and the repository doc-mirror equality check.
 
 ### 3.1 RC.2 24-hour soak (running)
 
-A 24 h soak started on 2026-12-12T11:42:55Z on the Rocky Linux 10.3 row
+A 24 h soak started on 2026-12-12T12:35:16Z on the Rocky Linux 10.3 row
 (kernel `6.12.0-264.16.1.el10_3.x86_64`) using the same artifact
 `f170751f…`. Workload, sampling, planned outage, SIGHUP, restart and every
 acceptance criterion were written down **before** the start in

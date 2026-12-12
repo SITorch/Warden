@@ -178,7 +178,7 @@ matrix supersedes them for the published rc.1 artifact.
 |---|---|
 | Rocky Linux 10 row | `RESOLVED BY HOST SUBSTITUTION` — booted on a rented AVX2 host; the lab host still cannot boot it |
 | Additional kernel/distribution coverage beyond the seven rows | `OPEN` — add rows with the same artifact |
-| Soak / long-duration run (hours, memory + fd + map growth) | `RUNNING` — 24 h run started 2026-12-12T11:42:55Z; result not yet available |
+| Soak / long-duration run (hours, memory + fd + map growth) | `RUNNING` — 24 h run started 2026-12-12T12:35:16Z; result not yet available |
 | Production certification | `BLOCKED` pending soak + operational sign-off |
 
 ## 6. Decision
