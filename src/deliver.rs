@@ -2446,8 +2446,30 @@ mod tests {
         cfg.max_backoff_ms = 50;
         let mut d = Deliverer::start(cfg).expect("start delivery");
 
-        for _ in 0..N {
+        // The spool handoff channel is bounded (`max(queue_max, 64)`), so a
+        // synthetic 200-call burst issued with no scheduling gaps can outrun the
+        // writer on a loaded runner and legitimately hit the documented
+        // backpressure drop. A real ring-buffer drain is paced by the kernel, so
+        // pace this burst: each block of 16 must persist before the next block.
+        for i in 0..N as u64 {
             d.enqueue(&finding(), Action::Observed);
+            if (i + 1) % 16 == 0 {
+                let expected = i + 1;
+                assert!(
+                    wait_for(|| {
+                        let s = d.stats();
+                        s.spooled + s.dropped + s.queue_depth + s.delivered >= expected
+                    }),
+                    "spool writer fell behind after {expected} findings: {:?}",
+                    d.stats()
+                );
+                assert_eq!(
+                    d.stats().dropped,
+                    0,
+                    "a paced burst must not drop a finding: {:?}",
+                    d.stats()
+                );
+            }
         }
 
         assert!(
