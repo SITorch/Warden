@@ -7,7 +7,8 @@
 # a fixed mtime from SOURCE_DATE_EPOCH (default: HEAD commit time) and
 # `gzip -n` so the archive carries no timestamp.
 set -euo pipefail
-# shellcheck source=lib.sh
+# lib.sh sits next to this script; ShellCheck cannot resolve $0-relative paths.
+# shellcheck disable=SC1091
 . "$(dirname "$0")/lib.sh"
 
 OUT=${1:-$REPO_ROOT/dist}

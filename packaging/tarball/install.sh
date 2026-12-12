@@ -27,7 +27,8 @@ usage: install.sh [--prefix DIR] [--uninstall] [--verify-only]
   --prefix DIR   installation prefix (default /usr/local; /usr gives the
                  distribution layout)
   --uninstall    remove the binary, units, sysusers entry and docs; policy
-                 under /etc/warden and state under /var/lib/warden are kept
+                 under /etc/warden and state under /var/lib/warden are kept.
+                 Pass the same --prefix used at install (default /usr/local).
   --verify-only  verify SHA256SUMS and the binary hash, then exit; needs no
                  root and writes nothing
 
@@ -118,6 +119,9 @@ if [ "$UNINSTALL" -eq 1 ]; then
     if [ -d /run/systemd/system ]; then
         systemctl stop warden.service >/dev/null 2>&1 || true
         systemctl disable warden.service >/dev/null 2>&1 || true
+    fi
+    if [ ! -e "$SBINDIR/warden" ]; then
+        echo "warning: no binary at $SBINDIR/warden; --uninstall uses the same --prefix as the install (default /usr/local)" >&2
     fi
     rm -f "$SBINDIR/warden" \
           "$UNITDIR/warden.service" \

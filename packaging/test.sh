@@ -4,7 +4,8 @@
 #
 #   ./packaging/test.sh
 set -euo pipefail
-# shellcheck source=lib.sh
+# lib.sh sits next to this script; ShellCheck cannot resolve $0-relative paths.
+# shellcheck disable=SC1091
 . "$(dirname "$0")/lib.sh"
 
 command -v dpkg-deb >/dev/null 2>&1 || die "dpkg-deb is required"
