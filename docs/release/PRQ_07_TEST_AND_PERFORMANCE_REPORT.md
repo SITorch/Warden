@@ -38,12 +38,22 @@ object equals shipped object, and the repository doc-mirror equality check.
 
 | Dimension | Status |
 |---|---|
-| Long-duration (hours/days) stability | `UNKNOWN` |
-| Memory growth over time | `UNKNOWN` |
-| Spool growth and compaction under sustained bridge outage | `UNKNOWN` |
-| Ring drain behaviour under sustained high event rate | `UNKNOWN` |
-| Reconnect/backoff behaviour over extended outage | `UNKNOWN` |
-| Watchdog/deadman unit behaviour over time | `UNKNOWN` |
+| Long-duration (hours/days) stability | `UNKNOWN` — a 24 h run is in progress (see below) |
+| Memory growth over time | `UNKNOWN` — measured by the running run; no result yet |
+| Spool growth and compaction under sustained bridge outage | `UNKNOWN` — measured by the running run; no result yet |
+| Ring drain behaviour under sustained high event rate | `UNKNOWN` — measured by the running run; no result yet |
+| Reconnect/backoff behaviour over extended outage | `UNKNOWN` — measured by the running run; no result yet |
+| Watchdog/deadman unit behaviour over time | `UNKNOWN` — not exercised by the synthetic soak |
+
+### 3.1 RC.2 24-hour soak (running)
+
+A 24 h soak started on 2026-12-12T12:35:16Z on the Rocky Linux 10.3 row
+(kernel `6.12.0-264.16.1.el10_3.x86_64`) using the same artifact
+`f170751f…`. Workload, sampling, planned outage, SIGHUP, restart and every
+acceptance criterion were written down **before** the start in
+`RC2_SOAK_PLAN.md`; the harness is `scripts/soak/`. No result is claimed here
+until the run finishes and `RESULT.txt` is reviewed. Production remains
+`NOT QUALIFIED` either way.
 
 There is no benchmark threshold in this mission and none is invented. Any
 future soak must define its own workload, duration, acceptance criteria, and
