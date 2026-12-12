@@ -9,6 +9,12 @@ into candidate installable packages:
 | RHEL/Rocky/Fedora | `warden-0.1.0~rc.2-1.x86_64.rpm` |
 | Portable | `warden-0.1.0-rc.2-linux-x86_64.tar.gz` |
 
+GitHub rewrites `~` to `.` in release asset names. A file built here as
+`warden_0.1.0~rc.2-1_amd64.deb` is published as
+`warden_0.1.0.rc.2-1_amd64.deb` (same for the RPM); the archive bytes and the
+package metadata are unchanged, and the release `SHA256SUMS` uses the download
+names so `sha256sum -c SHA256SUMS` works after downloading.
+
 They are **candidate** packages. Nothing here tags, publishes, or announces a
 release, and none of it changes the production status: `PRQ_05` is `PARTIAL`
 (6 of 7 kernel rows; Rocky Linux 10 blocked) and no soak has been run.

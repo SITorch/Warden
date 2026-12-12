@@ -23,9 +23,13 @@ embedded object `1343ce72e4daee3cb9f9591ef324a23a44fa938309ec5bb47e1939a7fc57623
 
 These hashes are the as-built values. The `.deb` and `.rpm` embed build
 timestamps, so a rebuild produces a different archive hash; the tarball is
-byte-reproducible (see §5). The packages are **unsigned**: no GPG signature, no
-repository metadata, no attestation. `SHA256SUMS` in the release is the only
-digest source, so compare it with the value published here.
+byte-reproducible (see §5). GitHub rewrites `~` to `.` in release asset names,
+so the published files are `warden_0.1.0.rc.2-1_amd64.deb` and
+`warden-0.1.0.rc.2-1.x86_64.rpm`; their bytes, hashes and package metadata are
+unchanged, and the release's `SHA256SUMS` lists those download names. The
+packages are **unsigned**: no GPG signature, no repository metadata, no
+attestation. `SHA256SUMS` in the release is the only digest source, so compare
+it with the value published here.
 
 Build sources: `packaging/` in the repository at commit `ab48c26`, with
 `SOURCE_DATE_EPOCH=1797064601` (that commit's timestamp). The build scripts
