@@ -1,29 +1,37 @@
 # WARDEN — Public Release Candidate 2 Release Notes (`v0.1.0-rc.2`)
 
-> **Legacy path notice:** this filename is retained to preserve historical PRQ and inbound links. The document describes the current Release Candidate 2 source candidate; the Release Candidate 1 and Beta 2 notes are retained below as historical appendices.
+> **Legacy path notice:** this filename is retained to preserve historical PRQ and inbound links. The Release Candidate 1 and Beta 2 notes are retained below as historical appendices.
+>
+> **Superseded draft notice:** the RC.2 identity and inventory lines in this
+> draft predate the final freeze. They describe an earlier RC.2 build
+> (eBPF object `1433eda3…`, 1,783,880 B). The published `v0.1.0-rc.2`
+> artifact is `f170751f…`, with eBPF object `1343ce72…` (1,672,728 B); see
+> [`RELEASE_LEDGER.md`](RELEASE_LEDGER.md) and the GitHub pre-release. Do not
+> cite this draft for artifact identity.
 
 These notes describe the `v0.1.0-rc.2` source candidate: an **experimental,
 observe-first** Linux host sensor with optional, off-by-default enforcement. It
-is **not production-qualified** and has **not yet been tagged or published**.
+is **not production-qualified**. RC.2 was tagged and published only as a GitHub
+**pre-release** with unsigned packages; it is never a production release.
 RC.2 carries the `warden_v9` + `warden_v9.1` hardening work and a rebuilt
-1,783,880-byte eBPF object (`1433eda3…`, FNV-1a `42b8253480540a0c`). The
-2026-12-09 five-kernel harness was run against the previous RC.1 object and does
-not qualify this one.
+1,783,880-byte eBPF object (`1433eda3…`, FNV-1a `42b8253480540a0c`) in the draft
+recorded below. The 2026-12-09 five-kernel harness was run against the previous
+RC.1 object and does not qualify RC.2.
 
 ## Status (Release Candidate 2)
 
 | Item | State |
 |---|---|
-| Version | `0.1.0-rc.2` (source candidate; not yet tagged or published) |
+| Version | `0.1.0-rc.2` (published only as a GitHub pre-release with unsigned packages) |
 | Dependency basis | `Cargo.toml`, `Cargo.lock` and `fuzz/Cargo.lock` at `0.1.0-rc.2` |
-| eBPF object | Rebuilt: 54 entries (51 logical programs + 3 cross-kernel ABI variants), 1,783,880 bytes, SHA-256 `1433eda336014abd9d3e63275a280d999a29f2a7a2d6e0d242f149e87648ba89`, FNV-1a `42b8253480540a0c` |
+| eBPF object | Draft value (superseded): 1,783,880 bytes, SHA-256 `1433eda336014abd9d3e63275a280d999a29f2a7a2d6e0d242f149e87648ba89`, FNV-1a `42b8253480540a0c`. Published object: 1,672,728 bytes, `1343ce72…`, FNV-1a `e11c42ed061bc706` |
 | Privileged harness | `NOT_RUN` on the RC.2 object; the 2026-12-09 five-kernel result belongs to the previous RC.1 object |
 | Five-kernel harness (RC.1 object) | 78 PASS, 0 FAIL, 2 SKIP (Rocky `io_uring`) on 2026-12-09; historical evidence only |
 | Public repository `SITorch/Warden` | Public |
 | GitHub Private Vulnerability Reporting | Enabled (API-verified 2026-12-02) |
 | PVR notification receipt confirmed | `NOT_TESTED` |
 | One harmless end-to-end PVR report | `NOT_TESTED` |
-| Tag / GitHub Release | Not created for `v0.1.0-rc.2` |
+| Tag / GitHub Release | `v0.1.0-rc.2` annotated tag and GitHub **pre-release** created 2026-12-12 (unsigned packages) |
 | Production qualification | Not achieved (`NOT QUALIFIED`) |
 
 ## What changed in Release Candidate 2
@@ -204,7 +212,8 @@ It was rebuilt over `serde_json` 1.0.157 after PR #45 and published as a GitHub
 ### RC.1 status boundary (historical)
 
 The RC.1 object (`253dc6f1…`) was exercised on five kernels on 2026-12-09; that
-result does not qualify the later RC.2 object (`1433eda3…`). Narrow armed VM
+result does not qualify RC.2 (the draft recorded here used `1433eda3…`; the
+published object is `1343ce72…`). Narrow armed VM
 proofs in the FINAL-02 record belong to a still-earlier object. No host-wide
 containment, full-matrix denial, production stability, real backend delivery, or
 zero-risk claim was made for RC.1.
