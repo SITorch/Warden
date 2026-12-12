@@ -14,7 +14,7 @@
 //! packaging installs, so they fail on a tree that has drifted from the shape
 //! that makes the outage visible, and they cannot pass by asserting on a code
 //! path that did not run. The behaviour itself — limiter trips, unit reaches
-//! `failed`, the alert unit runs — is proven on a disposable VM (report §۷۱).
+//! `failed`, the alert unit runs — is proven on a disposable VM (report §71).
 
 use std::path::PathBuf;
 

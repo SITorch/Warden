@@ -1039,7 +1039,7 @@ impl BridgeClient {
     /// every 4xx as Permanent and dropped the whole batch. Now a 400 carries
     /// `errors[].index`; the named findings are reported as `Isolated` for
     /// 0600 dead-lettering and the rest are retried. One malformed finding can
-    /// no longer destroy up to 63 good ones beside it (§۱۳۰).
+    /// no longer destroy up to 63 good ones beside it (§130).
     pub fn deliver_batch(&self, recs: &[Record]) -> Outcome {
         match recs {
             [] => Outcome::Delivered,

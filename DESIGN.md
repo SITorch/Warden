@@ -12,35 +12,6 @@
 
 ---
 
-## خلاصه اجرایی (Persian executive summary)
-
-**مسئله:** Sentinel به‌طور کامل در لایه‌ی اپلیکیشن کار می‌کند — login، برداشت،
-دستگاه، درخواست API. هیچ دیدی نسبت به سیستم‌عامل ندارد: اجرای پروسه، syscall،
-اتصال شبکه‌ی خام، دستکاری فایل، بارگذاری ماژول کرنل، یا تلاش برای کشتن خودِ
-Sentinel. یک RCE، باج‌افزار، تروجان، backdoor، یا تهدید داخلی (insider) روی همان
-سرور، خارج از میدان دید Sentinel رخ می‌دهد.
-
-**راه‌حل — Warden:** یک نگهبانِ سطح-هاست، **کاملاً مجزا از Sentinel**، مبتنی بر
-**eBPF**. در دامنه‌ی دسترسیِ جدا (root/CAP_BPF) اجرا می‌شود؛ اپ جنگو هرگز کد کرنل
-بار نمی‌کند. رفتار را می‌بیند نه امضا را: بازنویسیِ انبوهِ پرآنتروپیِ فایل‌ها
-(باج‌افزار)، پروسه‌ی وب که شل spawn می‌کند (RCE)، اتصال خروجیِ خارج از allowlist
-(exfiltration)، سوکت گوش‌دهنده‌ی جدید (backdoor)، خواندن `.env`/`.pem` توسط
-غیرِ-اپ (سرقت اعتبارنامه)، بارگذاری ماژول/BPF غیرمنتظره (rootkit)، و ptrace/signal
-به Sentinel یا Warden (خودمحافظت).
-
-**سه تصحیح صادقانه‌ی مهندسی:**
-1. این آنتی‌ویروسِ امضا-محور **نیست**. تشخیصِ رفتاری + سیاستِ allowlist است — که
-   دورزدنش سخت‌تر و ارزشش بالاتر است.
-2. **CO-RE eBPF، نه ماژول کرنل.** ماژول out-of-tree (`.ko`) می‌تواند کرنل را
-   panic کند و با هر ارتقای کرنل می‌شکند. eBPF توسط verifier تضمینِ پایان‌پذیری
-   می‌گیرد و با BTF/CO-RE روی کرنل‌های مختلف portable است. امن‌تر و حرفه‌ای‌تر.
-3. **مشاهده در برابر مسدودسازی.** بخش عمده‌ی ارزش، مشاهده‌ی high-signal است.
-   مسدودسازیِ بدونِ-reboot را برای «خروجی شبکه» و «کشتن پروسه» می‌دهیم؛
-   enforcementِ کاملِ inline (BPF-LSM) گزینه‌ای opt-in است که یک reboot می‌خواهد.
-   هیچ چیزی روی همان هاست در برابر root محلی تضمینِ ۱۰۰٪ نمی‌دهد — بنابراین
-   Warden **tamper-evident** است (آژیر + dead-man's-switch + ری‌استارت خودکار)،
-   نه tamper-proof.
-
 <!-- WARDEN-DESIGN-APPEND -->
 
 ---
@@ -60,7 +31,7 @@ the app boundary. Concrete adversary scenarios, each mapped to a sensor:
 | T5 | **Credential theft** | a **non-app** process (uid, cgroup, or exe path not on the allowlist) opening `.env`, `*.pem`, `*.key`, Postgres/Redis creds, Django `SECRET_KEY` | `lsm/file_open`, `lsm/mmap_file`, `lsm/file_permission` (guarded inodes only) | **Partial** — reads and writes are denied only for files the operator enumerates in `[[enforce.guarded_files]]` and only when armed; **no `.env`/`*.pem` pattern matching exists**. `lsm/file_permission` re-checks I/O through an fd opened before arming, so "already open" no longer keeps access (W-R2); a writable mapping created before arming is still not revoked |
 | T6 | **Rootkit / kernel tamper** | `finit_module`/`init_module`/`bpf(BPF_PROG_LOAD)` from anything but the package manager or Warden itself | `tp/module/module_load`, `kprobe/security_bpf` | **Partial** — both ship; **`kallsyms` / `/dev/mem` opens are Not supported** (no hook) |
 | T7 | **Insider / privilege abuse** | unexpected `setuid(0)`, `sudo`/`su` outside a maintenance window, `ptrace` across users | `kprobe/commit_creds`, `tp/sched/sched_process_exec`, `kprobe/security_ptrace_access_check` | **Partial** — `commit_creds` ships; `sudo`/`su` ride the exec shell-list; **`ptrace` fires only when the target is a protected pid**, so cross-user ptrace of an unprotected process is invisible |
-| T8 | **Sentinel/Warden takedown** (the "خاموش‌بشه" case) | `SIGKILL/SIGTERM/SIGSTOP` or `ptrace` targeting the Sentinel (Granian/Celery) or Warden PIDs; Warden heartbeat gap | `kprobe/security_task_kill` + `kprobe/security_ptrace_access_check` + dead-man's-switch. The kill sensor records the `si_code` class — which call aimed it (`kill`/`tkill`/`sigqueue`/posix timer/…) — and treats a signal the victim aimed at its own pid as a Medium self-termination rather than a responder trigger (W2K-04). Since W2K-36/41 the tier follows the number's **kernel disposition** and the sender's **verified identity**, and the basis travels in the record (`detail.reason` + `detail.authorization`): terminate/freeze from an outside actor is Critical `unauthorized_signal`, a number the kernel would ignore (SIGCONT/SIGWINCH/SIGCHLD/SIGURG) is Info `inert_signal`, a send from pid 1 is Low `service_control` (the service manager stopping its own unit — the shape the parent exemption cannot cover), SIGHUP at Warden's own pid is Low `own_reload_path`, and a `/proc` READ is demoted to Info `verified_external_reader` only when the reader's executable *and* cgroup resolved and it is provably outside `[app] cgroup_contains`. No demotion is ever earned by a `comm`, and none of it moves the responder's arm list, which stays the same five numbers (W2K-42). Bounded honestly: the kernel does not call `security_task_kill` for signals it generates itself (`si_fromuser()` gates it on `si_code <= 0`), so a process killed by its own SIGSEGV or by the OOM killer produces **no** kill record — that case belongs to the heartbeat gap, not to this sensor |
+| T8 | **Sentinel/Warden takedown** (the "shut it down" case) | `SIGKILL/SIGTERM/SIGSTOP` or `ptrace` targeting the Sentinel (Granian/Celery) or Warden PIDs; Warden heartbeat gap | `kprobe/security_task_kill` + `kprobe/security_ptrace_access_check` + dead-man's-switch. The kill sensor records the `si_code` class — which call aimed it (`kill`/`tkill`/`sigqueue`/posix timer/…) — and treats a signal the victim aimed at its own pid as a Medium self-termination rather than a responder trigger (W2K-04). Since W2K-36/41 the tier follows the number's **kernel disposition** and the sender's **verified identity**, and the basis travels in the record (`detail.reason` + `detail.authorization`): terminate/freeze from an outside actor is Critical `unauthorized_signal`, a number the kernel would ignore (SIGCONT/SIGWINCH/SIGCHLD/SIGURG) is Info `inert_signal`, a send from pid 1 is Low `service_control` (the service manager stopping its own unit — the shape the parent exemption cannot cover), SIGHUP at Warden's own pid is Low `own_reload_path`, and a `/proc` READ is demoted to Info `verified_external_reader` only when the reader's executable *and* cgroup resolved and it is provably outside `[app] cgroup_contains`. No demotion is ever earned by a `comm`, and none of it moves the responder's arm list, which stays the same five numbers (W2K-42). Bounded honestly: the kernel does not call `security_task_kill` for signals it generates itself (`si_fromuser()` gates it on `si_code <= 0`), so a process killed by its own SIGSEGV or by the OOM killer produces **no** kill record — that case belongs to the heartbeat gap, not to this sensor |
 | T9 | **Persistence** | a file **created** in `~/.bashrc`'s dir, `/etc/cron*`, systemd unit dirs, `/etc/ld.so.preload`, `authorized_keys` by a non-package process | `kprobe/security_inode_create` | **Partial** — creation ships; **overwriting an existing file there is Not supported**: the persistence watch list is not `guarded_files`, so `lsm/file_permission` does not cover it |
 
 **Explicit non-goals (honesty):**
@@ -240,7 +211,7 @@ all three were observed on the dev host while building this:
 | A socket opened while the ring was full | `bpf_ringbuf_reserve` failed and the kernel dropped the event by design (§3, W2K-14) |
 | A socket whose sensor is muted | the per-sensor emit gate is off, so the transition is real and unreported |
 
-The pull path (`src/net_snap.rs`, `[network_snapshot]`, stage ۱۵) closes the
+The pull path (`src/net_snap.rs`, `[network_snapshot]`, stage 15) closes the
 first two by reading the kernel's **state** — `/proc/net/{tcp,tcp6,udp,udp6}` —
 and reconciling it against (a) the previous tick, which turns state into
 transitions Warden *did* observe, and (b) the sensors' own account of this run,
@@ -275,12 +246,12 @@ name — "a flow still has no byte or packet counter" — is partly closed by §
 there is now a per-cgroup byte and operation counter, but it is per **cgroup**,
 not per flow, and it counts payload at the send/recv boundary rather than packets.
 
-### 3b. Cumulative volume per cgroup (N-05, stages ۱۶b and ۱۶f)
+### 3b. Cumulative volume per cgroup (N-05, stages 16b and 16f)
 
 The ring buffer can carry a flow's *existence* but not its *size*: `WARDEN_FLOW`
 records the moment of acceptance and never the close, and a byte counter would
 emit one record per threshold crossed on every socket — the exact traffic that
-overflowed the ring in stage ۱۶'s measurement. So volume does not go through the
+overflowed the ring in stage 16's measurement. So volume does not go through the
 ring at all. Six `fexit` programs keep totals in a map:
 
 | fexit section            | kernel function it returns from          | direction it measures |
@@ -288,7 +259,7 @@ ring at all. Six `fexit` programs keep totals in a map:
 | `fexit/tcp_sendmsg`      | `tcp_sendmsg(struct sock *, msghdr *, size_t) → int` | egress: bytes the kernel accepted into the send queue (`ret`), and the call |
 | `fexit/udp_sendmsg`      | `udp_sendmsg(struct sock *, msghdr *, size_t len) → int` | egress: the same pair for datagrams |
 | `fexit/tcp_cleanup_rbuf` | `tcp_cleanup_rbuf(struct sock *, int copied) → void`   | ingress: bytes copied to userspace, and the completion |
-| `fexit/udp_recvmsg`      | `udp_recvmsg(struct sock *, msghdr *, size_t, int flags, int *addr_len) → int` — the five-argument `struct proto::recvmsg` shape, **not** the four-argument `struct proto_ops::recvmsg` | ingress: the same pair for IPv4 datagrams (stage ۱۶f; **REALISTICALLY_TESTED** — loaded, attached and counted on the deployment kernel, §23 of `docs/release/WARDEN_PUBLIC_LIVE_RUNBOOK.md`) |
+| `fexit/udp_recvmsg`      | `udp_recvmsg(struct sock *, msghdr *, size_t, int flags, int *addr_len) → int` — the five-argument `struct proto::recvmsg` shape, **not** the four-argument `struct proto_ops::recvmsg` | ingress: the same pair for IPv4 datagrams (stage 16f; **REALISTICALLY_TESTED** — loaded, attached and counted on the deployment kernel, §23 of `docs/release/WARDEN_PUBLIC_LIVE_RUNBOOK.md`) |
 | `fexit/udpv6_sendmsg`    | `udpv6_sendmsg(struct sock *, msghdr *, size_t) → int`, the `struct proto::sendmsg` shape | IPv6 datagram egress — **LIVE_VALIDATED_M15** (socket-path accounting; see below) |
 | `fexit/udpv6_recvmsg`    | `udpv6_recvmsg(struct sock *, msghdr *, size_t, int flags, int *addr_len) → int`, the same `struct proto::recvmsg` shape | IPv6 datagram ingress — **LIVE_VALIDATED_M15** (socket-path accounting; see below) |
 
@@ -306,7 +277,7 @@ Design decisions that are not visible in the code and should not be re-derived:
   `sendmsg` becomes 0..hundreds of segments depending on MSS, window and retransmit,
   so a hook at this layer cannot prove packets. The pair is what is defensible, and
   ops-high-with-bytes-flat is itself a signal (a ping-pong or a scan) that neither
-  number shows alone. The roadmap word was "پکت"; the shipped thing is
+  number shows alone. The roadmap word was "packets"; the shipped thing is
   bytes-and-operations, deliberately.
 - **Both sides of the denominator.** `net_volume_stats` is a `PERCPU_ARRAY` counting
   successful bumps and map-full refusals, because "no rows" otherwise means an idle
@@ -317,7 +288,7 @@ Design decisions that are not visible in the code and should not be re-derived:
   failure or one rejected program downgrades that direction and keeps the others.
   `coverage_line()` then writes the gap into the report instead of letting a
   one-sided total read as a volume.
-- **Stage ۱۶f closed the direction §22 measured as missing, and this revision adds
+- **Stage 16f closed the direction §22 measured as missing, and this revision adds
   the family half that §23 exposed.** §22 step 4 was not a guess: 137 KiB reached a
   cgroup's userspace over UDP while its `bytes_in` stayed at `0`, because the only
   ingress hook was a TCP one. `fexit/udp_recvmsg` is the datagram half, with its
@@ -333,7 +304,7 @@ Design decisions that are not visible in the code and should not be re-derived:
   bump on an isolated `6.12.107+deb13-amd64` host (`M15_09`/`M15_11`); status is
   **LIVE_VALIDATED_M15** for this object, not revalidated in the current pass.
   This is IPv6-**socket-path** accounting, not `skb->protocol` wire evidence.
-  The stage ۱۶f claim itself
+  The stage 16f claim itself
   remains `REALISTICALLY_TESTED` (§23 step 4: `out 102400B/100 ops, in 95232B/93 ops`
   against a test that printed exactly those numbers); the cost half is still
   `UNVERIFIED`.
@@ -348,7 +319,7 @@ Design decisions that are not visible in the code and should not be re-derived:
   `wire > these totals` for a plain flow and `these totals > plaintext` for a TLS
   flow — both correct, neither a bug, and the reason a volume line must never be
   reconciled against an interface counter. An earlier draft of the caveat claimed
-  TLS overhead was excluded; the live run in `docs/release/WARDEN_PUBLIC_LIVE_RUNBOOK.md` §۲۲ is
+  TLS overhead was excluded; the live run in `docs/release/WARDEN_PUBLIC_LIVE_RUNBOOK.md` §22 is
   what falsified it. Kernel TLS (kTLS) is not characterised: this host does not
   enable it and nothing here measured which path its records take.
 - **The read side is a bounded, self-caveating tick.** A `--net-volume` one-shot

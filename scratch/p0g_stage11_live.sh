@@ -6,7 +6,7 @@
 # (config::resolve_uplink_names) and a delivery guard on the address the request
 # would really use (BridgeClient::resolve). The mutation gate for the second one
 # came back GREEN: swallowing the refusal inside resolve() left every unit test
-# passing (report §۸۱, M3b), so the unit suite cannot prove this wire. This
+# passing (report §81, M3b), so the unit suite cannot prove this wire. This
 # witness therefore has to be a PAIR on ONE running daemon with ONE config, where
 # the only thing that changes is what the name answers:
 #

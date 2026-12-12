@@ -3,7 +3,7 @@
 #
 # Runs the real responder code against a live process owned by root, from uid 1000,
 # under a /proc mounted hidepid=2 in a private mount namespace. The premise being
-# tested is the one §۷۰-۱۰ T7 measured for the old build: hidepid=2 answers ENOENT
+# tested is the one §70-10 T7 measured for the old build: hidepid=2 answers ENOENT
 # for a foreign-uid process that is alive, which the old code reported as
 # "the process had already exited". The new code must report `unverifiable`.
 #

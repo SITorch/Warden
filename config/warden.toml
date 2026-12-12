@@ -512,7 +512,7 @@ cgroup_root = "/sys/fs/cgroup"
 #     flow-keyed or pid-keyed counter would hand a dead tenant's total to whoever
 #     reused the identity next. The cgroup id is monotone and never recycled, so
 #     the failure mode here is only ever a stale total that admits it is stale.
-#   • ADDRESS FAMILY. Stage ۱۶f added `fexit/udp_recvmsg` because §22 MEASURED the
+#   • ADDRESS FAMILY. Stage 16f added `fexit/udp_recvmsg` because §22 MEASURED the
 #     datagram asymmetry (137 KiB received, `bytes_in` still zero), and §23 measured the
 #     fix: `out 102400B/100 ops, in 95232B/93 ops` for a known IPv4 datagram test. §23
 #     also found that an IPv6 datagram dispatched through `udpv6_sendmsg`/`udpv6_recvmsg`

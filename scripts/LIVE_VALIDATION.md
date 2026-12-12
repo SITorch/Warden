@@ -1398,7 +1398,7 @@ the cost half is `UNVERIFIED` and the two claims the run falsified are recorded 
 The procedure is kept intact and corrected so the next operator gets the same answer; the
 measurements are in "What the run produced" after it.
 
-Nothing in the paragraphs before this line is evidence on its own. Stage ۱۶b was verified
+Nothing in the paragraphs before this line is evidence on its own. Stage 16b was verified
 locally only as far as `cargo test`, `make check` and the object's own BTF go, and those
 prove the *text and ELF*, not that three `fexit` programs load on this kernel, attach, and
 bump the right cgroup. Aya's `FExit::load` resolves the function through the running
@@ -1408,7 +1408,7 @@ kernel's BTF, and `bpftool btf dump` on the host already showed all three signat
 `available_filter_functions` (54,675 entries) — that is the strongest *pre*-run signal
 available and it is still not a load. The run made it one.
 
-The design note in §۳۹ assumed `struct socket *` arguments. That is wrong for these three
+The design note in §39 assumed `struct socket *` arguments. That is wrong for these three
 and would have failed the verifier; the shipped hooks take `struct sock *`. This section is
 where that correction gets paid for with real measurements.
 
@@ -1459,7 +1459,7 @@ comparison if the pre-run values are measurements.
    TLS record overhead was *outside* these totals. It is *inside* them: a userspace TLS
    library hands its finished records to `sendmsg()`, and nothing at this hook can
    subtract them. What is outside is the kernel's own IP/TCP framing and retransmits. See
-   `bpf/warden.h` and §۵۰ of `EVALUATION-AND-FIXES.md`.
+   `bpf/warden.h` and §50 of `EVALUATION-AND-FIXES.md`.
 4. **UDP ingress is absent — prove the report says so rather than implying it.** Send
    datagrams *in* to a listener and confirm no row moves `bytes_in` for that traffic,
    while the `coverage_line` text still names `UDP INGRESS` as outside the hook set. A
@@ -1521,12 +1521,12 @@ Two defects in the shipped build came out of this run, and both are fixed:
    its records take.
 
 **Expectation changed after this run, in one place.** Step 4 measured a gap that stage
-۱۶f then closed in code: the shipped object now carries a fourth fexit program,
+16f then closed in code: the shipped object now carries a fourth fexit program,
 `fexit/udp_recvmsg`, and the startup line this run printed as `ON, 3 hook(s) attached
 (tcp_sendmsg+tcp_cleanup_rbuf+udp_sendmsg)` is now expected to read
 `ON, 4 hook(s) attached (tcp_sendmsg+tcp_cleanup_rbuf+udp_sendmsg+udp_recvmsg)`. Step 4's
 result stands as the measurement of the hook set that was loaded on 2026-11-02 — it is why
-۱۶f exists — and §23 is the run that replaces it. **It did: §23 ran the same day, all four
+16f exists — and §23 is the run that replaces it. **It did: §23 ran the same day, all four
 attached, and a v4 datagram test that read `in 0B/0 ops` here read
 `in 95232B/93 ops` there.**
 
@@ -1572,9 +1572,9 @@ warden`, `systemctl show -p NRestarts warden` and `bpftool map list | grep -c ne
 |------|---------|----------|--------|
 | 1 | `grep -c 'udp_recvmsg' /proc/kallsyms` and `grep -xc udp_recvmsg /sys/kernel/tracing/available_filter_functions` | both non-zero, and the filter-functions line is exactly `udp_recvmsg` (a `udpv6_recvmsg` hit is a different function and does not satisfy this) | **PASS.** kallsyms 1, filter 1. `udpv6_recvmsg` is separately present (1) and separately named — which step 5 turned from a footnote into the finding. The `filter_functions` file is root-only on this host, so the check ran under `sudo -n`; a non-root `grep` returns Permission denied, not zero, and reading it as zero would have looked like "not attachable" |
 | 2 | `bpftool btf dump file /sys/kernel/btf/vmlinux format c \| grep 'int (\*recvmsg)(struct sock'` | `int (*recvmsg)(struct sock *, struct msghdr *, size_t, int, int *);` — five arguments, `struct sock *` first. If the host's BTF differs, `warden_vol_udp_in` is wrong for this kernel and step 3 must fail; **fix the hook, do not adjust this row** | **PASS, byte-for-byte.** The host's `struct proto` line 96706 reads exactly `int (*recvmsg)(struct sock *, struct msghdr *, size_t, int, int *);` and the sibling `proto_ops` line 96787 reads `int (*recvmsg)(struct socket *, struct msghdr *, size_t, int)` — four arguments and a `struct socket *`. Both texts exist on the host, they differ, and the shipped hook matches the first. This is the row §39 got backwards for `tcp_sendmsg` |
-| 3 | `timeout … /tmp/n23/warden-n23 --config vol.toml` and, from a second shell, `bpftool prog list \| grep warden_vol` | the startup line reads `ON, 4 hook(s) attached (tcp_sendmsg+tcp_cleanup_rbuf+udp_sendmsg+udp_recvmsg)` and `bpftool` shows four `warden_vol_*` programs. Do **not** `grep -c fexit`: fexit programs are listed with type `tracing` (§22 step 1), so an fexit grep prints 0 even when all four attached | **PASS — the verifier accepted it.** Startup line matched exactly, and `bpftool prog list` showed four `tracing` programs: `104 warden_vol_tcp_out`, `105 warden_vol_tcp_in`, `106 warden_vol_udp_out`, `107 warden_vol_udp_in`, with maps `31 hash net_volume` and `32 percpu_array net_volume_stat`. `warden_vol_udp_in` carries its own tag (`aaba3a5a0d2f5906`), i.e. a distinct program body, not a duplicate of the egress one. **Stage ۱۶f is REALISTICALLY_TESTED from here.** Say it precisely: the *hook list* matched, but the binary that ran still carried the pre-§23 caveat sentence ("…whether an IPv6 datagram reaches `udp_recvmsg` at all is UNVERIFIED…") — step 5 is what retired that sentence. It was rewritten from these measurements and then re-verified on the host by a second bounded throwaway run (~20:22 UTC, same kernel, same config), which printed the new wording: `An IPv6 datagram reaches NEITHER datagram hook: it is sent and read through udpv6_sendmsg and udpv6_recvmsg, which this build does not attach, so IPv6 datagram volume is missing in both directions rather than one-sided.` A line is only as live as the binary that prints it |
+| 3 | `timeout … /tmp/n23/warden-n23 --config vol.toml` and, from a second shell, `bpftool prog list \| grep warden_vol` | the startup line reads `ON, 4 hook(s) attached (tcp_sendmsg+tcp_cleanup_rbuf+udp_sendmsg+udp_recvmsg)` and `bpftool` shows four `warden_vol_*` programs. Do **not** `grep -c fexit`: fexit programs are listed with type `tracing` (§22 step 1), so an fexit grep prints 0 even when all four attached | **PASS — the verifier accepted it.** Startup line matched exactly, and `bpftool prog list` showed four `tracing` programs: `104 warden_vol_tcp_out`, `105 warden_vol_tcp_in`, `106 warden_vol_udp_out`, `107 warden_vol_udp_in`, with maps `31 hash net_volume` and `32 percpu_array net_volume_stat`. `warden_vol_udp_in` carries its own tag (`aaba3a5a0d2f5906`), i.e. a distinct program body, not a duplicate of the egress one. **Stage 16f is REALISTICALLY_TESTED from here.** Say it precisely: the *hook list* matched, but the binary that ran still carried the pre-§23 caveat sentence ("…whether an IPv6 datagram reaches `udp_recvmsg` at all is UNVERIFIED…") — step 5 is what retired that sentence. It was rewritten from these measurements and then re-verified on the host by a second bounded throwaway run (~20:22 UTC, same kernel, same config), which printed the new wording: `An IPv6 datagram reaches NEITHER datagram hook: it is sent and read through udpv6_sendmsg and udpv6_recvmsg, which this build does not attach, so IPv6 datagram volume is missing in both directions rather than one-sided.` A line is only as live as the binary that prints it |
 | 4 | a v4 datagram test: `systemd-run --scope` a listener with a fixed buffer, send N datagrams of known size inside that scope, read the tick's `in …B/… ops` for the scope's cgroup | `bytes_in` = what the reader actually received and `ops_in` = the number of `recvmsg` calls that returned a positive count. Compare with the listener's own printed byte count; a mismatch is the finding, either way | **PASS, and it closed §22's gap.** The test printed `client sent 102400 bytes in 100 datagrams, server received 95232 bytes in 93 datagrams` (7 datagrams lost to the receive buffer — real UDP, not a defect). The tick for `/system.slice/n23-a.scope` read **`out 102400B/100 ops, in 95232B/93 ops`**. Every send counted, and `bytes_in`/`ops_in` equal to the *received* figure, not the sent one — the hook counts what a reader got, which is the only honest ingress definition. §22's same-shape measurement was `Δbytes_in 0 / Δops_in 0` for 137 KiB. **Bonus: this is also the row that names a LIVE transient scope** — §22 only ever saw a destroyed one printed as `<cgroup gone…>`, because the scope died before the next tick; the probe held its scope open past a tick boundary and the path appeared. That §22 UNVERIFIED item is closed by the same run |
-| 5 | the same test over IPv6 | **This is the question the coverage line refused to answer.** If `bytes_in` moves, delete the IPv6 sentence and record the measurement. If it does not, keep the sentence and add the measured reason | **THE FINDING — and it is larger than the caveat.** An IPv6 datagram is counted in **neither** direction. `n23-b.scope` (run 1) and `n23-h.scope` (run 2) each moved 102400 B sent / 95232 B received over `udp://[::1]` and **appeared in no tick at all**, twice, while the byte-for-byte IPv4 twin appeared in the same windows with both halves. Cause: this kernel routes an AF_INET6 datagram socket's `sendmsg`/`recvmsg` to `udpv6_sendmsg`/`udpv6_recvmsg` (both present in `available_filter_functions`, both *not* attached). So "datagram ingress may still be one-sided" was wrong in the benign direction: it is not one-sided, it is absent, and it was absent on the **egress** side too — which stage ۱۶b's own bullet had implicitly claimed. Control rows: **stream v6 is fine** (`n23-i.scope out 1048576B/64 ops, in 1048576B/20 ops`) and v4 (`n23-j.scope out 1048576B/64 ops, in 1048576B/19 ops`), because `tcp_sendmsg`/`tcp_cleanup_rbuf` are address-family agnostic. Closing it means **two more programs** (`fexit/udpv6_sendmsg`, `fexit/udpv6_recvmsg`) — an owner decision, not a tidy-up, so it is recorded and not shipped |
+| 5 | the same test over IPv6 | **This is the question the coverage line refused to answer.** If `bytes_in` moves, delete the IPv6 sentence and record the measurement. If it does not, keep the sentence and add the measured reason | **THE FINDING — and it is larger than the caveat.** An IPv6 datagram is counted in **neither** direction. `n23-b.scope` (run 1) and `n23-h.scope` (run 2) each moved 102400 B sent / 95232 B received over `udp://[::1]` and **appeared in no tick at all**, twice, while the byte-for-byte IPv4 twin appeared in the same windows with both halves. Cause: this kernel routes an AF_INET6 datagram socket's `sendmsg`/`recvmsg` to `udpv6_sendmsg`/`udpv6_recvmsg` (both present in `available_filter_functions`, both *not* attached). So "datagram ingress may still be one-sided" was wrong in the benign direction: it is not one-sided, it is absent, and it was absent on the **egress** side too — which stage 16b's own bullet had implicitly claimed. Control rows: **stream v6 is fine** (`n23-i.scope out 1048576B/64 ops, in 1048576B/20 ops`) and v4 (`n23-j.scope out 1048576B/64 ops, in 1048576B/19 ops`), because `tcp_sendmsg`/`tcp_cleanup_rbuf` are address-family agnostic. Closing it means **two more programs** (`fexit/udpv6_sendmsg`, `fexit/udpv6_recvmsg`) — an owner decision, not a tidy-up, so it is recorded and not shipped |
 | 6 | peek-then-read: `recv(MSG_PEEK)` 1 KiB, then `recv` the same 1 KiB, and read the delta | ~2 KiB of `bytes_in` for 1 KiB of delivered data, because the hook has no flags argument and the peek really did copy | **PASS at exactly the predicted figure.** `n23-c.scope` printed `out 1024B/1 ops, in 2048B/2 ops` for one 1024-byte datagram. The caveat in `coverage_line` is now a measured number instead of an inference, and the inflation is 2× for a peek-then-read, N+1 copies for a poller that peeks N times |
 | 7 | `[net_volume] enabled = false` while traffic moves | 4 programs still attached, `bumps` flat, `bytes_*` unchanged: the gate mutes accounting without un-attaching | **PASS.** Coverage line printed `OFF`, and `bpftool prog list` still showed all four `warden_vol_*` (ids `171`–`174`) — attach is at load, the gate is in-program. A 100×1024-byte v4 datagram test then ran inside `n23-k.scope` and produced **zero** `net_volume:` lines in the whole window, with `bpftool map dump name net_volume` returning `[]`. Proves the knob, not the hook |
 | 8 | rollback, same checks as §22 step 7 | `bpftool prog list \| grep -c warden_vol` = 0, `net_volume*` maps = 0, warden `active` with `NRestarts=0`, both md5s unchanged, `/tmp/n23` gone, the transient units reset, production containers untouched | **PASS.** `warden_vol` progs 0, `net_volume` maps 0, no `n23` process anywhere in `ps`, unit `active` with `NRestarts=0`, live binary md5 `55642912a2c4` and live config md5 `6c119e30f546` identical to step 0, `/tmp/n23` removed, transient units cleaned, and all six containers still `Up 34 minutes` — never restarted, never touched |
@@ -1588,8 +1588,8 @@ variance, and the number goes in this table — not in a README sentence.
 
 Updated alongside this run, in the same change: `bpf/warden.bpf.c`'s comment above
 `warden_vol_udp_in`, the coverage sentence in `src/net_vol.rs`, `README.md`, `SECURITY.md`,
-`DESIGN.md` §۳b, `config/warden.toml`, `tests/net_volume_abi.rs`'s header, and the roadmap
-row for stage ۱۶f. The label for ۱۶f is now **REALISTICALLY_TESTED on the deployment
+`DESIGN.md` §3b, `config/warden.toml`, `tests/net_volume_abi.rs`'s header, and the roadmap
+row for stage 16f. The label for 16f is now **REALISTICALLY_TESTED on the deployment
 kernel**, with two things it does **not** claim: cost (the paragraph above) and any coverage
 of IPv6 datagrams, which step 5 found to be absent in both directions and which needs two
 new programs — an owner decision — to fix.
@@ -1633,7 +1633,7 @@ hooks as missing.
 
 - **§23 ran, and answered both of its open questions — one of them badly.** The hook met
   the verifier, attached as one of four `tracing` programs, and counted a known IPv4
-  datagram transfer byte-for-byte (`out 102400B/100 ops, in 95232B/93 ops`), so stage ۱۶f
+  datagram transfer byte-for-byte (`out 102400B/100 ops, in 95232B/93 ops`), so stage 16f
   is no longer a local-only claim. The `MSG_PEEK` question resolved exactly as the caveat
   predicted (1024 bytes delivered, `in 2048B/2 ops`). The IPv6 question resolved the other
   way: a v6 datagram reaches **neither** datagram hook, so its volume is missing in both
@@ -1645,7 +1645,7 @@ hooks as missing.
   `udpv6_*` functions but was not itself observed.
 - **§22 step 6 (cost) has no result.** The load, the attach, the bump, the cgroup-id → path
   naming, the UDP-ingress gap and the rollback all produced measurements on the deployment
-  kernel (see "What the run produced" above), and stage ۱۶b is `REALISTICALLY_TESTED` for
+  kernel (see "What the run produced" above), and stage 16b is `REALISTICALLY_TESTED` for
   those. What is still unproven is the *price*: three runs with the gate off and three with
   it on gave medians of 684.5 and 799.6 MB/s on a loopback transfer whose own spread was
   384.9–915.5 MB/s, so the only honest reading is "not measurable at this resolution", not
@@ -1705,7 +1705,7 @@ hooks as missing.
   a deploy, not after.
 - §15 proves nothing about *which* socket a record belonged to once the process is gone:
   the transport is stamped at the hook, but a flow still has no socket cookie and no
-  per-flow byte counter (N-03, N-04). Stage ۱۶b's N-05 counters are per **cgroup**, so
+  per-flow byte counter (N-03, N-04). Stage 16b's N-05 counters are per **cgroup**, so
   they cannot be joined to a flow record either — "which connection moved the bytes" is
   still unanswered even with `net_volume` populated. The connect *outcome* — N-02 — is
   what stage 14 added and §16

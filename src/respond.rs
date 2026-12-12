@@ -168,7 +168,7 @@ impl Responder {
         // hands between the two, and the handle then pins (and we signal) the
         // impostor while the check has just been satisfied about the original.
         //
-        // Measured (report §۷۰-۱۰): the window the old order left is ~4.0 µs wide,
+        // Measured (report §70-10): the window the old order left is ~4.0 µs wide,
         // and pid numbers are not reused until `pid_max` (4194304) wraps, so the
         // likelihood is low — but the fix costs nothing and the comment here has
         // always claimed this order.
@@ -306,7 +306,7 @@ impl Responder {
             // how this differs from `Unverifiable` above.
             //
             // W2K-25: this arm used to fall through and signal anyway, and
-            // §۷۰-۱۰ T2 measured it doing exactly that to a live process
+            // §70-10 T2 measured it doing exactly that to a live process
             // (`Action::Killed`, `signal=Some(9)`) with no anchor behind the
             // decision. Spec 4.2 item 7 forbids an unproven signal, so the
             // default now withholds it; the operator can opt back in, and then
@@ -1314,7 +1314,7 @@ mod tests {
 
     #[test]
     fn an_unanchored_target_is_not_signalled_by_default() {
-        // The arm §۷۰-۱۰ T2 measured delivering SIGKILL (`Action::Killed`,
+        // The arm §70-10 T2 measured delivering SIGKILL (`Action::Killed`,
         // `signal=Some(9)`) with nothing behind the decision. With the default
         // policy the finding is reported, the process is left running, and the
         // action says which of the two it was.
@@ -1450,7 +1450,7 @@ mod tests {
     /// `#[ignore]`d because the shape it needs cannot exist inside an ordinary
     /// test run: a target belonging to another uid, and a `/proc` mounted
     /// `hidepid=2` over this process. That is a VM experiment, and it is exactly
-    /// the §۷۰-۱۰ T7 setup, so this test re-runs the measurement instead of
+    /// the §70-10 T7 setup, so this test re-runs the measurement instead of
     /// re-asserting the classification the earlier run already established:
     ///
     /// ```text

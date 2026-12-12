@@ -2,7 +2,7 @@
 # W2K-43 live witness, lab VM only (debian@192.168.122.3).
 #
 # Two of the 30 mutation gates in p0p_w2k43_gates.sh came back GREEN-BAD and were
-# declared as such before the sweep (report §۹۹): main_warn_site (src/main.rs:401, the
+# declared as such before the sweep (report §99): main_warn_site (src/main.rs:401, the
 # startup path that asks the question) and main_scan_site (src/main.rs:420, the call
 # that joins the warning to a live /proc scan). No unit host runs two live agent
 # instances, so no test can decide them — this script is their decider. It is the
@@ -35,7 +35,7 @@
 # proof, and the live daemon is never stopped or sent a signal. The throwaway agents run
 # mode=observe with every kill toggle off and protect_self=false: protect_self is what
 # closes the amplification loop, and this run measures the *detection* of the pair, not
-# the loop §۹۸ already counted. Everything the run writes lives under /tmp/p0q_w2k43 and
+# the loop §98 already counted. Everything the run writes lives under /tmp/p0q_w2k43 and
 # is removed at the end.
 set -uo pipefail
 

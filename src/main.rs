@@ -140,7 +140,7 @@ fn main() -> anyhow::Result<()> {
     // --version answers "which build am I looking at" — a question that has no
     // answer from a file's mtime or a package version alone on this tree. The
     // object digest is the half that identifies what the binary will actually load
-    // (see `doctor::report` and §۵۱ of the report), and it is free to print, so it
+    // (see `doctor::report` and §51 of the report), and it is free to print, so it
     // goes here rather than only in `--doctor`. Needs no config file.
     if args.version {
         println!(
