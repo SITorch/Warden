@@ -8,7 +8,7 @@
 //! disk that is older than the last build and different in content. The Makefile
 //! already learned that lesson for the clang side (its hash stamp exists because
 //! mtime made a stale object look current — §38 F-38.2) and the same failure was
-//! live on the Rust side: a throwaway object without the stage-۱۶f hook, stamped
+//! live on the Rust side: a throwaway object without the stage-16f hook, stamped
 //! four hours back, produced a completely green `cargo test --test net_volume_abi`
 //! run that never recompiled and therefore asserted against bytes that no longer
 //! existed. `programs: 26` was reported for an object holding 25.

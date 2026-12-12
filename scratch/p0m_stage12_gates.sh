@@ -12,7 +12,7 @@
 #     The first gate sweep used the bin-only form, which never compiles tests/*.rs — so
 #     `tests/signal_delivery_abi.rs` was still asserting the pre-stage-12 string
 #     `wants_kill: !self_directed && lethal` and nothing noticed until a full run.
-#     That is §۸۵'s structural blindness reproduced inside my own harness, and the
+#     That is §85's structural blindness reproduced inside my own harness, and the
 #     gate numbers below are the full-target ones, not the 488 unit ones.
 #   * the second sweep ran all-targets but reported every gate as GREEN-BAD while naming
 #     the tests that had just failed. Cause: `awk -F'[ ;]'` on

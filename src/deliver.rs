@@ -3238,7 +3238,7 @@ mod tests {
 
     #[test]
     fn a_named_400_dead_letters_only_the_bad_finding_and_delivers_the_rest() {
-        // The regression §۱۳۰ found: one refused finding in a batch of three
+        // The regression §130 found: one refused finding in a batch of three
         // used to make WardenCloud answer 400, Warden classify the batch Permanent
         // and drop all three. Now the server names index 1, that one goes to
         // the dead-letter file and the other two go through on retry.

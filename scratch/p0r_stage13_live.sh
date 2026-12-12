@@ -2,7 +2,7 @@
 # Stage 13 live witness — the kernel-side executable identity, lab VM only
 # (debian@192.168.122.3, 6.12.107+deb13-amd64, BPF-LSM active).
 #
-# What §۷۷ left open, in one sentence: a loader that exits before Warden's userspace
+# What §77 left open, in one sentence: a loader that exits before Warden's userspace
 # enriches the record leaves `comm` — a string the process picked with
 # prctl(PR_SET_NAME) — as the only identity on the wire, and an allowlisted comm then
 # silences an implant-capable load. Stage 13 stamps `(s_dev, i_ino)` of
@@ -46,7 +46,7 @@
 # Rules this file runs under: the VM's own warden.service, /usr/local/sbin/warden and
 # /etc/warden/warden.toml are never written — sha256 (taken as root, because a 0600
 # file gives an unprivileged reader an empty hash and "empty == empty" proves nothing,
-# report §۹۹ flaw 1) and mtime before and after, plus NRestarts. The host daemon is
+# report §99 flaw 1) and mtime before and after, plus NRestarts. The host daemon is
 # mode=observe with every kill toggle false, so it cannot act on these loads either.
 # Throwaway agents run mode=observe, protect_self=false, and a bridge url on a closed
 # port so nothing leaves the box. Everything written lives under /tmp/p0r_stage13 and
@@ -199,7 +199,7 @@ if grep -q KERNEL-TELL "$HIT"; then
   say "    WRONG: an empty allow_loader_exes produced a conviction from the kernel pair"
 else
   say "    as designed: 0/$REPEATS convicted by the pair. An unconfigured host keeps exactly"
-  say "    the posture §۷۷ shipped — None is not Some(false)."
+  say "    the posture §77 shipped — None is not Some(false)."
 fi
 
 hr
@@ -267,7 +267,7 @@ for n in d1 d2 d3 d5; do
   say "  $n: $(dist "$D/$n.rows")"
 done
 say "  (EXE-READABLE is not a defect: the path is the stronger evidence and that branch"
-say "   never needed the pair. The stamp is what the OTHER branch has lacked since §۷۷,"
+say "   never needed the pair. The stamp is what the OTHER branch has lacked since §77,"
 say "   which is why D2's invariant is stated over unreadable-exe loads only.)"
 
 hr

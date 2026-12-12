@@ -711,7 +711,7 @@ fn name_only_clears_a_load(liveness: Liveness) -> bool {
 /// SIGWINCH, SIGCHLD and SIGURG cannot stop a process at all and were still
 /// labelled an attempt on a protected pid.
 ///
-/// Report §۸۷ measured this table instead of quoting one: a throwaway target with
+/// Report §87 measured this table instead of quoting one: a throwaway target with
 /// its handlers reset to `SIG_DFL`, one signal per process, alive-or-dead read
 /// back from `/proc`. The default is deliberately the harsher reading, for the
 /// same reason the hook guesses `SI_USER` for an si_code it could not read — a
@@ -1981,7 +1981,7 @@ impl Detector {
     /// process this task may not reach the kernel may refuse the handle. Either way
     /// only a positive `Alive` changes the verdict — every other answer, including
     /// one the probe could not give, lands in [`name_only_clears_a_load`] and keeps
-    /// the behaviour this stage replaced. Report §۷۷ measured the arm that matters
+    /// the behaviour this stage replaced. Report §77 measured the arm that matters
     /// on Debian 13 / 6.12.107: uid 1000 with no capabilities, behind
     /// `hidepid=invisible`, got `ALIVE` for three root-owned processes whose
     /// `/proc/<pid>/exe` read `ENOENT` in the same breath — so on that kernel a

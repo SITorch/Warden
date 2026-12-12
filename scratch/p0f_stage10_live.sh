@@ -3,7 +3,7 @@
 #
 # W2K-27 puts the responder's verdict in the delivered envelope. The mutation gate
 # that could not say so is measured: pinning main.rs to a constant Action::Observed
-# left all 463 bin tests green (report §۷۸). So the witness has to be a PAIR — the
+# left all 463 bin tests green (report §78). So the witness has to be a PAIR — the
 # same binary, the same config, two events whose verdicts differ. A constant
 # "observed" passes run 2 and fails run 1; a verdict that cannot reach the wire
 # fails both.

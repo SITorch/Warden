@@ -347,7 +347,7 @@ fn the_volume_hooks_argument_lists_match_the_kernels_own_btf_prototypes() {
     // An fexit program's parameters must restate the hooked function's prototype
     // exactly; one argument too many or too short is a load-time verifier
     // rejection, which on a running agent shows up as a COVERAGE GAP line rather
-    // than a build failure. This is not a hypothetical: the §۳۹ design note gave
+    // than a build failure. This is not a hypothetical: the §39 design note gave
     // `tcp_sendmsg` a `struct socket *` first argument, and reading this host's
     // BTF before writing the hook is the only reason that did not ship.
     //
@@ -506,7 +506,7 @@ fn the_volume_gate_is_rewritten_on_reload_from_the_value_the_kernel_actually_hol
     // slot index — a config value that silently means something else.
     //
     // Anchored across files on purpose. Inside `src/main.rs` an assertion about
-    // this text would match the assertion itself (§۷۰ measured that: the test
+    // this text would match the assertion itself (§70 measured that: the test
     // stayed green with the term deleted); from here `src/main.rs` is data.
     let main = source("src/main.rs");
 

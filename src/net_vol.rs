@@ -7,7 +7,7 @@
 //! between-ticks delta the journal prints, and the coverage sentence that says
 //! what the totals cannot see.
 //!
-//! WHY THIS EXISTS AT ALL. docs/release/WARDEN_PUBLIC_LIVE_RUNBOOK.md §۳۹ measured the problem: the
+//! WHY THIS EXISTS AT ALL. docs/release/WARDEN_PUBLIC_LIVE_RUNBOOK.md §39 measured the problem: the
 //! events ring is lossy and defaults to 256 KiB — about 760 records in flight at
 //! 344 bytes each — while a record about a connection carries roughly twelve
 //! bytes of network fact. An operator asking "how much did this container move"
@@ -742,7 +742,7 @@ mod tests {
 
     #[test]
     fn the_datagram_ingress_hooks_are_named_when_absent() {
-        // Stage ۱۶f exists because this hook's absence used to be a permanent
+        // Stage 16f exists because this hook's absence used to be a permanent
         // sentence in the coverage line rather than a gap the line could name. A
         // host where it fails to attach must be told which direction is missing.
         assert!(VolumeHook::ALL.contains(&VolumeHook::UdpRecvMsg));

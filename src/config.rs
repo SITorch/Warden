@@ -1822,7 +1822,7 @@ pub struct Respond {
     /// was enriched (so no start time was recorded), yet readable now. The
     /// responder can see *a* process at that number but cannot show it is the
     /// one the event named, so "kill it anyway" is an unproven signal — and
-    /// §۷۰-۱۰ T2 measured that the code did exactly that. Spec 4.2 item 7
+    /// §70-10 T2 measured that the code did exactly that. Spec 4.2 item 7
     /// forbids it, so the default refuses.
     ///
     /// `false` restores the previous behaviour (warn, then kill). Choose `false`
@@ -4819,7 +4819,7 @@ burst_window_secs = 0
         // The failure and timeout paths of the REAL resolver are not exercised here:
         // a unit test cannot make DNS hang or go away. They are covered by an
         // injected Err in `an_unresolvable_name_warns_and_the_host_still_starts`,
-        // and the 2 s deadline itself is measured live (report §۸۰).
+        // and the 2 s deadline itself is measured live (report §80).
     }
 
     #[test]

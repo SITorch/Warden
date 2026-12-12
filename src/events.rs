@@ -1475,7 +1475,7 @@ fn identity_from_read(read: Result<String, std::io::Error>) -> ProcIdentity {
             // ENOENT is the only errno that can mean "no process with that
             // number" — but it is not proof of it. A `hidepid=2` mount answers
             // ENOENT for another user's LIVE processes too (measured: report
-            // §۷۰-۱۰ T7), which is why `respond` corroborates this answer with a
+            // §70-10 T7), which is why `respond` corroborates this answer with a
             // pidfd before calling anything exited (W2K-39). Nothing else in this
             // crate may treat `Gone` as liveness on its own.
             Some(libc::ENOENT) => ProcIdentity::Gone,
@@ -1512,14 +1512,14 @@ pub fn starttime_of(pid: u32) -> Option<u64> {
 ///
 /// `/proc` cannot answer this honestly on the hosts Warden is deployed to. A
 /// `hidepid=2` mount answers `ENOENT` for another user's *live* process — measured
-/// in report §۷۰-۱۰ — so "no such file" means both "it exited" and "you are not
+/// in report §70-10 — so "no such file" means both "it exited" and "you are not
 /// allowed to see it", and conflating them is W2K-37/W2K-39. `pidfd_open` asks the
-/// kernel's pid table instead of a mounted filesystem, and report §۷۷ measured the
+/// kernel's pid table instead of a mounted filesystem, and report §77 measured the
 /// consequence on Debian 13 / 6.12.107: as uid 1000 with an empty capability set,
 /// behind `hidepid=invisible`, it answered `ALIVE` for three root-owned processes
 /// whose `/proc/<pid>/exe` read `ENOENT` at the same instant. That is the answer
 /// this type exists to get; the `Unknown` arm is what a kernel without pidfd or a
-/// seccomp filter that refuses the syscall leaves behind, and §۷۷ records which
+/// seccomp filter that refuses the syscall leaves behind, and §77 records which
 /// hosts are in which arm rather than assuming they all are.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Liveness {

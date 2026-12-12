@@ -56,7 +56,7 @@ pub fn obj_len() -> usize {
 
 /// FNV-1a/64 over the embedded object, printed by `--doctor` and `--version`.
 ///
-/// Length alone cannot tell two builds of the same file apart, and §۵۱ of the
+/// Length alone cannot tell two builds of the same file apart, and §51 of the
 /// report shows why that matters here: a comment-only edit to `bpf/warden.bpf.c`
 /// changes the object's bytes (DWARF line info) while leaving its size exactly as it
 /// was — 1 211 600 for a long run of builds, 1 216 656 from the W2K-29 exe-inode stamp
