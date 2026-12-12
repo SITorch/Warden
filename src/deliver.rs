@@ -306,6 +306,9 @@ struct Spool {
     /// cap exists to bound disk, so it has to be the disk number.
     file_bytes: u64,
     max_bytes: u64,
+    /// W8-H18: True when `Spool::open` encountered unparseable/corrupt lines on
+    /// disk so `compact()` rewrites the file even when `delivered == 0`.
+    corrupt_on_disk: bool,
 }
 
 /// A deterministic failure injected into one pre-publication rewrite step.
@@ -336,7 +339,7 @@ impl Spool {
             path,
             crate::secure_fs::TrustPolicy::spool(),
         )?;
-        let file = crate::secure_fs::open_trusted_append_in(
+        let mut file = crate::secure_fs::open_trusted_append_in(
             &dir,
             path,
             crate::secure_fs::TrustPolicy::spool(),
@@ -344,21 +347,76 @@ impl Spool {
 
         let mut queued = VecDeque::new();
         let mut skipped = 0usize;
-        for line in BufReader::new(&file).split(b'\n') {
-            let line = line?;
-            if line.is_empty() {
-                continue;
-            }
-            match parse_spool_line(&line) {
-                Some(rec) => queued.push_back(rec),
-                // A torn last line from a crash mid-append. It is dropped rather
-                // than delivered because it has no readable event id — and an
-                // undeduplicatable record is the one thing this whole path
-                // cannot make safe. Counted and reported; the next compaction
-                // removes it.
-                None => skipped += 1,
+        let mut last_newline_end: u64 = 0;
+        let mut last_line_valid_unterminated = false;
+        let mut pos: u64 = 0;
+        {
+            let mut reader = BufReader::new(&file);
+            let mut buf = Vec::new();
+            loop {
+                buf.clear();
+                let n = reader.read_until(b'\n', &mut buf)?;
+                if n == 0 {
+                    break;
+                }
+                pos = pos.saturating_add(n as u64);
+                let terminated = buf.last() == Some(&b'\n');
+                if terminated {
+                    last_newline_end = pos;
+                }
+                let line = if terminated {
+                    &buf[..buf.len() - 1]
+                } else {
+                    &buf[..]
+                };
+                if line.is_empty() {
+                    continue;
+                }
+                match parse_spool_line(line) {
+                    Some(rec) => {
+                        queued.push_back(rec);
+                        last_line_valid_unterminated = !terminated;
+                    }
+                    // A torn last line from a crash mid-append. It is dropped rather
+                    // than delivered because it has no readable event id — and an
+                    // undeduplicatable record is the one thing this whole path
+                    // cannot make safe.
+                    None => {
+                        last_line_valid_unterminated = false;
+                        skipped += 1;
+                    }
+                }
             }
         }
+
+        // W8-H18 / V9-L05: If the spool ends without a trailing '\n':
+        // - If the final line parsed as valid JSON, repair it in place by appending
+        //   b'\n' and fsyncing so the valid finding is never lost on a subsequent crash.
+        // - Otherwise (corrupt torn tail), truncate back to `last_newline_end` and fsync.
+        let mut file_bytes = file.metadata()?.len();
+        if file_bytes > 0 && last_newline_end < file_bytes {
+            if last_line_valid_unterminated {
+                file.write_all(b"\n")?;
+                file.sync_all()?;
+                let _ = dir.sync_all();
+                file_bytes = file_bytes.saturating_add(1);
+                log::info!(
+                    "bridge: repaired valid unterminated JSON tail in {} by appending newline",
+                    path.display()
+                );
+            } else {
+                file.set_len(last_newline_end)?;
+                file.sync_all()?;
+                let _ = dir.sync_all();
+                file_bytes = last_newline_end;
+                log::warn!(
+                    "bridge: truncated unterminated torn tail in {} at offset {} before resuming appends",
+                    path.display(),
+                    last_newline_end
+                );
+            }
+        }
+
         if skipped > 0 {
             log::error!(
                 "bridge: {skipped} unparseable line(s) in {} were discarded — a torn write from an \
@@ -367,7 +425,6 @@ impl Spool {
             );
         }
 
-        let file_bytes = file.metadata()?.len();
         Ok(Self {
             path: path.to_path_buf(),
             file,
@@ -375,6 +432,7 @@ impl Spool {
             delivered: 0,
             file_bytes,
             max_bytes,
+            corrupt_on_disk: skipped > 0,
         })
     }
 
@@ -409,7 +467,9 @@ impl Spool {
     /// live copies far more bytes than it frees — at the cap that turned every
     /// append into a full-file fsync and starved the very drain that needed it.
     fn should_compact(&self) -> bool {
-        self.queued.is_empty() || (self.delivered > 0 && self.delivered >= self.queued.len())
+        self.queued.is_empty()
+            || self.corrupt_on_disk
+            || (self.delivered > 0 && self.delivered >= self.queued.len())
     }
 
     /// Drop the front record from the queue. It stays in the file until the next
@@ -596,12 +656,15 @@ impl Spool {
         .map_err(|e| std::io::Error::other(format!("reopening rewritten spool: {e:#}")))?;
         self.file_bytes = bytes;
         self.delivered = 0;
+        self.corrupt_on_disk = false;
         Ok(())
     }
 
     /// Rewrite the file with only the undelivered records, atomically.
     fn compact(&mut self) -> std::io::Result<()> {
-        if self.delivered == 0 {
+        // W8-H18: Also compact when corrupt/unparseable lines were seen on disk
+        // even if `delivered == 0`.
+        if self.delivered == 0 && !self.corrupt_on_disk {
             return Ok(());
         }
         self.rewrite()
@@ -1162,7 +1225,7 @@ impl Deliverer {
         log::info!(
             "bridge: delivering to {} as host {:?}, queue {} findings, spool {} (cap {} bytes), \
              retry {}ms doubling to {}ms",
-            cfg.url,
+            crate::safe_log::redact_url_for_display(&cfg.url),
             cfg.host,
             cfg.queue_max,
             cfg.spool_path.display(),
@@ -1199,6 +1262,7 @@ impl Deliverer {
     /// A failed counter read invalidates the previous snapshot: the next
     /// finding must say UNKNOWN, not repeat a now-stale HEALTHY from an earlier
     /// tick. An unreadable measurement is never collapsed into "nothing lost".
+    #[allow(dead_code)]
     pub fn set_sensor_health_unknown(&self) {
         let mut guard = self.sensor_health.lock().unwrap_or_else(|e| e.into_inner());
         *guard = SensorHealth::unknown();
@@ -1377,7 +1441,7 @@ pub fn check(cfg: &Bridge) -> anyhow::Result<String> {
         .with_context(|| format!("bridge.spool_path ({})", cfg.spool_path.display()))?;
     Ok(format!(
         "{} as host {:?} — spool {} holds {} finding(s), {} of {} bytes",
-        cfg.url,
+        crate::safe_log::redact_url_for_display(&cfg.url),
         cfg.host,
         cfg.spool_path.display(),
         spool.len(),
@@ -1567,7 +1631,7 @@ fn isolate_batch(
     rejected: &[RejectedRecord],
     detail: &str,
     spooled_n: usize,
-) -> (Vec<Record>, usize) {
+) -> (Vec<Record>, usize, bool) {
     let bad: Vec<usize> = rejected.iter().map(|r| r.index).collect();
     let outcome = quarantine_records(cfg, rejected, c);
     c.isolated.fetch_add(1, Ordering::Relaxed);
@@ -1583,7 +1647,7 @@ fn isolate_batch(
             rejected.len(),
             batch.len()
         );
-        return (batch.to_vec(), spooled_n);
+        return (batch.to_vec(), spooled_n, false);
     }
     let written = outcome.resolved;
 
@@ -1636,7 +1700,8 @@ fn isolate_batch(
         rejected.len().saturating_sub(written),
         survivors.len()
     );
-    (survivors, surviving_spooled)
+    let rewrite_failed = rewrite_result.is_err();
+    (survivors, surviving_spooled, rewrite_failed)
 }
 
 fn worker(
@@ -1670,54 +1735,62 @@ fn worker(
 
     while !stop.load(Ordering::Relaxed) {
         match state {
-            State::Live => match rx.recv_timeout(TICK) {
-                Ok(first) => {
-                    c.taken.fetch_add(1, Ordering::Relaxed);
-                    // Coalesce whatever else is already waiting. Under a normal
-                    // rate this is a batch of one; under a storm it is up to
-                    // BATCH_MAX findings per request, which is what keeps the
-                    // spool from filling faster than it can drain.
-                    let mut batch = Vec::with_capacity(batch_cap);
-                    batch.push(first);
-                    while batch.len() < batch_cap {
-                        match rx.try_recv() {
-                            Ok(rec) => {
-                                c.taken.fetch_add(1, Ordering::Relaxed);
-                                batch.push(rec);
+            State::Live => {
+                // W8-H17: If bursts overflowed the in-memory channel directly to
+                // the disk spool while the uplink stayed healthy, transition to
+                // `State::Draining` immediately instead of stranding spooled rows.
+                if lock(&spool).len() > 0 {
+                    state = State::Draining;
+                    continue;
+                }
+                match rx.recv_timeout(TICK) {
+                    Ok(first) => {
+                        c.taken.fetch_add(1, Ordering::Relaxed);
+                        // Coalesce whatever else is already waiting. Under a normal
+                        // rate this is a batch of one; under a storm it is up to
+                        // BATCH_MAX findings per request, which is what keeps the
+                        // spool from filling faster than it can drain.
+                        let mut batch = Vec::with_capacity(batch_cap);
+                        batch.push(first);
+                        while batch.len() < batch_cap {
+                            match rx.try_recv() {
+                                Ok(rec) => {
+                                    c.taken.fetch_add(1, Ordering::Relaxed);
+                                    batch.push(rec);
+                                }
+                                Err(_) => break,
                             }
-                            Err(_) => break,
                         }
-                    }
-                    let n = batch.len();
-                    match client.deliver_batch(&batch) {
-                        Outcome::Delivered => {
-                            c.delivered.fetch_add(n as u64, Ordering::Relaxed);
-                            backoff = base;
-                            batch_cap = (batch_cap + BATCH_MAX / 4).min(BATCH_MAX);
-                        }
-                        Outcome::Permanent(e) => {
-                            // A refusal is about the request itself — a revoked key,
-                            // an unknown event type, a malformed envelope. It cannot
-                            // be repaired by replaying the same bytes, but it must
-                            // not vanish either: dead-letter all of it at 0600.
-                            let refused: Vec<RejectedRecord> = batch
-                                .iter()
-                                .enumerate()
-                                .map(|(i, r)| RejectedRecord {
-                                    index: i,
-                                    event_id: r.event_id.clone(),
-                                    body: r.body.clone(),
-                                    reason: e.clone(),
-                                })
-                                .collect();
-                            let outcome = quarantine_records(cfg, &refused, &c);
-                            c.permanent.fetch_add(n as u64, Ordering::Relaxed);
-                            if outcome.dedupe_unavailable {
-                                // No dead-letter write happened. Preserve the
-                                // in-memory rows durably instead of dropping
-                                // them; an operator can resolve the quarantine
-                                // file before the next drain.
-                                log::error!(
+                        let n = batch.len();
+                        match client.deliver_batch(&batch) {
+                            Outcome::Delivered => {
+                                c.delivered.fetch_add(n as u64, Ordering::Relaxed);
+                                backoff = base;
+                                batch_cap = (batch_cap + BATCH_MAX / 4).min(BATCH_MAX);
+                            }
+                            Outcome::Permanent(e) => {
+                                // A refusal is about the request itself — a revoked key,
+                                // an unknown event type, a malformed envelope. It cannot
+                                // be repaired by replaying the same bytes, but it must
+                                // not vanish either: dead-letter all of it at 0600.
+                                let refused: Vec<RejectedRecord> = batch
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(i, r)| RejectedRecord {
+                                        index: i,
+                                        event_id: r.event_id.clone(),
+                                        body: r.body.clone(),
+                                        reason: e.clone(),
+                                    })
+                                    .collect();
+                                let outcome = quarantine_records(cfg, &refused, &c);
+                                c.permanent.fetch_add(n as u64, Ordering::Relaxed);
+                                if outcome.dedupe_unavailable {
+                                    // No dead-letter write happened. Preserve the
+                                    // in-memory rows durably instead of dropping
+                                    // them; an operator can resolve the quarantine
+                                    // file before the next drain.
+                                    log::error!(
                                     "bridge: WardenCloud REFUSED {} finding(s) starting at {} ({e}), \
                                      but the quarantine state is UNKNOWN so nothing was \
                                      dead-lettered. All {} row(s) are being retained in the spool, \
@@ -1727,15 +1800,15 @@ fn worker(
                                     batch[0].event_id,
                                     n
                                 );
-                                for rec in batch {
-                                    spool_one(&spool, &c, rec);
-                                }
-                                c.transient.fetch_add(1, Ordering::Relaxed);
-                                retry_at = Instant::now() + backoff;
-                                backoff = (backoff * 2).min(max);
-                                state = State::Backoff;
-                            } else {
-                                log::error!(
+                                    for rec in batch {
+                                        spool_one(&spool, &c, rec);
+                                    }
+                                    c.transient.fetch_add(1, Ordering::Relaxed);
+                                    retry_at = Instant::now() + backoff;
+                                    backoff = (backoff * 2).min(max);
+                                    state = State::Backoff;
+                                } else {
+                                    log::error!(
                                     "bridge: WardenCloud REFUSED {} finding(s) starting at {} ({e}). Not \
                                      retried: {} dead-lettered to {} for operator review, {} \
                                      LOST (cap or write failure). This is a Warden/WardenCloud \
@@ -1746,36 +1819,36 @@ fn worker(
                                     quarantine_path(cfg).display(),
                                     outcome.lost
                                 );
+                                }
                             }
-                        }
-                        Outcome::Isolated { rejected, detail } => {
-                            let (survivors, _) =
-                                isolate_batch(cfg, &c, &spool, &batch, &rejected, &detail, 0);
-                            if survivors.is_empty() {
-                                continue;
+                            Outcome::Isolated { rejected, detail } => {
+                                let (survivors, _, rewrite_failed) =
+                                    isolate_batch(cfg, &c, &spool, &batch, &rejected, &detail, 0);
+                                if survivors.is_empty() && !rewrite_failed {
+                                    continue;
+                                }
+                                // The rest is an ordinary transient failure: keep it
+                                // durably and back off, exactly as below.
+                                c.transient.fetch_add(1, Ordering::Relaxed);
+                                for rec in survivors {
+                                    spool_one(&spool, &c, rec);
+                                }
+                                absorb(&rx, &spool, &c);
+                                retry_at = Instant::now() + backoff;
+                                backoff = (backoff * 2).min(max);
+                                state = State::Backoff;
                             }
-                            // The rest is an ordinary transient failure: keep it
-                            // durably and back off, exactly as below.
-                            c.transient.fetch_add(1, Ordering::Relaxed);
-                            for rec in survivors {
-                                spool_one(&spool, &c, rec);
-                            }
-                            absorb(&rx, &spool, &c);
-                            retry_at = Instant::now() + backoff;
-                            backoff = (backoff * 2).min(max);
-                            state = State::Backoff;
-                        }
-                        Outcome::Transient(e) => {
-                            c.transient.fetch_add(1, Ordering::Relaxed);
-                            if n > 1 && n / 2 < batch_cap {
-                                batch_cap = (n / 2).max(1);
-                                log::warn!(
+                            Outcome::Transient(e) => {
+                                c.transient.fetch_add(1, Ordering::Relaxed);
+                                if n > 1 && n / 2 < batch_cap {
+                                    batch_cap = (n / 2).max(1);
+                                    log::warn!(
                                     "bridge: a batch of {n} did not finish in {}ms; retrying in \
                                      batches of {batch_cap} until the endpoint keeps up",
                                     cfg.timeout_ms
                                 );
-                            }
-                            log::warn!(
+                                }
+                                log::warn!(
                                 "bridge: delivery failed ({e}); buffering {} finding(s) to disk and \
                                  backing off. They are not lost — they are in {}, and the first \
                                  retry is in {:.1}s.",
@@ -1783,24 +1856,25 @@ fn worker(
                                 cfg.spool_path.display(),
                                 backoff.as_secs_f64(),
                             );
-                            for rec in batch {
-                                spool_one(&spool, &c, rec);
+                                for rec in batch {
+                                    spool_one(&spool, &c, rec);
+                                }
+                                // Everything else already in the queue follows it to
+                                // disk. Draining the channel here, rather than
+                                // letting it fill and having the producer spool
+                                // directly, keeps the on-disk order closest to the
+                                // order the findings were produced in.
+                                absorb(&rx, &spool, &c);
+                                retry_at = Instant::now() + backoff;
+                                backoff = (backoff * 2).min(max);
+                                state = State::Backoff;
                             }
-                            // Everything else already in the queue follows it to
-                            // disk. Draining the channel here, rather than
-                            // letting it fill and having the producer spool
-                            // directly, keeps the on-disk order closest to the
-                            // order the findings were produced in.
-                            absorb(&rx, &spool, &c);
-                            retry_at = Instant::now() + backoff;
-                            backoff = (backoff * 2).min(max);
-                            state = State::Backoff;
                         }
                     }
+                    Err(RecvTimeoutError::Timeout) => {}
+                    Err(RecvTimeoutError::Disconnected) => break,
                 }
-                Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => break,
-            },
+            }
 
             State::Backoff => {
                 absorb(&rx, &spool, &c);
@@ -1920,11 +1994,14 @@ fn worker(
                                 refresh_gauges(&c, &lock(&spool));
                             }
                             Outcome::Isolated { rejected, detail } => {
-                                let (survivors, remaining_spooled) = isolate_batch(
+                                let (survivors, remaining_spooled, rewrite_failed) = isolate_batch(
                                     cfg, &c, &spool, &batch, &rejected, &detail, spooled_n,
                                 );
                                 refresh_gauges(&c, &lock(&spool));
-                                if survivors.is_empty() {
+                                // W8-M36: When spool rewrite fails (e.g. ENOSPC/ROFS),
+                                // transition to State::Backoff even if survivors is empty
+                                // instead of spinning at 100% CPU.
+                                if survivors.is_empty() && !rewrite_failed {
                                     // Every finding in the batch was named: all
                                     // are now on disk in the dead-letter file.
                                     continue;
@@ -2027,6 +2104,7 @@ mod tests {
     use std::os::unix::fs::{symlink, PermissionsExt};
 
     fn temp_dir(tag: &str) -> PathBuf {
+        use std::os::unix::fs::DirBuilderExt;
         static N: AtomicU64 = AtomicU64::new(0);
         let mut p = std::env::temp_dir();
         p.push(format!(
@@ -2035,7 +2113,13 @@ mod tests {
             N.fetch_add(1, Ordering::Relaxed)
         ));
         let _ = std::fs::remove_dir_all(&p);
-        std::fs::create_dir_all(&p).expect("create the test's own temp dir");
+        // The spool deliberately refuses group- or world-writable ancestors.
+        // Create this fixture 0700 explicitly so the test does not depend on
+        // the runner's umask (GitHub Actions uses 0022, many dev shells 0002).
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&p)
+            .expect("create the test's own temp dir");
         p
     }
 
@@ -2362,8 +2446,30 @@ mod tests {
         cfg.max_backoff_ms = 50;
         let mut d = Deliverer::start(cfg).expect("start delivery");
 
-        for _ in 0..N {
+        // The spool handoff channel is bounded (`max(queue_max, 64)`), so a
+        // synthetic 200-call burst issued with no scheduling gaps can outrun the
+        // writer on a loaded runner and legitimately hit the documented
+        // backpressure drop. A real ring-buffer drain is paced by the kernel, so
+        // pace this burst: each block of 16 must persist before the next block.
+        for i in 0..N as u64 {
             d.enqueue(&finding(), Action::Observed);
+            if (i + 1) % 16 == 0 {
+                let expected = i + 1;
+                assert!(
+                    wait_for(|| {
+                        let s = d.stats();
+                        s.spooled + s.dropped + s.queue_depth + s.delivered >= expected
+                    }),
+                    "spool writer fell behind after {expected} findings: {:?}",
+                    d.stats()
+                );
+                assert_eq!(
+                    d.stats().dropped,
+                    0,
+                    "a paced burst must not drop a finding: {:?}",
+                    d.stats()
+                );
+            }
         }
 
         assert!(
@@ -3326,7 +3432,7 @@ mod tests {
             })
             .collect::<Vec<_>>();
         let c = Counters::default();
-        let (survivors, remaining) =
+        let (survivors, remaining, _) =
             isolate_batch(&cfg, &c, &spool, &batch, &rejected, "test detail", 4);
         assert_eq!(remaining, 2, "both spooled bad rows are still queued");
         assert_eq!(
@@ -3499,7 +3605,7 @@ mod tests {
         std::fs::write(&path, "not json\n").unwrap();
         let rejected = f04_rejections(&batch, &[0]);
 
-        let (survivors, remaining) =
+        let (survivors, remaining, _) =
             isolate_batch(&cfg, &c, &spool, &batch, &rejected, "dedupe unavailable", 2);
 
         assert_eq!(
@@ -3626,7 +3732,8 @@ mod tests {
             f04_setup("t01", &["e0", "e1", "e2", "e3", "e4"], &["c0"], &c);
         let rejected = f04_rejections(&batch, &[1, 3]);
 
-        let (survivors, remaining) = isolate_batch(&cfg, &c, &spool, &batch, &rejected, "t01", 5);
+        let (survivors, remaining, _) =
+            isolate_batch(&cfg, &c, &spool, &batch, &rejected, "t01", 5);
         assert_eq!(remaining, 3);
         assert_eq!(
             survivors
@@ -3657,7 +3764,8 @@ mod tests {
         let rejected = f04_rejections(&batch, &[1, 3]);
         f04_inject(&spool, RewriteFaultStage::TempCreate);
 
-        let (survivors, remaining) = isolate_batch(&cfg, &c, &spool, &batch, &rejected, "t02", 5);
+        let (survivors, remaining, _) =
+            isolate_batch(&cfg, &c, &spool, &batch, &rejected, "t02", 5);
         // 5 spooled rows minus the 2 named rows = 3 spooled survivors. This
         // value is the same on success and rollback, which is the F04 fix.
         assert_eq!(remaining, 3);
@@ -3688,7 +3796,8 @@ mod tests {
             },
         );
 
-        let (survivors, remaining) = isolate_batch(&cfg, &c, &spool, &batch, &rejected, "t03", 5);
+        let (survivors, remaining, _) =
+            isolate_batch(&cfg, &c, &spool, &batch, &rejected, "t03", 5);
         // 5 spooled rows minus the 2 named rows = 3 spooled survivors. This
         // value is the same on success and rollback, which is the F04 fix.
         assert_eq!(remaining, 3);
@@ -3717,7 +3826,8 @@ mod tests {
             },
         );
 
-        let (survivors, remaining) = isolate_batch(&cfg, &c, &spool, &batch, &rejected, "t04", 5);
+        let (survivors, remaining, _) =
+            isolate_batch(&cfg, &c, &spool, &batch, &rejected, "t04", 5);
         // 5 spooled rows minus the 2 named rows = 3 spooled survivors. This
         // value is the same on success and rollback, which is the F04 fix.
         assert_eq!(remaining, 3);
@@ -3741,7 +3851,8 @@ mod tests {
         let rejected = f04_rejections(&batch, &[1, 3]);
         f04_inject(&spool, RewriteFaultStage::TempSync);
 
-        let (survivors, remaining) = isolate_batch(&cfg, &c, &spool, &batch, &rejected, "t05", 5);
+        let (survivors, remaining, _) =
+            isolate_batch(&cfg, &c, &spool, &batch, &rejected, "t05", 5);
         // 5 spooled rows minus the 2 named rows = 3 spooled survivors. This
         // value is the same on success and rollback, which is the F04 fix.
         assert_eq!(remaining, 3);
@@ -3764,7 +3875,8 @@ mod tests {
         let rejected = f04_rejections(&batch, &[1, 3]);
         f04_inject(&spool, RewriteFaultStage::Rename);
 
-        let (survivors, remaining) = isolate_batch(&cfg, &c, &spool, &batch, &rejected, "t06", 5);
+        let (survivors, remaining, _) =
+            isolate_batch(&cfg, &c, &spool, &batch, &rejected, "t06", 5);
         // 5 spooled rows minus the 2 named rows = 3 spooled survivors. This
         // value is the same on success and rollback, which is the F04 fix.
         assert_eq!(remaining, 3);
@@ -3791,7 +3903,8 @@ mod tests {
         // fail after the durable name has already changed.
         f04_inject(&spool, RewriteFaultStage::TempHandle);
 
-        let (survivors, remaining) = isolate_batch(&cfg, &c, &spool, &batch, &rejected, "t07", 5);
+        let (survivors, remaining, _) =
+            isolate_batch(&cfg, &c, &spool, &batch, &rejected, "t07", 5);
         f04_retry(&spool, &c, survivors, remaining);
         spool_one(&spool, &c, record("c1"));
 
@@ -3818,7 +3931,8 @@ mod tests {
         let rejected = f04_rejections(&batch, &[1, 5, 7]);
         f04_inject(&spool, RewriteFaultStage::TempCreate);
 
-        let (survivors, remaining) = isolate_batch(&cfg, &c, &spool, &batch, &rejected, "t08", 6);
+        let (survivors, remaining, _) =
+            isolate_batch(&cfg, &c, &spool, &batch, &rejected, "t08", 6);
         assert_eq!(remaining, 4);
         assert_eq!(
             survivors
@@ -3873,7 +3987,8 @@ mod tests {
         let rejected = f04_rejections(&batch, &[1, 3]);
         f04_inject(&spool, RewriteFaultStage::Rename);
 
-        let (survivors, remaining) = isolate_batch(&cfg, &c, &spool, &batch, &rejected, "t10", 5);
+        let (survivors, remaining, _) =
+            isolate_batch(&cfg, &c, &spool, &batch, &rejected, "t10", 5);
         f04_retry(&spool, &c, survivors, remaining);
 
         let reopened = Spool::open(&cfg.spool_path, cfg.spool_max_bytes).unwrap();
@@ -3892,7 +4007,7 @@ mod tests {
         let rejected = f04_rejections(&batch, &[1, 3]);
 
         f04_inject(&spool, RewriteFaultStage::TempSync);
-        let (survivors, remaining) =
+        let (survivors, remaining, _) =
             isolate_batch(&cfg, &c, &spool, &batch, &rejected, "t11-fail", 5);
         // 5 spooled rows minus the 2 named rows = 3 spooled survivors. This
         // value is the same on success and rollback, which is the F04 fix.
@@ -3902,7 +4017,7 @@ mod tests {
 
         f04_clear(&spool);
         // c0 is now the sixth durable record, so all six are spooled on retry.
-        let (survivors, remaining) =
+        let (survivors, remaining, _) =
             isolate_batch(&cfg, &c, &spool, &batch, &rejected, "t11-retry", 6);
         assert_eq!(remaining, 4);
         f04_retry(&spool, &c, survivors, remaining);
@@ -3924,7 +4039,8 @@ mod tests {
         let rejected = f04_rejections(&batch, &[1]);
         f04_inject(&spool, RewriteFaultStage::TempCreate);
 
-        let (survivors, remaining) = isolate_batch(&cfg, &c, &spool, &batch, &rejected, "t12", 4);
+        let (survivors, remaining, _) =
+            isolate_batch(&cfg, &c, &spool, &batch, &rejected, "t12", 4);
         f04_retry(&spool, &c, survivors, remaining);
 
         assert_eq!(f04_queue_ids(&spool), vec!["e0", "e1", "e2", "e3", "c0"]);
@@ -3946,7 +4062,8 @@ mod tests {
         // is named, so neither channel-only finding can be consumed by a skip.
         f04_inject(&spool, RewriteFaultStage::TempCreate);
 
-        let (survivors, remaining) = isolate_batch(&cfg, &c, &spool, &batch, &rejected, "t13", 0);
+        let (survivors, remaining, _) =
+            isolate_batch(&cfg, &c, &spool, &batch, &rejected, "t13", 0);
         assert_eq!(remaining, 0);
         assert_eq!(
             survivors
@@ -3979,7 +4096,8 @@ mod tests {
         // Index 8 is c0 (rejected); c1 is the channel-only survivor.
         let rejected = f04_rejections(&batch, &[0, 2, 2, 5, 8]);
 
-        let (survivors, remaining) = isolate_batch(&cfg, &c, &spool, &batch, &rejected, "t14", 8);
+        let (survivors, remaining, _) =
+            isolate_batch(&cfg, &c, &spool, &batch, &rejected, "t14", 8);
         assert_eq!(remaining, 5);
         assert_eq!(
             survivors
@@ -4028,7 +4146,7 @@ mod tests {
             let rejected = f04_rejections(&batch, &[1, 3]);
             f04_inject(&spool, stage);
 
-            let (survivors, remaining) =
+            let (survivors, remaining, _) =
                 isolate_batch(&cfg, &c, &spool, &batch, &rejected, "t15", 5);
             f04_retry(&spool, &c, survivors, remaining);
 
@@ -4066,7 +4184,7 @@ mod tests {
 
         for attempt in 1..=3 {
             f04_inject(&spool, RewriteFaultStage::Rename);
-            let (survivors, remaining) =
+            let (survivors, remaining, _) =
                 isolate_batch(&cfg, &c, &spool, &batch, &rejected, "t16", 5);
             assert_eq!(remaining, 3, "attempt {attempt}");
             assert_eq!(

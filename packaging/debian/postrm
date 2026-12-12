@@ -1,0 +1,16 @@
+#!/bin/sh
+set -e
+
+if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload >/dev/null 2>&1 || true
+fi
+
+if [ "$1" = "purge" ]; then
+    # The package owns /etc/warden/warden.toml as a conffile, so dpkg removes
+    # that file on purge. Anything else under /etc/warden and the state
+    # directory may be operator data or evidence and is intentionally kept.
+    rmdir /etc/warden 2>/dev/null || true
+    rmdir /var/lib/warden 2>/dev/null || true
+    echo "warden: purged. /var/lib/warden was kept if it still contains data." >&2
+fi
+exit 0

@@ -12,7 +12,8 @@ use serde::Serialize;
 
 use crate::detect::{Finding, FindingType, Severity};
 
-const MAX_ACTIVE_INCIDENTS: usize = 512;
+/// Upper bound on simultaneously tracked incidents (V6-18).
+pub const MAX_ACTIVE_INCIDENTS: usize = 512;
 const INCIDENT_IDLE_TTL_NS: u64 = 600_000_000_000; // 10 minutes
 const MAX_TIMELINE_EVENTS: usize = 32;
 
@@ -69,6 +70,19 @@ impl IncidentCorrelator {
     #[allow(dead_code)]
     pub fn get_incident(&self, id: &str) -> Option<&IncidentRecord> {
         self.incidents.get(id)
+    }
+
+    /// Snapshot of the bounded-index sizes `(incidents, pid_to_incident,
+    /// latest_pid_key)`. Exposed for the V6-18 regression test, which asserts the
+    /// secondary PID indexes stay capped under sustained PID churn.
+    #[allow(dead_code)]
+    #[doc(hidden)]
+    pub fn index_sizes(&self) -> (usize, usize, usize) {
+        (
+            self.incidents.len(),
+            self.pid_to_incident.len(),
+            self.latest_pid_key.len(),
+        )
     }
 
     /// Correlate a newly emitted `Finding` (and its multi-hop `ancestor_pids`)
@@ -205,11 +219,32 @@ impl IncidentCorrelator {
             1
         };
 
+        // WARDEN-V6-18: Enforce secondary PID index caps unconditionally on every
+        // correlate() call so high PID churn within < MAX_ACTIVE_INCIDENTS cannot
+        // grow `pid_to_incident` or `latest_pid_key` without bound.
+        self.prune_pid_maps();
+
         IncidentLink {
             incident_id: inc_id,
             finding_count,
             playbook_code,
         }
+    }
+
+    fn prune_pid_maps(&mut self) {
+        let live = &self.incidents;
+        self.pid_to_incident.retain(|_, id| live.contains_key(id));
+        let max_pid_entries = MAX_ACTIVE_INCIDENTS * 4;
+        if self.pid_to_incident.len() > max_pid_entries {
+            let excess = self.pid_to_incident.len() - max_pid_entries;
+            let drop_keys: Vec<_> = self.pid_to_incident.keys().take(excess).copied().collect();
+            for k in drop_keys {
+                self.pid_to_incident.remove(&k);
+            }
+        }
+        let pid_map = &self.pid_to_incident;
+        self.latest_pid_key
+            .retain(|_, key| pid_map.contains_key(key));
     }
 
     fn evict_oldest(&mut self, now_ns: u64) {
@@ -229,11 +264,7 @@ impl IncidentCorrelator {
                 self.incidents.remove(&oldest);
             }
         }
-        let live = &self.incidents;
-        self.pid_to_incident.retain(|_, id| live.contains_key(id));
-        let pid_map = &self.pid_to_incident;
-        self.latest_pid_key
-            .retain(|_, key| pid_map.contains_key(key));
+        self.prune_pid_maps();
     }
 }
 

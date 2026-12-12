@@ -80,7 +80,7 @@ fn xdp_drv_attaches_to_veth_and_cgroup_skb_attaches_to_isolated_cgroup() {
             .try_into()
             .expect("Xdp program");
         prog.load()
-            .expect("kernel BPF verifier accepted warden_xdp_shield");
+            .expect("load warden_xdp_shield (verifier rejection or permission failure)");
         prog.attach(IFACE_A, XdpFlags::DRV_MODE)
             .expect("attach warden_xdp_shield in DRV_MODE");
     }

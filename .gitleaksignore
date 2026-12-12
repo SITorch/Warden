@@ -21,3 +21,7 @@ c0778777b14829ee39d1328327ab1d727bff8413:evidence/osr/pr_review05/raw/PR05_RECHE
 482c4218c04b36366f9102c5f81d11801dc5d576:evidence/foundation_trust_advanced_security/research/libbpf.html:generic-api-key:438
 482c4218c04b36366f9102c5f81d11801dc5d576:evidence/osr/pr_review05/raw/PR05_GH_REPO.json:generic-api-key:118
 482c4218c04b36366f9102c5f81d11801dc5d576:evidence/osr/pr_review05/raw/PR05_RECHECK_20261125T195854Z_REPO.json:generic-api-key:118
+# False positive: SECRET-scan fixture for the W8-M41 SIEM redaction test.
+# The value is fake, asserted never to appear in exported output, and was
+# split in later commits so no new commit reproduces the finding.
+b7d636c6aa142d9818032a9adcade96d0b76aed3:tests/rasa_wrd_regression_tests.rs:curl-auth-header:1946

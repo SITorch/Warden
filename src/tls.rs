@@ -35,7 +35,7 @@ use anyhow::{anyhow, Context};
 
 // Values from <openssl/ssl.h> / <openssl/x509_vfy.h> / <openssl/err.h>.
 const SSL_VERIFY_PEER: c_int = 0x01;
-const SSL_FILETYPE_PEM: c_int = 1;
+const SSL_CTRL_EXTRA_CHAIN_CERT: c_int = 14;
 const SSL_CTRL_SET_TLSEXT_HOSTNAME: c_int = 55;
 const SSL_CTRL_SET_MIN_PROTO_VERSION: c_int = 123;
 const TLS1_2_VERSION: c_long = 0x0303;
@@ -67,6 +67,26 @@ struct SSL_METHOD {
 struct X509_VERIFY_PARAM {
     _private: [u8; 0],
 }
+#[allow(clippy::upper_case_acronyms)]
+#[repr(C)]
+struct BIO {
+    _private: [u8; 0],
+}
+#[allow(clippy::upper_case_acronyms)]
+#[repr(C)]
+struct X509 {
+    _private: [u8; 0],
+}
+#[allow(clippy::upper_case_acronyms)]
+#[repr(C)]
+struct X509_STORE {
+    _private: [u8; 0],
+}
+#[allow(clippy::upper_case_acronyms)]
+#[repr(C)]
+struct EVP_PKEY {
+    _private: [u8; 0],
+}
 
 #[link(name = "ssl")]
 extern "C" {
@@ -78,11 +98,7 @@ extern "C" {
         mode: c_int,
         callback: Option<unsafe extern "C" fn(c_int, *mut c_void) -> c_int>,
     );
-    fn SSL_CTX_load_verify_locations(
-        ctx: *mut SSL_CTX,
-        ca_file: *const c_char,
-        ca_path: *const c_char,
-    ) -> c_int;
+    fn SSL_CTX_get_cert_store(ctx: *const SSL_CTX) -> *mut X509_STORE;
     fn SSL_CTX_ctrl(ctx: *mut SSL_CTX, cmd: c_int, larg: c_long, parg: *mut c_void) -> c_long;
     fn SSL_CTX_set_options(ctx: *mut SSL_CTX, op: u64) -> u64;
     fn SSL_CTX_set_default_passwd_cb(
@@ -90,12 +106,8 @@ extern "C" {
         cb: Option<unsafe extern "C" fn(*mut c_char, c_int, c_int, *mut c_void) -> c_int>,
     );
     fn SSL_CTX_set_cipher_list(ctx: *mut SSL_CTX, s: *const c_char) -> c_int;
-    fn SSL_CTX_use_certificate_chain_file(ctx: *mut SSL_CTX, file: *const c_char) -> c_int;
-    fn SSL_CTX_use_PrivateKey_file(
-        ctx: *mut SSL_CTX,
-        file: *const c_char,
-        file_type: c_int,
-    ) -> c_int;
+    fn SSL_CTX_use_certificate(ctx: *mut SSL_CTX, x: *mut X509) -> c_int;
+    fn SSL_CTX_use_PrivateKey(ctx: *mut SSL_CTX, pkey: *mut EVP_PKEY) -> c_int;
     fn SSL_CTX_check_private_key(ctx: *const SSL_CTX) -> c_int;
     fn SSL_new(ctx: *mut SSL_CTX) -> *mut SSL;
     /// Returns the verification-parameter object owned by this SSL object.
@@ -114,10 +126,28 @@ extern "C" {
     /// raw result itself — the two integer domains are unrelated.
     fn SSL_get_error(ssl: *mut SSL, ret: c_int) -> c_int;
     fn SSL_get_verify_result(ssl: *const SSL) -> c_long;
+    fn SSL_get1_peer_certificate(ssl: *const SSL) -> *mut c_void;
 }
 
 #[link(name = "crypto")]
 extern "C" {
+    fn BIO_new_mem_buf(buf: *const c_void, len: c_int) -> *mut BIO;
+    fn BIO_free(a: *mut BIO) -> c_int;
+    fn PEM_read_bio_X509(
+        bp: *mut BIO,
+        x: *mut *mut X509,
+        cb: Option<unsafe extern "C" fn(*mut c_char, c_int, c_int, *mut c_void) -> c_int>,
+        u: *mut c_void,
+    ) -> *mut X509;
+    fn PEM_read_bio_PrivateKey(
+        bp: *mut BIO,
+        x: *mut *mut EVP_PKEY,
+        cb: Option<unsafe extern "C" fn(*mut c_char, c_int, c_int, *mut c_void) -> c_int>,
+        u: *mut c_void,
+    ) -> *mut EVP_PKEY;
+    fn X509_STORE_add_cert(store: *mut X509_STORE, x: *mut X509) -> c_int;
+    fn EVP_PKEY_free(pkey: *mut EVP_PKEY);
+    fn X509_free(cert: *mut c_void);
     fn X509_VERIFY_PARAM_set1_host(
         param: *mut X509_VERIFY_PARAM,
         name: *const c_char,
@@ -167,11 +197,104 @@ fn openssl_error() -> String {
     }
 }
 
-fn path_text(path: &Path, label: &str) -> anyhow::Result<CString> {
-    let text = path
-        .to_str()
-        .ok_or_else(|| anyhow!("{label} path is not valid UTF-8"))?;
-    CString::new(text).with_context(|| format!("{label} path contains a NUL byte"))
+/// Zeroize sensitive byte buffers (e.g. PEM private keys) using volatile writes.
+fn zeroize_bytes(buf: &mut [u8]) {
+    for b in buf.iter_mut() {
+        unsafe { ptr::write_volatile(b, 0) };
+    }
+    std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Open a TLS PEM file with `O_NOFOLLOW | O_CLOEXEC`, validate regular-file type,
+/// size ceiling, and (for private keys) strict `0600`/`0400` permissions on the
+/// opened fd, then read its bytes directly from that same fd (eliminating TOCTOU).
+/// W8-M34: Validate a TLS PEM file's parent directory via `secure_fs`, open it
+/// with `O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK`, and verify regular-file type,
+/// ownership (`root` or current service UID), non-group/world-writable mode
+/// (`mode & 0o022 == 0`), and strict `0600`/`0400` permissions for private keys.
+pub(crate) fn read_validated_pem_file(
+    path: &Path,
+    label: &str,
+    is_private_key: bool,
+) -> anyhow::Result<Vec<u8>> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    const MAX_TLS_PEM_BYTES: u64 = 1024 * 1024;
+    let _parent =
+        crate::secure_fs::open_secure_parent(path, crate::secure_fs::TrustPolicy::config())
+            .with_context(|| {
+                format!(
+                    "refusing {label} in untrusted parent directory: {}",
+                    path.display()
+                )
+            })?;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
+        .open(path)
+        .with_context(|| {
+            format!(
+                "refusing unreadable, missing, or symlinked {label} at {}",
+                path.display()
+            )
+        })?;
+    let meta = file
+        .metadata()
+        .with_context(|| format!("cannot fstat {label} at {}", path.display()))?;
+    if !meta.file_type().is_file() {
+        return Err(anyhow!(
+            "refusing non-regular {label} at {}",
+            path.display()
+        ));
+    }
+    let euid = unsafe { libc::geteuid() };
+    if meta.uid() != 0 && meta.uid() != euid {
+        return Err(anyhow!(
+            "refusing {label} owned by uid {} (expected root or uid {euid}) at {}",
+            meta.uid(),
+            path.display()
+        ));
+    }
+    if (meta.mode() & 0o022) != 0 {
+        return Err(anyhow!(
+            "refusing group- or world-writable {label} (mode {:04o}) at {}",
+            meta.mode() & 0o7777,
+            path.display()
+        ));
+    }
+    if meta.len() > MAX_TLS_PEM_BYTES {
+        return Err(anyhow!(
+            "refusing oversized {label} ({} bytes > {MAX_TLS_PEM_BYTES}) at {}",
+            meta.len(),
+            path.display()
+        ));
+    }
+    if is_private_key && (meta.mode() & 0o077) != 0 {
+        return Err(anyhow!(
+            "refusing group- or world-accessible {label} (mode {:04o}; expected 0600 or 0400) at {}",
+            meta.mode() & 0o7777,
+            path.display()
+        ));
+    }
+    let mut bytes = Vec::with_capacity(meta.len().min(MAX_TLS_PEM_BYTES) as usize);
+    if let Err(e) = file.take(MAX_TLS_PEM_BYTES + 1).read_to_end(&mut bytes) {
+        if is_private_key {
+            zeroize_bytes(&mut bytes);
+        }
+        return Err(e).with_context(|| format!("cannot read {label} at {}", path.display()));
+    }
+    if (bytes.len() as u64) > MAX_TLS_PEM_BYTES {
+        if is_private_key {
+            zeroize_bytes(&mut bytes);
+        }
+        return Err(anyhow!(
+            "refusing oversized {label} (grew beyond {MAX_TLS_PEM_BYTES} bytes) at {}",
+            path.display()
+        ));
+    }
+    if bytes.is_empty() {
+        return Err(anyhow!("refusing empty {label} at {}", path.display()));
+    }
+    Ok(bytes)
 }
 
 /// Shared TLS material. Constructed once when the delivery thread starts.
@@ -189,56 +312,19 @@ impl TlsContext {
     /// paths. Any failure is fatal at startup — a bridge that claims mTLS but
     /// silently falls back to cleartext is worse than no bridge.
     pub fn new(ca_file: &Path, cert_file: &Path, key_file: &Path) -> anyhow::Result<Self> {
-        const MAX_TLS_PEM_BYTES: u64 = 1024 * 1024;
-        for (label, path, is_private_key) in [
-            ("CA certificate", ca_file, false),
-            ("client certificate", cert_file, false),
-            ("client key", key_file, true),
-        ] {
-            use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-            let file = std::fs::OpenOptions::new()
-                .read(true)
-                .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
-                .open(path)
-                .with_context(|| {
-                    format!(
-                        "refusing unreadable, missing, or symlinked {label} at {}",
-                        path.display()
-                    )
-                })?;
-            let meta = file
-                .metadata()
-                .with_context(|| format!("cannot fstat {label} at {}", path.display()))?;
-            if !meta.file_type().is_file() {
-                return Err(anyhow!(
-                    "refusing non-regular {label} at {}",
-                    path.display()
-                ));
-            }
-            if meta.len() > MAX_TLS_PEM_BYTES {
-                return Err(anyhow!(
-                    "refusing oversized {label} ({} bytes > {MAX_TLS_PEM_BYTES}) at {}",
-                    meta.len(),
-                    path.display()
-                ));
-            }
-            if is_private_key && (meta.mode() & 0o077) != 0 {
-                return Err(anyhow!(
-                    "refusing group- or world-accessible {label} (mode {:04o}; expected 0600 or 0400) at {}",
-                    meta.mode() & 0o7777,
-                    path.display()
-                ));
-            }
-        }
+        // FINDING-006: Read CA, cert chain, and private key directly from the
+        // validated O_NOFOLLOW file descriptors into memory, eliminating any
+        // path-based TOCTOU window before OpenSSL parses them.
+        let ca_bytes = read_validated_pem_file(ca_file, "CA certificate", false)?;
+        let cert_bytes = read_validated_pem_file(cert_file, "client certificate", false)?;
+        let mut key_bytes = read_validated_pem_file(key_file, "client key", true)?;
 
         let ctx = unsafe { SSL_CTX_new(TLS_client_method()) };
         if ctx.is_null() {
+            zeroize_bytes(&mut key_bytes);
             return Err(anyhow!("SSL_CTX_new failed: {}", openssl_error()));
         }
         let loaded = (|| -> anyhow::Result<()> {
-            let ca = path_text(ca_file, "CA certificate")?;
-            let cert = path_text(cert_file, "client certificate")?;
-            let key = path_text(key_file, "client key")?;
             let cipher_list = CString::new("ECDHE+AESGCM:ECDHE+CHACHA20:!aNULL:!eNULL:!MD5:!RC4")
                 .map_err(|e| anyhow!("invalid cipher list: {e}"))?;
             unsafe {
@@ -257,24 +343,143 @@ impl TlsContext {
                     ));
                 }
                 let _ = SSL_CTX_set_options(ctx, SSL_OP_NO_COMPRESSION);
-                let _ = SSL_CTX_set_cipher_list(ctx, cipher_list.as_ptr());
-                if SSL_CTX_load_verify_locations(ctx, ca.as_ptr(), ptr::null()) != 1 {
+                if SSL_CTX_set_cipher_list(ctx, cipher_list.as_ptr()) != 1 {
+                    return Err(anyhow!(
+                        "cannot configure TLS 1.2 cipher list: {}",
+                        openssl_error()
+                    ));
+                }
+
+                // 1. Load CA certificate bundle from memory BIO.
+                let store = SSL_CTX_get_cert_store(ctx);
+                if store.is_null() {
+                    return Err(anyhow!("SSL_CTX_get_cert_store returned null"));
+                }
+                let ca_bio =
+                    BIO_new_mem_buf(ca_bytes.as_ptr() as *const c_void, ca_bytes.len() as c_int);
+                if ca_bio.is_null() {
+                    return Err(anyhow!(
+                        "BIO_new_mem_buf failed for CA: {}",
+                        openssl_error()
+                    ));
+                }
+                let mut ca_count = 0usize;
+                loop {
+                    let x509 = PEM_read_bio_X509(
+                        ca_bio,
+                        ptr::null_mut(),
+                        Some(reject_encrypted_key_cb),
+                        ptr::null_mut(),
+                    );
+                    if x509.is_null() {
+                        break;
+                    }
+                    let added = X509_STORE_add_cert(store, x509);
+                    X509_free(x509 as *mut c_void);
+                    if added == 1 {
+                        ca_count += 1;
+                    } else {
+                        ERR_clear_error();
+                    }
+                }
+                BIO_free(ca_bio);
+                if ca_count == 0 {
                     return Err(anyhow!(
                         "cannot load bridge TLS CA {}: {}",
                         ca_file.display(),
                         openssl_error()
                     ));
                 }
-                if SSL_CTX_use_certificate_chain_file(ctx, cert.as_ptr()) != 1 {
+                ERR_clear_error();
+
+                // 2. Load client leaf certificate + optional chain from memory BIO.
+                let cert_bio = BIO_new_mem_buf(
+                    cert_bytes.as_ptr() as *const c_void,
+                    cert_bytes.len() as c_int,
+                );
+                if cert_bio.is_null() {
+                    return Err(anyhow!(
+                        "BIO_new_mem_buf failed for client cert: {}",
+                        openssl_error()
+                    ));
+                }
+                let leaf = PEM_read_bio_X509(
+                    cert_bio,
+                    ptr::null_mut(),
+                    Some(reject_encrypted_key_cb),
+                    ptr::null_mut(),
+                );
+                if leaf.is_null() {
+                    BIO_free(cert_bio);
                     return Err(anyhow!(
                         "cannot load bridge TLS client certificate {}: {}",
                         cert_file.display(),
                         openssl_error()
                     ));
                 }
-                if SSL_CTX_use_PrivateKey_file(ctx, key.as_ptr(), SSL_FILETYPE_PEM) != 1 {
+                let use_leaf_ok = SSL_CTX_use_certificate(ctx, leaf);
+                X509_free(leaf as *mut c_void);
+                if use_leaf_ok != 1 {
+                    BIO_free(cert_bio);
+                    return Err(anyhow!(
+                        "cannot use bridge TLS client certificate {}: {}",
+                        cert_file.display(),
+                        openssl_error()
+                    ));
+                }
+                loop {
+                    let extra = PEM_read_bio_X509(
+                        cert_bio,
+                        ptr::null_mut(),
+                        Some(reject_encrypted_key_cb),
+                        ptr::null_mut(),
+                    );
+                    if extra.is_null() {
+                        break;
+                    }
+                    if SSL_CTX_ctrl(ctx, SSL_CTRL_EXTRA_CHAIN_CERT, 0, extra as *mut c_void) != 1 {
+                        X509_free(extra as *mut c_void);
+                        BIO_free(cert_bio);
+                        return Err(anyhow!(
+                            "cannot append bridge TLS client chain cert {}: {}",
+                            cert_file.display(),
+                            openssl_error()
+                        ));
+                    }
+                }
+                BIO_free(cert_bio);
+                ERR_clear_error();
+
+                // 3. Load client private key from memory BIO, then immediately zeroize buffer.
+                let key_bio = BIO_new_mem_buf(
+                    key_bytes.as_ptr() as *const c_void,
+                    key_bytes.len() as c_int,
+                );
+                if key_bio.is_null() {
+                    return Err(anyhow!(
+                        "BIO_new_mem_buf failed for client key: {}",
+                        openssl_error()
+                    ));
+                }
+                let pkey = PEM_read_bio_PrivateKey(
+                    key_bio,
+                    ptr::null_mut(),
+                    Some(reject_encrypted_key_cb),
+                    ptr::null_mut(),
+                );
+                BIO_free(key_bio);
+                if pkey.is_null() {
                     return Err(anyhow!(
                         "cannot load bridge TLS client key {}: {}",
+                        key_file.display(),
+                        openssl_error()
+                    ));
+                }
+                let use_key_ok = SSL_CTX_use_PrivateKey(ctx, pkey);
+                EVP_PKEY_free(pkey);
+                if use_key_ok != 1 {
+                    return Err(anyhow!(
+                        "cannot use bridge TLS client key {}: {}",
                         key_file.display(),
                         openssl_error()
                     ));
@@ -292,6 +497,7 @@ impl TlsContext {
             }
             Ok(())
         })();
+        zeroize_bytes(&mut key_bytes);
         if let Err(e) = loaded {
             unsafe { SSL_CTX_free(ctx) };
             return Err(e);
@@ -308,6 +514,10 @@ impl TlsContext {
     pub fn connect(&self, stream: TcpStream, hostname: &str) -> anyhow::Result<TlsStream> {
         // Strip IPv6 zone index (`fe80::1%eth0`) when checking/pinning IP SANs so
         // scoped link-local addresses are never treated as DNS names or sent as SNI.
+        let hostname = hostname.trim();
+        if hostname.is_empty() {
+            return Err(anyhow!("bridge TLS hostname must not be empty"));
+        }
         let bare_for_ip = hostname.split('%').next().unwrap_or(hostname);
         let ip_literal = bare_for_ip.parse::<IpAddr>().ok();
         let pin_str = if ip_literal.is_some() {
@@ -381,6 +591,13 @@ impl TlsContext {
                     }
                     return Err(anyhow!("bridge TLS handshake failed: {}", openssl_error()));
                 }
+                let peer_cert = SSL_get1_peer_certificate(ssl);
+                if peer_cert.is_null() {
+                    return Err(anyhow!(
+                        "bridge TLS peer presented no certificate (refusing anonymous session)"
+                    ));
+                }
+                X509_free(peer_cert);
                 let verify = SSL_get_verify_result(ssl);
                 if verify != X509_V_OK {
                     return Err(anyhow!(
@@ -498,6 +715,11 @@ impl Read for TlsStream {
         if n > 0 {
             Ok(n as usize)
         } else {
+            // BUG-02: Clean TLS close_notify (SSL_ERROR_ZERO_RETURN) is normal
+            // stream EOF per std::io::Read contract -> Ok(0).
+            if unsafe { SSL_get_error(self.ssl, n) } == SSL_ERROR_ZERO_RETURN {
+                return Ok(0);
+            }
             Err(self.last_error(n))
         }
     }
@@ -1221,5 +1443,37 @@ mod tests {
             );
         }
         drop((server_a, server_b));
+    }
+
+    #[test]
+    fn bug_02_clean_tls_shutdown_returns_eof_ok_zero() {
+        let mut f = Fixtures::new("eof");
+        let (cert, key) = f.sign_server("eof-srv", "DNS:eof.test");
+        let (server, port) = spawn_server_on(
+            listen_port(IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)),
+            &cert,
+            &key,
+            &f.ca,
+        );
+        let tcp = TcpStream::connect(SocketAddr::new(
+            IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+            port,
+        ))
+        .expect("connect");
+        tcp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut tls = f.context().connect(tcp, "eof.test").expect("handshake");
+        tls.write_all(b"GET / HTTP/1.1\r\nHost: eof.test\r\nConnection: close\r\n\r\n")
+            .expect("write");
+        let mut out = Vec::new();
+        // `read_to_end` fails if clean TLS close_notify returns Err(UnexpectedEof) instead of Ok(0).
+        tls.read_to_end(&mut out)
+            .expect("clean TLS close_notify must return Ok(0) EOF");
+        let mut one = [0u8; 8];
+        assert_eq!(
+            tls.read(&mut one)
+                .expect("subsequent read at EOF must be Ok(0)"),
+            0
+        );
+        drop(server);
     }
 }

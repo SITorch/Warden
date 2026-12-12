@@ -105,30 +105,47 @@ def main() -> int:
         errors.append(f"README.md missing current version v{version}")
     if re.search(r"EXPERIMENTAL ALPHA|Release stage:\*\* Experimental Alpha|\[Alpha release notes\]", readme, re.IGNORECASE):
         errors.append("README.md contains stale Alpha-era release wording")
-    if "48 programs" not in readme:
-        errors.append("README.md must identify the 51-program embedded eBPF inventory")
+    if "54 program entries" not in readme or "51 programs" not in readme:
+        errors.append(
+            "README.md must identify the 54-entry / 51-logical-program embedded eBPF inventory"
+        )
 
     technical = read_text("README_TECHNICAL_REFERENCE.md")
     if re.search(r"PUBLIC ALPHA|EXPERIMENTAL_ALPHA|Thirty-six programs|36 programs|Alpha release notes", technical, re.IGNORECASE):
         errors.append("README_TECHNICAL_REFERENCE.md contains stale Alpha/36-program wording")
-    if "Forty-eight programs" not in technical or "twenty-eight observational" not in technical:
-        errors.append("README_TECHNICAL_REFERENCE.md must document 48 programs / 28 observational sensors")
+    if (
+        "54 program entries" not in technical
+        or "51 logical programs" not in technical
+        or "thirty observational" not in technical
+    ):
+        errors.append(
+            "README_TECHNICAL_REFERENCE.md must document 54 entries / 51 logical programs "
+            "(30 observational, 6 fexit, 8 LSM)"
+        )
     if "## Warden Cloud control plane" not in technical or "docs/CLOUD_INGEST_CONTRACT.md" not in technical:
         errors.append("technical reference must document the optional WARDEN Cloud Agent client and contract")
 
     capability_test = read_text("tests/capability_matrix.rs")
-    if "forty-eight" not in capability_test or "twenty-eight observational" not in capability_test:
-        errors.append("tests/capability_matrix.rs inventory comments must match the 51-program object")
+    if "thirty observational" not in capability_test or "eight BPF-LSM" not in capability_test:
+        errors.append(
+            "tests/capability_matrix.rs inventory comments must match the 54-entry object "
+            "(51 logical: 30 observational, 6 fexit, 8 LSM, 4 cgroup, 2 cgroup_skb, 1 XDP)"
+        )
     embedded_test = read_text("tests/embedded_object_is_the_shipped_object.rs")
-    if "obj.programs.len()" not in embedded_test or "        51," not in embedded_test:
-        errors.append("embedded-object test must assert the shipped 51-program count")
+    if "obj.programs.len()" not in embedded_test or "        54," not in embedded_test:
+        errors.append("embedded-object test must assert the shipped 54-entry count")
 
     release_notes = read_text("docs/release/WARDEN_ALPHA_RELEASE_NOTES.md")
     notes_heading = f"Public {label} Release Notes"
     if f"v{version}" not in release_notes or notes_heading not in release_notes:
         errors.append(f"legacy release-notes path must clearly describe the current {label} candidate")
-    if "28 observational sensors" not in release_notes or "48 CO-RE eBPF programs" not in release_notes:
-        errors.append(f"{label} release notes must match the tested 51-program inventory")
+    if (
+        "30 observational sensors" not in release_notes
+        or "51 logical CO-RE eBPF programs" not in release_notes
+    ):
+        errors.append(
+            f"{label} release notes must match the tested 54-entry / 51-logical-program inventory"
+        )
 
     # Bind the public evidence boundary to the exact object shipped by this tree.
     stamp_fields = read_text("bpf/.built-from").split()

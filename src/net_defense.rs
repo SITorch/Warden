@@ -170,14 +170,17 @@ impl NetworkDefenseEngine {
             }
         }
 
-        // Refresh existing target timestamp so repeated dials to the same ip:port
-        // cannot evict distinct scan targets out of the bounded deque.
-        if let Some(existing) = state
+        // W8-M21: Move refreshed entries to the back of the VecDeque so front-based
+        // sliding-window eviction strictly preserves monotonic timestamp order.
+        if let Some(pos) = state
             .targets
-            .iter_mut()
-            .find(|t| t.ip == ip && t.port == port)
+            .iter()
+            .position(|t| t.ip == ip && t.port == port)
         {
-            existing.ts_ns = existing.ts_ns.max(ts_ns);
+            if let Some(mut existing) = state.targets.remove(pos) {
+                existing.ts_ns = existing.ts_ns.max(ts_ns);
+                state.targets.push_back(existing);
+            }
         } else {
             if state.targets.len() >= MAX_TARGETS_PER_ACTOR {
                 state.targets.pop_front();
@@ -315,12 +318,19 @@ pub struct ContainmentProposal {
 fn check_ip_safety(ip: IpAddr) -> Option<&'static str> {
     match ip {
         IpAddr::V4(v4) => {
+            let octets = v4.octets();
+            let is_cgnat = octets[0] == 100 && (octets[1] & 0xc0) == 64;
             if v4.is_loopback() || v4.is_unspecified() {
                 Some("loopback/unspecified address refused by anti-self-lockout guard")
             } else if v4.is_link_local() || v4.is_multicast() || v4.is_broadcast() {
                 Some("link-local/multicast/broadcast address refused by anti-self-lockout guard")
             } else if v4.is_private() {
                 Some("RFC1918 private address requires operator scope check before egress DENY")
+            } else if is_cgnat {
+                // W8-L18: Align with wire_tap.rs (RFC 6598 shared CGNAT space 100.64.0.0/10).
+                Some(
+                    "RFC6598 CGNAT shared address requires operator scope check before egress DENY",
+                )
             } else {
                 None
             }

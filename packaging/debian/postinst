@@ -1,0 +1,40 @@
+#!/bin/sh
+# Candidate package maintainer script: create the service account and fix the
+# policy permissions. It never enables or starts the service.
+set -e
+
+if command -v systemd-sysusers >/dev/null 2>&1; then
+    systemd-sysusers /usr/lib/sysusers.d/warden.conf >/dev/null 2>&1 || \
+        echo "warden: warning: systemd-sysusers could not create the warden account" >&2
+fi
+
+if ! getent group warden >/dev/null 2>&1; then
+    groupadd --system warden 2>/dev/null || true
+fi
+if ! id -u warden >/dev/null 2>&1; then
+    useradd --system --gid warden --home-dir /var/lib/warden \
+        --no-create-home --shell /usr/sbin/nologin warden 2>/dev/null || true
+fi
+
+install -d -m 0750 -o root -g warden /etc/warden 2>/dev/null || \
+    install -d -m 0750 /etc/warden
+if [ -f /etc/warden/warden.toml ]; then
+    chown root:warden /etc/warden/warden.toml 2>/dev/null || true
+    chmod 0640 /etc/warden/warden.toml
+fi
+# systemd's StateDirectory creates this on start; creating it here keeps the
+# spool path usable for a manually launched `warden --config ...` too.
+install -d -m 0700 -o warden -g warden /var/lib/warden 2>/dev/null || true
+
+if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload >/dev/null 2>&1 || true
+    # Upgrade only: restart a service the operator already had running. A fresh
+    # install stays stopped, and no package action ever calls `enable`.
+    if [ "$1" = "configure" ] && [ -n "${2:-}" ]; then
+        systemctl try-restart warden.service >/dev/null 2>&1 || true
+    fi
+fi
+
+echo "warden: installed and NOT started. Review /etc/warden/warden.toml, then:"
+echo "warden:   systemctl enable --now warden"
+exit 0

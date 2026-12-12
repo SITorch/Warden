@@ -522,6 +522,16 @@ pub fn report() -> Vec<String> {
         &crate::btf_compat::check_all(crate::btf_compat::BTF_PATH),
     ));
 
+    // W8-H11 + W8-L26: Check CAP_NET_ADMIN (bit 12) before computing host_wide_egress_ready.
+    let holds_net_admin_early: Option<bool> = std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|s| {
+            s.lines()
+                .find(|l| l.starts_with("CapEff:"))
+                .and_then(|l| u64::from_str_radix(l.trim_start_matches("CapEff:").trim(), 16).ok())
+                .map(|mask| (mask & (1u64 << 12)) != 0)
+        });
+
     // Enforcement Scope Probe & Host-Wide Egress Readiness (wired into --doctor)
     let build_profile: &'static str = if cfg!(feature = "enterprise") {
         "enterprise"
@@ -537,11 +547,19 @@ pub fn report() -> Vec<String> {
         None,
         &[],
     );
+    // W8-L26: host_wide_egress_ready requires cgroup v2, BTF, CAP_NET_ADMIN, and a
+    // network/enterprise build profile (not merely cgroup v2 mount presence).
+    let host_wide_egress_ready = hw.host_wide_ready
+        && matches!(btf, State::Present)
+        && holds_net_admin_early == Some(true)
+        && build_profile != "core";
     lines.push(format!(
-        "warden: doctor: enforcement_scope: profile={}, host_wide_egress_ready={} (cgroup_v2={}), coexisting_firewalls={:?}, anti_lockout_cidrs={}.",
+        "warden: doctor: enforcement_scope: profile={}, host_wide_egress_ready={} (cgroup_v2={}, btf={}, cap_net_admin={:?}), coexisting_firewalls={:?}, anti_lockout_cidrs={}.",
         scope.build_profile,
-        hw.host_wide_ready,
+        host_wide_egress_ready,
         hw.cgroup_v2_available,
+        matches!(btf, State::Present),
+        holds_net_admin_early,
         scope.coexisting_firewalls,
         hw.mandatory_allow_cidrs.len(),
     ));
@@ -550,6 +568,37 @@ pub fn report() -> Vec<String> {
     // limited to. It is here because it is the one host fact that can stop
     // every sensor from existing, and it is invisible in the failure: an
     // attach refused by it surfaces as `Permission denied (os error 13)`.
+    // W8-H11: Check CAP_NET_ADMIN (bit 12) required for CgroupSockAddr/CgroupSkb/XDP BPF attach.
+    let holds_net_admin: Option<bool> =
+        std::fs::read_to_string("/proc/self/status")
+            .ok()
+            .and_then(|st| {
+                st.lines().find_map(|l| {
+                    l.strip_prefix("CapEff:")
+                        .and_then(|hex| u64::from_str_radix(hex.trim(), 16).ok())
+                        .map(|mask| (mask & (1u64 << 12)) != 0)
+                })
+            });
+    lines.push(format!(
+        "warden: doctor: net_admin gate: this process holds CAP_NET_ADMIN={} ({}). {}",
+        match holds_net_admin {
+            Some(true) => "yes",
+            Some(false) => "no",
+            None => "CANNOT TELL",
+        },
+        if holds_net_admin.is_some() {
+            "measured for the user running --doctor"
+        } else {
+            "/proc/self/status could not be read"
+        },
+        match holds_net_admin {
+            Some(false) =>
+                "WARNING: CgroupSockAddr/CgroupSkb ([egress], [dpi]) and XDP ([xdp]) require                  CAP_NET_ADMIN; ensure AmbientCapabilities and CapabilityBoundingSet in                  warden.service include CAP_NET_ADMIN.",
+            Some(true) => "CAP_NET_ADMIN is present for cgroup egress, DPI wire-tap, and XDP attach.",
+            None => "cannot verify CAP_NET_ADMIN without /proc/self/status.",
+        }
+    ));
+
     let gate = crate::loader::PerfGate::read();
     lines.push(format!(
         "warden: doctor: perf gate: kernel.perf_event_paranoid={}, this process holds \

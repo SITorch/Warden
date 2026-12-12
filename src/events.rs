@@ -18,6 +18,9 @@ pub const WARDEN_ADDR_LEN: usize = 16;
 pub const WARDEN_SVC_SLOT: usize = 64;
 pub const WARDEN_SVC_DEPTH: usize = MAX_FILENAME / WARDEN_SVC_SLOT;
 
+/// W8-H02: Synthetic flag stamped into `Event::aux` by `warden_on_move_mount`.
+pub const WARDEN_MOUNT_MOVE_MOUNT: u32 = 0x8000_0000;
+
 /// Event kinds — must match `enum warden_event_kind` in warden.h.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u32)]
@@ -132,18 +135,24 @@ impl Kind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ServiceOp {
     Create = 1,
+    Link = 2,
+    Symlink = 3,
 }
 
 impl ServiceOp {
     pub fn from_u32(v: u32) -> Option<Self> {
         match v {
             1 => Some(ServiceOp::Create),
+            2 => Some(ServiceOp::Link),
+            3 => Some(ServiceOp::Symlink),
             _ => None,
         }
     }
     pub fn as_str(self) -> &'static str {
         match self {
             ServiceOp::Create => "create",
+            ServiceOp::Link => "link",
+            ServiceOp::Symlink => "symlink",
         }
     }
 }
@@ -351,6 +360,8 @@ pub const WARDEN_ACCESS_DENIED: u32 = 0x100;
 pub const WARDEN_ACCESS_OBSERVED: u32 = 0x200;
 /// ACCESS only: the matched policy's ALLOW_ROOT bit. It changes no verdict.
 pub const WARDEN_ACCESS_ALLOW_ROOT: u32 = 0x400;
+/// W8-M04: Unauthorized deny-intent hit even when enforcement is in shadow mode.
+pub const WARDEN_ACCESS_WOULD_DENY: u32 = 0x800;
 
 /// The CONNECT/LISTEN `aux2` packing — must match `WARDEN_NET_*` in warden.h.
 /// Family sits in bits 0..15, the socket's `sk_protocol` in bits 16..23, and for
@@ -555,6 +566,8 @@ pub struct CredChange {
     pub new_uid: u32,
     pub cap_old: u64,
     pub cap_new: u64,
+    /// W8-M03: True when `old_cred->user_ns != new->user_ns` (e.g. unshare(CLONE_NEWUSER)).
+    pub user_ns_changed: bool,
 }
 
 impl CredChange {
@@ -832,6 +845,9 @@ pub struct AccessInfo {
     pub denied: bool,
     /// True for a metadata-classified sensitive inode observed WITHOUT denial.
     pub observed: bool,
+    /// W8-M04: True when `guard_inode()` evaluated an unauthorized deny intent
+    /// (even in shadow mode where `denied == false`).
+    pub would_deny: bool,
     pub dev: u64,
     pub ino: u64,
     pub authorized_uid: u32,
@@ -1035,6 +1051,23 @@ fn service_path(bytes: &[u8; MAX_FILENAME]) -> String {
     format!("/{}", parts.join("/"))
 }
 
+/// V9-M03: Decode a `move_mount(2)` dentry ladder while preserving literal `"/"`
+/// when the mountpoint/host root dentry was serialized (returning `""` only when
+/// the ladder is genuinely empty).
+fn move_mount_path(bytes: &[u8; MAX_FILENAME]) -> String {
+    let rebuilt = file_path(bytes);
+    if !rebuilt.is_empty() {
+        return rebuilt;
+    }
+    for i in 0..WARDEN_SVC_DEPTH {
+        let cell = &bytes[i * WARDEN_SVC_SLOT..(i + 1) * WARDEN_SVC_SLOT];
+        if cstr(cell) == "/" {
+            return "/".to_string();
+        }
+    }
+    String::new()
+}
+
 /// Decode a `Kind::File` filename buffer. Current eBPF objects pack the same
 /// 4-level dentry ladder used by `Kind::Service` (cell 0 = leaf, cells 1..3 =
 /// ancestors) for both `inode_rename` and `inode_unlink`. If any ancestor cell
@@ -1083,8 +1116,15 @@ pub(crate) fn dest_of(family: u32, addr: &[u8; WARDEN_ADDR_LEN], port: u16) -> O
         }
         AF_INET6 => {
             let octets: [u8; 16] = *addr;
+            let v6 = Ipv6Addr::from(octets);
+            // W8-M17: Canonicalize IPv4-mapped IPv6 addresses (`::ffff:a.b.c.d`)
+            // to IPv4 so deny_destinations, DPI correlation, and C2 beacon state
+            // never split or bypass across IPv4 vs dual-stack IPv6 sockets.
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return Some(format!("{v4}:{port}"));
+            }
             // Bracketed, per RFC 3986, so "[::1]:443" round-trips unambiguously.
-            Some(format!("[{}]:{}", Ipv6Addr::from(octets), port))
+            Some(format!("[{v6}]:{port}"))
         }
         _ => None,
     }
@@ -1138,6 +1178,7 @@ impl RawEvent {
                 old_uid: raw.aux2,
                 cap_old: raw.cap_old,
                 cap_new: raw.cap_new,
+                user_ns_changed: raw.target_pid != 0,
             })
         } else {
             None
@@ -1214,6 +1255,7 @@ impl RawEvent {
                 intent: raw.aux2 & 0xF,
                 denied: raw.aux2 & WARDEN_ACCESS_DENIED != 0,
                 observed: raw.aux2 & WARDEN_ACCESS_OBSERVED != 0,
+                would_deny: raw.aux2 & WARDEN_ACCESS_WOULD_DENY != 0,
                 dev: raw.cap_old,
                 ino: raw.cap_new,
                 authorized_uid: raw.target_pid,
@@ -1230,8 +1272,12 @@ impl RawEvent {
             service_path(&raw.filename)
         } else if kind == Kind::File {
             file_path(&raw.filename)
+        } else if kind == Kind::Mount && (raw.aux & WARDEN_MOUNT_MOVE_MOUNT != 0) {
+            move_mount_path(&raw.filename)
         } else if kind == Kind::Mprotect && raw.aux2 == 2 {
             "mmap_anon_rwx".to_string()
+        } else if kind == Kind::Mprotect && raw.aux2 == 3 {
+            "mmap_file_rwx".to_string()
         } else {
             cstr(&raw.filename)
         };
@@ -1290,25 +1336,70 @@ pub fn exe_of(pid: u32) -> Option<String> {
 /// the userspace half of that comparison. `None` means /proc could not answer —
 /// in which case the detector must say "scope unknown" rather than "host root".
 pub fn current_user_ns_inum() -> Option<u64> {
+    // WRD-01: Use `metadata()` (`stat`, following the procfs magic-link to nsfs)
+    // rather than `symlink_metadata()` (`lstat`, which returns the procfs symlink
+    // inode and never matches kernel `ns->ns.inum`). Fall back to parsing
+    // `user:[<inum>]` from `read_link` if `stat` fails.
     static CURRENT: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
     *CURRENT.get_or_init(|| {
-        std::fs::symlink_metadata("/proc/self/ns/user")
+        std::fs::metadata("/proc/self/ns/user")
             .ok()
             .map(|m| m.st_ino())
             .filter(|ino| *ino != 0)
+            .or_else(|| {
+                std::fs::read_link("/proc/self/ns/user")
+                    .ok()
+                    .and_then(|target| {
+                        let s = target.to_string_lossy();
+                        let inner = s.strip_prefix("user:[")?.strip_suffix(']')?;
+                        inner.parse::<u64>().ok().filter(|ino| *ino != 0)
+                    })
+            })
     })
 }
 
-/// Read a process's cgroup path from /proc, for app-cgroup attribution.
-pub fn cgroup_of(pid: u32) -> Option<String> {
-    let raw = std::fs::read_to_string(format!("/proc/{pid}/cgroup")).ok()?;
-    // cgroup v2 has a single "0::<path>" line.
+/// Parse the canonical cgroup path from `/proc/<pid>/cgroup` content.
+///
+/// W8-H16: On cgroup v2 (`0::<path>`), returns `<path>`. On pure cgroup v1
+/// (`<id>:<controllers>:<path>`), prefers the `name=systemd` hierarchy if
+/// present and extracts only the 3rd colon-delimited path field so callers
+/// never see a raw `<id>:<controllers>:` prefix that could bypass
+/// `/user.slice/` anti-spoofing checks.
+pub fn parse_cgroup_proc_content(raw: &str) -> Option<String> {
     for line in raw.lines() {
         if let Some(rest) = line.strip_prefix("0::") {
             return Some(rest.trim().to_string());
         }
     }
-    raw.lines().next().map(|l| l.to_string())
+    let mut fallback: Option<String> = None;
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let mut parts = trimmed.splitn(3, ':');
+        let _id = parts.next();
+        let controllers = parts.next();
+        let path = parts.next();
+        if let (Some(ctrls), Some(p)) = (controllers, path) {
+            let p_trim = p.trim();
+            if ctrls.split(',').any(|c| c == "name=systemd") {
+                return Some(p_trim.to_string());
+            }
+            if fallback.is_none() {
+                fallback = Some(p_trim.to_string());
+            }
+        } else if fallback.is_none() {
+            fallback = Some(trimmed.to_string());
+        }
+    }
+    fallback
+}
+
+/// Read a process's cgroup path from /proc, for app-cgroup attribution.
+pub fn cgroup_of(pid: u32) -> Option<String> {
+    let raw = std::fs::read_to_string(format!("/proc/{pid}/cgroup")).ok()?;
+    parse_cgroup_proc_content(&raw)
 }
 
 /// The three answers a read of `/proc/<pid>/stat` can give, kept apart because
@@ -1487,20 +1578,46 @@ pub(crate) fn parse_starttime(stat: &str) -> Option<u64> {
 const MAX_PROC_CMDLINE_BYTES: u64 = 16 * 1024;
 
 /// The bounded commandline (NUL-separated in /proc), for evidence.
-pub fn cmdline_of(pid: u32) -> Option<String> {
-    use std::io::Read;
-    let f = std::fs::File::open(format!("/proc/{pid}/cmdline")).ok()?;
-    let mut raw = Vec::new();
-    f.take(MAX_PROC_CMDLINE_BYTES).read_to_end(&mut raw).ok()?;
-    let parts: Vec<String> = raw
+/// W8-M49: Parse raw `/proc/<pid>/cmdline` bytes with explicit truncation detection
+/// when the command line exceeds `MAX_PROC_CMDLINE_BYTES` (long-argument padding evasion).
+pub fn parse_cmdline_bytes_checked(raw: &[u8]) -> (Option<String>, bool) {
+    let cap = MAX_PROC_CMDLINE_BYTES as usize;
+    let truncated = raw.len() > cap;
+    let slice = if truncated { &raw[..cap] } else { raw };
+    let parts: Vec<String> = slice
         .split(|&b| b == 0)
         .filter(|s| !s.is_empty())
         .map(|s| String::from_utf8_lossy(s).into_owned())
         .collect();
     if parts.is_empty() {
-        None
+        (None, truncated)
     } else {
-        Some(parts.join(" "))
+        (Some(parts.join(" ")), truncated)
+    }
+}
+
+/// Read `/proc/<pid>/cmdline` and return `(cmdline, truncated)`.
+pub fn cmdline_of_checked(pid: u32) -> (Option<String>, bool) {
+    use std::io::Read;
+    let Ok(f) = std::fs::File::open(format!("/proc/{pid}/cmdline")) else {
+        return (None, false);
+    };
+    let mut raw = Vec::new();
+    if f.take(MAX_PROC_CMDLINE_BYTES + 1)
+        .read_to_end(&mut raw)
+        .is_err()
+    {
+        return (None, false);
+    }
+    parse_cmdline_bytes_checked(&raw)
+}
+
+pub fn cmdline_of(pid: u32) -> Option<String> {
+    let (cmd, truncated) = cmdline_of_checked(pid);
+    if truncated {
+        cmd.map(|c| format!("{c} [cmdline_truncated]"))
+    } else {
+        cmd
     }
 }
 

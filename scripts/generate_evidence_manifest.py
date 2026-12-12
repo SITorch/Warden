@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Generate a fresh SHA-256 Evidence Manifest for Warden release artifacts (P2 #17)."""
+import argparse
 import datetime
 import hashlib
 import pathlib
 import subprocess
+import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUT = ROOT / "docs" / "release" / "EVIDENCE_MANIFEST.md"
@@ -27,13 +29,32 @@ def git_head() -> str:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Generate Warden SHA-256 Evidence Manifest")
+    parser.add_argument(
+        "--binary",
+        type=pathlib.Path,
+        default=ROOT / "target" / "release" / "warden",
+        help="Path to built warden release binary",
+    )
+    parser.add_argument(
+        "--expected-sha256",
+        default="",
+        help="Optional expected SHA-256 of the binary/BPF artifact; fail if mismatched",
+    )
+    args = parser.parse_args()
+
     OUT.parent.mkdir(parents=True, exist_ok=True)
     now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    # W8-L32: Include dead-man unit, sysusers, config, and installer in core manifest.
     core_files = [
         "Cargo.toml",
         "Cargo.lock",
         "Makefile",
+        "config/warden.toml",
+        "scripts/install_wizard.sh",
         "systemd/warden.service",
+        "systemd/warden-deadman@.service",
+        "systemd/warden.sysusers",
         "systemd/warden-xdp.conf.example",
         "systemd/warden-observe-minimal.conf.example",
         "bpf/warden.h",
@@ -42,7 +63,26 @@ def main() -> None:
         "bpf/.built-from",
         "docs/release/warden_beta2.spdx.json",
     ]
-    release_bin = ROOT / "target" / "release" / "warden"
+    release_bin = args.binary
+    bpf_obj = ROOT / "bpf" / "warden.bpf.o"
+    # W8-L32: Derive artifact digest dynamically from the current binary (or BPF object if unbuilt).
+    if release_bin.is_file():
+        artifact_digest = sha256_file(release_bin)
+        artifact_label = f"`{artifact_digest[:12]}…` (`{release_bin.name}`)"
+    elif bpf_obj.is_file():
+        artifact_digest = sha256_file(bpf_obj)
+        artifact_label = f"`{artifact_digest[:12]}…` (`bpf/warden.bpf.o`)"
+    else:
+        print("ERROR: neither release binary nor bpf/warden.bpf.o exists", file=sys.stderr)
+        sys.exit(1)
+
+    if args.expected_sha256 and artifact_digest != args.expected_sha256.lower():
+        print(
+            f"ERROR: artifact SHA-256 mismatch: computed={artifact_digest} expected={args.expected_sha256}",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
     src_files = sorted(
         str(p.relative_to(ROOT)) for p in (ROOT / "src").glob("*.rs")
     )
@@ -52,7 +92,7 @@ def main() -> None:
         f"- **Generated (UTC)**: `{now}`",
         f"- **Source Revision**: `{git_head()}`",
         f"- **Rust modules (`src/*.rs`)**: `{len(src_files)}`",
-        "- **Qualification Notice**: The current artifact (`d2dde3fd…`) was requalified on 2026-12-09 on five kernels (Debian 12 6.1, Debian 13 6.12, Rocky Linux 9.9 5.14 with two `io_uring` SKIPs, Ubuntu 22.04 5.15, Ubuntu 26.04 7.0) with one portable artifact; see `docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md`. Historical FINAL-02 VM results apply only to the earlier FINAL-02 object and are not carried forward.",
+        f"- **Qualification Notice**: Current artifact digest {artifact_label} (full SHA-256: `{artifact_digest}`). Multi-kernel qualification records live in `docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md` and apply only to matching digests.",
         "",
         "## Core Build, Deployment, SBOM & eBPF Artifacts",
         "",
@@ -87,7 +127,7 @@ def main() -> None:
         "python3 scripts/check_doc_consistency.py",
         "python3 scripts/check_release_security.py --binary target/release/warden",
         "python3 scripts/check_version_consistency.py",
-        "python3 scripts/check_sbom_identity.py --artifact SPDXRef-bpf-object=bpf/warden.bpf.o --artifact SPDXRef-warden=target/release/warden",
+        "python3 scripts/check_sbom_identity.py --artifact SPDXRef-bpf-object=bpf/warden.bpf.o --artifact SPDXRef-warden=target/release/warden --native-libs target/release/warden",
         "```",
         "",
     ]

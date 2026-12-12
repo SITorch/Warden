@@ -657,6 +657,7 @@ fn read_file_capabilities_fd(fd: std::os::unix::io::RawFd) -> Option<FileCapabil
 }
 
 /// Inspect `security.capability` on a path (never follows symlinks).
+#[allow(dead_code)]
 pub fn read_file_capabilities(path: &Path) -> Option<FileCapabilities> {
     let raw = read_xattr_nofollow(path, "security.capability")?;
     decode_vfs_cap_xattr(&raw)
@@ -671,8 +672,13 @@ pub fn parse_ima_measurement_line(line: &str) -> Option<(String, String)> {
     let _tmpl = parts.next()?;
     let digest_field = parts.next()?;
     let path = parts.next()?;
-    let (_, hex_digest) = digest_field.split_once(':')?;
-    if hex_digest.len() >= 32 {
+    let (algo, hex_digest) = digest_field.split_once(':')?;
+    // H-18: Only accept SHA-256 (64-hex-char) IMA digests so SHA-1 measurements
+    // are never compared against SHA-256 hashes.
+    if algo.eq_ignore_ascii_case("sha256")
+        && hex_digest.len() == 64
+        && hex_digest.bytes().all(|b| b.is_ascii_hexdigit())
+    {
         Some((path.to_string(), hex_digest.to_ascii_lowercase()))
     } else {
         None
@@ -704,7 +710,9 @@ fn read_ima_status_with_fd(
                 ImaStatus::DigestMismatch
             };
         }
-        return ImaStatus::MeasuredMatch;
+        // WRD-05: Never return `MeasuredMatch` without comparing hashes (e.g.
+        // when the binary exceeded `MAX_HASH_BYTES` and `observed_sha256` is None).
+        return ImaStatus::NotMeasured;
     }
 
     let xattr = match fd {
@@ -712,13 +720,12 @@ fn read_ima_status_with_fd(
         None => read_xattr_nofollow(path, "security.ima"),
     };
     if let Some(raw) = xattr {
-        // IMA xattr type byte: 0x03 = EVM_IMA_XATTR_DIGSIG (asymmetric signature),
-        // 0x04 = IMA_XATTR_DIGEST_NG, 0x01 = IMA_XATTR_DIGEST
-        return match raw.first().copied() {
-            Some(0x03) => ImaStatus::VerifiedSignature,
-            Some(0x01 | 0x04) => ImaStatus::XattrPresent,
-            _ => ImaStatus::XattrPresent,
-        };
+        // H-18: Reading `security.ima` from userspace only proves an xattr blob
+        // is present (0x03 = EVM_IMA_XATTR_DIGSIG, 0x04 = IMA_XATTR_DIGEST_NG);
+        // without cryptographic verification against the kernel IMA keyring,
+        // never promote a raw 0x03 header byte to `VerifiedSignature`.
+        let _ = raw.first();
+        return ImaStatus::XattrPresent;
     }
 
     if ima_measurements.is_empty() && !Path::new("/sys/kernel/security/ima").exists() {
@@ -731,13 +738,15 @@ fn read_ima_status_with_fd(
 /// Query Linux `fs-verity` inode flag via `FS_IOC_GETFLAGS` on an open fd.
 #[cfg(target_os = "linux")]
 fn read_fs_verity_status(file: &File) -> FsVerityStatus {
-    let mut flags: libc::c_long = 0;
-    // SAFETY: `file.as_raw_fd()` is an open regular file descriptor; `FS_IOC_GETFLAGS` writes one `c_long`.
+    // M-11: Linux `vfs_fileattr_get` writes a 32-bit `c_int` to user space for
+    // `FS_IOC_GETFLAGS` despite the historical `_IOR('f', 1, long)` encoding.
+    let mut flags: libc::c_int = 0;
+    // SAFETY: `file.as_raw_fd()` is an open regular file descriptor; kernel writes one `c_int`.
     let rc = unsafe { libc::ioctl(file.as_raw_fd(), FS_IOC_GETFLAGS, &mut flags) };
     if rc != 0 {
         return FsVerityStatus::Unsupported;
     }
-    if (flags & FS_VERITY_FL) != 0 {
+    if (flags as libc::c_long & FS_VERITY_FL) != 0 {
         FsVerityStatus::Enabled
     } else {
         FsVerityStatus::Disabled
@@ -811,18 +820,35 @@ impl PackageIndex {
         let Ok(rd) = fs::read_dir(dir) else {
             return;
         };
+        // WARDEN-V6-17: Filter `.list` / `.md5sums` BEFORE applying a higher cap
+        // (65,536 matched files) so hosts with 1,200+ packages are not silently truncated.
+        const MAX_DPKG_MATCHED_FILES: usize = 65_536;
         let mut list_files = Vec::new();
         let mut md5_files = Vec::new();
-        for entry in rd.flatten().take(8192) {
+        let mut truncated = false;
+        for entry in rd.flatten() {
             let p = entry.path();
             let Some(name) = p.file_name().and_then(|n| n.to_str()) else {
                 continue;
             };
             if name.ends_with(".list") {
+                if list_files.len() + md5_files.len() >= MAX_DPKG_MATCHED_FILES {
+                    truncated = true;
+                    break;
+                }
                 list_files.push((name.trim_end_matches(".list").to_string(), p));
             } else if name.ends_with(".md5sums") {
+                if list_files.len() + md5_files.len() >= MAX_DPKG_MATCHED_FILES {
+                    truncated = true;
+                    break;
+                }
                 md5_files.push((name.trim_end_matches(".md5sums").to_string(), p));
             }
+        }
+        if truncated {
+            log::warn!(
+                "binary_provenance: dpkg metadata directory exceeded {MAX_DPKG_MATCHED_FILES} .list/.md5sums files; package index may be incomplete"
+            );
         }
 
         for (pkg, p) in list_files {
@@ -871,17 +897,22 @@ impl PackageIndex {
     pub fn load_apk_installed_text(&mut self, text: &str) {
         let mut cur_pkg = String::new();
         let mut cur_dir = String::new();
+        let mut last_file: Option<String> = None;
         for line in text.lines() {
             if line.is_empty() {
                 cur_pkg.clear();
                 cur_dir.clear();
+                last_file = None;
                 continue;
             }
             if let Some(pkg) = line.strip_prefix("P:") {
                 cur_pkg = pkg.trim().to_string();
+                last_file = None;
             } else if let Some(dir) = line.strip_prefix("F:") {
                 cur_dir = dir.trim().trim_start_matches('/').to_string();
+                last_file = None;
             } else if let Some(file) = line.strip_prefix("R:") {
+                last_file = None;
                 if !cur_pkg.is_empty() {
                     let full = if cur_dir.is_empty() {
                         format!("/{}", file.trim())
@@ -890,18 +921,72 @@ impl PackageIndex {
                     };
                     if is_tracked_executable_prefix(&full) {
                         self.entries
-                            .entry(full)
+                            .entry(full.clone())
                             .or_insert_with(|| PackageFileEntry {
                                 package: cur_pkg.clone(),
                                 expected_md5: None,
                                 expected_sha256: None,
                             });
+                        last_file = Some(full);
+                    }
+                }
+            } else if let Some(z_val) = line.strip_prefix("Z:") {
+                // WARDEN-V6-17: Parse Alpine apk Q2 (SHA-256 base64) or raw hex digests.
+                if let Some(ref full) = last_file {
+                    let trimmed = z_val.trim();
+                    if let Some(b64) = trimmed.strip_prefix("Q2") {
+                        if let Some(raw) = decode_apk_base64(b64) {
+                            if raw.len() == 32 {
+                                let hex = crate::hmac::hex(&raw);
+                                if let Some(e) = self.entries.get_mut(full) {
+                                    e.expected_sha256 = Some(hex);
+                                }
+                            }
+                        }
+                    } else if trimmed.len() == 64 && trimmed.bytes().all(|b| b.is_ascii_hexdigit())
+                    {
+                        if let Some(e) = self.entries.get_mut(full) {
+                            e.expected_sha256 = Some(trimmed.to_ascii_lowercase());
+                        }
+                    } else if trimmed.len() == 32 && trimmed.bytes().all(|b| b.is_ascii_hexdigit())
+                    {
+                        if let Some(e) = self.entries.get_mut(full) {
+                            e.expected_md5 = Some(trimmed.to_ascii_lowercase());
+                        }
                     }
                 }
             }
         }
     }
+}
 
+fn decode_apk_base64(input: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(input.len() * 3 / 4);
+    let mut buf = 0u32;
+    let mut bits = 0u8;
+    for b in input.bytes() {
+        if b == b'=' || b.is_ascii_whitespace() {
+            continue;
+        }
+        let val = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        buf = (buf << 6) | (val as u32);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((buf >> bits) & 0xff) as u8);
+        }
+    }
+    Some(out)
+}
+
+impl PackageIndex {
     /// Verify package ownership & cryptographic integrity for `path`.
     pub fn verify(
         &self,
@@ -938,6 +1023,12 @@ impl PackageIndex {
             };
             return (Some(e.package.clone()), st);
         }
+        // WRD-05: If the package database records an expected digest but the
+        // observed digest is missing (e.g., binary padded past MAX_HASH_BYTES),
+        // fail closed as Mismatch rather than downgrading to Unverified.
+        if e.expected_sha256.is_some() || e.expected_md5.is_some() {
+            return (Some(e.package.clone()), PackageIntegrityStatus::Mismatch);
+        }
         (Some(e.package.clone()), PackageIntegrityStatus::Unverified)
     }
 
@@ -964,14 +1055,61 @@ fn is_system_bin_path(path: &str) -> bool {
         || path.starts_with("/usr/libexec/")
 }
 
+/// V9-M07: Heuristic check for container cgroup paths so exited container
+/// processes never fall back to host-namespace binary inspection or host mntns snapshots.
+pub fn is_container_cgroup(cgroup: Option<&str>) -> bool {
+    let Some(cg) = cgroup else {
+        return false;
+    };
+    let lc = cg.to_ascii_lowercase();
+    lc.contains("docker")
+        || lc.contains("containerd")
+        || lc.contains("kubepods")
+        || lc.contains("crio")
+        || lc.contains("cri-o")
+        || lc.contains("podman")
+        || lc.contains("libpod")
+        || lc.contains("/lxc/")
+        || lc.contains("lxc.payload")
+}
+
 fn is_staging_or_writable_path(path: &str) -> bool {
-    path.starts_with("/tmp/")
-        || path.starts_with("/var/tmp/")
-        || path.starts_with("/dev/shm/")
-        || path.starts_with("/run/shm/")
-        || path.starts_with("/home/")
-        || path.starts_with("/var/www/")
-        || path.starts_with("/proc/self/fd/")
+    // V9-M06: Match both bare staging/writable directories (e.g. `LD_LIBRARY_PATH=/tmp`)
+    // and slash-delimited paths underneath them, normalizing trailing slashes.
+    let norm = path.trim_end_matches('/');
+    const PREFIXES: &[&str] = &[
+        "/tmp",
+        "/var/tmp",
+        "/dev/shm",
+        "/run/shm",
+        "/home",
+        "/var/www",
+        "/proc/self/fd",
+    ];
+    PREFIXES.iter().any(|&p| {
+        norm == p
+            || (norm.len() > p.len() && norm.starts_with(p) && norm.as_bytes()[p.len()] == b'/')
+    })
+}
+
+/// V9-M06: Shared untrusted-path classifier for dynamic-linker env vars and
+/// cmdline fallback tokens (colon/space splitting, relative/`..`, bare staging
+/// dirs, and symlink resolution into staging dirs).
+fn is_untrusted_linker_value(trimmed: &str) -> bool {
+    trimmed.split([':', ' ']).any(|tok| {
+        if tok.is_empty() || !tok.starts_with('/') || tok.contains("..") {
+            return true;
+        }
+        if is_staging_or_writable_path(tok) {
+            return true;
+        }
+        if let Ok(canon) = fs::canonicalize(tok) {
+            if let Some(cs) = canon.to_str() {
+                return is_staging_or_writable_path(cs);
+            }
+        }
+        false
+    })
 }
 
 // ── 5. Linker Abuse (`LD_PRELOAD`/`LD_AUDIT`) & Library Loading Anomalies ───
@@ -988,21 +1126,21 @@ pub fn inspect_ld_env_bytes(raw: &[u8]) -> Vec<LinkerAbuseHit> {
         "LD_DYNAMIC_WEAK=",
         "GCONV_PATH=",
     ];
+    // WARDEN-V6-15: Match ASCII `LD_*=` / `GCONV_PATH=` prefixes directly on raw
+    // `&[u8]` so non-UTF-8 bytes in the value cannot evade detection via `from_utf8` failure.
     for entry in raw.split(|&b| b == 0) {
         if entry.is_empty() {
             continue;
         }
-        let Ok(s) = std::str::from_utf8(entry) else {
-            continue;
-        };
         for &prefix in WATCH_VARS {
-            if let Some(val) = s.strip_prefix(prefix) {
-                let trimmed = val.trim();
+            if let Some(val_bytes) = entry.strip_prefix(prefix.as_bytes()) {
+                let lossy = String::from_utf8_lossy(val_bytes);
+                let trimmed = lossy.trim();
                 if !trimmed.is_empty() {
                     let var_name = prefix.trim_end_matches('=').to_string();
-                    let is_untrusted = trimmed
-                        .split([':', ' '])
-                        .any(|tok| is_staging_or_writable_path(tok) || tok.contains(".."));
+                    // W8-M50 / V9-M06: Flag empty segments (CWD), relative paths, `..`,
+                    // bare or nested staging paths, and symlinks resolving into staging paths.
+                    let is_untrusted = is_untrusted_linker_value(trimmed);
                     hits.push(LinkerAbuseHit {
                         var_name,
                         target: trimmed.chars().take(200).collect(),
@@ -1015,17 +1153,51 @@ pub fn inspect_ld_env_bytes(raw: &[u8]) -> Vec<LinkerAbuseHit> {
     hits
 }
 
-/// Inspect `/proc/<pid>/environ` with a strict 64 KiB read cap.
+/// Read up to `cap` bytes from a `/proc` pseudo-file in a loop so short reads
+/// (e.g., 4 KiB page-sized reads on `/proc/<pid>/maps`) never silently truncate.
+/// W8-M50: Read up to `cap` bytes from a `/proc` pseudo-file and report `(bytes, truncated)`.
+fn read_bounded_proc_file(path: &str, cap: usize) -> Option<(Vec<u8>, bool)> {
+    let mut f = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_CLOEXEC | libc::O_NONBLOCK)
+        .open(path)
+        .ok()?;
+    let limit = cap.saturating_add(1);
+    let mut out = Vec::with_capacity(cap.min(16_384));
+    let mut chunk = [0u8; 8192];
+    while out.len() < limit {
+        let want = (limit - out.len()).min(chunk.len());
+        match f.read(&mut chunk[..want]) {
+            Ok(0) => break,
+            Ok(n) => out.extend_from_slice(&chunk[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        }
+    }
+    let truncated = out.len() > cap;
+    if truncated {
+        out.truncate(cap);
+    }
+    Some((out, truncated))
+}
+
+/// Inspect `/proc/<pid>/environ` with a strict 512 KiB read cap and explicit truncation alert.
 pub fn inspect_proc_ld_env(pid: u32) -> Vec<LinkerAbuseHit> {
+    // WARDEN-V6-15 & W8-M50: Read up to 512 KiB of `/proc/<pid>/environ` and surface
+    // explicit truncation if padded past the cap.
     let path = format!("/proc/{pid}/environ");
-    let Ok(mut f) = File::open(&path) else {
+    let Some((buf, truncated)) = read_bounded_proc_file(&path, MAX_ENVIRON_READ * 8) else {
         return Vec::new();
     };
-    let mut buf = vec![0u8; MAX_ENVIRON_READ];
-    let Ok(n) = f.read(&mut buf) else {
-        return Vec::new();
-    };
-    inspect_ld_env_bytes(&buf[..n])
+    let mut hits = inspect_ld_env_bytes(&buf);
+    if truncated {
+        hits.push(LinkerAbuseHit {
+            var_name: "ENVIRON_TRUNCATED".to_string(),
+            target: format!("environ exceeded {} byte cap", MAX_ENVIRON_READ * 8),
+            is_untrusted_path: true,
+        });
+    }
+    hits
 }
 
 /// Parse `/proc/<pid>/maps` text for anomalous shared library or fileless mappings.
@@ -1048,11 +1220,13 @@ pub fn inspect_maps_text(maps: &str) -> Vec<LibraryMapAnomaly> {
         if path_part.is_empty() || path_part.starts_with('[') {
             continue;
         }
+        // WARDEN-V6-15: Flag any executable mapping from deleted or untrusted
+        // staging/writable paths regardless of whether the filename contains `.so`.
         let anom_kind = if path_part.contains("memfd:") {
             Some("memfd_exec_mapping")
-        } else if path_part.contains(".so") && path_part.ends_with("(deleted)") {
+        } else if path_part.ends_with("(deleted)") {
             Some("deleted_shared_library")
-        } else if path_part.contains(".so") && is_staging_or_writable_path(&path_part) {
+        } else if is_staging_or_writable_path(&path_part) {
             Some("untrusted_shared_library")
         } else {
             None
@@ -1072,15 +1246,18 @@ pub fn inspect_maps_text(maps: &str) -> Vec<LibraryMapAnomaly> {
 /// Inspect `/proc/<pid>/maps` with a strict 256 KiB read cap.
 pub fn inspect_proc_maps(pid: u32) -> Vec<LibraryMapAnomaly> {
     let path = format!("/proc/{pid}/maps");
-    let Ok(mut f) = File::open(&path) else {
+    let Some((buf, truncated)) = read_bounded_proc_file(&path, MAX_MAPS_READ) else {
         return Vec::new();
     };
-    let mut buf = vec![0u8; MAX_MAPS_READ];
-    let Ok(n) = f.read(&mut buf) else {
-        return Vec::new();
-    };
-    let text = String::from_utf8_lossy(&buf[..n]);
-    inspect_maps_text(&text)
+    let text = String::from_utf8_lossy(&buf);
+    let mut anoms = inspect_maps_text(&text);
+    if truncated {
+        anoms.push(LibraryMapAnomaly {
+            kind: "proc_maps_truncated",
+            mapped_path: format!("maps exceeded {MAX_MAPS_READ} byte cap"),
+        });
+    }
+    anoms
 }
 
 // ── 6. File Permission/Ownership/SUID/Capability Drift Detection ────────────
@@ -1109,9 +1286,12 @@ pub fn detect_file_security_drift(
         });
     }
 
-    // 2. Binary replaced at tracked path (different SHA-256 or Build-ID)
+    // 2. Binary replaced at tracked path (different SHA-256, Build-ID, or
+    // WRD-05: transition from hashed to oversized/unhashed binary even if an
+    // attacker copied the original NT_GNU_BUILD_ID note).
     let hash_changed = match (prev.sha256.as_deref(), curr.sha256.as_deref()) {
         (Some(a), Some(b)) => a != b,
+        (Some(_), None) => true,
         _ => false,
     };
     let build_id_changed = match (prev.build_id.as_deref(), curr.build_id.as_deref()) {
@@ -1252,6 +1432,7 @@ struct FileCacheKey {
     gid: u32,
     mode: u32,
     path: String,
+    host_mnt_ns: bool,
 }
 
 /// Stateful Binary Provenance & Execution Trust Engine.
@@ -1261,7 +1442,8 @@ pub struct BinaryProvenanceEngine {
     ima_measurements: HashMap<String, String>,
     cache: HashMap<FileCacheKey, BinaryProvenanceRecord>,
     /// Tracked security snapshots by path for runtime perm/owner/SUID/cap/hash drift.
-    path_snapshots: HashMap<String, FileSecuritySnapshot>,
+    /// W8-M51: Keyed by `(mntns_ino, path)` with trust-tier flag for tiered eviction.
+    path_snapshots: HashMap<(Option<u64>, String), (FileSecuritySnapshot, bool)>,
     /// Immutable boot/capture-time SUID/SGID & capability baseline across system paths.
     boot_suid_cap_baseline: HashMap<String, FileSecuritySnapshot>,
     /// Deduplication state for the last alerted SUID/SGID/capability drift per path.
@@ -1298,18 +1480,102 @@ impl BinaryProvenanceEngine {
     /// Inspect an executable path on disk, returning its cached or freshly
     /// computed `BinaryProvenanceRecord` (bounded, symlink-safe, zero subprocesses).
     pub fn inspect_binary(&mut self, raw_path: &str) -> Option<BinaryProvenanceRecord> {
-        let clean = raw_path.strip_suffix(" (deleted)").unwrap_or(raw_path);
-        if clean.is_empty() || !clean.starts_with('/') {
+        // H-18: Never strip `" (deleted)"` and open the path on disk — whatever
+        // now resides at the stripped path is a different inode (potentially an
+        // attacker-planted decoy). Also enforce `O_NOFOLLOW` on the final link.
+        if raw_path.ends_with(" (deleted)") || raw_path.is_empty() || !raw_path.starts_with('/') {
             return None;
         }
-        let path = Path::new(clean);
-        // Open FIRST with O_CLOEXEC | O_NONBLOCK and fstat the opened fd to
-        // eliminate stat-to-open TOCTOU races and FIFO blocking attacks.
-        let mut file = fs::OpenOptions::new()
+        let path = Path::new(raw_path);
+        // Open FIRST with O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW and fstat the opened fd to
+        // eliminate stat-to-open TOCTOU races, symlink hijack, and FIFO blocking attacks.
+        let file = fs::OpenOptions::new()
             .read(true)
-            .custom_flags(libc::O_CLOEXEC | libc::O_NONBLOCK)
+            .custom_flags(libc::O_CLOEXEC | libc::O_NONBLOCK | libc::O_NOFOLLOW)
             .open(path)
             .ok()?;
+        self.inspect_opened_file(raw_path, file, true)
+    }
+
+    /// WARDEN-V6-05: Inspect the exact live executable inode of `pid` by opening
+    /// `/proc/<pid>/exe` directly, and verify that `pid` shares Warden's mount
+    /// namespace before trusting host `PackageIndex` verification. Prevents
+    /// container/chroot/mount-namespace path spoofing (e.g. a malicious container
+    /// `/usr/bin/python3` validating against the host's `/usr/bin/python3`).
+    pub fn inspect_binary_for_pid(
+        &mut self,
+        pid: u32,
+        raw_path: &str,
+    ) -> Option<BinaryProvenanceRecord> {
+        if raw_path.is_empty() {
+            return None;
+        }
+        let is_deleted = raw_path.ends_with(" (deleted)");
+        if pid > 1 {
+            let host_mnt = fs::read_link("/proc/self/ns/mnt").ok();
+            let proc_mnt = fs::read_link(format!("/proc/{pid}/ns/mnt")).ok();
+            let known_foreign_mnt_ns = match (&host_mnt, &proc_mnt) {
+                (Some(a), Some(b)) => a != b,
+                _ => false,
+            };
+            let proc_exe = format!("/proc/{pid}/exe");
+            // `/proc/<pid>/exe` is a kernel magic link pointing directly to the
+            // executing inode (even across mount namespaces or after unlink).
+            if let Ok(file) = fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_CLOEXEC | libc::O_NONBLOCK)
+                .open(&proc_exe)
+            {
+                let same_mnt_ns = match (&host_mnt, &proc_mnt) {
+                    (Some(a), Some(b)) => a == b,
+                    _ => false,
+                };
+                // Never validate a deleted binary or a cross-mount-namespace binary
+                // against the host package database or host IMA measurements.
+                let allow_host_pkg_verify = same_mnt_ns && !is_deleted;
+                return self.inspect_opened_file(raw_path, file, allow_host_pkg_verify);
+            }
+            // W8-M48 / V9-M07: Never fall back to host-namespace path lookup when the
+            // process is in a different mount namespace or its mount namespace could not
+            // be verified while `/proc/<pid>` still exists.
+            if known_foreign_mnt_ns {
+                return None;
+            }
+            if proc_mnt.is_none() && Path::new(&format!("/proc/{pid}")).exists() {
+                return None;
+            }
+        }
+        // Fallback for already-exited host processes (or synthetic unit-test PIDs):
+        // preserves H-18 rejection of `" (deleted)"` paths.
+        self.inspect_binary(raw_path)
+    }
+
+    /// V9-M07: Container-aware variant of `inspect_binary_for_pid` that refuses
+    /// host-filesystem fallback when a container-cgroup process exited before
+    /// `/proc/<pid>/ns/mnt` could be read.
+    pub fn inspect_binary_for_pid_in_cgroup(
+        &mut self,
+        pid: u32,
+        raw_path: &str,
+        cgroup: Option<&str>,
+    ) -> Option<BinaryProvenanceRecord> {
+        if raw_path.is_empty() {
+            return None;
+        }
+        if pid > 1 && is_container_cgroup(cgroup) {
+            let proc_mnt = fs::read_link(format!("/proc/{pid}/ns/mnt")).ok();
+            proc_mnt.as_ref()?;
+        }
+        self.inspect_binary_for_pid(pid, raw_path)
+    }
+
+    fn inspect_opened_file(
+        &mut self,
+        clean: &str,
+        mut file: fs::File,
+        allow_host_pkg_verify: bool,
+    ) -> Option<BinaryProvenanceRecord> {
+        let path = Path::new(clean);
         let meta = file.metadata().ok()?;
         if !meta.is_file() {
             return None;
@@ -1326,6 +1592,7 @@ impl BinaryProvenanceEngine {
             gid: meta.gid(),
             mode: meta.mode(),
             path: clean.to_string(),
+            host_mnt_ns: allow_host_pkg_verify,
         };
         if let Some(cached) = self.cache.get(&key) {
             return Some(cached.clone());
@@ -1343,15 +1610,23 @@ impl BinaryProvenanceEngine {
         };
 
         let file_caps = read_file_capabilities_fd(file.as_raw_fd());
-        let (package_owner, package_integrity) =
+        let (package_owner, package_integrity) = if allow_host_pkg_verify {
             self.packages
-                .verify(clean, sha256.as_deref(), md5.as_deref());
-        let ima_status = read_ima_status_with_fd(
-            path,
-            Some(file.as_raw_fd()),
-            sha256.as_deref(),
-            &self.ima_measurements,
-        );
+                .verify(clean, sha256.as_deref(), md5.as_deref())
+        } else {
+            (None, PackageIntegrityStatus::Unverified)
+        };
+        // W8-M48: Only match against host IMA path measurements when verified in host mntns.
+        let ima_status = if allow_host_pkg_verify {
+            read_ima_status_with_fd(
+                path,
+                Some(file.as_raw_fd()),
+                sha256.as_deref(),
+                &self.ima_measurements,
+            )
+        } else {
+            ImaStatus::NotMeasured
+        };
 
         let trust_tier = classify_trust_tier(
             clean,
@@ -1413,7 +1688,7 @@ impl BinaryProvenanceEngine {
     ) -> (Option<BinaryProvenanceRecord>, Option<ProvenanceAlert>) {
         let exe_path = proc.exe.as_deref().unwrap_or("");
         let rec = if !exe_path.is_empty() {
-            self.inspect_binary(exe_path)
+            self.inspect_binary_for_pid_in_cgroup(proc.pid, exe_path, proc.cgroup.as_deref())
         } else {
             None
         };
@@ -1428,13 +1703,20 @@ impl BinaryProvenanceEngine {
         if ld_hits.is_empty() {
             if let Some(cmd) = proc.cmdline.as_deref() {
                 for tok in cmd.split_whitespace() {
-                    for prefix in ["LD_PRELOAD=", "LD_AUDIT=", "GCONV_PATH="] {
+                    for prefix in [
+                        "LD_PRELOAD=",
+                        "LD_AUDIT=",
+                        "LD_LIBRARY_PATH=",
+                        "LD_DYNAMIC_WEAK=",
+                        "GCONV_PATH=",
+                    ] {
                         if let Some(val) = tok.strip_prefix(prefix) {
-                            if !val.trim().is_empty() {
+                            let trimmed = val.trim();
+                            if !trimmed.is_empty() {
                                 ld_hits.push(LinkerAbuseHit {
                                     var_name: prefix.trim_end_matches('=').to_string(),
-                                    target: val.chars().take(200).collect(),
-                                    is_untrusted_path: is_staging_or_writable_path(val),
+                                    target: trimmed.chars().take(200).collect(),
+                                    is_untrusted_path: is_untrusted_linker_value(trimmed),
                                 });
                             }
                         }
@@ -1523,15 +1805,53 @@ impl BinaryProvenanceEngine {
             build_id: r.elf_build_id.clone(),
             fs_verity_enabled: r.fs_verity == FsVerityStatus::Enabled,
         };
-        if let Some(prev) = self.path_snapshots.get(&r.path) {
+        // W8-M51 / V9-M07: Namespace `path_snapshots` by `(mntns_ino, path)` so
+        // container executions never poison or collide with host system-binary drift
+        // baselines. Never fall back to host `/proc/self/ns/mnt` for container cgroups.
+        let mntns_ino = fs::read_link(format!("/proc/{}/ns/mnt", proc.pid))
+            .ok()
+            .or_else(|| {
+                if is_container_cgroup(proc.cgroup.as_deref()) {
+                    None
+                } else {
+                    fs::read_link("/proc/self/ns/mnt").ok()
+                }
+            })
+            .and_then(|p| {
+                let s = p.to_str()?;
+                let start = s.find(":[")? + 2;
+                let end = s[start..].find(']')? + start;
+                s[start..end].parse::<u64>().ok()
+            });
+        let snap_key = (mntns_ino, r.path.clone());
+        let is_verified_sys = matches!(
+            r.trust_tier,
+            BinaryTrustTier::VerifiedPackage | BinaryTrustTier::PackageOwned
+        );
+        if let Some((prev, _)) = self.path_snapshots.get(&snap_key) {
             if let Some(drift) = detect_file_security_drift(prev, &snap) {
-                self.path_snapshots.insert(r.path.clone(), snap);
+                self.path_snapshots
+                    .insert(snap_key, (snap, is_verified_sys));
                 return (rec, Some(drift));
             }
         }
-        if self.path_snapshots.len() < MAX_PROVENANCE_CACHE {
-            self.path_snapshots.insert(r.path.clone(), snap);
+        // W8-M51: Tiered eviction — evict untrusted/ephemeral entries first so
+        // unprivileged temp-file churn cannot evict verified system-binary baselines.
+        if self.path_snapshots.len() >= MAX_PROVENANCE_CACHE
+            && !self.path_snapshots.contains_key(&snap_key)
+        {
+            let evict_k = self
+                .path_snapshots
+                .iter()
+                .find(|(_, (_, verified))| !*verified)
+                .map(|(k, _)| k.clone())
+                .or_else(|| self.path_snapshots.keys().next().cloned());
+            if let Some(k) = evict_k {
+                self.path_snapshots.remove(&k);
+            }
         }
+        self.path_snapshots
+            .insert(snap_key, (snap, is_verified_sys));
 
         // 4. Correlate Binary Provenance with Process Lineage
         let alert = correlate_provenance_with_lineage(r, proc, ancestors);
@@ -1599,48 +1919,81 @@ impl BinaryProvenanceEngine {
             }
         }
 
-        // Also check global `/etc/ld.so.preload` rootkit persistence
-        const MAX_PRELOAD_BYTES: u64 = 65_536;
-        let preload_text = fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
-            .open("/etc/ld.so.preload")
-            .ok()
-            .and_then(|f| {
-                let mut buf = Vec::new();
-                f.take(MAX_PRELOAD_BYTES).read_to_end(&mut buf).ok()?;
-                Some(String::from_utf8_lossy(&buf).into_owned())
-            });
-        if let Some(content) = preload_text {
-            let entries: Vec<&str> = content
-                .lines()
-                .map(str::trim)
-                .filter(|l| !l.is_empty() && !l.starts_with('#'))
-                .collect();
-            if !entries.is_empty() {
-                alerts.push(ProvenanceAlert {
-                    kind: "etc_ld_so_preload_present",
-                    mitre_technique: "T1574.006",
-                    severity: Severity::Critical,
-                    path: "/etc/ld.so.preload".to_string(),
-                    trust_tier: BinaryTrustTier::PackageIntegrityMismatch,
-                    lineage_risk: "global_linker_hijack",
-                    summary: format!(
-                        "/etc/ld.so.preload contains {} preloaded shared object(s): {}",
-                        entries.len(),
-                        entries.join(", ")
-                    ),
-                    sha256: None,
-                    build_id: None,
-                    package_owner: None,
-                });
-            }
+        // W8-L07: Also check global `/etc/ld.so.preload` rootkit persistence
+        // (including symlink tampering, instead of silently swallowing ELOOP).
+        if let Some(alert) = check_ld_so_preload_path(Path::new("/etc/ld.so.preload")) {
+            alerts.push(alert);
         }
 
         // Update baseline so repeated ticks don't spam the exact same drift indefinitely
         self.suid_cap_baseline = current;
         alerts
     }
+}
+
+/// W8-L07: Inspect `/etc/ld.so.preload` (or a test path) for rootkit linker
+/// hijacking, explicitly alerting on symlink tampering instead of swallowing `ELOOP`.
+pub fn check_ld_so_preload_path(path: &Path) -> Option<ProvenanceAlert> {
+    if let Ok(meta) = fs::symlink_metadata(path) {
+        if meta.file_type().is_symlink() {
+            let target = fs::read_link(path)
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|_| "<unreadable>".to_string());
+            return Some(ProvenanceAlert {
+                kind: "etc_ld_so_preload_symlink",
+                mitre_technique: "T1574.006",
+                severity: Severity::Critical,
+                path: path.display().to_string(),
+                trust_tier: BinaryTrustTier::PackageIntegrityMismatch,
+                lineage_risk: "global_linker_hijack_symlink",
+                summary: format!("{} is a symlink -> {}", path.display(), target),
+                sha256: None,
+                build_id: None,
+                package_owner: None,
+            });
+        }
+    } else {
+        return None;
+    }
+
+    const MAX_PRELOAD_BYTES: u64 = 65_536;
+    let preload_text = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
+        .open(path)
+        .ok()
+        .and_then(|f| {
+            let mut buf = Vec::new();
+            f.take(MAX_PRELOAD_BYTES).read_to_end(&mut buf).ok()?;
+            Some(String::from_utf8_lossy(&buf).into_owned())
+        });
+    if let Some(content) = preload_text {
+        let entries: Vec<&str> = content
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+            .collect();
+        if !entries.is_empty() {
+            return Some(ProvenanceAlert {
+                kind: "etc_ld_so_preload_present",
+                mitre_technique: "T1574.006",
+                severity: Severity::Critical,
+                path: path.display().to_string(),
+                trust_tier: BinaryTrustTier::PackageIntegrityMismatch,
+                lineage_risk: "global_linker_hijack",
+                summary: format!(
+                    "{} contains {} preloaded shared object(s): {}",
+                    path.display(),
+                    entries.len(),
+                    entries.join(", ")
+                ),
+                sha256: None,
+                build_id: None,
+                package_owner: None,
+            });
+        }
+    }
+    None
 }
 
 /// Core correlation function combining **Binary Provenance** with **Process Lineage**.
@@ -1864,7 +2217,17 @@ fn scan_system_suid_and_caps() -> HashMap<String, FileSecuritySnapshot> {
         };
         for entry in rd.flatten().take(MAX_DIR_ENTRIES) {
             let p = entry.path();
-            let Ok(meta) = fs::symlink_metadata(&p) else {
+            // WARDEN-V6-26: Open FIRST with O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC and
+            // inspect exclusively via the opened fd (fstat + fgetxattr) to eliminate
+            // stat-to-open TOCTOU races and FIFO blocking.
+            let Ok(mut f) = fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
+                .open(&p)
+            else {
+                continue;
+            };
+            let Ok(meta) = f.metadata() else {
                 continue;
             };
             if !meta.is_file() {
@@ -1873,24 +2236,14 @@ fn scan_system_suid_and_caps() -> HashMap<String, FileSecuritySnapshot> {
             let mode = meta.mode();
             let suid = (mode & 0o4000) != 0;
             let sgid = (mode & 0o2000) != 0;
-            let caps = read_file_capabilities(&p);
+            let caps = read_file_capabilities_fd(f.as_raw_fd());
             if !suid && !sgid && caps.is_none() {
                 continue;
             }
             let path_str = p.to_string_lossy().to_string();
-            let (sha256, build_id, fv) = match fs::OpenOptions::new()
-                .read(true)
-                .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
-                .open(&p)
-            {
-                Ok(mut f) => {
-                    let (_, bid) = read_elf_info_from_file(&mut f);
-                    let fv_st = read_fs_verity_status(&f);
-                    let s256 = hash_file_streaming(&mut f, meta.size()).map(|(s, _)| s);
-                    (s256, bid, fv_st == FsVerityStatus::Enabled)
-                }
-                Err(_) => (None, None, false),
-            };
+            let (_, build_id) = read_elf_info_from_file(&mut f);
+            let fv = read_fs_verity_status(&f) == FsVerityStatus::Enabled;
+            let sha256 = hash_file_streaming(&mut f, meta.size()).map(|(s, _)| s);
             out.insert(
                 path_str.clone(),
                 FileSecuritySnapshot {
@@ -2168,5 +2521,16 @@ mod tests {
         assert_eq!(rec2.trust_tier, BinaryTrustTier::PackageIntegrityMismatch);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sec_h18_deleted_path_is_never_stripped_and_ima_sha1_is_rejected() {
+        let mut engine = BinaryProvenanceEngine::new();
+        assert!(engine.inspect_binary("/bin/sh (deleted)").is_none());
+        // SHA-1 (40 hex) must not be accepted as SHA-256
+        let sha1_line = "10 aaaa ima-ng sha1:da39a3ee5e6b4b0d3255bfef95601890afd80709 /bin/sh";
+        assert!(parse_ima_measurement_line(sha1_line).is_none());
+        let sha256_line = "10 aaaa ima-ng sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 /bin/sh";
+        assert!(parse_ima_measurement_line(sha256_line).is_some());
     }
 }

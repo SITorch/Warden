@@ -7,3 +7,6 @@
 #   sudo systemctl daemon-reload && sudo systemctl restart warden
 [Service]
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+# W8-H11: XDP / cgroup BPF attachment requires CAP_NET_ADMIN.
+AmbientCapabilities=CAP_BPF CAP_PERFMON CAP_SYS_PTRACE CAP_KILL CAP_SYS_ADMIN CAP_NET_ADMIN
+CapabilityBoundingSet=CAP_BPF CAP_PERFMON CAP_SYS_PTRACE CAP_KILL CAP_SYS_ADMIN CAP_NET_ADMIN

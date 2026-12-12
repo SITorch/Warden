@@ -199,8 +199,10 @@ impl RansomwareGuard {
         if self.canaries.len() >= MAX_CANARIES || path.is_empty() {
             return;
         }
+        // W8-M60: Convert userspace glibc `st_dev` to kernel `kdev_t` so canary
+        // matching aligns with BPF-stamped `dev` on real block devices (major != 0).
         let file_id = std::fs::symlink_metadata(path).ok().map(|m| FileId {
-            dev: m.dev(),
+            dev: crate::guard::to_kernel_dev(m.dev()),
             ino: m.ino(),
         });
         self.canaries.push(CanaryEntry {
@@ -262,7 +264,7 @@ impl RansomwareGuard {
         let resolved_id = file_id.or_else(|| {
             if path.starts_with('/') {
                 std::fs::symlink_metadata(path).ok().map(|m| FileId {
-                    dev: m.dev(),
+                    dev: crate::guard::to_kernel_dev(m.dev()),
                     ino: m.ino(),
                 })
             } else {
@@ -358,16 +360,31 @@ impl RansomwareGuard {
             rename_suffix,
         });
 
-        if state.files.len() < MAX_FILES_PER_ACTOR || state.files.contains_key(&file_key) {
-            state
+        // WARDEN-V6-20: Use a 4x larger cap for the host-wide `(0, None)` bucket
+        // and LRU-evict the oldest file entry when full so churn cannot blind tracking.
+        let files_cap = if pid == 0 {
+            MAX_FILES_PER_ACTOR * 4
+        } else {
+            MAX_FILES_PER_ACTOR
+        };
+        if state.files.len() >= files_cap && !state.files.contains_key(&file_key) {
+            if let Some(oldest_k) = state
                 .files
-                .entry(file_key)
-                .or_insert_with(|| FileLifecycle {
-                    stages: Vec::new(),
-                    last_ts_ns: ts_ns,
-                })
-                .record(stage, ts_ns);
+                .iter()
+                .min_by_key(|(_, lc)| lc.last_ts_ns)
+                .map(|(k, _)| k.clone())
+            {
+                state.files.remove(&oldest_k);
+            }
         }
+        state
+            .files
+            .entry(file_key)
+            .or_insert_with(|| FileLifecycle {
+                stages: Vec::new(),
+                last_ts_ns: ts_ns,
+            })
+            .record(stage, ts_ns);
 
         let ops_in_window = state.ops.len();
         let distinct_files = state
@@ -396,7 +413,17 @@ impl RansomwareGuard {
         let backup_wipe_hits = state.ops.iter().filter(|o| o.is_backup_target).count();
         let uniform_suffix = dominant_rename_suffix(&state.ops);
 
-        let candidate = if is_note {
+        // WARDEN-V6-20: Skip indicators currently in cooldown before selecting a
+        // winner so an already-alerted upper indicator cannot shadow a distinct
+        // un-cooled lower indicator during the 60s window.
+        let ready = |ind: &'static str| -> bool {
+            !state
+                .alert_cooldowns
+                .get(ind)
+                .is_some_and(|&prev| ts_ns > 0 && ts_ns.saturating_sub(prev) < ALERT_COOLDOWN_NS)
+        };
+
+        let candidate = if is_note && ready("ransom_note_dropped") {
             Some(RansomwareAssessment {
                 indicator: "ransom_note_dropped",
                 mitre_technique: "T1486",
@@ -415,7 +442,7 @@ impl RansomwareGuard {
                 uniform_rename_suffix: uniform_suffix,
                 summary: "known ransomware decryption note filename created on disk",
             })
-        } else if backup_wipe_hits >= 3 {
+        } else if backup_wipe_hits >= 3 && ready("backup_artifact_destruction") {
             Some(RansomwareAssessment {
                 indicator: "backup_artifact_destruction",
                 mitre_technique: "T1490",
@@ -435,7 +462,7 @@ impl RansomwareGuard {
                 summary:
                     "process deleted or truncated multiple backup archives or snapshot artifacts",
             })
-        } else if lifecycle_chains >= 3 {
+        } else if lifecycle_chains >= 3 && ready("file_encryption_lifecycle_chain") {
             Some(RansomwareAssessment {
                 indicator: "file_encryption_lifecycle_chain",
                 mitre_technique: "T1486",
@@ -454,7 +481,7 @@ impl RansomwareGuard {
                 uniform_rename_suffix: uniform_suffix,
                 summary: "process executed multi-stage write/truncate->rename/unlink encryption lifecycles across multiple files",
             })
-        } else if ransom_ext_hits >= 5 {
+        } else if ransom_ext_hits >= 5 && ready("mass_ransomware_extension_encryption") {
             Some(RansomwareAssessment {
                 indicator: "mass_ransomware_extension_encryption",
                 mitre_technique: "T1486",
@@ -474,7 +501,10 @@ impl RansomwareGuard {
                 summary:
                     "rapid file modifications producing known ransomware ciphertext extensions",
             })
-        } else if let Some(ref suf) = uniform_suffix {
+        } else if let Some(suf) = uniform_suffix
+            .as_ref()
+            .filter(|_| ready("abnormal_uniform_rename_burst"))
+        {
             Some(RansomwareAssessment {
                 indicator: "abnormal_uniform_rename_burst",
                 mitre_technique: "T1486",
@@ -494,7 +524,7 @@ impl RansomwareGuard {
                 summary:
                     "process rapidly renamed multiple distinct files to a single uniform suffix",
             })
-        } else if truncate_ops >= 6 && distinct_files >= 5 {
+        } else if truncate_ops >= 6 && distinct_files >= 5 && ready("abnormal_truncate_burst") {
             Some(RansomwareAssessment {
                 indicator: "abnormal_truncate_burst",
                 mitre_technique: "T1485",
@@ -513,7 +543,10 @@ impl RansomwareGuard {
                 uniform_rename_suffix: None,
                 summary: "process rapidly truncated multiple distinct files within 60 seconds",
             })
-        } else if ops_in_window >= 15 && distinct_dirs >= 4 {
+        } else if ops_in_window >= 15
+            && distinct_dirs >= 4
+            && ready("cross_directory_destructive_sweep")
+        {
             Some(RansomwareAssessment {
                 indicator: "cross_directory_destructive_sweep",
                 mitre_technique: "T1486",
@@ -533,7 +566,7 @@ impl RansomwareGuard {
                 summary:
                     "high-velocity destructive file operations sweeping across multiple directories",
             })
-        } else if distinct_files >= 25 {
+        } else if distinct_files >= 25 && ready("mass_file_modification") {
             Some(RansomwareAssessment {
                 indicator: "mass_file_modification",
                 mitre_technique: "T1486",
@@ -569,6 +602,30 @@ impl RansomwareGuard {
             return Some(a);
         }
 
+        // WRD-28: Cross-PID fork-per-file aggregation — if an attacker spawns a fresh
+        // PID per file to evade per-PID thresholds, mirror high-signal destructive or
+        // encryption-like mutations into the host-wide aggregate bucket `(0, None)`.
+        // W8-M59: Include FileOpStage::Write in host-wide cross-PID aggregation.
+        if pid != 0
+            && (is_ext
+                || is_backup_target
+                || matches!(
+                    stage,
+                    FileOpStage::Write
+                        | FileOpStage::Rename
+                        | FileOpStage::Truncate
+                        | FileOpStage::Unlink
+                ))
+        {
+            if let Some(mut agg) =
+                self.observe_file_lifecycle(0, None, stage, path, resolved_id, ts_ns)
+            {
+                agg.actor_pid = pid;
+                agg.actor_starttime = starttime;
+                return Some(agg);
+            }
+        }
+
         None
     }
 
@@ -585,15 +642,19 @@ impl RansomwareGuard {
     }
 
     fn evict_stale(&mut self, now_ns: u64) {
+        // W8-M59: Exempt the cross-PID aggregate bucket `(0, None)` from eviction.
         if now_ns > 0 {
-            self.actors.retain(|_, s| {
-                s.last_seen_ns > 0 && now_ns.saturating_sub(s.last_seen_ns) <= WINDOW_NS * 2
+            self.actors.retain(|k, s| {
+                *k == (0, None)
+                    || (s.last_seen_ns > 0
+                        && now_ns.saturating_sub(s.last_seen_ns) <= WINDOW_NS * 2)
             });
         }
         if self.actors.len() >= MAX_ACTORS {
             if let Some(oldest) = self
                 .actors
                 .iter()
+                .filter(|(k, _)| **k != (0, None))
                 .min_by_key(|(_, s)| s.last_seen_ns)
                 .map(|(k, _)| *k)
             {
@@ -605,14 +666,12 @@ impl RansomwareGuard {
 
 fn extract_trailing_extension(leaf: &str) -> Option<String> {
     let (_, ext) = leaf.rsplit_once('.')?;
-    if ext.is_empty() || ext.len() > 12 {
+    // W8-M59: Allow longer ransomware suffixes (up to 32 chars) and only skip
+    // genuine transient editor/compiler scratch suffixes.
+    if ext.is_empty() || ext.len() > 32 {
         return None;
     }
-    // Ignore routine temp/swap extensions used by editors and package managers
-    if matches!(
-        ext,
-        "tmp" | "swp" | "part" | "new" | "old" | "log" | "gz" | "o" | "d"
-    ) {
+    if matches!(ext, "tmp" | "swp" | "part" | "o" | "d") {
         return None;
     }
     Some(format!(".{ext}"))

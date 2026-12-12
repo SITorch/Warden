@@ -109,6 +109,27 @@ impl Default for Sha256Hasher {
     }
 }
 
+impl Drop for Sha256Hasher {
+    fn drop(&mut self) {
+        // Zeroize internal SHA-256 chaining state and partial input buffer so
+        // sensitive material (e.g., HMAC keys or tokens hashed via streaming)
+        // does not linger in freed stack/heap memory.
+        for word in &mut self.h {
+            // SAFETY: `word` is a valid mutable reference to an owned u32.
+            unsafe { std::ptr::write_volatile(word, 0) };
+        }
+        for byte in &mut self.buf {
+            // SAFETY: `byte` is a valid mutable reference to an owned u8.
+            unsafe { std::ptr::write_volatile(byte, 0) };
+        }
+        unsafe {
+            std::ptr::write_volatile(&mut self.buf_len, 0);
+            std::ptr::write_volatile(&mut self.total_bytes, 0);
+        }
+        std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 impl Sha256Hasher {
     pub fn new() -> Self {
         Self {
@@ -221,7 +242,7 @@ impl Sha256Hasher {
 /// Uses `write_volatile` + a `SeqCst` compiler fence so the optimizer cannot
 /// elide the wipe on dead stack/heap storage.
 #[inline(never)]
-fn zeroize_bytes(buf: &mut [u8]) {
+pub fn zeroize_bytes(buf: &mut [u8]) {
     for b in buf.iter_mut() {
         // SAFETY: `b` is a valid, aligned, uniquely borrowed mutable reference.
         unsafe { std::ptr::write_volatile(b, 0) };

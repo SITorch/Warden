@@ -16,19 +16,19 @@
 
 **Linux Host Security, Built for Deeper Visibility.**
 
-WARDEN is an open-source Linux host security agent built with **Rust and CO-RE eBPF**. Its embedded ELF object contains **51 program entries**: 48 programs representing the logical sensors and hooks documented below, plus three cross-kernel ABI compatibility variants (`warden_guard_inode_setattr_legacy`, `warden_vol_udp_in_legacy`, and `warden_vol_udp6_in_legacy`). WARDEN collects selected host-level telemetry across process execution, privilege changes, persistence, file integrity, taint lineage, and network behavior. Sensor availability depends on kernel support and runtime configuration; optional enforcement hooks are not attached by default.
+WARDEN is an open-source Linux host security agent built with **Rust and CO-RE eBPF**. Its embedded ELF object contains **54 program entries**: 51 programs representing the logical sensors and hooks documented below, plus three cross-kernel ABI compatibility variants (`warden_guard_inode_setattr_legacy`, `warden_vol_udp_in_legacy`, and `warden_vol_udp6_in_legacy`). WARDEN collects selected host-level telemetry across process execution, privilege changes, persistence, file integrity, taint lineage, and network behavior. Sensor availability depends on kernel support and runtime configuration; optional enforcement hooks are not attached by default.
 
 > [!IMPORTANT]
-> **EXPERIMENTAL RELEASE CANDIDATE 1 — NOT PRODUCTION QUALIFIED**
+> **EXPERIMENTAL RELEASE CANDIDATE 2 — NOT PRODUCTION QUALIFIED**
 >
-> Current pre-release: [`v0.1.0-rc.1`](https://github.com/SITorch/Warden/releases/tag/v0.1.0-rc.1),
-> published as a GitHub pre-release with a Linux binary, `SHA256SUMS` and an
-> SPDX SBOM for Linux x86_64. WARDEN is an observe-first Linux host security
-> agent. The five-kernel compatibility result is release-candidate evidence
-> only; it does not qualify every sensor or armed enforcement path. Soak testing
-> and production qualification remain open. WARDEN is not a production-ready
+> Current source candidate: **`v0.1.0-rc.2`** (not yet published or tagged).
+> WARDEN is an observe-first Linux host security agent. The five-kernel
+> compatibility result was produced against the previous `v0.1.0-rc.1` object
+> and is release-candidate evidence only; it does not qualify every sensor,
+> armed enforcement path, or the current `v0.1.0-rc.2` object. Soak testing and
+> production qualification remain open. WARDEN is not a production-ready
 > EDR/XDR replacement. Review the
-> [Release Candidate 1 release notes](docs/release/WARDEN_ALPHA_RELEASE_NOTES.md) and
+> [Release Candidate 2 release notes](docs/release/WARDEN_ALPHA_RELEASE_NOTES.md) and
 > [authoritative known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md)
 > before evaluating it. The legacy release-notes filename is retained for
 > historical link compatibility.
@@ -70,7 +70,7 @@ make check
 
 To run the standard test suite after building, use `make test`. Tests that require privileged kernel access are separately gated; a skipped or unexecuted privileged case is not a pass and the suite is not a substitute for live qualification.
 
-For any live evaluation, use an isolated, disposable VM with recovery access. Read the [Release Candidate 1 release notes](docs/release/WARDEN_ALPHA_RELEASE_NOTES.md), [authoritative known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md), [public live runbook](docs/release/WARDEN_PUBLIC_LIVE_RUNBOOK.md), and [operator handoff](docs/release/WARDEN_FINAL_OPERATOR_HANDOFF.md) first. Do not enable response or enforcement on a production host.
+For any live evaluation, use an isolated, disposable VM with recovery access. Read the [Release Candidate 2 release notes](docs/release/WARDEN_ALPHA_RELEASE_NOTES.md), [authoritative known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md), [public live runbook](docs/release/WARDEN_PUBLIC_LIVE_RUNBOOK.md), and [operator handoff](docs/release/WARDEN_FINAL_OPERATOR_HANDOFF.md) first. Do not enable response or enforcement on a production host.
 
 ## What WARDEN focuses on
 
@@ -92,12 +92,12 @@ This is an overview, not a promise of complete coverage. Individual sensors have
 <details>
 <summary><strong>Advanced: kernel sensor inventory and capability boundaries</strong></summary>
 
-The table below documents the 48 logical programs. The embedded ELF object contains 51 program entries because it also includes three cross-kernel ABI compatibility variants: `warden_guard_inode_setattr_legacy`, `warden_vol_udp_in_legacy`, and `warden_vol_udp6_in_legacy`. These variants preserve compatibility across kernel ABI differences; they are not three additional logical sensors. This inventory is intentionally kept separate from the introductory overview; the linked [technical reference](README_TECHNICAL_REFERENCE.md#what-it-detects-today) explains each program behavior and limitation.
+The table below documents the 51 logical programs. The embedded ELF object contains 54 program entries because it also includes three cross-kernel ABI compatibility variants: `warden_guard_inode_setattr_legacy`, `warden_vol_udp_in_legacy`, and `warden_vol_udp6_in_legacy`. These variants preserve compatibility across kernel ABI differences; they are not three additional logical sensors. This inventory is intentionally kept separate from the introductory overview; the linked [technical reference](README_TECHNICAL_REFERENCE.md#what-it-detects-today) explains each program behavior and limitation.
 
 | eBPF program | Output / finding |
 |---|---|
 | `tp/sched/sched_process_exec` | `endpoint:process_creation` |
-| `tp/sched/sched_process_fork` | Real-time parent-to-child process lifecycle edge (internal lineage state) |
+| `kprobe/wake_up_new_task` | Real-time parent-to-child process lifecycle edge (TGID-leader filtered, excludes `CLONE_THREAD` worker threads) |
 | `tp/sched/sched_process_exit` | Thread-group-leader exit marker (internal lifecycle state) |
 | `tp/io_uring/io_uring_create` | `endpoint:bpf_load` (unexpected io_uring ring creation, `T1014`/`T1106`; common runtimes are cleared only by a verified executable, not by `comm`) |
 | `kprobe/security_file_mprotect` | `endpoint:process_creation` (anonymous `PROT_EXEC` / `W^X` guard, `T1055`/`T1620`) |
@@ -135,6 +135,8 @@ The table below documents the 48 logical programs. The embedded ELF object conta
 | `kprobe/security_sb_mount` | `endpoint:mount` |
 | `kprobe/security_move_mount` | `endpoint:mount` (Linux 5.2+ `open_tree`/`move_mount` new mount API) |
 | `kprobe/security_inode_create` | `endpoint:new_service` |
+| `kprobe/security_inode_link` | `endpoint:new_service` |
+| `kprobe/security_inode_symlink` | `endpoint:new_service` |
 | `kprobe/security_inode_rename` | `endpoint:file_tamper` |
 | `kprobe/security_inode_unlink` | `endpoint:file_tamper` |
 | `lsm/file_open` | `endpoint:access_denied` |
@@ -144,6 +146,7 @@ The table below documents the 48 logical programs. The embedded ELF object conta
 | `lsm/inode_unlink` | `endpoint:access_denied` |
 | `lsm/inode_rename` | `endpoint:access_denied` |
 | `lsm/inode_setattr` | `endpoint:access_denied` |
+| `lsm/inode_rmdir` | `endpoint:access_denied` (optional LSM guard protecting guarded directories from removal) |
 
 **Important egress boundary:** WARDEN includes optional egress blocking hooks, but they are **disabled by default**. They attach only when `[egress] enabled = true` names an **isolated cgroup**. With `arm = false`, they operate in shadow mode and count what they would deny. Traffic is denied only when `arm = true` and an exact rule matches. Do not interpret the presence of these programs as an always-on network blocker.
 
@@ -183,15 +186,15 @@ Start with **[CONTRIBUTING.md](CONTRIBUTING.md)**. For focused technical feedbac
 
 If you are evaluating WARDEN for research, testing, or a potential future integration, open a GitHub Discussion or Issue with your use case and technical requirements.
 
-The public WARDEN repository contains the GPL-2.0-only Agent; it does not contain the proprietary WARDEN Cloud service. Cloud availability, deployment status, commercial terms, and support commitments are separate from this repository and must not be inferred from the Agent source. The Release Candidate 1 Agent remains experimental and is not production-qualified.
+The public WARDEN repository contains the GPL-2.0-only Agent; it does not contain the proprietary WARDEN Cloud service. Cloud availability, deployment status, commercial terms, and support commitments are separate from this repository and must not be inferred from the Agent source. The Release Candidate 2 Agent remains experimental and is not production-qualified.
 
 See [SUPPORT.md](SUPPORT.md) for the current support boundaries.
 
 ## Project status and security
 
-- **Release stage:** Experimental Release Candidate 1 (`v0.1.0-rc.1`)
+- **Release stage:** Experimental Release Candidate 2 (`v0.1.0-rc.2`, source candidate)
 - **Production qualification:** Not achieved
-- **Kernel compatibility evidence:** One unchanged RC.1 artifact completed the five-kernel compatibility harness: **80 checks, 78 PASS, 0 FAIL, 2 SKIP**. Both skips are the `io_uring` environment/sensor checks on Rocky Linux 9.9 because the kernel sets `io_uring_disabled=2`; a SKIP is not a PASS. See the [PRQ_05 kernel compatibility matrix](docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md) for per-kernel results and artifact identity.
+- **Kernel compatibility evidence:** One unchanged RC.1 artifact completed the five-kernel compatibility harness: **80 checks, 78 PASS, 0 FAIL, 2 SKIP**. Both skips are the `io_uring` environment/sensor checks on Rocky Linux 9.9 because the kernel sets `io_uring_disabled=2`; a SKIP is not a PASS. That evidence belongs to the previous RC.1 object; the current RC.2 object has not been run. See the [PRQ_05 kernel compatibility matrix](docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md) for per-kernel results and artifact identity.
 - **Qualification boundary:** This is release-candidate compatibility evidence, not a full armed-enforcement matrix, a soak result, complete sensor-coverage proof, or production qualification. See the [authoritative known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md).
 - **License:** GPL-2.0-only
 

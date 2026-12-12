@@ -38,3 +38,9 @@ A structural test proves source/ABI consistency, not kernel attachment. A config
 Self-protection visibility improved without adding enforcement authority. Coverage remains partial by design and by test boundary.
 
 Phase verdict: `COMPLETE_WITH_LIMITATIONS`.
+
+## `0.1.0-rc.2` (`warden_v9.1`) eBPF Hook & Map Reconciliation Addendum
+
+- **Program Count:** 54 embedded eBPF programs (51 logical hooks + 3 cross-kernel ABI compatibility variants), including `kprobe/wake_up_new_task`, `kprobe/security_inode_link`, `kprobe/security_inode_symlink`, and `lsm/inode_rmdir` (`warden_guard_inode_rmdir`).
+- **BPF Map Hardening:** Migrated `accept_pending` and `net_volume` to `BPF_MAP_TYPE_LRU_HASH` (`WARDEN_NET_VOLUME_MAX = 4096`, mirrored in `loader::NET_VOLUME_MAX`) to bound kernel memory under churn without silent denial-of-insertion.
+- **Wire Metadata ABI:** Raised `WARDEN_WIRE_MAX_PAYLOAD` to `1024` bytes (`struct warden_wire_meta` = `1088` bytes) with `wire_len` and `WARDEN_WIRE_FLAG_TRUNCATED` telemetry.

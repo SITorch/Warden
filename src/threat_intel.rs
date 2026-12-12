@@ -240,6 +240,8 @@ fn is_memfd_or_procfd_exec(exe: &str, filename: &str) -> bool {
     let check = |p: &str| {
         p.starts_with("/memfd:")
             || p.starts_with("memfd:")
+            || p.starts_with("/dev/fd/")
+            || p.starts_with("/proc/self/fd/")
             || (p.starts_with("/proc/") && p.contains("/fd/"))
     };
     check(exe) || check(filename)
@@ -308,13 +310,36 @@ fn is_staged_pipe_exec(cmd: &str) -> bool {
 }
 
 fn is_suspicious_ld_preload(cmd: &str) -> bool {
-    if !cmd.contains("ld_preload=") {
-        return false;
+    // W8-M73: Inspect LD_PRELOAD and LD_AUDIT consistently (handling optional quotes,
+    // colon-separated entries, and staging/relative paths).
+    for needle in ["ld_preload=", "ld_audit="] {
+        let mut rest = cmd;
+        while let Some(pos) = rest.find(needle) {
+            let after = &rest[pos + needle.len()..];
+            let token = after
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .trim_matches(|c| c == '"' || c == '\'' || c == ';');
+            for seg in token.split(':') {
+                let s = seg.trim_matches(|c| c == '"' || c == '\'');
+                if s.starts_with("/tmp/")
+                    || s.starts_with("/dev/shm/")
+                    || s.starts_with("/var/tmp/")
+                    || s.starts_with("/run/shm/")
+                    || s.starts_with("./")
+                    || s.starts_with("../")
+                    || s.starts_with("/memfd:")
+                    || s.starts_with("/dev/fd/")
+                    || s.starts_with("/proc/")
+                {
+                    return true;
+                }
+            }
+            rest = after;
+        }
     }
-    cmd.contains("ld_preload=/tmp/")
-        || cmd.contains("ld_preload=/dev/shm/")
-        || cmd.contains("ld_preload=/var/tmp/")
-        || cmd.contains("ld_preload=./")
+    false
 }
 
 fn is_container_escape_cmdline(cmd: &str) -> bool {
@@ -489,9 +514,22 @@ impl KillChainCorrelator {
             .to_string();
         let ts_ns = finding.source_ts_ns;
 
+        // W8-M73: For short-lived unanchored PIDs (`starttime == None`), reuse an
+        // existing recent anchored entry for the same PID if present so stages aren't
+        // split across Anchored vs UnanchoredPid buckets.
         let key = match finding.process.starttime {
             Some(st) => ActorKey::Anchored(finding.process.pid, st),
-            None => ActorKey::UnanchoredPid(finding.process.pid),
+            None => self
+                .pid_index
+                .get(&finding.process.pid)
+                .filter(|existing| {
+                    self.actors
+                        .get(existing)
+                        .and_then(|q| q.back())
+                        .is_some_and(|s| within_window(s.ts_ns, ts_ns))
+                })
+                .cloned()
+                .unwrap_or(ActorKey::UnanchoredPid(finding.process.pid)),
         };
 
         // Inherit active stages across the full multi-hop ancestor lineage
@@ -508,7 +546,11 @@ impl KillChainCorrelator {
             if anc_pid <= 1 || anc_pid == finding.process.pid {
                 continue;
             }
-            if let Some(parent_key) = self.pid_index.get(&anc_pid).cloned() {
+            let parent_key = self.pid_index.get(&anc_pid).cloned().or_else(|| {
+                let un = ActorKey::UnanchoredPid(anc_pid);
+                self.actors.contains_key(&un).then_some(un)
+            });
+            if let Some(parent_key) = parent_key {
                 // Reject recycled ancestor PIDs whose start time is strictly newer
                 // than the child process start time.
                 if let (ActorKey::Anchored(_, parent_st), ActorKey::Anchored(_, child_st)) =

@@ -92,3 +92,15 @@ The installer and operator CLI are contributor- and operator-ready for a public
 Alpha: safe defaults, preview-first writes, no invented success states, and
 honest `NOT_RUN`/`SKIP` statuses. Live deployment qualification is a separate,
 still-open activity.
+
+## 8. Addendum — 2026-12-12: candidate packages
+
+`packaging/` now wraps the qualified RC.2 portable artifact into a candidate
+`.deb`, `.rpm` and portable tarball. The packages install to `/usr/sbin`,
+`/etc/warden`, `/usr/lib/systemd/system` and `/usr/share/doc/warden`, create the
+`warden` system account, and still do **not** enable or start the service.
+Three disposable VMs (Debian 12, Ubuntu 22.04, Rocky Linux 9.9) were used for
+install/remove smoke tests, so the §6 "no installation to a clean system" row is
+now narrowed to production/staging hosts; enable/start, SIGHUP and deadman
+behaviour remain `NOT_RUN`. Package hashes and test details are in
+`RC2_CANDIDATE_PACKAGES.md`. Nothing was signed or published.

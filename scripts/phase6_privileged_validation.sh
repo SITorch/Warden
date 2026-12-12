@@ -30,7 +30,39 @@ fi
 
 NS="warden6-$$"
 CG="/sys/fs/cgroup/warden6-$$"
-mkdir -p "$WORK"
+# WRD-09 / WARDEN-V6-31: Refuse symlinked, non-root-owned, or group/world-accessible
+# pre-existing WORK directories (such as /tmp or /var/tmp) and isolate runs via mktemp -d.
+if [ -L "$WORK" ]; then
+    echo "ERROR: WORK path '$WORK' must not be a symlink" >&2
+    exit 2
+fi
+if [ -e "$WORK" ]; then
+    if [ ! -d "$WORK" ]; then
+        echo "ERROR: WORK path '$WORK' exists and is not a directory" >&2
+        exit 2
+    fi
+    if [ "$(stat -c '%u' "$WORK")" != "0" ]; then
+        echo "ERROR: WORK path '$WORK' must be owned by root (uid 0)" >&2
+        exit 2
+    fi
+    WORK_MODE="$(stat -c '%a' "$WORK")"
+    if [ $(( 8#$WORK_MODE & 8#0077 )) -ne 0 ]; then
+        echo "ERROR: WORK path '$WORK' has overly permissive mode $WORK_MODE (refusing shared/world-writable dirs like /tmp)" >&2
+        exit 2
+    fi
+else
+    # SC2174-safe: `mkdir -m` only affects the deepest component once `-p` is
+    # given. Set the umask in a subshell so every created component starts
+    # private; the explicit chmod after this block pins the final mode.
+    ( umask 077; mkdir -p "$WORK" )
+    if [ "$(stat -c '%u' "$WORK")" != "0" ]; then
+        echo "ERROR: WORK path '$WORK' must be owned by root (uid 0)" >&2
+        exit 2
+    fi
+fi
+chmod 0700 "$WORK"
+RUN_TMP="$(mktemp -d "$WORK/run.XXXXXXXX")"
+chmod 0700 "$RUN_TMP"
 AGENT_PID=""
 LISTENERS=""
 
@@ -113,9 +145,11 @@ PY
 # own pid to the cgroup first and `exec` preserves that membership into python.
 run_in_test_scope() { # script args...
     local script="$1"; shift
+    # shellcheck disable=SC2016 # intentional: $$ and $1..$@ must expand in the
+    # child `sh` after nsenter, not in this script.
     nsenter --net="/run/netns/$NS" sh -c \
-        "echo \$\$ > '$CG/cgroup.procs'; exec python3 '$script' \"\$@\"" \
-        sh "$@" 2>&1
+        'cg="$1"; script="$2"; shift 2; echo "$$" > "$cg/cgroup.procs"; exec python3 "$script" "$@"' \
+        sh "$CG" "$script" "$@" 2>&1
 }
 tcp_connect() { # address port -> prints CONNECT_OK or CONNECT_ERR:<errno>
     run_in_test_scope "$WORK/tcp_client.py" "$1" "$2" | tail -1

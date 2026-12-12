@@ -8,7 +8,7 @@
 //! * Zero false positives during startup/warmup (`MIN_WARMUP_BUCKETS = 12` for
 //!   rate Z-scores; `MIN_WARMUP_EXECS = 20` for novel-binary detection).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use serde::Serialize;
 
@@ -94,10 +94,14 @@ struct ServiceProfile {
     current_bucket_id: u64,
     current_bucket_events: u64,
     last_alerted_bucket_id: u64,
+    /// W8-M72: Count of completed active (non-idle, non-alerted) buckets so idle
+    /// gaps cannot shortcut warmup and anomalous bursts never poison the baseline.
+    active_buckets: u64,
     event_rate_stats: OnlineStats,
     total_execs: u64,
     known_exes: HashSet<String>,
     overflow_alerted_exes: HashSet<String>,
+    overflow_order: VecDeque<String>,
 }
 
 /// Bounded streaming behavioral baseline engine across service cgroups.
@@ -137,10 +141,19 @@ impl BehavioralAnomalyEngine {
             if let Some(exe) = proc.exe.as_deref() {
                 if !exe.is_empty() && !prof.known_exes.contains(exe) {
                     let warmed_up = prof.total_execs > MIN_WARMUP_EXECS;
+                    // WARDEN-V6-29: Rotate `overflow_alerted_exes` via bounded FIFO
+                    // once full (128) instead of permanently blinding novel-binary
+                    // detection after 192 distinct executables.
                     let recorded = if prof.known_exes.len() < MAX_KNOWN_EXES {
                         prof.known_exes.insert(exe.to_string());
                         true
-                    } else if prof.overflow_alerted_exes.len() < 128 {
+                    } else if !prof.overflow_alerted_exes.contains(exe) {
+                        if prof.overflow_alerted_exes.len() >= 128 {
+                            if let Some(evicted) = prof.overflow_order.pop_front() {
+                                prof.overflow_alerted_exes.remove(&evicted);
+                            }
+                        }
+                        prof.overflow_order.push_back(exe.to_string());
                         prof.overflow_alerted_exes.insert(exe.to_string())
                     } else {
                         false
@@ -181,7 +194,10 @@ impl BehavioralAnomalyEngine {
             if novel_exe_alert.is_some() {
                 return novel_exe_alert;
             }
-            if prof.event_rate_stats.count() >= MIN_WARMUP_BUCKETS
+            // W8-M72: Require MIN_WARMUP_BUCKETS genuinely active buckets (not idle-gap
+            // synthetic zeros) before firing rate-burst Z-score anomalies.
+            if prof.active_buckets >= MIN_WARMUP_BUCKETS
+                && prof.event_rate_stats.count() >= MIN_WARMUP_BUCKETS
                 && prof.last_alerted_bucket_id != bucket_id
             {
                 let obs = prof.current_bucket_events as f64;
@@ -209,9 +225,15 @@ impl BehavioralAnomalyEngine {
             return None;
         }
 
-        // Bucket rolled over: fold completed bucket and any idle 0-event gaps into Welford baseline.
-        let completed = prof.current_bucket_events as f64;
-        prof.event_rate_stats.update(completed);
+        // Bucket rolled over: W8-M72 — skip folding alerted anomalous burst buckets
+        // into the Welford baseline so attacks cannot poison future Z-scores.
+        if prof.last_alerted_bucket_id != prof.current_bucket_id {
+            let completed = prof.current_bucket_events as f64;
+            prof.event_rate_stats.update(completed);
+            if prof.current_bucket_events > 0 {
+                prof.active_buckets = prof.active_buckets.saturating_add(1);
+            }
+        }
         let skipped = bucket_id
             .saturating_sub(prof.current_bucket_id)
             .saturating_sub(1);
@@ -224,12 +246,18 @@ impl BehavioralAnomalyEngine {
     }
 
     fn evict_oldest(&mut self) {
-        if let Some(oldest) = self
+        // W8-M72: Protect established/warmed-up service profiles from ephemeral
+        // churn eviction by preferring to evict unestablished profiles first.
+        let candidate = self
             .profiles
             .iter()
+            .filter(|(_, p)| {
+                p.active_buckets < MIN_WARMUP_BUCKETS && p.total_execs < MIN_WARMUP_EXECS
+            })
             .min_by_key(|(_, p)| p.last_seen_ns)
-            .map(|(k, _)| k.clone())
-        {
+            .or_else(|| self.profiles.iter().min_by_key(|(_, p)| p.last_seen_ns))
+            .map(|(k, _)| k.clone());
+        if let Some(oldest) = candidate {
             self.profiles.remove(&oldest);
         }
     }

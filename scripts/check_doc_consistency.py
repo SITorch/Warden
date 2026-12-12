@@ -276,7 +276,9 @@ def check_binary(facts: Facts, errors: list[str]) -> None:
 
 
 def check_sbom(facts: Facts, errors: list[str]) -> None:
+    # W8-M86: Fail closed if the SBOM file is missing or omits required root entries.
     if not SBOM.is_file():
+        errors.append(f"{SBOM.relative_to(ROOT)} is missing")
         return
     try:
         doc = json.loads(SBOM.read_text(encoding="utf-8"))
@@ -287,10 +289,12 @@ def check_sbom(facts: Facts, errors: list[str]) -> None:
     expected_bin = facts.artifact_sha or facts.bin_sha
     if expected_bin:
         wanted["SPDXRef-warden"] = expected_bin
+    found: set[str] = set()
     for pkg in doc.get("packages", []):
         spdx_id = pkg.get("SPDXID")
         if spdx_id not in wanted:
             continue
+        found.add(spdx_id)
         checksums = {
             c.get("algorithm"): c.get("checksumValue")
             for c in pkg.get("checksums", [])
@@ -300,6 +304,10 @@ def check_sbom(facts: Facts, errors: list[str]) -> None:
                 f"{SBOM.relative_to(ROOT)} {spdx_id} SHA256 is {checksums.get('SHA256')}, "
                 f"expected {wanted[spdx_id]}"
             )
+    for missing_id in sorted(set(wanted) - found):
+        errors.append(
+            f"{SBOM.relative_to(ROOT)} is missing required package entry {missing_id}"
+        )
 
 
 def check_manifest(facts: Facts, errors: list[str]) -> None:

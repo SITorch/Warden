@@ -282,9 +282,6 @@ ignore_source_prefixes = [
     "/proc/self/fd",
     "/run/systemd/namespace-",
     "/run/systemd/unit-root",
-    "/run/user",
-    "/tmp/newroot",
-    "/tmp/.private",
 ]
 allow_pseudo_device_binds = [
     "/dev/null",

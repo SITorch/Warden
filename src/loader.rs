@@ -329,9 +329,11 @@ pub struct Loaded {
     /// guard policy would be a lie, so we drop the handle and `sync_guarded_inodes`
     /// becomes a no-op that says so.
     guarded_inodes: Option<HashMap<MapData, InodeKey, GuardPolicy>>,
-    /// Whether the seven BPF-LSM enforcing programs actually attached. False on a
-    /// kernel without the "bpf" LSM in its active list; the sensor half still runs.
-    /// Derived from `lsm_hooks.complete()`; never set independently.
+    /// Whether the seven required BPF-LSM enforcing programs actually attached.
+    /// The optional `inode_rmdir` hook is attached separately and does not gate
+    /// this flag. False on a kernel without the "bpf" LSM in its active list; the
+    /// sensor half still runs. Derived from `lsm_hooks.complete()`; never set
+    /// independently.
     pub lsm_attached: bool,
     /// Per-hook lifecycle states. Required when explaining partial attachment
     /// or when deciding whether Guarded-Inode enforcement can be claimed.
@@ -379,6 +381,7 @@ pub struct Loaded {
     /// agent. Never used to claim current attachment — `reconcile_bpf()` reads
     /// the kernel again on demand and reports any difference.
     expected_bpf: BpfSnapshot,
+    on_exit_attached: bool,
     _ebpf: Ebpf,
 }
 
@@ -408,7 +411,7 @@ const CFG_CRED_ATTEMPT_EMIT: u32 = 15;
 /// `tests/net_volume_abi.rs`. Quoted by the coverage line, because "at most N
 /// cgroups, and here is how many were refused" is the difference between a
 /// partial view and a smaller truth.
-pub const NET_VOLUME_MAX: usize = 512;
+pub const NET_VOLUME_MAX: usize = 4096;
 
 /// The eight health slots of `net_volume_stats`, matching
 /// `enum warden_net_volume_stat` in `bpf/warden.h`. Slots 2..8 are lifetime
@@ -422,10 +425,12 @@ const NET_VOLUME_STAT_UDP_IN: u32 = 5;
 const NET_VOLUME_STAT_UDP6_OUT: u32 = 6;
 const NET_VOLUME_STAT_UDP6_IN: u32 = 7;
 
-/// The seven BPF-LSM enforcing programs, in `bpf/warden.bpf.c`, paired with the
-/// LSM hook each attaches to. `Lsm::load` takes the bare hook name (no `bpf_lsm_`
-/// prefix) and resolves it through BTF. Kept as a table so the attach loop reads
-/// as data.
+/// The seven required BPF-LSM enforcing programs, in `bpf/warden.bpf.c`, paired
+/// with the LSM hook each attaches to. The shipped object also carries the
+/// optional `warden_guard_inode_rmdir` hook (see `OPTIONAL_LSM_PROGRAMS`), for
+/// eight `lsm/*` programs in total. `Lsm::load` takes the bare hook name (no
+/// `bpf_lsm_` prefix) and resolves it through BTF. Kept as a table so the attach
+/// loop reads as data.
 pub const LSM_PROGRAMS: &[(&str, &str)] = &[
     ("warden_guard_file_open", "file_open"),
     ("warden_guard_mmap_file", "mmap_file"),
@@ -436,8 +441,11 @@ pub const LSM_PROGRAMS: &[(&str, &str)] = &[
     ("warden_guard_file_mprotect", "file_mprotect"),
 ];
 
-/// Per-hook lifecycle state. An earlier implementation attached these six
-/// programs in sequence and flipped one boolean only after all six succeeded;
+/// W8-L01: Optional additive LSM hooks attached whenever present in the BPF object.
+pub const OPTIONAL_LSM_PROGRAMS: &[(&str, &str)] = &[("warden_guard_inode_rmdir", "inode_rmdir")];
+
+/// Per-hook lifecycle state. An earlier implementation attached these seven
+/// programs in sequence and flipped one boolean only after all of them succeeded;
 /// a late failure left the early links live while the agent reported
 /// "enforcement unavailable". That is a false statement about kernel state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -524,7 +532,7 @@ impl NetworkHookCoverage {
     }
 }
 
-/// Exact per-hook truth for the six enforcing LSM programs. `complete()` is the
+/// Exact per-hook truth for the seven enforcing LSM programs. `complete()` is the
 /// only predicate allowed to produce "guarded-inode capability available".
 #[derive(Debug, Clone)]
 pub struct LsmCoverage {
@@ -1147,7 +1155,13 @@ fn warden_scoped(raw: &BpfSnapshot) -> BpfSnapshot {
             .filter(|p| {
                 p.name
                     .as_deref()
-                    .is_some_and(|name| name.starts_with("warden_"))
+                    // WRD-21: Kernel truncates BPF prog names to 15 bytes (BPF_OBJ_NAME_LEN - 1),
+                    // so `handle_io_uring_create` is reported by the kernel as `handle_io_uring`.
+                    .is_some_and(|name| {
+                        name.starts_with("warden_")
+                            || name == "handle_io_uring_create"
+                            || name == "handle_io_uring"
+                    })
             })
             .cloned()
             .collect(),
@@ -1637,7 +1651,7 @@ pub fn reconcile_bpf(expected: &BpfSnapshot, raw_observed: &BpfSnapshot) -> Reco
             let expected_name = expected_map
                 .name
                 .clone()
-                .expect("identity_captured requires a name for every map");
+                .expect("identity_captured requires a name for every map"); // ALLOW-EXPECT: validated by identity_captured()
             match observed_maps_by_id.get(&expected_map.id) {
                 Some(found) if found.len() == 1 => {
                     let actual = found[0];
@@ -1811,22 +1825,25 @@ impl Loaded {
 
         // 1b. real-time process lifecycle (fork & exit) + in-memory RWX guards (best-effort).
         if let Some(raw_p) = ebpf.program_mut("warden_on_fork") {
-            if let Ok(prog) = <&mut TracePoint>::try_from(raw_p) {
-                if let Err(e) = prog
-                    .load()
-                    .and_then(|_| prog.attach("sched", "sched_process_fork"))
-                {
-                    log::warn!("optional hook tp/sched/sched_process_fork unavailable: {e}");
+            if let Ok(prog) = <&mut KProbe>::try_from(raw_p) {
+                if let Err(e) = prog.load().and_then(|_| prog.attach("wake_up_new_task", 0)) {
+                    log::warn!("optional hook kprobe/wake_up_new_task unavailable: {e}");
                 }
             }
         }
+        let mut on_exit_attached = false;
         if let Some(raw_p) = ebpf.program_mut("warden_on_exit") {
             if let Ok(prog) = <&mut TracePoint>::try_from(raw_p) {
-                if let Err(e) = prog
+                match prog
                     .load()
                     .and_then(|_| prog.attach("sched", "sched_process_exit"))
                 {
-                    log::warn!("optional hook tp/sched/sched_process_exit unavailable: {e}");
+                    Ok(_) => on_exit_attached = true,
+                    Err(e) => {
+                        log::warn!(
+                            "optional hook tp/sched/sched_process_exit unavailable ({e});                              userspace periodic stash reaper enabled (WRD-22)"
+                        );
+                    }
                 }
             }
         }
@@ -2150,6 +2167,19 @@ impl Loaded {
             prog.load()?;
             prog.attach("security_inode_create", 0)?;
         }
+        // W8-M05: Hardlink (O_TMPFILE materialization) & symlink persistence hooks.
+        for (prog_name, sym) in [
+            ("warden_on_inode_link", "security_inode_link"),
+            ("warden_on_inode_symlink", "security_inode_symlink"),
+        ] {
+            if let Some(raw_p) = ebpf.program_mut(prog_name) {
+                if let Ok(prog) = <&mut KProbe>::try_from(raw_p) {
+                    if let Err(e) = prog.load().and_then(|_| prog.attach(sym, 0)) {
+                        log::warn!("optional persistence hook kprobe/{sym} unavailable: {e}");
+                    }
+                }
+            }
+        }
 
         // 9. bind-shell / backdoor tripwire — kprobe on security_socket_listen. A
         // socket entering LISTEN is the inbound dual of egress: the box is now
@@ -2256,6 +2286,24 @@ impl Loaded {
                         }
                     }
                 }
+                if failure.is_none() {
+                    // W8-L01: Attach additive LSM hooks (e.g., lsm/inode_rmdir) whenever
+                    // compiled into the embedded BPF object.
+                    for (prog_name, hook) in OPTIONAL_LSM_PROGRAMS {
+                        if ebpf.program(prog_name).is_some() {
+                            match Self::attach_one_lsm(&mut ebpf, prog_name, hook, btf) {
+                                Ok(_link) => {
+                                    log::info!(
+                                        "enforce: attached optional {prog_name} on lsm/{hook}"
+                                    );
+                                }
+                                Err(e) => {
+                                    log::warn!("enforce: optional {prog_name} on lsm/{hook} unavailable ({e})");
+                                }
+                            }
+                        }
+                    }
+                }
                 if let Some(reason) = failure {
                     // All seven hooks are mandatory for enforcement. Roll back
                     // every link that did attach: leaving them live while
@@ -2337,10 +2385,14 @@ impl Loaded {
                     }
                 }
 
+                // H-06: Keep enforcing egress cgroups strictly separated from
+                // observation-only wire_tap cgroups (`wire_extra`) so attaching
+                // wire_tap never silently extends egress enforcement to extra cgroups.
+                let egress_targets: Vec<&File> = cgroups.iter().collect();
                 let all_targets: Vec<&File> = cgroups.iter().chain(wire_extra.iter()).collect();
                 let mut hooks = EgressHooks::default();
                 for hook in EgressHook::ALL {
-                    match Self::attach_one_cgroup_refs(&mut ebpf, hook, &all_targets) {
+                    match Self::attach_one_cgroup_refs(&mut ebpf, hook, &egress_targets) {
                         Ok(()) => hooks.mark(hook),
                         Err(e) => log::warn!(
                             "egress: {} could not attach to {} cgroup(s) ({e}); this \
@@ -2348,11 +2400,11 @@ impl Loaded {
                              partial attach is reported as DEGRADED by the policy claim, \
                              never as full coverage.",
                             hook.program_name(),
-                            all_targets.len()
+                            egress_targets.len()
                         ),
                     }
                 }
-                let pkt_attached = match Self::attach_pkt_egress_refs(&mut ebpf, &all_targets) {
+                let pkt_attached = match Self::attach_pkt_egress_refs(&mut ebpf, &egress_targets) {
                     Ok(()) => true,
                     Err(e) => {
                         log::warn!(
@@ -2376,13 +2428,19 @@ impl Loaded {
                 } else {
                     false
                 };
+                if wire_opt.is_some() && !wire_extra.is_empty() {
+                    log::warn!(
+                        "wire_tap: {} extra tap_cgroup(s) receive ingress DNS tap only (H-06                          prevents attaching warden_egress_pkt to non-egress cgroups); reporting                          wire_tap_attached=false for partial coverage",
+                        wire_extra.len()
+                    );
+                }
                 (
                     hooks,
                     pkt_attached,
                     cgroups.len(),
                     true,
                     arm,
-                    wire_opt.is_some() && pkt_attached && wire_in_ok,
+                    wire_opt.is_some() && pkt_attached && wire_in_ok && wire_extra.is_empty(),
                 )
             }
             (None, Some(wt_list)) => {
@@ -2622,6 +2680,7 @@ impl Loaded {
                 map_identity,
                 Some(ring_capacity_bytes.unwrap_or(ring_bytes)),
             ),
+            on_exit_attached,
             _ebpf: ebpf,
         })
     }
@@ -2631,11 +2690,69 @@ impl Loaded {
     /// link→program identity and object-manifest map shapes are separate
     /// dimensions. A partial walk is `INCOMPLETE`, an unreadable walk is
     /// `UNAVAILABLE`, and either must never be read as "inventory clean".
+    /// WRD-22: Whether `warden_on_exit` attached cleanly to reap per-thread stash maps.
+    pub fn on_exit_attached(&self) -> bool {
+        self.on_exit_attached
+    }
+
+    /// WRD-22: Userspace fallback reaper for `connect_pending`, `accept_pending`, and
+    /// `cred_pending` when `warden_on_exit` is unavailable. Removes entries whose thread-group
+    /// leader (`/proc/<tgid>`) no longer exists so the 4096-entry stash maps cannot fill up.
+    /// DEFECT-02: Drain one per-thread BPF stash map using its exact kernel Pod value size.
+    fn drain_one_stash_map<V: aya::Pod>(ebpf: &mut Ebpf, map_name: &str) -> usize {
+        let Some(raw) = ebpf.map_mut(map_name) else {
+            return 0;
+        };
+        let mut map = match aya::maps::HashMap::<_, u64, V>::try_from(raw) {
+            Ok(m) => m,
+            Err(e) => {
+                log::warn!("wrd-22: could not open stash map {map_name} for reaping: {e}");
+                return 0;
+            }
+        };
+        let stale: Vec<u64> = map
+            .keys()
+            .filter_map(|k| k.ok())
+            .filter(|&pid_tgid| {
+                // W8-L02: Check `/proc/<tgid>/task/<tid>` using both halves of `pid_tgid`
+                // so exited non-leader threads are reaped even while the leader TGID lives.
+                let tgid = (pid_tgid >> 32) as u32;
+                let tid = (pid_tgid & 0xffff_ffff) as u32;
+                tgid == 0
+                    || tid == 0
+                    || !std::path::Path::new(&format!("/proc/{tgid}/task/{tid}")).exists()
+            })
+            .collect();
+        let mut reaped = 0usize;
+        for k in stale {
+            if map.remove(&k).is_ok() {
+                reaped += 1;
+            }
+        }
+        reaped
+    }
+
+    pub fn drain_stale_stash_maps(&mut self) -> usize {
+        if self.on_exit_attached {
+            return 0;
+        }
+        // DEFECT-02: Exact kernel value sizes:
+        // connect_pending = sizeof(struct warden_connect_stash) = 28 bytes
+        // accept_pending  = sizeof(struct warden_accept_stash)  = 8 bytes
+        // cred_pending    = sizeof(struct warden_cred_attempt)  = 64 bytes
+        let mut reaped = 0usize;
+        reaped += Self::drain_one_stash_map::<[u8; 28]>(&mut self._ebpf, "connect_pending");
+        reaped += Self::drain_one_stash_map::<[u8; 8]>(&mut self._ebpf, "accept_pending");
+        reaped += Self::drain_one_stash_map::<[u8; 64]>(&mut self._ebpf, "cred_pending");
+        reaped
+    }
+
     pub fn reconcile_bpf(&self) -> ReconciliationReport {
         reconcile_bpf(&self.expected_bpf, &KernelBpfInspection.snapshot())
     }
 
     /// Load once and attach a cgroup socket-address program across all validated cgroups.
+    /// WRD-19: Rolls back all already-attached links if any later cgroup attach fails.
     fn attach_one_cgroup_refs(
         ebpf: &mut Ebpf,
         hook: EgressHook,
@@ -2646,13 +2763,23 @@ impl Loaded {
             .ok_or_else(|| anyhow::anyhow!("program {} missing from object", hook.program_name()))?
             .try_into()?;
         prog.load()?;
+        let mut attached = Vec::with_capacity(cgroups.len());
         for cg in cgroups {
-            prog.attach(cg.as_fd(), CgroupAttachMode::Single)?;
+            match prog.attach(cg.as_fd(), CgroupAttachMode::AllowMultiple) {
+                Ok(link_id) => attached.push(link_id),
+                Err(e) => {
+                    for id in attached {
+                        let _ = prog.detach(id);
+                    }
+                    return Err(e.into());
+                }
+            }
         }
         Ok(())
     }
 
     /// Load once and attach `cgroup_skb/egress` across all validated cgroups.
+    /// WRD-19: Rolls back all already-attached links if any later cgroup attach fails.
     fn attach_pkt_egress_refs(ebpf: &mut Ebpf, cgroups: &[&File]) -> anyhow::Result<()> {
         let prog: &mut CgroupSkb = ebpf
             .program_mut(EGRESS_PKT_PROGRAM_NAME)
@@ -2661,29 +2788,48 @@ impl Loaded {
             })?
             .try_into()?;
         prog.load()?;
+        let mut attached = Vec::with_capacity(cgroups.len());
         for cg in cgroups {
-            prog.attach(
+            match prog.attach(
                 cg.as_fd(),
                 CgroupSkbAttachType::Egress,
-                CgroupAttachMode::Single,
-            )?;
+                CgroupAttachMode::AllowMultiple,
+            ) {
+                Ok(link_id) => attached.push(link_id),
+                Err(e) => {
+                    for id in attached {
+                        let _ = prog.detach(id);
+                    }
+                    return Err(e.into());
+                }
+            }
         }
         Ok(())
     }
 
     /// Load once and attach `cgroup_skb/ingress` (`warden_wire_ingress`) for DNS responses.
+    /// WRD-19: Rolls back all already-attached links if any later cgroup attach fails.
     fn attach_wire_ingress_refs(ebpf: &mut Ebpf, cgroups: &[&File]) -> anyhow::Result<()> {
         let prog: &mut CgroupSkb = ebpf
             .program_mut("warden_wire_ingress")
             .ok_or_else(|| anyhow::anyhow!("program warden_wire_ingress missing from object"))?
             .try_into()?;
         prog.load()?;
+        let mut attached = Vec::with_capacity(cgroups.len());
         for cg in cgroups {
-            prog.attach(
+            match prog.attach(
                 cg.as_fd(),
                 CgroupSkbAttachType::Ingress,
-                CgroupAttachMode::Single,
-            )?;
+                CgroupAttachMode::AllowMultiple,
+            ) {
+                Ok(link_id) => attached.push(link_id),
+                Err(e) => {
+                    for id in attached {
+                        let _ = prog.detach(id);
+                    }
+                    return Err(e.into());
+                }
+            }
         }
         Ok(())
     }
@@ -2770,6 +2916,18 @@ impl Loaded {
     /// is the second independent switch — attaching the hooks without this is
     /// an audit position, not enforcement.
     pub fn set_egress_arm(&mut self, on: bool) -> anyhow::Result<()> {
+        // W8-H11: Fail closed if arming egress when zero cgroup egress hooks are
+        // attached (e.g. CAP_NET_ADMIN missing), matching set_enforce_arm().
+        let any_hook = self.egress_runtime.hooks.connect4
+            || self.egress_runtime.hooks.connect6
+            || self.egress_runtime.hooks.sendmsg4
+            || self.egress_runtime.hooks.sendmsg6
+            || self.egress_runtime.pkt_attached;
+        if on && !any_hook {
+            anyhow::bail!(
+                "egress: arm=true requested but zero cgroup egress hooks are attached                  (check CAP_NET_ADMIN and cgroup v2 path); refusing to write the arm slot                  because nothing would deny."
+            );
+        }
         self.runtime_cfg
             .set(CFG_EGRESS_ARM, if on { 1u32 } else { 0u32 }, 0)?;
         self.egress_runtime.armed = on;
@@ -2920,7 +3078,20 @@ impl Loaded {
     }
 
     /// Push global XDP configuration (rotating SYN-cookie secrets + per-IP RL).
-    pub fn push_xdp_policy_cfg(&mut self, cfg: XdpPolicyCfg) -> anyhow::Result<()> {
+    /// WRD-15: Scale per-CPU token-bucket `rate_pps` and `burst_pkts` by online
+    /// CPU count (with a safe floor of 1 when non-zero) so multi-queue RSS hosts
+    /// cannot amplify the configured rate limit by N CPUs.
+    pub fn push_xdp_policy_cfg(&mut self, mut cfg: XdpPolicyCfg) -> anyhow::Result<()> {
+        let cpus = std::thread::available_parallelism()
+            .map(|n| n.get() as u32)
+            .unwrap_or(1)
+            .max(1);
+        if cfg.rate_pps > 0 {
+            cfg.rate_pps = (cfg.rate_pps / cpus).max(1);
+        }
+        if cfg.burst_pkts > 0 {
+            cfg.burst_pkts = (cfg.burst_pkts / cpus).max(1);
+        }
         self.xdp_policy_cfg.set(0, cfg, 0)?;
         Ok(())
     }
@@ -3058,6 +3229,19 @@ impl Loaded {
         } else {
             None
         }
+    }
+
+    /// W8-M11: Ungated LPM map handles for cleanup on `EnabledToDisabled`,
+    /// `CgroupPathChanged`, `Armed -> Shadow`, and `EmergencyDisarm` so dynamic
+    /// TTL entries can never be orphaned when `egress_runtime.enabled` turns false.
+    pub fn lpm_maps_ungated(&mut self) -> (&mut dyn EgressLpmV4Map, &mut dyn EgressLpmV6Map) {
+        (&mut self.egress_lpm_v4, &mut self.egress_lpm_v6)
+    }
+
+    /// W8-M12: True only when at least one XDP program is actually attached to a
+    /// network interface (prevents acking ShunDelta into unattached maps after SIGHUP).
+    pub fn xdp_effective(&self) -> bool {
+        !self.xdp_attached.is_empty()
     }
 
     /// Install LPM CIDR egress rules transactionally (preserving runtime `expires_ns > 0`).
@@ -3441,11 +3625,16 @@ impl Loaded {
             );
         }
 
-        // Insert/overwrite every wanted entry, bounded by the 4096-slot kernel map
-        // capacity so a large config never crashes the daemon with E2BIG.
+        // W8-L04: Insert enforcing guarded_files (`deny_intents != 0`) BEFORE
+        // observe-only sensitive_files (`deny_intents == 0`) so observe-only
+        // entries can never displace armed enforcement at the 4096-slot ceiling.
         const GUARDED_INODES_MAX: usize = 4096;
         let mut capacity_overflow = 0usize;
-        for ((dev, ino), policy) in want {
+        let prioritized = want
+            .iter()
+            .filter(|(_, p)| p.deny_intents != 0)
+            .chain(want.iter().filter(|(_, p)| p.deny_intents == 0));
+        for ((dev, ino), policy) in prioritized {
             let key = InodeKey {
                 dev: *dev,
                 ino: *ino,
@@ -3474,6 +3663,7 @@ impl Loaded {
     /// newly protected, drop pids that no longer are. Returns how many were
     /// newly inserted this call. The kernel map is the live source of truth the
     /// signal/ptrace probes consult, so this is what actually arms protection.
+    #[allow(dead_code)]
     pub fn sync_protected(&mut self, want: &BTreeSet<u32>) -> anyhow::Result<usize> {
         // Current keys in the kernel map.
         let have: BTreeSet<u32> = self.protected_pids.keys().filter_map(|k| k.ok()).collect();
@@ -3484,9 +3674,9 @@ impl Loaded {
             let _ = self.protected_pids.remove(pid);
         }
 
-        // Add new, bounded cleanly by the 1024-slot kernel map so a fork storm
+        // Add new, bounded cleanly by the 4096-slot kernel map so a fork storm
         // inside a protected cgroup degrades loudly instead of crashing the agent.
-        const PROTECTED_PIDS_MAX: usize = 1024;
+        const PROTECTED_PIDS_MAX: usize = 4096;
         let mut added = 0usize;
         let mut overflow = 0usize;
         for pid in want.difference(&have) {
@@ -3503,6 +3693,40 @@ impl Loaded {
             log::error!(
                 "protect: protected_pids map (capacity {PROTECTED_PIDS_MAX}) dropped {overflow} \
                  PID(s) under cgroup fork pressure; protection is INCOMPLETE"
+            );
+        }
+        Ok(added)
+    }
+
+    /// W8-M07: Priority-ordered reconciliation for `protected_pids` (capacity 4096).
+    /// Removes stale entries first, then inserts in caller-supplied tier order
+    /// (`protect_self` -> anchored targets -> capped tripwires) so spoofable
+    /// lower-PID tripwires can never starve critical protected services.
+    pub fn sync_protected_prioritized(&mut self, ordered: &[u32]) -> anyhow::Result<usize> {
+        const PROTECTED_PIDS_MAX: usize = 4096;
+        let want: BTreeSet<u32> = ordered.iter().copied().collect();
+        let have: BTreeSet<u32> = self.protected_pids.keys().filter_map(|k| k.ok()).collect();
+        for pid in have.difference(&want) {
+            let _ = self.protected_pids.remove(pid);
+        }
+        let mut added = 0usize;
+        let mut overflow = 0usize;
+        for &pid in ordered {
+            if have.contains(&pid) {
+                continue;
+            }
+            if let Err(e) = self.protected_pids.insert(pid, 1u8, 0) {
+                if ordered.len() > PROTECTED_PIDS_MAX || format!("{e}").contains("E2BIG") {
+                    overflow += 1;
+                    continue;
+                }
+                return Err(e.into());
+            }
+            added += 1;
+        }
+        if overflow > 0 {
+            log::error!(
+                "protect: protected_pids map (capacity {PROTECTED_PIDS_MAX}) dropped {overflow}                  lower-priority PID(s); protect_self and anchored targets were admitted first"
             );
         }
         Ok(added)

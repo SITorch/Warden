@@ -85,8 +85,17 @@ impl AlertBudgetController {
     /// Synthetic/unit-test events with `ts_ns == 0` bypass rate throttling so
     /// deterministic tests without monotonic clocks are never affected.
     pub fn admit(&mut self, finding: &Finding) -> BudgetDecision {
+        // W8-H12: Never suppress armed enforcement (`wants_kill`) or daemon
+        // self-protection (`SelfTamper` / `SelfDegraded`) via per-key or global
+        // alert budgets, regardless of caller gating.
         let now_ns = finding.source_ts_ns;
-        if now_ns == 0 {
+        if now_ns == 0
+            || finding.wants_kill
+            || matches!(
+                finding.event_type,
+                FindingType::SelfTamper | FindingType::SelfDegraded
+            )
+        {
             return BudgetDecision::Emit {
                 suppressed_prior: 0,
             };
@@ -112,11 +121,14 @@ impl AlertBudgetController {
             .get("reason")
             .and_then(|v| v.as_str())
             .unwrap_or("unknown");
+        // W8-H12: Separate enforcement-armed findings from unarmed analytic
+        // buckets so unarmed floods can never share a key with armed findings.
         let bucket_key = format!(
-            "{}|{}|{}",
+            "{}|{}|{}|{}",
             finding.event_type.as_str(),
             reason,
-            finding.process.pid
+            finding.process.pid,
+            finding.wants_kill as u8
         );
 
         if !self.keys.contains_key(&bucket_key) && self.keys.len() >= MAX_BUDGET_KEYS {
@@ -134,11 +146,15 @@ impl AlertBudgetController {
         }
 
         let is_kill_chain = finding.detail.get("kill_chain").is_some();
-        let is_first_critical =
-            finding.severity == Severity::Critical && kw.timestamps_ns.is_empty();
+        let is_critical = finding.severity == Severity::Critical;
+        let is_first_critical = is_critical && kw.timestamps_ns.is_empty();
 
         let over_per_key = kw.timestamps_ns.len() >= self.per_key_limit;
-        let over_global = if is_high_priority {
+        // WRD-26: Never let a High flood starve Critical alerts via the shared
+        // 300/min global window (per-key dedup still bounds identical Critical spam).
+        let over_global = if is_critical {
+            false
+        } else if is_high_priority {
             self.high_crit_global_ts.len() >= self.global_limit
         } else {
             self.low_med_global_ts.len() >= self.global_limit
@@ -153,9 +169,11 @@ impl AlertBudgetController {
         let suppressed_prior = kw.suppressed;
         kw.suppressed = 0;
         kw.timestamps_ns.push_back(now_ns);
-        if is_high_priority {
+        // WARDEN-V6-21: Never charge `Severity::Critical` against `high_crit_global_ts`
+        // so a Critical burst cannot starve unrelated standalone `Severity::High` alerts.
+        if finding.severity == Severity::High {
             self.high_crit_global_ts.push_back(now_ns);
-        } else {
+        } else if !is_critical {
             self.low_med_global_ts.push_back(now_ns);
         }
 
@@ -200,6 +218,74 @@ pub struct ExceptionRule {
     pub expires_epoch_secs: Option<u64>,
 }
 
+impl ExceptionRule {
+    /// W8-M74: Validate that this exception rule has a non-empty ID, at least one
+    /// non-empty predicate, and no overly broad root-wildcard (`"/"`) or empty-string
+    /// (`""`) predicates that would silently suppress findings host-wide.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.id.trim().is_empty() {
+            return Err("exception rule id must not be empty".to_string());
+        }
+        if let Some(ref pfx) = self.exe_prefix {
+            let trimmed = pfx.trim();
+            if trimmed.is_empty() {
+                return Err(format!(
+                    "exception rule {:?}: exe_prefix must not be empty",
+                    self.id
+                ));
+            }
+            if !trimmed.starts_with('/') {
+                return Err(format!(
+                    "exception rule {:?}: exe_prefix {:?} must be an absolute path",
+                    self.id, trimmed
+                ));
+            }
+            if trimmed.trim_end_matches('/').is_empty() {
+                return Err(format!(
+                    "exception rule {:?}: exe_prefix {:?} is a root wildcard and would suppress findings host-wide",
+                    self.id, trimmed
+                ));
+            }
+        }
+        if let Some(ref cg) = self.cgroup_contains {
+            let trimmed = cg.trim();
+            if trimmed.is_empty() || trimmed == "/" {
+                return Err(format!(
+                    "exception rule {:?}: cgroup_contains {:?} must not be empty or root wildcard",
+                    self.id, trimmed
+                ));
+            }
+        }
+        if let Some(ref c) = self.comm {
+            if c.trim().is_empty() {
+                return Err(format!(
+                    "exception rule {:?}: comm must not be empty",
+                    self.id
+                ));
+            }
+        }
+        if let Some(ref r) = self.reason {
+            if r.trim().is_empty() {
+                return Err(format!(
+                    "exception rule {:?}: reason must not be empty",
+                    self.id
+                ));
+            }
+        }
+        if self.exe_prefix.is_none()
+            && self.cgroup_contains.is_none()
+            && self.comm.is_none()
+            && self.reason.is_none()
+        {
+            return Err(format!(
+                "exception rule {:?}: must specify at least one predicate (exe_prefix, cgroup_contains, comm, or reason)",
+                self.id
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// Evaluates time-bounded enterprise suppression rules with full audit counters.
 #[derive(Debug, Default)]
 pub struct ExceptionEngine {
@@ -239,6 +325,16 @@ impl ExceptionEngine {
     /// suppresses `finding` at `now_epoch_secs`.
     #[allow(dead_code)]
     pub fn match_exception(&mut self, finding: &Finding, now_epoch_secs: u64) -> Option<String> {
+        // W8-H13: Workload exception rules must never suppress armed enforcement
+        // (`wants_kill`) or daemon self-protection (`SelfTamper` / `SelfDegraded`).
+        if finding.wants_kill
+            || matches!(
+                finding.event_type,
+                FindingType::SelfTamper | FindingType::SelfDegraded
+            )
+        {
+            return None;
+        }
         let reason = finding
             .detail
             .get("reason")
@@ -248,13 +344,20 @@ impl ExceptionEngine {
         let cg = finding.process.cgroup.as_deref().unwrap_or("");
 
         for rule in &self.rules {
+            // WRD-26 / W8-M74: Reject vacuous, empty-string, or root-wildcard
+            // exception rules fail-closed so no rule can suppress findings host-wide.
+            if rule.validate().is_err() {
+                continue;
+            }
             if let Some(exp) = rule.expires_epoch_secs {
                 if now_epoch_secs >= exp {
                     continue; // Expired temporary exception — fail closed!
                 }
             }
             if let Some(ref pfx) = rule.exe_prefix {
-                if !exe.starts_with(pfx.as_str()) {
+                // WRD-26: Enforce path-component boundary (`/usr/bin/app` must not
+                // match `/usr/bin/app_evil`).
+                if !crate::detect::has_path_prefix(exe, pfx.as_str()) {
                     continue;
                 }
             }

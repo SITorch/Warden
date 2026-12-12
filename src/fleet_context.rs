@@ -23,6 +23,9 @@ pub struct ContainerContext {
     pub k8s_pod_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub k8s_container_name: Option<String>,
+    /// W8-L20: Provenance of K8s workload fields (`"cgroup"` vs `"proc_environ_untrusted"`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub k8s_metadata_source: Option<&'static str>,
 }
 
 /// Parse container runtime, short container ID, and Kubernetes pod UID from a
@@ -36,6 +39,7 @@ pub fn parse_container_context(cgroup: &str) -> Option<ContainerContext> {
 
     let k8s_pod_uid = extract_k8s_pod_uid(cgroup);
     let k8s_qos_class = extract_k8s_qos_class(cgroup);
+    let k8s_metadata_source = k8s_pod_uid.as_ref().map(|_| "cgroup");
 
     // Inspect path segments from leaf upward to find runtime + 64-hex container ID.
     for seg in cgroup.rsplit('/') {
@@ -53,6 +57,7 @@ pub fn parse_container_context(cgroup: &str) -> Option<ContainerContext> {
                     k8s_namespace: None,
                     k8s_pod_name: None,
                     k8s_container_name: None,
+                    k8s_metadata_source,
                 });
             }
         }
@@ -66,6 +71,7 @@ pub fn parse_container_context(cgroup: &str) -> Option<ContainerContext> {
                     k8s_namespace: None,
                     k8s_pod_name: None,
                     k8s_container_name: None,
+                    k8s_metadata_source,
                 });
             }
         }
@@ -79,6 +85,7 @@ pub fn parse_container_context(cgroup: &str) -> Option<ContainerContext> {
                     k8s_namespace: None,
                     k8s_pod_name: None,
                     k8s_container_name: None,
+                    k8s_metadata_source,
                 });
             }
         }
@@ -92,6 +99,7 @@ pub fn parse_container_context(cgroup: &str) -> Option<ContainerContext> {
                     k8s_namespace: None,
                     k8s_pod_name: None,
                     k8s_container_name: None,
+                    k8s_metadata_source,
                 });
             }
         }
@@ -112,6 +120,7 @@ pub fn parse_container_context(cgroup: &str) -> Option<ContainerContext> {
                 k8s_namespace: None,
                 k8s_pod_name: None,
                 k8s_container_name: None,
+                k8s_metadata_source,
             });
         }
     }
@@ -175,6 +184,7 @@ fn sanitize_k8s_label(raw: &str, max_len: usize) -> Option<String> {
 }
 
 pub fn enrich_k8s_workload_from_env_bytes(ctx: &mut ContainerContext, raw_environ: &[u8]) {
+    let mut env_populated = false;
     for entry in raw_environ.split(|&b| b == 0) {
         if entry.is_empty() {
             continue;
@@ -187,7 +197,10 @@ pub fn enrich_k8s_workload_from_env_bytes(ctx: &mut ContainerContext, raw_enviro
             .or_else(|| s.strip_prefix("KUBERNETES_NAMESPACE="))
         {
             if ctx.k8s_namespace.is_none() {
-                ctx.k8s_namespace = sanitize_k8s_label(v, 63);
+                if let Some(clean) = sanitize_k8s_label(v, 63) {
+                    ctx.k8s_namespace = Some(clean);
+                    env_populated = true;
+                }
             }
         } else if let Some(v) = s
             .strip_prefix("POD_NAME=")
@@ -195,16 +208,28 @@ pub fn enrich_k8s_workload_from_env_bytes(ctx: &mut ContainerContext, raw_enviro
         {
             if let Some(clean) = sanitize_k8s_label(v, 128) {
                 ctx.k8s_pod_name = Some(clean);
+                env_populated = true;
             }
         } else if let Some(v) = s.strip_prefix("CONTAINER_NAME=") {
             if ctx.k8s_container_name.is_none() {
-                ctx.k8s_container_name = sanitize_k8s_label(v, 64);
+                if let Some(clean) = sanitize_k8s_label(v, 64) {
+                    ctx.k8s_container_name = Some(clean);
+                    env_populated = true;
+                }
             }
         } else if let Some(v) = s.strip_prefix("HOSTNAME=") {
             if ctx.k8s_pod_uid.is_some() && ctx.k8s_pod_name.is_none() {
-                ctx.k8s_pod_name = sanitize_k8s_label(v, 128);
+                if let Some(clean) = sanitize_k8s_label(v, 128) {
+                    ctx.k8s_pod_name = Some(clean);
+                    env_populated = true;
+                }
             }
         }
+    }
+    if env_populated {
+        // W8-L20: Mark `/proc/<pid>/environ`-derived K8s metadata as untrusted
+        // so downstream SIEM/policy consumers distinguish it from kernel cgroup metadata.
+        ctx.k8s_metadata_source = Some("proc_environ_untrusted");
     }
 }
 

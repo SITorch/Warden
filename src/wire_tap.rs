@@ -7,12 +7,17 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use serde::Serialize;
 
-use crate::egress::{compile_cidr_key, CompiledLpmKey, EgressLpmV4Map, EgressLpmV6Map, LpmRule};
+use crate::egress::{
+    compile_cidr_key, lpm_v4_key_covers, lpm_v6_key_covers, CompiledLpmKey, EgressLpmV4Map,
+    EgressLpmV6Map, LpmRule,
+};
 
 /// Fixed binary record size emitted by `bpf/warden.bpf.c` (`struct warden_wire_meta`).
-pub const WIRE_META_RECORD_BYTES: usize = 448;
-/// Maximum payload bytes copied from the kernel per wire metadata record.
-pub const WIRE_MAX_PAYLOAD: usize = 384;
+pub const WIRE_META_RECORD_BYTES: usize = 1088;
+/// Maximum payload bytes copied from the kernel per wire metadata record (V9-H02).
+pub const WIRE_MAX_PAYLOAD: usize = 1024;
+/// Flag bit in `warden_wire_meta.flags` when kernel wire payload exceeded `WIRE_MAX_PAYLOAD`.
+pub const WIRE_FLAG_TRUNCATED: u32 = 0x1;
 /// Config slot index (`CFG_WIRE_TAP_EMIT` in `bpf/warden.h`).
 pub const CFG_WIRE_TAP_EMIT: u32 = 17;
 /// Counter slots (`WARDEN_WIRE_STATS` in `bpf/warden.h`).
@@ -40,6 +45,7 @@ impl WireProtoHint {
         }
     }
 
+    #[allow(dead_code)]
     pub fn as_str(self) -> &'static str {
         match self {
             Self::DnsEgress => "dns_egress",
@@ -50,7 +56,7 @@ impl WireProtoHint {
     }
 }
 
-/// Decoded kernel wire metadata record (`struct warden_wire_meta`, 448 bytes).
+/// Decoded kernel wire metadata record (`struct warden_wire_meta`, 1088 bytes).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WireMetaRecord {
     pub socket_cookie: u64,
@@ -64,6 +70,10 @@ pub struct WireMetaRecord {
     pub sport: u16,
     pub dport: u16,
     pub peer_ip: IpAddr,
+    /// Original L7 wire length reported by kernel (0 if legacy/unset).
+    pub wire_len: u16,
+    /// True when the kernel truncated L7 bytes beyond `WIRE_MAX_PAYLOAD` (V9-H02).
+    pub truncated: bool,
     pub payload: Vec<u8>,
 }
 
@@ -121,7 +131,11 @@ impl WireMetaRecord {
         if payload_len == 0 || payload_len > WIRE_MAX_PAYLOAD {
             return None;
         }
-        // bytes 58..60 = _pad, bytes 60..64 = flags, bytes 64..448 = payload
+        // bytes 58..60 = wire_len, bytes 60..64 = flags, bytes 64..1088 = payload
+        let wire_len = read_u16_le(bytes, 58)?;
+        let flags = read_u32_le(bytes, 60)?;
+        let truncated = (flags & WIRE_FLAG_TRUNCATED) != 0
+            || (wire_len > 0 && usize::from(wire_len) > payload_len);
         let payload = bytes.get(64..64 + payload_len)?.to_vec();
 
         Some(Self {
@@ -136,6 +150,8 @@ impl WireMetaRecord {
             sport,
             dport,
             peer_ip,
+            wire_len,
+            truncated,
             payload,
         })
     }
@@ -257,23 +273,29 @@ pub fn parse_dns_answers(raw: &[u8], proto: u8) -> Option<DnsAnswerSet> {
     let rcode = (flags & 0x000F) as u8;
     let qdcount = usize::from(u16::from_be_bytes([pkt[4], pkt[5]]));
     let ancount = usize::from(u16::from_be_bytes([pkt[6], pkt[7]]));
-    if qdcount == 0 || qdcount > 8 || ancount > 32 {
+    // W8-H07: Never drop the entire DNS response when ancount > 32; parse up to
+    // 64 answer records and resolve CNAME chains in two passes so CNAME-after-A
+    // ordering cannot bypass armed dns_pin_enforce.
+    if qdcount != 1 {
         return None;
     }
 
     let (qname, after_q) = read_dns_name(pkt, 12)?;
     let mut cursor = after_q.checked_add(4)?; // QTYPE (2) + QCLASS (2)
-    for _ in 1..qdcount {
-        let (_, next) = read_dns_name(pkt, cursor)?;
-        cursor = next.checked_add(4)?;
-    }
+
+    let mut valid_owners = std::collections::HashSet::new();
+    valid_owners.insert(qname.to_ascii_lowercase());
 
     let mut answers = Vec::new();
     if is_response {
-        for _ in 0..ancount {
-            let Some((_, after_name)) = read_dns_name(pkt, cursor) else {
+        let mut cnames: Vec<(String, String)> = Vec::new();
+        let mut addr_rrs: Vec<(String, DnsResolvedIp)> = Vec::new();
+        let rr_limit = ancount.min(64);
+        for _ in 0..rr_limit {
+            let Some((rr_owner, after_name)) = read_dns_name(pkt, cursor) else {
                 break;
             };
+            let owner_lc = rr_owner.to_ascii_lowercase();
             let Some(hdr_end) = after_name.checked_add(10) else {
                 break;
             };
@@ -301,9 +323,14 @@ pub fn parse_dns_answers(raw: &[u8], proto: u8) -> Option<DnsAnswerSet> {
             let rdata = &pkt[hdr_end..rdata_end];
             if rclass == 1 {
                 match (rtype, rdlen) {
+                    (5, _) => {
+                        if let Some((cname_target, _)) = read_dns_name(pkt, hdr_end) {
+                            cnames.push((owner_lc, cname_target.to_ascii_lowercase()));
+                        }
+                    }
                     (1, 4) => {
                         let ip = IpAddr::V4(Ipv4Addr::new(rdata[0], rdata[1], rdata[2], rdata[3]));
-                        answers.push(DnsResolvedIp { ip, ttl_secs: ttl });
+                        addr_rrs.push((owner_lc, DnsResolvedIp { ip, ttl_secs: ttl }));
                     }
                     (28, 16) => {
                         if let Ok(octets) = <[u8; 16]>::try_from(rdata) {
@@ -312,13 +339,34 @@ pub fn parse_dns_answers(raw: &[u8], proto: u8) -> Option<DnsAnswerSet> {
                                 Some(v4) => IpAddr::V4(v4),
                                 None => IpAddr::V6(v6),
                             };
-                            answers.push(DnsResolvedIp { ip, ttl_secs: ttl });
+                            addr_rrs.push((owner_lc, DnsResolvedIp { ip, ttl_secs: ttl }));
                         }
                     }
                     _ => {}
                 }
             }
             cursor = rdata_end;
+        }
+        // Pass 2: Fixed-point CNAME expansion (order-independent, bounded to 32 owners).
+        for _ in 0..16 {
+            let mut added = false;
+            for (owner, target) in &cnames {
+                if valid_owners.len() >= 32 {
+                    break;
+                }
+                if valid_owners.contains(owner) && valid_owners.insert(target.clone()) {
+                    added = true;
+                }
+            }
+            if !added {
+                break;
+            }
+        }
+        // Pass 3: Emit all A/AAAA records owned by any name in the resolved CNAME graph.
+        for (owner, rr) in addr_rrs {
+            if valid_owners.contains(&owner) {
+                answers.push(rr);
+            }
         }
     }
 
@@ -413,6 +461,8 @@ pub struct DnsPinnedPolicyEngine {
     /// Map `(cgroup_id, IP) -> expires_ns` for bounding total dynamic pins.
     active_pins: HashMap<(u64, IpAddr), u64>,
     generation: u32,
+    /// V9-H02: Count of truncated DNS wire responses observed (`wire_len > payload.len()`).
+    truncated_dns_responses: u64,
 }
 
 impl DnsPinnedPolicyEngine {
@@ -425,7 +475,24 @@ impl DnsPinnedPolicyEngine {
             trusted_resolvers: HashSet::new(),
             active_pins: HashMap::new(),
             generation: 1,
+            truncated_dns_responses: 0,
         }
+    }
+
+    /// V9-H02: Record a truncated DNS wire response (`wire_len > payload.len()`)
+    /// so operators receive structured truncation telemetry instead of silent loss.
+    pub fn record_dns_truncation(&mut self, rec: &WireMetaRecord) -> bool {
+        if rec.truncated || (rec.wire_len > 0 && usize::from(rec.wire_len) > rec.payload.len()) {
+            self.truncated_dns_responses = self.truncated_dns_responses.saturating_add(1);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// V9-H02: Total truncated DNS wire responses observed since startup.
+    pub fn truncated_dns_count(&self) -> u64 {
+        self.truncated_dns_responses
     }
 
     fn canonicalize_ip(ip: IpAddr) -> IpAddr {
@@ -488,13 +555,25 @@ impl DnsPinnedPolicyEngine {
         }
         match canon {
             IpAddr::V4(v4) => {
-                v4.is_loopback() || v4.is_unspecified() || v4.is_multicast() || v4.is_link_local()
+                let o = v4.octets();
+                let is_cgnat = o[0] == 100 && (o[1] & 0xc0) == 64; // 100.64.0.0/10
+                                                                   // SEC-04: Never let an external DNS answer pin RFC1918 / CGNAT
+                                                                   // internal infrastructure addresses into a cgroup DENY rule.
+                v4.is_loopback()
+                    || v4.is_private()
+                    || is_cgnat
+                    || v4.is_unspecified()
+                    || v4.is_multicast()
+                    || v4.is_link_local()
             }
             IpAddr::V6(v6) => {
+                let s0 = v6.segments()[0];
+                let is_ula = (s0 & 0xfe00) == 0xfc00; // fc00::/7
                 v6.is_loopback()
+                    || is_ula
                     || v6.is_unspecified()
                     || v6.is_multicast()
-                    || ((v6.segments()[0] & 0xffc0) == 0xfe80)
+                    || ((s0 & 0xffc0) == 0xfe80)
             }
         }
     }
@@ -568,9 +647,55 @@ impl DnsPinnedPolicyEngine {
                 continue;
             }
             let pin_key = (cgroup_id, ans.ip);
-            if !self.active_pins.contains_key(&pin_key) && self.active_pins.len() >= MAX_PINNED_IPS
-            {
-                break;
+            // W8-H08: Enforce per-cgroup quota (512) and global MAX_PINNED_IPS via
+            // soonest-expiring eviction rather than silently halting all DNS pinning.
+            const MAX_PINNED_IPS_PER_CGROUP: usize = 512;
+            if !self.active_pins.contains_key(&pin_key) {
+                let cg_count = self
+                    .active_pins
+                    .keys()
+                    .filter(|(cg, _)| *cg == cgroup_id)
+                    .count();
+                let victim: Option<(u64, IpAddr)> = if cg_count >= MAX_PINNED_IPS_PER_CGROUP {
+                    self.active_pins
+                        .iter()
+                        .filter(|((cg, _), _)| *cg == cgroup_id)
+                        .min_by_key(|(_, exp)| **exp)
+                        .map(|(k, _)| *k)
+                } else if self.active_pins.len() >= MAX_PINNED_IPS {
+                    self.active_pins
+                        .iter()
+                        .min_by_key(|(_, exp)| **exp)
+                        .map(|(k, _)| *k)
+                } else {
+                    None
+                };
+                if let Some((ev_cg, ev_ip)) = victim {
+                    self.active_pins.remove(&(ev_cg, ev_ip));
+                    if self.enforce {
+                        if let Some((ref mut map4, ref mut map6)) = maps {
+                            let ev_cidr = match ev_ip {
+                                IpAddr::V4(v4) => format!("{v4}/32"),
+                                IpAddr::V6(v6) => format!("{v6}/128"),
+                            };
+                            if let Ok(compiled_ev) = compile_cidr_key(&ev_cidr, ev_cg) {
+                                match compiled_ev {
+                                    CompiledLpmKey::V4(k) => {
+                                        let _ = map4.remove(&k);
+                                    }
+                                    CompiledLpmKey::V6(k) => {
+                                        let _ = map6.remove(&k);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    log::warn!(
+                        "wire_tap: DNS pin capacity pressure (total={}, cg={}); evicted soonest-expiring pin ({ev_ip})",
+                        self.active_pins.len(),
+                        cg_count
+                    );
+                }
             }
             let ttl_secs = u64::from(ans.ttl_secs).clamp(30, MAX_DNS_PIN_TTL_SECS);
             let expires_ns = eff_now.saturating_add(ttl_secs.saturating_mul(1_000_000_000));
@@ -583,13 +708,21 @@ impl DnsPinnedPolicyEngine {
                         IpAddr::V6(v6) => format!("{v6}/128"),
                     };
                     if let Ok(compiled) = compile_cidr_key(&cidr, cgroup_id) {
+                        // SEC-04 / SEC-03: Check full LPM prefix coverage (both
+                        // cgroup-scoped and host-wide cgid=0) so a dynamic /32
+                        // DNS pin never overrides a broader static ALLOW CIDR or
+                        // shadows a broader permanent wildcard DENY CIDR.
+                        // W8-H06: Preserve any covering static ALLOW (r.deny == 0), but only
+                        // skip for a permanent DENY when it is itself port- and proto-wildcarded.
                         let preserves_static = match &compiled {
-                            CompiledLpmKey::V4(k) => existing_v4
-                                .get(k)
-                                .is_some_and(|r| r.deny == 0 || r.expires_ns == 0),
-                            CompiledLpmKey::V6(k) => existing_v6
-                                .get(k)
-                                .is_some_and(|r| r.deny == 0 || r.expires_ns == 0),
+                            CompiledLpmKey::V4(k) => existing_v4.iter().any(|(ek, r)| {
+                                (r.deny == 0 || (r.expires_ns == 0 && r.port == 0 && r.proto == 0))
+                                    && lpm_v4_key_covers(ek, k, true)
+                            }),
+                            CompiledLpmKey::V6(k) => existing_v6.iter().any(|(ek, r)| {
+                                (r.deny == 0 || (r.expires_ns == 0 && r.port == 0 && r.proto == 0))
+                                    && lpm_v6_key_covers(ek, k, true)
+                            }),
                         };
                         if preserves_static {
                             skipped_protected += 1;
@@ -847,5 +980,121 @@ mod tests {
                 Some((&mut m4, &mut m6)),
             )
             .is_none());
+    }
+
+    #[test]
+    fn sec_m04_dns_parser_rejects_multi_question_and_off_bailiwick_answers() {
+        // Build a DNS response with qdcount=1 for "good.example" and two answers:
+        // 1) "evil.example" -> 198.51.100.99 (off-bailiwick: must be ignored)
+        // 2) "good.example" -> 203.0.113.10 (matching owner: must be kept)
+        let mut pkt: Vec<u8> = vec![
+            0x12, 0x34, // txid
+            0x81, 0x80, // response
+            0x00, 0x01, // qdcount = 1
+            0x00, 0x02, // ancount = 2
+            0x00, 0x00, 0x00, 0x00,
+        ];
+        // Question: good.example
+        pkt.extend_from_slice(&[
+            4, b'g', b'o', b'o', b'd', 7, b'e', b'x', b'a', b'm', b'p', b'l', b'e', 0,
+        ]);
+        pkt.extend_from_slice(&[0x00, 0x01, 0x00, 0x01]);
+        // Answer 1: evil.example (A 198.51.100.99)
+        pkt.extend_from_slice(&[
+            4, b'e', b'v', b'i', b'l', 7, b'e', b'x', b'a', b'm', b'p', b'l', b'e', 0,
+        ]);
+        pkt.extend_from_slice(&[0x00, 0x01, 0x00, 0x01, 0, 0, 0, 60, 0, 4, 198, 51, 100, 99]);
+        // Answer 2: pointer to good.example (0xC0 0x0C) (A 203.0.113.10)
+        pkt.extend_from_slice(&[0xC0, 0x0C]);
+        pkt.extend_from_slice(&[0x00, 0x01, 0x00, 0x01, 0, 0, 0, 60, 0, 4, 203, 0, 113, 10]);
+
+        let parsed = parse_dns_answers(&pkt, 17).expect("valid response");
+        assert_eq!(parsed.answers.len(), 1);
+        assert_eq!(
+            parsed.answers[0].ip,
+            IpAddr::V4(Ipv4Addr::new(203, 0, 113, 10))
+        );
+
+        // qdcount = 2 must be rejected
+        pkt[5] = 2;
+        assert!(parse_dns_answers(&pkt, 17).is_none());
+    }
+
+    #[test]
+    fn sec_04_dns_pin_rejects_rfc1918_ula_and_preserves_broader_static_allow() {
+        let mut engine = DnsPinnedPolicyEngine::new(vec!["*.evil.example".into()], vec![], true);
+        engine.load_trusted_resolvers(&["9.9.9.9".into()]);
+        let trusted_resolver: IpAddr = "9.9.9.9".parse().unwrap();
+        let mut m4 = MockLpm4::default();
+        let mut m6 = MockLpm6::default();
+
+        // Seed broader host-wide static ALLOW 198.51.100.0/24 (cgid=0).
+        if let CompiledLpmKey::V4(allow_net) = compile_cidr_key("198.51.100.0/24", 0).unwrap() {
+            m4.0.insert(
+                allow_net,
+                LpmRule {
+                    deny: 0,
+                    generation: 1,
+                    expires_ns: 0,
+                    port: 0,
+                    proto: 0,
+                    pkt_enforce: 0,
+                    _pad: 0,
+                },
+            );
+        }
+
+        let answers = DnsAnswerSet {
+            txid: 0x1111,
+            qname: "rebind.evil.example".into(),
+            rcode: 0,
+            is_response: true,
+            answers: vec![
+                DnsResolvedIp {
+                    ip: "10.96.0.1".parse().unwrap(),
+                    ttl_secs: 300,
+                },
+                DnsResolvedIp {
+                    ip: "192.168.1.1".parse().unwrap(),
+                    ttl_secs: 300,
+                },
+                DnsResolvedIp {
+                    ip: "100.64.0.5".parse().unwrap(),
+                    ttl_secs: 300,
+                },
+                DnsResolvedIp {
+                    ip: "fd00::1".parse().unwrap(),
+                    ttl_secs: 300,
+                },
+                DnsResolvedIp {
+                    ip: "198.51.100.42".parse().unwrap(),
+                    ttl_secs: 300,
+                },
+                DnsResolvedIp {
+                    ip: "203.0.113.88".parse().unwrap(),
+                    ttl_secs: 300,
+                },
+            ],
+        };
+
+        let out = engine
+            .apply_dns_answers_scoped(
+                trusted_resolver,
+                77,
+                &answers,
+                1_000_000_000,
+                Some((&mut m4, &mut m6)),
+            )
+            .expect("public non-allowlisted IP should still pin");
+
+        assert_eq!(
+            out.pinned_ips,
+            vec!["203.0.113.88".parse::<IpAddr>().unwrap()]
+        );
+        assert_eq!(
+            out.skipped_protected, 5,
+            "RFC1918, CGNAT, ULA, and static-ALLOW-covered IP must all be skipped"
+        );
+        assert!(m6.0.is_empty(), "IPv6 ULA must never be inserted");
     }
 }

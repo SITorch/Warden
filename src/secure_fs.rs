@@ -31,9 +31,9 @@ use std::fs::{File, Metadata};
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::MetadataExt;
 #[cfg(test)]
 use std::os::unix::fs::PermissionsExt;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -173,6 +173,10 @@ pub struct TrustPolicy {
     pub require_owned_by_agent: bool,
     /// Reject group/world-writable files and directories.
     pub forbid_group_world_write: bool,
+    /// W8-M76: Allow root-owned (`uid == 0`) config/audit files and directories
+    /// when non-writable by group/world and matching the agent's primary group
+    /// (`0750/0640 root:warden` under `User=warden`).
+    pub allow_root_owned: bool,
     /// Repair a loose mode through the descriptor instead of refusing it.
     /// Used only for the spool, whose historical behavior tightened inherited
     /// files; policy files never get this escape hatch.
@@ -185,6 +189,7 @@ impl TrustPolicy {
             label: "configuration",
             require_owned_by_agent: true,
             forbid_group_world_write: true,
+            allow_root_owned: true,
             repair_mode: None,
         }
     }
@@ -195,6 +200,7 @@ impl TrustPolicy {
             label: "evidence",
             require_owned_by_agent: true,
             forbid_group_world_write: true,
+            allow_root_owned: false,
             repair_mode: None,
         }
     }
@@ -204,6 +210,7 @@ impl TrustPolicy {
             label: "spool",
             require_owned_by_agent: true,
             forbid_group_world_write: true,
+            allow_root_owned: false,
             repair_mode: Some(0o600),
         }
     }
@@ -213,6 +220,7 @@ impl TrustPolicy {
             label: "quarantine",
             require_owned_by_agent: true,
             forbid_group_world_write: true,
+            allow_root_owned: false,
             // Historical builds chmodded the dead-letter file by path. Keep
             // that tightening behavior, but do it through the opened descriptor
             // so there is no path-based chmod/replace window.
@@ -230,11 +238,47 @@ impl TrustPolicy {
             label: "configuration audit",
             require_owned_by_agent: true,
             forbid_group_world_write: false,
+            allow_root_owned: true,
             repair_mode: None,
         }
     }
 }
 
+/// W8-M76: Check whether `(uid, gid, mode)` satisfies the ownership policy.
+/// Accepts `uid == geteuid()` always; when `policy.allow_root_owned` is set,
+/// also accepts `uid == 0` if non-group/world-writable (when enforced) and
+/// either `gid == getegid()` (e.g. `0750/0640 root:warden`) or, for a parent
+/// directory, a root-owned world-traversable system directory like `/etc`.
+pub fn is_trusted_owner_for_policy(
+    uid: u32,
+    gid: u32,
+    mode: u32,
+    is_dir: bool,
+    policy: TrustPolicy,
+) -> bool {
+    if !policy.require_owned_by_agent {
+        return true;
+    }
+    let euid = unsafe { libc::geteuid() };
+    if uid == euid {
+        return true;
+    }
+    if policy.allow_root_owned && uid == 0 {
+        if policy.forbid_group_world_write && (mode & 0o022) != 0 {
+            return false;
+        }
+        let egid = unsafe { libc::getegid() };
+        if gid == egid {
+            return true;
+        }
+        if is_dir && (mode & 0o005) == 0o005 {
+            return true;
+        }
+    }
+    false
+}
+
+#[allow(dead_code)]
 fn parent_and_name(path: &Path) -> Result<(File, CString)> {
     let parent = path
         .parent()
@@ -277,8 +321,17 @@ fn secure_parent_path(path: &Path) -> Result<PathBuf> {
 /// ancestor is refused instead of redirecting the load to another inode.
 pub fn open_secure_parent(path: &Path, policy: TrustPolicy) -> Result<File> {
     let parent = secure_parent_path(path)?;
-    open_secure_directory(&parent, policy)
-        .with_context(|| format!("opening trusted directory {}", parent.display()))
+    open_secure_directory(&parent, policy).map_err(|err| {
+        let msg = format!("{err:#}");
+        if msg.contains("target state is UNKNOWN") {
+            err.context(format!(
+                "opening trusted directory {} (target state is UNKNOWN; unreadable target is NOT absent)",
+                parent.display()
+            ))
+        } else {
+            err.context(format!("opening trusted directory {}", parent.display()))
+        }
+    })
 }
 
 /// Create a private parent if needed, then open it component by component with
@@ -287,13 +340,134 @@ pub fn open_secure_parent(path: &Path, policy: TrustPolicy) -> Result<File> {
 /// between the two cannot redirect the open.
 pub fn ensure_secure_parent_dir(path: &Path, policy: TrustPolicy) -> Result<File> {
     let parent = secure_parent_path(path)?;
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&parent)
-        .with_context(|| format!("creating private directory {}", parent.display()))?;
-    open_secure_directory(&parent, policy)
-        .with_context(|| format!("opening trusted directory {}", parent.display()))
+    if !parent.is_absolute() {
+        bail!(
+            "secure parent directory {} must be an absolute path",
+            parent.display()
+        );
+    }
+    // W8-L28: Create and traverse every directory component via `mkdirat` +
+    // `openat(..., O_NOFOLLOW | O_DIRECTORY)` so no intermediate symlink can
+    // redirect directory creation, and verify ownership/mode at each ancestor.
+    let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW;
+    let root = unsafe { libc::open(c"/".as_ptr(), flags) };
+    if root < 0 {
+        return Err(last_error()).context("opening / for secure parent creation");
+    }
+    let mut current = unsafe { File::from_raw_fd(root) };
+    for component in parent.components().skip(1) {
+        let name = match component {
+            Component::Normal(part) => part,
+            _ => bail!(
+                "secure directory {} contains a traversal or alias component",
+                parent.display()
+            ),
+        };
+        let cname = CString::new(name.as_bytes())
+            .map_err(|_| anyhow!("secure directory component contains a NUL byte"))?;
+        match stat_in_dir(current.as_raw_fd(), &cname) {
+            Ok(Some(st)) if st.st_mode & libc::S_IFMT == libc::S_IFLNK => bail!(
+                "opening trusted directory {} at {:?}; a symlink component is refused",
+                parent.display(),
+                cname
+            ),
+            Ok(_) => {}
+            Err(err) => {
+                return Err(err).with_context(|| {
+                    format!(
+                        "stating trusted directory {} at {:?}; target state is UNKNOWN",
+                        parent.display(),
+                        cname
+                    )
+                });
+            }
+        }
+        let mut next = unsafe { libc::openat(current.as_raw_fd(), cname.as_ptr(), flags, 0) };
+        if next < 0 {
+            let err = last_error();
+            if err.raw_os_error() == Some(libc::ENOENT) {
+                let rc = unsafe { libc::mkdirat(current.as_raw_fd(), cname.as_ptr(), 0o700) };
+                if rc < 0 {
+                    let merr = last_error();
+                    if merr.raw_os_error() != Some(libc::EEXIST) {
+                        return Err(merr).with_context(|| {
+                            format!(
+                                "creating private directory {} at {:?}",
+                                parent.display(),
+                                cname
+                            )
+                        });
+                    }
+                }
+                next = unsafe { libc::openat(current.as_raw_fd(), cname.as_ptr(), flags, 0) };
+                if next < 0 {
+                    return Err(last_error()).with_context(|| {
+                        format!(
+                            "opening newly created directory {} at {:?}",
+                            parent.display(),
+                            cname
+                        )
+                    });
+                }
+            } else {
+                return Err(err).with_context(|| {
+                    format!(
+                        "opening trusted directory {} at {:?}",
+                        parent.display(),
+                        cname
+                    )
+                });
+            }
+        }
+        current = unsafe { File::from_raw_fd(next) };
+        verify_intermediate_ancestor(&current, &parent, policy)?;
+    }
+    verify_directory(&current, &parent, policy)?;
+    Ok(current)
+}
+
+/// W8-L28: Verify ownership and non-writable permissions on intermediate
+/// directory ancestors walked by `open_secure_directory` / `ensure_secure_parent_dir`.
+/// Root-owned sticky directories (e.g. `/tmp`, `/var/tmp` with mode `0o1777`) are
+/// permitted as traversal ancestors because the sticky bit prevents unprivileged
+/// replacement of subdirectories owned by another UID.
+fn verify_intermediate_ancestor(dir: &File, path: &Path, policy: TrustPolicy) -> Result<()> {
+    let meta = dir
+        .metadata()
+        .with_context(|| format!("stat intermediate ancestor of {}", path.display()))?;
+    if !meta.is_dir() {
+        bail!(
+            "{}: intermediate ancestor is not a directory",
+            path.display()
+        );
+    }
+    let is_sticky_root_dir = meta.uid() == 0 && (meta.mode() & 0o1000) != 0;
+    if is_sticky_root_dir {
+        return Ok(());
+    }
+    if meta.mode() & 0o002 != 0 {
+        bail!(
+            "{}: intermediate ancestor directory mode {:04o} is world writable",
+            path.display(),
+            meta.mode() & 0o7777
+        );
+    }
+    if policy.forbid_group_world_write && meta.mode() & 0o020 != 0 {
+        bail!(
+            "{}: intermediate ancestor directory mode {:04o} is group writable",
+            path.display(),
+            meta.mode() & 0o7777
+        );
+    }
+    if !is_trusted_owner_for_policy(meta.uid(), meta.gid(), meta.mode(), true, policy) {
+        bail!(
+            "{}: intermediate ancestor uid {} (gid {}) does not match trusted ownership",
+            path.display(),
+            meta.uid(),
+            meta.gid()
+        );
+    }
+    Ok(())
 }
 
 /// `openat2()` where available, with a directory-FD `openat()` fallback.
@@ -306,7 +480,10 @@ fn openat_trusted(dirfd: RawFd, name: &CString, flags: i32, mode: libc::mode_t) 
         let mut how: libc::open_how = std::mem::zeroed();
         how.flags = (flags as u64) | (libc::O_CLOEXEC as u64);
         how.mode = mode as u64;
-        how.resolve = libc::RESOLVE_NO_MAGICLINKS;
+        // M-06: Enforce RESOLVE_BENEATH alongside RESOLVE_NO_MAGICLINKS so
+        // single-component opens can never escape the pinned directory fd, and
+        // never silently downgrade on EPERM (which may be a security denial).
+        how.resolve = libc::RESOLVE_NO_MAGICLINKS | libc::RESOLVE_BENEATH;
         let fd = libc::syscall(
             libc::SYS_openat2,
             dirfd,
@@ -319,7 +496,7 @@ fn openat_trusted(dirfd: RawFd, name: &CString, flags: i32, mode: libc::mode_t) 
         }
         let err = last_error();
         match err.raw_os_error() {
-            Some(libc::ENOSYS | libc::EINVAL | libc::EOPNOTSUPP | libc::EPERM) => {
+            Some(libc::ENOSYS | libc::EINVAL | libc::EOPNOTSUPP) => {
                 let fd = libc::openat(dirfd, name.as_ptr(), flags | libc::O_CLOEXEC, mode);
                 if fd < 0 {
                     Err(last_error())
@@ -345,6 +522,8 @@ fn verify_directory(dir: &File, path: &Path, policy: TrustPolicy) -> Result<()> 
     // developer/CI layouts use umask 0002; the final-component O_NOFOLLOW and
     // held directory descriptor still prevent symlink substitution. Deployment
     // guidance remains 0750/0755 for WARDEN's own directories.
+    // WRD-24: Reject world-writable (0o002) parents unconditionally, and reject
+    // group-writable (0o020) parents when forbid_group_world_write is enforced.
     if meta.mode() & 0o002 != 0 {
         bail!(
             "{}: parent directory mode {:04o} is world writable; {} will not read a policy \
@@ -354,12 +533,23 @@ fn verify_directory(dir: &File, path: &Path, policy: TrustPolicy) -> Result<()> 
             policy.label
         );
     }
-    if policy.require_owned_by_agent && meta.uid() != unsafe { libc::geteuid() } {
+    if policy.forbid_group_world_write && meta.mode() & 0o020 != 0 {
         bail!(
-            "{}: parent directory uid {} does not match the agent's uid {}",
+            "{}: parent directory mode {:04o} is group writable; {} will not read a policy \
+             file from a directory another actor can replace",
+            path.display(),
+            meta.mode() & 0o7777,
+            policy.label
+        );
+    }
+    if !is_trusted_owner_for_policy(meta.uid(), meta.gid(), meta.mode(), true, policy) {
+        bail!(
+            "{}: parent directory uid {} (gid {}) does not match trusted ownership for agent uid {} (gid {})",
             path.display(),
             meta.uid(),
-            unsafe { libc::geteuid() }
+            meta.gid(),
+            unsafe { libc::geteuid() },
+            unsafe { libc::getegid() }
         );
     }
     Ok(())
@@ -370,36 +560,46 @@ fn verify_opened(file: &File, meta: &Metadata, path: &Path, policy: TrustPolicy)
         bail!("{}: {} is not a regular file", path.display(), policy.label);
     }
     if policy.require_owned_by_agent {
-        let expected = unsafe { libc::geteuid() };
-        if meta.uid() != expected {
+        if !is_trusted_owner_for_policy(meta.uid(), meta.gid(), meta.mode(), false, policy) {
             bail!(
-                "{}: {} uid {} does not match the agent's uid {}",
+                "{}: {} uid {} (gid {}) does not match trusted ownership for agent uid {} (gid {})",
                 path.display(),
                 policy.label,
                 meta.uid(),
-                expected
+                meta.gid(),
+                unsafe { libc::geteuid() },
+                unsafe { libc::getegid() }
+            );
+        }
+        if meta.nlink() > 1 {
+            bail!(
+                "{}: {} has {} hardlinks (refusing hardlinked agent-owned file)",
+                path.display(),
+                policy.label,
+                meta.nlink()
             );
         }
     }
-    if policy.forbid_group_world_write && meta.mode() & 0o022 != 0 {
-        if let Some(target) = policy.repair_mode {
+    if let Some(target) = policy.repair_mode {
+        if (meta.mode() & 0o777) & !target != 0 {
             log::warn!(
-                "{}: {} was mode {:04o}; tightening through the descriptor",
+                "{}: {} was mode {:04o}; tightening through the descriptor to {:04o}",
                 path.display(),
                 policy.label,
-                meta.mode() & 0o7777
+                meta.mode() & 0o7777,
+                target
             );
             if unsafe { libc::fchmod(file.as_raw_fd(), target as libc::mode_t) } != 0 {
                 return Err(last_error()).context("repairing loose file mode");
             }
-        } else {
-            bail!(
-                "{}: {} mode {:04o} is group/world writable; refusing to trust it",
-                path.display(),
-                policy.label,
-                meta.mode() & 0o7777
-            );
         }
+    } else if policy.forbid_group_world_write && meta.mode() & 0o022 != 0 {
+        bail!(
+            "{}: {} mode {:04o} is group/world writable; refusing to trust it",
+            path.display(),
+            policy.label,
+            meta.mode() & 0o7777
+        );
     }
     Ok(())
 }
@@ -407,7 +607,14 @@ fn verify_opened(file: &File, meta: &Metadata, path: &Path, policy: TrustPolicy)
 /// Open a WARDEN-owned file for reading without re-resolving its final name
 /// after the security decision has been made.
 pub fn open_trusted_read(path: &Path, policy: TrustPolicy) -> Result<File> {
-    let (dir, name) = parent_and_name(path)?;
+    // WRD-24: Walk every ancestor directory component with O_NOFOLLOW via
+    // open_secure_parent so symlinked parent directories cannot redirect reads.
+    let dir = open_secure_parent(path, policy)?;
+    let name = path
+        .file_name()
+        .ok_or_else(|| anyhow!("{} has no final component", path.display()))?;
+    let name = CString::new(name.as_bytes())
+        .map_err(|_| anyhow!("{} contains an embedded NUL", path.display()))?;
     verify_directory(&dir, path, policy)?;
     // Pre-check with AT_SYMLINK_NOFOLLOW so a FIFO or device cannot block the
     // open itself; the opened inode is still re-validated below (TOCTOU is
@@ -430,13 +637,18 @@ pub fn open_trusted_read(path: &Path, policy: TrustPolicy) -> Result<File> {
         }
     }
     // `None` is confirmed absence; the descriptor-aware open reports ENOENT.
-    let file = openat_trusted(dir.as_raw_fd(), &name, libc::O_RDONLY | libc::O_NOFOLLOW, 0)
-        .with_context(|| {
-            format!(
-                "opening {} without following its final link",
-                path.display()
-            )
-        })?;
+    let file = openat_trusted(
+        dir.as_raw_fd(),
+        &name,
+        libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK,
+        0,
+    )
+    .with_context(|| {
+        format!(
+            "opening {} without following its final link",
+            path.display()
+        )
+    })?;
     let meta = file
         .metadata()
         .with_context(|| format!("stating opened {}", path.display()))?;
@@ -512,6 +724,7 @@ pub fn open_secure_directory(path: &Path, policy: TrustPolicy) -> Result<File> {
             });
         }
         current = unsafe { File::from_raw_fd(next) };
+        verify_intermediate_ancestor(&current, path, policy)?;
     }
     verify_directory(&current, path, policy)?;
     Ok(current)
@@ -548,13 +761,18 @@ pub fn open_trusted_read_in(dir: &File, path: &Path, policy: TrustPolicy) -> Res
             bail!("{}: replay source is not a regular file", path.display());
         }
     }
-    let file = openat_trusted(dir.as_raw_fd(), &name, libc::O_RDONLY | libc::O_NOFOLLOW, 0)
-        .with_context(|| {
-            format!(
-                "opening {} without following its final link",
-                path.display()
-            )
-        })?;
+    let file = openat_trusted(
+        dir.as_raw_fd(),
+        &name,
+        libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK,
+        0,
+    )
+    .with_context(|| {
+        format!(
+            "opening {} without following its final link",
+            path.display()
+        )
+    })?;
     let meta = file
         .metadata()
         .with_context(|| format!("stating opened {}", path.display()))?;
@@ -584,7 +802,7 @@ pub fn open_trusted_append_in(dir: &File, path: &Path, policy: TrustPolicy) -> R
     let file = openat_trusted(
         dir.as_raw_fd(),
         &name,
-        libc::O_RDWR | libc::O_APPEND | libc::O_CREAT | libc::O_NOFOLLOW,
+        libc::O_RDWR | libc::O_APPEND | libc::O_CREAT | libc::O_NOFOLLOW | libc::O_NONBLOCK,
         mode as libc::mode_t,
     )
     .with_context(|| {
@@ -605,6 +823,11 @@ pub fn open_trusted_append_in(dir: &File, path: &Path, policy: TrustPolicy) -> R
 /// provides it; the fallback checks with `AT_SYMLINK_NOFOLLOW` and is documented
 /// as narrower than the atomic guarantee.
 pub fn rename_no_replace_in_dir(dir: &File, from: &str, to: &str) -> Result<()> {
+    for (label, seg) in [("rename source", from), ("rename target", to)] {
+        if seg.is_empty() || seg == "." || seg == ".." || seg.contains('/') {
+            bail!("{label} {seg:?} must be a single path component");
+        }
+    }
     let from_name =
         CString::new(from.as_bytes()).map_err(|_| anyhow!("rename source contains a NUL byte"))?;
     let to_name =
@@ -656,6 +879,29 @@ pub fn rename_no_replace_in_dir(dir: &File, from: &str, to: &str) -> Result<()> 
 /// Sync a trusted directory after a namespace change. A failed sync is returned
 /// to the caller, which must describe the publication as durability-unconfirmed
 /// rather than silently retrying it.
+/// V9-L06: Atomically rename `from` to `to` within one already-validated parent
+/// directory fd (`renameat`), eliminating path-rebind TOCTOU during log rotation.
+pub fn rename_in_dir(dir: &File, from: &str, to: &str) -> Result<()> {
+    for (label, seg) in [("rename source", from), ("rename target", to)] {
+        if seg.is_empty() || seg == "." || seg == ".." || seg.contains('/') {
+            bail!("{label} {seg:?} must be a single path component");
+        }
+    }
+    let from_name =
+        CString::new(from.as_bytes()).map_err(|_| anyhow!("rename source contains a NUL byte"))?;
+    let to_name =
+        CString::new(to.as_bytes()).map_err(|_| anyhow!("rename target contains a NUL byte"))?;
+    let dirfd = dir.as_raw_fd();
+    // SAFETY: `dirfd` is a live directory fd owned by `dir`; `from_name` and `to_name`
+    // are NUL-terminated single-component filenames.
+    let rc = unsafe { libc::renameat(dirfd, from_name.as_ptr(), dirfd, to_name.as_ptr()) };
+    if rc == 0 {
+        Ok(())
+    } else {
+        Err(last_error()).with_context(|| format!("renaming {from} to {to} in trusted directory"))
+    }
+}
+
 pub fn sync_directory(dir: &File) -> Result<()> {
     #[cfg(test)]
     let injected = with_faults(|f| f.dir_sync_fail);
@@ -904,16 +1150,15 @@ fn check_replacement_target(
             path.display()
         );
     }
-    if policy.require_owned_by_agent {
-        let expected = unsafe { libc::geteuid() };
-        if st.st_uid != expected {
-            bail!(
-                "{}: replacement target uid {} does not match the agent's uid {}",
-                path.display(),
-                st.st_uid,
-                expected
-            );
-        }
+    if !is_trusted_owner_for_policy(st.st_uid, st.st_gid, st.st_mode, false, policy) {
+        bail!(
+            "{}: replacement target uid {} (gid {}) does not match trusted ownership for agent uid {} (gid {})",
+            path.display(),
+            st.st_uid,
+            st.st_gid,
+            unsafe { libc::geteuid() },
+            unsafe { libc::getegid() }
+        );
     }
     if policy.forbid_group_world_write && st.st_mode & 0o022 != 0 {
         // Replacing a loose file is allowed ONLY when the published file will
@@ -963,7 +1208,27 @@ pub fn atomic_write(
             path.display()
         );
     }
-    let (dir, name) = parent_and_name(path)?;
+    // W8-M78: Never publish world-readable/executable config or state files.
+    // Clamp `other` bits (0o007) so persisted files are at most 0640 / 0600.
+    let mode = if policy.forbid_group_world_write && mode & 0o007 != 0 {
+        let clamped = mode & !0o007;
+        log::warn!(
+            "{}: clamping world-accessible mode {:04o} to {:04o} on atomic_write",
+            path.display(),
+            mode & 0o7777,
+            clamped & 0o7777
+        );
+        clamped
+    } else {
+        mode
+    };
+    // WRD-24: Walk ancestor components with O_NOFOLLOW so parent symlinks are refused.
+    let dir = open_secure_parent(path, policy)?;
+    let name = path
+        .file_name()
+        .ok_or_else(|| anyhow!("{} has no final component", path.display()))?;
+    let name = CString::new(name.as_bytes())
+        .map_err(|_| anyhow!("{} contains an embedded NUL", path.display()))?;
     verify_directory(&dir, path, policy)?;
     // An unreadable target is an ERROR, not a confirmed creation path.
     check_replacement_target(dir.as_raw_fd(), &name, path, policy, mode)?;
@@ -979,7 +1244,8 @@ pub fn atomic_write(
                 .as_nanos();
             let seq = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
             let tmp_os = format!(".warden-tmp-{}-{}-{seq}", std::process::id(), stamp);
-            let tmp = CString::new(tmp_os.as_bytes()).expect("temporary name has no NUL");
+            let tmp = CString::new(tmp_os.as_bytes())
+                .map_err(|_| anyhow!("temporary name contains NUL"))?;
             #[cfg(test)]
             if with_faults(|f| {
                 if f.temp_collisions_left > 0 {
@@ -1508,5 +1774,32 @@ mod tests {
             err.to_string().contains("syncing trusted parent directory"),
             "{err:?}"
         );
+    }
+
+    #[test]
+    fn sec_m06_hardlinked_agent_file_and_rename_traversal_are_rejected() {
+        let dir = std::env::temp_dir().join(format!("warden-sec-m06-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let orig = dir.join("state.dat");
+        let link = dir.join("state.hardlink");
+        std::fs::write(&orig, b"secret").unwrap();
+        std::fs::hard_link(&orig, &link).unwrap();
+
+        let policy = TrustPolicy {
+            label: "private state",
+            require_owned_by_agent: true,
+            forbid_group_world_write: true,
+            allow_root_owned: false,
+            repair_mode: Some(0o600),
+        };
+        let err = open_trusted_read(&orig, policy)
+            .expect_err("hardlinked agent-owned file must be rejected");
+        assert!(err.to_string().contains("hardlink"), "{err}");
+
+        let dir_fd = File::open(&dir).unwrap();
+        assert!(rename_no_replace_in_dir(&dir_fd, "../escape", "ok").is_err());
+        assert!(rename_no_replace_in_dir(&dir_fd, "ok", "sub/escape").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

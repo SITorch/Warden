@@ -23,3 +23,10 @@ This guide summarizes the enterprise hardening additions built into Warden V2 fo
 1. **Canary (1% of fleet, 72h):** `mode = "observe"`, `QuarantineMode::Shadow`, monitor `warden_ring_loss_ratio` and `warden_alerts_suppressed_budget_total`.
 2. **Staging (10% of fleet, 7d):** Tune time-bounded `ExceptionRule` entries for monitoring/backup daemons; verify OCSF/CEF ingestion and `audit_chain::verify_chain`.
 3. **Production (100%):** Roll out `observe` + `Shadow` quarantine fleet-wide; opt into `QuarantineMode::Armed` only on isolated high-risk cgroups with WardenCloud/DNS IPs registered in `protected_ips`.
+
+## Systemd Hardening, Sysusers & XDP Configuration (`0.1.0-rc.2`)
+
+- **Dedicated Service Account (`systemd/warden.sysusers`):** Install `systemd/warden.sysusers` into `/usr/lib/sysusers.d/warden.conf` and run `systemd-sysusers` so the `warden:warden` system account and group exist before starting the service.
+- **Configuration Permissions (`0640 root:warden`):** Keep `/etc/warden/warden.toml` owned by `root:warden` with mode `0640` (preserved automatically during post-rollback safety restores).
+- **Deadman Alert Unit (`systemd/warden-deadman@.service`):** `systemd/warden.service` declares `OnFailure=warden-deadman@%n.service`; install the deadman template alongside `warden.service` so unexpected daemon exits trigger out-of-band alerting.
+- **XDP Drop-In (`systemd/warden-xdp.conf.example`):** When enabling `[xdp]`, review and install the optional drop-in override from `systemd/warden-xdp.conf.example` for interface-bound XDP capability scoping.

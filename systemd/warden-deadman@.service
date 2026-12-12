@@ -19,10 +19,16 @@
 # absence.
 Description=Warden dead-man alert: %i failed to start
 Documentation=file:/usr/local/share/doc/warden/README.md
-Documentation=file:/usr/local/share/doc/warden/README.md
 
 [Service]
 Type=oneshot
+DynamicUser=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
 # One shot, no retry. An alert unit that restarts is a second outage, and one
 # that depends on the unit it is reporting would never run at all.
 #
@@ -48,5 +54,5 @@ UMask=0077
 # present on every host this package installs onto; it is not optional here,
 # because an alert gated behind a tool the operator may not have installed is the
 # same silent-failure class this unit was written to end.
-ExecStart=/usr/bin/logger -p daemon.crit -t warden-deadman \
+ExecStart=/usr/bin/logger -p daemon.crit -t warden-deadman -- \
   "%i FAILED TO START: this host has NO Warden coverage now. If this message repeats, the start limiter has tripped (or is about to) and the unit will stay down until an operator intervenes. Diagnose with: systemctl status %i ; journalctl -u %i -n 100 ; /usr/local/sbin/warden --check --config /etc/warden/warden.toml. A common cause is a config that Config::validate refuses (see the first lines of journalctl -u %i) — fix the file, then: systemctl reset-failed %i && systemctl restart %i"

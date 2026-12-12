@@ -159,7 +159,7 @@ impl Protect {
             if self
                 .cgroup_contains
                 .iter()
-                .any(|needle| !needle.trim().is_empty() && cg.contains(needle.as_str()))
+                .any(|needle| cgroup_matches_protected_needle(cg, needle))
             {
                 return true;
             }
@@ -212,12 +212,59 @@ fn legacy_comm_match(cfg: &Protect, pid: u32) -> bool {
 /// A blank needle is ignored. `cgroup_contains = [""]` used to match every
 /// process because every string contains the empty string, which was never a
 /// usable meaning.
+/// WARDEN-V6-04: Component-boundary + anti-user-slice-spoofing cgroup matcher shared
+/// by both `Protect::grants_immunity` and `legacy_cgroup_match`.
+pub(crate) fn cgroup_matches_protected_needle(cg: &str, needle: &str) -> bool {
+    let n = needle.trim().trim_matches('/');
+    if n.is_empty() {
+        return false;
+    }
+    // W8-H16 defense-in-depth: Strip any raw cgroup v1 `<id>:<controllers>:`
+    // prefix before applying `/user.slice/` anti-spoofing and component matching.
+    let cg_path = if !cg.starts_with('/') {
+        let mut parts = cg.splitn(3, ':');
+        match (parts.next(), parts.next(), parts.next()) {
+            (Some(id), Some(_ctrls), Some(path))
+                if !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()) =>
+            {
+                path
+            }
+            _ => cg,
+        }
+    } else {
+        cg
+    };
+    let cg_norm = cg_path.trim().trim_end_matches('/');
+    // Unprivileged systemd user-slice delegations (`/user.slice/...`) must not spoof
+    // system service names unless the operator explicitly anchored the needle under `user.slice`.
+    let in_user_slice = cg_norm == "/user.slice" || cg_norm.starts_with("/user.slice/");
+    let needle_targets_user_slice = n == "user.slice" || n.starts_with("user.slice/");
+    if in_user_slice && !needle_targets_user_slice {
+        return false;
+    }
+    cg_norm == n
+        || cg_norm.ends_with(&format!("/{n}"))
+        || cg_norm.contains(&format!("/{n}/"))
+        || cg_norm.starts_with(&format!("{n}/"))
+}
+
 fn legacy_cgroup_match(cfg: &Protect, pid: u32) -> bool {
     cgroup_of(pid).is_some_and(|cg| {
         cfg.cgroup_contains
             .iter()
-            .any(|needle| !needle.trim().is_empty() && cg.contains(needle.as_str()))
+            .any(|needle| cgroup_matches_protected_needle(&cg, needle))
     })
+}
+
+/// DEFECT-05: On-demand live immunity check for `Responder::act_with_protect` so
+/// newly spawned/restarted protected processes cannot be killed during the 10-second
+/// `protected` cache refresh window.
+pub fn is_pid_protected_live(cfg: &Protect, pid: u32) -> bool {
+    if cfg.targets.is_empty() {
+        return legacy_cgroup_match(cfg, pid);
+    }
+    let id = ProcIdentity::read(pid);
+    cfg.grants_immunity(&id)
 }
 
 /// The resolved protected set: each pid with the start time it had when it was
@@ -326,6 +373,7 @@ impl Resolution {
     ///
     /// The union preserves signal/ptrace alerting for weak selectors without
     /// letting those PIDs into the userspace immunity set.
+    #[allow(dead_code)]
     pub fn all_pids(&self) -> BTreeSet<u32> {
         self.protected
             .pids()
@@ -354,6 +402,36 @@ impl Resolution {
         let mut identity = self.tripwire.clone();
         identity.merge(&self.protected);
         identity
+    }
+
+    /// W8-M07: Partition kernel `protected_pids` admission into strict priority
+    /// tiers so spoofable lower-PID `protect.comms` tripwires can NEVER saturate
+    /// the map and evict `protect_self` or anchored `[[protect.targets]]`.
+    /// Tier 1: Warden's own PID (if present in `protected`).
+    /// Tier 2: All anchored `protected` PIDs.
+    /// Tier 3: `tripwire_only_pids` capped to remaining capacity.
+    pub fn prioritized_pids(&self, max_cap: usize) -> Vec<u32> {
+        let mut out = Vec::with_capacity(max_cap.min(self.protected.len() + self.tripwire.len()));
+        let me = std::process::id();
+        if self.protected.pids().contains(&me) && out.len() < max_cap {
+            out.push(me);
+        }
+        for pid in self.protected.pids() {
+            if pid == me {
+                continue;
+            }
+            if out.len() >= max_cap {
+                break;
+            }
+            out.push(pid);
+        }
+        for pid in self.tripwire_only_pids() {
+            if out.len() >= max_cap {
+                break;
+            }
+            out.push(pid);
+        }
+        out
     }
 }
 

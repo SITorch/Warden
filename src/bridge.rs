@@ -302,7 +302,10 @@ fn tls_identity<'a>(host: &'a str, configured_sni: Option<&'a str>) -> &'a str {
     if bare.parse::<IpAddr>().is_ok() {
         host
     } else {
-        configured_sni.unwrap_or(host)
+        configured_sni
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(host)
     }
 }
 
@@ -333,7 +336,10 @@ impl Target {
             }
             (r, true)
         } else {
-            anyhow::bail!("bridge.url must start with http:// or https:// (got {url})");
+            anyhow::bail!(
+                "bridge.url must start with http:// or https:// (got {})",
+                crate::safe_log::redact_url_for_display(url)
+            );
         };
 
         // Strip any URL `#fragment` before authority/path splitting; RFC 9112
@@ -355,10 +361,16 @@ impl Target {
             // Bracketed IPv6, with or without a trailing `:port`. Split on the
             // closing bracket, NOT on ':' — the address itself is full of them.
             let (addr, tail) = inner.split_once(']').ok_or_else(|| {
-                anyhow::anyhow!("unclosed '[' in bridge.url (expected [addr]:port): {url}")
+                anyhow::anyhow!(
+                    "unclosed '[' in bridge.url (expected [addr]:port): {}",
+                    crate::safe_log::redact_url_for_display(url)
+                )
             })?;
             if addr.is_empty() {
-                anyhow::bail!("empty IPv6 host in bridge.url: {url}");
+                anyhow::bail!(
+                    "empty IPv6 host in bridge.url: {}",
+                    crate::safe_log::redact_url_for_display(url)
+                );
             }
             let port = match tail {
                 "" => {
@@ -379,7 +391,8 @@ impl Target {
             // which silently read `::1` as host `::` and port `1`. Refuse it
             // loudly rather than dial the wrong service.
             anyhow::bail!(
-                "unbracketed IPv6 literal in bridge.url: {url} — write it as [addr]:port"
+                "unbracketed IPv6 literal in bridge.url: {} — write it as [addr]:port",
+                crate::safe_log::redact_url_for_display(url)
             );
         } else {
             match authority.rsplit_once(':') {
@@ -397,7 +410,10 @@ impl Target {
             }
         };
         if host.is_empty() {
-            anyhow::bail!("empty host in bridge.url: {url}");
+            anyhow::bail!(
+                "empty host in bridge.url: {}",
+                crate::safe_log::redact_url_for_display(url)
+            );
         }
         // Phase 7: refuse injection at configuration time as well as at the
         // request seam below. `url` is operator-controlled and may contain a
@@ -694,8 +710,17 @@ pub fn envelope_with_health(
                     "prev_hash": prev_hash,
                     "record_hash": record_hash,
                 });
-                if let Some(tag) = obj.get("audit_hmac_tag").and_then(|v| v.as_str()) {
-                    if let Some(c_obj) = chain.as_object_mut() {
+                if let Some(c_obj) = chain.as_object_mut() {
+                    if let Some(version) =
+                        obj.get("audit_preimage_version").and_then(|v| v.as_u64())
+                    {
+                        c_obj.insert("preimage_version".to_string(), serde_json::json!(version));
+                    }
+                    if let Some(detail_hash) = obj.get("audit_detail_hash").and_then(|v| v.as_str())
+                    {
+                        c_obj.insert("detail_hash".to_string(), serde_json::json!(detail_hash));
+                    }
+                    if let Some(tag) = obj.get("audit_hmac_tag").and_then(|v| v.as_str()) {
                         c_obj.insert("hmac_tag".to_string(), serde_json::json!(tag));
                     }
                 }
@@ -826,9 +851,15 @@ impl BridgeClient {
         reject_control_or_space(&cfg.api_key, "api_key", MAX_HEADER_VALUE_BYTES)?;
         let tls = if cfg.mtls_enabled() {
             Some(TlsContext::new(
-                cfg.tls_ca_file.as_ref().expect("validated above"),
-                cfg.tls_cert_file.as_ref().expect("validated above"),
-                cfg.tls_key_file.as_ref().expect("validated above"),
+                cfg.tls_ca_file
+                    .as_ref()
+                    .ok_or_else(|| anyhow::anyhow!("mTLS requires tls_ca_file"))?,
+                cfg.tls_cert_file
+                    .as_ref()
+                    .ok_or_else(|| anyhow::anyhow!("mTLS requires tls_cert_file"))?,
+                cfg.tls_key_file
+                    .as_ref()
+                    .ok_or_else(|| anyhow::anyhow!("mTLS requires tls_key_file"))?,
             )?)
         } else {
             None
@@ -930,13 +961,22 @@ impl BridgeClient {
         let resolver = Arc::clone(&self.resolver);
         let host = self.target.host.clone();
         let port = self.target.port;
-        thread::spawn(move || {
-            let answer = resolver.lookup(&host, port);
-            let _ = tx.send(answer);
-            // The slot drops only when the OS actually answers. A caller that
-            // timed out cannot release it and start another hidden stall.
-            drop(slot);
-        });
+        // W8-M28: Use fallible `thread::Builder::spawn` so EAGAIN/resource exhaustion
+        // returns an explicit ResolveFailure instead of panicking/aborting the daemon.
+        if let Err(e) = thread::Builder::new()
+            .name("warden-bridge-dns".into())
+            .spawn(move || {
+                let answer = resolver.lookup(&host, port);
+                let _ = tx.send(answer);
+                // The slot drops only when the OS actually answers. A caller that
+                // timed out cannot release it and start another hidden stall.
+                drop(slot);
+            })
+        {
+            return Err(ResolveFailure::Unavailable(format!(
+                "failed to spawn bridge DNS worker: {e}"
+            )));
+        }
 
         let addr = match rx.recv_timeout(budget) {
             Ok(Ok(addr)) => addr,
@@ -1286,8 +1326,7 @@ fn read_error_body(stream: &mut Stream, buf: &mut Vec<u8>, started: Instant, bud
             }
         }
         if is_chunked {
-            return body.windows(5).any(|w| w == b"0\r\n\r\n")
-                || body.windows(3).any(|w| w == b"0\n\n");
+            return decode_chunked_bytes(body).is_some();
         }
         if let Some(len) = content_len {
             return body.len() >= len;
@@ -1330,25 +1369,42 @@ fn find_header_end(buf: &[u8]) -> Option<(usize, usize)> {
     None
 }
 
-fn decode_chunked_body(raw: &str) -> Option<String> {
-    let mut out = String::new();
-    let mut rest = raw;
+/// Byte-level RFC 9112 chunked transfer decoder. Operates strictly on raw bytes
+/// so multi-byte UTF-8 characters split across chunk boundaries can never panic.
+fn decode_chunked_bytes(raw: &[u8]) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut rem = raw;
     loop {
-        let (size_line, after_size) = rest.split_once("\r\n").or_else(|| rest.split_once('\n'))?;
+        let crlf = rem.windows(2).position(|w| w == b"\r\n");
+        let lf = rem.iter().position(|&b| b == b'\n');
+        let (line_end, eol_len) = match (crlf, lf) {
+            (Some(c), Some(l)) if c < l => (c, 2),
+            (_, Some(l)) => (l, 1),
+            _ => return None,
+        };
+        let size_line = std::str::from_utf8(&rem[..line_end]).ok()?.trim();
         let hex_part = size_line.split(';').next()?.trim();
+        if hex_part.is_empty() {
+            return None;
+        }
         let len = usize::from_str_radix(hex_part, 16).ok()?;
+        rem = &rem[line_end + eol_len..];
         if len == 0 {
             return Some(out);
         }
-        if after_size.len() < len {
+        if rem.len() < len {
             return None;
         }
-        out.push_str(&after_size[..len]);
-        let rem = &after_size[len..];
-        rest = rem
-            .strip_prefix("\r\n")
-            .or_else(|| rem.strip_prefix('\n'))?;
+        out.extend_from_slice(&rem[..len]);
+        rem = rem[len..]
+            .strip_prefix(b"\r\n")
+            .or_else(|| rem[len..].strip_prefix(b"\n"))?;
     }
+}
+
+fn decode_chunked_body(raw: &str) -> Option<String> {
+    let bytes = decode_chunked_bytes(raw.as_bytes())?;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// Pull `errors[].index` / `errors[].reason` out of a 400 response. The body is
@@ -1382,11 +1438,14 @@ fn parse_rejections(resp: &[u8]) -> Option<(Vec<Rejection>, String)> {
     let mut reasons = Vec::new();
     for err in errors {
         let index = err.get("index")?.as_u64()? as usize;
+        // W8-L21: Strip control characters from server-supplied rejection reasons
+        // to prevent log-injection / terminal escape sequences.
         let reason = err
             .get("reason")
             .and_then(|r| r.as_str())
             .unwrap_or("unspecified reason")
             .chars()
+            .filter(|c| !c.is_control())
             .take(120)
             .collect::<String>();
         reasons.push(format!("[{index}] {reason}"));
@@ -2484,5 +2543,37 @@ mod tests {
         assert_eq!(identity_consistency(&f), IdentityConsistency::NotApplicable);
         let env = envelope("web-01", "id", &f, Action::Observed);
         assert_eq!(env["identity_consistency"], "not_applicable");
+    }
+
+    #[test]
+    fn sec_h01_chunked_decoder_handles_multibyte_utf8_split_without_panic() {
+        // U+1F600 (4 bytes: F0 9F 98 80) split across two 2-byte chunks.
+        let mut wire = Vec::new();
+        wire.extend_from_slice(b"2\r\n");
+        wire.extend_from_slice(&[0xF0, 0x9F]);
+        wire.extend_from_slice(b"\r\n2\r\n");
+        wire.extend_from_slice(&[0x98, 0x80]);
+        wire.extend_from_slice(b"\r\n0\r\n\r\n");
+        let decoded = decode_chunked_bytes(&wire).expect("valid split UTF-8 chunks");
+        assert_eq!(std::str::from_utf8(&decoded).unwrap(), "\u{1F600}");
+    }
+
+    #[test]
+    fn sec_h02_bridge_empty_tls_sni_falls_back_to_host() {
+        assert_eq!(
+            tls_identity("ingest.example.com", Some("")),
+            "ingest.example.com"
+        );
+        assert_eq!(
+            tls_identity("ingest.example.com", Some("  \t ")),
+            "ingest.example.com"
+        );
+    }
+
+    #[test]
+    fn sec_m03_embedded_zero_crlf_inside_chunk_is_not_complete() {
+        // Chunk claims 20 bytes and embeds "0\r\n\r\n" in the middle without finishing.
+        let incomplete = b"14\r\nhello0\r\n\r\nworld";
+        assert!(decode_chunked_bytes(incomplete).is_none());
     }
 }

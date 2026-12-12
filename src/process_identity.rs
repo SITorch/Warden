@@ -31,6 +31,9 @@ use crate::lineage::AncestorHop;
 
 /// Hard bound on tracked process identities in memory.
 const MAX_TRACKED_PROCESSES: usize = 8192;
+/// H-17: Hard cap on tracked children per parent process to prevent unbounded
+/// Vec growth under fork-storm or long-lived supervisor daemons.
+const MAX_CHILDREN_PER_PARENT: usize = 256;
 /// Maximum child links retained per parent process.
 const MAX_CHILDREN_PER_PROCESS: usize = 64;
 /// Maximum ancestor hops walked upward.
@@ -269,7 +272,9 @@ impl ProcessIdentityEngine {
                             rec.parent = parent_id;
                         }
                         if let Some(prec) = self.records.get_mut(&parent_key) {
-                            if !prec.children.contains(&child_key) {
+                            if prec.children.len() < MAX_CHILDREN_PER_PARENT
+                                && !prec.children.contains(&child_key)
+                            {
                                 prec.children.push(child_key);
                             }
                         }
@@ -305,7 +310,9 @@ impl ProcessIdentityEngine {
                     }
                     prec.fork_count = prec.fork_count.saturating_add(1);
                     prec.last_seen_ns = e.ts_ns.max(prec.last_seen_ns);
-                    if !prec.children.contains(&child_key) {
+                    if prec.children.len() < MAX_CHILDREN_PER_PARENT
+                        && !prec.children.contains(&child_key)
+                    {
                         prec.children.push(child_key);
                     }
                     ParentIdentity {
@@ -439,9 +446,18 @@ impl ProcessIdentityEngine {
                     if proc.cmdline.is_some() {
                         rec.cmdline = proc.cmdline.clone();
                     }
-                    if proc.cgroup.is_some() {
+                    // W8-L20: Only re-parse and enrich `rec.container` when `cgroup`
+                    // actually changes (or `rec.container` is absent) so startup-seeded
+                    // or previously enriched K8s metadata is preserved across events.
+                    if proc.cgroup.is_some()
+                        && (rec.cgroup != proc.cgroup || rec.container.is_none())
+                    {
                         rec.cgroup = proc.cgroup.clone();
-                        rec.container = proc.cgroup.as_deref().and_then(parse_container_context);
+                        let mut parsed = proc.cgroup.as_deref().and_then(parse_container_context);
+                        if let Some(ref mut cctx) = parsed {
+                            crate::fleet_context::enrich_k8s_workload_from_proc(cctx, pid);
+                        }
+                        rec.container = parsed;
                     }
                     if let Some(ino) = kernel_inode.or_else(|| stat_exe_inode(proc.exe.as_deref()))
                     {
@@ -469,6 +485,17 @@ impl ProcessIdentityEngine {
                                 ts_ns
                             };
                             inherited_pid_ns = old.pid_ns;
+                            // DEFECT-04: Rewrite every child's `parent.key` from the removed
+                            // `Unanchored` key to `new_key` so `ancestry()` never breaks.
+                            for child_key in &inherited_children {
+                                if let Some(child_rec) = self.records.get_mut(child_key) {
+                                    if let Some(ref mut par) = child_rec.parent {
+                                        if par.key == prev_key {
+                                            par.key = new_key;
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                     // True PID reuse: mark previous anchored occupant as Exited
@@ -591,7 +618,7 @@ impl ProcessIdentityEngine {
 
         for _ in 0..MAX_ANCESTRY_HOPS {
             let parent_rec = if let Some(pk) = cur_key {
-                self.records.get(&pk)
+                self.records.get(&pk).or_else(|| self.get_active(pk.pid()))
             } else if cur_ppid > 1 {
                 self.get_active(cur_ppid)
             } else {
@@ -651,14 +678,18 @@ impl ProcessIdentityEngine {
                 }
             });
         }
-        // If still at capacity, drop the oldest inactive/exited record.
+        // M-10: If still at capacity, prefer evicting the oldest EXITED record
+        // first so quiet long-lived Active daemons are not evicted ahead of
+        // already-terminated processes.
         if self.records.len() >= MAX_TRACKED_PROCESSES {
-            if let Some(oldest_key) = self
+            let victim = self
                 .records
                 .iter()
+                .filter(|(_, r)| matches!(r.lifecycle, LifecycleState::Exited { .. }))
                 .min_by_key(|(_, r)| r.last_seen_ns)
-                .map(|(k, _)| *k)
-            {
+                .or_else(|| self.records.iter().min_by_key(|(_, r)| r.last_seen_ns))
+                .map(|(k, _)| *k);
+            if let Some(oldest_key) = victim {
                 self.records.remove(&oldest_key);
                 self.active_by_pid.retain(|_, k| *k != oldest_key);
             }

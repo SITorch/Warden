@@ -15,6 +15,12 @@ VERSION="${2:-$(awk -F'"' '/^version =/{print $2; exit}' "$REPO_DIR/Cargo.toml")
 log()  { printf 'export-release: %s\n' "$*"; }
 fail() { printf 'export-release: ERROR: %s\n' "$*" >&2; exit 1; }
 
+# W8-L30: Validate $VERSION strictly against ^[A-Za-z0-9._-]+$ (rejecting '/' and '..')
+# before constructing staging or output archive paths.
+if [[ ! "$VERSION" =~ ^[A-Za-z0-9._-]+$ ]] || [[ "$VERSION" == *".."* ]]; then
+  fail "invalid VERSION '$VERSION': must match ^[A-Za-z0-9._-]+$ and contain no '..'"
+fi
+
 # 1. Verify BPF stamp freshness
 log "verifying bpf/.built-from SHA-256 stamp..."
 SRC_HASH=$( { sha256sum "$REPO_DIR/bpf/warden.bpf.c" "$REPO_DIR/bpf/warden.h"; \

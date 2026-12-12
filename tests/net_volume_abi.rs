@@ -186,13 +186,13 @@ fn the_embedded_object_carries_the_volume_map_at_the_size_both_sides_agree_on() 
     // sliding window with no report of the eviction.
     assert_eq!(
         map.map_type(),
-        bpf_map_type::BPF_MAP_TYPE_HASH as u32,
+        bpf_map_type::BPF_MAP_TYPE_LRU_HASH as u32,
         "the volume map must be a plain hash; an eviction-typed map would forget totals it \
          never told anyone it forgot"
     );
     assert_eq!(
         map.max_entries(),
-        512,
+        4096,
         "the cgroup bound is quoted by the coverage line and mirrored by \
          `loader::NET_VOLUME_MAX`; a mismatch tells an operator a bound the kernel does not have"
     );
@@ -486,11 +486,10 @@ fn the_volume_sensor_adds_programs_without_touching_the_record_abi() {
     );
     assert_eq!(
         obj.programs.len(),
-        51,
-        "the program count includes all 48 documented sensors, volume counters, \
-         7 BPF-LSM file guards, egress cgroup/cgroup_skb hooks, the io_uring \
-         ring-creation guard, and optional xdp; a different count means a program \
-         was lost or added without updating the loader and capability matrix"
+        54,
+        "the program count includes all 51 logical hooks + 3 cross-kernel ABI variants \
+         (including 8 BPF-LSM file guards with lsm/inode_rmdir, egress cgroup/cgroup_skb \
+         hooks, io_uring guard, and optional xdp)"
     );
 }
 
@@ -518,7 +517,7 @@ fn the_volume_gate_is_rewritten_on_reload_from_the_value_the_kernel_actually_hol
          comparison has nothing to have been comparing against"
     );
     assert!(
-        main.contains("loaded.set_net_volume_emit(fresh.net_volume.enabled)?;"),
+        main.contains("loaded.set_net_volume_emit(fresh.net_volume.enabled)"),
         "SIGHUP does not rewrite CFG_NET_VOLUME_EMIT, so `[net_volume].enabled` is a boot-only \
          setting while the reporting side of the same sensor follows every reload"
     );

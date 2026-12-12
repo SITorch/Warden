@@ -211,10 +211,17 @@ pub struct SiemExportConfig {
     pub output_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prometheus_path: Option<String>,
+    /// W8-M42: Maximum SIEM output file size in bytes before rotation (default 64 MiB).
+    #[serde(default = "default_siem_max_bytes")]
+    pub max_bytes: u64,
 }
 
 fn default_siem_format() -> String {
     "ocsf".to_string()
+}
+
+fn default_siem_max_bytes() -> u64 {
+    64 * 1024 * 1024
 }
 
 impl Default for SiemExportConfig {
@@ -224,6 +231,7 @@ impl Default for SiemExportConfig {
             format: default_siem_format(),
             output_path: None,
             prometheus_path: None,
+            max_bytes: default_siem_max_bytes(),
         }
     }
 }
@@ -291,6 +299,9 @@ pub struct CloudControl {
     pub replay_state_path: Option<PathBuf>,
     #[serde(default = "default_true")]
     pub apply_signed_bundles: bool,
+    /// W8-M33: Explicit opt-in for Step 6 ShunDelta polling when `apply_signed_bundles = false`.
+    #[serde(default)]
+    pub apply_signed_shuns: bool,
     #[serde(default)]
     pub allow_remote_commands: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -311,6 +322,7 @@ impl Default for CloudControl {
             scope_id: None,
             replay_state_path: default_replay_state_path(),
             apply_signed_bundles: true,
+            apply_signed_shuns: false,
             allow_remote_commands: false,
             pinned_public_key_hex: None,
             allow_global_unscoped_tenant: false,
@@ -2117,10 +2129,11 @@ pub fn uplink_constraint_line(cfg: &Config) -> String {
                  for {verified:?} against bridge.tls_ca_file and presenting the agent certificate \
                  from bridge.tls_cert_file (private key path stays out of this line); the \
                  W2K-19 cleartext gate does not apply to this transport",
-                b.url
+                crate::safe_log::redact_url_for_display(&b.url)
             ));
         } else {
-            lines.push(describe("bridge", &b.url, b.allow_public_plaintext));
+            let safe_url = crate::safe_log::redact_url_for_display(&b.url);
+            lines.push(describe("bridge", &safe_url, b.allow_public_plaintext));
         }
     }
     if let Some(h) = &cfg.heartbeat {
@@ -2137,10 +2150,11 @@ pub fn uplink_constraint_line(cfg: &Config) -> String {
                  for {verified:?} against heartbeat.tls_ca_file and presenting the agent certificate \
                  from heartbeat.tls_cert_file (private key path stays out of this line); the \
                  W2K-19 cleartext gate does not apply to this transport",
-                h.url
+                crate::safe_log::redact_url_for_display(&h.url)
             ));
         } else {
-            lines.push(describe("heartbeat", &h.url, h.allow_public_plaintext));
+            let safe_url = crate::safe_log::redact_url_for_display(&h.url);
+            lines.push(describe("heartbeat", &safe_url, h.allow_public_plaintext));
         }
     }
     if lines.is_empty() {
@@ -2543,9 +2557,9 @@ fn default_mount_ignore_prefixes() -> Vec<String> {
         "/proc/self/fd",           // fd-relative bind sources
         "/run/systemd/namespace-", // systemd per-unit private mounts
         "/run/systemd/unit-root",  // systemd RootDirectory= staging
-        "/run/user",               // per-user runtime (flatpak/portal private dirs)
-        "/tmp/newroot",            // some sandboxes stage under /tmp
-        "/tmp/.private",
+                                   // WARDEN-V6-06 / W8-M67: World-writable `/tmp/newroot`, `/tmp/.private`, and
+                                   // broad `/run/user` were removed so unprivileged users cannot stage bind-mount
+                                   // escapes under user-writable directories.
     ]
     .iter()
     .map(|s| s.to_string())
@@ -2861,7 +2875,7 @@ fn classify_parent_open_error(err: &anyhow::Error) -> (&'static str, Option<&'st
 /// into the journal and into any caller that formatted the error. The span is
 /// the only part that may be trusted; it is a byte offset into the same text we
 /// just read, so the line/column can be derived without quoting anything.
-fn toml_parse_error(path: &Path, text: &str, err: &toml::de::Error) -> anyhow::Error {
+pub(crate) fn toml_parse_error(path: &Path, text: &str, err: &toml::de::Error) -> anyhow::Error {
     let location = err.span().map(|span| {
         // `span.start` comes from the parser over `text`, so it should be a
         // boundary; `get` keeps a malformed span from panicking anyway.
@@ -2928,7 +2942,15 @@ impl Config {
                             refusal: None,
                             mode_octal: Some(format!("{mode:04o}")),
                             uid: Some(meta.uid()),
-                            owner_matches_agent: Some(meta.uid() == unsafe { libc::geteuid() }),
+                            owner_matches_agent: Some(
+                                crate::secure_fs::is_trusted_owner_for_policy(
+                                    meta.uid(),
+                                    meta.gid(),
+                                    mode,
+                                    false,
+                                    crate::secure_fs::TrustPolicy::audit(),
+                                ),
+                            ),
                             group_world_writable: Some(mode & 0o022 != 0),
                             file_contents_read: false,
                         }
@@ -3045,7 +3067,98 @@ impl Config {
             anyhow::bail!("{problem}");
         }
 
+        // W8-L25: Validate [c2_rules] bounds and invariants.
+        if !self.c2_rules.max_jitter.is_finite() || !(0.0..=1.0).contains(&self.c2_rules.max_jitter)
+        {
+            anyhow::bail!(
+                "c2_rules.max_jitter ({}) must be finite and within 0.0..=1.0",
+                self.c2_rules.max_jitter
+            );
+        }
+        if self.c2_rules.min_interval_secs > self.c2_rules.max_interval_secs {
+            anyhow::bail!(
+                "c2_rules.min_interval_secs ({}) must be <= c2_rules.max_interval_secs ({})",
+                self.c2_rules.min_interval_secs,
+                self.c2_rules.max_interval_secs
+            );
+        }
+        if self.c2_rules.max_actors == 0 || self.c2_rules.max_actors > 100_000 {
+            anyhow::bail!(
+                "c2_rules.max_actors ({}) must be within 1..=100000",
+                self.c2_rules.max_actors
+            );
+        }
+        if self.c2_rules.max_history < 2 || self.c2_rules.max_history > 1_024 {
+            anyhow::bail!(
+                "c2_rules.max_history ({}) must be within 2..=1024",
+                self.c2_rules.max_history
+            );
+        }
+        if self.c2_rules.max_destinations == 0 || self.c2_rules.max_destinations > 4_096 {
+            anyhow::bail!(
+                "c2_rules.max_destinations ({}) must be within 1..=4096",
+                self.c2_rules.max_destinations
+            );
+        }
+
+        // W8-M77: Validate threat_intel.ioc_feed_paths and custom_rule_paths.
+        for (field, paths) in [
+            (
+                "threat_intel.ioc_feed_paths",
+                &self.threat_intel.ioc_feed_paths,
+            ),
+            (
+                "threat_intel.custom_rule_paths",
+                &self.threat_intel.custom_rule_paths,
+            ),
+        ] {
+            for (index, raw_path) in paths.iter().enumerate() {
+                let trimmed = raw_path.trim();
+                if trimmed.is_empty()
+                    || trimmed != raw_path
+                    || !trimmed.starts_with('/')
+                    || trimmed == "/"
+                    || trimmed.contains('\0')
+                    || std::path::Path::new(trimmed)
+                        .components()
+                        .any(|c| matches!(c, std::path::Component::ParentDir))
+                {
+                    anyhow::bail!(
+                        "{field}[{index}] ({raw_path:?}) must be a clean absolute file path with no whitespace, NUL, or '..' traversal"
+                    );
+                }
+            }
+        }
+
+        // W8-M80: Refuse enforce.arm = true when no guarded files are configured,
+        // and validate every guarded_files entry's path and non-zero deny_mask().
+        if self.enforce.arm && self.enforce.guarded_files.is_empty() {
+            anyhow::bail!(
+                "enforce.arm = true requires at least one valid [[enforce.guarded_files]] entry"
+            );
+        }
         for (index, g) in self.enforce.guarded_files.iter().enumerate() {
+            let trimmed_path = g.path.trim();
+            if trimmed_path.is_empty()
+                || trimmed_path != g.path
+                || !trimmed_path.starts_with('/')
+                || trimmed_path == "/"
+                || trimmed_path.contains('\0')
+                || std::path::Path::new(trimmed_path)
+                    .components()
+                    .any(|c| matches!(c, std::path::Component::ParentDir))
+            {
+                anyhow::bail!(
+                    "enforce.guarded_files[{index}] has invalid path {:?}: must be a clean absolute file path with no whitespace, NUL, or '..' traversal",
+                    g.path
+                );
+            }
+            if g.deny_mask() == 0 {
+                anyhow::bail!(
+                    "enforce.guarded_files[{index}] ({}) has deny_mask() == 0: specify at least one deny intent (read, write, unlink)",
+                    g.path
+                );
+            }
             if g.authorized_uid == 0 && !g.allow_root {
                 anyhow::bail!(
                     "enforce.guarded_files[{index}] ({}) names authorized_uid = 0 \
@@ -3339,7 +3452,10 @@ impl Config {
                     present.join(", ")
                 );
             }
-            let https = b.url.len() >= 8 && b.url[..8].eq_ignore_ascii_case("https://");
+            let https = b
+                .url
+                .get(..8)
+                .is_some_and(|p| p.eq_ignore_ascii_case("https://"));
             if b.mtls_enabled() && !https {
                 anyhow::bail!(
                     "bridge has complete mTLS material but bridge.url is not https://: refusing \
@@ -3362,7 +3478,17 @@ impl Config {
                     ("tls_cert_file", cert),
                     ("tls_key_file", key),
                 ] {
-                    use std::os::unix::fs::OpenOptionsExt;
+                    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+                    let _parent = crate::secure_fs::open_secure_parent(
+                        path,
+                        crate::secure_fs::TrustPolicy::config(),
+                    )
+                    .with_context(|| {
+                        format!(
+                            "bridge.{label} ({}) has untrusted parent directory",
+                            path.display()
+                        )
+                    })?;
                     let sym_meta = std::fs::symlink_metadata(path).with_context(|| {
                         format!("cannot lstat bridge.{label} ({})", path.display())
                     })?;
@@ -3372,26 +3498,43 @@ impl Config {
                             path.display()
                         );
                     }
-                    std::fs::OpenOptions::new()
+                    let opened = std::fs::OpenOptions::new()
                         .read(true)
                         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
                         .open(path)
                         .with_context(|| {
                             format!("bridge.{label} ({}) is not readable", path.display())
                         })?;
-                }
-                let mode = std::fs::symlink_metadata(key)
-                    .with_context(|| format!("cannot stat bridge.tls_key_file {}", key.display()))?
-                    .permissions()
-                    .mode()
-                    & 0o777;
-                if mode & 0o077 != 0 {
-                    anyhow::bail!(
-                        "bridge.tls_key_file ({}) has mode {:04o}; OpenSSL requires 0600 so the \
-                         agent key is not group/world readable",
-                        key.display(),
-                        mode
-                    );
+                    let fd_meta = opened.metadata().with_context(|| {
+                        format!("cannot fstat bridge.{label} ({})", path.display())
+                    })?;
+                    if !fd_meta.file_type().is_file() {
+                        anyhow::bail!("bridge.{label} ({}) must be a regular file", path.display());
+                    }
+                    let euid = unsafe { libc::geteuid() };
+                    if fd_meta.uid() != 0 && fd_meta.uid() != euid {
+                        anyhow::bail!(
+                            "bridge.{label} ({}) is owned by uid {} (expected root or uid {euid})",
+                            path.display(),
+                            fd_meta.uid()
+                        );
+                    }
+                    let mode = fd_meta.permissions().mode() & 0o777;
+                    if mode & 0o022 != 0 {
+                        anyhow::bail!(
+                            "bridge.{label} ({}) has mode {:04o}; TLS material must not be group/world writable",
+                            path.display(),
+                            mode
+                        );
+                    }
+                    if label == "tls_key_file" && (mode & 0o077 != 0) {
+                        anyhow::bail!(
+                            "bridge.tls_key_file ({}) has mode {:04o}; OpenSSL requires 0600 so the \
+                             agent key is not group/world readable",
+                            key.display(),
+                            mode
+                        );
+                    }
                 }
                 if let Some(sni) = &b.tls_sni {
                     if sni.trim().is_empty() {
@@ -3455,7 +3598,10 @@ impl Config {
                     hb_present.join(", ")
                 );
             }
-            let hb_https = h.url.len() >= 8 && h.url[..8].eq_ignore_ascii_case("https://");
+            let hb_https = h
+                .url
+                .get(..8)
+                .is_some_and(|p| p.eq_ignore_ascii_case("https://"));
             if h.mtls_enabled() && !hb_https {
                 anyhow::bail!(
                     "heartbeat has complete mTLS material but heartbeat.url is not https://: \
@@ -3478,7 +3624,17 @@ impl Config {
                     ("tls_cert_file", cert),
                     ("tls_key_file", key),
                 ] {
-                    use std::os::unix::fs::OpenOptionsExt;
+                    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+                    let _parent = crate::secure_fs::open_secure_parent(
+                        path,
+                        crate::secure_fs::TrustPolicy::config(),
+                    )
+                    .with_context(|| {
+                        format!(
+                            "heartbeat.{label} ({}) has untrusted parent directory",
+                            path.display()
+                        )
+                    })?;
                     let sym_meta = std::fs::symlink_metadata(path).with_context(|| {
                         format!("cannot lstat heartbeat.{label} ({})", path.display())
                     })?;
@@ -3488,28 +3644,46 @@ impl Config {
                             path.display()
                         );
                     }
-                    std::fs::OpenOptions::new()
+                    let opened = std::fs::OpenOptions::new()
                         .read(true)
                         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
                         .open(path)
                         .with_context(|| {
                             format!("heartbeat.{label} ({}) is not readable", path.display())
                         })?;
-                }
-                let mode = std::fs::symlink_metadata(key)
-                    .with_context(|| {
-                        format!("cannot stat heartbeat.tls_key_file {}", key.display())
-                    })?
-                    .permissions()
-                    .mode()
-                    & 0o777;
-                if mode & 0o077 != 0 {
-                    anyhow::bail!(
-                        "heartbeat.tls_key_file ({}) has mode {:04o}; OpenSSL requires 0600 so the \
-                         agent key is not group/world readable",
-                        key.display(),
-                        mode
-                    );
+                    let fd_meta = opened.metadata().with_context(|| {
+                        format!("cannot fstat heartbeat.{label} ({})", path.display())
+                    })?;
+                    if !fd_meta.file_type().is_file() {
+                        anyhow::bail!(
+                            "heartbeat.{label} ({}) must be a regular file",
+                            path.display()
+                        );
+                    }
+                    let euid = unsafe { libc::geteuid() };
+                    if fd_meta.uid() != 0 && fd_meta.uid() != euid {
+                        anyhow::bail!(
+                            "heartbeat.{label} ({}) is owned by uid {} (expected root or uid {euid})",
+                            path.display(),
+                            fd_meta.uid()
+                        );
+                    }
+                    let mode = fd_meta.permissions().mode() & 0o777;
+                    if mode & 0o022 != 0 {
+                        anyhow::bail!(
+                            "heartbeat.{label} ({}) has mode {:04o}; TLS material must not be group/world writable",
+                            path.display(),
+                            mode
+                        );
+                    }
+                    if label == "tls_key_file" && (mode & 0o077 != 0) {
+                        anyhow::bail!(
+                            "heartbeat.tls_key_file ({}) has mode {:04o}; OpenSSL requires 0600 so the \
+                             agent key is not group/world readable",
+                            key.display(),
+                            mode
+                        );
+                    }
                 }
                 if h.tls_sni.as_deref().is_some_and(|s| s.trim().is_empty()) {
                     anyhow::bail!("heartbeat.tls_sni must not be empty when set");
@@ -3609,33 +3783,56 @@ impl Config {
                 .map_err(|e| anyhow::anyhow!("egress.cidr_deny cannot be installed: {e}"))?;
         }
 
+        // W8-M74: Validate every configured exception rule so empty-string or
+        // root-wildcard predicates fail closed during config validation.
+        for (i, exc) in self.exceptions.iter().enumerate() {
+            exc.validate()
+                .map_err(|e| anyhow::anyhow!("exceptions[{i}] is invalid: {e}"))?;
+        }
+
         if self.siem_export.enabled {
-            let fmt = self.siem_export.format.to_ascii_lowercase();
-            if !matches!(fmt.as_str(), "ocsf" | "cef" | "both") {
-                anyhow::bail!(
-                    "siem_export.format must be ocsf, cef, or both, got {:?}",
-                    self.siem_export.format
-                );
-            }
-            if self.siem_export.output_path.is_none() && self.siem_export.prometheus_path.is_none()
+            #[cfg(not(feature = "enterprise"))]
             {
                 anyhow::bail!(
-                    "siem_export.enabled = true requires output_path and/or prometheus_path"
+                    "siem_export.enabled = true requires a build compiled with `--features enterprise` (W8-M43)"
                 );
             }
-            for (field, val) in [
-                (
-                    "siem_export.output_path",
-                    self.siem_export.output_path.as_deref(),
-                ),
-                (
-                    "siem_export.prometheus_path",
-                    self.siem_export.prometheus_path.as_deref(),
-                ),
-            ] {
-                if let Some(p) = val {
-                    if !p.starts_with('/') || p == "/" || p.contains("..") {
-                        anyhow::bail!("{field} must be an absolute path without '..'");
+            #[cfg(feature = "enterprise")]
+            {
+                if self.siem_export.max_bytes < 4096 {
+                    anyhow::bail!(
+                        "siem_export.max_bytes must be >= 4096, got {}",
+                        self.siem_export.max_bytes
+                    );
+                }
+                let fmt = self.siem_export.format.to_ascii_lowercase();
+                if !matches!(fmt.as_str(), "ocsf" | "cef" | "both") {
+                    anyhow::bail!(
+                        "siem_export.format must be ocsf, cef, or both, got {:?}",
+                        self.siem_export.format
+                    );
+                }
+                if self.siem_export.output_path.is_none()
+                    && self.siem_export.prometheus_path.is_none()
+                {
+                    anyhow::bail!(
+                        "siem_export.enabled = true requires output_path and/or prometheus_path"
+                    );
+                }
+                for (field, val) in [
+                    (
+                        "siem_export.output_path",
+                        self.siem_export.output_path.as_deref(),
+                    ),
+                    (
+                        "siem_export.prometheus_path",
+                        self.siem_export.prometheus_path.as_deref(),
+                    ),
+                ] {
+                    if let Some(p) = val {
+                        if !p.starts_with('/') || p == "/" || p.contains("..") {
+                            anyhow::bail!("{field} must be an absolute path without '..'");
+                        }
                     }
                 }
             }
@@ -3723,12 +3920,9 @@ impl Config {
                         "cloud_control.allow_remote_commands = true requires a non-empty [cloud_control].tenant_id for multi-tenant isolation (WZ-07, P1 #10)"
                     );
                 }
-            } else if self.cloud_control.apply_signed_bundles
-                && !valid_tenant
-                && !self.cloud_control.allow_global_unscoped_tenant
-            {
+            } else if !valid_tenant && !self.cloud_control.allow_global_unscoped_tenant {
                 anyhow::bail!(
-                    "cloud_control.apply_signed_bundles = true requires a non-empty [cloud_control].tenant_id (or explicit allow_global_unscoped_tenant = true) (P1 #10)"
+                    "cloud_control.enabled = true requires a non-empty [cloud_control].tenant_id (or explicit allow_global_unscoped_tenant = true) (P1 #10, W8-M33)"
                 );
             }
             if let Some(ref pk) = self.cloud_control.pinned_public_key_hex {
@@ -5191,7 +5385,6 @@ deny = ["read", "write", "exec"]
             "/usr/bin/dockerd",
             "/usr/bin/containerd",
             "/usr/bin/runc",
-            "/usr/bin/socat1",
         ] {
             assert!(
                 cfg.mount_rules

@@ -2,21 +2,21 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "name": "WARDEN-v0.1.0-rc.1-source-candidate",
-  "documentNamespace": "https://example.invalid/spdx/warden/rc1-candidate-20261209",
+  "name": "WARDEN-v0.1.0-rc.2-source-candidate",
+  "documentNamespace": "https://example.invalid/spdx/warden/rc2-candidate-20261211",
   "creationInfo": {
-    "created": "2026-12-09T12:00:00Z",
+    "created": "2026-12-11T12:00:00Z",
     "creators": [
       "Tool: warden-prq-01-spdx-fallback-1.0",
       "Organization: WARDEN contributors"
     ],
-    "comment": "Fallback SBOM originally generated from cargo metadata --offline --locked, Cargo.lock checksums, ldd, and BPF object hashes. Refreshed the serde_json component identity/checksum and the root component's Cargo.lock digest against the updated application lockfile on 2026-12-07. Package inventory and dependency relationships are retained; this is a lock-aligned metadata refresh, not a new full SBOM scan. Namespace remains a placeholder and is not a published resolvable URI. The document identity and root artifact were updated for the v0.1.0-rc.1 release candidate on 2026-12-09."
+    "comment": "Fallback SBOM originally generated from cargo metadata --offline --locked, Cargo.lock checksums, ldd, and BPF object hashes. Refreshed the serde_json component identity/checksum and the root component's Cargo.lock digest against the updated application lockfile on 2026-12-07. Package inventory and dependency relationships are retained; this is a lock-aligned metadata refresh, not a new full SBOM scan. Namespace remains a placeholder and is not a published resolvable URI. The document identity and root artifact were updated for the v0.1.0-rc.2 release candidate on 2026-12-11."
   },
   "packages": [
     {
       "SPDXID": "SPDXRef-warden",
       "name": "warden",
-      "versionInfo": "0.1.0-rc.1",
+      "versionInfo": "0.1.0-rc.2",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "licenseConcluded": "GPL-2.0-only",
@@ -26,7 +26,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "d2dde3fd418b4f4fe220f2904215034b8151ce496f9056575c4893caa1c83865"
+          "checksumValue": "f170751f6c6b1f6312c6b17b9a6128228b2daefd977963b7641d93cc0e85f79e"
         }
       ]
     },
@@ -1671,7 +1671,13 @@
       "licenseConcluded": "NOASSERTION",
       "licenseDeclared": "NOASSERTION",
       "copyrightText": "NOASSERTION",
-      "comment": "Native dynamically linked library detected via ldd; version/license not resolved locally."
+      "comment": "Native dynamically linked library detected via ldd; version/license not resolved locally.",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "54623b6e74fb2349ce584c0becc90e490c8c4b14bee468b0bf45143d7f1441f0"
+        }
+      ]
     },
     {
       "SPDXID": "SPDXRef-native-libcrypto_so_3",
@@ -1681,7 +1687,13 @@
       "licenseConcluded": "NOASSERTION",
       "licenseDeclared": "NOASSERTION",
       "copyrightText": "NOASSERTION",
-      "comment": "Native dynamically linked library detected via ldd; version/license not resolved locally."
+      "comment": "Native dynamically linked library detected via ldd; version/license not resolved locally.",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "d4e13113857c082b6b514a32e32e88eb160a4cfb654478f3fcb2078db8cc2622"
+        }
+      ]
     },
     {
       "SPDXID": "SPDXRef-native-libgcc_s_so_1",
@@ -1691,7 +1703,13 @@
       "licenseConcluded": "NOASSERTION",
       "licenseDeclared": "NOASSERTION",
       "copyrightText": "NOASSERTION",
-      "comment": "Native dynamically linked library detected via ldd; version/license not resolved locally."
+      "comment": "Native dynamically linked library detected via ldd; version/license not resolved locally.",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "9d339ecb409578d6a5d587e6c537a8f9589b8a13fefba30d167433a4b5758bee"
+        }
+      ]
     },
     {
       "SPDXID": "SPDXRef-native-libc_so_6",
@@ -1701,7 +1719,13 @@
       "licenseConcluded": "NOASSERTION",
       "licenseDeclared": "NOASSERTION",
       "copyrightText": "NOASSERTION",
-      "comment": "Native dynamically linked library detected via ldd; version/license not resolved locally."
+      "comment": "Native dynamically linked library detected via ldd; version/license not resolved locally.",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "84039e504775f21108120293af37094656c586ae974c9b9b13aae26463e4a476"
+        }
+      ]
     },
     {
       "SPDXID": "SPDXRef-native-libz_so_1",
@@ -1711,7 +1735,13 @@
       "licenseConcluded": "NOASSERTION",
       "licenseDeclared": "NOASSERTION",
       "copyrightText": "NOASSERTION",
-      "comment": "Native dynamically linked library detected via ldd; version/license not resolved locally."
+      "comment": "Native dynamically linked library detected via ldd; version/license not resolved locally.",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "27fa6c6cb94fb5b099ead61758a300dbc392d1dbf307fff6c16a9b8e57fdc9de"
+        }
+      ]
     },
     {
       "SPDXID": "SPDXRef-native-libzstd_so_1",
@@ -1721,7 +1751,13 @@
       "licenseConcluded": "NOASSERTION",
       "licenseDeclared": "NOASSERTION",
       "copyrightText": "NOASSERTION",
-      "comment": "Native dynamically linked library detected via ldd; version/license not resolved locally."
+      "comment": "Native dynamically linked library detected via ldd; version/license not resolved locally.",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "c10ce8c1a4417fc10e1b7ac4fa1d6df16da13335f5d613d17a60253b106252a9"
+        }
+      ]
     },
     {
       "SPDXID": "SPDXRef-bpf-object",
@@ -1734,7 +1770,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "1f6fc86834875152e8c2790b1dd9efc9dfbfdd3e356b79b73e40ea0f3f4a93b0"
+          "checksumValue": "1343ce72e4daee3cb9f9591ef324a23a44fa938309ec5bb47e1939a7fc57623e"
         }
       ],
       "comment": "Prebuilt 48-program CO-RE eBPF object rebuilt with -fdebug-prefix-map for public release (builder paths removed). Source provenance in bpf/.built-from."

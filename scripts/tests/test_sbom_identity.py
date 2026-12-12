@@ -81,6 +81,8 @@ class SbomIdentityTests(unittest.TestCase):
         packages: list[dict],
         locked: list[dict[str, str]],
         artifacts: list[str] | None = None,
+        *,
+        scope: str = "full",
     ) -> tuple[dict, dict, Path, Path]:
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -89,7 +91,12 @@ class SbomIdentityTests(unittest.TestCase):
         lock_path = root / "Cargo.lock"
         sbom_path.write_text(spdx_text(packages), encoding="utf-8")
         lock_path.write_text(lock_text(locked), encoding="utf-8")
-        document, report = csi.verify(sbom_path, lock_path, csi.load_artifacts(artifacts or [], sbom_path))
+        document, report = csi.verify(
+            sbom_path,
+            lock_path,
+            csi.load_artifacts(artifacts or [], sbom_path),
+            scope=scope,
+        )
         return document, report, sbom_path, lock_path
 
     def test_same_package_name_different_versions_are_distinct(self) -> None:
@@ -189,6 +196,34 @@ class SbomIdentityTests(unittest.TestCase):
         self.assertEqual(
             len([i for i in report["issues"] if i["code"] == "UNVERIFIED_LOCAL_COMPONENT"]), 1
         )
+
+    def test_source_scope_reports_local_components_without_failing(self) -> None:
+        crate_checksum = "e" * 64
+        local_checksum = "d" * 64
+        locked = [{"name": "foo", "version": "1.0.0", "checksum": crate_checksum}]
+        local = {
+            "SPDXID": "SPDXRef-local",
+            "name": "warden",
+            "versionInfo": "1.0.0",
+            "downloadLocation": "NOASSERTION",
+            "checksums": [{"algorithm": "SHA256", "checksumValue": local_checksum}],
+        }
+        packages = [crate("SPDXRef-foo", "foo", "1.0.0", crate_checksum), local]
+
+        # Full scope fails closed on an unmapped local component.
+        _document, report, _sbom, _lock = self.verify_in_temp(packages, locked)
+        self.assertEqual(report["status"], "FAIL")
+        self.assertIn("UNVERIFIED_LOCAL_COMPONENT", codes(report))
+
+        # Source scope records the skip explicitly instead of claiming it passed.
+        _document, report, _sbom, _lock = self.verify_in_temp(
+            packages, locked, scope="source"
+        )
+        self.assertEqual(report["status"], "PASS (source scope)")
+        self.assertEqual(report["scope"], "source")
+        self.assertEqual(report["skipped_local_count"], 1)
+        self.assertEqual(report["skipped_local"][0]["spdx_id"], "SPDXRef-local")
+        self.assertNotIn("UNVERIFIED_LOCAL_COMPONENT", codes(report))
 
     def test_missing_checksum_is_reported(self) -> None:
         checksum = "9" * 64
@@ -318,6 +353,21 @@ class SbomIdentityTests(unittest.TestCase):
         )
         self.assertEqual(report["status"], "FAIL")
         self.assertIn("CHECKSUM_MISMATCH", codes(report))
+
+    def test_ldd_native_paths_extracts_only_resolved_libraries(self) -> None:
+        output = """\tlinux-vdso.so.1 (0x00007fff)
+\tlibcrypto.so.3 => /usr/lib/x86_64-linux-gnu/libcrypto.so.3 (0x00007f00)
+\tlibc.so.6 => /usr/lib/x86_64-linux-gnu/libc.so.6 (0x00007f01)
+\t/lib64/ld-linux-x86-64.so.2 (0x00007f02)
+\tlibmissing.so => not found
+"""
+        self.assertEqual(
+            csi.ldd_native_paths(output),
+            {
+                "libcrypto.so.3": "/usr/lib/x86_64-linux-gnu/libcrypto.so.3",
+                "libc.so.6": "/usr/lib/x86_64-linux-gnu/libc.so.6",
+            },
+        )
 
 
 if __name__ == "__main__":

@@ -88,9 +88,10 @@ struct EdgeKey {
 
 #[derive(Debug, Default)]
 pub struct NetSketchAggregator {
-    talkers: HashMap<TalkerKey, u64>,
-    edges: HashMap<EdgeKey, u64>,
-    flood_suspects: HashMap<String, u64>,
+    talkers: HashMap<TalkerKey, (u64, u64)>,
+    edges: HashMap<EdgeKey, (u64, u64)>,
+    flood_suspects: HashMap<String, (u64, u64)>,
+    seq: u64,
     prev_xdp: XdpStats,
 }
 
@@ -118,9 +119,25 @@ impl NetSketchAggregator {
             pid,
             comm: comm.to_string(),
         };
-        if self.talkers.contains_key(&tk) || self.talkers.len() < MAX_TRACKED_DESTS {
-            let hits = self.talkers.entry(tk).or_insert(0);
+        // W8-L15: Replace first-N-wins saturation with bounded min-hit / oldest-seq
+        // eviction so early single-hit benign churn cannot lock out later destinations.
+        self.seq = self.seq.saturating_add(1);
+        let seq = self.seq;
+        if let Some((hits, last_seq)) = self.talkers.get_mut(&tk) {
             *hits = hits.saturating_add(1);
+            *last_seq = seq;
+        } else {
+            if self.talkers.len() >= MAX_TRACKED_DESTS {
+                if let Some(victim) = self
+                    .talkers
+                    .iter()
+                    .min_by_key(|(_, &(h, s))| (h, s))
+                    .map(|(k, _)| k.clone())
+                {
+                    self.talkers.remove(&victim);
+                }
+            }
+            self.talkers.insert(tk, (1, seq));
         }
 
         let ek = EdgeKey {
@@ -131,9 +148,21 @@ impl NetSketchAggregator {
             proto: proto.to_string(),
             socket_cookie,
         };
-        if self.edges.contains_key(&ek) || self.edges.len() < MAX_TRACKED_EDGES {
-            let hits = self.edges.entry(ek).or_insert(0);
+        if let Some((hits, last_seq)) = self.edges.get_mut(&ek) {
             *hits = hits.saturating_add(1);
+            *last_seq = seq;
+        } else {
+            if self.edges.len() >= MAX_TRACKED_EDGES {
+                if let Some(victim) = self
+                    .edges
+                    .iter()
+                    .min_by_key(|(_, &(h, s))| (h, s))
+                    .map(|(k, _)| k.clone())
+                {
+                    self.edges.remove(&victim);
+                }
+            }
+            self.edges.insert(ek, (1, seq));
         }
     }
 
@@ -141,10 +170,24 @@ impl NetSketchAggregator {
         if ip.is_loopback() || ip.is_unspecified() {
             return;
         }
+        self.seq = self.seq.saturating_add(1);
+        let seq = self.seq;
         let key = ip.to_string();
-        if self.flood_suspects.contains_key(&key) || self.flood_suspects.len() < 128 {
-            let cnt = self.flood_suspects.entry(key).or_insert(0);
+        if let Some((cnt, last_seq)) = self.flood_suspects.get_mut(&key) {
             *cnt = cnt.saturating_add(1);
+            *last_seq = seq;
+        } else {
+            if self.flood_suspects.len() >= 128 {
+                if let Some(victim) = self
+                    .flood_suspects
+                    .iter()
+                    .min_by_key(|(_, &(c, s))| (c, s))
+                    .map(|(k, _)| k.clone())
+                {
+                    self.flood_suspects.remove(&victim);
+                }
+            }
+            self.flood_suspects.insert(key, (1, seq));
         }
     }
 
@@ -174,7 +217,7 @@ impl NetSketchAggregator {
         let mut talkers: Vec<TopTalker> = self
             .talkers
             .drain()
-            .map(|(k, hits)| TopTalker {
+            .map(|(k, (hits, _))| TopTalker {
                 ip: k.dst_ip,
                 port: k.dst_port,
                 proto: k.proto,
@@ -189,7 +232,7 @@ impl NetSketchAggregator {
         let mut flow_edges: Vec<ProcessFlowEdge> = self
             .edges
             .drain()
-            .map(|(k, hits)| ProcessFlowEdge {
+            .map(|(k, (hits, _))| ProcessFlowEdge {
                 pid: k.pid,
                 comm: k.comm,
                 dst_ip: k.dst_ip,
@@ -202,7 +245,11 @@ impl NetSketchAggregator {
         flow_edges.sort_by_key(|b| std::cmp::Reverse(b.hits));
         flow_edges.truncate(DIGEST_TOP_EDGES);
 
-        let mut suspects: Vec<(String, u64)> = self.flood_suspects.drain().collect();
+        let mut suspects: Vec<(String, u64)> = self
+            .flood_suspects
+            .drain()
+            .map(|(ip, (cnt, _))| (ip, cnt))
+            .collect();
         suspects.sort_by_key(|b| std::cmp::Reverse(b.1));
         let flood_suspect_ips: Vec<String> =
             suspects.into_iter().take(32).map(|(ip, _)| ip).collect();

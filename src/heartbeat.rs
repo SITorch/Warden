@@ -19,7 +19,7 @@
 use std::io::{Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -59,7 +59,33 @@ impl Write for HbStream {
 
 /// Spawn the heartbeat thread. Returns a handle whose `stop()` (or drop) ends
 /// the loop cleanly. Ok(None) when no heartbeat is configured.
+/// W8-M35: Process-local monotonic timestamp in nanoseconds (always >= 1) used
+/// to couple heartbeat liveness to actual main event-loop progress.
+pub fn monotonic_now_ns() -> u64 {
+    static EPOCH: OnceLock<Instant> = OnceLock::new();
+    let epoch = EPOCH.get_or_init(Instant::now);
+    (Instant::now().saturating_duration_since(*epoch).as_nanos() as u64).saturating_add(1)
+}
+
+/// W8-M35: Returns true if the main event loop has not recorded a tick for
+/// more than `max(2 * interval, 2s)`, indicating a stalled/deadlocked main loop.
+pub fn is_main_loop_stalled(last_tick_ns: u64, now_ns: u64, interval: Duration) -> bool {
+    let threshold_ns = (interval.as_nanos() as u64)
+        .saturating_mul(2)
+        .max(2_000_000_000);
+    now_ns.saturating_sub(last_tick_ns) > threshold_ns
+}
+
+#[allow(dead_code)]
 pub fn spawn(cfg: Option<Heartbeat>, host: String) -> anyhow::Result<Option<HeartbeatHandle>> {
+    spawn_with_liveness(cfg, host, None)
+}
+
+pub fn spawn_with_liveness(
+    cfg: Option<Heartbeat>,
+    host: String,
+    main_loop_tick_ns: Option<Arc<AtomicU64>>,
+) -> anyhow::Result<Option<HeartbeatHandle>> {
     let cfg = match cfg {
         Some(c) => c,
         None => return Ok(None),
@@ -75,9 +101,9 @@ pub fn spawn(cfg: Option<Heartbeat>, host: String) -> anyhow::Result<Option<Hear
     if host.is_empty()
         || host
             .bytes()
-            .any(|b| b <= 0x20 || b == 0x7f || matches!(b, b'&' | b'#' | b'?' | b'/' | b'%'))
+            .any(|b| b <= 0x20 || b == 0x7f || matches!(b, b'&' | b'#' | b'?' | b'/' | b'%' | b'|'))
     {
-        anyhow::bail!("heartbeat host label contains unsafe control or query characters");
+        anyhow::bail!("heartbeat host label contains unsafe control, pipe, or query characters");
     }
     if let Some(ref k) = cfg.api_key {
         if k.bytes().any(|b| b <= 0x20 || b == 0x7f) {
@@ -118,7 +144,35 @@ pub fn spawn(cfg: Option<Heartbeat>, host: String) -> anyhow::Result<Option<Hear
             // unwritable seq file would otherwise warn every interval for the
             // life of the process. Reset on success so a later break warns again.
             let mut persist_reported = false;
+            let mut stall_reported = false;
             while flag.load(Ordering::Relaxed) {
+                // W8-M35: Suppress dead-man's-switch beats if the main eBPF event
+                // loop has stopped making forward progress (> 2x interval).
+                if let Some(ref tick_atom) = main_loop_tick_ns {
+                    let last = tick_atom.load(Ordering::Relaxed);
+                    let now = monotonic_now_ns();
+                    if is_main_loop_stalled(last, now, interval) {
+                        if !stall_reported {
+                            log::error!(
+                                "heartbeat: main eBPF event loop stalled (no tick for >{}s) —                                  suppressing dead-man's-switch beat so off-box collector detects outage",
+                                interval.as_secs().saturating_mul(2).max(2)
+                            );
+                            stall_reported = true;
+                        }
+                        let mut slept = Duration::ZERO;
+                        let slice = Duration::from_millis(250);
+                        while slept < interval && flag.load(Ordering::Relaxed) {
+                            thread::sleep(slice);
+                            slept += slice;
+                        }
+                        continue;
+                    } else if stall_reported {
+                        log::info!(
+                            "heartbeat: main eBPF event loop resumed — restoring dead-man's-switch beats"
+                        );
+                        stall_reported = false;
+                    }
+                }
                 seq = seq.wrapping_add(1);
                 match persist_seq(&cfg.seq_file, seq) {
                     Ok(()) => persist_reported = false,
@@ -155,8 +209,8 @@ pub fn spawn(cfg: Option<Heartbeat>, host: String) -> anyhow::Result<Option<Hear
                     cfg.allow_public_plaintext,
                     seq,
                 ) {
-                    Ok(()) => log::debug!("heartbeat ok → {} (seq={seq})", cfg.url),
-                    Err(e) => log::warn!("heartbeat failed → {}: {e}", cfg.url),
+                    Ok(()) => log::debug!("heartbeat ok → {} (seq={seq})", crate::safe_log::redact_url_for_display(&cfg.url)),
+                    Err(e) => log::warn!("heartbeat failed → {}: {e}", crate::safe_log::redact_url_for_display(&cfg.url)),
                 }
                 // Sleep in short slices so stop() is responsive, not blocked for
                 // a whole interval.
@@ -209,7 +263,10 @@ impl Target {
         } else if let Some(r) = url.strip_prefix("http://") {
             (r, 80u16)
         } else {
-            anyhow::bail!("heartbeat.url must start with http:// or https:// (got {url})");
+            anyhow::bail!(
+                "heartbeat.url must start with http:// or https:// (got {})",
+                crate::safe_log::redact_url_for_display(url)
+            );
         };
         let rest = rest.split('#').next().unwrap_or(rest);
         let (authority, path_raw) = match rest.find(['/', '?']) {
@@ -222,9 +279,12 @@ impl Target {
             path_raw.to_string()
         };
         let (host, port) = if let Some(after_open) = authority.strip_prefix('[') {
-            let close = after_open
-                .find(']')
-                .ok_or_else(|| anyhow::anyhow!("unclosed IPv6 bracket in heartbeat.url: {url}"))?;
+            let close = after_open.find(']').ok_or_else(|| {
+                anyhow::anyhow!(
+                    "unclosed IPv6 bracket in heartbeat.url: {}",
+                    crate::safe_log::redact_url_for_display(url)
+                )
+            })?;
             let h = &after_open[..close];
             let tail = &after_open[close + 1..];
             let p = if tail.is_empty() {
@@ -234,13 +294,15 @@ impl Target {
                     .map_err(|_| anyhow::anyhow!("bad port in heartbeat.url: {ps}"))?
             } else {
                 anyhow::bail!(
-                    "unexpected trailing text after IPv6 literal in heartbeat.url: {url}"
+                    "unexpected trailing text after IPv6 literal in heartbeat.url: {}",
+                    crate::safe_log::redact_url_for_display(url)
                 );
             };
             (h.to_string(), p)
         } else if authority.matches(':').count() > 1 {
             anyhow::bail!(
-                "unbracketed IPv6 literal in heartbeat.url: {url} — write it as [addr]:port"
+                "unbracketed IPv6 literal in heartbeat.url: {} — write it as [addr]:port",
+                crate::safe_log::redact_url_for_display(url)
             );
         } else {
             match authority.rsplit_once(':') {
@@ -253,7 +315,10 @@ impl Target {
             }
         };
         if host.is_empty() {
-            anyhow::bail!("empty host in heartbeat.url: {url}");
+            anyhow::bail!(
+                "empty host in heartbeat.url: {}",
+                crate::safe_log::redact_url_for_display(url)
+            );
         }
         Ok(Target { host, port, path })
     }
@@ -431,9 +496,9 @@ fn beat_with_auth(
     if host.is_empty()
         || host
             .bytes()
-            .any(|b| b <= 0x20 || b == 0x7f || matches!(b, b'&' | b'#' | b'?' | b'/' | b'%'))
+            .any(|b| b <= 0x20 || b == 0x7f || matches!(b, b'&' | b'#' | b'?' | b'/' | b'%' | b'|'))
     {
-        anyhow::bail!("heartbeat host label contains unsafe control or query characters");
+        anyhow::bail!("heartbeat host label contains unsafe control, pipe, or query characters");
     }
     let api_key_hdr = match api_key {
         Some(k) if !k.is_empty() => {
@@ -466,6 +531,8 @@ fn beat_with_auth(
     let tcp = TcpStream::connect_timeout(&addr, io_timeout)?;
     tcp.set_read_timeout(Some(io_timeout))?;
     tcp.set_write_timeout(Some(io_timeout))?;
+    // W8-L21: Retain a handle to tighten SO_RCVTIMEO before each read chunk.
+    let timeout_sock = tcp.try_clone()?;
     let mut stream = match tls {
         Some((ctx, sni)) => HbStream::Tls(ctx.connect(tcp, sni)?),
         None => HbStream::Plain(tcp),
@@ -515,7 +582,18 @@ fn beat_with_auth(
     // would misread a split status line as a failure.
     let mut head = Vec::with_capacity(128);
     let mut chunk = [0u8; 128];
+    // WRD-23: Enforce overall wall-clock deadline so a slow-trickle peer cannot stall heartbeat.
+    let read_deadline = started + timeout.max(Duration::from_millis(200));
     loop {
+        let now = Instant::now();
+        if now >= read_deadline {
+            anyhow::bail!("heartbeat: response exceeded overall wall-clock deadline");
+        }
+        // W8-L21: Tighten SO_RCVTIMEO to remaining overall deadline on every read.
+        let remaining = read_deadline
+            .saturating_duration_since(now)
+            .max(Duration::from_millis(1));
+        let _ = timeout_sock.set_read_timeout(Some(remaining));
         let n = stream.read(&mut chunk)?;
         if n == 0 {
             break; // peer closed: parse whatever arrived

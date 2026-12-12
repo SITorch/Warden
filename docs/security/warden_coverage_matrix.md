@@ -261,9 +261,10 @@ report-only (`wants_kill=false`, `process.cmdline=None`).
 | Sensitive-file observation | Implemented, NOT validated live | Operator-named exact paths with `observe_intents`, flags `WARDEN_ACCESS_OBSERVED`/`WARDEN_ACCESS_ALLOW_ROOT`, and finding `endpoint:sensitive_file_observed` | Metadata only: no file contents, hashes, protected values, sudo I/O, environment secrets or xattr values; sensitive entries use `deny_intents=0` |
 | Coverage honesty | Implemented, Verified | Telemetry publishes `no_new_privs_observation`, `setid_probe_coverage` and `standalone_mode_change_observation` as `unsupported` | `no_new_privs` has no field in the available BTF; SUID/SGID and file-capability xattr presence are context on a committed transition, not a standalone chmod/setattr sensor |
 
-The embedded object now ships 48 programs and the per-sensor counters have 20
-slots. Neither number is live-attached evidence on this host; structural checks
-validate the object and ABI only. No privileged verifier/attach, controlled
+The embedded object now ships 54 entries (51 logical programs plus 3 cross-kernel
+ABI variants) and the per-sensor counters have 20 slots. Neither number is
+live-attached evidence on this host; structural checks validate the object and
+ABI only. No privileged verifier/attach, controlled
 transition, sensitive-access or soak evidence was collected for this delta.
 
 ## 13. Advanced network-intelligence delta (bounded, detection-only)
@@ -314,3 +315,9 @@ relay/proxy simulation and soak are **NOT EXECUTED IN THIS PASS** on this host
 (`CapEff=0x0`). See
 `docs/security/WARDEN_DEEP_NETWORK_INTELLIGENCE_FINAL_REPORT.md` and
 `evidence/network_intelligence/` for exact commands, results and file hashes.
+
+## `0.1.0-rc.2` (`warden_v9.1`) eBPF Hook & Map Reconciliation Addendum
+
+- **Program Count:** 54 embedded eBPF programs (51 logical hooks + 3 cross-kernel ABI compatibility variants), including `kprobe/wake_up_new_task`, `kprobe/security_inode_link`, `kprobe/security_inode_symlink`, and `lsm/inode_rmdir` (`warden_guard_inode_rmdir`).
+- **BPF Map Hardening:** Migrated `accept_pending` and `net_volume` to `BPF_MAP_TYPE_LRU_HASH` (`WARDEN_NET_VOLUME_MAX = 4096`, mirrored in `loader::NET_VOLUME_MAX`) to bound kernel memory under churn without silent denial-of-insertion.
+- **Wire Metadata ABI:** Raised `WARDEN_WIRE_MAX_PAYLOAD` to `1024` bytes (`struct warden_wire_meta` = `1088` bytes) with `wire_len` and `WARDEN_WIRE_FLAG_TRUNCATED` telemetry.

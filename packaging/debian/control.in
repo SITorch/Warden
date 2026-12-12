@@ -1,0 +1,21 @@
+Package: warden
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: Warden Release Engineering <release@warden.invalid>
+Installed-Size: @INSTALLED_SIZE@
+Section: admin
+Priority: optional
+Depends: libc6 (>= 2.34), libssl3 | libssl3t64, zlib1g, libzstd1, libgcc-s1, systemd
+Recommends: ca-certificates
+Description: host-level runtime security guardian (eBPF sensors + Rust agent)
+ Warden watches a Linux host from the kernel side: eBPF tracepoints,
+ cgroup hooks, XDP and BPF-LSM programs feed a single Rust agent that
+ correlates process, file, network and credential activity and reports
+ findings.
+ .
+ This is a release-candidate (0.1.0-rc.2) candidate package, not a public
+ release. It installs the daemon, systemd units, a default observe-mode
+ policy and documentation. The service is deliberately NOT enabled or
+ started by the package; review /etc/warden/warden.toml and enable it
+ explicitly. Production status is NOT QUALIFIED: the kernel matrix is
+ partial and no soak has been run.
