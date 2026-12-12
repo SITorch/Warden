@@ -1,9 +1,11 @@
 //! RC2 pre-freeze validation matrix:
-//! 1. Verifies the compiled `bpf/warden.bpf.o` embeds all 7 BPF-LSM hooks and
+//! 1. Verifies the compiled `bpf/warden.bpf.o` embeds all 8 BPF-LSM hooks and
 //!    IPv6/UDP6 network hooks (`udpv6_sendmsg`, `udpv6_recvmsg`, `connect6`,
 //!    `sendmsg6`, `cgroup_skb/egress`, `cgroup_skb/ingress`, `xdp`).
 //! 2. Verifies per-hook `Kind::Access` decoding and `Detector` verdict across
-//!    all 7 `AccessHook` variants (both denied and observed paths).
+//!    all 7 `AccessHook` variants (`inode_rmdir` reuses `AccessHook::Unlink`,
+//!    so 8 kernel hooks map onto 7 userspace variants; both denied and observed
+//!    paths are exercised).
 //! 3. Verifies IPv6 endpoint decoding and disarm/reload config transitions
 //!    (egress `arm` disarm, XDP disable, `enforce -> observe` downgrade).
 //! 4. Provides an explicit `#[ignore]` privileged live UDP6 + loopback probe
@@ -19,18 +21,19 @@ const WARDEN_ACCESS_DENIED: u32 = 1 << 8;
 const WARDEN_ACCESS_OBSERVED: u32 = 1 << 10;
 
 #[test]
-fn shipped_bpf_object_contains_all_seven_lsm_and_ipv6_udp6_programs() {
+fn shipped_bpf_object_contains_all_eight_lsm_and_ipv6_udp6_programs() {
     let bytes = std::fs::read("bpf/warden.bpf.o").expect("bpf/warden.bpf.o must exist");
     let obj = aya_obj::Object::parse(&bytes).expect("bpf/warden.bpf.o must parse as valid BPF ELF");
     let prog_names: Vec<String> = obj.programs.keys().cloned().collect();
 
-    // All 7 BPF-LSM hooks must be present in the shipped object.
+    // All 8 BPF-LSM hooks must be present in the shipped object.
     let expected_lsm = [
         "warden_guard_file_open",
         "warden_guard_file_permission",
         "warden_guard_mmap_file",
         "warden_guard_file_mprotect",
         "warden_guard_inode_unlink",
+        "warden_guard_inode_rmdir",
         "warden_guard_inode_rename",
         "warden_guard_inode_setattr",
     ];
@@ -61,7 +64,7 @@ fn shipped_bpf_object_contains_all_seven_lsm_and_ipv6_udp6_programs() {
 }
 
 #[test]
-fn all_seven_lsm_hooks_decode_and_produce_access_findings() {
+fn all_seven_access_hook_variants_decode_and_produce_access_findings() {
     let all_hooks = [
         AccessHook::Open,
         AccessHook::Permission,

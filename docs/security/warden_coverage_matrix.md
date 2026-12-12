@@ -59,7 +59,7 @@ available. A BTF preflight result alone is never a live bump.
 | `cgroup_skb/egress` | Outbound L3/L4 packet on already-established connections + DNS/TLS/QUIC wire headers | Yes, only when `enabled`, `arm`, and `pkt_arm` are true | IPv4/IPv6 L3+L4 |
 | `cgroup_skb/ingress` | Inbound DNS answer records for `wire_meta_ring` + FQDN->IP TTL pinning | Optional DNS-pinned LPM (gated by `dns_pin_enforce` + `egress.arm`) | IPv4/IPv6 port 53 |
 | `xdp` | Line-rate L2/VLAN/L3/TCP wire headers (`warden_xdp_shield`) | Optional, disabled by default (`CFG_XDP_MODE`, shadow/armed, anti-lockout LPM, TTL shun, LRU flood RL, IPv4 SYNPROXY) | IPv4/IPv6 + Ethernet/VLAN |
-| 7 × `lsm/*` file/inode guards (incl. `lsm/file_mprotect`) | File/inode access & mprotect escalation | Yes (`-EPERM`) | Not network |
+| 8 × `lsm/*` file/inode guards (incl. `lsm/file_mprotect` and `lsm/file_permission`) | File/inode access & mprotect escalation | Yes (`-EPERM`), only when `enforce.arm` is true and the inode is in the configured guard set | Not network |
 
 The four `cgroup/` programs, `cgroup_skb/*`, and `xdp` are **optional and disabled by default**. No TC, `sock_ops`, or `lsm/socket` program ships. The structural test pins both the presence of these documented hooks and the absence of every forbidden family.
 
