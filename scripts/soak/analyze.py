@@ -245,13 +245,17 @@ def main() -> int:
                    for line in journal_lines if re.search(r"(\d+) finding\(s\) LOST", line)]
     loss_events = [n for n in loss_events if n > 0]
     summary = re.compile(
-        r"bridge: .*?(\d+) produced, (\d+) delivered .*? (\d+) LOST, (\d+) in memory, "
+        r"bridge: (\d+) produced, (\d+) delivered .*? (\d+) LOST, (\d+) in memory, "
         r"(\d+) waiting on disk")
     shutdown_totals = {"produced": 0, "delivered": 0, "lost": 0, "pending": 0, "count": 0}
     for idx, line in enumerate(journal_lines):
         if "shutting down:" not in line:
             continue
-        for follow in journal_lines[idx: idx + 6]:
+        # The shutdown bridge line is logged immediately after the shutdown
+        # header, but other threads keep logging during the stop. Scan a short
+        # window; the anchor requires a digit right after "bridge: ", which the
+        # periodic line ("bridge: uplink healthy — N produced") cannot match.
+        for follow in journal_lines[idx: idx + 40]:
             match = summary.search(follow)
             if match:
                 produced, delivered, lost, _memory, pending = map(int, match.groups())
@@ -355,11 +359,25 @@ def main() -> int:
         snooze = events["sighup"][0]
         before_pid = snooze.get("pid_before")
         after_pid = snooze.get("pid_after")
-        up_after = all(r.get("up") == "1" for r in rows
-                       if hup_elapsed <= int(r["elapsed_s"]) <= hup_elapsed + 300)
+        # The plan schedules the planned restart at SIGHUP + 120 s. The SIGHUP
+        # check is "the process stays up" and must therefore end when the
+        # separately-evaluated restart begins; otherwise it would mark the
+        # restart's own downtime as a SIGHUP failure.
+        hup_end = hup_elapsed + 300
+        if stop_elapsed is not None:
+            stop_started = stop_elapsed
+            if "restart_stop" in events:
+                stop_seconds = num(events["restart_stop"][0].get("seconds"))
+                if stop_seconds is not None:
+                    stop_started = stop_elapsed - math.ceil(stop_seconds)
+            if stop_started > hup_elapsed:
+                hup_end = min(hup_end, stop_started - 1)
+        window = [r for r in rows if hup_elapsed <= int(r["elapsed_s"]) <= hup_end]
+        up_after = bool(window) and all(r.get("up") == "1" for r in window)
         ok = before_pid not in (None, "", "0") and before_pid == after_pid and up_after
         classify("soak.sighup", "PASS" if ok else "FAIL",
-                 f"pid {before_pid} -> {after_pid}, up for 300s after={up_after}")
+                 f"pid {before_pid} -> {after_pid}, up for {hup_end - hup_elapsed}s "
+                 f"after ({len(window)} sample(s))={up_after}")
 
     journal_size = args.journal.stat().st_size if args.journal.is_file() else 0
     spool_peak = max((num(r["spool_bytes"]) or 0 for r in rows), default=0)

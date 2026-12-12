@@ -89,3 +89,26 @@ The result is reported as `PASS`, `PARTIAL` or `FAIL` per criterion and overall.
 A run that is cut short is `PARTIAL` or `UNKNOWN`, never `PASS`. The report
 must name the single kernel, the single host and the synthetic sink. Production
 remains `NOT QUALIFIED` regardless of the outcome.
+
+## 7. Analyzer revisions
+
+`analyze.py` is post-run analysis only; it does not touch the running agent, the
+workload or the raw samples. It was revised **once during the run, before any
+result existed** (`ef99bac0…` → `4cbde237…`), after dry-running it against a
+synthetic fixture with no real soak data:
+
+1. `soak.sighup` was evaluated over `[SIGHUP, SIGHUP+300 s]`, but §2 schedules
+   the planned restart at `SIGHUP+120 s`, so the restart's own downtime would
+   have been reported as a SIGHUP failure. The window now ends when the planned
+   stop begins, which yields a 117 s observation window. The criterion is
+   unchanged: PID unchanged, process up, samples continue.
+2. The shutdown bridge summary was searched only 6 journal lines after the
+   shutdown header, although other threads keep logging during the stop. The
+   search window is now 40 lines, anchored on a digit immediately after
+   `bridge: `, so the periodic `bridge: uplink healthy — N produced …` line can
+   never be mistaken for the shutdown total.
+
+No threshold, workload or schedule changed. `run-soak.sh` (`757725ca…`),
+`workload.sh`, `sink.py` and `soak.toml` were already deployed and stayed
+untouched; the guest evidence records both analyzer hashes in
+`analyzer-v2.txt`.
