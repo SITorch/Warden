@@ -1,0 +1,62 @@
+# RC.2 soak configuration. Same shape as the shipped observe profile, with the
+# app selector pointed at the throwaway soak slice and a local sink for the
+# bridge. Paths are the guest paths used by scripts/soak/run-soak.sh.
+schema_version = 1
+mode = "observe"
+
+[runtime]
+ring_size_kib = 256
+enrich_cache_ms = 100
+
+[resources]
+memory_max_mb = 768
+cpu_quota_percent = 200
+tasks_max = 128
+open_files_max = 4096
+io_weight = 20
+
+[protect]
+protect_self = true
+
+[app]
+cgroup_contains = ["soak.slice"]
+
+[network_rules]
+app_egress_only = false
+egress_allow = []
+allow_ports = []
+allow_loopback = true
+
+[listen_rules]
+app_listen_only = false
+allow_ports = []
+allow_loopback = true
+
+[cred_rules]
+app_privesc_only = false
+
+[network_snapshot]
+enabled = true
+
+[net_volume]
+enabled = true
+
+[enforce]
+arm = false
+
+[respond]
+kill_reverse_shell = false
+kill_takedown_attacker = false
+kill_privilege_escalation = false
+kill_ransomware = false
+
+[bridge]
+url = "http://127.0.0.1:18080/api/v1/ingest/findings"
+api_key = "soak-local-sink"
+host = "wtest10-soak"
+timeout_ms = 5000
+queue_max = 4096
+spool_path = "/var/lib/warden-soak/out/bridge_spool.jsonl"
+spool_max_bytes = 67108864
+backoff_ms = 500
+max_backoff_ms = 30000

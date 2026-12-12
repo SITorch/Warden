@@ -8,7 +8,7 @@ Historical Alpha/PRQ records remain historical and do not override this Release 
 
 Release Candidate 1 shipped with BPF object `253dc6f1…` (1,534,688 bytes, FNV-1a `2ee7d3726011fb4f`; from `bpf/.built-from`). The current working-tree object (`0.1.0-rc.2`) is 1,672,728 bytes, SHA-256 `1343ce72e4daee3cb9f9591ef324a23a44fa938309ec5bb47e1939a7fc57623e`, FNV-1a `e11c42ed061bc706`.
 
-That object was executed on six of the seven planned rows (Debian 12, Debian 13, Rocky Linux 9.9, Ubuntu 22.04, Ubuntu 24.04, and the Ubuntu 26.04.1 host; `PRQ_05` §1). Rocky Linux 10 is blocked by the lab host CPU, so the seventh row is missing and the current object is not requalified. Production remains **NOT QUALIFIED** and no soak has been run. Every row not listed in `PRQ_05` §1 stays `NOT_RUN`; the earlier rc.1 five-kernel evidence belongs to the previous object and does not qualify this one.
+That object was executed on seven of the seven planned rows (Debian 12, Debian 13, Rocky Linux 9.9, Rocky Linux 10.3, Ubuntu 22.04, Ubuntu 24.04, and the Ubuntu 26.04.1 host; `PRQ_05` §1). Rocky Linux 10.3 cannot boot on the lab host because its CPU lacks AVX2, so that row was executed on a rented AVX2 host and is recorded as an explicit host substitution, not as a lab-host pass. The current object is not requalified by the completed matrix alone. Production remains **NOT QUALIFIED**. A 24 h soak started on 2026-12-12T11:42:55Z; no soak result exists yet. Every row not listed in `PRQ_05` §1 stays `NOT_RUN`; the earlier rc.1 five-kernel evidence belongs to the previous object and does not qualify this one.
 
 ## 1. Mandatory capability limits
 
@@ -36,7 +36,7 @@ That object was executed on six of the seven planned rows (Debian 12, Debian 13,
 | E-09 live insert-refusal telemetry | `NOT_RUN` | Three regressions pass; no VM run forced an insert refusal, so `map_full` remains code-proven only |
 | Rename-into-persistence staging-origin escalation | `PARTIAL` | The live `Kind::File` rename record carries only the destination ladder, so userspace cannot see the source directory. The live finding is `High`; the `Critical` staging-origin branch is reachable only from a caller that already knows the old path (e.g. direct classification), not from the kernel rename event |
 | Additional kernels/distributions | `PARTIAL` | Five kernels were exercised with release-candidate harness evidence on the **previous** rc.1 object (Debian 12 6.1, Rocky Linux 9.9 5.14 with two `io_uring` SKIPs, Ubuntu 22.04 5.15, Debian 13 6.12, Ubuntu 26.04 7.0); the rc.2 object has no run, and other distributions and exhaustive per-hook matrices remain `UNKNOWN` |
-| Long-duration soak | `UNKNOWN` | No 24-hour or 48–72-hour test; bounded 60 s historical workload only |
+| Long-duration soak | `RUNNING` | 24 h run started 2026-12-12T11:42:55Z on Rocky Linux 10.3 with pre-registered criteria; no result yet. The earlier bounded 60 s historical workload is not a soak |
 | Real SENTINEL integration | `BLOCKED` / `NOT_RUN` | No authorized endpoint, tenant, credential, CA, egress permission or test-data permission; none invented |
 | Clean-host install/service/reload/deadman | `NOT_RUN` | Installer CLI tests and historical reports only |
 | Hosted CI on public `main` | `PASS` (latest observed push `7314184`, 2026-12-05) | Four workflow runs completed successfully; hosted CI is unprivileged and does not prove live kernel enforcement or privileged qualification |

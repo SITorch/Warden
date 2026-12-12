@@ -14,7 +14,7 @@ under a version that already names different bytes.
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | `0.1.0-beta.2` | `v0.1.0-beta.2` (source-only; no git tag) | 2026-12-02 | `source-only` | `source-only` | — | published source-only |
 | `0.1.0-rc.1` | `v0.1.0-rc.1` (annotated tag; GitHub pre-release) | 2026-12-09 | `d2dde3fd418b4f4fe220f2904215034b8151ce496f9056575c4893caa1c83865` | `253dc6f1e2e0bc7e96454a0ca299352737d3566e2a6117a68a666aff2b06f8a5` | five kernels (78 PASS / 0 FAIL / 2 SKIP) | published as pre-release; production NOT QUALIFIED |
-| `0.1.0-rc.2` | `v0.1.0-rc.2` (annotated tag; GitHub pre-release) | 2026-12-12 | `f170751f6c6b1f6312c6b17b9a6128228b2daefd977963b7641d93cc0e85f79e` | `1343ce72e4daee3cb9f9591ef324a23a44fa938309ec5bb47e1939a7fc57623e` | 6 of 7 rows run (100 PASS / 0 FAIL / 2 SKIP); Rocky 10 BLOCKED | published as unsigned pre-release packages (`.deb`, `.rpm`, portable `.tar.gz`); production NOT QUALIFIED |
+| `0.1.0-rc.2` | `v0.1.0-rc.2` (annotated tag; GitHub pre-release) | 2026-12-12 | `f170751f6c6b1f6312c6b17b9a6128228b2daefd977963b7641d93cc0e85f79e` | `1343ce72e4daee3cb9f9591ef324a23a44fa938309ec5bb47e1939a7fc57623e` | 7 of 7 rows run (115 PASS / 0 FAIL / 4 SKIP); Rocky 10.3 added post-publication on a rented AVX2 host | published as unsigned pre-release packages (`.deb`, `.rpm`, portable `.tar.gz`); production NOT QUALIFIED |
 
 ## Qualification builds
 
@@ -22,7 +22,7 @@ under a version that already names different bytes.
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `0.1.0-beta.2` | 2026-12-07 | `1e19c81b717cff505abdf4766f2096f3153482879603dcc3002ececd5f14e144` | `253dc6f1e2e0bc7e96454a0ca299352737d3566e2a6117a68a666aff2b06f8a5` | five kernels | qualification-only; NOT FOR PUBLICATION under beta.2 |
 | `0.1.0-rc.1` | 2026-12-09 | `d2dde3fd418b4f4fe220f2904215034b8151ce496f9056575c4893caa1c83865` | `253dc6f1e2e0bc7e96454a0ca299352737d3566e2a6117a68a666aff2b06f8a5` | five kernels (78 PASS / 0 FAIL / 2 SKIP) | release-candidate build; published as pre-release under `v0.1.0-rc.1` |
-| `0.1.0-rc.2` | 2026-12-12 | `f170751f6c6b1f6312c6b17b9a6128228b2daefd977963b7641d93cc0e85f79e` | `1343ce72e4daee3cb9f9591ef324a23a44fa938309ec5bb47e1939a7fc57623e` | 6 of 7 rows run (100 PASS / 0 FAIL / 2 SKIP); Rocky 10 BLOCKED | portable build (`v9.1` security hardening), 8,304,912 B on Ubuntu 22.04.5, max `GLIBC_2.34`; published as pre-release under `v0.1.0-rc.2`; production NOT QUALIFIED |
+| `0.1.0-rc.2` | 2026-12-12 | `f170751f6c6b1f6312c6b17b9a6128228b2daefd977963b7641d93cc0e85f79e` | `1343ce72e4daee3cb9f9591ef324a23a44fa938309ec5bb47e1939a7fc57623e` | 7 of 7 rows run (115 PASS / 0 FAIL / 4 SKIP); Rocky 10.3 added post-publication on a rented AVX2 host | portable build (`v9.1` security hardening), 8,304,912 B on Ubuntu 22.04.5, max `GLIBC_2.34`; published as pre-release under `v0.1.0-rc.2`; production NOT QUALIFIED |
 
 ## Rules
 
@@ -43,3 +43,7 @@ under a version that already names different bytes.
    qualify the kernel matrix, and do not make the build production-ready.
 6. `scripts/check_release_ledger.py` enforces these rules in `make docs-check`
    and CI.
+7. The rc.2 kernel-matrix column was updated on 2026-12-12 after publication to
+   record the Rocky Linux 10.3 row executed on a rented AVX2 host. The tag and
+   the release assets were not moved or rebuilt; the artifact and eBPF object
+   hashes are unchanged.

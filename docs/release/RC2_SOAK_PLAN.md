@@ -1,0 +1,91 @@
+# RC.2 24-hour soak plan (pre-registration)
+
+status=`PLANNED — criteria fixed before the run; results appended only after the run`
+
+This document fixes the workload, duration, acceptance criteria and resource
+bounds **before** the soak starts. It exists because `PRQ_07` says a soak that
+does not define those four things cannot produce a `PASS`. The run described
+here is one data point on one kernel, not production qualification; the
+project's `NOT_QUALIFIED` production decision is unchanged by it.
+
+## 1. Environment
+
+| Item | Value |
+|---|---|
+| Artifact | `warden 0.1.0-rc.2`, SHA-256 `f170751f6c6b1f6312c6b17b9a6128228b2daefd977963b7641d93cc0e85f79e` |
+| eBPF object | `1343ce72e4daee3cb9f9591ef324a23a44fa938309ec5bb47e1939a7fc57623e` |
+| Guest | Rocky Linux 10.3, kernel `6.12.0-264.16.1.el10_3.x86_64`, SELinux enforcing |
+| Virtual hardware | 2 vCPU, 2 GiB RAM, 8.4 GiB root (LXD VM on a rented KVM host) |
+| Config | `observe` mode, shipped resource limits, `soak.slice` app selector, local sink |
+| Bridge | cleartext loopback `http://127.0.0.1:18080`, dummy key, default 64 MiB spool cap |
+
+The guest is disposable. The sink is a local HTTP server that accepts every
+finding, so the run measures steady-state delivery plus one planned outage; it
+does **not** exercise a real WardenCloud deployment.
+
+## 2. Duration and schedule
+
+| Item | Value |
+|---|---|
+| Planned duration | 24 h (86,400 s) |
+| Sampling | every 60 s |
+| Sink outage | at 6 h, 300 s; sink stopped, then restarted |
+| SIGHUP | at 12 h |
+| Planned graceful restart | at 12 h + 120 s |
+| End | graceful `SIGTERM`, then evidence export |
+
+One 24 h run on one kernel yields one data point. It cannot prove absence of
+slow leaks on other kernels or under other workloads.
+
+## 3. Workload
+
+Inside a throwaway cgroup (`soak.slice`), for the whole run, approximately:
+
+- 5 shell execs per second (`bash -c 'exit 0'`);
+- 20 file create/rename/chmod/delete operations per second;
+- 10 loopback TCP connections per second (connect and close, port 22);
+- 0.2 s pacing between loop iterations.
+
+This matches the intensity of the earlier 300 s bounded soak, scaled in time.
+No privilege escalation, no external network traffic, no real malware.
+
+## 4. Acceptance criteria
+
+Every criterion is evaluated from raw samples, journal lines and event records.
+`PASS` requires the property to hold; missing evidence is `UNKNOWN`, never a
+pass.
+
+| ID | Criterion |
+|---|---|
+| `soak.samples` | at least 99% of the planned 1,440 samples exist, with no gap > 180 s |
+| `soak.availability` | no sample shows the agent down outside the planned restart window (stop + 120 s) |
+| `soak.memory` | RSS after 10 min warm-up grows ≤ 25% by the end, final RSS ≤ 256 MiB, and the last-12 h slope is ≤ 2 MiB/h |
+| `soak.fds` | maximum file descriptors ≤ baseline + 16, final ≤ baseline + 8 |
+| `soak.threads` | maximum threads ≤ baseline + 2 |
+| `soak.cpu` | mean CPU ≤ 15% of one vCPU; p95 ≤ 40% |
+| `soak.ring_drops` | the in-kernel drop counter reads 0 in every sample, and no `ringbuf: … DROPPED` line exists |
+| `soak.bridge_lost` | no loss line exists and every shutdown summary reports `0 LOST` |
+| `soak.delivery` | shutdown summaries report `delivered ≥ 99%` of `produced`, and the spool is empty at the end |
+| `soak.outage_recovery` | after the sink returns, accepted findings increase and the spool drains to 0 within 15 min |
+| `soak.restart` | graceful stop ≤ 30 s, startup ≤ 60 s, new PID, and the spool is 0 within 15 min |
+| `soak.sighup` | PID is unchanged, the process stays up, and samples continue |
+| `soak.disk` | guest free space ≥ 2 GiB at the end; journal + spool growth ≤ 1.5 GiB |
+| `soak.kernel` | no OOM, BPF verifier failure, soft lock-up or hung-task line in `dmesg` after the run starts |
+| `soak.liveness` | findings are still produced in the final hour |
+
+## 5. Resource bounds
+
+| Resource | Bound |
+|---|---|
+| Agent RSS | ≤ 256 MiB |
+| Agent CPU | ≤ 15% of one vCPU on average |
+| Spool | ≤ 64 MiB (configured cap); expected < 16 MiB during the 5 min outage |
+| Disk growth | ≤ 1.5 GiB total (journal + spool) |
+| Guest free space | ≥ 2 GiB remaining |
+
+## 6. Reporting
+
+The result is reported as `PASS`, `PARTIAL` or `FAIL` per criterion and overall.
+A run that is cut short is `PARTIAL` or `UNKNOWN`, never `PASS`. The report
+must name the single kernel, the single host and the synthetic sink. Production
+remains `NOT QUALIFIED` regardless of the outcome.
