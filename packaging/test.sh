@@ -4,11 +4,15 @@
 #
 #   ./packaging/test.sh
 set -euo pipefail
+# lib.sh sits next to this script; ShellCheck cannot resolve $0-relative paths.
+# shellcheck disable=SC1091
 . "$(dirname "$0")/lib.sh"
 
 command -v dpkg-deb >/dev/null 2>&1 || die "dpkg-deb is required"
 check_version
-BIN=$(resolve_binary)
+# Validate the qualified artifact without capturing its path; this script only
+# tests the packages the build scripts produce.
+resolve_binary >/dev/null
 
 WORK=$(make_workdir)
 trap 'rm -rf "$WORK"' EXIT
@@ -59,6 +63,18 @@ DIR=$(basename "$TARBALL" .tar.gz)
 [ -x "$WORK/$DIR/install.sh" ] || fail "tarball install.sh missing"
 [ "$(sha256sum "$WORK/$DIR/warden" | awk '{print $1}')" = "$WARDEN_ARTIFACT_SHA256" ] \
     || fail "tarball payload hash"
+
+# 6. The installer verifies the payload itself and refuses tampering.
+if grep -q '@WARDEN_BINARY_SHA256@' "$WORK/$DIR/install.sh"; then
+    fail "installer hash placeholder was not substituted"
+fi
+"$WORK/$DIR/install.sh" --verify-only >/dev/null || fail "install.sh --verify-only"
+rm -rf "$WORK/tamper"
+cp -a "$WORK/$DIR" "$WORK/tamper"
+printf '\ntampered\n' >>"$WORK/tamper/README.md"
+if "$WORK/tamper/install.sh" --verify-only >/dev/null 2>&1; then
+    fail "installer accepted a tampered payload"
+fi
 
 echo "packaging self-test: PASS"
 echo "  deb     $(basename "$DEB")"

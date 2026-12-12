@@ -21,7 +21,8 @@ WARDEN is an open-source Linux host security agent built with **Rust and CO-RE e
 > [!IMPORTANT]
 > **EXPERIMENTAL RELEASE CANDIDATE 2 — NOT PRODUCTION QUALIFIED**
 >
-> Current source candidate: **`v0.1.0-rc.2`** (not yet published or tagged).
+> Current source candidate: **`v0.1.0-rc.2`**; publication status is recorded in
+> [`docs/release/RELEASE_LEDGER.md`](docs/release/RELEASE_LEDGER.md).
 > WARDEN is an observe-first Linux host security agent. The five-kernel
 > compatibility result was produced against the previous `v0.1.0-rc.1` object
 > and is release-candidate evidence only; it does not qualify every sensor,

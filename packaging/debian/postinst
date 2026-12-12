@@ -9,22 +9,38 @@ if command -v systemd-sysusers >/dev/null 2>&1; then
 fi
 
 if ! getent group warden >/dev/null 2>&1; then
-    groupadd --system warden 2>/dev/null || true
+    if ! groupadd --system warden 2>/dev/null; then
+        echo "warden: ERROR: could not create the warden group; the service cannot start without it" >&2
+        exit 1
+    fi
 fi
 if ! id -u warden >/dev/null 2>&1; then
-    useradd --system --gid warden --home-dir /var/lib/warden \
-        --no-create-home --shell /usr/sbin/nologin warden 2>/dev/null || true
+    if ! useradd --system --gid warden --home-dir /var/lib/warden \
+        --no-create-home --shell /usr/sbin/nologin warden 2>/dev/null; then
+        echo "warden: ERROR: could not create the warden user; the service cannot start without it" >&2
+        exit 1
+    fi
+fi
+if ! getent passwd warden >/dev/null 2>&1; then
+    echo "warden: ERROR: the warden user is still missing after account setup" >&2
+    exit 1
 fi
 
-install -d -m 0750 -o root -g warden /etc/warden 2>/dev/null || \
-    install -d -m 0750 /etc/warden
+install -d -m 0750 -o root -g warden /etc/warden || {
+    echo "warden: ERROR: cannot create /etc/warden as root:warden" >&2
+    exit 1
+}
 if [ -f /etc/warden/warden.toml ]; then
-    chown root:warden /etc/warden/warden.toml 2>/dev/null || true
+    chown root:warden /etc/warden/warden.toml 2>/dev/null || {
+        echo "warden: ERROR: cannot chown /etc/warden/warden.toml to root:warden" >&2
+        exit 1
+    }
     chmod 0640 /etc/warden/warden.toml
 fi
 # systemd's StateDirectory creates this on start; creating it here keeps the
 # spool path usable for a manually launched `warden --config ...` too.
-install -d -m 0700 -o warden -g warden /var/lib/warden 2>/dev/null || true
+install -d -m 0700 -o warden -g warden /var/lib/warden 2>/dev/null || \
+    echo "warden: warning: /var/lib/warden not created now; systemd StateDirectory will create it on start" >&2
 
 if [ -d /run/systemd/system ]; then
     systemctl daemon-reload >/dev/null 2>&1 || true

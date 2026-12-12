@@ -7,6 +7,8 @@
 # a fixed mtime from SOURCE_DATE_EPOCH (default: HEAD commit time) and
 # `gzip -n` so the archive carries no timestamp.
 set -euo pipefail
+# lib.sh sits next to this script; ShellCheck cannot resolve $0-relative paths.
+# shellcheck disable=SC1091
 . "$(dirname "$0")/lib.sh"
 
 OUT=${1:-$REPO_ROOT/dist}
@@ -35,6 +37,12 @@ install -m 0644 "$REPO_ROOT/docs/security/warden_coverage_matrix.md" \
 install -m 0644 "$REPO_ROOT/docs/security/warden_phase7_egress_enforcement.md" \
     "$STAGE/docs/security/warden_phase7_egress_enforcement.md"
 install -m 0755 "$PKG_DIR/tarball/install.sh" "$STAGE/install.sh"
+# Bake the qualified binary hash into the installer so it can refuse a payload
+# whose SHA256SUMS was tampered with alongside the binary.
+sed -i "s|@WARDEN_BINARY_SHA256@|$WARDEN_ARTIFACT_SHA256|g" "$STAGE/install.sh"
+if grep -q '@WARDEN_BINARY_SHA256@' "$STAGE/install.sh"; then
+    die "installer hash placeholder was not substituted"
+fi
 
 # Normalise modes: `install -d` creates parents with 0777 & ~umask.
 find "$STAGE" -type d -exec chmod 0755 {} +
@@ -43,10 +51,11 @@ chmod 0755 "$STAGE/warden" "$STAGE/install.sh"
 
 (
     cd "$STAGE"
-    find . -type f ! -name SHA256SUMS -print0 \
+    find . -type f ! -name 'SHA256SUMS*' -print0 \
         | sort -z \
         | xargs -0 sha256sum \
-        | sed 's|  \./|  |' >SHA256SUMS
+        | sed 's|  \./|  |' >SHA256SUMS.new
+    mv SHA256SUMS.new SHA256SUMS
 )
 
 EPOCH=${SOURCE_DATE_EPOCH:-$(git -C "$REPO_ROOT" log -1 --format=%ct 2>/dev/null || echo 0)}

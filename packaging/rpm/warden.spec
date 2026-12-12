@@ -40,9 +40,19 @@ cp -a %{_sourcedir}/root/. %{buildroot}/
 echo "f170751f6c6b1f6312c6b17b9a6128228b2daefd977963b7641d93cc0e85f79e  %{buildroot}/usr/sbin/warden" | sha256sum -c -
 
 %pre
-getent group warden >/dev/null 2>&1 || groupadd -r warden
+getent group warden >/dev/null 2>&1 || groupadd -r warden || {
+    echo "warden: ERROR: could not create the warden group" >&2
+    exit 1
+}
 getent passwd warden >/dev/null 2>&1 || \
-    useradd -r -g warden -d /var/lib/warden -s /usr/sbin/nologin -M warden
+    useradd -r -g warden -d /var/lib/warden -s /usr/sbin/nologin -M warden || {
+    echo "warden: ERROR: could not create the warden user" >&2
+    exit 1
+}
+getent passwd warden >/dev/null 2>&1 || {
+    echo "warden: ERROR: the warden user is missing after account setup" >&2
+    exit 1
+}
 exit 0
 
 %post

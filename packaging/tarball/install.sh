@@ -5,22 +5,36 @@
 #   sudo ./install.sh --uninstall
 #
 # Deliberately conservative:
+#   * verifies SHA256SUMS and the qualified binary hash before writing anything;
 #   * never enables or starts the service;
 #   * never overwrites an existing /etc/warden/warden.toml (a .sample is written);
 #   * --uninstall keeps policy and state.
 set -eu
 
+# build-tarball.sh replaces this marker with the SHA-256 of the qualified
+# artifact. A copy that still carries the marker therefore refuses to install:
+# fail closed beats installing bytes nobody vouched for.
+EXPECTED_BINARY_SHA256="@WARDEN_BINARY_SHA256@"
+
 PREFIX=/usr/local
 UNINSTALL=0
+VERIFY_ONLY=0
 
 usage() {
     cat <<'EOF'
-usage: install.sh [--prefix DIR] [--uninstall]
+usage: install.sh [--prefix DIR] [--uninstall] [--verify-only]
 
   --prefix DIR   installation prefix (default /usr/local; /usr gives the
                  distribution layout)
   --uninstall    remove the binary, units, sysusers entry and docs; policy
-                 under /etc/warden and state under /var/lib/warden are kept
+                 under /etc/warden and state under /var/lib/warden are kept.
+                 Pass the same --prefix used at install (default /usr/local).
+  --verify-only  verify SHA256SUMS and the binary hash, then exit; needs no
+                 root and writes nothing
+
+The payload is checked before installation. These checks prove integrity, not
+authenticity: SHA256SUMS travels inside the same unsigned tarball, so compare
+the tarball's own SHA-256 with the value published on the release page first.
 EOF
 }
 
@@ -37,6 +51,10 @@ while [ $# -gt 0 ]; do
             ;;
         --uninstall)
             UNINSTALL=1
+            shift
+            ;;
+        --verify-only)
+            VERIFY_ONLY=1
             shift
             ;;
         --help|-h)
@@ -57,9 +75,34 @@ case "$PREFIX" in
     *) echo "error: prefix must be absolute: $PREFIX" >&2; exit 2 ;;
 esac
 
+SELF_DIR=$(cd "$(dirname "$0")" && pwd)
+
+verify_payload() {
+    [ -f "$SELF_DIR/SHA256SUMS" ] || {
+        echo "error: SHA256SUMS is missing; refusing to install unverified files" >&2
+        exit 1
+    }
+    ( cd "$SELF_DIR" && sha256sum -c --quiet --strict SHA256SUMS ) || {
+        echo "error: payload checksum verification failed; refusing to install" >&2
+        exit 1
+    }
+    got=$(sha256sum "$SELF_DIR/warden" | awk '{print $1}')
+    [ "$got" = "$EXPECTED_BINARY_SHA256" ] || {
+        echo "error: warden binary hash $got does not match the expected $EXPECTED_BINARY_SHA256" >&2
+        exit 1
+    }
+}
+
+if [ "$VERIFY_ONLY" -eq 1 ]; then
+    verify_payload
+    echo "payload verified: $EXPECTED_BINARY_SHA256"
+    exit 0
+fi
+
+[ "$UNINSTALL" -eq 1 ] || verify_payload
+
 [ "$(id -u)" -eq 0 ] || { echo "error: run as root (sudo $0 ...)" >&2; exit 1; }
 
-SELF_DIR=$(cd "$(dirname "$0")" && pwd)
 SBINDIR="$PREFIX/sbin"
 DOCDIR="$PREFIX/share/doc/warden"
 CONFDIR=/etc/warden
@@ -76,6 +119,9 @@ if [ "$UNINSTALL" -eq 1 ]; then
     if [ -d /run/systemd/system ]; then
         systemctl stop warden.service >/dev/null 2>&1 || true
         systemctl disable warden.service >/dev/null 2>&1 || true
+    fi
+    if [ ! -e "$SBINDIR/warden" ]; then
+        echo "warning: no binary at $SBINDIR/warden; --uninstall uses the same --prefix as the install (default /usr/local)" >&2
     fi
     rm -f "$SBINDIR/warden" \
           "$UNITDIR/warden.service" \
