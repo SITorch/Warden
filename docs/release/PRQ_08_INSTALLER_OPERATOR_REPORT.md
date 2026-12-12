@@ -103,4 +103,6 @@ Three disposable VMs (Debian 12, Ubuntu 22.04, Rocky Linux 9.9) were used for
 install/remove smoke tests, so the §6 "no installation to a clean system" row is
 now narrowed to production/staging hosts; enable/start, SIGHUP and deadman
 behaviour remain `NOT_RUN`. Package hashes and test details are in
-`RC2_CANDIDATE_PACKAGES.md`. Nothing was signed or published.
+`RC2_CANDIDATE_PACKAGES.md`. The packages are **unsigned** and were published
+only as the `v0.1.0-rc.2` GitHub **pre-release** on 2026-12-12; production
+qualification is still not achieved.

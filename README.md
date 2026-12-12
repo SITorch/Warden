@@ -193,7 +193,7 @@ See [SUPPORT.md](SUPPORT.md) for the current support boundaries.
 
 ## Project status and security
 
-- **Release stage:** Experimental Release Candidate 2 (`v0.1.0-rc.2`, source candidate)
+- **Release stage:** Experimental Release Candidate 2 (`v0.1.0-rc.2`), published only as a GitHub pre-release with unsigned packages; not a production release
 - **Production qualification:** Not achieved
 - **Kernel compatibility evidence:** One unchanged RC.1 artifact completed the five-kernel compatibility harness: **80 checks, 78 PASS, 0 FAIL, 2 SKIP**. Both skips are the `io_uring` environment/sensor checks on Rocky Linux 9.9 because the kernel sets `io_uring_disabled=2`; a SKIP is not a PASS. That evidence belongs to the previous RC.1 object; the current RC.2 object has not been run. See the [PRQ_05 kernel compatibility matrix](docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md) for per-kernel results and artifact identity.
 - **Qualification boundary:** This is release-candidate compatibility evidence, not a full armed-enforcement matrix, a soak result, complete sensor-coverage proof, or production qualification. See the [authoritative known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md).
