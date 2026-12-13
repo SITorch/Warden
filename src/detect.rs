@@ -268,6 +268,19 @@ impl From<&ProcessInfo> for CachedProc {
     }
 }
 
+/// RAII marker for the single event being judged. Dropping it closes the scope;
+/// the memo it protected is reset (not read) when the next scope opens, so a
+/// value can never leak across events.
+struct EventScope<'a> {
+    depth: &'a Cell<u32>,
+}
+
+impl Drop for EventScope<'_> {
+    fn drop(&mut self) {
+        self.depth.set(self.depth.get().saturating_sub(1));
+    }
+}
+
 /// One set*id LSM attempt retained for bounded correlation with a later
 /// `commit_creds` state. Keyed by `(process id, kernel thread id)`; the kernel
 /// stamped both independently, so nothing here infers a thread from a pid.
@@ -467,6 +480,25 @@ pub struct Detector {
     enrich_fetches: Cell<u64>,
     /// Events whose evidence came from `proc_evidence` rather than from `/proc`.
     enrich_hits: Cell<u64>,
+    /// Enrichment already performed for the event currently being judged. One
+    /// event is handed to several judges (`judge`, `observe_network_intel`,
+    /// `evaluate_coverage_upgrade`), and each used to re-read `/proc/<pid>/stat`
+    /// for the same actor. This memo is only visible while an event scope is
+    /// open, so nothing can carry over to the next event — the `(pid, starttime)`
+    /// cache remains the only cross-event memory.
+    event_proc: RefCell<Option<(u32, ProcessInfo)>>,
+    /// The identity anchor resolved during this event, including the honest
+    /// "unreadable" answer (`Some(None)`), so a second judge does not repeat a
+    /// read that already failed.
+    event_start: Cell<Option<(u32, Option<u64>)>>,
+    /// Non-zero while an event scope is open. A plain counter (not a boolean)
+    /// lets `judge_and_drain` wrap `judge` and still share the memo with
+    /// `evaluate_coverage_upgrade`.
+    event_scope_depth: Cell<u32>,
+    /// `/proc/<pid>/stat` reads performed to resolve identity anchors. The
+    /// per-event memo is only real if this stays at one per event; the test
+    /// below asserts exactly that.
+    anchor_reads: Cell<u64>,
     /// Fetches that returned an incomplete attribution: no kernel start-time
     /// anchor, or no executable path. This is a MEASURED failure count, not an
     /// inference from silence — an unreadable `/proc` is reported here instead
@@ -927,6 +959,10 @@ impl Detector {
             proc_evidence: RefCell::new(HashMap::new()),
             enrich_fetches: Cell::new(0),
             enrich_hits: Cell::new(0),
+            event_proc: RefCell::new(None),
+            event_start: Cell::new(None),
+            event_scope_depth: Cell::new(0),
+            anchor_reads: Cell::new(0),
             enrich_failed: Cell::new(0),
             self_pid: std::process::id(),
             own_uplink_ips: RefCell::new(own_uplink_ips),
@@ -1735,6 +1771,68 @@ impl Detector {
         &self.cfg
     }
 
+    /// Open the per-event enrichment scope unless one is already open. The outer
+    /// caller owns the reset, so `judge_and_drain` can wrap `judge` and still let
+    /// `evaluate_coverage_upgrade` reuse what `judge` measured.
+    fn enter_event_scope(&self) -> Option<EventScope<'_>> {
+        if self.event_scope_depth.get() != 0 {
+            return None;
+        }
+        *self.event_proc.borrow_mut() = None;
+        self.event_start.set(None);
+        self.event_scope_depth.set(1);
+        Some(EventScope {
+            depth: &self.event_scope_depth,
+        })
+    }
+
+    /// The anchor resolved during this event, including the honest `None` for an
+    /// unreadable `/proc`. `Option<Option<_>>` distinguishes "not asked yet" from
+    /// "asked and the answer was no".
+    fn cached_event_start(&self, pid: u32) -> Option<Option<u64>> {
+        if self.event_scope_depth.get() == 0 {
+            return None;
+        }
+        match self.event_start.get() {
+            Some((p, start)) if p == pid => Some(start),
+            _ => None,
+        }
+    }
+
+    fn remember_event_start(&self, pid: u32, start: Option<u64>) {
+        if self.event_scope_depth.get() != 0 {
+            self.event_start.set(Some((pid, start)));
+        }
+    }
+
+    fn cached_event_proc(&self, pid: u32) -> Option<ProcessInfo> {
+        if self.event_scope_depth.get() == 0 {
+            return None;
+        }
+        let slot = self.event_proc.borrow();
+        slot.as_ref()
+            .and_then(|(p, proc)| (*p == pid).then(|| proc.clone()))
+    }
+
+    fn remember_event_proc(&self, pid: u32, proc: &ProcessInfo) {
+        if self.event_scope_depth.get() != 0 {
+            *self.event_proc.borrow_mut() = Some((pid, proc.clone()));
+        }
+    }
+
+    /// The pid-recycling anchor for this event's actor, read at most once.
+    fn resolve_event_start(&self, pid: u32) -> Option<u64> {
+        match self.cached_event_start(pid) {
+            Some(start) => start,
+            None => {
+                self.anchor_reads.set(self.anchor_reads.get() + 1);
+                let start = starttime_of(pid);
+                self.remember_event_start(pid, start);
+                start
+            }
+        }
+    }
+
     /// The process evidence block an event is judged and reported on.
     ///
     /// This used to cost four `/proc` reads per event — `stat` for the identity
@@ -1769,6 +1867,10 @@ impl Detector {
     /// same audit pairs this cache with the ring size and the per-sensor drop
     /// counters — the counters are how an operator learns the cache is being fed
     /// incomplete execs.
+    ///
+    /// Within one event, every judge gets the block the first read produced (see
+    /// `enter_event_scope`), so the anchor is not re-read by each of them; the
+    /// scope is cleared when the next event opens one.
     fn enrich(&self, e: &Event) -> ProcessInfo {
         if let Some(f) = &self.fabricated {
             return ProcessInfo {
@@ -1786,17 +1888,25 @@ impl Detector {
                 starttime: None,
             };
         }
-        let starttime = starttime_of(e.actor_pid);
+        if let Some(proc) = self.cached_event_proc(e.actor_pid) {
+            return proc;
+        }
+        // Resolve the pid-recycling anchor once per event. Every judge for this
+        // event gets the same answer, including the honest "unreadable" one.
+        let starttime = self.resolve_event_start(e.actor_pid);
         let ttl = self.cfg.runtime.enrich_cache_ttl();
         if let (Some(ttl), Some(start)) = (ttl, starttime) {
             if e.kind != Kind::Exec {
                 if let Some(hit) = self.cached_proc(e.actor_pid, start, ttl) {
                     self.enrich_hits.set(self.enrich_hits.get() + 1);
-                    return hit.into_process(e, start);
+                    let proc = hit.into_process(e, start);
+                    self.remember_event_proc(e.actor_pid, &proc);
+                    return proc;
                 }
             }
             let proc = self.read_actor(e, Some(start));
             self.remember(e.actor_pid, start, &proc);
+            self.remember_event_proc(e.actor_pid, &proc);
             let k_inode = e.actor_exe_file.map(|id| ExeInode {
                 dev: id.dev,
                 ino: id.ino,
@@ -1813,6 +1923,7 @@ impl Detector {
             return proc;
         }
         let proc = self.read_actor(e, starttime);
+        self.remember_event_proc(e.actor_pid, &proc);
         let k_inode = e.actor_exe_file.map(|id| ExeInode {
             dev: id.dev,
             ino: id.ino,
@@ -1853,13 +1964,20 @@ impl Detector {
     /// needs it. The executable path and cgroup are metadata, and start time is
     /// the pid-recycling anchor; no file content is read here.
     fn enrich_metadata(&self, e: &Event) -> ProcessInfo {
+        if let Some(proc) = self.cached_event_proc(e.actor_pid) {
+            // Reuse the evidence this event already read, but never let argv ride
+            // along: this path's contract is `cmdline: None`.
+            return ProcessInfo {
+                cmdline: None,
+                ..proc
+            };
+        }
         let (exe, cgroup, starttime) = match self.fabricated.as_ref() {
             Some(f) => (f.exe.clone(), f.cgroup.clone(), None),
-            None => (
-                exe_of(e.actor_pid),
-                cgroup_of(e.actor_pid),
-                starttime_of(e.actor_pid),
-            ),
+            None => {
+                let starttime = self.resolve_event_start(e.actor_pid);
+                (exe_of(e.actor_pid), cgroup_of(e.actor_pid), starttime)
+            }
         };
         let proc = ProcessInfo {
             pid: e.actor_pid,
@@ -2002,6 +2120,10 @@ impl Detector {
     /// a routine non-shell exec, or a shell outside the app cgroup when we have
     /// an app cgroup configured).
     pub fn judge(&self, e: &Event) -> Option<Finding> {
+        // Every judge below reads the same actor's `/proc` evidence. Opening the
+        // scope here makes the first read the only one; `judge_and_drain` opens it
+        // first when it will also call `evaluate_coverage_upgrade` for this event.
+        let _scope = self.enter_event_scope();
         // Phase 4: count the observation BEFORE any judge applies an exemption.
         // The kinds named here are the kernel's self-protection tripwires:
         // signals and ptrace against the protected set, BPF loads, guarded-file
@@ -2645,6 +2767,9 @@ impl Detector {
     /// consolidates delivery of findings; it does not add a detector, a
     /// correlation engine, or a second copy of any rule.
     pub fn judge_and_drain(&self, e: &Event) -> Vec<Finding> {
+        // Held across `judge` and `evaluate_coverage_upgrade`, so the evidence
+        // read while judging this event also serves the coverage engines.
+        let _scope = self.enter_event_scope();
         let mut out = Vec::with_capacity(2);
         if let Some(f) = self.judge(e) {
             out.push(f);
@@ -11498,6 +11623,36 @@ mod tests {
             kind,
             ..signal_event(std::process::id(), "granian", 0, 0)
         }
+    }
+
+    #[test]
+    fn one_event_reads_the_identity_anchor_once_across_judges() {
+        // `judge_and_drain` hands one event to several judges, each of which
+        // used to re-read `/proc/<pid>/stat` for the same actor. The scope must
+        // make the first read the only one, and must not survive into the next
+        // event — a stale anchor would be a pid-recycling bug, not a saving.
+        let mut cfg = Config::safe_default();
+        cfg.runtime.enrich_cache_ms = 1_000;
+        let det = Detector::new(cfg);
+
+        let first = actor_event(Kind::Connect);
+        let _ = det.judge_and_drain(&first);
+        assert_eq!(
+            det.anchor_reads.get(),
+            1,
+            "one event, one identity-anchor read regardless of how many judges ask"
+        );
+
+        let second = Event {
+            ts_ns: first.ts_ns.wrapping_add(1),
+            ..actor_event(Kind::Connect)
+        };
+        let _ = det.judge_and_drain(&second);
+        assert_eq!(
+            det.anchor_reads.get(),
+            2,
+            "a new event reads the anchor again: the memo is scoped to one event"
+        );
     }
 
     #[test]
