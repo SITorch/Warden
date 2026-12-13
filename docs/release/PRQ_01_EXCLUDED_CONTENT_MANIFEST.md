@@ -28,6 +28,7 @@ never included.
 |---|---|---|
 | `target/` | Build artifacts; may embed local paths and absolute debug info | Rescan |
 | `scratch/**` | Raw investigation outputs, possibly containing private data | Rescan |
+| `scratch/**` (status) | Removed from the tracked public tree on 2026-12-13; content remains reachable in git history at `62386d8` for auditability | `git ls-files scratch` is empty |
 | `evidence/m15/**`, `evidence/m16/**` | Raw privileged validation logs with host identities, IPs, PIDs, BTF IDs, cgroups | Rescan |
 | `evidence/prq/**` (raw scans, fix evidence, gates) | Contains local host details and toolchain paths; sanitized summaries are in `docs/release/` instead | Rescan |
 | `warden.zip` | Deleted tracked user file — preserved, not restored, not published | User-work preservation |
