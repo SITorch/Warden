@@ -136,6 +136,9 @@ jobs:
           python3 -m unittest discover -s scripts/tests -p 'test_sbom_identity.py'
           python3 scripts/check_version_consistency.py
 
+      - name: Soak analyzer regression tests
+        run: python3 -m unittest discover -s scripts/tests -p 'test_soak_analyzer.py'
+
   supply-chain:
     name: Dependency audit and license policy
     runs-on: ubuntu-latest

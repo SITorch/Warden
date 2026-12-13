@@ -219,16 +219,36 @@ def main() -> int:
         classify("soak.threads", "PASS" if ok else "FAIL",
                  f"baseline {fmt(base_threads)}, max {fmt(max_threads)}")
 
-    cpu_values = [num(r["cpu_pct"]) for r in rows if r.get("cpu_pct")]
-    cpu_values = [v for v in cpu_values if v is not None]
+    cpu_values: list[float] = []
+    cpu_ignored: list[tuple[str, float]] = []
+    for row in rows:
+        value = num(row.get("cpu_pct"))
+        if value is None:
+            continue
+        threads_at = num(row.get("threads"))
+        # A process cannot burn more CPU than its live threads allow
+        # (100% per thread), and a negative utilisation is impossible. Both
+        # cases are sampler corruption, not measurements: drop them and say
+        # so instead of letting one bad sample move the mean.
+        upper = 100.0 * max(1.0, threads_at) if threads_at is not None else 400.0
+        if not math.isfinite(value) or value < 0.0 or value > upper:
+            cpu_ignored.append((row.get("ts", "?"), value))
+            continue
+        cpu_values.append(value)
     if not cpu_values:
-        classify("soak.cpu", "UNKNOWN", "no CPU samples")
+        classify("soak.cpu", "UNKNOWN", "no valid CPU samples")
     else:
         mean_cpu = sum(cpu_values) / len(cpu_values)
         p95_cpu = p95(cpu_values)
         ok = mean_cpu <= 15.0 and (p95_cpu is not None and p95_cpu <= 40.0)
-        classify("soak.cpu", "PASS" if ok else "FAIL",
-                 f"mean {mean_cpu:.2f}% of one vCPU, p95 {p95_cpu:.2f}%")
+        detail = f"mean {mean_cpu:.2f}% of one vCPU, p95 {p95_cpu:.2f}%"
+        if cpu_ignored:
+            first_ts, first_value = cpu_ignored[0]
+            detail += (
+                f"; ignored {len(cpu_ignored)} impossible sample(s) "
+                f"(first ts={first_ts}, value={first_value})"
+            )
+        classify("soak.cpu", "PASS" if ok else "FAIL", detail)
 
     ring_values = [num(r["ring_total_dropped"]) for r in rows if r.get("ring_total_dropped")]
     ring_values = [v for v in ring_values if v is not None]
@@ -387,18 +407,27 @@ def main() -> int:
              f"peak spool {int(spool_peak) // 1024} KiB")
 
     kernel_bad = []
+    kernel_text = ""
     if args.dmesg and args.dmesg.is_file():
+        kernel_text = args.dmesg.read_text(encoding="utf-8", errors="replace")
         patterns = ("Out of memory", "oom-kill", "BPF verifier", "invalid bpf",
                     "soft lockup", "hung task", "BUG: unable")
-        for line in args.dmesg.read_text(encoding="utf-8", errors="replace").splitlines():
+        for line in kernel_text.splitlines():
             if any(p in line for p in patterns):
                 kernel_bad.append(line.strip())
     if args.dmesg is None or not args.dmesg.is_file():
         classify("soak.kernel", "UNKNOWN", "no dmesg captured")
+    elif not kernel_text.strip():
+        # An empty capture is missing evidence, not a clean scan. The rc.2
+        # driver produced a 0-byte dmesg.log on Rocky Linux 10.3; treating
+        # that as PASS would hide a potentially unread kernel log.
+        classify("soak.kernel", "UNKNOWN",
+                 "dmesg capture is empty; the kernel log was not verified")
     elif kernel_bad:
         classify("soak.kernel", "FAIL", f"{len(kernel_bad)} kernel warning(s), first: {kernel_bad[0][:120]}")
     else:
-        classify("soak.kernel", "PASS", "no OOM/verifier/lockup line in dmesg after start")
+        classify("soak.kernel", "PASS",
+                 f"no OOM/verifier/lockup line in {len(kernel_text.splitlines())} captured line(s)")
 
     accepted_values = [(int(r["elapsed_s"]), num(r["sink_accepted"])) for r in rows if r.get("sink_accepted")]
     if not accepted_values or args.actual < 3700:

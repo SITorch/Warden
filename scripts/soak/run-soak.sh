@@ -44,6 +44,7 @@ START=0
 EVENTS_PID=0
 PREV_JIFFIES=""
 PREV_TS=""
+PREV_PID=""
 LAST_PRODUCED=""
 LAST_DELIVERED=""
 LAST_LOST=""
@@ -77,6 +78,27 @@ cpu_sample() {
   printf '%s\n' "$(( ${12} + ${13} ))"
 }
 
+capture_kernel_log() {
+  local dest=$1
+  # util-linux dmesg wrote nothing when its stdout was a plain file on the
+  # Rocky Linux 10.3 guest used for the rc.2 run (reproducible in a transient
+  # systemd service as well). Piping through cat keeps the output, and
+  # journalctl -k is the fallback if dmesg still yields nothing. An empty
+  # capture is left empty on purpose so the analyzer can report UNKNOWN.
+  dmesg --ctime 2>/dev/null | cat >"$dest" || true
+  if [ -s "$dest" ]; then
+    jlog "kernel log captured via dmesg ($(stat -c %s "$dest") bytes)"
+    return 0
+  fi
+  journalctl -k --no-pager -o short-iso >"$dest" 2>/dev/null || true
+  if [ -s "$dest" ]; then
+    jlog "dmesg capture was empty; kernel log captured via journalctl -k ($(stat -c %s "$dest") bytes)"
+    return 0
+  fi
+  jlog "WARNING: kernel log capture is empty (dmesg and journalctl -k both produced nothing)"
+  return 1
+}
+
 sample() {
   local now elapsed pid up=0 rss="" fds="" threads="" cpu="" spool=0
   local sreq=0 sacc=0 serr=0 produced="" delivered="" lost="" pending=""
@@ -100,15 +122,29 @@ sample() {
     fds=$(find "/proc/$pid/fd" -mindepth 1 -maxdepth 1 2>/dev/null | wc -l)
     local jiffies
     if jiffies=$(cpu_sample "$pid"); then
-      if [ -n "$PREV_JIFFIES" ] && [ "$now" -gt "$PREV_TS" ]; then
+      # Only subtract when the previous sample belongs to the same process.
+      # The planned restart changes the PID, and the new process's jiffies
+      # start from zero; subtracting the old total produced a nonsensical
+      # negative value (-13814.08%) in the rc.2 run. The first sample after a
+      # PID change is left blank instead.
+      if [ "$pid" = "$PREV_PID" ] && [ -n "$PREV_JIFFIES" ] && [ "$now" -gt "$PREV_TS" ]; then
         cpu=$(awk -v d="$((jiffies - PREV_JIFFIES))" -v t="$((now - PREV_TS))" \
           'BEGIN { printf "%.2f", (d * 100.0) / (100.0 * t) }')
       fi
       PREV_JIFFIES=$jiffies
       PREV_TS=$now
+      PREV_PID=$pid
+    else
+      PREV_JIFFIES=""
+      PREV_TS=""
+      PREV_PID=""
     fi
   else
+    # Agent down (e.g. across the planned restart): do not carry a baseline
+    # from one process into the next.
     PREV_JIFFIES=""
+    PREV_TS=""
+    PREV_PID=""
   fi
 
   if [ -f "$OUT/bridge_spool.jsonl" ]; then
@@ -379,7 +415,7 @@ EOF
   systemctl stop warden-soak-sink 2>/dev/null || true
 
   journalctl -u warden-soak --no-pager -o short-iso >"$OUT/warden-journal.log" 2>&1
-  dmesg >"$OUT/dmesg.log" 2>&1 || true
+  capture_kernel_log "$OUT/dmesg.log" || true
   df -k / >"$OUT/df.txt"
   free -m >"$OUT/free.txt"
 
