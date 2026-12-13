@@ -47,3 +47,7 @@ under a version that already names different bytes.
    record the Rocky Linux 10.3 row executed on a rented AVX2 host. The tag and
    the release assets were not moved or rebuilt; the artifact and eBPF object
    hashes are unchanged.
+8. The rc.2 24 h soak completed on 2026-12-13 and failed the pre-registered CPU
+   mean bound (18.45 % > 15 %). It did not change the artifact or object bytes
+   and it does not qualify the release; production remains `NOT QUALIFIED`.
+   See `PRQ_07_TEST_AND_PERFORMANCE_REPORT.md` §3.1.

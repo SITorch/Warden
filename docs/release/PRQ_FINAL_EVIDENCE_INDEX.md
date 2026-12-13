@@ -34,7 +34,8 @@ original documents say so.
 | `PRQ_05_SENTINEL_INTEGRATION_REPORT.md` | Integration contract, blockers, future protocol | `BLOCKED` |
 | `PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md` | One historical VM; everything else `UNKNOWN` | `PARTIAL` |
 | `PRQ_06_ENFORCEMENT_QUALIFICATION.md` | Three enforcement axes, test-integrity fix | `NOT_RUN` |
-| `PRQ_07_TEST_AND_PERFORMANCE_REPORT.md` | 718 tests; soak `UNKNOWN` | `PASS` / `UNKNOWN` |
+| `PRQ_07_TEST_AND_PERFORMANCE_REPORT.md` | 718 tests; 24 h soak `FAIL` (CPU mean) | `PASS` / `FAIL` |
+| `RC2_SOAK_PLAN.md` | rc.2 pre-registered 24 h soak; completed, `soak.cpu` failed | `FAIL` |
 | `PRQ_08_INSTALLER_OPERATOR_REPORT.md` | Installer, CLI, self-test results | `PASS_WITH_LIMITATIONS` |
 | `PRQ_09_LICENSE_ATTRIBUTION_REPORT.md` | GPL-2.0-only, SPDX, dependency licenses | `PASS` / `PARTIAL` |
 | `PRQ_10_PUBLIC_REPOSITORY_CONTENTS.md` | Snapshot manifest, link check, clean-export gates | `PASS` (local export only; publication `BLOCKED`) |

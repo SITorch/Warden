@@ -112,3 +112,57 @@ No threshold, workload or schedule changed. `run-soak.sh` (`757725ca…`),
 `workload.sh`, `sink.py` and `soak.toml` were already deployed and stayed
 untouched; the guest evidence records both analyzer hashes in
 `analyzer-v2.txt`.
+
+## 8. Execution record (post-run)
+
+The run finished on 2026-12-13T12:35:52Z after 86,437 s on Rocky Linux 10.3
+(kernel `6.12.0-264.16.1.el10_3.x86_64`) with the published rc.2 artifact
+`f170751f…` and object `1343ce72…`. The collector bundle (`final.tgz`,
+SHA-256 `4681fecf…`) and its raw files are retained as evidence.
+
+Raw `RESULT.txt` (`6730109c…`) printed `OVERALL: PASS`, but that verdict is not
+valid. Review found two analysis defects; the pre-registered criteria were not
+changed:
+
+1. **CPU sample at the restart.** The first sample after the PID change
+   (`2026-12-13T00:38:51Z`, PID 132,962 → 1,334,398) is `-13814.08 %` because
+   `run-soak.sh` carries `/proc/<pid>/stat` jiffies across a PID change.
+   `analyze.py` included that impossible value. Excluding it (1,439 valid
+   samples) gives **mean 18.45 %** and p95 20.18 %, so `soak.cpu` **FAILS** the
+   pre-registered 15 % mean bound. The raw analyzer's 8.84 % is an artifact.
+2. **Empty dmesg capture.** The driver's `dmesg.log` is 0 bytes (harness
+   defect; reproducible in a transient service on this guest, root cause not
+   isolated). `analyze.py` treats an empty file as a clean scan and printed
+   `soak.kernel | PASS`. The ring buffer was re-read before anything cleared
+   it: it is intact from `12:35:19Z` (3 s after start) and contains only two
+   benign lines, with no OOM, verifier, lockup, hung-task or `BUG:` pattern.
+   `soak.kernel` is recorded `PASS` from that recapture, with the capture
+   defect stated.
+
+Final classification: 14 criteria `PASS`, `soak.cpu` `FAIL`, overall **FAIL**.
+Production remains **NOT QUALIFIED**; this is one kernel, one virtual host and
+one synthetic local sink that validated no finding. The artifact and object
+hashes are unchanged.
+
+### 8.1 Analyzer and harness correction
+
+The two defects above were fixed before any result was published in the tree
+(merge `e3e22db`):
+
+- `run-soak.sh` (`b5115b95…`) tracks the sampled PID and only computes a CPU
+  delta while it is unchanged; the first sample after a restart is blank. It
+  also captures the kernel log through a pipe and falls back to
+  `journalctl -k`, leaving the file empty if both fail.
+- `analyze.py` (`2cc11d32…`) drops non-finite, negative and above-thread-count
+  CPU values and reports the ignored count, and classifies an empty dmesg
+  capture as `UNKNOWN` instead of `PASS`.
+- `scripts/tests/test_soak_analyzer.py` covers both defects as black-box
+  regression tests and runs in CI.
+
+Re-running the corrected analyzer on the preserved raw samples reproduces the
+verdict unchanged: `soak.cpu` `FAIL`, mean **18.45 %**, p95 20.18 %, one
+ignored impossible sample at `2026-12-13T00:38:51Z`. With the original empty
+`dmesg.log` the corrected analyzer reports `soak.kernel` `UNKNOWN`; with the
+intact ring-buffer recapture it reports `PASS` over two captured lines.
+No threshold, workload or schedule was changed, and the next soak still needs
+a new run under these fixed tools.
