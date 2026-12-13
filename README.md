@@ -15,7 +15,7 @@
 
 **Linux Host Security, Built for Deeper Visibility.**
 
-**WARDEN** is an open-source, observe-first Linux host security agent written in **Rust** and **CO-RE eBPF**. Its embedded ELF object (`1,672,728` bytes) contains **54 program entries**—51 logical sensors/hooks plus 3 cross-kernel ABI compatibility variants—covering process lineage, privilege transitions, persistence, file integrity, kernel/eBPF tampering, container mount boundaries, and network telemetry. Sensor attachment depends on host kernel support and runtime configuration; all optional **BPF-LSM**, **egress**, and **XDP** enforcement hooks are **disabled by default**.
+**WARDEN** is an open-source, observe-first Linux host security agent written in **Rust** and **CO-RE eBPF**. Its embedded ELF object (`1,672,728` bytes) contains **54 program entries**—51 programs (the logical sensors and hooks) plus 3 cross-kernel ABI compatibility variants—covering process lineage, privilege transitions, persistence, file integrity, kernel/eBPF tampering, container mount boundaries, and network telemetry. Sensor attachment depends on host kernel support and runtime configuration; all optional **BPF-LSM**, **egress**, and **XDP** enforcement hooks are **disabled by default**.
 
 > [!IMPORTANT]
 > **EXPERIMENTAL RELEASE CANDIDATE 2 (`v0.1.0-rc.2`) — NOT PRODUCTION QUALIFIED**
@@ -54,7 +54,7 @@ Below is a sanitized sample matching the exact `Finding` JSON schema serialized 
 {
   "event_type": "endpoint:access_denied",
   "severity": "high",
-  "summary": "guarded-file access DENIED: pid 4821 (sh) tried to file_open a guarded inode (dev=2049, ino=393218)",
+  "summary": "guarded-file access DENIED: pid 4821 (sh) tried to open a guarded inode (dev=2049, ino=393218)",
   "process": {
     "pid": 4821,
     "ppid": 4790,
@@ -66,7 +66,7 @@ Below is a sanitized sample matching the exact `Finding` JSON schema serialized 
   },
   "detail": {
     "reason": "guarded_access_denied",
-    "hook": "file_open",
+    "hook": "open",
     "intent": "write",
     "denied": true,
     "guarded_dev": 2049,
@@ -210,7 +210,7 @@ A `SKIP` is never counted as a `PASS`. This matrix is release-candidate compatib
 ## Architecture & ecosystem
 
 - **Standalone GPL-2.0 Agent (this repository):** Rust userspace engine + embedded CO-RE eBPF sensors, runnable standalone with local JSON/SIEM/Prometheus outputs and observe-first defaults.
-- **Optional Control Plane (`WardenCloud`):** A separate proprietary product not included in this source tree. The Agent includes an integrated client for finding ingestion, dead-man's-switch heartbeats, signed policy/IoC synchronization, and narrowly allowlisted defensive commands over the configured bridge transport. **Live WARDEN Cloud delivery is not production-qualified in this release candidate**—keep external integrations disabled unless conducting an explicitly authorized, isolated integration test.
+- **WARDEN Cloud is a separate proprietary product** (`WardenCloud`), not included in this source tree. The Agent includes an integrated client for finding ingestion, dead-man's-switch heartbeats, signed policy/IoC synchronization, and narrowly allowlisted defensive commands over the configured bridge transport. **Live WARDEN Cloud delivery is not production-qualified in this release candidate**—keep external integrations disabled unless conducting an explicitly authorized, isolated integration test.
 
 For component internals, see [`README_TECHNICAL_REFERENCE.md`](README_TECHNICAL_REFERENCE.md#layout) and [`DESIGN.md`](DESIGN.md).
 
