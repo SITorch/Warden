@@ -9,6 +9,18 @@ Nothing in FINAL-02 re-runs, regrades, or upgrades that historical verdict.
 
 > **Release Candidate 2 addendum (2026-12-11):** the working tree is `v0.1.0-rc.2`; the BPF object is `1433eda336014abd9d3e63275a280d999a29f2a7a2d6e0d242f149e87648ba89` (1,783,880 bytes, fnv-1a `42b8253480540a0c`). No privileged qualification has been run against this object. The 2026-12-09 five-kernel rows belong to the previous rc.1 object (`253dc6f1…`) and must not be carried forward as qualification of the current Release Candidate 2 object. RC.2 remains **NOT QUALIFIED** for production; no soak run exists and the exhaustive per-hook matrix remains open.
 
+> **RC.2 soak result (2026-12-13):** the published rc.2 artifact is
+> `f170751f6c6b1f6312c6b17b9a6128228b2daefd977963b7641d93cc0e85f79e` with
+> object `1343ce72…` (`RELEASE_LEDGER.md`). The pre-registered 24 h soak on
+> Rocky Linux 10.3 completed and **failed** its CPU bound: 14 criteria passed,
+> but valid mean CPU was 18.45 % against 15 % (p95 20.18 %). The raw analyzer
+> printed `OVERALL: PASS` only because it included one physically impossible
+> post-restart sample, `-13814.08 %`; that verdict is invalid. The original
+> dmesg capture was empty; an intact ring-buffer recapture found no kernel
+> warning. RC.2 remains **NOT QUALIFIED** for production: one kernel, one host
+> and one synthetic sink, with a failed soak criterion and the exhaustive
+> per-hook matrix still open.
+
 > **Subsequent Beta 2 source boundary (2026-12-06):** the public `v0.1.0-beta.2` tree includes later source and BPF-object changes (including the rebuild recorded in `bpf/.built-from`, then-current object SHA-256 `eda09fe645e448d8a120d0b67bd8f25b953b63afc1cf320a878a2a5a5d781389`). The VM `PASS` rows below are evidence for the FINAL-02 object and must not be carried forward as qualification of the current Beta 2 object. Current-object privileged requalification was `NOT_RUN` at that time (see the 2026-12-07 addendum); Beta 2 remains **NOT QUALIFIED** for production. Hosted CI success does not replace these tests.
 
 > **Release Candidate 1 addendum (2026-12-09):** the tree was rebuilt over
@@ -39,7 +51,7 @@ Nothing in FINAL-02 re-runs, regrades, or upgrades that historical verdict.
 | Armed cgroup egress denial on final source | `PASS` (with harness artifacts) | VM: shadow allowed with `shadow_deny=1`; armed TCP4/UDP4/TCP6 returned `-EPERM`; non-matching port allowed; log read-back `ARMED`, hooks 4/4 attached. Direct UDP6 case `NOT_RUN`; baseline timing failure and stale grep expectation recorded as artifacts |
 | Armed kill responder takedown on final source | `PASS` (single case; full matrix `PARTIAL`) | Throwaway victim signalled after protected-set refresh; Warden killed the exact actor with SIGKILL via `pidfd_send_signal` and logged `action=killed`; PID reuse, exclusions, other kill flags and disarm `NOT_RUN` |
 | Kernel/distribution matrix beyond the tested Debian 13 VM | `UNKNOWN` | `PRQ_FINAL_KERNEL_COMPATIBILITY.md` |
-| Long-duration soak / resource stability | `UNKNOWN` | `PRQ_FINAL_PERFORMANCE_AND_SOAK.md`; no 24-hour test performed |
+| Long-duration soak / resource stability | `FAIL` | `PRQ_07_TEST_AND_PERFORMANCE_REPORT.md` §3.1; the rc.2 24 h run failed the pre-registered CPU mean bound (18.45 % > 15 %). The FINAL-02 candidate had no 24-hour test (`PRQ_FINAL_PERFORMANCE_AND_SOAK.md`) |
 | Real SENTINEL integration | `BLOCKED` / `NOT_RUN` | No authorized endpoint, tenant, credentials, CA, egress permission or test-data authorization; none invented |
 | Clean-host install / SIGHUP reload / deadman recovery | `NOT_RUN` | `PRQ_FINAL_INSTALLER_AND_RECOVERY.md`; CLI/installer script tests only |
 | Private vulnerability reporting channel | `BLOCKED` | External maintainer action; no contact, PGP key or account invented |

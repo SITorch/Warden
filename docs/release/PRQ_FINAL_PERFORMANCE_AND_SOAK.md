@@ -58,3 +58,15 @@ unrecoverable state or incorrect enforcement.
 Long-duration performance and soak qualification remains `UNKNOWN`, a
 production blocker. No performance superiority, capacity or stability claim is
 made for the Alpha beyond the bounded historical observations above.
+
+## 7. RC.2 follow-up (2026-12-13)
+
+The FINAL-02 candidate was never soaked; this report stays a historical record.
+A pre-registered 24 h soak did run against the published rc.2 artifact
+(`f170751f…` / object `1343ce72…`) on Rocky Linux 10.3. It finished on
+2026-12-13 with 14 of 15 criteria `PASS` and `soak.cpu` `FAIL` (valid mean
+18.45 % > 15 %; p95 20.18 %). The raw analyzer's `OVERALL: PASS` is invalid: it
+included one impossible post-restart sample. Production remains
+`NOT QUALIFIED`. The full result, the empty-dmesg capture defect and the
+recapture are recorded in `PRQ_07_TEST_AND_PERFORMANCE_REPORT.md` §3.1 and
+`RC2_SOAK_PLAN.md` §8.

@@ -38,26 +38,70 @@ object equals shipped object, and the repository doc-mirror equality check.
 
 | Dimension | Status |
 |---|---|
-| Long-duration (hours/days) stability | `UNKNOWN` — a 24 h run is in progress (see below) |
-| Memory growth over time | `UNKNOWN` — measured by the running run; no result yet |
-| Spool growth and compaction under sustained bridge outage | `UNKNOWN` — measured by the running run; no result yet |
-| Ring drain behaviour under sustained high event rate | `UNKNOWN` — measured by the running run; no result yet |
-| Reconnect/backoff behaviour over extended outage | `UNKNOWN` — measured by the running run; no result yet |
+| Long-duration (hours/days) stability | `FAIL` — 24 h run completed; `soak.cpu` exceeded its pre-registered bound, see §3.1 |
+| Memory growth over time | `PASS` — 49,288 → 53,124 KB (+7.8 %), tail slope 31.66 KB/h |
+| Spool growth and compaction under sustained bridge outage | `PASS` — 5,127,195 B peak, drained 60 s after the sink returned |
+| Ring drain behaviour under sustained high event rate | `PASS` — 0 in-kernel drop samples in 1,441 samples |
+| Reconnect/backoff behaviour over extended outage | `PASS` — delivery resumed and spool drained, see §3.1 |
 | Watchdog/deadman unit behaviour over time | `UNKNOWN` — not exercised by the synthetic soak |
 
-### 3.1 RC.2 24-hour soak (running)
+### 3.1 RC.2 24-hour soak (completed, FAIL)
 
-A 24 h soak started on 2026-12-12T12:35:16Z on the Rocky Linux 10.3 row
-(kernel `6.12.0-264.16.1.el10_3.x86_64`) using the same artifact
-`f170751f…`. Workload, sampling, planned outage, SIGHUP, restart and every
-acceptance criterion were written down **before** the start in
-`RC2_SOAK_PLAN.md`; the harness is `scripts/soak/`. No result is claimed here
-until the run finishes and `RESULT.txt` is reviewed. Production remains
-`NOT QUALIFIED` either way.
+A 24 h soak ran from 2026-12-12T12:35:16Z to 2026-12-13T12:35:52Z (86,437 s)
+on the Rocky Linux 10.3 row (kernel `6.12.0-264.16.1.el10_3.x86_64`) with the
+published artifact `f170751f…` and object `1343ce72…`. Workload, sampling,
+planned outage, SIGHUP, restart and every acceptance criterion were written
+down **before** the start in `RC2_SOAK_PLAN.md`; the harness is
+`scripts/soak/`.
 
-There is no benchmark threshold in this mission and none is invented. Any
-future soak must define its own workload, duration, acceptance criteria, and
-resource bounds before it can produce a `PASS`.
+The collector bundle contains 1,441 samples (max gap 61 s). Results against the
+pre-registered criteria:
+
+| Criterion | Result | Measurement |
+|---|---|---|
+| `soak.samples` | `PASS` | 1,441 of ~1,440; max gap 61 s |
+| `soak.availability` | `PASS` | no unplanned down sample |
+| `soak.memory` | `PASS` | +7.8 %; max 60,480 KB; tail slope 31.66 KB/h |
+| `soak.fds` | `PASS` | 123 baseline, 125 max, 123 final |
+| `soak.threads` | `PASS` | 4 baseline, 4 max |
+| `soak.cpu` | `FAIL` | valid mean 18.45 % > 15 %; p95 20.18 % |
+| `soak.ring_drops` | `PASS` | 0 in every sample; no `DROPPED` line |
+| `soak.bridge_lost` | `PASS` | 0 LOST in both shutdown summaries |
+| `soak.delivery` | `PASS` | 524,880 / 524,880 (100 %); spool 0 B; exit 0 |
+| `soak.outage_recovery` | `PASS` | spool peak 5,127,195 B; drained in 60 s |
+| `soak.restart` | `PASS` | stop 2.81 s, startup 2.36 s, new PID, spool drained |
+| `soak.sighup` | `PASS` | PID unchanged; process up; samples continue |
+| `soak.disk` | `PASS` | 5,046 MiB free; journal 376,550 KiB; spool peak 5,007 KiB |
+| `soak.kernel` | `PASS` | no OOM/verifier/lockup line (see capture note) |
+| `soak.liveness` | `PASS` | accepted 397,802 → 415,497 in the final hour |
+
+`RESULT.txt` as printed by `analyze.py` says `OVERALL: PASS`, but that output is
+not valid and is not the verdict here. The analyzer's CPU mean of 8.84 %
+includes one physically impossible sample, `-13814.08 %`, at
+`2026-12-13T00:38:51Z`: the first sample after the PID change at the planned
+restart, where `run-soak.sh` subtracts the new process's jiffies from the old
+process's total. Excluding that invalid value, the 1,439 valid samples average
+**18.45 %**, which fails the pre-registered 15 % mean bound. The criterion, the
+workload and the schedule were not changed.
+
+The driver's `dmesg.log` capture is 0 bytes (a harness defect: reproducible in
+a transient service on this guest, root cause not isolated). `analyze.py`
+treats an empty file as clean; that default is unsafe. The ring buffer was
+re-read before anything cleared it and is intact from 3 s after the run start,
+containing only two benign lines; `journalctl -k` for the same window has no
+OOM, verifier, lockup, hung-task or `BUG:` line. `soak.kernel` is recorded
+`PASS` from that recapture, with the capture defect stated rather than hidden.
+
+Overall: 14 criteria `PASS`, `soak.cpu` `FAIL`, so the soak is **FAIL**.
+Production remains **NOT QUALIFIED**: this is one kernel, one virtual host and
+one synthetic local sink that accepted every request and validated no finding.
+
+There is no benchmark threshold in this mission and none is invented. The raw
+analyzer output, the corrected calculation and the recapture are retained in
+the soak evidence bundle. Any future soak must fix the post-restart CPU
+baseline, reject impossible CPU values, fail closed on an empty dmesg file, and
+define its own workload, duration and acceptance criteria before it can produce
+a `PASS`.
 
 ## 4. Ring-loss and telemetry caveats affecting performance claims
 
@@ -72,5 +116,7 @@ resource bounds before it can produce a `PASS`.
 ## 5. Decision
 
 Unprivileged test execution: `PASS`. Long-duration performance/soak
-qualification: `UNKNOWN` — a production qualification blocker. No performance
-superiority or capacity claim is made.
+qualification: `FAIL` — the 24 h run missed the pre-registered CPU mean bound
+(18.45 % > 15 %), and the raw analyzer's `OVERALL: PASS` is invalid because it
+included an impossible sample. Production remains `NOT QUALIFIED`, a production
+qualification blocker. No performance superiority or capacity claim is made.
