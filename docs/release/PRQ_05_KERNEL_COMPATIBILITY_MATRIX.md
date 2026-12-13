@@ -178,7 +178,7 @@ matrix supersedes them for the published rc.1 artifact.
 |---|---|
 | Rocky Linux 10 row | `RESOLVED BY HOST SUBSTITUTION` — booted on a rented AVX2 host; the lab host still cannot boot it |
 | Additional kernel/distribution coverage beyond the seven rows | `OPEN` — add rows with the same artifact |
-| Soak / long-duration run (hours, memory + fd + map growth) | `RUNNING` — 24 h run started 2026-12-12T12:35:16Z; result not yet available |
+| Soak / long-duration run (hours, memory + fd + map growth) | `FAIL` — 24 h run completed 2026-12-13 on Rocky Linux 10.3; `soak.cpu` mean 18.45 % exceeded the pre-registered 15 % bound (the raw analyzer's PASS included one impossible sample) |
 | Production certification | `BLOCKED` pending soak + operational sign-off |
 
 ## 6. Decision
@@ -189,6 +189,7 @@ Ubuntu 22.04, Ubuntu 24.04, Ubuntu 26.04 host) with 115 PASS / 0 FAIL / 4 SKIP.
 The Rocky Linux 10.3 row ran on a rented AVX2 host because the lab host's CPU
 cannot boot that distribution; the substitution is stated above and is not
 counted as a lab-host pass. The result is **not** a production qualification:
-the harness is not a soak, the 24 h soak is still running, and operational
-sign-off has not happened. See `WARDEN_PRODUCTION_QUALIFICATION.md` for the
-production gate.
+the harness is not a soak, the 24 h soak completed with a `soak.cpu` **FAIL**
+(mean 18.45 % > 15 %), and operational sign-off has not happened. See
+`PRQ_07_TEST_AND_PERFORMANCE_REPORT.md` §3.1 and
+`WARDEN_PRODUCTION_QUALIFICATION.md` for the production gate.
