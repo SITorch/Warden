@@ -151,6 +151,53 @@ pub struct FileSecuritySnapshot {
     pub fs_verity_enabled: bool,
 }
 
+/// Everything about a file that, when unchanged, guarantees the SUID/SGID/cap
+/// verdict and content hash from a previous inventory pass are still current.
+///
+/// `ctime` moves on any write, chmod, chown or xattr change, so a match means
+/// the privilege bits, ownership, file capabilities and bytes are the same — the
+/// pass can reuse the snapshot without opening the file. `dev`+`ino` stop a
+/// replacement that preserved timestamps from inheriting the old verdict.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ScanSignature {
+    dev: u64,
+    ino: u64,
+    size: u64,
+    mode: u32,
+    uid: u32,
+    gid: u32,
+    mtime_sec: i64,
+    mtime_nsec: i64,
+    ctime_sec: i64,
+    ctime_nsec: i64,
+}
+
+impl ScanSignature {
+    fn of(meta: &fs::Metadata) -> Self {
+        ScanSignature {
+            dev: meta.dev(),
+            ino: meta.ino(),
+            size: meta.size(),
+            mode: meta.mode(),
+            uid: meta.uid(),
+            gid: meta.gid(),
+            mtime_sec: meta.mtime(),
+            mtime_nsec: meta.mtime_nsec(),
+            ctime_sec: meta.ctime(),
+            ctime_nsec: meta.ctime_nsec(),
+        }
+    }
+}
+
+/// The previous inventory answer for one path. `snapshot` is `None` for a file
+/// that was inspected and found to carry no SUID/SGID bit and no capability, so
+/// those files are not opened again either.
+#[derive(Debug, Clone)]
+struct SuidScanMemo {
+    sig: ScanSignature,
+    snapshot: Option<FileSecuritySnapshot>,
+}
+
 /// Complete provenance record for an executed binary.
 #[derive(Debug, Clone, Serialize)]
 pub struct BinaryProvenanceRecord {
@@ -1461,6 +1508,14 @@ pub struct BinaryProvenanceEngine {
     /// Deduplication state for the last alerted SUID/SGID/capability drift per path.
     suid_cap_baseline: HashMap<String, FileSecuritySnapshot>,
     baseline_captured: bool,
+    /// Per-path metadata signature from the previous inventory pass, so a file
+    /// whose inode, mode, owner and timestamps are unchanged is not opened,
+    /// hashed or xattr-read again on the next 10 s tick.
+    suid_scan_memo: HashMap<String, SuidScanMemo>,
+    /// Warden's own mount-namespace identity, read once. It cannot change for a
+    /// running process (Warden never calls `setns`), and re-reading it on every
+    /// binary inspection was a `readlink` per event.
+    host_mnt_ns: Option<std::path::PathBuf>,
 }
 
 impl BinaryProvenanceEngine {
@@ -1480,6 +1535,8 @@ impl BinaryProvenanceEngine {
             boot_suid_cap_baseline: HashMap::new(),
             suid_cap_baseline: HashMap::new(),
             baseline_captured: false,
+            suid_scan_memo: HashMap::new(),
+            host_mnt_ns: None,
         }
     }
 
@@ -1522,10 +1579,38 @@ impl BinaryProvenanceEngine {
         if raw_path.is_empty() {
             return None;
         }
+        let proc_mnt = if pid > 1 {
+            fs::read_link(format!("/proc/{pid}/ns/mnt")).ok()
+        } else {
+            None
+        };
+        self.inspect_binary_for_pid_with_mnt(pid, raw_path, proc_mnt)
+    }
+
+    /// Warden's mount-namespace identity. Read once: a live process cannot change
+    /// its own mount namespace without `setns`, which this agent never calls, so
+    /// re-reading `/proc/self/ns/mnt` for every event only bought syscalls.
+    fn host_mount_namespace(&mut self) -> Option<std::path::PathBuf> {
+        if self.host_mnt_ns.is_none() {
+            // A failure is not memoized: a transient read error must not disable
+            // host package verification for the rest of the process lifetime.
+            self.host_mnt_ns = fs::read_link("/proc/self/ns/mnt").ok();
+        }
+        self.host_mnt_ns.clone()
+    }
+
+    fn inspect_binary_for_pid_with_mnt(
+        &mut self,
+        pid: u32,
+        raw_path: &str,
+        proc_mnt: Option<std::path::PathBuf>,
+    ) -> Option<BinaryProvenanceRecord> {
+        if raw_path.is_empty() {
+            return None;
+        }
         let is_deleted = raw_path.ends_with(" (deleted)");
         if pid > 1 {
-            let host_mnt = fs::read_link("/proc/self/ns/mnt").ok();
-            let proc_mnt = fs::read_link(format!("/proc/{pid}/ns/mnt")).ok();
+            let host_mnt = self.host_mount_namespace();
             let known_foreign_mnt_ns = match (&host_mnt, &proc_mnt) {
                 (Some(a), Some(b)) => a != b,
                 _ => false,
@@ -1575,8 +1660,11 @@ impl BinaryProvenanceEngine {
             return None;
         }
         if pid > 1 && is_container_cgroup(cgroup) {
+            // The namespace is read here because this branch must fail closed
+            // when it cannot be read; it is then reused instead of read again.
             let proc_mnt = fs::read_link(format!("/proc/{pid}/ns/mnt")).ok();
             proc_mnt.as_ref()?;
+            return self.inspect_binary_for_pid_with_mnt(pid, raw_path, proc_mnt);
         }
         self.inspect_binary_for_pid(pid, raw_path)
     }
@@ -1873,7 +1961,8 @@ impl BinaryProvenanceEngine {
     /// Capture a bounded baseline inventory of SUID/SGID and file-capability
     /// binaries across standard system binary directories.
     pub fn capture_suid_cap_baseline(&mut self) {
-        let snap = scan_system_suid_and_caps();
+        let (snap, memo) = scan_system_suid_and_caps(&self.suid_scan_memo);
+        self.suid_scan_memo = memo;
         self.boot_suid_cap_baseline = snap.clone();
         self.suid_cap_baseline = snap;
         self.baseline_captured = true;
@@ -1886,7 +1975,8 @@ impl BinaryProvenanceEngine {
             self.capture_suid_cap_baseline();
             return Vec::new();
         }
-        let current = scan_system_suid_and_caps();
+        let (current, memo) = scan_system_suid_and_caps(&self.suid_scan_memo);
+        self.suid_scan_memo = memo;
         let mut alerts = Vec::new();
 
         for (path, curr_snap) in &current {
@@ -2213,7 +2303,17 @@ fn load_ima_measurements_bounded() -> HashMap<String, String> {
     map
 }
 
-fn scan_system_suid_and_caps() -> HashMap<String, FileSecuritySnapshot> {
+/// Upper bound on remembered inventory verdicts. The six standard directories
+/// hold well under this; if a host is larger, the excess paths are simply
+/// re-opened on each tick rather than growing the map without limit.
+const MAX_SUID_SCAN_MEMO: usize = 16_384;
+
+fn scan_system_suid_and_caps(
+    memo: &HashMap<String, SuidScanMemo>,
+) -> (
+    HashMap<String, FileSecuritySnapshot>,
+    HashMap<String, SuidScanMemo>,
+) {
     const DIRS: &[&str] = &[
         "/bin",
         "/sbin",
@@ -2222,13 +2322,52 @@ fn scan_system_suid_and_caps() -> HashMap<String, FileSecuritySnapshot> {
         "/usr/local/bin",
         "/usr/libexec",
     ];
+    scan_dirs_for_suid_and_caps(DIRS, memo)
+}
+
+/// Inventory the privileged files under `dirs`, reusing the previous answer for
+/// every file whose metadata signature is unchanged.
+///
+/// The fast path is a single `lstat`: dev/ino/size/mode/uid/gid/mtime/ctime all
+/// equal to the last pass means the same inode with the same privilege bits,
+/// ownership, capabilities and bytes, so the file is not opened, hashed or
+/// xattr-read again. Anything else is opened with `O_NOFOLLOW` and inspected
+/// exactly as before, and the memo is rebuilt from the paths seen in this pass so
+/// deleted files cannot linger.
+fn scan_dirs_for_suid_and_caps(
+    dirs: &[&str],
+    memo: &HashMap<String, SuidScanMemo>,
+) -> (
+    HashMap<String, FileSecuritySnapshot>,
+    HashMap<String, SuidScanMemo>,
+) {
     let mut out = HashMap::new();
-    for dir in DIRS {
+    let mut next: HashMap<String, SuidScanMemo> = HashMap::with_capacity(memo.len());
+    for dir in dirs {
         let Ok(rd) = fs::read_dir(dir) else {
             continue;
         };
         for entry in rd.flatten().take(MAX_DIR_ENTRIES) {
             let p = entry.path();
+            // Never follow a symlink: `lstat` is only a hint for the memo, and
+            // the slow path still opens with O_NOFOLLOW.
+            let Ok(lmeta) = fs::symlink_metadata(&p) else {
+                continue;
+            };
+            if !lmeta.is_file() {
+                continue;
+            }
+            let path_str = p.to_string_lossy().to_string();
+            let lstat_sig = ScanSignature::of(&lmeta);
+            if let Some(prev) = memo.get(&path_str) {
+                if prev.sig == lstat_sig {
+                    if let Some(snap) = &prev.snapshot {
+                        out.insert(path_str.clone(), snap.clone());
+                    }
+                    next.insert(path_str, prev.clone());
+                    continue;
+                }
+            }
             // WARDEN-V6-26: Open FIRST with O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC and
             // inspect exclusively via the opened fd (fstat + fgetxattr) to eliminate
             // stat-to-open TOCTOU races and FIFO blocking.
@@ -2245,21 +2384,17 @@ fn scan_system_suid_and_caps() -> HashMap<String, FileSecuritySnapshot> {
             if !meta.is_file() {
                 continue;
             }
+            let sig = ScanSignature::of(&meta);
             let mode = meta.mode();
             let suid = (mode & 0o4000) != 0;
             let sgid = (mode & 0o2000) != 0;
             let caps = read_file_capabilities_fd(f.as_raw_fd());
-            if !suid && !sgid && caps.is_none() {
-                continue;
-            }
-            let path_str = p.to_string_lossy().to_string();
-            let (_, build_id) = read_elf_info_from_file(&mut f);
-            let fv = read_fs_verity_status(&f) == FsVerityStatus::Enabled;
-            let sha256 = hash_file_streaming(&mut f, meta.size()).map(|(s, _)| s);
-            out.insert(
-                path_str.clone(),
-                FileSecuritySnapshot {
-                    path: path_str,
+            let snapshot = if suid || sgid || caps.is_some() {
+                let (_, build_id) = read_elf_info_from_file(&mut f);
+                let fv = read_fs_verity_status(&f) == FsVerityStatus::Enabled;
+                let sha256 = hash_file_streaming(&mut f, meta.size()).map(|(s, _)| s);
+                Some(FileSecuritySnapshot {
+                    path: path_str.clone(),
                     dev: meta.dev(),
                     ino: meta.ino(),
                     uid: meta.uid(),
@@ -2271,11 +2406,19 @@ fn scan_system_suid_and_caps() -> HashMap<String, FileSecuritySnapshot> {
                     sha256,
                     build_id,
                     fs_verity_enabled: fv,
-                },
-            );
+                })
+            } else {
+                None
+            };
+            if let Some(snap) = &snapshot {
+                out.insert(path_str.clone(), snap.clone());
+            }
+            if next.len() < MAX_SUID_SCAN_MEMO || next.contains_key(&path_str) {
+                next.insert(path_str, SuidScanMemo { sig, snapshot });
+            }
         }
     }
-    out
+    (out, next)
 }
 
 /// Convert a standalone SUID/SGID/capability inventory alert into a Warden `Finding`.
@@ -2585,5 +2728,87 @@ mod tests {
         assert!(parse_ima_measurement_line(sha1_line).is_none());
         let sha256_line = "10 aaaa ima-ng sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 /bin/sh";
         assert!(parse_ima_measurement_line(sha256_line).is_some());
+    }
+
+    fn unique_scan_dir(tag: &str) -> std::path::PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let mut p = std::env::temp_dir();
+        p.push(format!(
+            "warden-suid-scan-{tag}-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&p).expect("create scan dir");
+        p
+    }
+
+    #[test]
+    fn suid_scan_memo_reuses_unchanged_files_and_tracks_changes() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = unique_scan_dir("memo");
+        let path = dir.join("suid-helper");
+        std::fs::write(&path, b"first").expect("write");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o4755))
+            .expect("chmod suid");
+        let key = path.to_string_lossy().to_string();
+        let dirs = [dir.to_str().expect("utf-8 dir")];
+
+        let (first, memo1) = scan_dirs_for_suid_and_caps(&dirs, &HashMap::new());
+        let snap1 = first.get(&key).expect("suid file inventoried").clone();
+        assert!(snap1.suid);
+        assert!(snap1.sha256.is_some(), "privileged file is hashed");
+
+        // Unchanged inode: the second pass must return the same answer.
+        let (second, memo2) = scan_dirs_for_suid_and_caps(&dirs, &memo1);
+        assert_eq!(second.get(&key), Some(&snap1));
+        assert_eq!(memo2.get(&key).expect("memo kept").sig, memo1[&key].sig);
+
+        // A write moves ctime/mtime, and the kernel also clears the SUID bit, so
+        // the memo must be invalidated: the file leaves the inventory unless the
+        // bit is put back, and the restored file must be hashed from its new
+        // bytes rather than reusing the old digest.
+        std::fs::write(&path, b"second").expect("rewrite");
+        let (after_write, memo_after_write) = scan_dirs_for_suid_and_caps(&dirs, &memo2);
+        assert!(
+            !after_write.contains_key(&key),
+            "the kernel cleared SUID on write; the inventory must follow"
+        );
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o4755))
+            .expect("restore suid");
+        let (third, memo3) = scan_dirs_for_suid_and_caps(&dirs, &memo_after_write);
+        let snap3 = third.get(&key).expect("still inventoried");
+        assert_ne!(snap3.sha256, snap1.sha256);
+        assert_ne!(memo3[&key].sig, memo2[&key].sig);
+
+        // Dropping the SUID bit is a mode change: the file leaves the inventory
+        // but the "inspected, unprivileged" verdict is remembered for next time.
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod plain");
+        let (fourth, memo4) = scan_dirs_for_suid_and_caps(&dirs, &memo3);
+        assert!(!fourth.contains_key(&key));
+        assert!(memo4.contains_key(&key));
+
+        // A deleted path must not be resurrected from the memo.
+        std::fs::remove_file(&path).expect("unlink");
+        let (fifth, _memo5) = scan_dirs_for_suid_and_caps(&dirs, &memo4);
+        assert!(!fifth.contains_key(&key));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn host_mount_namespace_is_read_once_and_stays_stable() {
+        let mut engine = BinaryProvenanceEngine::new();
+        let first = engine
+            .host_mount_namespace()
+            .expect("/proc/self/ns/mnt is readable on Linux");
+        assert!(
+            engine.host_mnt_ns.is_some(),
+            "the resolved namespace is memoized"
+        );
+        assert_eq!(engine.host_mount_namespace(), Some(first));
     }
 }
