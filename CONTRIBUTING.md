@@ -1,6 +1,6 @@
 # Contributing to WARDEN
 
-WARDEN is experimental Beta software (`v0.1.0-rc.2`). Contributions are welcome, but this is a host-security agent that runs with elevated privileges: changes are reviewed for security impact, not just correctness.
+WARDEN is experimental Release Candidate software (`v0.1.0-rc.3`). Contributions are welcome, but this is a host-security agent that runs with elevated privileges: changes are reviewed for security impact, not just correctness.
 
 ## Development setup
 

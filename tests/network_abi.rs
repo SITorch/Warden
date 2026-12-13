@@ -345,7 +345,16 @@ fn every_network_program_stamps_the_same_layout_from_the_socket() {
             "e->aux2 = warden_net_aux2(family, proto);",
         ),
     ] {
-        let body = kprobe_body(BPF, name);
+        let raw_body = kprobe_body(BPF, name);
+        let body = if name == "warden_on_connect" && raw_body.contains("do_warden_on_connect(") {
+            cfn_body(
+                BPF,
+                "static __always_inline int do_warden_on_connect(",
+                "bpf/warden.bpf.c",
+            )
+        } else {
+            raw_body
+        };
         assert!(
             body.contains(stamp),
             "{name} no longer packs aux2 through the shared helper, so the decoder's \
@@ -385,7 +394,16 @@ fn an_unreadable_socket_costs_the_claim_not_the_record() {
     // observation with no transport. Dropping it to keep the record "clean" would
     // trade a null field for a missing event — the classify-never-silence rule the
     // signal sensor follows too.
-    let connect = kprobe_body(BPF, "warden_on_connect");
+    let connect_raw = kprobe_body(BPF, "warden_on_connect");
+    let connect = if connect_raw.contains("do_warden_on_connect(") {
+        cfn_body(
+            BPF,
+            "static __always_inline int do_warden_on_connect(",
+            "bpf/warden.bpf.c",
+        )
+    } else {
+        connect_raw
+    };
     assert!(
         connect.contains("warden_sock_proto(sock)"),
         "the connect path no longer gets its transport from the helper that returns the \

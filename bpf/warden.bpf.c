@@ -231,6 +231,13 @@ static __always_inline bool enforce_armed(void)
 	return on && *on == 1;
 }
 
+static __always_inline __u32 agent_self_tgid(void)
+{
+	__u32 slot = CFG_AGENT_TGID;
+	__u32 *pid = bpf_map_lookup_elem(&runtime_cfg, &slot);
+	return pid ? *pid : 0;
+}
+
 /* ── the enforcing guard map ─────────────────────────────────────────────────
  *
  * The inode identities Warden is guarding, keyed (device, inode) → policy. This
@@ -541,8 +548,7 @@ int warden_on_exec(struct trace_event_raw_sched_process_exec *ctx)
  * Fires for signals delivered via the LSM path. We only emit when the TARGET
  * is one of our protected pids — a SIGKILL/STOP/TERM at Sentinel or Warden.
  */
-SEC("kprobe/security_task_kill")
-int BPF_KPROBE(warden_on_task_kill, struct task_struct *p, void *info, int sig)
+static __always_inline int do_warden_on_task_kill(struct task_struct *p, void *info, int sig)
 {
 	__u32 target = BPF_CORE_READ(p, tgid);
 	if (!pid_is_protected(target))
@@ -609,14 +615,31 @@ int BPF_KPROBE(warden_on_task_kill, struct task_struct *p, void *info, int sig)
 	return 0;
 }
 
+SEC("kprobe/security_task_kill")
+int BPF_KPROBE(warden_on_task_kill, struct task_struct *p, void *info, int sig)
+{
+	return do_warden_on_task_kill(p, info, sig);
+}
+
+SEC("fentry/security_task_kill")
+int BPF_PROG(warden_on_task_kill_fentry, struct task_struct *p, struct kernel_siginfo *info, int sig)
+{
+	return do_warden_on_task_kill(p, info, sig);
+}
+
 /* ── 3. ptrace of a protected pid: inspect/inject tripwire (T7/T8) ───────── */
 /*
  * security_ptrace_access_check(struct task_struct *child, unsigned int mode)
  * The would-be tracer is `current` (the actor); `child` is the target.
  */
-SEC("kprobe/security_ptrace_access_check")
-int BPF_KPROBE(warden_on_ptrace, struct task_struct *child, unsigned int mode)
+static __always_inline int do_warden_on_ptrace(struct task_struct *child, unsigned int mode)
 {
+	/* Drop Warden's own procscan /proc/<pid> reads before ringbuf reserve.
+	 * External actors inspecting Warden or any protected process still emit 100%. */
+	__u32 self_tgid = agent_self_tgid();
+	if (self_tgid != 0 && ((__u32)(bpf_get_current_pid_tgid() >> 32)) == self_tgid)
+		return 0;
+
 	__u32 target = BPF_CORE_READ(child, tgid);
 	if (!pid_is_protected(target))
 		return 0;
@@ -638,6 +661,18 @@ int BPF_KPROBE(warden_on_ptrace, struct task_struct *child, unsigned int mode)
 	return 0;
 }
 
+SEC("kprobe/security_ptrace_access_check")
+int BPF_KPROBE(warden_on_ptrace, struct task_struct *child, unsigned int mode)
+{
+	return do_warden_on_ptrace(child, mode);
+}
+
+SEC("fentry/security_ptrace_access_check")
+int BPF_PROG(warden_on_ptrace_fentry, struct task_struct *child, unsigned int mode)
+{
+	return do_warden_on_ptrace(child, mode);
+}
+
 /* ── 4. outbound connect: the C2 / reverse-shell dial-out tripwire (T1/T4) ── */
 /*
  * security_socket_connect(struct socket *sock, struct sockaddr *address, int addrlen)
@@ -651,8 +686,7 @@ int BPF_KPROBE(warden_on_ptrace, struct task_struct *child, unsigned int mode)
  * connect would be noisy, so this sensor is gated by CFG_CONNECT_EMIT and the
  * app-cgroup attribution in userspace narrows it to app-initiated egress.
  */
-SEC("kprobe/security_socket_connect")
-int BPF_KPROBE(warden_on_connect, struct socket *sock, struct sockaddr *address, int addrlen)
+static __always_inline int do_warden_on_connect(struct socket *sock, struct sockaddr *address, int addrlen)
 {
 	if (!sensor_emitting(CFG_CONNECT_EMIT))
 		return 0;
@@ -698,6 +732,18 @@ int BPF_KPROBE(warden_on_connect, struct socket *sock, struct sockaddr *address,
 	count_submit(WARDEN_CONNECT);
 	bpf_ringbuf_submit(e, 0);
 	return 0;
+}
+
+SEC("kprobe/security_socket_connect")
+int BPF_KPROBE(warden_on_connect, struct socket *sock, struct sockaddr *address, int addrlen)
+{
+	return do_warden_on_connect(sock, address, addrlen);
+}
+
+SEC("fentry/security_socket_connect")
+int BPF_PROG(warden_on_connect_fentry, struct socket *sock, struct sockaddr *address, int addrlen)
+{
+	return do_warden_on_connect(sock, address, addrlen);
 }
 
 /* ── 4b. the dial's RESULT: what the network actually did (N-02) ─────────── */
@@ -1240,7 +1286,7 @@ int BPF_PROG(warden_vol_udp_out, struct sock *sk, struct msghdr *msg, size_t len
  * int, int *)` (vmlinux.h:123350, generated from that kernel), and `udp_recvmsg`
  * is what the UDP proto assigns there — so five arguments plus the return value.
  * The older six-argument form (with `nonblock`) was folded away upstream; writing
- * this from memory of an older kernel is exactly the mistake §۳۹ made about
+ * this from memory of an older kernel is exactly the mistake §39 made about
  * `tcp_sendmsg`, so the type came from the host's BTF, not from recollection.
  *
  * `ret` is the bytes copied into the reader's userspace for ONE datagram, UNLESS
@@ -1400,8 +1446,7 @@ static __always_inline void read_all_caps(const struct cred *cred, __u64 out[5])
 	out[4] = read_cap_field(__builtin_preserve_access_index(&cred->cap_ambient));
 }
 
-SEC("kprobe/commit_creds")
-int BPF_KPROBE(warden_on_commit_creds, struct cred *new)
+static __always_inline int do_warden_on_commit_creds(struct cred *new)
 {
 	struct task_struct *task = (struct task_struct *)bpf_get_current_task();
 
@@ -1532,6 +1577,18 @@ int BPF_KPROBE(warden_on_commit_creds, struct cred *new)
 	return 0;
 }
 
+SEC("kprobe/commit_creds")
+int BPF_KPROBE(warden_on_commit_creds, struct cred *new)
+{
+	return do_warden_on_commit_creds(new);
+}
+
+SEC("fentry/commit_creds")
+int BPF_PROG(warden_on_commit_creds_fentry, struct cred *new)
+{
+	return do_warden_on_commit_creds(new);
+}
+
 /* ── 6. module_load: the rootkit / LKM-implant tripwire (T6) ─────────────── */
 /*
  * tp/module/module_load fires after a kernel module is successfully loaded,
@@ -1622,9 +1679,7 @@ static __always_inline void fill_dentry_ladder(struct warden_event *e,
 	bpf_probe_read_kernel_str(&e->filename[3 * WARDEN_SVC_SLOT], WARDEN_SVC_SLOT, n3);
 }
 
-SEC("kprobe/security_inode_rename")
-int BPF_KPROBE(warden_on_inode_rename, struct inode *old_dir, struct dentry *old_dentry,
-	       struct inode *new_dir, struct dentry *new_dentry)
+static __always_inline int do_warden_on_inode_rename(struct inode *old_dir, struct dentry *old_dentry, struct inode *new_dir, struct dentry *new_dentry)
 {
 	if (!sensor_emitting(CFG_FILE_EMIT))
 		return 0;
@@ -1647,12 +1702,24 @@ int BPF_KPROBE(warden_on_inode_rename, struct inode *old_dir, struct dentry *old
 	return 0;
 }
 
+SEC("kprobe/security_inode_rename")
+int BPF_KPROBE(warden_on_inode_rename, struct inode *old_dir, struct dentry *old_dentry,
+	       struct inode *new_dir, struct dentry *new_dentry)
+{
+	return do_warden_on_inode_rename(old_dir, old_dentry, new_dir, new_dentry);
+}
+
+SEC("fentry/security_inode_rename")
+int BPF_PROG(warden_on_inode_rename_fentry, struct inode *old_dir, struct dentry *old_dentry, struct inode *new_dir, struct dentry *new_dentry)
+{
+	return do_warden_on_inode_rename(old_dir, old_dentry, new_dir, new_dentry);
+}
+
 /*
  * security_inode_unlink(struct inode *dir, struct dentry *dentry)
  * The removed file's name and parent ladder are what matter — that's the victim.
  */
-SEC("kprobe/security_inode_unlink")
-int BPF_KPROBE(warden_on_inode_unlink, struct inode *dir, struct dentry *dentry)
+static __always_inline int do_warden_on_inode_unlink(struct inode *dir, struct dentry *dentry)
 {
 	if (!sensor_emitting(CFG_FILE_EMIT))
 		return 0;
@@ -1673,6 +1740,18 @@ int BPF_KPROBE(warden_on_inode_unlink, struct inode *dir, struct dentry *dentry)
 	count_submit(WARDEN_FILE);
 	bpf_ringbuf_submit(e, 0);
 	return 0;
+}
+
+SEC("kprobe/security_inode_unlink")
+int BPF_KPROBE(warden_on_inode_unlink, struct inode *dir, struct dentry *dentry)
+{
+	return do_warden_on_inode_unlink(dir, dentry);
+}
+
+SEC("fentry/security_inode_unlink")
+int BPF_PROG(warden_on_inode_unlink_fentry, struct inode *dir, struct dentry *dentry)
+{
+	return do_warden_on_inode_unlink(dir, dentry);
 }
 
 /* ── 9. inode create: the persistence / boot-survival tripwire (T3) ───────── */
@@ -1699,8 +1778,7 @@ int BPF_KPROBE(warden_on_inode_unlink, struct inode *dir, struct dentry *dentry)
  * security_inode_create(struct inode *dir, struct dentry *dentry, umode_t mode)
  * `dentry` is the new leaf; dir is its parent inode (we walk d_parent for names).
  */
-SEC("kprobe/security_inode_create")
-int BPF_KPROBE(warden_on_inode_create, struct inode *dir, struct dentry *dentry, umode_t mode)
+static __always_inline int do_warden_on_inode_create(struct inode *dir, struct dentry *dentry, umode_t mode)
 {
 	if (!sensor_emitting(CFG_SERVICE_EMIT))
 		return 0;
@@ -1721,6 +1799,18 @@ int BPF_KPROBE(warden_on_inode_create, struct inode *dir, struct dentry *dentry,
 	count_submit(WARDEN_SERVICE);
 	bpf_ringbuf_submit(e, 0);
 	return 0;
+}
+
+SEC("kprobe/security_inode_create")
+int BPF_KPROBE(warden_on_inode_create, struct inode *dir, struct dentry *dentry, umode_t mode)
+{
+	return do_warden_on_inode_create(dir, dentry, mode);
+}
+
+SEC("fentry/security_inode_create")
+int BPF_PROG(warden_on_inode_create_fentry, struct inode *dir, struct dentry *dentry, umode_t mode)
+{
+	return do_warden_on_inode_create(dir, dentry, mode);
 }
 
 /* W8-M05: Hardlink / O_TMPFILE materialization into a persistence directory. */
@@ -3283,8 +3373,7 @@ int warden_wire_ingress(struct __sk_buff *skb)
 /* W8-M01: Hook wake_up_new_task so we can filter strictly to new thread-group
  * leaders (child_pid == child_tgid), symmetrically matching warden_on_exit and
  * excluding CLONE_THREAD worker threads that would orphan taint/lineage state. */
-SEC("kprobe/wake_up_new_task")
-int BPF_KPROBE(warden_on_fork, struct task_struct *p)
+static __always_inline int do_warden_on_fork(struct task_struct *p)
 {
 	if (!sensor_emitting(CFG_EXEC_EMIT))
 		return 0;
@@ -3312,6 +3401,18 @@ int BPF_KPROBE(warden_on_fork, struct task_struct *p)
 	count_submit(WARDEN_PROC_FORK);
 	bpf_ringbuf_submit(e, 0);
 	return 0;
+}
+
+SEC("kprobe/wake_up_new_task")
+int BPF_KPROBE(warden_on_fork, struct task_struct *p)
+{
+	return do_warden_on_fork(p);
+}
+
+SEC("fentry/wake_up_new_task")
+int BPF_PROG(warden_on_fork_fentry, struct task_struct *p)
+{
+	return do_warden_on_fork(p);
 }
 
 SEC("tp/sched/sched_process_exit")
@@ -3355,9 +3456,7 @@ int warden_on_exit(struct trace_event_raw_sched_process_exit *ctx)
  * Strict zero-noise kernel filter: emits ONLY when a process requests
  * PROT_EXEC on anonymous memory (vma->vm_file == NULL, e.g. heap/stack/mmap
  * shellcode staging) OR requests simultaneous PROT_WRITE | PROT_EXEC (RWX). */
-SEC("kprobe/security_file_mprotect")
-int BPF_KPROBE(warden_on_mprotect, struct vm_area_struct *vma,
-	       unsigned long reqprot, unsigned long prot)
+static __always_inline int do_warden_on_mprotect(struct vm_area_struct *vma, unsigned long reqprot, unsigned long prot)
 {
 	if (!sensor_emitting(CFG_EXEC_EMIT))
 		return 0;
@@ -3395,6 +3494,19 @@ int BPF_KPROBE(warden_on_mprotect, struct vm_area_struct *vma,
 	count_submit(WARDEN_MPROTECT);
 	bpf_ringbuf_submit(e, 0);
 	return 0;
+}
+
+SEC("kprobe/security_file_mprotect")
+int BPF_KPROBE(warden_on_mprotect, struct vm_area_struct *vma,
+	       unsigned long reqprot, unsigned long prot)
+{
+	return do_warden_on_mprotect(vma, reqprot, prot);
+}
+
+SEC("fentry/security_file_mprotect")
+int BPF_PROG(warden_on_mprotect_fentry, struct vm_area_struct *vma, unsigned long reqprot, unsigned long prot)
+{
+	return do_warden_on_mprotect(vma, reqprot, prot);
 }
 
 /* ── 14b. Anonymous mmap(PROT_WRITE | PROT_EXEC) staging guard (T1055 / T1620) ─

@@ -20,7 +20,7 @@ use aya::maps::lpm_trie::LpmTrie;
 use aya::maps::{loaded_maps, Array, HashMap, Map, MapData, PerCpuArray, RingBuf};
 use aya::programs::lsm::LsmLinkId;
 use aya::programs::{
-    CgroupAttachMode, CgroupSkb, CgroupSkbAttachType, CgroupSockAddr, FExit, KProbe, Lsm,
+    CgroupAttachMode, CgroupSkb, CgroupSkbAttachType, CgroupSockAddr, FEntry, FExit, KProbe, Lsm,
     TracePoint, Xdp,
 };
 use aya::{include_bytes_aligned, Btf, Ebpf, EbpfLoader};
@@ -405,6 +405,7 @@ const CFG_NET_VOLUME_EMIT: u32 = 12;
 /// credential telemetry gates. They must match `warden.h`.
 const CFG_CRED_STATE_EMIT: u32 = 14;
 const CFG_CRED_ATTEMPT_EMIT: u32 = 15;
+const CFG_AGENT_TGID: u32 = 20;
 
 /// Cgroups the kernel's volume map can track — must match `WARDEN_NET_VOLUME_MAX`
 /// in `bpf/warden.h`, and is asserted against the shipped object by
@@ -1811,7 +1812,24 @@ impl Loaded {
             ] {
                 runtime_cfg_seed.set(slot, 1u32, 0)?;
             }
+            // Publish Warden's own tgid ONLY when running in the kernel init PID
+            // namespace (`PROC_PID_INIT_INO = 0xEFFFFFFC = 4026531836`). Inside a
+            // non-init PID namespace, `std::process::id()` differs from the kernel's
+            // global `bpf_get_current_pid_tgid() >> 32` and could collide with an
+            // unrelated host process, so leave slot 0 (filter disabled, zero blind spot).
+            const PROC_PID_INIT_NS: &str = "pid:[4026531836]";
+            let in_init_pid_ns = std::fs::read_link("/proc/self/ns/pid")
+                .ok()
+                .and_then(|p| p.to_str().map(|s| s == PROC_PID_INIT_NS))
+                .unwrap_or(false);
+            if in_init_pid_ns {
+                let _ = runtime_cfg_seed.set(CFG_AGENT_TGID, std::process::id(), 0);
+            }
         }
+
+        // Load kernel BTF once (best-effort) so hot hooks prefer zero-overhead fentry
+        // trampolines on Linux 5.10+ and transparently fall back to kprobes otherwise.
+        let kernel_btf = Btf::from_sys_fs().ok();
 
         // 1. exec tripwire — tracepoint sched:sched_process_exec.
         {
@@ -1824,12 +1842,14 @@ impl Loaded {
         }
 
         // 1b. real-time process lifecycle (fork & exit) + in-memory RWX guards (best-effort).
-        if let Some(raw_p) = ebpf.program_mut("warden_on_fork") {
-            if let Ok(prog) = <&mut KProbe>::try_from(raw_p) {
-                if let Err(e) = prog.load().and_then(|_| prog.attach("wake_up_new_task", 0)) {
-                    log::warn!("optional hook kprobe/wake_up_new_task unavailable: {e}");
-                }
-            }
+        if let Err(e) = Self::attach_prefer_fentry(
+            &mut ebpf,
+            "warden_on_fork_fentry",
+            "warden_on_fork",
+            "wake_up_new_task",
+            kernel_btf.as_ref(),
+        ) {
+            log::warn!("optional hook wake_up_new_task unavailable: {e}");
         }
         let mut on_exit_attached = false;
         if let Some(raw_p) = ebpf.program_mut("warden_on_exit") {
@@ -1847,15 +1867,14 @@ impl Loaded {
                 }
             }
         }
-        if let Some(raw_p) = ebpf.program_mut("warden_on_mprotect") {
-            if let Ok(prog) = <&mut KProbe>::try_from(raw_p) {
-                if let Err(e) = prog
-                    .load()
-                    .and_then(|_| prog.attach("security_file_mprotect", 0))
-                {
-                    log::warn!("optional hook kprobe/security_file_mprotect unavailable: {e}");
-                }
-            }
+        if let Err(e) = Self::attach_prefer_fentry(
+            &mut ebpf,
+            "warden_on_mprotect_fentry",
+            "warden_on_mprotect",
+            "security_file_mprotect",
+            kernel_btf.as_ref(),
+        ) {
+            log::warn!("optional hook security_file_mprotect unavailable: {e}");
         }
         if let Some(raw_p) = ebpf.program_mut("warden_on_mmap") {
             if let Ok(prog) = <&mut KProbe>::try_from(raw_p) {
@@ -1868,35 +1887,32 @@ impl Loaded {
             }
         }
 
-        // 2. takedown tripwire — kprobe on security_task_kill.
-        {
-            let prog: &mut KProbe = ebpf
-                .program_mut("warden_on_task_kill")
-                .ok_or_else(|| anyhow::anyhow!("program warden_on_task_kill missing"))?
-                .try_into()?;
-            prog.load()?;
-            prog.attach("security_task_kill", 0)?;
-        }
+        // 2. takedown tripwire — fentry (fallback kprobe) on security_task_kill.
+        Self::attach_prefer_fentry(
+            &mut ebpf,
+            "warden_on_task_kill_fentry",
+            "warden_on_task_kill",
+            "security_task_kill",
+            kernel_btf.as_ref(),
+        )?;
 
-        // 3. inspect/inject tripwire — kprobe on security_ptrace_access_check.
-        {
-            let prog: &mut KProbe = ebpf
-                .program_mut("warden_on_ptrace")
-                .ok_or_else(|| anyhow::anyhow!("program warden_on_ptrace missing"))?
-                .try_into()?;
-            prog.load()?;
-            prog.attach("security_ptrace_access_check", 0)?;
-        }
+        // 3. inspect/inject tripwire — fentry (fallback kprobe) on security_ptrace_access_check.
+        Self::attach_prefer_fentry(
+            &mut ebpf,
+            "warden_on_ptrace_fentry",
+            "warden_on_ptrace",
+            "security_ptrace_access_check",
+            kernel_btf.as_ref(),
+        )?;
 
-        // 4. egress tripwire — kprobe on security_socket_connect (C2 dial-out).
-        {
-            let prog: &mut KProbe = ebpf
-                .program_mut("warden_on_connect")
-                .ok_or_else(|| anyhow::anyhow!("program warden_on_connect missing"))?
-                .try_into()?;
-            prog.load()?;
-            prog.attach("security_socket_connect", 0)?;
-        }
+        // 4. egress tripwire — fentry (fallback kprobe) on security_socket_connect (C2 dial-out).
+        Self::attach_prefer_fentry(
+            &mut ebpf,
+            "warden_on_connect_fentry",
+            "warden_on_connect",
+            "security_socket_connect",
+            kernel_btf.as_ref(),
+        )?;
 
         // 4b/4c. Internal-function network probes. These are OPTIONAL
         // enrichment: `__inet_stream_connect` and `inet_accept` are not stable
@@ -2040,14 +2056,13 @@ impl Loaded {
         // 5. privilege-escalation tripwire — kprobe on commit_creds (privesc).
         // This one is mandatory: it carries both the legacy raise record and
         // the append-only verified state snapshot.
-        {
-            let prog: &mut KProbe = ebpf
-                .program_mut("warden_on_commit_creds")
-                .ok_or_else(|| anyhow::anyhow!("program warden_on_commit_creds missing"))?
-                .try_into()?;
-            prog.load()?;
-            prog.attach("commit_creds", 0)?;
-        }
+        Self::attach_prefer_fentry(
+            &mut ebpf,
+            "warden_on_commit_creds_fentry",
+            "warden_on_commit_creds",
+            "commit_creds",
+            kernel_btf.as_ref(),
+        )?;
 
         // 5b. set*id LSM ATTEMPT/RESULT probes. Unlike commit_creds these are
         // OPTIONAL: `security_task_fix_set*` are static kernel functions whose
@@ -2138,35 +2153,32 @@ impl Loaded {
 
         // 7. ransomware / tamper tripwires — kprobes on the two destructive-file
         // LSM chokepoints. Both feed one WARDEN_FILE kind, distinguished by op.
-        {
-            let prog: &mut KProbe = ebpf
-                .program_mut("warden_on_inode_rename")
-                .ok_or_else(|| anyhow::anyhow!("program warden_on_inode_rename missing"))?
-                .try_into()?;
-            prog.load()?;
-            prog.attach("security_inode_rename", 0)?;
-        }
-        {
-            let prog: &mut KProbe = ebpf
-                .program_mut("warden_on_inode_unlink")
-                .ok_or_else(|| anyhow::anyhow!("program warden_on_inode_unlink missing"))?
-                .try_into()?;
-            prog.load()?;
-            prog.attach("security_inode_unlink", 0)?;
-        }
+        Self::attach_prefer_fentry(
+            &mut ebpf,
+            "warden_on_inode_rename_fentry",
+            "warden_on_inode_rename",
+            "security_inode_rename",
+            kernel_btf.as_ref(),
+        )?;
+        Self::attach_prefer_fentry(
+            &mut ebpf,
+            "warden_on_inode_unlink_fentry",
+            "warden_on_inode_unlink",
+            "security_inode_unlink",
+            kernel_btf.as_ref(),
+        )?;
 
         // 8. persistence tripwire — kprobe on security_inode_create. A file
         // dropped into a boot/login-survival directory (systemd unit, cron,
         // autostart, authorized_keys, …); the kernel captures the path ladder and
         // userspace holds the persistence-dir allowlist.
-        {
-            let prog: &mut KProbe = ebpf
-                .program_mut("warden_on_inode_create")
-                .ok_or_else(|| anyhow::anyhow!("program warden_on_inode_create missing"))?
-                .try_into()?;
-            prog.load()?;
-            prog.attach("security_inode_create", 0)?;
-        }
+        Self::attach_prefer_fentry(
+            &mut ebpf,
+            "warden_on_inode_create_fentry",
+            "warden_on_inode_create",
+            "security_inode_create",
+            kernel_btf.as_ref(),
+        )?;
         // W8-M05: Hardlink (O_TMPFILE materialization) & symlink persistence hooks.
         for (prog_name, sym) in [
             ("warden_on_inode_link", "security_inode_link"),
@@ -2845,6 +2857,46 @@ impl Loaded {
         prog.load()?;
         prog.attach(target, 0)?;
         Ok(())
+    }
+
+    /// Prefer a BTF-backed `fentry` trampoline (5–10x lower per-call kernel overhead
+    /// than `kprobe` on Linux 5.10+) and transparently fall back to the identical
+    /// `kprobe` program whenever kernel BTF or trampoline attachment is unavailable.
+    fn attach_prefer_fentry(
+        ebpf: &mut Ebpf,
+        fentry_prog: &str,
+        kprobe_prog: &str,
+        target: &str,
+        btf: Option<&Btf>,
+    ) -> anyhow::Result<&'static str> {
+        if let Some(btf) = btf {
+            if let Some(raw_p) = ebpf.program_mut(fentry_prog) {
+                if let Ok(prog) = <&mut FEntry>::try_from(raw_p) {
+                    match prog.load(target, btf) {
+                        Ok(()) => match prog.attach() {
+                            Ok(_) => {
+                                log::info!("attached fast-path fentry/{target} ({fentry_prog})");
+                                return Ok("fentry");
+                            }
+                            Err(e) => {
+                                log::debug!(
+                                    "fentry/{target} ({fentry_prog}) attach failed, falling back to kprobe: {e}"
+                                );
+                                let _ = prog.unload();
+                            }
+                        },
+                        Err(e) => {
+                            log::debug!(
+                                "fentry/{target} ({fentry_prog}) load failed, falling back to kprobe: {e}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        Self::attach_one_kprobe(ebpf, kprobe_prog, target)?;
+        log::info!("attached fallback kprobe/{target} ({kprobe_prog})");
+        Ok("kprobe")
     }
 
     /// Load one BPF-LSM program and attach it to its hook. Split out so the attach

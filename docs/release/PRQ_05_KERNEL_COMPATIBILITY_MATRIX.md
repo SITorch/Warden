@@ -1,33 +1,44 @@
 # WARDEN-PRQ-01 — Phase 5 Kernel / Distribution Compatibility Matrix
 
-status=`PARTIAL — RC.2 portable artifact passed 7 of 7 rows; Rocky Linux 10.3 ran on an AVX2 host`
+status=`NOT_QUALIFIED — RC.3 source candidate; five-kernel matrix and 24 h soak are both NOT_RUN on the current object`
 
-The `0.1.0-rc.2` portable artifact is 8,304,912 bytes, SHA-256
-`f170751f6c6b1f6312c6b17b9a6128228b2daefd977963b7641d93cc0e85f79e`,
-`--version` = `warden 0.1.0-rc.2 — eBPF object 1672728 bytes (fnv-1a
-e11c42ed061bc706)`. It was built in Ubuntu 22.04.5 (glibc 2.35) with
-`rustc 1.95.0` and requires no symbol newer than `GLIBC_2.34` /
-`OPENSSL_3.0.0`, so the same bytes run on every row below. The embedded eBPF
-object is 1,672,728 bytes; eBPF object SHA-256
-`1343ce72e4daee3cb9f9591ef324a23a44fa938309ec5bb47e1939a7fc57623e`,
-FNV-1a `e11c42ed061bc706`.
+The current candidate is `warden 0.1.0-rc.3`, an **unpublished** source
+candidate. Its embedded eBPF object is 1,803,232 bytes, SHA-256
+`69442fb36c4b60654d4558a6bca3f3f37875bc2fe94cb1ca300068468145e489`,
+FNV-1a `1dbeac2d8939fcdc` (63 entries). No kernel row, soak, or privileged
+enforcement run exists for this object, so it is explicitly **not qualified**.
+§1 records that state; §2 and §3 preserve the rc.2 and rc.1 matrices as
+historical evidence for *their* objects only.
 
 ```
-artifact  f170751f6c6b1f6312c6b17b9a6128228b2daefd977963b7641d93cc0e85f79e
-version   warden 0.1.0-rc.2
+candidate-build  9f3fe4a1075349c50448c4154555424cb872925b02e3c76e1224ce4a3b63c1d1
+version          warden 0.1.0-rc.3
 ```
 
-The test binaries exported from the same build are also max `GLIBC_2.34`:
-`preopened_fd_guard` `4ea8d9573ab142a137c031dfa6a14306b2aa421c6b7dcc7ed1853640cc65d511`,
-`xdp_cgroup_privileged` `3172b99804a9d6f9510a9649ea36faed3ea690c31e4e1ebb590e403f238271df`,
-`rc2_network_and_lsm_matrix` `f8bd0e14d927cc2a0a11d4bedab33fb796158f588a7fb4020945b31e4d53bb22`.
-Every row below ran the identical artifact SHA-256, re-checked by the harness
-before the first classification.
+`9f3fe4a1…` is a local 8,495,296-byte release build of this working tree
+(`--version` = `warden 0.1.0-rc.3 — eBPF object 1803232 bytes (fnv-1a
+1dbeac2d8939fcdc)`). It is not a published artifact, and the SBOM/manifest
+record it only as the build of this source candidate.
 
-The `v0.1.0-rc.1` pre-release published on 2026-12-09 was qualified on the
-**previous** object `253dc6f1…`; that matrix is preserved in §2 for lineage.
+## 1. Release Candidate 3 source candidate (not qualified)
 
-## 1. Release Candidate 2 portable artifact (qualification)
+Current object `69442fb36c4b60654d4558a6bca3f3f37875bc2fe94cb1ca300068468145e489`
+(1,803,232 bytes, FNV-1a `1dbeac2d8939fcdc`).
+
+| Qualification check | Status | Boundary |
+|---|---|---|
+| Five-kernel compatibility matrix on this object | `NOT_RUN` | No harness row has executed against `69442fb3…`. The rc.2 seven-kernel matrix in §2 and the rc.1 five-kernel matrix in §3 belong to previous objects |
+| 24 h soak on this object | `NOT_RUN` | The only completed soak belongs to the rc.2 object and **FAILED** `soak.cpu` at mean 18.45 % / p95 20.18 % against a 15 % bound (`PRQ_07_TEST_AND_PERFORMANCE_REPORT.md` §3.1) |
+| Armed-enforcement qualification on this object | `NOT_RUN` | All FINAL-02, rc.1, and rc.2 enforcement evidence belongs to earlier objects |
+| Live SENTINEL / WARDEN Cloud delivery | `BLOCKED / NOT_RUN` | No authorized endpoint, tenant, credential, or permission; none invented |
+
+A `SKIP`, `BLOCKED`, or `NOT_RUN` is never reported as a `PASS`. Until the
+five-kernel matrix and a fresh 24 h soak complete against `69442fb3…`, this
+object must not be presented as compatibility-qualified, soak-qualified, or
+production-qualified.
+
+## 2. Release Candidate 2 portable artifact (historical qualification)
+
 
 Portable artifact `f170751f…`; embedded eBPF object
 `1343ce72e4daee3cb9f9591ef324a23a44fa938309ec5bb47e1939a7fc57623e`
@@ -90,7 +101,7 @@ Four honesty notes:
 round-trip proves the guest network stack works, **not** that Warden's hooks
 fired. It is not kernel qualification.
 
-## 2. Published rc.1 artifact matrix (2026-12-09, superseded object)
+## 3. Published rc.1 artifact matrix (2026-12-09, superseded object)
 
 A single portable binary was built in Ubuntu 22.04 (glibc 2.35) with
 `rustc 1.95.0`, its SHA-256 confirmed identical on every target before testing,
@@ -147,17 +158,17 @@ qualification workspace (`deb12/`, `deb13/`, `rocky9/`, `ubu22/`, `ubu26/`, plus
 `ubu26` = Ubuntu 26.04. The eBPF object was not rebuilt for this run; it is the
 same object recorded above.
 
-## 3. Historical matrix (pre-fix object)
+## 4. Historical matrix (pre-fix object)
 
 | Kernel / distribution | Evidence level | Load & attach | Detection | Enforcement | Status |
 |---|---|---|---|---|---|
 | Debian 13, `6.12.107+deb13-amd64` (disposable VM, M15/M16) | Raw privileged evidence: BTF preflight, verifier accept, 6 program attaches on M15; `[::1]` +4/+4 2800 B; 60 s workload. M16 used a schema-v1 **observe-only, no-egress** config and is evidence for volume accounting and the unchanged installed service — **not** armed egress | `PASS` (historical object) | `PASS` (historical object) | Armed kill `NOT_RUN`; BPF-LSM denial `NOT_RUN` in M16; cgroup armed `-EPERM` evidence comes from an earlier **Phase 6** isolated-VM run (13/13 executed, historical/environment-specific), not from M16 | `LAB_VALIDATED` (historical) |
-| Ubuntu 26.04 dev kernel `7.0.0-15-generic` (unprivileged) | Capability read only: `btf=VERIFIED`, `cgroup_v2=VERIFIED`, `bpffs=VERIFIED`, `bpf_lsm=VERIFIED`, `perf_gate=UNAVAILABLE`, `bpf_syscall=UNKNOWN`, six hook capabilities `VERIFIED` in `--config-validate` output | `NOT_RUN` | `NOT_RUN` | `NOT_RUN` | superseded by §2 Ubuntu 26.04 row |
+| Ubuntu 26.04 dev kernel `7.0.0-15-generic` (unprivileged) | Capability read only: `btf=VERIFIED`, `cgroup_v2=VERIFIED`, `bpffs=VERIFIED`, `bpf_lsm=VERIFIED`, `perf_gate=UNAVAILABLE`, `bpf_syscall=UNKNOWN`, six hook capabilities `VERIFIED` in `--config-validate` output | `NOT_RUN` | `NOT_RUN` | `NOT_RUN` | superseded by §3 Ubuntu 26.04 row |
 
-These rows describe earlier objects; they are kept for lineage only. The §2
+These rows describe earlier objects; they are kept for lineage only. The §3
 matrix supersedes them for the published rc.1 artifact.
 
-## 4. Important boundaries
+## 5. Important boundaries
 
 - A `PASS` row means the harness step produced its expected observable effect with
   raw evidence. A `SKIP` row means the path could not run in that environment for a
@@ -172,7 +183,12 @@ matrix supersedes them for the published rc.1 artifact.
 - The qualification harness is not a soak test. A 60 s measured workload is **not**
   a soak run.
 
-## 5. Blockers to broader qualification
+## 6. Blockers to broader qualification
+
+None of the completed results below applies to the current `0.1.0-rc.3` source
+candidate: each corresponding check is `NOT_RUN` on object `69442fb3…`. The
+table records the last completed results, which belong to the rc.2 artifact and
+do not transfer.
 
 | Blocker | Status |
 |---|---|
@@ -181,14 +197,16 @@ matrix supersedes them for the published rc.1 artifact.
 | Soak / long-duration run (hours, memory + fd + map growth) | `FAIL` — 24 h run completed 2026-12-13 on Rocky Linux 10.3; `soak.cpu` mean 18.45 % exceeded the pre-registered 15 % bound (the raw analyzer's PASS included one impossible sample) |
 | Production certification | `BLOCKED` pending soak + operational sign-off |
 
-## 6. Decision
+## 7. Decision (Release Candidate 2, historical)
 
 The `0.1.0-rc.2` portable artifact `f170751f…` is **qualified on seven of the
 seven planned rows** (Debian 12, Debian 13, Rocky Linux 9.9, Rocky Linux 10.3,
 Ubuntu 22.04, Ubuntu 24.04, Ubuntu 26.04 host) with 115 PASS / 0 FAIL / 4 SKIP.
 The Rocky Linux 10.3 row ran on a rented AVX2 host because the lab host's CPU
 cannot boot that distribution; the substitution is stated above and is not
-counted as a lab-host pass. The result is **not** a production qualification:
+counted as a lab-host pass. This decision applies to the rc.2 artifact only.
+The current `0.1.0-rc.3` candidate has no matrix and no soak, so its decision is
+`NOT_QUALIFIED` (§1). The rc.2 result is **not** a production qualification:
 the harness is not a soak, the 24 h soak completed with a `soak.cpu` **FAIL**
 (mean 18.45 % > 15 %), and operational sign-off has not happened. See
 `PRQ_07_TEST_AND_PERFORMANCE_REPORT.md` §3.1 and

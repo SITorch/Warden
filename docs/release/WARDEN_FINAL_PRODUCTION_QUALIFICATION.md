@@ -21,6 +21,8 @@ Nothing in FINAL-02 re-runs, regrades, or upgrades that historical verdict.
 > and one synthetic sink, with a failed soak criterion and the exhaustive
 > per-hook matrix still open.
 
+> **Release Candidate 3 addendum (2026-12-13):** the working tree is `v0.1.0-rc.3`, an unpublished source candidate. Its BPF object is `69442fb36c4b60654d4558a6bca3f3f37875bc2fe94cb1ca300068468145e489` (1,803,232 bytes, FNV-1a `1dbeac2d8939fcdc`, 63 entries). No privileged qualification, five-kernel matrix, or 24 h soak has been run against this object; all three are `NOT_RUN` (`PRQ_05` §1). The seven-kernel rc.2 rows and the 2026-12-09 rc.1 rows belong to previous objects — including the rc.2 soak `FAIL` — and must not be carried forward as qualification of the current Release Candidate 3 object. RC.3 remains **NOT QUALIFIED** for production.
+
 > **Subsequent Beta 2 source boundary (2026-12-06):** the public `v0.1.0-beta.2` tree includes later source and BPF-object changes (including the rebuild recorded in `bpf/.built-from`, then-current object SHA-256 `eda09fe645e448d8a120d0b67bd8f25b953b63afc1cf320a878a2a5a5d781389`). The VM `PASS` rows below are evidence for the FINAL-02 object and must not be carried forward as qualification of the current Beta 2 object. Current-object privileged requalification was `NOT_RUN` at that time (see the 2026-12-07 addendum); Beta 2 remains **NOT QUALIFIED** for production. Hosted CI success does not replace these tests.
 
 > **Release Candidate 1 addendum (2026-12-09):** the tree was rebuilt over

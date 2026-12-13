@@ -2315,10 +2315,10 @@ fn scan_system_suid_and_caps(
     HashMap<String, SuidScanMemo>,
 ) {
     const DIRS: &[&str] = &[
-        "/bin",
-        "/sbin",
         "/usr/bin",
         "/usr/sbin",
+        "/bin",
+        "/sbin",
         "/usr/local/bin",
         "/usr/libexec",
     ];
@@ -2343,7 +2343,16 @@ fn scan_dirs_for_suid_and_caps(
 ) {
     let mut out = HashMap::new();
     let mut next: HashMap<String, SuidScanMemo> = HashMap::with_capacity(memo.len());
+    let mut seen_dirs: std::collections::HashSet<(u64, u64)> =
+        std::collections::HashSet::with_capacity(dirs.len());
     for dir in dirs {
+        // Deduplicate merged-usr directory symlinks (/bin -> /usr/bin, /sbin -> /usr/sbin)
+        // by resolved (dev, ino) so the same directory is never walked twice.
+        if let Ok(dmeta) = fs::metadata(dir) {
+            if !seen_dirs.insert((dmeta.dev(), dmeta.ino())) {
+                continue;
+            }
+        }
         let Ok(rd) = fs::read_dir(dir) else {
             continue;
         };

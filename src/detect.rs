@@ -281,6 +281,81 @@ impl Drop for EventScope<'_> {
     }
 }
 
+/// Short-lived provenance trust-tier memo for a single `(pid, starttime)` identity.
+/// Bounded by `PROVENANCE_TIER_TTL` so in-place binary replacements on long-lived
+/// processes are re-verified promptly, and never caches failed inspections.
+const PROVENANCE_TIER_TTL: Duration = Duration::from_secs(5);
+
+struct ProvenanceTierEntry {
+    exe: String,
+    is_unpackaged: bool,
+    is_packaged_trusted: bool,
+    cached_at: Instant,
+}
+
+type ProvenanceTierCache = HashMap<(u32, u64), ProvenanceTierEntry>;
+
+/// Returns true when an executable path points to an ephemeral/world-writable
+/// staging location or an unlinked binary — paths where legitimate setuid/system
+/// binaries never live.
+fn is_staging_or_ephemeral_exe(path: &str) -> bool {
+    let p = path.trim();
+    if p.is_empty() {
+        return false;
+    }
+    p.starts_with("/tmp/")
+        || p.starts_with("/var/tmp/")
+        || p.starts_with("/dev/shm/")
+        || p.starts_with("/run/shm/")
+        || p.starts_with("memfd:")
+        || p.starts_with("/memfd:")
+        || p.ends_with("(deleted)")
+}
+
+/// Returns true ONLY when `ip` is a globally routable public IP address
+/// (excludes loopback, RFC1918 private, link-local, CGNAT 100.64.0.0/10, ULA,
+/// unspecified, broadcast, and multicast).
+fn is_public_external_ip(ip_str: &str) -> bool {
+    let Ok(ip) = ip_str.parse::<std::net::IpAddr>() else {
+        return false;
+    };
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            let oct = v4.octets();
+            let is_cgnat = oct[0] == 100 && (oct[1] & 0b1100_0000) == 64;
+            !v4.is_loopback()
+                && !v4.is_private()
+                && !v4.is_link_local()
+                && !v4.is_unspecified()
+                && !v4.is_broadcast()
+                && !v4.is_multicast()
+                && !is_cgnat
+        }
+        std::net::IpAddr::V6(v6) => {
+            let seg0 = v6.segments()[0];
+            let is_ula = (seg0 & 0xfe00) == 0xfc00;
+            let is_link_local = (seg0 & 0xffc0) == 0xfe80;
+            !v6.is_loopback()
+                && !v6.is_unspecified()
+                && !v6.is_multicast()
+                && !is_ula
+                && !is_link_local
+        }
+    }
+}
+
+/// Matches a numeric `/proc/<pid>` mount path (classic non-bind `mount -t tmpfs`
+/// PID-hiding rootkit technique). Never matches `/proc`, `/proc/self/fd/*`, or
+/// `/proc/sys/*`.
+fn is_proc_pid_mount_target(path: &str) -> bool {
+    let collapsed = normalize_proc_slashes(path.trim());
+    let Some(rest) = collapsed.strip_prefix("/proc/") else {
+        return false;
+    };
+    let rest = rest.trim_end_matches('/');
+    !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit())
+}
+
 /// One set*id LSM attempt retained for bounded correlation with a later
 /// `commit_creds` state. Keyed by `(process id, kernel thread id)`; the kernel
 /// stamped both independently, so nothing here infers a thread from a pid.
@@ -499,6 +574,9 @@ pub struct Detector {
     /// per-event memo is only real if this stays at one per event; the test
     /// below asserts exactly that.
     anchor_reads: Cell<u64>,
+    /// Bounded `(pid, starttime) -> (exe, is_unpackaged, is_packaged_trusted)` cache
+    /// for `evaluate_coverage_upgrade`, invalidated on `Kind::Exec` and `Kind::ProcExit`.
+    provenance_tier_cache: RefCell<ProvenanceTierCache>,
     /// Fetches that returned an incomplete attribution: no kernel start-time
     /// anchor, or no executable path. This is a MEASURED failure count, not an
     /// inference from silence — an unreadable `/proc` is reported here instead
@@ -912,6 +990,15 @@ fn own_state_dirs(cfg: &Config) -> Vec<PathBuf> {
 
 impl Detector {
     pub fn new(cfg: Config) -> Self {
+        if cfg.app.cgroup_contains.is_empty()
+            && (cfg.cred_rules.app_privesc_only || cfg.network_rules.app_egress_only)
+        {
+            log::warn!(
+                "config coverage notice: [app].cgroup_contains is empty while app_privesc_only={} and app_egress_only={};                  app-scoped shell, non-staging privesc, and non-staging egress rules are inactive until [app].cgroup_contains is configured",
+                cfg.cred_rules.app_privesc_only,
+                cfg.network_rules.app_egress_only
+            );
+        }
         let c2 = C2Tracker::new(cfg.c2_rules.clone());
         let exceptions = ExceptionEngine::from_rules(cfg.exceptions.clone());
         let canary_paths: Vec<String> = cfg
@@ -963,6 +1050,7 @@ impl Detector {
             event_start: Cell::new(None),
             event_scope_depth: Cell::new(0),
             anchor_reads: Cell::new(0),
+            provenance_tier_cache: RefCell::new(HashMap::new()),
             enrich_failed: Cell::new(0),
             self_pid: std::process::id(),
             own_uplink_ips: RefCell::new(own_uplink_ips),
@@ -2770,6 +2858,16 @@ impl Detector {
         // Held across `judge` and `evaluate_coverage_upgrade`, so the evidence
         // read while judging this event also serves the coverage engines.
         let _scope = self.enter_event_scope();
+        // Capture the active starttime anchor BEFORE `self.judge(e)` ingests
+        // `ProcExit` and removes `e.actor_pid` from `process_engine.active_by_pid`.
+        let exit_anchor = if e.kind == Kind::ProcExit {
+            self.process_engine
+                .borrow()
+                .get_active(e.actor_pid)
+                .and_then(|r| r.key.starttime())
+        } else {
+            None
+        };
         let mut out = Vec::with_capacity(2);
         if let Some(f) = self.judge(e) {
             out.push(f);
@@ -2834,7 +2932,7 @@ impl Detector {
             matches!(f.event_type, FindingType::NewService)
                 && f.summary.contains("persistence rename-into-path")
         });
-        for mut f in self.evaluate_coverage_upgrade(e) {
+        for mut f in self.evaluate_coverage_upgrade(e, exit_anchor) {
             let reason = f.detail.get("reason").and_then(|v| v.as_str());
             if guard_canary && reason == Some("ransomware_canary_file_touched") {
                 // W8-H14: Never let canary deduplication discard an armed `wants_kill`
@@ -2949,8 +3047,66 @@ impl Detector {
 
     /// WZ-11: Live runtime integration for `IoUringBehavioralGuard`,
     /// `RansomwareBehaviorEngine`, and `analyze_credential_abuse`.
-    fn evaluate_coverage_upgrade(&self, e: &Event) -> Vec<Finding> {
+    fn evaluate_coverage_upgrade(&self, e: &Event, exit_anchor: Option<u64>) -> Vec<Finding> {
         let mut findings = Vec::new();
+        if matches!(e.kind, Kind::ProcFork | Kind::ConnectResult | Kind::Flow) {
+            return findings;
+        }
+        if e.kind == Kind::ProcExit {
+            let resolved_starttime = exit_anchor.or_else(|| {
+                self.process_engine
+                    .borrow()
+                    .get_active(e.actor_pid)
+                    .and_then(|r| r.key.starttime())
+            });
+            self.io_uring_guard
+                .borrow_mut()
+                .on_exit(e.actor_pid, resolved_starttime);
+            self.dpi_engine
+                .borrow_mut()
+                .on_proc_exit(e.actor_pid, resolved_starttime);
+            // Reclaim exited PID entries across bounded stateful engines with
+            // (pid, starttime) anchoring so dead short-lived PIDs neither bloat
+            // RAM nor evict live actors.
+            match resolved_starttime {
+                Some(st) => {
+                    let mut pe = self.proc_evidence.borrow_mut();
+                    pe.remove(&(e.actor_pid, st));
+                    pe.remove(&(e.actor_pid, 0));
+                    let mut pt = self.provenance_tier_cache.borrow_mut();
+                    pt.remove(&(e.actor_pid, st));
+                    pt.remove(&(e.actor_pid, 0));
+                }
+                None => {
+                    self.proc_evidence
+                        .borrow_mut()
+                        .retain(|(pid, _), _| *pid != e.actor_pid);
+                    self.provenance_tier_cache
+                        .borrow_mut()
+                        .retain(|(pid, _), _| *pid != e.actor_pid);
+                }
+            }
+            let same_anchor = resolved_starttime.is_none()
+                || self.file_burst_anchors.borrow().get(&e.actor_pid).copied()
+                    == resolved_starttime;
+            if same_anchor {
+                self.file_bursts.borrow_mut().remove(&e.actor_pid);
+                self.file_burst_anchors.borrow_mut().remove(&e.actor_pid);
+            }
+            self.ransomware
+                .borrow_mut()
+                .on_exit(e.actor_pid, resolved_starttime);
+            self.ransomware_behavior
+                .borrow_mut()
+                .on_exit(e.actor_pid, resolved_starttime);
+            self.exfil_correlator
+                .borrow_mut()
+                .on_exit(e.actor_pid, resolved_starttime);
+            self.unknown_malware
+                .borrow_mut()
+                .on_exit(e.actor_pid, resolved_starttime);
+            return findings;
+        }
         let proc = self.enrich(e);
         // W8-L10: Avoid conflating distinct unreadable-`/proc` processes under a
         // shared `(pid, 0)` key: fall back to the cached canonical starttime from
@@ -2985,16 +3141,6 @@ impl Detector {
         let mut persistence_or_cred = false;
 
         match e.kind {
-            Kind::ProcExit => {
-                // W8-M53: Reap exited io_uring holders so short-lived children cannot evict live parents.
-                self.io_uring_guard
-                    .borrow_mut()
-                    .on_exit(e.actor_pid, resolved_starttime);
-                // W8-L16: Reclaim per-process DPI bindings on process exit.
-                self.dpi_engine
-                    .borrow_mut()
-                    .on_proc_exit(e.actor_pid, resolved_starttime);
-            }
             Kind::BpfLoad if e.filename == "io_uring_create" => {
                 if let Some(esc) = self
                     .io_uring_guard
@@ -3397,7 +3543,27 @@ impl Detector {
         // `high_entropy_or_multidir_churn` (+40), `persistence_or_cred_tamper` (+30),
         // `packaged_trusted_system_bin` (-20), and decouple `unpackaged_binary` from `is_staging`.
         let (is_unpackaged, is_packaged_trusted) = if !exe_s.is_empty() && !is_deleted {
-            if let Some(prov) = self
+            let cache_key = (e.actor_pid, starttime);
+            let now = Instant::now();
+            let cached = if e.kind == Kind::Exec {
+                let mut pt = self.provenance_tier_cache.borrow_mut();
+                pt.remove(&cache_key);
+                pt.remove(&(e.actor_pid, 0));
+                None
+            } else {
+                self.provenance_tier_cache
+                    .borrow()
+                    .get(&cache_key)
+                    .and_then(|entry| {
+                        (entry.exe == exe_s
+                            && now.saturating_duration_since(entry.cached_at)
+                                <= PROVENANCE_TIER_TTL)
+                            .then_some((entry.is_unpackaged, entry.is_packaged_trusted))
+                    })
+            };
+            if let Some(pair) = cached {
+                pair
+            } else if let Some(prov) = self
                 .provenance
                 .borrow_mut()
                 .inspect_binary_for_pid(e.actor_pid, exe_s)
@@ -3414,8 +3580,27 @@ impl Detector {
                         | crate::binary_provenance::BinaryTrustTier::UnpackagedSystemPath
                         | crate::binary_provenance::BinaryTrustTier::PackageIntegrityMismatch
                 );
+                let mut cache = self.provenance_tier_cache.borrow_mut();
+                if cache.len() >= 2048 && !cache.contains_key(&cache_key) {
+                    cache.retain(|_, v| {
+                        now.saturating_duration_since(v.cached_at) <= PROVENANCE_TIER_TTL
+                    });
+                    if cache.len() >= 2048 {
+                        cache.clear();
+                    }
+                }
+                cache.insert(
+                    cache_key,
+                    ProvenanceTierEntry {
+                        exe: exe_s.to_string(),
+                        is_unpackaged: unpackaged,
+                        is_packaged_trusted: trusted,
+                        cached_at: now,
+                    },
+                );
                 (unpackaged, trusted)
             } else {
+                // Never cache transient inspection failures.
                 let sys_path = exe_s.starts_with("/usr/")
                     || exe_s.starts_with("/bin/")
                     || exe_s.starts_with("/sbin/")
@@ -4771,7 +4956,56 @@ impl Detector {
         if rules.app_egress_only {
             let have_app_cgroup = !self.cfg.app.cgroup_contains.is_empty();
             if !have_app_cgroup || !self.actor_in_app_cgroup(&proc) {
-                return build_bypass_intel_finding(proc);
+                if let Some(intel_f) = build_bypass_intel_finding(proc.clone()) {
+                    return Some(intel_f);
+                }
+                // Host-wide high-signal guard: an ephemeral/staging/deleted binary
+                // dialing a public external IP is suspicious even outside [app].cgroup_contains.
+                let cached_exe = self
+                    .process_engine
+                    .borrow()
+                    .get_active(e.actor_pid)
+                    .and_then(|r| r.exe.clone());
+                let staged_exe = proc
+                    .exe
+                    .as_deref()
+                    .filter(|p| is_staging_or_ephemeral_exe(p))
+                    .or_else(|| {
+                        cached_exe
+                            .as_deref()
+                            .filter(|p| is_staging_or_ephemeral_exe(p))
+                    });
+                if let (Some(exe_path), Some(bare_ip)) = (staged_exe, ip.as_deref()) {
+                    if is_public_external_ip(bare_ip) {
+                        let where_to = dest.clone().unwrap_or_else(|| bare_ip.to_string());
+                        return Some(Finding {
+                            source_ts_ns: e.ts_ns,
+                            event_type: FindingType::NetworkConnect,
+                            severity: Severity::High,
+                            summary: format!(
+                                "staging/ephemeral binary external egress (T1071): pid {} ({}) at {} dialed {}",
+                                proc.pid, proc.comm, exe_path, where_to
+                            ),
+                            detail: {
+                                let proto = e.protocol.map(Protocol::as_str);
+                                serde_json::json!({
+                                    "reason": "staging_binary_external_egress",
+                                    "mitre_techniques": "T1071,T1105",
+                                    "exe": exe_path,
+                                    "destination": dest,
+                                    "dest_ip": bare_ip,
+                                    "dest_port": port,
+                                    "protocol": proto,
+                                    "in_app_cgroup": false,
+                                })
+                            },
+                            process: proc,
+                            target_pid: None,
+                            wants_kill: false,
+                        });
+                    }
+                }
+                return None;
             }
         }
 
@@ -5070,10 +5304,49 @@ impl Detector {
         // raise that isn't from the app cgroup is someone's login, not the worker
         // being pivoted. If we can't identify the app at all, every `sudo` on the
         // box would be a false positive, so we stay silent.
+        let staging_root_jump = change.old_uid != 0
+            && change.new_uid == 0
+            && !change.user_ns_changed
+            && (proc.exe.as_deref().is_some_and(is_staging_or_ephemeral_exe)
+                || is_staging_or_ephemeral_exe(&e.filename));
+        // A staging-binary root jump is Critical, but it must not mask the richer
+        // `uid_to_root` finding (comm/name-spoof evidence and the authorization
+        // hint) for an actor that is already judged. Build it lazily and use it
+        // only where the ordinary path would otherwise stay silent: outside the
+        // app scope, or behind a comm-based expected-privilege match whose
+        // executable is staging. An operator-pinned `expected_privilege_exes`
+        // path remains an explicit authorization even if it lives in staging.
+        let staging_finding = |proc: &ProcessInfo| -> Finding {
+            let exe_label = proc
+                .exe
+                .as_deref()
+                .filter(|p| !p.is_empty())
+                .unwrap_or(&e.filename);
+            Finding {
+                source_ts_ns: e.ts_ns,
+                event_type: FindingType::PrivilegeChange,
+                severity: Severity::Critical,
+                summary: format!(
+                    "staging/ephemeral binary privilege escalation (T1068): pid {} ({}) at {} jumped uid {} -> 0",
+                    proc.pid, proc.comm, exe_label, change.old_uid
+                ),
+                detail: serde_json::json!({
+                    "reason": "staging_binary_privesc",
+                    "mitre_techniques": "T1068,T1548",
+                    "old_uid": change.old_uid,
+                    "new_uid": change.new_uid,
+                    "exe": exe_label,
+                    "cap_gained": format!("{:#x}", change.gained_caps()),
+                }),
+                process: proc.clone(),
+                target_pid: None,
+                wants_kill: false,
+            }
+        };
         if rules.app_privesc_only {
             let have_app_cgroup = !self.cfg.app.cgroup_contains.is_empty();
             if !have_app_cgroup || !self.actor_in_app_cgroup(&proc) {
-                return None;
+                return staging_root_jump.then(|| staging_finding(&proc));
             }
         }
 
@@ -5106,7 +5379,13 @@ impl Detector {
             comm_expected && name_agrees_with_exe(&e.comm, exe)
         };
         if expected_actor {
-            return None;
+            // An operator-pinned executable path is an explicit authorization,
+            // even when it lives in staging. A comm-only match, however, must not
+            // let a staging binary wear an expected name and hide the root jump.
+            if !rules.expected_privilege_exes.is_empty() || !staging_root_jump {
+                return None;
+            }
+            return Some(staging_finding(&proc));
         }
         // The shape the old rule swallowed: an expected name worn by a binary that
         // is not that name's program.
@@ -6494,6 +6773,26 @@ impl Detector {
         let is_move_mount = e.aux & crate::events::WARDEN_MOUNT_MOVE_MOUNT != 0;
         // W8-H02: open_tree(OPEN_TREE_CLONE)+move_mount(2) is the modern Linux
         // bind-mount API; never drop it under bind_only=true.
+        if !is_bind && !is_move_mount && is_proc_pid_mount_target(&e.filename) {
+            return Some(Finding {
+                source_ts_ns: e.ts_ns,
+                event_type: FindingType::MountEscape,
+                severity: Severity::Critical,
+                summary: format!(
+                    "procfs PID-hiding mount (T1014): pid {} ({}) mounted over {}",
+                    proc.pid, proc.comm, e.filename
+                ),
+                detail: serde_json::json!({
+                    "reason": "proc_pid_mount_hiding",
+                    "mitre_techniques": "T1014,T1564.001",
+                    "target": e.filename,
+                    "flags": e.aux,
+                }),
+                process: proc,
+                target_pid: None,
+                wants_kill: false,
+            });
+        }
         if rules.bind_only && !is_bind && !is_move_mount {
             return None;
         }

@@ -1,57 +1,53 @@
-# WARDEN — Public Release Candidate 2 Release Notes (`v0.1.0-rc.2`)
+# WARDEN — Public Release Candidate 3 Release Notes (`v0.1.0-rc.3`)
 
-> **Legacy path notice:** this filename is retained to preserve historical PRQ and inbound links. The Release Candidate 1 and Beta 2 notes are retained below as historical appendices.
+> **Legacy path notice:** this filename is retained to preserve historical PRQ and inbound links. The Release Candidate 2, Release Candidate 1, and Beta 2 notes are retained below as historical appendices.
 >
-> **Superseded draft notice:** the RC.2 identity and inventory lines in this
-> draft predate the final freeze. They describe an earlier RC.2 build
-> (eBPF object `1433eda3…`, 1,783,880 B). The published `v0.1.0-rc.2`
-> artifact is `f170751f…`, with eBPF object `1343ce72…` (1,672,728 B); see
-> [`RELEASE_LEDGER.md`](RELEASE_LEDGER.md) and the GitHub pre-release. Do not
-> cite this draft for artifact identity.
+> **Current candidate is not published.** `v0.1.0-rc.3` exists only as an
+> in-tree source candidate: there is no tag, no package, and no binary asset.
+> Its eBPF object `69442fb3…` (1,803,232 bytes) has no five-kernel matrix and no
+> 24 h soak, so it is explicitly unqualified. The last published pre-release is
+> `v0.1.0-rc.2`.
 
-These notes describe the `v0.1.0-rc.2` source candidate: an **experimental,
+These notes describe the `v0.1.0-rc.3` source candidate: an **experimental,
 observe-first** Linux host sensor with optional, off-by-default enforcement. It
-is **not production-qualified**. RC.2 was tagged and published only as a GitHub
-**pre-release** with unsigned packages; it is never a production release.
-RC.2 carries the `warden_v9` + `warden_v9.1` hardening work and a rebuilt
-1,783,880-byte eBPF object (`1433eda3…`, FNV-1a `42b8253480540a0c`) in the draft
-recorded below. The 2026-12-09 five-kernel harness was run against the previous
-RC.1 object and does not qualify RC.2.
+is **not production-qualified** and has not been published. The candidate
+carries the `fentry` fast-path, bridge keep-alive, provenance-cache, and state
+reclamation work listed in `CHANGELOG.md`.
 
-## Status (Release Candidate 2)
+## Status (Release Candidate 3)
 
 | Item | State |
 |---|---|
-| Version | `0.1.0-rc.2` (published only as a GitHub pre-release with unsigned packages) |
-| Dependency basis | `Cargo.toml`, `Cargo.lock` and `fuzz/Cargo.lock` at `0.1.0-rc.2` |
-| eBPF object | Draft value (superseded): 1,783,880 bytes, SHA-256 `1433eda336014abd9d3e63275a280d999a29f2a7a2d6e0d242f149e87648ba89`, FNV-1a `42b8253480540a0c`. Published object: 1,672,728 bytes, `1343ce72…`, FNV-1a `e11c42ed061bc706` |
-| Privileged harness | `NOT_RUN` on the RC.2 object; the 2026-12-09 five-kernel result belongs to the previous RC.1 object |
-| Five-kernel harness (RC.1 object) | 78 PASS, 0 FAIL, 2 SKIP (Rocky `io_uring`) on 2026-12-09; historical evidence only |
-| Public repository `SITorch/Warden` | Public |
-| GitHub Private Vulnerability Reporting | Enabled (API-verified 2026-12-02) |
-| PVR notification receipt confirmed | `NOT_TESTED` |
-| One harmless end-to-end PVR report | `NOT_TESTED` |
-| Tag / GitHub Release | `v0.1.0-rc.2` annotated tag and GitHub **pre-release** created 2026-12-12 (unsigned packages) |
+| Version | `0.1.0-rc.3` (source candidate; not tagged, not published) |
+| Dependency basis | `Cargo.toml` and `Cargo.lock` at `0.1.0-rc.3` |
+| eBPF object | 1,803,232 bytes, SHA-256 `69442fb36c4b60654d4558a6bca3f3f37875bc2fe94cb1ca300068468145e489`, FNV-1a `1dbeac2d8939fcdc`; 63 entries |
+| Provenance stamp | `bpf/.built-from` source digest `1125e08e…` paired with the object above |
+| Privileged harness | `NOT_RUN` on this object |
+| Five-kernel harness | `NOT_RUN` on this object |
+| 24 h soak | `NOT_RUN` on this object |
+| Tag / GitHub Release | None for `v0.1.0-rc.3`; `v0.1.0-rc.2` remains the last published pre-release |
 | Production qualification | Not achieved (`NOT QUALIFIED`) |
 
-## What changed in Release Candidate 2
+## What changed in Release Candidate 3
 
-- Completed the `warden_v9` / `warden_v9.1` remediation set: all reported
-  library and test-target Clippy findings are fixed, and `cargo fmt --check`
-  and `cargo clippy --all-targets -D warnings` are clean.
-- Added a versioned audit-chain preimage: `v2` is `v2|`-tagged, length-prefixed
-  and commits to a `detail_hash`; legacy 7-field `v1` seals still verify.
-  WardenCloud mirrors the same golden vectors and accepts `v2` then falls back
-  to `v1`, so an agent/Cloud rollout skew is not misreported as tampering.
-- Bounded the incident correlator's secondary PID indexes and made the
-  regression assert the bound rather than a hash-order-dependent survivor.
-- Corrected the insecure-parent diagnostic to distinguish group-writable from
-  world-writable parents.
-- Made the test target deterministic under a desktop `umask 002` by pinning
-  `umask 022` in `make test`.
-- Reconciled public metadata to the true 54-entry / 51-logical-program object
-  inventory (30 observational, 6 fexit, 8 BPF-LSM, 4 cgroup, 2 cgroup_skb,
-  1 XDP) and refreshed the SPDX document identity.
+- Nine `fentry` fast-path trampolines share hook bodies with the kprobe entries
+  and attach through BTF trampolines where available, with kprobe fallback.
+  The object grows from 54 to 63 entries; the logical inventory stays at 51.
+- The bridge pools one HTTP/1.1 keep-alive connection (plain TCP or mTLS) across
+  delivery batches and parses framing strictly, refusing ambiguous
+  `Content-Length`/`Transfer-Encoding` combinations.
+- A bounded five-second provenance trust-tier cache per `(pid, starttime)`
+  removes repeated packaged-binary inspection; failed inspections are never
+  cached.
+- Exited-PID state is reclaimed by `(pid, starttime)` and batched eviction
+  replaces repeated O(n²) scans; merged-usr SUID/capability walks deduplicate
+  resolved `(dev, ino)` pairs.
+- Warden publishes its own tgid in `CFG_AGENT_TGID` only inside the initial PID
+  namespace, dropping self-procscan `ptrace` noise without blinding observation
+  of external actors.
+- The staging-binary privilege finding no longer masks the richer `uid_to_root`
+  finding, and IP-literal bridge targets no longer consume a bounded DNS slot.
+- The wall-clock Phase 2 benchmark is `#[ignore]`d by default.
 
 ## What WARDEN is
 
@@ -62,31 +58,29 @@ egress from an explicitly isolated cgroup. Response and enforcement are off by
 default.
 
 The public repository contains the open-source Agent only. The Agent includes a
-Warden Cloud client for signed policy/IoC synchronization and a fixed allowlist of
-defensive control commands; the Cloud service itself is separate, proprietary,
-and not part of this repository. The SENTINEL event bridge is a distinct optional
-integration. Neither live Cloud nor SENTINEL delivery is production-qualified by
-this Release Candidate 2.
+Warden Cloud client for signed policy/IoC synchronization and a fixed allowlist
+of defensive control commands; the Cloud service itself is separate,
+proprietary, and not part of this repository. The SENTINEL event bridge is a
+distinct optional integration. Neither live Cloud nor SENTINEL delivery is
+production-qualified by this Release Candidate 3.
 
 ## What is included in this candidate
 
-- 51 logical CO-RE eBPF programs in a 54-entry object: 30 observational sensors
+- 51 logical CO-RE eBPF programs in a 63-entry object: 30 observational sensors
   (including the six `set*id` entry/return credential-attempt probes, the
   `io_uring` ring-creation sensor, and both in-memory exec guards), 6 volume
   counters, 8 BPF-LSM file guards, 4 optional cgroup egress hooks, 2
-  `cgroup_skb` wire taps, and 1 optional XDP ingress shield. The other 3 object
-  entries are cross-kernel ABI compatibility variants
+  `cgroup_skb` wire taps, and 1 optional XDP ingress shield. The remaining
+  entries are 3 cross-kernel ABI compatibility variants
   (`warden_guard_inode_setattr_legacy`, `warden_vol_udp_in_legacy`, and
-  `warden_vol_udp6_in_legacy`).
+  `warden_vol_udp6_in_legacy`) plus 9 `fentry` fast-path trampolines for
+  existing hooks.
 - Zero-content-read taint tracking with fork/exit propagation and
   `exfiltration_from_tainted_lineage` findings.
 - Anonymous `mmap(PROT_WRITE|PROT_EXEC)` observation through the
   `kprobe/security_mmap_file` hook.
 - Heartbeat mTLS and signed cloud uplink, with the wire/trust contract in
   `docs/CLOUD_INGEST_CONTRACT.md`.
-- Hardening for mTLS file handling, absolute-path `systemctl`, bounded
-  config reads/writes, bounded `/proc/<pid>/cmdline` reads, and audit-chain
-  continuity across `SIGHUP`.
 - Systemd units, a safe public example config, a preview-first install wizard,
   unprivileged CI, contributor documents, GPL-2.0-only license, and an SPDX
   SBOM.
@@ -119,49 +113,44 @@ disposable VMs with verified recovery. `77` is `SKIP`, never a pass.
 
 ## Release assets
 
-No `v0.1.0-rc.2` binary, `SHA256SUMS` or published SBOM asset exists yet; the
-candidate has not been tagged. When assets are published, verify them with
-`sha256sum -c SHA256SUMS` before use.
+No `v0.1.0-rc.3` binary, `SHA256SUMS`, or published SBOM asset exists. The
+candidate has not been tagged and is not a release. When assets are published,
+verify them with `sha256sum -c SHA256SUMS` before use.
 
 ## Honest status and known limitations
 
 - Repository publication: `PUBLIC` — `https://github.com/SITorch/Warden`.
-- GitHub Release / version tag: none for `v0.1.0-rc.2`; `v0.1.0-rc.1` remains
-  the last published GitHub **pre-release** (2026-12-09).
+- GitHub Release / version tag: none for `v0.1.0-rc.3`; `v0.1.0-rc.2` remains
+  the last published GitHub **pre-release** (2026-12-12).
 - Production: `NOT QUALIFIED`.
-- The 2026-12-09 five-kernel harness (78 PASS, 0 FAIL, 2 SKIP) was run against
-  the previous RC.1 object (`253dc6f1…`), not this 54-entry object. RC.2
-  privileged requalification is `NOT_RUN`; full exhaustive per-hook matrices and
-  a soak run remain open.
-- Narrow armed VM proofs exist in the historical FINAL-02 record for one
-  Debian 13 kernel and a prior BPF object (pre-opened-fd LSM, selected egress
-  TCP4/UDP4/TCP6 cases, and one kill-takedown case). Those proofs do **not**
-  qualify the current object.
+- Five-kernel compatibility matrix: `NOT_RUN` on object `69442fb3…`.
+- 24 h soak: `NOT_RUN` on object `69442fb3…`. The last completed soak belongs
+  to the rc.2 object and **FAILED** the pre-registered `soak.cpu` bound
+  (mean 18.45 %, p95 20.18 %, bound 15 %); that failure is retained.
+- Armed-enforcement qualification: `NOT_RUN` on object `69442fb3…`. Narrow
+  armed VM proofs in the historical FINAL-02 record belong to a prior object and
+  do not qualify this one.
 - Real SENTINEL/cloud delivery is not qualified. The cloud uplink in this
   candidate is observe-only by default.
-- Five kernels were exercised against the previous RC.1 object (Debian 12 6.1,
-  Debian 13 6.12, Rocky Linux 9.9 5.14 with two `io_uring` SKIPs, Ubuntu 22.04
-  5.15, Ubuntu 26.04 7.0); other distributions, the current object, and
-  long-duration soak remain `UNKNOWN`.
 - Private vulnerability reporting: enabled (API-verified); notification delivery
   and one harmless end-to-end report remain `NOT_TESTED`.
 - Not a complete EDR, host firewall, or intrusion-prevention system.
 
-Read the [authoritative Release Candidate 2 limitations](WARDEN_FINAL_KNOWN_LIMITATIONS.md)
+Read the [authoritative Release Candidate 3 limitations](WARDEN_FINAL_KNOWN_LIMITATIONS.md)
 before evaluating. `WARDEN_KNOWN_LIMITATIONS.md` is retained as a historical
 PRQ-01 snapshot and is not the current authority. Historical VM cases are not
 current-object qualification; no host-wide containment, full-matrix denial,
 production stability, real backend delivery, or zero-risk claim is made.
 
-## License and reporting
+## Superseded — Release Candidate 2 (published 2026-12-12, historical)
 
-WARDEN is GPL-2.0-only. Report vulnerabilities through GitHub Private
-Vulnerability Reporting (*Security → Report a vulnerability*); do not open a
-public issue for a security finding. Before inviting sensitive reports, confirm
-that notification delivery is monitored and complete one harmless end-to-end
-report. See `SECURITY.md` for scope, triage, and the remaining channel checks.
-
----
+`v0.1.0-rc.2` was published as a GitHub **pre-release** with unsigned packages.
+Its portable artifact is 8,304,912 bytes, SHA-256
+`f170751f6c6b1f6312c6b17b9a6128228b2daefd977963b7641d93cc0e85f79e`, carrying
+eBPF object `1343ce72…` (1,672,728 bytes, FNV-1a `e11c42ed061bc706`, 54
+entries). It passed the 7-row compatibility harness (119 checks: 115 PASS,
+0 FAIL, 4 SKIP), but its 24 h soak **failed** `soak.cpu` at mean 18.45 % and
+p95 20.18 % against a 15 % bound. No rc.2 result transfers to the rc.3 object.
 
 ## Appendix — Release Candidate 1 release notes (historical, 2026-12-09)
 

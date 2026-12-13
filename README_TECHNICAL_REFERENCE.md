@@ -4,20 +4,24 @@
 
 Observe. Understand. Respond. Protect.
 
-> **PUBLIC RELEASE CANDIDATE 2 — EXPERIMENTAL — NOT PRODUCTION QUALIFIED**
+> **PUBLIC RELEASE CANDIDATE 3 — EXPERIMENTAL — NOT PUBLISHED, NOT PRODUCTION QUALIFIED**
 >
-> `PROJECT_STATUS=EXPERIMENTAL_RC` · `RELEASE_VERSION=0.1.0-rc.2` · `PRODUCTION_READY=NO`
+> `PROJECT_STATUS=EXPERIMENTAL_RC` · `RELEASE_VERSION=0.1.0-rc.3` · `PRODUCTION_READY=NO`
 >
 > WARDEN is an observe-first eBPF host agent with optional, off-by-default
-> response. It is not a production-ready EDR/XDR replacement. The current
-> Release Candidate 2 object (`1433eda3…`, 1,783,880 bytes) has **not** been
-> requalified. The 2026-12-09 five-kernel run was produced against the previous
-> Release Candidate 1 object (`253dc6f1…`, 1,534,688 bytes) with one portable
-> artifact (`d2dde3fd…`); it is release-candidate evidence only and does not
-> qualify the current object. Full exhaustive matrices, soak, live-platform
-> integration and production qualification remain open. See
+> response. It is not a production-ready EDR/XDR replacement. Current Release Candidate 3
+> BPF object identity: `69442fb36c4b60654d4558a6bca3f3f37875bc2fe94cb1ca300068468145e489`
+> (1,803,232 bytes, FNV-1a `1dbeac2d8939fcdc`). This object has **not** been
+> requalified: the five-kernel matrix and the 24 h soak are both `NOT_RUN` on
+> it. Every matrix row and soak result in this tree belongs to an earlier
+> object — the published rc.2 artifact (`f170751f…`, object `1343ce72…`) or the
+> rc.1 artifact (`d2dde3fd…`, object `253dc6f1…`) — and must not be read as
+> evidence for this one. The rc.2 24 h soak also **failed** its pre-registered
+> `soak.cpu` bound (mean 18.45 %, p95 20.18 %, versus 15 %), and that failure is
+> retained. Full exhaustive matrices, soak, live-platform integration and
+> production qualification remain open. See
 > [Known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) and
-> [Release Candidate 2 release notes](docs/release/WARDEN_ALPHA_RELEASE_NOTES.md).
+> [Release Candidate 3 release notes](docs/release/WARDEN_ALPHA_RELEASE_NOTES.md).
 
 WARDEN watches a Linux host from the kernel boundary: process execution,
 signals and ptrace against protected processes, connect/listen activity,
@@ -28,7 +32,7 @@ programs emit compact records; all judgement lives in the Rust userspace agent.
 contact is required for the supported local checks.
 
 WARDEN can optionally ship findings to a WardenCloud ingest endpoint when a
-`[bridge]` is configured. **Live WardenCloud delivery is not qualified in this Release Candidate 2
+`[bridge]` is configured. **Live WardenCloud delivery is not qualified in this Release Candidate 3
 candidate** and is reported as `BLOCKED / NOT_RUN`.
 
 ## Start here
@@ -41,14 +45,16 @@ candidate** and is reported as `BLOCKED / NOT_RUN`.
 - [Contributing](CONTRIBUTING.md) · [Support boundaries](SUPPORT.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 - [Report a bug](.github/ISSUE_TEMPLATE/bug_report.md) · [Report a vulnerability privately](SECURITY.md#where-to-report-private-channel)
 
-The detailed operational reference follows below; the short Release Candidate 2 summary above
+The detailed operational reference follows below; the short Release Candidate 3 summary above
 is the authoritative status boundary for this release candidate.
 
 ## What it detects today
 
-The embedded object contains 54 program entries: 51 logical programs plus three
+The embedded object contains 63 program entries: 51 logical programs, three
 cross-kernel ABI compatibility variants (`warden_guard_inode_setattr_legacy`,
-`warden_vol_udp_in_legacy`, and `warden_vol_udp6_in_legacy`). The 51 logical
+`warden_vol_udp_in_legacy`, and `warden_vol_udp6_in_legacy`), and nine `fentry`
+fast-path trampolines that execute the same hook bodies as their kprobe
+counterparts where BTF trampolines are available. The 51 logical
 programs are thirty observational tracepoints/kprobes/kretprobes (including the
 fork/exit lifecycle edges, the `io_uring` ring-creation sensor, both in-memory
 exec guards, and the six `set*id` LSM check programs), six `fexit` volume
@@ -184,9 +190,9 @@ do not expect it.
 | Destructive-op burst detection | Implemented | `kprobe/security_inode_unlink` + the burst window |
 | Content-entropy ransomware detection | **Bounded userspace sampling** | `shannon_entropy` samples up to 4 KiB (with `O_NOFOLLOW`, minimum 256 B) on `Kind::File` non-unlink events once the 4-level path ladder resolves an absolute path, strictly after `is_privacy_refused_path()` and `!is_persistence_artifact_path()` refuse sensitive/persistence paths. `lsm/file_permission` itself still carries no written bytes |
 | `kallsyms` / `/dev/mem` open detection | **Not supported** | `DESIGN.md` T6 names them; no hook covers them |
-| Guarded-file open/mmap/permission **denial** | `PASS` (harness) on the rc.1 object; `NOT_RUN` on the rc.2 object | Eight `lsm/*` programs need `bpf` in the boot `lsm=` list **and** an armed `[enforce]`; unarmed they observe. The pre-opened-fd `-EPERM` result on `6.12.107+deb13-amd64` belongs to the earlier FINAL-02 object and is historical evidence only. On 2026-12-09 the rc.1 object (`253dc6f1…`) passed `attach.bpf_lsm` and `guard.deny` (read+write denied) on five kernels; the current rc.2 object (`1433eda3…`) has no run, so the remaining eight-hook matrix (each program individually, allowed/event/disarm cases) and broader kernels remain open. A default `cargo test` pass is not evidence of denial |
-| Retracting access through an fd opened *before* arming | `PASS` (harness) on the rc.1 object | The earlier VM runner observed `-EPERM` for `read`, `write`, `ftruncate` and `fchmod` through a pre-armed fd on the prior object. The rc.1 object (`253dc6f1…`) passed `privileged.preopened_fd` (read/write/ftruncate/fchmod denied with EPERM) on five kernels on 2026-12-09; the rc.2 object (`1433eda3…`) has no run. A writable **mapping** created before arming is still not revoked — page faults bypass the hook |
-| Kill a confirmed offender | `PASS` (harness) on the rc.1 object | `src/respond.rs`, opt-in per rule; signals through a `pidfd` where the kernel has one, `kill(2)` otherwise. The earlier VM run killed a throwaway signalling actor via `pidfd_send_signal` and logged `action=killed`; the rc.1 object (`253dc6f1…`) passed `respond.takedown` (attacker terminated) on five kernels on 2026-12-09; the rc.2 object (`1433eda3…`) has no run. PID reuse, exclusions, other flags, repeated events, disarm and fallback remain open. See `docs/release/PRQ_FINAL_ENFORCEMENT_PROOF.md` |
+| Guarded-file open/mmap/permission **denial** | `PASS` (harness) on the rc.1 and rc.2 objects; `NOT_RUN` on the rc.3 object | Eight `lsm/*` programs need `bpf` in the boot `lsm=` list **and** an armed `[enforce]`; unarmed they observe. The pre-opened-fd `-EPERM` result on `6.12.107+deb13-amd64` belongs to the earlier FINAL-02 object and is historical evidence only. On 2026-12-09 the rc.1 object (`253dc6f1…`) passed `attach.bpf_lsm` and `guard.deny` (read+write denied) on five kernels, and the rc.2 artifact (`1343ce72…`) passed the same rows on seven kernels; the current rc.3 object (`69442fb3…`) has no run, so the remaining eight-hook matrix (each program individually, allowed/event/disarm cases) and broader kernels remain open. A default `cargo test` pass is not evidence of denial |
+| Retracting access through an fd opened *before* arming | `PASS` (harness) on the rc.1 and rc.2 objects | The earlier VM runner observed `-EPERM` for `read`, `write`, `ftruncate` and `fchmod` through a pre-armed fd on the prior object. The rc.1 object (`253dc6f1…`) passed `privileged.preopened_fd` (read/write/ftruncate/fchmod denied with EPERM) on five kernels on 2026-12-09, and the rc.2 artifact (`1343ce72…`) passed it on seven kernels; the rc.3 object (`69442fb3…`) has no run. A writable **mapping** created before arming is still not revoked — page faults bypass the hook |
+| Kill a confirmed offender | `PASS` (harness) on the rc.1 and rc.2 objects | `src/respond.rs`, opt-in per rule; signals through a `pidfd` where the kernel has one, `kill(2)` otherwise. The earlier VM run killed a throwaway signalling actor via `pidfd_send_signal` and logged `action=killed`; the rc.1 object (`253dc6f1…`) passed `respond.takedown` (attacker terminated) on five kernels on 2026-12-09, and the rc.2 artifact (`1343ce72…`) passed it on seven kernels; the rc.3 object (`69442fb3…`) has no run. PID reuse, exclusions, other flags, repeated events, disarm and fallback remain open. See `docs/release/PRQ_FINAL_ENFORCEMENT_PROOF.md` |
 | Kill identity check (pid reuse) | Implemented | The process start time is captured at enrichment and re-verified against a `pidfd` before anything is signalled, so a recycled pid is **refused** rather than killed (W-R3) |
 | Protected-set identity | Partial | `[[protect.targets]]` with `exe`/real `uid`/exact `cgroup` grants immunity (all named fields must hold); F09 excludes `comms` and comm-only targets from immunity while keeping them in the PID-keyed tripwire. Kill-immunity is bound to the pid's start time (W-R4), and the takedown/inspection judges check that same binding before reporting, so a recycled pid no longer produces a false `endpoint:self_tamper` (W2K-10). The kernel's `protected_pids` map is still keyed by pid alone — the record is still emitted for the stale number and is dropped in userspace, with a `debug` line naming why |
 | Kill from inside the kernel | **Planned** | `bpf_send_signal` is not called. `src/config.rs` says so in as many words; `DESIGN.md` §4/§6 describe the host probe |
@@ -476,7 +482,7 @@ daemon; the line says so.
 
 | Command | What it answers | What it does NOT answer |
 |---|---|---|
-| `warden --version` | Which build this is, and the FNV-1a digest of the eBPF object compiled into it. The digest is the part that identifies the object: its **length** does not — a comment-only edit to `bpf/warden.bpf.c` changes the bytes. The current built object is 1,672,728 bytes, SHA-256 `1343ce72e4daee3cb9f9591ef324a23a44fa938309ec5bb47e1939a7fc57623e`, FNV-1a `e11c42ed061bc706`; `bpf/.built-from` records the BPF source-hash bundling `4745c193…` that produced it. It has not been requalified: the 2026-12-09 five-kernel run (`docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md`) belongs to the previous object `253dc6f1…`, so treat this object as unqualified until the matrix is re-run. It is built with debug path prefixes relativised via `-fdebug-prefix-map`, so no builder home path is published. This object was rebuilt after the `io_uring` and guard-policy changes, so the historical M15/M16 and FINAL-02 object hashes in the evidence tree identify a **different** build and must not be presented as the current object; their live results do not qualify this one. `make bpf` refreshes the provenance stamp after a source change. | Whether the object loads or is compatible with an untested kernel. |
+| `warden --version` | Which build this is, and the FNV-1a digest of the eBPF object compiled into it. The digest is the part that identifies the object: its **length** does not — a comment-only edit to `bpf/warden.bpf.c` changes the bytes. The current built object is 1,803,232 bytes, SHA-256 `69442fb36c4b60654d4558a6bca3f3f37875bc2fe94cb1ca300068468145e489`, FNV-1a `1dbeac2d8939fcdc`; `bpf/.built-from` records the BPF source-hash bundling `1125e08e…` that produced it. It has not been requalified: the five-kernel matrix is `NOT_RUN` on this object, and the 24 h soak is `NOT_RUN` as well. The 2026-12-09 five-kernel run belongs to the rc.1 object `253dc6f1…`, and the 2026-12-13 soak belongs to the rc.2 object `1343ce72…` and failed `soak.cpu`; treat this object as unqualified until both are re-run. It is built with debug path prefixes relativised via `-fdebug-prefix-map`, so no builder home path is published. This object was rebuilt after the `io_uring` and guard-policy changes, so the historical M15/M16 and FINAL-02 object hashes in the evidence tree identify a **different** build and must not be presented as the current object; their live results do not qualify this one. `make bpf` refreshes the provenance stamp after a source change. | Whether the object loads or is compatible with an untested kernel. |
 | `warden --check` | What the **config** would cover: every coverage sentence the agent will run on, plus the warnings it refuses to keep to itself (unread keys, empty loader allowlist, a plaintext uplink, an empty app cgroup). Reads the file only — safe as `ExecStartPre`, safe in CI, safe unprivileged. | Anything about the kernel. `net_vol`'s line deliberately ends "the hooks and their totals are unknown here". |
 | `warden --check --strict` | The same config audit, but unread keys become a hard failure instead of a warning — for CI and the deploy gate. Names only key names, never values. Refused beside any mode other than `--check`/`--doctor`. | Anything about the kernel; normal startup still uses the non-fatal audit. |
 | `warden --profile-list --config-json` | M16: the five profile contracts (features, prerequisites, risks, enforcement and degradation behavior), machine-readable. | Whether a profile can attach on this kernel; that needs the privileged VM gate. |
@@ -806,7 +812,7 @@ allowlisted defensive commands `reload_policy`, `quarantine_ip`,
 or command execution is not part of this interface. The Cloud service itself is
 separate from this repository; this public tree contains the Agent client only.
 See the [Cloud ingest contract](docs/CLOUD_INGEST_CONTRACT.md). Live WARDEN Cloud
-delivery/control-plane operation is not qualified by this Release Candidate 2 candidate.
+delivery/control-plane operation is not qualified by this Release Candidate 3 candidate.
 
 ## WardenCloud bridge
 
@@ -951,7 +957,7 @@ bpf/warden.bpf.c     the observational CO-RE sensors (30, incl. io_uring ring
                      datagram pair), eight LSM guarded-file programs, four
                      OPTIONAL cgroup egress hooks, the two cgroup_skb wire taps
                      and the optional XDP shield (51 logical + 3 ABI variants
-                     = 54 object entries)
+                     + 9 fentry fast-path trampolines = 63 object entries)
 bpf/vmlinux.h        generated from this host's BTF
 src/events.rs        ABI mirror + /proc enrichment
 src/config.rs        warden.toml policy + cgroup/mTLS validation + schema version

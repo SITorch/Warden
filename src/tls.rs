@@ -21,7 +21,9 @@
 //! * The private key is read by OpenSSL from a path; its bytes are never copied
 //!   into a Rust string, a log line, an envelope, or the spool.
 //! * Every raw pointer is owned and freed on exactly one path. `SSL_CTX` is
-//!   shared read-only across delivery retries; `SSL` belongs to one attempt.
+//!   shared read-only across delivery retries; each `SSL` (`TlsStream`) is
+//!   exclusively owned (either in flight or idle inside the bridge keep-alive
+//!   `Mutex`) and never accessed concurrently.
 
 use std::ffi::{c_char, c_int, c_long, c_ulong, c_void, CString};
 use std::io::{self, Read, Write};
@@ -646,9 +648,18 @@ pub struct TlsStream {
     fatal_error: bool,
 }
 
+// SAFETY: `TlsStream` uniquely owns its OpenSSL `SSL*` handle and underlying
+// `TcpStream`. Moving it across threads while idle (protected by a `Mutex`) is
+// sound in OpenSSL 3; it is intentionally NOT `Sync`.
+unsafe impl Send for TlsStream {}
+
 impl TlsStream {
     pub fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
         self.stream.set_read_timeout(timeout)
+    }
+
+    pub fn set_write_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+        self.stream.set_write_timeout(timeout)
     }
 
     /// PRQ-01: map the *classified* result from SSL_get_error, not the raw

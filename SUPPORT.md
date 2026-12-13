@@ -1,13 +1,14 @@
 # Support
 
-WARDEN is a community-maintained release candidate (`v0.1.0-rc.2`). This document describes the
+WARDEN is a community-maintained release candidate (`v0.1.0-rc.3`). This document describes the
 support boundary that actually exists; it does not promise a service level.
 
 ## Supported versions
 
 | Version | Security fixes | General help |
 |---|---|---|
-| `v0.1.0-rc.2` (current candidate) | Best effort on the current candidate line | Current candidate only |
+| `v0.1.0-rc.3` (current source candidate) | Best effort on the current candidate line | Current source only; unpublished and unqualified |
+| `v0.1.0-rc.2` (last published pre-release) | Best effort on the previous candidate line | Current published pre-release only |
 | `v0.1.0-rc.1` (previous candidate) | Historical only | Historical only |
 | development `main` | Preferred target for current-code reports | Current source only |
 | pre-Beta / Alpha internal builds | Not supported | Not supported |
@@ -36,14 +37,14 @@ response-time commitment is claimed by this candidate.
 
 - Building the shipped source and running the documented local checks.
 - Configuration validation and the read-only self-test.
-- Unprivileged test behaviour and documented Beta limitations.
+- Unprivileged test behaviour and documented release-candidate limitations.
 - Clarifying the difference between compile-time support, runtime detection,
   successful BPF verification/attachment, observed events, and enforcement.
 
 ## What is not in scope
 
 - Production deployment design, tuning, or incident response.
-- Live WardenCloud integration; it is `BLOCKED / NOT_RUN` in this Beta candidate.
+- Live WardenCloud integration; it is `BLOCKED / NOT_RUN` in this release candidate.
 - Multi-kernel compatibility certification or long-duration soak qualification.
 - Privileged testing on a shared, production, or sole SSH-accessible host.
 - Third-party kernel, OpenSSL, systemd, or distribution issues.

@@ -574,7 +574,9 @@ enum warden_cfg_slot {
 				     * Default 0 = DISABLED. */
 	CFG_XDP_SYNPROXY_ARM  = 19, /* Phase 3 (V3): 1 = XDP_TX stateless IPv4 TCP SYN-cookie
 				     * responder active when CFG_XDP_MODE == 2. Default 0 = OFF. */
-	CFG_SLOT_COUNT        = 20, /* array capacity; slots 0..19 assigned */
+	CFG_AGENT_TGID        = 20, /* Warden's own tgid; drops self-procscan ptrace noise
+				     * before bpf_ringbuf_reserve without blinding external actors. */
+	CFG_SLOT_COUNT        = 21, /* array capacity; slots 0..20 assigned */
 };
 
 /* ── Phase 7 + Phase 1 V3 cgroup egress enforcement ABI ───────────────────────
@@ -766,7 +768,7 @@ _Static_assert(sizeof(struct warden_wire_meta) == 1088,
  *     cgroup, so this is per-service granularity without containers too.
  *
  * WHAT `ops` MEANS, AND WHAT IT DELIBERATELY DOES NOT. The roadmap word for
- * this sensor was "بایت/پکت" (bytes/packets). Packets are not what these hooks
+ * this sensor was "bytes/packets". Packets are not what these hooks
  * can count: one tcp_sendmsg() can produce zero segments (queued, coalesced,
  * delayed by the congestion window) or hundreds (a large write GSO'd at a much
  * lower layer), and one tcp_cleanup_rbuf() follows a recvmsg() that drained

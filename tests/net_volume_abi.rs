@@ -486,8 +486,8 @@ fn the_volume_sensor_adds_programs_without_touching_the_record_abi() {
     );
     assert_eq!(
         obj.programs.len(),
-        54,
-        "the program count includes all 51 logical hooks + 3 cross-kernel ABI variants \
+        63,
+        "the program count includes all 51 logical hooks + 3 cross-kernel ABI variants + 9 fentry fast-paths \
          (including 8 BPF-LSM file guards with lsm/inode_rmdir, egress cgroup/cgroup_skb \
          hooks, io_uring guard, and optional xdp)"
     );

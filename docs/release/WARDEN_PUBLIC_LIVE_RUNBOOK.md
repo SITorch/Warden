@@ -1,4 +1,4 @@
-# WARDEN Public Release Candidate 2 — sanitized live-validation runbook
+# WARDEN Public Release Candidate 3 — sanitized live-validation runbook
 
 This runbook is the public-facing replacement for excluded raw validation logs
 (`scripts/LIVE_VALIDATION.md`) and superseded operator guides. It describes how
@@ -6,15 +6,15 @@ to reproduce only the read-only checks and the narrowly scoped, disposable-VM
 checks whose sanitized results are summarized in the PRQ reports below. It does
 not contain a raw host log, credential, hostname, account, PID, or private IP.
 
-> **Status boundary:** WARDEN `v0.1.0-rc.2` is experimental and not a
-> production-qualified EDR/XDR replacement. Historical FINAL-02 VM results refer
-> to an earlier BPF object. The current object (`1433eda3…`, 1,672,728 bytes) has
-> not been run through the harness. The 2026-12-09 five-kernel result was produced
-> with one portable artifact against the previous rc.1 object (`253dc6f1…`); see
-> `PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md`. Repeat the full armed matrix against
-> the exact current object before claiming live host-wide enforcement. A skipped
-> or unavailable check is reported as `SKIP`, `BLOCKED`, or `NOT_RUN`; it is
-> never a `PASS`.
+> **Status boundary:** WARDEN `v0.1.0-rc.3` is an unpublished, experimental
+> source candidate and not a production-qualified EDR/XDR replacement. The
+> current object (`69442fb3…`, 1,803,232 bytes) has not been run through the
+> harness: both the five-kernel matrix and the 24 h soak are `NOT_RUN`. The
+> 2026-12-09 rc.1 rows and the seven-kernel rc.2 rows belong to previous
+> objects; see `PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md`. Repeat the full armed
+> matrix against the exact current object before claiming live host-wide
+> enforcement. A skipped or unavailable check is reported as `SKIP`, `BLOCKED`,
+> or `NOT_RUN`; it is never a `PASS`.
 
 ## 15. Preflight and kernel compatibility
 
@@ -101,7 +101,7 @@ checks after rollback, use `WARDEN_FINAL_OPERATOR_HANDOFF.md`.
 - `WARDEN_FINAL_KNOWN_LIMITATIONS.md`
 - `WARDEN_FINAL_OPERATOR_HANDOFF.md`
 
-## Systemd Hardening, Sysusers & XDP Configuration (`0.1.0-rc.2`)
+## Systemd Hardening, Sysusers & XDP Configuration (`0.1.0-rc.3`)
 
 - **Dedicated Service Account (`systemd/warden.sysusers`):** Install `systemd/warden.sysusers` into `/usr/lib/sysusers.d/warden.conf` and run `systemd-sysusers` so the `warden:warden` system account and group exist before starting the service.
 - **Configuration Permissions (`0640 root:warden`):** Keep `/etc/warden/warden.toml` owned by `root:warden` with mode `0640` (preserved automatically during post-rollback safety restores).

@@ -7,6 +7,13 @@ performance and soak qualification.
 
 Full evidence: `evidence/prq/PRQ_03_FULL_TEST_SUITE.txt`.
 
+**RC.3 current tree (2026-12-13):** the full default suite ran on this tree as
+**2,339 passed, 0 failed, 7 ignored** across 23 targets: 1,027 library unit
+tests, 1,050 binary unit tests, and 262 integration tests in 21 binaries. The
+seven ignored tests are the privileged LSM/XDP/cgroup cases and the two
+explicit wall-clock benchmarks (`perf_full_bench`, `cpu_hotspot_bench`). The
+table below is the historical rc.2 run and is retained unchanged.
+
 | Suite group | Result |
 |---|---|
 | Main unit tests (`src/main.rs`) | 655 passed, 0 failed, 1 ignored |
@@ -32,7 +39,8 @@ object equals shipped object, and the repository doc-mirror equality check.
 |---|---|---|
 | 60 s measured workload with 32,797 ring submissions and 0 reserve failures | M16 privileged VM evidence (historical) | Bounded-window observation; **not** a soak result and not a universal loss proof |
 | `[::1]` transfer 2800 B / 4 ops each way on v6 UDP hooks | M15 evidence (historical) | Functional counter delta, not throughput characterisation |
-| No CPU/memory/latency benchmark harness in the tree | Source review | No benchmark claim is made |
+| Explicit local Phase 1+2 harness (`tests/perf_full_bench.rs`, `--ignored`) | One host, one mock sink | 500 batches / 4,000 findings: keep-alive used 1 TCP handshake instead of 500 and 49 ms vs 113 ms wall (2.3x); 20,000 short-lived PID churn moved VmRSS by +9.3 MB. A local micro-measurement, not a soak, capacity claim, or production benchmark |
+| Explicit local hot-path harness (`tests/cpu_hotspot_bench.rs`, `--ignored`) | One host | Per-engine CPU micro-measurement only; no external validity claimed |
 
 ## 3. Soak status
 
@@ -106,6 +114,15 @@ samples reproduces the same `soak.cpu` `FAIL` at 18.45 %. Any future soak still
 defines its own workload, duration and acceptance criteria, and needs a new run
 under the corrected tools, before it can produce a `PASS`.
 
+### 3.2 RC.3 source candidate soak (NOT_RUN)
+
+The `0.1.0-rc.3` source candidate carries a different eBPF object
+(`69442fb3…`, 1,803,232 bytes, 63 entries) and different userspace bridge and
+detection code. No soak has run against it: every criterion above is `NOT_RUN`
+for rc.3, and the rc.2 `FAIL` is retained as the last completed result. A new
+24 h run must use its own pre-registered workload and acceptance criteria; the
+rc.2 numbers are not transferred.
+
 ## 4. Ring-loss and telemetry caveats affecting performance claims
 
 - `set_ring_loss_ratio()` is only called on lossy ticks; clean/unreadable ticks
@@ -119,7 +136,8 @@ under the corrected tools, before it can produce a `PASS`.
 ## 5. Decision
 
 Unprivileged test execution: `PASS`. Long-duration performance/soak
-qualification: `FAIL` — the 24 h run missed the pre-registered CPU mean bound
-(18.45 % > 15 %), and the raw analyzer's `OVERALL: PASS` is invalid because it
-included an impossible sample. Production remains `NOT QUALIFIED`, a production
+qualification for rc.2: `FAIL` — the 24 h run missed the pre-registered CPU mean
+bound (18.45 % > 15 %), and the raw analyzer's `OVERALL: PASS` is invalid
+because it included an impossible sample. For the current rc.3 object the soak
+is `NOT_RUN` (§3.2). Production remains `NOT QUALIFIED`, a production
 qualification blocker. No performance superiority or capacity claim is made.

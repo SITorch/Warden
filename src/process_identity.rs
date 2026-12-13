@@ -678,20 +678,40 @@ impl ProcessIdentityEngine {
                 }
             });
         }
-        // M-10: If still at capacity, prefer evicting the oldest EXITED record
-        // first so quiet long-lived Active daemons are not evicted ahead of
-        // already-terminated processes.
+        // M-10 + amortized batch eviction: if still at capacity, evict the oldest
+        // ~12.5% (EXITED first, Active only if no exited records exist) in one pass
+        // instead of scanning 8,192 entries on every single execve (O(N^2) -> O(1) amortized).
         if self.records.len() >= MAX_TRACKED_PROCESSES {
-            let victim = self
+            let evict_target = (MAX_TRACKED_PROCESSES / 8).max(1);
+            let mut exited: Vec<(u64, ProcessKey)> = self
                 .records
                 .iter()
                 .filter(|(_, r)| matches!(r.lifecycle, LifecycleState::Exited { .. }))
-                .min_by_key(|(_, r)| r.last_seen_ns)
-                .or_else(|| self.records.iter().min_by_key(|(_, r)| r.last_seen_ns))
-                .map(|(k, _)| *k);
-            if let Some(oldest_key) = victim {
-                self.records.remove(&oldest_key);
-                self.active_by_pid.retain(|_, k| *k != oldest_key);
+                .map(|(k, r)| (r.last_seen_ns, *k))
+                .collect();
+            let victims: Vec<ProcessKey> = if !exited.is_empty() {
+                if exited.len() > evict_target {
+                    exited.select_nth_unstable_by_key(evict_target, |(ts, _)| *ts);
+                    exited.truncate(evict_target);
+                }
+                exited.into_iter().map(|(_, k)| k).collect()
+            } else {
+                let mut all: Vec<(u64, ProcessKey)> = self
+                    .records
+                    .iter()
+                    .map(|(k, r)| (r.last_seen_ns, *k))
+                    .collect();
+                if all.len() > evict_target {
+                    all.select_nth_unstable_by_key(evict_target, |(ts, _)| *ts);
+                    all.truncate(evict_target);
+                }
+                all.into_iter().map(|(_, k)| k).collect()
+            };
+            for victim in victims {
+                self.records.remove(&victim);
+                if self.active_by_pid.get(&victim.pid()) == Some(&victim) {
+                    self.active_by_pid.remove(&victim.pid());
+                }
             }
         }
     }

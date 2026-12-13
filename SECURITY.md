@@ -1,7 +1,7 @@
 # Security Policy
 
-WARDEN is experimental Beta software that runs with elevated privileges and
-interacts with kernel security hooks. Security reports are taken seriously and
+WARDEN is experimental Release Candidate software that runs with elevated
+privileges and interacts with kernel security hooks. Security reports are taken seriously and
 handled with coordinated disclosure.
 
 > **Release gate status (2026-12-02):** this policy designates GitHub Private
@@ -29,7 +29,8 @@ The repository administrator records all three checks here:
 
 | Version | Supported |
 |---|---|
-| `v0.1.0-rc.2` (current candidate) | Release candidate — security fixes on a best-effort basis, no stability guarantee |
+| `v0.1.0-rc.3` (current source candidate) | Unpublished and unqualified; security fixes on the current line on a best-effort basis, no stability guarantee |
+| `v0.1.0-rc.2` (last published pre-release) | Security fixes on a best-effort basis; superseded by `v0.1.0-rc.3` |
 | `v0.1.0-rc.1` (previous candidate) | Historical only; superseded by `v0.1.0-rc.2` |
 | development `main` | Yes — preferred target for reports against current code |
 

@@ -8,19 +8,19 @@
   </a>
 </p>
 
-[![Release](https://img.shields.io/badge/Release-v0.1.0--rc.2-orange)](https://github.com/SITorch/Warden/releases)
+[![Release](https://img.shields.io/badge/Release-v0.1.0--rc.3-orange)](https://github.com/SITorch/Warden/releases)
 [![Stack](https://img.shields.io/badge/Rust-CO--RE%20eBPF-181717?logo=rust)](https://github.com/SITorch/Warden)
 [![Kernel](https://img.shields.io/badge/Linux-5.14%2B%20(7%20distros%20tested)-informational)](#kernel-compatibility-evidence)
 [![License](https://img.shields.io/badge/License-GPL--2.0--only-blue)](LICENSE)
 
 **Linux Host Security, Built for Deeper Visibility.**
 
-**WARDEN** is an open-source, observe-first Linux host security agent written in **Rust** and **CO-RE eBPF**. Its embedded ELF object (`1,672,728` bytes) contains **54 program entries**—51 programs (the logical sensors and hooks) plus 3 cross-kernel ABI compatibility variants—covering process lineage, privilege transitions, persistence, file integrity, kernel/eBPF tampering, container mount boundaries, and network telemetry. Sensor attachment depends on host kernel support and runtime configuration; all optional **BPF-LSM**, **egress**, and **XDP** enforcement hooks are **disabled by default**.
+**WARDEN** is an open-source, observe-first Linux host security agent written in **Rust** and **CO-RE eBPF**. Its embedded ELF object (`1,803,232` bytes) contains **63 program entries**—51 programs (the logical sensors and hooks), 3 cross-kernel ABI compatibility variants, and 9 `fentry` fast-path trampolines that run the same hook bodies as their kprobe counterparts on kernels with BTF trampoline support and fall back to kprobes—covering process lineage, privilege transitions, persistence, file integrity, kernel/eBPF tampering, container mount boundaries, and network telemetry. Sensor attachment depends on host kernel support and runtime configuration; all optional **BPF-LSM**, **egress**, and **XDP** enforcement hooks are **disabled by default**.
 
 > [!IMPORTANT]
-> **EXPERIMENTAL RELEASE CANDIDATE 2 (`v0.1.0-rc.2`) — NOT PRODUCTION QUALIFIED**
+> **EXPERIMENTAL RELEASE CANDIDATE 3 (`v0.1.0-rc.3`) — NOT PUBLISHED, NOT PRODUCTION QUALIFIED**
 >
-> `v0.1.0-rc.2` is published only as a GitHub pre-release with unsigned packages (see the canonical [`RELEASE_LEDGER.md`](docs/release/RELEASE_LEDGER.md) for artifact SHA-256 identity). Although the `v0.1.0-rc.2` portable artifact completed the 7-distro kernel compatibility harness (**119 checks: 115 PASS, 0 FAIL, 4 SKIP**), long-running soak testing, full armed-enforcement qualification, and production qualification remain open. **WARDEN is not a production-ready EDR/XDR replacement.** Review the [known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) and [release notes](docs/release/WARDEN_ALPHA_RELEASE_NOTES.md) before evaluating in an isolated, disposable VM.
+> `v0.1.0-rc.3` is a source candidate prepared in-tree. It has **no Git tag, no published package, and no qualification evidence yet**: the embedded object `69442fb3…` (1,803,232 bytes) has not been through the five-kernel compatibility matrix or a 24 h soak, so no compatibility, soak, or enforcement claim applies to it. The published `v0.1.0-rc.2` artifact (`f170751f…`, object `1343ce72…`) completed the 7-distro kernel compatibility harness (**119 checks: 115 PASS, 0 FAIL, 4 SKIP**), but its 24 h soak **FAILED** the pre-registered `soak.cpu` bound (mean 18.45 %, p95 20.18 %, against 15 %); that failure is retained in the record, not waived. **WARDEN is not a production-ready EDR/XDR replacement.** Review the [known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) and [release notes](docs/release/WARDEN_ALPHA_RELEASE_NOTES.md) before evaluating in an isolated, disposable VM.
 
 <p align="center">
   <img src="docs/assets/warden-architecture.jpg" alt="WARDEN architecture diagram showing Linux CO-RE eBPF kernel sensors feeding the Rust agent, host and container-related telemetry, and optional Cloud, SIEM, and metrics integration paths." width="100%" />
@@ -35,7 +35,7 @@
 - **[Example finding](#example-finding)** — real JSON schema emitted by the Rust detection engine.
 - **[Quick start](#quick-start)** — verify prebuilt packages or build from source for read-only preflight checks.
 - **[What WARDEN focuses on](#what-warden-focuses-on)** — detection domains and full 51-program kernel sensor inventory.
-- **[Kernel compatibility evidence](#kernel-compatibility-evidence)** — `v0.1.0-rc.2` 7-distribution harness matrix (`5.14` to `7.0`).
+- **[Kernel compatibility evidence](#kernel-compatibility-evidence)** — `v0.1.0-rc.2` 7-distribution harness matrix (`5.14` to `7.0`); `NOT_RUN` for `v0.1.0-rc.3`.
 - **[Architecture & ecosystem](#architecture--ecosystem)** — standalone GPL-2.0 Agent vs. optional `WardenCloud` boundary.
 - **[Security & contributing](#get-involved)** — reporting vulnerabilities, evaluation, and contributing.
 
@@ -127,21 +127,21 @@ For live evaluation, use an isolated, disposable VM with recovery access and rea
 This is an overview, not a promise of complete coverage. Individual sensors have different validation levels and limitations; see the [capability reference](README_TECHNICAL_REFERENCE.md#capability-status) and [security coverage docs](docs/security/).
 
 <details>
-<summary><strong>Advanced: kernel sensor inventory (51 logical programs + 3 ABI variants)</strong></summary>
+<summary><strong>Advanced: kernel sensor inventory (51 logical programs + 3 ABI variants + 9 fentry fast-paths)</strong></summary>
 
-The embedded ELF object contains **54 program entries**: the 51 logical programs below plus three cross-kernel ABI compatibility variants (`warden_guard_inode_setattr_legacy`, `warden_vol_udp_in_legacy`, and `warden_vol_udp6_in_legacy`). These variants preserve compatibility across kernel ABI differences; they are not three additional logical sensors. See the [technical reference](README_TECHNICAL_REFERENCE.md#what-it-detects-today) for per-program behavior and limitations.
+The embedded ELF object contains **63 program entries**: the 51 logical programs below, three cross-kernel ABI compatibility variants (`warden_guard_inode_setattr_legacy`, `warden_vol_udp_in_legacy`, and `warden_vol_udp6_in_legacy`), and nine `fentry` fast-path trampolines (`commit_creds`, `security_file_mprotect`, `security_inode_create`, `security_inode_rename`, `security_inode_unlink`, `security_ptrace_access_check`, `security_socket_connect`, `security_task_kill`, `wake_up_new_task`). The ABI variants preserve compatibility across kernel differences and the `fentry` entries are alternate attach paths for existing hook bodies; neither group is an additional logical sensor. See the [technical reference](README_TECHNICAL_REFERENCE.md#what-it-detects-today) for per-program behavior and limitations.
 
 | eBPF program | Output / finding |
 |---|---|
 | `tp/sched/sched_process_exec` | `endpoint:process_creation` |
-| `kprobe/wake_up_new_task` | Real-time parent-to-child process lifecycle edge (TGID-leader filtered, excludes `CLONE_THREAD` worker threads) |
+| `fentry/wake_up_new_task` (fallback `kprobe/wake_up_new_task`) | Real-time parent-to-child process lifecycle edge (TGID-leader filtered, excludes `CLONE_THREAD` worker threads) |
 | `tp/sched/sched_process_exit` | Thread-group-leader exit marker (internal lifecycle state) |
 | `tp/io_uring/io_uring_create` | `endpoint:bpf_load` (unexpected io_uring ring creation, `T1014`/`T1106`; common runtimes cleared only by verified executable, not `comm`) |
-| `kprobe/security_file_mprotect` | `endpoint:process_creation` (anonymous `PROT_EXEC` / `W^X` guard, `T1055`/`T1620`) |
+| `fentry/security_file_mprotect` (fallback `kprobe/security_file_mprotect`) | `endpoint:process_creation` (anonymous `PROT_EXEC` / `W^X` guard, `T1055`/`T1620`) |
 | `kprobe/security_mmap_file` | `endpoint:process_creation` (anonymous `mmap(PROT_WRITE\|PROT_EXEC)` staging guard, `T1055`/`T1620`) |
-| `kprobe/security_task_kill` | `endpoint:self_tamper` |
-| `kprobe/security_ptrace_access_check` | `endpoint:self_tamper` |
-| `kprobe/security_socket_connect` | `endpoint:network_connect` |
+| `fentry/security_task_kill` (fallback `kprobe/security_task_kill`) | `endpoint:self_tamper` |
+| `fentry/security_ptrace_access_check` (fallback `kprobe/security_ptrace_access_check`) | `endpoint:self_tamper` |
+| `fentry/security_socket_connect` (fallback `kprobe/security_socket_connect`) | `endpoint:network_connect` |
 | `kprobe/security_socket_listen` | `endpoint:listen` |
 | `kprobe/__inet_stream_connect` | Feeds the connect-outcome pair; emits no record by itself |
 | `kretprobe/__inet_stream_connect` | Egress-verdict journal record; no `endpoint:*` finding |
@@ -160,7 +160,7 @@ The embedded ELF object contains **54 program entries**: the 51 logical programs
 | `cgroup_skb/egress` | Optional packet cutoff on established connections (`LPM_TRIE` CIDR + exact policy; double-gated by `arm = true` and `pkt_arm = true`) + outbound DNS/TLS/QUIC wire-header tap |
 | `cgroup_skb/ingress` | Optional inbound DNS response capture (`wire_meta_ring`) with `socket_cookie` process correlation and TTL-scoped DNS-pinned egress |
 | `xdp` | Optional line-rate XDP ingress shield (`warden_xdp_shield`, **disabled by default** via `[xdp] enabled = false` / `CFG_XDP_MODE = 0`): anti-lockout LPM allowlist, monotonic-TTL IPv4/IPv6 CIDR shun, LRU per-IP flood rate limiter, and dual-generation stateless IPv4 TCP SYNPROXY (`XDP_TX`) |
-| `kprobe/commit_creds` | `endpoint:privilege_change` |
+| `fentry/commit_creds` (fallback `kprobe/commit_creds`) | `endpoint:privilege_change` |
 | `kprobe/security_task_fix_setuid` | `endpoint:privilege_change` (`set*id` LSM check entry — `WARDEN_CRED_ATTEMPT`) |
 | `kretprobe/security_task_fix_setuid` | `endpoint:privilege_change` (`set*id` LSM check verdict — `WARDEN_CRED_ATTEMPT`) |
 | `kprobe/security_task_fix_setgid` | `endpoint:privilege_change` (`setgid` LSM check entry — `WARDEN_CRED_ATTEMPT`) |
@@ -171,11 +171,11 @@ The embedded ELF object contains **54 program entries**: the 51 logical programs
 | `kprobe/security_bpf` | `endpoint:bpf_load` |
 | `kprobe/security_sb_mount` | `endpoint:mount` |
 | `kprobe/security_move_mount` | `endpoint:mount` (Linux 5.2+ `open_tree`/`move_mount` new mount API) |
-| `kprobe/security_inode_create` | `endpoint:new_service` |
+| `fentry/security_inode_create` (fallback `kprobe/security_inode_create`) | `endpoint:new_service` |
 | `kprobe/security_inode_link` | `endpoint:new_service` |
 | `kprobe/security_inode_symlink` | `endpoint:new_service` |
-| `kprobe/security_inode_rename` | `endpoint:file_tamper` |
-| `kprobe/security_inode_unlink` | `endpoint:file_tamper` |
+| `fentry/security_inode_rename` (fallback `kprobe/security_inode_rename`) | `endpoint:file_tamper` |
+| `fentry/security_inode_unlink` (fallback `kprobe/security_inode_unlink`) | `endpoint:file_tamper` |
 | `lsm/file_open` | `endpoint:access_denied` |
 | `lsm/file_permission` | `endpoint:access_denied` |
 | `lsm/mmap_file` | `endpoint:access_denied` (guarded file-backed mappings) |
@@ -205,7 +205,7 @@ One identical `v0.1.0-rc.2` portable binary (`SHA-256: f170751f...`, embedded eB
 | Debian 13 | `6.12.118+deb13-amd64` | 17 | 0 | 0 | Full harness |
 | Ubuntu 26.04.1 | `7.0.0-15-generic` | 17 | 0 | 0 | Privileged host run (`glibc 2.43`, `bpf` active) |
 
-A `SKIP` is never counted as a `PASS`. This matrix is release-candidate compatibility evidence only—it is not a soak test, a full armed-enforcement matrix, or production qualification.
+A `SKIP` is never counted as a `PASS`. Every row above belongs to the published rc.2 artifact `f170751f…`; **no row has executed against the rc.3 object `69442fb3…`**, so this matrix does not qualify it. This matrix is release-candidate compatibility evidence only—it is not a soak test, a full armed-enforcement matrix, or production qualification.
 
 ## Architecture & ecosystem
 
@@ -224,7 +224,7 @@ Contributions are welcome across Rust/eBPF engineering, kernel compatibility tes
 
 ## Project status & security
 
-- **Release stage:** Experimental Release Candidate 2 (`v0.1.0-rc.2`), published only as a GitHub pre-release with unsigned packages; canonical artifact hashes live in [`docs/release/RELEASE_LEDGER.md`](docs/release/RELEASE_LEDGER.md).
+- **Release stage:** Experimental Release Candidate 3 (`v0.1.0-rc.3`) source candidate—not tagged, not published, and unqualified. The last published pre-release is `v0.1.0-rc.2` (unsigned packages; canonical artifact hashes in [`docs/release/RELEASE_LEDGER.md`](docs/release/RELEASE_LEDGER.md)).
 - **Production qualification:** Not achieved (soak testing and full armed-enforcement qualification remain open).
 - **Security & limitations:** Report vulnerabilities via [**SECURITY.md**](SECURITY.md) (GitHub Private Vulnerability Reporting is enabled) and review [**Known Limitations**](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) before live testing.
 - **License:** `GPL-2.0-only` ([`LICENSE`](LICENSE)).

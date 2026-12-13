@@ -396,6 +396,20 @@ impl RansomwareBehaviorEngine {
         }
     }
 
+    /// Reclaim per-PID ransomware window state when a process exits so dead
+    /// short-lived PIDs neither consume RAM nor evict live actors.
+    pub fn on_exit(&mut self, pid: u32, starttime: Option<u64>) {
+        match starttime {
+            Some(st) => {
+                self.actors.remove(&(pid, st));
+                self.actors.remove(&(pid, 0));
+            }
+            None => {
+                self.actors.retain(|(p, _), _| *p != pid);
+            }
+        }
+    }
+
     pub fn is_benign_high_io_exe(exe: Option<&str>) -> bool {
         let Some(p) = exe else {
             return false;

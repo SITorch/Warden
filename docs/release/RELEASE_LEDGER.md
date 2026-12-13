@@ -23,6 +23,7 @@ under a version that already names different bytes.
 | `0.1.0-beta.2` | 2026-12-07 | `1e19c81b717cff505abdf4766f2096f3153482879603dcc3002ececd5f14e144` | `253dc6f1e2e0bc7e96454a0ca299352737d3566e2a6117a68a666aff2b06f8a5` | five kernels | qualification-only; NOT FOR PUBLICATION under beta.2 |
 | `0.1.0-rc.1` | 2026-12-09 | `d2dde3fd418b4f4fe220f2904215034b8151ce496f9056575c4893caa1c83865` | `253dc6f1e2e0bc7e96454a0ca299352737d3566e2a6117a68a666aff2b06f8a5` | five kernels (78 PASS / 0 FAIL / 2 SKIP) | release-candidate build; published as pre-release under `v0.1.0-rc.1` |
 | `0.1.0-rc.2` | 2026-12-12 | `f170751f6c6b1f6312c6b17b9a6128228b2daefd977963b7641d93cc0e85f79e` | `1343ce72e4daee3cb9f9591ef324a23a44fa938309ec5bb47e1939a7fc57623e` | 7 of 7 rows run (115 PASS / 0 FAIL / 4 SKIP); Rocky 10.3 added post-publication on a rented AVX2 host | portable build (`v9.1` security hardening), 8,304,912 B on Ubuntu 22.04.5, max `GLIBC_2.34`; published as pre-release under `v0.1.0-rc.2`; production NOT QUALIFIED |
+| `0.1.0-rc.3` | 2026-12-13 | `9f3fe4a1075349c50448c4154555424cb872925b02e3c76e1224ce4a3b63c1d1` | `69442fb36c4b60654d4558a6bca3f3f37875bc2fe94cb1ca300068468145e489` | `NOT_RUN` (five-kernel matrix and 24 h soak) | local source-candidate build; NOT FOR PUBLICATION and NOT QUALIFIED until both are run |
 
 ## Rules
 
@@ -51,3 +52,8 @@ under a version that already names different bytes.
    mean bound (18.45 % > 15 %). It did not change the artifact or object bytes
    and it does not qualify the release; production remains `NOT QUALIFIED`.
    See `PRQ_07_TEST_AND_PERFORMANCE_REPORT.md` §3.1.
+9. `0.1.0-rc.3` is an unpublished source candidate. Its local build
+   `9f3fe4a1…` and object `69442fb3…` are recorded so the version cannot later
+   name different bytes, but it must not be tagged or published until the
+   five-kernel matrix and a fresh 24 h soak complete on that object. The rc.2
+   matrix and soak results do not transfer.

@@ -152,6 +152,16 @@ const SHIPPED: &[&str] = &[
     "kprobe/wake_up_new_task",
     "kprobe/security_inode_link",
     "kprobe/security_inode_symlink",
+    // ── nine fentry fast-path trampolines (Linux 5.10+ BTF, fallback to kprobe) ──
+    "fentry/commit_creds",
+    "fentry/security_file_mprotect",
+    "fentry/security_inode_create",
+    "fentry/security_inode_rename",
+    "fentry/security_inode_unlink",
+    "fentry/security_ptrace_access_check",
+    "fentry/security_socket_connect",
+    "fentry/security_task_kill",
+    "fentry/wake_up_new_task",
     // ── six fexit volume counters (N-05, off by default) ───────────────────
     "fexit/tcp_cleanup_rbuf",
     "fexit/tcp_sendmsg",

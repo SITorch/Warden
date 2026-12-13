@@ -93,6 +93,26 @@ impl ExfiltrationEvidenceCorrelator {
         Self::default()
     }
 
+    /// Reclaim per-PID exfiltration state on process exit.
+    pub fn on_exit(&mut self, pid: u32, starttime: Option<u64>) {
+        let before = self.actors.len();
+        match starttime {
+            Some(st) => {
+                self.actors.remove(&(pid, st));
+                self.actors.remove(&(pid, 0));
+                if self.actors.len() != before {
+                    self.order.retain(|k| *k != (pid, st) && *k != (pid, 0));
+                }
+            }
+            None => {
+                self.actors.retain(|(p, _), _| *p != pid);
+                if self.actors.len() != before {
+                    self.order.retain(|(p, _)| *p != pid);
+                }
+            }
+        }
+    }
+
     fn touch_actor(&mut self, pid: u32, starttime: u64, ts_ns: u64) -> &mut ExfilActorState {
         let key = (pid, starttime);
         if !self.actors.contains_key(&key) {
@@ -495,6 +515,29 @@ const MAX_TRACKED_MALWARE_PROCS: usize = 1024;
 impl UnknownMalwareTracker {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Reclaim per-PID behavioral malware state on process exit.
+    pub fn on_exit(&mut self, pid: u32, starttime: Option<u64>) {
+        let before = self.states.len();
+        match starttime {
+            Some(st) => {
+                self.states.remove(&(pid, st));
+                self.states.remove(&(pid, 0));
+                if self.states.len() != before {
+                    self.order.retain(|k| *k != (pid, st) && *k != (pid, 0));
+                    self.alerted.remove(&(pid, st));
+                    self.alerted.remove(&(pid, 0));
+                }
+            }
+            None => {
+                self.states.retain(|(p, _), _| *p != pid);
+                if self.states.len() != before {
+                    self.order.retain(|(p, _)| *p != pid);
+                    self.alerted.retain(|(p, _)| *p != pid);
+                }
+            }
+        }
     }
 
     pub fn update_and_score(
