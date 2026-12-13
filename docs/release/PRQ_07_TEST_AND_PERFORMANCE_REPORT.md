@@ -98,10 +98,13 @@ one synthetic local sink that accepted every request and validated no finding.
 
 There is no benchmark threshold in this mission and none is invented. The raw
 analyzer output, the corrected calculation and the recapture are retained in
-the soak evidence bundle. Any future soak must fix the post-restart CPU
-baseline, reject impossible CPU values, fail closed on an empty dmesg file, and
-define its own workload, duration and acceptance criteria before it can produce
-a `PASS`.
+the soak evidence bundle. The post-restart CPU baseline, the impossible-value
+filter and the empty-dmesg handling were fixed in merge `e3e22db`
+(`run-soak.sh` `b5115b95…`, `analyze.py` `2cc11d32…`) with black-box
+regression tests in CI; re-running the corrected analyzer on the preserved
+samples reproduces the same `soak.cpu` `FAIL` at 18.45 %. Any future soak still
+defines its own workload, duration and acceptance criteria, and needs a new run
+under the corrected tools, before it can produce a `PASS`.
 
 ## 4. Ring-loss and telemetry caveats affecting performance claims
 

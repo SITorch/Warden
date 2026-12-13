@@ -142,5 +142,27 @@ changed:
 Final classification: 14 criteria `PASS`, `soak.cpu` `FAIL`, overall **FAIL**.
 Production remains **NOT QUALIFIED**; this is one kernel, one virtual host and
 one synthetic local sink that validated no finding. The artifact and object
-hashes are unchanged. Fix the PID-change CPU baseline, reject impossible CPU
-values, and fail closed on an empty dmesg file before the next soak.
+hashes are unchanged.
+
+### 8.1 Analyzer and harness correction
+
+The two defects above were fixed before any result was published in the tree
+(merge `e3e22db`):
+
+- `run-soak.sh` (`b5115b95…`) tracks the sampled PID and only computes a CPU
+  delta while it is unchanged; the first sample after a restart is blank. It
+  also captures the kernel log through a pipe and falls back to
+  `journalctl -k`, leaving the file empty if both fail.
+- `analyze.py` (`2cc11d32…`) drops non-finite, negative and above-thread-count
+  CPU values and reports the ignored count, and classifies an empty dmesg
+  capture as `UNKNOWN` instead of `PASS`.
+- `scripts/tests/test_soak_analyzer.py` covers both defects as black-box
+  regression tests and runs in CI.
+
+Re-running the corrected analyzer on the preserved raw samples reproduces the
+verdict unchanged: `soak.cpu` `FAIL`, mean **18.45 %**, p95 20.18 %, one
+ignored impossible sample at `2026-12-13T00:38:51Z`. With the original empty
+`dmesg.log` the corrected analyzer reports `soak.kernel` `UNKNOWN`; with the
+intact ring-buffer recapture it reports `PASS` over two captured lines.
+No threshold, workload or schedule was changed, and the next soak still needs
+a new run under these fixed tools.
