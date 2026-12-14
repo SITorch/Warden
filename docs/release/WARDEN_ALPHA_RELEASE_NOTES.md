@@ -3,10 +3,12 @@
 > **Legacy path notice:** this filename is retained to preserve historical PRQ and inbound links. The Release Candidate 2, Release Candidate 1, and Beta 2 notes are retained below as historical appendices.
 >
 > **Current candidate is not published.** `v0.1.0-rc.3` exists only as an
-> in-tree source candidate: there is no tag, no package, and no binary asset.
-> Its eBPF object `69442fb3…` (1,803,232 bytes) has no five-kernel matrix and no
-> 24 h soak, so it is explicitly unqualified. The last published pre-release is
-> `v0.1.0-rc.2`.
+> unpublished portable build: there is no tag, no published package, and no
+> published binary asset. Its eBPF object `59e6447e…` (1,741,312 bytes)
+> completed five guest-kernel harness rows (**93 PASS / 0 FAIL / 2 SKIP**); the
+> bare-host row is `BLOCKED`, and only a 6 h short soak ran, so the 24 h soak
+> criterion is `NOT_RUN` and the candidate is explicitly unqualified. The last
+> published pre-release is `v0.1.0-rc.2`.
 
 These notes describe the `v0.1.0-rc.3` source candidate: an **experimental,
 observe-first** Linux host sensor with optional, off-by-default enforcement. It
@@ -20,11 +22,11 @@ reclamation work listed in `CHANGELOG.md`.
 |---|---|
 | Version | `0.1.0-rc.3` (source candidate; not tagged, not published) |
 | Dependency basis | `Cargo.toml` and `Cargo.lock` at `0.1.0-rc.3` |
-| eBPF object | 1,803,232 bytes, SHA-256 `69442fb36c4b60654d4558a6bca3f3f37875bc2fe94cb1ca300068468145e489`, FNV-1a `1dbeac2d8939fcdc`; 63 entries |
+| eBPF object | 1,741,312 bytes, SHA-256 `59e6447ed5752e58aad10681ba54289837879b6012542bb9cb42ad4ce2aa19e3`, FNV-1a `e70e70569ffaaa01`; 63 entries |
 | Provenance stamp | `bpf/.built-from` source digest `1125e08e…` paired with the object above |
-| Privileged harness | `NOT_RUN` on this object |
-| Five-kernel harness | `NOT_RUN` on this object |
-| 24 h soak | `NOT_RUN` on this object |
+| Privileged harness probes | `PASS` in the five guest rows (LSM denial, pre-opened fd, XDP/cgroup attach, takedown); the full eight-hook armed matrix is `NOT_RUN` |
+| Five-kernel harness | `PASS` (harness) on five guest rows: 93 PASS / 0 FAIL / 2 SKIP; bare-host row `BLOCKED` |
+| 24 h soak | `NOT_RUN`; a 6 h short soak (a deviation) passed 15 of 16 criteria but `FAILED soak.ring_drops` (329 startup events lost) and cannot satisfy the 24 h criterion |
 | Tag / GitHub Release | None for `v0.1.0-rc.3`; `v0.1.0-rc.2` remains the last published pre-release |
 | Production qualification | Not achieved (`NOT QUALIFIED`) |
 
@@ -123,11 +125,17 @@ verify them with `sha256sum -c SHA256SUMS` before use.
 - GitHub Release / version tag: none for `v0.1.0-rc.3`; `v0.1.0-rc.2` remains
   the last published GitHub **pre-release** (2026-12-12).
 - Production: `NOT QUALIFIED`.
-- Five-kernel compatibility matrix: `NOT_RUN` on object `69442fb3…`.
-- 24 h soak: `NOT_RUN` on object `69442fb3…`. The last completed soak belongs
-  to the rc.2 object and **FAILED** the pre-registered `soak.cpu` bound
+- Five-kernel compatibility matrix: `PASS` (harness) on five guest rows for
+  object `59e6447e…` — 93 PASS / 0 FAIL / 2 SKIP. The bare-host Ubuntu 26.04
+  row is `BLOCKED` (no root path) and is not a pass.
+- 24 h soak: `NOT_RUN` on object `59e6447e…`. A 6 h short soak is reported
+  separately as a deviation and cannot satisfy the 24 h criterion. It passed
+  15 of 16 criteria, including `soak.cpu` at mean 14.28 % / p95 19.28 %, but
+  **failed `soak.ring_drops`**: 329 events were lost during the first start's
+  attach window with the shipped 256 KiB ring. The last completed 24 h soak
+  belongs to the rc.2 object and **FAILED** the pre-registered `soak.cpu` bound
   (mean 18.45 %, p95 20.18 %, bound 15 %); that failure is retained.
-- Armed-enforcement qualification: `NOT_RUN` on object `69442fb3…`. Narrow
+- Armed-enforcement qualification: `NOT_RUN` on object `59e6447e…`. Narrow
   armed VM proofs in the historical FINAL-02 record belong to a prior object and
   do not qualify this one.
 - Real SENTINEL/cloud delivery is not qualified. The cloud uplink in this

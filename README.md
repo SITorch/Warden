@@ -15,12 +15,12 @@
 
 **Linux Host Security, Built for Deeper Visibility.**
 
-**WARDEN** is an open-source, observe-first Linux host security agent written in **Rust** and **CO-RE eBPF**. Its embedded ELF object (`1,803,232` bytes) contains **63 program entries**—51 programs (the logical sensors and hooks), 3 cross-kernel ABI compatibility variants, and 9 `fentry` fast-path trampolines that run the same hook bodies as their kprobe counterparts on kernels with BTF trampoline support and fall back to kprobes—covering process lineage, privilege transitions, persistence, file integrity, kernel/eBPF tampering, container mount boundaries, and network telemetry. Sensor attachment depends on host kernel support and runtime configuration; all optional **BPF-LSM**, **egress**, and **XDP** enforcement hooks are **disabled by default**.
+**WARDEN** is an open-source, observe-first Linux host security agent written in **Rust** and **CO-RE eBPF**. Its embedded ELF object (`1,741,312` bytes) contains **63 program entries**—51 programs (the logical sensors and hooks), 3 cross-kernel ABI compatibility variants, and 9 `fentry` fast-path trampolines that run the same hook bodies as their kprobe counterparts on kernels with BTF trampoline support and fall back to kprobes—covering process lineage, privilege transitions, persistence, file integrity, kernel/eBPF tampering, container mount boundaries, and network telemetry. Sensor attachment depends on host kernel support and runtime configuration; all optional **BPF-LSM**, **egress**, and **XDP** enforcement hooks are **disabled by default**.
 
 > [!IMPORTANT]
 > **EXPERIMENTAL RELEASE CANDIDATE 3 (`v0.1.0-rc.3`) — NOT PUBLISHED, NOT PRODUCTION QUALIFIED**
 >
-> `v0.1.0-rc.3` is a source candidate prepared in-tree. It has **no Git tag, no published package, and no qualification evidence yet**: the embedded object `69442fb3…` (1,803,232 bytes) has not been through the five-kernel compatibility matrix or a 24 h soak, so no compatibility, soak, or enforcement claim applies to it. The published `v0.1.0-rc.2` artifact (`f170751f…`, object `1343ce72…`) completed the 7-distro kernel compatibility harness (**119 checks: 115 PASS, 0 FAIL, 4 SKIP**), but its 24 h soak **FAILED** the pre-registered `soak.cpu` bound (mean 18.45 %, p95 20.18 %, against 15 %); that failure is retained in the record, not waived. **WARDEN is not a production-ready EDR/XDR replacement.** Review the [known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) and [release notes](docs/release/WARDEN_ALPHA_RELEASE_NOTES.md) before evaluating in an isolated, disposable VM.
+> `v0.1.0-rc.3` is an **unpublished** portable candidate. Its embedded object `59e6447e…` (1,741,312 bytes) completed **five guest-kernel rows** of the compatibility harness (**95 checks: 93 PASS, 0 FAIL, 2 SKIP**). The bare-host Ubuntu 26.04 row is `BLOCKED` (no root path). Only a **6 h short soak** ran: it passed 15 of 16 criteria but **FAILED `soak.ring_drops`** (329 events lost in the startup window with the 256 KiB ring), and the 24 h soak is `NOT_RUN`, so no 24 h soak, release, or production claim applies. The published `v0.1.0-rc.2` artifact (`f170751f…`, object `1343ce72…`) completed seven kernel rows (**119 checks: 115 PASS, 0 FAIL, 4 SKIP**), but its 24 h soak **FAILED** the pre-registered `soak.cpu` bound (mean 18.45 %, p95 20.18 %, against 15 %); that failure is retained in the record, not waived. **WARDEN is not a production-ready EDR/XDR replacement.** Review the [known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) and [release notes](docs/release/WARDEN_ALPHA_RELEASE_NOTES.md) before evaluating in an isolated, disposable VM.
 
 <p align="center">
   <img src="docs/assets/warden-architecture.jpg" alt="WARDEN architecture diagram showing Linux CO-RE eBPF kernel sensors feeding the Rust agent, host and container-related telemetry, and optional Cloud, SIEM, and metrics integration paths." width="100%" />
@@ -35,7 +35,7 @@
 - **[Example finding](#example-finding)** — real JSON schema emitted by the Rust detection engine.
 - **[Quick start](#quick-start)** — verify prebuilt packages or build from source for read-only preflight checks.
 - **[What WARDEN focuses on](#what-warden-focuses-on)** — detection domains and full 51-program kernel sensor inventory.
-- **[Kernel compatibility evidence](#kernel-compatibility-evidence)** — `v0.1.0-rc.2` 7-distribution harness matrix (`5.14` to `7.0`); `NOT_RUN` for `v0.1.0-rc.3`.
+- **[Kernel compatibility evidence](#kernel-compatibility-evidence)** — `v0.1.0-rc.3` five-guest-kernel harness matrix (`5.14` to `6.12`), with the bare-host row `BLOCKED` and the 24 h soak `NOT_RUN`.
 - **[Architecture & ecosystem](#architecture--ecosystem)** — standalone GPL-2.0 Agent vs. optional `WardenCloud` boundary.
 - **[Security & contributing](#get-involved)** — reporting vulnerabilities, evaluation, and contributing.
 
@@ -193,19 +193,17 @@ Not every sensor emits an `endpoint:*` finding: some feed paired sensors, and ot
 
 ## Kernel compatibility evidence
 
-One identical `v0.1.0-rc.2` portable binary (`SHA-256: f170751f...`, embedded eBPF object `1343ce72...`) completed the 7-row qualification harness with **119 checks: 115 PASS, 0 FAIL, 4 SKIP** (full logs and honesty notes in [`PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md`](docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md)):
+One identical `v0.1.0-rc.3` portable binary (`SHA-256: 579f4436...`, embedded eBPF object `59e6447e...`) completed five guest-kernel rows of the qualification harness with **95 checks: 93 PASS, 0 FAIL, 2 SKIP** (full logs and honesty notes in [`PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md`](docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md)):
 
 | Distribution | Kernel | PASS | FAIL | SKIP | Notes |
 |---|---|---:|---:|---:|---|
-| Rocky Linux 9.9 | `5.14.0-741.29.1.el9_9` | 15 | 0 | 2 | `io_uring` SKIP (`io_uring_disabled=2`) |
-| Ubuntu 22.04.5 | `5.15.0-208-generic` | 17 | 0 | 0 | Full harness (build host) |
-| Debian 12 | `6.1.0-57-amd64` | 17 | 0 | 0 | Full harness (incl. `io_uring`, LSM, XDP DRV) |
-| Ubuntu 24.04.5 | `6.8.0-155-generic` | 17 | 0 | 0 | Full harness after enabling `bpf` in guest LSM list |
-| Rocky Linux 10.3 | `6.12.0-264.16.1.el10_3` | 15 | 0 | 2 | `io_uring` SKIP (`io_uring_disabled=2`); SELinux Enforcing |
-| Debian 13 | `6.12.118+deb13-amd64` | 17 | 0 | 0 | Full harness |
-| Ubuntu 26.04.1 | `7.0.0-15-generic` | 17 | 0 | 0 | Privileged host run (`glibc 2.43`, `bpf` active) |
+| Debian 12 | `6.1.0-58-amd64` | 19 | 0 | 0 | Full harness (incl. `io_uring`, LSM, XDP DRV) |
+| Debian 13 | `6.12.121+deb13-amd64` | 19 | 0 | 0 | Full harness |
+| Rocky Linux 9.9 | `5.14.0-741.34.1.el9_9` | 17 | 0 | 2 | `io_uring` SKIP (`io_uring_disabled=2`) |
+| Ubuntu 22.04.5 | `5.15.0-208-generic` | 19 | 0 | 0 | Full harness after enabling `bpf` in the guest LSM list |
+| Ubuntu 24.04.5 | `6.8.0-155-generic` | 19 | 0 | 0 | Full harness after enabling `bpf` in the guest LSM list |
 
-A `SKIP` is never counted as a `PASS`. Every row above belongs to the published rc.2 artifact `f170751f…`; **no row has executed against the rc.3 object `69442fb3…`**, so this matrix does not qualify it. This matrix is release-candidate compatibility evidence only—it is not a soak test, a full armed-enforcement matrix, or production qualification.
+A `SKIP` is never counted as a `PASS`. Each row runs 17 kernel checks plus two artifact-identity checks. The bare-host Ubuntu 26.04 row is `BLOCKED` (the host has no passwordless root path); a privileged-container run on the same host kernel is supplementary only (**18 PASS / 1 FAIL**, `respond.takedown` blocked by the container PID namespace) and is not counted. The rc.3 guest matrix is compatibility evidence only—it is not a 24 h soak, a full armed-enforcement matrix, or production qualification. The historical rc.2 table remains in `PRQ_05` §2.
 
 ## Architecture & ecosystem
 

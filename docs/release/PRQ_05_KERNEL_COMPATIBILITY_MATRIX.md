@@ -1,41 +1,79 @@
 # WARDEN-PRQ-01 — Phase 5 Kernel / Distribution Compatibility Matrix
 
-status=`NOT_QUALIFIED — RC.3 source candidate; five-kernel matrix and 24 h soak are both NOT_RUN on the current object`
+status=`NOT_QUALIFIED — RC.3 candidate; five guest-kernel rows executed, host row BLOCKED, 24 h soak NOT_RUN`
 
-The current candidate is `warden 0.1.0-rc.3`, an **unpublished** source
-candidate. Its embedded eBPF object is 1,803,232 bytes, SHA-256
-`69442fb36c4b60654d4558a6bca3f3f37875bc2fe94cb1ca300068468145e489`,
-FNV-1a `1dbeac2d8939fcdc` (63 entries). No kernel row, soak, or privileged
-enforcement run exists for this object, so it is explicitly **not qualified**.
-§1 records that state; §2 and §3 preserve the rc.2 and rc.1 matrices as
-historical evidence for *their* objects only.
+The current candidate is `warden 0.1.0-rc.3`, an **unpublished** portable
+build. Its embedded eBPF object is 1,741,312 bytes, object SHA-256
+`59e6447ed5752e58aad10681ba54289837879b6012542bb9cb42ad4ce2aa19e3`,
+FNV-1a `e70e70569ffaaa01` (63 entries). The five guest rows in §1 executed
+against this artifact. The bare-host row is `BLOCKED` (no root) and the 24 h
+soak is `NOT_RUN`, so the candidate is explicitly **not qualified**. §2 and §3
+preserve the rc.2 and rc.1 matrices as historical evidence for *their* objects
+only.
 
 ```
-candidate-build  9f3fe4a1075349c50448c4154555424cb872925b02e3c76e1224ce4a3b63c1d1
-version          warden 0.1.0-rc.3
+artifact  579f44366ddf1d7a6b0fd5cbe7d23f605a37fd33b681794a5f48297351edf688
+version   warden 0.1.0-rc.3
 ```
 
-`9f3fe4a1…` is a local 8,495,296-byte release build of this working tree
-(`--version` = `warden 0.1.0-rc.3 — eBPF object 1803232 bytes (fnv-1a
-1dbeac2d8939fcdc)`). It is not a published artifact, and the SBOM/manifest
-record it only as the build of this source candidate.
+`579f4436…` is an 8,428,600-byte portable build made in an Ubuntu 22.04
+container (glibc 2.35); the same bytes were used on every guest row
+(`--version` = `warden 0.1.0-rc.3 — eBPF object 1741312 bytes (fnv-1a
+e70e70569ffaaa01)`). It requires no symbol newer than `GLIBC_2.34` /
+`OPENSSL_3.0.0`. It is not a published artifact, and the SBOM/manifest record
+it as the build of this source candidate.
 
-## 1. Release Candidate 3 source candidate (not qualified)
+### Object rebuild before the matrix
 
-Current object `69442fb36c4b60654d4558a6bca3f3f37875bc2fe94cb1ca300068468145e489`
-(1,803,232 bytes, FNV-1a `1dbeac2d8939fcdc`).
+The object committed with the rc.3 source candidate was
+`69442fb36c4b60654d4558a6bca3f3f37875bc2fe94cb1ca300068468145e489`
+(1,803,232 bytes, built with Debian clang 14). On Debian 12 / kernel
+`6.1.0-58-amd64` it failed `privileged.xdp_cgroup` at load with
+`BPF program is too large. Processed 1000001 insn` (limit 1,000,000). The same
+`bpf/warden.bpf.c` and `bpf/warden.h` sources were recompiled with Ubuntu
+clang 21.1.8, producing
+`59e6447ed5752e58aad10681ba54289837879b6012542bb9cb42ad4ce2aa19e3`
+(1,741,312 bytes, FNV-1a `e70e70569ffaaa01`). The rebuilt object passed the
+same Debian 12 XDP/cgroup check in 1.49 s. Only the compiler changed; no source
+line was revised to fit the verifier. `bpf/.built-from` records the source
+digest `1125e08e…` for the shipped object.
+
+## 1. Release Candidate 3 candidate (matrix run, not qualified)
+
+Artifact `579f4436…`; current object
+`59e6447ed5752e58aad10681ba54289837879b6012542bb9cb42ad4ce2aa19e3`
+(1,741,312 bytes, FNV-1a `e70e70569ffaaa01`).
+
+| Kernel / distribution | PASS | FAIL | SKIP | Notes |
+|---|---|---|---|---|
+| Debian 12, `6.1.0-58-amd64` | 19 | 0 | 0 | full harness, incl. `io_uring`, LSM guard, XDP DRV + cgroup_skb |
+| Debian 13, `6.12.121+deb13-amd64` | 19 | 0 | 0 | full harness |
+| Rocky Linux 9.9, `5.14.0-741.34.1.el9_9.x86_64` | 17 | 0 | 2 | `env.io_uring` + `sensor.io_uring` **SKIP**: kernel sets `io_uring_disabled=2`; a SKIP is never reported as PASS |
+| Ubuntu 22.04.5, `5.15.0-208-generic` | 19 | 0 | 0 | full harness after adding `bpf` to the boot `lsm=` list (guest configuration, not a Warden code change) |
+| Ubuntu 24.04.5, `6.8.0-155-generic` | 19 | 0 | 0 | full harness after adding `bpf` to the boot `lsm=` list (guest configuration, not a Warden code change) |
+
+Totals for the five executed guest rows: **95 checks, 93 PASS, 0 FAIL, 2 SKIP**.
+Each row runs the 17 rc.2 kernel checks plus two artifact-identity checks
+(`artifact.version`, `artifact.embedded_object`); the identity checks are not
+kernel evidence. Every row is recorded under `warden-rc3-evidence/<row>/` with
+`RESULT.txt`, the per-run logs and `artifact-sha256.txt`.
+
+| Additional row | Status | Boundary |
+|---|---|---|
+| Ubuntu 26.04.1, `7.0.0-15-generic` (bare host) | `BLOCKED` | The host has no passwordless root path (`sudo -n` fails); the harness was not run on the host. A URL is never substituted for a blocked row. |
+| Ubuntu 26.04 host kernel in a privileged container | supplementary only | 18 PASS / 1 FAIL (`respond.takedown`, kernel-global tgid vs container PID namespace). Not a host row and not counted in the matrix totals; it exercises the host kernel's BPF/LSM paths without host PID-namespace access. |
 
 | Qualification check | Status | Boundary |
 |---|---|---|
-| Five-kernel compatibility matrix on this object | `NOT_RUN` | No harness row has executed against `69442fb3…`. The rc.2 seven-kernel matrix in §2 and the rc.1 five-kernel matrix in §3 belong to previous objects |
-| 24 h soak on this object | `NOT_RUN` | The only completed soak belongs to the rc.2 object and **FAILED** `soak.cpu` at mean 18.45 % / p95 20.18 % against a 15 % bound (`PRQ_07_TEST_AND_PERFORMANCE_REPORT.md` §3.1) |
-| Armed-enforcement qualification on this object | `NOT_RUN` | All FINAL-02, rc.1, and rc.2 enforcement evidence belongs to earlier objects |
+| Five guest-kernel rows on this object | `PASS` (harness) | 93 PASS / 0 FAIL / 2 SKIP; see the table above. This is compatibility evidence, not production qualification |
+| Bare-host row | `BLOCKED` | No root path on the Ubuntu 26.04 host; recorded as `BLOCKED`, never as `PASS` |
+| 24 h soak on this object | `NOT_RUN` | A 6 h short soak (a deviation) ran: 15 of 16 criteria `PASS`, `soak.ring_drops` `FAIL` (329 startup events lost with the 256 KiB ring). It cannot satisfy the 24 h criterion; see `RC3_SHORT_SOAK_DEVIATION.md` and `PRQ_07_TEST_AND_PERFORMANCE_REPORT.md` §3.2 |
+| Armed-enforcement qualification on this object | `NOT_RUN` | The matrix runs the armed guard, guarded-file denial and takedown probes, but the full eight-hook allowed/event/disarm matrix is still open |
 | Live SENTINEL / WARDEN Cloud delivery | `BLOCKED / NOT_RUN` | No authorized endpoint, tenant, credential, or permission; none invented |
 
-A `SKIP`, `BLOCKED`, or `NOT_RUN` is never reported as a `PASS`. Until the
-five-kernel matrix and a fresh 24 h soak complete against `69442fb3…`, this
-object must not be presented as compatibility-qualified, soak-qualified, or
-production-qualified.
+A `SKIP`, `BLOCKED`, or `NOT_RUN` is never reported as a `PASS`. The guest
+matrix does not qualify the object for production, and the missing bare-host
+row and 24 h soak keep the candidate `NOT_QUALIFIED`.
 
 ## 2. Release Candidate 2 portable artifact (historical qualification)
 
@@ -185,17 +223,18 @@ matrix supersedes them for the published rc.1 artifact.
 
 ## 6. Blockers to broader qualification
 
-None of the completed results below applies to the current `0.1.0-rc.3` source
-candidate: each corresponding check is `NOT_RUN` on object `69442fb3…`. The
-table records the last completed results, which belong to the rc.2 artifact and
-do not transfer.
+The rc.3 guest matrix is complete for the five rows above. These boundaries
+remain open and no rc.2 result is transferred:
 
 | Blocker | Status |
 |---|---|
-| Rocky Linux 10 row | `RESOLVED BY HOST SUBSTITUTION` — booted on a rented AVX2 host; the lab host still cannot boot it |
-| Additional kernel/distribution coverage beyond the seven rows | `OPEN` — add rows with the same artifact |
-| Soak / long-duration run (hours, memory + fd + map growth) | `FAIL` — 24 h run completed 2026-12-13 on Rocky Linux 10.3; `soak.cpu` mean 18.45 % exceeded the pre-registered 15 % bound (the raw analyzer's PASS included one impossible sample) |
-| Production certification | `BLOCKED` pending soak + operational sign-off |
+| Bare-host Ubuntu 26.04 row | `BLOCKED` — no passwordless root path; the privileged-container run is supplementary and is not a host pass |
+| Guest row on a kernel newer than 6.12 | `OPEN` — the five rows cover 5.14, 5.15, 6.1, 6.8 and 6.12; no 7.x guest was available |
+| Rocky Linux 10 guest row | `NOT_RUN` on this host — the cached Rocky 10 image crashes in its UEFI boot loader (`X64 Exception Type - 06`, invalid opcode). The rc.2 Rocky 10.3 row ran on a rented AVX2 host and does not transfer |
+| 24 h soak | `NOT_RUN` — a 6 h short soak ran instead (deviation, see `RC3_SHORT_SOAK_DEVIATION.md`); it passed 15 of 16 criteria but failed `soak.ring_drops` (329 startup events lost) and cannot satisfy the 24 h criterion |
+| Full armed-enforcement matrix | `NOT_RUN` — the harness covers one deny probe, pre-opened-fd denial, XDP/cgroup attach and one takedown probe, not all eight LSM hooks in allowed/event/disarm cases |
+| Live SENTINEL / WARDEN Cloud delivery | `BLOCKED / NOT_RUN` — no authorized endpoint or credential |
+| Production certification | `BLOCKED` pending a 24 h soak and operational sign-off |
 
 ## 7. Decision (Release Candidate 2, historical)
 

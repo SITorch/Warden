@@ -1,9 +1,9 @@
 # Warden Build & Integrity Evidence Manifest (v18)
 
-- **Generated (UTC)**: `2026-12-13T20:24:52Z`
-- **Source Revision**: `e34afd6d0092f5e44c0ee78d8ba958fe524b2433`
+- **Generated (UTC)**: `2026-12-13T23:16:15Z`
+- **Source Revision**: `dd41a0107b91c601d27d628ab1a2667ec4affb30`
 - **Rust modules (`src/*.rs`)**: `59`
-- **Qualification Notice**: Current artifact digest `9f3fe4a10753…` (`warden`) (full SHA-256: `9f3fe4a1075349c50448c4154555424cb872925b02e3c76e1224ce4a3b63c1d1`). Multi-kernel qualification records live in `docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md` and apply only to matching digests.
+- **Qualification Notice**: Current artifact digest `579f44366ddf…` (`warden`) (full SHA-256: `579f44366ddf1d7a6b0fd5cbe7d23f605a37fd33b681794a5f48297351edf688`). Multi-kernel qualification records live in `docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md` and apply only to matching digests.
 
 ## Core Build, Deployment, SBOM & eBPF Artifacts
 
@@ -21,10 +21,10 @@
 | `systemd/warden-observe-minimal.conf.example` | 755 | `7b2bf71b94edc307e7f7d2b695173c0875db53eb303f46d85618c06e7cccbb30` |
 | `bpf/warden.h` | 57805 | `7bc930d92bed44b14cf50bf4da7e4f27fac7d7378c89333f977711771828f398` |
 | `bpf/warden.bpf.c` | 180753 | `0212105b17a3e9771585deec74fed98b64769fd24611e1dc7835828944d3be0b` |
-| `bpf/warden.bpf.o` | 1803232 | `69442fb36c4b60654d4558a6bca3f3f37875bc2fe94cb1ca300068468145e489` |
-| `bpf/.built-from` | 130 | `d0b40a0bbb6c6ba9a9e3b2685c7dc2752dc53a059e91a5dc8e9c5b8fa401d277` |
-| `docs/release/warden_beta2.spdx.json` | 69696 | `ece31587ab239d2fd0c0a50a1b92c668295803459782d05d38cb75c5c599b10e` |
-| `target/release/warden` | 8495296 | `9f3fe4a1075349c50448c4154555424cb872925b02e3c76e1224ce4a3b63c1d1` |
+| `bpf/warden.bpf.o` | 1741312 | `59e6447ed5752e58aad10681ba54289837879b6012542bb9cb42ad4ce2aa19e3` |
+| `bpf/.built-from` | 130 | `6516bc862f57d4f12a7acc33ea7f7304eae896155d031374194f3070bca8dfdd` |
+| `docs/release/warden_beta2.spdx.json` | 69696 | `93050aae6a52a0e652f5afb44a66fefc35a3a14c8e2b6fd36e39b6eaef8d56e8` |
+| `target/release/warden` | 8428600 | `579f44366ddf1d7a6b0fd5cbe7d23f605a37fd33b681794a5f48297351edf688` |
 
 ## Userspace Source Modules (`src/*.rs`)
 

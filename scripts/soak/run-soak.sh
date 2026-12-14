@@ -1,10 +1,11 @@
 #!/bin/bash
-# RC.2 soak driver. Runs the agent from the published artifact against a
-# synthetic workload, samples it every minute, performs one planned bridge
+# Release-candidate soak driver. Runs the agent from the named artifact against
+# a synthetic workload, samples it every minute, performs one planned bridge
 # outage, one SIGHUP and one graceful restart, then writes RESULT.txt.
 #
-# The plan and every acceptance criterion are fixed in
-# docs/release/RC2_SOAK_PLAN.md before this script is started.
+# The plan and every acceptance criterion are fixed in a plan document under
+# docs/release/ before this script is started (RC2_SOAK_PLAN.md for the 24 h
+# run, RC3_SHORT_SOAK_DEVIATION.md for the rc.3 short run).
 #
 # Usage (on the disposable guest, as root):
 #   nohup bash run-soak.sh --duration 86400 >out/nohup.log 2>&1 &
@@ -15,7 +16,9 @@ STATE=${STATE:-/var/lib/warden-soak}
 OUT=$STATE/out
 WARDEN=${WARDEN:-/usr/local/bin/warden-soak}
 CONFIG=${CONFIG:-/etc/warden-soak/soak.toml}
-EXPECTED_SHA=f170751f6c6b1f6312c6b17b9a6128228b2daefd977963b7641d93cc0e85f79e
+# 0.1.0-rc.3 portable artifact built in an Ubuntu 22.04 container (glibc 2.35),
+# embedding eBPF object 59e6447e... / FNV-1a e70e70569ffaaa01.
+EXPECTED_SHA=579f44366ddf1d7a6b0fd5cbe7d23f605a37fd33b681794a5f48297351edf688
 SINK_PORT=18080
 
 DURATION=86400
@@ -291,7 +294,7 @@ main() {
 
   cat >/etc/systemd/system/warden-soak-sink.service <<EOF
 [Unit]
-Description=Warden RC.2 soak local sink
+Description=Warden soak local sink
 [Service]
 Type=simple
 ExecStart=/usr/bin/python3 $BASE/sink.py --port $SINK_PORT --stats $OUT/sink-stats.json --log $OUT/sink.log
@@ -302,7 +305,7 @@ EOF
 
   cat >/etc/systemd/system/warden-soak.service <<EOF
 [Unit]
-Description=Warden RC.2 soak agent
+Description=Warden soak agent
 After=network.target
 [Service]
 Type=simple

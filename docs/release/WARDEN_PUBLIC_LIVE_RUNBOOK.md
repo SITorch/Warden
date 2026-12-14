@@ -7,9 +7,12 @@ checks whose sanitized results are summarized in the PRQ reports below. It does
 not contain a raw host log, credential, hostname, account, PID, or private IP.
 
 > **Status boundary:** WARDEN `v0.1.0-rc.3` is an unpublished, experimental
-> source candidate and not a production-qualified EDR/XDR replacement. The
-> current object (`69442fb3…`, 1,803,232 bytes) has not been run through the
-> harness: both the five-kernel matrix and the 24 h soak are `NOT_RUN`. The
+> portable build and not a production-qualified EDR/XDR replacement. Five
+> guest-kernel rows of the harness executed against object `59e6447e…`
+> (1,741,312 bytes; 93 PASS / 0 FAIL / 2 SKIP). The bare-host Ubuntu 26.04 row
+> is `BLOCKED`, the full armed-enforcement matrix is `NOT_RUN`, and the 24 h
+> soak is `NOT_RUN` (only a 6 h short soak, a deviation; it passed 15 of 16
+> criteria but failed `soak.ring_drops`, 329 startup events lost). The
 > 2026-12-09 rc.1 rows and the seven-kernel rc.2 rows belong to previous
 > objects; see `PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md`. Repeat the full armed
 > matrix against the exact current object before claiming live host-wide

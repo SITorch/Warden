@@ -1,7 +1,8 @@
 # WARDEN-PRQ-01 — Phase 7 Test Coverage & Performance / Soak Report
 
-status=`PASS` for unprivileged test execution; `UNKNOWN` for long-duration
-performance and soak qualification.
+status=`PASS` for unprivileged test execution; the rc.3 six-hour short soak
+FAILED `soak.ring_drops` (startup transient), and the 24 h soak and
+long-duration qualification remain `NOT_RUN`.
 
 ## 1. Test coverage (unprivileged)
 
@@ -44,14 +45,14 @@ object equals shipped object, and the repository doc-mirror equality check.
 
 ## 3. Soak status
 
-| Dimension | Status |
-|---|---|
-| Long-duration (hours/days) stability | `FAIL` — 24 h run completed; `soak.cpu` exceeded its pre-registered bound, see §3.1 |
-| Memory growth over time | `PASS` — 49,288 → 53,124 KB (+7.8 %), tail slope 31.66 KB/h |
-| Spool growth and compaction under sustained bridge outage | `PASS` — 5,127,195 B peak, drained 60 s after the sink returned |
-| Ring drain behaviour under sustained high event rate | `PASS` — 0 in-kernel drop samples in 1,441 samples |
-| Reconnect/backoff behaviour over extended outage | `PASS` — delivery resumed and spool drained, see §3.1 |
-| Watchdog/deadman unit behaviour over time | `UNKNOWN` — not exercised by the synthetic soak |
+| Dimension | rc.2 24 h (§3.1) | rc.3 6 h short soak (§3.2) |
+|---|---|---|
+| Long-duration (hours/days) stability | `FAIL` — 24 h run completed; `soak.cpu` exceeded its pre-registered bound | `FAIL` — only 6 h (deviation); 15 of 16 criteria `PASS`, `soak.ring_drops` `FAIL`; the 24 h criterion is `NOT_RUN` |
+| Memory growth over time | `PASS` — 49,288 → 53,124 KB (+7.8 %), tail slope 31.66 KB/h | `PASS` — 56,264 → 62,584 KB (+11.2 %), max 73,736 KB; the last-12 h slope is not evaluable in 6 h |
+| Spool growth and compaction under sustained bridge outage | `PASS` — 5,127,195 B peak, drained 60 s after the sink returned | `PASS` — 21,271,010 B peak, drained and delivery resumed 55 s after the sink returned |
+| Ring drain behaviour under sustained high event rate | `PASS` — 0 in-kernel drop samples in 1,441 samples | `FAIL` — 0 steady-state drops, but 329 events lost in the startup window (`soak.ring_drops`) |
+| Reconnect/backoff behaviour over extended outage | `PASS` — delivery resumed and spool drained, see §3.1 | `PASS` — 100 % delivery after the outage, see §3.2 |
+| Watchdog/deadman unit behaviour over time | `UNKNOWN` — not exercised by the synthetic soak | `UNKNOWN` — not exercised by the synthetic soak |
 
 ### 3.1 RC.2 24-hour soak (completed, FAIL)
 
@@ -114,14 +115,108 @@ samples reproduces the same `soak.cpu` `FAIL` at 18.45 %. Any future soak still
 defines its own workload, duration and acceptance criteria, and needs a new run
 under the corrected tools, before it can produce a `PASS`.
 
-### 3.2 RC.3 source candidate soak (NOT_RUN)
+### 3.2 RC.3 six-hour short soak (deviation; 24 h qualification NOT_RUN)
 
-The `0.1.0-rc.3` source candidate carries a different eBPF object
-(`69442fb3…`, 1,803,232 bytes, 63 entries) and different userspace bridge and
-detection code. No soak has run against it: every criterion above is `NOT_RUN`
-for rc.3, and the rc.2 `FAIL` is retained as the last completed result. A new
-24 h run must use its own pre-registered workload and acceptance criteria; the
-rc.2 numbers are not transferred.
+A **6 h** run (`21,600 s` planned, `21,640 s` actual) started
+`2026-12-13T23:10:26Z` on the `w-soak24` guest: Ubuntu 24.04.5 LTS, kernel
+`6.8.0-155-generic`, `bpf` in the boot `lsm=` list, io_uring enabled, 2 vCPU,
+2 GiB RAM, 8 GiB root. The artifact was the portable `579f4436…` build
+(8,428,600 bytes) embedding object `59e6447e…` (1,741,312 bytes, FNV-1a
+`e70e70569ffaaa01`). The workload, sink, thresholds and evidence format are the
+rc.2 ones; the duration, intervention times and the not-evaluable last-12 h
+memory window were fixed before the run in
+`RC3_SHORT_SOAK_DEVIATION.md` (`1273ea67…`, recorded `2026-12-13T23:03:34Z`).
+The environment deviations (shared 2-core host, a stuck crashed VM removed
+15 min into the run, debug-level logging) were recorded during the run in
+`RC3_SHORT_SOAK_ENVIRONMENT.md` (`0a79214e…`, `2026-12-13T23:27:31Z`).
+
+This run **cannot** satisfy the 24 h qualification criterion. It is a
+short-run data point, not a qualification.
+
+| Criterion | Result | Measurement |
+|---|---|---|
+| `soak.samples` | `PASS` | 361 of ~360; max gap 61 s |
+| `soak.availability` | `PASS` | no unplanned down sample |
+| `soak.memory` | `PASS` | 56,264 → 62,584 KB (+11.2 %), max 73,736 KB, tail slope −595.75 KB/h (whole-run, not the 12 h window) |
+| `soak.fds` | `PASS` | 123 baseline, 125 max, 123 final |
+| `soak.threads` | `PASS` | 4 baseline, 4 max |
+| `soak.cpu` | `PASS` | mean 14.28 % of one vCPU, p95 19.28 % (bounds 15 % / 40 %) |
+| `soak.ring_drops` | `FAIL` | max 329 dropped; one `ringbuf: … DROPPED` line at startup |
+| `soak.bridge_lost` | `PASS` | 0 LOST in both shutdown summaries |
+| `soak.delivery` | `PASS` | 425,105 / 425,105 (100.00 %); pending 0; final spool 0 B; exit 0 |
+| `soak.outage_recovery` | `PASS` | spool peak 21,271,010 B; drained and delivery resumed 55 s after the sink returned |
+| `soak.restart` | `PASS` | stop 4.04 s, startup 5.38 s, PID 1449 → 462235, spool drained |
+| `soak.sighup` | `PASS` | PID unchanged; process up for 118 s until the planned restart |
+| `soak.disk` | `PASS` | 5,917 MiB free; journal 175,081 KiB; peak spool 20,772 KiB |
+| `soak.kernel` | `PASS` | 15 captured kernel lines; no OOM, verifier, lock-up or hung-task line |
+| `soak.liveness` | `PASS` | accepted findings 166,612 → 198,560 in the final hour |
+
+**Overall: `FAIL`.** Fifteen criteria passed; `soak.ring_drops` failed, and the
+raw analyzer prints `OVERALL: FAIL`. The 24 h soak is `NOT_RUN`; this result
+does not replace it and does not qualify the object. Production remains
+`NOT_QUALIFIED`.
+
+#### The ring-drop failure and its cause
+
+The only failure is a **startup transient**. The 10 s window ending
+`2026-12-13T23:11:17Z` reported:
+
+> `ringbuf: 329 event(s) DROPPED in the last 10s — 2651 of 2980 reached
+> userspace: 33/s lost … 329 dropped since start (worst: cred_attempt
+> (64 since start)). The 256 KiB ring is too small for this event rate…`
+
+Every later sample reports `0` drops, and the planned restart (new process
+entered the loop at `2026-12-14T02:13:22Z`) reported `0` drops in its first
+sampled window. The journal timeline explains the difference: the first start
+took ~7.6 s from process start to `entering event loop` while the ~63 probe
+entries were attached one by one; the early probes were already submitting
+records at roughly 300/s into the 256 KiB ring (about 760 records at ~345 B
+each), but nothing drained it until the loop began. The restart's
+attach/setup took ~5.4 s and did not overflow. This is a startup-coverage
+defect, not a steady-state capacity limit.
+
+A **post-run supplementary probe** (not part of the pre-registered run, not a
+soak, and not a criterion result) re-ran the same artifact against the same
+workload with only `[runtime] ring_size_kib = 4096` changed. Its first 10 s
+window reported `2800 received, 0 dropped` and the probe journal contains no
+`DROPPED` line. Raw evidence is in `warden-rc3-evidence/soak-short/ring-size-probe/`.
+This confirms the mechanism and the recommended remediation, but it does not
+change the official `soak.ring_drops` `FAIL`: that run used the shipped
+256 KiB default and lost 329 events.
+
+Recommended follow-up for the next candidate (not applied here, because it
+would change the binary and invalidate the matrix and this soak): raise the
+shipped `[runtime] ring_size_kib` default from 256 KiB to 1024–4096 KiB (4 MiB
+holds about 12,000 records at ~345 B each, far more than the ~2,300 produced
+during a 7.6 s attach window at 300/s, and costs 4 MiB of map memory inside the
+existing 768 MiB budget), or drain the ring during probe attachment. Either
+change requires a rebuild, a fresh five-row matrix and a fresh soak. Until
+then, operators on slow or loaded hosts should raise `ring_size_kib`
+explicitly.
+
+The memory reading is a `PASS` under the pre-registered final-growth rule, but
+RSS plateaued at 73,736 KB (+31 % over the 10 min baseline) for about two hours
+before the planned restart reset it to 56,440 KB; the final value is 62,584 KB.
+The last-12 h slope sub-criterion is not evaluable in a 6 h run, and the
+printed −595.75 KB/h is a whole-run slope, not that sub-criterion.
+
+The CPU criterion passed here at 14.28 % (rc.2 failed at 18.45 %), but the two
+runs are not directly comparable: different kernel, different host, and this
+host was shared. The driver runs the agent with `--debug`, so the measured
+value includes per-event journal logging that the shipped `info` profile would
+not perform. The pre-registered bound is applied to the measured value as-is;
+the `PASS` is not a claim that every workload or host will stay under 15 %.
+
+#### Evidence bundle
+
+`warden-rc3-evidence/soak-short/` contains the frozen pre-registration
+(`PLAN.md`, `PLAN.sha256`), the environment observations (`ENVIRONMENT.md`),
+the exported raw artifacts (`guest/out/`: samples, events, journal, dmesg,
+`RESULT.txt`), the analyzer re-run (`guest/RESULT.recheck.txt`, byte-identical
+to `RESULT.txt`), guest identity and tool hashes, and the ring-size probe.
+`analyze.py` prints a legacy `=== RC.2 SOAK RESULT ===` header; that is a static
+string in the shared analyzer, explained in `ENVIRONMENT.md` §4. The pinned
+artifact hash in `run.log`, `meta.txt` and every sample is `579f4436…` (rc.3).
 
 ## 4. Ring-loss and telemetry caveats affecting performance claims
 
