@@ -31,6 +31,7 @@ pub const SHUN_REASON_CONFIG: u32 = 1;
 pub const SHUN_REASON_QUARANTINE: u32 = 2;
 #[allow(dead_code)]
 pub const SHUN_REASON_AUTO: u32 = 3;
+pub const SHUN_REASON_CONTAINMENT: u32 = 4;
 
 /// XDP operational gate stored in `runtime_cfg[CFG_XDP_MODE]`.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
@@ -540,6 +541,10 @@ pub fn build_allow_sets(
 pub struct XdpAllowState {
     v4: HashSet<([u8; 4], u32)>,
     v6: HashSet<([u8; 16], u32)>,
+    base_v4: HashSet<([u8; 4], u32)>,
+    base_v6: HashSet<([u8; 16], u32)>,
+    extra_v4: HashSet<([u8; 4], u32)>,
+    extra_v6: HashSet<([u8; 16], u32)>,
 }
 
 impl XdpAllowState {
@@ -550,6 +555,60 @@ impl XdpAllowState {
         desired_v4: &HashSet<([u8; 4], u32)>,
         desired_v6: &HashSet<([u8; 16], u32)>,
     ) -> Result<()> {
+        self.base_v4 = desired_v4.clone();
+        self.base_v6 = desired_v6.clone();
+        self.sync_union(v4_map, v6_map)
+    }
+
+    pub fn set_containment_allow(
+        &mut self,
+        v4_map: &mut LpmTrie<MapData, [u8; 4], u32>,
+        v6_map: &mut LpmTrie<MapData, [u8; 16], u32>,
+        extra_v4: HashSet<([u8; 4], u32)>,
+        extra_v6: HashSet<([u8; 16], u32)>,
+    ) -> Result<()> {
+        let prev_v4 = std::mem::replace(&mut self.extra_v4, extra_v4);
+        let prev_v6 = std::mem::replace(&mut self.extra_v6, extra_v6);
+        if let Err(e) = self.sync_union(v4_map, v6_map) {
+            self.extra_v4 = prev_v4;
+            self.extra_v6 = prev_v6;
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    pub fn clear_containment_allow(
+        &mut self,
+        v4_map: &mut LpmTrie<MapData, [u8; 4], u32>,
+        v6_map: &mut LpmTrie<MapData, [u8; 16], u32>,
+    ) -> Result<()> {
+        if self.extra_v4.is_empty() && self.extra_v6.is_empty() {
+            return Ok(());
+        }
+        self.extra_v4.clear();
+        self.extra_v6.clear();
+        self.sync_union(v4_map, v6_map)
+    }
+
+    fn sync_union(
+        &mut self,
+        v4_map: &mut LpmTrie<MapData, [u8; 4], u32>,
+        v6_map: &mut LpmTrie<MapData, [u8; 16], u32>,
+    ) -> Result<()> {
+        let mut desired_v4: HashSet<([u8; 4], u32)> =
+            self.base_v4.union(&self.extra_v4).copied().collect();
+        let mut desired_v6: HashSet<([u8; 16], u32)> =
+            self.base_v6.union(&self.extra_v6).copied().collect();
+        for net in mandatory_anti_lockout_cidrs() {
+            match net {
+                CidrNet::V4(a, p) => {
+                    desired_v4.insert((a, p));
+                }
+                CidrNet::V6(a, p) => {
+                    desired_v6.insert((a, p));
+                }
+            }
+        }
         if desired_v4.len() > WARDEN_XDP_ALLOW_MAX || desired_v6.len() > WARDEN_XDP_ALLOW_MAX {
             bail!("XDP allowlist exceeds WARDEN_XDP_ALLOW_MAX");
         }
@@ -589,8 +648,8 @@ impl XdpAllowState {
             added_v6.push((*addr, *pref));
         }
 
-        let to_rm_v4: Vec<_> = self.v4.difference(desired_v4).copied().collect();
-        let to_rm_v6: Vec<_> = self.v6.difference(desired_v6).copied().collect();
+        let to_rm_v4: Vec<_> = self.v4.difference(&desired_v4).copied().collect();
+        let to_rm_v6: Vec<_> = self.v6.difference(&desired_v6).copied().collect();
         for (addr, pref) in to_rm_v4 {
             let _ = v4_map.remove(&LpmKey::new(pref, addr));
         }
@@ -598,8 +657,8 @@ impl XdpAllowState {
             let _ = v6_map.remove(&LpmKey::new(pref, addr));
         }
 
-        self.v4 = desired_v4.clone();
-        self.v6 = desired_v6.clone();
+        self.v4 = desired_v4;
+        self.v6 = desired_v6;
         Ok(())
     }
 
@@ -645,13 +704,17 @@ impl XdpShunState {
     /// a permanent CIDR would shadow the permanent rule once the timer expires.
     pub fn is_covered_by_permanent_v4(&self, addr: [u8; 4], prefix: u32) -> bool {
         self.v4.iter().any(|((net, pfx), val)| {
-            val.expires_ns == 0 && ipv4_prefix_covers(*net, *pfx, addr, prefix)
+            val.expires_ns == 0
+                && val.reason != SHUN_REASON_CONTAINMENT
+                && ipv4_prefix_covers(*net, *pfx, addr, prefix)
         })
     }
 
     pub fn is_covered_by_permanent_v6(&self, addr: [u8; 16], prefix: u32) -> bool {
         self.v6.iter().any(|((net, pfx), val)| {
-            val.expires_ns == 0 && ipv6_prefix_covers(*net, *pfx, addr, prefix)
+            val.expires_ns == 0
+                && val.reason != SHUN_REASON_CONTAINMENT
+                && ipv6_prefix_covers(*net, *pfx, addr, prefix)
         })
     }
 
@@ -1135,6 +1198,72 @@ impl XdpShunState {
             .map(|(k, _)| *k)
             .collect();
         for k in dyn6 {
+            let _ = v6_map.remove(&LpmKey::new(k.1, k.0));
+            self.v6.remove(&k);
+            cleared += 1;
+        }
+        cleared
+    }
+
+    /// Engage host-containment catch-all `0.0.0.0/0` & `::/0` XDP drops.
+    /// `xdp_allow_v4` / `xdp_allow_v6` are evaluated BEFORE `xdp_shun_*` in
+    /// `warden_xdp_shield`, so WardenCloud & configured lifeline CIDRs still pass.
+    pub fn engage_containment(
+        &mut self,
+        v4_map: &mut LpmTrie<MapData, [u8; 4], XdpShunVal>,
+        v6_map: &mut LpmTrie<MapData, [u8; 16], XdpShunVal>,
+        expires_ns: u64,
+    ) -> Result<()> {
+        let val = XdpShunVal {
+            expires_ns,
+            reason: SHUN_REASON_CONTAINMENT,
+            flags: 0,
+        };
+        let k4 = ([0u8; 4], 0u32);
+        let k6 = ([0u8; 16], 0u32);
+        if !self.v4.contains_key(&k4) && self.v4.len() >= WARDEN_XDP_SHUN_MAX {
+            bail!("xdp_shun_v4 full ({WARDEN_XDP_SHUN_MAX})");
+        }
+        if !self.v6.contains_key(&k6) && self.v6.len() >= WARDEN_XDP_SHUN_MAX {
+            bail!("xdp_shun_v6 full ({WARDEN_XDP_SHUN_MAX})");
+        }
+        v4_map
+            .insert(&LpmKey::new(0, [0u8; 4]), val, 0)
+            .context("inserting host containment 0.0.0.0/0 into xdp_shun_v4")?;
+        if let Err(e) = v6_map.insert(&LpmKey::new(0, [0u8; 16]), val, 0) {
+            let _ = v4_map.remove(&LpmKey::new(0, [0u8; 4]));
+            return Err(e).context("inserting host containment ::/0 into xdp_shun_v6");
+        }
+        self.v4.insert(k4, val);
+        self.v6.insert(k6, val);
+        Ok(())
+    }
+
+    /// Remove host-containment catch-all entries without touching normal or static shuns.
+    pub fn clear_containment(
+        &mut self,
+        v4_map: &mut LpmTrie<MapData, [u8; 4], XdpShunVal>,
+        v6_map: &mut LpmTrie<MapData, [u8; 16], XdpShunVal>,
+    ) -> usize {
+        let mut cleared = 0usize;
+        let c4: Vec<_> = self
+            .v4
+            .iter()
+            .filter(|(_, v)| v.reason == SHUN_REASON_CONTAINMENT)
+            .map(|(k, _)| *k)
+            .collect();
+        for k in c4 {
+            let _ = v4_map.remove(&LpmKey::new(k.1, k.0));
+            self.v4.remove(&k);
+            cleared += 1;
+        }
+        let c6: Vec<_> = self
+            .v6
+            .iter()
+            .filter(|(_, v)| v.reason == SHUN_REASON_CONTAINMENT)
+            .map(|(k, _)| *k)
+            .collect();
+        for k in c6 {
             let _ = v6_map.remove(&LpmKey::new(k.1, k.0));
             self.v6.remove(&k);
             cleared += 1;

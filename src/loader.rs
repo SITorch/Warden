@@ -3219,6 +3219,67 @@ impl Loaded {
             .clear_dynamic(&mut self.xdp_shun_v4, &mut self.xdp_shun_v6)
     }
 
+    /// True if at least one cgroup egress hook is attached in the kernel.
+    pub fn egress_hooks_attached(&self) -> bool {
+        self.egress_runtime.hooks.connect4
+            || self.egress_runtime.hooks.connect6
+            || self.egress_runtime.hooks.sendmsg4
+            || self.egress_runtime.hooks.sendmsg6
+            || self.egress_runtime.pkt_attached
+    }
+
+    /// Read back `CFG_EGRESS_PKT_ARM` directly from kernel `runtime_cfg`.
+    pub fn egress_pkt_armed(&self) -> anyhow::Result<bool> {
+        Ok(self.runtime_cfg.get(&CFG_EGRESS_PKT_ARM, 0)? == 1)
+    }
+
+    /// Borrow egress policy & LPM maps without gating on current armed state (for
+    /// transactional host-containment engage/lift).
+    pub fn egress_policy_and_lpm_ungated(
+        &mut self,
+    ) -> (
+        &mut dyn crate::egress::EgressPolicyMap,
+        &mut dyn EgressLpmV4Map,
+        &mut dyn EgressLpmV6Map,
+    ) {
+        (
+            &mut self.egress_policy,
+            &mut self.egress_lpm_v4,
+            &mut self.egress_lpm_v6,
+        )
+    }
+
+    pub fn xdp_set_containment_allow(
+        &mut self,
+        extra_v4: std::collections::HashSet<([u8; 4], u32)>,
+        extra_v6: std::collections::HashSet<([u8; 16], u32)>,
+    ) -> anyhow::Result<()> {
+        self.xdp_allow_state.set_containment_allow(
+            &mut self.xdp_allow_v4,
+            &mut self.xdp_allow_v6,
+            extra_v4,
+            extra_v6,
+        )
+    }
+
+    pub fn xdp_clear_containment_allow(&mut self) -> anyhow::Result<()> {
+        self.xdp_allow_state
+            .clear_containment_allow(&mut self.xdp_allow_v4, &mut self.xdp_allow_v6)
+    }
+
+    pub fn xdp_engage_containment(&mut self, expires_ns: u64) -> anyhow::Result<()> {
+        self.xdp_shun_state.engage_containment(
+            &mut self.xdp_shun_v4,
+            &mut self.xdp_shun_v6,
+            expires_ns,
+        )
+    }
+
+    pub fn xdp_clear_containment(&mut self) -> usize {
+        self.xdp_shun_state
+            .clear_containment(&mut self.xdp_shun_v4, &mut self.xdp_shun_v6)
+    }
+
     /// Sample Phase 3 per-CPU XDP counters summed across CPUs.
     pub fn xdp_stats(&self) -> anyhow::Result<XdpStats> {
         Ok(XdpStats {
@@ -3233,11 +3294,6 @@ impl Loaded {
             syn_cookie_ok: per_cpu_total(&self.xdp_stats, 8)?,
             drop_bad_cookie: per_cpu_total(&self.xdp_stats, 9)?,
         })
-    }
-
-    /// Read back `CFG_EGRESS_PKT_ARM` directly from `runtime_cfg`.
-    pub fn egress_pkt_armed(&self) -> anyhow::Result<bool> {
-        Ok(self.runtime_cfg.get(&CFG_EGRESS_PKT_ARM, 0)? == 1)
     }
 
     /// The verified egress state (hooks, arm, policy generation/readiness).

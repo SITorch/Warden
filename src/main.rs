@@ -25,6 +25,8 @@ mod cloud_ai_defense;
 mod cloud_sync;
 mod config;
 mod config_engine;
+#[cfg(feature = "enterprise")]
+mod containment;
 mod coverage_upgrade;
 mod deliver;
 mod detect;
@@ -56,6 +58,8 @@ mod process_identity;
 mod procscan;
 mod quarantine;
 mod ransomware_defense;
+#[cfg(feature = "enterprise")]
+mod remote_control;
 mod resources;
 mod respond;
 mod rootkit_defense;
@@ -1603,6 +1607,47 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
         quarantine_ctrl.protect_ip(&ip_s);
         dns_pin_engine.protect_ip(&ip_s);
     }
+    #[cfg(feature = "enterprise")]
+    let cloud_state_dir = cfg
+        .cloud_control
+        .replay_state_path
+        .as_deref()
+        .and_then(|p| p.parent())
+        .filter(|d| !d.as_os_str().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/var/lib/warden"));
+    #[cfg(feature = "enterprise")]
+    let mut containment_ctrl =
+        containment::ContainmentController::with_state_dir(Some(&cloud_state_dir));
+    #[cfg(feature = "enterprise")]
+    if containment_ctrl.is_contained() && !cloud_emergency_disarmed {
+        let now_u = wall_epoch_now() as i64;
+        if !containment_ctrl.reconcile_auto_lift(&mut loaded, now_u) {
+            if let Some(active_st) = containment_ctrl.active_state().cloned() {
+                let remaining_secs = active_st
+                    .auto_lift_at_unix
+                    .map(|exp| exp.saturating_sub(now_u).max(1) as u64)
+                    .unwrap_or(0);
+                let lifeline =
+                    build_containment_lifeline(detector.config(), &active_st.lifeline_cidrs);
+                match containment_ctrl.engage_loaded(
+                    &mut loaded,
+                    &lifeline,
+                    &active_st.command_id,
+                    &active_st.reason,
+                    now_u,
+                    monotonic_now_ns(),
+                    remaining_secs,
+                ) {
+                    Ok(rep) => log::warn!(
+                        "containment: re-hydrated host isolation across startup (reason={}, egress={}, xdp={})",
+                        active_st.reason, rep.egress_armed, rep.xdp_armed
+                    ),
+                    Err(e) => log::error!("containment: startup re-hydration failed: {e}"),
+                }
+            }
+        }
+    }
     let mut last_volume = Instant::now();
     // Said once here, and again by `--check`, because the six fexit programs may
     // have attached only partially and a half-counted total is not a measurement.
@@ -2002,6 +2047,30 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                     }
                     #[cfg(feature = "enterprise")]
                     {
+                        if containment_ctrl.is_contained() && !cloud_emergency_disarmed {
+                            let now_u = wall_epoch_now() as i64;
+                            if let Some(active_st) = containment_ctrl.active_state().cloned() {
+                                let remaining_secs = active_st
+                                    .auto_lift_at_unix
+                                    .map(|exp| exp.saturating_sub(now_u).max(1) as u64)
+                                    .unwrap_or(0);
+                                let lifeline = build_containment_lifeline(
+                                    detector.config(),
+                                    &active_st.lifeline_cidrs,
+                                );
+                                if let Err(e) = containment_ctrl.engage_loaded(
+                                    &mut loaded,
+                                    &lifeline,
+                                    &active_st.command_id,
+                                    &active_st.reason,
+                                    now_u,
+                                    monotonic_now_ns(),
+                                    remaining_secs,
+                                ) {
+                                    log::error!("SIGHUP: failed re-applying host containment: {e}");
+                                }
+                            }
+                        }
                         siem_exporter = siem_export::SiemFileExporter::with_max_bytes(
                             detector.config().siem_export.enabled,
                             detector.config().siem_export.format.clone(),
@@ -2128,8 +2197,12 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
             }
         }
 
-        // Periodic protected-set & quarantine TTL reconciliation.
+        // Periodic protected-set, containment auto-lift, & quarantine TTL reconciliation.
         if last_refresh.elapsed() >= PROTECT_REFRESH {
+            #[cfg(feature = "enterprise")]
+            if containment_ctrl.reconcile_auto_lift(&mut loaded, wall_epoch_now() as i64) {
+                log::warn!("containment: auto_lift deadline reached; host containment lifted");
+            }
             let q_now = monotonic_now_ns();
             let expired_q = quarantine_ctrl.reconcile_expired(q_now, loaded.egress_policy_map());
             let expired_lpm = quarantine_ctrl.purge_expired_lpm(q_now, loaded.lpm_maps());
@@ -3490,36 +3563,43 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                                     q_now,
                                     loaded.armed_egress_policy_map(),
                                 );
+                                let accepted = matches!(
+                                    q_dec.status,
+                                    "armed_enforced"
+                                        | "already_quarantined_ttl_refreshed"
+                                        | "shadow_admitted"
+                                );
+                                let exp_ns =
+                                    q_now.saturating_add(q_dec.ttl_secs.saturating_mul(1_000_000_000));
                                 if matches!(
                                     q_dec.status,
                                     "armed_enforced" | "already_quarantined_ttl_refreshed"
                                 ) && q_dec.mode == quarantine::QuarantineMode::Armed
                                 {
-                                    let exp_ns = q_now.saturating_add(q_dec.ttl_secs.saturating_mul(1_000_000_000));
                                     quarantine_ctrl.insert_quarantine_lpm(
                                         &q_dec.dest_ip,
                                         q_dec.dest_port,
                                         exp_ns,
                                         loaded.armed_lpm_maps(),
                                     );
-                                    if detector.config().xdp.enabled {
-                                        if let Ok(parsed_ip) = q_dec.dest_ip.parse::<std::net::IpAddr>() {
-                                            if let Err(e) = loaded.xdp_upsert_shun_ip(
-                                                parsed_ip,
-                                                exp_ns,
-                                                xdp::SHUN_REASON_QUARANTINE,
-                                            ) {
-                                                log::warn!("xdp: quarantine shun insert failed for {parsed_ip}: {e}");
-                                            }
+                                }
+                                if accepted && detector.config().xdp.enabled && loaded.xdp_effective()
+                                {
+                                    if let Ok(parsed_ip) = q_dec.dest_ip.parse::<std::net::IpAddr>()
+                                    {
+                                        if let Err(e) = loaded.xdp_upsert_shun_ip(
+                                            parsed_ip,
+                                            exp_ns,
+                                            xdp::SHUN_REASON_QUARANTINE,
+                                        ) {
+                                            log::warn!(
+                                                "xdp: quarantine shun insert failed for {parsed_ip}: {e}"
+                                            );
                                         }
                                     }
                                 }
-                                let ok = matches!(
-                                    q_dec.status,
-                                    "armed_enforced" | "shadow_admitted"
-                                );
                                 (
-                                    ok,
+                                    accepted,
                                     format!(
                                         "quarantine {}: {} (mode={:?}, ttl={}s)",
                                         ip, q_dec.status, q_dec.mode, q_dec.ttl_secs
@@ -3546,6 +3626,7 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                             cloud_sync::RemoteAction::EmergencyDisarm => {
                                 cloud_emergency_disarmed = true;
                                 pending_quarantine.clear();
+                                let was_contained = containment_ctrl.lift_loaded(&mut loaded, true);
                                 let flushed = quarantine_ctrl
                                     .emergency_disarm_all(loaded.egress_policy_map());
                                 let flushed_lpm = quarantine_ctrl
@@ -3558,7 +3639,7 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                                 (
                                     all_disarmed,
                                     format!(
-                                        "emergency disarm: flushed {flushed}+{flushed_lpm}lpm+{flushed_xdp}xdp quarantine rule(s); {gate_report}"
+                                        "emergency disarm: containment_lifted={was_contained} flushed {flushed}+{flushed_lpm}lpm+{flushed_xdp}xdp quarantine rule(s); {gate_report}"
                                     ),
                                 )
                             }
@@ -3566,13 +3647,119 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                                 (
                                     true,
                                     format!(
-                                        "mode={:?} findings={} active_quarantines={} audit_seq={} ring_drops={}",
+                                        "mode={:?} containment={} findings={} active_quarantines={} audit_seq={} ring_drops={}",
                                         detector.config().mode,
+                                        containment_ctrl.status_summary(),
                                         stats.findings,
                                         quarantine_ctrl.active_count(),
                                         detector.audit_chain_seq(),
                                         last_drops,
                                     ),
+                                )
+                            }
+                            cloud_sync::RemoteAction::ContainHost {
+                                reason,
+                                kill_sessions,
+                                auto_lift_secs,
+                                lifeline_cidrs,
+                            } => {
+                                cloud_emergency_disarmed = false;
+                                let lifeline =
+                                    build_containment_lifeline(detector.config(), &lifeline_cidrs);
+                                match containment_ctrl.engage_loaded(
+                                    &mut loaded,
+                                    &lifeline,
+                                    &cmd.id,
+                                    &reason,
+                                    wall_epoch_now() as i64,
+                                    monotonic_now_ns(),
+                                    auto_lift_secs,
+                                ) {
+                                    Ok(rep) => {
+                                        let (killed, attempted) = if kill_sessions {
+                                            remote_control::sever_interactive_sessions(
+                                                &protected,
+                                                Some(&detector.config().protect),
+                                            )
+                                        } else {
+                                            (0, 0)
+                                        };
+                                        (
+                                            true,
+                                            format!(
+                                                "host contained (reason={}, egress={}, xdp={}, lifelines={}, severed_sessions={}/{}, auto_lift_at={:?})",
+                                                reason,
+                                                rep.egress_armed,
+                                                rep.xdp_armed,
+                                                rep.lifeline_entries,
+                                                killed,
+                                                attempted,
+                                                rep.auto_lift_at_unix
+                                            ),
+                                        )
+                                    }
+                                    Err(e) => (false, format!("contain_host failed: {e}")),
+                                }
+                            }
+                            cloud_sync::RemoteAction::LiftContainment { reason } => {
+                                let was_contained = containment_ctrl.lift_loaded(&mut loaded, false);
+                                (
+                                    true,
+                                    format!(
+                                        "containment lifted (was_contained={was_contained}, reason={reason})"
+                                    ),
+                                )
+                            }
+                            cloud_sync::RemoteAction::KillProcess {
+                                pid,
+                                start_time,
+                                signal,
+                            } => remote_control::execute_kill_process(
+                                pid,
+                                start_time,
+                                &signal,
+                                &protected,
+                                Some(&detector.config().protect),
+                            ),
+                            cloud_sync::RemoteAction::FreezeCgroup { cgroup } => {
+                                match remote_control::set_cgroup_freeze(&cgroup, true, None) {
+                                    Ok(msg) => (true, msg),
+                                    Err(e) => (false, format!("freeze_cgroup failed: {e}")),
+                                }
+                            }
+                            cloud_sync::RemoteAction::ThawCgroup { cgroup } => {
+                                match remote_control::set_cgroup_freeze(&cgroup, false, None) {
+                                    Ok(msg) => (true, msg),
+                                    Err(e) => (false, format!("thaw_cgroup failed: {e}")),
+                                }
+                            }
+                            cloud_sync::RemoteAction::QuarantineFile { path } => {
+                                let qdir = cloud_state_dir.join("quarantine");
+                                match remote_control::execute_quarantine_file(&path, &qdir) {
+                                    Ok(msg) => (true, msg),
+                                    Err(e) => (false, format!("quarantine_file failed: {e}")),
+                                }
+                            }
+                            cloud_sync::RemoteAction::FetchForensics {
+                                pid,
+                                include_sockets,
+                            } => (
+                                true,
+                                remote_control::collect_forensics_snapshot(
+                                    pid,
+                                    include_sockets,
+                                    &containment_ctrl.status_summary(),
+                                    &format!("{:?}", detector.config().mode),
+                                ),
+                            ),
+                            cloud_sync::RemoteAction::SetPosture { profile } => {
+                                apply_posture_profile(
+                                    &mut loaded,
+                                    &mut detector,
+                                    &mut responder,
+                                    &mut cloud_emergency_disarmed,
+                                    &containment_ctrl,
+                                    &profile,
                                 )
                             }
                         };
@@ -4256,6 +4443,137 @@ fn extract_infra_ips(cfg: &config::Config) -> Vec<std::net::IpAddr> {
         push_url(&h.url);
     }
     out
+}
+
+#[cfg(feature = "enterprise")]
+fn parse_url_host_port(raw: &str) -> (String, u16) {
+    let trimmed = raw.trim();
+    let (default_port, after) = if trimmed
+        .get(..8)
+        .is_some_and(|s| s.eq_ignore_ascii_case("https://"))
+    {
+        (443u16, &trimmed[8..])
+    } else if trimmed
+        .get(..7)
+        .is_some_and(|s| s.eq_ignore_ascii_case("http://"))
+    {
+        (80u16, &trimmed[7..])
+    } else {
+        (443u16, trimmed)
+    };
+    let authority = after.split(['/', '?', '#']).next().unwrap_or("");
+    let hostport = authority
+        .rsplit_once('@')
+        .map(|(_, h)| h)
+        .unwrap_or(authority);
+    if let Some(rest) = hostport.strip_prefix('[') {
+        if let Some((host, tail)) = rest.split_once(']') {
+            let port = tail
+                .strip_prefix(':')
+                .and_then(|p| p.parse::<u16>().ok())
+                .unwrap_or(default_port);
+            return (host.to_string(), port);
+        }
+    }
+    if let Some((h, p)) = hostport.rsplit_once(':') {
+        if let Ok(port) = p.parse::<u16>() {
+            return (h.to_string(), port);
+        }
+    }
+    (hostport.to_string(), default_port)
+}
+
+#[cfg(feature = "enterprise")]
+fn build_containment_lifeline(
+    cfg: &config::Config,
+    extra_cidrs: &[String],
+) -> containment::ContainmentLifeline {
+    let mut cloud_endpoints = Vec::new();
+    let mut push_endpoint = |raw: &str| {
+        let (host, port) = parse_url_host_port(raw);
+        if host.is_empty() {
+            return;
+        }
+        if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+            cloud_endpoints.push((ip, port));
+        } else if let Ok(resolved) = config::lookup_uplink_host(&host) {
+            for ip in resolved {
+                cloud_endpoints.push((ip, port));
+            }
+        }
+    };
+    if let Some(b) = &cfg.bridge {
+        push_endpoint(&b.url);
+    }
+    if let Some(h) = &cfg.heartbeat {
+        push_endpoint(&h.url);
+    }
+    let dns_servers = extract_dns_resolver_ips(cfg);
+    containment::ContainmentLifeline {
+        cloud_endpoints,
+        dns_servers,
+        extra_cidrs: extra_cidrs.to_vec(),
+    }
+}
+
+#[cfg(feature = "enterprise")]
+fn apply_posture_profile(
+    loaded: &mut loader::Loaded,
+    detector: &mut detect::Detector,
+    responder: &mut respond::Responder,
+    cloud_emergency_disarmed: &mut bool,
+    containment_ctrl: &containment::ContainmentController,
+    profile: &str,
+) -> (bool, String) {
+    if containment_ctrl.is_contained() && profile == "observe" {
+        return (
+            false,
+            "refusing observe posture while host containment is active (lift_containment first)"
+                .to_string(),
+        );
+    }
+    *cloud_emergency_disarmed = false;
+    let (wanted_mode, arm_lsm, arm_egress, arm_pkt, xdp_mode) = match profile {
+        "observe" => (Mode::Observe, false, false, false, xdp::XdpMode::Shadow),
+        "balanced" => (Mode::Enforce, true, true, false, xdp::XdpMode::Armed),
+        "lockdown" => (Mode::Enforce, true, true, true, xdp::XdpMode::Armed),
+        other => return (false, format!("unknown posture profile {other:?}")),
+    };
+
+    let mut notes = Vec::new();
+    if let Err(e) = loaded.set_enforce_arm(arm_lsm) {
+        notes.push(format!("enforce_arm: {e}"));
+    }
+    if loaded.egress_hooks_attached() {
+        if let Err(e) = loaded.set_egress_arm(arm_egress) {
+            notes.push(format!("egress_arm: {e}"));
+        }
+        if let Err(e) = loaded.set_egress_pkt_arm(arm_pkt) {
+            notes.push(format!("egress_pkt_arm: {e}"));
+        }
+    } else if arm_egress || arm_pkt {
+        notes.push("egress hooks not attached".to_string());
+    }
+    if loaded.xdp_effective() {
+        if let Err(e) = loaded.set_xdp_mode(xdp_mode) {
+            notes.push(format!("xdp_mode: {e}"));
+        }
+    }
+    detector.set_mode(wanted_mode);
+    *responder = respond::Responder::with_action(
+        wanted_mode,
+        responder.requires_anchored_identity(),
+        responder.action(),
+    );
+    let summary = format!(
+        "posture={profile} mode={wanted_mode:?} lsm_arm={arm_lsm} egress_arm={arm_egress} pkt_arm={arm_pkt} xdp={xdp_mode}{}",
+        if notes.is_empty() {
+            String::new()
+        } else {
+            format!(" notes=[{}]", notes.join("; "))
+        }
+    );
+    (true, summary)
 }
 
 /// Say once per policy load which `[protect]` selectors are weak and which

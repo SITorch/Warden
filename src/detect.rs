@@ -1859,6 +1859,11 @@ impl Detector {
         &self.cfg
     }
 
+    #[cfg(feature = "enterprise")]
+    pub fn set_mode(&mut self, mode: crate::config::Mode) {
+        self.cfg.mode = mode;
+    }
+
     /// Open the per-event enrichment scope unless one is already open. The outer
     /// caller owns the reset, so `judge_and_drain` can wrap `judge` and still let
     /// `evaluate_coverage_upgrade` reuse what `judge` measured.

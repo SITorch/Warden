@@ -390,6 +390,121 @@ impl Responder {
     }
 }
 
+/// Race-free pidfd-anchored signal delivery for remote control & host containment
+/// session severing. Never signals PID <= 1, self PID, kernel threads, protected
+/// PIDs, or PIDs whose live start time disagrees with `expected_start_time`.
+#[allow(clippy::too_many_arguments)]
+pub fn signal_pid_anchored(
+    pid: u32,
+    expected_start_time: Option<u64>,
+    sig: libc::c_int,
+    protected: &Protected,
+    protect_cfg: Option<&crate::config::Protect>,
+    self_ancestors: &std::collections::HashSet<u32>,
+    require_start_time: bool,
+) -> (Action, String) {
+    if pid <= 1 || pid == std::process::id() || self_ancestors.contains(&pid) {
+        return (
+            Action::Refused,
+            format!("refused pid {pid}: init, self, or warden ancestor"),
+        );
+    }
+
+    let pidfd = open_pidfd(pid);
+    let fallback_reason = match &pidfd {
+        Ok(_) => None,
+        Err(err) if err.raw_os_error() == Some(libc::ESRCH) => None,
+        Err(err) => Some(err.raw_os_error().unwrap_or(0)),
+    };
+
+    let live = identity_of(pid);
+    if protected.immune(pid, live.as_starttime()) {
+        close_pidfd(pidfd);
+        return (Action::Refused, format!("refused pid {pid}: protected"));
+    }
+    if let Some(cfg) = protect_cfg {
+        if crate::procscan::is_pid_protected_live(cfg, pid) {
+            close_pidfd(pidfd);
+            return (
+                Action::Refused,
+                format!("refused pid {pid}: protected (live check)"),
+            );
+        }
+    }
+    if let Err(err) = &pidfd {
+        if err.raw_os_error() == Some(libc::ESRCH) {
+            return (Action::Failed, format!("pid {pid} not running (ESRCH)"));
+        }
+    }
+    if require_start_time && expected_start_time.is_none() {
+        close_pidfd(pidfd);
+        return (
+            Action::Unproven,
+            format!("refused pid {pid}: missing expected start_time anchor"),
+        );
+    }
+
+    let pin = match &pidfd {
+        Ok(fd) if live == ProcIdentity::Gone => probe_pin(*fd),
+        _ => PinLife::NotAsked,
+    };
+    let exit_corroborated = pin_corroborates_exit(live, pin)
+        && !matches!(fallback_reason, Some(libc::EPERM) | Some(libc::EACCES));
+
+    match identity_outcome(expected_start_time, live, exit_corroborated) {
+        IdentityOutcome::Match => {}
+        IdentityOutcome::Unproven => {
+            if require_start_time {
+                close_pidfd(pidfd);
+                return (
+                    Action::Unproven,
+                    format!("refused pid {pid}: unproven identity"),
+                );
+            }
+        }
+        IdentityOutcome::Recycled => {
+            close_pidfd(pidfd);
+            return (
+                Action::IdentityChanged,
+                format!("refused pid {pid}: PID recycled ({})", live.explain()),
+            );
+        }
+        IdentityOutcome::Exited => {
+            close_pidfd(pidfd);
+            return (Action::Failed, format!("pid {pid} already exited"));
+        }
+        IdentityOutcome::Unverifiable => {
+            close_pidfd(pidfd);
+            return (
+                Action::Unverifiable,
+                format!("refused pid {pid}: /proc identity unreadable"),
+            );
+        }
+    }
+
+    if let Some(errno) = fallback_reason {
+        close_pidfd(pidfd);
+        return (
+            Action::NotApplied,
+            format!(
+                "refused pid {pid}: pidfd_open failed ({})",
+                std::io::Error::from_raw_os_error(errno)
+            ),
+        );
+    }
+
+    let (res, mech) = signal_via(pidfd, pid, sig);
+    let act = if sig == libc::SIGSTOP {
+        Action::Frozen
+    } else {
+        Action::Killed
+    };
+    match res {
+        Ok(()) => (act, format!("delivered sig={sig} to pid {pid} via {mech}")),
+        Err(e) => (Action::Failed, format!("signal pid {pid} failed: {e}")),
+    }
+}
+
 /// Open a pidfd for `pid` — an immutable handle to one specific process.
 ///
 /// W2K-26: the `errno` is returned, not dropped. The three ways this fails mean

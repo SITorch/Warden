@@ -310,6 +310,10 @@ pub struct CloudControl {
     /// omit `tenant_id` when pulling signed bundles without remote commands (P1 #10).
     #[serde(default)]
     pub allow_global_unscoped_tenant: bool,
+    /// Maintain a persistent outbound SSE stream (`GET /api/v1/agent/stream`) for
+    /// sub-second remote-command and policy wakeups, with automatic polling fallback.
+    #[serde(default = "default_true")]
+    pub stream_enabled: bool,
 }
 
 impl Default for CloudControl {
@@ -326,6 +330,7 @@ impl Default for CloudControl {
             allow_remote_commands: false,
             pinned_public_key_hex: None,
             allow_global_unscoped_tenant: false,
+            stream_enabled: true,
         }
     }
 }
