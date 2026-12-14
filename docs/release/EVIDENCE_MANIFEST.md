@@ -1,18 +1,18 @@
 # Warden Build & Integrity Evidence Manifest (v18)
 
-- **Generated (UTC)**: `2026-12-13T23:16:15Z`
-- **Source Revision**: `dd41a0107b91c601d27d628ab1a2667ec4affb30`
+- **Generated (UTC)**: `2026-12-14T10:39:31Z`
+- **Source Revision**: `310c433cbb98d45e7c7e90d2f6f89aa2b3ef393e`
 - **Rust modules (`src/*.rs`)**: `59`
-- **Qualification Notice**: Current artifact digest `579f44366ddf…` (`warden`) (full SHA-256: `579f44366ddf1d7a6b0fd5cbe7d23f605a37fd33b681794a5f48297351edf688`). Multi-kernel qualification records live in `docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md` and apply only to matching digests.
+- **Qualification Notice**: Current artifact digest `241dd44b84be…` (`bpf/warden.bpf.o`) (full SHA-256: `241dd44b84be807368ced6506830f4f0f5bbcaddec13a093eca7c948222554d0`). Multi-kernel qualification records live in `docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md` and apply only to matching digests.
 
 ## Core Build, Deployment, SBOM & eBPF Artifacts
 
 | File | Size (bytes) | SHA-256 |
 | :--- | ---: | :--- |
-| `Cargo.toml` | 1554 | `14d1f274df2c094d9d136f1004bb742799f99f5c97eb71ea351d5a00f6c4c32d` |
-| `Cargo.lock` | 16687 | `b717435cf3dafac97fc7bd1179da635484c6ce8f7f533cb54405e81bbfebc64d` |
+| `Cargo.toml` | 1554 | `335125f170b04acb673647b8d9d1157d2337da81cbcc8f14b560ca0544b41b0d` |
+| `Cargo.lock` | 16687 | `6cb250a735c495738e1db0a3296ba332cb7f23f163b73b18d9151d00516a8b1a` |
 | `Makefile` | 10815 | `72f80578134f903e1280494b8b3ee8fefa99482b8613fd45328bcf452fb8b360` |
-| `config/warden.toml` | 69072 | `65f680062b5fad8e083a8cbd494cebe248ef36a70095db5cc51b4558a7012e88` |
+| `config/warden.toml` | 69072 | `d34c0d9b3163505c9294d3379161cf9b36c0003fdd63871e0f3944b774583ef2` |
 | `scripts/install_wizard.sh` | 13922 | `017944240ad7c63bc84a83ec4f3728b48ff002c4b43add89b257b450c8bbff64` |
 | `systemd/warden.service` | 11359 | `637f1f11fb8923991b65d5675f38d4acbd7488c0da892f41b638a46756d517c0` |
 | `systemd/warden-deadman@.service` | 3063 | `54ad82978f239a39f034d5527858c8cee9da61b85a12ebf08863a6062fd4aa75` |
@@ -20,11 +20,10 @@
 | `systemd/warden-xdp.conf.example` | 693 | `835e76c4f02cf20fc8063e0d12fb0d316d3127d4232f4304d2b6422363f7d4ba` |
 | `systemd/warden-observe-minimal.conf.example` | 755 | `7b2bf71b94edc307e7f7d2b695173c0875db53eb303f46d85618c06e7cccbb30` |
 | `bpf/warden.h` | 57805 | `7bc930d92bed44b14cf50bf4da7e4f27fac7d7378c89333f977711771828f398` |
-| `bpf/warden.bpf.c` | 180753 | `0212105b17a3e9771585deec74fed98b64769fd24611e1dc7835828944d3be0b` |
-| `bpf/warden.bpf.o` | 1741312 | `59e6447ed5752e58aad10681ba54289837879b6012542bb9cb42ad4ce2aa19e3` |
-| `bpf/.built-from` | 130 | `6516bc862f57d4f12a7acc33ea7f7304eae896155d031374194f3070bca8dfdd` |
-| `docs/release/warden_beta2.spdx.json` | 69696 | `93050aae6a52a0e652f5afb44a66fefc35a3a14c8e2b6fd36e39b6eaef8d56e8` |
-| `target/release/warden` | 8428600 | `579f44366ddf1d7a6b0fd5cbe7d23f605a37fd33b681794a5f48297351edf688` |
+| `bpf/warden.bpf.c` | 180512 | `a1e8391cf1c11069c1d1200f1ef20a455050329e64ee554577f2dc5a58afd8b2` |
+| `bpf/warden.bpf.o` | 1744440 | `241dd44b84be807368ced6506830f4f0f5bbcaddec13a093eca7c948222554d0` |
+| `bpf/.built-from` | 130 | `1793c34e2d4c0aeda822a6710b70be3deb605bba4d97a27e03a5acf27b3f0503` |
+| `docs/release/warden_beta2.spdx.json` | 69634 | `b2c1cd94d51d7a7d5294622dcc1170f832f14cdff6d09db8cad194b7c33dceec` |
 
 ## Userspace Source Modules (`src/*.rs`)
 
@@ -39,9 +38,9 @@
 | `src/btf_compat.rs` | 41716 | `c26098ca6cffd0ff1770680c39db099e27a8449a58a04564b287dbd180c5df33` |
 | `src/c2.rs` | 59361 | `467e25ef5721a39313e2058bc22d763599638344b51c662302b3b7258a187e9e` |
 | `src/cloud_ai_defense.rs` | 22360 | `dc9d6fd02f9c6d9be4fed48368b76102c3d058fade96808a47e624cfa756d68b` |
-| `src/cloud_sync.rs` | 216954 | `440e60e58dcd7fc7d53626c574491009ebd1b43475c39da6ecffdd53264ed20a` |
-| `src/config.rs` | 278280 | `0ceb0709101c60b4b1fc77efe758203dfa091640db71725776fc73ef4646637a` |
-| `src/config_engine.rs` | 78849 | `dbfcbdb22ede0d92a059fc9ecf19ff50c2f40a67777ac12f4c49fff490100c1a` |
+| `src/cloud_sync.rs` | 224629 | `186cb5ef09a6a85ef30eff032ae6c7a26d42bbd4633cd778f7bd2c9c6628cc53` |
+| `src/config.rs` | 278295 | `172844a1ae4e64102a88e8c26e4db763e83414b3f41f8df9c6fa50ba5611f0c9` |
+| `src/config_engine.rs` | 78847 | `0e22bec7422aa329895469f1ed9489ad136c4de46f794eeac6376743597db3ad` |
 | `src/coverage_upgrade.rs` | 38596 | `75160a1baa47c1d92714a9ea191498ea8d0fc2798f4401678d0916b12f03021d` |
 | `src/deliver.rs` | 200311 | `400d3953d332195dde2ffed4257246de61c61fd1bd5a527d8f21ff4814ccc55e` |
 | `src/detect.rs` | 573104 | `f12fa44f3b2e6c965d1bf95d5beb44c20125049f8abd5fb4c0cecfc326aa8615` |
@@ -61,12 +60,12 @@
 | `src/kernel_integrity.rs` | 53166 | `f7e4a67afeea9f0a91e82ba921272a33c0b7847651b5a39de8527e1b06ff28bb` |
 | `src/lib.rs` | 1610 | `8655fefc2b3bfd3fb7dff3811b5ff5a83f917785c29a074d4e25f67a9c2e8038` |
 | `src/lineage.rs` | 10795 | `99f49d8a71d1ed7ed7416580bae8cc678776936e0edbb696a1c46694b8418db8` |
-| `src/loader.rs` | 192145 | `096a2d7dccbf210a85bae832d3b5f5ef3d3e2fbf40ec4d067900a60e505bb14a` |
-| `src/main.rs` | 266608 | `8213b86b41b645f27989eeac837061985a0bef502ab25ddc300995c65910d816` |
+| `src/loader.rs` | 192152 | `bd156300c0fa5f02880ca2f7f97d12f164be9248e5734114673665b7181860b2` |
+| `src/main.rs` | 266926 | `c3bb58157dbcfa362c76b45a101ce01cd614fa0e99e1e27721df13ca848b878f` |
 | `src/net_defense.rs` | 17287 | `d4a9d4e455a036c930aa39a2cf72eccee71d5ed3aa7e8c541a00415773f13133` |
 | `src/net_sketch.rs` | 10573 | `16332e077934d3f75f61ac2311641aab682dc0996804eee7a0bada877de6249d` |
 | `src/net_snap.rs` | 99285 | `8f2ee06dc4eab32646b4ce351401b9c5abf7641157f86b3adbbf6a08e80c562f` |
-| `src/net_vol.rs` | 46043 | `db6f32653f9b717ebc3a06789855b99c8d15ab68ba7cf5788d480f5f3aa5e805` |
+| `src/net_vol.rs` | 46044 | `61a4b6a98743e7b8d90aaffafdae5e87117ab51b673407dee8916ebc4430bbd2` |
 | `src/network_intel.rs` | 59321 | `f609558bb1b251fa49b65c5822d9ec82be81222923e90133b44e80a6cb96f030` |
 | `src/persistence.rs` | 62569 | `86c5e851f752a253600bf8a5fa6750263b46f33bfbd1555e05228a592a492ce8` |
 | `src/policy.rs` | 14845 | `a621122f54e645d7127e4ccee72e4f7b07fc00299ddbe201fcc4f9cea6de0605` |

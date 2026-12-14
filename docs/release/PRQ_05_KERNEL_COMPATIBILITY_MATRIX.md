@@ -1,29 +1,22 @@
 # WARDEN-PRQ-01 — Phase 5 Kernel / Distribution Compatibility Matrix
 
-status=`NOT_QUALIFIED — RC.3 candidate; five guest-kernel rows executed, host row BLOCKED, 24 h soak NOT_RUN`
+status=`NOT_QUALIFIED — RC.4 candidate; no matrix row executed, 24 h soak NOT_RUN`
 
-The current candidate is `warden 0.1.0-rc.3`, an **unpublished** portable
-build. Its embedded eBPF object is 1,741,312 bytes, object SHA-256
-`59e6447ed5752e58aad10681ba54289837879b6012542bb9cb42ad4ce2aa19e3`,
-FNV-1a `e70e70569ffaaa01` (63 entries). The five guest rows in §1 executed
-against this artifact. The bare-host row is `BLOCKED` (no root) and the 24 h
-soak is `NOT_RUN`, so the candidate is explicitly **not qualified**. §2 and §3
-preserve the rc.2 and rc.1 matrices as historical evidence for *their* objects
-only.
+The current candidate is `warden 0.1.0-rc.4`, an **unpublished** build. Its
+embedded eBPF object is 1,744,440 bytes, object SHA-256
+`241dd44b84be807368ced6506830f4f0f5bbcaddec13a093eca7c948222554d0`,
+FNV-1a `242f69259ab6f9b3` (63 entries). No guest-kernel row, bare-host row, armed-enforcement
+matrix, or soak has executed against this object: every qualification row is
+`NOT_RUN`, so the candidate is explicitly **not qualified**. §2 and §3 preserve
+the rc.2 and rc.1 matrices as historical evidence for *their* objects only; §1
+keeps the rc.3 matrix as history for that previous object.
 
-```
-artifact  579f44366ddf1d7a6b0fd5cbe7d23f605a37fd33b681794a5f48297351edf688
-version   warden 0.1.0-rc.3
-```
+No binary artifact is recorded for this candidate: only the source tree and
+the eBPF object are identified. The release binary is intentionally not part of
+the evidence set. Publishing requires a fresh portable build and its own
+qualification run.
 
-`579f4436…` is an 8,428,600-byte portable build made in an Ubuntu 22.04
-container (glibc 2.35); the same bytes were used on every guest row
-(`--version` = `warden 0.1.0-rc.3 — eBPF object 1741312 bytes (fnv-1a
-e70e70569ffaaa01)`). It requires no symbol newer than `GLIBC_2.34` /
-`OPENSSL_3.0.0`. It is not a published artifact, and the SBOM/manifest record
-it as the build of this source candidate.
-
-### Object rebuild before the matrix
+### Release Candidate 3 rebuild history (previous object)
 
 The object committed with the rc.3 source candidate was
 `69442fb36c4b60654d4558a6bca3f3f37875bc2fe94cb1ca300068468145e489`
@@ -38,11 +31,28 @@ same Debian 12 XDP/cgroup check in 1.49 s. Only the compiler changed; no source
 line was revised to fit the verifier. `bpf/.built-from` records the source
 digest `1125e08e…` for the shipped object.
 
-## 1. Release Candidate 3 candidate (matrix run, not qualified)
+## 1. Release Candidate 4 candidate (no matrix run, not qualified)
 
-Artifact `579f4436…`; current object
+### Release Candidate 4 (no run on this object)
+
+No compatibility-matrix row, bare-host row, or soak has executed against object
+`241dd44b84be807368ced6506830f4f0f5bbcaddec13a093eca7c948222554d0` (1,744,440 bytes, FNV-1a `242f69259ab6f9b3`). Every row below is `NOT_RUN`; a
+`SKIP`, `BLOCKED`, or `NOT_RUN` is never reported as a `PASS`.
+
+| Qualification check | Status | Boundary |
+|---|---|---|
+| Five guest-kernel rows on this object | `NOT_RUN` | No harness row has executed against rc.4 |
+| Bare-host row | `NOT_RUN` | No privileged run; the rc.3 host row was `BLOCKED` |
+| 24 h soak on this object | `NOT_RUN` | The rc.3 6 h short soak is a previous-object deviation and does not transfer |
+| Armed-enforcement qualification on this object | `NOT_RUN` | The eight-hook allowed/event/disarm matrix is open |
+| Live SENTINEL / WARDEN Cloud delivery | `NOT_RUN` | No authorized endpoint, tenant, credential, or permission |
+
+### Release Candidate 3 matrix (previous object, historical)
+
+Previous artifact `579f4436…`; object
 `59e6447ed5752e58aad10681ba54289837879b6012542bb9cb42ad4ce2aa19e3`
-(1,741,312 bytes, FNV-1a `e70e70569ffaaa01`).
+(1,741,312 bytes, FNV-1a `e70e70569ffaaa01`). These rows executed on that
+object and do not qualify rc.4.
 
 | Kernel / distribution | PASS | FAIL | SKIP | Notes |
 |---|---|---|---|---|

@@ -2,8 +2,8 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "name": "WARDEN-v0.1.0-rc.3-source-candidate",
-  "documentNamespace": "https://example.invalid/spdx/warden/rc3-candidate-20261213",
+  "name": "WARDEN-v0.1.0-rc.4-source-candidate",
+  "documentNamespace": "https://example.invalid/spdx/warden/rc4-candidate-20261214",
   "creationInfo": {
     "created": "2026-12-13T00:00:00Z",
     "creators": [
@@ -16,19 +16,14 @@
     {
       "SPDXID": "SPDXRef-warden",
       "name": "warden",
-      "versionInfo": "0.1.0-rc.3",
+      "versionInfo": "0.1.0-rc.4",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "licenseConcluded": "GPL-2.0-only",
       "licenseDeclared": "GPL-2.0-only",
       "copyrightText": "NOASSERTION",
       "supplier": "Organization: WARDEN contributors",
-      "checksums": [
-        {
-          "algorithm": "SHA256",
-          "checksumValue": "579f44366ddf1d7a6b0fd5cbe7d23f605a37fd33b681794a5f48297351edf688"
-        }
-      ]
+      "comment": "Source candidate; no binary artifact is recorded for v0.1.0-rc.4. The ledger row is source-only."
     },
     {
       "SPDXID": "SPDXRef-crate-aho_corasick-1_1_5",
@@ -1770,10 +1765,10 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "59e6447ed5752e58aad10681ba54289837879b6012542bb9cb42ad4ce2aa19e3"
+          "checksumValue": "241dd44b84be807368ced6506830f4f0f5bbcaddec13a093eca7c948222554d0"
         }
       ],
-      "comment": "Prebuilt 48-program CO-RE eBPF object rebuilt with -fdebug-prefix-map for public release (builder paths removed). Source provenance in bpf/.built-from."
+      "comment": "Prebuilt 63-entry CO-RE eBPF object rebuilt with -fdebug-prefix-map for public release (builder paths removed). Source provenance in bpf/.built-from."
     }
   ],
   "relationships": [

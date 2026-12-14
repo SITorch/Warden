@@ -1,4 +1,4 @@
-# WARDEN Public Release Candidate 3 — sanitized live-validation runbook
+# WARDEN Public Release Candidate 4 — sanitized live-validation runbook
 
 This runbook is the public-facing replacement for excluded raw validation logs
 (`scripts/LIVE_VALIDATION.md`) and superseded operator guides. It describes how
@@ -6,18 +6,18 @@ to reproduce only the read-only checks and the narrowly scoped, disposable-VM
 checks whose sanitized results are summarized in the PRQ reports below. It does
 not contain a raw host log, credential, hostname, account, PID, or private IP.
 
-> **Status boundary:** WARDEN `v0.1.0-rc.3` is an unpublished, experimental
-> portable build and not a production-qualified EDR/XDR replacement. Five
-> guest-kernel rows of the harness executed against object `59e6447e…`
-> (1,741,312 bytes; 93 PASS / 0 FAIL / 2 SKIP). The bare-host Ubuntu 26.04 row
-> is `BLOCKED`, the full armed-enforcement matrix is `NOT_RUN`, and the 24 h
-> soak is `NOT_RUN` (only a 6 h short soak, a deviation; it passed 15 of 16
-> criteria but failed `soak.ring_drops`, 329 startup events lost). The
-> 2026-12-09 rc.1 rows and the seven-kernel rc.2 rows belong to previous
-> objects; see `PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md`. Repeat the full armed
-> matrix against the exact current object before claiming live host-wide
-> enforcement. A skipped or unavailable check is reported as `SKIP`, `BLOCKED`,
-> or `NOT_RUN`; it is never a `PASS`.
+> **Status boundary:** WARDEN `v0.1.0-rc.4` is an unpublished, experimental
+> build and not a production-qualified EDR/XDR replacement. **No matrix row and
+> no soak have executed against its object `241dd44b…` (1,744,440 bytes); every
+> qualification row is `NOT_RUN`.** The rc.3 object's five guest-kernel rows
+> (93 PASS / 0 FAIL / 2 SKIP), its `BLOCKED` bare-host row and its 6 h short
+> soak (`soak.ring_drops` FAIL, 329 startup events lost) belong to the previous
+> object and do not transfer. The 2026-12-09 rc.1 rows and the seven-kernel rc.2
+> rows likewise belong to previous objects; see
+> `PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md`. Repeat the full matrix and a 24 h soak
+> against the exact current object before claiming live host-wide enforcement.
+> A skipped or unavailable check is reported as `SKIP`, `BLOCKED`, or `NOT_RUN`;
+> it is never a `PASS`.
 
 ## 15. Preflight and kernel compatibility
 

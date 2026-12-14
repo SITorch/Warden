@@ -118,7 +118,7 @@ pub fn profile_docs() -> Vec<ProfileDoc> {
                 "BTF for CO-RE relocation",
             ],
             privilege_requirements: "root, or CAP_BPF+CAP_PERFMON+CAP_SYS_PTRACE and the unit's perf gate setting",
-            resource_implications: "shipped 256 KiB lossy ring; four /proc reads per uncached event",
+            resource_implications: "shipped 4 MiB lossy ring; four /proc reads per uncached event",
             operational_risks: "lowest response risk; missing optional telemetry can hide already-open sockets and slow beacons",
             enforcement_behavior: "mode=observe; every responder off; enforce.arm=false; egress.enabled=false",
             degradation_behavior: "unsupported optional sensors stay off and are listed as unavailable; core detection remains",

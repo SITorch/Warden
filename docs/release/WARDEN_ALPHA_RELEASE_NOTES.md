@@ -1,22 +1,23 @@
-# WARDEN — Public Release Candidate 3 Release Notes (`v0.1.0-rc.3`)
+# WARDEN — Public Release Candidate 4 Release Notes (`v0.1.0-rc.4`)
 
 > **Legacy path notice:** this filename is retained to preserve historical PRQ and inbound links. The Release Candidate 2, Release Candidate 1, and Beta 2 notes are retained below as historical appendices.
 >
-> **Current candidate is not published.** `v0.1.0-rc.3` exists only as an
-> unpublished portable build: there is no tag, no published package, and no
-> published binary asset. Its eBPF object `59e6447e…` (1,741,312 bytes)
-> completed five guest-kernel harness rows (**93 PASS / 0 FAIL / 2 SKIP**); the
-> bare-host row is `BLOCKED`, and only a 6 h short soak ran, so the 24 h soak
-> criterion is `NOT_RUN` and the candidate is explicitly unqualified. The last
-> published pre-release is `v0.1.0-rc.2`.
+> **Current candidate is not published.** `v0.1.0-rc.4` exists only as an
+> unpublished build: there is no tag, no published package, and no published
+> binary asset. Its eBPF object `241dd44b…` (1,744,440 bytes) has **no
+> compatibility-matrix row and no soak**: every qualification row is `NOT_RUN`
+> and the candidate is explicitly unqualified. The rc.3 object's five guest rows
+> (93 PASS / 0 FAIL / 2 SKIP) and its 6 h short soak (`soak.ring_drops` FAIL)
+> belong to the previous object and do not transfer. The last published
+> pre-release is `v0.1.0-rc.2`.
 
-These notes describe the `v0.1.0-rc.3` source candidate: an **experimental,
+These notes describe the `v0.1.0-rc.4` source candidate: an **experimental,
 observe-first** Linux host sensor with optional, off-by-default enforcement. It
 is **not production-qualified** and has not been published. The candidate
-carries the `fentry` fast-path, bridge keep-alive, provenance-cache, and state
-reclamation work listed in `CHANGELOG.md`.
+carries the ring-buffer reservation fix plus the `fentry` fast-path, bridge
+keep-alive, provenance-cache, and state reclamation work listed in `CHANGELOG.md`.
 
-## Status (Release Candidate 3)
+## Status (Release Candidate 4)
 
 | Item | State |
 |---|---|
@@ -27,7 +28,7 @@ reclamation work listed in `CHANGELOG.md`.
 | Privileged harness probes | `PASS` in the five guest rows (LSM denial, pre-opened fd, XDP/cgroup attach, takedown); the full eight-hook armed matrix is `NOT_RUN` |
 | Five-kernel harness | `PASS` (harness) on five guest rows: 93 PASS / 0 FAIL / 2 SKIP; bare-host row `BLOCKED` |
 | 24 h soak | `NOT_RUN`; a 6 h short soak (a deviation) passed 15 of 16 criteria but `FAILED soak.ring_drops` (329 startup events lost) and cannot satisfy the 24 h criterion |
-| Tag / GitHub Release | None for `v0.1.0-rc.3`; `v0.1.0-rc.2` remains the last published pre-release |
+| Tag / GitHub Release | None for `v0.1.0-rc.4`; `v0.1.0-rc.2` remains the last published pre-release |
 | Production qualification | Not achieved (`NOT QUALIFIED`) |
 
 ## What changed in Release Candidate 3
@@ -115,14 +116,14 @@ disposable VMs with verified recovery. `77` is `SKIP`, never a pass.
 
 ## Release assets
 
-No `v0.1.0-rc.3` binary, `SHA256SUMS`, or published SBOM asset exists. The
+No `v0.1.0-rc.4` binary, `SHA256SUMS`, or published SBOM asset exists. The
 candidate has not been tagged and is not a release. When assets are published,
 verify them with `sha256sum -c SHA256SUMS` before use.
 
 ## Honest status and known limitations
 
 - Repository publication: `PUBLIC` — `https://github.com/SITorch/Warden`.
-- GitHub Release / version tag: none for `v0.1.0-rc.3`; `v0.1.0-rc.2` remains
+- GitHub Release / version tag: none for `v0.1.0-rc.4`; `v0.1.0-rc.2` remains
   the last published GitHub **pre-release** (2026-12-12).
 - Production: `NOT QUALIFIED`.
 - Five-kernel compatibility matrix: `PASS` (harness) on five guest rows for

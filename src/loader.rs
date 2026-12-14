@@ -1746,9 +1746,9 @@ impl Loaded {
     ///
     /// `ring_bytes` is the capacity policy asked for (`[runtime].ring_size_kib`);
     /// it is applied at map *creation*, which is the only moment a ring's size is
-    /// still a decision. Passing the default re-states the 256 KiB baked into
-    /// `bpf/warden.bpf.c` and changes nothing, so an operator who never edits the
-    /// new key runs exactly the ring Warden has always run.
+    /// still a decision. Passing the default re-states the 4 MiB baked into
+    /// `bpf/warden.bpf.c`; an operator who never edits the new key still gets a
+    /// ring large enough for the attach-window burst measured on rc.3.
     #[allow(dead_code)]
     pub fn attach(ring_bytes: u32, egress: Option<(&Path, bool)>) -> anyhow::Result<Self> {
         Self::attach_v3(ring_bytes, egress.map(|(p, arm)| (p, &[][..], arm)), None)

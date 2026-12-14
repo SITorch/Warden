@@ -343,7 +343,7 @@ pub enum Mode {
 /// ring Warden has always shipped with; `tests/ringbuf_drop_counter.rs` pins the
 /// object side and `the_runtime_defaults_reproduce_the_shipped_behaviour` pins
 /// this side.
-pub const DEFAULT_RING_KIB: u32 = 256;
+pub const DEFAULT_RING_KIB: u32 = 4096;
 /// Smallest configurable ring. 64 KiB is a power-of-two page count on both 4 KiB
 /// and 64 KiB-page kernels, so the floor is the same number everywhere.
 pub const MIN_RING_KIB: u32 = 64;
@@ -1407,8 +1407,8 @@ pub const NET_VOLUME_TICK_GRANULARITY_SECS: u64 = 10;
 /// back once per interval.
 ///
 /// This section exists because the events ring cannot answer a volume question. A
-/// 344-byte record carrying ~12 bytes of network fact, on a 256 KiB lossy ring
-/// that holds ≈760 records in flight, loses the records that would have summed to
+/// 344-byte record carrying ~12 bytes of network fact, on a 4 MiB lossy ring
+/// that holds ≈12,000 records in flight, loses the records that would have summed to
 /// the answer exactly when the answer matters — under load. Counting in the kernel
 /// and reading the totals in userspace inverts the cost: a few atomic adds per
 /// syscall, and no per-byte trip into userspace at all.
@@ -4890,18 +4890,18 @@ burst_window_secs = 0
     #[test]
     fn the_runtime_defaults_reproduce_the_shipped_behaviour() {
         // W2K-13 added two knobs, and the whole point is that an operator who never
-        // hears about them gets exactly what Warden shipped with: the 256 KiB ring
+        // hears about them gets exactly what Warden ships with: the 4 MiB ring
         // baked into `bpf/warden.bpf.c`, and an enrichment cache short enough that
         // no finding is ever judged against attribution more than a tenth of a
         // second old.
         let cfg: Config = toml::from_str("mode = \"observe\"\n").unwrap();
         assert_eq!(cfg.runtime.ring_size_kib, DEFAULT_RING_KIB);
-        assert_eq!(cfg.runtime.ring_bytes(), 256 * 1024);
-        assert_eq!(cfg.runtime.effective_ring_bytes(4096), 256 * 1024);
+        assert_eq!(cfg.runtime.ring_bytes(), 4 * 1024 * 1024);
+        assert_eq!(cfg.runtime.effective_ring_bytes(4096), 4 * 1024 * 1024);
         assert_eq!(
             cfg.runtime.effective_ring_bytes(65536),
-            256 * 1024,
-            "256 KiB is four 64 KiB pages, so the shipped size survives rounding on \
+            4 * 1024 * 1024,
+            "4096 KiB is 64 pages of 64 KiB, so the shipped size survives rounding on \
              a large-page kernel too"
         );
         assert!(cfg.runtime.ring_size_problem(4096).is_none());

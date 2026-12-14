@@ -406,8 +406,10 @@ fn a_flow_is_recorded_only_for_an_accept_the_kernel_finished() {
     // Both attribution counters carry the flow kind, so ring loss is reported against
     // this sensor rather than a neighbour's.
     assert!(
-        kret.contains("count_drop(WARDEN_FLOW)") && kret.contains("count_submit(WARDEN_FLOW)"),
-        "the flow probe no longer attributes its own submissions and drops"
+        kret.contains("warden_reserve_event(WARDEN_FLOW)")
+            && kret.contains("count_submit(WARDEN_FLOW)"),
+        "the flow probe no longer attributes its own submissions and drops through the \
+         counted reserve helper"
     );
 }
 

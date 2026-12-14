@@ -6,22 +6,21 @@ Observe. Understand. Respond. Protect.
 
 > **PUBLIC RELEASE CANDIDATE 3 — EXPERIMENTAL — NOT PUBLISHED, NOT PRODUCTION QUALIFIED**
 >
-> `PROJECT_STATUS=EXPERIMENTAL_RC` · `RELEASE_VERSION=0.1.0-rc.3` · `PRODUCTION_READY=NO`
+> `PROJECT_STATUS=EXPERIMENTAL_RC` · `RELEASE_VERSION=0.1.0-rc.4` · `PRODUCTION_READY=NO`
 >
 > WARDEN is an observe-first eBPF host agent with optional, off-by-default
-> response. It is not a production-ready EDR/XDR replacement. Current Release Candidate 3
-> BPF object identity: `59e6447ed5752e58aad10681ba54289837879b6012542bb9cb42ad4ce2aa19e3`
-> (1,741,312 bytes, FNV-1a `e70e70569ffaaa01`). This object has **not** been
-> requalified: the five-kernel matrix and the 24 h soak are both `NOT_RUN` on
-> it. Every matrix row and soak result in this tree belongs to an earlier
-> object — the published rc.2 artifact (`f170751f…`, object `1343ce72…`) or the
-> rc.1 artifact (`d2dde3fd…`, object `253dc6f1…`) — and must not be read as
-> evidence for this one. The rc.2 24 h soak also **failed** its pre-registered
-> `soak.cpu` bound (mean 18.45 %, p95 20.18 %, versus 15 %), and that failure is
-> retained. Full exhaustive matrices, soak, live-platform integration and
-> production qualification remain open. See
-> [Known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) and
-> [Release Candidate 3 release notes](docs/release/WARDEN_ALPHA_RELEASE_NOTES.md).
+> response. It is not a production-ready EDR/XDR replacement. Current Release Candidate 4
+> BPF object identity: `241dd44b84be807368ced6506830f4f0f5bbcaddec13a093eca7c948222554d0`
+> (1,744,440 bytes, FNV-1a `242f69259ab6f9b3`). This object has **not** been
+> requalified: no compatibility-matrix row and no soak have run on it, so every
+> qualification row is `NOT_RUN`. The rc.3 five-row matrix and 6 h short soak
+> (`soak.ring_drops` FAIL, 329 startup events lost), and the published rc.2 and
+> rc.1 objects, belong to earlier objects and must not be read as evidence for
+> this one. The rc.2 24 h soak also **failed** its pre-registered `soak.cpu`
+> bound (mean 18.45 %, p95 20.18 %, versus 15 %), and that failure is retained.
+> Full exhaustive matrices, soak, live-platform integration and production
+> qualification remain open. See [Known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md)
+> and [Release Candidate 4 release notes](docs/release/WARDEN_ALPHA_RELEASE_NOTES.md).
 
 WARDEN watches a Linux host from the kernel boundary: process execution,
 signals and ptrace against protected processes, connect/listen activity,
@@ -482,7 +481,7 @@ daemon; the line says so.
 
 | Command | What it answers | What it does NOT answer |
 |---|---|---|
-| `warden --version` | Which build this is, and the FNV-1a digest of the eBPF object compiled into it. The digest is the part that identifies the object: its **length** does not — a comment-only edit to `bpf/warden.bpf.c` changes the bytes. The current built object is 1,741,312 bytes, SHA-256 `59e6447ed5752e58aad10681ba54289837879b6012542bb9cb42ad4ce2aa19e3`, FNV-1a `e70e70569ffaaa01`; `bpf/.built-from` records the BPF source-hash bundling `1125e08e…` that produced it. It has not been requalified: five guest-kernel rows of the harness executed on this object (93 PASS / 0 FAIL / 2 SKIP), but the bare-host row is `BLOCKED` and the 24 h soak is `NOT_RUN`. A 6 h short soak (a deviation) passed 15 of 16 criteria, including CPU at 14.28 %, and failed `soak.ring_drops` (329 startup events lost with the 256 KiB ring); see `PRQ_07` §3.2. The 2026-12-09 five-kernel run belongs to the rc.1 object `253dc6f1…`, and the 2026-12-13 24 h soak belongs to the rc.2 object `1343ce72…` and failed `soak.cpu`; treat this object as unqualified for production. It is built with debug path prefixes relativised via `-fdebug-prefix-map`, so no builder home path is published. This object was rebuilt after the `io_uring` and guard-policy changes, so the historical M15/M16 and FINAL-02 object hashes in the evidence tree identify a **different** build and must not be presented as the current object; their live results do not qualify this one. `make bpf` refreshes the provenance stamp after a source change. | Whether the object loads or is compatible with an untested kernel. |
+| `warden --version` | Which build this is, and the FNV-1a digest of the eBPF object compiled into it. The digest is the part that identifies the object: its **length** does not — a comment-only edit to `bpf/warden.bpf.c` changes the bytes. The current built object is 1,744,440 bytes, SHA-256 `241dd44b84be807368ced6506830f4f0f5bbcaddec13a093eca7c948222554d0`, FNV-1a `242f69259ab6f9b3`; `bpf/.built-from` records the BPF source-hash bundling `143a4068…` that produced it. It has not been requalified: **no compatibility matrix row and no soak have run on this object**, so every qualification row is `NOT_RUN`. The rc.3 five-row matrix (93 PASS / 0 FAIL / 2 SKIP), its bare-host `BLOCKED` row and its 6 h short soak (15 of 16 criteria, `soak.ring_drops` FAIL with 329 startup events lost) belong to the previous object and do not transfer. The rc.1 and rc.2 matrices and the rc.2 24 h soak `soak.cpu` FAIL likewise identify different builds. Treat this object as unqualified for production. It is built with debug path prefixes relativised via `-fdebug-prefix-map`, so no builder home path is published. `make bpf` refreshes the provenance stamp after a source change. | Whether the object loads or is compatible with an untested kernel. |
 | `warden --check` | What the **config** would cover: every coverage sentence the agent will run on, plus the warnings it refuses to keep to itself (unread keys, empty loader allowlist, a plaintext uplink, an empty app cgroup). Reads the file only — safe as `ExecStartPre`, safe in CI, safe unprivileged. | Anything about the kernel. `net_vol`'s line deliberately ends "the hooks and their totals are unknown here". |
 | `warden --check --strict` | The same config audit, but unread keys become a hard failure instead of a warning — for CI and the deploy gate. Names only key names, never values. Refused beside any mode other than `--check`/`--doctor`. | Anything about the kernel; normal startup still uses the non-fatal audit. |
 | `warden --profile-list --config-json` | M16: the five profile contracts (features, prerequisites, risks, enforcement and degradation behavior), machine-readable. | Whether a profile can attach on this kernel; that needs the privileged VM gate. |
@@ -596,17 +595,18 @@ deployed file cannot block validation or recovery. See the
 semantics, backup behavior and safe VM procedures.
 
 - `[runtime]` — the two costs Warden pays per event and per burst.
-  `ring_size_kib` sizes the kernel→userspace events ring (default `256`, the
+  `ring_size_kib` sizes the kernel→userspace events ring (default `4096`, the
   capacity baked into `bpf/warden.bpf.c`; range 64–16384 KiB, and only values the
   kernel honours verbatim — a page-power-of-two — are accepted, so `200` is
   refused with the number to use instead of silently becoming 256). **Restart
   required**: the ring's size is fixed when its map is created. The ring is lossy
-  by contract; the drop counters say which sensor is bleeding, and the answer to
-  a sensor that overruns even a large ring is to mute it, not to keep growing the
-  buffer. The rc.3 six-hour short soak lost 329 events in the first start's
-  ~7.6 s attach/setup window with this 256 KiB default, then lost none in
-  steady state; a supplementary probe at 4096 KiB lost none in the same window.
-  Raise `ring_size_kib` on slow or loaded hosts; see `PRQ_07` §3.2.
+  by contract, but every loss is counted: all 26 sensor reserve sites go through
+  one helper that charges a failed reservation to the per-kind drop counter.
+  There is no startup gate that discards events without counting them. The rc.3
+  six-hour short soak lost 329 events in the first start's ~7.6 s attach/setup
+  window with the old 256 KiB default; rc.4 bakes 4 MiB and removes that silent
+  window. Raise `ring_size_kib` on slow or loaded hosts, and treat `ring_drops`
+  as the only overflow signal; see `PRQ_07` §3.2 for the rc.3 measurement.
   `enrich_cache_ms` (default `100`, `0` disables, above `5000` refused)
   is how long Warden reuses one `/proc` read set for a process instead of taking
   four reads for every event it produces — measured on this host, 51 events from

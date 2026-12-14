@@ -98,13 +98,13 @@ char LICENSE[] SEC("license") = "GPL";
 
 /* ── maps ──────────────────────────────────────────────────────────────── */
 
-/* The event channel to userspace. 256 KiB is plenty for our event rate; the
- * ring buffer is lossy by contract — under flood the kernel drops rather than
- * blocking a syscall. That trade is only safe if the loss is VISIBLE, which is
+/* The event channel to userspace. 4 MiB holds the attach-window burst on a
+ * slow host; the ring is lossy by contract — under flood the kernel drops
+ * rather than blocking a syscall. That trade is only safe if the loss is VISIBLE, which is
  * what the `ringbuf_drops` map below is for. */
 struct {
 	__uint(type, BPF_MAP_TYPE_RINGBUF);
-	__uint(max_entries, 256 * 1024);
+	__uint(max_entries, 4 * 1024 * 1024);
 } events SEC(".maps");
 
 /* W-02: the ring-buffer drop counter.
@@ -236,6 +236,28 @@ static __always_inline __u32 agent_self_tgid(void)
 	__u32 slot = CFG_AGENT_TGID;
 	__u32 *pid = bpf_map_lookup_elem(&runtime_cfg, &slot);
 	return pid ? *pid : 0;
+}
+
+/* Central ring-buffer reservation — the only direct
+ * `bpf_ringbuf_reserve` against the events ring in this file.
+ *
+ * Every sensor calls this instead of reserving inline, so a full ring can fail
+ * in exactly ONE place, and that place always charges the loss to the sensor's
+ * per-kind counter (`count_drop`). An uncounted reserve is the W-02 bug itself:
+ * a lossy ring that looks like a quiet host.
+ *
+ * There is deliberately no startup gate here. A gate that returns NULL without
+ * counting would hide attach-window losses — the rc.3 short soak measured 329
+ * events lost in that window with a 256 KiB ring. The ring is 4 MiB instead, so
+ * the startup burst fits; any real overflow is counted and reported. */
+static __always_inline struct warden_event *warden_reserve_event(__u32 kind)
+{
+	struct warden_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
+	if (!e) {
+		count_drop(kind);
+		return NULL;
+	}
+	return e;
 }
 
 /* ── the enforcing guard map ─────────────────────────────────────────────────
@@ -516,11 +538,9 @@ int warden_on_exec(struct trace_event_raw_sched_process_exec *ctx)
 	if (!sensor_emitting(CFG_EXEC_EMIT))
 		return 0; /* exec sensor muted (learning window) */
 
-	struct warden_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
-	if (!e) {
-		count_drop(WARDEN_EXEC); /* ring full: drop, don't block. */
+	struct warden_event *e = warden_reserve_event(WARDEN_EXEC);
+	if (!e)
 		return 0;
-	}
 
 	__builtin_memset(e, 0, sizeof(*e));
 	e->kind = WARDEN_EXEC;
@@ -589,11 +609,9 @@ static __always_inline int do_warden_on_task_kill(struct task_struct *p, void *i
 	else if (si_code == WARDEN_SI_SIGIO)
 		delivery = WARDEN_SIGDELIV_SIGIO;
 
-	struct warden_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
-	if (!e) {
-		count_drop(WARDEN_SIGNAL);
+	struct warden_event *e = warden_reserve_event(WARDEN_SIGNAL);
+	if (!e)
 		return 0;
-	}
 
 	__builtin_memset(e, 0, sizeof(*e));
 	e->kind = WARDEN_SIGNAL;
@@ -644,11 +662,9 @@ static __always_inline int do_warden_on_ptrace(struct task_struct *child, unsign
 	if (!pid_is_protected(target))
 		return 0;
 
-	struct warden_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
-	if (!e) {
-		count_drop(WARDEN_PTRACE);
+	struct warden_event *e = warden_reserve_event(WARDEN_PTRACE);
+	if (!e)
 		return 0;
-	}
 
 	__builtin_memset(e, 0, sizeof(*e));
 	e->kind = WARDEN_PTRACE;
@@ -717,11 +733,9 @@ static __always_inline int do_warden_on_connect(struct socket *sock, struct sock
 	 *
 	 * `sk_protocol` is a real BTF member of struct sock on both kernels this
 	 * stage was verified against (see the header's note on the accessor). */
-	struct warden_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
-	if (!e) {
-		count_drop(WARDEN_CONNECT);
+	struct warden_event *e = warden_reserve_event(WARDEN_CONNECT);
+	if (!e)
 		return 0;
-	}
 
 	__builtin_memset(e, 0, sizeof(*e));
 	e->kind = WARDEN_CONNECT;
@@ -888,11 +902,9 @@ int BPF_KRETPROBE(warden_on_connect_result, long rc)
 	if (outcome == WARDEN_CONNECT_NO_CLAIM)
 		return 0;
 
-	struct warden_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
-	if (!e) {
-		count_drop(WARDEN_CONNECT_RESULT);
+	struct warden_event *e = warden_reserve_event(WARDEN_CONNECT_RESULT);
+	if (!e)
 		return 0;
-	}
 
 	__builtin_memset(e, 0, sizeof(*e));
 	e->kind = WARDEN_CONNECT_RESULT;
@@ -1064,12 +1076,9 @@ int BPF_KRETPROBE(warden_on_flow, long rc_in)
 	 * host flows no host process owns. */
 	__u32 net_inum = BPF_CORE_READ(sk, __sk_common.skc_net.net, ns.inum);
 
-	struct warden_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
-
-	if (!e) {
-		count_drop(WARDEN_FLOW);
+	struct warden_event *e = warden_reserve_event(WARDEN_FLOW);
+	if (!e)
 		return 0;
-	}
 
 	__builtin_memset(e, 0, sizeof(*e));
 	e->kind = WARDEN_FLOW;
@@ -1504,7 +1513,7 @@ static __always_inline int do_warden_on_commit_creds(struct cred *new)
 		if (old_nsupp != new_nsupp) mask |= WARDEN_CRED_CHANGE_NSUPP;
 
 		if (mask != 0) {
-			struct warden_event *cs = bpf_ringbuf_reserve(&events, sizeof(*cs), 0);
+			struct warden_event *cs = warden_reserve_event(WARDEN_CRED_STATE);
 			if (cs) {
 				__builtin_memset(cs, 0, sizeof(*cs));
 				cs->kind = WARDEN_CRED_STATE;
@@ -1540,8 +1549,6 @@ static __always_inline int do_warden_on_commit_creds(struct cred *new)
 				snap->thread_id = cs->actor_tid;
 				count_submit(WARDEN_CRED_STATE);
 				bpf_ringbuf_submit(cs, 0);
-			} else {
-				count_drop(WARDEN_CRED_STATE);
 			}
 		}
 	}
@@ -1555,11 +1562,9 @@ static __always_inline int do_warden_on_commit_creds(struct cred *new)
 	if (!became_root && !gained_caps)
 		return 0;
 
-	struct warden_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
-	if (!e) {
-		count_drop(WARDEN_CREDS);
+	struct warden_event *e = warden_reserve_event(WARDEN_CREDS);
+	if (!e)
 		return 0;
-	}
 
 	__builtin_memset(e, 0, sizeof(*e));
 	e->kind = WARDEN_CREDS;
@@ -1609,11 +1614,9 @@ int warden_on_module_load(struct trace_event_raw_module_load *ctx)
 	if (!sensor_emitting(CFG_MODULE_EMIT))
 		return 0;
 
-	struct warden_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
-	if (!e) {
-		count_drop(WARDEN_MODULE);
+	struct warden_event *e = warden_reserve_event(WARDEN_MODULE);
+	if (!e)
 		return 0;
-	}
 
 	__builtin_memset(e, 0, sizeof(*e));
 	e->kind = WARDEN_MODULE;
@@ -1684,11 +1687,9 @@ static __always_inline int do_warden_on_inode_rename(struct inode *old_dir, stru
 	if (!sensor_emitting(CFG_FILE_EMIT))
 		return 0;
 
-	struct warden_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
-	if (!e) {
-		count_drop(WARDEN_FILE);
+	struct warden_event *e = warden_reserve_event(WARDEN_FILE);
+	if (!e)
 		return 0;
-	}
 
 	__builtin_memset(e, 0, sizeof(*e));
 	e->kind = WARDEN_FILE;
@@ -1724,11 +1725,9 @@ static __always_inline int do_warden_on_inode_unlink(struct inode *dir, struct d
 	if (!sensor_emitting(CFG_FILE_EMIT))
 		return 0;
 
-	struct warden_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
-	if (!e) {
-		count_drop(WARDEN_FILE);
+	struct warden_event *e = warden_reserve_event(WARDEN_FILE);
+	if (!e)
 		return 0;
-	}
 
 	__builtin_memset(e, 0, sizeof(*e));
 	e->kind = WARDEN_FILE;
@@ -1783,11 +1782,9 @@ static __always_inline int do_warden_on_inode_create(struct inode *dir, struct d
 	if (!sensor_emitting(CFG_SERVICE_EMIT))
 		return 0;
 
-	struct warden_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
-	if (!e) {
-		count_drop(WARDEN_SERVICE);
+	struct warden_event *e = warden_reserve_event(WARDEN_SERVICE);
+	if (!e)
 		return 0;
-	}
 
 	__builtin_memset(e, 0, sizeof(*e));
 	e->kind = WARDEN_SERVICE;
@@ -1821,11 +1818,9 @@ int BPF_KPROBE(warden_on_inode_link, struct dentry *old_dentry, struct inode *di
 	if (!sensor_emitting(CFG_SERVICE_EMIT))
 		return 0;
 
-	struct warden_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
-	if (!e) {
-		count_drop(WARDEN_SERVICE);
+	struct warden_event *e = warden_reserve_event(WARDEN_SERVICE);
+	if (!e)
 		return 0;
-	}
 
 	__builtin_memset(e, 0, sizeof(*e));
 	e->kind = WARDEN_SERVICE;
@@ -1846,11 +1841,9 @@ int BPF_KPROBE(warden_on_inode_symlink, struct inode *dir, struct dentry *dentry
 	if (!sensor_emitting(CFG_SERVICE_EMIT))
 		return 0;
 
-	struct warden_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
-	if (!e) {
-		count_drop(WARDEN_SERVICE);
+	struct warden_event *e = warden_reserve_event(WARDEN_SERVICE);
+	if (!e)
 		return 0;
-	}
 
 	__builtin_memset(e, 0, sizeof(*e));
 	e->kind = WARDEN_SERVICE;
@@ -1900,11 +1893,9 @@ int BPF_KPROBE(warden_on_listen, struct socket *sock, int backlog)
 	 * kernel holds, not what the syscall's contract implies. */
 	__u16 proto = BPF_CORE_READ(sk, sk_protocol);
 
-	struct warden_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
-	if (!e) {
-		count_drop(WARDEN_LISTEN);
+	struct warden_event *e = warden_reserve_event(WARDEN_LISTEN);
+	if (!e)
 		return 0;
-	}
 
 	__builtin_memset(e, 0, sizeof(*e));
 	e->kind = WARDEN_LISTEN;
@@ -1962,11 +1953,9 @@ int BPF_KPROBE(warden_on_bpf, int cmd, union bpf_attr *attr)
 	if (cmd != BPF_PROG_LOAD)
 		return 0;
 
-	struct warden_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
-	if (!e) {
-		count_drop(WARDEN_BPFLOAD);
+	struct warden_event *e = warden_reserve_event(WARDEN_BPFLOAD);
+	if (!e)
 		return 0;
-	}
 
 	__builtin_memset(e, 0, sizeof(*e));
 	e->kind = WARDEN_BPFLOAD;
@@ -2017,11 +2006,9 @@ int BPF_KPROBE(warden_on_sb_mount, const char *dev_name, const struct path *path
 	if (!sensor_emitting(CFG_MOUNT_EMIT))
 		return 0;
 
-	struct warden_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
-	if (!e) {
-		count_drop(WARDEN_MOUNT);
+	struct warden_event *e = warden_reserve_event(WARDEN_MOUNT);
+	if (!e)
 		return 0;
-	}
 
 	__builtin_memset(e, 0, sizeof(*e));
 	e->kind = WARDEN_MOUNT;
@@ -2045,11 +2032,9 @@ int BPF_KPROBE(warden_on_move_mount, const struct path *from_path,
 	if (!sensor_emitting(CFG_MOUNT_EMIT))
 		return 0;
 
-	struct warden_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
-	if (!e) {
-		count_drop(WARDEN_MOUNT);
+	struct warden_event *e = warden_reserve_event(WARDEN_MOUNT);
+	if (!e)
 		return 0;
-	}
 
 	__builtin_memset(e, 0, sizeof(*e));
 	e->kind = WARDEN_MOUNT;
@@ -2181,7 +2166,7 @@ static __always_inline int guard_inode(struct inode *inode, __u32 intent, __u32 
 	 * enforce the verdict even if emission is muted — denial must not depend on a
 	 * log channel — but muting lets an operator quiet a noisy shadow window. */
 	if (sensor_emitting(CFG_ACCESS_EMIT)) {
-		struct warden_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
+		struct warden_event *e = warden_reserve_event(WARDEN_ACCESS);
 		if (e) {
 			__builtin_memset(e, 0, sizeof(*e));
 			e->kind = WARDEN_ACCESS;
@@ -2197,13 +2182,10 @@ static __always_inline int guard_inode(struct inode *inode, __u32 intent, __u32 
 			e->target_pid = pol->authorized_uid; /* who WAS authorised (reused slot) */
 			count_submit(WARDEN_ACCESS);
 			bpf_ringbuf_submit(e, 0);
-		} else {
-			/* Ring full ⇒ drop the record, but still return the verdict
-			 * below: denial must never depend on the log channel. The
-			 * drop is counted, so a muted access stream under flood
-			 * shows up as loss rather than as a quiet box. */
-			count_drop(WARDEN_ACCESS);
 		}
+		/* If ring is full, warden_reserve_event() already counted the drop
+		 * via count_drop(WARDEN_ACCESS), and we still return the verdict
+		 * below so denial never depends on the log channel. */
 	}
 
 	if (verdict < 0)
@@ -3385,11 +3367,9 @@ static __always_inline int do_warden_on_fork(struct task_struct *p)
 	if (child_pid == 0 || child_pid != child_tgid || child_pid == parent_tgid)
 		return 0;
 
-	struct warden_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
-	if (!e) {
-		count_drop(WARDEN_PROC_FORK);
+	struct warden_event *e = warden_reserve_event(WARDEN_PROC_FORK);
+	if (!e)
 		return 0;
-	}
 
 	__builtin_memset(e, 0, sizeof(*e));
 	e->kind = WARDEN_PROC_FORK;
@@ -3435,11 +3415,9 @@ int warden_on_exit(struct trace_event_raw_sched_process_exit *ctx)
 	if (pid != tgid || tgid == 0)
 		return 0;
 
-	struct warden_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
-	if (!e) {
-		count_drop(WARDEN_PROC_EXIT);
+	struct warden_event *e = warden_reserve_event(WARDEN_PROC_EXIT);
+	if (!e)
 		return 0;
-	}
 
 	__builtin_memset(e, 0, sizeof(*e));
 	e->kind = WARDEN_PROC_EXIT;
@@ -3475,11 +3453,9 @@ static __always_inline int do_warden_on_mprotect(struct vm_area_struct *vma, uns
 	if (!is_anon && !is_rwx)
 		return 0;
 
-	struct warden_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
-	if (!e) {
-		count_drop(WARDEN_MPROTECT);
+	struct warden_event *e = warden_reserve_event(WARDEN_MPROTECT);
+	if (!e)
 		return 0;
-	}
 
 	__builtin_memset(e, 0, sizeof(*e));
 	e->kind = WARDEN_MPROTECT;
@@ -3530,11 +3506,9 @@ int BPF_KPROBE(warden_on_mmap, struct file *file, unsigned long prot,
 	if ((prot & (PROT_WRITE | PROT_EXEC)) != (PROT_WRITE | PROT_EXEC))
 		return 0;
 
-	struct warden_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
-	if (!e) {
-		count_drop(WARDEN_MPROTECT);
+	struct warden_event *e = warden_reserve_event(WARDEN_MPROTECT);
+	if (!e)
 		return 0;
-	}
 
 	__builtin_memset(e, 0, sizeof(*e));
 	e->kind = WARDEN_MPROTECT;
@@ -3583,11 +3557,9 @@ static __always_inline int emit_cred_attempt_entry(struct cred *new_cred,
 
 	bpf_map_update_elem(&cred_pending, &pid_tgid, &rec, BPF_ANY);
 
-	struct warden_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
-	if (!e) {
-		count_drop(WARDEN_CRED_ATTEMPT);
+	struct warden_event *e = warden_reserve_event(WARDEN_CRED_ATTEMPT);
+	if (!e)
 		return 0;
-	}
 	__builtin_memset(e, 0, sizeof(*e));
 	e->kind = WARDEN_CRED_ATTEMPT;
 	fill_actor(e);
@@ -3616,11 +3588,9 @@ static __always_inline int emit_cred_attempt_result(__u32 hook, int ret)
 	rec.ret = (__s32)ret;
 	rec.thread_id = tid;
 
-	struct warden_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
-	if (!e) {
-		count_drop(WARDEN_CRED_ATTEMPT);
+	struct warden_event *e = warden_reserve_event(WARDEN_CRED_ATTEMPT);
+	if (!e)
 		return 0;
-	}
 	__builtin_memset(e, 0, sizeof(*e));
 	e->kind = WARDEN_CRED_ATTEMPT;
 	fill_actor(e);
@@ -4482,11 +4452,9 @@ int handle_io_uring_create(struct trace_event_raw_io_uring_create *ctx)
 	if (!sensor_emitting(CFG_BPF_EMIT))
 		return 0;
 
-	struct warden_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
-	if (!e) {
-		count_drop(WARDEN_BPFLOAD);
+	struct warden_event *e = warden_reserve_event(WARDEN_BPFLOAD);
+	if (!e)
 		return 0;
-	}
 
 	__builtin_memset(e, 0, sizeof(*e));
 	e->kind = WARDEN_BPFLOAD;
