@@ -23,7 +23,7 @@ under a version that already names different bytes.
 | `0.1.0-beta.2` | 2026-12-07 | `1e19c81b717cff505abdf4766f2096f3153482879603dcc3002ececd5f14e144` | `253dc6f1e2e0bc7e96454a0ca299352737d3566e2a6117a68a666aff2b06f8a5` | five kernels | qualification-only; NOT FOR PUBLICATION under beta.2 |
 | `0.1.0-rc.1` | 2026-12-09 | `d2dde3fd418b4f4fe220f2904215034b8151ce496f9056575c4893caa1c83865` | `253dc6f1e2e0bc7e96454a0ca299352737d3566e2a6117a68a666aff2b06f8a5` | five kernels (78 PASS / 0 FAIL / 2 SKIP) | release-candidate build; published as pre-release under `v0.1.0-rc.1` |
 | `0.1.0-rc.2` | 2026-12-12 | `f170751f6c6b1f6312c6b17b9a6128228b2daefd977963b7641d93cc0e85f79e` | `1343ce72e4daee3cb9f9591ef324a23a44fa938309ec5bb47e1939a7fc57623e` | 7 of 7 rows run (115 PASS / 0 FAIL / 4 SKIP); Rocky 10.3 added post-publication on a rented AVX2 host | portable build (`v9.1` security hardening), 8,304,912 B on Ubuntu 22.04.5, max `GLIBC_2.34`; published as pre-release under `v0.1.0-rc.2`; production NOT QUALIFIED |
-| `0.1.0-rc.5` | 2026-12-14 | `source-only` | `241dd44b84be807368ced6506830f4f0f5bbcaddec13a093eca7c948222554d0` | no matrix row executed; 24 h soak `NOT_RUN` | source-only integration candidate (audit fixes + Phase 1 control plane + Phase 2 posture); NOT FOR PUBLICATION and NOT QUALIFIED |
+| `0.1.0-rc.5` | 2026-12-14 | `890af7311abcae5cae1d278895e78d7e799052688095a1823a154370c82e5ec0` | `241dd44b84be807368ced6506830f4f0f5bbcaddec13a093eca7c948222554d0` | five guest rows (98 PASS / 0 FAIL / 2 SKIP); bare-host row `NOT_RUN`; 24 h soak `NOT_RUN` (70-minute smoke: 15/15 observed criteria PASS, verdict `PARTIAL`) | portable qualification build (Ubuntu 22.04 container, max `GLIBC_2.34`); live control-plane/posture E2E `PASS` on Debian 13; NOT FOR PUBLICATION and NOT QUALIFIED |
 | `0.1.0-rc.4` | 2026-12-14 | `source-only` | `241dd44b84be807368ced6506830f4f0f5bbcaddec13a093eca7c948222554d0` | no matrix row executed; 24 h soak `NOT_RUN` | source-only candidate; NOT FOR PUBLICATION and NOT QUALIFIED |
 | `0.1.0-rc.3` | 2026-12-13 | `579f44366ddf1d7a6b0fd5cbe7d23f605a37fd33b681794a5f48297351edf688` | `59e6447ed5752e58aad10681ba54289837879b6012542bb9cb42ad4ce2aa19e3` | five guest rows (93 PASS / 0 FAIL / 2 SKIP); bare-host row `BLOCKED`; 24 h soak `NOT_RUN` (6 h short soak: 15 of 16 PASS, `ring_drops` FAIL) | local portable build; NOT FOR PUBLICATION and NOT QUALIFIED |
 
@@ -62,8 +62,15 @@ under a version that already names different bytes.
    soak ran, a deviation reported in `RC3_SHORT_SOAK_DEVIATION.md`; it passed
    15 of 16 criteria and failed `soak.ring_drops`, 329 startup events lost).
    The rc.2 matrix and soak results do not transfer.
-10. `0.1.0-rc.4` and `0.1.0-rc.5` are unpublished source-only candidates over
-    the same eBPF object `241dd44b…`. Neither has a matrix row or a soak run,
-    and rc.5 integrates new userspace control-plane, containment and posture
-    code that has not executed under qualification. Neither may be tagged or
-    published under its version string, and no earlier evidence transfers.
+10. `0.1.0-rc.4` is an unpublished source-only candidate over object `241dd44b…`.
+    `0.1.0-rc.5` is an unpublished portable qualification build (`890af731…`)
+    over the same object; its five guest-kernel rows ran (98 PASS / 0 FAIL /
+    2 SKIP), while the bare-host row and the 24 h soak are `NOT_RUN`. A
+    pre-registered 70-minute soak smoke completed with 15 of 15 observed
+    criteria `PASS` but its verdict is `PARTIAL` (the 12-hour memory tail does
+    not exist in 70 minutes), as reported in `RC5_SOAK_SMOKE_DEVIATION.md`.
+    rc.5 integrates new userspace control-plane, containment and posture code:
+    the live control-plane and posture tests passed on Debian 13, but real
+    host containment, live freeze/thaw and the eight-hook armed matrix remain
+    `NOT_RUN`. Neither version may be tagged or published under its version
+    string, and no earlier evidence transfers.

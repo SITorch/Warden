@@ -1,6 +1,6 @@
-# RC.5 soak smoke (pre-registration, deviation from the 24-hour plan)
+# RC.5 soak smoke (completed deviation from the 24-hour plan)
 
-status=`PRE-REGISTERED — 70-minute smoke on the rc.5 portable artifact; 24 h qualification NOT_RUN`
+status=`COMPLETED 2026-12-14 — 15 of 15 observed criteria PASS, overall PARTIAL; 24 h qualification NOT_RUN`
 
 This document fixes the parameters of a **70-minute** soak smoke of the
 `0.1.0-rc.5` portable artifact before the run starts. It is a deliberate
@@ -69,5 +69,52 @@ shorter than 24 hours, and any `FAIL` is reported as a `FAIL`.
 
 ## 5. Result
 
-Filled in after the run from `RESULT.txt`; until then this section is empty
-and the run is `NOT_RUN`.
+The run started at `2026-12-14T22:22:53Z` and finished at `2026-12-14T23:33:51Z`.
+`run.log` records the artifact SHA-256 `890af731…` and
+`config_check_rc=0`; the run lasted 4,210 s against a planned 4,200 s and
+produced 71 samples. The planned outage, SIGHUP and graceful restart all
+executed at their scheduled offsets. `RESULT.txt` reports every criterion as
+`PASS`:
+
+| Criterion | Status | Detail from `RESULT.txt` |
+|---|---|---|
+| `soak.samples` | PASS | 71 samples of ~70; max gap 61 s |
+| `soak.availability` | PASS | no unplanned downtime samples |
+| `soak.memory` | PASS | baseline 64,112 KB → final 64,640 KB (+0.8 %), max 75,868 KB, slope −1,122.49 KB/h |
+| `soak.fds` | PASS | baseline 123, max 125, final 123 |
+| `soak.threads` | PASS | baseline 4, max 4 |
+| `soak.cpu` | PASS | mean 13.43 % of one vCPU, p95 15.57 % |
+| `soak.ring_drops` | PASS | max dropped since start 0; no `DROPPED` line |
+| `soak.bridge_lost` | PASS | no loss line and 0 `LOST` in every shutdown summary |
+| `soak.delivery` | PASS | 79,535 delivered of 79,535 (100.00 %), pending_on_disk 0, final spool 0 B, exit status 0 |
+| `soak.outage_recovery` | PASS | spool peak 7,349,885 B; drained and delivery resumed 57 s after the sink returned |
+| `soak.restart` | PASS | stop 4.55 s, startup 4.22 s, pid 1525 → 102903, spool drained |
+| `soak.sighup` | PASS | pid 1525 → 1525, up for 59 s after (1 sample) |
+| `soak.disk` | PASS | free 6,296 MiB, journal 33,248 KiB, peak spool 7,177 KiB |
+| `soak.kernel` | PASS | no OOM/verifier/lockup line in 4 captured line(s) |
+| `soak.liveness` | PASS | accepted 5,018 → 35,636 in the final hour |
+
+**Verdict: `PARTIAL`, not `PASS`.** `analyze.py` printed `OVERALL: PASS`
+because its mechanical verdict has no duration guard, but this document
+pre-registers that a run shorter than 24 hours cannot be reported as `PASS`.
+Two facts keep the verdict at `PARTIAL`:
+
+- the 24-hour duration criterion was not met, so the 24 h soak remains
+  `NOT_RUN`;
+- the memory criterion's last-12-hour slope window does not exist in a
+  70-minute run. The analyzer's cutoff (`duration − 12 h`) is negative, so it
+  computed the slope over the whole observed window instead; the −1,122.49 KB/h
+  reading describes 70 minutes only and is **not** the 12-hour tail the 24 h
+  plan requires. The pre-registration expected `soak.memory` to be `UNKNOWN`
+  for this reason; the analyzer evaluated it, and that short-window reading is
+  reported here as such, not as a 24 h memory `PASS`.
+
+The run also does not repeat the previous failures: the rc.2 CPU bound is met
+(mean 13.43 % ≤ 15 %) and the rc.3 startup ring-drop failure is absent (0
+drops). Those readings are evidence for this artifact on this one kernel only.
+
+Boundary: one kernel, one virtual host, one synthetic local sink that accepted
+every request without validating a finding. The guest has no `bpf` LSM, so this
+run exercises observation, ring delivery, spooling and bridge recovery, not
+BPF-LSM denial. It is not a WardenCloud deployment and not a production
+qualification; the candidate remains **NOT QUALIFIED**.

@@ -1,23 +1,31 @@
 # WARDEN-PRQ-01 — Phase 5 Kernel / Distribution Compatibility Matrix
 
-status=`NOT_QUALIFIED — RC.5 candidate; no matrix row executed, 24 h soak NOT_RUN`
+status=`NOT_QUALIFIED — RC.5 five guest rows executed (98 PASS / 0 FAIL / 2 SKIP); 70-minute smoke PARTIAL; bare-host row and 24 h soak NOT_RUN`
 
-The current candidate is `warden 0.1.0-rc.5`, an **unpublished** source build. Its
-embedded eBPF object is 1,744,440 bytes, object SHA-256
+artifact 890af7311abcae5cae1d278895e78d7e799052688095a1823a154370c82e5ec0
+version warden 0.1.0-rc.5
+
+The current candidate is `warden 0.1.0-rc.5`, an **unpublished** qualification
+build. Its embedded eBPF object is 1,744,440 bytes, object SHA-256
 `241dd44b84be807368ced6506830f4f0f5bbcaddec13a093eca7c948222554d0`,
-FNV-1a `242f69259ab6f9b3` (63 entries). No guest-kernel row, bare-host row, armed-enforcement
-matrix, or soak has executed against this object: every qualification row is
-`NOT_RUN`, so the candidate is explicitly **not qualified**. §2 and §3 preserve
-the rc.2 and rc.1 matrices as historical evidence for *their* objects only; §1
-keeps the rc.3 matrix as history for that previous object.
+FNV-1a `242f69259ab6f9b3`. The five guest-kernel rows in §1.2 have now executed
+against that object; the bare-host row, the eight-hook armed-enforcement matrix
+and the 24 h soak remain `NOT_RUN`. The candidate is therefore still explicitly
+**not qualified**. §2 and §3 preserve the rc.2 and rc.1 matrices as historical
+evidence for *their* objects only; §1 keeps the rc.3 matrix as history for that
+previous object.
 
-No binary artifact is recorded for this candidate: only the source tree and
-the eBPF object are identified. The release binary is intentionally not part of
-the evidence set. Publishing requires a fresh portable build and its own
-qualification run. The rc.5 tree integrates the audit-fix set, the Phase 1
-realtime control plane and deep remote actions, and the Phase 2 posture agent;
-none of those new code paths carries kernel-matrix, armed-enforcement or soak
-evidence yet.
+Qualification used one portable binary artifact, SHA-256
+`890af7311abcae5cae1d278895e78d7e799052688095a1823a154370c82e5ec0`, built
+from source revision `ae3ef68` in the Ubuntu 22.04 container (rustc 1.95.0,
+max `GLIBC_2.34`). The artifact is not published and is not part of a package;
+it exists only to make the five rows comparable against one binary. The rc.5
+tree integrates the audit-fix set, the Phase 1 realtime control plane and deep
+remote actions, and the Phase 2 posture agent; the live cross-process tests for
+the new control-plane and posture paths ran on the Debian 13 guest (§1.3). A
+pre-registered 70-minute soak smoke also completed on Ubuntu 24.04 with 15 of
+15 observed criteria `PASS`; it is `PARTIAL`, not the 24 h soak, and is
+recorded in `RC5_SOAK_SMOKE_DEVIATION.md`.
 
 ### Release Candidate 3 rebuild history (previous object)
 
@@ -34,23 +42,83 @@ same Debian 12 XDP/cgroup check in 1.49 s. Only the compiler changed; no source
 line was revised to fit the verifier. `bpf/.built-from` records the source
 digest `1125e08e…` for the shipped object.
 
-## 1. Release Candidate 5 candidate (no matrix run, not qualified)
+## 1. Release Candidate 5 candidate (five guest rows executed, not fully qualified)
 
-### Release Candidate 5 (no run on this object)
+### 1.1 Method and harness
 
-No compatibility-matrix row, bare-host row, or soak has executed against object
-`241dd44b84be807368ced6506830f4f0f5bbcaddec13a093eca7c948222554d0` (1,744,440 bytes, FNV-1a `242f69259ab6f9b3`). Every row below is `NOT_RUN`; a
-`SKIP`, `BLOCKED`, or `NOT_RUN` is never reported as a `PASS`.
+Each row ran the rc.3 check set (17 kernel checks + 2 artifact-identity checks)
+plus one verifier `loadall` probe: 20 classifications per row. The harness ran
+as root inside a disposable Incus VM with a working VM agent; the object was
+never loaded on the development host (`unprivileged_bpf_disabled=2`). The
+binary under test is the portable artifact named above; every row printed
+`warden 0.1.0-rc.5 — eBPF object 1744440 bytes (fnv-1a 242f69259ab6f9b3)` and
+the same embedded-object classification.
+
+The `loadall` probe cannot load the shipped object byte-for-byte: the object
+carries six kernel-ABI variant programs in three pairs, and the daemon selects
+one program per pair from host BTF (UDP send/recv arity and `inode_setattr`
+arity). `bpftool prog loadall` loads both halves of each pair, so on any kernel
+one half is rejected. The probe therefore loads an ABI-cut object compiled
+from the same sources with the three programs the loader would *not* select on
+that kernel removed:
+
+| Kernel family | Programs kept | Expected pins |
+|---|---|---|
+| Linux >= 6.9 (Debian 13) | new UDP variants + 3-arg `inode_setattr` | 60 |
+| Linux 5.19–6.8 (Debian 12, Ubuntu 24.04) | new UDP variants + 2-arg legacy `inode_setattr` | 60 |
+| Linux < 5.19 (Rocky 9, Ubuntu 22.04) | legacy UDP variants + 2-arg legacy `inode_setattr` | 60 |
+
+This is a verifier probe of the other 60 programs, not a load of the shipped
+bytes; the shipped object's selected-variant load is covered by the daemon runs
+in each row. On Ubuntu 22.04 the 5.15 kernel rejected the object's BTF image
+with `Invalid btf_info kind_flag` (`-22`), which libbpf treats as optional and
+after which it pins programs by section name; the probe still returned 0 with
+60 pins, and the agent's own BTF path (which sanitizes the image) attached every
+required fentry/fexit/LSM program.
+
+### 1.2 Guest rows on object `241dd44b…`
+
+| Kernel / distribution | PASS | FAIL | SKIP | Notes |
+|---|---|---|---|---|
+| Debian 13, `6.12.121+deb13-amd64` | 20 | 0 | 0 | full harness; `loadall` 60/60; io_uring sensor active |
+| Debian 12, `6.1.0-58-amd64` | 20 | 0 | 0 | full harness; `loadall` 60/60; io_uring sensor active |
+| Rocky Linux 9.9, `5.14.0-741.34.1.el9_9.x86_64` | 18 | 0 | 2 | `env.io_uring` + `sensor.io_uring` **SKIP**: kernel sets `io_uring_disabled=2`, probe `EPERM`; a SKIP is never reported as PASS |
+| Ubuntu 22.04.5, `5.15.0-208-generic` | 20 | 0 | 0 | full harness; `loadall` 60/60 with section-derived pin names (BTF load `-22`, see §1.1); `bpf` in the boot `lsm=` list |
+| Ubuntu 24.04.5, `6.8.0-155-generic` | 20 | 0 | 0 | full harness; `loadall` 60/60; `bpf` in the boot `lsm=` list |
+
+Totals for the five executed guest rows: **100 checks, 98 PASS, 0 FAIL, 2 SKIP**.
+Every row also passed the armed inode guard (`guard.deny`: read and write of the
+guarded file refused with `EPERM`), the attacker-takedown responder, the
+pre-opened-fd LSM denial test (read/write/ftruncate/fchmod all `EPERM`), the
+XDP `DRV` + `cgroup_skb` attach test, and the IPv6 loopback liveness probe.
+
+### 1.3 Live control-plane and posture tests (Debian 13 guest)
+
+Two ignored cross-process tests were built from the same revision, copied to
+the Debian 13 guest and run as root against the real `WardenCloud` binary:
+
+| Test | Result | What it exercised |
+|---|---|---|
+| `tests/live_cloud_e2e.rs` | `PASS` (1/1) | mTLS enrollment, TLS TOFU Ed25519 pinning, persistent SSE stream, signed `kill_process` (SIGTERM of a live process), `quarantine_file` (file moved), `fetch_forensics` snapshot, `contain_host`/`lift_containment` through the containment controller with simulated kernel maps, and ACKs observed back on WardenCloud |
+| `tests/phase2_posture_e2e.rs` | `PASS` (1/1) | posture upload, CVE/drift computation, and the `scan_posture` command round-trip over the same live stream |
+
+Boundary: the containment controller in `live_cloud_e2e` uses simulated egress
+and LPM maps, so it proves the persistent state machine, lifeline handling and
+lift path, **not** that nftables/cgroup enforcement isolates a real host.
+`freeze_cgroup`/`thaw_cgroup` were not exercised live. Actual host containment
+remains `NOT_RUN`.
+
+### 1.4 Open qualification rows on this object
 
 | Qualification check | Status | Boundary |
 |---|---|---|
-| Five guest-kernel rows on this object | `NOT_RUN` | No harness row has executed against rc.5 |
-| Bare-host row | `NOT_RUN` | No privileged run; the rc.3 host row was `BLOCKED` |
-| 24 h soak on this object | `NOT_RUN` | The rc.3 6 h short soak is a previous-object deviation and does not transfer |
-| Armed-enforcement qualification on this object | `NOT_RUN` | The eight-hook allowed/event/disarm matrix is open |
-| Host containment (`contain_host` / `lift_containment`) on a disposable VM | `NOT_RUN` | Lifeline, session sever, auto-lift, restart recovery and lockout scenarios are open |
-| Deep remote actions (`kill_process`, `freeze_cgroup`, `thaw_cgroup`, `quarantine_file`, `fetch_forensics`) | `NOT_RUN` | Unit and in-process tests only; no live VM run |
-| Phase 2 posture upload and `set_posture` / `scan_posture` | `NOT_RUN` | Live cross-process Agent ↔ WardenCloud test exists; no qualified deployment or soak |
+| Five guest-kernel rows on this object | `PASS` (98 PASS / 0 FAIL / 2 SKIP) | See §1.2; 2 SKIPs are kernel-disabled io_uring on Rocky 9 |
+| Bare-host row | `NOT_RUN` | Host has `unprivileged_bpf_disabled=2` and no non-interactive root; the rc.3 host row was `BLOCKED` |
+| Eight-hook armed-enforcement matrix on this object | `NOT_RUN` | Only the inode-guard and pre-opened-fd denial paths ran armed; the full allowed/event/disarm matrix is still open |
+| Host containment (`contain_host` / `lift_containment`) on a disposable VM | `NOT_RUN` | Live test used simulated maps; lifeline, session sever, auto-lift, restart recovery and lockout scenarios are open |
+| Deep remote actions (`kill_process`, `freeze_cgroup`, `thaw_cgroup`, `quarantine_file`, `fetch_forensics`) | `PARTIAL` | `kill_process`, `quarantine_file` and `fetch_forensics` **PASS** live on Debian 13; `freeze_cgroup`/`thaw_cgroup` were not run live |
+| Phase 2 posture upload and `set_posture` / `scan_posture` | `PASS` (live, Debian 13) | One live Agent ↔ WardenCloud run; no qualified production deployment or soak |
+| 24 h soak on this object | `NOT_RUN` | A pre-registered 70-minute smoke completed with 15 of 15 observed criteria `PASS`, but its verdict is `PARTIAL`: the 12-hour memory tail does not exist in 70 minutes, and the analyzer's mechanical `OVERALL: PASS` is not accepted. See `RC5_SOAK_SMOKE_DEVIATION.md` |
 | Live SENTINEL / WARDEN Cloud delivery | `NOT_RUN` | No authorized endpoint, tenant, credential, or permission |
 
 ### Release Candidate 4 (previous source-only candidate, historical)

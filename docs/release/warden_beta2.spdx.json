@@ -23,7 +23,13 @@
       "licenseDeclared": "GPL-2.0-only",
       "copyrightText": "NOASSERTION",
       "supplier": "Organization: WARDEN contributors",
-      "comment": "Source candidate; no binary artifact is recorded for v0.1.0-rc.5. The ledger row is source-only."
+      "comment": "Unpublished rc.5 portable qualification build; no packaged release artifact is recorded for v0.1.0-rc.5. The ledger row identifies qualification artifact 890af7311abcae5cae1d278895e78d7e799052688095a1823a154370c82e5ec0.",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "890af7311abcae5cae1d278895e78d7e799052688095a1823a154370c82e5ec0"
+        }
+      ]
     },
     {
       "SPDXID": "SPDXRef-crate-aho_corasick-1_1_5",
