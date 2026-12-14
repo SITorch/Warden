@@ -7,13 +7,90 @@ and the project follows Semantic Versioning.
 
 ## [Unreleased]
 
+No changes are queued after `0.1.0-rc.5`.
+
+## [0.1.0-rc.5] — 2026-12-14
+
+Unpublished, untagged, and not qualified. This candidate integrates the three
+open workstreams — the audit-fix set, the Phase 1 realtime control plane, and
+the Phase 2 posture/compliance agent — onto the rc.4 ring fix. The embedded eBPF
+object is unchanged (`241dd44b…`, 1,744,440 bytes), but **no compatibility
+matrix, bare-host row, armed-enforcement matrix, or soak has run on this
+source tree**: every qualification row is `NOT_RUN` and the candidate is
+explicitly unqualified.
+
+### Added
+
+- **Realtime Cloud control plane (`src/cloud_sync.rs`, `src/main.rs`,
+  `src/config.rs`).** The agent can hold a persistent outbound
+  `GET /api/v1/agent/stream` SSE connection for sub-second command and policy
+  wakeups, with automatic fallback to the existing poll loop. `stream_enabled`
+  defaults to `true` only when `[cloud_control]` is enabled; the stream is
+  verified against the same pinned Ed25519 key and mTLS transport as polling.
+- **Signed deep remote actions (`src/cloud_sync.rs`, `src/remote_control.rs`,
+  `src/containment.rs`).** In addition to the existing
+  `reload_policy`/`quarantine_ip`/`unquarantine_ip`/`emergency_disarm`/
+  `collect_diagnostics` allowlist, the agent accepts `contain_host`,
+  `lift_containment`, `kill_process`, `freeze_cgroup`, `thaw_cgroup`,
+  `quarantine_file`, and `fetch_forensics`. Each command is bound to
+  `node_id`, an expiry no longer than one hour, a canonical payload SHA-256, and
+  an Ed25519 signature over `id|node_id|action|payload_sha256|expires_at`; IDs
+  are replay-ledgered, `pid <= 1` is refused, signals are allowlisted, process
+  start times are pinned, and file access uses `O_NOFOLLOW`.
+- **Host containment (`src/containment.rs`, `src/loader.rs`, `src/xdp.rs`).**
+  `contain_host` engages cgroup egress and XDP denial as one transaction with a
+  Cloud/DNS/default-route lifeline, optional session severing, optional
+  auto-lift, and restart recovery. It refuses to engage when no kernel network
+  hook is attached, and `lift_containment` restores the exact previous arm
+  state.
+- **Phase 2 posture agent (`src/inventory.rs`, `src/cis_audit.rs`,
+  `src/cloud_sync.rs`).** Periodic package inventory (dpkg/apk), delta and hash
+  upload to `POST /api/v1/agent/posture`, CIS hardening evaluation, drift
+  events, and the signed `set_posture`/`scan_posture` commands. `posture_enabled`
+  defaults to `true` when cloud control is enabled, with a 300 s delta interval
+  and a 21,600 s full resync.
+- `tests/phase1_remote_control.rs`, `tests/live_cloud_e2e.rs`, and
+  `tests/phase2_posture_e2e.rs` cover the merged capabilities, including a live
+  cross-process run against the WardenCloud server.
+
 ### Fixed
 
-- `AtomicWriteError::UnsafeParentPermissions` now reports the parent
-  directory's real mode instead of a hardcoded `0o777`, and its message no
-  longer implies that a sticky bit would exempt a world-writable parent (it
-  does not) or that group write alone is refused (it is not, when the parent is
-  owned by the agent).
+- **F-01 pid-recycle refusal (`src/respond.rs`, `src/events.rs`).** Before the
+  protected-set and recorded-identity checks, the responder now refuses to
+  signal a pid whose `/proc` start time postdates the kernel event that named
+  it, computed from `CLOCK_BOOTTIME`/`CLOCK_MONOTONIC` lineage. It never refuses
+  when the clocks or tick rate are unavailable.
+- **`egress_pkt_arm` cannot be armed without an attached program
+  (`src/loader.rs`).** `set_egress_pkt_arm(true)` now bails when
+  `warden_egress_pkt` is not attached, because writing the arm slot without the
+  program would leave already-established connections uncut.
+- **Guarded-inode capacity accounting (`src/loader.rs`).** Enforcing and
+  observing inserts share one `live_at_start` count, so a map that starts full
+  is reported as full instead of relying on a brittle `E2BIG` string match.
+- **Zero-mask guarded files are refused (`src/config.rs`).** The deny-mask
+  error now names the real intents (`read`, `write`, `exec`) and points
+  watch-only paths at `[[sensitive_files]]`.
+- **TLS PEM trust is opened through the trusted-directory walk
+  (`src/tls.rs`, `src/secure_fs.rs`, FINDING-006).** Certificate and key files
+  are read with `open_trusted_read` under an explicit `TrustPolicy::tls()`
+  instead of a direct path open.
+- **Ed25519 verification no longer short-circuits on length
+  (`src/hmac.rs`).** Verification and comparison data are handled in constant
+  time for equal-length inputs.
+- **`AtomicWriteError::UnsafeParentPermissions` reports the parent's real mode
+  (`src/secure_fs.rs`).** The message no longer claims a sticky bit or
+  group-write exemption that the policy does not implement.
+- Fixed `clippy::needless_question_mark` in `clock_ns` so the merged tree passes
+  `-D warnings`.
+
+### Changed
+
+- Version identity moves to `0.1.0-rc.5`; rc.4 remains a source-only historical
+  row for object `241dd44b…`, and the rc.1/rc.2/rc.3 artifacts, their matrices,
+  and the rc.2 soak `FAIL` and rc.3 `soak.ring_drops` `FAIL` are unchanged.
+- Test fixtures for the live TLS end-to-end runs pin the server certificate to
+  `0o644`. The product TLS policy is unchanged; the fixtures now satisfy it on
+  hosts with `umask 002`.
 
 ## [0.1.0-rc.4] — 2026-12-14
 

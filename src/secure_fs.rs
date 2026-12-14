@@ -177,6 +177,21 @@ pub struct TrustPolicy {
     /// when non-writable by group/world and matching the agent's primary group
     /// (`0750/0640 root:warden` under `User=warden`).
     pub allow_root_owned: bool,
+    /// Allow a root-owned *file* whose group is not the agent's primary group,
+    /// provided it is not group/world-writable. Only root can replace such a
+    /// file, and its parent directory has already been checked. Used for TLS
+    /// PEMs, which are commonly installed `root:root 0644` under `/etc/ssl` or
+    /// `/opt/.../tls` while the daemon runs as `User=warden`; without this the
+    /// descriptor-relative open would refuse a public CA certificate the
+    /// previous path-based check accepted.
+    pub allow_root_owned_any_group: bool,
+    /// Refuse an inode with more than one hardlink. Kept for every policy that
+    /// writes or re-publishes the inode it just vetted (a second name could be
+    /// the vector for a swap). The TLS PEM reader only ever *reads*, and its
+    /// previous shape never refused hardlinks, so `TrustPolicy::tls()` turns this
+    /// off rather than turning a legitimate `ln`'d CA bundle into a fatal
+    /// startup error.
+    pub forbid_hardlinks: bool,
     /// Repair a loose mode through the descriptor instead of refusing it.
     /// Used only for the spool, whose historical behavior tightened inherited
     /// files; policy files never get this escape hatch.
@@ -190,6 +205,27 @@ impl TrustPolicy {
             require_owned_by_agent: true,
             forbid_group_world_write: true,
             allow_root_owned: true,
+            allow_root_owned_any_group: false,
+            forbid_hardlinks: true,
+            repair_mode: None,
+        }
+    }
+
+    /// TLS PEMs (certificates and private keys). Keeps the descriptor-relative
+    /// open and its ancestor checks, but accepts a root-owned file in any group
+    /// as long as it is not group/world-writable — the acceptance the previous
+    /// full-path check gave. Private keys are additionally required to be
+    /// `0600`/`0400` by `tls::read_validated_pem_file`. The reader never writes
+    /// or re-publishes the inode, and its previous shape never refused a
+    /// hardlinked PEM, so `forbid_hardlinks` is off here.
+    pub const fn tls() -> Self {
+        Self {
+            label: "TLS PEM",
+            require_owned_by_agent: true,
+            forbid_group_world_write: true,
+            allow_root_owned: true,
+            allow_root_owned_any_group: true,
+            forbid_hardlinks: false,
             repair_mode: None,
         }
     }
@@ -201,6 +237,8 @@ impl TrustPolicy {
             require_owned_by_agent: true,
             forbid_group_world_write: true,
             allow_root_owned: false,
+            allow_root_owned_any_group: false,
+            forbid_hardlinks: true,
             repair_mode: None,
         }
     }
@@ -211,6 +249,8 @@ impl TrustPolicy {
             require_owned_by_agent: true,
             forbid_group_world_write: true,
             allow_root_owned: false,
+            allow_root_owned_any_group: false,
+            forbid_hardlinks: true,
             repair_mode: Some(0o600),
         }
     }
@@ -221,6 +261,8 @@ impl TrustPolicy {
             require_owned_by_agent: true,
             forbid_group_world_write: true,
             allow_root_owned: false,
+            allow_root_owned_any_group: false,
+            forbid_hardlinks: true,
             // Historical builds chmodded the dead-letter file by path. Keep
             // that tightening behavior, but do it through the opened descriptor
             // so there is no path-based chmod/replace window.
@@ -239,6 +281,8 @@ impl TrustPolicy {
             require_owned_by_agent: true,
             forbid_group_world_write: false,
             allow_root_owned: true,
+            allow_root_owned_any_group: false,
+            forbid_hardlinks: true,
             repair_mode: None,
         }
     }
@@ -249,6 +293,8 @@ impl TrustPolicy {
 /// also accepts `uid == 0` if non-group/world-writable (when enforced) and
 /// either `gid == getegid()` (e.g. `0750/0640 root:warden`) or, for a parent
 /// directory, a root-owned world-traversable system directory like `/etc`.
+/// `allow_root_owned_any_group` additionally accepts root-owned *files* in any
+/// group (TLS PEMs installed `root:root 0644`).
 pub fn is_trusted_owner_for_policy(
     uid: u32,
     gid: u32,
@@ -272,6 +318,12 @@ pub fn is_trusted_owner_for_policy(
             return true;
         }
         if is_dir && (mode & 0o005) == 0o005 {
+            return true;
+        }
+        // TLS PEMs: a root-owned file in any group is safe to trust when it is
+        // not group/world-writable — only root can replace it — and every
+        // ancestor has already passed its own check.
+        if policy.allow_root_owned_any_group && !is_dir {
             return true;
         }
     }
@@ -571,7 +623,18 @@ fn verify_opened(file: &File, meta: &Metadata, path: &Path, policy: TrustPolicy)
                 unsafe { libc::getegid() }
             );
         }
-        if meta.nlink() > 1 {
+        // A hardlink to an agent-owned file is a second name the agent (or anyone
+        // who can write the link's directory) can use to mutate the inode we just
+        // vetted, so it is refused. A ROOT-owned file is different: on a stock
+        // kernel only root (or CAP_FOWNER) can create a hardlink to it
+        // (`fs.protected_hardlinks=1`), so an extra name does not widen who can
+        // replace the contents. The TLS policy accepts root-owned PEMs installed in
+        // any group, and `ln`-ing a CA bundle into a key directory is ordinary
+        // operator practice; refusing it there would turn a legitimate install
+        // into a fatal startup error for no gain. `forbid_hardlinks` is off for
+        // that reader, so the refusal is scoped to the policies that write,
+        // rename, or consume the inode as a mutable artifact.
+        if policy.forbid_hardlinks && meta.nlink() > 1 {
             bail!(
                 "{}: {} has {} hardlinks (refusing hardlinked agent-owned file)",
                 path.display(),
@@ -1791,6 +1854,8 @@ mod tests {
             require_owned_by_agent: true,
             forbid_group_world_write: true,
             allow_root_owned: false,
+            allow_root_owned_any_group: false,
+            forbid_hardlinks: true,
             repair_mode: Some(0o600),
         };
         let err = open_trusted_read(&orig, policy)
@@ -1801,5 +1866,82 @@ mod tests {
         assert!(rename_no_replace_in_dir(&dir_fd, "../escape", "ok").is_err());
         assert!(rename_no_replace_in_dir(&dir_fd, "ok", "sub/escape").is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The TLS policy must accept the root-owned public PEMs the previous
+    /// path-based check accepted (`root:root 0644`) while still refusing a PEM
+    /// any non-root group could modify — and it must not widen the rule to
+    /// directories, where a group-writable ancestor would defeat the open.
+    ///
+    /// The predicate is only half the guarantee: this also drives the real
+    /// `open_trusted_read` path over a live file, so a future change that splits
+    /// the fast path from `is_trusted_owner_for_policy` still trips here.
+    #[test]
+    fn tls_policy_accepts_root_owned_files_but_not_group_writable_ones() {
+        let tls = TrustPolicy::tls();
+        let is_root = unsafe { libc::geteuid() } == 0;
+        // As root, `uid == euid` accepts every root-owned inode before the
+        // root-owned branch is ever consulted, so these predicate assertions are
+        // only meaningful for the unprivileged daemon they describe.
+        if !is_root {
+            assert!(is_trusted_owner_for_policy(0, 0, 0o644, false, tls));
+            assert!(
+                !is_trusted_owner_for_policy(0, 0, 0o664, false, tls),
+                "group-writable PEM must be refused"
+            );
+            assert!(
+                !is_trusted_owner_for_policy(0, 0, 0o646, false, tls),
+                "world-writable PEM must be refused"
+            );
+            // A root-owned directory that is neither in our group nor
+            // world-traversable is still refused: the any-group allowance is a
+            // file rule, not a directory rule.
+            assert!(!is_trusted_owner_for_policy(0, 0, 0o750, true, tls));
+        }
+
+        let d = dir("tls-policy");
+        let pem = d.join("ca.pem");
+        std::fs::write(&pem, b"-----BEGIN CERTIFICATE-----\n").unwrap();
+        std::fs::set_permissions(&pem, std::fs::Permissions::from_mode(0o600)).unwrap();
+        // A user-owned 0600 PEM in a user-owned 0700 directory: the shape an
+        // operator's own `tls_ca_file` has in a non-system install. It must open.
+        open_trusted_read(&pem, tls).expect("agent-owned 0600 PEM must open through the policy");
+
+        // A group-writable PEM, even user-owned, must not open: this assertion
+        // runs through the real descriptor path and holds whether or not the
+        // test suite itself is running as root.
+        std::fs::set_permissions(&pem, std::fs::Permissions::from_mode(0o620)).unwrap();
+        let err = open_trusted_read(&pem, tls)
+            .expect_err("a group-writable PEM must be refused by the open path");
+        assert!(
+            format!("{err:#}").contains("group/world writable"),
+            "{err:#}"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// `forbid_hardlinks` is a per-policy decision, not a global one. A PEM that
+    /// an operator `ln`'d into a second location (a CA bundle shared between the
+    /// uplink and the local listener directory) must still open under the TLS
+    /// policy — the previous full-path check never refused it, and refusing it
+    /// now would turn a legitimate install into a startup failure. A policy that
+    /// writes or re-publishes its inode must still refuse the same shape. This
+    /// pins both halves so neither can silently flip.
+    #[test]
+    fn hardlinks_are_refused_for_state_files_but_not_for_read_only_tls_pems() {
+        let d = dir("hardlink-policy");
+        let pem = d.join("ca.pem");
+        let pem_link = d.join("ca.pem.link");
+        std::fs::write(&pem, b"-----BEGIN CERTIFICATE-----\n").unwrap();
+        std::fs::set_permissions(&pem, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::fs::hard_link(&pem, &pem_link).unwrap();
+        open_trusted_read(&pem, TrustPolicy::tls())
+            .expect("a hardlinked PEM must still open under the read-only TLS policy");
+
+        std::fs::write(&pem, b"state").unwrap();
+        let err = open_trusted_read(&pem, TrustPolicy::config())
+            .expect_err("a hardlinked policy file must still be refused");
+        assert!(format!("{err:#}").contains("hardlink"), "{err:#}");
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

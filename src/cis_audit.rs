@@ -1,0 +1,739 @@
+//! cis_audit.rs — Lightweight CIS Linux Hardening Benchmark & Config Drift Engine.
+//!
+//! Evaluates high-signal host security controls from bounded file reads and
+//! metadata checks (zero subprocesses, zero full-disk walks), computes a weighted
+//! 0-100 posture score, and emits explicit `CisDriftEvent` diffs whenever a
+//! control degrades between evaluation ticks.
+
+use std::collections::{BTreeMap, HashSet};
+use std::fs;
+use std::os::unix::fs::MetadataExt;
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+use crate::blind_spots::read_bounded_regular_nofollow;
+use crate::config::Mode;
+
+const MAX_CONF_BYTES: usize = 256 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CisStatus {
+    Pass,
+    Warn,
+    Fail,
+}
+
+impl CisStatus {
+    #[allow(dead_code)]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Pass => "pass",
+            Self::Warn => "warn",
+            Self::Fail => "fail",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CisCheckResult {
+    pub id: String,
+    pub category: String,
+    pub title: String,
+    pub severity: String,
+    pub status: CisStatus,
+    pub weight: u32,
+    pub actual: String,
+    pub expected: String,
+    pub remediation: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CisDriftEvent {
+    pub control_id: String,
+    pub title: String,
+    pub severity: String,
+    pub prev_status: CisStatus,
+    pub new_status: CisStatus,
+    pub prev_actual: String,
+    pub new_actual: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct CisEvaluation {
+    pub score: u32,
+    pub checks: Vec<CisCheckResult>,
+    pub drifts: Vec<CisDriftEvent>,
+}
+
+#[derive(Debug, Clone)]
+pub struct AgentRuntimeContext {
+    pub enforce_mode: Mode,
+    pub egress_armed: bool,
+    pub xdp_armed: bool,
+    pub state_degraded: bool,
+}
+
+impl Default for AgentRuntimeContext {
+    fn default() -> Self {
+        Self {
+            enforce_mode: Mode::Observe,
+            egress_armed: false,
+            xdp_armed: false,
+            state_degraded: false,
+        }
+    }
+}
+
+/// Stateful CIS audit + config drift engine.
+#[derive(Debug, Default)]
+pub struct CisAuditEngine {
+    baseline: BTreeMap<String, (CisStatus, String)>,
+}
+
+impl CisAuditEngine {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn evaluate_live(&mut self, agent_ctx: &AgentRuntimeContext) -> CisEvaluation {
+        self.evaluate_from_roots(Path::new("/"), Path::new("/proc"), agent_ctx)
+    }
+
+    pub fn evaluate_from_roots(
+        &mut self,
+        sys_root: &Path,
+        proc_root: &Path,
+        agent_ctx: &AgentRuntimeContext,
+    ) -> CisEvaluation {
+        let mut checks = Vec::with_capacity(14);
+        let sshd_directives = load_sshd_directives(sys_root);
+
+        // 1. CIS-SSH-1: PermitRootLogin
+        let root_login = sshd_directives
+            .get("permitrootlogin")
+            .map(|s| s.as_str())
+            .unwrap_or("prohibit-password");
+        let ssh1_status = match root_login {
+            "no" => CisStatus::Pass,
+            "prohibit-password" | "without-password" => CisStatus::Warn,
+            _ => CisStatus::Fail,
+        };
+        checks.push(CisCheckResult {
+            id: "CIS-SSH-1".into(),
+            category: "SSH".into(),
+            title: "Disable root SSH login".into(),
+            severity: "high".into(),
+            status: ssh1_status,
+            weight: 10,
+            actual: format!("PermitRootLogin={root_login}"),
+            expected: "PermitRootLogin no".into(),
+            remediation: "Set `PermitRootLogin no` in /etc/ssh/sshd_config and reload sshd.".into(),
+        });
+
+        // 2. CIS-SSH-2: PasswordAuthentication
+        let pw_auth = sshd_directives
+            .get("passwordauthentication")
+            .map(|s| s.as_str())
+            .unwrap_or("yes");
+        checks.push(CisCheckResult {
+            id: "CIS-SSH-2".into(),
+            category: "SSH".into(),
+            title: "Enforce key-based SSH authentication".into(),
+            severity: "high".into(),
+            status: if pw_auth == "no" {
+                CisStatus::Pass
+            } else {
+                CisStatus::Fail
+            },
+            weight: 10,
+            actual: format!("PasswordAuthentication={pw_auth}"),
+            expected: "PasswordAuthentication no".into(),
+            remediation: "Set `PasswordAuthentication no` in /etc/ssh/sshd_config.".into(),
+        });
+
+        // 3. CIS-SSH-3: PermitEmptyPasswords & MaxAuthTries
+        let empty_pw = sshd_directives
+            .get("permitemptypasswords")
+            .map(|s| s.as_str())
+            .unwrap_or("no");
+        let max_tries: u32 = sshd_directives
+            .get("maxauthtries")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(6);
+        let ssh3_status = if empty_pw != "no" {
+            CisStatus::Fail
+        } else if max_tries <= 4 {
+            CisStatus::Pass
+        } else {
+            CisStatus::Warn
+        };
+        checks.push(CisCheckResult {
+            id: "CIS-SSH-3".into(),
+            category: "SSH".into(),
+            title: "SSH empty passwords disabled and MaxAuthTries <= 4".into(),
+            severity: "medium".into(),
+            status: ssh3_status,
+            weight: 6,
+            actual: format!("PermitEmptyPasswords={empty_pw}, MaxAuthTries={max_tries}"),
+            expected: "PermitEmptyPasswords no, MaxAuthTries <= 4".into(),
+            remediation: "Set `PermitEmptyPasswords no` and `MaxAuthTries 4` in sshd_config."
+                .into(),
+        });
+
+        // 4. CIS-SSH-4: sshd_config permissions
+        let sshd_cfg_path = sys_root.join("etc/ssh/sshd_config");
+        let ssh4 = match fs::symlink_metadata(&sshd_cfg_path) {
+            Ok(m) => {
+                let mode = m.mode() & 0o777;
+                let ok = !m.file_type().is_symlink() && (mode & 0o077 == 0);
+                (
+                    if ok { CisStatus::Pass } else { CisStatus::Fail },
+                    format!("mode={mode:04o}"),
+                )
+            }
+            Err(_) => (CisStatus::Warn, "sshd_config absent".into()),
+        };
+        checks.push(CisCheckResult {
+            id: "CIS-SSH-4".into(),
+            category: "SSH".into(),
+            title: "Restrict /etc/ssh/sshd_config file permissions".into(),
+            severity: "medium".into(),
+            status: ssh4.0,
+            weight: 5,
+            actual: ssh4.1,
+            expected: "regular file with mode 0600 or 0644 (no group/world write)".into(),
+            remediation:
+                "Run `chmod 0600 /etc/ssh/sshd_config && chown root:root /etc/ssh/sshd_config`."
+                    .into(),
+        });
+
+        // 5. CIS-SYSCTL-1: kptr_restrict & dmesg_restrict
+        let kptr = read_sysctl_u32(proc_root, "sys/kernel/kptr_restrict");
+        let dmesg = read_sysctl_u32(proc_root, "sys/kernel/dmesg_restrict");
+        let sysctl1_st = match (kptr, dmesg) {
+            (Some(k), Some(d)) if k >= 1 && d >= 1 => CisStatus::Pass,
+            (Some(_), Some(_)) => CisStatus::Warn,
+            _ => CisStatus::Warn,
+        };
+        checks.push(CisCheckResult {
+            id: "CIS-SYSCTL-1".into(),
+            category: "Kernel".into(),
+            title: "Restrict kernel pointer & dmesg exposure".into(),
+            severity: "medium".into(),
+            status: sysctl1_st,
+            weight: 7,
+            actual: format!("kptr_restrict={kptr:?}, dmesg_restrict={dmesg:?}"),
+            expected: "kptr_restrict >= 1, dmesg_restrict = 1".into(),
+            remediation: "Set `kernel.kptr_restrict=2` and `kernel.dmesg_restrict=1` via sysctl."
+                .into(),
+        });
+
+        // 6. CIS-SYSCTL-2: ASLR & fs link protection & suid_dumpable
+        let aslr = read_sysctl_u32(proc_root, "sys/kernel/randomize_va_space");
+        let p_sym = read_sysctl_u32(proc_root, "sys/fs/protected_symlinks");
+        let p_hard = read_sysctl_u32(proc_root, "sys/fs/protected_hardlinks");
+        let suid_dump = read_sysctl_u32(proc_root, "sys/fs/suid_dumpable");
+        let sysctl2_st = if aslr == Some(2) && p_sym == Some(1) && p_hard == Some(1) {
+            if suid_dump == Some(0) {
+                CisStatus::Pass
+            } else {
+                CisStatus::Warn
+            }
+        } else {
+            CisStatus::Fail
+        };
+        checks.push(CisCheckResult {
+            id: "CIS-SYSCTL-2".into(),
+            category: "Kernel".into(),
+            title: "Full ASLR and filesystem symlink/hardlink protections".into(),
+            severity: "high".into(),
+            status: sysctl2_st,
+            weight: 9,
+            actual: format!(
+                "aslr={aslr:?}, protected_symlinks={p_sym:?}, protected_hardlinks={p_hard:?}, suid_dumpable={suid_dump:?}"
+            ),
+            expected: "randomize_va_space=2, protected_symlinks=1, protected_hardlinks=1, suid_dumpable=0".into(),
+            remediation: "Apply sysctl `kernel.randomize_va_space=2 fs.protected_symlinks=1 fs.protected_hardlinks=1 fs.suid_dumpable=0`.".into(),
+        });
+
+        // 7. CIS-SYSCTL-3: unprivileged_bpf_disabled & ICMP redirects
+        let unpriv_bpf = read_sysctl_u32(proc_root, "sys/kernel/unprivileged_bpf_disabled");
+        let redirects = read_sysctl_u32(proc_root, "sys/net/ipv4/conf/all/accept_redirects");
+        let sysctl3_st = if unpriv_bpf.is_some_and(|v| v >= 1) && redirects == Some(0) {
+            CisStatus::Pass
+        } else if unpriv_bpf == Some(0) {
+            CisStatus::Fail
+        } else {
+            CisStatus::Warn
+        };
+        checks.push(CisCheckResult {
+            id: "CIS-SYSCTL-3".into(),
+            category: "Kernel".into(),
+            title: "Disable unprivileged eBPF and ICMP redirects".into(),
+            severity: "high".into(),
+            status: sysctl3_st,
+            weight: 8,
+            actual: format!("unprivileged_bpf_disabled={unpriv_bpf:?}, accept_redirects={redirects:?}"),
+            expected: "unprivileged_bpf_disabled>=1, accept_redirects=0".into(),
+            remediation: "Set `kernel.unprivileged_bpf_disabled=1` and `net.ipv4.conf.all.accept_redirects=0`.".into(),
+        });
+
+        // 8. CIS-AUTH-1: shadow perms + unique UID 0 check
+        let shadow_path = sys_root.join("etc/shadow");
+        let shadow_bad = fs::symlink_metadata(&shadow_path)
+            .ok()
+            .is_some_and(|m| (m.mode() & 0o037) != 0);
+        let extra_uid0 = count_uid0_accounts(&sys_root.join("etc/passwd"));
+        let auth1_st = if shadow_bad || extra_uid0 > 1 {
+            CisStatus::Fail
+        } else {
+            CisStatus::Pass
+        };
+        checks.push(CisCheckResult {
+            id: "CIS-AUTH-1".into(),
+            category: "Identity".into(),
+            title: "Strict /etc/shadow permissions and sole UID 0 root".into(),
+            severity: "critical".into(),
+            status: auth1_st,
+            weight: 10,
+            actual: format!("shadow_loose={shadow_bad}, uid0_accounts={extra_uid0}"),
+            expected: "shadow_loose=false, uid0_accounts=1".into(),
+            remediation: "Ensure `chmod 0640 /etc/shadow` and remove non-root UID 0 entries from /etc/passwd.".into(),
+        });
+
+        // 9. CIS-AUTH-2: sudoers NOPASSWD: ALL wildcard check
+        let nopasswd_all = has_wildcard_nopasswd_sudoers(sys_root);
+        checks.push(CisCheckResult {
+            id: "CIS-AUTH-2".into(),
+            category: "Identity".into(),
+            title: "No unrestricted NOPASSWD:ALL sudo rules".into(),
+            severity: "high".into(),
+            status: if nopasswd_all {
+                CisStatus::Warn
+            } else {
+                CisStatus::Pass
+            },
+            weight: 7,
+            actual: format!("nopasswd_all={nopasswd_all}"),
+            expected: "nopasswd_all=false".into(),
+            remediation: "Replace `NOPASSWD: ALL` in /etc/sudoers* with scoped command rules or password verification.".into(),
+        });
+
+        // 10. CIS-AUTH-3: authorized_keys sanity
+        let (auth_keys_total, loose_auth_keys) = scan_authorized_keys(sys_root);
+        checks.push(CisCheckResult {
+            id: "CIS-AUTH-3".into(),
+            category: "Identity".into(),
+            title: "SSH authorized_keys permissions strict (<= 0600)".into(),
+            severity: "medium".into(),
+            status: if loose_auth_keys > 0 {
+                CisStatus::Fail
+            } else {
+                CisStatus::Pass
+            },
+            weight: 5,
+            actual: format!("keys={auth_keys_total}, loose_files={loose_auth_keys}"),
+            expected: "loose_files=0".into(),
+            remediation:
+                "Run `chmod 0600 ~/.ssh/authorized_keys` and `chmod 0700 ~/.ssh` for all accounts."
+                    .into(),
+        });
+
+        // 11. CIS-FS-1: /etc/ld.so.preload check
+        let preload_path = sys_root.join("etc/ld.so.preload");
+        let preload_entries = read_path_bounded(&preload_path, 32 * 1024)
+            .and_then(|b| String::from_utf8(b).ok())
+            .map(|s| {
+                s.lines()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty() && !l.starts_with('#'))
+                    .count()
+            })
+            .unwrap_or(0);
+        checks.push(CisCheckResult {
+            id: "CIS-FS-1".into(),
+            category: "Filesystem".into(),
+            title: "No unexpected /etc/ld.so.preload hooks".into(),
+            severity: "high".into(),
+            status: if preload_entries == 0 {
+                CisStatus::Pass
+            } else {
+                CisStatus::Fail
+            },
+            weight: 8,
+            actual: format!("ld_so_preload_entries={preload_entries}"),
+            expected: "ld_so_preload_entries=0".into(),
+            remediation: "Audit and remove unauthorized shared libraries from /etc/ld.so.preload."
+                .into(),
+        });
+
+        // 12. CIS-FS-2: /tmp and /dev/shm mount hardening
+        let (tmp_noexec, shm_noexec) = check_mount_hardening(proc_root);
+        let fs2_st = match (tmp_noexec, shm_noexec) {
+            (true, true) => CisStatus::Pass,
+            (false, false) => CisStatus::Fail,
+            _ => CisStatus::Warn,
+        };
+        checks.push(CisCheckResult {
+            id: "CIS-FS-2".into(),
+            category: "Filesystem".into(),
+            title: "Mount /tmp and /dev/shm with noexec,nosuid,nodev".into(),
+            severity: "medium".into(),
+            status: fs2_st,
+            weight: 6,
+            actual: format!("tmp_hardened={tmp_noexec}, dev_shm_hardened={shm_noexec}"),
+            expected: "tmp_hardened=true, dev_shm_hardened=true".into(),
+            remediation: "Mount /tmp and /dev/shm with `noexec,nosuid,nodev` in /etc/fstab.".into(),
+        });
+
+        // 13. CIS-FS-3: Staging SUID anomaly check in /tmp & /dev/shm
+        let staging_suid = count_staging_suid(sys_root);
+        checks.push(CisCheckResult {
+            id: "CIS-FS-3".into(),
+            category: "Filesystem".into(),
+            title: "Zero SUID/SGID files in world-writable staging directories".into(),
+            severity: "critical".into(),
+            status: if staging_suid == 0 {
+                CisStatus::Pass
+            } else {
+                CisStatus::Fail
+            },
+            weight: 9,
+            actual: format!("staging_suid_count={staging_suid}"),
+            expected: "staging_suid_count=0".into(),
+            remediation: "Immediately investigate and remove SUID/SGID binaries from /tmp, /var/tmp, and /dev/shm.".into(),
+        });
+
+        // 14. CIS-AGENT-1: Warden kernel enforcement active
+        let ag_st = if agent_ctx.state_degraded {
+            CisStatus::Fail
+        } else if agent_ctx.enforce_mode == Mode::Enforce
+            && (agent_ctx.egress_armed || agent_ctx.xdp_armed)
+        {
+            CisStatus::Pass
+        } else {
+            CisStatus::Warn
+        };
+        checks.push(CisCheckResult {
+            id: "CIS-AGENT-1".into(),
+            category: "Runtime".into(),
+            title: "Warden eBPF enforce mode and kernel gates armed".into(),
+            severity: "high".into(),
+            status: ag_st,
+            weight: 10,
+            actual: format!(
+                "mode={:?}, egress_armed={}, xdp_armed={}, state_degraded={}",
+                agent_ctx.enforce_mode,
+                agent_ctx.egress_armed,
+                agent_ctx.xdp_armed,
+                agent_ctx.state_degraded
+            ),
+            expected: "mode=Enforce with kernel egress/XDP active and healthy state".into(),
+            remediation: "Set `mode = \"enforce\"` in warden.toml and enable [egress] or [xdp]."
+                .into(),
+        });
+
+        let score = compute_weighted_score(&checks);
+        let drifts = self.diff_and_update_baseline(&checks);
+
+        CisEvaluation {
+            score,
+            checks,
+            drifts,
+        }
+    }
+
+    fn diff_and_update_baseline(&mut self, checks: &[CisCheckResult]) -> Vec<CisDriftEvent> {
+        let mut drifts = Vec::new();
+        let initial_run = self.baseline.is_empty();
+        for c in checks {
+            if !initial_run {
+                if let Some((prev_status, prev_actual)) = self.baseline.get(&c.id) {
+                    if prev_status != &c.status || prev_actual != &c.actual {
+                        drifts.push(CisDriftEvent {
+                            control_id: c.id.clone(),
+                            title: c.title.clone(),
+                            severity: c.severity.clone(),
+                            prev_status: *prev_status,
+                            new_status: c.status,
+                            prev_actual: prev_actual.clone(),
+                            new_actual: c.actual.clone(),
+                        });
+                    }
+                }
+            }
+            self.baseline
+                .insert(c.id.clone(), (c.status, c.actual.clone()));
+        }
+        drifts
+    }
+}
+
+fn read_path_bounded(path: &Path, max_bytes: usize) -> Option<Vec<u8>> {
+    path.to_str()
+        .and_then(|s| read_bounded_regular_nofollow(s, max_bytes))
+}
+
+fn compute_weighted_score(checks: &[CisCheckResult]) -> u32 {
+    let mut earned = 0u64;
+    let mut total = 0u64;
+    for c in checks {
+        let w = u64::from(c.weight);
+        total += w;
+        earned += match c.status {
+            CisStatus::Pass => w * 100,
+            CisStatus::Warn => w * 50,
+            CisStatus::Fail => 0,
+        };
+    }
+    if total == 0 {
+        return 100;
+    }
+    ((earned + total / 2) / total).min(100) as u32
+}
+
+fn load_sshd_directives(sys_root: &Path) -> BTreeMap<String, String> {
+    let mut map = BTreeMap::new();
+    let main_cfg = sys_root.join("etc/ssh/sshd_config");
+    let mut files = Vec::new();
+    if let Ok(rd) = fs::read_dir(sys_root.join("etc/ssh/sshd_config.d")) {
+        let mut dropins: Vec<_> = rd.flatten().map(|e| e.path()).collect();
+        dropins.sort();
+        files.extend(dropins);
+    }
+    files.push(main_cfg);
+
+    // OpenSSH "first match wins": scan drop-ins sorted lexicographically then main sshd_config.
+    for path in files {
+        let Some(bytes) = read_path_bounded(&path, MAX_CONF_BYTES) else {
+            continue;
+        };
+        let Ok(text) = std::str::from_utf8(&bytes) else {
+            continue;
+        };
+        for raw in text.lines() {
+            let line = raw.split('#').next().unwrap_or("").trim();
+            if line.is_empty() {
+                continue;
+            }
+            if line.to_ascii_lowercase().starts_with("match ") {
+                break;
+            }
+            let mut parts = line.split_whitespace();
+            let Some(k) = parts.next() else { continue };
+            let Some(v) = parts.next() else { continue };
+            map.entry(k.to_ascii_lowercase())
+                .or_insert_with(|| v.to_ascii_lowercase());
+        }
+    }
+    map
+}
+
+fn read_sysctl_u32(proc_root: &Path, rel: &str) -> Option<u32> {
+    let raw = fs::read_to_string(proc_root.join(rel)).ok()?;
+    raw.split_whitespace().next()?.parse::<u32>().ok()
+}
+
+fn count_uid0_accounts(passwd_path: &Path) -> usize {
+    let Some(bytes) = read_path_bounded(passwd_path, MAX_CONF_BYTES) else {
+        return 1;
+    };
+    let Ok(text) = std::str::from_utf8(&bytes) else {
+        return 1;
+    };
+    let mut seen = HashSet::new();
+    for line in text.lines() {
+        let fields: Vec<&str> = line.split(':').collect();
+        if fields.len() >= 3 && fields[2].trim() == "0" {
+            seen.insert(fields[0].trim().to_string());
+        }
+    }
+    seen.len()
+}
+
+fn has_wildcard_nopasswd_sudoers(sys_root: &Path) -> bool {
+    let mut paths = vec![sys_root.join("etc/sudoers")];
+    if let Ok(rd) = fs::read_dir(sys_root.join("etc/sudoers.d")) {
+        for e in rd.flatten().take(128) {
+            paths.push(e.path());
+        }
+    }
+    for p in paths {
+        let Some(bytes) = read_path_bounded(&p, MAX_CONF_BYTES) else {
+            continue;
+        };
+        let Ok(text) = std::str::from_utf8(&bytes) else {
+            continue;
+        };
+        for raw in text.lines() {
+            let line = raw.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let up = line.to_ascii_uppercase();
+            if up.contains("NOPASSWD:") && up.ends_with("ALL") {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn scan_authorized_keys(sys_root: &Path) -> (usize, usize) {
+    let mut homes = vec![sys_root.join("root")];
+    if let Ok(rd) = fs::read_dir(sys_root.join("home")) {
+        for e in rd.flatten().take(256) {
+            homes.push(e.path());
+        }
+    }
+    let mut keys = 0usize;
+    let mut loose = 0usize;
+    for h in homes {
+        let ak = h.join(".ssh/authorized_keys");
+        let Ok(meta) = fs::symlink_metadata(&ak) else {
+            continue;
+        };
+        if (meta.mode() & 0o177) != 0 || meta.file_type().is_symlink() {
+            loose += 1;
+        }
+        if let Some(bytes) = read_path_bounded(&ak, MAX_CONF_BYTES) {
+            if let Ok(text) = std::str::from_utf8(&bytes) {
+                keys += text
+                    .lines()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty() && !l.starts_with('#'))
+                    .count();
+            }
+        }
+    }
+    (keys, loose)
+}
+
+fn check_mount_hardening(proc_root: &Path) -> (bool, bool) {
+    let Ok(raw) = fs::read_to_string(proc_root.join("mounts")) else {
+        return (false, false);
+    };
+    let mut tmp_ok = false;
+    let mut shm_ok = false;
+    for line in raw.lines() {
+        let cols: Vec<&str> = line.split_whitespace().collect();
+        if cols.len() < 4 {
+            continue;
+        }
+        let mp = cols[1];
+        let opts: Vec<&str> = cols[3].split(',').collect();
+        let hardened = opts.contains(&"nosuid") && opts.contains(&"nodev");
+        if mp == "/tmp" {
+            tmp_ok = hardened && opts.contains(&"noexec");
+        } else if mp == "/dev/shm" {
+            shm_ok = hardened && opts.contains(&"noexec");
+        }
+    }
+    (tmp_ok, shm_ok)
+}
+
+fn count_staging_suid(sys_root: &Path) -> usize {
+    let mut count = 0usize;
+    for rel in ["tmp", "var/tmp", "dev/shm"] {
+        let Ok(rd) = fs::read_dir(sys_root.join(rel)) else {
+            continue;
+        };
+        for e in rd.flatten().take(512) {
+            if let Ok(meta) = fs::symlink_metadata(e.path()) {
+                if meta.file_type().is_file() && (meta.mode() & 0o6000) != 0 {
+                    count += 1;
+                }
+            }
+        }
+    }
+    count
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn cis_audit_scores_hardened_vs_weak_host_and_detects_config_drift() {
+        let root = std::env::temp_dir().join(format!(
+            "warden_cis_test_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let proc_dir = root.join("proc");
+        std::fs::create_dir_all(root.join("etc/ssh/sshd_config.d")).unwrap();
+        std::fs::create_dir_all(root.join("etc/sudoers.d")).unwrap();
+        std::fs::create_dir_all(root.join("tmp")).unwrap();
+        std::fs::create_dir_all(proc_dir.join("sys/kernel")).unwrap();
+        std::fs::create_dir_all(proc_dir.join("sys/fs")).unwrap();
+        std::fs::create_dir_all(proc_dir.join("sys/net/ipv4/conf/all")).unwrap();
+
+        let sshd = root.join("etc/ssh/sshd_config");
+        std::fs::write(
+            &sshd,
+            "PermitRootLogin no\nPasswordAuthentication no\nPermitEmptyPasswords no\nMaxAuthTries 3\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&sshd, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+        let shadow = root.join("etc/shadow");
+        std::fs::write(&shadow, "root:*:19000:0:99999:7:::\n").unwrap();
+        std::fs::set_permissions(&shadow, std::fs::Permissions::from_mode(0o640)).unwrap();
+        std::fs::write(root.join("etc/passwd"), "root:x:0:0:root:/root:/bin/bash\n").unwrap();
+        std::fs::write(proc_dir.join("sys/kernel/kptr_restrict"), "2\n").unwrap();
+        std::fs::write(proc_dir.join("sys/kernel/dmesg_restrict"), "1\n").unwrap();
+        std::fs::write(proc_dir.join("sys/kernel/randomize_va_space"), "2\n").unwrap();
+        std::fs::write(proc_dir.join("sys/kernel/unprivileged_bpf_disabled"), "1\n").unwrap();
+        std::fs::write(proc_dir.join("sys/fs/protected_symlinks"), "1\n").unwrap();
+        std::fs::write(proc_dir.join("sys/fs/protected_hardlinks"), "1\n").unwrap();
+        std::fs::write(proc_dir.join("sys/fs/suid_dumpable"), "0\n").unwrap();
+        std::fs::write(
+            proc_dir.join("sys/net/ipv4/conf/all/accept_redirects"),
+            "0\n",
+        )
+        .unwrap();
+        std::fs::write(
+            proc_dir.join("mounts"),
+            "tmpfs /tmp tmpfs rw,nosuid,nodev,noexec 0 0\ntmpfs /dev/shm tmpfs rw,nosuid,nodev,noexec 0 0\n",
+        )
+        .unwrap();
+
+        let mut engine = CisAuditEngine::new();
+        let ctx = AgentRuntimeContext {
+            enforce_mode: Mode::Enforce,
+            egress_armed: true,
+            xdp_armed: true,
+            state_degraded: false,
+        };
+        let ev1 = engine.evaluate_from_roots(&root, &proc_dir, &ctx);
+        assert_eq!(ev1.score, 100);
+        assert!(ev1.drifts.is_empty());
+
+        // Simulate attacker weakening sshd_config via drop-in + adding staging SUID!
+        let dropin = root.join("etc/ssh/sshd_config.d/99-backdoor.conf");
+        std::fs::write(&dropin, "PasswordAuthentication yes\n").unwrap();
+        let suid_drop = root.join("tmp/.rootshell");
+        std::fs::write(&suid_drop, b"ELF").unwrap();
+        std::fs::set_permissions(&suid_drop, std::fs::Permissions::from_mode(0o4755)).unwrap();
+
+        let ev2 = engine.evaluate_from_roots(&root, &proc_dir, &ctx);
+        assert!(ev2.score < 85, "weakened score expected, got {}", ev2.score);
+        assert!(ev2
+            .drifts
+            .iter()
+            .any(|d| d.control_id == "CIS-SSH-2" && d.new_status == CisStatus::Fail));
+        assert!(ev2
+            .drifts
+            .iter()
+            .any(|d| d.control_id == "CIS-FS-3" && d.new_status == CisStatus::Fail));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

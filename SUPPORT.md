@@ -1,13 +1,14 @@
 # Support
 
-WARDEN is a community-maintained release candidate (`v0.1.0-rc.4`). This document describes the
+WARDEN is a community-maintained release candidate (`v0.1.0-rc.5`). This document describes the
 support boundary that actually exists; it does not promise a service level.
 
 ## Supported versions
 
 | Version | Security fixes | General help |
 |---|---|---|
-| `v0.1.0-rc.4` (current source candidate) | Best effort on the current candidate line | Current source only; unpublished and unqualified |
+| `v0.1.0-rc.5` (current source candidate) | Best effort on the current candidate line | Current source only; unpublished and unqualified |
+| `v0.1.0-rc.4` (previous source candidate) | Historical only | Historical only; superseded by `v0.1.0-rc.5` |
 | `v0.1.0-rc.3` (previous source candidate) | Historical only | Historical only; superseded by `v0.1.0-rc.4` |
 | `v0.1.0-rc.2` (last published pre-release) | Best effort on the previous candidate line | Current published pre-release only |
 | `v0.1.0-rc.1` (previous candidate) | Historical only | Historical only |

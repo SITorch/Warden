@@ -555,7 +555,7 @@ fn collect_listening_sockets(limit: usize) -> Vec<ForensicSocket> {
     out
 }
 
-fn decode_proc_net_addr(hex_addr_port: &str, v6: bool) -> Option<String> {
+pub(crate) fn decode_proc_net_addr(hex_addr_port: &str, v6: bool) -> Option<String> {
     let (ip_hex, port_hex) = hex_addr_port.split_once(':')?;
     let port = u16::from_str_radix(port_hex, 16).ok()?;
     if !v6 && ip_hex.len() == 8 {

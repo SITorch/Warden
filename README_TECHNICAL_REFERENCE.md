@@ -6,10 +6,10 @@ Observe. Understand. Respond. Protect.
 
 > **PUBLIC RELEASE CANDIDATE 3 — EXPERIMENTAL — NOT PUBLISHED, NOT PRODUCTION QUALIFIED**
 >
-> `PROJECT_STATUS=EXPERIMENTAL_RC` · `RELEASE_VERSION=0.1.0-rc.4` · `PRODUCTION_READY=NO`
+> `PROJECT_STATUS=EXPERIMENTAL_RC` · `RELEASE_VERSION=0.1.0-rc.5` · `PRODUCTION_READY=NO`
 >
 > WARDEN is an observe-first eBPF host agent with optional, off-by-default
-> response. It is not a production-ready EDR/XDR replacement. Current Release Candidate 4
+> response. It is not a production-ready EDR/XDR replacement. Current Release Candidate 5
 > BPF object identity: `241dd44b84be807368ced6506830f4f0f5bbcaddec13a093eca7c948222554d0`
 > (1,744,440 bytes, FNV-1a `242f69259ab6f9b3`). This object has **not** been
 > requalified: no compatibility-matrix row and no soak have run on it, so every
@@ -20,7 +20,7 @@ Observe. Understand. Respond. Protect.
 > bound (mean 18.45 %, p95 20.18 %, versus 15 %), and that failure is retained.
 > Full exhaustive matrices, soak, live-platform integration and production
 > qualification remain open. See [Known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md)
-> and [Release Candidate 4 release notes](docs/release/WARDEN_ALPHA_RELEASE_NOTES.md).
+> and [Release Candidate 5 release notes](docs/release/WARDEN_ALPHA_RELEASE_NOTES.md).
 
 WARDEN watches a Linux host from the kernel boundary: process execution,
 signals and ptrace against protected processes, connect/listen activity,
@@ -31,7 +31,7 @@ programs emit compact records; all judgement lives in the Rust userspace agent.
 contact is required for the supported local checks.
 
 WARDEN can optionally ship findings to a WardenCloud ingest endpoint when a
-`[bridge]` is configured. **Live WardenCloud delivery is not qualified in this Release Candidate 3
+`[bridge]` is configured. **Live WardenCloud delivery is not qualified in this Release Candidate 5
 candidate** and is reported as `BLOCKED / NOT_RUN`.
 
 ## Start here
@@ -44,7 +44,7 @@ candidate** and is reported as `BLOCKED / NOT_RUN`.
 - [Contributing](CONTRIBUTING.md) · [Support boundaries](SUPPORT.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 - [Report a bug](.github/ISSUE_TEMPLATE/bug_report.md) · [Report a vulnerability privately](SECURITY.md#where-to-report-private-channel)
 
-The detailed operational reference follows below; the short Release Candidate 3 summary above
+The detailed operational reference follows below; the short Release Candidate 5 summary above
 is the authoritative status boundary for this release candidate.
 
 ## What it detects today
@@ -808,15 +808,51 @@ so a partially-applied reload is distinguishable from a clean one at a glance.
 
 ## Warden Cloud control plane
 
-`src/cloud_sync.rs` is the optional Agent-side WARDEN Cloud control-plane client. It
-uses the origin and Phase 8 mTLS credentials configured in `[bridge]`, verifies
+`src/cloud_sync.rs` is the optional Agent-side WARDEN Cloud control-plane client.
+It uses the origin and Phase 8 mTLS credentials configured in `[bridge]`, verifies
 Ed25519 signatures before accepting policy/IoC bundles, and exposes only the
 allowlisted defensive commands `reload_policy`, `quarantine_ip`,
-`unquarantine_ip`, `emergency_disarm`, and `collect_diagnostics`. Arbitrary shell
-or command execution is not part of this interface. The Cloud service itself is
-separate from this repository; this public tree contains the Agent client only.
-See the [Cloud ingest contract](docs/CLOUD_INGEST_CONTRACT.md). Live WARDEN Cloud
-delivery/control-plane operation is not qualified by this Release Candidate 3 candidate.
+`unquarantine_ip`, `emergency_disarm`, `collect_diagnostics`, `contain_host`,
+`lift_containment`, `kill_process`, `freeze_cgroup`, `thaw_cgroup`,
+`quarantine_file`, `fetch_forensics`, `set_posture`, and `scan_posture`.
+Arbitrary shell or command execution is not part of this interface. Every
+command is signed by WardenCloud over
+`id|node_id|action|payload_sha256|expires_at`, bound to the configured
+`node_id`, expires within one hour, and is recorded in a durable replay ledger.
+
+When `[cloud_control].stream_enabled` is true (the default once cloud control is
+enabled), the agent keeps a persistent outbound `GET /api/v1/agent/stream` SSE
+connection for sub-second command and policy wakeups, and falls back to polling
+`GET /api/v1/agent/commands` when the stream is unavailable.
+
+**Host containment (`src/containment.rs`).** `contain_host` transactionally
+engages cgroup egress and XDP denial with a Cloud/DNS/default-route lifeline,
+optional interactive-session severing, optional auto-lift, and recovery after a
+restart. It refuses to engage when no kernel network hook is attached, and
+`lift_containment` restores the previous arm state. The lifeline excludes the
+operator's management path unless the command supplies `lifeline_cidrs`; an
+operator can therefore lock themselves out with `contain_host`. Test this on a
+disposable VM with console access before enabling remote commands.
+
+**Deep remote actions (`src/remote_control.rs`).** `kill_process` refuses
+`pid <= 1`, allows only a fixed signal set, and pins `/proc` start time;
+`freeze_cgroup`/`thaw_cgroup` validate the cgroup path against the agent's own
+hierarchy; `quarantine_file` opens with `O_NOFOLLOW`, verifies a regular file on
+the opened descriptor, and moves it into a quarantine directory;
+`fetch_forensics` collects a bounded process/socket snapshot.
+
+**Phase 2 posture (`src/inventory.rs`, `src/cis_audit.rs`).** While cloud
+control is enabled and `posture_enabled` is true (default), the agent evaluates
+local CIS hardening checks, tracks dpkg/apk package inventory deltas and hashes,
+and uploads changes to `POST /api/v1/agent/posture` every 300 s (full resync
+every 21,600 s). `set_posture` selects a posture profile and `scan_posture`
+requests an on-demand check.
+
+The Cloud service itself is separate from this repository; this public tree
+contains the Agent client only. See the
+[Cloud ingest contract](docs/CLOUD_INGEST_CONTRACT.md). Live WARDEN Cloud
+delivery/control-plane operation is not qualified by this Release Candidate 5
+candidate.
 
 ## WardenCloud bridge
 

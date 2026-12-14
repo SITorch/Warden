@@ -1507,6 +1507,93 @@ pub fn starttime_of(pid: u32) -> Option<u64> {
     identity_of(pid).as_starttime()
 }
 
+/// Nanoseconds on one clock, or `None` if the host will not report it.
+fn clock_ns(clock: libc::clockid_t) -> Option<u64> {
+    let mut ts = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: clock_gettime writes the provided timespec and reads the clock id.
+    let rc = unsafe { libc::clock_gettime(clock, &mut ts) };
+    if rc != 0 || ts.tv_sec < 0 {
+        return None;
+    }
+    let sec = u64::try_from(ts.tv_sec).ok()?;
+    let nsec = u64::try_from(ts.tv_nsec).ok()?;
+    sec.checked_mul(1_000_000_000)?.checked_add(nsec)
+}
+
+/// Total time the system has spent suspended, in nanoseconds — the offset between
+/// `CLOCK_BOOTTIME` (which keeps counting through suspend and is the base of
+/// `/proc/<pid>/stat` field 22) and `CLOCK_MONOTONIC` (which `bpf_ktime_get_ns`,
+/// and therefore every event's `ts_ns`, is based on). `None` if either clock is
+/// unavailable.
+fn boottime_offset_ns() -> Option<u64> {
+    let boot = clock_ns(libc::CLOCK_BOOTTIME)?;
+    let mono = clock_ns(libc::CLOCK_MONOTONIC)?;
+    Some(boot.saturating_sub(mono))
+}
+
+/// The pure half of [`started_after_event`]: did the process whose `/proc` start
+/// time is `start_ticks` (field 22, clock ticks since BOOTTIME start) come into
+/// existence *after* the kernel event timestamped `event_ts_ns` (nanoseconds on
+/// MONOTONIC)? `tick_ns` is the clock-tick period and `boottime_offset_ns` the
+/// suspend offset sampled now.
+///
+/// The comparison is one-sided on purpose. `event_ts_ns + boottime_offset_ns`
+/// (offset sampled now, which only grows as the box suspends) is *at or after*
+/// the true boot-clock instant of the event, and `start_ticks * tick_ns` is *at
+/// or before* the true start instant (the kernel floors the tick count). So
+/// `start_ns > event_boot_ns + 2 ticks` proves the process started strictly after
+/// the event even after allowing one tick of flooring and one tick of
+/// clock-sampling drift. It never calls a process "early" on a near-tie, which
+/// keeps the check from refusing a legitimate kill — the direction that matters.
+pub fn started_after_event_with(
+    start_ticks: u64,
+    event_ts_ns: u64,
+    tick_ns: u64,
+    boottime_offset_ns: u64,
+) -> bool {
+    if event_ts_ns == 0 || tick_ns == 0 {
+        return false;
+    }
+    let Some(start_ns) = start_ticks.checked_mul(tick_ns) else {
+        // A start tick count large enough to overflow nanoseconds is not a
+        // process this host could have started; refuse rather than assume.
+        return true;
+    };
+    let event_boot_ns = event_ts_ns.saturating_add(boottime_offset_ns);
+    let slack = tick_ns.saturating_mul(2);
+    start_ns > event_boot_ns.saturating_add(slack)
+}
+
+/// Did the process now holding `pid` start *after* the event it is being judged
+/// for? This is the responder's last identity anchor, and the one that still
+/// works when the recorded and live start times compare equal because the pid
+/// was recycled *before* enrichment read it: a start time that postdates the
+/// event cannot belong to the process the event named.
+///
+/// Returns `false` — never refuses — when there is nothing to compare: a finding
+/// with no kernel event (`event_ts_ns == 0`), or a host that will not report the
+/// clock tick rate or the two clocks. The responder treats `false` as "no
+/// evidence of recycling", which is its behavior before this check existed.
+pub fn started_after_event(start_ticks: u64, event_ts_ns: u64) -> bool {
+    if event_ts_ns == 0 {
+        return false;
+    }
+    // SAFETY: sysconf(_SC_CLK_TCK) has no output parameters and returns the
+    // configured clock tick rate (typically 100) or -1.
+    let hz = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+    let Some(hz) = u64::try_from(hz).ok().filter(|hz| *hz > 0) else {
+        return false;
+    };
+    let tick_ns = 1_000_000_000u64 / hz;
+    let Some(offset) = boottime_offset_ns() else {
+        return false;
+    };
+    started_after_event_with(start_ticks, event_ts_ns, tick_ns, offset)
+}
+
 /// Is a pid number still occupied, asked of the kernel's pid table instead of
 /// `/proc`?
 ///
@@ -1802,6 +1889,87 @@ mod tests {
     fn our_own_starttime_is_readable_and_stable() {
         let first = starttime_of(std::process::id()).expect("/proc/self/stat is readable");
         assert_eq!(starttime_of(std::process::id()), Some(first));
+    }
+
+    // ── starttime vs. event time (anti-recycle anchor) ──────────────────────
+
+    /// The ordinary case: a process whose start tick precedes the event is not
+    /// flagged. The tick here is 10 ms (HZ=100) and the event is 5 s in, so a
+    /// process that started at 1 s is plainly older than the event.
+    #[test]
+    fn a_process_started_before_the_event_is_not_flagged() {
+        let tick = 10_000_000u64; // 10 ms
+        let event = 5_000_000_000u64; // 5 s, no suspend
+        let start_ticks = 100; // 1 s
+        assert!(!started_after_event_with(start_ticks, event, tick, 0));
+    }
+
+    /// A process whose start tick is well after the event *is* flagged: this is
+    /// the pid-recycle case the responder must refuse to signal.
+    #[test]
+    fn a_process_started_after_the_event_is_flagged() {
+        let tick = 10_000_000u64;
+        let event = 1_000_000_000u64; // 1 s
+        let start_ticks = 200; // 2 s — a full second past the event
+        assert!(started_after_event_with(start_ticks, event, tick, 0));
+    }
+
+    /// The boundary is deliberate: a start time within two ticks of the event is
+    /// a near-tie and must NOT be flagged, so tick flooring or clock-sampling
+    /// jitter can never turn a legitimate kill into a refusal. At exactly two
+    /// ticks past it is still a tie (the comparison is strict `>`); one nanosecond
+    /// beyond two ticks it separates.
+    #[test]
+    fn the_two_tick_slack_protects_a_near_tie() {
+        let tick = 10_000_000u64;
+        let event = 1_000_000_000u64;
+        let at_two_ticks = (event + 2 * tick) / tick; // 102 ticks == event + 2 ticks
+        assert!(!started_after_event_with(at_two_ticks, event, tick, 0));
+        assert!(started_after_event_with(at_two_ticks + 1, event, tick, 0));
+    }
+
+    /// A suspend between the event and the check inflates the BOOTTIME offset.
+    /// The event's true boot instant is `event + offset`, so a process started
+    /// before the event but after the raw (monotonic) event value must not be
+    /// flagged once the offset is applied.
+    #[test]
+    fn the_suspend_offset_is_applied_to_the_event_time() {
+        let tick = 10_000_000u64;
+        let event = 1_000_000_000u64; // 1 s after boot, monotonic
+        let offset = 60_000_000_000u64; // 60 s spent suspended since boot
+                                        // Process started at 30 s — before the event's true 61 s boot instant.
+        assert!(!started_after_event_with(3_000, event, tick, offset));
+        // Process started at 62 s — after it.
+        assert!(started_after_event_with(6_200, event, tick, offset));
+    }
+
+    /// No event timestamp means nothing to compare: never refuse a finding that
+    /// did not come from a kernel event (e.g. a `comm`-only synthetic finding).
+    #[test]
+    fn a_finding_without_an_event_time_is_never_flagged() {
+        assert!(!started_after_event_with(999_999, 0, 10_000_000, 0));
+        assert!(!started_after_event(999_999, 0));
+    }
+
+    /// A start tick count that overflows nanoseconds cannot describe a real
+    /// process on this host; treat it as recycling evidence rather than letting
+    /// the multiplication wrap to a small value and pass.
+    #[test]
+    fn an_overflowing_start_time_is_treated_as_recycling() {
+        assert!(started_after_event_with(u64::MAX, 1, 10_000_000, 0));
+    }
+
+    /// The clock-backed wrapper against our own process: we are running now, so
+    /// our start time must not be after "now". This also proves the wrapper can
+    /// read `_SC_CLK_TCK`, both clocks, and `/proc/self/stat` on this host.
+    #[test]
+    fn our_own_process_is_not_started_after_now() {
+        let start = starttime_of(std::process::id()).expect("/proc/self/stat is readable");
+        let now_mono = clock_ns(libc::CLOCK_MONOTONIC).expect("CLOCK_MONOTONIC is readable");
+        assert!(
+            !started_after_event(start, now_mono),
+            "a live process cannot have started after the current instant"
+        );
     }
 
     #[test]

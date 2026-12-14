@@ -1094,6 +1094,41 @@ impl PackageIndex {
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
+
+    /// Look up owning OS package name for a canonical executable or shared library path,
+    /// transparently handling Debian/Ubuntu usrmerge `/usr/...` <-> `/...` aliasing
+    /// and stripping any trailing dpkg `:arch` qualifier.
+    pub fn lookup_package(&self, path: &str) -> Option<&str> {
+        let lookup = |candidate: &str| {
+            self.entries
+                .get(candidate)
+                .map(|e| e.package.split(':').next().unwrap_or(e.package.as_str()))
+        };
+        if let Some(pkg) = lookup(path) {
+            return Some(pkg);
+        }
+        if let Some(rest) = path.strip_prefix("/usr") {
+            if rest.starts_with("/lib/")
+                || rest.starts_with("/lib64/")
+                || rest.starts_with("/bin/")
+                || rest.starts_with("/sbin/")
+            {
+                if let Some(pkg) = lookup(rest) {
+                    return Some(pkg);
+                }
+            }
+        } else if path.starts_with("/lib/")
+            || path.starts_with("/lib64/")
+            || path.starts_with("/bin/")
+            || path.starts_with("/sbin/")
+        {
+            let prefixed = format!("/usr{path}");
+            if let Some(pkg) = lookup(&prefixed) {
+                return Some(pkg);
+            }
+        }
+        None
+    }
 }
 
 fn is_tracked_executable_prefix(path: &str) -> bool {

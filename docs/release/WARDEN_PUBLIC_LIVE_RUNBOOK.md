@@ -1,4 +1,4 @@
-# WARDEN Public Release Candidate 4 — sanitized live-validation runbook
+# WARDEN Public Release Candidate 5 — sanitized live-validation runbook
 
 This runbook is the public-facing replacement for excluded raw validation logs
 (`scripts/LIVE_VALIDATION.md`) and superseded operator guides. It describes how
@@ -6,7 +6,7 @@ to reproduce only the read-only checks and the narrowly scoped, disposable-VM
 checks whose sanitized results are summarized in the PRQ reports below. It does
 not contain a raw host log, credential, hostname, account, PID, or private IP.
 
-> **Status boundary:** WARDEN `v0.1.0-rc.4` is an unpublished, experimental
+> **Status boundary:** WARDEN `v0.1.0-rc.5` is an unpublished, experimental
 > build and not a production-qualified EDR/XDR replacement. **No matrix row and
 > no soak have executed against its object `241dd44b…` (1,744,440 bytes); every
 > qualification row is `NOT_RUN`.** The rc.3 object's five guest-kernel rows
@@ -17,7 +17,10 @@ not contain a raw host log, credential, hostname, account, PID, or private IP.
 > `PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md`. Repeat the full matrix and a 24 h soak
 > against the exact current object before claiming live host-wide enforcement.
 > A skipped or unavailable check is reported as `SKIP`, `BLOCKED`, or `NOT_RUN`;
-> it is never a `PASS`.
+> it is never a `PASS`. The rc.5 tree also adds remote host containment and deep
+> remote actions; those paths have unit and in-process tests only and are
+> `NOT_RUN` on a live VM. Do not enable `allow_remote_commands` on a host you
+> cannot recover through an out-of-band console.
 
 ## 15. Preflight and kernel compatibility
 
@@ -92,6 +95,26 @@ Stop the agent before using `--replay-quarantine`. The dead-letter file is
 truncated in place. A spool rewrite failure rolls back and preserves surviving
 findings. For installation, uninstall, configuration rollback, and health
 checks after rollback, use `WARDEN_FINAL_OPERATOR_HANDOFF.md`.
+
+## Remote control, containment and posture checks (rc.5, NOT_RUN)
+
+Run these only on a disposable VM with serial/console access and a known
+lifeline address:
+
+1. Enable `[cloud_control]` with a pinned key and confirm the outbound
+   `GET /api/v1/agent/stream` connection, plus poll fallback when the server
+   returns `404`.
+2. Test `contain_host` with `lifeline_cidrs` containing your management path
+   and with `auto_lift_secs` set; verify egress denial, session severing, ack
+   delivery, `lift_containment` restoration, and recovery after a daemon restart.
+3. Test `kill_process`, `freeze_cgroup`/`thaw_cgroup`, `quarantine_file` and
+   `fetch_forensics` against throwaway targets and confirm that `pid <= 1`, a
+   recycled pid, a symlink target, and a path outside the quarantine policy are
+   refused.
+4. Confirm `POST /api/v1/agent/posture` uploads deltas and a full baseline, and
+   that `set_posture` and `scan_posture` are acknowledged.
+5. Measure CPU, memory and event-drop behavior with the stream and posture
+   loops enabled during the soak; none of this has been measured yet.
 
 ## Evidence references
 

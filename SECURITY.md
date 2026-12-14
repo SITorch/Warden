@@ -29,9 +29,10 @@ The repository administrator records all three checks here:
 
 | Version | Supported |
 |---|---|
-| `v0.1.0-rc.4` (current source candidate) | Unpublished and unqualified; security fixes on the current line on a best-effort basis, no stability guarantee |
+| `v0.1.0-rc.5` (current source candidate) | Unpublished and unqualified; security fixes on the current line on a best-effort basis, no stability guarantee |
+| `v0.1.0-rc.4` (previous source candidate) | Historical only; superseded by `v0.1.0-rc.5` |
 | `v0.1.0-rc.3` (previous source candidate) | Historical only; superseded by `v0.1.0-rc.4` |
-| `v0.1.0-rc.2` (last published pre-release) | Security fixes on a best-effort basis; superseded by `v0.1.0-rc.4` |
+| `v0.1.0-rc.2` (last published pre-release) | Security fixes on a best-effort basis; superseded by `v0.1.0-rc.5` |
 | `v0.1.0-rc.1` (previous candidate) | Historical only; superseded by `v0.1.0-rc.2` |
 | development `main` | Yes — preferred target for reports against current code |
 

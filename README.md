@@ -8,7 +8,7 @@
   </a>
 </p>
 
-[![Release](https://img.shields.io/badge/Release-v0.1.0--rc.3-orange)](https://github.com/SITorch/Warden/releases)
+[![Release](https://img.shields.io/badge/Release-v0.1.0--rc.5-orange)](https://github.com/SITorch/Warden/releases)
 [![Stack](https://img.shields.io/badge/Rust-CO--RE%20eBPF-181717?logo=rust)](https://github.com/SITorch/Warden)
 [![Kernel](https://img.shields.io/badge/Linux-5.14%2B%20(7%20distros%20tested)-informational)](#kernel-compatibility-evidence)
 [![License](https://img.shields.io/badge/License-GPL--2.0--only-blue)](LICENSE)
@@ -18,9 +18,9 @@
 **WARDEN** is an open-source, observe-first Linux host security agent written in **Rust** and **CO-RE eBPF**. Its embedded ELF object (`1,744,440` bytes) contains **63 program entries**—51 programs (the logical sensors and hooks), 3 cross-kernel ABI compatibility variants, and 9 `fentry` fast-path trampolines that run the same hook bodies as their kprobe counterparts on kernels with BTF trampoline support and fall back to kprobes—covering process lineage, privilege transitions, persistence, file integrity, kernel/eBPF tampering, container mount boundaries, and network telemetry. Sensor attachment depends on host kernel support and runtime configuration; all optional **BPF-LSM**, **egress**, and **XDP** enforcement hooks are **disabled by default**.
 
 > [!IMPORTANT]
-> **EXPERIMENTAL RELEASE CANDIDATE 4 (`v0.1.0-rc.4`) — NOT PUBLISHED, NOT PRODUCTION QUALIFIED**
+> **EXPERIMENTAL RELEASE CANDIDATE 5 (`v0.1.0-rc.5`) — NOT PUBLISHED, NOT PRODUCTION QUALIFIED**
 >
-> `v0.1.0-rc.4` is an **unpublished** candidate that replaces the rc.3 ring-buffer path. Its embedded object `241dd44b…` (1,744,440 bytes) raises the ring to 4 MiB and routes every sensor through one counted reserve helper, so a full ring can no longer lose events silently. **No compatibility matrix and no soak have run on this object**: every qualification row is `NOT_RUN` and the candidate is explicitly unqualified. The rc.3 object (`59e6447e…`) completed five guest-kernel rows (93 PASS / 0 FAIL / 2 SKIP) and a 6 h short soak that **FAILED `soak.ring_drops`** (329 startup events lost with the 256 KiB ring), but that evidence belongs to the previous object and does not transfer. The published `v0.1.0-rc.2` artifact (`f170751f…`, object `1343ce72…`) completed seven kernel rows (**119 checks: 115 PASS, 0 FAIL, 4 SKIP**), but its 24 h soak **FAILED** the pre-registered `soak.cpu` bound (mean 18.45 %, p95 20.18 %, against 15 %); that failure is retained in the record, not waived. **WARDEN is not a production-ready EDR/XDR replacement.** Review the [known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) and [release notes](docs/release/WARDEN_ALPHA_RELEASE_NOTES.md) before evaluating in an isolated, disposable VM.
+> `v0.1.0-rc.5` is an **unpublished** candidate that integrates the audit-fix set, the Phase 1 realtime Cloud control plane, and the Phase 2 posture/compliance agent onto the rc.4 ring fix. Its embedded object `241dd44b…` (1,744,440 bytes) is unchanged from rc.4: a 4 MiB events ring with one counted reserve helper, so a full ring cannot lose events silently. **No compatibility matrix, bare-host row, armed-enforcement matrix, and no soak have run on this source tree**: every qualification row is `NOT_RUN` and the candidate is explicitly unqualified. The rc.3 object (`59e6447e…`) completed five guest-kernel rows (93 PASS / 0 FAIL / 2 SKIP) and a 6 h short soak that **FAILED `soak.ring_drops`** (329 startup events lost with the 256 KiB ring), but that evidence belongs to the previous object and does not transfer. The published `v0.1.0-rc.2` artifact (`f170751f…`, object `1343ce72…`) completed seven kernel rows (**119 checks: 115 PASS, 0 FAIL, 4 SKIP**), but its 24 h soak **FAILED** the pre-registered `soak.cpu` bound (mean 18.45 %, p95 20.18 %, against 15 %); that failure is retained in the record, not waived. **WARDEN is not a production-ready EDR/XDR replacement.** Review the [known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) and [release notes](docs/release/WARDEN_ALPHA_RELEASE_NOTES.md) before evaluating in an isolated, disposable VM.
 
 <p align="center">
   <img src="docs/assets/warden-architecture.jpg" alt="WARDEN architecture diagram showing Linux CO-RE eBPF kernel sensors feeding the Rust agent, host and container-related telemetry, and optional Cloud, SIEM, and metrics integration paths." width="100%" />
@@ -222,7 +222,7 @@ Contributions are welcome across Rust/eBPF engineering, kernel compatibility tes
 
 ## Project status & security
 
-- **Release stage:** Experimental Release Candidate 3 (`v0.1.0-rc.3`) source candidate—not tagged, not published, and unqualified. The last published pre-release is `v0.1.0-rc.2` (unsigned packages; canonical artifact hashes in [`docs/release/RELEASE_LEDGER.md`](docs/release/RELEASE_LEDGER.md)).
+- **Release stage:** Experimental Release Candidate 5 (`v0.1.0-rc.5`) source candidate—not tagged, not published, and unqualified. The last published pre-release is `v0.1.0-rc.2` (unsigned packages; canonical artifact hashes in [`docs/release/RELEASE_LEDGER.md`](docs/release/RELEASE_LEDGER.md)).
 - **Production qualification:** Not achieved (soak testing and full armed-enforcement qualification remain open).
 - **Security & limitations:** Report vulnerabilities via [**SECURITY.md**](SECURITY.md) (GitHub Private Vulnerability Reporting is enabled) and review [**Known Limitations**](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) before live testing.
 - **License:** `GPL-2.0-only` ([`LICENSE`](LICENSE)).

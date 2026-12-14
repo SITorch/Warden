@@ -2,28 +2,28 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "name": "WARDEN-v0.1.0-rc.4-source-candidate",
-  "documentNamespace": "https://example.invalid/spdx/warden/rc4-candidate-20261214",
+  "name": "WARDEN-v0.1.0-rc.5-source-candidate",
+  "documentNamespace": "https://example.invalid/spdx/warden/rc5-candidate-20261214",
   "creationInfo": {
-    "created": "2026-12-13T00:00:00Z",
+    "created": "2026-12-14T00:00:00Z",
     "creators": [
       "Tool: warden-prq-01-spdx-fallback-1.0",
       "Organization: WARDEN contributors"
     ],
-    "comment": "Fallback SBOM originally generated from cargo metadata --offline --locked, Cargo.lock checksums, ldd, and BPF object hashes. Refreshed the serde_json component identity/checksum and the root component's Cargo.lock digest against the updated application lockfile on 2026-12-07. Package inventory and dependency relationships are retained; this is a lock-aligned metadata refresh, not a new full SBOM scan. Namespace remains a placeholder and is not a published resolvable URI. The document identity and root artifact were updated for the v0.1.0-rc.3 source candidate on 2026-12-13; that candidate is unpublished and unqualified."
+    "comment": "Fallback SBOM originally generated from cargo metadata --offline --locked, Cargo.lock checksums, ldd, and BPF object hashes. Refreshed the serde_json component identity/checksum and the root component's Cargo.lock digest against the updated application lockfile on 2026-12-07. Package inventory and dependency relationships are retained; this is a lock-aligned metadata refresh, not a new full SBOM scan. Namespace remains a placeholder and is not a published resolvable URI. The document identity and root artifact were updated for the v0.1.0-rc.5 source candidate on 2026-12-14; that candidate is unpublished and unqualified."
   },
   "packages": [
     {
       "SPDXID": "SPDXRef-warden",
       "name": "warden",
-      "versionInfo": "0.1.0-rc.4",
+      "versionInfo": "0.1.0-rc.5",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "licenseConcluded": "GPL-2.0-only",
       "licenseDeclared": "GPL-2.0-only",
       "copyrightText": "NOASSERTION",
       "supplier": "Organization: WARDEN contributors",
-      "comment": "Source candidate; no binary artifact is recorded for v0.1.0-rc.4. The ledger row is source-only."
+      "comment": "Source candidate; no binary artifact is recorded for v0.1.0-rc.5. The ledger row is source-only."
     },
     {
       "SPDXID": "SPDXRef-crate-aho_corasick-1_1_5",

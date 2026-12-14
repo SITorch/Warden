@@ -268,6 +268,14 @@ fn default_cloud_poll_secs() -> u64 {
     30
 }
 
+fn default_posture_interval_secs() -> u64 {
+    300
+}
+
+fn default_posture_full_resync_secs() -> u64 {
+    21_600
+}
+
 fn default_replay_state_path() -> Option<PathBuf> {
     Some(PathBuf::from("/var/lib/warden/cloud_replay_ledger.txt"))
 }
@@ -314,6 +322,15 @@ pub struct CloudControl {
     /// sub-second remote-command and policy wakeups, with automatic polling fallback.
     #[serde(default = "default_true")]
     pub stream_enabled: bool,
+    /// Enable Phase 2 periodic Delta Package Inventory + CIS Hardening & Drift checks.
+    #[serde(default = "default_true")]
+    pub posture_enabled: bool,
+    /// Seconds between Phase 2 posture checks (delta uploads happen only on change).
+    #[serde(default = "default_posture_interval_secs")]
+    pub posture_interval_secs: u64,
+    /// Seconds between forced full inventory baseline resyncs.
+    #[serde(default = "default_posture_full_resync_secs")]
+    pub posture_full_resync_secs: u64,
 }
 
 impl Default for CloudControl {
@@ -331,6 +348,9 @@ impl Default for CloudControl {
             pinned_public_key_hex: None,
             allow_global_unscoped_tenant: false,
             stream_enabled: true,
+            posture_enabled: true,
+            posture_interval_secs: default_posture_interval_secs(),
+            posture_full_resync_secs: default_posture_full_resync_secs(),
         }
     }
 }
@@ -1691,9 +1711,12 @@ pub struct GuardedFile {
 
     /// Which intents are denied to an unauthorised actor: any of "read", "write",
     /// "exec". A secret key denies ["read","write"]; an append-only audit log might
-    /// deny only ["write"]. Empty means nothing is denied (the file is watched-only
-    /// — every access still emits a shadow record, but none would ever be blocked),
-    /// which is rarely what you want; default is read+write when omitted.
+    /// deny only ["write"]. The list must name at least one recognised intent —
+    /// an empty list (or one of only unknown words) is refused by
+    /// [`Config::validate`], because a guarded file whose mask is zero enforces
+    /// nothing while reading as configured. A file you only want to *watch*
+    /// belongs in `[[sensitive_files]]`, which is observe-only by design.
+    /// Default is read+write when omitted.
     #[serde(default = "default_deny_intents")]
     pub deny: Vec<String>,
 
@@ -3160,7 +3183,7 @@ impl Config {
             }
             if g.deny_mask() == 0 {
                 anyhow::bail!(
-                    "enforce.guarded_files[{index}] ({}) has deny_mask() == 0: specify at least one deny intent (read, write, unlink)",
+                    "enforce.guarded_files[{index}] ({}) has deny_mask() == 0: specify at least one deny intent (read, write, exec). A guarded file whose mask is zero would enforce nothing while reading as configured; a file you only want to watch belongs in [[sensitive_files]].",
                     g.path
                 );
             }

@@ -138,6 +138,11 @@ fn live_wardencloud_and_agent_tls_mtls_sse_end_to_end() {
         .unwrap()
         .success());
     std::fs::set_permissions(&srv_key, std::fs::Permissions::from_mode(0o600)).unwrap();
+    // The agent trusts this certificate as a CA, and the TLS reader refuses any
+    // PEM that a group or the world could rewrite. `openssl req` inherits the
+    // caller's umask, so on a host with `umask 002` the file lands 0664 and the
+    // handshake is refused before it starts. Pin the mode the policy requires.
+    std::fs::set_permissions(&srv_crt, std::fs::Permissions::from_mode(0o644)).unwrap();
 
     let port = free_loopback_port();
     let admin_token = "wca_live_e2e_phase1_admin_token_987654";

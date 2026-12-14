@@ -20,6 +20,7 @@ mod blind_spots;
 mod bridge;
 mod btf_compat;
 mod c2;
+mod cis_audit;
 mod cloud_ai_defense;
 #[cfg(feature = "enterprise")]
 mod cloud_sync;
@@ -42,6 +43,7 @@ mod health;
 mod heartbeat;
 mod hmac;
 mod incident;
+mod inventory;
 mod ioc_engine;
 mod kernel_integrity;
 mod lineage;
@@ -1317,6 +1319,37 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
     }
     let mut cloud_emergency_disarmed = false;
 
+    let hostname = std::fs::read_to_string("/etc/hostname")
+        .map(|h| h.trim().to_string())
+        .unwrap_or_else(|_| "warden-host".to_string());
+
+    #[cfg(feature = "enterprise")]
+    let mut posture_worker = match cloud_control_handle.as_ref() {
+        Some(cc) if cfg.cloud_control.posture_enabled => {
+            let cloud_sd = cloud_control_state_dir(&cfg);
+            let node_id = cfg
+                .cloud_control
+                .node_id
+                .clone()
+                .unwrap_or_else(|| hostname.clone());
+            Some(spawn_posture_worker(
+                node_id,
+                hostname.clone(),
+                cfg.cloud_control.posture_interval_secs.max(30),
+                cfg.cloud_control.posture_full_resync_secs,
+                cc.posture_tx.clone(),
+                std::sync::Arc::clone(&cc.posture_resync_requested),
+                cis_audit::AgentRuntimeContext {
+                    enforce_mode: cfg.mode,
+                    egress_armed: loaded.egress_runtime().armed,
+                    xdp_armed: loaded.xdp_effective(),
+                    state_degraded: cloud_sync::is_state_degraded_locked(&cloud_sd),
+                },
+            ))
+        }
+        _ => None,
+    };
+
     let mut detector = Detector::new(cfg.clone());
     // D3: resume the tamper-evident audit chain from its persisted head instead
     // of restarting at seq 1, which a Cloud verifier correctly reads as a chain
@@ -1366,9 +1399,6 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
     // to tell a takedown from a recycled pid. The responder still receives only
     // `protected`, never this broader table.
     detector.set_protected(kernel_identity);
-    let hostname = std::fs::read_to_string("/etc/hostname")
-        .map(|h| h.trim().to_string())
-        .unwrap_or_else(|_| "warden-host".to_string());
     #[cfg(feature = "enterprise")]
     let mut siem_exporter = siem_export::SiemFileExporter::with_max_bytes(
         cfg.siem_export.enabled,
@@ -2349,6 +2379,16 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                         1_000_000,
                     );
                     let _ = cc.digest_tx.try_send(digest);
+                }
+                #[cfg(feature = "enterprise")]
+                if let Some(ref pw) = posture_worker {
+                    let cloud_sd = cloud_control_state_dir(detector.config());
+                    pw.update_ctx(cis_audit::AgentRuntimeContext {
+                        enforce_mode: detector.config().mode,
+                        egress_armed: loaded.egress_runtime().armed,
+                        xdp_armed: loaded.xdp_effective(),
+                        state_degraded: cloud_sync::is_state_degraded_locked(&cloud_sd),
+                    });
                 }
             }
             let fresh = procscan::resolve_protected(&detector.config().protect);
@@ -3762,6 +3802,17 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                                     &profile,
                                 )
                             }
+                            cloud_sync::RemoteAction::ScanPosture { full_inventory } => {
+                                if let Some(ref pw) = posture_worker {
+                                    pw.trigger_now(full_inventory);
+                                    (
+                                        true,
+                                        format!("triggered posture & inventory scan (full={full_inventory})"),
+                                    )
+                                } else {
+                                    (false, "posture collector disabled".to_string())
+                                }
+                            }
                         };
                         log::warn!(
                             "cloud_control: executed remote command {} ({}): {}",
@@ -3891,6 +3942,10 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                     .unwrap_or_default(),
             );
         }
+    }
+    #[cfg(feature = "enterprise")]
+    if let Some(ref mut pw) = posture_worker {
+        pw.shutdown();
     }
     #[cfg(feature = "enterprise")]
     if let Some(ref mut cc) = cloud_control_handle {
@@ -5124,6 +5179,190 @@ impl Args {
             self_test,
             config_json,
         })
+    }
+}
+
+#[cfg(feature = "enterprise")]
+fn cloud_control_state_dir(cfg: &config::Config) -> PathBuf {
+    cfg.cloud_control
+        .replay_state_path
+        .as_deref()
+        .and_then(|p| p.parent())
+        .filter(|d| !d.as_os_str().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/var/lib/warden"))
+}
+
+#[cfg(feature = "enterprise")]
+struct PostureTriggerState {
+    wake: bool,
+    force_full: bool,
+    ctx: cis_audit::AgentRuntimeContext,
+}
+
+#[cfg(feature = "enterprise")]
+struct PostureWorkerHandle {
+    state: std::sync::Arc<(std::sync::Mutex<PostureTriggerState>, std::sync::Condvar)>,
+    running: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    join: Option<std::thread::JoinHandle<()>>,
+}
+
+#[cfg(feature = "enterprise")]
+impl PostureWorkerHandle {
+    fn update_ctx(&self, ctx: cis_audit::AgentRuntimeContext) {
+        if let Ok(mut guard) = self.state.0.lock() {
+            guard.ctx = ctx;
+        }
+    }
+
+    fn trigger_now(&self, full: bool) {
+        if let Ok(mut guard) = self.state.0.lock() {
+            guard.wake = true;
+            guard.force_full |= full;
+            self.state.1.notify_one();
+        }
+    }
+
+    fn shutdown(&mut self) {
+        self.running
+            .store(false, std::sync::atomic::Ordering::Relaxed);
+        self.state.1.notify_one();
+        if let Some(j) = self.join.take() {
+            let _ = j.join();
+        }
+    }
+}
+
+#[cfg(feature = "enterprise")]
+fn spawn_posture_worker(
+    node_id: String,
+    hostname: String,
+    interval_secs: u64,
+    full_resync_secs: u64,
+    posture_tx: std::sync::mpsc::SyncSender<cloud_sync::PostureUploadPayload>,
+    resync_requested: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    initial_ctx: cis_audit::AgentRuntimeContext,
+) -> PostureWorkerHandle {
+    let running = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let state = std::sync::Arc::new((
+        std::sync::Mutex::new(PostureTriggerState {
+            wake: true, // Run first baseline collection immediately after startup
+            force_full: true,
+            ctx: initial_ctx,
+        }),
+        std::sync::Condvar::new(),
+    ));
+    let running_c = std::sync::Arc::clone(&running);
+    let state_c = std::sync::Arc::clone(&state);
+    let interval = std::time::Duration::from_secs(interval_secs.max(30));
+
+    let join = std::thread::Builder::new()
+        .name("warden-posture".into())
+        .spawn(move || {
+            let pkg_index = binary_provenance::PackageIndex::load_host_defaults();
+            let mut inv_engine = inventory::DeltaInventoryEngine::new();
+            let mut cis_engine = cis_audit::CisAuditEngine::new();
+            let mut last_cis_score: Option<u32> = None;
+
+            while running_c.load(std::sync::atomic::Ordering::Relaxed) {
+                let (force_full, ctx) = {
+                    let mut guard = match state_c.0.lock() {
+                        Ok(g) => g,
+                        Err(_) => break,
+                    };
+                    if !guard.wake {
+                        let res = state_c.1.wait_timeout(guard, interval);
+                        guard = match res {
+                            Ok((g, _)) => g,
+                            Err(_) => break,
+                        };
+                    }
+                    if !running_c.load(std::sync::atomic::Ordering::Relaxed) {
+                        break;
+                    }
+                    guard.wake = false;
+                    let ff = std::mem::take(&mut guard.force_full);
+                    (ff, guard.ctx.clone())
+                };
+
+                if resync_requested.swap(false, std::sync::atomic::Ordering::AcqRel) {
+                    inv_engine.invalidate();
+                }
+
+                let now_unix = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs() as i64)
+                    .unwrap_or(0);
+                let snap = inventory::collect_live_snapshot(Some(&pkg_index));
+                let tx = inv_engine.diff(&snap, now_unix, full_resync_secs, force_full);
+                let cis_eval = cis_engine.evaluate_live(&ctx);
+
+                for d in &cis_eval.drifts {
+                    log::warn!(
+                        "cis_audit: CONFIG DRIFT {} ({:?} -> {:?}): {} -> {}",
+                        d.control_id,
+                        d.prev_status,
+                        d.new_status,
+                        d.prev_actual,
+                        d.new_actual
+                    );
+                }
+
+                let inv_changed = !matches!(tx, inventory::InventoryTransmission::Unchanged { .. });
+                let cis_changed =
+                    last_cis_score != Some(cis_eval.score) || !cis_eval.drifts.is_empty();
+                if inv_changed || cis_changed || force_full {
+                    let (mode_str, prev_hash, pkgs, removed, was_full) = match tx {
+                        inventory::InventoryTransmission::Full { packages, .. } => {
+                            ("full".to_string(), None, packages, Vec::new(), true)
+                        }
+                        inventory::InventoryTransmission::Delta {
+                            prev_hash,
+                            packages,
+                            removed_packages,
+                            ..
+                        } => (
+                            "delta".to_string(),
+                            Some(prev_hash),
+                            packages,
+                            removed_packages,
+                            false,
+                        ),
+                        inventory::InventoryTransmission::Unchanged { .. } => {
+                            ("unchanged".to_string(), None, Vec::new(), Vec::new(), false)
+                        }
+                    };
+
+                    let report = cloud_sync::PostureUploadPayload {
+                        node_id: node_id.clone(),
+                        hostname: hostname.clone(),
+                        collected_at_unix: now_unix,
+                        os: snap.os.clone(),
+                        inventory_mode: mode_str,
+                        inventory_hash: snap.hash.clone(),
+                        prev_hash,
+                        packages: pkgs,
+                        removed_packages: removed,
+                        cis_score: cis_eval.score,
+                        cis_checks: cis_eval.checks,
+                        cis_drifts: cis_eval.drifts,
+                    };
+
+                    if posture_tx.try_send(report).is_ok() {
+                        if inv_changed {
+                            inv_engine.commit(&snap, now_unix, was_full);
+                        }
+                        last_cis_score = Some(cis_eval.score);
+                    }
+                }
+            }
+        })
+        .ok();
+
+    PostureWorkerHandle {
+        state,
+        running,
+        join,
     }
 }
 

@@ -21,6 +21,7 @@ pub const BUILD_PROFILE: &str = if cfg!(feature = "enterprise") {
 pub mod blind_spots;
 pub mod btf_compat;
 pub mod c2;
+pub mod cis_audit;
 pub mod cloud_ai_defense;
 #[cfg(feature = "enterprise")]
 pub mod cloud_sync;
@@ -42,6 +43,7 @@ pub mod health;
 pub mod heartbeat;
 pub mod hmac;
 pub mod incident;
+pub mod inventory;
 pub mod ioc_engine;
 pub mod kernel_integrity;
 pub mod lineage;

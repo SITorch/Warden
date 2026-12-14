@@ -1,8 +1,8 @@
 # WARDEN-PRQ-01 — Phase 5 Kernel / Distribution Compatibility Matrix
 
-status=`NOT_QUALIFIED — RC.4 candidate; no matrix row executed, 24 h soak NOT_RUN`
+status=`NOT_QUALIFIED — RC.5 candidate; no matrix row executed, 24 h soak NOT_RUN`
 
-The current candidate is `warden 0.1.0-rc.4`, an **unpublished** build. Its
+The current candidate is `warden 0.1.0-rc.5`, an **unpublished** source build. Its
 embedded eBPF object is 1,744,440 bytes, object SHA-256
 `241dd44b84be807368ced6506830f4f0f5bbcaddec13a093eca7c948222554d0`,
 FNV-1a `242f69259ab6f9b3` (63 entries). No guest-kernel row, bare-host row, armed-enforcement
@@ -14,7 +14,10 @@ keeps the rc.3 matrix as history for that previous object.
 No binary artifact is recorded for this candidate: only the source tree and
 the eBPF object are identified. The release binary is intentionally not part of
 the evidence set. Publishing requires a fresh portable build and its own
-qualification run.
+qualification run. The rc.5 tree integrates the audit-fix set, the Phase 1
+realtime control plane and deep remote actions, and the Phase 2 posture agent;
+none of those new code paths carries kernel-matrix, armed-enforcement or soak
+evidence yet.
 
 ### Release Candidate 3 rebuild history (previous object)
 
@@ -31,9 +34,9 @@ same Debian 12 XDP/cgroup check in 1.49 s. Only the compiler changed; no source
 line was revised to fit the verifier. `bpf/.built-from` records the source
 digest `1125e08e…` for the shipped object.
 
-## 1. Release Candidate 4 candidate (no matrix run, not qualified)
+## 1. Release Candidate 5 candidate (no matrix run, not qualified)
 
-### Release Candidate 4 (no run on this object)
+### Release Candidate 5 (no run on this object)
 
 No compatibility-matrix row, bare-host row, or soak has executed against object
 `241dd44b84be807368ced6506830f4f0f5bbcaddec13a093eca7c948222554d0` (1,744,440 bytes, FNV-1a `242f69259ab6f9b3`). Every row below is `NOT_RUN`; a
@@ -41,18 +44,29 @@ No compatibility-matrix row, bare-host row, or soak has executed against object
 
 | Qualification check | Status | Boundary |
 |---|---|---|
-| Five guest-kernel rows on this object | `NOT_RUN` | No harness row has executed against rc.4 |
+| Five guest-kernel rows on this object | `NOT_RUN` | No harness row has executed against rc.5 |
 | Bare-host row | `NOT_RUN` | No privileged run; the rc.3 host row was `BLOCKED` |
 | 24 h soak on this object | `NOT_RUN` | The rc.3 6 h short soak is a previous-object deviation and does not transfer |
 | Armed-enforcement qualification on this object | `NOT_RUN` | The eight-hook allowed/event/disarm matrix is open |
+| Host containment (`contain_host` / `lift_containment`) on a disposable VM | `NOT_RUN` | Lifeline, session sever, auto-lift, restart recovery and lockout scenarios are open |
+| Deep remote actions (`kill_process`, `freeze_cgroup`, `thaw_cgroup`, `quarantine_file`, `fetch_forensics`) | `NOT_RUN` | Unit and in-process tests only; no live VM run |
+| Phase 2 posture upload and `set_posture` / `scan_posture` | `NOT_RUN` | Live cross-process Agent ↔ WardenCloud test exists; no qualified deployment or soak |
 | Live SENTINEL / WARDEN Cloud delivery | `NOT_RUN` | No authorized endpoint, tenant, credential, or permission |
+
+### Release Candidate 4 (previous source-only candidate, historical)
+
+`0.1.0-rc.4` identified the same object
+`241dd44b84be807368ced6506830f4f0f5bbcaddec13a093eca7c948222554d0` as a
+source-only candidate and likewise had no matrix or soak run. It remains in the
+ledger as its own historical row; rc.5 does not inherit any qualification from
+it.
 
 ### Release Candidate 3 matrix (previous object, historical)
 
 Previous artifact `579f4436…`; object
 `59e6447ed5752e58aad10681ba54289837879b6012542bb9cb42ad4ce2aa19e3`
 (1,741,312 bytes, FNV-1a `e70e70569ffaaa01`). These rows executed on that
-object and do not qualify rc.4.
+object and do not qualify rc.5.
 
 | Kernel / distribution | PASS | FAIL | SKIP | Notes |
 |---|---|---|---|---|

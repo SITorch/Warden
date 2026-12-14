@@ -219,26 +219,21 @@ pub(crate) fn read_validated_pem_file(
     label: &str,
     is_private_key: bool,
 ) -> anyhow::Result<Vec<u8>> {
-    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    use std::os::unix::fs::MetadataExt;
     const MAX_TLS_PEM_BYTES: u64 = 1024 * 1024;
-    let _parent =
-        crate::secure_fs::open_secure_parent(path, crate::secure_fs::TrustPolicy::config())
-            .with_context(|| {
-                format!(
-                    "refusing {label} in untrusted parent directory: {}",
-                    path.display()
-                )
-            })?;
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
-        .open(path)
-        .with_context(|| {
-            format!(
-                "refusing unreadable, missing, or symlinked {label} at {}",
-                path.display()
-            )
-        })?;
+    // FINDING-006: open the file through `open_trusted_read`, which walks every
+    // ancestor with O_NOFOLLOW, opens the final component with openat2
+    // (RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS) relative to that held directory
+    // descriptor, and verifies the opened inode. The previous shape validated
+    // the parent and then re-opened by full path, leaving a window in which the
+    // final component could be swapped between the check and the read.
+    //
+    // `TrustPolicy::tls()` keeps this reader's historical acceptance — a
+    // root-owned, non-group/world-writable PEM in any group — while adding the
+    // descriptor-relative ancestor checks. A private key is separately required
+    // to be 0600/0400 below.
+    let file = crate::secure_fs::open_trusted_read(path, crate::secure_fs::TrustPolicy::tls())
+        .with_context(|| format!("refusing untrusted {label} at {}", path.display()))?;
     let meta = file
         .metadata()
         .with_context(|| format!("cannot fstat {label} at {}", path.display()))?;

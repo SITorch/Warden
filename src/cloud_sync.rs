@@ -230,6 +230,31 @@ pub enum RemoteAction {
     SetPosture {
         profile: String,
     },
+    ScanPosture {
+        full_inventory: bool,
+    },
+}
+
+/// Phase 2 OS + Delta Inventory + CIS Hardening posture payload uploaded to
+/// `POST /api/v1/agent/posture`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PostureUploadPayload {
+    pub node_id: String,
+    pub hostname: String,
+    pub collected_at_unix: i64,
+    pub os: crate::inventory::OsIdentity,
+    pub inventory_mode: String,
+    pub inventory_hash: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prev_hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub packages: Vec<crate::inventory::PackageRecord>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removed_packages: Vec<String>,
+    pub cis_score: u32,
+    pub cis_checks: Vec<crate::cis_audit::CisCheckResult>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cis_drifts: Vec<crate::cis_audit::CisDriftEvent>,
 }
 
 /// Maximum allowed lifetime for any signed remote command (P0 #7).
@@ -309,6 +334,8 @@ pub struct CloudControlHandle {
     pub ack_tx: Sender<CommandAck>,
     pub receipt_tx: Sender<ApplyReceipt>,
     pub digest_tx: SyncSender<crate::net_sketch::NetworkTelemetryDigest>,
+    pub posture_tx: SyncSender<PostureUploadPayload>,
+    pub posture_resync_requested: Arc<AtomicBool>,
     running: Arc<AtomicBool>,
     join: Option<thread::JoinHandle<()>>,
 }
@@ -1281,6 +1308,9 @@ pub fn spawn(cfg: &CloudControl, bridge: &Bridge) -> anyhow::Result<CloudControl
     let (ack_tx, ack_rx) = mpsc::channel::<CommandAck>();
     let (receipt_tx, receipt_rx) = mpsc::channel::<ApplyReceipt>();
     let (digest_tx, digest_rx) = mpsc::sync_channel::<crate::net_sketch::NetworkTelemetryDigest>(8);
+    let (posture_tx, posture_rx) = mpsc::sync_channel::<PostureUploadPayload>(4);
+    let posture_resync_requested = Arc::new(AtomicBool::new(false));
+    let posture_resync_c = Arc::clone(&posture_resync_requested);
     let cfg_clone = cfg.clone();
 
     let running = Arc::new(AtomicBool::new(true));
@@ -1289,7 +1319,15 @@ pub fn spawn(cfg: &CloudControl, bridge: &Bridge) -> anyhow::Result<CloudControl
         .name("warden-cloud".into())
         .spawn(move || {
             run_poller(
-                client, cfg_clone, updates_tx, ack_rx, receipt_rx, digest_rx, running_c,
+                client,
+                cfg_clone,
+                updates_tx,
+                ack_rx,
+                receipt_rx,
+                digest_rx,
+                posture_rx,
+                posture_resync_c,
+                running_c,
             );
         })?;
 
@@ -1298,6 +1336,8 @@ pub fn spawn(cfg: &CloudControl, bridge: &Bridge) -> anyhow::Result<CloudControl
         ack_tx,
         receipt_tx,
         digest_tx,
+        posture_tx,
+        posture_resync_requested,
         running,
         join: Some(join),
     })
@@ -2448,6 +2488,7 @@ pub fn is_state_degraded_locked(state_dir: &Path) -> bool {
     state_dir.join(STATE_DEGRADED_LOCK_FILE).exists()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_poller(
     client: ControlHttpClient,
     cfg: CloudControl,
@@ -2455,6 +2496,8 @@ fn run_poller(
     ack_rx: Receiver<CommandAck>,
     receipt_rx: Receiver<ApplyReceipt>,
     digest_rx: Receiver<crate::net_sketch::NetworkTelemetryDigest>,
+    posture_rx: Receiver<PostureUploadPayload>,
+    posture_resync_requested: Arc<AtomicBool>,
     running: Arc<AtomicBool>,
 ) {
     let poll_interval = Duration::from_secs(cfg.poll_interval_secs.max(5));
@@ -2641,6 +2684,9 @@ fn run_poller(
     let mut digest_backoff_ticks: u32 = 0;
     let mut digest_consecutive_failures: u32 = 0;
     let mut dropped_digests: u64 = 0;
+    let mut pending_posture: Option<PostureUploadPayload> = None;
+    let mut posture_backoff_ticks: u32 = 0;
+    let mut posture_failures: u32 = 0;
     let mut warned_http_key_refusal = false;
     if state_degraded && !is_state_degraded_locked(&state_dir) {
         if let Err(e) = write_state_degraded_lock(
@@ -3248,6 +3294,16 @@ fn run_poller(
             }
         }
 
+        // 5b. Upload latest Phase 2 OS/Delta Inventory + CIS Posture report.
+        flush_posture_queue(
+            &client,
+            &posture_rx,
+            &mut pending_posture,
+            &mut posture_backoff_ticks,
+            &mut posture_failures,
+            &posture_resync_requested,
+        );
+
         // 6. Poll Ed25519-verified Ephemeral Shun Deltas (P0 #2: PENDING until Applied receipt!).
         // W8-M33: Gate ShunDelta ingestion on explicit bundle/shun opt-in.
         let node_revoked_for_shun = fleet_identity.as_ref().is_some_and(|fi| fi.node_revoked);
@@ -3342,6 +3398,18 @@ fn run_poller(
             if stream_wake.swap(false, Ordering::AcqRel) {
                 break;
             }
+            if let Ok(p) = posture_rx.try_recv() {
+                pending_posture = Some(p);
+                posture_backoff_ticks = 0;
+                flush_posture_queue(
+                    &client,
+                    &posture_rx,
+                    &mut pending_posture,
+                    &mut posture_backoff_ticks,
+                    &mut posture_failures,
+                    &posture_resync_requested,
+                );
+            }
             match ack_rx.recv_timeout(Duration::from_millis(50)) {
                 Ok(ack) => {
                     if ack
@@ -3382,6 +3450,18 @@ fn run_poller(
             }
             if stream_wake.swap(false, Ordering::AcqRel) {
                 break;
+            }
+            if let Ok(p) = posture_rx.try_recv() {
+                pending_posture = Some(p);
+                posture_backoff_ticks = 0;
+                flush_posture_queue(
+                    &client,
+                    &posture_rx,
+                    &mut pending_posture,
+                    &mut posture_backoff_ticks,
+                    &mut posture_failures,
+                    &posture_resync_requested,
+                );
             }
             waited += Duration::from_millis(50);
         }
@@ -3538,6 +3618,69 @@ fn compute_backoff_ticks(consecutive_failures: u32, jitter_seed: u64) -> u32 {
     let exp = 1u32 << consecutive_failures.saturating_sub(1).min(3); // 1, 2, 4, 8
     let jitter = (jitter_seed % 3) as u32;
     (exp + jitter).min(16)
+}
+
+fn flush_posture_queue(
+    client: &ControlHttpClient,
+    posture_rx: &Receiver<PostureUploadPayload>,
+    pending_posture: &mut Option<PostureUploadPayload>,
+    backoff_ticks: &mut u32,
+    failures: &mut u32,
+    resync_requested: &Arc<AtomicBool>,
+) {
+    while let Ok(p) = posture_rx.try_recv() {
+        *pending_posture = Some(p);
+        *backoff_ticks = 0;
+    }
+    if *backoff_ticks > 0 {
+        *backoff_ticks -= 1;
+        return;
+    }
+    let Some(ref p) = pending_posture else {
+        return;
+    };
+    let Ok(json_bytes) = serde_json::to_vec(p) else {
+        *pending_posture = None;
+        return;
+    };
+    let idem = crate::stage3_hardening::compute_idempotency_key("posture", &json_bytes);
+    let hdr = [("X-Idempotency-Key", idem.as_str())];
+    match client.request("POST", "/api/v1/agent/posture", &hdr, Some(&json_bytes)) {
+        Ok((code, resp_body)) if (200..300).contains(&code) => {
+            *failures = 0;
+            if serde_json::from_slice::<serde_json::Value>(&resp_body)
+                .ok()
+                .and_then(|v| v.get("resync_required").and_then(|b| b.as_bool()))
+                == Some(true)
+            {
+                resync_requested.store(true, Ordering::Release);
+            }
+            *pending_posture = None;
+        }
+        Ok((code, _)) if is_permanent_http_error(code) => {
+            log::warn!(
+                "cloud_control: posture report rejected with permanent HTTP {code}; dropping stale report"
+            );
+            *pending_posture = None;
+            *failures = 0;
+        }
+        Ok((code, _)) => {
+            *failures = failures.saturating_add(1);
+            *backoff_ticks = compute_backoff_ticks(*failures, json_bytes.len() as u64);
+            log::warn!(
+                "cloud_control: posture push HTTP {code}; backing off {} tick(s)",
+                *backoff_ticks
+            );
+        }
+        Err(e) => {
+            *failures = failures.saturating_add(1);
+            *backoff_ticks = compute_backoff_ticks(*failures, json_bytes.len() as u64);
+            log::warn!(
+                "cloud_control: posture push failed ({e}); backing off {} tick(s)",
+                *backoff_ticks
+            );
+        }
+    }
 }
 
 /// Transactional ACK delivery loop operating on the single-file [`AckJournal`] (P0 #8).
@@ -4240,6 +4383,14 @@ fn verify_and_parse_commands_with_keys(
                     continue;
                 }
                 RemoteAction::SetPosture { profile }
+            }
+            "scan_posture" => {
+                let full_inventory = cmd
+                    .payload
+                    .get("full_inventory")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true);
+                RemoteAction::ScanPosture { full_inventory }
             }
             other => {
                 log::warn!("cloud_control: rejected non-allowlisted action {other:?}");

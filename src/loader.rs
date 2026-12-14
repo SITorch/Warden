@@ -2994,7 +2994,21 @@ impl Loaded {
     }
 
     /// Flip `CFG_EGRESS_PKT_ARM` (cgroup_skb/egress packet cutoff on established connections).
+    ///
+    /// Mirrors [`set_egress_arm`]: arming a cutoff whose program was never
+    /// attached (the `cgroup_skb/egress` attach failed, or egress is disabled)
+    /// would write "armed" into a map nothing consults, and every report would
+    /// claim established connections are cut off while they keep flowing. Fail
+    /// closed at the write instead, so the claim can only be made when the
+    /// sensor that backs it is live. Disarming (`on == false`) is always allowed.
     pub fn set_egress_pkt_arm(&mut self, on: bool) -> anyhow::Result<()> {
+        if on && !self.egress_runtime.pkt_attached {
+            anyhow::bail!(
+                "egress: pkt_arm=true requested but warden_egress_pkt is not attached \
+                 (cgroup_skb/egress attach failed or egress is disabled); refusing to write \
+                 the arm slot because already-established connections would not be cut off."
+            );
+        }
         self.runtime_cfg.set(CFG_EGRESS_PKT_ARM, u32::from(on), 0)?;
         self.egress_runtime.pkt_armed = on;
         Ok(())
@@ -3716,8 +3730,9 @@ impl Loaded {
         // changed (its old inode lingers here until we reap it). PRQ-01: removals
         // are no longer silently ignored; a stale policy that fails to be removed
         // must be surfaced rather than reported as a clean desired-state count.
+        let want_keys: BTreeSet<(u64, u64)> = want.keys().copied().collect();
         let mut removal_errors = Vec::new();
-        for (dev, ino) in have.difference(&want.keys().copied().collect()) {
+        for (dev, ino) in have.difference(&want_keys) {
             if let Err(e) = map.remove(&InodeKey {
                 dev: *dev,
                 ino: *ino,
@@ -3736,7 +3751,22 @@ impl Loaded {
         // W8-L04: Insert enforcing guarded_files (`deny_intents != 0`) BEFORE
         // observe-only sensitive_files (`deny_intents == 0`) so observe-only
         // entries can never displace armed enforcement at the 4096-slot ceiling.
+        //
+        // Capacity is accounted deterministically from the live key count rather
+        // than inferred from an insert error's message. The old shape matched
+        // `format!("{e}").contains("E2BIG")`, which is both brittle (an aya
+        // message change silently turns a full map into a fatal reconcile error
+        // and a restart loop) and wrong at the boundary (`want.len() >
+        // GUARDED_INODES_MAX` only recognises overflow when the *desired* set is
+        // oversize, not when the kernel map is already full). Below capacity any
+        // insert error is a real failure and stays fatal.
         const GUARDED_INODES_MAX: usize = 4096;
+        // Count every key the kernel map still holds, decodable or not: an
+        // undecodable key is skipped by `have` yet still occupies a slot, and the
+        // kernel enforces the cap over real slots. Keys already present AND still
+        // wanted will be overwritten in place and consume no new slot, so only
+        // genuinely new keys grow this count.
+        let mut live_at_start = map.keys().count();
         let mut capacity_overflow = 0usize;
         let prioritized = want
             .iter()
@@ -3747,12 +3777,14 @@ impl Loaded {
                 dev: *dev,
                 ino: *ino,
             };
-            if let Err(e) = map.insert(key, *policy, 0) {
-                if want.len() > GUARDED_INODES_MAX || format!("{e}").contains("E2BIG") {
-                    capacity_overflow += 1;
-                    continue;
-                }
-                return Err(e.into());
+            let already_present = have.contains(&(*dev, *ino));
+            if !already_present && live_at_start >= GUARDED_INODES_MAX {
+                capacity_overflow += 1;
+                continue;
+            }
+            map.insert(key, *policy, 0)?;
+            if !already_present {
+                live_at_start += 1;
             }
         }
         if capacity_overflow > 0 {
@@ -3784,17 +3816,24 @@ impl Loaded {
 
         // Add new, bounded cleanly by the 4096-slot kernel map so a fork storm
         // inside a protected cgroup degrades loudly instead of crashing the agent.
+        //
+        // Capacity is accounted from the map's real key count, not inferred from
+        // an insert error's message or from `want.len()`: a stale key whose removal
+        // failed silently still occupies a slot, so `want.len() <= cap` does not
+        // prove the map has room. Below capacity any insert error is a real failure
+        // and stays fatal; the string match on `E2BIG` is removed for the same
+        // reason it was removed from `sync_guarded_inodes`.
         const PROTECTED_PIDS_MAX: usize = 4096;
+        let mut live_at_start = self.protected_pids.keys().count();
         let mut added = 0usize;
         let mut overflow = 0usize;
         for pid in want.difference(&have) {
-            if let Err(e) = self.protected_pids.insert(*pid, 1u8, 0) {
-                if want.len() > PROTECTED_PIDS_MAX || format!("{e}").contains("E2BIG") {
-                    overflow += 1;
-                    continue;
-                }
-                return Err(e.into());
+            if live_at_start >= PROTECTED_PIDS_MAX {
+                overflow += 1;
+                continue;
             }
+            self.protected_pids.insert(*pid, 1u8, 0)?;
+            live_at_start += 1;
             added += 1;
         }
         if overflow > 0 {
@@ -3817,24 +3856,30 @@ impl Loaded {
         for pid in have.difference(&want) {
             let _ = self.protected_pids.remove(pid);
         }
+        // Same deterministic bound as `sync_protected`: count real slots (a failed
+        // stale removal still holds one) and refuse new inserts at the ceiling
+        // instead of matching `E2BIG` in an error string. Tier order is preserved:
+        // an insert that does not fit is dropped from the tail, which is exactly
+        // the spoofable tripwires this ordering exists to sacrifice first.
+        let mut live_at_start = self.protected_pids.keys().count();
         let mut added = 0usize;
         let mut overflow = 0usize;
         for &pid in ordered {
             if have.contains(&pid) {
                 continue;
             }
-            if let Err(e) = self.protected_pids.insert(pid, 1u8, 0) {
-                if ordered.len() > PROTECTED_PIDS_MAX || format!("{e}").contains("E2BIG") {
-                    overflow += 1;
-                    continue;
-                }
-                return Err(e.into());
+            if live_at_start >= PROTECTED_PIDS_MAX {
+                overflow += 1;
+                continue;
             }
+            self.protected_pids.insert(pid, 1u8, 0)?;
+            live_at_start += 1;
             added += 1;
         }
         if overflow > 0 {
             log::error!(
-                "protect: protected_pids map (capacity {PROTECTED_PIDS_MAX}) dropped {overflow}                  lower-priority PID(s); protect_self and anchored targets were admitted first"
+                "protect: protected_pids map (capacity {PROTECTED_PIDS_MAX}) dropped {overflow} \
+                 lower-priority PID(s); protect_self and anchored targets were admitted first"
             );
         }
         Ok(added)

@@ -1,56 +1,69 @@
-# WARDEN — Public Release Candidate 4 Release Notes (`v0.1.0-rc.4`)
+# WARDEN — Public Release Candidate 5 Release Notes (`v0.1.0-rc.5`)
 
-> **Legacy path notice:** this filename is retained to preserve historical PRQ and inbound links. The Release Candidate 2, Release Candidate 1, and Beta 2 notes are retained below as historical appendices.
->
-> **Current candidate is not published.** `v0.1.0-rc.4` exists only as an
-> unpublished build: there is no tag, no published package, and no published
-> binary asset. Its eBPF object `241dd44b…` (1,744,440 bytes) has **no
-> compatibility-matrix row and no soak**: every qualification row is `NOT_RUN`
-> and the candidate is explicitly unqualified. The rc.3 object's five guest rows
-> (93 PASS / 0 FAIL / 2 SKIP) and its 6 h short soak (`soak.ring_drops` FAIL)
-> belong to the previous object and do not transfer. The last published
-> pre-release is `v0.1.0-rc.2`.
+> **Legacy path notice:** this filename is retained to preserve historical PRQ and inbound links. The Release Candidate 4, Release Candidate 2, Release Candidate 1, and Beta 2 notes are retained as historical record; rc.4 is recorded in `CHANGELOG.md` and the release ledger.
 
-These notes describe the `v0.1.0-rc.4` source candidate: an **experimental,
+> **Current candidate is not published.** `v0.1.0-rc.5` exists only as an
+> unpublished source tree: there is no tag, no published package, and no
+> published binary asset. Its eBPF object `241dd44b…` (1,744,440 bytes) has
+> **no compatibility-matrix row and no soak**: every qualification row is
+> `NOT_RUN` and the candidate is explicitly unqualified. The rc.3 object's five
+> guest rows (93 PASS / 0 FAIL / 2 SKIP) and its 6 h short soak
+> (`soak.ring_drops` FAIL) belong to the previous object and do not transfer.
+> The last published pre-release is `v0.1.0-rc.2`.
+
+These notes describe the `v0.1.0-rc.5` source candidate: an **experimental,
 observe-first** Linux host sensor with optional, off-by-default enforcement. It
 is **not production-qualified** and has not been published. The candidate
-carries the ring-buffer reservation fix plus the `fentry` fast-path, bridge
-keep-alive, provenance-cache, and state reclamation work listed in `CHANGELOG.md`.
+integrates the audit-fix set, the Phase 1 realtime Cloud control plane with
+signed host containment and deep remote actions, and the Phase 2 posture and
+compliance agent onto the rc.4 ring fix.
 
-## Status (Release Candidate 4)
+## Status (Release Candidate 5)
 
 | Item | State |
 |---|---|
-| Version | `0.1.0-rc.3` (source candidate; not tagged, not published) |
-| Dependency basis | `Cargo.toml` and `Cargo.lock` at `0.1.0-rc.3` |
-| eBPF object | 1,741,312 bytes, SHA-256 `59e6447ed5752e58aad10681ba54289837879b6012542bb9cb42ad4ce2aa19e3`, FNV-1a `e70e70569ffaaa01`; 63 entries |
-| Provenance stamp | `bpf/.built-from` source digest `1125e08e…` paired with the object above |
-| Privileged harness probes | `PASS` in the five guest rows (LSM denial, pre-opened fd, XDP/cgroup attach, takedown); the full eight-hook armed matrix is `NOT_RUN` |
-| Five-kernel harness | `PASS` (harness) on five guest rows: 93 PASS / 0 FAIL / 2 SKIP; bare-host row `BLOCKED` |
-| 24 h soak | `NOT_RUN`; a 6 h short soak (a deviation) passed 15 of 16 criteria but `FAILED soak.ring_drops` (329 startup events lost) and cannot satisfy the 24 h criterion |
-| Tag / GitHub Release | None for `v0.1.0-rc.4`; `v0.1.0-rc.2` remains the last published pre-release |
+| Version | `0.1.0-rc.5` (source-only candidate; not tagged, not published) |
+| Dependency basis | `Cargo.toml` and `Cargo.lock` at `0.1.0-rc.5` |
+| eBPF object | 1,744,440 bytes, SHA-256 `241dd44b84be807368ced6506830f4f0f5bbcaddec13a093eca7c948222554d0`, FNV-1a `242f69259ab6f9b3`; 63 entries |
+| Provenance stamp | `bpf/.built-from` source digest `143a4068…` paired with the object above |
+| Privileged harness probes | `NOT_RUN` on this candidate |
+| Five-kernel harness | `NOT_RUN` on this candidate; rc.3 five-row history (93 PASS / 0 FAIL / 2 SKIP, bare-host `BLOCKED`) does not transfer |
+| 24 h soak | `NOT_RUN` on this candidate; rc.2 `soak.cpu` FAIL and rc.3 `soak.ring_drops` FAIL are retained for their own objects only |
+| Tag / GitHub Release | None for `v0.1.0-rc.5`; `v0.1.0-rc.2` remains the last published pre-release |
 | Production qualification | Not achieved (`NOT QUALIFIED`) |
 
-## What changed in Release Candidate 3
+## What changed in Release Candidate 5
 
-- Nine `fentry` fast-path trampolines share hook bodies with the kprobe entries
-  and attach through BTF trampolines where available, with kprobe fallback.
-  The object grows from 54 to 63 entries; the logical inventory stays at 51.
-- The bridge pools one HTTP/1.1 keep-alive connection (plain TCP or mTLS) across
-  delivery batches and parses framing strictly, refusing ambiguous
-  `Content-Length`/`Transfer-Encoding` combinations.
-- A bounded five-second provenance trust-tier cache per `(pid, starttime)`
-  removes repeated packaged-binary inspection; failed inspections are never
-  cached.
-- Exited-PID state is reclaimed by `(pid, starttime)` and batched eviction
-  replaces repeated O(n²) scans; merged-usr SUID/capability walks deduplicate
-  resolved `(dev, ino)` pairs.
-- Warden publishes its own tgid in `CFG_AGENT_TGID` only inside the initial PID
-  namespace, dropping self-procscan `ptrace` noise without blinding observation
-  of external actors.
-- The staging-binary privilege finding no longer masks the richer `uid_to_root`
-  finding, and IP-literal bridge targets no longer consume a bounded DNS slot.
-- The wall-clock Phase 2 benchmark is `#[ignore]`d by default.
+- **Realtime Cloud control plane:** an optional persistent outbound
+  `GET /api/v1/agent/stream` SSE connection wakes the signed poll loop for
+  sub-second command and policy delivery, with automatic fallback to polling
+  when the server does not expose the stream.
+- **Signed deep remote actions:** `contain_host`, `lift_containment`,
+  `kill_process`, `freeze_cgroup`, `thaw_cgroup`, `quarantine_file`,
+  `fetch_forensics`, `set_posture`, and `scan_posture` are added to the signed,
+  node-bound, expiry-limited, replay-ledgered command allowlist. Commands are
+  verified over the canonical payload hash and Ed25519 signature; arbitrary
+  shell execution is not an action.
+- **Host containment:** cgroup egress and XDP denial are engaged as one
+  transaction with a Cloud/DNS/default-route lifeline, optional session
+  severing, optional auto-lift, and recovery after restart. The command refuses
+  to engage when no kernel network hook is attached.
+- **Phase 2 posture agent:** read-only package inventory (dpkg/apk), delta
+  upload to `POST /api/v1/agent/posture`, local CIS hardening checks and drift
+  events, enabled with cloud control through `posture_enabled` (default true,
+  300 s delta, 21,600 s full resync).
+- **Audit fixes:** pid-recycle refusal in the responder before any signal,
+  `egress_pkt_arm` refusal without an attached program, shared guarded-inode
+  capacity accounting, zero-mask guarded-file refusal, trusted-directory open
+  for TLS PEM reads, constant-time Ed25519 verification input handling, and an
+  accurate parent-permission error.
+- **Ring-buffer and fast-path work from rc.3/rc.4:** the 4 MiB events ring,
+  counted reservation helper, nine `fentry` fast-path trampolines, bridge
+  keep-alive, provenance cache, and state reclamation remain in the object and
+  userspace.
+- **Live end-to-end tests:** cross-process Agent ↔ WardenCloud runs cover mTLS,
+  SSE, signed remote actions, and posture/CIS upload. They pass against the
+  local WardenCloud binary; they are not deployment qualification.
 
 ## What WARDEN is
 
@@ -61,11 +74,11 @@ egress from an explicitly isolated cgroup. Response and enforcement are off by
 default.
 
 The public repository contains the open-source Agent only. The Agent includes a
-Warden Cloud client for signed policy/IoC synchronization and a fixed allowlist
-of defensive control commands; the Cloud service itself is separate,
-proprietary, and not part of this repository. The SENTINEL event bridge is a
-distinct optional integration. Neither live Cloud nor SENTINEL delivery is
-production-qualified by this Release Candidate 3.
+Warden Cloud client for signed policy/IoC synchronization, a fixed allowlist of
+defensive control commands, and an optional posture reporter; the Cloud service
+itself is separate, proprietary, and not part of this repository. The SENTINEL
+event bridge is a distinct optional integration. Neither live Cloud nor SENTINEL
+delivery is production-qualified by this Release Candidate 5.
 
 ## What is included in this candidate
 
@@ -82,7 +95,8 @@ production-qualified by this Release Candidate 3.
   `exfiltration_from_tainted_lineage` findings.
 - Anonymous `mmap(PROT_WRITE|PROT_EXEC)` observation through the
   `kprobe/security_mmap_file` hook.
-- Heartbeat mTLS and signed cloud uplink, with the wire/trust contract in
+- Heartbeat mTLS, signed cloud uplink, SSE wakeups, signed remote actions, host
+  containment, and Phase 2 posture, with the wire/trust contract in
   `docs/CLOUD_INGEST_CONTRACT.md`.
 - Systemd units, a safe public example config, a preview-first install wizard,
   unprivileged CI, contributor documents, GPL-2.0-only license, and an SPDX
@@ -97,8 +111,14 @@ excluded from this public tree.
 - `enforce.arm = false`
 - kill responders off
 - `[egress] enabled = false`, `arm = false`
-- no cloud/SENTINEL bridge configured in the public example
+- `[cloud_control] enabled = false` (no cloud bridge configured in the public
+  example)
 - config mode `0640`
+
+When cloud control is explicitly enabled, `stream_enabled` and `posture_enabled`
+default to `true`; set either to `false` to keep polling-only control or to
+disable posture collection. `allow_remote_commands` remains `false` by default
+and must be enabled before any command is executed.
 
 ## Build and verify
 
@@ -116,36 +136,35 @@ disposable VMs with verified recovery. `77` is `SKIP`, never a pass.
 
 ## Release assets
 
-No `v0.1.0-rc.4` binary, `SHA256SUMS`, or published SBOM asset exists. The
+No `v0.1.0-rc.5` binary, `SHA256SUMS`, or published SBOM asset exists. The
 candidate has not been tagged and is not a release. When assets are published,
 verify them with `sha256sum -c SHA256SUMS` before use.
 
 ## Honest status and known limitations
 
 - Repository publication: `PUBLIC` — `https://github.com/SITorch/Warden`.
-- GitHub Release / version tag: none for `v0.1.0-rc.4`; `v0.1.0-rc.2` remains
+- GitHub Release / version tag: none for `v0.1.0-rc.5`; `v0.1.0-rc.2` remains
   the last published GitHub **pre-release** (2026-12-12).
 - Production: `NOT QUALIFIED`.
-- Five-kernel compatibility matrix: `PASS` (harness) on five guest rows for
-  object `59e6447e…` — 93 PASS / 0 FAIL / 2 SKIP. The bare-host Ubuntu 26.04
-  row is `BLOCKED` (no root path) and is not a pass.
-- 24 h soak: `NOT_RUN` on object `59e6447e…`. A 6 h short soak is reported
-  separately as a deviation and cannot satisfy the 24 h criterion. It passed
-  15 of 16 criteria, including `soak.cpu` at mean 14.28 % / p95 19.28 %, but
-  **failed `soak.ring_drops`**: 329 events were lost during the first start's
-  attach window with the shipped 256 KiB ring. The last completed 24 h soak
-  belongs to the rc.2 object and **FAILED** the pre-registered `soak.cpu` bound
-  (mean 18.45 %, p95 20.18 %, bound 15 %); that failure is retained.
-- Armed-enforcement qualification: `NOT_RUN` on object `59e6447e…`. Narrow
-  armed VM proofs in the historical FINAL-02 record belong to a prior object and
-  do not qualify this one.
-- Real SENTINEL/cloud delivery is not qualified. The cloud uplink in this
-  candidate is observe-only by default.
+- Five-kernel compatibility matrix: `NOT_RUN` on this candidate's object
+  `241dd44b…`. The rc.3 five-row history belongs to object `59e6447e…` and does
+  not transfer.
+- 24 h soak: `NOT_RUN` on this candidate's object. The rc.3 6 h short soak
+  passed 15 of 16 criteria but **failed `soak.ring_drops`** (329 startup events
+  lost with the 256 KiB ring); the rc.2 24 h soak **FAILED** the pre-registered
+  `soak.cpu` bound (mean 18.45 %, p95 20.18 %, bound 15 %). Both failures are
+  retained for their own objects.
+- Armed-enforcement qualification: `NOT_RUN` on this candidate's object.
+  Historical FINAL-02 armed proofs belong to a prior object and do not qualify
+  this one. Host containment and deep remote actions are `NOT_RUN` on a live VM.
+- Real SENTINEL/cloud delivery is not qualified. `contain_host` can lock out an
+  operator whose management path is outside the configured lifeline; validate
+  on a disposable VM with console access before enabling remote commands.
 - Private vulnerability reporting: enabled (API-verified); notification delivery
   and one harmless end-to-end report remain `NOT_TESTED`.
 - Not a complete EDR, host firewall, or intrusion-prevention system.
 
-Read the [authoritative Release Candidate 3 limitations](WARDEN_FINAL_KNOWN_LIMITATIONS.md)
+Read the [authoritative Release Candidate 5 limitations](WARDEN_FINAL_KNOWN_LIMITATIONS.md)
 before evaluating. `WARDEN_KNOWN_LIMITATIONS.md` is retained as a historical
 PRQ-01 snapshot and is not the current authority. Historical VM cases are not
 current-object qualification; no host-wide containment, full-matrix denial,
