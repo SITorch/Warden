@@ -16,9 +16,11 @@ STATE=${STATE:-/var/lib/warden-soak}
 OUT=$STATE/out
 WARDEN=${WARDEN:-/usr/local/bin/warden-soak}
 CONFIG=${CONFIG:-/etc/warden-soak/soak.toml}
-# 0.1.0-rc.3 portable artifact built in an Ubuntu 22.04 container (glibc 2.35),
-# embedding eBPF object 59e6447e... / FNV-1a e70e70569ffaaa01.
-EXPECTED_SHA=579f44366ddf1d7a6b0fd5cbe7d23f605a37fd33b681794a5f48297351edf688
+# 0.1.0-rc.5 portable artifact built in an Ubuntu 22.04 container (glibc 2.34+),
+# embedding eBPF object 241dd44b... / FNV-1a 242f69259ab6f9b3. The rc.5 plan is
+# docs/release/RC5_SOAK_SMOKE_DEVIATION.md (a 70-minute deviation; the 24 h
+# plan in RC2_SOAK_PLAN.md is still NOT_RUN).
+EXPECTED_SHA=890af7311abcae5cae1d278895e78d7e799052688095a1823a154370c82e5ec0
 SINK_PORT=18080
 
 DURATION=86400
