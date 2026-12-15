@@ -9,7 +9,8 @@
 #   2. phase6_privileged_validation.sh     — armed egress matrix (14 checks)
 #   3. inode_guard_live.sh                 — armed file/inode denial (16 checks)
 #   4. kill_responder_live.sh              — live kill responder (10 checks)
-# and, when a WardenCloud binary is given, the two live cloud E2E tests.
+# and, when a WardenCloud binary is given, the three live cloud E2E tests
+# (including the signed freeze_cgroup/thaw_cgroup round-trip).
 #
 # Every row is written to <evidence-root>/<guest>/ with one log per harness and
 # a RESULT.txt that counts PASS/FAIL/BLOCKED from the CLASSIFICATION lines. A
@@ -81,7 +82,7 @@ for guest in "${GUESTS[@]}"; do
         incus exec "$guest" -- sh -c 'mkdir -p /home/anonymous/Desktop/WardenCloud/bin'
         push "$guest" "$CLOUD_BIN" warden-cloud 0755
         incus exec "$guest" -- sh -c 'cp /root/qual/warden-cloud /home/anonymous/Desktop/WardenCloud/bin/warden-cloud && chmod 0755 /home/anonymous/Desktop/WardenCloud/bin/warden-cloud'
-        for t in live_cloud_e2e phase2_posture_e2e; do
+        for t in live_cloud_e2e phase2_posture_e2e live_cloud_freeze_thaw; do
             src=""
             for cand in "$TESTBINS/$t"-*; do
                 if [ -x "$cand" ]; then src="$cand"; break; fi

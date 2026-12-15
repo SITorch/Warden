@@ -112,21 +112,23 @@ also recorded in `PRQ_08_INSTALLER_OPERATOR_REPORT.md`.
 
 ### 1.3 Live control-plane and posture tests (Debian 13 guest)
 
-Two ignored cross-process tests were built from the same revision, copied to
+Three ignored cross-process tests were built from the same revision, copied to
 the Debian 13 guest and run as root against the real `WardenCloud` binary:
 
 | Test | Result | What it exercised |
 |---|---|---|
 | `tests/live_cloud_e2e.rs` | `PASS` (1/1) | mTLS enrollment, TLS TOFU Ed25519 pinning, persistent SSE stream, signed `kill_process` (SIGTERM of a live process), `quarantine_file` (file moved), `fetch_forensics` snapshot, `contain_host`/`lift_containment` through the containment controller with simulated kernel maps, and ACKs observed back on WardenCloud |
 | `tests/phase2_posture_e2e.rs` | `PASS` (1/1) | posture upload, CVE/drift computation, and the `scan_posture` command round-trip over the same live stream |
+| `tests/live_cloud_freeze_thaw.rs` | `PASS` (1/1) | real signed `freeze_cgroup`/`thaw_cgroup` round-trip against WardenCloud on a disposable cgroup v2 leaf: kernel `cgroup.freeze=1` with the workload stalled, ACKed read-back summary, `cgroup.freeze=0` with the workload resumed, and a signed reserved `init.scope` target refused by the product and ACKed `FAILED` with kernel state unchanged |
 
 Boundary: the containment controller in `live_cloud_e2e` uses simulated egress
 and LPM maps, so it proves the persistent state machine, lifeline handling and
-lift path, **not** that nftables/cgroup enforcement isolates a real host.
-`freeze_cgroup`/`thaw_cgroup` were not exercised as a cloud command round-trip;
-the underlying freezer path was exercised live at kernel level on all five
-guests by `tests/freeze_thaw_privileged.rs`. Actual host containment remains
-`NOT_RUN`.
+lift path, **not** that cgroup egress/XDP enforcement isolates a real host. The
+signed cloud freezer round-trip in `live_cloud_freeze_thaw` executes the
+shipped product executor and ACK path in the test process against the real
+WardenCloud server and a real disposable cgroup v2 leaf; the underlying freezer
+path is also exercised live at kernel level on all five guests by
+`tests/freeze_thaw_privileged.rs`. Actual host containment remains `NOT_RUN`.
 
 ### 1.4 Open qualification rows on this object
 
@@ -137,7 +139,7 @@ guests by `tests/freeze_thaw_privileged.rs`. Actual host containment remains
 | Bare-host row | `PASS` on Ubuntu 26.04.1, `7.0.0-15-generic` (57 PASS / 0 FAIL / 0 BLOCKED with host config isolated) | See §1.2.1: the raw host-config attempt was 57 PASS / 1 FAIL (`selftest.exit` on the host's pre-existing invalid `/etc/warden/warden.toml`) and is preserved, not counted as PASS; compatibility evidence for one host kernel, not production qualification |
 | Eight-hook armed-enforcement matrix on this object | `NOT_RUN` | The rc.6 rows arm egress (`cgroup/sock_addr` + `cgroup_skb/egress` + `cgroup_skb/ingress`, 4/4 hooks), the inode guard and the kill responder; the full per-hook allowed/event/disarm matrix is still open |
 | Host containment (`contain_host` / `lift_containment`) on a disposable VM | `NOT_RUN` | Live test used simulated maps; lifeline, session sever, auto-lift, restart recovery and lockout scenarios are open |
-| Deep remote actions (`kill_process`, `freeze_cgroup`, `thaw_cgroup`, `quarantine_file`, `fetch_forensics`) | `PARTIAL` | `kill_process`, `quarantine_file` and `fetch_forensics` **PASS** live on Debian 13; the freezer path passes live at kernel level on five guests, but the cloud `freeze_cgroup`/`thaw_cgroup` command was not run as a round-trip |
+| Deep remote actions (`kill_process`, `freeze_cgroup`, `thaw_cgroup`, `quarantine_file`, `fetch_forensics`) | `PASS` (live on Debian 13; freezer kernel path also `PASS` on five guests) | `kill_process`, `quarantine_file` and `fetch_forensics` **PASS** live on Debian 13; the real signed `freeze_cgroup`/`thaw_cgroup` round-trip stopped and resumed a real disposable cgroup v2 workload and ACKed read-back summaries on WardenCloud, with a reserved `init.scope` target ACKed `FAILED` and kernel state unchanged. The live cloud tests execute the shipped executors and ACK path in the test process against real WardenCloud, not a long-running daemon deployment; freezer-kernel interaction with the armed matrix and soak is unmeasured |
 | Phase 2 posture upload and `set_posture` / `scan_posture` | `PASS` (live, Debian 13) | One live Agent ↔ WardenCloud run; no qualified production deployment or soak |
 | 24 h soak on this object | `NOT_RUN` | Deferred to a dedicated server; no soak has run on the rc.6 artifact |
 | Live SENTINEL / WARDEN Cloud delivery | `NOT_RUN` | No authorized endpoint, tenant, credential, or permission |

@@ -17,9 +17,11 @@ Observe. Understand. Respond. Protect.
 > Ubuntu 26.04.1 (`7.0.0-15-generic`) passed 57 PASS / 0 FAIL / 0 BLOCKED in
 > clean-config isolation; the raw host-config attempt was 57 PASS / 1 FAIL
 > (`selftest.exit` on the host's pre-existing invalid `/etc/warden/warden.toml`)
-> and is preserved, not counted as PASS. That is compatibility evidence for
-> those kernels and one host kernel, not host-wide qualification: the full
-> eight-hook armed matrix, real host containment and the 24 h soak are `NOT_RUN`.
+> and is preserved, not counted as PASS. The live WardenCloud control-plane,
+> posture, and signed cloud `freeze_cgroup`/`thaw_cgroup` round-trip tests
+> passed on the Debian 13 guest. That is compatibility evidence for those
+> kernels and one host kernel, not host-wide qualification: the full eight-hook
+> armed matrix, real host containment and the 24 h soak are `NOT_RUN`.
 > rc.5 could not attach a cgroup egress hook at all
 > (`bpf_link_create` `EINVAL`), so its armed egress row was a failure and its
 > rows apply only to artifact `890af731…`. The rc.3 five-row matrix and 6 h short

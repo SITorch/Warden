@@ -10,9 +10,11 @@
 > a bare-host Ubuntu 26.04.1 row (**57 PASS / 0 FAIL / 0 BLOCKED** in
 > clean-config isolation; the raw host-config attempt was 57 PASS / 1 FAIL,
 > `selftest.exit` on the host's pre-existing invalid `/etc/warden/warden.toml`,
-> and is preserved, not counted as PASS). The per-hook eight-hook armed matrix,
-> real host containment and the 24 h soak are `NOT_RUN`. It is explicitly
-> unqualified. The last published pre-release is `v0.1.0-rc.2`.
+> and is preserved, not counted as PASS). The live WardenCloud control-plane,
+> posture and signed freezer round-trip tests passed on Debian 13. The per-hook
+> eight-hook armed matrix, real host containment and the 24 h soak are
+> `NOT_RUN`. It is explicitly unqualified. The last published pre-release is
+> `v0.1.0-rc.2`.
 
 These notes describe the `v0.1.0-rc.6` source candidate: an **experimental,
 observe-first** Linux host sensor with optional, off-by-default enforcement. It
@@ -33,7 +35,7 @@ agent, and the rc.4 ring fix.
 | Qualification artifact | `80828fb077787ab90f0c238cdd838e3d94fe15059b95e7aa20724dcc7fb8bf4b`, 8,731,536 B, built in an Ubuntu 22.04.5 container, max `GLIBC_2.34`; not published |
 | Five-kernel harness | **285 PASS / 0 FAIL / 0 BLOCKED** (57 checks per guest on 5.14, 5.15, 6.1, 6.8, 6.12); armed egress 14/14 on each kernel |
 | Armed egress attach | `PASS` — live `ARMED` with `hooks 4/4` on all five kernels; rc.5 could not attach at all |
-| Live cloud E2E | `PASS` — `live_cloud_e2e` and `phase2_posture_e2e` on the Debian 13 guest |
+| Live cloud E2E | `PASS` — `live_cloud_e2e`, `phase2_posture_e2e` and `live_cloud_freeze_thaw` on the Debian 13 guest; the last includes a signed `freeze_cgroup`/`thaw_cgroup` round-trip on a real cgroup v2 leaf |
 | Bare-host row | `PASS` — 57 PASS / 0 FAIL / 0 BLOCKED on Ubuntu 26.04.1 `7.0.0-15-generic` with host config isolated; raw host-config run 57 PASS / 1 FAIL (`selftest.exit` on pre-existing invalid `/etc/warden/warden.toml`) preserved, not counted as PASS |
 | Eight-hook armed matrix | `NOT_RUN` on this candidate |
 | 24 h soak | `NOT_RUN` on this candidate; rc.2 `soak.cpu` FAIL and rc.3 `soak.ring_drops` FAIL are retained for their own objects only |
@@ -60,7 +62,9 @@ agent, and the rc.4 ring fix.
   four privileged kernel tests), `scripts/qualification/inode_guard_live.sh`
   (shadow → armed → disarm file denial), `scripts/qualification/kill_responder_live.sh`
   (anchored victim, absorbed outside `SIGTERM`, responder takedown, unprotected
-  control), `tests/freeze_thaw_privileged.rs` (real cgroup v2 freezer) and
+  control), `tests/freeze_thaw_privileged.rs` (real cgroup v2 freezer),
+  `tests/live_cloud_freeze_thaw.rs` (signed WardenCloud
+  `freeze_cgroup`/`thaw_cgroup` round-trip on a real cgroup v2 leaf) and
   `scripts/qualification/run_guest_matrix.sh` (one row per guest, PASS / FAIL /
   BLOCKED counted from `CLASSIFICATION:` lines).
 
@@ -199,8 +203,9 @@ verify them with `sha256sum -c SHA256SUMS` before use.
   responder (9/9 per kernel) executed on five guest kernels; the per-hook
   eight-hook matrix and real host containment are `NOT_RUN`. Historical FINAL-02
   armed proofs belong to a prior object and do not qualify this one.
-  `freeze_cgroup`/`thaw_cgroup` were not exercised as a cloud command
-  round-trip, though the freezer path passed live at kernel level.
+  The signed cloud `freeze_cgroup`/`thaw_cgroup` round-trip passed live on
+  Debian 13; the freezer path also passed live at kernel level on all five
+  guest kernels.
 - Real SENTINEL/cloud delivery is not qualified. `contain_host` can lock out an
   operator whose management path is outside the configured lifeline; validate
   on a disposable VM with console access before enabling remote commands.

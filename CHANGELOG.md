@@ -46,8 +46,10 @@ qualification harness changed.
   the shipped agent and a real `bpf` LSM), `kill_responder_live.sh` (anchored
   victim, outside SIGTERM, responder takedown, unprotected control),
   `tests/freeze_thaw_privileged.rs` (real cgroup v2 freezer through
-  `remote_control::set_cgroup_freeze`) and `run_guest_matrix.sh` (one row per
-  guest, PASS/FAIL/BLOCKED counted from the `CLASSIFICATION` lines).
+  `remote_control::set_cgroup_freeze`), `tests/live_cloud_freeze_thaw.rs`
+  (signed WardenCloud `freeze_cgroup`/`thaw_cgroup` round-trip on a real
+  cgroup v2 leaf) and `run_guest_matrix.sh` (one row per guest,
+  PASS/FAIL/BLOCKED counted from the `CLASSIFICATION` lines).
 
 ### Evidence
 
@@ -61,8 +63,12 @@ qualification harness changed.
   verified unchanged). The initial execution against the live host config was
   57 PASS / 1 FAIL (`selftest.exit` because that file is rejected by
   `--config-validate`); it is preserved and not counted as PASS.
-- Two live cross-process tests against the real WardenCloud binary passed on
-  the Debian 13 guest (`tests/live_cloud_e2e.rs`, `tests/phase2_posture_e2e.rs`).
+- Three live cross-process tests against the real WardenCloud binary passed on
+  the Debian 13 guest (`tests/live_cloud_e2e.rs`, `tests/phase2_posture_e2e.rs`,
+  `tests/live_cloud_freeze_thaw.rs`); the last drove a signed
+  `freeze_cgroup`/`thaw_cgroup` round-trip on a real disposable cgroup v2 leaf
+  and observed the reserved `init.scope` refusal ACKed `FAILED` with state
+  unchanged.
 - Not run, and not claimed: the eight-hook per-hook armed matrix, real host
   containment through nftables, and the 24 h soak.
 

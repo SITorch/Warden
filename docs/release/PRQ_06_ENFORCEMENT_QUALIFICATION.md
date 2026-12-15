@@ -95,6 +95,15 @@ Concrete kernel observations, on every one of the five guests:
 - the kill responder killed the process that sent `SIGTERM` at an anchored
   victim, while an unprotected control victim died as the kernel normally does.
 
+The signed cloud `freeze_cgroup`/`thaw_cgroup` round-trip also passed live on
+Debian 13 (`tests/live_cloud_freeze_thaw.rs`) against the real WardenCloud
+binary and a disposable cgroup v2 leaf: the signed `freeze_cgroup` command set
+`cgroup.freeze=1` and stalled the workload while WardenCloud recorded the ACK
+with the read-back summary; the signed `thaw_cgroup` command set
+`cgroup.freeze=0` and the workload resumed; and a signed command naming the
+reserved `init.scope` target was refused by the product, ACKed `FAILED`, and
+left kernel state unchanged.
+
 ### 1.4 What this does not prove
 
 - Not a production qualification: the guest rows ran in disposable Incus VMs
@@ -102,15 +111,17 @@ Concrete kernel observations, on every one of the five guests:
   isolated, with a single profile per axis.
 - The eight-hook armed matrix (per-hook allow/event/disarm coverage) is
   `NOT_RUN`; rc.6 arms four egress hooks, the inode guard and the responder.
-- Real host containment through nftables/cgroup on a real host is `NOT_RUN`;
-  the cloud `contain_host` test uses simulated maps.
+- Real host containment through cgroup egress/XDP maps on a real host is
+  `NOT_RUN`; the cloud `contain_host` test uses simulated maps.
 - The bare-host row proves one Ubuntu 26.04.1 host kernel (`7.0.0-15-generic`)
   with host config isolated (57 PASS / 0 FAIL / 0 BLOCKED; the raw host-config
   attempt was 57 PASS / 1 FAIL, preserved); it does not replace the eight-hook
   matrix, real containment or the 24 h soak, which is `NOT_RUN`.
-- `freeze_cgroup`/`thaw_cgroup` were not exercised as a cloud command
-  round-trip; the freezer syscall path ran live at kernel level on all five
-  guests.
+- The live cloud freezer round-trip executes the shipped product executor and
+  ACK path in the test process against the real WardenCloud server and a real
+  disposable cgroup v2 leaf; the freezer syscall path also ran live at kernel
+  level on all five guests, but no long-running daemon deployment or soak has
+  measured its interaction with the armed matrix.
 
 ## 2. Test-integrity fix (the PRQ enforcement-adjacent change)
 

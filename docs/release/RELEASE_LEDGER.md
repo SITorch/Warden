@@ -88,7 +88,9 @@ under a version that already names different bytes.
     `/etc/warden/warden.toml` was 57 PASS / 1 FAIL (`selftest.exit`) and is
     preserved, not counted as PASS; a clean-config execution with `/etc/warden`
     isolated in a private mount namespace passed 57 PASS / 0 FAIL / 0 BLOCKED
-    (host file unchanged). The eight-hook armed matrix, real host containment
-    and the 24 h soak are `NOT_RUN`. The rc.5 rows and the rc.5 artifact
+    (host file unchanged). The live signed `freeze_cgroup`/`thaw_cgroup`
+    round-trip passed on the Debian 13 guest. The eight-hook armed matrix,
+    real host containment and the 24 h soak are `NOT_RUN`. The rc.5 rows and
+    the rc.5 artifact
     `890af731…` must not be cited for egress enforcement, and rc.6 may not be
     tagged or published under its version string.

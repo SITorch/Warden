@@ -29,8 +29,9 @@ not contain a raw host log, credential, hostname, account, PID, or private IP.
 > claiming live host-wide enforcement. A skipped or unavailable check is
 > reported as `SKIP`, `BLOCKED`, or `NOT_RUN`; it is never a `PASS`. Host
 > containment and deep remote actions have unit, in-process and live
-> control-plane tests, but real containment effects and the cloud
-> `freeze_cgroup`/`thaw_cgroup` round-trip are `NOT_RUN` on a live VM. Do not
+> control-plane tests; the signed cloud `freeze_cgroup`/`thaw_cgroup` round-trip
+> passed live on the Debian 13 guest against a real disposable cgroup v2 leaf,
+> but real containment effects are `NOT_RUN` on a live VM. Do not
 > enable `allow_remote_commands` on a host you cannot recover through an
 > out-of-band console.
 
@@ -108,10 +109,13 @@ truncated in place. A spool rewrite failure rolls back and preserves surviving
 findings. For installation, uninstall, configuration rollback, and health
 checks after rollback, use `WARDEN_FINAL_OPERATOR_HANDOFF.md`.
 
-## Remote control, containment and posture checks (rc.6, NOT_RUN for real effects)
+## Remote control, containment and posture checks (rc.6; real containment effects NOT_RUN)
 
-Run these only on a disposable VM with serial/console access and a known
-lifeline address:
+On the Debian 13 guest, signed `kill_process`, `freeze_cgroup`/`thaw_cgroup`,
+`quarantine_file` and `fetch_forensics` commands completed WardenCloud
+round-trips in the automated live tests (`PRQ_05` §1.3); real host containment
+effects remain unqualified. Run these only on a disposable VM with
+serial/console access and a known lifeline address:
 
 1. Enable `[cloud_control]` with a pinned key and confirm the outbound
    `GET /api/v1/agent/stream` connection, plus poll fallback when the server
