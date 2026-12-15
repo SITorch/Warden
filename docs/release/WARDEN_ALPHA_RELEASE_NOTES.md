@@ -6,15 +6,17 @@
 > unpublished source tree and an unpublished portable qualification binary:
 > there is no tag, no published package, and no published binary asset. The
 > candidate fixes a real armed-egress failure in rc.5 and has five executed
-> guest rows on its artifact (**285 checks: 285 PASS, 0 FAIL, 0 BLOCKED**) plus
-> a bare-host Ubuntu 26.04.1 row (**57 PASS / 0 FAIL / 0 BLOCKED** in
+> guest rows on its artifact (**655 checks: 655 PASS, 0 FAIL, 0 BLOCKED**,
+> 131 per guest, including an eight-hook armed matrix 74/74 on each kernel)
+> plus a bare-host Ubuntu 26.04.1 row (**57 PASS / 0 FAIL / 0 BLOCKED** in
 > clean-config isolation; the raw host-config attempt was 57 PASS / 1 FAIL,
 > `selftest.exit` on the host's pre-existing invalid `/etc/warden/warden.toml`,
-> and is preserved, not counted as PASS). The live WardenCloud control-plane,
-> posture and signed freezer round-trip tests passed on Debian 13. The per-hook
-> eight-hook armed matrix, real host containment and the 24 h soak are
-> `NOT_RUN`. It is explicitly unqualified. The last published pre-release is
-> `v0.1.0-rc.2`.
+> and is preserved, not counted as PASS; the eight-hook matrix was not run on
+> the bare host). The live WardenCloud control-plane, posture and signed
+> freezer round-trip tests passed on Debian 13. Real host containment, the
+> remaining exhaustive egress and kill-responder edge-case matrices, and the
+> 24 h soak are `NOT_RUN` or open. It is explicitly unqualified. The last
+> published pre-release is `v0.1.0-rc.2`.
 
 These notes describe the `v0.1.0-rc.6` source candidate: an **experimental,
 observe-first** Linux host sensor with optional, off-by-default enforcement. It
@@ -33,11 +35,11 @@ agent, and the rc.4 ring fix.
 | eBPF object | 1,744,440 bytes, SHA-256 `241dd44b84be807368ced6506830f4f0f5bbcaddec13a093eca7c948222554d0`, FNV-1a `242f69259ab6f9b3`; 63 entries (unchanged from rc.4/rc.5) |
 | Provenance stamp | `bpf/.built-from` source digest `143a4068…` paired with the object above |
 | Qualification artifact | `80828fb077787ab90f0c238cdd838e3d94fe15059b95e7aa20724dcc7fb8bf4b`, 8,731,536 B, built in an Ubuntu 22.04.5 container, max `GLIBC_2.34`; not published |
-| Five-kernel harness | **285 PASS / 0 FAIL / 0 BLOCKED** (57 checks per guest on 5.14, 5.15, 6.1, 6.8, 6.12); armed egress 14/14 on each kernel |
+| Five-kernel harness | **655 PASS / 0 FAIL / 0 BLOCKED** (131 checks per guest on 5.14, 5.15, 6.1, 6.8, 6.12); armed egress 14/14 and eight-hook 74/74 on each kernel |
 | Armed egress attach | `PASS` — live `ARMED` with `hooks 4/4` on all five kernels; rc.5 could not attach at all |
 | Live cloud E2E | `PASS` — `live_cloud_e2e`, `phase2_posture_e2e` and `live_cloud_freeze_thaw` on the Debian 13 guest; the last includes a signed `freeze_cgroup`/`thaw_cgroup` round-trip on a real cgroup v2 leaf |
-| Bare-host row | `PASS` — 57 PASS / 0 FAIL / 0 BLOCKED on Ubuntu 26.04.1 `7.0.0-15-generic` with host config isolated; raw host-config run 57 PASS / 1 FAIL (`selftest.exit` on pre-existing invalid `/etc/warden/warden.toml`) preserved, not counted as PASS |
-| Eight-hook armed matrix | `NOT_RUN` on this candidate |
+| Bare-host row | `PASS` — 57 PASS / 0 FAIL / 0 BLOCKED on Ubuntu 26.04.1 `7.0.0-15-generic` with host config isolated; raw host-config run 57 PASS / 1 FAIL (`selftest.exit` on pre-existing invalid `/etc/warden/warden.toml`) preserved, not counted as PASS; eight-hook matrix not run on the bare host |
+| Eight-hook armed matrix | `PASS` on five guest kernels (74/74 each); `NOT_RUN` on the bare host |
 | 24 h soak | `NOT_RUN` on this candidate; rc.2 `soak.cpu` FAIL and rc.3 `soak.ring_drops` FAIL are retained for their own objects only |
 | Tag / GitHub Release | None for `v0.1.0-rc.6`; `v0.1.0-rc.2` remains the last published pre-release |
 | Production qualification | Not achieved (`NOT QUALIFIED`) |
@@ -62,7 +64,11 @@ agent, and the rc.4 ring fix.
   four privileged kernel tests), `scripts/qualification/inode_guard_live.sh`
   (shadow → armed → disarm file denial), `scripts/qualification/kill_responder_live.sh`
   (anchored victim, absorbed outside `SIGTERM`, responder takedown, unprotected
-  control), `tests/freeze_thaw_privileged.rs` (real cgroup v2 freezer),
+  control), `eight_hook_matrix.py` (per-hook eight-hook armed matrix: all eight
+  BPF-LSM hooks in shadow allow + medium finding, armed `-EPERM` + HIGH finding,
+  authorised uid allow, unrelated control allow, and `SIGHUP` disarm allow +
+  shadow finding, 74 checks per guest),
+  `tests/freeze_thaw_privileged.rs` (real cgroup v2 freezer),
   `tests/live_cloud_freeze_thaw.rs` (signed WardenCloud
   `freeze_cgroup`/`thaw_cgroup` round-trip on a real cgroup v2 leaf) and
   `scripts/qualification/run_guest_matrix.sh` (one row per guest, PASS / FAIL /
@@ -182,27 +188,31 @@ verify them with `sha256sum -c SHA256SUMS` before use.
 - GitHub Release / version tag: none for `v0.1.0-rc.6`; `v0.1.0-rc.2` remains
   the last published GitHub **pre-release** (2026-12-12).
 - Production: `NOT QUALIFIED`.
-- Five-kernel compatibility matrix: **285 PASS / 0 FAIL / 0 BLOCKED** on this
-  candidate's artifact `80828fb0…` and object `241dd44b…` (57 checks per guest
-  on 5.14, 5.15, 6.1, 6.8 and 6.12). The rc.3 five-row history belongs to object
+- Five-kernel compatibility matrix: **655 PASS / 0 FAIL / 0 BLOCKED** on this
+  candidate's artifact `80828fb0…` and object `241dd44b…` (131 checks per guest
+  on 5.14, 5.15, 6.1, 6.8 and 6.12; armed egress 14/14 and eight-hook 74/74 on
+  each). The rc.3 five-row history belongs to object
   `59e6447e…` and does not transfer; the rc.5 rows not only belong to a
   different artifact, their armed egress row was a failure.
 - Bare-host compatibility row: **57 PASS / 0 FAIL / 0 BLOCKED** on Ubuntu
   26.04.1 (`7.0.0-15-generic`) with the host's pre-existing invalid
   `/etc/warden/warden.toml` isolated in a private mount namespace; the raw
   host-config run was 57 PASS / 1 FAIL (`selftest.exit`) and is preserved, not
-  counted as PASS. This is compatibility evidence for one host kernel, not
-  production qualification.
+  counted as PASS. The eight-hook matrix was not run on the bare host, so this
+  row remains the 57-check set. This is compatibility evidence for one host
+  kernel, not production qualification.
 - 24 h soak: `NOT_RUN` on this candidate's object. The rc.3 6 h short soak
   passed 15 of 16 criteria but **failed `soak.ring_drops`** (329 startup events
   lost with the 256 KiB ring); the rc.2 24 h soak **FAILED** the pre-registered
   `soak.cpu` bound (mean 18.45 %, p95 20.18 %, bound 15 %). Both failures are
   retained for their own objects.
 - Armed-enforcement qualification: `PARTIAL` on this candidate's object. Armed
-  egress (14/14 per kernel), armed inode denial (16/16 per kernel) and the kill
-  responder (9/9 per kernel) executed on five guest kernels; the per-hook
-  eight-hook matrix and real host containment are `NOT_RUN`. Historical FINAL-02
-  armed proofs belong to a prior object and do not qualify this one.
+  egress (14/14 per kernel), armed inode denial (16/16 per kernel), the
+  eight-hook per-hook matrix (74/74 per kernel) and the kill responder
+  (9/9 per kernel) executed on five guest kernels; real host containment is
+  `NOT_RUN`, the eight-hook matrix was not run on the bare host, and
+  exhaustive egress and kill-responder edge cases remain open. Historical
+  FINAL-02 armed proofs belong to a prior object and do not qualify this one.
   The signed cloud `freeze_cgroup`/`thaw_cgroup` round-trip passed live on
   Debian 13; the freezer path also passed live at kernel level on all five
   guest kernels.

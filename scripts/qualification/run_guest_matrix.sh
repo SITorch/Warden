@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # WARDEN-PRQ-01 — rc.6 five-guest kernel/enforcement matrix orchestrator.
 #
-# Runs, on each named guest, the four durable harnesses that together make one
+# Runs, on each named guest, the five durable harnesses that together make one
 # row:
 #   1. guest_row.sh                        — artifact, self-test, profiles, live
 #                                            observe, live persistence detector,
 #                                            four privileged kernel tests
 #   2. phase6_privileged_validation.sh     — armed egress matrix (14 checks)
 #   3. inode_guard_live.sh                 — armed file/inode denial (16 checks)
-#   4. kill_responder_live.sh              — live kill responder (10 checks)
+#   4. kill_responder_live.sh              — live kill responder (9 checks)
+#   5. eight_hook_matrix.py                — per-hook armed enforcement matrix,
+#                                            shadow/arm/disarm (74 checks)
 # and, when a WardenCloud binary is given, the three live cloud E2E tests
 # (including the signed freeze_cgroup/thaw_cgroup round-trip).
 #
@@ -57,6 +59,7 @@ for guest in "${GUESTS[@]}"; do
     push "$guest" "$ROOT_DIR/scripts/phase6_privileged_validation.sh" phase6.sh 0755
     push "$guest" "$ROOT_DIR/scripts/qualification/inode_guard_live.sh" inode_guard_live.sh 0755
     push "$guest" "$ROOT_DIR/scripts/qualification/kill_responder_live.sh" kill_responder_live.sh 0755
+    push "$guest" "$ROOT_DIR/scripts/qualification/eight_hook_matrix.py" eight_hook_matrix.py 0755
     for b in preopened_fd_guard xdp_cgroup_privileged rc2_network_and_lsm_matrix freeze_thaw_privileged; do
         src="$TESTBINS/$b"
         if [ -x "$src" ]; then push "$guest" "$src" "tb/$b" 0755; fi
@@ -76,6 +79,7 @@ for guest in "${GUESTS[@]}"; do
     run_step egress "rm -rf /root/qual/work-egress; mkdir -p /root/qual/work-egress; chmod 700 /root/qual/work-egress; /root/qual/phase6.sh /root/qual/work-egress /root/qual/warden"
     run_step inode_guard "rm -rf /root/qual/guard-evidence; WARDEN_BIN=/root/qual/warden /root/qual/inode_guard_live.sh /root/qual/guard-evidence"
     run_step kill_responder "rm -rf /root/qual/kill-evidence; WARDEN_BIN=/root/qual/warden /root/qual/kill_responder_live.sh /root/qual/kill-evidence"
+    run_step eight_hook "rm -rf /root/qual/eight-evidence; WARDEN_BIN=/root/qual/warden python3 /root/qual/eight_hook_matrix.py /root/qual/eight-evidence"
 
     if [ -n "${CLOUD_BIN:-}" ] && [ "$cloud_done" -eq 0 ] && [ -x "${CLOUD_BIN:-/nonexistent}" ]; then
         # `incus file push` cannot create a nested destination on its own.

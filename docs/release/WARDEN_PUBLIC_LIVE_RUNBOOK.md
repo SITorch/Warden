@@ -9,15 +9,17 @@ not contain a raw host log, credential, hostname, account, PID, or private IP.
 > **Status boundary:** WARDEN `v0.1.0-rc.6` is an unpublished, experimental
 > build and not a production-qualified EDR/XDR replacement. Five guest-kernel
 > rows ran against its artifact `80828fb0…` and object `241dd44b…` (1,744,440
-> bytes) with **285 checks: 285 PASS / 0 FAIL / 0 BLOCKED**, including a 14/14
-> armed egress matrix on each of 5.14, 5.15, 6.1, 6.8 and 6.12. The bare-host
-> row on Ubuntu 26.04.1 (`7.0.0-15-generic`) passed **57 PASS / 0 FAIL /
-> 0 BLOCKED** with host config isolated; the raw host-config attempt was 57
-> PASS / 1 FAIL (`selftest.exit` on the host's pre-existing invalid
-> `/etc/warden/warden.toml`) and is preserved, not counted as PASS. That is
-> compatibility evidence for those five kernels and one host kernel, not
-> host-wide qualification: the full eight-hook armed matrix, real host
-> containment and the 24 h soak are `NOT_RUN`, and the rc.5 artifact
+> bytes) with **655 checks: 655 PASS / 0 FAIL / 0 BLOCKED** (131 per guest),
+> including a 14/14 armed egress matrix and a 74/74 eight-hook per-hook matrix
+> on each of 5.14, 5.15, 6.1, 6.8 and 6.12. The bare-host row on Ubuntu 26.04.1
+> (`7.0.0-15-generic`) passed **57 PASS / 0 FAIL / 0 BLOCKED** with host config
+> isolated; the raw host-config attempt was 57 PASS / 1 FAIL (`selftest.exit`
+> on the host's pre-existing invalid `/etc/warden/warden.toml`) and is
+> preserved, not counted as PASS; the eight-hook matrix was not run on the bare
+> host. That is compatibility evidence for those five kernels and one host
+> kernel, not host-wide qualification: real host containment, the remaining
+> exhaustive egress and kill-responder edge-case matrices, and the 24 h soak
+> are `NOT_RUN` or open, and the rc.5 artifact
 > `890af731…` could not
 > attach a cgroup egress hook at all (`bpf_link_create` `EINVAL`), so nothing
 > from rc.5 may be cited for enforcement. The rc.3 object's five guest-kernel

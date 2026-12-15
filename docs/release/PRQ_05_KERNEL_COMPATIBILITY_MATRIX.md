@@ -1,6 +1,6 @@
 # WARDEN-PRQ-01 — Phase 5 Kernel / Distribution Compatibility Matrix
 
-status=`NOT_QUALIFIED — RC.6 five guest rows (285 PASS / 0 FAIL / 0 BLOCKED) and bare-host row (57 PASS / 0 FAIL / 0 BLOCKED with host config isolated) executed, armed egress 14/14 on five kernels; eight-hook matrix and 24 h soak NOT_RUN`
+status=`NOT_QUALIFIED — RC.6 five guest rows (655 PASS / 0 FAIL / 0 BLOCKED) and bare-host row (57 PASS / 0 FAIL / 0 BLOCKED with host config isolated) executed, armed egress 14/14 and eight-hook matrix 74/74 on five kernels; real host containment and 24 h soak NOT_RUN`
 
 artifact 80828fb077787ab90f0c238cdd838e3d94fe15059b95e7aa20724dcc7fb8bf4b
 version warden 0.1.0-rc.6
@@ -12,14 +12,14 @@ FNV-1a `242f69259ab6f9b3` — unchanged from rc.4 and rc.5. What changed in rc.6
 is userspace and harness only: rc.5 could not attach its cgroup egress hooks on
 any tested kernel, so its armed egress row was a **failure**, not a
 qualification. The five guest rows in §1.2 ran against the rc.6 artifact and
-include a live armed egress matrix that passes on every one of the five
-kernels. The bare-host row on Ubuntu 26.04.1 (`7.0.0-15-generic`) also ran on
-the rc.6 artifact: its clean-config execution passed 57 checks / 0 FAIL /
-0 BLOCKED (the initial run against the host's pre-existing invalid
-`/etc/warden/warden.toml` was 57 PASS / 1 FAIL, `selftest.exit`, and is
-preserved, not counted as PASS). The per-hook eight-hook armed matrix, real
-host containment and the 24 h soak remain `NOT_RUN`, so the candidate is
-explicitly **not qualified**.
+include a live armed egress matrix and the per-hook eight-hook armed matrix,
+both of which pass on every one of the five kernels. The bare-host row on
+Ubuntu 26.04.1 (`7.0.0-15-generic`) also ran on the rc.6 artifact: its
+clean-config execution passed 57 checks / 0 FAIL / 0 BLOCKED (the initial run
+against the host's pre-existing invalid `/etc/warden/warden.toml` was 57 PASS /
+1 FAIL, `selftest.exit`, and is preserved, not counted as PASS); the
+eight-hook matrix was not run on the bare host. Real host containment and the
+24 h soak remain `NOT_RUN`, so the candidate is explicitly **not qualified**.
 
 Qualification used one portable binary artifact, SHA-256
 `80828fb077787ab90f0c238cdd838e3d94fe15059b95e7aa20724dcc7fb8bf4b`, built
@@ -30,15 +30,16 @@ preserve the rc.2 and rc.1 matrices as historical evidence for *their* objects
 only; this section's historical subsections keep the rc.5, rc.4 and rc.3
 records as history for their previous objects.
 
-## 1. Release Candidate 6 candidate (five guest rows and bare-host row executed, not fully qualified)
+## 1. Release Candidate 6 candidate (five guest rows, eight-hook matrix on five guests, and bare-host row executed; not fully qualified)
 
 ### 1.1 Method and harness
 
 One row is one run of `scripts/qualification/run_guest_matrix.sh` on one guest.
-The orchestrator executes four durable harnesses and counts their
+The orchestrator executes five durable harnesses and counts their
 `CLASSIFICATION:` lines; a `BLOCKED` or `SKIP` line is never counted as a
 `PASS`, and the three classes are counted separately into a per-guest
-`RESULT.txt`.
+`RESULT.txt`. The bare-host row (§1.2.1) executed the first four harnesses
+only (57 checks); the eight-hook matrix was not run on the bare host.
 
 | Harness | Checks | What it covers |
 |---|---|---|
@@ -46,6 +47,24 @@ The orchestrator executes four durable harnesses and counts their
 | `scripts/phase6_privileged_validation.sh` | 14 | the armed egress matrix: config refusals, no-agent baseline, client cgroup confinement, shadow allow with a shadow counter hit and a `SHADOW` statement, live `ARMED` attach reporting `hooks 4/4`, armed TCP4 / UDP4 / TCP6 denial, an armed denial counter, and an allowed connect on a non-blocked port |
 | `scripts/qualification/inode_guard_live.sh` | 16 | shadow allow + medium finding + no HIGH record, armed `-EPERM` for read/write/unlink, inode intactness, authorised uid 65534 still allowed, HIGH denial records, and a `SIGHUP` disarm that restores access |
 | `scripts/qualification/kill_responder_live.sh` | 9 | throwaway cgroup leaf, anchored uid-65534 victim, an outside `SIGTERM` that the victim survives, responder takedown of the signal sender, and an unprotected control that still dies |
+| `scripts/qualification/eight_hook_matrix.py` | 74 | per-hook eight-hook armed matrix: each of the eight BPF-LSM hooks (`file_open`, `mmap_file`, `inode_unlink`, `inode_rename`, `inode_setattr`, `file_permission`, `file_mprotect`, optional `inode_rmdir`) × eight cases (shadow allow + medium finding, armed `-EPERM` + HIGH finding, authorised uid 65534 allow, unrelated control allow, `SIGHUP` disarm allow + shadow finding), plus ten global checks (environment, exact artifact SHA-256, both config checks, shadow startup, seven required loader hook rows attached, optional `inode_rmdir` attached, `SIGHUP` reload to arm=true and arm=false, and pre-opened `file_permission` fd content intact) |
+
+The eight-hook harness runs the shipped `warden` binary against an unredacted
+local `127.0.0.1:0` HTTP finding sink. In shadow mode every unauthorised
+operation is allowed and emits a medium `endpoint:access_denied` finding
+(`denied=false`, `reason=guarded_access_shadow`) with the matching hook,
+guarded `(dev, ino)` and intent; after a `SIGHUP` reload to `arm=true` the same
+operation returns `EPERM` (with file/metadata state unchanged and, for
+`file_permission`, pre-opened fd content intact) and emits a HIGH finding
+(`denied=true`, `reason=guarded_access_denied`). Authorised uid 65534 and an
+unrelated control operation are allowed in every hook row, and a final `SIGHUP`
+reload to `arm=false` restores access and shadow findings. The optional
+`inode_rmdir` guard pins a non-root ancestor directory, uses `rmdir` on a
+non-empty guarded ancestor (reaching the filesystem and returning `ENOTEMPTY`
+when allowed, `EPERM` when armed), and reports the `unlink` access hook by
+design. The armed `mmap_file` case uses a pre-opened fd so `lsm/mmap_file`
+itself is exercised rather than being stopped earlier at `file_open`. The
+harness also asserts the exact rc.6 artifact SHA-256 before running.
 
 The egress harness exercises the shipped agent binary's own attach path — the
 path that failed in rc.5 — and requires the agent log to report
@@ -66,18 +85,19 @@ kernel-disabled `SKIP`.
 
 | Kernel / distribution | PASS | FAIL | BLOCKED | Notes |
 |---|---|---|---|---|
-| Debian 13, `6.12.121+deb13-amd64` | 57 | 0 | 0 | full harness; armed egress 14/14; inode guard 16/16; kill responder 9/9 |
-| Debian 12, `6.1.0-58-amd64` | 57 | 0 | 0 | full harness; armed egress 14/14; inode guard 16/16; kill responder 9/9 |
-| Rocky Linux 9.9, `5.14.0-741.34.1.el9_9.x86_64` | 57 | 0 | 0 | full harness; armed egress 14/14; inode guard 16/16; kill responder 9/9 (the C compiler was installed in the guest for the victim) |
-| Ubuntu 22.04.5, `5.15.0-208-generic` | 57 | 0 | 0 | full harness; armed egress 14/14; `bpf` in the boot `lsm=` list |
-| Ubuntu 24.04.5, `6.8.0-155-generic` | 57 | 0 | 0 | full harness; armed egress 14/14; `bpf` in the boot `lsm=` list |
+| Debian 13, `6.12.121+deb13-amd64` | 131 | 0 | 0 | full harness; armed egress 14/14; inode guard 16/16; kill responder 9/9; eight-hook 74/74 |
+| Debian 12, `6.1.0-58-amd64` | 131 | 0 | 0 | full harness; armed egress 14/14; inode guard 16/16; kill responder 9/9; eight-hook 74/74 |
+| Rocky Linux 9.9, `5.14.0-741.34.1.el9_9.x86_64` | 131 | 0 | 0 | full harness; armed egress 14/14; inode guard 16/16; kill responder 9/9; eight-hook 74/74 (the C compiler was installed in the guest for the victim) |
+| Ubuntu 22.04.5, `5.15.0-208-generic` | 131 | 0 | 0 | full harness; armed egress 14/14; inode guard 16/16; kill responder 9/9; eight-hook 74/74; `bpf` in the boot `lsm=` list |
+| Ubuntu 24.04.5, `6.8.0-155-generic` | 131 | 0 | 0 | full harness; armed egress 14/14; inode guard 16/16; kill responder 9/9; eight-hook 74/74; `bpf` in the boot `lsm=` list |
 
-Totals for the five executed guest rows: **285 checks, 285 PASS, 0 FAIL,
-0 BLOCKED**, 57 per guest on kernels 5.14, 5.15, 6.1, 6.8 and 6.12. The armed
+Totals for the five executed guest rows: **655 checks, 655 PASS, 0 FAIL,
+0 BLOCKED**, 131 per guest on kernels 5.14, 5.15, 6.1, 6.8 and 6.12. The armed
 egress matrix — the row that failed on rc.5 — is 14/14 on every one of the five
 kernels, including a live `ARMED` attach that reports `hooks 4/4`, armed
 TCP4 / UDP4 / TCP6 denial, a recorded armed denial counter, and an allowed
-connect on an unblocked port.
+connect on an unblocked port. The eight-hook armed matrix is 74/74 on every one
+of the five guest kernels.
 
 Because rc.5 never attached a cgroup link, none of its armed-egress claims were
 ever exercised. rc.6 is the first build in this line on which the armed egress
@@ -88,7 +108,8 @@ path has run at all.
 The bare-host row ran on the Ubuntu 26.04.1 host kernel `7.0.0-15-generic`
 with the same artifact and test binaries, through the same four harnesses:
 `guest_row.sh` (18 checks), `phase6_privileged_validation.sh` (14),
-`inode_guard_live.sh` (16) and `kill_responder_live.sh` (9).
+`inode_guard_live.sh` (16) and `kill_responder_live.sh` (9). The eight-hook
+matrix was not run on the bare host, so this row remains the 57-check set.
 
 The initial execution used the live host configuration and produced **57 PASS
 / 1 FAIL / 0 BLOCKED**. The single failure was `selftest.exit`: the host has a
@@ -134,10 +155,10 @@ path is also exercised live at kernel level on all five guests by
 
 | Qualification check | Status | Boundary |
 |---|---|---|
-| Five guest-kernel rows on this object | `PASS` (285 PASS / 0 FAIL / 0 BLOCKED) | See §1.2; compatibility evidence, not production qualification |
+| Five guest-kernel rows on this object | `PASS` (655 PASS / 0 FAIL / 0 BLOCKED; 131 per guest) | See §1.2; includes eight-hook matrix 74/74 on each guest; compatibility evidence, not production qualification |
 | Armed egress enforcement on this object | `PASS` on five guest kernels (14/14 each) | Only the five-guest, single-profile matrix; see the eight-hook row below |
-| Bare-host row | `PASS` on Ubuntu 26.04.1, `7.0.0-15-generic` (57 PASS / 0 FAIL / 0 BLOCKED with host config isolated) | See §1.2.1: the raw host-config attempt was 57 PASS / 1 FAIL (`selftest.exit` on the host's pre-existing invalid `/etc/warden/warden.toml`) and is preserved, not counted as PASS; compatibility evidence for one host kernel, not production qualification |
-| Eight-hook armed-enforcement matrix on this object | `NOT_RUN` | The rc.6 rows arm egress (`cgroup/sock_addr` + `cgroup_skb/egress` + `cgroup_skb/ingress`, 4/4 hooks), the inode guard and the kill responder; the full per-hook allowed/event/disarm matrix is still open |
+| Bare-host row | `PASS` on Ubuntu 26.04.1, `7.0.0-15-generic` (57 PASS / 0 FAIL / 0 BLOCKED with host config isolated) | See §1.2.1: the raw host-config attempt was 57 PASS / 1 FAIL (`selftest.exit` on the host's pre-existing invalid `/etc/warden/warden.toml`) and is preserved, not counted as PASS; the eight-hook matrix was not run on the bare host; compatibility evidence for one host kernel, not production qualification |
+| Eight-hook armed-enforcement matrix on this object | `PASS` on five guest kernels (74/74 each); `NOT_RUN` on the bare host | Seven required BPF-LSM hooks plus the optional `inode_rmdir` hook independently exercised for shadow allow + medium finding, armed `-EPERM` + HIGH finding, authorised uid allow, unrelated control allow, and `SIGHUP` disarm + shadow finding; plus artifact identity, config checks, loader attachment rows and `SIGHUP` reload arm=true/arm=false. `inode_rmdir` reports the `unlink` hook by design. Not a soak or real-environment proof |
 | Host containment (`contain_host` / `lift_containment`) on a disposable VM | `NOT_RUN` | Live test used simulated maps; lifeline, session sever, auto-lift, restart recovery and lockout scenarios are open |
 | Deep remote actions (`kill_process`, `freeze_cgroup`, `thaw_cgroup`, `quarantine_file`, `fetch_forensics`) | `PASS` (live on Debian 13; freezer kernel path also `PASS` on five guests) | `kill_process`, `quarantine_file` and `fetch_forensics` **PASS** live on Debian 13; the real signed `freeze_cgroup`/`thaw_cgroup` round-trip stopped and resumed a real disposable cgroup v2 workload and ACKed read-back summaries on WardenCloud, with a reserved `init.scope` target ACKed `FAILED` and kernel state unchanged. The live cloud tests execute the shipped executors and ACK path in the test process against real WardenCloud, not a long-running daemon deployment; freezer-kernel interaction with the armed matrix and soak is unmeasured |
 | Phase 2 posture upload and `set_posture` / `scan_posture` | `PASS` (live, Debian 13) | One live Agent ↔ WardenCloud run; no qualified production deployment or soak |
@@ -146,8 +167,7 @@ path is also exercised live at kernel level on all five guests by
 
 A `SKIP`, `BLOCKED`, or `NOT_RUN` is never reported as a `PASS`. The five guest
 rows and the bare-host row do not qualify the object for production; the
-missing eight-hook matrix, real host containment and 24 h soak keep the
-candidate `NOT_QUALIFIED`.
+missing real host containment and 24 h soak keep the candidate `NOT_QUALIFIED`.
 
 ### Release Candidate 5 candidate (previous artifact, historical)
 

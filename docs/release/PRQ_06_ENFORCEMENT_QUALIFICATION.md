@@ -1,13 +1,15 @@
 # WARDEN-PRQ-01 — Phase 6 Enforcement Qualification Status
 
-status=`EXECUTED on five guest kernels and the Ubuntu 26.04 bare host for Release Candidate 6 (guest rows 285 PASS / 0 FAIL / 0 BLOCKED; bare-host row 57 PASS / 0 FAIL / 0 BLOCKED with host config isolated); not a production qualification`
+status=`EXECUTED on five guest kernels and the Ubuntu 26.04 bare host for Release Candidate 6 (guest rows 655 PASS / 0 FAIL / 0 BLOCKED, including eight-hook 74/74 each; bare-host row 57 PASS / 0 FAIL / 0 BLOCKED with host config isolated); not a production qualification`
 
 The three enforcement axes now each have live, armed evidence on the rc.6
 artifact `80828fb077787ab90f0c238cdd838e3d94fe15059b95e7aa20724dcc7fb8bf4b`
 (object `241dd44b…`), on five guest kernels and on the Ubuntu 26.04.1 bare
-host (`7.0.0-15-generic`, host config isolated). This document records what
-ran, what the kernel actually did, and what remains open. It supersedes the previous
-`NOT_RUN` state of this file, which described rc.1/rc.2/rc.5.
+host (`7.0.0-15-generic`, host config isolated); the five guest rows also run
+the per-hook eight-hook armed matrix (74/74 on each kernel). This document
+records what ran, what the kernel actually did, and what remains open. It
+supersedes the previous `NOT_RUN` state of this file, which described
+rc.1/rc.2/rc.5.
 
 rc.5 must not be cited for enforcement: its agent could not attach a single
 cgroup hook (see §1.1), so its armed egress row was a failure even though the
@@ -17,7 +19,7 @@ non-attach checks in the same run passed.
 
 | Axis | Mechanism | Default | Current status (rc.6) |
 |---|---|---|---|
-| File/inode denial | Six `lsm/*` programs; needs active `bpf` LSM, attach, populated `guarded_inodes`, `CFG_ENFORCE_ARM=1` | `[enforce] arm = false` | `PASS` — armed `-EPERM` for read, write and unlink; authorised uid still allowed; `SIGHUP` disarm restores access (16/16 on five kernels) |
+| File/inode denial | Six `lsm/*` programs; needs active `bpf` LSM, attach, populated `guarded_inodes`, `CFG_ENFORCE_ARM=1` | `[enforce] arm = false` | `PASS` — armed `-EPERM` for read, write and unlink; authorised uid still allowed; `SIGHUP` disarm restores access (16/16 on five kernels); eight-hook per-hook matrix PASS (74/74 on five guest kernels) |
 | Egress denial | Four `cgroup/sock_addr` programs plus `cgroup_skb/egress` and `cgroup_skb/ingress`; needs `[egress] enabled=true`, attach to an isolated cgroup, `arm=true`, exact rule | `[egress] enabled=false, arm=false` | `PASS` — live `ARMED` attach with `hooks 4/4`, armed TCP4 / UDP4 / TCP6 denial, armed denial counter, unblocked port allowed (14/14 on five kernels) |
 | Kill responder | Userspace signal to a judged process; multiple `kill_*` flags | All false; `mode="observe"` | `PASS` — anchored uid-65534 victim survived an outside `SIGTERM`, responder killed the sender via `pidfd_send_signal`, unprotected control still died (9/9 on five kernels) |
 
@@ -48,6 +50,7 @@ Per guest, `scripts/qualification/run_guest_matrix.sh` runs:
 | `scripts/phase6_privileged_validation.sh` | 14 | egress: config refusals, no-agent baseline, client cgroup confinement, shadow allow + shadow counter + `SHADOW` statement, live `ARMED` attach `hooks 4/4`, armed TCP4/UDP4/TCP6 denial, armed denial counter, allowed non-blocked port |
 | `scripts/qualification/inode_guard_live.sh` | 16 | file/inode: shadow allow + medium finding + no HIGH record, armed read/write/unlink `-EPERM`, inode intact, authorised uid 65534 allowed, HIGH denial records, `SIGHUP` disarm restores access |
 | `scripts/qualification/kill_responder_live.sh` | 9 | kill responder: cgroup leaf, anchored victim, absorbed outside `SIGTERM`, sender killed by the responder, unprotected control dies |
+| `scripts/qualification/eight_hook_matrix.py` | 74 | file/inode per-hook matrix: all eight BPF-LSM hooks (`file_open`, `mmap_file`, `inode_unlink`, `inode_rename`, `inode_setattr`, `file_permission`, `file_mprotect`, optional `inode_rmdir`) individually exercised for shadow allow + medium finding, armed `-EPERM` + HIGH finding, authorised uid allow, unrelated control allow and `SIGHUP` disarm allow + shadow finding; plus artifact identity, config checks, loader attachment rows, `SIGHUP` reload arm=true/false and pre-opened fd content intactness |
 | `scripts/qualification/guest_row.sh` | 18 | artifact identity, self-test, profiles, live observe attach, persistence detection, four privileged kernel tests (incl. `freeze_thaw_privileged` and `xdp_cgroup_privileged`) |
 
 A `BLOCKED` or `SKIP` line is never counted as `PASS`. Counts are taken from
@@ -56,23 +59,24 @@ A `BLOCKED` or `SKIP` line is never counted as `PASS`. Counts are taken from
 
 ### 1.3 Results
 
-| Kernel / distribution | Egress | Inode guard | Kill responder | Row total |
-|---|---|---|---|---|
-| Debian 13, `6.12.121+deb13-amd64` | 14/14 | 16/16 | 9/9 | 57 PASS |
-| Debian 12, `6.1.0-58-amd64` | 14/14 | 16/16 | 9/9 | 57 PASS |
-| Rocky Linux 9.9, `5.14.0-741.34.1.el9_9.x86_64` | 14/14 | 16/16 | 9/9 | 57 PASS |
-| Ubuntu 22.04.5, `5.15.0-208-generic` | 14/14 | 16/16 | 9/9 | 57 PASS |
-| Ubuntu 24.04.5, `6.8.0-155-generic` | 14/14 | 16/16 | 9/9 | 57 PASS |
+| Kernel / distribution | Egress | Inode guard | Eight-hook | Kill responder | Row total |
+|---|---|---|---|---|---|
+| Debian 13, `6.12.121+deb13-amd64` | 14/14 | 16/16 | 74/74 | 9/9 | 131 PASS |
+| Debian 12, `6.1.0-58-amd64` | 14/14 | 16/16 | 74/74 | 9/9 | 131 PASS |
+| Rocky Linux 9.9, `5.14.0-741.34.1.el9_9.x86_64` | 14/14 | 16/16 | 74/74 | 9/9 | 131 PASS |
+| Ubuntu 22.04.5, `5.15.0-208-generic` | 14/14 | 16/16 | 74/74 | 9/9 | 131 PASS |
+| Ubuntu 24.04.5, `6.8.0-155-generic` | 14/14 | 16/16 | 74/74 | 9/9 | 131 PASS |
 
-Totals: **285 checks, 285 PASS, 0 FAIL, 0 BLOCKED**. Every row had an active
+Totals: **655 checks, 655 PASS, 0 FAIL, 0 BLOCKED**. Every row had an active
 `bpf` LSM and `io_uring_disabled=0`, so no check was skipped.
 
 The bare-host row also ran on Ubuntu 26.04.1 (`7.0.0-15-generic`) with the
 same artifact and harnesses: egress 14/14, inode guard 16/16, kill responder
 9/9 and `guest_row.sh` 18/18, for **57 PASS / 0 FAIL / 0 BLOCKED** in
-clean-config isolation. The initial execution against the live host config was
-57 PASS / 1 FAIL / 0 BLOCKED: `selftest.exit` failed because the host's
-pre-existing `/etc/warden/warden.toml` is rejected by `--config-validate`
+clean-config isolation; the eight-hook matrix was not run on the bare host, so
+that row remains the 57-check set. The initial execution against the live host
+config was 57 PASS / 1 FAIL / 0 BLOCKED: `selftest.exit` failed because the
+host's pre-existing `/etc/warden/warden.toml` is rejected by `--config-validate`
 (`authorized_uid = 0` with `allow_root = false`, legacy schema); that raw run
 is preserved and is **not** counted as PASS. The clean-config execution of
 `guest_row.sh` ran in a private mount namespace with `/etc/warden` masked,
@@ -93,7 +97,22 @@ Concrete kernel observations, on every one of the five guests:
   survived the refused unlink, uid 65534 still read it, HIGH denials were
   recorded, and `SIGHUP` with `arm=false` restored access;
 - the kill responder killed the process that sent `SIGTERM` at an anchored
-  victim, while an unprotected control victim died as the kernel normally does.
+  victim, while an unprotected control victim died as the kernel normally does;
+- for each of the eight BPF-LSM hooks the agent reported the loader attachment
+  row (`warden_guard_inode_rmdir` attached on `lsm/inode_rmdir`), and `SIGHUP`
+  reloads reported `arm=true` and `arm=false`;
+- in shadow mode every hook allowed its unauthorised operation (the
+  `inode_rmdir` case reached the filesystem and returned `ENOTEMPTY`) and
+  emitted a medium `endpoint:access_denied` finding with
+  `denied=false`, `reason=guarded_access_shadow` and the matching hook,
+  guarded `(dev, ino)` and intent;
+- armed, every hook denied with `EPERM` and emitted a HIGH finding with
+  `denied=true`, `reason=guarded_access_denied`; file and metadata state stayed
+  intact, and the pre-opened `file_permission` fd returned its original
+  content;
+- authorised uid 65534 and an unrelated control operation were allowed in every
+  hook row, and the final `SIGHUP` disarm returned to shadow mode, allowing the
+  operation and recording a shadow finding.
 
 The signed cloud `freeze_cgroup`/`thaw_cgroup` round-trip also passed live on
 Debian 13 (`tests/live_cloud_freeze_thaw.rs`) against the real WardenCloud
@@ -109,14 +128,15 @@ left kernel state unchanged.
 - Not a production qualification: the guest rows ran in disposable Incus VMs
   and the bare-host row ran on one Ubuntu 26.04.1 host with host config
   isolated, with a single profile per axis.
-- The eight-hook armed matrix (per-hook allow/event/disarm coverage) is
-  `NOT_RUN`; rc.6 arms four egress hooks, the inode guard and the responder.
+- The eight-hook per-hook matrix PASS is on the five disposable guest kernels
+  (74/74 each); it has not been run on the bare host, and it is not a soak or a
+  real-environment false-positive measurement.
 - Real host containment through cgroup egress/XDP maps on a real host is
   `NOT_RUN`; the cloud `contain_host` test uses simulated maps.
 - The bare-host row proves one Ubuntu 26.04.1 host kernel (`7.0.0-15-generic`)
   with host config isolated (57 PASS / 0 FAIL / 0 BLOCKED; the raw host-config
-  attempt was 57 PASS / 1 FAIL, preserved); it does not replace the eight-hook
-  matrix, real containment or the 24 h soak, which is `NOT_RUN`.
+  attempt was 57 PASS / 1 FAIL, preserved); it does not include the eight-hook
+  matrix, and real containment and the 24 h soak remain `NOT_RUN`.
 - The live cloud freezer round-trip executes the shipped product executor and
   ACK path in the test process against the real WardenCloud server and a real
   disposable cgroup v2 leaf; the freezer syscall path also ran live at kernel
@@ -180,17 +200,19 @@ For each axis, in a fresh disposable VM:
 
 | Axis | Status |
 |---|---|
-| File/inode LSM denial | `PASS` on five guest kernels (16/16 each) |
+| File/inode LSM denial | `PASS` on five guest kernels (16/16 each); eight-hook per-hook matrix `PASS` (74/74 each) |
 | cgroup egress denial | `PASS` on five guest kernels (14/14 each) — first armed evidence in this line; rc.5 could not attach |
 | Kill responder | `PASS` on five guest kernels (9/9 each) |
 | Privileged test harness honesty | `PASS` |
-| Eight-hook armed matrix | `NOT_RUN` |
+| Eight-hook armed matrix | `PASS` on five guest kernels (74/74 each); `NOT_RUN` on the bare host |
 | Bare-host row | `PASS` on Ubuntu 26.04.1, `7.0.0-15-generic` (57/0/0 with host config isolated; raw host-config run 57 PASS / 1 FAIL preserved) |
 | 24 h soak | `NOT_RUN` (deferred) |
 | Overall enforcement qualification | `PARTIAL` → production blocker remains |
 
-The three axes have live armed evidence on the rc.6 object. What keeps the
-overall status at `PARTIAL` is breadth, not a failing check: the per-hook
-eight-hook matrix, real host containment and the 24 h soak have not run. None
-of them may be reported as `PASS` on the strength of the five guest rows or
-the bare-host row.
+The three axes have live armed evidence on the rc.6 object, and the five guest
+kernel rows include the per-hook eight-hook matrix. What keeps the overall status
+at `PARTIAL` is breadth, not a failing check: real host containment and the
+24 h soak have not run, the eight-hook matrix has not run on the bare host, and
+the exhaustively open egress and kill-responder edge cases in
+`WARDEN_FINAL_KNOWN_LIMITATIONS.md` remain unpromised. None of them may be
+reported as `PASS` on the strength of the five guest rows or the bare-host row.
