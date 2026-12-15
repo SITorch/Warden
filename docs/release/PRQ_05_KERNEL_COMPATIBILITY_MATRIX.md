@@ -1,6 +1,6 @@
 # WARDEN-PRQ-01 — Phase 5 Kernel / Distribution Compatibility Matrix
 
-status=`NOT_QUALIFIED — RC.6 five guest rows (655 PASS / 0 FAIL / 0 BLOCKED) and bare-host row (57 PASS / 0 FAIL / 0 BLOCKED with host config isolated) executed, armed egress 14/14 and eight-hook matrix 74/74 on five kernels; real host containment PASS 168/168 on a Debian 13 disposable VM; 24 h soak NOT_RUN`
+status=`NOT_QUALIFIED — RC.6 five guest rows (655 PASS / 0 FAIL / 0 BLOCKED) and bare-host row (57 PASS / 0 FAIL / 0 BLOCKED with host config isolated) executed, armed egress 14/14, exhaustive egress matrix 96/96 and eight-hook matrix 74/74 on five kernels; real host containment PASS 168/168 on a Debian 13 disposable VM; 24 h soak NOT_RUN`
 
 artifact 80828fb077787ab90f0c238cdd838e3d94fe15059b95e7aa20724dcc7fb8bf4b
 version warden 0.1.0-rc.6
@@ -22,8 +22,14 @@ eight-hook matrix was not run on the bare host. Real host containment was
 executed separately on the Debian 13 disposable VM with
 `scripts/qualification/containment_live.py`: **168 PASS / 0 FAIL / 0 BLOCKED**
 against the real daemon, a real cgroup v2 leaf and native XDP on a throwaway
-veth pair (§1.3.1, §1.4). The 24 h soak remains `NOT_RUN`, so the candidate is
-explicitly **not qualified**.
+veth pair (§1.3.1, §1.4). A standalone exhaustive cgroup egress matrix,
+`scripts/qualification/egress_matrix_live.py`, passed **96 PASS / 0 FAIL /
+0 BLOCKED** on each of the same five guest kernels (480 PASS total; not part of
+the 131-check guest-row total), covering direct UDP6, `SIGHUP` shadow→armed,
+rule change while armed, disarm back to shadow with counter proof,
+`extra_cgroups`, sibling confinement, non-matching port/protocol/address
+controls and a `cgroup_path` change plus restart (§1.4). The 24 h soak remains
+`NOT_RUN`, so the candidate is explicitly **not qualified**.
 
 Qualification used one portable binary artifact, SHA-256
 `80828fb077787ab90f0c238cdd838e3d94fe15059b95e7aa20724dcc7fb8bf4b`, built
@@ -53,11 +59,16 @@ only (57 checks); the eight-hook matrix was not run on the bare host.
 | `scripts/qualification/kill_responder_live.sh` | 9 | throwaway cgroup leaf, anchored uid-65534 victim, an outside `SIGTERM` that the victim survives, responder takedown of the signal sender, and an unprotected control that still dies |
 | `scripts/qualification/eight_hook_matrix.py` | 74 | per-hook eight-hook armed matrix: each of the eight BPF-LSM hooks (`file_open`, `mmap_file`, `inode_unlink`, `inode_rename`, `inode_setattr`, `file_permission`, `file_mprotect`, optional `inode_rmdir`) × eight cases (shadow allow + medium finding, armed `-EPERM` + HIGH finding, authorised uid 65534 allow, unrelated control allow, `SIGHUP` disarm allow + shadow finding), plus ten global checks (environment, exact artifact SHA-256, both config checks, shadow startup, seven required loader hook rows attached, optional `inode_rmdir` attached, `SIGHUP` reload to arm=true and arm=false, and pre-opened `file_permission` fd content intact) |
 | `scripts/qualification/containment_live.py` | 168 | standalone run on one disposable VM (not part of the 131-check `run_guest_matrix.sh` total): real host containment through the shipped daemon, cgroup v2 egress hooks, native XDP on a throwaway veth pair and a loopback WardenCloud mTLS/SSE control plane — baseline traffic, signed `contain_host`/`lift_containment`, lifeline reachability, non-lifeline TCP4/UDP4/TCP6/UDP6 `EPERM`, XDP ingress drop, real map catchalls, signed findings ingest, diagnostics while contained, armed denial counter, session severing, restart rehydration and fail-open detach, `SIGHUP` reapply, `auto_lift_secs` deadline, `emergency_disarm` latch and no-hooks refusal |
+| `scripts/qualification/egress_matrix_live.py` | 96 | standalone run on each of the five disposable guests (480 checks total, not part of the 131-check `run_guest_matrix.sh` total): exhaustive live cgroup egress matrix through the real daemon — direct TCP4/UDP4/TCP6/UDP6, `SIGHUP` shadow→armed, rule change while armed with generation advance, disarm back to shadow with counter proof, `extra_cgroups`, sibling confinement, non-matching port/protocol/address controls, and `cgroup_path` change classification with restart-required warning followed by a restart that moves enforcement and detaches the old cgroups |
 
 The containment harness runs standalone on the Debian 13 disposable guest and
 is not counted in the 131-check guest-row total. It attaches native XDP only to
 a throwaway veth pair, creates one throwaway cgroup v2 leaf and network
-namespace, and never touches the guest's primary interface.
+namespace, and never touches the guest's primary interface. The exhaustive
+egress matrix harness also runs standalone on each of the five guests (not
+counted in the 131-check total); it uses one throwaway loopback-only network
+namespace, three throwaway cgroup v2 leaves (primary, extra, sibling) and one
+throwaway daemon, and never touches the guest's primary interface.
 
 The eight-hook harness runs the shipped `warden` binary against an unredacted
 local `127.0.0.1:0` HTTP finding sink. In shadow mode every unauthorised
@@ -200,6 +211,7 @@ sends `lift_containment`.
 |---|---|---|
 | Five guest-kernel rows on this object | `PASS` (655 PASS / 0 FAIL / 0 BLOCKED; 131 per guest) | See §1.2; includes eight-hook matrix 74/74 on each guest; compatibility evidence, not production qualification |
 | Armed egress enforcement on this object | `PASS` on five guest kernels (14/14 each) | Only the five-guest, single-profile matrix; see the eight-hook row below |
+| Exhaustive cgroup egress matrix on this object | `PASS` on five guest kernels (96/96 each; 480 PASS / 0 FAIL / 0 BLOCKED standalone) | `scripts/qualification/egress_matrix_live.py` uses one throwaway loopback-only network namespace and three throwaway cgroup v2 leaves (primary, extra, sibling). Covers direct TCP4/UDP4/TCP6/UDP6; `SIGHUP` shadow→armed and armed→shadow with counter proof; rule change while armed with generation advance 2→3; `extra_cgroups`; sibling/unattached confinement; non-matching port, protocol and address controls in both families; `cgroup_path` change classified C with restart-required warning, old cgroups disarmed/cleared and new path not enforced, then a restart that enforces the new path and detaches the old cgroups. Boundary: loopback-only traffic; at most two attached cgroups plus one sibling; one `cgroup_path` change/restart cycle; `pkt_arm` stayed false so no established-connection cutoff test; E-09 `map_full` forced insert still `NOT_RUN`; a policy summary reports 8 exact keys for 4 deny rules (specific-port plus port=0 companion keys); not run on the bare host and not a soak |
 | Bare-host row | `PASS` on Ubuntu 26.04.1, `7.0.0-15-generic` (57 PASS / 0 FAIL / 0 BLOCKED with host config isolated) | See §1.2.1: the raw host-config attempt was 57 PASS / 1 FAIL (`selftest.exit` on the host's pre-existing invalid `/etc/warden/warden.toml`) and is preserved, not counted as PASS; the eight-hook matrix was not run on the bare host; compatibility evidence for one host kernel, not production qualification |
 | Eight-hook armed-enforcement matrix on this object | `PASS` on five guest kernels (74/74 each); `NOT_RUN` on the bare host | Seven required BPF-LSM hooks plus the optional `inode_rmdir` hook independently exercised for shadow allow + medium finding, armed `-EPERM` + HIGH finding, authorised uid allow, unrelated control allow, and `SIGHUP` disarm + shadow finding; plus artifact identity, config checks, loader attachment rows and `SIGHUP` reload arm=true/arm=false. `inode_rmdir` reports the `unlink` hook by design. Not a soak or real-environment proof |
 | Host containment (`contain_host` / `lift_containment`) on a disposable VM | `PASS` on one Debian 13 disposable VM (`6.12.121+deb13-amd64`): 168 PASS / 0 FAIL / 0 BLOCKED (`scripts/qualification/containment_live.py`); `NOT_RUN` on the bare host | Real daemon, real cgroup v2 egress hooks, native XDP on a throwaway veth pair and real WardenCloud mTLS/SSE; covered lifeline reachability, non-lifeline TCP4/UDP4/TCP6/UDP6 `EPERM`, XDP ingress drop, map catchalls, signed findings ingest, diagnostics while contained, armed denial counter, session severing, lift/map/state cleanup, restart rehydration and fail-open detach, `SIGHUP` reapply, `auto_lift_secs` deadline, `emergency_disarm` latch and no-hooks refusal. One VM/kernel/profile, not a soak or production proof; after local auto-lift the cloud node `contained` flag stays `true` until `lift_containment` |
@@ -210,10 +222,10 @@ sends `lift_containment`.
 
 A `SKIP`, `BLOCKED`, or `NOT_RUN` is never reported as a `PASS`. The five guest
 rows, the bare-host row and the single-VM containment run do not qualify the
-object for production; the unrun 24 h soak, the remaining exhaustive egress and
-kill-responder edge cases, bare-host containment and eight-hook rows, live
-SENTINEL delivery and the other open rows above keep the candidate
-`NOT_QUALIFIED`.
+object for production; the unrun 24 h soak, the remaining kill-responder
+edge cases, default-safety, clean-host and E-09 rows, bare-host containment
+and eight-hook rows, live SENTINEL delivery and the other open rows above keep
+the candidate `NOT_QUALIFIED`.
 
 ### Release Candidate 5 candidate (previous artifact, historical)
 

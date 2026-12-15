@@ -21,8 +21,13 @@ not contain a raw host log, credential, hostname, account, PID, or private IP.
 > 0 FAIL / 0 BLOCKED** on one Debian 13 disposable VM (`6.12.121+deb13-amd64`)
 > via `scripts/qualification/containment_live.py` (real cgroup v2 egress hooks,
 > native XDP on a throwaway veth pair, real WardenCloud mTLS/SSE) but was not run
-> on the bare host; the remaining exhaustive egress and kill-responder edge-case
-> matrices and the 24 h soak are `NOT_RUN` or open, and the rc.5 artifact
+> on the bare host; the standalone exhaustive cgroup egress matrix
+> (`scripts/qualification/egress_matrix_live.py`) passed 96 PASS / 0 FAIL /
+> 0 BLOCKED on each of the five guest kernels (480 PASS total, loopback-only
+> throwaway namespaces, `pkt_arm` false, E-09 forced insert still `NOT_RUN`),
+> while the kill-responder edge-case matrix, default-safety and clean-host
+> rows, E-09 insert-refusal telemetry, and the 24 h soak are `NOT_RUN` or open,
+> and the rc.5 artifact
 > `890af731…` could not
 > attach a cgroup egress hook at all (`bpf_link_create` `EINVAL`), so nothing
 > from rc.5 may be cited for enforcement. The rc.3 object's five guest-kernel
@@ -72,6 +77,17 @@ refused with `-EPERM`, a non-matching operation is allowed, and the cgroup
 `egress_stats` counter moves. This is not a full-host firewall and is disabled
 by default. See `PRQ_06_ENFORCEMENT_QUALIFICATION.md` and
 `docs/security/warden_phase7_egress_enforcement.md`.
+
+The standalone exhaustive matrix `scripts/qualification/egress_matrix_live.py`
+passed 96 PASS / 0 FAIL / 0 BLOCKED on each of the five guest kernels. To
+reproduce it as root on a disposable guest with the exact rc.6 binary staged:
+`python3 /root/qual/egress_matrix_live.py /root/qual/egress-evidence --warden-bin /root/qual/warden`
+(exit 0 PASS, 1 FAIL, 2 BLOCKED). It uses only a throwaway loopback-only network
+namespace, three throwaway cgroup v2 leaves and one throwaway daemon, and
+removes them at teardown; it does not touch the guest's primary interface. Its
+covered scope and boundaries are listed in `PRQ_05` §1.4: `pkt_arm` remained
+false, one `cgroup_path` change/restart cycle ran, and E-09 `map_full` forced
+insert is still `NOT_RUN`.
 
 ## 18. Inbound-flow probes
 

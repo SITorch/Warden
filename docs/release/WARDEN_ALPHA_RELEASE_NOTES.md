@@ -17,9 +17,11 @@
 > **168 PASS / 0 FAIL / 0 BLOCKED** on one Debian 13 disposable VM
 > (`6.12.121+deb13-amd64`) via `scripts/qualification/containment_live.py`
 > (real cgroup v2 egress hooks, native XDP on a throwaway veth pair, real
-> WardenCloud mTLS/SSE); it was not run on the bare host. The remaining
-> exhaustive egress and kill-responder edge-case matrices, default-safety and
-> clean-host rows, and the 24 h soak are `NOT_RUN` or open. It is explicitly
+> WardenCloud mTLS/SSE); it was not run on the bare host. The standalone
+> exhaustive cgroup egress matrix passed 96 PASS / 0 FAIL / 0 BLOCKED on each
+> of the five guest kernels (480 PASS total); the remaining kill-responder
+> edge-case matrix, default-safety and clean-host rows, E-09 insert-refusal
+> telemetry, and the 24 h soak are `NOT_RUN` or open. It is explicitly
 > unqualified. The last published pre-release is `v0.1.0-rc.2`.
 
 These notes describe the `v0.1.0-rc.6` source candidate: an **experimental,
@@ -41,6 +43,7 @@ agent, and the rc.4 ring fix.
 | Qualification artifact | `80828fb077787ab90f0c238cdd838e3d94fe15059b95e7aa20724dcc7fb8bf4b`, 8,731,536 B, built in an Ubuntu 22.04.5 container, max `GLIBC_2.34`; not published |
 | Five-kernel harness | **655 PASS / 0 FAIL / 0 BLOCKED** (131 checks per guest on 5.14, 5.15, 6.1, 6.8, 6.12); armed egress 14/14 and eight-hook 74/74 on each kernel |
 | Armed egress attach | `PASS` — live `ARMED` with `hooks 4/4` on all five kernels; rc.5 could not attach at all |
+| Exhaustive egress matrix | `PASS` on five guest kernels (96/96 each; 480 PASS / 0 FAIL / 0 BLOCKED standalone via `scripts/qualification/egress_matrix_live.py`): direct TCP4/UDP4/TCP6/UDP6, `SIGHUP` shadow→armed, rule change while armed, disarm with counter proof, `extra_cgroups`, sibling confinement, non-matching port/protocol/address controls, and `cgroup_path` change/restart classification. Loopback-only throwaway namespace; `pkt_arm` stayed false; E-09 forced insert `NOT_RUN` |
 | Live cloud E2E | `PASS` — `live_cloud_e2e`, `phase2_posture_e2e` and `live_cloud_freeze_thaw` on the Debian 13 guest; the last includes a signed `freeze_cgroup`/`thaw_cgroup` round-trip on a real cgroup v2 leaf |
 | Bare-host row | `PASS` — 57 PASS / 0 FAIL / 0 BLOCKED on Ubuntu 26.04.1 `7.0.0-15-generic` with host config isolated; raw host-config run 57 PASS / 1 FAIL (`selftest.exit` on pre-existing invalid `/etc/warden/warden.toml`) preserved, not counted as PASS; eight-hook matrix not run on the bare host |
 | Eight-hook armed matrix | `PASS` on five guest kernels (74/74 each); `NOT_RUN` on the bare host |
@@ -81,7 +84,10 @@ agent, and the rc.4 ring fix.
   `scripts/qualification/containment_live.py` (168 checks) drives real host
   containment against the shipped daemon, real cgroup v2 egress hooks, native
   XDP on a throwaway veth pair and a loopback WardenCloud mTLS/SSE control
-  plane.
+  plane. `scripts/qualification/egress_matrix_live.py` (96 checks per guest)
+  extends the armed egress row with direct UDP6, `SIGHUP` shadow/armed/rule
+  change/disarm transitions, extra and sibling cgroup scope, non-match controls
+  and a `cgroup_path` change/restart cycle in a throwaway loopback namespace.
 
 ### Carried from Release Candidate 5
 
@@ -216,14 +222,15 @@ verify them with `sha256sum -c SHA256SUMS` before use.
   `soak.cpu` bound (mean 18.45 %, p95 20.18 %, bound 15 %). Both failures are
   retained for their own objects.
 - Armed-enforcement qualification: `PARTIAL` on this candidate's object. Armed
-  egress (14/14 per kernel), armed inode denial (16/16 per kernel), the
+  egress (14/14 per kernel), the exhaustive cgroup egress matrix (96/96 per
+  guest kernel; 480 PASS total), armed inode denial (16/16 per kernel), the
   eight-hook per-hook matrix (74/74 per kernel) and the kill responder
   (9/9 per kernel) executed on five guest kernels; real host containment
   passed 168 PASS / 0 FAIL / 0 BLOCKED on one Debian 13 disposable VM via
   `scripts/qualification/containment_live.py` (real cgroup v2 egress hooks,
   native XDP on a throwaway veth pair, real WardenCloud mTLS/SSE), but it was
   not run on the bare host. The eight-hook matrix was not run on the bare
-  host, and exhaustive egress and kill-responder edge cases remain open.
+  host, and the kill-responder edge cases remain open.
   Historical FINAL-02 armed proofs belong to a prior object and do not qualify
   this one. The signed cloud `freeze_cgroup`/`thaw_cgroup` round-trip passed
   live on Debian 13; the freezer path also passed live at kernel level on all

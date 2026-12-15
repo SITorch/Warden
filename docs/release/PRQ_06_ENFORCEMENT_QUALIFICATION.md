@@ -1,13 +1,16 @@
 # WARDEN-PRQ-01 — Phase 6 Enforcement Qualification Status
 
-status=`EXECUTED on five guest kernels, the Ubuntu 26.04 bare host, and one Debian 13 disposable VM for Release Candidate 6 (guest rows 655 PASS / 0 FAIL / 0 BLOCKED, including eight-hook 74/74 each; bare-host row 57 PASS / 0 FAIL / 0 BLOCKED with host config isolated; real host containment 168 PASS / 0 FAIL / 0 BLOCKED on Debian 13 disposable VM); not a production qualification`
+status=`EXECUTED on five guest kernels, the Ubuntu 26.04 bare host, and one Debian 13 disposable VM for Release Candidate 6 (guest rows 655 PASS / 0 FAIL / 0 BLOCKED, including eight-hook 74/74 each and exhaustive egress 96/96 each; bare-host row 57 PASS / 0 FAIL / 0 BLOCKED with host config isolated; real host containment 168 PASS / 0 FAIL / 0 BLOCKED on Debian 13 disposable VM); not a production qualification`
 
 The three enforcement axes now each have live, armed evidence on the rc.6
 artifact `80828fb077787ab90f0c238cdd838e3d94fe15059b95e7aa20724dcc7fb8bf4b`
 (object `241dd44b…`), on five guest kernels and on the Ubuntu 26.04.1 bare
 host (`7.0.0-15-generic`, host config isolated); the five guest rows also run
-the per-hook eight-hook armed matrix (74/74 on each kernel). This document
-records what ran, what the kernel actually did, and what remains open. It
+the per-hook eight-hook armed matrix (74/74 on each kernel). A standalone
+exhaustive cgroup egress matrix, `scripts/qualification/egress_matrix_live.py`,
+also passed 96 PASS / 0 FAIL / 0 BLOCKED on each of the five guest kernels
+(480 PASS total). This document records what ran, what the kernel actually
+did, and what remains open. It
 supersedes the previous `NOT_RUN` state of this file, which described
 rc.1/rc.2/rc.5.
 
@@ -20,7 +23,7 @@ non-attach checks in the same run passed.
 | Axis | Mechanism | Default | Current status (rc.6) |
 |---|---|---|---|
 | File/inode denial | Six `lsm/*` programs; needs active `bpf` LSM, attach, populated `guarded_inodes`, `CFG_ENFORCE_ARM=1` | `[enforce] arm = false` | `PASS` — armed `-EPERM` for read, write and unlink; authorised uid still allowed; `SIGHUP` disarm restores access (16/16 on five kernels); eight-hook per-hook matrix PASS (74/74 on five guest kernels) |
-| Egress denial | Four `cgroup/sock_addr` programs plus `cgroup_skb/egress` and `cgroup_skb/ingress`; needs `[egress] enabled=true`, attach to an isolated cgroup, `arm=true`, exact rule | `[egress] enabled=false, arm=false` | `PASS` — live `ARMED` attach with `hooks 4/4`, armed TCP4 / UDP4 / TCP6 denial, armed denial counter, unblocked port allowed (14/14 on five kernels) |
+| Egress denial | Four `cgroup/sock_addr` programs plus `cgroup_skb/egress` and `cgroup_skb/ingress`; needs `[egress] enabled=true`, attach to an isolated cgroup, `arm=true`, exact rule | `[egress] enabled=false, arm=false` | `PASS` — live `ARMED` attach with `hooks 4/4`, armed TCP4 / UDP4 / TCP6 denial, armed denial counter, unblocked port allowed (14/14 on five kernels); exhaustive cgroup egress matrix `PASS` 96/96 on each of the five guest kernels (480 PASS total) |
 | Kill responder | Userspace signal to a judged process; multiple `kill_*` flags | All false; `mode="observe"` | `PASS` — anchored uid-65534 victim survived an outside `SIGTERM`, responder killed the sender via `pidfd_send_signal`, unprotected control still died (9/9 on five kernels) |
 
 Detection findings, including C2 cadence, **never** acquire kill intent and
@@ -52,6 +55,7 @@ Per guest, `scripts/qualification/run_guest_matrix.sh` runs:
 | `scripts/qualification/kill_responder_live.sh` | 9 | kill responder: cgroup leaf, anchored victim, absorbed outside `SIGTERM`, sender killed by the responder, unprotected control dies |
 | `scripts/qualification/eight_hook_matrix.py` | 74 | file/inode per-hook matrix: all eight BPF-LSM hooks (`file_open`, `mmap_file`, `inode_unlink`, `inode_rename`, `inode_setattr`, `file_permission`, `file_mprotect`, optional `inode_rmdir`) individually exercised for shadow allow + medium finding, armed `-EPERM` + HIGH finding, authorised uid allow, unrelated control allow and `SIGHUP` disarm allow + shadow finding; plus artifact identity, config checks, loader attachment rows, `SIGHUP` reload arm=true/false and pre-opened fd content intactness |
 | `scripts/qualification/guest_row.sh` | 18 | artifact identity, self-test, profiles, live observe attach, persistence detection, four privileged kernel tests (incl. `freeze_thaw_privileged` and `xdp_cgroup_privileged`) |
+| `scripts/qualification/egress_matrix_live.py` | 96 | standalone exhaustive egress matrix (not part of the 131-check guest-row total), run on each of the five guests: direct TCP4/UDP4/TCP6/UDP6, `SIGHUP` shadow→armed, rule change while armed with generation advance, disarm back to shadow with counter proof, `extra_cgroups`, sibling confinement, non-matching port/protocol/address controls, and `cgroup_path` change/classification plus restart detachment |
 
 A `BLOCKED` or `SKIP` line is never counted as `PASS`. Counts are taken from
 `CLASSIFICATION:` lines, one line per check, and written per guest to
@@ -69,6 +73,27 @@ A `BLOCKED` or `SKIP` line is never counted as `PASS`. Counts are taken from
 
 Totals: **655 checks, 655 PASS, 0 FAIL, 0 BLOCKED**. Every row had an active
 `bpf` LSM and `io_uring_disabled=0`, so no check was skipped.
+
+Standalone exhaustive egress matrix (`scripts/qualification/egress_matrix_live.py`,
+not counted in the 655): **96 PASS / 0 FAIL / 0 BLOCKED on each of the five
+guest kernels, 480 PASS total**, exit 0, with cleanup verified on every guest
+(no leftover agent, network namespace or throwaway cgroup). It uses one
+throwaway loopback-only network namespace and three throwaway cgroup v2 leaves
+(primary, extra, sibling). On each kernel it exercised direct TCP4/UDP4/TCP6/UDP6
+traffic; `SIGHUP` reload from `SHADOW` to `ARMED` with kernel-verified writes and
+`hooks 4/4`; a rule change while armed that removed one rule, added another and
+advanced policy generation 2→3 with unchanged rules still enforced; `SIGHUP`
+disarm back to `SHADOW` with traffic allowed and the shadow counter resuming;
+`extra_cgroups` denial; sibling/unattached cgroup confinement; non-matching
+port, protocol and address controls in both families; and a `cgroup_path` change
+classified C with a restart-required warning, live hooks disarmed/cleared on the
+old cgroups while the new path was not enforced, followed by a real daemon
+restart that enforced the new cgroup (`cgroups=1`) and detached the old cgroups.
+Boundary: loopback-only traffic; two attached cgroups plus one sibling; one
+`cgroup_path` change/restart cycle; `pkt_arm` stayed false, so no
+established-connection cutoff test; E-09 `map_full` forced insert remains
+`NOT_RUN`; 4 deny rules appear as 8 exact keys (specific-port plus port=0
+companion); not run on the bare host and not a soak.
 
 The bare-host row also ran on Ubuntu 26.04.1 (`7.0.0-15-generic`) with the
 same artifact and harnesses: egress 14/14, inode guard 16/16, kill responder
@@ -153,6 +178,11 @@ deadline-driven lift; local kernel state and traffic are restored.
 - The eight-hook per-hook matrix PASS is on the five disposable guest kernels
   (74/74 each); it has not been run on the bare host, and it is not a soak or a
   real-environment false-positive measurement.
+- The exhaustive cgroup egress matrix PASS is on the five disposable guest
+  kernels (96/96 each, 480 PASS total standalone, loopback-only throwaway
+  namespaces); it has not been run on the bare host. `pkt_arm` remained false
+  (no established-connection cutoff test), only one `cgroup_path` change/restart
+  cycle ran, and E-09 `map_full` forced insert remains `NOT_RUN`.
 - Real host containment through cgroup egress/XDP maps passed on one Debian 13
   disposable VM (`6.12.121+deb13-amd64`, 168 PASS / 0 FAIL / 0 BLOCKED) via
   `scripts/qualification/containment_live.py`, using a real cgroup v2 leaf,
@@ -234,6 +264,7 @@ For each axis, in a fresh disposable VM:
 | Kill responder | `PASS` on five guest kernels (9/9 each) |
 | Privileged test harness honesty | `PASS` |
 | Eight-hook armed matrix | `PASS` on five guest kernels (74/74 each); `NOT_RUN` on the bare host |
+| Exhaustive cgroup egress matrix | `PASS` on five guest kernels (96/96 each; 480/0/0 standalone) — loopback-only; `pkt_arm=false`; E-09 forced insert `NOT_RUN`; `NOT_RUN` on the bare host |
 | Bare-host row | `PASS` on Ubuntu 26.04.1, `7.0.0-15-generic` (57/0/0 with host config isolated; raw host-config run 57 PASS / 1 FAIL preserved) |
 | Host containment (live) | `PASS` on one Debian 13 disposable VM (`6.12.121+deb13-amd64`): 168/0/0 via `scripts/qualification/containment_live.py`; `NOT_RUN` on the bare host |
 | 24 h soak | `NOT_RUN` (deferred) |
@@ -244,7 +275,8 @@ kernel rows include the per-hook eight-hook matrix, and real host containment
 passed 168/168 on one Debian 13 disposable VM. What keeps the overall status at
 `PARTIAL` is breadth, not a failing check: host containment has not run on the
 bare host or as a soak, the 24 h soak has not run, the eight-hook matrix has not
-run on the bare host, and the exhaustively open egress and kill-responder edge
-cases in `WARDEN_FINAL_KNOWN_LIMITATIONS.md` remain unpromised. None of them may
-be reported as `PASS` on the strength of the five guest rows, the bare-host row
-or the single containment VM run.
+run on the bare host, and the remaining kill-responder edge cases, default
+safety, clean-host and E-09 rows in `WARDEN_FINAL_KNOWN_LIMITATIONS.md` remain
+unpromised. None of them may be reported as `PASS` on the strength of the five
+guest rows, the bare-host row, the exhaustive egress matrix or the single
+containment VM run.

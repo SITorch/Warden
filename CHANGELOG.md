@@ -64,6 +64,15 @@ qualification harness changed.
   counter, session severing, restart rehydration and fail-open detach,
   `SIGHUP` reapply, the `auto_lift_secs` deadline, `emergency_disarm` latch and
   no-hooks refusal.
+- **Exhaustive live egress matrix.** `scripts/qualification/egress_matrix_live.py`
+  (96 checks per guest) extends the armed egress row with direct
+  TCP4/UDP4/TCP6/UDP6 traffic, `SIGHUP` shadow→armed and armed→shadow
+  transitions with counter proof, a rule change while armed with
+  policy-generation advance, `extra_cgroups`, sibling confinement,
+  non-matching port/protocol/address controls, and a `cgroup_path` change
+  classified restart-required followed by a real restart that moves enforcement
+  and detaches the old cgroups. It runs in one throwaway loopback-only network
+  namespace with three throwaway cgroup v2 leaves and removes them at teardown.
 
 ### Evidence
 
@@ -72,6 +81,17 @@ qualification harness changed.
   `6.1`, Rocky Linux 9.9 `5.14`, Ubuntu 22.04.5 `5.15` and Ubuntu 24.04.5
   `6.8`. The armed egress matrix is 14/14 and the eight-hook per-hook matrix
   is 74/74 on every one of the five kernels.
+- Standalone exhaustive egress matrix on the same five guest kernels, same
+  artifact: **96 PASS / 0 FAIL / 0 BLOCKED on each (480 PASS total)**, exit 0,
+  cleanup verified on every guest (no leftover agent, namespace or throwaway
+  cgroup). It covered direct TCP4/UDP4/TCP6/UDP6, `SIGHUP` shadow→armed, a
+  rule change while armed with generation advance, disarm back to shadow with
+  counter proof, `extra_cgroups`, sibling confinement, non-matching
+  port/protocol/address controls, and `cgroup_path` change/restart
+  classification. Boundary: loopback-only throwaway namespaces; two attached
+  cgroups plus one sibling; one `cgroup_path` change/restart cycle;
+  `pkt_arm` stayed false (no established-connection cutoff test); E-09 forced
+  `map_full` insert remains `NOT_RUN`; not run on the bare host and not a soak.
 - Bare-host row on Ubuntu 26.04.1 (`7.0.0-15-generic`) on the same artifact:
   **57 PASS / 0 FAIL / 0 BLOCKED** with the host's pre-existing invalid
   `/etc/warden/warden.toml` isolated in a private mount namespace (host file
@@ -93,10 +113,12 @@ qualification harness changed.
   local `auto_lift_secs` deadline the agent restores kernel state and traffic
   but WardenCloud still reports the node `contained=true` until an operator
   sends `lift_containment`.
-- Not run, and not claimed: the remaining exhaustive egress and kill-responder
-  edge-case matrices, default safety after reload/reboot/disarm, clean-host
-  install/service/reload/deadman, E-09 live insert-refusal telemetry, the
-  eight-hook matrix and containment on the bare host, and the 24 h soak.
+- Not run, and not claimed: the remaining kill-responder edge-case matrix,
+  default safety after reboot and kill disarm (egress SIGHUP
+  shadow/armed/disarm and guarded-file SIGHUP arm/disarm are exercised),
+  clean-host install/service/reload/deadman, E-09 live insert-refusal
+  telemetry, the eight-hook matrix and containment on the bare host, and the
+  24 h soak.
 
 ## [0.1.0-rc.5] — 2026-12-14
 
