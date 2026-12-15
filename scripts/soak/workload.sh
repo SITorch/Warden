@@ -17,7 +17,7 @@ while :; do
   chmod 0600 "$f"
   rm -f "$f"
   # Two loopback TCP connects (sshd is listening; no payload is sent).
-  { exec 3<>/dev/tcp/127.0.0.1/22; } 2>/dev/null && exec 3>&- || true
-  { exec 4<>/dev/tcp/127.0.0.1/22; } 2>/dev/null && exec 4>&- || true
+  if { exec 3<>/dev/tcp/127.0.0.1/22; } 2>/dev/null; then exec 3>&-; fi
+  if { exec 4<>/dev/tcp/127.0.0.1/22; } 2>/dev/null; then exec 4>&-; fi
   sleep 0.2
 done

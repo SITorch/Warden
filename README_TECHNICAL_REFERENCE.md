@@ -4,23 +4,28 @@
 
 Observe. Understand. Respond. Protect.
 
-> **PUBLIC RELEASE CANDIDATE 3 — EXPERIMENTAL — NOT PUBLISHED, NOT PRODUCTION QUALIFIED**
+> **PUBLIC RELEASE CANDIDATE 6 — EXPERIMENTAL — NOT PUBLISHED, NOT PRODUCTION QUALIFIED**
 >
-> `PROJECT_STATUS=EXPERIMENTAL_RC` · `RELEASE_VERSION=0.1.0-rc.5` · `PRODUCTION_READY=NO`
+> `PROJECT_STATUS=EXPERIMENTAL_RC` · `RELEASE_VERSION=0.1.0-rc.6` · `PRODUCTION_READY=NO`
 >
 > WARDEN is an observe-first eBPF host agent with optional, off-by-default
-> response. It is not a production-ready EDR/XDR replacement. Current Release Candidate 5
+> response. It is not a production-ready EDR/XDR replacement. Current Release Candidate 6
 > BPF object identity: `241dd44b84be807368ced6506830f4f0f5bbcaddec13a093eca7c948222554d0`
-> (1,744,440 bytes, FNV-1a `242f69259ab6f9b3`). This object has **not** been
-> requalified: no compatibility-matrix row and no soak have run on it, so every
-> qualification row is `NOT_RUN`. The rc.3 five-row matrix and 6 h short soak
-> (`soak.ring_drops` FAIL, 329 startup events lost), and the published rc.2 and
-> rc.1 objects, belong to earlier objects and must not be read as evidence for
-> this one. The rc.2 24 h soak also **failed** its pre-registered `soak.cpu`
+> (1,744,440 bytes, FNV-1a `242f69259ab6f9b3`). Artifact `80828fb0…` passed five
+> guest-kernel rows (285 checks: 285 PASS / 0 FAIL / 0 BLOCKED, including a 14/14
+> armed egress matrix on 5.14, 5.15, 6.1, 6.8 and 6.12). That is compatibility
+> evidence for those five kernels, not host-wide qualification: the bare-host
+> row, the full eight-hook armed matrix, real host containment and the 24 h soak
+> are `NOT_RUN`. rc.5 could not attach a cgroup egress hook at all
+> (`bpf_link_create` `EINVAL`), so its armed egress row was a failure and its
+> rows apply only to artifact `890af731…`. The rc.3 five-row matrix and 6 h short
+> soak (`soak.ring_drops` FAIL, 329 startup events lost), and the published rc.2
+> and rc.1 objects, belong to earlier objects and must not be read as evidence
+> for this one. The rc.2 24 h soak also **failed** its pre-registered `soak.cpu`
 > bound (mean 18.45 %, p95 20.18 %, versus 15 %), and that failure is retained.
 > Full exhaustive matrices, soak, live-platform integration and production
 > qualification remain open. See [Known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md)
-> and [Release Candidate 5 release notes](docs/release/WARDEN_ALPHA_RELEASE_NOTES.md).
+> and [Release Candidate 6 release notes](docs/release/WARDEN_ALPHA_RELEASE_NOTES.md).
 
 WARDEN watches a Linux host from the kernel boundary: process execution,
 signals and ptrace against protected processes, connect/listen activity,
@@ -31,7 +36,7 @@ programs emit compact records; all judgement lives in the Rust userspace agent.
 contact is required for the supported local checks.
 
 WARDEN can optionally ship findings to a WardenCloud ingest endpoint when a
-`[bridge]` is configured. **Live WardenCloud delivery is not qualified in this Release Candidate 5
+`[bridge]` is configured. **Live WardenCloud delivery is not qualified in this Release Candidate 6
 candidate** and is reported as `BLOCKED / NOT_RUN`.
 
 ## Start here
@@ -44,7 +49,7 @@ candidate** and is reported as `BLOCKED / NOT_RUN`.
 - [Contributing](CONTRIBUTING.md) · [Support boundaries](SUPPORT.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 - [Report a bug](.github/ISSUE_TEMPLATE/bug_report.md) · [Report a vulnerability privately](SECURITY.md#where-to-report-private-channel)
 
-The detailed operational reference follows below; the short Release Candidate 5 summary above
+The detailed operational reference follows below; the short Release Candidate 6 summary above
 is the authoritative status boundary for this release candidate.
 
 ## What it detects today
@@ -851,7 +856,7 @@ requests an on-demand check.
 The Cloud service itself is separate from this repository; this public tree
 contains the Agent client only. See the
 [Cloud ingest contract](docs/CLOUD_INGEST_CONTRACT.md). Live WARDEN Cloud
-delivery/control-plane operation is not qualified by this Release Candidate 5
+delivery/control-plane operation is not qualified by this Release Candidate 6
 candidate.
 
 ## WardenCloud bridge

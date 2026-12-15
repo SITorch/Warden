@@ -1,4 +1,4 @@
-# WARDEN Public Release Candidate 5 — sanitized live-validation runbook
+# WARDEN Public Release Candidate 6 — sanitized live-validation runbook
 
 This runbook is the public-facing replacement for excluded raw validation logs
 (`scripts/LIVE_VALIDATION.md`) and superseded operator guides. It describes how
@@ -6,21 +6,28 @@ to reproduce only the read-only checks and the narrowly scoped, disposable-VM
 checks whose sanitized results are summarized in the PRQ reports below. It does
 not contain a raw host log, credential, hostname, account, PID, or private IP.
 
-> **Status boundary:** WARDEN `v0.1.0-rc.5` is an unpublished, experimental
-> build and not a production-qualified EDR/XDR replacement. **No matrix row and
-> no soak have executed against its object `241dd44b…` (1,744,440 bytes); every
-> qualification row is `NOT_RUN`.** The rc.3 object's five guest-kernel rows
-> (93 PASS / 0 FAIL / 2 SKIP), its `BLOCKED` bare-host row and its 6 h short
-> soak (`soak.ring_drops` FAIL, 329 startup events lost) belong to the previous
-> object and do not transfer. The 2026-12-09 rc.1 rows and the seven-kernel rc.2
-> rows likewise belong to previous objects; see
-> `PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md`. Repeat the full matrix and a 24 h soak
-> against the exact current object before claiming live host-wide enforcement.
-> A skipped or unavailable check is reported as `SKIP`, `BLOCKED`, or `NOT_RUN`;
-> it is never a `PASS`. The rc.5 tree also adds remote host containment and deep
-> remote actions; those paths have unit and in-process tests only and are
-> `NOT_RUN` on a live VM. Do not enable `allow_remote_commands` on a host you
-> cannot recover through an out-of-band console.
+> **Status boundary:** WARDEN `v0.1.0-rc.6` is an unpublished, experimental
+> build and not a production-qualified EDR/XDR replacement. Five guest-kernel
+> rows ran against its artifact `80828fb0…` and object `241dd44b…` (1,744,440
+> bytes) with **285 checks: 285 PASS / 0 FAIL / 0 BLOCKED**, including a 14/14
+> armed egress matrix on each of 5.14, 5.15, 6.1, 6.8 and 6.12. That is
+> compatibility evidence for those five kernels, not host-wide qualification:
+> the bare-host row, the full eight-hook armed matrix, real host containment and
+> the 24 h soak are `NOT_RUN`, and the rc.5 artifact `890af731…` could not
+> attach a cgroup egress hook at all (`bpf_link_create` `EINVAL`), so nothing
+> from rc.5 may be cited for enforcement. The rc.3 object's five guest-kernel
+> rows, its `BLOCKED` bare-host row and its 6 h short soak (`soak.ring_drops`
+> FAIL, 329 startup events lost) belong to a previous object and do not
+> transfer. The 2026-12-09 rc.1 rows and the seven-kernel rc.2 rows likewise
+> belong to previous objects; see `PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md`.
+> Repeat the full matrix and a 24 h soak against the exact current object before
+> claiming live host-wide enforcement. A skipped or unavailable check is
+> reported as `SKIP`, `BLOCKED`, or `NOT_RUN`; it is never a `PASS`. Host
+> containment and deep remote actions have unit, in-process and live
+> control-plane tests, but real containment effects and the cloud
+> `freeze_cgroup`/`thaw_cgroup` round-trip are `NOT_RUN` on a live VM. Do not
+> enable `allow_remote_commands` on a host you cannot recover through an
+> out-of-band console.
 
 ## 15. Preflight and kernel compatibility
 
@@ -96,7 +103,7 @@ truncated in place. A spool rewrite failure rolls back and preserves surviving
 findings. For installation, uninstall, configuration rollback, and health
 checks after rollback, use `WARDEN_FINAL_OPERATOR_HANDOFF.md`.
 
-## Remote control, containment and posture checks (rc.5, NOT_RUN)
+## Remote control, containment and posture checks (rc.6, NOT_RUN for real effects)
 
 Run these only on a disposable VM with serial/console access and a known
 lifeline address:

@@ -1,50 +1,132 @@
 # WARDEN-PRQ-01 — Phase 5 Kernel / Distribution Compatibility Matrix
 
-status=`NOT_QUALIFIED — RC.5 five guest rows executed (98 PASS / 0 FAIL / 2 SKIP); 70-minute smoke PARTIAL; bare-host row and 24 h soak NOT_RUN`
+status=`NOT_QUALIFIED — RC.6 five guest rows executed (285 PASS / 0 FAIL / 0 BLOCKED), armed egress 14/14 on five kernels; bare-host row, eight-hook matrix and 24 h soak NOT_RUN`
 
-artifact 890af7311abcae5cae1d278895e78d7e799052688095a1823a154370c82e5ec0
-version warden 0.1.0-rc.5
+artifact 80828fb077787ab90f0c238cdd838e3d94fe15059b95e7aa20724dcc7fb8bf4b
+version warden 0.1.0-rc.6
 
-The current candidate is `warden 0.1.0-rc.5`, an **unpublished** qualification
+The current candidate is `warden 0.1.0-rc.6`, an **unpublished** qualification
 build. Its embedded eBPF object is 1,744,440 bytes, object SHA-256
 `241dd44b84be807368ced6506830f4f0f5bbcaddec13a093eca7c948222554d0`,
-FNV-1a `242f69259ab6f9b3`. The five guest-kernel rows in §1.2 have now executed
-against that object; the bare-host row, the eight-hook armed-enforcement matrix
-and the 24 h soak remain `NOT_RUN`. The candidate is therefore still explicitly
-**not qualified**. §2 and §3 preserve the rc.2 and rc.1 matrices as historical
-evidence for *their* objects only; §1 keeps the rc.3 matrix as history for that
-previous object.
+FNV-1a `242f69259ab6f9b3` — unchanged from rc.4 and rc.5. What changed in rc.6
+is userspace and harness only: rc.5 could not attach its cgroup egress hooks on
+any tested kernel, so its armed egress row was a **failure**, not a
+qualification. The five guest rows in §1.2 ran against the rc.6 artifact and
+include a live armed egress matrix that passes on every one of the five
+kernels. The bare-host row, the per-hook eight-hook armed matrix, real host
+containment and the 24 h soak remain `NOT_RUN`, so the candidate is explicitly
+**not qualified**.
 
 Qualification used one portable binary artifact, SHA-256
-`890af7311abcae5cae1d278895e78d7e799052688095a1823a154370c82e5ec0`, built
-from source revision `ae3ef68` in the Ubuntu 22.04 container (rustc 1.95.0,
+`80828fb077787ab90f0c238cdd838e3d94fe15059b95e7aa20724dcc7fb8bf4b`, built
+from source revision `97e8c6c` in an Ubuntu 22.04.5 container (rustc 1.95.0,
 max `GLIBC_2.34`). The artifact is not published and is not part of a package;
-it exists only to make the five rows comparable against one binary. The rc.5
-tree integrates the audit-fix set, the Phase 1 realtime control plane and deep
-remote actions, and the Phase 2 posture agent; the live cross-process tests for
-the new control-plane and posture paths ran on the Debian 13 guest (§1.3). A
-pre-registered 70-minute soak smoke also completed on Ubuntu 24.04 with 15 of
-15 observed criteria `PASS`; it is `PARTIAL`, not the 24 h soak, and is
-recorded in `RC5_SOAK_SMOKE_DEVIATION.md`.
+it exists only to make the five rows comparable against one binary. §2 and §3
+preserve the rc.2 and rc.1 matrices as historical evidence for *their* objects
+only; this section's historical subsections keep the rc.5, rc.4 and rc.3
+records as history for their previous objects.
 
-### Release Candidate 3 rebuild history (previous object)
-
-The object committed with the rc.3 source candidate was
-`69442fb36c4b60654d4558a6bca3f3f37875bc2fe94cb1ca300068468145e489`
-(1,803,232 bytes, built with Debian clang 14). On Debian 12 / kernel
-`6.1.0-58-amd64` it failed `privileged.xdp_cgroup` at load with
-`BPF program is too large. Processed 1000001 insn` (limit 1,000,000). The same
-`bpf/warden.bpf.c` and `bpf/warden.h` sources were recompiled with Ubuntu
-clang 21.1.8, producing
-`59e6447ed5752e58aad10681ba54289837879b6012542bb9cb42ad4ce2aa19e3`
-(1,741,312 bytes, FNV-1a `e70e70569ffaaa01`). The rebuilt object passed the
-same Debian 12 XDP/cgroup check in 1.49 s. Only the compiler changed; no source
-line was revised to fit the verifier. `bpf/.built-from` records the source
-digest `1125e08e…` for the shipped object.
-
-## 1. Release Candidate 5 candidate (five guest rows executed, not fully qualified)
+## 1. Release Candidate 6 candidate (five guest rows executed, not fully qualified)
 
 ### 1.1 Method and harness
+
+One row is one run of `scripts/qualification/run_guest_matrix.sh` on one guest.
+The orchestrator executes four durable harnesses and counts their
+`CLASSIFICATION:` lines; a `BLOCKED` or `SKIP` line is never counted as a
+`PASS`, and the three classes are counted separately into a per-guest
+`RESULT.txt`.
+
+| Harness | Checks | What it covers |
+|---|---|---|
+| `scripts/qualification/guest_row.sh` | 18 | artifact SHA-256 and `--version` identity, five read-only self-test rows, empty-config inertness, the four generated profiles under `--config-validate --strict` and `--check --strict`, a live observe attach with a clean `SIGTERM` exit, a live `/etc/cron.d` persistence detection, and four privileged kernel tests (`preopened_fd_guard`, `xdp_cgroup_privileged`, `rc2_network_and_lsm_matrix`, `freeze_thaw_privileged`) |
+| `scripts/phase6_privileged_validation.sh` | 14 | the armed egress matrix: config refusals, no-agent baseline, client cgroup confinement, shadow allow with a shadow counter hit and a `SHADOW` statement, live `ARMED` attach reporting `hooks 4/4`, armed TCP4 / UDP4 / TCP6 denial, an armed denial counter, and an allowed connect on a non-blocked port |
+| `scripts/qualification/inode_guard_live.sh` | 16 | shadow allow + medium finding + no HIGH record, armed `-EPERM` for read/write/unlink, inode intactness, authorised uid 65534 still allowed, HIGH denial records, and a `SIGHUP` disarm that restores access |
+| `scripts/qualification/kill_responder_live.sh` | 9 | throwaway cgroup leaf, anchored uid-65534 victim, an outside `SIGTERM` that the victim survives, responder takedown of the signal sender, and an unprotected control that still dies |
+
+The egress harness exercises the shipped agent binary's own attach path — the
+path that failed in rc.5 — and requires the agent log to report
+`ARMED` with `hooks 4/4`, not merely that an attach call returned. The
+privileged kernel tests are Rust integration binaries built from the same
+revision; `xdp_cgroup_privileged` attaches a real `XDP` `DRV` program on a
+`veth` pair plus a `cgroup_skb` program, `rc2_network_and_lsm_matrix` runs a
+live IPv6 loopback UDP probe, and `freeze_thaw_privileged` drives the real
+cgroup v2 freezer through `remote_control::set_cgroup_freeze`.
+
+Guest configuration was identical on all five rows: `bpf` present in the boot
+`lsm=` list where the distribution did not enable it by default (Ubuntu 22.04
+and 24.04; guest boot configuration, not a Warden code change), a C compiler
+for the responder victim, and `io_uring_disabled=0`, so no row needed a
+kernel-disabled `SKIP`.
+
+### 1.2 Guest rows on artifact `80828fb0…` (object `241dd44b…`)
+
+| Kernel / distribution | PASS | FAIL | BLOCKED | Notes |
+|---|---|---|---|---|
+| Debian 13, `6.12.121+deb13-amd64` | 57 | 0 | 0 | full harness; armed egress 14/14; inode guard 16/16; kill responder 9/9 |
+| Debian 12, `6.1.0-58-amd64` | 57 | 0 | 0 | full harness; armed egress 14/14; inode guard 16/16; kill responder 9/9 |
+| Rocky Linux 9.9, `5.14.0-741.34.1.el9_9.x86_64` | 57 | 0 | 0 | full harness; armed egress 14/14; inode guard 16/16; kill responder 9/9 (the C compiler was installed in the guest for the victim) |
+| Ubuntu 22.04.5, `5.15.0-208-generic` | 57 | 0 | 0 | full harness; armed egress 14/14; `bpf` in the boot `lsm=` list |
+| Ubuntu 24.04.5, `6.8.0-155-generic` | 57 | 0 | 0 | full harness; armed egress 14/14; `bpf` in the boot `lsm=` list |
+
+Totals for the five executed guest rows: **285 checks, 285 PASS, 0 FAIL,
+0 BLOCKED**, 57 per guest on kernels 5.14, 5.15, 6.1, 6.8 and 6.12. The armed
+egress matrix — the row that failed on rc.5 — is 14/14 on every one of the five
+kernels, including a live `ARMED` attach that reports `hooks 4/4`, armed
+TCP4 / UDP4 / TCP6 denial, a recorded armed denial counter, and an allowed
+connect on an unblocked port.
+
+Because rc.5 never attached a cgroup link, none of its armed-egress claims were
+ever exercised. rc.6 is the first build in this line on which the armed egress
+path has run at all.
+
+### 1.3 Live control-plane and posture tests (Debian 13 guest)
+
+Two ignored cross-process tests were built from the same revision, copied to
+the Debian 13 guest and run as root against the real `WardenCloud` binary:
+
+| Test | Result | What it exercised |
+|---|---|---|
+| `tests/live_cloud_e2e.rs` | `PASS` (1/1) | mTLS enrollment, TLS TOFU Ed25519 pinning, persistent SSE stream, signed `kill_process` (SIGTERM of a live process), `quarantine_file` (file moved), `fetch_forensics` snapshot, `contain_host`/`lift_containment` through the containment controller with simulated kernel maps, and ACKs observed back on WardenCloud |
+| `tests/phase2_posture_e2e.rs` | `PASS` (1/1) | posture upload, CVE/drift computation, and the `scan_posture` command round-trip over the same live stream |
+
+Boundary: the containment controller in `live_cloud_e2e` uses simulated egress
+and LPM maps, so it proves the persistent state machine, lifeline handling and
+lift path, **not** that nftables/cgroup enforcement isolates a real host.
+`freeze_cgroup`/`thaw_cgroup` were not exercised as a cloud command round-trip;
+the underlying freezer path was exercised live at kernel level on all five
+guests by `tests/freeze_thaw_privileged.rs`. Actual host containment remains
+`NOT_RUN`.
+
+### 1.4 Open qualification rows on this object
+
+| Qualification check | Status | Boundary |
+|---|---|---|
+| Five guest-kernel rows on this object | `PASS` (285 PASS / 0 FAIL / 0 BLOCKED) | See §1.2; compatibility evidence, not production qualification |
+| Armed egress enforcement on this object | `PASS` on five guest kernels (14/14 each) | Only the five-guest, single-profile matrix; see the eight-hook row below |
+| Bare-host row | `NOT_RUN` | Deferred by the operator: the host has `unprivileged_bpf_disabled=2` and no non-interactive root path; not recorded as `BLOCKED` |
+| Eight-hook armed-enforcement matrix on this object | `NOT_RUN` | The rc.6 rows arm egress (`cgroup/sock_addr` + `cgroup_skb/egress` + `cgroup_skb/ingress`, 4/4 hooks), the inode guard and the kill responder; the full per-hook allowed/event/disarm matrix is still open |
+| Host containment (`contain_host` / `lift_containment`) on a disposable VM | `NOT_RUN` | Live test used simulated maps; lifeline, session sever, auto-lift, restart recovery and lockout scenarios are open |
+| Deep remote actions (`kill_process`, `freeze_cgroup`, `thaw_cgroup`, `quarantine_file`, `fetch_forensics`) | `PARTIAL` | `kill_process`, `quarantine_file` and `fetch_forensics` **PASS** live on Debian 13; the freezer path passes live at kernel level on five guests, but the cloud `freeze_cgroup`/`thaw_cgroup` command was not run as a round-trip |
+| Phase 2 posture upload and `set_posture` / `scan_posture` | `PASS` (live, Debian 13) | One live Agent ↔ WardenCloud run; no qualified production deployment or soak |
+| 24 h soak on this object | `NOT_RUN` | Deferred to a dedicated server; no soak has run on the rc.6 artifact |
+| Live SENTINEL / WARDEN Cloud delivery | `NOT_RUN` | No authorized endpoint, tenant, credential, or permission |
+
+A `SKIP`, `BLOCKED`, or `NOT_RUN` is never reported as a `PASS`. The five guest
+rows do not qualify the object for production, and the missing bare-host row,
+eight-hook matrix and 24 h soak keep the candidate `NOT_QUALIFIED`.
+
+### Release Candidate 5 candidate (previous artifact, historical)
+
+> **This section does not qualify rc.6, and part of it was wrong when written.**
+> The rc.5 artifact `890af731…` could not attach *any* cgroup egress hook: aya
+> 0.13 forwarded `CgroupAttachMode::AllowMultiple` as `bpf_link_create.flags`,
+> and the kernel's cgroup link path rejects non-zero flags with `EINVAL`. The
+> five rows below passed the checks that do not depend on that attach, but the
+> armed egress enforcement row was a **failure** on every kernel, not a
+> qualification. The rc.5 artifact is superseded by rc.6 and must not be used.
+> Its 98 PASS figures apply to `890af731…` / object `241dd44b…` only.
+
+#### 5.1 Method and harness
 
 Each row ran the rc.3 check set (17 kernel checks + 2 artifact-identity checks)
 plus one verifier `loadall` probe: 20 classifications per row. The harness ran
@@ -76,7 +158,7 @@ after which it pins programs by section name; the probe still returned 0 with
 60 pins, and the agent's own BTF path (which sanitizes the image) attached every
 required fentry/fexit/LSM program.
 
-### 1.2 Guest rows on object `241dd44b…`
+#### 5.2 Guest rows on object `241dd44b…`
 
 | Kernel / distribution | PASS | FAIL | SKIP | Notes |
 |---|---|---|---|---|
@@ -92,7 +174,7 @@ guarded file refused with `EPERM`), the attacker-takedown responder, the
 pre-opened-fd LSM denial test (read/write/ftruncate/fchmod all `EPERM`), the
 XDP `DRV` + `cgroup_skb` attach test, and the IPv6 loopback liveness probe.
 
-### 1.3 Live control-plane and posture tests (Debian 13 guest)
+#### 5.3 Live control-plane and posture tests (Debian 13 guest)
 
 Two ignored cross-process tests were built from the same revision, copied to
 the Debian 13 guest and run as root against the real `WardenCloud` binary:
@@ -108,7 +190,7 @@ lift path, **not** that nftables/cgroup enforcement isolates a real host.
 `freeze_cgroup`/`thaw_cgroup` were not exercised live. Actual host containment
 remains `NOT_RUN`.
 
-### 1.4 Open qualification rows on this object
+#### 5.4 Open qualification rows on this object
 
 | Qualification check | Status | Boundary |
 |---|---|---|
@@ -128,6 +210,21 @@ remains `NOT_RUN`.
 source-only candidate and likewise had no matrix or soak run. It remains in the
 ledger as its own historical row; rc.5 does not inherit any qualification from
 it.
+
+### Release Candidate 3 rebuild history (previous object)
+
+The object committed with the rc.3 source candidate was
+`69442fb36c4b60654d4558a6bca3f3f37875bc2fe94cb1ca300068468145e489`
+(1,803,232 bytes, built with Debian clang 14). On Debian 12 / kernel
+`6.1.0-58-amd64` it failed `privileged.xdp_cgroup` at load with
+`BPF program is too large. Processed 1000001 insn` (limit 1,000,000). The same
+`bpf/warden.bpf.c` and `bpf/warden.h` sources were recompiled with Ubuntu
+clang 21.1.8, producing
+`59e6447ed5752e58aad10681ba54289837879b6012542bb9cb42ad4ce2aa19e3`
+(1,741,312 bytes, FNV-1a `e70e70569ffaaa01`). The rebuilt object passed the
+same Debian 12 XDP/cgroup check in 1.49 s. Only the compiler changed; no source
+line was revised to fit the verifier. `bpf/.built-from` records the source
+digest `1125e08e…` for the shipped object.
 
 ### Release Candidate 3 matrix (previous object, historical)
 

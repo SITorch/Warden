@@ -73,18 +73,22 @@ skip()     { classify "SKIPPED" "$1" "$2"; }
 blocked()  { classify "BLOCKED BY ENVIRONMENT" "$1" "$2"; }
 
 cleanup() {
-    [ -n "$AGENT_PID" ] && kill -TERM "$AGENT_PID" 2>/dev/null || true
+    if [ -n "$AGENT_PID" ]; then
+        kill -TERM "$AGENT_PID" 2>/dev/null || true
+    fi
     for p in $LISTENERS; do kill -TERM "$p" 2>/dev/null || true; done
-    [ -n "$AGENT_PID" ] && wait "$AGENT_PID" 2>/dev/null || true
+    if [ -n "$AGENT_PID" ]; then
+        wait "$AGENT_PID" 2>/dev/null || true
+    fi
     ip netns del "$NS" 2>/dev/null || true
     rmdir "$CG" 2>/dev/null || true
 }
 trap cleanup EXIT
 
 # ── environment preflight ───────────────────────────────────────────────────
-[ -d /sys/fs/cgroup ] && [ -w /sys/fs/cgroup/cgroup.procs ] || {
+if [ ! -d /sys/fs/cgroup ] || [ ! -w /sys/fs/cgroup/cgroup.procs ]; then
     blocked "environment.cgroup2" "cgroup2 not writable"; exit 2;
-}
+fi
 command -v ip >/dev/null 2>&1 || { blocked "environment.ip" "iproute2 missing"; exit 2; }
 command -v python3 >/dev/null 2>&1 || { blocked "environment.python" "python3 missing"; exit 2; }
 

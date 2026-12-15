@@ -16,11 +16,12 @@ STATE=${STATE:-/var/lib/warden-soak}
 OUT=$STATE/out
 WARDEN=${WARDEN:-/usr/local/bin/warden-soak}
 CONFIG=${CONFIG:-/etc/warden-soak/soak.toml}
-# 0.1.0-rc.5 portable artifact built in an Ubuntu 22.04 container (glibc 2.34+),
-# embedding eBPF object 241dd44b... / FNV-1a 242f69259ab6f9b3. The rc.5 plan is
-# docs/release/RC5_SOAK_SMOKE_DEVIATION.md (a 70-minute deviation; the 24 h
-# plan in RC2_SOAK_PLAN.md is still NOT_RUN).
-EXPECTED_SHA=890af7311abcae5cae1d278895e78d7e799052688095a1823a154370c82e5ec0
+# 0.1.0-rc.6 portable artifact built in an Ubuntu 22.04.5 container (glibc
+# 2.34+), embedding eBPF object 241dd44b... / FNV-1a 242f69259ab6f9b3. The
+# 24 h soak plan in docs/release/RC2_SOAK_PLAN.md is still NOT_RUN for this
+# object; the rc.5 70-minute smoke (RC5_SOAK_SMOKE_DEVIATION.md) was a
+# deviation on the superseded rc.5 artifact and does not transfer.
+EXPECTED_SHA=80828fb077787ab90f0c238cdd838e3d94fe15059b95e7aa20724dcc7fb8bf4b
 SINK_PORT=18080
 
 DURATION=86400
@@ -344,7 +345,7 @@ EOF
     sleep 1
     tries=$((tries + 1))
   done
-  event workload_start "cgroup=$(cat /sys/fs/cgroup/soak.slice/soak-workload.service/cgroup.procs 2>/dev/null | tr '\n' ' ')"
+  event workload_start "cgroup=$(tr '\n' ' ' 2>/dev/null < /sys/fs/cgroup/soak.slice/soak-workload.service/cgroup.procs)"
 
   if ! start_warden; then
     jlog "FATAL: warden did not reach the event loop"

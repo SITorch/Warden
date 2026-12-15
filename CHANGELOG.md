@@ -7,7 +7,59 @@ and the project follows Semantic Versioning.
 
 ## [Unreleased]
 
-No changes are queued after `0.1.0-rc.5`.
+No changes are queued after `0.1.0-rc.6`.
+
+## [0.1.0-rc.6] — 2026-12-15
+
+Unpublished, untagged, and not qualified. This candidate fixes a real armed
+egress enforcement failure that rc.5 shipped with: the agent could not attach
+its cgroup hooks on any tested kernel, so the rc.5 "armed" egress row was a
+failure, not a qualification. The embedded eBPF object is unchanged
+(`241dd44b…`, 1,744,440 bytes); only the userspace attach mode and the
+qualification harness changed.
+
+### Fixed
+
+- **Armed egress attach (`src/loader.rs`).** aya 0.13 forwards
+  `CgroupAttachMode` as `bpf_link_create.flags`. The kernel's cgroup link path
+  rejects any non-zero flags with `EINVAL` and installs links with
+  `BPF_F_ALLOW_MULTI` internally, so `AllowMultiple` made every
+  `cgroup/sock_addr`, `cgroup_skb/egress` and `cgroup_skb/ingress` attach fail.
+  All three sites now use `CgroupAttachMode::Single` (flags 0), the only valid
+  mode on the link path used by every kernel this project supports (`>=` 5.7;
+  the supported floor is 5.14). Verified armed on 5.14, 5.15, 6.1, 6.8 and
+  6.12.
+- **Phase 6 harness readiness (`scripts/phase6_privileged_validation.sh`).**
+  The harness dialled the namespace listener before Python had bound it, so a
+  startup race was reported as `traffic.baseline_no_agent`; it now waits for
+  the listener to accept. It also waited for a log line the agent never emits;
+  it now detects `egress enforcement: ARMED` and requires `hooks 4/4
+  attached`. Both were harness defects, and both are recorded as such rather
+  than as enforcement results.
+
+### Added
+
+- **Durable rc.6 qualification harness.** `scripts/qualification/guest_row.sh`
+  (artifact identity, read-only self-test, four generated profiles, live
+  observe attach, a live persistence detection, and the four privileged kernel
+  tests), `inode_guard_live.sh` (shadow → armed → disarm file denial through
+  the shipped agent and a real `bpf` LSM), `kill_responder_live.sh` (anchored
+  victim, outside SIGTERM, responder takedown, unprotected control),
+  `tests/freeze_thaw_privileged.rs` (real cgroup v2 freezer through
+  `remote_control::set_cgroup_freeze`) and `run_guest_matrix.sh` (one row per
+  guest, PASS/FAIL/BLOCKED counted from the `CLASSIFICATION` lines).
+
+### Evidence
+
+- Five guest rows on artifact `80828fb0…` (object `241dd44b…`): **285 checks,
+  285 PASS, 0 FAIL, 0 BLOCKED** — 57 per guest on Debian 13 `6.12`, Debian 12
+  `6.1`, Rocky Linux 9.9 `5.14`, Ubuntu 22.04.5 `5.15` and Ubuntu 24.04.5
+  `6.8`. The armed egress matrix is 14/14 on every one of the five kernels.
+- Two live cross-process tests against the real WardenCloud binary passed on
+  the Debian 13 guest (`tests/live_cloud_e2e.rs`, `tests/phase2_posture_e2e.rs`).
+- Not run, and not claimed: the bare-host row (no non-interactive root on the
+  qualification host), the eight-hook per-hook armed matrix, real host
+  containment through nftables, and the 24 h soak.
 
 ## [0.1.0-rc.5] — 2026-12-14
 

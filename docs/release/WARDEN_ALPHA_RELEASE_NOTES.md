@@ -1,38 +1,67 @@
-# WARDEN — Public Release Candidate 5 Release Notes (`v0.1.0-rc.5`)
+# WARDEN — Public Release Candidate 6 Release Notes (`v0.1.0-rc.6`)
 
-> **Legacy path notice:** this filename is retained to preserve historical PRQ and inbound links. The Release Candidate 4, Release Candidate 2, Release Candidate 1, and Beta 2 notes are retained as historical record; rc.4 is recorded in `CHANGELOG.md` and the release ledger.
+> **Legacy path notice:** this filename is retained to preserve historical PRQ and inbound links. The Release Candidate 5, Release Candidate 4, Release Candidate 2, Release Candidate 1, and Beta 2 notes are retained as historical record below.
 
-> **Current candidate is not published.** `v0.1.0-rc.5` exists only as an
-> unpublished source tree: there is no tag, no published package, and no
-> published binary asset. Its eBPF object `241dd44b…` (1,744,440 bytes) has
-> **no compatibility-matrix row and no soak**: every qualification row is
-> `NOT_RUN` and the candidate is explicitly unqualified. The rc.3 object's five
-> guest rows (93 PASS / 0 FAIL / 2 SKIP) and its 6 h short soak
-> (`soak.ring_drops` FAIL) belong to the previous object and do not transfer.
+> **Current candidate is not published.** `v0.1.0-rc.6` exists only as an
+> unpublished source tree and an unpublished portable qualification binary:
+> there is no tag, no published package, and no published binary asset. The
+> candidate fixes a real armed-egress failure in rc.5 and has five executed
+> guest rows on its artifact (**285 checks: 285 PASS, 0 FAIL, 0 BLOCKED**), but
+> the bare-host row, the per-hook eight-hook armed matrix, real host
+> containment and the 24 h soak are `NOT_RUN`. It is explicitly unqualified.
 > The last published pre-release is `v0.1.0-rc.2`.
 
-These notes describe the `v0.1.0-rc.5` source candidate: an **experimental,
+These notes describe the `v0.1.0-rc.6` source candidate: an **experimental,
 observe-first** Linux host sensor with optional, off-by-default enforcement. It
-is **not production-qualified** and has not been published. The candidate
-integrates the audit-fix set, the Phase 1 realtime Cloud control plane with
-signed host containment and deep remote actions, and the Phase 2 posture and
-compliance agent onto the rc.4 ring fix.
+is **not production-qualified** and has not been published. The candidate is
+rc.5 with a corrected cgroup attach mode and a durable qualification harness;
+it keeps the audit-fix set, the Phase 1 realtime Cloud control plane with signed
+host containment and deep remote actions, the Phase 2 posture and compliance
+agent, and the rc.4 ring fix.
 
-## Status (Release Candidate 5)
+## Status (Release Candidate 6)
 
 | Item | State |
 |---|---|
-| Version | `0.1.0-rc.5` (source-only candidate; not tagged, not published) |
-| Dependency basis | `Cargo.toml` and `Cargo.lock` at `0.1.0-rc.5` |
-| eBPF object | 1,744,440 bytes, SHA-256 `241dd44b84be807368ced6506830f4f0f5bbcaddec13a093eca7c948222554d0`, FNV-1a `242f69259ab6f9b3`; 63 entries |
+| Version | `0.1.0-rc.6` (unpublished candidate; not tagged, not published) |
+| Dependency basis | `Cargo.toml` and `Cargo.lock` at `0.1.0-rc.6` |
+| eBPF object | 1,744,440 bytes, SHA-256 `241dd44b84be807368ced6506830f4f0f5bbcaddec13a093eca7c948222554d0`, FNV-1a `242f69259ab6f9b3`; 63 entries (unchanged from rc.4/rc.5) |
 | Provenance stamp | `bpf/.built-from` source digest `143a4068…` paired with the object above |
-| Privileged harness probes | `NOT_RUN` on this candidate |
-| Five-kernel harness | `NOT_RUN` on this candidate; rc.3 five-row history (93 PASS / 0 FAIL / 2 SKIP, bare-host `BLOCKED`) does not transfer |
+| Qualification artifact | `80828fb077787ab90f0c238cdd838e3d94fe15059b95e7aa20724dcc7fb8bf4b`, 8,731,536 B, built in an Ubuntu 22.04.5 container, max `GLIBC_2.34`; not published |
+| Five-kernel harness | **285 PASS / 0 FAIL / 0 BLOCKED** (57 checks per guest on 5.14, 5.15, 6.1, 6.8, 6.12); armed egress 14/14 on each kernel |
+| Armed egress attach | `PASS` — live `ARMED` with `hooks 4/4` on all five kernels; rc.5 could not attach at all |
+| Live cloud E2E | `PASS` — `live_cloud_e2e` and `phase2_posture_e2e` on the Debian 13 guest |
+| Bare-host row | `NOT_RUN` on this candidate |
+| Eight-hook armed matrix | `NOT_RUN` on this candidate |
 | 24 h soak | `NOT_RUN` on this candidate; rc.2 `soak.cpu` FAIL and rc.3 `soak.ring_drops` FAIL are retained for their own objects only |
-| Tag / GitHub Release | None for `v0.1.0-rc.5`; `v0.1.0-rc.2` remains the last published pre-release |
+| Tag / GitHub Release | None for `v0.1.0-rc.6`; `v0.1.0-rc.2` remains the last published pre-release |
 | Production qualification | Not achieved (`NOT QUALIFIED`) |
 
-## What changed in Release Candidate 5
+## What changed in Release Candidate 6
+
+- **Fixed: armed egress could not attach (rc.5 defect).** aya 0.13 forwards
+  `CgroupAttachMode` as `bpf_link_create.flags`; the kernel's cgroup link path
+  rejects every non-zero flag with `EINVAL`. rc.5 therefore attached no
+  `cgroup/sock_addr`, `cgroup_skb/egress` or `cgroup_skb/ingress` program and
+  enforced nothing, even though its non-attach checks passed. All three attach
+  sites now use `CgroupAttachMode::Single` (flags 0). The embedded object is
+  unchanged.
+- **Fixed: harness readiness.** `scripts/phase6_privileged_validation.sh` now
+  waits for its namespace listener before dialling it (the old startup race was
+  reported as a baseline failure) and requires the agent to log
+  `egress enforcement: ARMED` with `hooks 4/4`, so a silent no-op attach cannot
+  be read as enforcement.
+- **Added: durable qualification harness.**
+  `scripts/qualification/guest_row.sh` (artifact identity, read-only self-test,
+  four generated profiles, live observe attach, live persistence detection,
+  four privileged kernel tests), `scripts/qualification/inode_guard_live.sh`
+  (shadow → armed → disarm file denial), `scripts/qualification/kill_responder_live.sh`
+  (anchored victim, absorbed outside `SIGTERM`, responder takedown, unprotected
+  control), `tests/freeze_thaw_privileged.rs` (real cgroup v2 freezer) and
+  `scripts/qualification/run_guest_matrix.sh` (one row per guest, PASS / FAIL /
+  BLOCKED counted from `CLASSIFICATION:` lines).
+
+### Carried from Release Candidate 5
 
 - **Realtime Cloud control plane:** an optional persistent outbound
   `GET /api/v1/agent/stream` SSE connection wakes the signed poll loop for
@@ -78,7 +107,7 @@ Warden Cloud client for signed policy/IoC synchronization, a fixed allowlist of
 defensive control commands, and an optional posture reporter; the Cloud service
 itself is separate, proprietary, and not part of this repository. The SENTINEL
 event bridge is a distinct optional integration. Neither live Cloud nor SENTINEL
-delivery is production-qualified by this Release Candidate 5.
+delivery is production-qualified by this Release Candidate 6.
 
 ## What is included in this candidate
 
@@ -136,27 +165,33 @@ disposable VMs with verified recovery. `77` is `SKIP`, never a pass.
 
 ## Release assets
 
-No `v0.1.0-rc.5` binary, `SHA256SUMS`, or published SBOM asset exists. The
+No `v0.1.0-rc.6` binary, `SHA256SUMS`, or published SBOM asset exists. The
 candidate has not been tagged and is not a release. When assets are published,
 verify them with `sha256sum -c SHA256SUMS` before use.
 
 ## Honest status and known limitations
 
 - Repository publication: `PUBLIC` — `https://github.com/SITorch/Warden`.
-- GitHub Release / version tag: none for `v0.1.0-rc.5`; `v0.1.0-rc.2` remains
+- GitHub Release / version tag: none for `v0.1.0-rc.6`; `v0.1.0-rc.2` remains
   the last published GitHub **pre-release** (2026-12-12).
 - Production: `NOT QUALIFIED`.
-- Five-kernel compatibility matrix: `NOT_RUN` on this candidate's object
-  `241dd44b…`. The rc.3 five-row history belongs to object `59e6447e…` and does
-  not transfer.
+- Five-kernel compatibility matrix: **285 PASS / 0 FAIL / 0 BLOCKED** on this
+  candidate's artifact `80828fb0…` and object `241dd44b…` (57 checks per guest
+  on 5.14, 5.15, 6.1, 6.8 and 6.12). The rc.3 five-row history belongs to object
+  `59e6447e…` and does not transfer; the rc.5 rows not only belong to a
+  different artifact, their armed egress row was a failure.
 - 24 h soak: `NOT_RUN` on this candidate's object. The rc.3 6 h short soak
   passed 15 of 16 criteria but **failed `soak.ring_drops`** (329 startup events
   lost with the 256 KiB ring); the rc.2 24 h soak **FAILED** the pre-registered
   `soak.cpu` bound (mean 18.45 %, p95 20.18 %, bound 15 %). Both failures are
   retained for their own objects.
-- Armed-enforcement qualification: `NOT_RUN` on this candidate's object.
-  Historical FINAL-02 armed proofs belong to a prior object and do not qualify
-  this one. Host containment and deep remote actions are `NOT_RUN` on a live VM.
+- Armed-enforcement qualification: `PARTIAL` on this candidate's object. Armed
+  egress (14/14 per kernel), armed inode denial (16/16 per kernel) and the kill
+  responder (9/9 per kernel) executed on five guest kernels; the per-hook
+  eight-hook matrix and real host containment are `NOT_RUN`. Historical FINAL-02
+  armed proofs belong to a prior object and do not qualify this one.
+  `freeze_cgroup`/`thaw_cgroup` were not exercised as a cloud command
+  round-trip, though the freezer path passed live at kernel level.
 - Real SENTINEL/cloud delivery is not qualified. `contain_host` can lock out an
   operator whose management path is outside the configured lifeline; validate
   on a disposable VM with console access before enabling remote commands.
@@ -164,11 +199,25 @@ verify them with `sha256sum -c SHA256SUMS` before use.
   and one harmless end-to-end report remain `NOT_TESTED`.
 - Not a complete EDR, host firewall, or intrusion-prevention system.
 
-Read the [authoritative Release Candidate 5 limitations](WARDEN_FINAL_KNOWN_LIMITATIONS.md)
+Read the [authoritative Release Candidate 6 limitations](WARDEN_FINAL_KNOWN_LIMITATIONS.md)
 before evaluating. `WARDEN_KNOWN_LIMITATIONS.md` is retained as a historical
 PRQ-01 snapshot and is not the current authority. Historical VM cases are not
 current-object qualification; no host-wide containment, full-matrix denial,
 production stability, real backend delivery, or zero-risk claim is made.
+
+## Superseded — Release Candidate 5 (unpublished, historical)
+
+`v0.1.0-rc.5` was an unpublished portable qualification build, artifact
+`890af731…`, over the same object `241dd44b…`. It must not be used or cited for
+enforcement: aya 0.13 forwarded `CgroupAttachMode::AllowMultiple` as
+`bpf_link_create.flags`, the kernel rejected every non-zero value with
+`EINVAL`, and the agent attached **no** cgroup egress program. Its five guest
+rows (98 PASS / 0 FAIL / 2 SKIP) exercised artifact identity, self-test,
+profiles, live observe attach, persistence detection, the inode guard, the
+takedown responder, the pre-opened-fd LSM denial, and the XDP `DRV` +
+`cgroup_skb` attach test — none of which prove egress denial. Its armed egress
+row was a failure. rc.6 supersedes it with corrected attach flags; no rc.5
+evidence transfers.
 
 ## Superseded — Release Candidate 2 (published 2026-12-12, historical)
 

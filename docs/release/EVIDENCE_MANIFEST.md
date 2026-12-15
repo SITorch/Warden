@@ -1,16 +1,16 @@
 # Warden Build & Integrity Evidence Manifest (v18)
 
-- **Generated (UTC)**: `2026-12-14T23:35:46Z`
-- **Source Revision**: `8740abdebf533dc1dce24546699a2ac3976eaaea`
+- **Generated (UTC)**: `2026-12-15T11:44:12Z`
+- **Source Revision**: `97e8c6cea8b5e7593e507aa52c60d7e01161ce02`
 - **Rust modules (`src/*.rs`)**: `63`
-- **Qualification Notice**: Current artifact digest `890af7311abc…` (`warden`) (full SHA-256: `890af7311abcae5cae1d278895e78d7e799052688095a1823a154370c82e5ec0`). Multi-kernel qualification records live in `docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md` and apply only to matching digests.
+- **Qualification Notice**: Current artifact digest `80828fb07778…` (`warden`) (full SHA-256: `80828fb077787ab90f0c238cdd838e3d94fe15059b95e7aa20724dcc7fb8bf4b`). Multi-kernel qualification records live in `docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md` and apply only to matching digests.
 
 ## Core Build, Deployment, SBOM & eBPF Artifacts
 
 | File | Size (bytes) | SHA-256 |
 | :--- | ---: | :--- |
-| `Cargo.toml` | 1554 | `4491a9a6e102882b116f17d097a9af31c52950bbfd46394a26ae947e63e6f2b1` |
-| `Cargo.lock` | 16687 | `8bffabca674aab0b0e3014935795f7171b1ef5b290979e9463d86d5153d1f5bb` |
+| `Cargo.toml` | 1554 | `ac58055bf0f28c00904c4091d78d247849adadbfdfd867745ac7fda43a2aa958` |
+| `Cargo.lock` | 16687 | `ecf34585a5f04c9650b77dbb79b7f73e027bcc9fac2be50ec3276cce97fdadd1` |
 | `Makefile` | 10815 | `72f80578134f903e1280494b8b3ee8fefa99482b8613fd45328bcf452fb8b360` |
 | `config/warden.toml` | 69072 | `d34c0d9b3163505c9294d3379161cf9b36c0003fdd63871e0f3944b774583ef2` |
 | `scripts/install_wizard.sh` | 13922 | `017944240ad7c63bc84a83ec4f3728b48ff002c4b43add89b257b450c8bbff64` |
@@ -23,8 +23,8 @@
 | `bpf/warden.bpf.c` | 180512 | `a1e8391cf1c11069c1d1200f1ef20a455050329e64ee554577f2dc5a58afd8b2` |
 | `bpf/warden.bpf.o` | 1744440 | `241dd44b84be807368ced6506830f4f0f5bbcaddec13a093eca7c948222554d0` |
 | `bpf/.built-from` | 130 | `1793c34e2d4c0aeda822a6710b70be3deb605bba4d97a27e03a5acf27b3f0503` |
-| `docs/release/warden_beta2.spdx.json` | 69934 | `477fa95caf30e3044b96b49d1f94f9591b65af8a59819d8cb07ec15c59ef9efe` |
-| `target/release/warden` | 8731536 | `890af7311abcae5cae1d278895e78d7e799052688095a1823a154370c82e5ec0` |
+| `docs/release/warden_beta2.spdx.json` | 69934 | `0e06da4610268370e6211f143dcbdb1f536515aa742f57e57ebe8af5bb6df833` |
+| `target/release/warden` | 8731536 | `80828fb077787ab90f0c238cdd838e3d94fe15059b95e7aa20724dcc7fb8bf4b` |
 
 ## Userspace Source Modules (`src/*.rs`)
 
@@ -64,7 +64,7 @@
 | `src/kernel_integrity.rs` | 53166 | `f7e4a67afeea9f0a91e82ba921272a33c0b7847651b5a39de8527e1b06ff28bb` |
 | `src/lib.rs` | 1693 | `94c9b648e7c8e97df1f891da964efa49b368256212570728c515bc218063a6d8` |
 | `src/lineage.rs` | 10795 | `99f49d8a71d1ed7ed7416580bae8cc678776936e0edbb696a1c46694b8418db8` |
-| `src/loader.rs` | 196880 | `e569ff93c4db57d4b7ace150937080be05d35026baed44bb0c600189a5312a1a` |
+| `src/loader.rs` | 197387 | `9523da26461c5666f36f47588396412abf383990941b9e3a510f8b68a2574701` |
 | `src/main.rs` | 290452 | `7b97467fd8417051147d7e330912b3fbe31c3b39867c4f00784fbf73b2f27d09` |
 | `src/net_defense.rs` | 17287 | `d4a9d4e455a036c930aa39a2cf72eccee71d5ed3aa7e8c541a00415773f13133` |
 | `src/net_sketch.rs` | 10573 | `16332e077934d3f75f61ac2311641aab682dc0996804eee7a0bada877de6249d` |

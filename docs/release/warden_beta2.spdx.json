@@ -2,32 +2,32 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "name": "WARDEN-v0.1.0-rc.5-source-candidate",
-  "documentNamespace": "https://example.invalid/spdx/warden/rc5-candidate-20261214",
+  "name": "WARDEN-v0.1.0-rc.6-source-candidate",
+  "documentNamespace": "https://example.invalid/spdx/warden/rc6-candidate-20261215",
   "creationInfo": {
-    "created": "2026-12-14T00:00:00Z",
+    "created": "2026-12-15T00:00:00Z",
     "creators": [
       "Tool: warden-prq-01-spdx-fallback-1.0",
       "Organization: WARDEN contributors"
     ],
-    "comment": "Fallback SBOM originally generated from cargo metadata --offline --locked, Cargo.lock checksums, ldd, and BPF object hashes. Refreshed the serde_json component identity/checksum and the root component's Cargo.lock digest against the updated application lockfile on 2026-12-07. Package inventory and dependency relationships are retained; this is a lock-aligned metadata refresh, not a new full SBOM scan. Namespace remains a placeholder and is not a published resolvable URI. The document identity and root artifact were updated for the v0.1.0-rc.5 source candidate on 2026-12-14; that candidate is unpublished and unqualified."
+    "comment": "Fallback SBOM originally generated from cargo metadata --offline --locked, Cargo.lock checksums, ldd, and BPF object hashes. Refreshed the serde_json component identity/checksum and the root component's Cargo.lock digest against the updated application lockfile on 2026-12-07. Package inventory and dependency relationships are retained; this is a lock-aligned metadata refresh, not a new full SBOM scan. Namespace remains a placeholder and is not a published resolvable URI. The document identity and root artifact were updated for the v0.1.0-rc.6 candidate on 2026-12-15; that candidate is unpublished and unqualified, and its qualification artifact is 80828fb077787ab90f0c238cdd838e3d94fe15059b95e7aa20724dcc7fb8bf4b."
   },
   "packages": [
     {
       "SPDXID": "SPDXRef-warden",
       "name": "warden",
-      "versionInfo": "0.1.0-rc.5",
+      "versionInfo": "0.1.0-rc.6",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "licenseConcluded": "GPL-2.0-only",
       "licenseDeclared": "GPL-2.0-only",
       "copyrightText": "NOASSERTION",
       "supplier": "Organization: WARDEN contributors",
-      "comment": "Unpublished rc.5 portable qualification build; no packaged release artifact is recorded for v0.1.0-rc.5. The ledger row identifies qualification artifact 890af7311abcae5cae1d278895e78d7e799052688095a1823a154370c82e5ec0.",
+      "comment": "Unpublished rc.6 portable qualification build; no packaged release artifact is recorded for v0.1.0-rc.6. The ledger row identifies qualification artifact 80828fb077787ab90f0c238cdd838e3d94fe15059b95e7aa20724dcc7fb8bf4b.",
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "890af7311abcae5cae1d278895e78d7e799052688095a1823a154370c82e5ec0"
+          "checksumValue": "80828fb077787ab90f0c238cdd838e3d94fe15059b95e7aa20724dcc7fb8bf4b"
         }
       ]
     },
