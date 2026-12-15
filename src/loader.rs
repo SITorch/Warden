@@ -2765,6 +2765,14 @@ impl Loaded {
 
     /// Load once and attach a cgroup socket-address program across all validated cgroups.
     /// WRD-19: Rolls back all already-attached links if any later cgroup attach fails.
+    ///
+    /// Attach mode: aya forwards `CgroupAttachMode` as `bpf_link_create.flags`.
+    /// The kernel's cgroup link path rejects any non-zero flags with `EINVAL`
+    /// (`cgroup_bpf_link_attach`) and always installs the link with
+    /// `BPF_F_ALLOW_MULTI` internally, so `Single` (flags 0) is the only valid
+    /// mode for the link path used on Linux >= 5.7. The legacy
+    /// `BPF_PROG_ATTACH` path (pre-5.7) is below this project's minimum
+    /// supported kernel, so no multi-attach flag is needed there either.
     fn attach_one_cgroup_refs(
         ebpf: &mut Ebpf,
         hook: EgressHook,
@@ -2777,7 +2785,7 @@ impl Loaded {
         prog.load()?;
         let mut attached = Vec::with_capacity(cgroups.len());
         for cg in cgroups {
-            match prog.attach(cg.as_fd(), CgroupAttachMode::AllowMultiple) {
+            match prog.attach(cg.as_fd(), CgroupAttachMode::Single) {
                 Ok(link_id) => attached.push(link_id),
                 Err(e) => {
                     for id in attached {
@@ -2805,7 +2813,7 @@ impl Loaded {
             match prog.attach(
                 cg.as_fd(),
                 CgroupSkbAttachType::Egress,
-                CgroupAttachMode::AllowMultiple,
+                CgroupAttachMode::Single,
             ) {
                 Ok(link_id) => attached.push(link_id),
                 Err(e) => {
@@ -2832,7 +2840,7 @@ impl Loaded {
             match prog.attach(
                 cg.as_fd(),
                 CgroupSkbAttachType::Ingress,
-                CgroupAttachMode::AllowMultiple,
+                CgroupAttachMode::Single,
             ) {
                 Ok(link_id) => attached.push(link_id),
                 Err(e) => {

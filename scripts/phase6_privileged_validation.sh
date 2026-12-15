@@ -248,6 +248,21 @@ else
 fi
 
 # ── T1 baseline: no agent, nothing can deny ─────────────────────────────────
+# Python startup can outrun the fixed `sleep 1` above; a dial before the
+# namespace listener is bound returns ECONNREFUSED and would be misread as an
+# enforcement result. Wait for the listener to accept, not for the clock.
+LISTENER_READY=0
+for _ in $(seq 1 20); do
+    if [ "$(tcp_connect 10.99.0.1 4444)" = "CONNECT_OK" ]; then
+        LISTENER_READY=1
+        break
+    fi
+    sleep 0.5
+done
+if [ "$LISTENER_READY" -ne 1 ]; then
+    blocked "environment.listener4444" "IPv4 listener did not accept within 10s"
+    exit 2
+fi
 BASE="$(tcp_connect 10.99.0.1 4444)"
 case "$BASE" in
     CONNECT_OK) pass "traffic.baseline_no_agent" "$BASE" ;;
@@ -295,7 +310,13 @@ fi
 # harness bug that makes a correct agent look broken.
 write_config shadow true
 reload_agent
-if ! wait_for_log "$WORK/shadow.log" 'SIGHUP: egress arm=true' 30; then
+if wait_for_log "$WORK/shadow.log" 'egress enforcement: ARMED' 30; then
+    if grep -q 'hooks 4/4 attached' "$WORK/shadow.log"; then
+        pass "traffic.armed_attach" "kernel attach reported ARMED with hooks 4/4"
+    else
+        fail "traffic.armed_attach" "ARMED reported without hooks 4/4; see $WORK/shadow.log"
+    fi
+else
     blocked "traffic.armed_attach" "agent never reported ARMED readiness; see $WORK/shadow.log"
 fi
 ARMED="$(tcp_connect 10.99.0.1 4444)"
