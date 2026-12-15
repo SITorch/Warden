@@ -53,6 +53,7 @@ def main() -> None:
         "config/warden.toml",
         "scripts/install_wizard.sh",
         "systemd/warden.service",
+        "systemd/warden-tracefs.service",
         "systemd/warden-deadman@.service",
         "systemd/warden.sysusers",
         "systemd/warden-xdp.conf.example",

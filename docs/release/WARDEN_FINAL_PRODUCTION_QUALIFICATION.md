@@ -140,3 +140,41 @@ The earlier FINAL-02 `UNKNOWN` classification is superseded for
 WARDEN-OSR-FINAL-03 readiness purposes only. This mission did not restore,
 reconstruct, search indefinitely for, or substitute the archive. The deletion
 is not classified as accidental data loss.
+
+
+## RC.6 clean-host addendum — 2026-12-16
+
+This addendum is append-only and does not rewrite any value recorded above.
+It records one rc.6 evidence row closing a release blocker; the overall verdict
+is unchanged.
+
+Artifact `80828fb0…` and object `241dd44b…` are unchanged. The rc.6
+clean-host install/service/reload/deadman row moves from `FAIL` to `PASS` on the
+shipped units by adding `systemd/warden-tracefs.service`, a oneshot that
+remounts `/sys/kernel/tracing` with `gid=warden,mode=0750`. That makes the
+kernel's existing `0440` tracepoint `id` files group-readable and the root
+directory group-traversable, which is exactly what aya's `read_dir()` needs,
+without granting `CAP_DAC_READ_SEARCH` or any other DAC capability.
+`warden.service` gains `Wants=`/`After=warden-tracefs.service` (not
+`Requires=`, so a failed grant still lets the guardian start and fail loudly).
+
+Measured on a fresh Debian 13.8 VM (`6.12.121+deb13-amd64`, systemd 257, one
+vCPU) with the shipped wizard and units: start, log `arm=true`, guarded-write
+denial with unchanged SHA-256, `SIGHUP` disarm (3,061 ms) allowing the write,
+re-arm (2,070 ms) denying it, rejected invalid reload with the armed policy
+preserved, invalid restart `Result=exit-code` with four `warden-deadman` alerts,
+recovery, and after a real reboot (`6a72ea3f…`) both units up, the grant
+re-applied and the write still denied. `CapEff` was `000000c000281020` with no
+DAC capability; `/etc/shadow`, `/proc/1/mem` and `/root` stayed denied for
+`warden`. The remount behaviour was also measured on Debian 12
+(`6.1.0-58-amd64`) and Ubuntu 22.04 (`5.15.0-208-generic`). Details and raw
+evidence are in `PRQ_08` §10 and
+`/tmp/opencode/qual/rc6-evidence/cleanhost-tracefs-grant/`.
+
+Boundary: one clean VM, one kernel, one armed guarded inode. The pre-grant
+`FAIL` is preserved in `PRQ_08` §9 and remains part of the record. Default
+safety stays `PARTIAL` (egress and kill-responder reboot persistence not
+observed on this object), the 24 h soak is still `NOT_RUN`, E-09 live
+insert-refusal and live SENTINEL delivery remain open, and the claim to read
+guarded `0600` application files as `warden` is not satisfied by a tracefs-only
+grant. Production status remains **NOT QUALIFIED**.

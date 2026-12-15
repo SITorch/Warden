@@ -1177,6 +1177,57 @@ fn warden_v6_23_systemd_unit_runs_unprivileged_without_dac_override() {
 }
 
 #[test]
+fn warden_v6_35_tracefs_read_is_a_scoped_group_grant_not_a_dac_capability() {
+    // The tracefs read that aya needs before it can attach the first sensor is
+    // supplied by warden-tracefs.service as a group grant on one kernel
+    // filesystem. It must never be replaced by CAP_DAC_READ_SEARCH, which would
+    // bypass DAC on every path on the host for the process lifetime.
+    for unit in ["systemd/warden.service", "systemd/warden-tracefs.service"] {
+        let text = std::fs::read_to_string(unit).unwrap_or_else(|e| panic!("{unit}: {e}"));
+        assert!(
+            !text.lines().any(|l| {
+                !l.trim_start().starts_with('#') && l.contains("CAP_DAC_READ_SEARCH")
+            }),
+            "WARDEN-V6-35: {unit} must not grant CAP_DAC_READ_SEARCH"
+        );
+    }
+
+    let svc = std::fs::read_to_string("systemd/warden.service").expect("systemd/warden.service");
+    let mut lines = svc.lines().map(str::trim);
+    assert!(
+        lines.clone().any(|l| l == "Wants=warden-tracefs.service"),
+        "WARDEN-V6-35: the guardian must pull the tracefs grant in"
+    );
+    assert!(
+        lines.clone().any(|l| l == "After=warden-tracefs.service"),
+        "WARDEN-V6-35: the tracefs grant must be ordered before the daemon starts"
+    );
+    assert!(
+        !lines.any(|l| l == "Requires=warden-tracefs.service"),
+        "WARDEN-V6-35: a failed grant must not silently suppress the guardian unit; \
+         Warden has to start and fail loudly so OnFailure reaches an operator"
+    );
+
+    let grant =
+        std::fs::read_to_string("systemd/warden-tracefs.service").expect("warden-tracefs.service");
+    for needle in [
+        "Type=oneshot",
+        "RemainAfterExit=yes",
+        "ConditionPathIsDirectory=/sys/kernel/tracing",
+        "After=sys-kernel-tracing.mount",
+        "Before=warden.service",
+        "PartOf=sys-kernel-tracing.mount",
+        "gid=warden",
+        "mode=0750",
+    ] {
+        assert!(
+            grant.contains(needle),
+            "WARDEN-V6-35: warden-tracefs.service must contain {needle}"
+        );
+    }
+}
+
+#[test]
 fn warden_v6_24_health_decoy_and_absent_telemetry_override() {
     use warden::health::{identity_verdict, ExeInfo, Reading, Verdict};
 

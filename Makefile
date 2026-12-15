@@ -163,6 +163,7 @@ install:
 		install -m 0640 -o root -g warden config/warden.toml $(CONFDIR)/warden.toml; \
 	fi
 	install -m 0644 systemd/warden.service $(UNITDIR)/warden.service
+	install -m 0644 systemd/warden-tracefs.service $(UNITDIR)/warden-tracefs.service
 	install -m 0644 systemd/warden-deadman@.service $(UNITDIR)/warden-deadman@.service
 	@if [ -d /usr/lib/sysusers.d ] && [ -r systemd/warden.sysusers ]; then \
 		install -m 0644 systemd/warden.sysusers /usr/lib/sysusers.d/warden.conf; \
@@ -183,7 +184,7 @@ install:
 
 uninstall:
 	-systemctl disable --now warden 2>/dev/null || true
-	rm -f $(SBINDIR)/warden $(UNITDIR)/warden.service $(UNITDIR)/warden-deadman@.service
+	rm -f $(SBINDIR)/warden $(UNITDIR)/warden.service $(UNITDIR)/warden-tracefs.service $(UNITDIR)/warden-deadman@.service
 	@# W-R8: remove the installed docs too, so an upgrade+uninstall of a newer
 	@# build cannot leave a guide describing a binary that is no longer here.
 	rm -f $(DOCDIR)/README.md \

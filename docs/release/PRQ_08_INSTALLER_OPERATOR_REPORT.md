@@ -59,12 +59,16 @@ example is `config/warden.example.toml`.
 
 | Unit | Role | Notable property |
 |---|---|---|
-| `systemd/warden.service` | Main agent | Drops privileges, seccomp filter, `AmbientCapabilities`, resource limits; `Documentation=` points at shipped docs |
+| `systemd/warden.service` | Main agent | Drops privileges, seccomp filter, `AmbientCapabilities`, resource limits; `Documentation=` points at shipped docs; `Wants=`/`After=` the tracefs grant unit |
+| `systemd/warden-tracefs.service` | Scoped tracefs read grant | One-shot remount of `/sys/kernel/tracing` with `gid=warden,mode=0750`; runs after `systemd-sysusers.service`, re-applied via `PartOf=sys-kernel-tracing.mount`; no DAC capability is granted |
 | `systemd/warden-deadman@.service` | Optional watchdog | Operators must understand its restart contract before use; not enabled by the installer |
 
-`make install` installs both units with mode `0644` but does **not** run
+`make install` installs all three units with mode `0644` but does **not** run
 `systemctl enable`/`start`. Enabling is an explicit operator action
-(`--enable-service` on the wizard, or manual `systemctl`).
+(`--enable-service` on the wizard, or manual `systemctl`). The grant unit is
+static (no `[Install]` section): it is pulled in by `warden.service`, so
+enabling the guardian is sufficient and the operator never has to enable the
+grant separately.
 
 ## 5. Evidence
 
@@ -80,11 +84,12 @@ example is `config/warden.example.toml`.
 
 | Limitation | Status |
 |---|---|
-| No installation to a clean/staging system was performed | `PARTIAL` on the rc.6 object: a clean Debian 13.8 VM was installed, but the shipped `warden.service` failed to start (see §9) |
-| Service enable/start, SIGHUP reload, and deadman restart behaviour were not exercised live | `FAIL` on the rc.6 object for the shipped unit: `tracefs not found` under `User=warden`; a diagnostic drop-in adding `CAP_DAC_READ_SEARCH` makes the same lifecycle pass, which isolates the blocker to the unit's capability set (see §9) |
+| Installation to a clean/staging system | `PASS` on the rc.6 object for a clean Debian 13.8 VM (`6.12.121+deb13-amd64`, systemd 257) that had never seen Warden before the shipped wizard ran (§10); earlier clean-VM smoke tests on Debian 12, Ubuntu 22.04 and Rocky Linux 9.9 were package-only (§8) |
+| Service enable/start, SIGHUP reload, and deadman restart behaviour were not exercised live | `PASS` on the rc.6 object with the shipped units, including the `warden-tracefs.service` group grant: start, armed denial, `SIGHUP` disarm and re-arm, rejected invalid reload with the old armed policy preserved, invalid restart `exit-code` plus four deadman alerts, recovery, and a real VM reboot (§10). The earlier `FAIL` on the pre-grant unit is preserved in §9 and is not a pass |
 | Uninstall was exercised only in the script's own tests, not on a host | `PARTIAL` |
 | Privileged runtime qualification via the shipped runner | `SKIP` (exit 77) on this host |
 | `--self-test` cannot see attach state, ring counters, or in-memory policy | `PASS` (it says so explicitly) |
+| Reading a guarded `0600` application file as `warden` | `NOT_SATISFIED` — the tracefs grant is scoped to tracefs and does not supply the broader DAC read; the claim stays open in `WARDEN_FINAL_KNOWN_LIMITATIONS.md` |
 
 ## 7. Decision
 
@@ -145,3 +150,74 @@ release blocker: either the unit must gain a scoped tracefs/DAC grant and the
 row must be rerun, or the attach path must stop requiring tracefs `read_dir()`
 (a code change that would produce a new artifact and require requalification).
 The clean-host row is **FAIL** for rc.6, and rc.6 remains **NOT QUALIFIED**.
+
+## 10. Addendum — 2026-12-16: rc.6 clean-host row `PASS` via a scoped tracefs group grant
+
+The §9 failure is closed without changing the artifact or the eBPF object.
+Artifact `80828fb0…` (8,731,536 B) and object `241dd44b…` (1,744,440 B) are the
+same bytes that §9 ran against; only the unit set and the installer changed.
+
+**Mechanism.** A new oneshot unit, `systemd/warden-tracefs.service`, remounts
+`/sys/kernel/tracing` with `gid=warden,mode=0750`. The mount option makes the
+service group the owner of every tracefs inode — including tracepoints that
+appear after boot — so the kernel's existing `0440 root:root` `id` files become
+`0440 root:warden` and the existing `0755` subdirectories become group-
+traversable without becoming world-readable. `mode=0750` relaxes only the root
+directory, which is what `read_dir()` needs. `warden.service` gained
+`Wants=`/`After=warden-tracefs.service`, deliberately not `Requires=`: a failed
+grant must still let the guardian start and fail loudly so `OnFailure=` reaches
+an operator.
+
+Why this is not `CAP_DAC_READ_SEARCH`, and why not a
+`sys-kernel-tracing.mount` drop-in, is recorded in the unit's own comments:
+`sys-kernel-tracing.mount` runs `Before=sysinit.target` with no ordering against
+`systemd-sysusers.service`, and the kernel rejects `gid=<name>` for a group that
+does not exist yet (`EINVAL`, reproduced in the lab VM). A mount-unit drop-in
+could therefore fail the mount itself and take tracefs down host-wide.
+
+**Portability of the mechanism.** Measured directly against the mounted
+filesystem, not inferred: Debian 13.8 (`6.12.121+deb13-amd64`), Debian 12
+(`6.1.0-58-amd64`) and Ubuntu 22.04 (`5.15.0-208-generic`) all mount tracefs
+`0700 root:root` with `0440 root:root` leaf `id` files, and all three accept
+`remount,gid=warden,mode=0750` and then let `warden` read a tracepoint id while
+still denying `/etc/shadow`.
+
+**Row result — `PASS`.** Fresh Debian 13.8 VM (`w-clean2`, `6.12.121+deb13-amd64`,
+systemd 257, one vCPU), artifact `80828fb0…`, installed by the shipped
+`scripts/install_wizard.sh --yes` from a minimal shipped tree, then enabled and
+started as the shipped units:
+
+| Check | Observed |
+|---|---|
+| Installer | exit 0; installed `warden.service` (`149a8048…`), `warden-tracefs.service` (`a13c0e66…`), `warden-deadman@.service` (`54ad8297…`), binary and docs; service **not** enabled by the wizard |
+| Unit syntax | `systemd-analyze verify` clean for both `warden.service` and `warden-tracefs.service` |
+| `--check` | exit 0 as root **and** as `warden` on the installed `root:warden 0640` policy |
+| Start | `ARM_OBSERVED`, `EVENT_LOOP_OBSERVED`, `GUARD_RESOLVED`; `warden.service` and `warden-tracefs.service` both `active`; guardian `enabled`, grant `static` |
+| Grant applied | `/sys/kernel/tracing` = `750 root:warden`; `events` = `755 root:warden`; `events/syscalls/sys_enter_execve/id` = `440 root:warden`; mount options include `gid=989,mode=750`; grant unit `Result=success`, `ExecMainStatus=0` |
+| Capability boundary | `CapEff/CapBnd/CapAmb = 000000c000281020`; bounding set `cap_kill cap_net_admin cap_sys_ptrace cap_sys_admin cap_perfmon cap_bpf` — **no** `CAP_DAC_READ_SEARCH`, no `CAP_DAC_OVERRIDE` |
+| Read boundary as `warden` | tracefs root listing and tracepoint `id` read succeed; `/etc/shadow`, `/proc/1/mem` and `/root` remain `Permission denied` |
+| Armed denial | root write to the guarded inode denied (`Operation not permitted`); SHA-256 unchanged before/after |
+| `SIGHUP` disarm | applied in 3,061 ms (1-vCPU loop, `POLL_SLICE_MS = 500`); write then **allowed** |
+| `SIGHUP` re-arm | applied in 2,070 ms; write then **denied** |
+| Invalid reload | rejected (`config reload failed (parse), keeping old`); service stayed `active`; write still **denied** |
+| Invalid restart | `Result=exit-code`; four `warden-deadman` alerts this boot (`Triggering OnFailure=` on each attempt) |
+| Recovery | valid policy restored, `reset-failed`, start → `REARMED`; write **denied**, SHA unchanged |
+| Real reboot | new boot id `6a72ea3f-80c9-4c4a-bb86-cafd05ba4e85`; both units enabled/active, grant re-applied (`750 root:warden`, `440 root:warden`), `arm=true`, guarded write denied with unchanged SHA; zero deadman alerts on that boot |
+
+Evidence: `/tmp/opencode/qual/rc6-evidence/cleanhost-tracefs-grant/run.txt` (row)
+and `.../postboot.txt` (post-reboot half), driven by
+`/tmp/opencode/qual/cleanhost-grant-run.sh` and
+`/tmp/opencode/qual/cleanhost-grant-postboot.sh`. The driver waits on journal
+cursors rather than sleeping, because a reload reads the config file when it is
+processed and a fixed sleep can attribute the previous reload's log line to the
+new one.
+
+**Scope of this PASS.** It is one clean VM, one kernel, one vCPU and one armed
+guarded inode. It says the shipped units install, start, arm, deny, reload,
+disarm, re-arm, fail loudly, recover and auto-start after reboot on a stock
+Debian 13 kernel with the shipped capability set. It does not say the default
+safety row is complete, that the 24 h soak passed, that SENTINEL is integrated,
+or that a real environment has been measured. It also does not satisfy the
+separate open claim to read guarded `0600` application files as `warden`; the
+grant is scoped to tracefs and intentionally leaves that claim open. rc.6
+remains **NOT QUALIFIED** overall.

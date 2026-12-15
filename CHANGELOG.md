@@ -15,8 +15,8 @@ Unpublished, untagged, and not qualified. This candidate fixes a real armed
 egress enforcement failure that rc.5 shipped with: the agent could not attach
 its cgroup hooks on any tested kernel, so the rc.5 "armed" egress row was a
 failure, not a qualification. The embedded eBPF object is unchanged
-(`241dd44b…`, 1,744,440 bytes); only the userspace attach mode and the
-qualification harness changed.
+(`241dd44b…`, 1,744,440 bytes); only the userspace attach mode, one systemd
+unit, the installer wiring and the qualification harness changed.
 
 ### Fixed
 
@@ -36,6 +36,18 @@ qualification harness changed.
   it now detects `egress enforcement: ARMED` and requires `hooks 4/4
   attached`. Both were harness defects, and both are recorded as such rather
   than as enforcement results.
+- **Startup on a stock kernel (`systemd/warden-tracefs.service`).** The shipped
+  unit could not start on a clean Debian 13.8 VM: aya 0.13 discovers tracefs
+  with `read_dir()` and reads `events/<cat>/<name>/id`, and a stock kernel mounts
+  tracefs `0700 root:root`, so `User=warden` was denied before the first sensor
+  existed. The fix is a scoped group grant, not a DAC capability: a new oneshot
+  remounts `/sys/kernel/tracing` with `gid=warden,mode=0750`, which makes the
+  existing `0440` `id` files group-readable and the root directory
+  group-traversable. `warden.service` gained `Wants=`/`After=` on it (not
+  `Requires=`, so a failed grant still lets the guardian start and fail loudly).
+  No `CAP_DAC_READ_SEARCH` is added; `/etc/shadow`, `/proc/1/mem` and `/root`
+  stay denied for `warden`, and the earlier `FAIL` evidence is preserved
+  (`PRQ_08` §9).
 
 ### Added
 
@@ -87,13 +99,22 @@ qualification harness changed.
   It uses one throwaway cgroup v2 leaf, one throwaway root-owned work directory,
   throwaway binaries, a `127.0.0.1`-only listener and one throwaway daemon, and
   verifies that nothing survives teardown.
+- **Scoped tracefs grant unit and its wiring.**
+  `systemd/warden-tracefs.service` (remount `gid=warden,mode=0750`, ordered
+  after `sys-kernel-tracing.mount` and `systemd-sysusers.service`, re-applied via
+  `PartOf=sys-kernel-tracing.mount`), installed and uninstalled by the `Makefile`
+  and `scripts/install_wizard.sh`, listed in the evidence manifest, and guarded
+  by `warden_v6_35_tracefs_read_is_a_scoped_group_grant_not_a_dac_capability`,
+  which fails if either unit grants `CAP_DAC_READ_SEARCH`, if the dependency is
+  `Requires=`, or if the grant directives disappear.
 
 ### Known issues
 
-- **The shipped service unit does not start on a stock kernel.** On a clean
-  Debian 13.8 VM (`6.12.121+deb13-amd64`, systemd 257) the artifact installed
-  and `warden --check` passed, but every `ExecStart` of `warden.service` exited
-  1 with `tracefs not found`; the start limiter tripped after eight attempts.
+- **Resolved in rc.6, recorded for the record: the shipped unit originally did
+  not start on a stock kernel.** On a clean Debian 13.8 VM
+  (`6.12.121+deb13-amd64`, systemd 257) the artifact installed and
+  `warden --check` passed, but every `ExecStart` of `warden.service` exited 1
+  with `tracefs not found`; the start limiter tripped after eight attempts.
   `/sys/kernel/tracing` and `/sys/kernel/debug` are `0700 root:root`, aya 0.13
   needs `read_dir()` on one of them, and `User=warden` deliberately lacks
   `CAP_DAC_READ_SEARCH`. The `OnFailure=` deadman unit alerted on every failed
@@ -101,8 +122,9 @@ qualification harness changed.
   lifecycle start armed, deny a root write to a guarded inode, apply `SIGHUP`
   disarm/re-arm, keep the old armed policy across an invalid reload, alert on an
   invalid restart, and auto-start armed after a real VM reboot; that drop-in
-  changes the documented security posture and is not a qualification. The
-  clean-host row is `FAIL` and remains a release blocker (`PRQ_08` §9).
+  changes the documented security posture and is not a qualification. That
+  `FAIL` remains preserved (`PRQ_08` §9). The row is now `PASS` on the shipped
+  units with `warden-tracefs.service` (`PRQ_08` §10).
 
 ### Evidence
 
@@ -147,11 +169,24 @@ qualification harness changed.
   eviction before the insert loop, so no natural full-map insert is reachable
   on this object. The three regressions remain the only proof of the
   `map_full` counter. Probe logs are recorded with the other raw evidence.
-- Clean-host install/service row on a fresh Debian 13.8 VM: `FAIL` with the
-  shipped unit (`tracefs not found`; see Known issues). The deadman alert half
-  passed: the `warden-deadman` unit alerted on every failed start attempt
-  (18 alerts recorded across the diagnostic boots). The diagnostic drop-in run is recorded separately and is not
-  counted as a qualification.
+- Clean-host install/service/reload/deadman on a second fresh Debian 13.8 VM
+  (`6.12.121+deb13-amd64`, systemd 257, one vCPU), same artifact
+  `80828fb0…`, shipped wizard and units including `warden-tracefs.service`:
+  `PASS`. Start reached `ARM_OBSERVED`, `EVENT_LOOP_OBSERVED`, `GUARD_RESOLVED`;
+  the grant produced `750 root:warden` root and `440 root:warden` tracepoint
+  ids; `CapEff` was `000000c000281020` with no DAC capability and `/etc/shadow`,
+  `/proc/1/mem` and `/root` stayed denied for `warden`; the armed root write to
+  the guarded inode was denied with an unchanged SHA-256; `SIGHUP` disarm
+  applied in 3,061 ms (write allowed) and re-arm in 2,070 ms (write denied); an
+  invalid reload was rejected while the armed policy and `active` state were
+  preserved; an invalid restart ended `Result=exit-code` with four deadman
+  alerts; recovery re-armed; and after a real reboot (`boot_id 6a72ea3f…`) both
+  units were up, the grant was re-applied, `arm=true` held and the write was
+  denied. The remount was also measured on Debian 12 `6.1.0-58-amd64` and
+  Ubuntu 22.04 `5.15.0-208-generic`. Boundary: one VM, one kernel, one armed
+  guarded inode; egress/kill reboot persistence is not covered. The pre-grant
+  `FAIL` (`tracefs not found`, 8 attempts, 18 deadman alerts across the
+  diagnostic boots) is preserved and is not counted as PASS.
 - Three live cross-process tests against the real WardenCloud binary passed on
   the Debian 13 guest (`tests/live_cloud_e2e.rs`, `tests/phase2_posture_e2e.rs`,
   `tests/live_cloud_freeze_thaw.rs`); the last drove a signed
@@ -166,14 +201,16 @@ qualification harness changed.
   local `auto_lift_secs` deadline the agent restores kernel state and traffic
   but WardenCloud still reports the node `contained=true` until an operator
   sends `lift_containment`.
-- Not claimed as a shipped-unit pass: post-arm reboot persistence was observed
-  once in the clean-host diagnostic (real reboot, `arm=true`, guarded write
-  still denied) but only with the diagnostic capability drop-in; egress SIGHUP
-  shadow/armed/disarm, guarded-file SIGHUP arm/disarm and kill-responder SIGHUP
-  disarm/re-arm are exercised. Also not run: clean-host install/service/reload/deadman,
-  E-09 live insert-refusal telemetry, the eight-hook matrix and containment on
-  the bare host, and the 24 h soak (its criteria are pre-registered in
-  `docs/release/RC6_SOAK_PLAN.md`; no rc.6 soak has run).
+- Post-arm reboot persistence is now observed under the shipped units for one
+  armed guarded inode (real reboot, `arm=true`, guarded write still denied); it
+  is not yet observed for egress or kill-responder arming, so default safety
+  stays `PARTIAL`. Egress SIGHUP shadow/armed/disarm, guarded-file SIGHUP
+  arm/disarm and kill-responder SIGHUP disarm/re-arm are exercised. Also not
+  run: E-09 live insert-refusal telemetry, the eight-hook matrix and containment
+  on the bare host, and the 24 h soak (its criteria are pre-registered in
+  `docs/release/RC6_SOAK_PLAN.md`; no rc.6 soak has run). The separate claim to
+  read guarded `0600` application files as `warden` is not satisfied by the
+  tracefs-only grant and remains open.
 
 ## [0.1.0-rc.5] — 2026-12-14
 

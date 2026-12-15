@@ -106,12 +106,13 @@ if ((UNINSTALL)); then
   TARGET_BIN_EARLY="$SBINDIR_EARLY/warden"
   TARGET_UNIT_EARLY="$UNIT_DIR/warden.service"
   TARGET_DEADMAN_EARLY="$UNIT_DIR/warden-deadman@.service"
+  TARGET_GRANT_EARLY="$UNIT_DIR/warden-tracefs.service"
   TARGET_DOC_EARLY="$DOC_DIR/README.md"
   if ((UID_NOW_EARLY != 0)) && ((YES == 0)) && ((TEST_MODE == 0)); then
     log "preview only: uninstall requires root or --yes; nothing removed"
     exit 0
   fi
-  for target_early in "$TARGET_BIN_EARLY" "$TARGET_UNIT_EARLY" "$TARGET_DEADMAN_EARLY" "$TARGET_DOC_EARLY"; do
+  for target_early in "$TARGET_BIN_EARLY" "$TARGET_UNIT_EARLY" "$TARGET_DEADMAN_EARLY" "$TARGET_GRANT_EARLY" "$TARGET_DOC_EARLY"; do
     [[ -L "$target_early" ]] && fail "refusing to remove symlink target file: $target_early"
     if ((TEST_MODE)); then
       resolved="$(realpath -m -- "$target_early")"
@@ -119,10 +120,10 @@ if ((UNINSTALL)); then
     fi
   done
   if ((YES == 0)); then
-    read -r -p "Type UNINSTALL to remove only $TARGET_BIN_EARLY, $TARGET_UNIT_EARLY, $TARGET_DEADMAN_EARLY and $TARGET_DOC_EARLY: " ANSWER
+    read -r -p "Type UNINSTALL to remove only $TARGET_BIN_EARLY, $TARGET_UNIT_EARLY, $TARGET_DEADMAN_EARLY, $TARGET_GRANT_EARLY and $TARGET_DOC_EARLY: " ANSWER
     [[ "$ANSWER" == "UNINSTALL" ]] || fail "authorization not given; nothing removed"
   fi
-  rm -f "$TARGET_BIN_EARLY" "$TARGET_UNIT_EARLY" "$TARGET_DEADMAN_EARLY" "$TARGET_DOC_EARLY"
+  rm -f "$TARGET_BIN_EARLY" "$TARGET_UNIT_EARLY" "$TARGET_DEADMAN_EARLY" "$TARGET_GRANT_EARLY" "$TARGET_DOC_EARLY"
   rmdir "$DOC_DIR" 2>/dev/null || true
   log "uninstall: removed WARDEN binary, units and docs; policy under $CONFIG_DIR was kept"
   log "uninstall: run 'systemctl daemon-reload' if the removed units were registered"
@@ -209,9 +210,10 @@ log "preview: binary $BINARY -> $TARGET_BIN (0755)"
 log "preview: config $GENERATED -> $TARGET_CONF (0600; existing config is preserved)"
 log "preview: sample -> $TARGET_SAMPLE (0600)"
 log "preview: unit $UNIT_SOURCE -> $TARGET_UNIT (0644)"
+log "preview: unit $REPO_DIR/systemd/warden-tracefs.service -> $UNIT_DIR/warden-tracefs.service (0644)"
 log "preview: docs -> $TARGET_DOC (0644)"
 log "preview: service enable/start = $([[ $ENABLE_SERVICE -eq 1 ]] && echo requested || echo no)"
-log "preview: uninstall removes only $TARGET_BIN, $TARGET_UNIT and installed docs; keeps $TARGET_CONF"
+log "preview: uninstall removes only $TARGET_BIN, the installed units and installed docs; keeps $TARGET_CONF"
 
 if ((YES == 0)); then
   read -r -p "Type INSTALL to apply this preview: " ANSWER
@@ -219,9 +221,10 @@ if ((YES == 0)); then
 fi
 
 TARGET_DEADMAN="$UNIT_DIR/warden-deadman@.service"
+TARGET_GRANT="$UNIT_DIR/warden-tracefs.service"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 TARGET_BACKUP="$TARGET_CONF.before-wizard.$STAMP"
-for target_file in "$SBINDIR" "$TARGET_BIN" "$TARGET_CONF" "$TARGET_SAMPLE" "$TARGET_UNIT" "$TARGET_DEADMAN" "$TARGET_DOC" "$TARGET_BACKUP"; do
+for target_file in "$SBINDIR" "$TARGET_BIN" "$TARGET_CONF" "$TARGET_SAMPLE" "$TARGET_UNIT" "$TARGET_DEADMAN" "$TARGET_GRANT" "$TARGET_DOC" "$TARGET_BACKUP"; do
   [[ -L "$target_file" ]] && fail "refusing to overwrite symlink target: $target_file"
   if ((TEST_MODE)); then
     resolved="$(realpath -m -- "$target_file")"
@@ -251,6 +254,9 @@ mkdir -p "$SBINDIR" "$UNIT_DIR" "$DOC_DIR"
 install -d -m 0750 "${CONF_OWNER_ARGS[@]}" "$CONFIG_DIR"
 install -m 0755 "$BINARY" "$TARGET_BIN"
 install -m 0644 "$UNIT_SOURCE" "$TARGET_UNIT"
+if [[ -r "$REPO_DIR/systemd/warden-tracefs.service" ]]; then
+  install -m 0644 "$REPO_DIR/systemd/warden-tracefs.service" "$TARGET_GRANT"
+fi
 if [[ -r "$REPO_DIR/systemd/warden-deadman@.service" ]]; then
   install -m 0644 "$REPO_DIR/systemd/warden-deadman@.service" "$TARGET_DEADMAN"
 fi
