@@ -6,10 +6,13 @@
 > unpublished source tree and an unpublished portable qualification binary:
 > there is no tag, no published package, and no published binary asset. The
 > candidate fixes a real armed-egress failure in rc.5 and has five executed
-> guest rows on its artifact (**285 checks: 285 PASS, 0 FAIL, 0 BLOCKED**), but
-> the bare-host row, the per-hook eight-hook armed matrix, real host
-> containment and the 24 h soak are `NOT_RUN`. It is explicitly unqualified.
-> The last published pre-release is `v0.1.0-rc.2`.
+> guest rows on its artifact (**285 checks: 285 PASS, 0 FAIL, 0 BLOCKED**) plus
+> a bare-host Ubuntu 26.04.1 row (**57 PASS / 0 FAIL / 0 BLOCKED** in
+> clean-config isolation; the raw host-config attempt was 57 PASS / 1 FAIL,
+> `selftest.exit` on the host's pre-existing invalid `/etc/warden/warden.toml`,
+> and is preserved, not counted as PASS). The per-hook eight-hook armed matrix,
+> real host containment and the 24 h soak are `NOT_RUN`. It is explicitly
+> unqualified. The last published pre-release is `v0.1.0-rc.2`.
 
 These notes describe the `v0.1.0-rc.6` source candidate: an **experimental,
 observe-first** Linux host sensor with optional, off-by-default enforcement. It
@@ -31,7 +34,7 @@ agent, and the rc.4 ring fix.
 | Five-kernel harness | **285 PASS / 0 FAIL / 0 BLOCKED** (57 checks per guest on 5.14, 5.15, 6.1, 6.8, 6.12); armed egress 14/14 on each kernel |
 | Armed egress attach | `PASS` — live `ARMED` with `hooks 4/4` on all five kernels; rc.5 could not attach at all |
 | Live cloud E2E | `PASS` — `live_cloud_e2e` and `phase2_posture_e2e` on the Debian 13 guest |
-| Bare-host row | `NOT_RUN` on this candidate |
+| Bare-host row | `PASS` — 57 PASS / 0 FAIL / 0 BLOCKED on Ubuntu 26.04.1 `7.0.0-15-generic` with host config isolated; raw host-config run 57 PASS / 1 FAIL (`selftest.exit` on pre-existing invalid `/etc/warden/warden.toml`) preserved, not counted as PASS |
 | Eight-hook armed matrix | `NOT_RUN` on this candidate |
 | 24 h soak | `NOT_RUN` on this candidate; rc.2 `soak.cpu` FAIL and rc.3 `soak.ring_drops` FAIL are retained for their own objects only |
 | Tag / GitHub Release | None for `v0.1.0-rc.6`; `v0.1.0-rc.2` remains the last published pre-release |
@@ -180,6 +183,12 @@ verify them with `sha256sum -c SHA256SUMS` before use.
   on 5.14, 5.15, 6.1, 6.8 and 6.12). The rc.3 five-row history belongs to object
   `59e6447e…` and does not transfer; the rc.5 rows not only belong to a
   different artifact, their armed egress row was a failure.
+- Bare-host compatibility row: **57 PASS / 0 FAIL / 0 BLOCKED** on Ubuntu
+  26.04.1 (`7.0.0-15-generic`) with the host's pre-existing invalid
+  `/etc/warden/warden.toml` isolated in a private mount namespace; the raw
+  host-config run was 57 PASS / 1 FAIL (`selftest.exit`) and is preserved, not
+  counted as PASS. This is compatibility evidence for one host kernel, not
+  production qualification.
 - 24 h soak: `NOT_RUN` on this candidate's object. The rc.3 6 h short soak
   passed 15 of 16 criteria but **failed `soak.ring_drops`** (329 startup events
   lost with the 256 KiB ring); the rc.2 24 h soak **FAILED** the pre-registered

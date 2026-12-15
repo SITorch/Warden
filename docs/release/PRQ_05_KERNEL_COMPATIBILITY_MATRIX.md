@@ -1,6 +1,6 @@
 # WARDEN-PRQ-01 — Phase 5 Kernel / Distribution Compatibility Matrix
 
-status=`NOT_QUALIFIED — RC.6 five guest rows executed (285 PASS / 0 FAIL / 0 BLOCKED), armed egress 14/14 on five kernels; bare-host row, eight-hook matrix and 24 h soak NOT_RUN`
+status=`NOT_QUALIFIED — RC.6 five guest rows (285 PASS / 0 FAIL / 0 BLOCKED) and bare-host row (57 PASS / 0 FAIL / 0 BLOCKED with host config isolated) executed, armed egress 14/14 on five kernels; eight-hook matrix and 24 h soak NOT_RUN`
 
 artifact 80828fb077787ab90f0c238cdd838e3d94fe15059b95e7aa20724dcc7fb8bf4b
 version warden 0.1.0-rc.6
@@ -13,20 +13,24 @@ is userspace and harness only: rc.5 could not attach its cgroup egress hooks on
 any tested kernel, so its armed egress row was a **failure**, not a
 qualification. The five guest rows in §1.2 ran against the rc.6 artifact and
 include a live armed egress matrix that passes on every one of the five
-kernels. The bare-host row, the per-hook eight-hook armed matrix, real host
-containment and the 24 h soak remain `NOT_RUN`, so the candidate is explicitly
-**not qualified**.
+kernels. The bare-host row on Ubuntu 26.04.1 (`7.0.0-15-generic`) also ran on
+the rc.6 artifact: its clean-config execution passed 57 checks / 0 FAIL /
+0 BLOCKED (the initial run against the host's pre-existing invalid
+`/etc/warden/warden.toml` was 57 PASS / 1 FAIL, `selftest.exit`, and is
+preserved, not counted as PASS). The per-hook eight-hook armed matrix, real
+host containment and the 24 h soak remain `NOT_RUN`, so the candidate is
+explicitly **not qualified**.
 
 Qualification used one portable binary artifact, SHA-256
 `80828fb077787ab90f0c238cdd838e3d94fe15059b95e7aa20724dcc7fb8bf4b`, built
 from source revision `97e8c6c` in an Ubuntu 22.04.5 container (rustc 1.95.0,
 max `GLIBC_2.34`). The artifact is not published and is not part of a package;
-it exists only to make the five rows comparable against one binary. §2 and §3
+it exists only to make the executed rows comparable against one binary. §2 and §3
 preserve the rc.2 and rc.1 matrices as historical evidence for *their* objects
 only; this section's historical subsections keep the rc.5, rc.4 and rc.3
 records as history for their previous objects.
 
-## 1. Release Candidate 6 candidate (five guest rows executed, not fully qualified)
+## 1. Release Candidate 6 candidate (five guest rows and bare-host row executed, not fully qualified)
 
 ### 1.1 Method and harness
 
@@ -79,6 +83,33 @@ Because rc.5 never attached a cgroup link, none of its armed-egress claims were
 ever exercised. rc.6 is the first build in this line on which the armed egress
 path has run at all.
 
+#### 1.2.1 Bare-host row on artifact `80828fb0…` (object `241dd44b…`)
+
+The bare-host row ran on the Ubuntu 26.04.1 host kernel `7.0.0-15-generic`
+with the same artifact and test binaries, through the same four harnesses:
+`guest_row.sh` (18 checks), `phase6_privileged_validation.sh` (14),
+`inode_guard_live.sh` (16) and `kill_responder_live.sh` (9).
+
+The initial execution used the live host configuration and produced **57 PASS
+/ 1 FAIL / 0 BLOCKED**. The single failure was `selftest.exit`: the host has a
+pre-existing `/etc/warden/warden.toml` (dated 2026-10-10, mode `0640`) that
+`--config-validate` rejects (`enforce.guarded_files[0]` names
+`authorized_uid = 0` with `allow_root = false`, with legacy schema warnings).
+The artifact correctly refused the invalid policy; the other 57 checks passed.
+That raw run, including its `selftest.exit` failure, is preserved and is **not**
+counted as PASS.
+
+A clean-config execution of `guest_row.sh` then ran in a private mount
+namespace (`unshare -m --propagation private`) with `/etc/warden` masked by a
+tmpfs, matching the five guests where no installed configuration exists; the
+host configuration was verified unchanged after the run. It passed 18/18
+checks (`row_rc=0`, `RESULT row DONE failures=0`). Combined with the 14/14
+egress, 16/16 inode-guard and 9/9 kill-responder logs from the same host run,
+the isolated bare-host row is **57 PASS / 0 FAIL / 0 BLOCKED**. This is
+compatibility evidence for one Ubuntu 26.04.1 host kernel, not production
+qualification. The separate `/etc/warden/warden.toml` validation failure is
+also recorded in `PRQ_08_INSTALLER_OPERATOR_REPORT.md`.
+
 ### 1.3 Live control-plane and posture tests (Debian 13 guest)
 
 Two ignored cross-process tests were built from the same revision, copied to
@@ -103,7 +134,7 @@ guests by `tests/freeze_thaw_privileged.rs`. Actual host containment remains
 |---|---|---|
 | Five guest-kernel rows on this object | `PASS` (285 PASS / 0 FAIL / 0 BLOCKED) | See §1.2; compatibility evidence, not production qualification |
 | Armed egress enforcement on this object | `PASS` on five guest kernels (14/14 each) | Only the five-guest, single-profile matrix; see the eight-hook row below |
-| Bare-host row | `NOT_RUN` | Deferred by the operator: the host has `unprivileged_bpf_disabled=2` and no non-interactive root path; not recorded as `BLOCKED` |
+| Bare-host row | `PASS` on Ubuntu 26.04.1, `7.0.0-15-generic` (57 PASS / 0 FAIL / 0 BLOCKED with host config isolated) | See §1.2.1: the raw host-config attempt was 57 PASS / 1 FAIL (`selftest.exit` on the host's pre-existing invalid `/etc/warden/warden.toml`) and is preserved, not counted as PASS; compatibility evidence for one host kernel, not production qualification |
 | Eight-hook armed-enforcement matrix on this object | `NOT_RUN` | The rc.6 rows arm egress (`cgroup/sock_addr` + `cgroup_skb/egress` + `cgroup_skb/ingress`, 4/4 hooks), the inode guard and the kill responder; the full per-hook allowed/event/disarm matrix is still open |
 | Host containment (`contain_host` / `lift_containment`) on a disposable VM | `NOT_RUN` | Live test used simulated maps; lifeline, session sever, auto-lift, restart recovery and lockout scenarios are open |
 | Deep remote actions (`kill_process`, `freeze_cgroup`, `thaw_cgroup`, `quarantine_file`, `fetch_forensics`) | `PARTIAL` | `kill_process`, `quarantine_file` and `fetch_forensics` **PASS** live on Debian 13; the freezer path passes live at kernel level on five guests, but the cloud `freeze_cgroup`/`thaw_cgroup` command was not run as a round-trip |
@@ -112,8 +143,9 @@ guests by `tests/freeze_thaw_privileged.rs`. Actual host containment remains
 | Live SENTINEL / WARDEN Cloud delivery | `NOT_RUN` | No authorized endpoint, tenant, credential, or permission |
 
 A `SKIP`, `BLOCKED`, or `NOT_RUN` is never reported as a `PASS`. The five guest
-rows do not qualify the object for production, and the missing bare-host row,
-eight-hook matrix and 24 h soak keep the candidate `NOT_QUALIFIED`.
+rows and the bare-host row do not qualify the object for production; the
+missing eight-hook matrix, real host containment and 24 h soak keep the
+candidate `NOT_QUALIFIED`.
 
 ### Release Candidate 5 candidate (previous artifact, historical)
 

@@ -23,7 +23,7 @@ under a version that already names different bytes.
 | `0.1.0-beta.2` | 2026-12-07 | `1e19c81b717cff505abdf4766f2096f3153482879603dcc3002ececd5f14e144` | `253dc6f1e2e0bc7e96454a0ca299352737d3566e2a6117a68a666aff2b06f8a5` | five kernels | qualification-only; NOT FOR PUBLICATION under beta.2 |
 | `0.1.0-rc.1` | 2026-12-09 | `d2dde3fd418b4f4fe220f2904215034b8151ce496f9056575c4893caa1c83865` | `253dc6f1e2e0bc7e96454a0ca299352737d3566e2a6117a68a666aff2b06f8a5` | five kernels (78 PASS / 0 FAIL / 2 SKIP) | release-candidate build; published as pre-release under `v0.1.0-rc.1` |
 | `0.1.0-rc.2` | 2026-12-12 | `f170751f6c6b1f6312c6b17b9a6128228b2daefd977963b7641d93cc0e85f79e` | `1343ce72e4daee3cb9f9591ef324a23a44fa938309ec5bb47e1939a7fc57623e` | 7 of 7 rows run (115 PASS / 0 FAIL / 4 SKIP); Rocky 10.3 added post-publication on a rented AVX2 host | portable build (`v9.1` security hardening), 8,304,912 B on Ubuntu 22.04.5, max `GLIBC_2.34`; published as pre-release under `v0.1.0-rc.2`; production NOT QUALIFIED |
-| `0.1.0-rc.6` | 2026-12-15 | `80828fb077787ab90f0c238cdd838e3d94fe15059b95e7aa20724dcc7fb8bf4b` | `241dd44b84be807368ced6506830f4f0f5bbcaddec13a093eca7c948222554d0` | five guest rows (285 PASS / 0 FAIL / 0 BLOCKED); armed egress 14/14 on each of 5.14, 5.15, 6.1, 6.8, 6.12; bare-host row `NOT_RUN`; 24 h soak `NOT_RUN` | portable qualification build (Ubuntu 22.04.5 container, 8,731,536 B, max `GLIBC_2.34`); live control-plane/posture E2E `PASS` on Debian 13; fixes the rc.5 cgroup attach defect; NOT FOR PUBLICATION and NOT QUALIFIED |
+| `0.1.0-rc.6` | 2026-12-15 | `80828fb077787ab90f0c238cdd838e3d94fe15059b95e7aa20724dcc7fb8bf4b` | `241dd44b84be807368ced6506830f4f0f5bbcaddec13a093eca7c948222554d0` | five guest rows (285 PASS / 0 FAIL / 0 BLOCKED); bare-host row on Ubuntu 26.04.1 `7.0.0-15-generic` (57 PASS / 0 FAIL / 0 BLOCKED with host config isolated; raw host-config run 57 PASS / 1 FAIL on pre-existing invalid `/etc/warden/warden.toml` preserved); armed egress 14/14 on each of 5.14, 5.15, 6.1, 6.8, 6.12; 24 h soak `NOT_RUN` | portable qualification build (Ubuntu 22.04.5 container, 8,731,536 B, max `GLIBC_2.34`); live control-plane/posture E2E `PASS` on Debian 13; fixes the rc.5 cgroup attach defect; NOT FOR PUBLICATION and NOT QUALIFIED |
 | `0.1.0-rc.5` | 2026-12-14 | `890af7311abcae5cae1d278895e78d7e799052688095a1823a154370c82e5ec0` | `241dd44b84be807368ced6506830f4f0f5bbcaddec13a093eca7c948222554d0` | five guest rows (98 PASS / 0 FAIL / 2 SKIP); bare-host row `NOT_RUN`; 24 h soak `NOT_RUN` (70-minute smoke: 15/15 observed criteria PASS, verdict `PARTIAL`) | portable qualification build (Ubuntu 22.04 container, max `GLIBC_2.34`); live control-plane/posture E2E `PASS` on Debian 13; NOT FOR PUBLICATION and NOT QUALIFIED |
 | `0.1.0-rc.4` | 2026-12-14 | `source-only` | `241dd44b84be807368ced6506830f4f0f5bbcaddec13a093eca7c948222554d0` | no matrix row executed; 24 h soak `NOT_RUN` | source-only candidate; NOT FOR PUBLICATION and NOT QUALIFIED |
 | `0.1.0-rc.3` | 2026-12-13 | `579f44366ddf1d7a6b0fd5cbe7d23f605a37fd33b681794a5f48297351edf688` | `59e6447ed5752e58aad10681ba54289837879b6012542bb9cb42ad4ce2aa19e3` | five guest rows (93 PASS / 0 FAIL / 2 SKIP); bare-host row `BLOCKED`; 24 h soak `NOT_RUN` (6 h short soak: 15 of 16 PASS, `ring_drops` FAIL) | local portable build; NOT FOR PUBLICATION and NOT QUALIFIED |
@@ -83,7 +83,12 @@ under a version that already names different bytes.
     flags 0 at all three attach sites; the object bytes are unchanged. Five
     guest rows ran on the rc.6 artifact (285 PASS / 0 FAIL / 0 BLOCKED,
     including a 14/14 armed egress matrix on each of five kernels). The
-    bare-host row, the eight-hook armed matrix, real host containment and the
-    24 h soak are `NOT_RUN`. The rc.5 rows and the rc.5 artifact `890af731…`
-    must not be cited for egress enforcement, and rc.6 may not be tagged or
-    published under its version string.
+    bare-host row ran on the Ubuntu 26.04.1 host kernel `7.0.0-15-generic`:
+    the initial run against the host's pre-existing invalid
+    `/etc/warden/warden.toml` was 57 PASS / 1 FAIL (`selftest.exit`) and is
+    preserved, not counted as PASS; a clean-config execution with `/etc/warden`
+    isolated in a private mount namespace passed 57 PASS / 0 FAIL / 0 BLOCKED
+    (host file unchanged). The eight-hook armed matrix, real host containment
+    and the 24 h soak are `NOT_RUN`. The rc.5 rows and the rc.5 artifact
+    `890af731…` must not be cited for egress enforcement, and rc.6 may not be
+    tagged or published under its version string.

@@ -13,10 +13,14 @@ Observe. Understand. Respond. Protect.
 > BPF object identity: `241dd44b84be807368ced6506830f4f0f5bbcaddec13a093eca7c948222554d0`
 > (1,744,440 bytes, FNV-1a `242f69259ab6f9b3`). Artifact `80828fb0…` passed five
 > guest-kernel rows (285 checks: 285 PASS / 0 FAIL / 0 BLOCKED, including a 14/14
-> armed egress matrix on 5.14, 5.15, 6.1, 6.8 and 6.12). That is compatibility
-> evidence for those five kernels, not host-wide qualification: the bare-host
-> row, the full eight-hook armed matrix, real host containment and the 24 h soak
-> are `NOT_RUN`. rc.5 could not attach a cgroup egress hook at all
+> armed egress matrix on 5.14, 5.15, 6.1, 6.8 and 6.12). The bare-host row on
+> Ubuntu 26.04.1 (`7.0.0-15-generic`) passed 57 PASS / 0 FAIL / 0 BLOCKED in
+> clean-config isolation; the raw host-config attempt was 57 PASS / 1 FAIL
+> (`selftest.exit` on the host's pre-existing invalid `/etc/warden/warden.toml`)
+> and is preserved, not counted as PASS. That is compatibility evidence for
+> those kernels and one host kernel, not host-wide qualification: the full
+> eight-hook armed matrix, real host containment and the 24 h soak are `NOT_RUN`.
+> rc.5 could not attach a cgroup egress hook at all
 > (`bpf_link_create` `EINVAL`), so its armed egress row was a failure and its
 > rows apply only to artifact `890af731…`. The rc.3 five-row matrix and 6 h short
 > soak (`soak.ring_drops` FAIL, 329 startup events lost), and the published rc.2
@@ -486,7 +490,7 @@ daemon; the line says so.
 
 | Command | What it answers | What it does NOT answer |
 |---|---|---|
-| `warden --version` | Which build this is, and the FNV-1a digest of the eBPF object compiled into it. The digest is the part that identifies the object: its **length** does not — a comment-only edit to `bpf/warden.bpf.c` changes the bytes. The current built object is 1,744,440 bytes, SHA-256 `241dd44b84be807368ced6506830f4f0f5bbcaddec13a093eca7c948222554d0`, FNV-1a `242f69259ab6f9b3`; `bpf/.built-from` records the BPF source-hash bundling `143a4068…` that produced it. It has not been requalified: **no compatibility matrix row and no soak have run on this object**, so every qualification row is `NOT_RUN`. The rc.3 five-row matrix (93 PASS / 0 FAIL / 2 SKIP), its bare-host `BLOCKED` row and its 6 h short soak (15 of 16 criteria, `soak.ring_drops` FAIL with 329 startup events lost) belong to the previous object and do not transfer. The rc.1 and rc.2 matrices and the rc.2 24 h soak `soak.cpu` FAIL likewise identify different builds. Treat this object as unqualified for production. It is built with debug path prefixes relativised via `-fdebug-prefix-map`, so no builder home path is published. `make bpf` refreshes the provenance stamp after a source change. | Whether the object loads or is compatible with an untested kernel. |
+| `warden --version` | Which build this is, and the FNV-1a digest of the eBPF object compiled into it. The digest is the part that identifies the object: its **length** does not — a comment-only edit to `bpf/warden.bpf.c` changes the bytes. The current built object is 1,744,440 bytes, SHA-256 `241dd44b84be807368ced6506830f4f0f5bbcaddec13a093eca7c948222554d0`, FNV-1a `242f69259ab6f9b3`; `bpf/.built-from` records the BPF source-hash bundling `143a4068…` that produced it. It has not been requalified for production: on the rc.6 artifact the five guest rows passed 285 checks (285 PASS / 0 FAIL / 0 BLOCKED) and the bare-host Ubuntu 26.04.1 row passed 57 checks (57 PASS / 0 FAIL / 0 BLOCKED with host config isolated; raw host-config run 57 PASS / 1 FAIL, `selftest.exit`, preserved), while the full eight-hook armed matrix, real host containment and the 24 h soak remain `NOT_RUN`. The rc.3 five-row matrix (93 PASS / 0 FAIL / 2 SKIP), its bare-host `BLOCKED` row and its 6 h short soak (15 of 16 criteria, `soak.ring_drops` FAIL with 329 startup events lost) belong to the previous object and do not transfer. The rc.1 and rc.2 matrices and the rc.2 24 h soak `soak.cpu` FAIL likewise identify different builds. Treat this object as unqualified for production. It is built with debug path prefixes relativised via `-fdebug-prefix-map`, so no builder home path is published. `make bpf` refreshes the provenance stamp after a source change. | Whether the object loads or is compatible with an untested kernel. |
 | `warden --check` | What the **config** would cover: every coverage sentence the agent will run on, plus the warnings it refuses to keep to itself (unread keys, empty loader allowlist, a plaintext uplink, an empty app cgroup). Reads the file only — safe as `ExecStartPre`, safe in CI, safe unprivileged. | Anything about the kernel. `net_vol`'s line deliberately ends "the hooks and their totals are unknown here". |
 | `warden --check --strict` | The same config audit, but unread keys become a hard failure instead of a warning — for CI and the deploy gate. Names only key names, never values. Refused beside any mode other than `--check`/`--doctor`. | Anything about the kernel; normal startup still uses the non-fatal audit. |
 | `warden --profile-list --config-json` | M16: the five profile contracts (features, prerequisites, risks, enforcement and degradation behavior), machine-readable. | Whether a profile can attach on this kernel; that needs the privileged VM gate. |

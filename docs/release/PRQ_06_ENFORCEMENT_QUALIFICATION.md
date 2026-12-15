@@ -1,11 +1,12 @@
 # WARDEN-PRQ-01 — Phase 6 Enforcement Qualification Status
 
-status=`EXECUTED on five guest kernels for Release Candidate 6 (285 PASS / 0 FAIL / 0 BLOCKED); not a production qualification`
+status=`EXECUTED on five guest kernels and the Ubuntu 26.04 bare host for Release Candidate 6 (guest rows 285 PASS / 0 FAIL / 0 BLOCKED; bare-host row 57 PASS / 0 FAIL / 0 BLOCKED with host config isolated); not a production qualification`
 
 The three enforcement axes now each have live, armed evidence on the rc.6
 artifact `80828fb077787ab90f0c238cdd838e3d94fe15059b95e7aa20724dcc7fb8bf4b`
-(object `241dd44b…`), on five guest kernels. This document records what ran,
-what the kernel actually did, and what remains open. It supersedes the previous
+(object `241dd44b…`), on five guest kernels and on the Ubuntu 26.04.1 bare
+host (`7.0.0-15-generic`, host config isolated). This document records what
+ran, what the kernel actually did, and what remains open. It supersedes the previous
 `NOT_RUN` state of this file, which described rc.1/rc.2/rc.5.
 
 rc.5 must not be cited for enforcement: its agent could not attach a single
@@ -66,6 +67,18 @@ A `BLOCKED` or `SKIP` line is never counted as `PASS`. Counts are taken from
 Totals: **285 checks, 285 PASS, 0 FAIL, 0 BLOCKED**. Every row had an active
 `bpf` LSM and `io_uring_disabled=0`, so no check was skipped.
 
+The bare-host row also ran on Ubuntu 26.04.1 (`7.0.0-15-generic`) with the
+same artifact and harnesses: egress 14/14, inode guard 16/16, kill responder
+9/9 and `guest_row.sh` 18/18, for **57 PASS / 0 FAIL / 0 BLOCKED** in
+clean-config isolation. The initial execution against the live host config was
+57 PASS / 1 FAIL / 0 BLOCKED: `selftest.exit` failed because the host's
+pre-existing `/etc/warden/warden.toml` is rejected by `--config-validate`
+(`authorized_uid = 0` with `allow_root = false`, legacy schema); that raw run
+is preserved and is **not** counted as PASS. The clean-config execution of
+`guest_row.sh` ran in a private mount namespace with `/etc/warden` masked,
+matching the five guests' absence of an installed config; the host file was
+verified unchanged. See `PRQ_05` §1.2.1.
+
 Concrete kernel observations, on every one of the five guests:
 
 - `egress enforcement: ARMED` with `hooks 4/4` attached, and the client process
@@ -84,14 +97,17 @@ Concrete kernel observations, on every one of the five guests:
 
 ### 1.4 What this does not prove
 
-- Not a production qualification: the rows ran in disposable Incus VMs with a
-  single profile per axis.
+- Not a production qualification: the guest rows ran in disposable Incus VMs
+  and the bare-host row ran on one Ubuntu 26.04.1 host with host config
+  isolated, with a single profile per axis.
 - The eight-hook armed matrix (per-hook allow/event/disarm coverage) is
   `NOT_RUN`; rc.6 arms four egress hooks, the inode guard and the responder.
 - Real host containment through nftables/cgroup on a real host is `NOT_RUN`;
   the cloud `contain_host` test uses simulated maps.
-- The bare-host row is `NOT_RUN` (deferred by the operator) and the 24 h soak is
-  `NOT_RUN`.
+- The bare-host row proves one Ubuntu 26.04.1 host kernel (`7.0.0-15-generic`)
+  with host config isolated (57 PASS / 0 FAIL / 0 BLOCKED; the raw host-config
+  attempt was 57 PASS / 1 FAIL, preserved); it does not replace the eight-hook
+  matrix, real containment or the 24 h soak, which is `NOT_RUN`.
 - `freeze_cgroup`/`thaw_cgroup` were not exercised as a cloud command
   round-trip; the freezer syscall path ran live at kernel level on all five
   guests.
@@ -158,12 +174,12 @@ For each axis, in a fresh disposable VM:
 | Kill responder | `PASS` on five guest kernels (9/9 each) |
 | Privileged test harness honesty | `PASS` |
 | Eight-hook armed matrix | `NOT_RUN` |
-| Bare-host row | `NOT_RUN` (deferred by the operator) |
+| Bare-host row | `PASS` on Ubuntu 26.04.1, `7.0.0-15-generic` (57/0/0 with host config isolated; raw host-config run 57 PASS / 1 FAIL preserved) |
 | 24 h soak | `NOT_RUN` (deferred) |
 | Overall enforcement qualification | `PARTIAL` → production blocker remains |
 
 The three axes have live armed evidence on the rc.6 object. What keeps the
 overall status at `PARTIAL` is breadth, not a failing check: the per-hook
-eight-hook matrix, real host containment, the bare-host row and the 24 h soak
-have not run. None of them may be reported as `PASS` on the strength of the
-five guest rows.
+eight-hook matrix, real host containment and the 24 h soak have not run. None
+of them may be reported as `PASS` on the strength of the five guest rows or
+the bare-host row.

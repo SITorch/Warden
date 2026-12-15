@@ -55,10 +55,15 @@ qualification harness changed.
   285 PASS, 0 FAIL, 0 BLOCKED** — 57 per guest on Debian 13 `6.12`, Debian 12
   `6.1`, Rocky Linux 9.9 `5.14`, Ubuntu 22.04.5 `5.15` and Ubuntu 24.04.5
   `6.8`. The armed egress matrix is 14/14 on every one of the five kernels.
+- Bare-host row on Ubuntu 26.04.1 (`7.0.0-15-generic`) on the same artifact:
+  **57 PASS / 0 FAIL / 0 BLOCKED** with the host's pre-existing invalid
+  `/etc/warden/warden.toml` isolated in a private mount namespace (host file
+  verified unchanged). The initial execution against the live host config was
+  57 PASS / 1 FAIL (`selftest.exit` because that file is rejected by
+  `--config-validate`); it is preserved and not counted as PASS.
 - Two live cross-process tests against the real WardenCloud binary passed on
   the Debian 13 guest (`tests/live_cloud_e2e.rs`, `tests/phase2_posture_e2e.rs`).
-- Not run, and not claimed: the bare-host row (no non-interactive root on the
-  qualification host), the eight-hook per-hook armed matrix, real host
+- Not run, and not claimed: the eight-hook per-hook armed matrix, real host
   containment through nftables, and the 24 h soak.
 
 ## [0.1.0-rc.5] — 2026-12-14
