@@ -70,6 +70,12 @@ if [[ "$rc" -eq 0 ]]; then
   rc=$?
 fi
 if [[ "$rc" -eq 0 ]]; then
+  echo "Executing privileged cgroup v2 freezer qualification (ignored test) on $(uname -r)."
+  cargo test --release --locked --offline --test freeze_thaw_privileged -- \
+    --ignored --nocapture
+  rc=$?
+fi
+if [[ "$rc" -eq 0 ]]; then
   echo "PASS: all privileged qualifications executed successfully."
 else
   echo "FAIL: privileged qualification failed (cargo exit $rc)." >&2
