@@ -218,6 +218,27 @@ to `RESULT.txt`), guest identity and tool hashes, and the ring-size probe.
 string in the shared analyzer, explained in `ENVIRONMENT.md` §4. The pinned
 artifact hash in `run.log`, `meta.txt` and every sample is `579f4436…` (rc.3).
 
+### 3.3 RC.6 24-hour soak plan (pre-registered, NOT_RUN)
+
+The rc.6 artifact `80828fb0…` (object `241dd44b…`) has **not** run a soak.
+`docs/release/RC6_SOAK_PLAN.md` pre-registers the run before it starts: the
+exact binary and tool SHA-256 values, the 24 h schedule, the unchanged
+`RC2_SOAK_PLAN.md` §4 criteria, the resource bounds, and the evidence export.
+Nothing in that plan relaxes the rc.2 CPU bound or the rc.3 ring-drop bound.
+
+One deliberate difference from the rc.3 short soak is the ring size: rc.6
+ships `[runtime] ring_size_kib = 4096` as the built-in default
+(`DEFAULT_RING_KIB`), and the soak config uses the same value. The soak
+therefore measures the shipping 4 MiB ring, not a raised probe setting. That
+default is the remediation recommended after the rc.3 startup transient; it
+does not retroactively pass the rc.3 run, which used the then-shipped 256 KiB
+ring and lost 329 startup events.
+
+The 24 h soak remains `NOT_RUN` until the operator executes the plan on a
+dedicated server and returns the evidence bundle. This section records the
+pre-registration only; it is not a result, and production remains
+`NOT QUALIFIED`.
+
 ## 4. Ring-loss and telemetry caveats affecting performance claims
 
 - `set_ring_loss_ratio()` is only called on lossy ticks; clean/unreadable ticks

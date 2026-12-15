@@ -73,6 +73,10 @@ qualification harness changed.
   classified restart-required followed by a real restart that moves enforcement
   and detaches the old cgroups. It runs in one throwaway loopback-only network
   namespace with three throwaway cgroup v2 leaves and removes them at teardown.
+- **Pre-registered rc.6 24 h soak plan.** `docs/release/RC6_SOAK_PLAN.md`
+  fixes the artifact and tool SHA-256 values, the 24 h schedule, the unchanged
+  rc.2 acceptance criteria, the resource bounds and the evidence export before
+  any run. It is `NOT_RUN`; no rc.6 soak has executed.
 - **Live kill-responder edge matrix.**
   `scripts/qualification/kill_responder_matrix_live.py` (49 checks per guest)
   extends the 9-check baseline with safe defaults (all four `respond.kill_*`
@@ -158,7 +162,8 @@ qualification harness changed.
   shadow/armed/disarm, guarded-file SIGHUP arm/disarm and kill-responder
   SIGHUP disarm/re-arm are exercised), clean-host install/service/reload/deadman,
   E-09 live insert-refusal telemetry, the eight-hook matrix and containment on
-  the bare host, and the 24 h soak.
+  the bare host, and the 24 h soak (its criteria are pre-registered in
+  `docs/release/RC6_SOAK_PLAN.md`; no rc.6 soak has run).
 
 ## [0.1.0-rc.5] — 2026-12-14
 
