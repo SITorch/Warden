@@ -1185,9 +1185,9 @@ fn warden_v6_35_tracefs_read_is_a_scoped_group_grant_not_a_dac_capability() {
     for unit in ["systemd/warden.service", "systemd/warden-tracefs.service"] {
         let text = std::fs::read_to_string(unit).unwrap_or_else(|e| panic!("{unit}: {e}"));
         assert!(
-            !text.lines().any(|l| {
-                !l.trim_start().starts_with('#') && l.contains("CAP_DAC_READ_SEARCH")
-            }),
+            !text
+                .lines()
+                .any(|l| { !l.trim_start().starts_with('#') && l.contains("CAP_DAC_READ_SEARCH") }),
             "WARDEN-V6-35: {unit} must not grant CAP_DAC_READ_SEARCH"
         );
     }

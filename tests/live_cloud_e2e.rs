@@ -89,13 +89,15 @@ fn read_proc_start_time(pid: u32) -> Option<u64> {
 }
 
 #[test]
-#[ignore = "live cross-process test against built /home/anonymous/Desktop/WardenCloud/bin/warden-cloud"]
+#[ignore = "live cross-process test against built warden-cloud (WARDEN_CLOUD_BIN or /usr/local/bin/warden-cloud)"]
 fn live_wardencloud_and_agent_tls_mtls_sse_end_to_end() {
     let _ = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
         .is_test(true)
         .try_init();
 
-    let wc_bin = std::path::Path::new("/home/anonymous/Desktop/WardenCloud/bin/warden-cloud");
+    let wc_bin_env = std::env::var("WARDEN_CLOUD_BIN")
+        .unwrap_or_else(|_| "/usr/local/bin/warden-cloud".to_string());
+    let wc_bin = std::path::Path::new(&wc_bin_env);
     assert!(
         wc_bin.exists(),
         "WardenCloud binary not found at {}",

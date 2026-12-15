@@ -117,7 +117,7 @@ fn wait_cloud_status(
 }
 
 #[test]
-#[ignore = "live cross-process freezer test against /home/anonymous/Desktop/WardenCloud/bin/warden-cloud; root + cgroup v2 required"]
+#[ignore = "live cross-process freezer test against warden-cloud (WARDEN_CLOUD_BIN or /usr/local/bin/warden-cloud); root + cgroup v2 required"]
 fn live_freeze_cgroup_and_thaw_cgroup_command_round_trip() {
     let _ = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
         .is_test(true)
@@ -133,7 +133,9 @@ fn live_freeze_cgroup_and_thaw_cgroup_command_round_trip() {
         "cgroup v2 unified hierarchy is required for the live freezer round-trip"
     );
 
-    let wc_bin = std::path::Path::new("/home/anonymous/Desktop/WardenCloud/bin/warden-cloud");
+    let wc_bin_env = std::env::var("WARDEN_CLOUD_BIN")
+        .unwrap_or_else(|_| "/usr/local/bin/warden-cloud".to_string());
+    let wc_bin = std::path::Path::new(&wc_bin_env);
     assert!(
         wc_bin.exists(),
         "WardenCloud binary not found at {}",

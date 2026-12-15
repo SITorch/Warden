@@ -88,7 +88,8 @@ fn freeze_stops_and_thaw_resumes_a_real_cgroup_workload() {
     fs::create_dir(&cg).expect("create disposable cgroup2 leaf");
     let _guard = CgroupGuard(cg.clone());
 
-    let counter_file = std::env::temp_dir().join(format!("warden_frz_{}.count", std::process::id()));
+    let counter_file =
+        std::env::temp_dir().join(format!("warden_frz_{}.count", std::process::id()));
     let _ = fs::remove_file(&counter_file);
     let child = ChildGuard {
         child: Command::new("sh")

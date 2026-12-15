@@ -85,13 +85,15 @@ fn to_cloud_payload(
 }
 
 #[test]
-#[ignore = "live cross-process Phase 2 test against /home/anonymous/Desktop/WardenCloud/bin/warden-cloud"]
+#[ignore = "live cross-process Phase 2 test against warden-cloud (WARDEN_CLOUD_BIN or /usr/local/bin/warden-cloud)"]
 fn live_phase2_posture_cve_drift_and_scan_cmd_end_to_end() {
     let _ = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
         .is_test(true)
         .try_init();
 
-    let wc_bin = std::path::Path::new("/home/anonymous/Desktop/WardenCloud/bin/warden-cloud");
+    let wc_bin_env = std::env::var("WARDEN_CLOUD_BIN")
+        .unwrap_or_else(|_| "/usr/local/bin/warden-cloud".to_string());
+    let wc_bin = std::path::Path::new(&wc_bin_env);
     assert!(
         wc_bin.exists(),
         "WardenCloud binary not found at {}",

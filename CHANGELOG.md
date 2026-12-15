@@ -48,6 +48,15 @@ unit, the installer wiring and the qualification harness changed.
   No `CAP_DAC_READ_SEARCH` is added; `/etc/shadow`, `/proc/1/mem` and `/root`
   stay denied for `warden`, and the earlier `FAIL` evidence is preserved
   (`PRQ_08` §9).
+- **Clean-export leak scan on live-test paths.** `scripts/qualification/run_guest_matrix.sh`
+  and the three `#[ignore]`d live WardenCloud tests hard-coded a workstation
+  path under `/home/<user>/Desktop/WardenCloud/bin/warden-cloud`, which the
+  release-security clean-export scan correctly rejected as a leaked local
+  path. The tests now read `WARDEN_CLOUD_BIN` (default
+  `/usr/local/bin/warden-cloud`) and the matrix script installs the binary at
+  `/root/qual/bin/warden-cloud` and passes that variable. Harness-only; the
+  artifact and object are unchanged. Also applies `cargo fmt` to the rc.6
+  test files so the rustfmt gate is clean.
 
 ### Added
 

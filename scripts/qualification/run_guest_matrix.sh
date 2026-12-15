@@ -83,9 +83,9 @@ for guest in "${GUESTS[@]}"; do
 
     if [ -n "${CLOUD_BIN:-}" ] && [ "$cloud_done" -eq 0 ] && [ -x "${CLOUD_BIN:-/nonexistent}" ]; then
         # `incus file push` cannot create a nested destination on its own.
-        incus exec "$guest" -- sh -c 'mkdir -p /home/anonymous/Desktop/WardenCloud/bin'
+        incus exec "$guest" -- sh -c 'mkdir -p /root/qual/bin'
         push "$guest" "$CLOUD_BIN" warden-cloud 0755
-        incus exec "$guest" -- sh -c 'cp /root/qual/warden-cloud /home/anonymous/Desktop/WardenCloud/bin/warden-cloud && chmod 0755 /home/anonymous/Desktop/WardenCloud/bin/warden-cloud'
+        incus exec "$guest" -- sh -c 'mkdir -p /root/qual/bin && cp /root/qual/warden-cloud /root/qual/bin/warden-cloud && chmod 0755 /root/qual/bin/warden-cloud'
         for t in live_cloud_e2e phase2_posture_e2e live_cloud_freeze_thaw; do
             src=""
             for cand in "$TESTBINS/$t"-*; do
@@ -93,7 +93,7 @@ for guest in "${GUESTS[@]}"; do
             done
             if [ -n "$src" ]; then
                 push "$guest" "$src" "$t" 0755
-                run_step "$t" "cd /tmp && /root/qual/$t --ignored --nocapture --test-threads=1"
+                run_step "$t" "cd /tmp && WARDEN_CLOUD_BIN=/root/qual/bin/warden-cloud /root/qual/$t --ignored --nocapture --test-threads=1"
             fi
         done
         cloud_done=1
