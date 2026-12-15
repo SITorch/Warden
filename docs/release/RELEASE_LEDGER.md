@@ -102,7 +102,10 @@ under a version that already names different bytes.
     also passed 96 PASS / 0 FAIL / 0 BLOCKED on each of the five guest kernels
     (480 PASS total standalone, loopback-only throwaway namespaces; `pkt_arm`
     false, one `cgroup_path` change/restart cycle, E-09 forced `map_full`
-    insert still `NOT_RUN`). The standalone kill-responder edge matrix
+    insert still `NOT_RUN`, blocked by the shipped capacity guards: a live
+    probe showed over-capacity configs are refused at `--check` before attach,
+    and dynamic entries are evicted before the insert loop, so no natural
+    full-map insert is reachable on this object). The standalone kill-responder edge matrix
     (`scripts/qualification/kill_responder_matrix_live.py`) passed
     49 PASS / 0 FAIL / 0 BLOCKED on each of the same five guest kernels (245
     PASS total standalone): safe defaults with every `respond.kill_*` false,

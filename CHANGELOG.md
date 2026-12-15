@@ -139,6 +139,14 @@ qualification harness changed.
   57 PASS / 1 FAIL (`selftest.exit` because that file is rejected by
   `--config-validate`); it is preserved and not counted as PASS. The eight-hook
   matrix was not run on the bare host, so that row remains the 57-check set.
+- E-09 live insert-refusal telemetry: `NOT_RUN`, now with a reproduced blocker
+  rather than an untried row. On the Debian 13 guest, over-capacity policies
+  are refused by the config loader at `--check` before attach (257 exact deny
+  rules → 514 keys against 256; 4,097 IPv4 CIDRs against 4,096), and a valid
+  policy starts from empty maps with a bounded desired set and dynamic-entry
+  eviction before the insert loop, so no natural full-map insert is reachable
+  on this object. The three regressions remain the only proof of the
+  `map_full` counter. Probe logs are recorded with the other raw evidence.
 - Clean-host install/service row on a fresh Debian 13.8 VM: `FAIL` with the
   shipped unit (`tracefs not found`; see Known issues). The deadman alert half
   passed: nine `warden-deadman` alerts were recorded across the failed start

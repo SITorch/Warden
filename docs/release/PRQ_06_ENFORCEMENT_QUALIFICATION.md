@@ -93,7 +93,10 @@ restart that enforced the new cgroup (`cgroups=1`) and detached the old cgroups.
 Boundary: loopback-only traffic; two attached cgroups plus one sibling; one
 `cgroup_path` change/restart cycle; `pkt_arm` stayed false, so no
 established-connection cutoff test; E-09 `map_full` forced insert remains
-`NOT_RUN`; 4 deny rules appear as 8 exact keys (specific-port plus port=0
+`NOT_RUN` (a live probe showed the config loader refuses over-capacity
+policies at `--check` before attach, and the insert path bounds the desired set
+and evicts dynamic entries first, so no natural full-map insert is reachable on
+this object); 4 deny rules appear as 8 exact keys (specific-port plus port=0
 companion); not run on the bare host and not a soak.
 
 The standalone kill-responder edge matrix
@@ -202,7 +205,10 @@ deadline-driven lift; local kernel state and traffic are restored.
   kernels (96/96 each, 480 PASS total standalone, loopback-only throwaway
   namespaces); it has not been run on the bare host. `pkt_arm` remained false
   (no established-connection cutoff test), only one `cgroup_path` change/restart
-  cycle ran, and E-09 `map_full` forced insert remains `NOT_RUN`.
+  cycle ran, and E-09 `map_full` forced insert remains `NOT_RUN`: the shipped
+  capacity guards refuse over-capacity configs before attach and evict dynamic
+  entries before inserting, so the refusal path is unreachable without a
+  smaller-map object or an injected fault.
 - The kill-responder edge matrix PASS is on the five disposable guest kernels
   (49/49 each, 245 PASS total standalone); it has not been run on the bare host,
   uses loopback-only traffic and one anchored victim per phase, and leaves
@@ -289,7 +295,7 @@ For each axis, in a fresh disposable VM:
 | Kill responder | `PASS` on five guest kernels (9/9 baseline each; edge matrix 49/49 each, 245/0/0 standalone) |
 | Privileged test harness honesty | `PASS` |
 | Eight-hook armed matrix | `PASS` on five guest kernels (74/74 each); `NOT_RUN` on the bare host |
-| Exhaustive cgroup egress matrix | `PASS` on five guest kernels (96/96 each; 480/0/0 standalone) — loopback-only; `pkt_arm=false`; E-09 forced insert `NOT_RUN`; `NOT_RUN` on the bare host |
+| Exhaustive cgroup egress matrix | `PASS` on five guest kernels (96/96 each; 480/0/0 standalone) — loopback-only; `pkt_arm=false`; E-09 forced insert `NOT_RUN` (blocked by the capacity guards; over-capacity configs are refused at `--check`); `NOT_RUN` on the bare host |
 | Bare-host row | `PASS` on Ubuntu 26.04.1, `7.0.0-15-generic` (57/0/0 with host config isolated; raw host-config run 57 PASS / 1 FAIL preserved) |
 | Host containment (live) | `PASS` on one Debian 13 disposable VM (`6.12.121+deb13-amd64`): 168/0/0 via `scripts/qualification/containment_live.py`; `NOT_RUN` on the bare host |
 | 24 h soak | `NOT_RUN` (deferred) |
