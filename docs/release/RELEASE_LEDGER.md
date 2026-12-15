@@ -114,7 +114,8 @@ under a version that already names different bytes.
     `process_creation`/`network_connect`/`privilege_change`/`file_tamper` kills;
     PID-reuse/self/init/unproven identity branches remain unit-test-only. The
     24 h soak is `NOT_RUN` and its criteria are pre-registered unchanged in
-    `RC6_SOAK_PLAN.md`; default safety (post-arm reboot persistence),
+    `RC6_SOAK_PLAN.md`; default safety (post-arm reboot persistence observed
+    only in the clean-host diagnostic drop-in run, not under the shipped unit),
     E-09 insert-refusal telemetry and live SENTINEL delivery remain open. The
     clean-host install/service/reload/deadman row is `FAIL` on the shipped
     unit: on a clean Debian 13.8 VM the service exited 1 with `tracefs not

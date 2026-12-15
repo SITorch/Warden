@@ -166,9 +166,11 @@ qualification harness changed.
   local `auto_lift_secs` deadline the agent restores kernel state and traffic
   but WardenCloud still reports the node `contained=true` until an operator
   sends `lift_containment`.
-- Not run, and not claimed: post-arm reboot persistence (egress SIGHUP
-  shadow/armed/disarm, guarded-file SIGHUP arm/disarm and kill-responder
-  SIGHUP disarm/re-arm are exercised), clean-host install/service/reload/deadman,
+- Not claimed as a shipped-unit pass: post-arm reboot persistence was observed
+  once in the clean-host diagnostic (real reboot, `arm=true`, guarded write
+  still denied) but only with the diagnostic capability drop-in; egress SIGHUP
+  shadow/armed/disarm, guarded-file SIGHUP arm/disarm and kill-responder SIGHUP
+  disarm/re-arm are exercised. Also not run: clean-host install/service/reload/deadman,
   E-09 live insert-refusal telemetry, the eight-hook matrix and containment on
   the bare host, and the 24 h soak (its criteria are pre-registered in
   `docs/release/RC6_SOAK_PLAN.md`; no rc.6 soak has run).
