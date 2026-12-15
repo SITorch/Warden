@@ -236,7 +236,7 @@ fn warden_reserve_event_is_non_recursive_and_counts_all_reserve_failures() {
         if (sh_flags & 0x4) != 0 && sh_size > 0 {
             exec_sections += 1;
             let sec = &OBJ[sh_offset..sh_offset + sh_size];
-            for (insn_idx, chunk) in sec.chunks_exact(8).enumerate() {
+            for (insn_idx, chunk) in sec.as_chunks::<8>().0.iter().enumerate() {
                 let op = chunk[0];
                 let src_reg = (chunk[1] >> 4) & 0xF;
                 let imm = i32::from_le_bytes(chunk[4..8].try_into().unwrap());
