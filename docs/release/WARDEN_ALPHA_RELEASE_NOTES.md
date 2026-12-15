@@ -13,10 +13,14 @@
 > `selftest.exit` on the host's pre-existing invalid `/etc/warden/warden.toml`,
 > and is preserved, not counted as PASS; the eight-hook matrix was not run on
 > the bare host). The live WardenCloud control-plane, posture and signed
-> freezer round-trip tests passed on Debian 13. Real host containment, the
-> remaining exhaustive egress and kill-responder edge-case matrices, and the
-> 24 h soak are `NOT_RUN` or open. It is explicitly unqualified. The last
-> published pre-release is `v0.1.0-rc.2`.
+> freezer round-trip tests passed on Debian 13. Real host containment passed
+> **168 PASS / 0 FAIL / 0 BLOCKED** on one Debian 13 disposable VM
+> (`6.12.121+deb13-amd64`) via `scripts/qualification/containment_live.py`
+> (real cgroup v2 egress hooks, native XDP on a throwaway veth pair, real
+> WardenCloud mTLS/SSE); it was not run on the bare host. The remaining
+> exhaustive egress and kill-responder edge-case matrices, default-safety and
+> clean-host rows, and the 24 h soak are `NOT_RUN` or open. It is explicitly
+> unqualified. The last published pre-release is `v0.1.0-rc.2`.
 
 These notes describe the `v0.1.0-rc.6` source candidate: an **experimental,
 observe-first** Linux host sensor with optional, off-by-default enforcement. It
@@ -40,6 +44,7 @@ agent, and the rc.4 ring fix.
 | Live cloud E2E | `PASS` — `live_cloud_e2e`, `phase2_posture_e2e` and `live_cloud_freeze_thaw` on the Debian 13 guest; the last includes a signed `freeze_cgroup`/`thaw_cgroup` round-trip on a real cgroup v2 leaf |
 | Bare-host row | `PASS` — 57 PASS / 0 FAIL / 0 BLOCKED on Ubuntu 26.04.1 `7.0.0-15-generic` with host config isolated; raw host-config run 57 PASS / 1 FAIL (`selftest.exit` on pre-existing invalid `/etc/warden/warden.toml`) preserved, not counted as PASS; eight-hook matrix not run on the bare host |
 | Eight-hook armed matrix | `PASS` on five guest kernels (74/74 each); `NOT_RUN` on the bare host |
+| Host containment (live) | `PASS` — 168 PASS / 0 FAIL / 0 BLOCKED on one Debian 13 disposable VM (`6.12.121+deb13-amd64`) via `scripts/qualification/containment_live.py`: real cgroup v2 egress hooks + native XDP on a throwaway veth pair, real WardenCloud mTLS/SSE; `NOT_RUN` on the bare host. After a local `auto_lift_secs` deadline the cloud node `contained` flag stays `true` until `lift_containment` |
 | 24 h soak | `NOT_RUN` on this candidate; rc.2 `soak.cpu` FAIL and rc.3 `soak.ring_drops` FAIL are retained for their own objects only |
 | Tag / GitHub Release | None for `v0.1.0-rc.6`; `v0.1.0-rc.2` remains the last published pre-release |
 | Production qualification | Not achieved (`NOT QUALIFIED`) |
@@ -73,6 +78,10 @@ agent, and the rc.4 ring fix.
   `freeze_cgroup`/`thaw_cgroup` round-trip on a real cgroup v2 leaf) and
   `scripts/qualification/run_guest_matrix.sh` (one row per guest, PASS / FAIL /
   BLOCKED counted from `CLASSIFICATION:` lines).
+  `scripts/qualification/containment_live.py` (168 checks) drives real host
+  containment against the shipped daemon, real cgroup v2 egress hooks, native
+  XDP on a throwaway veth pair and a loopback WardenCloud mTLS/SSE control
+  plane.
 
 ### Carried from Release Candidate 5
 
@@ -209,13 +218,16 @@ verify them with `sha256sum -c SHA256SUMS` before use.
 - Armed-enforcement qualification: `PARTIAL` on this candidate's object. Armed
   egress (14/14 per kernel), armed inode denial (16/16 per kernel), the
   eight-hook per-hook matrix (74/74 per kernel) and the kill responder
-  (9/9 per kernel) executed on five guest kernels; real host containment is
-  `NOT_RUN`, the eight-hook matrix was not run on the bare host, and
-  exhaustive egress and kill-responder edge cases remain open. Historical
-  FINAL-02 armed proofs belong to a prior object and do not qualify this one.
-  The signed cloud `freeze_cgroup`/`thaw_cgroup` round-trip passed live on
-  Debian 13; the freezer path also passed live at kernel level on all five
-  guest kernels.
+  (9/9 per kernel) executed on five guest kernels; real host containment
+  passed 168 PASS / 0 FAIL / 0 BLOCKED on one Debian 13 disposable VM via
+  `scripts/qualification/containment_live.py` (real cgroup v2 egress hooks,
+  native XDP on a throwaway veth pair, real WardenCloud mTLS/SSE), but it was
+  not run on the bare host. The eight-hook matrix was not run on the bare
+  host, and exhaustive egress and kill-responder edge cases remain open.
+  Historical FINAL-02 armed proofs belong to a prior object and do not qualify
+  this one. The signed cloud `freeze_cgroup`/`thaw_cgroup` round-trip passed
+  live on Debian 13; the freezer path also passed live at kernel level on all
+  five guest kernels.
 - Real SENTINEL/cloud delivery is not qualified. `contain_host` can lock out an
   operator whose management path is outside the configured lifeline; validate
   on a disposable VM with console access before enabling remote commands.

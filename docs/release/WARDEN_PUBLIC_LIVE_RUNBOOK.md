@@ -17,9 +17,12 @@ not contain a raw host log, credential, hostname, account, PID, or private IP.
 > on the host's pre-existing invalid `/etc/warden/warden.toml`) and is
 > preserved, not counted as PASS; the eight-hook matrix was not run on the bare
 > host. That is compatibility evidence for those five kernels and one host
-> kernel, not host-wide qualification: real host containment, the remaining
-> exhaustive egress and kill-responder edge-case matrices, and the 24 h soak
-> are `NOT_RUN` or open, and the rc.5 artifact
+> kernel, not host-wide qualification: real host containment passed **168 PASS /
+> 0 FAIL / 0 BLOCKED** on one Debian 13 disposable VM (`6.12.121+deb13-amd64`)
+> via `scripts/qualification/containment_live.py` (real cgroup v2 egress hooks,
+> native XDP on a throwaway veth pair, real WardenCloud mTLS/SSE) but was not run
+> on the bare host; the remaining exhaustive egress and kill-responder edge-case
+> matrices and the 24 h soak are `NOT_RUN` or open, and the rc.5 artifact
 > `890af731…` could not
 > attach a cgroup egress hook at all (`bpf_link_create` `EINVAL`), so nothing
 > from rc.5 may be cited for enforcement. The rc.3 object's five guest-kernel
@@ -33,9 +36,9 @@ not contain a raw host log, credential, hostname, account, PID, or private IP.
 > containment and deep remote actions have unit, in-process and live
 > control-plane tests; the signed cloud `freeze_cgroup`/`thaw_cgroup` round-trip
 > passed live on the Debian 13 guest against a real disposable cgroup v2 leaf,
-> but real containment effects are `NOT_RUN` on a live VM. Do not
-> enable `allow_remote_commands` on a host you cannot recover through an
-> out-of-band console.
+> and real containment effects passed 168/168 on that Debian 13 disposable VM;
+> they have not run on the bare host. Do not enable `allow_remote_commands` on a
+> host you cannot recover through an out-of-band console.
 
 ## 15. Preflight and kernel compatibility
 
@@ -111,13 +114,17 @@ truncated in place. A spool rewrite failure rolls back and preserves surviving
 findings. For installation, uninstall, configuration rollback, and health
 checks after rollback, use `WARDEN_FINAL_OPERATOR_HANDOFF.md`.
 
-## Remote control, containment and posture checks (rc.6; real containment effects NOT_RUN)
+## Remote control, containment and posture checks (rc.6; real containment effects PASS 168/168 on a Debian 13 disposable VM)
 
 On the Debian 13 guest, signed `kill_process`, `freeze_cgroup`/`thaw_cgroup`,
 `quarantine_file` and `fetch_forensics` commands completed WardenCloud
-round-trips in the automated live tests (`PRQ_05` §1.3); real host containment
-effects remain unqualified. Run these only on a disposable VM with
-serial/console access and a known lifeline address:
+round-trips in the automated live tests (`PRQ_05` §1.3). Real host containment
+was exercised by `scripts/qualification/containment_live.py` on one Debian 13
+disposable VM (`6.12.121+deb13-amd64`): **168 PASS / 0 FAIL / 0 BLOCKED**
+(real daemon, real cgroup v2 egress hooks, native XDP on a throwaway veth
+pair, real WardenCloud over loopback mTLS/SSE). It was not run on the bare
+host and is not a soak or production proof. Run these only on a disposable VM
+with serial/console access and a known lifeline address:
 
 1. Enable `[cloud_control]` with a pinned key and confirm the outbound
    `GET /api/v1/agent/stream` connection, plus poll fallback when the server
@@ -125,13 +132,23 @@ serial/console access and a known lifeline address:
 2. Test `contain_host` with `lifeline_cidrs` containing your management path
    and with `auto_lift_secs` set; verify egress denial, session severing, ack
    delivery, `lift_containment` restoration, and recovery after a daemon restart.
-3. Test `kill_process`, `freeze_cgroup`/`thaw_cgroup`, `quarantine_file` and
+3. To reproduce the containment row on a fresh disposable VM as root, stage
+   the exact rc.6 `warden` binary, the `warden-cloud` binary and
+   `scripts/qualification/containment_live.py`, then run
+   `python3 /root/qual/containment_live.py /root/qual/containment-evidence --warden-bin /root/qual/warden --cloud-bin /root/qual/warden-cloud`
+   (exit 0 PASS, 1 FAIL, 2 BLOCKED). The harness lifts containment through the
+   control plane before stopping the daemon, deletes its throwaway netns,
+   veth and cgroup, and never touches the primary interface. Note that after a
+   local `auto_lift_secs` deadline the agent restores kernel state and traffic
+   but does not ACK a cloud lift, so WardenCloud still reports the node
+   `contained=true` until an operator sends `lift_containment`.
+4. Test `kill_process`, `freeze_cgroup`/`thaw_cgroup`, `quarantine_file` and
    `fetch_forensics` against throwaway targets and confirm that `pid <= 1`, a
    recycled pid, a symlink target, and a path outside the quarantine policy are
    refused.
-4. Confirm `POST /api/v1/agent/posture` uploads deltas and a full baseline, and
+5. Confirm `POST /api/v1/agent/posture` uploads deltas and a full baseline, and
    that `set_posture` and `scan_posture` are acknowledged.
-5. Measure CPU, memory and event-drop behavior with the stream and posture
+6. Measure CPU, memory and event-drop behavior with the stream and posture
    loops enabled during the soak; none of this has been measured yet.
 
 ## Evidence references

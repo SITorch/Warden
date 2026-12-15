@@ -1,6 +1,6 @@
 # WARDEN-PRQ-01 — Phase 5 Kernel / Distribution Compatibility Matrix
 
-status=`NOT_QUALIFIED — RC.6 five guest rows (655 PASS / 0 FAIL / 0 BLOCKED) and bare-host row (57 PASS / 0 FAIL / 0 BLOCKED with host config isolated) executed, armed egress 14/14 and eight-hook matrix 74/74 on five kernels; real host containment and 24 h soak NOT_RUN`
+status=`NOT_QUALIFIED — RC.6 five guest rows (655 PASS / 0 FAIL / 0 BLOCKED) and bare-host row (57 PASS / 0 FAIL / 0 BLOCKED with host config isolated) executed, armed egress 14/14 and eight-hook matrix 74/74 on five kernels; real host containment PASS 168/168 on a Debian 13 disposable VM; 24 h soak NOT_RUN`
 
 artifact 80828fb077787ab90f0c238cdd838e3d94fe15059b95e7aa20724dcc7fb8bf4b
 version warden 0.1.0-rc.6
@@ -18,8 +18,12 @@ Ubuntu 26.04.1 (`7.0.0-15-generic`) also ran on the rc.6 artifact: its
 clean-config execution passed 57 checks / 0 FAIL / 0 BLOCKED (the initial run
 against the host's pre-existing invalid `/etc/warden/warden.toml` was 57 PASS /
 1 FAIL, `selftest.exit`, and is preserved, not counted as PASS); the
-eight-hook matrix was not run on the bare host. Real host containment and the
-24 h soak remain `NOT_RUN`, so the candidate is explicitly **not qualified**.
+eight-hook matrix was not run on the bare host. Real host containment was
+executed separately on the Debian 13 disposable VM with
+`scripts/qualification/containment_live.py`: **168 PASS / 0 FAIL / 0 BLOCKED**
+against the real daemon, a real cgroup v2 leaf and native XDP on a throwaway
+veth pair (§1.3.1, §1.4). The 24 h soak remains `NOT_RUN`, so the candidate is
+explicitly **not qualified**.
 
 Qualification used one portable binary artifact, SHA-256
 `80828fb077787ab90f0c238cdd838e3d94fe15059b95e7aa20724dcc7fb8bf4b`, built
@@ -48,6 +52,12 @@ only (57 checks); the eight-hook matrix was not run on the bare host.
 | `scripts/qualification/inode_guard_live.sh` | 16 | shadow allow + medium finding + no HIGH record, armed `-EPERM` for read/write/unlink, inode intactness, authorised uid 65534 still allowed, HIGH denial records, and a `SIGHUP` disarm that restores access |
 | `scripts/qualification/kill_responder_live.sh` | 9 | throwaway cgroup leaf, anchored uid-65534 victim, an outside `SIGTERM` that the victim survives, responder takedown of the signal sender, and an unprotected control that still dies |
 | `scripts/qualification/eight_hook_matrix.py` | 74 | per-hook eight-hook armed matrix: each of the eight BPF-LSM hooks (`file_open`, `mmap_file`, `inode_unlink`, `inode_rename`, `inode_setattr`, `file_permission`, `file_mprotect`, optional `inode_rmdir`) × eight cases (shadow allow + medium finding, armed `-EPERM` + HIGH finding, authorised uid 65534 allow, unrelated control allow, `SIGHUP` disarm allow + shadow finding), plus ten global checks (environment, exact artifact SHA-256, both config checks, shadow startup, seven required loader hook rows attached, optional `inode_rmdir` attached, `SIGHUP` reload to arm=true and arm=false, and pre-opened `file_permission` fd content intact) |
+| `scripts/qualification/containment_live.py` | 168 | standalone run on one disposable VM (not part of the 131-check `run_guest_matrix.sh` total): real host containment through the shipped daemon, cgroup v2 egress hooks, native XDP on a throwaway veth pair and a loopback WardenCloud mTLS/SSE control plane — baseline traffic, signed `contain_host`/`lift_containment`, lifeline reachability, non-lifeline TCP4/UDP4/TCP6/UDP6 `EPERM`, XDP ingress drop, real map catchalls, signed findings ingest, diagnostics while contained, armed denial counter, session severing, restart rehydration and fail-open detach, `SIGHUP` reapply, `auto_lift_secs` deadline, `emergency_disarm` latch and no-hooks refusal |
+
+The containment harness runs standalone on the Debian 13 disposable guest and
+is not counted in the 131-check guest-row total. It attaches native XDP only to
+a throwaway veth pair, creates one throwaway cgroup v2 leaf and network
+namespace, and never touches the guest's primary interface.
 
 The eight-hook harness runs the shipped `warden` binary against an unredacted
 local `127.0.0.1:0` HTTP finding sink. In shadow mode every unauthorised
@@ -149,7 +159,40 @@ signed cloud freezer round-trip in `live_cloud_freeze_thaw` executes the
 shipped product executor and ACK path in the test process against the real
 WardenCloud server and a real disposable cgroup v2 leaf; the underlying freezer
 path is also exercised live at kernel level on all five guests by
-`tests/freeze_thaw_privileged.rs`. Actual host containment remains `NOT_RUN`.
+`tests/freeze_thaw_privileged.rs`. The separate real host-containment run is
+recorded in §1.3.1.
+
+#### 1.3.1 Real host containment on a disposable VM (Debian 13)
+
+`scripts/qualification/containment_live.py` drove the shipped rc.6 daemon and
+the real WardenCloud binary (`1a362e95…`) on the Debian 13 guest
+(`6.12.121+deb13-amd64`) inside one throwaway cgroup v2 leaf, one throwaway
+network namespace/veth pair and a loopback mTLS/SSE control plane; the guest's
+primary interface was never touched. Result: **168 PASS / 0 FAIL / 0 BLOCKED**
+(exit 0). With signed commands issued through WardenCloud's REST API and
+delivered over the agent's real stream, the harness proved: baseline
+TCP4/UDP4/TCP6/UDP6 egress and ingress plus cloud reachability; a `contain_host`
+ACK, node state and persisted `cloud_containment.json`; lifeline TCP4/TCP6 and
+cloud reachability during containment; non-lifeline TCP4/UDP4/TCP6/UDP6 egress
+`EPERM`; lifeline allow versus non-lifeline drop through the XDP ingress
+shield; real `bpftool` map catchalls (`xdp_shun_v4/v6`, `egress_lpm_v4/v6`);
+signed findings ingest (26 findings accepted); `collect_diagnostics` while
+contained; the kernel `armed_denied` counter; `kill_sessions` severing one
+controlled PTY holder while the daemon and a non-PTY control survived;
+`lift_containment` restoring traffic and clearing map entries and state; daemon
+restart rehydration plus fail-open detach before restart and stream reconnect; a
+`SIGHUP` reapply; the `auto_lift_secs=60` deadline log, state removal and traffic
+restoration; `emergency_disarm` clearing the cloud node flag, its sticky
+`SIGHUP` latch, and a subsequent re-contain/lift; and a daemon with no kernel
+network hooks refusing `contain_host` and ACKing it `FAILED` without writing a
+state file.
+
+Boundary: one disposable Debian 13 VM, one kernel, one profile, one veth pair;
+not a host-wide proof, not run on the bare host, and not a soak. After a local
+`auto_lift_secs` deadline, WardenCloud still reports the node `contained=true`
+because the agent has no command to ACK for a deadline-driven lift; local kernel
+state and traffic are restored, but the cloud flag stays stale until an operator
+sends `lift_containment`.
 
 ### 1.4 Open qualification rows on this object
 
@@ -159,15 +202,18 @@ path is also exercised live at kernel level on all five guests by
 | Armed egress enforcement on this object | `PASS` on five guest kernels (14/14 each) | Only the five-guest, single-profile matrix; see the eight-hook row below |
 | Bare-host row | `PASS` on Ubuntu 26.04.1, `7.0.0-15-generic` (57 PASS / 0 FAIL / 0 BLOCKED with host config isolated) | See §1.2.1: the raw host-config attempt was 57 PASS / 1 FAIL (`selftest.exit` on the host's pre-existing invalid `/etc/warden/warden.toml`) and is preserved, not counted as PASS; the eight-hook matrix was not run on the bare host; compatibility evidence for one host kernel, not production qualification |
 | Eight-hook armed-enforcement matrix on this object | `PASS` on five guest kernels (74/74 each); `NOT_RUN` on the bare host | Seven required BPF-LSM hooks plus the optional `inode_rmdir` hook independently exercised for shadow allow + medium finding, armed `-EPERM` + HIGH finding, authorised uid allow, unrelated control allow, and `SIGHUP` disarm + shadow finding; plus artifact identity, config checks, loader attachment rows and `SIGHUP` reload arm=true/arm=false. `inode_rmdir` reports the `unlink` hook by design. Not a soak or real-environment proof |
-| Host containment (`contain_host` / `lift_containment`) on a disposable VM | `NOT_RUN` | Live test used simulated maps; lifeline, session sever, auto-lift, restart recovery and lockout scenarios are open |
+| Host containment (`contain_host` / `lift_containment`) on a disposable VM | `PASS` on one Debian 13 disposable VM (`6.12.121+deb13-amd64`): 168 PASS / 0 FAIL / 0 BLOCKED (`scripts/qualification/containment_live.py`); `NOT_RUN` on the bare host | Real daemon, real cgroup v2 egress hooks, native XDP on a throwaway veth pair and real WardenCloud mTLS/SSE; covered lifeline reachability, non-lifeline TCP4/UDP4/TCP6/UDP6 `EPERM`, XDP ingress drop, map catchalls, signed findings ingest, diagnostics while contained, armed denial counter, session severing, lift/map/state cleanup, restart rehydration and fail-open detach, `SIGHUP` reapply, `auto_lift_secs` deadline, `emergency_disarm` latch and no-hooks refusal. One VM/kernel/profile, not a soak or production proof; after local auto-lift the cloud node `contained` flag stays `true` until `lift_containment` |
 | Deep remote actions (`kill_process`, `freeze_cgroup`, `thaw_cgroup`, `quarantine_file`, `fetch_forensics`) | `PASS` (live on Debian 13; freezer kernel path also `PASS` on five guests) | `kill_process`, `quarantine_file` and `fetch_forensics` **PASS** live on Debian 13; the real signed `freeze_cgroup`/`thaw_cgroup` round-trip stopped and resumed a real disposable cgroup v2 workload and ACKed read-back summaries on WardenCloud, with a reserved `init.scope` target ACKed `FAILED` and kernel state unchanged. The live cloud tests execute the shipped executors and ACK path in the test process against real WardenCloud, not a long-running daemon deployment; freezer-kernel interaction with the armed matrix and soak is unmeasured |
 | Phase 2 posture upload and `set_posture` / `scan_posture` | `PASS` (live, Debian 13) | One live Agent ↔ WardenCloud run; no qualified production deployment or soak |
 | 24 h soak on this object | `NOT_RUN` | Deferred to a dedicated server; no soak has run on the rc.6 artifact |
 | Live SENTINEL / WARDEN Cloud delivery | `NOT_RUN` | No authorized endpoint, tenant, credential, or permission |
 
 A `SKIP`, `BLOCKED`, or `NOT_RUN` is never reported as a `PASS`. The five guest
-rows and the bare-host row do not qualify the object for production; the
-missing real host containment and 24 h soak keep the candidate `NOT_QUALIFIED`.
+rows, the bare-host row and the single-VM containment run do not qualify the
+object for production; the unrun 24 h soak, the remaining exhaustive egress and
+kill-responder edge cases, bare-host containment and eight-hook rows, live
+SENTINEL delivery and the other open rows above keep the candidate
+`NOT_QUALIFIED`.
 
 ### Release Candidate 5 candidate (previous artifact, historical)
 

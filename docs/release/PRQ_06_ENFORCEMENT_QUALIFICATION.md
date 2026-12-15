@@ -1,6 +1,6 @@
 # WARDEN-PRQ-01 — Phase 6 Enforcement Qualification Status
 
-status=`EXECUTED on five guest kernels and the Ubuntu 26.04 bare host for Release Candidate 6 (guest rows 655 PASS / 0 FAIL / 0 BLOCKED, including eight-hook 74/74 each; bare-host row 57 PASS / 0 FAIL / 0 BLOCKED with host config isolated); not a production qualification`
+status=`EXECUTED on five guest kernels, the Ubuntu 26.04 bare host, and one Debian 13 disposable VM for Release Candidate 6 (guest rows 655 PASS / 0 FAIL / 0 BLOCKED, including eight-hook 74/74 each; bare-host row 57 PASS / 0 FAIL / 0 BLOCKED with host config isolated; real host containment 168 PASS / 0 FAIL / 0 BLOCKED on Debian 13 disposable VM); not a production qualification`
 
 The three enforcement axes now each have live, armed evidence on the rc.6
 artifact `80828fb077787ab90f0c238cdd838e3d94fe15059b95e7aa20724dcc7fb8bf4b`
@@ -123,6 +123,28 @@ with the read-back summary; the signed `thaw_cgroup` command set
 reserved `init.scope` target was refused by the product, ACKed `FAILED`, and
 left kernel state unchanged.
 
+Real host containment was executed separately on the Debian 13 disposable VM
+(`6.12.121+deb13-amd64`) with `scripts/qualification/containment_live.py`
+against the rc.6 artifact, the real WardenCloud binary and a throwaway cgroup
+v2 leaf plus native XDP on a throwaway veth pair: **168 PASS / 0 FAIL / 0
+BLOCKED** (exit 0). It verified baseline TCP4/UDP4/TCP6/UDP6 traffic; signed
+`contain_host` ACK/node state/persisted state file; lifeline TCP4/TCP6 and cloud
+reachability; non-lifeline TCP4/UDP4/TCP6/UDP6 egress `EPERM`; XDP ingress
+allow/drop; real `bpftool` map catchalls; signed findings ingest (26 accepted);
+`collect_diagnostics` while contained; the kernel `armed_denied` counter;
+`kill_sessions` severing one PTY holder while daemon and non-PTY control
+survived; `lift_containment` restoration and map/state cleanup; restart
+rehydration and fail-open detach; `SIGHUP` reapply; `auto_lift_secs=60` deadline
+log, state removal and traffic restoration; `emergency_disarm` node clear,
+sticky `SIGHUP` latch and re-contain/lift; and no-hooks `contain_host` refusal
+ACKed `FAILED` with no state file.
+
+Boundary: one disposable VM, one kernel, one profile, one veth pair; not run on
+the bare host and not a soak. After a local `auto_lift_secs` deadline the
+WardenCloud node `contained` flag stays `true` until an operator sends
+`lift_containment`, because the agent has no command to ACK for a
+deadline-driven lift; local kernel state and traffic are restored.
+
 ### 1.4 What this does not prove
 
 - Not a production qualification: the guest rows ran in disposable Incus VMs
@@ -131,12 +153,19 @@ left kernel state unchanged.
 - The eight-hook per-hook matrix PASS is on the five disposable guest kernels
   (74/74 each); it has not been run on the bare host, and it is not a soak or a
   real-environment false-positive measurement.
-- Real host containment through cgroup egress/XDP maps on a real host is
-  `NOT_RUN`; the cloud `contain_host` test uses simulated maps.
+- Real host containment through cgroup egress/XDP maps passed on one Debian 13
+  disposable VM (`6.12.121+deb13-amd64`, 168 PASS / 0 FAIL / 0 BLOCKED) via
+  `scripts/qualification/containment_live.py`, using a real cgroup v2 leaf,
+  native XDP on a throwaway veth pair and the real WardenCloud binary over
+  loopback mTLS/SSE. It was not run on the bare host, and it is not a soak or a
+  production proof. After a local `auto_lift_secs` deadline the cloud node
+  `contained` flag stays `true` until an operator sends `lift_containment`
+  because the agent has no command to ACK for a deadline-driven lift.
 - The bare-host row proves one Ubuntu 26.04.1 host kernel (`7.0.0-15-generic`)
   with host config isolated (57 PASS / 0 FAIL / 0 BLOCKED; the raw host-config
   attempt was 57 PASS / 1 FAIL, preserved); it does not include the eight-hook
-  matrix, and real containment and the 24 h soak remain `NOT_RUN`.
+  matrix, host containment was not run on the bare host, and the 24 h soak
+  remains `NOT_RUN`.
 - The live cloud freezer round-trip executes the shipped product executor and
   ACK path in the test process against the real WardenCloud server and a real
   disposable cgroup v2 leaf; the freezer syscall path also ran live at kernel
@@ -206,13 +235,16 @@ For each axis, in a fresh disposable VM:
 | Privileged test harness honesty | `PASS` |
 | Eight-hook armed matrix | `PASS` on five guest kernels (74/74 each); `NOT_RUN` on the bare host |
 | Bare-host row | `PASS` on Ubuntu 26.04.1, `7.0.0-15-generic` (57/0/0 with host config isolated; raw host-config run 57 PASS / 1 FAIL preserved) |
+| Host containment (live) | `PASS` on one Debian 13 disposable VM (`6.12.121+deb13-amd64`): 168/0/0 via `scripts/qualification/containment_live.py`; `NOT_RUN` on the bare host |
 | 24 h soak | `NOT_RUN` (deferred) |
 | Overall enforcement qualification | `PARTIAL` → production blocker remains |
 
-The three axes have live armed evidence on the rc.6 object, and the five guest
-kernel rows include the per-hook eight-hook matrix. What keeps the overall status
-at `PARTIAL` is breadth, not a failing check: real host containment and the
-24 h soak have not run, the eight-hook matrix has not run on the bare host, and
-the exhaustively open egress and kill-responder edge cases in
-`WARDEN_FINAL_KNOWN_LIMITATIONS.md` remain unpromised. None of them may be
-reported as `PASS` on the strength of the five guest rows or the bare-host row.
+The three axes have live armed evidence on the rc.6 object, the five guest
+kernel rows include the per-hook eight-hook matrix, and real host containment
+passed 168/168 on one Debian 13 disposable VM. What keeps the overall status at
+`PARTIAL` is breadth, not a failing check: host containment has not run on the
+bare host or as a soak, the 24 h soak has not run, the eight-hook matrix has not
+run on the bare host, and the exhaustively open egress and kill-responder edge
+cases in `WARDEN_FINAL_KNOWN_LIMITATIONS.md` remain unpromised. None of them may
+be reported as `PASS` on the strength of the five guest rows, the bare-host row
+or the single containment VM run.

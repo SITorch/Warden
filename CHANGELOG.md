@@ -55,6 +55,15 @@ qualification harness changed.
   `freeze_cgroup`/`thaw_cgroup` round-trip on a real cgroup v2 leaf) and
   `run_guest_matrix.sh` (one row per guest, PASS/FAIL/BLOCKED counted from the
   `CLASSIFICATION` lines).
+- **Live host-containment harness.** `scripts/qualification/containment_live.py`
+  drives the real daemon, a real cgroup v2 leaf, native XDP on a throwaway veth
+  pair and a loopback WardenCloud mTLS/SSE control plane; it covers signed
+  `contain_host`/`lift_containment`, lifeline reachability, non-lifeline
+  TCP4/UDP4/TCP6/UDP6 egress `EPERM`, XDP ingress drop, real map catchalls,
+  signed findings ingest, diagnostics while contained, the armed denial
+  counter, session severing, restart rehydration and fail-open detach,
+  `SIGHUP` reapply, the `auto_lift_secs` deadline, `emergency_disarm` latch and
+  no-hooks refusal.
 
 ### Evidence
 
@@ -76,9 +85,18 @@ qualification harness changed.
   `freeze_cgroup`/`thaw_cgroup` round-trip on a real disposable cgroup v2 leaf
   and observed the reserved `init.scope` refusal ACKed `FAILED` with state
   unchanged.
-- Not run, and not claimed: real host containment through cgroup egress/XDP
-  maps, the remaining exhaustive egress and kill-responder edge-case matrices,
-  the eight-hook matrix on the bare host, and the 24 h soak.
+- Real host containment on the Debian 13 disposable VM
+  (`6.12.121+deb13-amd64`) on the same artifact: **168 PASS / 0 FAIL /
+  0 BLOCKED** via `scripts/qualification/containment_live.py` against real
+  cgroup v2 egress hooks, native XDP on a throwaway veth pair and WardenCloud
+  `1a362e95…` over loopback mTLS/SSE. It was not run on the bare host. After a
+  local `auto_lift_secs` deadline the agent restores kernel state and traffic
+  but WardenCloud still reports the node `contained=true` until an operator
+  sends `lift_containment`.
+- Not run, and not claimed: the remaining exhaustive egress and kill-responder
+  edge-case matrices, default safety after reload/reboot/disarm, clean-host
+  install/service/reload/deadman, E-09 live insert-refusal telemetry, the
+  eight-hook matrix and containment on the bare host, and the 24 h soak.
 
 ## [0.1.0-rc.5] — 2026-12-14
 
