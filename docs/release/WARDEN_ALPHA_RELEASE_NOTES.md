@@ -19,10 +19,14 @@
 > (real cgroup v2 egress hooks, native XDP on a throwaway veth pair, real
 > WardenCloud mTLS/SSE); it was not run on the bare host. The standalone
 > exhaustive cgroup egress matrix passed 96 PASS / 0 FAIL / 0 BLOCKED on each
-> of the five guest kernels (480 PASS total); the remaining kill-responder
-> edge-case matrix, default-safety and clean-host rows, E-09 insert-refusal
-> telemetry, and the 24 h soak are `NOT_RUN` or open. It is explicitly
-> unqualified. The last published pre-release is `v0.1.0-rc.2`.
+> of the five guest kernels (480 PASS total) and the standalone kill-responder
+> edge matrix passed 49 PASS / 0 FAIL / 0 BLOCKED on each of the same five
+> kernels (245 PASS total). The clean-host install/service/reload/deadman row
+> passed on a fresh Debian 13.8 VM with the shipped units after a scoped
+> tracefs group grant (no DAC capability). Default safety is still `PARTIAL`,
+> E-09 insert-refusal telemetry is `NOT_RUN`, and the 24 h soak is `NOT_RUN`.
+> It is explicitly unqualified. The last published pre-release is
+> `v0.1.0-rc.2`.
 
 These notes describe the `v0.1.0-rc.6` source candidate: an **experimental,
 observe-first** Linux host sensor with optional, off-by-default enforcement. It
@@ -47,6 +51,8 @@ agent, and the rc.4 ring fix.
 | Live cloud E2E | `PASS` — `live_cloud_e2e`, `phase2_posture_e2e` and `live_cloud_freeze_thaw` on the Debian 13 guest; the last includes a signed `freeze_cgroup`/`thaw_cgroup` round-trip on a real cgroup v2 leaf |
 | Bare-host row | `PASS` — 57 PASS / 0 FAIL / 0 BLOCKED on Ubuntu 26.04.1 `7.0.0-15-generic` with host config isolated; raw host-config run 57 PASS / 1 FAIL (`selftest.exit` on pre-existing invalid `/etc/warden/warden.toml`) preserved, not counted as PASS; eight-hook matrix not run on the bare host |
 | Eight-hook armed matrix | `PASS` on five guest kernels (74/74 each); `NOT_RUN` on the bare host |
+| Kill-responder edge matrix | `PASS` on five guest kernels (49/49 each; 245 PASS / 0 FAIL / 0 BLOCKED standalone via `scripts/qualification/kill_responder_matrix_live.py`); `NOT_RUN` on the bare host |
+| Clean-host install/service/reload/deadman | `PASS` on one fresh Debian 13.8 VM (`6.12.121+deb13-amd64`, systemd 257) with the shipped units, including the `warden-tracefs.service` scoped group grant: start, arm, guarded-write denial, `SIGHUP` disarm/re-arm, rejected invalid reload, invalid-restart deadman alerts, recovery, and real-reboot re-arm. The pre-grant `FAIL` is preserved in `PRQ_08` §9; the `PASS` is §10 |
 | Host containment (live) | `PASS` — 168 PASS / 0 FAIL / 0 BLOCKED on one Debian 13 disposable VM (`6.12.121+deb13-amd64`) via `scripts/qualification/containment_live.py`: real cgroup v2 egress hooks + native XDP on a throwaway veth pair, real WardenCloud mTLS/SSE; `NOT_RUN` on the bare host. After a local `auto_lift_secs` deadline the cloud node `contained` flag stays `true` until `lift_containment` |
 | 24 h soak | `NOT_RUN` on this candidate; rc.2 `soak.cpu` FAIL and rc.3 `soak.ring_drops` FAIL are retained for their own objects only |
 | Tag / GitHub Release | None for `v0.1.0-rc.6`; `v0.1.0-rc.2` remains the last published pre-release |
@@ -229,8 +235,13 @@ verify them with `sha256sum -c SHA256SUMS` before use.
   passed 168 PASS / 0 FAIL / 0 BLOCKED on one Debian 13 disposable VM via
   `scripts/qualification/containment_live.py` (real cgroup v2 egress hooks,
   native XDP on a throwaway veth pair, real WardenCloud mTLS/SSE), but it was
-  not run on the bare host. The eight-hook matrix was not run on the bare
-  host, and the kill-responder edge cases remain open.
+  not run on the bare host. The eight-hook matrix was not run on the bare host.
+  The kill-responder edge matrix passed 49/49 on each of the same five kernels
+  (245 PASS total), and the clean-host install/service/reload/deadman row passed
+  on a fresh Debian 13.8 VM with the shipped units after the scoped tracefs
+  group grant. Default safety remains `PARTIAL` because reboot persistence is
+  observed for the guarded file but not yet for egress or kill-responder
+  arming.
   Historical FINAL-02 armed proofs belong to a prior object and do not qualify
   this one. The signed cloud `freeze_cgroup`/`thaw_cgroup` round-trip passed
   live on Debian 13; the freezer path also passed live at kernel level on all
