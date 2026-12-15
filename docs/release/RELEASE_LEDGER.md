@@ -102,10 +102,17 @@ under a version that already names different bytes.
     also passed 96 PASS / 0 FAIL / 0 BLOCKED on each of the five guest kernels
     (480 PASS total standalone, loopback-only throwaway namespaces; `pkt_arm`
     false, one `cgroup_path` change/restart cycle, E-09 forced `map_full`
-    insert still `NOT_RUN`). The 24 h soak is `NOT_RUN`; the remaining
-    kill-responder edge cases, default safety, clean-host
-    install/service/reload/deadman, E-09 insert-refusal telemetry and live
-    SENTINEL delivery remain open. The rc.5
+    insert still `NOT_RUN`). The standalone kill-responder edge matrix
+    (`scripts/qualification/kill_responder_matrix_live.py`) passed
+    49 PASS / 0 FAIL / 0 BLOCKED on each of the same five guest kernels (245
+    PASS total standalone): safe defaults with every `respond.kill_*` false,
+    repeated takedown, unprotected control, protected-sender `action=refused`,
+    `SIGHUP` disarm/re-arm proven by behaviour, and live
+    `process_creation`/`network_connect`/`privilege_change`/`file_tamper` kills;
+    PID-reuse/self/init/unproven identity branches remain unit-test-only. The
+    24 h soak is `NOT_RUN`; default safety (post-arm reboot persistence),
+    clean-host install/service/reload/deadman, E-09 insert-refusal telemetry and
+    live SENTINEL delivery remain open. The rc.5
     rows and the rc.5 artifact `890af731…` must not be cited for egress
     enforcement, and rc.6 may not be tagged or published under its version
     string.

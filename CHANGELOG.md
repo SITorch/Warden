@@ -73,6 +73,16 @@ qualification harness changed.
   classified restart-required followed by a real restart that moves enforcement
   and detaches the old cgroups. It runs in one throwaway loopback-only network
   namespace with three throwaway cgroup v2 leaves and removes them at teardown.
+- **Live kill-responder edge matrix.**
+  `scripts/qualification/kill_responder_matrix_live.py` (49 checks per guest)
+  extends the 9-check baseline with safe defaults (all four `respond.kill_*`
+  false observes the same classes and kills nobody), repeated takedown at one
+  anchored uid-65534 victim, an unprotected control, protected-sender
+  `action=refused`, `SIGHUP` disarm and re-arm proven by behaviour, and live
+  `process_creation`/`network_connect`/`privilege_change`/`file_tamper` kills.
+  It uses one throwaway cgroup v2 leaf, one throwaway root-owned work directory,
+  throwaway binaries, a `127.0.0.1`-only listener and one throwaway daemon, and
+  verifies that nothing survives teardown.
 
 ### Evidence
 
@@ -92,6 +102,16 @@ qualification harness changed.
   cgroups plus one sibling; one `cgroup_path` change/restart cycle;
   `pkt_arm` stayed false (no established-connection cutoff test); E-09 forced
   `map_full` insert remains `NOT_RUN`; not run on the bare host and not a soak.
+- Standalone live kill-responder edge matrix on the same five guest kernels and
+  artifact: **49 PASS / 0 FAIL / 0 BLOCKED on each (245 PASS total)**, exit 0,
+  cleanup verified on every guest (no leftover agent, cgroup, listener or work
+  process). It proved safe defaults, two successive takedowns at one anchored
+  victim, an unprotected control, a protected-sender `action=refused`,
+  `SIGHUP` disarm/re-arm, and live `process_creation`, `network_connect`,
+  `privilege_change` and `file_tamper` `action=killed` records. Boundary:
+  loopback-only traffic; one anchored victim per phase; PID-reuse, self/init
+  and unproven/unverifiable identity branches remain unit-test-only; not run on
+  the bare host and not a soak.
 - Bare-host row on Ubuntu 26.04.1 (`7.0.0-15-generic`) on the same artifact:
   **57 PASS / 0 FAIL / 0 BLOCKED** with the host's pre-existing invalid
   `/etc/warden/warden.toml` isolated in a private mount namespace (host file
@@ -113,12 +133,11 @@ qualification harness changed.
   local `auto_lift_secs` deadline the agent restores kernel state and traffic
   but WardenCloud still reports the node `contained=true` until an operator
   sends `lift_containment`.
-- Not run, and not claimed: the remaining kill-responder edge-case matrix,
-  default safety after reboot and kill disarm (egress SIGHUP
-  shadow/armed/disarm and guarded-file SIGHUP arm/disarm are exercised),
-  clean-host install/service/reload/deadman, E-09 live insert-refusal
-  telemetry, the eight-hook matrix and containment on the bare host, and the
-  24 h soak.
+- Not run, and not claimed: post-arm reboot persistence (egress SIGHUP
+  shadow/armed/disarm, guarded-file SIGHUP arm/disarm and kill-responder
+  SIGHUP disarm/re-arm are exercised), clean-host install/service/reload/deadman,
+  E-09 live insert-refusal telemetry, the eight-hook matrix and containment on
+  the bare host, and the 24 h soak.
 
 ## [0.1.0-rc.5] — 2026-12-14
 

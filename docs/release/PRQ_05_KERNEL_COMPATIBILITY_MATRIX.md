@@ -40,7 +40,7 @@ preserve the rc.2 and rc.1 matrices as historical evidence for *their* objects
 only; this section's historical subsections keep the rc.5, rc.4 and rc.3
 records as history for their previous objects.
 
-## 1. Release Candidate 6 candidate (five guest rows, eight-hook matrix on five guests, and bare-host row executed; not fully qualified)
+## 1. Release Candidate 6 candidate (five guest rows, eight-hook and kill-responder edge matrices on five guests, and bare-host row executed; not fully qualified)
 
 ### 1.1 Method and harness
 
@@ -57,6 +57,7 @@ only (57 checks); the eight-hook matrix was not run on the bare host.
 | `scripts/phase6_privileged_validation.sh` | 14 | the armed egress matrix: config refusals, no-agent baseline, client cgroup confinement, shadow allow with a shadow counter hit and a `SHADOW` statement, live `ARMED` attach reporting `hooks 4/4`, armed TCP4 / UDP4 / TCP6 denial, an armed denial counter, and an allowed connect on a non-blocked port |
 | `scripts/qualification/inode_guard_live.sh` | 16 | shadow allow + medium finding + no HIGH record, armed `-EPERM` for read/write/unlink, inode intactness, authorised uid 65534 still allowed, HIGH denial records, and a `SIGHUP` disarm that restores access |
 | `scripts/qualification/kill_responder_live.sh` | 9 | throwaway cgroup leaf, anchored uid-65534 victim, an outside `SIGTERM` that the victim survives, responder takedown of the signal sender, and an unprotected control that still dies |
+| `scripts/qualification/kill_responder_matrix_live.py` | 49 | standalone run on each of the five disposable guests (245 checks total, not part of the 131-check `run_guest_matrix.sh` total): safe defaults with every `respond.kill_*` false observing the same four classes and killing nobody; repeated outside signals at one anchored uid-65534 victim; an unprotected control; a protected sender refused with `action=refused`; `SIGHUP` disarm and re-arm proven by behaviour; and live `kill_reverse_shell` (app-context shell exec and unsanctioned loopback connect), `kill_privilege_escalation` (real euid→0 raise) and `kill_ransomware` (watched-name unlink) |
 | `scripts/qualification/eight_hook_matrix.py` | 74 | per-hook eight-hook armed matrix: each of the eight BPF-LSM hooks (`file_open`, `mmap_file`, `inode_unlink`, `inode_rename`, `inode_setattr`, `file_permission`, `file_mprotect`, optional `inode_rmdir`) × eight cases (shadow allow + medium finding, armed `-EPERM` + HIGH finding, authorised uid 65534 allow, unrelated control allow, `SIGHUP` disarm allow + shadow finding), plus ten global checks (environment, exact artifact SHA-256, both config checks, shadow startup, seven required loader hook rows attached, optional `inode_rmdir` attached, `SIGHUP` reload to arm=true and arm=false, and pre-opened `file_permission` fd content intact) |
 | `scripts/qualification/containment_live.py` | 168 | standalone run on one disposable VM (not part of the 131-check `run_guest_matrix.sh` total): real host containment through the shipped daemon, cgroup v2 egress hooks, native XDP on a throwaway veth pair and a loopback WardenCloud mTLS/SSE control plane — baseline traffic, signed `contain_host`/`lift_containment`, lifeline reachability, non-lifeline TCP4/UDP4/TCP6/UDP6 `EPERM`, XDP ingress drop, real map catchalls, signed findings ingest, diagnostics while contained, armed denial counter, session severing, restart rehydration and fail-open detach, `SIGHUP` reapply, `auto_lift_secs` deadline, `emergency_disarm` latch and no-hooks refusal |
 | `scripts/qualification/egress_matrix_live.py` | 96 | standalone run on each of the five disposable guests (480 checks total, not part of the 131-check `run_guest_matrix.sh` total): exhaustive live cgroup egress matrix through the real daemon — direct TCP4/UDP4/TCP6/UDP6, `SIGHUP` shadow→armed, rule change while armed with generation advance, disarm back to shadow with counter proof, `extra_cgroups`, sibling confinement, non-matching port/protocol/address controls, and `cgroup_path` change classification with restart-required warning followed by a restart that moves enforcement and detaches the old cgroups |
@@ -69,6 +70,15 @@ egress matrix harness also runs standalone on each of the five guests (not
 counted in the 131-check total); it uses one throwaway loopback-only network
 namespace, three throwaway cgroup v2 leaves (primary, extra, sibling) and one
 throwaway daemon, and never touches the guest's primary interface.
+
+The kill-responder edge harness also runs standalone on each of the five guests
+(not counted in the 131-check total). It uses one throwaway cgroup v2 leaf, one
+throwaway root-owned work directory, throwaway victim/protected-sender/
+privilege-raise binaries, one loopback-only listener and one throwaway daemon,
+and it re-verifies that no agent process, cgroup, listener or work process
+survives. The trigger file that the uid-65534 protected sender polls lives in
+`/tmp` because `/root` is not traversable by that uid; the work directory is
+`0711` for the same reason.
 
 The eight-hook harness runs the shipped `warden` binary against an unredacted
 local `127.0.0.1:0` HTTP finding sink. In shadow mode every unauthorised
@@ -205,6 +215,47 @@ because the agent has no command to ACK for a deadline-driven lift; local kernel
 state and traffic are restored, but the cloud flag stays stale until an operator
 sends `lift_containment`.
 
+#### 1.3.2 Live kill-responder edge matrix (five guests)
+
+`scripts/qualification/kill_responder_matrix_live.py` drove the shipped rc.6
+daemon's real detect → responder → `pidfd_send_signal` path inside each of the
+five disposable guests. Result: **49 PASS / 0 FAIL / 0 BLOCKED on every guest,
+245 PASS total** (exit 0), with cleanup verified on every guest (no leftover
+agent, cgroup, listener or work process). It used one throwaway cgroup v2 leaf,
+one throwaway root-owned work directory, throwaway victim/protected-sender/
+privilege-raise binaries, a loopback-only listener and one throwaway daemon; the
+guests' primary interfaces and system configuration were never touched.
+
+On each kernel the harness proved:
+
+- safe defaults: `mode=enforce` with all four `respond.kill_*` false emitted
+  `action=observed` for the same shell-exec, unsanctioned-connect,
+  privilege-raise and watched-file classes, logged no `ENFORCED:` line, and
+  killed no actor;
+- repeated takedown: two successive outside `SIGTERM`s at one anchored
+  uid-65534 victim left the victim alive each time and killed each sender
+  through `endpoint:self_tamper action=killed`;
+- an unprotected control: its sender survived and the control victim died from
+  the plain signal;
+- protected sender refusal: a uid-65534 process that is itself in the protected
+  set signalled another protected process; the responder logged
+  `refusing to kill … protected (live on-demand check)` and `action=refused`,
+  and neither process was killed;
+- `SIGHUP` disarm and re-arm of `kill_takedown_attacker` while the daemon kept
+  running: after disarm the sender survived and no new `action=killed` appeared;
+  after re-arm the next sender was killed and the victim survived;
+- the remaining live kill classes: `endpoint:process_creation action=killed`
+  for an app-context shell exec, `endpoint:network_connect action=killed` for an
+  unsanctioned loopback connect, `endpoint:privilege_change action=killed` for a
+  real `setresuid` raise to euid 0, and `endpoint:file_tamper action=killed` for
+  a watched-name unlink.
+
+Boundary: PID-reuse refusal, self/init refusal and the `Unproven`/
+`Unverifiable` identity branches are proven by unit tests only and are not
+claimed as live runs here; the harness records that boundary in its summary.
+Loopback traffic only; one anchored victim per phase; one `SIGHUP`
+disarm/re-arm cycle; not run on the bare host and not a soak.
+
 ### 1.4 Open qualification rows on this object
 
 | Qualification check | Status | Boundary |
@@ -212,6 +263,7 @@ sends `lift_containment`.
 | Five guest-kernel rows on this object | `PASS` (655 PASS / 0 FAIL / 0 BLOCKED; 131 per guest) | See §1.2; includes eight-hook matrix 74/74 on each guest; compatibility evidence, not production qualification |
 | Armed egress enforcement on this object | `PASS` on five guest kernels (14/14 each) | Only the five-guest, single-profile matrix; see the eight-hook row below |
 | Exhaustive cgroup egress matrix on this object | `PASS` on five guest kernels (96/96 each; 480 PASS / 0 FAIL / 0 BLOCKED standalone) | `scripts/qualification/egress_matrix_live.py` uses one throwaway loopback-only network namespace and three throwaway cgroup v2 leaves (primary, extra, sibling). Covers direct TCP4/UDP4/TCP6/UDP6; `SIGHUP` shadow→armed and armed→shadow with counter proof; rule change while armed with generation advance 2→3; `extra_cgroups`; sibling/unattached confinement; non-matching port, protocol and address controls in both families; `cgroup_path` change classified C with restart-required warning, old cgroups disarmed/cleared and new path not enforced, then a restart that enforces the new path and detaches the old cgroups. Boundary: loopback-only traffic; at most two attached cgroups plus one sibling; one `cgroup_path` change/restart cycle; `pkt_arm` stayed false so no established-connection cutoff test; E-09 `map_full` forced insert still `NOT_RUN`; a policy summary reports 8 exact keys for 4 deny rules (specific-port plus port=0 companion keys); not run on the bare host and not a soak |
+| Kill-responder edge matrix on this object | `PASS` on five guest kernels (49/49 each; 245 PASS / 0 FAIL / 0 BLOCKED standalone) | `scripts/qualification/kill_responder_matrix_live.py`: safe defaults with all `respond.kill_*` false, repeated takedown at one anchored victim, unprotected control, protected-sender `action=refused`, `SIGHUP` disarm/re-arm proven by behaviour, and live `process_creation`/`network_connect`/`privilege_change`/`file_tamper` kills. PID-reuse, self/init and unproven/unverifiable identity branches remain unit-test-only; loopback-only traffic; not run on the bare host and not a soak |
 | Bare-host row | `PASS` on Ubuntu 26.04.1, `7.0.0-15-generic` (57 PASS / 0 FAIL / 0 BLOCKED with host config isolated) | See §1.2.1: the raw host-config attempt was 57 PASS / 1 FAIL (`selftest.exit` on the host's pre-existing invalid `/etc/warden/warden.toml`) and is preserved, not counted as PASS; the eight-hook matrix was not run on the bare host; compatibility evidence for one host kernel, not production qualification |
 | Eight-hook armed-enforcement matrix on this object | `PASS` on five guest kernels (74/74 each); `NOT_RUN` on the bare host | Seven required BPF-LSM hooks plus the optional `inode_rmdir` hook independently exercised for shadow allow + medium finding, armed `-EPERM` + HIGH finding, authorised uid allow, unrelated control allow, and `SIGHUP` disarm + shadow finding; plus artifact identity, config checks, loader attachment rows and `SIGHUP` reload arm=true/arm=false. `inode_rmdir` reports the `unlink` hook by design. Not a soak or real-environment proof |
 | Host containment (`contain_host` / `lift_containment`) on a disposable VM | `PASS` on one Debian 13 disposable VM (`6.12.121+deb13-amd64`): 168 PASS / 0 FAIL / 0 BLOCKED (`scripts/qualification/containment_live.py`); `NOT_RUN` on the bare host | Real daemon, real cgroup v2 egress hooks, native XDP on a throwaway veth pair and real WardenCloud mTLS/SSE; covered lifeline reachability, non-lifeline TCP4/UDP4/TCP6/UDP6 `EPERM`, XDP ingress drop, map catchalls, signed findings ingest, diagnostics while contained, armed denial counter, session severing, lift/map/state cleanup, restart rehydration and fail-open detach, `SIGHUP` reapply, `auto_lift_secs` deadline, `emergency_disarm` latch and no-hooks refusal. One VM/kernel/profile, not a soak or production proof; after local auto-lift the cloud node `contained` flag stays `true` until `lift_containment` |
@@ -223,7 +275,7 @@ sends `lift_containment`.
 A `SKIP`, `BLOCKED`, or `NOT_RUN` is never reported as a `PASS`. The five guest
 rows, the bare-host row and the single-VM containment run do not qualify the
 object for production; the unrun 24 h soak, the remaining kill-responder
-edge cases, default-safety, clean-host and E-09 rows, bare-host containment
+default-safety, clean-host and E-09 rows, bare-host containment
 and eight-hook rows, live SENTINEL delivery and the other open rows above keep
 the candidate `NOT_QUALIFIED`.
 

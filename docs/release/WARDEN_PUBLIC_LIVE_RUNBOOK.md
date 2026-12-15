@@ -24,9 +24,14 @@ not contain a raw host log, credential, hostname, account, PID, or private IP.
 > on the bare host; the standalone exhaustive cgroup egress matrix
 > (`scripts/qualification/egress_matrix_live.py`) passed 96 PASS / 0 FAIL /
 > 0 BLOCKED on each of the five guest kernels (480 PASS total, loopback-only
-> throwaway namespaces, `pkt_arm` false, E-09 forced insert still `NOT_RUN`),
-> while the kill-responder edge-case matrix, default-safety and clean-host
-> rows, E-09 insert-refusal telemetry, and the 24 h soak are `NOT_RUN` or open,
+> throwaway namespaces, `pkt_arm` false, E-09 forced insert still `NOT_RUN`);
+> the standalone kill-responder edge matrix
+> (`scripts/qualification/kill_responder_matrix_live.py`) passed 49 PASS /
+> 0 FAIL / 0 BLOCKED on each of the same five guest kernels (245 PASS total,
+> safe defaults, repeated takedown, protected-sender refusal, `SIGHUP`
+> disarm/re-arm and the four live kill classes), while default-safety
+> (post-arm reboot persistence) and clean-host rows, E-09 insert-refusal
+> telemetry, and the 24 h soak are `NOT_RUN` or open,
 > and the rc.5 artifact
 > `890af731…` could not
 > attach a cgroup egress hook at all (`bpf_link_create` `EINVAL`), so nothing
@@ -88,6 +93,22 @@ removes them at teardown; it does not touch the guest's primary interface. Its
 covered scope and boundaries are listed in `PRQ_05` §1.4: `pkt_arm` remained
 false, one `cgroup_path` change/restart cycle ran, and E-09 `map_full` forced
 insert is still `NOT_RUN`.
+
+### 17.1 Optional live kill-responder edge matrix
+
+`scripts/qualification/kill_responder_matrix_live.py` passed 49 PASS / 0 FAIL /
+0 BLOCKED on each of the five guest kernels (245 PASS total). To reproduce it as
+root on a disposable guest with the exact rc.6 binary staged:
+`python3 /root/qual/kill_responder_matrix_live.py /root/qual/kill-evidence --warden-bin /root/qual/warden`
+(exit 0 PASS, 1 FAIL, 2 BLOCKED). It creates one throwaway cgroup v2 leaf, one
+throwaway root-owned work directory (`0711`), throwaway victim/protected-sender/
+privilege-raise binaries, a `127.0.0.1`-only listener and one throwaway daemon;
+the uid-65534 sender polls a trigger file in `/tmp` because `/root` is not
+traversable by that uid. Teardown removes the agent, cgroup, listener, trigger
+file and work processes; verify that no such process or cgroup survives. The
+PID-reuse, self/init and unproven/unverifiable identity branches are unit-test
+only, and this matrix is not a soak or a real-environment false-positive
+measurement.
 
 ## 18. Inbound-flow probes
 
