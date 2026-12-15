@@ -111,8 +111,15 @@ under a version that already names different bytes.
     `process_creation`/`network_connect`/`privilege_change`/`file_tamper` kills;
     PID-reuse/self/init/unproven identity branches remain unit-test-only. The
     24 h soak is `NOT_RUN`; default safety (post-arm reboot persistence),
-    clean-host install/service/reload/deadman, E-09 insert-refusal telemetry and
-    live SENTINEL delivery remain open. The rc.5
+    E-09 insert-refusal telemetry and live SENTINEL delivery remain open. The
+    clean-host install/service/reload/deadman row is `FAIL` on the shipped
+    unit: on a clean Debian 13.8 VM the service exited 1 with `tracefs not
+    found` because `/sys/kernel/tracing` is `0700 root:root` and `User=warden`
+    lacks `CAP_DAC_READ_SEARCH`; the deadman unit alerted on every failed
+    attempt, and a diagnostic drop-in adding that capability made the same
+    lifecycle pass (arm, guarded-write denial, SIGHUP disarm/re-arm, invalid
+    reload kept old policy, deadman on invalid restart, armed auto-start after
+    a real reboot). That diagnostic is not a qualification. The rc.5
     rows and the rc.5 artifact `890af731…` must not be cited for egress
     enforcement, and rc.6 may not be tagged or published under its version
     string.

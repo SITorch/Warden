@@ -84,6 +84,22 @@ qualification harness changed.
   throwaway binaries, a `127.0.0.1`-only listener and one throwaway daemon, and
   verifies that nothing survives teardown.
 
+### Known issues
+
+- **The shipped service unit does not start on a stock kernel.** On a clean
+  Debian 13.8 VM (`6.12.121+deb13-amd64`, systemd 257) the artifact installed
+  and `warden --check` passed, but every `ExecStart` of `warden.service` exited
+  1 with `tracefs not found`; the start limiter tripped after eight attempts.
+  `/sys/kernel/tracing` and `/sys/kernel/debug` are `0700 root:root`, aya 0.13
+  needs `read_dir()` on one of them, and `User=warden` deliberately lacks
+  `CAP_DAC_READ_SEARCH`. The `OnFailure=` deadman unit alerted on every failed
+  attempt. A diagnostic drop-in adding `CAP_DAC_READ_SEARCH` made the same
+  lifecycle start armed, deny a root write to a guarded inode, apply `SIGHUP`
+  disarm/re-arm, keep the old armed policy across an invalid reload, alert on an
+  invalid restart, and auto-start armed after a real VM reboot; that drop-in
+  changes the documented security posture and is not a qualification. The
+  clean-host row is `FAIL` and remains a release blocker (`PRQ_08` §9).
+
 ### Evidence
 
 - Five guest rows on artifact `80828fb0…` (object `241dd44b…`): **655 checks,
@@ -119,6 +135,11 @@ qualification harness changed.
   57 PASS / 1 FAIL (`selftest.exit` because that file is rejected by
   `--config-validate`); it is preserved and not counted as PASS. The eight-hook
   matrix was not run on the bare host, so that row remains the 57-check set.
+- Clean-host install/service row on a fresh Debian 13.8 VM: `FAIL` with the
+  shipped unit (`tracefs not found`; see Known issues). The deadman alert half
+  passed: nine `warden-deadman` alerts were recorded across the failed start
+  attempts. The diagnostic drop-in run is recorded separately and is not
+  counted as a qualification.
 - Three live cross-process tests against the real WardenCloud binary passed on
   the Debian 13 guest (`tests/live_cloud_e2e.rs`, `tests/phase2_posture_e2e.rs`,
   `tests/live_cloud_freeze_thaw.rs`); the last drove a signed

@@ -80,8 +80,8 @@ example is `config/warden.example.toml`.
 
 | Limitation | Status |
 |---|---|
-| No installation to a clean/staging system was performed | `NOT_RUN` |
-| Service enable/start, SIGHUP reload, and deadman restart behaviour were not exercised live | `NOT_RUN` |
+| No installation to a clean/staging system was performed | `PARTIAL` on the rc.6 object: a clean Debian 13.8 VM was installed, but the shipped `warden.service` failed to start (see §9) |
+| Service enable/start, SIGHUP reload, and deadman restart behaviour were not exercised live | `FAIL` on the rc.6 object for the shipped unit: `tracefs not found` under `User=warden`; a diagnostic drop-in adding `CAP_DAC_READ_SEARCH` makes the same lifecycle pass, which isolates the blocker to the unit's capability set (see §9) |
 | Uninstall was exercised only in the script's own tests, not on a host | `PARTIAL` |
 | Privileged runtime qualification via the shipped runner | `SKIP` (exit 77) on this host |
 | `--self-test` cannot see attach state, ring counters, or in-memory policy | `PASS` (it says so explicitly) |
@@ -106,3 +106,42 @@ behaviour remain `NOT_RUN`. Package hashes and test details are in
 `RC2_CANDIDATE_PACKAGES.md`. The packages are **unsigned** and were published
 only as the `v0.1.0-rc.2` GitHub **pre-release** on 2026-12-12; production
 qualification is still not achieved.
+
+## 9. Addendum — 2026-12-15: rc.6 clean-host install/service row
+
+A fresh disposable Debian 13.8 VM (`6.12.121+deb13-amd64`, systemd 257) was
+prepared with artifact `80828fb0…` and the shipped `systemd/warden.service`,
+`systemd/warden-deadman@.service` and a `root:warden 0640` policy that arms one
+guarded inode. The installation itself succeeded (`--check` exit 0,
+`systemctl enable` created the `multi-user.target.wants` link), but the service
+**failed to start**: every `ExecStart` attempt exited 1 at attach with
+`tracefs not found`, and the start limiter tripped after eight attempts. The
+`OnFailure=` deadman unit fired an alert on every failed attempt, so the alert
+half worked; the agent half did not.
+
+Root cause, reproduced outside systemd: `/sys/kernel/tracing` is mode `0700
+root:root` and `/sys/kernel/debug` is `0700 root:root` on a stock Debian 13
+kernel. aya 0.13's `find_tracefs_path()` requires `read_dir()` on one of those
+paths, and a process running as `warden` is denied by DAC. The shipped unit
+deliberately omits `CAP_DAC_READ_SEARCH`, so the daemon cannot attach any
+tracepoint before it loads the first sensor.
+
+Diagnostic (not a qualification): a drop-in adding `CAP_DAC_READ_SEARCH` to
+`AmbientCapabilities` and `CapabilityBoundingSet` made the same artifact and
+unit configuration start, arm (`guarding … arm=true`), deny a root write to the
+guarded inode, apply `SIGHUP` disarm and re-arm, reject an invalid reload while
+keeping the old armed policy, fail a restart with a deadman alert on the invalid
+configuration, and — after a real VM reboot — auto-start enabled and armed with
+the guarded write still denied. That isolates the failure to the missing
+capability; it does **not** qualify the shipped unit, because the drop-in changes
+the documented security posture (the unit comment explicitly rejects
+`CAP_DAC_READ_SEARCH` and offers no tracefs alternative).
+
+Evidence: `/tmp/opencode/qual/rc6-evidence/cleanhost-fail/raw.txt` (shipped-unit
+failure, full journal, tracefs permissions, `runuser -u warden` denial) and
+`/tmp/opencode/qual/rc6-evidence/cleanhost-diagnostic/run.txt` (candidate
+drop-in lifecycle, post-reboot `arm=true` and denied write). This is an open
+release blocker: either the unit must gain a scoped tracefs/DAC grant and the
+row must be rerun, or the attach path must stop requiring tracefs `read_dir()`
+(a code change that would produce a new artifact and require requalification).
+The clean-host row is **FAIL** for rc.6, and rc.6 remains **NOT QUALIFIED**.

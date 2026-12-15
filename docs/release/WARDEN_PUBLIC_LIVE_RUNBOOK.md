@@ -30,8 +30,10 @@ not contain a raw host log, credential, hostname, account, PID, or private IP.
 > 0 FAIL / 0 BLOCKED on each of the same five guest kernels (245 PASS total,
 > safe defaults, repeated takedown, protected-sender refusal, `SIGHUP`
 > disarm/re-arm and the four live kill classes), while default-safety
-> (post-arm reboot persistence) and clean-host rows, E-09 insert-refusal
-> telemetry, and the 24 h soak are `NOT_RUN` or open,
+> (post-arm reboot persistence), E-09 insert-refusal telemetry and the 24 h
+> soak are `NOT_RUN` or open, the clean-host install/service row is `FAIL` on
+> the shipped unit (`tracefs not found` under `User=warden` on a stock
+> `0700` tracefs; `PRQ_08` §9),
 > and the rc.5 artifact
 > `890af731…` could not
 > attach a cgroup egress hook at all (`bpf_link_create` `EINVAL`), so nothing
