@@ -625,13 +625,19 @@ fn v6_defect_05_responder_live_protect_refuses_fresh_protected_pid() {
 
             let responder = Responder::new(Mode::Enforce, false);
             let empty_cache = Protected::default();
+            // The finding must describe the live process consistently: a
+            // fabricated event timestamp of 1 makes the responder's
+            // recycled-pid check fire (the process started after the event)
+            // before the live protect check this test exercises, on hosts
+            // whose cgroup path enters this branch.
+            let live_start = warden::events::starttime_of(pid);
             let finding = Finding {
-                source_ts_ns: 1,
+                source_ts_ns: 0,
                 event_type: FindingType::FileTamper,
                 severity: Severity::Critical,
                 summary: "test".to_string(),
                 detail: serde_json::json!({}),
-                process: mk_proc(pid, 1, "sleep", None),
+                process: mk_proc(pid, 1, "sleep", live_start),
                 target_pid: None,
                 wants_kill: true,
             };
