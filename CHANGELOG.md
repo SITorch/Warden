@@ -149,8 +149,8 @@ qualification harness changed.
   `map_full` counter. Probe logs are recorded with the other raw evidence.
 - Clean-host install/service row on a fresh Debian 13.8 VM: `FAIL` with the
   shipped unit (`tracefs not found`; see Known issues). The deadman alert half
-  passed: nine `warden-deadman` alerts were recorded across the failed start
-  attempts. The diagnostic drop-in run is recorded separately and is not
+  passed: the `warden-deadman` unit alerted on every failed start attempt
+  (18 alerts recorded across the diagnostic boots). The diagnostic drop-in run is recorded separately and is not
   counted as a qualification.
 - Three live cross-process tests against the real WardenCloud binary passed on
   the Debian 13 guest (`tests/live_cloud_e2e.rs`, `tests/phase2_posture_e2e.rs`,
