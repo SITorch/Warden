@@ -82,7 +82,8 @@ if [[ "$PREFIX" == "/" || "$CONFIG_DIR" == "/" || "$UNIT_DIR" == "/" ]]; then
   fail "refusing '/' as an installation root"
 fi
 SBINDIR_CHECK="$PREFIX/sbin"
-for p in "$PREFIX" "$SBINDIR_CHECK" "$CONFIG_DIR" "$UNIT_DIR" "$DOC_DIR"; do
+LIBEXEC_DIR="$PREFIX/libexec/warden"
+for p in "$PREFIX" "$SBINDIR_CHECK" "$LIBEXEC_DIR" "$CONFIG_DIR" "$UNIT_DIR" "$DOC_DIR"; do
   [[ "$p" == *".."* ]] && fail "refusing a path containing '..': $p"
   # WRD-30 / WARDEN-V6-31: Refuse symlinked installation targets (including $SBINDIR) unconditionally.
   [[ -L "$p" ]] && fail "refusing symlink target directory: $p"
@@ -92,7 +93,7 @@ if ((ENABLE_SERVICE && UNINSTALL)); then fail "--enable-service is invalid with 
 # H-21: Enforce --test-mode canonical /tmp containment BEFORE --uninstall so
 # symlinked or non-/tmp targets cannot escape during test-mode uninstall.
 if ((TEST_MODE)); then
-  for p in "$PREFIX" "$SBINDIR_CHECK" "$CONFIG_DIR" "$UNIT_DIR" "$DOC_DIR"; do
+  for p in "$PREFIX" "$SBINDIR_CHECK" "$LIBEXEC_DIR" "$CONFIG_DIR" "$UNIT_DIR" "$DOC_DIR"; do
     resolved="$(realpath -m -- "$p")"
     [[ "$resolved" == /tmp/* ]] || fail "--test-mode targets must all resolve under /tmp: $p -> $resolved"
   done
@@ -107,12 +108,13 @@ if ((UNINSTALL)); then
   TARGET_UNIT_EARLY="$UNIT_DIR/warden.service"
   TARGET_DEADMAN_EARLY="$UNIT_DIR/warden-deadman@.service"
   TARGET_GRANT_EARLY="$UNIT_DIR/warden-tracefs.service"
+  TARGET_GRANT_HELPER_EARLY="$LIBEXEC_DIR/warden-tracefs-grant"
   TARGET_DOC_EARLY="$DOC_DIR/README.md"
   if ((UID_NOW_EARLY != 0)) && ((YES == 0)) && ((TEST_MODE == 0)); then
     log "preview only: uninstall requires root or --yes; nothing removed"
     exit 0
   fi
-  for target_early in "$TARGET_BIN_EARLY" "$TARGET_UNIT_EARLY" "$TARGET_DEADMAN_EARLY" "$TARGET_GRANT_EARLY" "$TARGET_DOC_EARLY"; do
+  for target_early in "$TARGET_BIN_EARLY" "$TARGET_UNIT_EARLY" "$TARGET_DEADMAN_EARLY" "$TARGET_GRANT_EARLY" "$TARGET_GRANT_HELPER_EARLY" "$TARGET_DOC_EARLY"; do
     [[ -L "$target_early" ]] && fail "refusing to remove symlink target file: $target_early"
     if ((TEST_MODE)); then
       resolved="$(realpath -m -- "$target_early")"
@@ -120,12 +122,31 @@ if ((UNINSTALL)); then
     fi
   done
   if ((YES == 0)); then
-    read -r -p "Type UNINSTALL to remove only $TARGET_BIN_EARLY, $TARGET_UNIT_EARLY, $TARGET_DEADMAN_EARLY, $TARGET_GRANT_EARLY and $TARGET_DOC_EARLY: " ANSWER
+    read -r -p "Type UNINSTALL to remove only $TARGET_BIN_EARLY, $TARGET_UNIT_EARLY, $TARGET_DEADMAN_EARLY, $TARGET_GRANT_EARLY, $TARGET_GRANT_HELPER_EARLY and $TARGET_DOC_EARLY: " ANSWER
     [[ "$ANSWER" == "UNINSTALL" ]] || fail "authorization not given; nothing removed"
   fi
-  rm -f "$TARGET_BIN_EARLY" "$TARGET_UNIT_EARLY" "$TARGET_DEADMAN_EARLY" "$TARGET_GRANT_EARLY" "$TARGET_DOC_EARLY"
+  # Stop the guardian (which stops the grant through PartOf=) and restore the
+  # recorded tracefs owner/mode before the units and helper disappear. A direct
+  # restore covers a host where the unit was already unloaded but the grant is
+  # still mounted; both steps are idempotent.
+  if ((TEST_MODE == 0)) && ((UID_NOW_EARLY == 0)); then
+    if command -v systemctl >/dev/null 2>&1 && [[ -d /run/systemd/system ]]; then
+      systemctl stop warden.service 2>/dev/null || true
+      systemctl stop warden-tracefs.service 2>/dev/null || true
+      systemctl disable warden.service 2>/dev/null || true
+    fi
+    if [[ -x "$TARGET_GRANT_HELPER_EARLY" ]]; then
+      "$TARGET_GRANT_HELPER_EARLY" restore 2>/dev/null \
+        || log "uninstall: tracefs grant restore reported an error; inspect the mount manually"
+    fi
+  elif ((TEST_MODE == 0)); then
+    log "uninstall: not root; skipped stopping units and restoring the tracefs grant"
+  fi
+  rm -f "$TARGET_BIN_EARLY" "$TARGET_UNIT_EARLY" "$TARGET_DEADMAN_EARLY" \
+    "$TARGET_GRANT_EARLY" "$TARGET_GRANT_HELPER_EARLY" "$TARGET_DOC_EARLY"
+  rmdir "$LIBEXEC_DIR" 2>/dev/null || true
   rmdir "$DOC_DIR" 2>/dev/null || true
-  log "uninstall: removed WARDEN binary, units and docs; policy under $CONFIG_DIR was kept"
+  log "uninstall: removed WARDEN binary, helper, units and docs; policy under $CONFIG_DIR was kept"
   log "uninstall: run 'systemctl daemon-reload' if the removed units were registered"
   exit 0
 fi
@@ -211,9 +232,10 @@ log "preview: config $GENERATED -> $TARGET_CONF (0600; existing config is preser
 log "preview: sample -> $TARGET_SAMPLE (0600)"
 log "preview: unit $UNIT_SOURCE -> $TARGET_UNIT (0644)"
 log "preview: unit $REPO_DIR/systemd/warden-tracefs.service -> $UNIT_DIR/warden-tracefs.service (0644)"
+log "preview: helper $REPO_DIR/scripts/warden-tracefs-grant.sh -> $LIBEXEC_DIR/warden-tracefs-grant (0755)"
 log "preview: docs -> $TARGET_DOC (0644)"
 log "preview: service enable/start = $([[ $ENABLE_SERVICE -eq 1 ]] && echo requested || echo no)"
-log "preview: uninstall removes only $TARGET_BIN, the installed units and installed docs; keeps $TARGET_CONF"
+log "preview: uninstall removes only $TARGET_BIN, the tracefs grant helper, the installed units and installed docs; keeps $TARGET_CONF"
 
 if ((YES == 0)); then
   read -r -p "Type INSTALL to apply this preview: " ANSWER
@@ -222,9 +244,10 @@ fi
 
 TARGET_DEADMAN="$UNIT_DIR/warden-deadman@.service"
 TARGET_GRANT="$UNIT_DIR/warden-tracefs.service"
+TARGET_GRANT_HELPER="$LIBEXEC_DIR/warden-tracefs-grant"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 TARGET_BACKUP="$TARGET_CONF.before-wizard.$STAMP"
-for target_file in "$SBINDIR" "$TARGET_BIN" "$TARGET_CONF" "$TARGET_SAMPLE" "$TARGET_UNIT" "$TARGET_DEADMAN" "$TARGET_GRANT" "$TARGET_DOC" "$TARGET_BACKUP"; do
+for target_file in "$SBINDIR" "$LIBEXEC_DIR" "$TARGET_BIN" "$TARGET_CONF" "$TARGET_SAMPLE" "$TARGET_UNIT" "$TARGET_DEADMAN" "$TARGET_GRANT" "$TARGET_GRANT_HELPER" "$TARGET_DOC" "$TARGET_BACKUP"; do
   [[ -L "$target_file" ]] && fail "refusing to overwrite symlink target: $target_file"
   if ((TEST_MODE)); then
     resolved="$(realpath -m -- "$target_file")"
@@ -250,9 +273,10 @@ if ((UID_NOW == 0)) && ((TEST_MODE == 0)); then
   fi
 fi
 
-mkdir -p "$SBINDIR" "$UNIT_DIR" "$DOC_DIR"
+mkdir -p "$SBINDIR" "$LIBEXEC_DIR" "$UNIT_DIR" "$DOC_DIR"
 install -d -m 0750 "${CONF_OWNER_ARGS[@]}" "$CONFIG_DIR"
 install -m 0755 "$BINARY" "$TARGET_BIN"
+install -m 0755 "$REPO_DIR/scripts/warden-tracefs-grant.sh" "$TARGET_GRANT_HELPER"
 install -m 0644 "$UNIT_SOURCE" "$TARGET_UNIT"
 if [[ -r "$REPO_DIR/systemd/warden-tracefs.service" ]]; then
   install -m 0644 "$REPO_DIR/systemd/warden-tracefs.service" "$TARGET_GRANT"

@@ -52,6 +52,7 @@ def main() -> None:
         "Makefile",
         "config/warden.toml",
         "scripts/install_wizard.sh",
+        "scripts/warden-tracefs-grant.sh",
         "systemd/warden.service",
         "systemd/warden-tracefs.service",
         "systemd/warden-deadman@.service",

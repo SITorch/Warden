@@ -1,7 +1,7 @@
 # Warden Build & Integrity Evidence Manifest (v18)
 
-- **Generated (UTC)**: `2026-12-15T20:45:53Z`
-- **Source Revision**: `54ac5a94ca268f2a6c011819d4a6973db390711e`
+- **Generated (UTC)**: `2026-12-16T08:43:10Z`
+- **Source Revision**: `9cc5e1c72cd2802a2646f091105b0d481777837d`
 - **Rust modules (`src/*.rs`)**: `63`
 - **Qualification Notice**: Current artifact digest `80828fb07778…` (`warden`) (full SHA-256: `80828fb077787ab90f0c238cdd838e3d94fe15059b95e7aa20724dcc7fb8bf4b`). Multi-kernel qualification records live in `docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md` and apply only to matching digests.
 
@@ -11,11 +11,12 @@
 | :--- | ---: | :--- |
 | `Cargo.toml` | 1554 | `ac58055bf0f28c00904c4091d78d247849adadbfdfd867745ac7fda43a2aa958` |
 | `Cargo.lock` | 16687 | `ecf34585a5f04c9650b77dbb79b7f73e027bcc9fac2be50ec3276cce97fdadd1` |
-| `Makefile` | 10931 | `b205d3078c09abaf05571bc441cb62d361e626ac944f67e55403221370fdcc60` |
+| `Makefile` | 11564 | `44bb59d33ab2e5777dff558cefccb010a459fbe8fdc3e02407f33af699235d29` |
 | `config/warden.toml` | 69072 | `d34c0d9b3163505c9294d3379161cf9b36c0003fdd63871e0f3944b774583ef2` |
-| `scripts/install_wizard.sh` | 14355 | `d82bd4667daec6cac16a03885040be0e77de451664cca6c401e47ebcc61d14f1` |
-| `systemd/warden.service` | 12697 | `149a80489868a1500509268b84110f719cdba38582a03ae922cb83ea95609c90` |
-| `systemd/warden-tracefs.service` | 2538 | `a13c0e66be02206a0b2046dc9d96a6ccd864cd24df984216057a8186c97f1a5b` |
+| `scripts/install_wizard.sh` | 15896 | `fe9d5f3ac1881f70ce972db3cdd5b791dd8f9283be8e0e279cfbc97a7f1222ce` |
+| `scripts/warden-tracefs-grant.sh` | 6829 | `a98ffdadff0870ee2b9cf7ebfb82c3986c41fb7cf6c054150d5fcdde44e4f140` |
+| `systemd/warden.service` | 13115 | `53a334840fe2ed71607a41d6bdc74656ab04d0bf16d58f85d3c9f04a2bd3440b` |
+| `systemd/warden-tracefs.service` | 3573 | `1a082a0255e330a83e0b2f76eb53675edb2874e259ba39d0c2b8ec8ec6970452` |
 | `systemd/warden-deadman@.service` | 3063 | `54ad82978f239a39f034d5527858c8cee9da61b85a12ebf08863a6062fd4aa75` |
 | `systemd/warden.sysusers` | 152 | `ae37605e32ea37d1f935e5df76c3ff80839007a9b58a6252699cacd5fa386579` |
 | `systemd/warden-xdp.conf.example` | 693 | `835e76c4f02cf20fc8063e0d12fb0d316d3127d4232f4304d2b6422363f7d4ba` |

@@ -36,9 +36,11 @@ not contain a raw host log, credential, hostname, account, PID, or private IP.
 > attach) and the 24 h soak is `NOT_RUN` (the soak criteria are pre-registered
 > unchanged in `RC6_SOAK_PLAN.md`). The clean-host
 > install/service/reload/deadman row is `PASS` on the shipped units after the
-> scoped tracefs group grant in `warden-tracefs.service`; the pre-grant `FAIL`
+> scoped tracefs group grant in `warden-tracefs.service`; the grant is now
+> reversible (restore on stop/uninstall, re-apply on restart, pre-start check),
+> with the revised-unit row in `PRQ_08` §11. The pre-grant `FAIL`
 > (`tracefs not found` under `User=warden` on a stock `0700` tracefs) is
-> preserved in `PRQ_08` §9 and the `PASS` is §10,
+> preserved in `PRQ_08` §9 and the first `PASS` is §10,
 > and the rc.5 artifact
 > `890af731…` could not
 > attach a cgroup egress hook at all (`bpf_link_create` `EINVAL`), so nothing
@@ -209,7 +211,8 @@ with serial/console access and a known lifeline address:
 ## Systemd Hardening, Sysusers & XDP Configuration (`0.1.0-rc.3`)
 
 - **Dedicated Service Account (`systemd/warden.sysusers`):** Install `systemd/warden.sysusers` into `/usr/lib/sysusers.d/warden.conf` and run `systemd-sysusers` so the `warden:warden` system account and group exist before starting the service.
-- **Tracefs Read Grant (`systemd/warden-tracefs.service`):** Install this oneshot alongside `warden.service`. It remounts `/sys/kernel/tracing` with `gid=warden,mode=0750` so the unprivileged service account can list tracefs and read tracepoint `id` files, which the BPF loader needs before attaching the first sensor. `warden.service` pulls it in with `Wants=`/`After=` (not `Requires=`), so a failed grant still lets the guardian start and fail loudly. It replaces `CAP_DAC_READ_SEARCH`; do **not** add that capability, and do not move the options onto `sys-kernel-tracing.mount` (that mount runs before `systemd-sysusers.service`, and the kernel rejects `gid=<name>` for a group that does not exist yet). Verify with `systemctl status warden-tracefs` and `stat -c '%a %U:%G' /sys/kernel/tracing`, which should read `750 root:warden` after the grant.
+- **Tracefs Read Grant (`systemd/warden-tracefs.service`):** Install this oneshot and its helper `/usr/local/libexec/warden/warden-tracefs-grant` alongside `warden.service`. It remounts `/sys/kernel/tracing` with `gid=warden,mode=0750` so the unprivileged service account can list tracefs and read tracepoint `id` files, which the BPF loader needs before attaching the first sensor. `warden.service` pulls it in with `Wants=`/`After=` (not `Requires=`), so a failed grant still lets the guardian start and fail loudly. It replaces `CAP_DAC_READ_SEARCH`; do **not** add that capability, and do not move the options onto `sys-kernel-tracing.mount` (that mount runs before `systemd-sysusers.service`, and the kernel rejects `gid=<name>` for a group that does not exist yet). Verify with `systemctl status warden-tracefs` and `stat -c '%a %U:%G' /sys/kernel/tracing`, which should read `750 root:warden` after the grant.
+- **Grant Lifecycle and Restore:** The helper records the pre-grant tracefs owner/mode once in `/run/warden-tracefs-grant.state` and `ExecStop` restores it, so `systemctl stop warden` and uninstall return tracefs to its original mode instead of leaving `gid=warden` until reboot. `PartOf=warden.service` re-applies the grant on `systemctl restart warden`, and `warden.service` runs `warden-tracefs-grant check` as `warden` before its config pre-check; if an operator or another tool ran `mount -o remount`, that check exits non-zero with `tracefs grant is not active: root gid is … expected …`, and `systemctl restart warden-tracefs.service` (or `systemctl restart warden`) repairs it. Inspect with `systemctl status warden-tracefs` and `/usr/local/libexec/warden/warden-tracefs-grant check`. While the grant is active, every member of the `warden` group can read kernel trace data, which can expose kernel internals useful for a KASLR bypass: keep group membership limited to the service account. See `PRQ_08` §11.
 - **Configuration Permissions (`0640 root:warden`):** Keep `/etc/warden/warden.toml` owned by `root:warden` with mode `0640` (preserved automatically during post-rollback safety restores).
 - **Deadman Alert Unit (`systemd/warden-deadman@.service`):** `systemd/warden.service` declares `OnFailure=warden-deadman@%n.service`; install the deadman template alongside `warden.service` so unexpected daemon exits trigger out-of-band alerting.
 - **XDP Drop-In (`systemd/warden-xdp.conf.example`):** When enabling `[xdp]`, review and install the optional drop-in override from `systemd/warden-xdp.conf.example` for interface-bound XDP capability scoping.

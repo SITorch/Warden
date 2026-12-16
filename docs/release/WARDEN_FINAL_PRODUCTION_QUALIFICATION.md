@@ -178,3 +178,50 @@ observed on this object), the 24 h soak is still `NOT_RUN`, E-09 live
 insert-refusal and live SENTINEL delivery remain open, and the claim to read
 guarded `0600` application files as `warden` is not satisfied by a tracefs-only
 grant. Production status remains **NOT QUALIFIED**.
+
+
+## RC.6 tracefs grant lifecycle addendum — 2026-12-16
+
+Append-only. This does not rewrite the clean-host addendum above or any earlier
+value; it records a revision to the grant unit and a fresh lifecycle row.
+
+The first `warden-tracefs.service` (recorded in the addendum above and
+`PRQ_08` §10) applied the grant but had no `ExecStop`, so stopping the service
+left `gid=warden` on tracefs until reboot, and uninstall only deleted files.
+Any later remount could also reset the options while `RemainAfterExit=yes` kept
+the unit from re-running on `systemctl restart warden`. The revised unit adds a
+lifecycle helper (`/usr/local/libexec/warden/warden-tracefs-grant`, `a98ffdad…`)
+that records the pre-grant owner/mode once in `/run/warden-tracefs-grant.state`
+and restores it on stop; `ExecStop` calls `restore`, `PartOf=warden.service`
+makes a warden restart re-apply it, and `warden.service` runs the helper's
+`check` as `warden` before its config pre-check so a reset fails with an
+actionable message rather than an opaque attach error. Uninstall stops the
+units, restores the mount, then removes the helper and units. New hashes:
+`warden.service` `53a33484…`, `warden-tracefs.service` `1a082a02…`. Artifact
+`80828fb0…` and object `241dd44b…` are unchanged.
+
+Fresh Debian 13.8 VM (`w-clean3`, `6.12.121+deb13-amd64`, systemd 257, one
+vCPU), shipped wizard and units, enforcing policy with one guarded file:
+install and `systemd-analyze verify` clean; `--check` exit 0 as root and
+`warden`; start `active/active` with tracefs `750 root:warden` and the state
+file present; root append to the guarded inode denied after `arm=true (ARMED)`
+with unchanged SHA-256; `systemctl stop warden` restored `700 root:root` and
+removed the state; an external `mount -o remount,mode=0700,gid=0` was re-applied
+to `750` by `systemctl restart warden`; a direct grant stop restored `700` and
+restarting it recovered; after a real reboot (boot id `c8c41081…`) both units
+were up, the grant was re-applied, and the write was denied after `ARMED`; and
+uninstall restored `700` before removing the binary, units and helper while
+keeping `/etc/warden/warden.toml`. At five seconds after reboot the service was
+still `activating` (shadow-to-arm), so a write in that window was allowed; the
+row waits for `ARMED` before asserting denial.
+
+The grant remains deliberately soft: an unrelated remount can reset it while
+the daemon runs, and the next start detects it. While active, the `warden`
+group can read kernel trace data, which can expose kernel internals useful for
+KASLR bypass; membership must stay limited to the service account. This is an
+accepted residual risk recorded as row 50 in
+`WARDEN_FINAL_KNOWN_LIMITATIONS.md`. Default safety remains `PARTIAL` (egress
+and kill-responder reboot persistence not observed), the 24 h soak is
+`NOT_RUN`, E-09 and live SENTINEL remain open, and production remains
+**NOT QUALIFIED**. Details and raw evidence: `PRQ_08` §11 and
+`/tmp/opencode/qual/rc6-evidence/cleanhost-grant-lifecycle/`.

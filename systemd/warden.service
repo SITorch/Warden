@@ -14,6 +14,8 @@ Wants=network-online.target
 # `Wants=` rather than `Requires=` is deliberate: if the grant fails, Warden must
 # still attempt the start so the operator sees its own error and the OnFailure
 # alert fires, instead of the host silently having no guardian unit at all.
+# The `check` below turns a missing/reset grant into one clear pre-start error
+# rather than a confusing aya attach failure.
 Wants=warden-tracefs.service
 After=warden-tracefs.service
 
@@ -59,6 +61,10 @@ Type=simple
 # so a contradictory policy is rejected in the pre-start step, where the failure
 # counts toward the limiter above and reaches `failed`, instead of as a crash
 # after BPF programs have been loaded and half the guard is live.
+# Runs as `warden` (no `+`), so it exercises the same read access as the
+# loader. A remount by an operator or another tool resets the tracefs options;
+# this fails with an actionable message instead of an opaque attach error.
+ExecStartPre=/usr/local/libexec/warden/warden-tracefs-grant check
 ExecStartPre=/usr/local/sbin/warden --check --config /etc/warden/warden.toml
 ExecStart=/usr/local/sbin/warden --config /etc/warden/warden.toml
 ExecReload=/bin/kill -HUP $MAINPID

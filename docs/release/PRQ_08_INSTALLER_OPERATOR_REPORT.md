@@ -59,12 +59,13 @@ example is `config/warden.example.toml`.
 
 | Unit | Role | Notable property |
 |---|---|---|
-| `systemd/warden.service` | Main agent | Drops privileges, seccomp filter, `AmbientCapabilities`, resource limits; `Documentation=` points at shipped docs; `Wants=`/`After=` the tracefs grant unit |
-| `systemd/warden-tracefs.service` | Scoped tracefs read grant | One-shot remount of `/sys/kernel/tracing` with `gid=warden,mode=0750`; runs after `systemd-sysusers.service`, re-applied via `PartOf=sys-kernel-tracing.mount`; no DAC capability is granted |
+| `systemd/warden.service` | Main agent | Drops privileges, seccomp filter, `AmbientCapabilities`, resource limits; `Documentation=` points at shipped docs; `Wants=`/`After=` the tracefs grant unit and a pre-start `check` that fails loudly if the grant was reset |
+| `systemd/warden-tracefs.service` | Scoped tracefs read grant | One-shot remount of `/sys/kernel/tracing` with `gid=warden,mode=0750`; runs after `systemd-sysusers.service`, re-applied via `PartOf=sys-kernel-tracing.mount` and `PartOf=warden.service`; `ExecStop` restores the recorded pre-grant owner/mode; no DAC capability is granted |
 | `systemd/warden-deadman@.service` | Optional watchdog | Operators must understand its restart contract before use; not enabled by the installer |
 
-`make install` installs all three units with mode `0644` but does **not** run
-`systemctl enable`/`start`. Enabling is an explicit operator action
+`make install` installs all three units with mode `0644` plus the grant helper
+at `/usr/local/libexec/warden/warden-tracefs-grant` (`0755`), but does **not**
+run `systemctl enable`/`start`. Enabling is an explicit operator action
 (`--enable-service` on the wizard, or manual `systemctl`). The grant unit is
 static (no `[Install]` section): it is pulled in by `warden.service`, so
 enabling the guardian is sufficient and the operator never has to enable the
@@ -221,3 +222,88 @@ or that a real environment has been measured. It also does not satisfy the
 separate open claim to read guarded `0600` application files as `warden`; the
 grant is scoped to tracefs and intentionally leaves that claim open. rc.6
 remains **NOT QUALIFIED** overall.
+
+
+## 11. Addendum — 2026-12-16: reversible grant lifecycle and clean-host re-run
+
+§10 records the first `PASS` on `warden-tracefs.service` `a13c0e66…`. That unit
+made the tracefs read work, but it had no reversal: `ExecStop` was absent, so a
+stop left `gid=warden` on the mount until reboot, and uninstall only deleted
+files. It also relied on `PartOf=sys-kernel-tracing.mount`, so
+`systemctl restart warden` did not re-run it after an unrelated remount; the
+first symptom would have been an opaque aya attach error. This addendum records
+the fix and a fresh row. §10 is preserved unchanged as the evidence for the
+unit it actually ran.
+
+**Changes.**
+
+- `scripts/warden-tracefs-grant.sh` (installed at
+  `/usr/local/libexec/warden/warden-tracefs-grant`, mode `0755`) owns the
+  lifecycle. `apply` records the pre-grant tracefs root `uid/gid/mode` once in
+  `/run/warden-tracefs-grant.state` (mode `0600`) and remounts with
+  `gid=warden,mode=0750`; it verifies the resulting gid and mode and is
+  idempotent. `restore` remounts the recorded owner/mode, verifies it, and
+  removes the state file. `check` runs as the service account, verifies the
+  gid/mode and that tracefs and its `events` directory are readable, and exits
+  non-zero with an actionable message if a remount reset the grant.
+- `systemd/warden-tracefs.service` now runs `apply` / `restore` and carries
+  `PartOf=warden.service` in addition to `PartOf=sys-kernel-tracing.mount`.
+  A `systemctl restart warden` therefore stops the grant (restoring the
+  original owner/mode) and starts it again (re-applying the grant) before the
+  guardian starts.
+- `systemd/warden.service` runs
+  `ExecStartPre=/usr/local/libexec/warden/warden-tracefs-grant check` before
+  its config pre-check. It runs as `warden`, so it tests exactly the DAC access
+  the loader will use; a missing/reset grant fails loudly and reaches
+  `OnFailure=` instead of surfacing as an attach failure.
+- `make uninstall` and `scripts/install_wizard.sh --uninstall` stop the units
+  (which triggers `ExecStop`), then call `restore` directly as a fallback
+  before removing the helper and unit files. This matters when the unit was
+  already unloaded, or the `warden` user/group is being removed: a deleted and
+  recycled gid must not inherit tracefs read access.
+- `scripts/generate_evidence_manifest.py` includes the helper; the manifest
+  hashes below are the new values. Artifact `80828fb0…` and object
+  `241dd44b…` are unchanged.
+
+**New unit and helper hashes.** `systemd/warden.service` `53a33484…`
+(13,115 B), `systemd/warden-tracefs.service` `1a082a02…` (3,573 B),
+`scripts/warden-tracefs-grant.sh` `a98ffdad…` (6,829 B).
+
+**Row result — `PASS` on grant lifecycle.** Fresh Debian 13.8 VM (`w-clean3`,
+`6.12.121+deb13-amd64`, systemd 257, one vCPU), artifact `80828fb0…`, installed
+from the shipped tree with the shipped wizard (`--profile custom`, an enforcing
+policy with one guarded file, `arm=true`) and the shipped units:
+
+| Check | Observed |
+|---|---|
+| Install | wizard exit 0; `warden.service` `53a33484…`, `warden-tracefs.service` `1a082a02…`, helper `a98ffdad…` installed; service not enabled by the wizard |
+| Unit syntax | `systemd-analyze verify warden.service warden-tracefs.service` exit 0 |
+| `--check` | exit 0 as root **and** as `warden` on the installed `root:warden 0640` policy |
+| Start | both units `active`; tracefs `750 root:warden`; grant state present; `warden` can list tracefs and read `events/syscalls/sys_enter_execve/id` |
+| Capability boundary | `CapEff/CapBnd/CapAmb = 000000c000281020`; no DAC capability |
+| Armed denial | after `arm=true (ARMED)`, a root append to the guarded inode failed `EPERM`; SHA-256 unchanged (`f0b245…`) |
+| Stop restores | `systemctl stop warden.service` → grant inactive, tracefs `700 root:root`, state absent |
+| Restart re-applies | `systemctl start warden.service` → `750`; an external `mount -o remount,mode=0700,gid=0` reset it to `700`; `systemctl restart warden.service` re-applied `750` with both units `active` |
+| Direct grant stop | `systemctl stop warden-tracefs.service` → `700`, state absent; restarting it re-applied `750` and a subsequent warden restart passed the pre-start check |
+| Reboot | new boot id `c8c41081-84f5-48e1-8357-5c8a2c0a3423`; both units up, tracefs `750 root:warden`, state present; after `ARMED`, a root append was denied and the SHA-256 stayed unchanged. At five seconds the unit was still `activating`; a write in that pre-`ARMED` window was allowed, which is the documented shadow-to-arm startup window, not a denial result. The row waits for `ARMED` before asserting the denial |
+| Uninstall | from an active grant, `install_wizard.sh --unattended --uninstall` stopped both units, restored `700 root:root`, removed the state file, binary, units and helper, and kept `/etc/warden/warden.toml` |
+| Reset diagnostic | on a Debian 13 guest, after `mount -o remount,mode=0700,gid=0`, `check` exited 1 with `tracefs grant is not active: root gid is 0, expected 989 …`; a subsequent `apply` restored `750` and `check` passed |
+
+Evidence: `/tmp/opencode/qual/rc6-evidence/cleanhost-grant-lifecycle/run.txt`,
+`postboot.txt`, `uninstall.txt` and `verify.txt`, driven by
+`/tmp/opencode/qual/cleanhost-lifecycle.sh`,
+`/tmp/opencode/qual/cleanhost-postboot-check.sh` and
+`/tmp/opencode/qual/cleanhost-uninstall.sh`.
+
+**Residual risk.** While the grant is active, `warden` and every other member
+of the `warden` group can read kernel trace data. That data can expose kernel
+internals useful for a KASLR bypass. The grant is removed on stop/uninstall and
+resets at reboot, and the unit now restores it, but it is deliberately soft:
+an unrelated remount can reset it while the daemon is running, and the next
+start detects that with `check` rather than silently attaching without tracefs.
+Keep group membership limited to the service account. This is recorded in
+`WARDEN_FINAL_KNOWN_LIMITATIONS.md` row 50.
+
+**Scope.** One clean VM, one kernel, one vCPU, one armed guarded inode. It does
+not close the 24 h soak, SENTINEL, E-09, real-environment false-positive
+measurement, Rocky 10.3, or the bare-host rows. rc.6 remains **NOT QUALIFIED**.

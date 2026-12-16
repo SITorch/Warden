@@ -58,6 +58,28 @@ unit, the installer wiring and the qualification harness changed.
   artifact and object are unchanged. Also applies `cargo fmt` to the rc.6
   test files so the rustfmt gate is clean.
 
+### Changed (2026-12-16)
+
+- **Reversible tracefs grant lifecycle.** The rc.6 grant unit applied
+  `gid=warden,mode=0750` but could not take it back: it had no `ExecStop`, so a
+  stop or uninstall left the group owner on tracefs until reboot, and an
+  unrelated `mount -o remount` reset the options while `RemainAfterExit=yes`
+  kept `systemctl restart warden` from re-running it. The grant now lives in
+  `/usr/local/libexec/warden/warden-tracefs-grant` (`apply`/`check`/`restore`,
+  `a98ffdad…`): `apply` records the pre-grant owner/mode once in
+  `/run/warden-tracefs-grant.state` and is idempotent, `restore` puts the
+  recorded owner/mode back, and `check` verifies the grant as the service
+  account with an actionable error. `warden-tracefs.service` runs
+  `apply`/`restore` and adds `PartOf=warden.service`; `warden.service` runs
+  `check` before its config pre-check; `make uninstall` and the installer stop
+  the units and call `restore` before deleting the helper and units. Unit
+  hashes are now `warden.service` `53a33484…` and `warden-tracefs.service`
+  `1a082a02…`. Because the unit changed, the clean-host row was re-run on a
+  fresh Debian 13.8 VM and recorded in `PRQ_08` §11; the artifact
+  `80828fb0…` and object `241dd44b…` are unchanged. While active, the `warden`
+  group can read kernel trace data, an accepted residual risk (row 50 of
+  `WARDEN_FINAL_KNOWN_LIMITATIONS.md`)
+
 ### Added
 
 - **Durable rc.6 qualification harness.** `scripts/qualification/guest_row.sh`

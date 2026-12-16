@@ -23,7 +23,8 @@
 > edge matrix passed 49 PASS / 0 FAIL / 0 BLOCKED on each of the same five
 > kernels (245 PASS total). The clean-host install/service/reload/deadman row
 > passed on a fresh Debian 13.8 VM with the shipped units after a scoped
-> tracefs group grant (no DAC capability). Default safety is still `PARTIAL`,
+> tracefs group grant (no DAC capability) with a reversible lifecycle (`ExecStop`
+> restore, restart re-apply, pre-start `check`, uninstall restore). Default safety is still `PARTIAL`,
 > E-09 insert-refusal telemetry is `NOT_RUN`, and the 24 h soak is `NOT_RUN`.
 > It is explicitly unqualified. The last published pre-release is
 > `v0.1.0-rc.2`.
@@ -52,7 +53,7 @@ agent, and the rc.4 ring fix.
 | Bare-host row | `PASS` — 57 PASS / 0 FAIL / 0 BLOCKED on Ubuntu 26.04.1 `7.0.0-15-generic` with host config isolated; raw host-config run 57 PASS / 1 FAIL (`selftest.exit` on pre-existing invalid `/etc/warden/warden.toml`) preserved, not counted as PASS; eight-hook matrix not run on the bare host |
 | Eight-hook armed matrix | `PASS` on five guest kernels (74/74 each); `NOT_RUN` on the bare host |
 | Kill-responder edge matrix | `PASS` on five guest kernels (49/49 each; 245 PASS / 0 FAIL / 0 BLOCKED standalone via `scripts/qualification/kill_responder_matrix_live.py`); `NOT_RUN` on the bare host |
-| Clean-host install/service/reload/deadman | `PASS` on one fresh Debian 13.8 VM (`6.12.121+deb13-amd64`, systemd 257) with the shipped units, including the `warden-tracefs.service` scoped group grant: start, arm, guarded-write denial, `SIGHUP` disarm/re-arm, rejected invalid reload, invalid-restart deadman alerts, recovery, and real-reboot re-arm. The pre-grant `FAIL` is preserved in `PRQ_08` §9; the `PASS` is §10 |
+| Clean-host install/service/reload/deadman | `PASS` on one fresh Debian 13.8 VM (`6.12.121+deb13-amd64`, systemd 257) with the shipped units: start, arm, guarded-write denial, `SIGHUP` disarm/re-arm, rejected invalid reload, invalid-restart deadman alerts, recovery, and real-reboot re-arm. The `warden-tracefs.service` scoped group grant is now reversible: the helper records the pre-grant owner/mode and `ExecStop` restores it, a warden restart re-applies it through `PartOf=`, a pre-start `check` fails loudly if a remount reset it, and uninstall restores the mount before deleting the helper. The re-run with the revised units is `PRQ_08` §11; the pre-grant `FAIL` is §9 and the first `PASS` is §10. While active the grant lets the `warden` group read kernel trace data (accepted residual risk; keep membership limited to the service account) |
 | Host containment (live) | `PASS` — 168 PASS / 0 FAIL / 0 BLOCKED on one Debian 13 disposable VM (`6.12.121+deb13-amd64`) via `scripts/qualification/containment_live.py`: real cgroup v2 egress hooks + native XDP on a throwaway veth pair, real WardenCloud mTLS/SSE; `NOT_RUN` on the bare host. After a local `auto_lift_secs` deadline the cloud node `contained` flag stays `true` until `lift_containment` |
 | 24 h soak | `NOT_RUN` on this candidate; rc.2 `soak.cpu` FAIL and rc.3 `soak.ring_drops` FAIL are retained for their own objects only |
 | Tag / GitHub Release | None for `v0.1.0-rc.6`; `v0.1.0-rc.2` remains the last published pre-release |

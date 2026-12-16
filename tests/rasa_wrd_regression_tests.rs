@@ -1213,6 +1213,24 @@ fn warden_v6_35_tracefs_read_is_a_scoped_group_grant_not_a_dac_capability() {
         "WARDEN-V6-35: a failed grant must not silently suppress the guardian unit; \
          Warden has to start and fail loudly so OnFailure reaches an operator"
     );
+    let svc_text = std::fs::read_to_string("systemd/warden.service").expect("warden.service");
+    let check = svc_text
+        .lines()
+        .position(|l| {
+            l.trim() == "ExecStartPre=/usr/local/libexec/warden/warden-tracefs-grant check"
+        })
+        .expect("WARDEN-V6-35: warden.service must verify the grant before starting");
+    let config_check = svc_text
+        .lines()
+        .position(|l| {
+            l.trim()
+                == "ExecStartPre=/usr/local/sbin/warden --check --config /etc/warden/warden.toml"
+        })
+        .expect("WARDEN-V6-35: warden.service must keep its config pre-check");
+    assert!(
+        check < config_check,
+        "WARDEN-V6-35: the tracefs grant check must run before the binary pre-check"
+    );
 
     let grant =
         std::fs::read_to_string("systemd/warden-tracefs.service").expect("warden-tracefs.service");
@@ -1223,14 +1241,41 @@ fn warden_v6_35_tracefs_read_is_a_scoped_group_grant_not_a_dac_capability() {
         "After=sys-kernel-tracing.mount",
         "Before=warden.service",
         "PartOf=sys-kernel-tracing.mount",
-        "gid=warden",
-        "mode=0750",
+        "PartOf=warden.service",
+        "ExecStart=/usr/local/libexec/warden/warden-tracefs-grant apply",
+        "ExecStop=/usr/local/libexec/warden/warden-tracefs-grant restore",
     ] {
         assert!(
             grant.contains(needle),
             "WARDEN-V6-35: warden-tracefs.service must contain {needle}"
         );
     }
+
+    // The grant must be reversible and idempotent, not a one-way remount that
+    // leaves `gid=warden` behind after the service or the account is removed.
+    let helper = std::fs::read_to_string("scripts/warden-tracefs-grant.sh")
+        .expect("scripts/warden-tracefs-grant.sh");
+    for needle in [
+        "apply_grant()",
+        "check_grant()",
+        "restore_grant()",
+        "recorded pre-grant tracefs root owner",
+        "remount,uid=$uid,gid=$gid,mode=$mode",
+        "A remount may have reset it",
+    ] {
+        assert!(
+            helper.contains(needle),
+            "WARDEN-V6-35: the tracefs helper must contain {needle}"
+        );
+    }
+    let mode = std::fs::metadata("scripts/warden-tracefs-grant.sh")
+        .expect("tracefs helper metadata")
+        .permissions();
+    use std::os::unix::fs::PermissionsExt;
+    assert!(
+        mode.mode() & 0o111 != 0,
+        "WARDEN-V6-35: the tracefs helper must be executable"
+    );
 }
 
 #[test]
