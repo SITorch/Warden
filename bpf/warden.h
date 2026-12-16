@@ -31,6 +31,24 @@
  * userspace judge_mount never discards detached open_tree+move_mount under bind_only=true. */
 #define WARDEN_MOUNT_MOVE_MOUNT 0x80000000U
 
+/* RASA-032 / RASA-051: Kernel file-backing flags stamped into e->aux on
+ * WARDEN_EXEC and evaluated on mmap/mprotect for unlinked/tmpfs/memfd code. */
+#define WARDEN_EXEC_F_UNLINKED 0x1u
+#define WARDEN_EXEC_F_TMPFS    0x2u
+#define WARDEN_EXEC_F_MEMFD    0x4u
+#define WARDEN_TMPFS_MAGIC     0x01021994u
+
+/* RASA-066 / RASA-069: Mount fstype & destination root indicator packed into e->aux2
+ * on WARDEN_MOUNT records alongside destination parent/leaf in cap_old, cap_new & daddr. */
+#define WARDEN_MOUNT_FS_MASK       0xFFu
+#define WARDEN_MOUNT_FS_NONE       0u
+#define WARDEN_MOUNT_FS_CGROUP     1u
+#define WARDEN_MOUNT_FS_CGROUP2    2u
+#define WARDEN_MOUNT_FS_DEBUGFS    3u
+#define WARDEN_MOUNT_FS_TRACEFS    4u
+#define WARDEN_MOUNT_FS_SECURITYFS 5u
+#define WARDEN_MOUNT_TARGET_ROOT   0x100u
+
 /* What kind of host event this record describes. Numbered, never reordered:
  * new kinds only ever append, so an old userspace decoding a new record simply
  * rejects an unknown kind rather than misreading one. */
@@ -678,12 +696,15 @@ _Static_assert(sizeof(struct warden_lpm_rule) == 24,
 #define WARDEN_SOCK_TLS_SENT     0x1u
 #define WARDEN_SOCK_QUIC_SENT    0x2u
 #define WARDEN_SOCK_TLS_SPLIT    0x4u
-/* WARDEN-V6-09: 3-bit TLS ClientHello segment counter packed in sock_ctx.flags
- * (bits 8..10) so 2-segment (>=6B), 3+ segment, and PQ-TLS ClientHellos are
- * captured up to WARDEN_SOCK_TLS_MAX_SEGS segments for FlowReassembler. */
+/* RASA-013 / RASA-076: 5-bit TLS ClientHello segment counter (bits 8..12) +
+ * 16-bit remaining handshake byte countdown (bits 16..31) in sock_ctx.flags so
+ * both 1-byte TCP splits (up to 16 segments) and multi-record TLS ClientHellos
+ * capture complete SNI/ALPN/JA4 before locking WARDEN_SOCK_TLS_SENT. */
 #define WARDEN_SOCK_TLS_SEG_SHIFT 8u
-#define WARDEN_SOCK_TLS_SEG_MASK  0x7u
-#define WARDEN_SOCK_TLS_MAX_SEGS  4u
+#define WARDEN_SOCK_TLS_SEG_MASK  0x1Fu
+#define WARDEN_SOCK_TLS_MAX_SEGS  16u
+#define WARDEN_SOCK_TLS_REM_SHIFT 16u
+#define WARDEN_SOCK_TLS_REM_MASK  0xFFFFu
 /* WRD-04: Sentinel stored at port=0 in egress_policy when a port-specific DENY
  * exists for (family, protocol, addr) so ext_overflow/fragmented packets fail closed
  * without blocking non-denied ports on normal packets. */

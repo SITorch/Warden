@@ -2643,18 +2643,26 @@ fn default_persistence_dirs() -> Vec<String> {
     // The three-ancestor ladder the kernel captures is deep enough for every
     // substring here to be visible in the path we match against.
     [
-        "systemd/system",  // rogue unit: /etc/, /usr/lib/, /run/ systemd/system
-        "systemd/user",    // per-user unit (logon persistence)
-        "/cron",           // /etc/cron.d, cron.daily/hourly/…, /var/spool/cron
-        "crontab",         // /etc/crontab, /var/spool/cron/crontabs
-        "autostart",       // XDG ~/.config/autostart/*.desktop (desktop logon)
-        "init.d",          // SysV /etc/init.d script
-        "rc.local",        // /etc/rc.local boot hook
-        "ld.so.preload",   // /etc/ld.so.preload — library-injection persistence
-        "ld.so.conf",      // /etc/ld.so.conf.d/* — linker search-path injection
-        "profile.d",       // /etc/profile.d/*.sh — shell-logon persistence
-        "authorized_keys", // ~/.ssh/authorized_keys — SSH key implant
-        "sudoers.d",       // /etc/sudoers.d/* — privilege persistence
+        "systemd/system",    // rogue unit: /etc/, /usr/lib/, /run/ systemd/system
+        "systemd/user",      // per-user unit (logon persistence)
+        "system-generators", // RASA-072: systemd system generators
+        "user-generators",   // RASA-072: systemd user generators
+        "/cron",             // /etc/cron.d, cron.daily/hourly/…, /var/spool/cron
+        "crontab",           // /etc/crontab, /var/spool/cron/crontabs
+        "var/spool/at",      // at(1) delayed execution jobs
+        "autostart",         // XDG ~/.config/autostart/*.desktop (desktop logon)
+        "init.d",            // SysV /etc/init.d script
+        "rc.local",          // /etc/rc.local boot hook
+        "udev/rules.d",      // udev RUN+= persistence
+        "modprobe.d",        // install/softdep module-load hooks
+        "ld.so.preload",     // /etc/ld.so.preload — library-injection persistence
+        "ld.so.conf",        // /etc/ld.so.conf.d/* — linker search-path injection
+        "profile.d",         // /etc/profile.d/*.sh — shell-logon persistence
+        ".bashrc",           // per-user shell startup
+        ".zshrc",            // per-user zsh startup
+        ".profile",          // per-user login profile
+        "authorized_keys",   // ~/.ssh/authorized_keys — SSH key implant
+        "sudoers.d",         // /etc/sudoers.d/* — privilege persistence
     ]
     .iter()
     .map(|s| s.to_string())

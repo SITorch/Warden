@@ -704,7 +704,16 @@ pub fn envelope_with_health(
         "agent_observed_at"
     };
 
+    let summary_wire = crate::safe_log::redact_secrets(&f.summary);
+    let mut process_wire = f.process.clone();
+    if let Some(ref mut cmd) = process_wire.cmdline {
+        let red_cmd = crate::safe_log::redact_secrets(cmd);
+        if red_cmd != *cmd {
+            *cmd = red_cmd;
+        }
+    }
     let mut detail_wire = f.detail.clone();
+    crate::safe_log::redact_json_value(&mut detail_wire);
     if let Some(obj) = detail_wire.as_object_mut() {
         if !obj.contains_key("audit_chain") {
             if let (Some(seq), Some(prev_hash), Some(record_hash)) = (
@@ -755,8 +764,8 @@ pub fn envelope_with_health(
         "event_time_clock": "realtime_unix_ms",
         "event_type": f.event_type,
         "severity": f.severity,
-        "summary": f.summary,
-        "process": f.process,
+        "summary": summary_wire,
+        "process": process_wire,
         "identity_consistency": identity_consistency(f).as_str(),
         "target_pid": f.target_pid,
         "action": action.as_str(),

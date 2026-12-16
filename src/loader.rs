@@ -359,8 +359,11 @@ pub struct Loaded {
     pub wire_meta_ring: RingBuf<MapData>,
     /// Per-CPU counters for the kernel Wire Metadata Tap.
     wire_meta_stats: PerCpuArray<MapData, u64>,
-    /// True when `cgroup_skb/ingress` and companion socket hooks attached for wire tap.
+    /// True when `cgroup_skb/ingress` and companion socket hooks attached for full wire tap coverage.
     pub wire_tap_attached: bool,
+    /// RASA-090: True when ANY wire-tap eBPF hook (`warden_egress_pkt` or `warden_wire_ingress`)
+    /// attached and can write to `wire_meta_ring`, even if coverage is partial.
+    pub wire_tap_any_attached: bool,
     /// Phase 3 (V3): attached XDP interfaces and their verified kernel mode (`xdpdrv`/`xdpoffload`/`xdpgeneric_degraded`).
     pub xdp_attached: Vec<(String, XdpAttachKind)>,
     xdp_policy_cfg: Array<MapData, XdpPolicyCfg>,
@@ -1810,33 +1813,17 @@ impl Loaded {
             .set_max_entries("events", ring_bytes)
             .load(WARDEN_OBJ)?;
 
-        // Seed `runtime_cfg` emit gates to fail-open (`1`) BEFORE attaching any
-        // eBPF program so kernel-zeroed array slots never silently mute sensors
-        // during the startup window between attach and policy application.
-        // Enforcement gates (`CFG_ENFORCE_ARM`, `CFG_EGRESS_ARM`) and
-        // `CFG_NET_VOLUME_EMIT` stay `0` (safe-by-default).
+        // RASA-091: Keep event emit gates (`CFG_*_EMIT`), enforcement arm gates
+        // (`CFG_ENFORCE_ARM`, `CFG_EGRESS_ARM`, `CFG_EGRESS_PKT_ARM`), and
+        // `CFG_NET_VOLUME_EMIT` muted (`0`, kernel-default) during `attach_v4` so
+        // telemetry never floods an undrained ring buffer while userspace resolves
+        // policy maps, guarded inodes, and protected PIDs. Only `CFG_AGENT_TGID`
+        // is published before program attach.
         {
             let cfg_map = ebpf
                 .map_mut("runtime_cfg")
                 .ok_or_else(|| anyhow::anyhow!("map runtime_cfg missing"))?;
             let mut runtime_cfg_seed: Array<&mut MapData, u32> = Array::try_from(cfg_map)?;
-            for slot in [
-                CFG_EXEC_EMIT,
-                CFG_CONNECT_EMIT,
-                CFG_MODULE_EMIT,
-                CFG_FILE_EMIT,
-                CFG_SERVICE_EMIT,
-                CFG_LISTEN_EMIT,
-                CFG_BPF_EMIT,
-                CFG_MOUNT_EMIT,
-                CFG_ACCESS_EMIT,
-                CFG_CONNECT_RESULT_EMIT,
-                CFG_FLOW_EMIT,
-                CFG_CRED_STATE_EMIT,
-                CFG_CRED_ATTEMPT_EMIT,
-            ] {
-                runtime_cfg_seed.set(slot, 1u32, 0)?;
-            }
             // Publish Warden's own tgid ONLY when running in the kernel init PID
             // namespace (`PROC_PID_INIT_INO = 0xEFFFFFFC = 4026531836`). Inside a
             // non-init PID namespace, `std::process::id()` differs from the kernel's
@@ -2397,6 +2384,7 @@ impl Loaded {
             egress_enabled,
             egress_armed,
             wire_tap_attached,
+            wire_tap_any_attached,
         ) = match (egress, wire_tap_cgroups) {
             (Some((cgroup_path, extras, arm)), wire_opt) => {
                 // Validate and deduplicate primary + extra_cgroups + tap_cgroups from open fds
@@ -2478,6 +2466,7 @@ impl Loaded {
                     true,
                     arm,
                     wire_opt.is_some() && pkt_attached && wire_in_ok && wire_extra.is_empty(),
+                    wire_opt.is_some() && (pkt_attached || wire_in_ok),
                 )
             }
             (None, Some(wt_list)) => {
@@ -2508,9 +2497,10 @@ impl Loaded {
                     false,
                     false,
                     !refs.is_empty() && out_ok && in_ok,
+                    !refs.is_empty() && (out_ok || in_ok),
                 )
             }
-            (None, None) => (EgressHooks::default(), false, 0, false, false, false),
+            (None, None) => (EgressHooks::default(), false, 0, false, false, false, false),
         };
 
         // 14. Phase 3 (V3) XDP wire shield (OPTIONAL, OFF BY DEFAULT).
@@ -2703,6 +2693,7 @@ impl Loaded {
             wire_meta_ring,
             wire_meta_stats,
             wire_tap_attached,
+            wire_tap_any_attached,
             xdp_attached,
             xdp_policy_cfg,
             xdp_allow_v4,

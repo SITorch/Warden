@@ -268,14 +268,21 @@ pub fn analyze_cloud_imds_connect(
     let is_imds = match bare_ip.parse::<std::net::IpAddr>() {
         Ok(std::net::IpAddr::V4(v4)) => {
             v4 == std::net::Ipv4Addr::new(169, 254, 169, 254)
+                || v4 == std::net::Ipv4Addr::new(169, 254, 170, 2)
+                || v4 == std::net::Ipv4Addr::new(169, 254, 170, 23)
                 || v4 == std::net::Ipv4Addr::new(100, 100, 100, 200)
+                || v4 == std::net::Ipv4Addr::new(168, 63, 129, 16)
         }
         Ok(std::net::IpAddr::V6(v6)) => {
             if let Some(v4) = v6.to_ipv4_mapped() {
                 v4 == std::net::Ipv4Addr::new(169, 254, 169, 254)
+                    || v4 == std::net::Ipv4Addr::new(169, 254, 170, 2)
+                    || v4 == std::net::Ipv4Addr::new(169, 254, 170, 23)
                     || v4 == std::net::Ipv4Addr::new(100, 100, 100, 200)
+                    || v4 == std::net::Ipv4Addr::new(168, 63, 129, 16)
             } else {
                 v6 == std::net::Ipv6Addr::new(0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254)
+                    || v6 == std::net::Ipv6Addr::new(0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0023)
             }
         }
         Err(_) => false,

@@ -511,6 +511,7 @@ fn mk_file_event(
         access: None,
         signal_from_parent: false,
         signal_delivery: None,
+        mount_info: None,
     }
 }
 
@@ -2324,6 +2325,7 @@ fn mk_test_event(
         access: None,
         signal_from_parent: false,
         signal_delivery: None,
+        mount_info: None,
     }
 }
 
@@ -2892,6 +2894,7 @@ fn mk_p3_event(
         access: None,
         signal_from_parent: false,
         signal_delivery: None,
+        mount_info: None,
     }
 }
 

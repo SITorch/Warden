@@ -21,6 +21,29 @@ pub const WARDEN_SVC_DEPTH: usize = MAX_FILENAME / WARDEN_SVC_SLOT;
 /// W8-H02: Synthetic flag stamped into `Event::aux` by `warden_on_move_mount`.
 pub const WARDEN_MOUNT_MOVE_MOUNT: u32 = 0x8000_0000;
 
+/// RASA-032: Fileless/unlinked execution flags stamped into `Event::aux` on `Kind::Exec`.
+pub const WARDEN_EXEC_F_UNLINKED: u32 = 0x1;
+#[allow(dead_code)]
+pub const WARDEN_EXEC_F_TMPFS: u32 = 0x2;
+pub const WARDEN_EXEC_F_MEMFD: u32 = 0x4;
+
+/// RASA-066 / RASA-069: Mount fstype & root-target bits packed into `raw.aux2`.
+pub const WARDEN_MOUNT_FS_MASK: u32 = 0xFF;
+pub const WARDEN_MOUNT_FS_CGROUP: u32 = 1;
+pub const WARDEN_MOUNT_FS_CGROUP2: u32 = 2;
+pub const WARDEN_MOUNT_FS_DEBUGFS: u32 = 3;
+pub const WARDEN_MOUNT_FS_TRACEFS: u32 = 4;
+pub const WARDEN_MOUNT_FS_SECURITYFS: u32 = 5;
+pub const WARDEN_MOUNT_TARGET_ROOT: u32 = 0x100;
+
+/// RASA-066 / RASA-069: Kernel-captured mountpoint identity & fstype on `Kind::Mount`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MountInfo {
+    pub target: String,
+    pub target_root: bool,
+    pub fstype: &'static str,
+}
+
 /// Event kinds — must match `enum warden_event_kind` in warden.h.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u32)]
@@ -1016,6 +1039,8 @@ pub struct Event {
     /// judge_signal` pairs it with `actor_pid == target_pid` to tell a process
     /// killing itself (a crash) from an outside takedown.
     pub signal_delivery: Option<SignalDelivery>,
+    /// MOUNT only: destination mountpoint tail & kernel-captured filesystem type.
+    pub mount_info: Option<MountInfo>,
 }
 
 fn cstr(bytes: &[u8]) -> String {
@@ -1278,8 +1303,49 @@ impl RawEvent {
             "mmap_anon_rwx".to_string()
         } else if kind == Kind::Mprotect && raw.aux2 == 3 {
             "mmap_file_rwx".to_string()
+        } else if kind == Kind::Mprotect && raw.aux2 == 4 {
+            "mmap_memfd_exec".to_string()
         } else {
             cstr(&raw.filename)
+        };
+        let mount_info = if kind == Kind::Mount {
+            let leaf = cstr(&raw.daddr);
+            let mut p1_buf = [0u8; 16];
+            p1_buf[..8].copy_from_slice(&raw.cap_old.to_ne_bytes());
+            p1_buf[8..].copy_from_slice(&raw.cap_new.to_ne_bytes());
+            let parent = cstr(&p1_buf);
+            let target_root = (raw.aux2 & WARDEN_MOUNT_TARGET_ROOT) != 0;
+            let fstype = match raw.aux2 & WARDEN_MOUNT_FS_MASK {
+                WARDEN_MOUNT_FS_CGROUP => "cgroup",
+                WARDEN_MOUNT_FS_CGROUP2 => "cgroup2",
+                WARDEN_MOUNT_FS_DEBUGFS => "debugfs",
+                WARDEN_MOUNT_FS_TRACEFS => "tracefs",
+                WARDEN_MOUNT_FS_SECURITYFS => "securityfs",
+                _ => "",
+            };
+            let target = match (parent.as_str(), leaf.as_str()) {
+                ("", "") => String::new(),
+                ("", "/") | ("/", "/") => "/".to_string(),
+                ("", l) | ("/", l) => format!("/{l}"),
+                (p, l) => {
+                    if target_root {
+                        format!("/{p}/{l}")
+                    } else {
+                        format!("{p}/{l}")
+                    }
+                }
+            };
+            if target.is_empty() && fstype.is_empty() {
+                None
+            } else {
+                Some(MountInfo {
+                    target,
+                    target_root,
+                    fstype,
+                })
+            }
+        } else {
+            None
         };
         // The rename/unlink hooks stamp the *victim* inode into cap_old/cap_new
         // before the path becomes unreadable. Surface it for FILE only: the
@@ -1316,6 +1382,7 @@ impl RawEvent {
             access,
             signal_from_parent,
             signal_delivery,
+            mount_info,
         })
     }
 }

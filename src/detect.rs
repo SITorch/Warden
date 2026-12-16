@@ -353,7 +353,8 @@ fn is_proc_pid_mount_target(path: &str) -> bool {
         return false;
     };
     let rest = rest.trim_end_matches('/');
-    !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit())
+    let first = rest.split('/').next().unwrap_or("");
+    !first.is_empty() && first.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// One set*id LSM attempt retained for bounded correlation with a later
@@ -1198,6 +1199,7 @@ impl Detector {
     /// (`audit_seq`, `audit_prev_hash`, `audit_record_hash`, optional `audit_hmac_tag`);
     /// `bridge::envelope_with_health` wraps them into nested `audit_chain` on the wire.
     pub fn seal_and_attach_audit(&self, f: &mut Finding) {
+        crate::safe_log::redact_finding_in_place(f);
         let seal = self.audit_chain.borrow_mut().seal_finding(f);
         if let Some(obj) = f.detail.as_object_mut() {
             obj.insert("audit_seq".to_string(), serde_json::json!(seal.seq));
@@ -1507,27 +1509,72 @@ impl Detector {
         // Also check Threat-Intel IoC matches on bounded payloads.
         let ioc_override = if !payload.is_empty() && payload.len() <= MAX_PAYLOAD_BYTES {
             if let Some(tls_meta) = parse_tls_client_hello(payload) {
-                self.ioc_engine
-                    .borrow()
-                    .match_ja4(&tls_meta.ja4)
-                    .map(|ja4_hit| {
-                        (
-                            "ioc_ja4_match",
-                            ja4_hit.severity,
-                            ja4_hit.mitre_technique.clone(),
+                let ja4_hit = self.ioc_engine.borrow().match_ja4(&tls_meta.ja4);
+                let sni_hit = tls_meta
+                    .sni
+                    .as_deref()
+                    .and_then(|sni| self.ioc_engine.borrow().match_domain(sni));
+                // RASA-044: Evaluate extracted TLS SNI against domain IoCs
+                // independently of JA4 match (choosing highest severity if both fire).
+                match (ja4_hit, sni_hit) {
+                    (Some(jh), Some(dh)) if dh.severity > jh.severity => {
+                        let sni_val = tls_meta.sni.clone().unwrap_or_default();
+                        Some((
+                            "ioc_domain_match",
+                            dh.severity,
+                            dh.mitre_technique.clone(),
                             format!(
-                                "Threat-Intel JA4 match ({}): pid {} ({}) -> {} matched {} ({})",
-                                ja4_hit.mitre_technique,
+                                "Threat-Intel TLS SNI match ({}): pid {} ({}) -> {} SNI {} matched {} ({})",
+                                dh.mitre_technique,
                                 proc.pid,
                                 proc.comm,
                                 dest_ip,
-                                ja4_hit.threat_actor,
+                                sni_val,
+                                dh.threat_actor,
                                 tls_meta.ja4
                             ),
                             tls_meta.sni.clone(),
                             Some(tls_meta.ja4),
-                        )
-                    })
+                        ))
+                    }
+                    (Some(jh), _) => Some((
+                        "ioc_ja4_match",
+                        jh.severity,
+                        jh.mitre_technique.clone(),
+                        format!(
+                            "Threat-Intel JA4 match ({}): pid {} ({}) -> {} matched {} ({})",
+                            jh.mitre_technique,
+                            proc.pid,
+                            proc.comm,
+                            dest_ip,
+                            jh.threat_actor,
+                            tls_meta.ja4
+                        ),
+                        tls_meta.sni.clone(),
+                        Some(tls_meta.ja4),
+                    )),
+                    (None, Some(dh)) => {
+                        let sni_val = tls_meta.sni.clone().unwrap_or_default();
+                        Some((
+                            "ioc_domain_match",
+                            dh.severity,
+                            dh.mitre_technique.clone(),
+                            format!(
+                                "Threat-Intel TLS SNI match ({}): pid {} ({}) -> {} SNI {} matched {} ({})",
+                                dh.mitre_technique,
+                                proc.pid,
+                                proc.comm,
+                                dest_ip,
+                                sni_val,
+                                dh.threat_actor,
+                                tls_meta.ja4
+                            ),
+                            tls_meta.sni.clone(),
+                            Some(tls_meta.ja4),
+                        ))
+                    }
+                    (None, None) => None,
+                }
             } else if let Some(dns_meta) = parse_dns_message(payload) {
                 self.ioc_engine
                     .borrow()
@@ -2475,10 +2522,15 @@ impl Detector {
                 "",
             ),
             Kind::File => {
-                if !self
-                    .persistence
-                    .borrow()
-                    .has_leaf_candidate(basename(&e.filename))
+                // RASA-072: Forward persistence-targeting renames into PersistenceTracker
+                // even before an existing leaf was tracked on create.
+                let is_persist_rename = e.aux == FileOp::Rename as u32
+                    && crate::persistence::classify_artifact(&e.filename).is_some();
+                if !is_persist_rename
+                    && !self
+                        .persistence
+                        .borrow()
+                        .has_leaf_candidate(basename(&e.filename))
                 {
                     return;
                 }
@@ -3959,10 +4011,13 @@ impl Detector {
         }
         let is_anon_mmap = e.filename == "mmap_anon_rwx";
         let is_file_mmap = e.filename == "mmap_file_rwx";
+        let is_memfd_mmap = e.filename == "mmap_memfd_exec";
         let kind_label = if is_anon_mmap {
             "anonymous mmap RWX W^X violation"
         } else if is_file_mmap {
             "file-backed/memfd mmap RWX W^X violation"
+        } else if is_memfd_mmap {
+            "memfd/tmpfs/unlinked mmap PROT_EXEC"
         } else if rwx {
             "RWX W^X violation"
         } else {
@@ -3983,7 +4038,15 @@ impl Detector {
             summary,
             detail: serde_json::json!({
                 "reason": if rwx { "mprotect_rwx_violation" } else { "mprotect_anon_exec" },
-                "memory_op": if is_anon_mmap { "mmap_anon_rwx" } else if is_file_mmap { "mmap_file_rwx" } else { "mprotect" },
+                "memory_op": if is_anon_mmap {
+                    "mmap_anon_rwx"
+                } else if is_file_mmap {
+                    "mmap_file_rwx"
+                } else if is_memfd_mmap {
+                    "mmap_memfd_exec"
+                } else {
+                    "mprotect"
+                },
                 "mitre_techniques": "T1055,T1620",
                 "mprotect_reqprot": e.aux,
             }),
@@ -4021,12 +4084,19 @@ impl Detector {
         // with the higher severity that outranks the name match.
         let exe = proc.exe.as_deref().map(exe_identity);
         let matched = self.shell_identity(e, exe);
+        // RASA-032: Honour kernel-stamped unlinked/memfd exec flags immediately
+        // so short-lived memfd_create + execveat(AT_EMPTY_PATH) processes never
+        // evade fileless detection when /proc/<pid>/exe disappears before enrich().
+        let kernel_fileless = (e.aux
+            & (crate::events::WARDEN_EXEC_F_UNLINKED | crate::events::WARDEN_EXEC_F_MEMFD))
+            != 0;
         let deleted_exe = self.cfg.exec_rules.flag_deleted_exe
-            && proc
-                .exe
-                .as_deref()
-                .map(|p| p.ends_with("(deleted)"))
-                .unwrap_or(false);
+            && (kernel_fileless
+                || proc
+                    .exe
+                    .as_deref()
+                    .map(|p| p.ends_with("(deleted)"))
+                    .unwrap_or(false));
 
         // A configured app cgroup narrows both context rules to app-spawned
         // processes. With no app cgroup set, we can't attribute, so we stay quiet
@@ -4882,7 +4952,20 @@ impl Detector {
         // in 3.5 minutes (§113.2). A destination the decoder could not split at
         // all (`dest = None`) is still surfaced below: that shape is unusual by
         // itself and worth seeing.
-        if ip.as_deref().is_some_and(is_unspecified_addr) || port == Some(0) {
+        // RASA-088: Suppress unspecified addresses (`0.0.0.0` / `::`), and only
+        // suppress `port == Some(0)` for unconnected/unspecified-transport or
+        // non-IoC TCP sockets so ICMP/ICMPv6/GRE/RAW/UDP port-0 egress dials
+        // (which genuinely have `dport == 0`) and IoC hits are never blinded,
+        // while preserving §113.2 suppression of `[2a00::]:0` unconnected states.
+        if ip.as_deref().is_some_and(is_unspecified_addr) {
+            return None;
+        }
+        if port == Some(0)
+            && matches!(e.protocol, None | Some(Protocol::Tcp))
+            && ip
+                .as_deref()
+                .is_none_or(|bare| self.ioc_engine.borrow().match_ip(bare).is_none())
+        {
             return None;
         }
 
@@ -5096,6 +5179,22 @@ impl Detector {
         // CONNECT to the bounded beacon tracker and, when the evidence clears
         // its minimum, return the confidence-bearing C2 finding INSTEAD of the
         // generic egress finding so one dial never produces two records.
+        let recon_signal = ip.as_deref().and_then(|bare_ip| {
+            self.net_defense.borrow_mut().observe_dial(
+                proc.pid,
+                proc.starttime,
+                bare_ip,
+                port,
+                e.ts_ns,
+            )
+        });
+        let high_risk_ep = ip
+            .as_deref()
+            .and_then(|bare_ip| classify_high_risk_endpoint(bare_ip, port));
+
+        // Feed this CONNECT to the bounded beacon tracker and, when the evidence
+        // clears its minimum, merge IOC/custom-rule/recon signals and kill policy
+        // into the C2Beaconing finding (RASA-089).
         if let Some(bare_ip) = ip.as_deref() {
             let sample = ConnectSample {
                 ts_ns: e.ts_ns,
@@ -5109,11 +5208,21 @@ impl Detector {
                 .borrow_mut()
                 .observe(&sample, self.c2_ring_loss.get());
             if let Some(a) = assessment {
-                let severity = match a.confidence_label {
+                let mut severity = match a.confidence_label {
                     crate::c2::ConfidenceLabel::Low => Severity::Low,
                     crate::c2::ConfidenceLabel::Medium => Severity::Medium,
                     crate::c2::ConfidenceLabel::High => Severity::High,
                 };
+                if let Some(ref ioc_m) = ioc_ip_hit {
+                    if ioc_m.severity > severity {
+                        severity = ioc_m.severity;
+                    }
+                }
+                if let Some(ref rule_m) = rule_hit {
+                    if rule_m.severity > severity {
+                        severity = rule_m.severity;
+                    }
+                }
                 return Some(Finding {
                     source_ts_ns: 0,
                     event_type: FindingType::C2Beaconing,
@@ -5136,6 +5245,27 @@ impl Detector {
                         let mut val = serde_json::to_value(&a).unwrap_or_else(
                             |_| serde_json::json!({"detector": "local_beaconing_v1"}),
                         );
+                        if let Some(ref ioc_m) = ioc_ip_hit {
+                            val["ioc_match"] = serde_json::json!(ioc_m);
+                            if let Some(obj) = val.as_object_mut() {
+                                merge_mitre_technique(obj, &ioc_m.mitre_technique);
+                            }
+                        }
+                        if let Some(ref rule_m) = rule_hit {
+                            val["custom_rule_id"] = serde_json::json!(rule_m.rule_id);
+                            if let Some(obj) = val.as_object_mut() {
+                                merge_mitre_technique(obj, &rule_m.mitre_technique);
+                            }
+                        }
+                        if let Some(ref recon) = recon_signal {
+                            val["recon_signal"] = serde_json::json!(recon);
+                            if let Some(obj) = val.as_object_mut() {
+                                merge_mitre_technique(obj, recon.mitre_technique);
+                            }
+                        }
+                        if let Some(ref hr) = high_risk_ep {
+                            val["high_risk_endpoint"] = serde_json::json!(hr);
+                        }
                         if let Some(ctx) = self.dpi_engine.borrow().correlate_connection_anchored(
                             proc.pid,
                             proc.starttime,
@@ -5185,23 +5315,10 @@ impl Detector {
                     },
                     process: proc,
                     target_pid: None,
-                    wants_kill: false,
+                    wants_kill: self.cfg.respond.kill_reverse_shell,
                 });
             }
         }
-
-        let recon_signal = ip.as_deref().and_then(|bare_ip| {
-            self.net_defense.borrow_mut().observe_dial(
-                proc.pid,
-                proc.starttime,
-                bare_ip,
-                port,
-                e.ts_ns,
-            )
-        });
-        let high_risk_ep = ip
-            .as_deref()
-            .and_then(|bare_ip| classify_high_risk_endpoint(bare_ip, port));
 
         let where_to = dest
             .clone()
@@ -6776,21 +6893,29 @@ impl Detector {
         const MS_BIND: u32 = 4096;
         let is_bind = e.aux & MS_BIND != 0;
         let is_move_mount = e.aux & crate::events::WARDEN_MOUNT_MOVE_MOUNT != 0;
-        // W8-H02: open_tree(OPEN_TREE_CLONE)+move_mount(2) is the modern Linux
-        // bind-mount API; never drop it under bind_only=true.
-        if !is_bind && !is_move_mount && is_proc_pid_mount_target(&e.filename) {
+        // RASA-069: Evaluate procfs PID-hiding mountpoint on kernel-captured target
+        // (falling back to filename only for synthetic tests without mount_info),
+        // regardless of MS_BIND or move_mount.
+        let target_path = e
+            .mount_info
+            .as_ref()
+            .map(|m| m.target.as_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&e.filename);
+        if is_proc_pid_mount_target(target_path) {
             return Some(Finding {
                 source_ts_ns: e.ts_ns,
                 event_type: FindingType::MountEscape,
                 severity: Severity::Critical,
                 summary: format!(
                     "procfs PID-hiding mount (T1014): pid {} ({}) mounted over {}",
-                    proc.pid, proc.comm, e.filename
+                    proc.pid, proc.comm, target_path
                 ),
                 detail: serde_json::json!({
                     "reason": "proc_pid_mount_hiding",
                     "mitre_techniques": "T1014,T1564.001",
-                    "target": e.filename,
+                    "target": target_path,
+                    "source": e.filename,
                     "flags": e.aux,
                 }),
                 process: proc,
@@ -6798,8 +6923,72 @@ impl Detector {
                 wants_kill: false,
             });
         }
-        if rules.bind_only && !is_bind && !is_move_mount {
+        // RASA-066: Exempt high-risk virtual/kernel filesystems (cgroup, cgroup2,
+        // debugfs, tracefs, securityfs) from `bind_only` suppression inside the
+        // monitored app cgroup or when mounted explicitly.
+        let kernel_fs_type = e
+            .mount_info
+            .as_ref()
+            .map(|m| m.fstype)
+            .filter(|fs| !fs.is_empty());
+        let is_high_risk_kernelfs = matches!(
+            kernel_fs_type,
+            Some("cgroup" | "cgroup2" | "debugfs" | "tracefs" | "securityfs")
+        );
+        if rules.bind_only && !is_bind && !is_move_mount && !is_high_risk_kernelfs {
             return None;
+        }
+        if is_high_risk_kernelfs {
+            let fs = kernel_fs_type.unwrap_or("kernelfs");
+            let dst = e
+                .mount_info
+                .as_ref()
+                .map(|m| m.target.as_str())
+                .unwrap_or("");
+            if !self.actor_in_app_cgroup(&proc)
+                && rules
+                    .allow_sources
+                    .iter()
+                    .any(|s| s.eq_ignore_ascii_case(&e.filename) || s.eq_ignore_ascii_case(fs))
+            {
+                return None;
+            }
+            return Some(Finding {
+                source_ts_ns: e.ts_ns,
+                event_type: FindingType::MountEscape,
+                severity: if fs == "cgroup" || fs == "cgroup2" {
+                    Severity::Critical
+                } else {
+                    Severity::High
+                },
+                summary: format!(
+                    "high-risk kernel filesystem mount ({fs}): pid {} ({}) mounted {} at {}",
+                    proc.pid,
+                    proc.comm,
+                    if e.filename.is_empty() {
+                        fs
+                    } else {
+                        &e.filename
+                    },
+                    if dst.is_empty() { "(unknown)" } else { dst },
+                ),
+                detail: serde_json::json!({
+                    "reason": if fs == "cgroup" || fs == "cgroup2" {
+                        "mount_cgroup_escape_surface"
+                    } else {
+                        "mount_sensitive_kernelfs"
+                    },
+                    "mitre_techniques": "T1611",
+                    "fstype": fs,
+                    "source": e.filename,
+                    "target": dst,
+                    "flags": e.aux,
+                    "in_app_cgroup": self.actor_in_app_cgroup(&proc),
+                }),
+                process: proc,
+                target_pid: None,
+                wants_kill: false,
+            });
         }
 
         // The mount source (device / bind path) rode in on `filename`; an empty
@@ -7088,7 +7277,7 @@ impl Detector {
                             }),
                             process: proc,
                             target_pid: None,
-                            wants_kill: false,
+                            wants_kill: self.cfg.respond.kill_ransomware,
                         });
                     }
                     // W8-M61: Surface non-canary ransomware assessments (e.g. abnormal_truncate_burst,
@@ -7123,7 +7312,7 @@ impl Detector {
                         }),
                         process: proc,
                         target_pid: None,
-                        wants_kill: false,
+                        wants_kill: self.cfg.respond.kill_ransomware,
                     });
                 }
             }
@@ -7636,6 +7825,7 @@ mod tests {
             access: None,
             signal_from_parent: false,
             signal_delivery: None,
+            mount_info: None,
             actor_exe_file: None,
         }
     }
@@ -7666,6 +7856,7 @@ mod tests {
             access: None,
             signal_from_parent: false,
             signal_delivery: Some(SignalDelivery::User),
+            mount_info: None,
             actor_exe_file: None,
         }
     }
@@ -7705,6 +7896,7 @@ mod tests {
             access: None,
             signal_from_parent: false,
             signal_delivery: None,
+            mount_info: None,
             actor_exe_file: None,
         }
     }
@@ -7775,6 +7967,7 @@ mod tests {
             access: None,
             signal_from_parent: false,
             signal_delivery: None,
+            mount_info: None,
             actor_exe_file: None,
         }
     }
@@ -8779,6 +8972,7 @@ mod tests {
             access: None,
             signal_from_parent: false,
             signal_delivery: None,
+            mount_info: None,
             actor_exe_file: None,
         }
     }
@@ -8864,6 +9058,7 @@ mod tests {
             access: None,
             signal_from_parent: false,
             signal_delivery: None,
+            mount_info: None,
             actor_exe_file: None,
         }
     }
@@ -9049,6 +9244,7 @@ mod tests {
             access: None,
             signal_from_parent: false,
             signal_delivery: None,
+            mount_info: None,
             actor_exe_file: None,
         }
     }
@@ -9338,6 +9534,7 @@ mod tests {
             access: None,
             signal_from_parent: false,
             signal_delivery: None,
+            mount_info: None,
             actor_exe_file: None,
         }
     }
@@ -9439,6 +9636,7 @@ mod tests {
             access: None,
             signal_from_parent: false,
             signal_delivery: None,
+            mount_info: None,
             actor_exe_file: None,
         }
     }
@@ -10112,6 +10310,7 @@ mod tests {
             access: None,
             signal_from_parent: false,
             signal_delivery: None,
+            mount_info: None,
             actor_exe_file: None,
         }
     }
@@ -10556,6 +10755,7 @@ mod tests {
             }),
             signal_from_parent: false,
             signal_delivery: None,
+            mount_info: None,
             actor_exe_file: None,
         }
     }
@@ -10714,6 +10914,7 @@ mod tests {
             access: None,
             signal_from_parent: false,
             signal_delivery: None,
+            mount_info: None,
             actor_exe_file: None,
         }
     }
@@ -12204,6 +12405,7 @@ mod tests {
             access: None,
             signal_from_parent: false,
             signal_delivery: None,
+            mount_info: None,
         }
     }
 
@@ -12609,6 +12811,7 @@ mod tests {
             access: None,
             signal_from_parent: false,
             signal_delivery: None,
+            mount_info: None,
         };
         // 1) Random-suffix ransomware rename fires live through judge_and_drain
         let mut rename_ev = mk(Kind::File, 4444, "enc", 1_000_000_000);

@@ -410,8 +410,13 @@ pub(crate) fn classify_artifact(path: &str) -> Option<ArtifactClass> {
             rationale: "a file under systemd's .wants/.requires directory wires a unit into boot",
         });
     }
-    // systemd drop-in: extends or overrides an existing unit.
-    if p.contains("/systemd/") && p.contains(".service.d/") {
+    // systemd drop-in: extends or overrides an existing unit (service/timer/socket/path).
+    if p.contains("/systemd/")
+        && (p.contains(".service.d/")
+            || p.contains(".timer.d/")
+            || p.contains(".socket.d/")
+            || p.contains(".path.d/"))
+    {
         return Some(ArtifactClass {
             mechanism: Mechanism::SystemdUnit,
             role: ArtifactRole::DropIn,
@@ -431,7 +436,10 @@ pub(crate) fn classify_artifact(path: &str) -> Option<ArtifactClass> {
             rationale: "a unit file in a systemd load path is an artifact; enablement is separate",
         });
     }
-    if p.contains("/systemd/generator") {
+    if p.contains("/systemd/generator")
+        || p.contains("/systemd/system-generators/")
+        || p.contains("/systemd/user-generators/")
+    {
         return Some(ArtifactClass {
             mechanism: Mechanism::SystemdGenerator,
             role: ArtifactRole::StartupScript,
@@ -447,6 +455,8 @@ pub(crate) fn classify_artifact(path: &str) -> Option<ArtifactClass> {
         || p.contains("/cron.weekly/")
         || p.contains("/cron.daily/")
         || p.contains("/cron.hourly/")
+        || p.contains("/var/spool/at/")
+        || p.contains("/var/spool/cron/atjobs/")
     {
         return Some(ArtifactClass {
             mechanism: Mechanism::Cron,
@@ -487,7 +497,16 @@ pub(crate) fn classify_artifact(path: &str) -> Option<ArtifactClass> {
             rationale: "an XDG autostart desktop entry is consulted at session start",
         });
     }
-    if persistence_match(&p, "profile.d") || p.ends_with("/profile") || p.ends_with("/bashrc") {
+    if persistence_match(&p, "profile.d")
+        || p.ends_with("/profile")
+        || p.ends_with("/bashrc")
+        || p.ends_with("/.profile")
+        || p.ends_with("/.bashrc")
+        || p.ends_with("/.bash_profile")
+        || p.ends_with("/.zshrc")
+        || p.ends_with("/.zprofile")
+        || p.ends_with("/.zshenv")
+    {
         return Some(ArtifactClass {
             mechanism: Mechanism::ShellProfile,
             role: ArtifactRole::Config,
@@ -495,6 +514,16 @@ pub(crate) fn classify_artifact(path: &str) -> Option<ArtifactClass> {
             registered_on_create: true,
             matched_rule: "shell_profile",
             rationale: "a shell profile is sourced by later login shells",
+        });
+    }
+    if p.contains("/udev/rules.d/") || p.contains("/modprobe.d/") {
+        return Some(ArtifactClass {
+            mechanism: Mechanism::InitScript,
+            role: ArtifactRole::StartupScript,
+            sensitivity: Sensitivity::Medium,
+            registered_on_create: true,
+            matched_rule: "udev_or_modprobe_rule",
+            rationale: "udev/modprobe rules trigger commands or kernel modules at hotplug/boot",
         });
     }
     if persistence_match(&p, "sudoers.d") || p.ends_with("/sudoers") {
@@ -1613,5 +1642,35 @@ mod tests {
             "/usr/bin/dpkg",
             "/usr/lib/systemd/system/foo.service"
         ));
+    }
+
+    #[test]
+    fn rasa_072_persistence_classifies_generators_dropins_dotfiles_udev_modprobe_at() {
+        assert_eq!(
+            classify_artifact("/etc/systemd/system-generators/evil-gen").map(|a| a.mechanism),
+            Some(Mechanism::SystemdGenerator)
+        );
+        assert_eq!(
+            classify_artifact("/etc/systemd/system/ssh.service.d/override.conf")
+                .map(|a| a.mechanism),
+            Some(Mechanism::SystemdUnit)
+        );
+        assert_eq!(
+            classify_artifact("/home/alice/.zshrc").map(|a| a.mechanism),
+            Some(Mechanism::ShellProfile)
+        );
+        assert_eq!(
+            classify_artifact("/etc/udev/rules.d/99-backdoor.rules")
+                .map(|a| (a.mechanism, a.matched_rule)),
+            Some((Mechanism::InitScript, "udev_or_modprobe_rule"))
+        );
+        assert_eq!(
+            classify_artifact("/etc/modprobe.d/evil.conf").map(|a| (a.mechanism, a.matched_rule)),
+            Some((Mechanism::InitScript, "udev_or_modprobe_rule"))
+        );
+        assert_eq!(
+            classify_artifact("/var/spool/cron/atjobs/a00001").map(|a| a.mechanism),
+            Some(Mechanism::Cron)
+        );
     }
 }

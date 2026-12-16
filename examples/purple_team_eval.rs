@@ -34,6 +34,7 @@ fn base_event(kind: Kind, pid: u32, uid: u32, comm: &str, ts_ns: u64) -> Event {
         access: None,
         signal_from_parent: false,
         signal_delivery: None,
+        mount_info: None,
     }
 }
 

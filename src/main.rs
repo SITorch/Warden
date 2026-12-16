@@ -1024,71 +1024,16 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
         );
     }
 
-    // Seed the sensor emit gates and the protected set from policy.
-    loaded.set_exec_emit(true)?;
-    loaded.set_connect_emit(true)?;
-    // The dial's VERDICT (N-02), gated separately from the dial itself. Its coverage
-    // is deliberately narrower than CONNECT's and the reason is measured, not
-    // assumed: in a 60-second production sample on the deployment kernel, 116 of 128
-    // stream connects returned -EINPROGRESS — the non-blocking shape every
-    // "connect with a timeout" client uses (Python's `settimeout` among them). An
-    // in-flight dial has no outcome yet, so the kernel emits a record only for a
-    // terminal return. Most egress therefore has a where without a what-happened, and
-    // the periodic `ringbuf: clean` line prints the verdict/dial ratio so the gap is
-    // declared rather than papered over. See docs/release/WARDEN_PUBLIC_LIVE_RUNBOOK.md §42 for the probe
-    // and its tables.
-    loaded.set_connect_result_emit(true)?;
-    // The INBOUND half of the flow picture (N-03 accept, N-04, N-12): who accepted
-    // whom. On by default even though it is the highest-volume sensor in the set —
-    // ≈3.9 accepts/s measured on the deployment host in a quiet window, roughly 30×
-    // the dial rate — because that rate is the point of the record, and the two
-    // things that make it safe are already in place: it produces no finding at all
-    // (`Detector::judge` returns None for `Kind::Flow`, so it cannot flood the
-    // spool), and the kernel's per-sensor submit/drop counters report what it cost
-    // and what the ring refused. An operator who wants it quiet during a busy
-    // deploy flips one map slot via `Loaded::set_flow_emit`, no detach.
-    loaded.set_flow_emit(true)?;
-    // The CUMULATIVE network counters (N-05). Seeded from policy rather than
-    // forced on like every gate above, because these three programs sit on the
-    // send and receive path of every socket on the host: whether the box pays that
-    // cost for totals nobody has asked to read yet is an operator's decision, not
-    // Warden's. When it is off the programs stay attached and return immediately,
-    // and the coverage line says the volume question is unanswerable — off is a
-    // stated state here, not a silence.
-    loaded.set_net_volume_emit(cfg.net_volume.enabled)?;
-    // W2K-31: the value this write left in `CFG_NET_VOLUME_EMIT`. The reload path
-    // compares against THIS and not against `cfg.net_volume.enabled`, because `cfg`
-    // is deliberately never replaced (it keeps holding what the threads at boot were
-    // started with — see the reload block). An operator who flips the gate off and
-    // back on across two reloads would otherwise be told "unchanged" on the second
-    // one while the kernel stayed muted and the tick reported totals that had
-    // stopped moving.
+    // RASA-091: Seed policy state (`volume_emit`, `cred_*_emit`, static egress
+    // rules, XDP allow/shun CIDRs, guarded inodes, and protected PIDs) while
+    // enforcement ARM gates and event EMIT gates remain `0` (muted/shadow).
+    // Arming and unmuting event emission occur right before entering the epoll
+    // drain loop, preventing pre-policy ring overflows or unguarded denials.
     let mut volume_emit = cfg.net_volume.enabled;
-    loaded.set_module_emit(true)?;
-    loaded.set_file_emit(true)?;
-    loaded.set_service_emit(true)?;
-    loaded.set_listen_emit(true)?;
-    loaded.set_bpf_emit(true)?;
-    loaded.set_mount_emit(true)?;
-    // The enforcing layer's two gates. Access records always emit (the shadow
-    // stream is the whole point pre-arming); the arm gate follows policy and fails
-    // CLOSED to shadow in the kernel, so `enforce.arm=false` (the default) logs
-    // would-denies without blocking. Arming is the deliberate, config-driven flip.
-    loaded.set_access_emit(true)?;
-    loaded.set_enforce_arm(cfg.enforce.arm)?;
-    // Append-only credential telemetry. Both gates are derived from the report-
-    // only section; neither can arm a response or alter a credential. The
-    // legacy WARDEN_CREDS gate is intentionally untouched — its emit decision
-    // remains the unchanged kernel raise filter.
     let mut cred_state_emit =
         cfg.credential_detection.enabled && cfg.credential_detection.state_emit;
     let mut cred_attempt_emit =
         cfg.credential_detection.enabled && cfg.credential_detection.attempt_emit;
-    loaded.set_cred_state_emit(cred_state_emit)?;
-    loaded.set_cred_attempt_emit(cred_attempt_emit)?;
-    // The six set*id probes are optional but their absence is a real coverage
-    // gap. Say it once at startup with the exact kernel symbol and reason; the
-    // detector never fabricates an attempt/result from a missing entry probe.
     match loaded.cred_hooks.missing_claim() {
         Some(missing) => log::warn!(
             "credential_detection: set*id attempt coverage DEGRADED ({}/6 probes attached): {}. \
@@ -1105,47 +1050,23 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
         ),
     }
 
-    // Phase 7: seed the egress arm gate and install the exact deny rules. Both
-    // are gated on `[egress].enabled`: with it off, no hook is attached, the arm
-    // slot stays 0 and no rule is written. The arm write is read back from the
-    // kernel before the state is reported, so a failed write cannot leave a
-    // config that says "armed" while the map says SHADOW.
     if cfg.egress.enabled {
-        loaded.set_egress_arm(cfg.egress.arm)?;
-        let confirmed = loaded.egress_armed()?;
-        loaded.egress_runtime.armed = confirmed;
-        if confirmed != cfg.egress.arm {
-            log::warn!(
-                "egress arm read back {} after writing {}; the kernel's value is authoritative",
-                confirmed,
-                cfg.egress.arm
-            );
-        }
-        loaded.set_egress_pkt_arm(cfg.egress.pkt_arm)?;
-        let pkt_confirmed = loaded.egress_pkt_armed()?;
-        loaded.egress_runtime.pkt_armed = pkt_confirmed;
-        if pkt_confirmed != cfg.egress.pkt_arm {
-            log::warn!(
-                "egress pkt_arm read back {} after writing {}; the kernel's value is authoritative",
-                pkt_confirmed,
-                cfg.egress.pkt_arm
-            );
-        }
         let installed = loaded.sync_egress_policy(&cfg.egress.deny)?;
         let (lpm4_n, lpm6_n) = loaded.sync_egress_lpm_policy(&cfg.egress.cidr_deny)?;
         log::info!(
-            "egress: installed {installed} exact deny rule(s) + {lpm4_n}/{lpm6_n} LPM(v4/v6) rule(s)"
+            "egress: staged {installed} exact deny rule(s) + {lpm4_n}/{lpm6_n} LPM(v4/v6) rule(s) (pre-arm)"
         );
     }
-    loaded.set_wire_tap_emit(cfg.dpi.in_kernel_tap)?;
     if cfg.dpi.in_kernel_tap {
+        let wt_state = if loaded.wire_tap_attached {
+            "ATTACHED"
+        } else if loaded.wire_tap_any_attached {
+            "PARTIAL (active hooks will drain)"
+        } else {
+            "UNATTACHED"
+        };
         log::info!(
-            "wire_tap: native eBPF metadata capture {} (dns_pin_deny={}, dns_pin_enforce={})",
-            if loaded.wire_tap_attached {
-                "ATTACHED"
-            } else {
-                "PARTIAL/UNATTACHED"
-            },
+            "wire_tap: native eBPF metadata capture {wt_state} (dns_pin_deny={}, dns_pin_enforce={})",
             cfg.dpi.dns_pin_deny.len(),
             cfg.dpi.dns_pin_enforce
         );
@@ -1167,89 +1088,30 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
             cfg.xdp.synproxy_strict_ack,
         );
         loaded.push_xdp_policy_cfg(xdp_cfg_val)?;
-        let want_synproxy = cfg.xdp.synproxy && cfg.xdp.mode == xdp::XdpMode::Armed;
-        let synproxy_arm = if want_synproxy {
-            match xdp::synproxy_kernel_ready() {
-                Ok(v) => {
-                    if v != 2 {
-                        log::warn!(
-                            "xdp: /proc/sys/net/ipv4/tcp_syncookies={v}; sysctl net.ipv4.tcp_syncookies=2 \
-                             is recommended for stateless XDP SYNPROXY handshake completion"
-                        );
-                    }
-                    true
-                }
-                Err(e) => {
-                    log::error!("xdp: disabling SYNPROXY arm ({e})");
-                    false
-                }
-            }
-        } else {
-            false
-        };
-        loaded.set_xdp_synproxy_arm(synproxy_arm)?;
-        loaded.set_xdp_mode(cfg.xdp.mode)?;
-        let attached_summary: Vec<String> = loaded
-            .xdp_attached
-            .iter()
-            .map(|(ifn, kind)| format!("{ifn}={kind}"))
-            .collect();
         log::info!(
-            "xdp: {} mode={} synproxy={} strict_ack={} rate_pps={} burst={} allow(v4={allow4},v6={allow6}) static_shun={}",
-            attached_summary.join(","),
-            cfg.xdp.mode,
-            synproxy_arm,
-            cfg.xdp.synproxy_strict_ack,
-            cfg.xdp.per_ip_pps,
-            cfg.xdp.per_ip_burst,
+            "xdp: staged allow(v4={allow4},v6={allow6}) static_shun={} (pre-arm)",
             cfg.xdp.shun_cidrs.len()
         );
     } else {
         loaded.set_xdp_synproxy_arm(false)?;
         loaded.set_xdp_mode(xdp::XdpMode::Disabled)?;
     }
-    log::info!("{}", loaded.egress_runtime().summary());
-    // The posture is rebuilt from the kernel-verified facts above, not from
-    // the config that requested them. With egress disabled this is exactly the
-    // shipped observe-only posture; with it enabled but hooks missing or the
-    // map degraded it says DEGRADED/UNAVAILABLE rather than claiming ENFORCE.
-    let egress_startup_preflight = loaded.egress_runtime().preflight();
-    log::info!(
-        "{}",
-        policy::PolicyPosture::with_preflight(
-            cfg.mode,
-            cfg.egress.deny.len() + cfg.egress.cidr_deny.len(),
-            egress_startup_preflight,
-        )
-        .summary()
-    );
-    log::debug!(
-        "egress policy generation at startup: exact={}, lpm={}",
-        loaded.egress_runtime().policy().generation(),
-        loaded.egress_runtime().lpm_policy().generation,
-    );
 
     // Resolve the guarded-files policy to (dev, ino) → guard policy and push it
-    // into the kernel map. Best-effort per path (a missing file is skipped with a
-    // warning inside resolve). A no-op when the LSM layer isn't attached.
-    // Sensitive files share the inode map but install observe_intents with a
-    // zero deny mask. They add no new denial path; the observation branch in
-    // `detect.rs` is deliberately separate from shadow/would-deny findings.
+    // into the kernel map BEFORE `set_enforce_arm` is enabled.
     let guarded = guard::resolve_with(&cfg.enforce.guarded_files, &cfg.sensitive_files.files);
     let observed_inodes = guarded.values().filter(|p| p.observe_intents != 0).count();
     let g = loaded.sync_guarded_inodes(&guarded)?;
     if loaded.lsm_attached {
         log::info!(
-            "enforce: guarding {} inode(s); arm={} ({}); observing {} sensitive inode(s) \
-             metadata-only (no denial)",
+            "enforce: staged {} guarded inode(s) ({} sensitive observe-only); arm pending post-hydration ({})",
             g,
-            cfg.enforce.arm,
+            observed_inodes,
             if cfg.enforce.arm {
                 "ARMED — denials return -EPERM"
             } else {
                 "SHADOW — would-denies logged, allowed through"
-            },
-            observed_inodes
+            }
         );
     } else if !cfg.sensitive_files.files.is_empty() {
         log::warn!(
@@ -1408,10 +1270,6 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
         }
     }
 
-    // Phase 7: hand the judge only kernel-verified capability facts. With
-    // egress disabled it gets `None` — every DENY rule stays observe-only —
-    // so a config toggle alone can never upgrade a finding's claim.
-    detector.set_egress_preflight(cfg.egress.enabled.then_some(egress_startup_preflight));
     // W2K-10 / F09: the kernel's protected map is pid-keyed, so the judges need
     // the start times this map was written from — including tripwire-only pids —
     // to tell a takedown from a recycled pid. The responder still receives only
@@ -1696,6 +1554,103 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
             }
         }
     }
+    #[cfg(feature = "enterprise")]
+    let boot_contained = containment_ctrl.is_contained() && !cloud_emergency_disarmed;
+    #[cfg(not(feature = "enterprise"))]
+    let boot_contained = false;
+
+    // RASA-091: Arm LSM, egress, and XDP ONLY AFTER static maps, guarded
+    // inodes, protected PIDs, cached cloud bundles/shuns, and host containment
+    // are completely populated.
+    loaded.set_enforce_arm(cfg.enforce.arm)?;
+    if cfg.egress.enabled {
+        if !boot_contained {
+            loaded.set_egress_arm(cfg.egress.arm)?;
+            let confirmed = loaded.egress_armed()?;
+            loaded.egress_runtime.armed = confirmed;
+            if confirmed != cfg.egress.arm {
+                log::warn!(
+                    "egress arm read back {} after writing {}; the kernel's value is authoritative",
+                    confirmed,
+                    cfg.egress.arm
+                );
+            }
+            loaded.set_egress_pkt_arm(cfg.egress.pkt_arm)?;
+            let pkt_confirmed = loaded.egress_pkt_armed()?;
+            loaded.egress_runtime.pkt_armed = pkt_confirmed;
+            if pkt_confirmed != cfg.egress.pkt_arm {
+                log::warn!(
+                    "egress pkt_arm read back {} after writing {}; the kernel's value is authoritative",
+                    pkt_confirmed,
+                    cfg.egress.pkt_arm
+                );
+            }
+        }
+        log::info!("{}", loaded.egress_runtime().summary());
+    }
+    let egress_startup_preflight = loaded.egress_runtime().preflight();
+    // Phase 7: hand the judge kernel-verified capability facts AFTER arming.
+    detector.set_egress_preflight(cfg.egress.enabled.then_some(egress_startup_preflight));
+    log::info!(
+        "{}",
+        policy::PolicyPosture::with_preflight(
+            cfg.mode,
+            cfg.egress.deny.len() + cfg.egress.cidr_deny.len(),
+            egress_startup_preflight,
+        )
+        .summary()
+    );
+    log::debug!(
+        "egress policy generation at startup: exact={}, lpm={}",
+        loaded.egress_runtime().policy().generation(),
+        loaded.egress_runtime().lpm_policy().generation,
+    );
+    if cfg.xdp.enabled && !boot_contained {
+        let want_synproxy = cfg.xdp.synproxy && cfg.xdp.mode == xdp::XdpMode::Armed;
+        let synproxy_arm = if want_synproxy {
+            match xdp::synproxy_kernel_ready() {
+                Ok(v) => {
+                    if v != 2 {
+                        log::warn!(
+                            "xdp: /proc/sys/net/ipv4/tcp_syncookies={v}; sysctl net.ipv4.tcp_syncookies=2 \
+                             is recommended for stateless XDP SYNPROXY handshake completion"
+                        );
+                    }
+                    true
+                }
+                Err(e) => {
+                    log::error!("xdp: disabling SYNPROXY arm ({e})");
+                    false
+                }
+            }
+        } else {
+            false
+        };
+        loaded.set_xdp_synproxy_arm(synproxy_arm)?;
+        loaded.set_xdp_mode(cfg.xdp.mode)?;
+        let attached_summary: Vec<String> = loaded
+            .xdp_attached
+            .iter()
+            .map(|(ifn, kind)| format!("{ifn}={kind}"))
+            .collect();
+        log::info!(
+            "xdp: {} mode={} synproxy={} strict_ack={} rate_pps={} burst={}",
+            attached_summary.join(","),
+            cfg.xdp.mode,
+            synproxy_arm,
+            cfg.xdp.synproxy_strict_ack,
+            cfg.xdp.per_ip_pps,
+            cfg.xdp.per_ip_burst
+        );
+    }
+    if !boot_contained
+        && cfg.mode == Mode::Enforce
+        && loaded.egress_runtime().enabled
+        && loaded.egress_runtime().armed
+    {
+        quarantine_ctrl.set_mode(quarantine::QuarantineMode::Armed);
+    }
+
     let mut last_volume = Instant::now();
     // Said once here, and again by `--check`, because the six fexit programs may
     // have attached only partially and a half-counted total is not a measurement.
@@ -1707,9 +1662,27 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
     // epoll on both the main event ring buffer and the isolated Phase 2 wire_meta_ring.
     let epfd = Epoll::new()?;
     epfd.add(loaded.events.as_raw_fd())?;
-    if loaded.wire_tap_attached {
+    if loaded.wire_tap_any_attached {
         epfd.add(loaded.wire_meta_ring.as_raw_fd())?;
     }
+
+    // RASA-091: Unmute ringbuf/wire-tap telemetry emission gates ONLY AFTER epoll
+    // is registered and ready to drain.
+    loaded.set_exec_emit(true)?;
+    loaded.set_connect_emit(true)?;
+    loaded.set_connect_result_emit(true)?;
+    loaded.set_flow_emit(true)?;
+    loaded.set_net_volume_emit(cfg.net_volume.enabled)?;
+    loaded.set_module_emit(true)?;
+    loaded.set_file_emit(true)?;
+    loaded.set_service_emit(true)?;
+    loaded.set_listen_emit(true)?;
+    loaded.set_bpf_emit(true)?;
+    loaded.set_mount_emit(true)?;
+    loaded.set_access_emit(true)?;
+    loaded.set_cred_state_emit(cred_state_emit)?;
+    loaded.set_cred_attempt_emit(cred_attempt_emit)?;
+    loaded.set_wire_tap_emit(cfg.dpi.in_kernel_tap && loaded.wire_tap_any_attached)?;
 
     let mut last_refresh = Instant::now();
     let mut last_guard_event_refresh = Instant::now() - Duration::from_secs(1);
@@ -2009,7 +1982,8 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                     // VULN-18 & GAP-2: preserve cryptographic audit_chain across SIGHUP,
                     // drop the previous Detector before allocating the replacement to avoid
                     // peak double-allocation of host provenance tables, and trim glibc arenas.
-                    let _ = loaded.set_wire_tap_emit(fresh.dpi.in_kernel_tap);
+                    let _ = loaded
+                        .set_wire_tap_emit(fresh.dpi.in_kernel_tap && loaded.wire_tap_any_attached);
                     if !loaded.xdp_attached.is_empty()
                         && (fresh.xdp.enabled || (contained && !cloud_emergency_disarmed))
                     {
@@ -2310,7 +2284,7 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                     expired_lpm
                 );
             }
-            if loaded.wire_tap_attached {
+            if loaded.wire_tap_any_attached {
                 if let Ok(wt) = loaded.wire_tap_stats() {
                     if wt.dropped > 0 {
                         log::warn!(
@@ -2327,12 +2301,13 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
             }
             let ki_report = kernel_monitor.poll_live();
             let ki_now_ns = monotonic_now_ns();
-            // WRD-12: Surface incomplete kernel integrity walks explicitly in main loop.
-            if !ki_report.completeness.bpf_programs_complete
-                || !ki_report.completeness.bpf_maps_complete
-            {
+            // WRD-12 + RASA-070: Surface any incomplete kernel integrity walk explicitly
+            // in the operational log (alongside the `SelfDegraded` `integrity_coverage_gap` finding).
+            if !ki_report.completeness.all_complete() {
+                let missing = ki_report.completeness.incomplete_domains();
                 log::warn!(
-                    "kernel_integrity: live poll hit scan cap (programs_complete={}, maps_complete={})",
+                    "kernel_integrity: live poll incomplete in domains [{}] (programs_complete={}, maps_complete={})",
+                    missing.join(", "),
                     ki_report.completeness.bpf_programs_complete,
                     ki_report.completeness.bpf_maps_complete
                 );
@@ -3185,6 +3160,9 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                     pending_guard_refresh_path = Some(event.filename.clone());
                 }
             }
+            if event.kind == events::Kind::ProcExit {
+                behav_edns.on_exit(event.actor_pid);
+            }
             let findings = detector.judge_and_drain(&event);
 
             for finding in findings {
@@ -3243,7 +3221,7 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
             }
             last_guard_event_refresh = Instant::now();
         }
-        if loaded.wire_tap_attached {
+        if loaded.wire_tap_any_attached {
             let mut wire_budget = 0usize;
             while wire_budget < 256 {
                 let decoded = {
@@ -3409,7 +3387,11 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                     .map(|i| i.alpn_protocols.as_slice())
                     .unwrap_or(&[]);
                 if rec.dport == 53 || rec.sport == 53 {
-                    behav_edns.record_port53(wire_proc.pid, rec.ts_ns);
+                    behav_edns.record_port53_anchored(
+                        wire_proc.pid,
+                        wire_proc.starttime,
+                        rec.ts_ns,
+                    );
                 }
                 let encrypted_dns = blind_spots::classify_encrypted_dns_deep(
                     proto_str,
@@ -3420,11 +3402,13 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                     Some(&effective_payload),
                 )
                 .or_else(|| {
-                    behav_edns.observe_small_443_exchange(
+                    behav_edns.observe_small_443_exchange_anchored(
                         wire_proc.pid,
+                        wire_proc.starttime,
                         &peer_str,
                         rec.dport,
                         effective_payload.len(),
+                        rec.ts_ns,
                     )
                 });
                 if let Some(edns) = encrypted_dns {

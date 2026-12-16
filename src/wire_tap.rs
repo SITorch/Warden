@@ -290,7 +290,9 @@ pub fn parse_dns_answers(raw: &[u8], proto: u8) -> Option<DnsAnswerSet> {
     if is_response {
         let mut cnames: Vec<(String, String)> = Vec::new();
         let mut addr_rrs: Vec<(String, DnsResolvedIp)> = Vec::new();
-        let rr_limit = ancount.min(64);
+        // RASA-045: Scan up to 256 Answer RRs while capping address RRs separately
+        // at 64, so CNAME/TXT/RRSIG padding cannot push trailing A/AAAA out of sight.
+        let rr_limit = ancount.min(256);
         for _ in 0..rr_limit {
             let Some((rr_owner, after_name)) = read_dns_name(pkt, cursor) else {
                 break;
@@ -328,11 +330,11 @@ pub fn parse_dns_answers(raw: &[u8], proto: u8) -> Option<DnsAnswerSet> {
                             cnames.push((owner_lc, cname_target.to_ascii_lowercase()));
                         }
                     }
-                    (1, 4) => {
+                    (1, 4) if addr_rrs.len() < 64 => {
                         let ip = IpAddr::V4(Ipv4Addr::new(rdata[0], rdata[1], rdata[2], rdata[3]));
                         addr_rrs.push((owner_lc, DnsResolvedIp { ip, ttl_secs: ttl }));
                     }
-                    (28, 16) => {
+                    (28, 16) if addr_rrs.len() < 64 => {
                         if let Ok(octets) = <[u8; 16]>::try_from(rdata) {
                             let v6 = Ipv6Addr::from(octets);
                             let ip = match v6.to_ipv4_mapped() {
@@ -591,6 +593,19 @@ impl DnsPinnedPolicyEngine {
         }
     }
 
+    /// True when `domain` matches `pin_deny` without matching `pin_allow`.
+    pub fn is_denied_domain(&self, domain: &str) -> bool {
+        !self.pin_deny.is_empty()
+            && !self
+                .pin_allow
+                .iter()
+                .any(|pat| domain_matches_pattern(domain, pat))
+            && self
+                .pin_deny
+                .iter()
+                .any(|pat| domain_matches_pattern(domain, pat))
+    }
+
     /// Evaluate resolved DNS answers against FQDN pin rules, scoped strictly to
     /// the requesting `cgroup_id` and verified resolver `src_ip` (H-1).
     pub fn apply_dns_answers_scoped(
@@ -601,13 +616,28 @@ impl DnsPinnedPolicyEngine {
         now_ns: u64,
         mut maps: Option<(&mut dyn EgressLpmV4Map, &mut dyn EgressLpmV6Map)>,
     ) -> Option<DnsPinOutcome> {
-        if !answers.is_response
-            || answers.rcode != 0
-            || answers.answers.is_empty()
-            || self.pin_deny.is_empty()
-            || cgroup_id == 0
+        if !answers.is_response || answers.rcode != 0 || self.pin_deny.is_empty() || cgroup_id == 0
         {
             return None;
+        }
+        if !self.is_denied_domain(&answers.qname) {
+            return None;
+        }
+        if answers.answers.is_empty() {
+            // RASA-045: Surface empty-answer outcomes on pin_deny responses (e.g. truncated
+            // >1024B / >256-RR padding evasion attempts) rather than silently returning None.
+            log::warn!(
+                "wire_tap [dns_pin_evasion_suspect enforce={}]: zero pin-able addresses extracted for denied domain {}",
+                self.enforce,
+                answers.qname
+            );
+            return Some(DnsPinOutcome {
+                domain: answers.qname.clone(),
+                pinned_ips: Vec::new(),
+                skipped_protected: 0,
+                enforced: false,
+                ttl_secs: 0,
+            });
         }
         let canon_src = Self::canonicalize_ip(src_ip);
         if self.enforce && !self.trusted_resolvers.contains(&canon_src) {

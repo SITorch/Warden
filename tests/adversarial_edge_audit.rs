@@ -52,6 +52,7 @@ fn make_event(kind: Kind, pid: u32, comm: &str, filename: &str, ts_ns: u64) -> E
         access: None,
         signal_from_parent: false,
         signal_delivery: None,
+        mount_info: None,
     }
 }
 

@@ -616,11 +616,16 @@ impl FlowReassembler {
 /// Behavioral detector for custom/unlisted DoH/DoQ/DoT servers (e.g. private
 /// HTTPS resolvers on arbitrary domains/IPs) that bypass system port-53 DNS.
 /// Explicitly labeled as a behavioral heuristic (`SuspectedCustomDoHBypass`).
+///
+/// RASA-076: Port-53 exemption records `(starttime, last_seen_ts)` with 1-hour
+/// expiry and `on_exit` cleanup so PID reuse cannot inherit permanent exemption.
 #[derive(Debug, Default)]
 pub struct BehavioralEncryptedDnsDetector {
-    saw_port53_pids: HashMap<u32, u64>,
+    saw_port53_pids: HashMap<u32, (Option<u64>, u64)>,
     small_443_bursts: HashMap<(u32, String), u32>,
 }
+
+const PORT53_EXEMPT_TTL_NS: u64 = 3_600 * 1_000_000_000;
 
 impl BehavioralEncryptedDnsDetector {
     pub fn new() -> Self {
@@ -628,10 +633,23 @@ impl BehavioralEncryptedDnsDetector {
     }
 
     pub fn record_port53(&mut self, pid: u32, ts_ns: u64) {
+        self.record_port53_anchored(pid, None, ts_ns);
+    }
+
+    pub fn record_port53_anchored(&mut self, pid: u32, starttime: Option<u64>, ts_ns: u64) {
+        if ts_ns > 0 {
+            self.saw_port53_pids
+                .retain(|_, (_, last)| ts_ns.saturating_sub(*last) <= PORT53_EXEMPT_TTL_NS);
+        }
         if self.saw_port53_pids.len() >= 1024 {
             self.saw_port53_pids.clear();
         }
-        self.saw_port53_pids.insert(pid, ts_ns);
+        self.saw_port53_pids.insert(pid, (starttime, ts_ns));
+    }
+
+    pub fn on_exit(&mut self, pid: u32) {
+        self.saw_port53_pids.remove(&pid);
+        self.small_443_bursts.retain(|(p, _), _| *p != pid);
     }
 
     /// Observe a small TLS/QUIC exchange on port 443. If this PID has NOT used
@@ -644,11 +662,29 @@ impl BehavioralEncryptedDnsDetector {
         dport: u16,
         payload_len: usize,
     ) -> Option<EncryptedDnsKind> {
+        self.observe_small_443_exchange_anchored(pid, None, peer_ip, dport, payload_len, 0)
+    }
+
+    pub fn observe_small_443_exchange_anchored(
+        &mut self,
+        pid: u32,
+        starttime: Option<u64>,
+        peer_ip: &str,
+        dport: u16,
+        payload_len: usize,
+        now_ns: u64,
+    ) -> Option<EncryptedDnsKind> {
         if pid == 0 || dport != 443 || payload_len == 0 || payload_len > 1400 {
             return None;
         }
-        if self.saw_port53_pids.contains_key(&pid) {
-            return None;
+        if let Some(&(rec_st, rec_ts)) = self.saw_port53_pids.get(&pid) {
+            let not_expired =
+                now_ns == 0 || rec_ts == 0 || now_ns.saturating_sub(rec_ts) <= PORT53_EXEMPT_TTL_NS;
+            let same_proc = rec_st.is_none() || starttime.is_none() || rec_st == starttime;
+            if not_expired && same_proc {
+                return None;
+            }
+            self.saw_port53_pids.remove(&pid);
         }
         if self.small_443_bursts.len() >= 1024 {
             self.small_443_bursts.clear();
@@ -788,14 +824,22 @@ fn rename_targets_persistence(path: &str) -> bool {
         "/usr/lib/systemd/system/",
         "/lib/systemd/system/",
         "/systemd/system/",
+        "/etc/systemd/system-generators/",
+        "/usr/lib/systemd/system-generators/",
+        "/etc/systemd/user-generators/",
+        "/usr/lib/systemd/user-generators/",
         "/etc/cron",
         "/var/spool/cron",
+        "/var/spool/at",
         "/etc/init.d/",
         "/etc/rc",
         "/etc/profile",
         "/etc/sudoers",
         "/etc/ld.so.preload",
         "/etc/pam.d/",
+        "/etc/udev/rules.d/",
+        "/etc/modprobe.d/",
+        "/lib/modprobe.d/",
     ];
     const SUFFIXES: &[&str] = &[
         "/autostart/",
@@ -803,6 +847,15 @@ fn rename_targets_persistence(path: &str) -> bool {
         "/.ssh/authorized_keys",
         "/.git/hooks/",
         "/cron/crontabs/",
+        ".timer.d/",
+        ".socket.d/",
+        ".path.d/",
+        "/.bashrc",
+        "/.profile",
+        "/.bash_profile",
+        "/.zshrc",
+        "/.zprofile",
+        "/.zshenv",
     ];
     PREFIXES.iter().any(|p| path.starts_with(p)) || SUFFIXES.iter().any(|p| path.contains(p))
 }
