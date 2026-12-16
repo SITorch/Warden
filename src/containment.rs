@@ -83,6 +83,9 @@ pub struct ContainmentController {
     state_path: Option<PathBuf>,
     state: Option<ContainmentState>,
     handles: InstalledKernelHandles,
+    /// RASA-046: Monotonic in-process deadline so NTP/wall-clock jumps cannot
+    /// prematurely lift or indefinitely extend active containment.
+    auto_lift_deadline: Option<std::time::Instant>,
 }
 
 impl ContainmentController {
@@ -92,6 +95,7 @@ impl ContainmentController {
             state_path,
             state: None,
             handles: InstalledKernelHandles::default(),
+            auto_lift_deadline: None,
         };
         ctrl.load_from_disk();
         ctrl
@@ -393,6 +397,11 @@ impl ContainmentController {
             let _ = self.persist_state();
             return Err(e);
         }
+        self.auto_lift_deadline = if auto_lift_secs > 0 {
+            Some(std::time::Instant::now() + std::time::Duration::from_secs(auto_lift_secs))
+        } else {
+            None
+        };
         Ok(lifeline_count)
     }
 
@@ -440,6 +449,7 @@ impl ContainmentController {
         lpm_v4: Option<&mut dyn EgressLpmV4Map>,
         lpm_v6: Option<&mut dyn EgressLpmV6Map>,
     ) -> Option<ContainmentState> {
+        self.auto_lift_deadline = None;
         if let (Some(pol), Some(m4), Some(m6)) = (egress_pol, lpm_v4, lpm_v6) {
             self.restore_handles(pol, m4, m6);
             // Defensive cleanup of catch-all /0 keys even after agent restart where
@@ -621,10 +631,15 @@ impl ContainmentController {
     }
 
     pub fn reconcile_auto_lift(&mut self, loaded: &mut Loaded, now_unix: i64) -> bool {
-        let expired = self
-            .state
-            .as_ref()
-            .is_some_and(|s| s.contained && s.auto_lift_at_unix.is_some_and(|exp| now_unix >= exp));
+        let expired = self.state.as_ref().is_some_and(|s| {
+            if !s.contained {
+                return false;
+            }
+            match self.auto_lift_deadline {
+                Some(deadline) => std::time::Instant::now() >= deadline,
+                None => s.auto_lift_at_unix.is_some_and(|exp| now_unix >= exp),
+            }
+        });
         if expired {
             self.lift_loaded(loaded, false)
         } else {

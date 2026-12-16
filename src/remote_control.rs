@@ -265,6 +265,9 @@ pub fn set_cgroup_freeze(
     root_override: Option<&Path>,
 ) -> Result<String> {
     let self_cg = self_cgroup_rel();
+    if freeze && self_cg.is_none() {
+        bail!("refusing to freeze cgroup: unable to determine warden's own /proc/self/cgroup");
+    }
     let rel = validate_cgroup_target(cgroup_rel, self_cg.as_deref())?;
     let root = root_override
         .map(Path::to_path_buf)

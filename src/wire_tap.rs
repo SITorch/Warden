@@ -541,6 +541,10 @@ impl DnsPinnedPolicyEngine {
         }
     }
 
+    pub fn clear_protected_ips(&mut self) {
+        self.protected_ips.clear();
+    }
+
     pub fn protect_ip(&mut self, raw: &str) {
         let trimmed = raw.trim().trim_start_matches('[').trim_end_matches(']');
         if let Ok(ip) = trimmed.parse::<IpAddr>() {

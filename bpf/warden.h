@@ -686,7 +686,7 @@ _Static_assert(sizeof(struct warden_lpm_rule) == 24,
  *   - DNS queries/responses (port 53),
  *   - First TLS ClientHello per socket cookie (SNI/ALPN/JA4),
  *   - First QUIC Initial header per socket cookie (DCID/version). */
-#define WARDEN_SOCK_CTX_MAX      32768
+#define WARDEN_SOCK_CTX_MAX      65536
 /* V9-H02: 1024B payload cap preserves full 512B DNS and standard EDNS0 answers
  * without truncating trailing A/AAAA records (32 x 32B verifier-unrolled chunks). */
 #define WARDEN_WIRE_MAX_PAYLOAD  1024

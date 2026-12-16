@@ -1034,7 +1034,9 @@ impl Detector {
                     let mut pre = Vec::with_capacity(32 + secret.len());
                     pre.extend_from_slice(b"warden-audit-chain-hmac-v1|");
                     pre.extend_from_slice(secret.as_bytes());
-                    AuditChain::with_hmac_key(crate::hmac::sha256(&pre).to_vec())
+                    let key = crate::hmac::sha256(&pre).to_vec();
+                    crate::hmac::zeroize_bytes(&mut pre);
+                    AuditChain::with_hmac_key(key)
                 }
                 None => AuditChain::new(),
             }
@@ -4752,7 +4754,8 @@ impl Detector {
         let reader_verified = proc.exe.is_some()
             && proc.cgroup.is_some()
             && !self.cfg.app.cgroup_contains.is_empty()
-            && !self.actor_in_app_cgroup(&proc);
+            && !self.actor_in_app_cgroup(&proc)
+            && !proc.exe.as_deref().is_some_and(is_staging_or_ephemeral_exe);
         let (reason, note) = if is_attach {
             (
                 "ptrace_attach",
@@ -5037,6 +5040,63 @@ impl Detector {
             })
         };
 
+        // RASA-094: Evaluate explicit `deny_destinations` BEFORE `app_egress_only`
+        // (matching IOC/custom rules) and canonicalize IPv6 literals so non-app
+        // processes dialing forbidden destinations are never silently dropped.
+        if let Some(d) = &dest {
+            let bare = ip.as_deref().unwrap_or("");
+            let bare_ip_parsed = bare.parse::<std::net::IpAddr>().ok();
+            let denied = rules.deny_destinations.iter().any(|x| {
+                if x == d || (!bare.is_empty() && x == bare) {
+                    return true;
+                }
+                if let (Some(target_ip), Ok(rule_ip)) = (
+                    bare_ip_parsed,
+                    x.trim_start_matches('[')
+                        .trim_end_matches(']')
+                        .parse::<std::net::IpAddr>(),
+                ) {
+                    return target_ip == rule_ip;
+                }
+                false
+            });
+            if denied {
+                // RASA-096: `network_rules.deny_destinations` is a userspace policy
+                // rule, not a kernel `egress_policy` map entry, so always report
+                // `observe_only` when kernel_deny_program is false (or unverified).
+                let decision = match self.egress_preflight.get() {
+                    Some(proof) if proof.kernel_deny_program => {
+                        crate::policy::DenyDecision::verified(self.cfg.mode, proof, false)
+                    }
+                    _ => crate::policy::DenyDecision::observe_only(self.cfg.mode),
+                };
+                debug_assert!(
+                    decision.is_honest(),
+                    "a policy decision must never claim enforcement"
+                );
+                return Some(Finding {
+                    source_ts_ns: 0,
+                    event_type: FindingType::NetworkConnect,
+                    severity: Severity::Critical,
+                    summary: format!(
+                        "policy DENY (not enforced): pid {} ({}) dialed forbidden destination {}; \
+                         traffic was NOT blocked",
+                        proc.pid, proc.comm, d
+                    ),
+                    detail: serde_json::json!({
+                        "reason": "egress_denied_by_policy",
+                        "policy_decision": decision,
+                        "destination": dest,
+                        "dest_ip": ip,
+                        "dest_port": port,
+                    }),
+                    process: proc,
+                    target_pid: None,
+                    wants_kill: false,
+                });
+            }
+        }
+
         // Attribution first: with app_egress_only, a connect that isn't from the
         // app cgroup is someone's shell, not the worker beaconing. If we can't
         // even identify the app (no cgroup configured), egress detection would be
@@ -5094,57 +5154,6 @@ impl Detector {
                     }
                 }
                 return None;
-            }
-        }
-
-        // Phase 3 → Phase 7: a configured deny rule is a POLICY DECISION, not
-        // a per-connection kernel disposition. The cgroup hook is optional and
-        // off by default; even when it is attached, this connect record is an
-        // observation, not a denial record from the hook, so `kernel_denied`
-        // is deliberately false here. Network deny and process termination
-        // stay separate responses: the finding never acquires kill intent
-        // from a policy match alone.
-        if let Some(d) = &dest {
-            let bare = ip.as_deref().unwrap_or("");
-            let denied = rules
-                .deny_destinations
-                .iter()
-                .any(|x| x == d || (!bare.is_empty() && x == bare));
-            if denied {
-                let decision = match self.egress_preflight.get() {
-                    Some(proof) => {
-                        crate::policy::DenyDecision::verified(self.cfg.mode, proof, false)
-                    }
-                    None => crate::policy::DenyDecision::observe_only(self.cfg.mode),
-                };
-                debug_assert!(
-                    decision.is_honest(),
-                    "a policy decision must never claim enforcement"
-                );
-                return Some(Finding {
-                    source_ts_ns: 0,
-                    event_type: FindingType::NetworkConnect,
-                    severity: Severity::Critical,
-                    summary: format!(
-                        "policy DENY (not enforced): pid {} ({}) dialed forbidden destination {}; \
-                         traffic was NOT blocked",
-                        proc.pid, proc.comm, d
-                    ),
-                    detail: serde_json::json!({
-                        "reason": "egress_denied_by_policy",
-                        "policy_decision": decision,
-                        "destination": dest,
-                        "dest_ip": ip,
-                        "dest_port": port,
-                        // Deliberately no `protocol` field here: the egress and
-                        // listener findings own that ABI slot (pinned by
-                        // tests/network_abi.rs). A policy finding needs only the
-                        // destination and the honest decision annotation.
-                    }),
-                    process: proc,
-                    target_pid: None,
-                    wants_kill: false,
-                });
             }
         }
 
@@ -6444,10 +6453,26 @@ impl Detector {
         // `~/.config/autostart/evil.desktop` (autostart is a real dir) still fires
         // while the generator leaf does not. Prefix-of-component is preserved so
         // "cron" still catches "cron.d" and "ld.so.conf" catches "ld.so.conf.d".
-        let in_persistence_dir = rules
-            .persistence_dirs
-            .iter()
-            .any(|d| persistence_match(&path_l, &d.to_ascii_lowercase()));
+        // RASA-041: If an operator-configured `persistence_dirs` entry is an anchored
+        // path (starts with '/') and the kernel 4-component ladder truncated its leading
+        // prefix (e.g. `/etc/systemd/system` vs `/systemd/system/foo.service.d/override.conf`),
+        // also test the trailing `(WARDEN_SVC_DEPTH - 1)` components at a boundary.
+        let truncated_ladder =
+            path_l.trim_start_matches('/').split('/').count() >= crate::events::WARDEN_SVC_DEPTH;
+        let in_persistence_dir = rules.persistence_dirs.iter().any(|d| {
+            let dl = d.to_ascii_lowercase();
+            if persistence_match(&path_l, &dl) {
+                return true;
+            }
+            if truncated_ladder && dl.starts_with('/') {
+                let parts: Vec<&str> = dl.trim_matches('/').split('/').collect();
+                if parts.len() >= 2 {
+                    let suffix = parts[1..].join("/");
+                    return persistence_match(&path_l, &suffix);
+                }
+            }
+            false
+        });
         if !in_persistence_dir {
             return None;
         }
@@ -6691,6 +6716,18 @@ impl Detector {
                     || exe.starts_with("/snap/");
                 if !in_trusted_dir {
                     return false;
+                }
+                // RASA-078: In live mode, require the binary on disk to be root-owned
+                // and non-group/world-writable before exempting io_uring_create.
+                if self.fabricated.is_none() {
+                    use std::os::unix::fs::MetadataExt;
+                    let Ok(meta) = std::fs::symlink_metadata(exe) else {
+                        return false;
+                    };
+                    if !meta.file_type().is_file() || meta.uid() != 0 || (meta.mode() & 0o022) != 0
+                    {
+                        return false;
+                    }
                 }
                 let base = basename(exe).to_ascii_lowercase();
                 matches!(

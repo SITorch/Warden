@@ -431,8 +431,16 @@ pub fn verify_chain(
 ) -> Result<(), String> {
     let mut expected_prev = GENESIS_HASH.to_string();
     let mut expected_seq = 1u64;
+    let mut max_seen_version = 1u32;
 
     for rec in records {
+        if rec.seal.preimage_version < max_seen_version {
+            return Err(format!(
+                "audit chain preimage_version downgrade at seq {}: {} < {}",
+                rec.seal.seq, rec.seal.preimage_version, max_seen_version
+            ));
+        }
+        max_seen_version = rec.seal.preimage_version;
         if rec.seal.seq != expected_seq {
             return Err(format!(
                 "audit chain sequence gap: expected {expected_seq}, got {}",

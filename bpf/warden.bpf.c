@@ -303,7 +303,7 @@ struct warden_connect_stash {
 
 struct {
 	__uint(type, BPF_MAP_TYPE_LRU_HASH);
-	__uint(max_entries, 4096);
+	__uint(max_entries, 32768);
 	__type(key, __u64);
 	__type(value, struct warden_connect_stash);
 } connect_pending SEC(".maps");
@@ -2764,17 +2764,19 @@ static __always_inline void wire_tap_inspect_skb(struct __sk_buff *skb,
 		   !(sctx->flags & WARDEN_SOCK_TLS_SENT)) {
 		/* RASA-013 / RASA-076: Capture up to WARDEN_SOCK_TLS_MAX_SEGS (16)
 		 * segments until the ClientHello handshake byte budget reaches 0. */
-		__u32 segs = (sctx->flags >> WARDEN_SOCK_TLS_SEG_SHIFT) & WARDEN_SOCK_TLS_SEG_MASK;
-		__u32 rem = (sctx->flags >> WARDEN_SOCK_TLS_REM_SHIFT) & WARDEN_SOCK_TLS_REM_MASK;
+		__u32 old_flags = __sync_fetch_and_or(&sctx->flags, 0u);
+		__u32 segs = (old_flags >> WARDEN_SOCK_TLS_SEG_SHIFT) & WARDEN_SOCK_TLS_SEG_MASK;
+		__u32 rem = (old_flags >> WARDEN_SOCK_TLS_REM_SHIFT) & WARDEN_SOCK_TLS_REM_MASK;
 		segs += 1u;
 		rem = (rem > captured) ? (rem - captured) : 0u;
-		sctx->flags = (sctx->flags &
-			       ~((WARDEN_SOCK_TLS_SEG_MASK << WARDEN_SOCK_TLS_SEG_SHIFT) |
-				 (WARDEN_SOCK_TLS_REM_MASK << WARDEN_SOCK_TLS_REM_SHIFT))) |
-			      ((segs & WARDEN_SOCK_TLS_SEG_MASK) << WARDEN_SOCK_TLS_SEG_SHIFT) |
-			      ((rem & WARDEN_SOCK_TLS_REM_MASK) << WARDEN_SOCK_TLS_REM_SHIFT);
+		__u32 new_flags = (old_flags &
+				   ~((WARDEN_SOCK_TLS_SEG_MASK << WARDEN_SOCK_TLS_SEG_SHIFT) |
+				     (WARDEN_SOCK_TLS_REM_MASK << WARDEN_SOCK_TLS_REM_SHIFT))) |
+				  ((segs & WARDEN_SOCK_TLS_SEG_MASK) << WARDEN_SOCK_TLS_SEG_SHIFT) |
+				  ((rem & WARDEN_SOCK_TLS_REM_MASK) << WARDEN_SOCK_TLS_REM_SHIFT);
 		if (rem == 0 || segs >= WARDEN_SOCK_TLS_MAX_SEGS)
-			sctx->flags |= WARDEN_SOCK_TLS_SENT;
+			new_flags |= WARDEN_SOCK_TLS_SENT;
+		__sync_val_compare_and_swap(&sctx->flags, old_flags, new_flags);
 		wire_kind = WARDEN_WIRE_TLS_HELLO;
 		wire_count(WARDEN_WIRE_STAT_TLS);
 	} else if (!is_ingress && proto == IPPROTO_TCP && have_probe6 &&
@@ -2807,15 +2809,17 @@ static __always_inline void wire_tap_inspect_skb(struct __sk_buff *skb,
 			 * single segment; otherwise track remaining bytes across multi-record
 			 * or 1-byte TCP splits (RASA-013 / RASA-076). */
 			if (avail >= want_total && avail <= WARDEN_WIRE_MAX_PAYLOAD) {
-				sctx->flags |= WARDEN_SOCK_TLS_SENT;
+				__sync_fetch_and_or(&sctx->flags, WARDEN_SOCK_TLS_SENT);
 			} else {
 				__u32 rem = (want_total > captured) ? (want_total - captured) : 0u;
-				sctx->flags = (sctx->flags &
-					       ~((WARDEN_SOCK_TLS_SEG_MASK << WARDEN_SOCK_TLS_SEG_SHIFT) |
-						 (WARDEN_SOCK_TLS_REM_MASK << WARDEN_SOCK_TLS_REM_SHIFT))) |
-					      WARDEN_SOCK_TLS_SPLIT |
-					      (1u << WARDEN_SOCK_TLS_SEG_SHIFT) |
-					      ((rem & WARDEN_SOCK_TLS_REM_MASK) << WARDEN_SOCK_TLS_REM_SHIFT);
+				__u32 old_flags = __sync_fetch_and_or(&sctx->flags, 0u);
+				__u32 new_flags = (old_flags &
+						   ~((WARDEN_SOCK_TLS_SEG_MASK << WARDEN_SOCK_TLS_SEG_SHIFT) |
+						     (WARDEN_SOCK_TLS_REM_MASK << WARDEN_SOCK_TLS_REM_SHIFT))) |
+						  WARDEN_SOCK_TLS_SPLIT |
+						  (1u << WARDEN_SOCK_TLS_SEG_SHIFT) |
+						  ((rem & WARDEN_SOCK_TLS_REM_MASK) << WARDEN_SOCK_TLS_REM_SHIFT);
+				__sync_val_compare_and_swap(&sctx->flags, old_flags, new_flags);
 			}
 		}
 		wire_kind = WARDEN_WIRE_TLS_HELLO;
@@ -2833,12 +2837,14 @@ static __always_inline void wire_tap_inspect_skb(struct __sk_buff *skb,
 			if (sctx->flags & (WARDEN_SOCK_TLS_SENT | WARDEN_SOCK_TLS_SPLIT))
 				return;
 			__u32 rem = 2048u > captured ? (2048u - captured) : 0u;
-			sctx->flags = (sctx->flags &
-				       ~((WARDEN_SOCK_TLS_SEG_MASK << WARDEN_SOCK_TLS_SEG_SHIFT) |
-					 (WARDEN_SOCK_TLS_REM_MASK << WARDEN_SOCK_TLS_REM_SHIFT))) |
-				      WARDEN_SOCK_TLS_SPLIT |
-				      (1u << WARDEN_SOCK_TLS_SEG_SHIFT) |
-				      ((rem & WARDEN_SOCK_TLS_REM_MASK) << WARDEN_SOCK_TLS_REM_SHIFT);
+			__u32 old_flags = __sync_fetch_and_or(&sctx->flags, 0u);
+			__u32 new_flags = (old_flags &
+					   ~((WARDEN_SOCK_TLS_SEG_MASK << WARDEN_SOCK_TLS_SEG_SHIFT) |
+					     (WARDEN_SOCK_TLS_REM_MASK << WARDEN_SOCK_TLS_REM_SHIFT))) |
+					  WARDEN_SOCK_TLS_SPLIT |
+					  (1u << WARDEN_SOCK_TLS_SEG_SHIFT) |
+					  ((rem & WARDEN_SOCK_TLS_REM_MASK) << WARDEN_SOCK_TLS_REM_SHIFT);
+			__sync_val_compare_and_swap(&sctx->flags, old_flags, new_flags);
 		}
 		wire_kind = WARDEN_WIRE_TLS_HELLO;
 		wire_count(WARDEN_WIRE_STAT_TLS);
@@ -2846,9 +2852,8 @@ static __always_inline void wire_tap_inspect_skb(struct __sk_buff *skb,
 		   (probe[0] & 0x80u) != 0 && ((probe[0] & 0x30u) >> 4) == 0 &&
 		   (probe[1] || probe[2] || probe[3] || probe[4])) {
 		if (sctx) {
-			if (sctx->flags & WARDEN_SOCK_QUIC_SENT)
+			if (__sync_fetch_and_or(&sctx->flags, WARDEN_SOCK_QUIC_SENT) & WARDEN_SOCK_QUIC_SENT)
 				return;
-			sctx->flags |= WARDEN_SOCK_QUIC_SENT;
 		}
 		wire_kind = WARDEN_WIRE_QUIC_INITIAL;
 		wire_count(WARDEN_WIRE_STAT_QUIC);
@@ -4309,17 +4314,18 @@ int warden_xdp_shield(struct xdp_md *ctx)
 		    (iph->saddr & bpf_htonl(0xFF000000U)) == bpf_htonl(0x7F000000U))
 			return xdp_verdict_drop(WARDEN_XDP_STAT_DROP_MALFORMED, mode);
 
-		/* Anti-lockout allowlist checked BEFORE Land-attack, shun, RL, SYNPROXY. */
+		/* RASA-065: Reject Land attack (saddr == daddr) BEFORE xdp_allow_v4
+		 * so spoofed packets matching an allowlist entry cannot bypass DROP_MALFORMED. */
+		if (iph->saddr == iph->daddr)
+			return xdp_verdict_drop(WARDEN_XDP_STAT_DROP_MALFORMED, mode);
+
+		/* Anti-lockout allowlist checked BEFORE shun, RL, SYNPROXY. */
 		struct warden_xdp_lpm_v4_key lpm4 = { .prefixlen = 32 };
 		__builtin_memcpy(lpm4.addr, &iph->saddr, 4);
 		if (bpf_map_lookup_elem(&xdp_allow_v4, &lpm4)) {
 			xdp_stat_inc(WARDEN_XDP_STAT_PASS_ALLOWLIST);
 			return XDP_PASS;
 		}
-
-		/* Reject Land attack (saddr == daddr). */
-		if (iph->saddr == iph->daddr)
-			return xdp_verdict_drop(WARDEN_XDP_STAT_DROP_MALFORMED, mode);
 
 		if (egress_containment_armed())
 			return xdp_verdict_drop(WARDEN_XDP_STAT_DROP_SHUN, mode);
@@ -4377,26 +4383,25 @@ int warden_xdp_shield(struct xdp_md *ctx)
 			}
 		}
 
-		if (xdp_synproxy_armed() && pcfg && iph->protocol == IPPROTO_TCP &&
-		    iph->ihl == 5 && (iph->frag_off & bpf_htons(0x3FFF)) == 0) {
+		/* RASA-065: Enforce IPv4 TCP header length and illegal flag checks
+		 * whenever XDP is active (not only when SYNPROXY is armed). */
+		if (iph->protocol == IPPROTO_TCP && iph->ihl == 5 &&
+		    (iph->frag_off & bpf_htons(0x3FFF)) == 0) {
 			struct tcphdr *tcph = (void *)(iph + 1);
 			if ((void *)(tcph + 1) > data_end)
 				return xdp_verdict_drop(WARDEN_XDP_STAT_DROP_MALFORMED, mode);
-			/* H-08: Validate TCP data offset and pass the actual header length
-			 * (`doff * 4`) to `bpf_tcp_gen_syncookie` so TCP options (MSS) are
-			 * honored, and malformed doff < 5 packets are dropped. The cookie
-			 * *check* helper does not parse options, so it is passed the fixed
-			 * 20-byte header length (see the verifier bound below). */
 			__u32 th_len = ((__u32)tcph->doff) * 4u;
 			if (th_len < sizeof(*tcph) || th_len > 60u ||
 			    (void *)tcph + th_len > data_end)
 				return xdp_verdict_drop(WARDEN_XDP_STAT_DROP_MALFORMED, mode);
 			/* WRD-19: Drop illegal TCP flag combinations (SYN+FIN, SYN+RST, NULL)
-			 * so malformed probes cannot bypass XDP SYNPROXY to the host stack. */
+			 * so malformed probes cannot bypass XDP to the host stack. */
 			if ((tcph->syn && tcph->fin) || (tcph->syn && tcph->rst) ||
 			    (!tcph->syn && !tcph->ack && !tcph->rst && !tcph->fin &&
 			     !tcph->psh && !tcph->urg))
 				return xdp_verdict_drop(WARDEN_XDP_STAT_DROP_MALFORMED, mode);
+
+			if (xdp_synproxy_armed() && pcfg) {
 
 			struct bpf_sock_tuple tuple = {};
 			tuple.ipv4.saddr = iph->saddr;
@@ -4532,10 +4537,11 @@ int warden_xdp_shield(struct xdp_md *ctx)
 						bpf_sk_release(sk);
 						return xdp_verdict_drop(WARDEN_XDP_STAT_DROP_MALFORMED, mode);
 					}
-				} else {
-					bpf_sk_release(sk);
-				}
+			} else {
+				bpf_sk_release(sk);
 			}
+		}
+		}
 		}
 
 		xdp_stat_inc(WARDEN_XDP_STAT_PASS_NORMAL);

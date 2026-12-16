@@ -627,8 +627,12 @@ fn has_wildcard_nopasswd_sudoers_checked(sys_root: &Path) -> Option<bool> {
             continue;
         };
         for raw in text.lines() {
-            let line = raw.trim();
-            if line.is_empty() || line.starts_with('#') {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            let line = trimmed.split('#').next().unwrap_or("").trim();
+            if line.is_empty() {
                 continue;
             }
             let up = line.to_ascii_uppercase();
@@ -698,15 +702,31 @@ fn check_mount_hardening(proc_root: &Path) -> (bool, bool) {
 
 fn count_staging_suid(sys_root: &Path) -> usize {
     let mut count = 0usize;
-    for rel in ["tmp", "var/tmp", "dev/shm"] {
-        let Ok(rd) = fs::read_dir(sys_root.join(rel)) else {
+    let mut visited = 0usize;
+    let mut stack: Vec<(std::path::PathBuf, usize)> = ["tmp", "var/tmp", "dev/shm"]
+        .into_iter()
+        .map(|rel| (sys_root.join(rel), 0))
+        .collect();
+    while let Some((dir, depth)) = stack.pop() {
+        let Ok(rd) = fs::read_dir(&dir) else {
             continue;
         };
-        for e in rd.flatten().take(512) {
-            if let Ok(meta) = fs::symlink_metadata(e.path()) {
-                if meta.file_type().is_file() && (meta.mode() & 0o6000) != 0 {
-                    count += 1;
-                }
+        for e in rd.flatten() {
+            if visited >= 1024 {
+                return count;
+            }
+            visited += 1;
+            let p = e.path();
+            let Ok(meta) = fs::symlink_metadata(&p) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            if meta.file_type().is_file() && (meta.mode() & 0o6000) != 0 {
+                count += 1;
+            } else if meta.file_type().is_dir() && depth < 4 {
+                stack.push((p, depth + 1));
             }
         }
     }

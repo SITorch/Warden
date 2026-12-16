@@ -616,18 +616,30 @@ fn beat_with_auth(
 /// effort: a missing file just starts the sequence fresh.
 fn read_seq(path: &str) -> u64 {
     use std::os::unix::fs::OpenOptionsExt;
-    let Ok(f) = std::fs::OpenOptions::new()
+    let f = match std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
         .open(path)
-    else {
-        return 0;
+    {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return 0,
+        Err(e) => {
+            log::error!("heartbeat: failed to open seq_file {path}: {e}");
+            return 0;
+        }
     };
     let mut buf = String::new();
-    if f.take(64).read_to_string(&mut buf).is_err() {
+    if let Err(e) = f.take(64).read_to_string(&mut buf) {
+        log::error!("heartbeat: failed to read seq_file {path}: {e}");
         return 0;
     }
-    buf.trim().parse::<u64>().unwrap_or(0)
+    match buf.trim().parse::<u64>() {
+        Ok(v) => v,
+        Err(e) => {
+            log::error!("heartbeat: failed to parse seq_file {path}: {e}");
+            0
+        }
+    }
 }
 
 /// Persist the beat sequence 0600 (atomic rename) so it keeps climbing across

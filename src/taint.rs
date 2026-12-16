@@ -148,6 +148,30 @@ impl TaintTracker {
         self.connect_cooldowns
             .retain(|_, ts| now_ns.saturating_sub(*ts) < TAINT_CONNECT_COOLDOWN_NS);
         if self.entries.len() >= MAX_TAINTED_PIDS {
+            // RASA-083: Cap per-origin_pid taints so one fork-bomb origin cannot starve
+            // unrelated compromised lineages before global priority eviction runs.
+            const MAX_TAINTED_PER_ORIGIN: usize = 512;
+            let mut by_origin: HashMap<u32, Vec<(u8, u64, u32)>> = HashMap::new();
+            for (&pid, rec) in &self.entries {
+                by_origin.entry(rec.origin_pid).or_default().push((
+                    rec.hop_depth,
+                    rec.tainted_ts_ns,
+                    pid,
+                ));
+            }
+            for (_orig, mut list) in by_origin {
+                if list.len() > MAX_TAINTED_PER_ORIGIN {
+                    list.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+                    let drop_n = list.len() - MAX_TAINTED_PER_ORIGIN;
+                    for (_, _, pid) in list.into_iter().take(drop_n) {
+                        if self.entries.remove(&pid).is_some() {
+                            self.evictions_total = self.evictions_total.saturating_add(1);
+                        }
+                    }
+                }
+            }
+        }
+        if self.entries.len() >= MAX_TAINTED_PIDS {
             // WARDEN-V6-19 + W8-L08: Reclaim already-exited or PID-reused anchored
             // PIDs by verifying live `/proc/<pid>/stat` starttime equality before
             // forcefully evicting live high-risk taints.

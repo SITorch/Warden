@@ -4616,10 +4616,13 @@ pub fn hydrate_cached_bundle(
     anti_rollback_version: Option<i64>,
 ) -> anyhow::Result<Option<VerifiedBundle>> {
     let path = state_dir.join(CLOUD_ACTIVE_BUNDLE_FILE);
-    let raw = match std::fs::read(&path) {
+    let raw = match crate::blind_spots::read_state_file_strict(
+        &path,
+        crate::blind_spots::DEFAULT_STATE_FILE_MAX_BYTES,
+    ) {
         Ok(b) => b,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e.into()),
+        Err(crate::blind_spots::StateLoadError::NotFoundFirstRun) => return Ok(None),
+        Err(e) => return Err(anyhow::anyhow!("reading {}: {e}", path.display())),
     };
     let vb = verify_and_parse_bundle_scoped_with_keys_inner(
         trusted_keys,
@@ -4660,10 +4663,13 @@ pub fn hydrate_cached_shun_delta(
     now_unix: i64,
 ) -> anyhow::Result<Option<VerifiedShunDelta>> {
     let path = state_dir.join(CLOUD_ACTIVE_SHUN_FILE);
-    let raw = match std::fs::read(&path) {
+    let raw = match crate::blind_spots::read_state_file_strict(
+        &path,
+        crate::blind_spots::DEFAULT_STATE_FILE_MAX_BYTES,
+    ) {
         Ok(b) => b,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e.into()),
+        Err(crate::blind_spots::StateLoadError::NotFoundFirstRun) => return Ok(None),
+        Err(e) => return Err(anyhow::anyhow!("reading {}: {e}", path.display())),
     };
     let cache: PersistedShunCache = serde_json::from_slice(&raw)?;
     let mut delta = verify_and_parse_shun_delta_scoped_with_keys_inner(

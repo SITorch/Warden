@@ -3627,6 +3627,20 @@ impl Config {
         // attacker exactly when the host went quiet — the one thing the switch is
         // for. Same rule, same attestation flag.
         if let Some(h) = &self.heartbeat {
+            // RASA-063: Validate heartbeat.seq_file path hygiene.
+            let seq_trimmed = h.seq_file.trim();
+            if seq_trimmed.is_empty()
+                || seq_trimmed.contains('\0')
+                || !std::path::Path::new(seq_trimmed).is_absolute()
+                || std::path::Path::new(seq_trimmed)
+                    .components()
+                    .any(|c| matches!(c, std::path::Component::ParentDir))
+            {
+                anyhow::bail!(
+                    "heartbeat.seq_file ({:?}) must be a clean absolute path without '..' or NUL",
+                    h.seq_file
+                );
+            }
             let hb_material = [
                 ("tls_ca_file", &h.tls_ca_file),
                 ("tls_cert_file", &h.tls_cert_file),

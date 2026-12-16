@@ -218,7 +218,11 @@ class Harness:
         # The protected sender runs as uid 65534 and must stat the trigger file
         # by name. `/root` is 0700, so a path under the work dir is unreachable
         # for it; the trigger lives in /tmp, whose 1777 root is traversable.
-        self.go = Path(f"/tmp/warden-killmat-{tag}.go")
+        # RASA-030: Create an exclusive randomized directory in /tmp rather than a
+        # predictable /tmp/warden-killmat-{tag}.go path.
+        self.go_dir = Path(tempfile.mkdtemp(prefix=f"warden-killmat-go-{tag}-", dir="/tmp"))
+        os.chmod(self.go_dir, 0o755)
+        self.go = self.go_dir / "trigger.go"
         self.listener_ready = self.work / "listener.ready"
 
         self.cfg = self.work / "warden.toml"

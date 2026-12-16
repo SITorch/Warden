@@ -1366,7 +1366,7 @@ impl EgressRuntime {
     /// can confirm it back from `runtime_cfg`; see `Loader::egress_armed`.
     pub fn preflight(&self) -> Preflight {
         Preflight::from_facts(
-            self.enabled && self.hooks.all(),
+            self.enabled && self.armed && self.hooks.all(),
             self.hooks.all(),
             !self.enabled || (self.policy.preflight_part() && self.lpm_policy.ready),
         )

@@ -405,6 +405,15 @@ fn main() -> anyhow::Result<()> {
                 println!("warden: NOT MEASURED: {item}");
             }
         }
+        // RASA-102: Return non-zero exit status on DRIFT (2) or UNKNOWN (3) for CI/automation.
+        let has_drift = report.rows.iter().any(|r| r.status == "DRIFT");
+        let has_unknown = report.rows.iter().any(|r| r.status == "UNKNOWN");
+        if has_drift {
+            std::process::exit(2);
+        }
+        if has_unknown {
+            std::process::exit(3);
+        }
         return Ok(());
     }
 
@@ -2038,6 +2047,7 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                         let _ = loaded.set_xdp_mode(xdp::XdpMode::Disabled);
                         log::warn!("SIGHUP: xdp disabled -> set CFG_XDP_MODE=disabled");
                     }
+                    dns_pin_engine.clear_protected_ips();
                     dns_pin_engine.reload(
                         fresh.dpi.dns_pin_deny.clone(),
                         fresh.dpi.dns_pin_allow.clone(),
@@ -3186,10 +3196,11 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                 #[cfg(feature = "enterprise")]
                 siem_exporter.emit_finding(&finding, &hostname);
                 let event_id = deliverer.as_ref().map(|d| d.enqueue(&finding, action));
-                if log_throttle.admit(
+                if log_throttle.admit_with_severity(
                     finding.process.pid,
                     finding.event_type_str(),
                     Instant::now(),
+                    finding.severity == detect::Severity::Critical,
                 ) {
                     log::warn!(
                         "{}",
@@ -4338,10 +4349,11 @@ fn emit_auxiliary_finding(
     let event_id = deliverer
         .as_ref()
         .map(|d| d.enqueue(finding, respond::Action::Observed));
-    if log_throttle.admit(
+    if log_throttle.admit_with_severity(
         finding.process.pid,
         finding.event_type_str(),
         Instant::now(),
+        finding.severity == detect::Severity::Critical,
     ) {
         log::warn!(
             "{}",
@@ -4784,7 +4796,18 @@ impl FindingLogThrottle {
         }
     }
 
+    #[cfg(test)]
     fn admit(&mut self, actor: u32, kind: &'static str, now: Instant) -> bool {
+        self.admit_with_severity(actor, kind, now, false)
+    }
+
+    fn admit_with_severity(
+        &mut self,
+        actor: u32,
+        kind: &'static str,
+        now: Instant,
+        is_critical: bool,
+    ) -> bool {
         if let Some(&last) = self.seen.get(&(actor, kind)) {
             if now.duration_since(last) < self.window {
                 return false;
@@ -4796,6 +4819,11 @@ impl FindingLogThrottle {
             let window = self.window;
             self.seen
                 .retain(|_, last| now.duration_since(*last) < window);
+        }
+        // RASA-059: Never coalesce Critical findings onto the shared `(0, kind)` overflow
+        // bucket; admit them directly so flood-induced map saturation cannot silence alerts.
+        if self.seen.len() >= LOG_THROTTLE_MAX_ENTRIES && is_critical {
+            return true;
         }
         let key = if self.seen.len() >= LOG_THROTTLE_MAX_ENTRIES {
             (0, kind)

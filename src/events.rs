@@ -1769,7 +1769,10 @@ pub fn cmdline_of_checked(pid: u32) -> (Option<String>, bool) {
 pub fn cmdline_of(pid: u32) -> Option<String> {
     let (cmd, truncated) = cmdline_of_checked(pid);
     if truncated {
-        cmd.map(|c| format!("{c} [cmdline_truncated]"))
+        Some(match cmd {
+            Some(c) => format!("{c} [cmdline_truncated]"),
+            None => "[cmdline_truncated]".to_string(),
+        })
     } else {
         cmd
     }
