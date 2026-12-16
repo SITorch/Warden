@@ -3723,6 +3723,9 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                             }
                             cloud_sync::RemoteAction::EmergencyDisarm => {
                                 cloud_emergency_disarmed = true;
+                                // RASA-029: Drop QuarantineController to Shadow immediately so any
+                                // queued QuarantineIp command in the same batch cannot push rules.
+                                quarantine_ctrl.set_mode(quarantine::QuarantineMode::Shadow);
                                 pending_quarantine.clear();
                                 let was_contained = containment_ctrl.lift_loaded(&mut loaded, true);
                                 let flushed = quarantine_ctrl

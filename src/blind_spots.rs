@@ -929,8 +929,8 @@ pub fn classify_symlink_enablement(
     })
 }
 
-/// Hard byte cap for opt-in privacy-safe persistence content inspection.
-pub const MAX_CONTENT_INSPECT_BYTES: usize = 4096;
+/// Hard byte cap for opt-in privacy-safe persistence content inspection (aligned with 64 KiB caller cap, RASA-028).
+pub const MAX_CONTENT_INSPECT_BYTES: usize = 65_536;
 
 /// Paths that may contain credentials/secrets and are ALWAYS refused by the
 /// privacy-safe content inspector.
@@ -1867,10 +1867,10 @@ mod tests {
         let big = dir.join("big.unit");
         let link = dir.join("link.unit");
         let _ = std::fs::remove_file(&link);
-        std::fs::write(&big, vec![b'A'; 16_384]).expect("write 16KB file");
+        std::fs::write(&big, vec![b'A'; 80_000]).expect("write 80KB file");
         symlink(&big, &link).expect("create symlink");
 
-        // Must cap read to MAX_CONTENT_INSPECT_BYTES (4096)
+        // Must cap read to MAX_CONTENT_INSPECT_BYTES (65536)
         let got = read_bounded_regular_nofollow(big.to_str().unwrap(), MAX_CONTENT_INSPECT_BYTES)
             .expect("read regular file");
         assert_eq!(got.len(), MAX_CONTENT_INSPECT_BYTES);

@@ -169,10 +169,11 @@ const SHIPPED: &[&str] = &[
     "fexit/udp_sendmsg",
     "fexit/udpv6_recvmsg",
     "fexit/udpv6_sendmsg",
-    // ── eight LSM guarded-file programs ─────────────────────────────────────
+    // ── nine LSM guarded-file programs ─────────────────────────────────────
     "lsm/file_mprotect",
     "lsm/file_open",
     "lsm/file_permission",
+    "lsm/inode_link",
     "lsm/inode_rename",
     "lsm/inode_rmdir",
     "lsm/inode_setattr",
@@ -262,8 +263,8 @@ fn the_only_cgroup_hooks_are_the_four_documented_phase7_egress_programs() {
     let lsm: Vec<&String> = sections.iter().filter(|s| s.starts_with("lsm/")).collect();
     assert_eq!(
         lsm.len(),
-        8,
-        "expected exactly eight lsm/* guarded-file programs (including lsm/inode_rmdir), found {}: {lsm:?}",
+        9,
+        "expected exactly nine lsm/* guarded-file programs (including lsm/inode_rmdir and lsm/inode_link), found {}: {lsm:?}",
         lsm.len()
     );
 }

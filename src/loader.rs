@@ -446,8 +446,11 @@ pub const LSM_PROGRAMS: &[(&str, &str)] = &[
     ("warden_guard_file_mprotect", "file_mprotect"),
 ];
 
-/// W8-L01: Optional additive LSM hooks attached whenever present in the BPF object.
-pub const OPTIONAL_LSM_PROGRAMS: &[(&str, &str)] = &[("warden_guard_inode_rmdir", "inode_rmdir")];
+/// W8-L01 / RASA-034: Optional additive LSM hooks attached whenever present in the BPF object.
+pub const OPTIONAL_LSM_PROGRAMS: &[(&str, &str)] = &[
+    ("warden_guard_inode_rmdir", "inode_rmdir"),
+    ("warden_guard_inode_link", "inode_link"),
+];
 
 /// Per-hook lifecycle state. An earlier implementation attached these seven
 /// programs in sequence and flipped one boolean only after all of them succeeded;

@@ -370,17 +370,33 @@ impl ReconBurstTracker {
         if bit == 0 {
             return None;
         }
-        // W8-L12: `ProcessIdentityEngine::ancestry` and `LineageTracker::analyze`
-        // return `ancestors` ordered oldest -> immediate parent (and stop before PID 1).
-        // Anchor on the immediate parent PID (`proc.ppid` when > 1, otherwise the newest
-        // non-PID-1 ancestor hop) so multi-hop chains never collapse onto PID 1.
+        // RASA-073 + W8-L12: When `proc.ppid > 1`, only walk past `proc.ppid` if it
+        // is actually present in `ancestors` as an ephemeral shell wrapper (`sh`,
+        // `bash`, `dash`, `zsh`, etc.); otherwise preserve `proc.ppid` so distinct
+        // unparented callers never collapse onto an unrelated ancestor.
+        let is_ephemeral_shell = |comm: &str| -> bool {
+            let base = comm.rsplit('/').next().unwrap_or(comm).to_ascii_lowercase();
+            matches!(
+                base.as_str(),
+                "sh" | "bash" | "dash" | "zsh" | "ash" | "ksh" | "fish"
+            )
+        };
         let anchor_pid = if proc.ppid > 1 {
-            proc.ppid
+            match ancestors.iter().find(|a| a.pid == proc.ppid) {
+                Some(parent_hop) if is_ephemeral_shell(&parent_hop.comm) => ancestors
+                    .iter()
+                    .rev()
+                    .find(|a| a.pid > 1 && !is_ephemeral_shell(&a.comm))
+                    .map(|a| a.pid)
+                    .unwrap_or(proc.ppid),
+                _ => proc.ppid,
+            }
         } else {
             ancestors
                 .iter()
                 .rev()
-                .find(|a| a.pid > 1)
+                .find(|a| a.pid > 1 && !is_ephemeral_shell(&a.comm))
+                .or_else(|| ancestors.iter().rev().find(|a| a.pid > 1))
                 .map(|a| a.pid)
                 .unwrap_or(proc.ppid)
         };

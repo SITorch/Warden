@@ -4559,8 +4559,17 @@ fn verify_and_parse_shun_delta_scoped_with_keys_inner(
     {
         anyhow::bail!("shun-delta Ed25519 signature verification failed");
     }
+    // RASA-057: Reject oversized shun deltas instead of silently truncating
+    // entries past 256 while advancing anti-rollback version/etag state.
+    if wire.entries.len() > 256 {
+        anyhow::bail!(
+            "shun-delta {} has {} entries (max 256 supported); refusing partial apply",
+            wire.id,
+            wire.entries.len()
+        );
+    }
     let mut out = Vec::with_capacity(wire.entries.len());
-    for e in wire.entries.into_iter().take(256) {
+    for e in wire.entries {
         let parsed = crate::xdp::parse_cidr(&e.cidr)?;
         let ttl = e.ttl_secs.clamp(60, 3600);
         out.push((parsed, ttl, e.reason));

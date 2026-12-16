@@ -70,7 +70,7 @@ fn the_embedded_object_is_byte_for_byte_the_object_on_disk() {
     // `warden_vol_udp6_in_legacy`) = 54 embedded programs.
     assert_eq!(
         obj.programs.len(),
-        63,
-        "the object on disk does not carry the 63 programs (51 logical + 3 cross-kernel ABI variants + 9 fentry fast-paths, including lsm/inode_rmdir and kprobe link/symlink/wake_up_new_task)"
+        64,
+        "the object on disk does not carry the 64 programs (52 logical + 3 cross-kernel ABI variants + 9 fentry fast-paths, including lsm/inode_rmdir, lsm/inode_link, and kprobe link/symlink/wake_up_new_task)"
     );
 }

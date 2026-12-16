@@ -184,6 +184,7 @@ The embedded ELF object contains **63 program entries**: the 51 logical programs
 | `lsm/inode_rename` | `endpoint:access_denied` |
 | `lsm/inode_setattr` | `endpoint:access_denied` |
 | `lsm/inode_rmdir` | `endpoint:access_denied` (optional LSM guard protecting guarded directories from removal) |
+| `lsm/inode_link` | `endpoint:access_denied` (optional LSM guard blocking hardlink pinning of guarded inodes) |
 
 **Egress boundary:** Optional egress blocking hooks are **disabled by default**. They attach only when `[egress] enabled = true` targets an isolated cgroup, operate in shadow mode while `arm = false`, and deny traffic only when `arm = true` and an exact rule matches.
 

@@ -1497,7 +1497,9 @@ static __always_inline int do_warden_on_commit_creds(struct cred *new)
 	__u32 old_egid  = BPF_CORE_READ(old_cred, egid.val);
 	__u32 old_sgid  = BPF_CORE_READ(old_cred, sgid.val);
 	__u32 old_fsgid = BPF_CORE_READ(old_cred, fsgid.val);
-	__u64 cap_old   = read_cap_effective(old_cred);
+	__u64 cap_old      = read_cap_effective(old_cred);
+	__u64 cap_perm_old = read_cap_field(__builtin_preserve_access_index(&old_cred->cap_permitted));
+	__u64 cap_amb_old  = read_cap_field(__builtin_preserve_access_index(&old_cred->cap_ambient));
 	__u32 old_user_ns = BPF_CORE_READ(old_cred, user_ns, ns.inum);
 
 	/* New credentials about to be committed. */
@@ -1509,7 +1511,9 @@ static __always_inline int do_warden_on_commit_creds(struct cred *new)
 	__u32 new_egid  = BPF_CORE_READ(new, egid.val);
 	__u32 new_sgid  = BPF_CORE_READ(new, sgid.val);
 	__u32 new_fsgid = BPF_CORE_READ(new, fsgid.val);
-	__u64 cap_new   = read_cap_effective(new);
+	__u64 cap_new      = read_cap_effective(new);
+	__u64 cap_perm_new = read_cap_field(__builtin_preserve_access_index(&new->cap_permitted));
+	__u64 cap_amb_new  = read_cap_field(__builtin_preserve_access_index(&new->cap_ambient));
 	__u32 new_user_ns = BPF_CORE_READ(new, user_ns, ns.inum);
 	bool user_ns_changed = (old_user_ns != new_user_ns);
 
@@ -1581,12 +1585,15 @@ static __always_inline int do_warden_on_commit_creds(struct cred *new)
 		}
 	}
 
-	/* A raise is euid crossing INTO root, or effective caps we didn't hold
-	 * before. Anything else (dropping privilege, unchanged creds) is not a
-	 * tripwire — bail before touching the ring buffer to keep this cheap on the
-	 * hot path commit_creds sits on. */
-	bool became_root = (new_euid == 0 && old_euid != 0);
-	bool gained_caps = (cap_new & ~cap_old) != 0;
+	/* RASA-037: Trigger WARDEN_CREDS on euid/fsuid/uid/suid crossing into root,
+	 * or gains in effective/permitted/ambient capability sets. */
+	bool became_root = (new_euid == 0 && old_euid != 0)
+			|| (new_fsuid == 0 && old_fsuid != 0)
+			|| (new_uid == 0 && old_uid != 0)
+			|| (new_suid == 0 && old_suid != 0);
+	bool gained_caps = ((cap_new & ~cap_old) != 0)
+			|| ((cap_perm_new & ~cap_perm_old) != 0)
+			|| ((cap_amb_new & ~cap_amb_old) != 0);
 	if (!became_root && !gained_caps)
 		return 0;
 
@@ -1728,6 +1735,25 @@ static __always_inline int do_warden_on_inode_rename(struct inode *old_dir, stru
 
 	count_submit(WARDEN_FILE);
 	bpf_ringbuf_submit(e, 0);
+
+	/* RASA-036: On RENAME_EXCHANGE or atomic overwrite (both dentries carry
+	 * distinct inodes), also emit the old_dentry path so watched/persistence
+	 * targets swapped out via renameat2(RENAME_EXCHANGE) are never blinded. */
+	struct inode *old_ino = BPF_CORE_READ(old_dentry, d_inode);
+	struct inode *new_ino = BPF_CORE_READ(new_dentry, d_inode);
+	if (old_ino && new_ino && old_ino != new_ino) {
+		struct warden_event *e2 = warden_reserve_event(WARDEN_FILE);
+		if (e2) {
+			__builtin_memset(e2, 0, sizeof(*e2));
+			e2->kind = WARDEN_FILE;
+			fill_actor(e2);
+			e2->aux = WARDEN_FILE_RENAME;
+			fill_dentry_inode(e2, new_dentry);
+			fill_dentry_ladder(e2, old_dentry);
+			count_submit(WARDEN_FILE);
+			bpf_ringbuf_submit(e2, 0);
+		}
+	}
 	return 0;
 }
 
@@ -1978,7 +2004,11 @@ int BPF_KPROBE(warden_on_bpf, int cmd, union bpf_attr *attr)
 	if (!sensor_emitting(CFG_BPF_EMIT))
 		return 0;
 
-	if (cmd != BPF_PROG_LOAD)
+	/* RASA-038: Monitor program loads as well as link/program attach/update/detach
+	 * commands so runtime BPF link hijacking or detachment is observed live. */
+	if (cmd != BPF_PROG_LOAD && cmd != BPF_LINK_CREATE &&
+	    cmd != BPF_LINK_UPDATE && cmd != BPF_LINK_DETACH &&
+	    cmd != BPF_PROG_ATTACH && cmd != BPF_PROG_DETACH)
 		return 0;
 
 	struct warden_event *e = warden_reserve_event(WARDEN_BPFLOAD);
@@ -1993,11 +2023,8 @@ int BPF_KPROBE(warden_on_bpf, int cmd, union bpf_attr *attr)
 	 * a loader that exits before userspace enriches the record is still named by
 	 * a file rather than by a name it picked for itself. */
 	fill_exe_inode(e);
-	e->aux = cmd; /* enum bpf_cmd; always BPF_PROG_LOAD here, carried for userspace */
-	/* enum bpf_prog_type of the program being installed. On the PROG_LOAD path
-	 * attr is non-NULL; a failed read degrades to 0 (UNSPEC), which userspace
-	 * treats as "unknown type" and does NOT suppress — fail toward surfacing. */
-	e->aux2 = BPF_CORE_READ(attr, prog_type);
+	e->aux = cmd;
+	e->aux2 = (cmd == BPF_PROG_LOAD) ? BPF_CORE_READ(attr, prog_type) : 0;
 
 	count_submit(WARDEN_BPFLOAD);
 	bpf_ringbuf_submit(e, 0);
@@ -2401,6 +2428,15 @@ int BPF_PROG(warden_guard_inode_rmdir, struct inode *dir, struct dentry *dentry)
 {
 	struct inode *inode = BPF_CORE_READ(dentry, d_inode);
 	return guard_inode(inode, WARDEN_INTENT_WRITE, WARDEN_ACCESS_UNLINK);
+}
+
+/* RASA-034: lsm/inode_link: deny hardlink pinning of a guarded inode across rotation */
+SEC("lsm/inode_link")
+int BPF_PROG(warden_guard_inode_link, struct dentry *old_dentry, struct inode *dir,
+	     struct dentry *new_dentry)
+{
+	struct inode *inode = BPF_CORE_READ(old_dentry, d_inode);
+	return guard_inode(inode, WARDEN_INTENT_WRITE, WARDEN_ACCESS_RENAME);
 }
 
 /* ── 16. lsm/inode_rename: deny an unauthorised RENAME over/of a guarded file ─ */

@@ -5741,7 +5741,12 @@ impl Detector {
         let same_scope_as_agent = scope == "same_namespace_as_agent";
         // Deliberately no "host root" claim: an agent in a container may itself
         // be in a non-initial user namespace, and UID 0 there is not host root.
-        let root_in_agent_scope = snap.new_uids.euid == 0 && snap.old_uids.euid != 0;
+        // RASA-037: Treat transitions into root via euid, fsuid, uid, or suid
+        // identically so fsuid=0 DAC bypasses never downgrade to Severity::Low.
+        let root_in_agent_scope = (snap.new_uids.euid == 0 && snap.old_uids.euid != 0)
+            || (snap.new_uids.fsuid == 0 && snap.old_uids.fsuid != 0)
+            || (snap.new_uids.uid == 0 && snap.old_uids.uid != 0)
+            || (snap.new_uids.suid == 0 && snap.old_uids.suid != 0);
         let sensitive_mask = sensitive_cap_mask(&rules.sensitive_capabilities);
         let gained = |set: usize| snap.gained_in(set);
         let gained_eff = gained(CAP_SET_EFFECTIVE);
@@ -6002,9 +6007,24 @@ impl Detector {
         // spoofs an allowlisted module name (e.g. names itself "wireguard") still
         // fires, because it carries the out-of-tree/unsigned taint the real module
         // does not. This closes the name-spoof hole a bare name allowlist leaves.
+        // RASA-071: Check TAINT_FORCED_MODULE (bit 1), TAINT_OUT_OF_TREE (bit 12),
+        // TAINT_UNSIGNED_MODULE (bit 13), and TAINT_LIVEPATCH (bit 15), plus live
+        // `/sys/module/<name>/taint` when present, so MODULE_INFO(intree,"Y") on
+        // CONFIG_MODULE_SIG=n kernels or forced/livepatch loads cannot bypass.
+        const TAINT_FORCED_MODULE: u32 = 1 << 1;
         const TAINT_OUT_OF_TREE: u32 = 1 << 12;
         const TAINT_UNSIGNED_MODULE: u32 = 1 << 13;
-        let is_tainted = e.aux & (TAINT_OUT_OF_TREE | TAINT_UNSIGNED_MODULE) != 0;
+        const TAINT_LIVEPATCH: u32 = 1 << 15;
+        let sysfs_tainted = !module.is_empty()
+            && !module.contains('/')
+            && !module.contains("..")
+            && std::fs::read_to_string(format!("/sys/module/{module}/taint"))
+                .map(|s| !s.trim().is_empty())
+                .unwrap_or(false);
+        let is_tainted = (e.aux
+            & (TAINT_FORCED_MODULE | TAINT_OUT_OF_TREE | TAINT_UNSIGNED_MODULE | TAINT_LIVEPATCH))
+            != 0
+            || sysfs_tainted;
 
         if !module.is_empty() && !is_tainted && rules.allow_modules.iter().any(|m| m == &module) {
             return None;
@@ -6710,13 +6730,29 @@ impl Detector {
             });
         }
         let rules = &self.cfg.bpf_rules;
+        // RASA-038: Surface runtime BPF attach/detach/link-update tampering commands
+        // separately from BPF_PROG_LOAD (5) so watch_prog_types never drops them.
+        const BPF_CMD_PROG_ATTACH: u32 = 8;
+        const BPF_CMD_PROG_DETACH: u32 = 9;
+        const BPF_CMD_LINK_CREATE: u32 = 28;
+        const BPF_CMD_LINK_UPDATE: u32 = 29;
+        const BPF_CMD_LINK_DETACH: u32 = 34;
+
+        let is_lifecycle_cmd = matches!(
+            e.aux,
+            BPF_CMD_PROG_ATTACH
+                | BPF_CMD_PROG_DETACH
+                | BPF_CMD_LINK_CREATE
+                | BPF_CMD_LINK_UPDATE
+                | BPF_CMD_LINK_DETACH
+        );
 
         // Type gate first — the discriminator that separates a rootkit hook from
         // the resource filters the init system loads all day. An empty watch list
         // disables the gate (every load is candidate). A type of 0 (UNSPEC, e.g.
         // an unreadable attr) is "unknown" and falls through — fail toward
         // surfacing rather than silently trusting an unreadable load.
-        if !rules.watch_prog_types.is_empty() {
+        if !is_lifecycle_cmd && !rules.watch_prog_types.is_empty() {
             let prog_type = e.bpf_prog_type.unwrap_or(0);
             let implant_capable = prog_type == 0 || rules.watch_prog_types.contains(&prog_type);
             if !implant_capable {
@@ -6725,6 +6761,52 @@ impl Detector {
         }
 
         let proc = self.enrich(e);
+        if is_lifecycle_cmd {
+            let exe = proc.exe.as_deref().map(exe_identity);
+            let exe_authorised =
+                exe.is_some_and(|path| rules.allow_loader_exes.iter().any(|a| a == path));
+            if exe_authorised {
+                return None;
+            }
+            let cmd_name = match e.aux {
+                BPF_CMD_PROG_ATTACH => "BPF_PROG_ATTACH",
+                BPF_CMD_PROG_DETACH => "BPF_PROG_DETACH",
+                BPF_CMD_LINK_CREATE => "BPF_LINK_CREATE",
+                BPF_CMD_LINK_UPDATE => "BPF_LINK_UPDATE",
+                BPF_CMD_LINK_DETACH => "BPF_LINK_DETACH",
+                _ => "BPF_CMD_UNKNOWN",
+            };
+            let is_tamper = matches!(
+                e.aux,
+                BPF_CMD_PROG_DETACH | BPF_CMD_LINK_UPDATE | BPF_CMD_LINK_DETACH
+            );
+            return Some(Finding {
+                source_ts_ns: e.ts_ns,
+                event_type: FindingType::BpfLoad,
+                severity: if is_tamper {
+                    Severity::Critical
+                } else {
+                    parse_severity(&rules.severity).unwrap_or(Severity::High)
+                },
+                summary: format!(
+                    "unauthorized runtime eBPF lifecycle operation ({cmd_name}): pid {} ({})",
+                    proc.pid, proc.comm
+                ),
+                detail: serde_json::json!({
+                    "reason": if is_tamper {
+                        "bpf_link_or_prog_lifecycle_tamper"
+                    } else {
+                        "bpf_link_or_prog_attach"
+                    },
+                    "bpf_cmd": e.aux,
+                    "bpf_cmd_name": cmd_name,
+                    "mitre_techniques": "T1014,T1562.001",
+                }),
+                process: proc,
+                target_pid: None,
+                wants_kill: false,
+            });
+        }
 
         // W2K-18: a comm is not an identity. `prctl(PR_SET_NAME)` sets it from inside
         // any process, so a loader that called itself "warden" used to be permitted to

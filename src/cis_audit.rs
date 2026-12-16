@@ -23,6 +23,7 @@ pub enum CisStatus {
     Pass,
     Warn,
     Fail,
+    Unknown,
 }
 
 impl CisStatus {
@@ -32,6 +33,7 @@ impl CisStatus {
             Self::Pass => "pass",
             Self::Warn => "warn",
             Self::Fail => "fail",
+            Self::Unknown => "unknown",
         }
     }
 }
@@ -108,17 +110,21 @@ impl CisAuditEngine {
         agent_ctx: &AgentRuntimeContext,
     ) -> CisEvaluation {
         let mut checks = Vec::with_capacity(14);
-        let sshd_directives = load_sshd_directives(sys_root);
+        let (sshd_directives, sshd_unreadable) = load_sshd_directives_checked(sys_root);
 
         // 1. CIS-SSH-1: PermitRootLogin
         let root_login = sshd_directives
             .get("permitrootlogin")
             .map(|s| s.as_str())
             .unwrap_or("prohibit-password");
-        let ssh1_status = match root_login {
-            "no" => CisStatus::Pass,
-            "prohibit-password" | "without-password" => CisStatus::Warn,
-            _ => CisStatus::Fail,
+        let ssh1_status = if sshd_unreadable {
+            CisStatus::Unknown
+        } else {
+            match root_login {
+                "no" => CisStatus::Pass,
+                "prohibit-password" | "without-password" => CisStatus::Warn,
+                _ => CisStatus::Fail,
+            }
         };
         checks.push(CisCheckResult {
             id: "CIS-SSH-1".into(),
@@ -127,7 +133,11 @@ impl CisAuditEngine {
             severity: "high".into(),
             status: ssh1_status,
             weight: 10,
-            actual: format!("PermitRootLogin={root_login}"),
+            actual: if sshd_unreadable {
+                "sshd_config unreadable (EACCES/sandbox)".into()
+            } else {
+                format!("PermitRootLogin={root_login}")
+            },
             expected: "PermitRootLogin no".into(),
             remediation: "Set `PermitRootLogin no` in /etc/ssh/sshd_config and reload sshd.".into(),
         });
@@ -142,13 +152,19 @@ impl CisAuditEngine {
             category: "SSH".into(),
             title: "Enforce key-based SSH authentication".into(),
             severity: "high".into(),
-            status: if pw_auth == "no" {
+            status: if sshd_unreadable {
+                CisStatus::Unknown
+            } else if pw_auth == "no" {
                 CisStatus::Pass
             } else {
                 CisStatus::Fail
             },
             weight: 10,
-            actual: format!("PasswordAuthentication={pw_auth}"),
+            actual: if sshd_unreadable {
+                "sshd_config unreadable (EACCES/sandbox)".into()
+            } else {
+                format!("PasswordAuthentication={pw_auth}")
+            },
             expected: "PasswordAuthentication no".into(),
             remediation: "Set `PasswordAuthentication no` in /etc/ssh/sshd_config.".into(),
         });
@@ -162,7 +178,9 @@ impl CisAuditEngine {
             .get("maxauthtries")
             .and_then(|v| v.parse().ok())
             .unwrap_or(6);
-        let ssh3_status = if empty_pw != "no" {
+        let ssh3_status = if sshd_unreadable {
+            CisStatus::Unknown
+        } else if empty_pw != "no" {
             CisStatus::Fail
         } else if max_tries <= 4 {
             CisStatus::Pass
@@ -176,7 +194,11 @@ impl CisAuditEngine {
             severity: "medium".into(),
             status: ssh3_status,
             weight: 6,
-            actual: format!("PermitEmptyPasswords={empty_pw}, MaxAuthTries={max_tries}"),
+            actual: if sshd_unreadable {
+                "sshd_config unreadable (EACCES/sandbox)".into()
+            } else {
+                format!("PermitEmptyPasswords={empty_pw}, MaxAuthTries={max_tries}")
+            },
             expected: "PermitEmptyPasswords no, MaxAuthTries <= 4".into(),
             remediation: "Set `PermitEmptyPasswords no` and `MaxAuthTries 4` in sshd_config."
                 .into(),
@@ -304,19 +326,22 @@ impl CisAuditEngine {
         });
 
         // 9. CIS-AUTH-2: sudoers NOPASSWD: ALL wildcard check
-        let nopasswd_all = has_wildcard_nopasswd_sudoers(sys_root);
+        let (auth2_status, auth2_actual) = match has_wildcard_nopasswd_sudoers_checked(sys_root) {
+            Some(true) => (CisStatus::Warn, "nopasswd_all=true".to_string()),
+            Some(false) => (CisStatus::Pass, "nopasswd_all=false".to_string()),
+            None => (
+                CisStatus::Unknown,
+                "sudoers unreadable (EACCES/sandbox)".to_string(),
+            ),
+        };
         checks.push(CisCheckResult {
             id: "CIS-AUTH-2".into(),
             category: "Identity".into(),
             title: "No unrestricted NOPASSWD:ALL sudo rules".into(),
             severity: "high".into(),
-            status: if nopasswd_all {
-                CisStatus::Warn
-            } else {
-                CisStatus::Pass
-            },
+            status: auth2_status,
             weight: 7,
-            actual: format!("nopasswd_all={nopasswd_all}"),
+            actual: auth2_actual,
             expected: "nopasswd_all=false".into(),
             remediation: "Replace `NOPASSWD: ALL` in /etc/sudoers* with scoped command rules or password verification.".into(),
         });
@@ -341,29 +366,54 @@ impl CisAuditEngine {
                     .into(),
         });
 
-        // 11. CIS-FS-1: /etc/ld.so.preload check
+        // 11. CIS-FS-1: /etc/ld.so.preload check (RASA-100: never fail-open on EACCES)
         let preload_path = sys_root.join("etc/ld.so.preload");
-        let preload_entries = read_path_bounded(&preload_path, 32 * 1024)
-            .and_then(|b| String::from_utf8(b).ok())
-            .map(|s| {
-                s.lines()
-                    .map(str::trim)
-                    .filter(|l| !l.is_empty() && !l.starts_with('#'))
-                    .count()
-            })
-            .unwrap_or(0);
+        let (fs1_status, fs1_actual) = match fs::symlink_metadata(&preload_path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (
+                CisStatus::Pass,
+                "ld_so_preload_entries=0 (absent)".to_string(),
+            ),
+            Err(e) => (
+                CisStatus::Unknown,
+                format!("ld_so_preload metadata unreadable: {e}"),
+            ),
+            Ok(meta) => {
+                if meta.file_type().is_symlink() {
+                    (
+                        CisStatus::Fail,
+                        "ld_so_preload is a symlink (suspicious)".to_string(),
+                    )
+                } else if let Some(bytes) = read_path_bounded(&preload_path, 32 * 1024) {
+                    let entries = String::from_utf8(bytes)
+                        .ok()
+                        .map(|s| {
+                            s.lines()
+                                .map(str::trim)
+                                .filter(|l| !l.is_empty() && !l.starts_with('#'))
+                                .count()
+                        })
+                        .unwrap_or(0);
+                    if entries == 0 {
+                        (CisStatus::Pass, "ld_so_preload_entries=0".to_string())
+                    } else {
+                        (CisStatus::Fail, format!("ld_so_preload_entries={entries}"))
+                    }
+                } else {
+                    (
+                        CisStatus::Unknown,
+                        "ld_so_preload exists but unreadable (EACCES)".to_string(),
+                    )
+                }
+            }
+        };
         checks.push(CisCheckResult {
             id: "CIS-FS-1".into(),
             category: "Filesystem".into(),
             title: "No unexpected /etc/ld.so.preload hooks".into(),
             severity: "high".into(),
-            status: if preload_entries == 0 {
-                CisStatus::Pass
-            } else {
-                CisStatus::Fail
-            },
+            status: fs1_status,
             weight: 8,
-            actual: format!("ld_so_preload_entries={preload_entries}"),
+            actual: fs1_actual,
             expected: "ld_so_preload_entries=0".into(),
             remediation: "Audit and remove unauthorized shared libraries from /etc/ld.so.preload."
                 .into(),
@@ -485,7 +535,7 @@ fn compute_weighted_score(checks: &[CisCheckResult]) -> u32 {
         earned += match c.status {
             CisStatus::Pass => w * 100,
             CisStatus::Warn => w * 50,
-            CisStatus::Fail => 0,
+            CisStatus::Fail | CisStatus::Unknown => 0,
         };
     }
     if total == 0 {
@@ -494,22 +544,27 @@ fn compute_weighted_score(checks: &[CisCheckResult]) -> u32 {
     ((earned + total / 2) / total).min(100) as u32
 }
 
-fn load_sshd_directives(sys_root: &Path) -> BTreeMap<String, String> {
+fn load_sshd_directives_checked(sys_root: &Path) -> (BTreeMap<String, String>, bool) {
     let mut map = BTreeMap::new();
     let main_cfg = sys_root.join("etc/ssh/sshd_config");
+    let main_exists = fs::symlink_metadata(&main_cfg).is_ok();
     let mut files = Vec::new();
     if let Ok(rd) = fs::read_dir(sys_root.join("etc/ssh/sshd_config.d")) {
         let mut dropins: Vec<_> = rd.flatten().map(|e| e.path()).collect();
         dropins.sort();
         files.extend(dropins);
     }
-    files.push(main_cfg);
+    files.push(main_cfg.clone());
 
+    let mut main_read = false;
     // OpenSSH "first match wins": scan drop-ins sorted lexicographically then main sshd_config.
     for path in files {
         let Some(bytes) = read_path_bounded(&path, MAX_CONF_BYTES) else {
             continue;
         };
+        if path == main_cfg {
+            main_read = true;
+        }
         let Ok(text) = std::str::from_utf8(&bytes) else {
             continue;
         };
@@ -528,7 +583,7 @@ fn load_sshd_directives(sys_root: &Path) -> BTreeMap<String, String> {
                 .or_insert_with(|| v.to_ascii_lowercase());
         }
     }
-    map
+    (map, main_exists && !main_read)
 }
 
 fn read_sysctl_u32(proc_root: &Path, rel: &str) -> Option<u32> {
@@ -553,17 +608,21 @@ fn count_uid0_accounts(passwd_path: &Path) -> usize {
     seen.len()
 }
 
-fn has_wildcard_nopasswd_sudoers(sys_root: &Path) -> bool {
-    let mut paths = vec![sys_root.join("etc/sudoers")];
+fn has_wildcard_nopasswd_sudoers_checked(sys_root: &Path) -> Option<bool> {
+    let sudoers = sys_root.join("etc/sudoers");
+    let sudoers_exists = fs::symlink_metadata(&sudoers).is_ok();
+    let mut paths = vec![sudoers];
     if let Ok(rd) = fs::read_dir(sys_root.join("etc/sudoers.d")) {
         for e in rd.flatten().take(128) {
             paths.push(e.path());
         }
     }
+    let mut any_readable = false;
     for p in paths {
         let Some(bytes) = read_path_bounded(&p, MAX_CONF_BYTES) else {
             continue;
         };
+        any_readable = true;
         let Ok(text) = std::str::from_utf8(&bytes) else {
             continue;
         };
@@ -574,11 +633,14 @@ fn has_wildcard_nopasswd_sudoers(sys_root: &Path) -> bool {
             }
             let up = line.to_ascii_uppercase();
             if up.contains("NOPASSWD:") && up.ends_with("ALL") {
-                return true;
+                return Some(true);
             }
         }
     }
-    false
+    if sudoers_exists && !any_readable {
+        return None;
+    }
+    Some(false)
 }
 
 fn scan_authorized_keys(sys_root: &Path) -> (usize, usize) {

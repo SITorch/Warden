@@ -705,10 +705,11 @@ impl RevocationEnvelope {
         {
             return Err("invalid_revocation_envelope_field_delimiter");
         }
+        // RASA-056: Do not expire legitimate revocations after 7 days; offline or
+        // snapshot-restored nodes must still accept older signed revocations,
+        // while rejecting future-dated (>5m) or non-positive timestamps.
         if now_unix > 0
-            && (self.issued_at_unix <= 0
-                || self.issued_at_unix > now_unix.saturating_add(300)
-                || now_unix.saturating_sub(self.issued_at_unix) > 7 * 86_400)
+            && (self.issued_at_unix <= 0 || self.issued_at_unix > now_unix.saturating_add(300))
         {
             return Err("revocation_envelope_timestamp_out_of_window");
         }
@@ -752,10 +753,12 @@ impl FleetIdentityState {
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        if let Some(parent) = path.parent() {
-            if !parent.as_os_str().is_empty() {
-                std::fs::create_dir_all(parent)?;
-            }
+        if path.parent().is_some_and(|p| !p.as_os_str().is_empty()) {
+            crate::secure_fs::ensure_secure_parent_dir(
+                path,
+                crate::secure_fs::TrustPolicy::spool(),
+            )
+            .map_err(|e| std::io::Error::other(format!("{e:#}")))?;
         }
         let data = serde_json::to_vec_pretty(self)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
@@ -803,7 +806,7 @@ impl FleetIdentityState {
     pub fn apply_verified_rotation(
         &mut self,
         env: &KeyRotationEnvelope,
-        now_unix: i64,
+        _now_unix: i64,
     ) -> Result<(), &'static str> {
         if self.node_revoked {
             return Err("node_is_revoked");
@@ -822,7 +825,11 @@ impl FleetIdentityState {
         self.previous_pub_hex = Some(self.active_pub_hex.clone());
         self.active_key_id = env.new_key_id.clone();
         self.active_pub_hex = clean;
-        self.grace_until_unix = now_unix.saturating_add(env.grace_secs.clamp(0, 7 * 86_400));
+        // RASA-056: Anchor retiring-key grace window to `env.issued_at_unix` (not
+        // local `now_unix`) so delayed delivery cannot stretch trust past 7 days.
+        self.grace_until_unix = env
+            .issued_at_unix
+            .saturating_add(env.grace_secs.clamp(0, 7 * 86_400));
         Ok(())
     }
 
