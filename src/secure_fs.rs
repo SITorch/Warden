@@ -1265,6 +1265,21 @@ pub fn atomic_write(
     mode: u32,
     policy: TrustPolicy,
 ) -> Result<WriteOutcome> {
+    atomic_write_slices(path, std::iter::once(bytes), mode, policy)
+}
+
+/// RASA-047: Streaming equivalent of [`atomic_write`] that writes an iterator of
+/// slices straight into the exclusive temp descriptor without allocating one
+/// monolithic contiguous buffer in RAM.
+pub fn atomic_write_slices<'a, I>(
+    path: &Path,
+    slices: I,
+    mode: u32,
+    policy: TrustPolicy,
+) -> Result<WriteOutcome>
+where
+    I: IntoIterator<Item = &'a [u8]>,
+{
     if policy.forbid_group_world_write && mode & 0o022 != 0 {
         bail!(
             "{}: refusing to create a group/world-writable file",
@@ -1355,8 +1370,10 @@ pub fn atomic_write(
                 return Err(io::Error::other("injected write failure"))
                     .with_context(|| format!("writing temporary file for {}", path.display()));
             }
-            file.write_all(bytes)
-                .with_context(|| format!("writing temporary file for {}", path.display()))?;
+            for chunk in slices {
+                file.write_all(chunk)
+                    .with_context(|| format!("writing temporary file for {}", path.display()))?;
+            }
 
             // Metadata is part of what we promise to persist. Apply it through
             // the descriptor BEFORE the sync that is supposed to make it durable.

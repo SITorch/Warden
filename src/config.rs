@@ -3452,6 +3452,16 @@ impl Config {
                      every finding as soon as WardenCloud is unreachable."
                 );
             }
+            const MAX_SPOOL_BYTES: u64 = 256 * 1024 * 1024;
+            if b.spool_max_bytes > MAX_SPOOL_BYTES {
+                anyhow::bail!(
+                    "bridge.spool_max_bytes ({}) exceeds the {} MiB maximum ({} bytes): \
+                     spool compaction/replay holds queued records bounded in RAM.",
+                    b.spool_max_bytes,
+                    MAX_SPOOL_BYTES / (1024 * 1024),
+                    MAX_SPOOL_BYTES
+                );
+            }
             if b.timeout_ms == 0 {
                 anyhow::bail!(
                     "bridge.timeout_ms must be greater than 0: a zero budget expires \

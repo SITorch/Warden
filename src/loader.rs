@@ -406,6 +406,7 @@ const CFG_NET_VOLUME_EMIT: u32 = 12;
 const CFG_CRED_STATE_EMIT: u32 = 14;
 const CFG_CRED_ATTEMPT_EMIT: u32 = 15;
 const CFG_AGENT_TGID: u32 = 20;
+const CFG_CONTAINMENT_ARM: u32 = crate::egress::CFG_CONTAINMENT_ARM;
 
 /// Cgroups the kernel's volume map can track — must match `WARDEN_NET_VOLUME_MAX`
 /// in `bpf/warden.h`, and is asserted against the shipped object by
@@ -1006,6 +1007,9 @@ pub struct BpfSnapshot {
     /// The expected map manifest could not be parsed from the embedded object.
     /// This is a local definition failure, not a kernel read failure.
     pub map_definition_failed: bool,
+    /// RASA-087: Cgroup BPF links whose `cgroup_id` collapsed to 0 (detached
+    /// after cgroup rmdir / container death while the link fd stayed open).
+    pub detached_cgroup_links: Vec<u32>,
     /// IDs captured from this agent's own loaded map handles. Used only on the
     /// expected side; an observed snapshot leaves this default/incomplete.
     pub map_identity: MapIdentitySnapshot,
@@ -1070,6 +1074,8 @@ impl BpfInspection for KernelBpfInspection {
         }
 
         let mut seen_links = BTreeSet::new();
+        // `BPF_LINK_TYPE_CGROUP` from linux/bpf.h (`enum bpf_link_type`).
+        const BPF_LINK_TYPE_CGROUP: u32 = 3;
         // `loaded_links()` is public but `#[doc(hidden)]` in aya 0.13 (upstream
         // issue 645). It is the only in-tree way to enumerate links; if a later
         // aya removes it, the link dimension degrades to UNAVAILABLE at compile
@@ -1089,6 +1095,14 @@ impl BpfInspection for KernelBpfInspection {
                             id: info.id,
                             prog_id: info.prog_id,
                         });
+                        // RASA-087: When an attached cgroup directory is removed,
+                        // the kernel orphans the bpf_link with `cgroup_id == 0`
+                        // even though `link_id` & `prog_id` keep enumerating.
+                        if info.type_ == BPF_LINK_TYPE_CGROUP
+                            && unsafe { info.__bindgen_anon_1.cgroup.cgroup_id } == 0
+                        {
+                            out.detached_cgroup_links.push(info.id);
+                        }
                     } else {
                         out.links_omitted_at_least = out.links_omitted_at_least.saturating_add(1);
                     }
@@ -1177,6 +1191,13 @@ fn warden_scoped(raw: &BpfSnapshot) -> BpfSnapshot {
             .iter()
             .filter(|l| our_ids.contains(&l.prog_id))
             .cloned(),
+    );
+    let our_link_ids: BTreeSet<u32> = out.links.iter().map(|l| l.id).collect();
+    out.detached_cgroup_links.extend(
+        raw.detached_cgroup_links
+            .iter()
+            .filter(|id| our_link_ids.contains(id))
+            .copied(),
     );
     // Carry the limits through: scoping removes entries, so an incomplete walk
     // remains incomplete even if everything retained happens to be ours.
@@ -1344,6 +1365,8 @@ pub struct ReconciliationReport {
     pub unexpected_maps: Vec<String>,
     pub map_shape_mismatches: Vec<String>,
     pub duplicate_map_ids: Vec<u32>,
+    /// RASA-087: Cgroup links owned by Warden whose `cgroup_id == 0` (detached).
+    pub detached_cgroup_links: Vec<u32>,
 }
 
 impl ReconciliationReport {
@@ -1513,6 +1536,7 @@ pub fn reconcile_bpf(expected: &BpfSnapshot, raw_observed: &BpfSnapshot) -> Reco
         || !unexpected_links.is_empty()
         || !link_program_drifts.is_empty()
         || !observed_link_duplicates.is_empty()
+        || !observed.detached_cgroup_links.is_empty()
     {
         BpfReconciliationVerdict::Drift
     } else if expected.link_iteration_failed || observed.link_iteration_failed {
@@ -1732,6 +1756,7 @@ pub fn reconcile_bpf(expected: &BpfSnapshot, raw_observed: &BpfSnapshot) -> Reco
         unexpected_maps,
         map_shape_mismatches,
         duplicate_map_ids,
+        detached_cgroup_links: observed.detached_cgroup_links,
     }
 }
 
@@ -3028,6 +3053,18 @@ impl Loaded {
         Ok(())
     }
 
+    /// Flip `CFG_CONTAINMENT_ARM` (nuclear drop/allow bypass gate for host containment).
+    pub fn set_containment_arm(&mut self, on: bool) -> anyhow::Result<()> {
+        self.runtime_cfg
+            .set(CFG_CONTAINMENT_ARM, u32::from(on), 0)?;
+        Ok(())
+    }
+
+    /// Read back `CFG_CONTAINMENT_ARM` from kernel `runtime_cfg`.
+    pub fn containment_armed(&self) -> anyhow::Result<bool> {
+        Ok(self.runtime_cfg.get(&CFG_CONTAINMENT_ARM, 0)? == 1)
+    }
+
     /// Sample Phase 2 kernel Wire Metadata Tap statistics summed across CPUs.
     #[allow(dead_code)]
     pub fn wire_tap_stats(&self) -> anyhow::Result<WireTapStats> {
@@ -3133,10 +3170,21 @@ impl Loaded {
             }
         }
 
+        if let Err(e) = self.set_containment_arm(false) {
+            failures.push(format!("containment_arm write failed: {e}"));
+        } else {
+            match self.containment_armed() {
+                Ok(false) => {}
+                Ok(true) => failures.push("containment_arm read-back still true".into()),
+                Err(e) => failures.push(format!("containment_arm read-back failed: {e}")),
+            }
+        }
+
         if failures.is_empty() {
             (
                 true,
-                "all 5 kernel gates verified disarmed (enforce_arm=false, egress_arm=false,                  egress_pkt_arm=false, xdp_synproxy_arm=false, xdp_mode=Disabled)"
+                "all 6 kernel gates verified disarmed (enforce_arm=false, egress_arm=false, \
+                 egress_pkt_arm=false, xdp_synproxy_arm=false, xdp_mode=Disabled, containment_arm=false)"
                     .to_string(),
             )
         } else {
@@ -3239,6 +3287,14 @@ impl Loaded {
     pub fn xdp_clear_dynamic_shuns(&mut self) -> usize {
         self.xdp_shun_state
             .clear_dynamic(&mut self.xdp_shun_v4, &mut self.xdp_shun_v6)
+    }
+
+    /// RASA-104: Clear ONLY operator/auto quarantine shuns (`SHUN_REASON_QUARANTINE`),
+    /// preserving host containment catch-all rules (`SHUN_REASON_CONTAINMENT`) and
+    /// static config shuns (`SHUN_REASON_CONFIG`).
+    pub fn xdp_clear_quarantine_shuns(&mut self) -> usize {
+        self.xdp_shun_state
+            .clear_quarantine_only(&mut self.xdp_shun_v4, &mut self.xdp_shun_v6)
     }
 
     /// True if at least one cgroup egress hook is attached in the kernel.
@@ -3737,7 +3793,9 @@ impl Loaded {
         // Drop stale — a guarded file that was removed from policy, or whose inode
         // changed (its old inode lingers here until we reap it). PRQ-01: removals
         // are no longer silently ignored; a stale policy that fails to be removed
-        // must be surfaced rather than reported as a clean desired-state count.
+        // RASA-001: Record stale-key removal failures without aborting before
+        // installing active wanted inodes, so a single ENOENT/EPERM removal cannot
+        // leave all replacement/new guarded files unprotected after SIGHUP.
         let want_keys: BTreeSet<(u64, u64)> = want.keys().copied().collect();
         let mut removal_errors = Vec::new();
         for (dev, ino) in have.difference(&want_keys) {
@@ -3747,13 +3805,6 @@ impl Loaded {
             }) {
                 removal_errors.push(format!("({dev}, {ino}): {e}"));
             }
-        }
-        if !removal_errors.is_empty() {
-            anyhow::bail!(
-                "guarded-inode reconcile failed to remove {} stale key(s): {}",
-                removal_errors.len(),
-                removal_errors.join("; ")
-            );
         }
 
         // W8-L04: Insert enforcing guarded_files (`deny_intents != 0`) BEFORE
@@ -3799,6 +3850,13 @@ impl Loaded {
             log::error!(
                 "enforce: guarded_inodes map (capacity {GUARDED_INODES_MAX}) could not admit \
                  {capacity_overflow} inode(s); coverage is INCOMPLETE"
+            );
+        }
+        if !removal_errors.is_empty() {
+            anyhow::bail!(
+                "guarded-inode reconcile failed to remove {} stale key(s): {}",
+                removal_errors.len(),
+                removal_errors.join("; ")
             );
         }
         // PRQ-01: report what the kernel actually holds, not `want.len()`, so a
@@ -4551,5 +4609,29 @@ mod tests {
         let summary = report.summary();
         assert!(summary.contains("read-only"));
         assert!(summary.contains("no automatic repair"));
+    }
+
+    #[test]
+    fn rasa_087_detached_cgroup_link_triggers_drift_only_when_owned_by_warden() {
+        let expected = snapshot(&[10], &[(100, 10)]);
+
+        let mut foreign_detached = snapshot(&[10], &[(100, 10)]);
+        foreign_detached.links.push(ObservedLink {
+            id: 999,
+            prog_id: 9999,
+        });
+        foreign_detached.detached_cgroup_links.push(999);
+        let foreign_report = reconcile_bpf(&expected, &foreign_detached);
+        assert_eq!(
+            foreign_report.links_verdict,
+            BpfReconciliationVerdict::Matched
+        );
+        assert!(foreign_report.detached_cgroup_links.is_empty());
+
+        let mut own_detached = snapshot(&[10], &[(100, 10)]);
+        own_detached.detached_cgroup_links.push(100);
+        let own_report = reconcile_bpf(&expected, &own_detached);
+        assert_eq!(own_report.links_verdict, BpfReconciliationVerdict::Drift);
+        assert_eq!(own_report.detached_cgroup_links, vec![100]);
     }
 }

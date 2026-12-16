@@ -2819,50 +2819,168 @@ static __always_inline bool lpm_rule_matches(const struct warden_lpm_rule *r,
 	return true;
 }
 
+#define WARDEN_IPPROTO_MPTCP 262u
+
+static __always_inline bool egress_containment_armed(void)
+{
+	__u32 slot = CFG_CONTAINMENT_ARM;
+	__u32 *v = bpf_map_lookup_elem(&runtime_cfg, &slot);
+	return v && *v == 1;
+}
+
+static __always_inline bool addr_is_loopback(__u32 family, const void *addr)
+{
+	const __u8 *b = (const __u8 *)addr;
+	if (family == AF_INET)
+		return b[0] == 127;
+	if (family == AF_INET6) {
+		return b[0] == 0 && b[1] == 0 && b[2] == 0 && b[3] == 0 &&
+		       b[4] == 0 && b[5] == 0 && b[6] == 0 && b[7] == 0 &&
+		       b[8] == 0 && b[9] == 0 && b[10] == 0 && b[11] == 0 &&
+		       b[12] == 0 && b[13] == 0 && b[14] == 0 && b[15] == 1;
+	}
+	return false;
+}
+
 static __always_inline struct warden_lpm_rule *
-egress_lpm_lookup_v4(__u64 cgid, const void *addr4, __u32 protocol,
-		     __u16 port_be, __u64 now_ns)
+egress_lpm_probe_v4(__u64 cgid, const void *addr4, __u32 protocol,
+		    __u16 port_be, __u64 now_ns)
 {
 	struct warden_lpm_v4_key k = {};
 	k.prefixlen = 96; /* 64 cgroup bits + 32 IPv4 bits */
 	__be64 cgid_be = bpf_cpu_to_be64(cgid);
 	__builtin_memcpy(k.data.cgroup_be, &cgid_be, 8);
 	__builtin_memcpy(k.data.addr, addr4, 4);
-
-	if (cgid != 0) {
-		struct warden_lpm_rule *r = bpf_map_lookup_elem(&egress_lpm_v4, &k);
-		if (lpm_rule_matches(r, protocol, port_be, now_ns))
-			return r;
+	struct warden_lpm_rule *r = bpf_map_lookup_elem(&egress_lpm_v4, &k);
+	if (lpm_rule_matches(r, protocol, port_be, now_ns))
+		return r;
+	/* RASA-003 / RASA-010: If a /32 timed or port-scoped entry did not match
+	 * (expired or different port/proto), re-probe <= /31 covering CIDR rules
+	 * so narrower entries can never shadow broader permanent DENYs/ALLOWs. */
+	if (r) {
+		k.prefixlen = 95;
+		struct warden_lpm_rule *rcov = bpf_map_lookup_elem(&egress_lpm_v4, &k);
+		if (lpm_rule_matches(rcov, protocol, port_be, now_ns))
+			return rcov;
 	}
-
-	__builtin_memset(k.data.cgroup_be, 0, 8);
-	struct warden_lpm_rule *r_any = bpf_map_lookup_elem(&egress_lpm_v4, &k);
-	if (lpm_rule_matches(r_any, protocol, port_be, now_ns))
-		return r_any;
 	return NULL;
 }
 
 static __always_inline struct warden_lpm_rule *
-egress_lpm_lookup_v6(__u64 cgid, const void *addr6, __u32 protocol,
-		     __u16 port_be, __u64 now_ns)
+egress_lpm_probe_v6(__u64 cgid, const void *addr6, __u32 protocol,
+		    __u16 port_be, __u64 now_ns)
 {
 	struct warden_lpm_v6_key k = {};
 	k.prefixlen = 192; /* 64 cgroup bits + 128 IPv6 bits */
 	__be64 cgid_be = bpf_cpu_to_be64(cgid);
 	__builtin_memcpy(k.data.cgroup_be, &cgid_be, 8);
 	__builtin_memcpy(k.data.addr, addr6, 16);
-
-	if (cgid != 0) {
-		struct warden_lpm_rule *r = bpf_map_lookup_elem(&egress_lpm_v6, &k);
-		if (lpm_rule_matches(r, protocol, port_be, now_ns))
-			return r;
+	struct warden_lpm_rule *r = bpf_map_lookup_elem(&egress_lpm_v6, &k);
+	if (lpm_rule_matches(r, protocol, port_be, now_ns))
+		return r;
+	if (r) {
+		k.prefixlen = 191;
+		struct warden_lpm_rule *rcov = bpf_map_lookup_elem(&egress_lpm_v6, &k);
+		if (lpm_rule_matches(rcov, protocol, port_be, now_ns))
+			return rcov;
 	}
-
-	__builtin_memset(k.data.cgroup_be, 0, 8);
-	struct warden_lpm_rule *r_any = bpf_map_lookup_elem(&egress_lpm_v6, &k);
-	if (lpm_rule_matches(r_any, protocol, port_be, now_ns))
-		return r_any;
 	return NULL;
+}
+
+/* RASA-086: Check leaf cgroup, bounded ancestor hierarchy (deepest child to
+ * top slice via level 7..1), and finally wildcard cgid=0. Split between
+ * task-context (`cgroup/sock_addr`) and skb-context (`cgroup_skb/egress`) so
+ * the BPF verifier never sees disallowed helper references across prog types. */
+static __always_inline struct warden_lpm_rule *
+egress_lpm_lookup_v4(__u64 cgid, const void *addr4, __u32 protocol,
+		     __u16 port_be, __u64 now_ns)
+{
+	if (cgid != 0) {
+		struct warden_lpm_rule *r =
+			egress_lpm_probe_v4(cgid, addr4, protocol, port_be, now_ns);
+		if (r)
+			return r;
+#pragma unroll
+		for (int lvl = 7; lvl >= 1; lvl--) {
+			__u64 anc = bpf_get_current_ancestor_cgroup_id(lvl);
+			if (anc != 0 && anc != cgid) {
+				struct warden_lpm_rule *ra =
+					egress_lpm_probe_v4(anc, addr4, protocol, port_be, now_ns);
+				if (ra)
+					return ra;
+			}
+		}
+	}
+	return egress_lpm_probe_v4(0, addr4, protocol, port_be, now_ns);
+}
+
+static __always_inline struct warden_lpm_rule *
+egress_lpm_lookup_v6(__u64 cgid, const void *addr6, __u32 protocol,
+		     __u16 port_be, __u64 now_ns)
+{
+	if (cgid != 0) {
+		struct warden_lpm_rule *r =
+			egress_lpm_probe_v6(cgid, addr6, protocol, port_be, now_ns);
+		if (r)
+			return r;
+#pragma unroll
+		for (int lvl = 7; lvl >= 1; lvl--) {
+			__u64 anc = bpf_get_current_ancestor_cgroup_id(lvl);
+			if (anc != 0 && anc != cgid) {
+				struct warden_lpm_rule *ra =
+					egress_lpm_probe_v6(anc, addr6, protocol, port_be, now_ns);
+				if (ra)
+					return ra;
+			}
+		}
+	}
+	return egress_lpm_probe_v6(0, addr6, protocol, port_be, now_ns);
+}
+
+static __always_inline struct warden_lpm_rule *
+egress_skb_lpm_lookup_v4(struct __sk_buff *skb, __u64 cgid, const void *addr4,
+			 __u32 protocol, __u16 port_be, __u64 now_ns)
+{
+	if (cgid != 0) {
+		struct warden_lpm_rule *r =
+			egress_lpm_probe_v4(cgid, addr4, protocol, port_be, now_ns);
+		if (r)
+			return r;
+#pragma unroll
+		for (int lvl = 7; lvl >= 1; lvl--) {
+			__u64 anc = bpf_skb_ancestor_cgroup_id(skb, lvl);
+			if (anc != 0 && anc != cgid) {
+				struct warden_lpm_rule *ra =
+					egress_lpm_probe_v4(anc, addr4, protocol, port_be, now_ns);
+				if (ra)
+					return ra;
+			}
+		}
+	}
+	return egress_lpm_probe_v4(0, addr4, protocol, port_be, now_ns);
+}
+
+static __always_inline struct warden_lpm_rule *
+egress_skb_lpm_lookup_v6(struct __sk_buff *skb, __u64 cgid, const void *addr6,
+			 __u32 protocol, __u16 port_be, __u64 now_ns)
+{
+	if (cgid != 0) {
+		struct warden_lpm_rule *r =
+			egress_lpm_probe_v6(cgid, addr6, protocol, port_be, now_ns);
+		if (r)
+			return r;
+#pragma unroll
+		for (int lvl = 7; lvl >= 1; lvl--) {
+			__u64 anc = bpf_skb_ancestor_cgroup_id(skb, lvl);
+			if (anc != 0 && anc != cgid) {
+				struct warden_lpm_rule *ra =
+					egress_lpm_probe_v6(anc, addr6, protocol, port_be, now_ns);
+				if (ra)
+					return ra;
+			}
+		}
+	}
+	return egress_lpm_probe_v6(0, addr6, protocol, port_be, now_ns);
 }
 
 static __always_inline int egress_apply_deny_gate(bool for_packet)
@@ -2896,9 +3014,13 @@ static __always_inline int egress_decide(__u32 family, __u32 protocol,
 					 __u32 addr_len, const void *addr,
 					 __u32 port)
 {
+	/* RASA-002: Treat IPPROTO_MPTCP (262) identically to TCP, and check
+	 * wildcard protocol=0 + IP-level TCP/UDP denies for non-TCP/UDP protocols. */
+	__u32 eff_proto = (protocol == WARDEN_IPPROTO_MPTCP) ? IPPROTO_TCP : protocol;
+
 	struct warden_egress_key key = {};
 	key.family = family;
-	key.protocol = protocol;
+	key.protocol = eff_proto;
 	key.port = (__u16)port;
 	__builtin_memcpy(key.addr, addr, addr_len);
 
@@ -2910,6 +3032,28 @@ static __always_inline int egress_decide(__u32 family, __u32 protocol,
 		 * in warden_egress_pkt; normal connect/sendmsg must never over-block other ports. */
 		if (rule && rule->deny == WARDEN_EGRESS_HINT_PORT_DENY)
 			rule = NULL;
+	}
+	if (!rule) {
+		struct warden_egress_key wkey = key;
+		wkey.port = 0;
+		wkey.protocol = 0;
+		rule = bpf_map_lookup_elem(&egress_policy, &wkey);
+		if (rule && rule->deny == WARDEN_EGRESS_HINT_PORT_DENY)
+			rule = NULL;
+	}
+	if (!rule && eff_proto != IPPROTO_TCP && eff_proto != IPPROTO_UDP) {
+		struct warden_egress_key ipkey = key;
+		ipkey.port = 0;
+		ipkey.protocol = IPPROTO_TCP;
+		struct warden_egress_rule *r_tcp = bpf_map_lookup_elem(&egress_policy, &ipkey);
+		if (r_tcp && r_tcp->deny == 1) {
+			rule = r_tcp;
+		} else {
+			ipkey.protocol = IPPROTO_UDP;
+			struct warden_egress_rule *r_udp = bpf_map_lookup_elem(&egress_policy, &ipkey);
+			if (r_udp && r_udp->deny == 1)
+				rule = r_udp;
+		}
 	}
 	if (rule) {
 		if (rule->deny == 0) {
@@ -2923,9 +3067,25 @@ static __always_inline int egress_decide(__u32 family, __u32 protocol,
 	__u64 now_ns = bpf_ktime_get_ns();
 	struct warden_lpm_rule *lpm = NULL;
 	if (family == AF_INET)
-		lpm = egress_lpm_lookup_v4(cgid, addr, protocol, (__u16)port, now_ns);
+		lpm = egress_lpm_lookup_v4(cgid, addr, eff_proto, (__u16)port, now_ns);
 	else if (family == AF_INET6)
-		lpm = egress_lpm_lookup_v6(cgid, addr, protocol, (__u16)port, now_ns);
+		lpm = egress_lpm_lookup_v6(cgid, addr, eff_proto, (__u16)port, now_ns);
+
+	/* RASA-098 / RASA-104: Fail-closed host containment latch checked AFTER
+	 * exact-tuple lifelines, allowing only loopback or explicit extra_cidrs
+	 * lifelines (generation == 0xFFFFFFFF). No narrower/expired LPM entry
+	 * can shadow host containment. */
+	if (egress_containment_armed()) {
+		if (addr_is_loopback(family, addr)) {
+			egress_count(WARDEN_EGRESS_HIT_ALLOW);
+			return 1;
+		}
+		if (lpm && lpm->deny == 0 && lpm->generation == 0xFFFFFFFFu) {
+			egress_count(WARDEN_EGRESS_HIT_ALLOW);
+			return 1;
+		}
+		return egress_apply_deny_gate(false);
+	}
 
 	if (!lpm)
 		return 1; /* no policy for this destination: allow */
@@ -3210,19 +3370,27 @@ int warden_egress_pkt(struct __sk_buff *skb)
 	__u64 now_ns = bpf_ktime_get_ns();
 	struct warden_lpm_rule *lpm = NULL;
 	if (family == AF_INET) {
-		lpm = egress_lpm_lookup_v4(cgid, addr, proto, dport_be, now_ns);
+		lpm = egress_skb_lpm_lookup_v4(skb, cgid, addr, proto, dport_be, now_ns);
 		if ((!lpm || lpm->deny == 0) && ext_overflow) {
-			lpm = egress_lpm_lookup_v4(cgid, addr, IPPROTO_TCP, 0, now_ns);
+			lpm = egress_skb_lpm_lookup_v4(skb, cgid, addr, IPPROTO_TCP, 0, now_ns);
 			if (!lpm || lpm->deny == 0)
-				lpm = egress_lpm_lookup_v4(cgid, addr, IPPROTO_UDP, 0, now_ns);
+				lpm = egress_skb_lpm_lookup_v4(skb, cgid, addr, IPPROTO_UDP, 0, now_ns);
 		}
 	} else {
-		lpm = egress_lpm_lookup_v6(cgid, addr, proto, dport_be, now_ns);
+		lpm = egress_skb_lpm_lookup_v6(skb, cgid, addr, proto, dport_be, now_ns);
 		if ((!lpm || lpm->deny == 0) && ext_overflow) {
-			lpm = egress_lpm_lookup_v6(cgid, addr, IPPROTO_TCP, 0, now_ns);
+			lpm = egress_skb_lpm_lookup_v6(skb, cgid, addr, IPPROTO_TCP, 0, now_ns);
 			if (!lpm || lpm->deny == 0)
-				lpm = egress_lpm_lookup_v6(cgid, addr, IPPROTO_UDP, 0, now_ns);
+				lpm = egress_skb_lpm_lookup_v6(skb, cgid, addr, IPPROTO_UDP, 0, now_ns);
 		}
+	}
+
+	if (egress_containment_armed()) {
+		if (addr_is_loopback(family, addr))
+			return 1;
+		if (lpm && lpm->deny == 0 && lpm->generation == 0xFFFFFFFFu)
+			return 1;
+		return egress_apply_deny_gate(true);
 	}
 
 	if (!lpm || lpm->deny == 0)
@@ -3962,9 +4130,18 @@ int warden_xdp_shield(struct xdp_md *ctx)
 		if (iph->saddr == iph->daddr)
 			return xdp_verdict_drop(WARDEN_XDP_STAT_DROP_MALFORMED, mode);
 
+		if (egress_containment_armed())
+			return xdp_verdict_drop(WARDEN_XDP_STAT_DROP_SHUN, mode);
+
 		struct warden_xdp_shun_val *shun = bpf_map_lookup_elem(&xdp_shun_v4, &lpm4);
 		if (shun && (shun->expires_ns == 0 || now_ns < shun->expires_ns))
 			return xdp_verdict_drop(WARDEN_XDP_STAT_DROP_SHUN, mode);
+		if (shun) {
+			lpm4.prefixlen = 31;
+			struct warden_xdp_shun_val *shun_cov = bpf_map_lookup_elem(&xdp_shun_v4, &lpm4);
+			if (shun_cov && (shun_cov->expires_ns == 0 || now_ns < shun_cov->expires_ns))
+				return xdp_verdict_drop(WARDEN_XDP_STAT_DROP_SHUN, mode);
+		}
 
 		__u32 src_ip = (__u32)iph->saddr;
 		if (!xdp_rl_allow(&xdp_rl_v4, &src_ip, now_ns, pcfg))
@@ -4213,9 +4390,17 @@ int warden_xdp_shield(struct xdp_md *ctx)
 				xdp_stat_inc(WARDEN_XDP_STAT_PASS_ALLOWLIST);
 				return XDP_PASS;
 			}
+			if (egress_containment_armed())
+				return xdp_verdict_drop(WARDEN_XDP_STAT_DROP_SHUN, mode);
 			struct warden_xdp_shun_val *mshun4 = bpf_map_lookup_elem(&xdp_shun_v4, &mapped_lpm4);
 			if (mshun4 && (mshun4->expires_ns == 0 || now_ns < mshun4->expires_ns))
 				return xdp_verdict_drop(WARDEN_XDP_STAT_DROP_SHUN, mode);
+			if (mshun4) {
+				mapped_lpm4.prefixlen = 31;
+				struct warden_xdp_shun_val *mshun4_cov = bpf_map_lookup_elem(&xdp_shun_v4, &mapped_lpm4);
+				if (mshun4_cov && (mshun4_cov->expires_ns == 0 || now_ns < mshun4_cov->expires_ns))
+					return xdp_verdict_drop(WARDEN_XDP_STAT_DROP_SHUN, mode);
+			}
 			__u32 mrl4_key = 0;
 			__builtin_memcpy(&mrl4_key, &lpm6.addr[12], 4);
 			if (!xdp_rl_allow(&xdp_rl_v4, &mrl4_key, now_ns, pcfg))
@@ -4225,10 +4410,18 @@ int warden_xdp_shield(struct xdp_md *ctx)
 				xdp_stat_inc(WARDEN_XDP_STAT_PASS_ALLOWLIST);
 				return XDP_PASS;
 			}
+			if (egress_containment_armed())
+				return xdp_verdict_drop(WARDEN_XDP_STAT_DROP_SHUN, mode);
 
 			struct warden_xdp_shun_val *shun6 = bpf_map_lookup_elem(&xdp_shun_v6, &lpm6);
 			if (shun6 && (shun6->expires_ns == 0 || now_ns < shun6->expires_ns))
 				return xdp_verdict_drop(WARDEN_XDP_STAT_DROP_SHUN, mode);
+			if (shun6) {
+				lpm6.prefixlen = 127;
+				struct warden_xdp_shun_val *shun6_cov = bpf_map_lookup_elem(&xdp_shun_v6, &lpm6);
+				if (shun6_cov && (shun6_cov->expires_ns == 0 || now_ns < shun6_cov->expires_ns))
+					return xdp_verdict_drop(WARDEN_XDP_STAT_DROP_SHUN, mode);
+			}
 
 			struct warden_xdp_v6_addr rl6_key = {};
 			__builtin_memcpy(rl6_key.addr, &ip6h->saddr, 16);

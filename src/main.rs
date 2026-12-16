@@ -955,6 +955,24 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
         xdp_attach,
     )
     .context("attaching eBPF sensors")?;
+    // RASA-087: Snapshot (dev, ino) of every cgroup directory we attached egress
+    // hooks to at startup so SIGHUP detects directory replacement even if the
+    // string path stays identical.
+    let boot_egress_cgroup_ids: Vec<(std::path::PathBuf, (u64, u64))> = if cfg.egress.enabled {
+        use std::os::unix::fs::MetadataExt as _;
+        cfg.egress
+            .cgroup_path
+            .iter()
+            .chain(cfg.egress.extra_cgroups.iter())
+            .filter_map(|p| {
+                let f = loader::open_validated_cgroup(p).ok()?;
+                let m = f.metadata().ok()?;
+                Some((p.clone(), (m.dev(), m.ino())))
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     // W2K-13: report the capacity the kernel actually built, because every drop
     // number below is a fraction of it. A size that disagrees with policy means
     // the request was rounded — validation is supposed to make that impossible,
@@ -1785,9 +1803,15 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                     // Re-arm and re-resolve the guarded set from the fresh policy.
                     // Re-stat on reload is also how a guarded file rewritten in
                     // place (new inode) gets re-pinned to its current inode.
+                    // RASA-027: While host containment is actively engaged, keep
+                    // egress, pkt_arm, and XDP Armed intact across SIGHUP reloads
+                    // unless emergency disarm latch is active.
+                    let contained = containment_ctrl.is_contained();
                     let eff_enforce_arm = !cloud_emergency_disarmed && fresh_arm;
-                    let eff_egress_arm = !cloud_emergency_disarmed && fresh_egress_arm;
-                    let eff_egress_pkt_arm = !cloud_emergency_disarmed && fresh_egress_pkt_arm;
+                    let eff_egress_arm =
+                        !cloud_emergency_disarmed && (fresh_egress_arm || contained);
+                    let eff_egress_pkt_arm =
+                        !cloud_emergency_disarmed && (fresh_egress_pkt_arm || contained);
                     if let Err(e) = loaded.set_enforce_arm(eff_enforce_arm) {
                         log::error!("SIGHUP: set_enforce_arm({eff_enforce_arm}) failed: {e}");
                     }
@@ -1795,8 +1819,36 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                     // PROCESS BOOTED WITH. Hook attachment is a load-time fact,
                     // so a new cgroup_path or a disabled→enabled flip must be
                     // reported as restart-required, never silently armed.
+                    // RASA-087: Also verify boot cgroup (dev, ino) still matches live cgroupfs.
+                    let egress_cgroup_inodes_changed = {
+                        use std::os::unix::fs::MetadataExt as _;
+                        boot_egress_cgroup_ids.iter().any(|(p, boot_id)| {
+                            match loader::open_validated_cgroup(p).and_then(|f| Ok(f.metadata()?)) {
+                                Ok(m) => {
+                                    let cur_id = (m.dev(), m.ino());
+                                    if cur_id != *boot_id {
+                                        log::error!(
+                                            "SIGHUP: attached cgroup {} inode changed ({boot_id:?} -> {cur_id:?}); cgroup bpf_links are detached and require restart",
+                                            p.display()
+                                        );
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                }
+                                Err(e) => {
+                                    log::error!(
+                                        "SIGHUP: attached cgroup {} no longer accessible ({e}); cgroup bpf_links require restart",
+                                        p.display()
+                                    );
+                                    true
+                                }
+                            }
+                        })
+                    };
                     let egress_cgroups_changed = cfg.egress.cgroup_path != fresh_egress_cgroup_path
-                        || cfg.egress.extra_cgroups != fresh_egress_extra_cgroups;
+                        || cfg.egress.extra_cgroups != fresh_egress_extra_cgroups
+                        || egress_cgroup_inodes_changed;
                     let egress_transition = egress::EgressReloadTransition::classify(
                         cfg.egress.enabled,
                         fresh_egress_enabled,
@@ -1833,7 +1885,7 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                             }
                             if !loaded.egress_runtime().enabled {
                                 let purged_lpm = quarantine_ctrl
-                                    .emergency_disarm_lpm(Some(loaded.lpm_maps_ungated()));
+                                    .emergency_disarm_lpm_all(Some(loaded.lpm_maps_ungated()));
                                 if purged_lpm > 0 {
                                     log::info!(
                                         "SIGHUP: purged {purged_lpm} dynamic LPM entry/entries after egress disable/change"
@@ -1958,11 +2010,21 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                     // drop the previous Detector before allocating the replacement to avoid
                     // peak double-allocation of host provenance tables, and trim glibc arenas.
                     let _ = loaded.set_wire_tap_emit(fresh.dpi.in_kernel_tap);
-                    if !loaded.xdp_attached.is_empty() && fresh.xdp.enabled {
+                    if !loaded.xdp_attached.is_empty()
+                        && (fresh.xdp.enabled || (contained && !cloud_emergency_disarmed))
+                    {
                         let infra_ips = extract_infra_ips(&fresh);
-                        if let Err(e) = loaded.sync_xdp_allow(&fresh.xdp.allow_cidrs, &infra_ips) {
-                            log::error!("SIGHUP: sync_xdp_allow failed: {e}");
-                        }
+                        let allow_synced = match loaded
+                            .sync_xdp_allow(&fresh.xdp.allow_cidrs, &infra_ips)
+                        {
+                            Ok(_) => true,
+                            Err(e) => {
+                                // RASA-048: Refuse to arm XDP without a verified anti-lockout
+                                // allowlist (risking cloud-control / SSH lockout on failure).
+                                log::error!("SIGHUP: sync_xdp_allow failed (refusing XDP Armed transition): {e}");
+                                false
+                            }
+                        };
                         if let Err(e) = loaded.sync_xdp_shun_static(&fresh.xdp.shun_cidrs) {
                             log::error!("SIGHUP: sync_xdp_shun_static failed: {e}");
                         }
@@ -1976,10 +2038,15 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                         }
                         let eff_mode = if cloud_emergency_disarmed {
                             xdp::XdpMode::Disabled
+                        } else if contained {
+                            xdp::XdpMode::Armed
+                        } else if !allow_synced && fresh.xdp.mode == xdp::XdpMode::Armed {
+                            xdp::XdpMode::Shadow
                         } else {
                             fresh.xdp.mode
                         };
                         let eff_synproxy = !cloud_emergency_disarmed
+                            && allow_synced
                             && fresh.xdp.synproxy
                             && eff_mode == xdp::XdpMode::Armed
                             && xdp::synproxy_kernel_ready().is_ok();
@@ -2990,14 +3057,15 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
         if prev_q_mode == quarantine::QuarantineMode::Armed
             && live_q_mode != quarantine::QuarantineMode::Armed
         {
-            // BUG-01: Flush kernel-enforced dynamic quarantine entries on Armed -> Shadow
-            // transitions so previously armed rules do not stay active or orphaned in kernel maps.
+            // BUG-01 + RASA-104: Flush ONLY dynamic quarantine rules on Armed -> Shadow
+            // transitions so host containment (`u32::MAX` / `SHUN_REASON_CONTAINMENT`)
+            // and DNS pins remain intact.
             let flushed_q = quarantine_ctrl.emergency_disarm_all(loaded.egress_policy_map());
             let flushed_lpm = quarantine_ctrl.emergency_disarm_lpm(Some(loaded.lpm_maps_ungated()));
-            let flushed_xdp = loaded.xdp_clear_dynamic_shuns();
+            let flushed_xdp = loaded.xdp_clear_quarantine_shuns();
             if flushed_q > 0 || flushed_lpm > 0 || flushed_xdp > 0 {
                 log::info!(
-                    "quarantine: disarmed Armed->Shadow and flushed {flushed_q}+{flushed_lpm}lpm+{flushed_xdp}xdp kernel rule(s)"
+                    "quarantine: disarmed Armed->Shadow and flushed {flushed_q}+{flushed_lpm}lpm+{flushed_xdp}xdp quarantine rule(s)"
                 );
             }
         }
@@ -3611,11 +3679,15 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                                 );
                                 let exp_ns =
                                     q_now.saturating_add(q_dec.ttl_secs.saturating_mul(1_000_000_000));
-                                if matches!(
-                                    q_dec.status,
-                                    "armed_enforced" | "already_quarantined_ttl_refreshed"
-                                ) && q_dec.mode == quarantine::QuarantineMode::Armed
-                                {
+                                // RASA-029: Only push quarantine IPs into kernel LPM/XDP maps when NOT
+                                // emergency-disarmed AND actively in Armed enforcement mode.
+                                let armed_quarantine_enforced = !cloud_emergency_disarmed
+                                    && q_dec.mode == quarantine::QuarantineMode::Armed
+                                    && matches!(
+                                        q_dec.status,
+                                        "armed_enforced" | "already_quarantined_ttl_refreshed"
+                                    );
+                                if armed_quarantine_enforced {
                                     quarantine_ctrl.insert_quarantine_lpm(
                                         &q_dec.dest_ip,
                                         q_dec.dest_port,
@@ -3623,7 +3695,9 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                                         loaded.armed_lpm_maps(),
                                     );
                                 }
-                                if accepted && detector.config().xdp.enabled && loaded.xdp_effective()
+                                if armed_quarantine_enforced
+                                    && detector.config().xdp.enabled
+                                    && loaded.xdp_effective()
                                 {
                                     if let Ok(parsed_ip) = q_dec.dest_ip.parse::<std::net::IpAddr>()
                                     {
@@ -3670,7 +3744,7 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                                 let flushed = quarantine_ctrl
                                     .emergency_disarm_all(loaded.egress_policy_map());
                                 let flushed_lpm = quarantine_ctrl
-                                    .emergency_disarm_lpm(Some(loaded.lpm_maps_ungated()));
+                                    .emergency_disarm_lpm_all(Some(loaded.lpm_maps_ungated()));
                                 let flushed_xdp = loaded.xdp_clear_dynamic_shuns();
                                 let (all_disarmed, gate_report) = loaded.disarm_all_enforcement();
                                 if !all_disarmed {
@@ -4587,13 +4661,16 @@ fn apply_posture_profile(
                 .to_string(),
         );
     }
-    *cloud_emergency_disarmed = false;
+    // RASA-026: Validate profile BEFORE clearing `cloud_emergency_disarmed` so an
+    // unknown profile cannot silently disarm the sticky safety latch, and report
+    // `ok = false` whenever any required kernel gate update fails.
     let (wanted_mode, arm_lsm, arm_egress, arm_pkt, xdp_mode) = match profile {
         "observe" => (Mode::Observe, false, false, false, xdp::XdpMode::Shadow),
         "balanced" => (Mode::Enforce, true, true, false, xdp::XdpMode::Armed),
         "lockdown" => (Mode::Enforce, true, true, true, xdp::XdpMode::Armed),
         other => return (false, format!("unknown posture profile {other:?}")),
     };
+    *cloud_emergency_disarmed = false;
 
     let mut notes = Vec::new();
     if let Err(e) = loaded.set_enforce_arm(arm_lsm) {
@@ -4628,7 +4705,7 @@ fn apply_posture_profile(
             format!(" notes=[{}]", notes.join("; "))
         }
     );
-    (true, summary)
+    (notes.is_empty(), summary)
 }
 
 /// Say once per policy load which `[protect]` selectors are weak and which

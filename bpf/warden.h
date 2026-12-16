@@ -576,7 +576,9 @@ enum warden_cfg_slot {
 				     * responder active when CFG_XDP_MODE == 2. Default 0 = OFF. */
 	CFG_AGENT_TGID        = 20, /* Warden's own tgid; drops self-procscan ptrace noise
 				     * before bpf_ringbuf_reserve without blinding external actors. */
-	CFG_SLOT_COUNT        = 21, /* array capacity; slots 0..20 assigned */
+	CFG_CONTAINMENT_ARM   = 21, /* RASA-098 / RASA-011 / RASA-104: 1 = fail-closed host containment
+				     * active (drops non-exact-lifeline egress and non-allowlisted XDP). */
+	CFG_SLOT_COUNT        = 22, /* array capacity; slots 0..21 assigned */
 };
 
 /* ── Phase 7 + Phase 1 V3 cgroup egress enforcement ABI ───────────────────────
@@ -595,7 +597,7 @@ enum warden_cfg_slot {
  *
  * Exact `egress_policy` retains highest precedence (exact port then port=0),
  * followed by `egress_lpm_*` for current `cgroup_id`, then wildcard `cgroup_id=0`. */
-#define WARDEN_EGRESS_POLICY_MAX 256
+#define WARDEN_EGRESS_POLICY_MAX 1024
 #define WARDEN_EGRESS_LPM_MAX    4096
 #define WARDEN_EGRESS_STATS      6
 

@@ -8,9 +8,11 @@
 //!   - Bounded live host forensic snapshot (`FetchForensics`)
 
 use std::collections::HashSet;
-use std::fs::{self, OpenOptions};
+use std::ffi::CString;
+use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -329,8 +331,68 @@ struct QuarantineMetadata {
     quarantined_at_unix: i64,
 }
 
+/// Open `abs_path` without following symlinks at ANY directory or leaf component,
+/// returning `(parent_dir_fd, leaf_cstr, regular_file)` so callers verify identity and
+/// unlink race-free via `unlinkat`.
+fn open_regular_nofollow_components(abs_path: &Path) -> Result<(File, CString, File)> {
+    let comps: Vec<&std::ffi::OsStr> = abs_path
+        .components()
+        .filter_map(|c| match c {
+            Component::Normal(s) => Some(s),
+            _ => None,
+        })
+        .collect();
+    if comps.is_empty() {
+        bail!("quarantine_file cannot target root directory");
+    }
+    let root_c = CString::new("/").unwrap();
+    let mut dir_fd = unsafe {
+        let fd = libc::open(
+            root_c.as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
+        );
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error()).context("opening /");
+        }
+        File::from_raw_fd(fd)
+    };
+
+    for comp in &comps[..comps.len() - 1] {
+        let c = CString::new(comp.as_bytes()).map_err(|_| anyhow::anyhow!("NUL in path"))?;
+        let next_fd = unsafe {
+            libc::openat(
+                dir_fd.as_raw_fd(),
+                c.as_ptr(),
+                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            )
+        };
+        if next_fd < 0 {
+            return Err(std::io::Error::last_os_error())
+                .with_context(|| format!("traversing {:?} with O_NOFOLLOW", comp));
+        }
+        dir_fd = unsafe { File::from_raw_fd(next_fd) };
+    }
+
+    let leaf_c = CString::new(comps[comps.len() - 1].as_bytes())
+        .map_err(|_| anyhow::anyhow!("NUL in leaf name"))?;
+    let leaf_fd = unsafe {
+        libc::openat(
+            dir_fd.as_raw_fd(),
+            leaf_c.as_ptr(),
+            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
+        )
+    };
+    if leaf_fd < 0 {
+        return Err(std::io::Error::last_os_error())
+            .with_context(|| format!("opening {} with O_NOFOLLOW", abs_path.display()));
+    }
+    let file = unsafe { File::from_raw_fd(leaf_fd) };
+    Ok((dir_fd, leaf_c, file))
+}
+
 /// Quarantine a regular non-protected file safely into `quarantine_dir` (`0000`)
-/// without following symlinks and computing SHA-256 over the exact opened descriptor.
+/// without following symlinks at any path component and computing SHA-256 over the
+/// exact opened descriptor.
 pub fn execute_quarantine_file(raw_path: &str, quarantine_dir: &Path) -> Result<String> {
     let trimmed = raw_path.trim();
     if !trimmed.starts_with('/') || trimmed.contains('\0') || trimmed.len() > 1024 {
@@ -338,8 +400,8 @@ pub fn execute_quarantine_file(raw_path: &str, quarantine_dir: &Path) -> Result<
     }
     let path = Path::new(trimmed);
     for comp in path.components() {
-        if matches!(comp, Component::ParentDir) {
-            bail!("quarantine_file refuses '..' path traversal");
+        if matches!(comp, Component::ParentDir | Component::CurDir) {
+            bail!("quarantine_file refuses '.' or '..' path traversal");
         }
     }
     for prefix in PROTECTED_QUARANTINE_PREFIXES {
@@ -354,25 +416,29 @@ pub fn execute_quarantine_file(raw_path: &str, quarantine_dir: &Path) -> Result<
         bail!("file is already inside quarantine directory");
     }
 
-    // Open strictly with O_NOFOLLOW + O_NONBLOCK and verify regular file on fd.
-    let mut src = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
-        .open(path)
-        .with_context(|| format!("opening {trimmed} with O_NOFOLLOW"))?;
+    // RASA-007: Walk ALL path components with O_NOFOLLOW so parent symlinks like
+    // `/tmp/sym/etc/shadow` cannot bypass PROTECTED_QUARANTINE_PREFIXES, and read
+    // strictly bounded bytes (64 MiB + 1) to eliminate pre-check-to-read TOCTOU OOM.
+    const MAX_QUARANTINE_BYTES: usize = 64 * 1024 * 1024;
+    let (parent_dir, leaf_c, src) = open_regular_nofollow_components(path)?;
     let meta = src.metadata()?;
     if !meta.file_type().is_file() {
         bail!("refusing to quarantine non-regular file {trimmed}");
     }
     let size = meta.len();
-    if size > 64 * 1024 * 1024 {
+    if size > MAX_QUARANTINE_BYTES as u64 {
         bail!("refusing to quarantine file > 64 MiB ({size} bytes)");
     }
 
     let mut content = Vec::with_capacity(size.min(1024 * 1024) as usize);
-    src.read_to_end(&mut content)?;
+    src.take((MAX_QUARANTINE_BYTES + 1) as u64)
+        .read_to_end(&mut content)?;
+    if content.len() > MAX_QUARANTINE_BYTES {
+        bail!("refusing to quarantine file that grew beyond 64 MiB while reading");
+    }
+    let src_dev = meta.dev();
+    let src_ino = meta.ino();
     let digest = hex_lower(&sha256(&content));
-    let _ = src.as_raw_fd();
 
     let ts = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -405,8 +471,34 @@ pub fn execute_quarantine_file(raw_path: &str, quarantine_dir: &Path) -> Result<
         return Err(anyhow::anyhow!("writing quarantine metadata: {e}"));
     }
 
-    // Remove original only after durable quarantined copy + metadata succeeded.
-    fs::remove_file(path).with_context(|| format!("unlinking quarantined original {trimmed}"))?;
+    // Verify leaf identity (dev, ino) still matches hashed fd before unlinkat.
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    let fstat_rc = unsafe {
+        libc::fstatat(
+            parent_dir.as_raw_fd(),
+            leaf_c.as_ptr(),
+            &mut st,
+            libc::AT_SYMLINK_NOFOLLOW,
+        )
+    };
+    if fstat_rc != 0 {
+        let err = std::io::Error::last_os_error();
+        let _ = fs::set_permissions(&payload_dest, fs::Permissions::from_mode(0o600));
+        let _ = fs::remove_file(&payload_dest);
+        let _ = fs::remove_file(&meta_dest);
+        return Err(err).with_context(|| format!("fstatat before unlinking {trimmed}"));
+    }
+    if st.st_dev != src_dev || st.st_ino != src_ino {
+        let _ = fs::set_permissions(&payload_dest, fs::Permissions::from_mode(0o600));
+        let _ = fs::remove_file(&payload_dest);
+        let _ = fs::remove_file(&meta_dest);
+        bail!("quarantine aborted: {trimmed} changed on disk before unlink");
+    }
+    let unlink_rc = unsafe { libc::unlinkat(parent_dir.as_raw_fd(), leaf_c.as_ptr(), 0) };
+    if unlink_rc != 0 {
+        return Err(std::io::Error::last_os_error())
+            .with_context(|| format!("unlinking quarantined original {trimmed}"));
+    }
 
     Ok(format!(
         "quarantined {trimmed} -> {} (sha256={digest}, bytes={})",
@@ -506,13 +598,24 @@ pub fn collect_forensics_snapshot(
     if s.len() <= 3800 {
         s
     } else {
-        // Fallback summary when many long paths exceed budget.
+        for limit in [8usize, 4, 2, 0] {
+            let candidate = serde_json::json!({
+                "posture": posture_mode,
+                "containment": containment_status,
+                "process_count": procs.len(),
+                "processes": &procs[..procs.len().min(limit)],
+                "listening_sockets": &sockets[..sockets.len().min(limit)],
+                "truncated": true,
+            })
+            .to_string();
+            if candidate.len() <= 3800 {
+                return candidate;
+            }
+        }
         serde_json::json!({
             "posture": posture_mode,
             "containment": containment_status,
             "process_count": procs.len(),
-            "processes": &procs[..procs.len().min(8)],
-            "listening_sockets": &sockets[..sockets.len().min(8)],
             "truncated": true,
         })
         .to_string()
@@ -689,5 +792,35 @@ mod tests {
         let val: serde_json::Value = serde_json::from_str(&raw).expect("valid forensic json");
         assert_eq!(val["posture"], "Observe");
         assert_eq!(val["containment"], "normal");
+    }
+
+    #[test]
+    fn rasa_007_quarantine_rejects_parent_symlink_traversal() {
+        let dir = std::env::temp_dir().join(format!(
+            "warden_q_sym_{}_{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let target_dir = dir.join("real_target");
+        let qdir = dir.join("quarantine");
+        fs::create_dir_all(&target_dir).unwrap();
+        let real_file = target_dir.join("victim.bin");
+        fs::write(&real_file, b"keep-me").unwrap();
+        let sym_parent = dir.join("sym_parent");
+        std::os::unix::fs::symlink(&target_dir, &sym_parent).unwrap();
+        let via_sym = sym_parent.join("victim.bin");
+
+        let err = execute_quarantine_file(via_sym.to_str().unwrap(), &qdir)
+            .expect_err("parent directory symlink must be rejected");
+        assert!(
+            format!("{err:#}").contains("O_NOFOLLOW") || format!("{err:#}").contains("Loop"),
+            "unexpected error: {err:#}"
+        );
+        assert!(real_file.exists(), "target file must remain untouched");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

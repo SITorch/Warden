@@ -171,9 +171,9 @@ impl ContainmentController {
     #[allow(clippy::too_many_arguments)]
     pub fn engage_on_maps(
         &mut self,
-        egress_pol: Option<&mut dyn EgressPolicyMap>,
-        lpm_v4: Option<&mut dyn EgressLpmV4Map>,
-        lpm_v6: Option<&mut dyn EgressLpmV6Map>,
+        mut egress_pol: Option<&mut dyn EgressPolicyMap>,
+        mut lpm_v4: Option<&mut dyn EgressLpmV4Map>,
+        mut lpm_v6: Option<&mut dyn EgressLpmV6Map>,
         lifeline: &ContainmentLifeline,
         command_id: &str,
         reason: &str,
@@ -189,12 +189,27 @@ impl ContainmentController {
         };
         let mut lifeline_count = 0usize;
 
-        // First lift any stale containment handles cleanly before reinstalling.
+        // RASA-004: Lift any prior containment handles BEFORE snapshotting pre-state
+        // so re-engagement never records previous containment entries as original baseline
+        // or leaves stale handles orphaned when a lifeline changes.
+        if let (Some(pol), Some(m4), Some(m6)) = (
+            egress_pol.as_deref_mut(),
+            lpm_v4.as_deref_mut(),
+            lpm_v6.as_deref_mut(),
+        ) {
+            self.restore_handles(pol, m4, m6);
+        } else {
+            self.handles = InstalledKernelHandles::default();
+        }
         let mut exact_keys = Vec::new();
         let mut v4_keys = Vec::new();
         let mut v6_keys = Vec::new();
 
-        if let (Some(pol), Some(m4), Some(m6)) = (egress_pol, lpm_v4, lpm_v6) {
+        if let (Some(pol), Some(m4), Some(m6)) = (
+            egress_pol.as_deref_mut(),
+            lpm_v4.as_deref_mut(),
+            lpm_v6.as_deref_mut(),
+        ) {
             let existing_exact = pol.entries()?;
             let existing_v4 = m4.entries()?;
             let existing_v6 = m6.entries()?;
@@ -270,6 +285,9 @@ impl ContainmentController {
             }
 
             // 2. Seed WardenCloud endpoint `(ip, port)` TCP lifeline allows.
+            // 2. Seed WardenCloud endpoint exact (ip, TCP, port) allows (`egress_policy`
+            //    exact table is checked before LPM, so no `/32` LPM entry is needed —
+            //    RASA-098: avoids clobbering/shadowing LPM DENY rules on shared IPs).
             for &(raw_ip, port) in &lifeline.cloud_endpoints {
                 let ip = canonicalize_ip(raw_ip);
                 let ek = build_exact_key(ip, libc::IPPROTO_TCP as u32, port);
@@ -278,24 +296,10 @@ impl ContainmentController {
                     rollback(pol, m4, m6, &exact_keys, &v4_keys, &v6_keys);
                     return Err(e);
                 }
-                let cidr = single_ip_cidr(ip);
-                if let Err(e) = insert_lpm_cidr(
-                    &cidr,
-                    allow_lpm(port.to_be(), libc::IPPROTO_TCP as u8),
-                    m4,
-                    m6,
-                    &existing_v4,
-                    &existing_v6,
-                    &mut v4_keys,
-                    &mut v6_keys,
-                ) {
-                    rollback(pol, m4, m6, &exact_keys, &v4_keys, &v6_keys);
-                    return Err(e);
-                }
                 lifeline_count += 1;
             }
 
-            // 3. Seed DNS resolver port-53 allows.
+            // 3. Seed DNS resolver port-53 exact (ip, UDP|TCP, 53) allows (RASA-098).
             for &raw_ip in &lifeline.dns_servers {
                 let ip = canonicalize_ip(raw_ip);
                 for proto in [libc::IPPROTO_UDP as u32, libc::IPPROTO_TCP as u32] {
@@ -306,20 +310,6 @@ impl ContainmentController {
                         rollback(pol, m4, m6, &exact_keys, &v4_keys, &v6_keys);
                         return Err(e);
                     }
-                }
-                let cidr = single_ip_cidr(ip);
-                if let Err(e) = insert_lpm_cidr(
-                    &cidr,
-                    allow_lpm(53u16.to_be(), 0),
-                    m4,
-                    m6,
-                    &existing_v4,
-                    &existing_v6,
-                    &mut v4_keys,
-                    &mut v6_keys,
-                ) {
-                    rollback(pol, m4, m6, &exact_keys, &v4_keys, &v6_keys);
-                    return Err(e);
                 }
                 lifeline_count += 1;
             }
@@ -370,17 +360,20 @@ impl ContainmentController {
             }
         }
 
-        self.handles = InstalledKernelHandles {
-            exact_keys,
-            lpm_v4_keys: v4_keys,
-            lpm_v6_keys: v6_keys,
-        };
+        let prev_handles = std::mem::replace(
+            &mut self.handles,
+            InstalledKernelHandles {
+                exact_keys: exact_keys.clone(),
+                lpm_v4_keys: v4_keys.clone(),
+                lpm_v6_keys: v6_keys.clone(),
+            },
+        );
         let auto_lift_at_unix = if auto_lift_secs > 0 {
             Some(now_unix.saturating_add(auto_lift_secs as i64))
         } else {
             None
         };
-        self.state = Some(ContainmentState {
+        let prev_state = self.state.replace(ContainmentState {
             contained: true,
             command_id: command_id.to_string(),
             reason: reason.to_string(),
@@ -391,8 +384,54 @@ impl ContainmentController {
             prev_egress_pkt_arm: prev_gates.1,
             prev_xdp_mode: prev_gates.2,
         });
-        self.persist_state()?;
+        if let Err(e) = self.persist_state() {
+            if let (Some(pol), Some(m4), Some(m6)) = (egress_pol, lpm_v4, lpm_v6) {
+                self.restore_handles(pol, m4, m6);
+            }
+            self.handles = prev_handles;
+            self.state = prev_state;
+            let _ = self.persist_state();
+            return Err(e);
+        }
         Ok(lifeline_count)
+    }
+
+    fn restore_handles(
+        &mut self,
+        pol: &mut dyn EgressPolicyMap,
+        m4: &mut dyn EgressLpmV4Map,
+        m6: &mut dyn EgressLpmV6Map,
+    ) {
+        for (k, prev) in self.handles.exact_keys.drain(..).rev() {
+            match prev {
+                Some(r) => {
+                    let _ = pol.insert(&k, &r);
+                }
+                None => {
+                    let _ = pol.remove(&k);
+                }
+            }
+        }
+        for (k, prev) in self.handles.lpm_v4_keys.drain(..).rev() {
+            match prev {
+                Some(r) => {
+                    let _ = m4.insert(&k, &r);
+                }
+                None => {
+                    let _ = m4.remove(&k);
+                }
+            }
+        }
+        for (k, prev) in self.handles.lpm_v6_keys.drain(..).rev() {
+            match prev {
+                Some(r) => {
+                    let _ = m6.insert(&k, &r);
+                }
+                None => {
+                    let _ = m6.remove(&k);
+                }
+            }
+        }
     }
 
     pub fn lift_on_maps(
@@ -402,36 +441,7 @@ impl ContainmentController {
         lpm_v6: Option<&mut dyn EgressLpmV6Map>,
     ) -> Option<ContainmentState> {
         if let (Some(pol), Some(m4), Some(m6)) = (egress_pol, lpm_v4, lpm_v6) {
-            for (k, prev) in self.handles.exact_keys.drain(..).rev() {
-                match prev {
-                    Some(r) => {
-                        let _ = pol.insert(&k, &r);
-                    }
-                    None => {
-                        let _ = pol.remove(&k);
-                    }
-                }
-            }
-            for (k, prev) in self.handles.lpm_v4_keys.drain(..).rev() {
-                match prev {
-                    Some(r) => {
-                        let _ = m4.insert(&k, &r);
-                    }
-                    None => {
-                        let _ = m4.remove(&k);
-                    }
-                }
-            }
-            for (k, prev) in self.handles.lpm_v6_keys.drain(..).rev() {
-                match prev {
-                    Some(r) => {
-                        let _ = m6.insert(&k, &r);
-                    }
-                    None => {
-                        let _ = m6.remove(&k);
-                    }
-                }
-            }
+            self.restore_handles(pol, m4, m6);
             // Defensive cleanup of catch-all /0 keys even after agent restart where
             // in-memory handle list was empty.
             let k4_zero = LpmV4KeySpec {
@@ -508,13 +518,8 @@ impl ContainmentController {
             None => (prev_egress_arm, prev_egress_pkt_arm, prev_xdp_mode),
         };
 
-        if has_xdp {
-            let (xv4, xv6) = build_xdp_allow_sets(lifeline)?;
-            loaded.xdp_set_containment_allow(xv4, xv6)?;
-            loaded.xdp_engage_containment(exp_mono)?;
-            loaded.set_xdp_mode(XdpMode::Armed)?;
-        }
-
+        // RASA-004: Install egress containment maps & rollback on any XDP/gate error
+        // so partial failures never strand XDP/egress half-armed without state.
         let lifeline_entries = if has_egress {
             let (pol, m4, m6) = loaded.egress_policy_and_lpm_ungated();
             let count = self.engage_on_maps(
@@ -529,8 +534,15 @@ impl ContainmentController {
                 auto_lift_secs,
                 preserved_gates,
             )?;
-            loaded.set_egress_arm(true)?;
-            loaded.set_egress_pkt_arm(true)?;
+            if let Err(e) = loaded
+                .set_egress_arm(true)
+                .and_then(|()| loaded.set_egress_pkt_arm(true))
+                .and_then(|()| loaded.set_containment_arm(true))
+            {
+                let _ = loaded.set_containment_arm(false);
+                self.lift_loaded(loaded, false);
+                return Err(e);
+            }
             count
         } else {
             self.engage_on_maps(
@@ -547,6 +559,19 @@ impl ContainmentController {
             )?
         };
 
+        if has_xdp {
+            let xdp_res = build_xdp_allow_sets(lifeline).and_then(|(xv4, xv6)| {
+                loaded.xdp_set_containment_allow(xv4, xv6)?;
+                loaded.xdp_engage_containment(exp_mono)?;
+                loaded.set_xdp_mode(XdpMode::Armed)?;
+                Ok(())
+            });
+            if let Err(e) = xdp_res {
+                self.lift_loaded(loaded, false);
+                return Err(e);
+            }
+        }
+
         Ok(ContainmentApplySummary {
             egress_armed: has_egress,
             xdp_armed: has_xdp,
@@ -557,6 +582,7 @@ impl ContainmentController {
 
     pub fn lift_loaded(&mut self, loaded: &mut Loaded, force_disarm: bool) -> bool {
         let had = self.is_contained();
+        let _ = loaded.set_containment_arm(false);
         let prev = if loaded.egress_hooks_attached() {
             let (pol, m4, m6) = loaded.egress_policy_and_lpm_ungated();
             self.lift_on_maps(Some(pol), Some(m4), Some(m6))
@@ -625,13 +651,6 @@ fn build_exact_key(ip: IpAddr, protocol: u32, port: u16) -> EgressKey {
         addr,
         port: port.to_be(),
         _pad: 0,
-    }
-}
-
-fn single_ip_cidr(ip: IpAddr) -> String {
-    match canonicalize_ip(ip) {
-        IpAddr::V4(v4) => format!("{v4}/32"),
-        IpAddr::V6(v6) => format!("{v6}/128"),
     }
 }
 
@@ -888,5 +907,99 @@ mod tests {
             extra_cidrs: vec!["0.0.0.0/0".into()],
         };
         assert!(build_xdp_allow_sets(&bad).is_err());
+    }
+
+    #[test]
+    fn rasa_004_098_reengage_cleans_prior_handles_and_does_not_clobber_lpm_on_dns_ip() {
+        let dir =
+            std::env::temp_dir().join(format!("warden-rasa-004-098-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut pol = MockEgressPol::default();
+        let mut m4 = MockLpmV4::default();
+        let mut m6 = MockLpmV6::default();
+
+        // Pre-existing non-53 quarantine/deny on resolver IP 1.1.1.1:4444 in LPM.
+        let dns_lpm_k = LpmV4KeySpec {
+            prefix_len: 96,
+            data: LpmV4Data {
+                cgroup_be: [0u8; 8],
+                addr: [1, 1, 1, 1],
+            },
+        };
+        let existing_dns_deny = LpmRule {
+            deny: 1,
+            generation: 5,
+            expires_ns: 0,
+            port: 4444u16.to_be(),
+            proto: 6,
+            pkt_enforce: 1,
+            _pad: 0,
+        };
+        m4.insert(&dns_lpm_k, &existing_dns_deny).unwrap();
+
+        let lifeline1 = ContainmentLifeline {
+            cloud_endpoints: vec![("203.0.113.50".parse().unwrap(), 8443)],
+            dns_servers: vec!["1.1.1.1".parse().unwrap()],
+            extra_cidrs: vec!["10.10.0.0/24".into()],
+        };
+        let mut ctrl = ContainmentController::with_state_dir(Some(&dir));
+        ctrl.engage_on_maps(
+            Some(&mut pol),
+            Some(&mut m4),
+            Some(&mut m6),
+            &lifeline1,
+            "cmd-1",
+            "reason-1",
+            1_700_000_000,
+            1_000_000_000,
+            300,
+            (Some(false), Some(false), Some(0)),
+        )
+        .unwrap();
+        // RASA-098: exact allow exists for 1.1.1.1:53 while LPM DENY for 1.1.1.1:4444 stayed intact.
+        assert_eq!(m4.map.get(&dns_lpm_k), Some(&existing_dns_deny));
+
+        // RASA-004: re-engaging with a different extra_cidr must cleanly remove 10.10.0.0/24
+        // and still preserve `existing_dns_deny` after final lift.
+        let lifeline2 = ContainmentLifeline {
+            cloud_endpoints: vec![("203.0.113.51".parse().unwrap(), 8443)],
+            dns_servers: vec!["1.1.1.1".parse().unwrap()],
+            extra_cidrs: vec!["10.20.0.0/24".into()],
+        };
+        ctrl.engage_on_maps(
+            Some(&mut pol),
+            Some(&mut m4),
+            Some(&mut m6),
+            &lifeline2,
+            "cmd-2",
+            "reason-2",
+            1_700_000_010,
+            2_000_000_000,
+            300,
+            (Some(false), Some(false), Some(0)),
+        )
+        .unwrap();
+
+        let old_extra_k = LpmV4KeySpec {
+            prefix_len: 88,
+            data: LpmV4Data {
+                cgroup_be: [0u8; 8],
+                addr: [10, 10, 0, 0],
+            },
+        };
+        assert!(!m4.map.contains_key(&old_extra_k));
+        let old_cloud_exact = build_exact_key(
+            "203.0.113.50".parse().unwrap(),
+            libc::IPPROTO_TCP as u32,
+            8443,
+        );
+        assert!(!pol.map.contains_key(&old_cloud_exact));
+
+        ctrl.lift_on_maps(Some(&mut pol), Some(&mut m4), Some(&mut m6))
+            .unwrap();
+        assert!(pol.map.is_empty());
+        assert_eq!(m4.map.len(), 1);
+        assert_eq!(m4.map.get(&dns_lpm_k), Some(&existing_dns_deny));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

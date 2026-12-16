@@ -306,12 +306,12 @@ pub fn collect_from_roots(
 
 fn read_os_identity(sys_root: &Path, proc_root: &Path) -> OsIdentity {
     let mut os = OsIdentity::default();
-    let os_rel = if sys_root.join("etc/os-release").exists() {
-        sys_root.join("etc/os-release")
-    } else {
-        sys_root.join("usr/lib/os-release")
-    };
-    if let Some(bytes) = read_path_bounded(&os_rel, 64 * 1024) {
+    // RASA-101: Never probe `.exists()` on `etc/os-release` — `.exists()` follows
+    // symlinks (Debian/Ubuntu/Fedora ship `/etc/os-release -> ../usr/lib/os-release`),
+    // causing `read_path_bounded` (`O_NOFOLLOW`) to fail with ELOOP and skip the fallback.
+    let os_bytes = read_path_bounded(&sys_root.join("etc/os-release"), 64 * 1024)
+        .or_else(|| read_path_bounded(&sys_root.join("usr/lib/os-release"), 64 * 1024));
+    if let Some(bytes) = os_bytes {
         if let Ok(text) = std::str::from_utf8(&bytes) {
             for line in text.lines() {
                 let line = line.trim();
@@ -825,6 +825,30 @@ A:x86_64
         assert!(ssl.runtime_loaded && ssl.network_exposed);
         assert_eq!(ssl.exposed_ports, vec![443]);
         assert!(!nano.runtime_loaded && !nano.network_exposed);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rasa_101_symlink_etc_os_release_falls_back_to_usr_lib_os_release() {
+        let root = std::env::temp_dir().join(format!("warden-inv-osrel-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("etc")).unwrap();
+        std::fs::create_dir_all(root.join("usr/lib")).unwrap();
+        let proc_dir = root.join("proc");
+        std::fs::create_dir_all(&proc_dir).unwrap();
+
+        std::fs::write(
+            root.join("usr/lib/os-release"),
+            "ID=debian\nVERSION_ID=\"13\"\nVERSION_CODENAME=trixie\nPRETTY_NAME=\"Debian 13\"\n",
+        )
+        .unwrap();
+        std::os::unix::fs::symlink("../usr/lib/os-release", root.join("etc/os-release")).unwrap();
+
+        let os = read_os_identity(&root, &proc_dir);
+        assert_eq!(os.id, "debian");
+        assert_eq!(os.version_id, "13");
+        assert_eq!(os.codename, "trixie");
 
         let _ = std::fs::remove_dir_all(&root);
     }

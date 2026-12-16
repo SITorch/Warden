@@ -614,33 +614,34 @@ impl Spool {
     /// Shared by `compact` (drop the delivered prefix) and `drop_front_indices`
     /// (drop findings WardenCloud named in a 400 — they are dead-lettered instead).
     fn rewrite(&mut self) -> std::io::Result<()> {
-        // The previous rewrite used `<spool>.tmp` with truncate + chmod by
-        // path: predictable, symlink-following, and racy against a local
-        // attacker. The shared writer creates an exclusive temporary in the
-        // same directory and publishes it with renameat() after fsync.
+        self.rewrite_excluding(&[])
+    }
+
+    /// RASA-047: Stream records directly into `secure_fs::atomic_write_slices` without
+    /// duplicating the entire queue into a monolithic temporary `Vec<u8>` buffer or
+    /// cloning `self.queued` on `drop_front_indices` failure recovery.
+    fn rewrite_excluding(&mut self, drop_indices: &[usize]) -> std::io::Result<()> {
         let mut bytes = 0u64;
-        let mut body = Vec::new();
-        for rec in &self.queued {
-            body.extend_from_slice(&rec.body);
-            body.push(b'\n');
-            bytes += rec.body.len() as u64 + 1;
+        for (i, rec) in self.queued.iter().enumerate() {
+            if !drop_indices.contains(&i) {
+                bytes += rec.body.len() as u64 + 1;
+            }
         }
-        // A `PublishedUnconfirmed` outcome is a successful rename whose
-        // directory sync did not confirm. It is deliberately NOT retried here:
-        // rewriting the spool again would duplicate or drop records. The shared
-        // writer logs the exact durability caveat.
-        let outcome = crate::secure_fs::atomic_write(
+        let slices = self
+            .queued
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !drop_indices.contains(i))
+            .flat_map(|(_, rec)| [rec.body.as_slice(), b"\n".as_slice()]);
+        let outcome = crate::secure_fs::atomic_write_slices(
             &self.path,
-            &body,
+            slices,
             0o600,
             crate::secure_fs::TrustPolicy::spool(),
         )
         .map_err(|e| std::io::Error::other(format!("secure spool rewrite failed: {e:#}")))?;
         debug_assert!(outcome.is_published());
 
-        // Re-open through the same descriptor-aware path: the old handle points
-        // at the now-unlinked inode, and writes through it would grow a file
-        // nothing can ever read.
         let dir = crate::secure_fs::ensure_secure_parent_dir(
             &self.path,
             crate::secure_fs::TrustPolicy::spool(),
@@ -679,26 +680,22 @@ impl Spool {
         if indices.is_empty() {
             return Ok(0);
         }
-        // Keep the original queue until the rewrite succeeds: a failed rewrite
-        // must not drop rows from memory while leaving them on disk, because
-        // the caller would then skip survivors that are still queued.
-        let original = self.queued.clone();
-        let mut kept = VecDeque::with_capacity(self.queued.len());
-        let mut removed = 0;
-        for (i, rec) in std::mem::take(&mut self.queued).into_iter().enumerate() {
-            if indices.contains(&i) {
-                removed += 1;
-            } else {
-                kept.push_back(rec);
-            }
+        let removed = self
+            .queued
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| indices.contains(i))
+            .count();
+        if removed == 0 {
+            return Ok(0);
         }
-        self.queued = kept;
-        if removed > 0 {
-            if let Err(e) = self.rewrite() {
-                self.queued = original;
-                return Err(e);
-            }
-        }
+        self.rewrite_excluding(indices)?;
+        let mut idx = 0usize;
+        self.queued.retain(|_| {
+            let keep = !indices.contains(&idx);
+            idx += 1;
+            keep
+        });
         Ok(removed)
     }
 

@@ -1027,7 +1027,9 @@ fn consume_sse_http_stream<R: Read>(
     let mut raw_rem = buf[hdr_end + sep_len..].to_vec();
     let mut sse_buf = Vec::with_capacity(2048);
     let mut cur_event = String::new();
-    let mut cur_data = String::new();
+    // RASA-008: Track only whether `data:` lines were seen for the current SSE
+    // frame instead of accumulating unbounded `cur_data` bytes in RAM.
+    let mut has_data = false;
     let mut chunk_rem: usize = 0;
     let mut need_chunk_eol = false;
     let mut eof_chunk = false;
@@ -1096,7 +1098,7 @@ fn consume_sse_http_stream<R: Read>(
             }
             let line = String::from_utf8_lossy(&line_bytes);
             if line.is_empty() {
-                if !cur_event.is_empty() || !cur_data.is_empty() {
+                if !cur_event.is_empty() || has_data {
                     if cur_event == "sync_wake" || cur_event == "revoked" {
                         wake.store(true, Ordering::Release);
                         if cur_event == "revoked" {
@@ -1104,15 +1106,14 @@ fn consume_sse_http_stream<R: Read>(
                         }
                     }
                     cur_event.clear();
-                    cur_data.clear();
+                    has_data = false;
                 }
             } else if let Some(ev) = line.strip_prefix("event:") {
-                cur_event = ev.trim().to_string();
-            } else if let Some(dt) = line.strip_prefix("data:") {
-                if !cur_data.is_empty() {
-                    cur_data.push('\n');
+                if cur_event.len() <= 256 {
+                    cur_event = ev.trim().chars().take(128).collect();
                 }
-                cur_data.push_str(dt.trim());
+            } else if line.starts_with("data:") {
+                has_data = true;
             }
         }
 
@@ -1425,10 +1426,26 @@ impl AckJournal {
 
     fn commit_candidate(
         &mut self,
-        candidate: AckJournalDisk,
+        mut candidate: AckJournalDisk,
     ) -> Result<(), crate::blind_spots::SpoolError> {
-        let bytes = serde_json::to_vec(&candidate)
+        // RASA-092: Keep serialized journal strictly below DEFAULT_STATE_FILE_MAX_BYTES
+        // so restart recovery (`open_strict`) can never refuse our own committed file.
+        const ACK_JOURNAL_MAX_BYTES: usize =
+            crate::blind_spots::DEFAULT_STATE_FILE_MAX_BYTES - 64 * 1024;
+        let mut bytes = serde_json::to_vec(&candidate)
             .map_err(|e| crate::blind_spots::SpoolError::Serialization(e.to_string()))?;
+        while bytes.len() > ACK_JOURNAL_MAX_BYTES && !candidate.dead_letter.is_empty() {
+            let _ = candidate.dead_letter.pop_front();
+            bytes = serde_json::to_vec(&candidate)
+                .map_err(|e| crate::blind_spots::SpoolError::Serialization(e.to_string()))?;
+        }
+        if bytes.len() > ACK_JOURNAL_MAX_BYTES {
+            return Err(crate::blind_spots::SpoolError::Serialization(format!(
+                "ack journal size {} exceeds {} byte safety ceiling",
+                bytes.len(),
+                ACK_JOURNAL_MAX_BYTES
+            )));
+        }
         if self
             .path
             .parent()

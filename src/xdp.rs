@@ -924,17 +924,25 @@ impl XdpShunState {
                 if !self.v4.contains_key(&k) && self.v4.len() >= WARDEN_XDP_SHUN_MAX {
                     bail!("xdp_shun_v4 map full ({WARDEN_XDP_SHUN_MAX})");
                 }
-                // WRD-16: Preserve maximum TTL across identical or covering timed shuns.
+                // WRD-16 + RASA-099: Preserve maximum TTL across identical or covering
+                // timed shuns, NEVER inheriting `expires_ns = 0` from an armed
+                // `SHUN_REASON_CONTAINMENT` catch-all (otherwise containment promotes
+                // every timed quarantine IP added during lockdown into a permanent drop).
                 let mut merged = val;
                 if let Some(prev) = self.v4.get(&k) {
-                    merged.expires_ns = if prev.expires_ns == 0 || merged.expires_ns == 0 {
-                        0
-                    } else {
-                        prev.expires_ns.max(merged.expires_ns)
-                    };
+                    if prev.reason != SHUN_REASON_CONTAINMENT {
+                        merged.expires_ns = if prev.expires_ns == 0 || merged.expires_ns == 0 {
+                            0
+                        } else {
+                            prev.expires_ns.max(merged.expires_ns)
+                        };
+                    }
                 }
                 for (&(pnet, ppref), pval) in &self.v4 {
-                    if ppref < 32 && ipv4_prefix_covers(pnet, ppref, v4.octets(), 32) {
+                    if pval.reason != SHUN_REASON_CONTAINMENT
+                        && ppref < 32
+                        && ipv4_prefix_covers(pnet, ppref, v4.octets(), 32)
+                    {
                         merged.expires_ns = if pval.expires_ns == 0 || merged.expires_ns == 0 {
                             0
                         } else {
@@ -955,17 +963,23 @@ impl XdpShunState {
                 if !self.v6.contains_key(&k) && self.v6.len() >= WARDEN_XDP_SHUN_MAX {
                     bail!("xdp_shun_v6 map full ({WARDEN_XDP_SHUN_MAX})");
                 }
-                // WRD-16: Preserve maximum TTL across identical or covering timed shuns.
+                // WRD-16 + RASA-099: Preserve maximum TTL across identical or covering
+                // timed shuns, NEVER inheriting `expires_ns = 0` from containment.
                 let mut merged = val;
                 if let Some(prev) = self.v6.get(&k) {
-                    merged.expires_ns = if prev.expires_ns == 0 || merged.expires_ns == 0 {
-                        0
-                    } else {
-                        prev.expires_ns.max(merged.expires_ns)
-                    };
+                    if prev.reason != SHUN_REASON_CONTAINMENT {
+                        merged.expires_ns = if prev.expires_ns == 0 || merged.expires_ns == 0 {
+                            0
+                        } else {
+                            prev.expires_ns.max(merged.expires_ns)
+                        };
+                    }
                 }
                 for (&(pnet, ppref), pval) in &self.v6 {
-                    if ppref < 128 && ipv6_prefix_covers(pnet, ppref, v6.octets(), 128) {
+                    if pval.reason != SHUN_REASON_CONTAINMENT
+                        && ppref < 128
+                        && ipv6_prefix_covers(pnet, ppref, v6.octets(), 128)
+                    {
                         merged.expires_ns = if pval.expires_ns == 0 || merged.expires_ns == 0 {
                             0
                         } else {
@@ -1014,14 +1028,19 @@ impl XdpShunState {
                 // WRD-16: Preserve maximum TTL across identical or covering timed CIDRs.
                 let mut merged = val;
                 if let Some(prev) = self.v4.get(&k) {
-                    merged.expires_ns = if prev.expires_ns == 0 || merged.expires_ns == 0 {
-                        0
-                    } else {
-                        prev.expires_ns.max(merged.expires_ns)
-                    };
+                    if prev.reason != SHUN_REASON_CONTAINMENT {
+                        merged.expires_ns = if prev.expires_ns == 0 || merged.expires_ns == 0 {
+                            0
+                        } else {
+                            prev.expires_ns.max(merged.expires_ns)
+                        };
+                    }
                 }
                 for (&(pnet, ppref), pval) in &self.v4 {
-                    if ppref < pref && ipv4_prefix_covers(pnet, ppref, net, pref) {
+                    if pval.reason != SHUN_REASON_CONTAINMENT
+                        && ppref < pref
+                        && ipv4_prefix_covers(pnet, ppref, net, pref)
+                    {
                         merged.expires_ns = if pval.expires_ns == 0 || merged.expires_ns == 0 {
                             0
                         } else {
@@ -1063,17 +1082,23 @@ impl XdpShunState {
                 if !self.v6.contains_key(&k) && self.v6.len() >= WARDEN_XDP_SHUN_MAX {
                     bail!("xdp_shun_v6 map full ({WARDEN_XDP_SHUN_MAX})");
                 }
-                // WRD-16: Preserve maximum TTL across identical or covering timed IPv6 CIDRs.
+                // WRD-16 + RASA-099: Preserve maximum TTL across identical or covering
+                // timed IPv6 CIDRs without inheriting `expires_ns = 0` from containment.
                 let mut merged = val;
                 if let Some(prev) = self.v6.get(&k) {
-                    merged.expires_ns = if prev.expires_ns == 0 || merged.expires_ns == 0 {
-                        0
-                    } else {
-                        prev.expires_ns.max(merged.expires_ns)
-                    };
+                    if prev.reason != SHUN_REASON_CONTAINMENT {
+                        merged.expires_ns = if prev.expires_ns == 0 || merged.expires_ns == 0 {
+                            0
+                        } else {
+                            prev.expires_ns.max(merged.expires_ns)
+                        };
+                    }
                 }
                 for (&(pnet, ppref), pval) in &self.v6 {
-                    if ppref < pref && ipv6_prefix_covers(pnet, ppref, net, pref) {
+                    if pval.reason != SHUN_REASON_CONTAINMENT
+                        && ppref < pref
+                        && ipv6_prefix_covers(pnet, ppref, net, pref)
+                    {
                         merged.expires_ns = if pval.expires_ns == 0 || merged.expires_ns == 0 {
                             0
                         } else {
@@ -1179,11 +1204,34 @@ impl XdpShunState {
         v4_map: &mut LpmTrie<MapData, [u8; 4], XdpShunVal>,
         v6_map: &mut LpmTrie<MapData, [u8; 16], XdpShunVal>,
     ) -> usize {
+        self.clear_matching(v4_map, v6_map, |v| v.reason != SHUN_REASON_CONFIG)
+    }
+
+    /// RASA-104: Clear only dynamic quarantine shuns (`SHUN_REASON_QUARANTINE`),
+    /// leaving `SHUN_REASON_CONFIG`, `SHUN_REASON_CONTAINMENT`, and `SHUN_REASON_AUTO`
+    /// intact when response posture moves from `Armed` to `Shadow`.
+    pub fn clear_quarantine_only(
+        &mut self,
+        v4_map: &mut LpmTrie<MapData, [u8; 4], XdpShunVal>,
+        v6_map: &mut LpmTrie<MapData, [u8; 16], XdpShunVal>,
+    ) -> usize {
+        self.clear_matching(v4_map, v6_map, |v| v.reason == SHUN_REASON_QUARANTINE)
+    }
+
+    fn clear_matching<F>(
+        &mut self,
+        v4_map: &mut LpmTrie<MapData, [u8; 4], XdpShunVal>,
+        v6_map: &mut LpmTrie<MapData, [u8; 16], XdpShunVal>,
+        pred: F,
+    ) -> usize
+    where
+        F: Fn(&XdpShunVal) -> bool,
+    {
         let mut cleared = 0usize;
         let dyn4: Vec<_> = self
             .v4
             .iter()
-            .filter(|(_, v)| v.reason != SHUN_REASON_CONFIG)
+            .filter(|(_, v)| pred(v))
             .map(|(k, _)| *k)
             .collect();
         for k in dyn4 {
@@ -1194,7 +1242,7 @@ impl XdpShunState {
         let dyn6: Vec<_> = self
             .v6
             .iter()
-            .filter(|(_, v)| v.reason != SHUN_REASON_CONFIG)
+            .filter(|(_, v)| pred(v))
             .map(|(k, _)| *k)
             .collect();
         for k in dyn6 {
