@@ -4,7 +4,7 @@ This document is the authoritative wire-level contract extracted directly from
 `src/bridge.rs`, `src/heartbeat.rs`, `src/deliver.rs`, `src/tls.rs`,
 `src/audit_chain.rs`, `src/cloud_sync.rs`, `src/containment.rs`,
 `src/remote_control.rs`, `src/inventory.rs`, `src/cis_audit.rs`, and
-`src/config.rs` (`warden v0.1.0-rc.6`).
+`src/config.rs` (`warden v0.1.0-rc.7`).
 
 ---
 
@@ -27,7 +27,7 @@ This document is the authoritative wire-level contract extracted directly from
 ```http
 POST /api/v1/ingest/findings HTTP/1.1
 Host: ingest.wardencloud.io
-User-Agent: warden/0.1.0-rc.6
+User-Agent: warden/0.1.0-rc.7
 X-Warden-Schema: warden.host-finding.v1
 X-API-Key: <tenant-node-api-key>
 X-Warden-Timestamp: 1796227200
@@ -117,7 +117,7 @@ Connection: keep-alive
 ```http
 GET /api/v1/ingest/heartbeat?host=prod-web-01&seq=1042&ts=1796227200&mac=<64-hex-hmac-sha256> HTTP/1.1
 Host: ingest.wardencloud.io
-User-Agent: warden/0.1.0-rc.6
+User-Agent: warden/0.1.0-rc.7
 X-API-Key: <tenant-node-api-key>
 Connection: close
 ```
@@ -181,7 +181,7 @@ GET /api/v1/agent/stream HTTP/1.1
 Host: ingest.wardencloud.io
 X-API-Key: <tenant-node-api-key>
 Accept: text/event-stream
-User-Agent: warden/0.1.0-rc.6
+User-Agent: warden/0.1.0-rc.7
 Connection: keep-alive
 ```
 
@@ -277,7 +277,7 @@ Host: ingest.wardencloud.io
 X-API-Key: <tenant-node-api-key>
 X-Idempotency-Key: <derived from the canonical payload>
 Content-Type: application/json
-User-Agent: warden/0.1.0-rc.6
+User-Agent: warden/0.1.0-rc.7
 ```
 
 ```json

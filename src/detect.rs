@@ -704,6 +704,80 @@ pub(crate) fn exe_identity(exe: &str) -> &str {
     exe.strip_suffix(" (deleted)").unwrap_or(exe)
 }
 
+/// Exact executable paths of trusted system/runtime processes that legitimately
+/// issue kernel BPF lifecycle commands (attach/detach/link update). This is an
+/// identity allowlist read from `/proc/<pid>/exe`; the spoofable `comm` is never
+/// consulted. A deleted executable or an unreadable exe is deliberately excluded.
+const TRUSTED_BPF_LIFECYCLE_EXES: &[&str] = &[
+    "/usr/lib/systemd/systemd",
+    "/lib/systemd/systemd",
+    "/usr/bin/systemd",
+    "/usr/sbin/systemd",
+    "/usr/lib/systemd/systemd-executor",
+    "/lib/systemd/systemd-executor",
+    "/usr/bin/systemd-executor",
+    "/usr/sbin/systemd-executor",
+    "/usr/bin/runc",
+    "/usr/sbin/runc",
+    "/usr/local/bin/runc",
+    "/usr/bin/crun",
+    "/usr/sbin/crun",
+    "/usr/local/bin/crun",
+    "/usr/bin/containerd",
+    "/usr/sbin/containerd",
+    "/usr/local/bin/containerd",
+    "/usr/bin/dockerd",
+    "/usr/sbin/dockerd",
+    "/usr/local/bin/dockerd",
+    "/usr/bin/podman",
+    "/usr/sbin/podman",
+    "/usr/local/bin/podman",
+    "/usr/bin/bpftool",
+    "/usr/sbin/bpftool",
+    "/usr/local/bin/bpftool",
+    "/usr/local/sbin/bpftool",
+];
+
+/// Exact executable paths of host init/mount helpers whose kernel-filesystem
+/// mounts (cgroup2 at boot, tracefs option remounts) are routine host management.
+/// Only honoured outside the monitored app cgroup; in-cgroup cgroup/debugfs
+/// mounts always fire.
+const TRUSTED_KERNELFS_MOUNT_EXES: &[&str] = &[
+    "/usr/lib/systemd/systemd",
+    "/lib/systemd/systemd",
+    "/usr/bin/systemd",
+    "/usr/sbin/systemd",
+    "/usr/lib/systemd/systemd-executor",
+    "/lib/systemd/systemd-executor",
+    "/usr/bin/systemd-executor",
+    "/usr/sbin/systemd-executor",
+    "/usr/lib/systemd/systemd-remount-fs",
+    "/lib/systemd/systemd-remount-fs",
+    "/usr/bin/mount",
+    "/bin/mount",
+    "/usr/sbin/mount",
+    "/sbin/mount",
+    "/usr/bin/umount",
+    "/bin/umount",
+    "/usr/sbin/umount",
+    "/sbin/umount",
+    "/usr/bin/runc",
+    "/usr/sbin/runc",
+    "/usr/local/bin/runc",
+    "/usr/bin/crun",
+    "/usr/sbin/crun",
+    "/usr/local/bin/crun",
+    "/usr/bin/containerd",
+    "/usr/sbin/containerd",
+    "/usr/local/bin/containerd",
+    "/usr/bin/dockerd",
+    "/usr/sbin/dockerd",
+    "/usr/local/bin/dockerd",
+    "/usr/bin/podman",
+    "/usr/sbin/podman",
+    "/usr/local/bin/podman",
+];
+
 /// Is the file the kernel named one of the files these paths name?
 ///
 /// The kernel's half of the comparison is `(s_dev, i_ino)` stamped inside the hook;
@@ -4146,7 +4220,13 @@ impl Detector {
                 cmdline_dns_threat = alert;
             }
         }
-        let ancestor_comms: Vec<String> = active_ancestors.iter().map(|h| h.comm.clone()).collect();
+        // Binary provenance lineage correlation consumes only verified names:
+        // natural hop exe basenames or explicit synthetic placeholders, never
+        // the spoofable `comm` of a natural hop.
+        let ancestor_comms: Vec<String> = active_ancestors
+            .iter()
+            .filter_map(|h| h.verified_name().map(str::to_string))
+            .collect();
         let (prov_rec, prov_alert) =
             self.provenance
                 .borrow_mut()
@@ -6802,7 +6882,25 @@ impl Detector {
             let exe = proc.exe.as_deref().map(exe_identity);
             let exe_authorised =
                 exe.is_some_and(|path| rules.allow_loader_exes.iter().any(|a| a == path));
-            if exe_authorised {
+            // Trusted system/runtime identities and Warden itself are verified
+            // from a non-deleted `/proc/<pid>/exe` path. A comm alone never
+            // authorizes a lifecycle command; an unreadable or deleted exe still
+            // surfaces as tampering.
+            let trusted_exe = proc
+                .exe
+                .as_deref()
+                .filter(|raw| !raw.ends_with(" (deleted)"))
+                .is_some_and(|raw| {
+                    let path = exe_identity(raw);
+                    TRUSTED_BPF_LIFECYCLE_EXES.contains(&path)
+                        || (proc.pid == self.self_pid
+                            && std::env::current_exe()
+                                .ok()
+                                .and_then(|p| p.to_str().map(str::to_string))
+                                .as_deref()
+                                == Some(path))
+                });
+            if exe_authorised || trusted_exe {
                 return None;
             }
             let cmd_name = match e.aux {
@@ -7010,6 +7108,7 @@ impl Detector {
         // host path into a new location. A non-bind mount's source is a device,
         // which is ordinary, so under the default `bind_only` we ignore it.
         const MS_BIND: u32 = 4096;
+        const MS_REMOUNT: u32 = 32;
         let is_bind = e.aux & MS_BIND != 0;
         let is_move_mount = e.aux & crate::events::WARDEN_MOUNT_MOVE_MOUNT != 0;
         // RASA-069: Evaluate procfs PID-hiding mountpoint on kernel-captured target
@@ -7064,11 +7163,32 @@ impl Detector {
                 .as_ref()
                 .map(|m| m.target.as_str())
                 .unwrap_or("");
-            if !self.actor_in_app_cgroup(&proc)
-                && rules
-                    .allow_sources
-                    .iter()
-                    .any(|s| s.eq_ignore_ascii_case(&e.filename) || s.eq_ignore_ascii_case(fs))
+            let in_app_cgroup = self.actor_in_app_cgroup(&proc);
+            let source_explicitly_allowed = rules
+                .allow_sources
+                .iter()
+                .any(|s| s.eq_ignore_ascii_case(&e.filename) || s.eq_ignore_ascii_case(fs));
+            // Routine kernel-filesystem management outside the app cgroup:
+            // (a) an init/mount helper or operator-configured confinement actor
+            //     identified by exact, non-deleted `/proc/<pid>/exe`,
+            // (b) an explicit operator `allow_sources` entry, or
+            // (c) an MS_REMOUNT (e.g. the tracefs group/mode grant unit).
+            // None of these apply to an actor inside the app cgroup, so a
+            // contained cgroup2/debugfs mount still fires.
+            let trusted_actor_exe = proc
+                .exe
+                .as_deref()
+                .filter(|raw| !raw.ends_with(" (deleted)"))
+                .map(exe_identity)
+                .is_some_and(|path| {
+                    TRUSTED_KERNELFS_MOUNT_EXES.contains(&path)
+                        || rules
+                            .allow_actor_exes
+                            .iter()
+                            .any(|a| a.eq_ignore_ascii_case(path))
+                });
+            let routine_remount = e.aux & MS_REMOUNT != 0;
+            if !in_app_cgroup && (source_explicitly_allowed || trusted_actor_exe || routine_remount)
             {
                 return None;
             }
@@ -13247,6 +13367,115 @@ mod tests {
                 .map(|f| (&f.summary, f.detail.get("reason")))
                 .collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn rc7_bpf_lifecycle_trusts_only_verified_non_deleted_executables() {
+        let det = |exe: Option<&str>| {
+            Detector::for_explain(
+                Config::safe_default(),
+                FabricatedEvidence {
+                    exe: exe.map(str::to_string),
+                    cmdline: None,
+                    cgroup: None,
+                },
+            )
+        };
+        for cmd in [8u32, 9, 28, 29, 34] {
+            let mut ev = bpf_event_from("systemd", 0, 1234);
+            ev.aux = cmd;
+            // Verified system executable is authorized without an operator list.
+            assert!(
+                det(Some("/usr/lib/systemd/systemd")).judge(&ev).is_none(),
+                "trusted systemd exe must authorize BPF lifecycle cmd {cmd}"
+            );
+            // A spoofed comm on an untrusted exe still convicts.
+            let spoof = det(Some("/tmp/fake-systemd"))
+                .judge(&ev)
+                .unwrap_or_else(|| panic!("spoofed comm must not authorize cmd {cmd}"));
+            assert_eq!(spoof.severity, Severity::Critical);
+            assert!(
+                spoof.detail["reason"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .starts_with("bpf_link_or_prog_"),
+                "unexpected BPF lifecycle reason for cmd {cmd}: {:?}",
+                spoof.detail["reason"]
+            );
+            // Unreadable and deleted executables are never trusted by name.
+            assert!(
+                det(None).judge(&ev).is_some(),
+                "unreadable exe must still fire for cmd {cmd}"
+            );
+            assert!(
+                det(Some("/usr/lib/systemd/systemd (deleted)"))
+                    .judge(&ev)
+                    .is_some(),
+                "deleted trusted-name exe must still fire for cmd {cmd}"
+            );
+        }
+    }
+
+    #[test]
+    fn rc7_kernelfs_mount_exemptions_require_trusted_exe_outside_app_cgroup() {
+        let det = |exe: Option<&str>, cgroup: Option<&str>, app_cgroup: bool| {
+            let mut cfg = Config::safe_default();
+            if app_cgroup {
+                cfg.app.cgroup_contains = vec!["/system.slice/app.service".into()];
+            }
+            Detector::for_explain(
+                cfg,
+                FabricatedEvidence {
+                    exe: exe.map(str::to_string),
+                    cmdline: None,
+                    cgroup: cgroup.map(str::to_string),
+                },
+            )
+        };
+        let kernelfs_event = |source: &str, fstype: &'static str, flags: u32, comm: &str| {
+            let mut ev = mount_event(source, flags);
+            ev.comm = comm.into();
+            ev.mount_info = Some(crate::events::MountInfo {
+                target: "/sys/fs/cgroup".into(),
+                target_root: true,
+                fstype,
+            });
+            ev
+        };
+
+        // Trusted host helper outside the app cgroup: routine cgroup2 mount is silent.
+        let ev = kernelfs_event("cgroup2", "cgroup2", 0, "systemd");
+        assert!(det(Some("/usr/lib/systemd/systemd"), None, false)
+            .judge(&ev)
+            .is_none());
+        // Spoofed comm or deleted/unreadable exe outside the cgroup still fires.
+        let spoof = det(Some("/tmp/fake-systemd"), None, false)
+            .judge(&ev)
+            .expect("spoofed kernelfs actor must fire");
+        assert_eq!(spoof.severity, Severity::Critical);
+        assert_eq!(spoof.detail["reason"], "mount_cgroup_escape_surface");
+        assert!(det(None, None, false).judge(&ev).is_some());
+        assert!(det(Some("/usr/lib/systemd/systemd (deleted)"), None, false)
+            .judge(&ev)
+            .is_some());
+
+        // Routine tracefs MS_REMOUNT outside the app cgroup is silent for an unknown helper.
+        let remount = kernelfs_event("tracefs", "tracefs", 32, "mount");
+        assert!(det(Some("/tmp/remount-helper"), None, false)
+            .judge(&remount)
+            .is_none());
+
+        // Inside the app cgroup even trusted exe / remount must fire.
+        let inside = det(
+            Some("/usr/lib/systemd/systemd"),
+            Some("/system.slice/app.service"),
+            true,
+        );
+        let f = inside
+            .judge(&ev)
+            .expect("contained cgroup2 mount must fire even from trusted exe");
+        assert_eq!(f.severity, Severity::Critical);
+        assert!(inside.judge(&remount).is_some());
     }
 
     #[test]

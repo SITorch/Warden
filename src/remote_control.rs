@@ -25,7 +25,7 @@ use crate::events::{cgroup_of, exe_of, starttime_of};
 use crate::hmac::sha256;
 use crate::procscan::Protected;
 use crate::respond::{signal_pid_anchored, Action};
-use crate::secure_fs::{ensure_secure_parent_dir, TrustPolicy};
+use crate::secure_fs::{ensure_secure_parent_dir, rename_no_replace_in_dir, TrustPolicy};
 
 const PROTECTED_QUARANTINE_PREFIXES: &[&str] = &[
     "/bin",
@@ -335,9 +335,9 @@ struct QuarantineMetadata {
 }
 
 /// Open `abs_path` without following symlinks at ANY directory or leaf component,
-/// returning `(parent_dir_fd, leaf_cstr, regular_file)` so callers verify identity and
-/// unlink race-free via `unlinkat`.
-fn open_regular_nofollow_components(abs_path: &Path) -> Result<(File, CString, File)> {
+/// returning `(parent_dir_fd, leaf_name, regular_file)` so callers can atomically
+/// stage the opened inode with a directory-anchored `renameat2`.
+fn open_regular_nofollow_components(abs_path: &Path) -> Result<(File, String, File)> {
     let comps: Vec<&std::ffi::OsStr> = abs_path
         .components()
         .filter_map(|c| match c {
@@ -348,7 +348,7 @@ fn open_regular_nofollow_components(abs_path: &Path) -> Result<(File, CString, F
     if comps.is_empty() {
         bail!("quarantine_file cannot target root directory");
     }
-    let root_c = CString::new("/").unwrap();
+    let root_c = c"/";
     let mut dir_fd = unsafe {
         let fd = libc::open(
             root_c.as_ptr(),
@@ -376,8 +376,12 @@ fn open_regular_nofollow_components(abs_path: &Path) -> Result<(File, CString, F
         dir_fd = unsafe { File::from_raw_fd(next_fd) };
     }
 
-    let leaf_c = CString::new(comps[comps.len() - 1].as_bytes())
-        .map_err(|_| anyhow::anyhow!("NUL in leaf name"))?;
+    let leaf_name = comps[comps.len() - 1]
+        .to_str()
+        .ok_or_else(|| anyhow::anyhow!("leaf name is not valid UTF-8"))?
+        .to_string();
+    let leaf_c =
+        CString::new(leaf_name.as_bytes()).map_err(|_| anyhow::anyhow!("NUL in leaf name"))?;
     let leaf_fd = unsafe {
         libc::openat(
             dir_fd.as_raw_fd(),
@@ -390,7 +394,57 @@ fn open_regular_nofollow_components(abs_path: &Path) -> Result<(File, CString, F
             .with_context(|| format!("opening {} with O_NOFOLLOW", abs_path.display()));
     }
     let file = unsafe { File::from_raw_fd(leaf_fd) };
-    Ok((dir_fd, leaf_c, file))
+    Ok((dir_fd, leaf_name, file))
+}
+
+/// Unique single-component staging name for the atomic quarantine rename.
+/// The name is generated from the process id, monotonic-ish wall time, and
+/// kernel randomness when available; `RENAME_NOREPLACE` still refuses any
+/// collision, so this is uniqueness hygiene rather than trust.
+fn quarantine_stage_name() -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let mut nonce = [0u8; 8];
+    let nonce_ok = File::open("/dev/urandom")
+        .and_then(|mut f| f.read_exact(&mut nonce))
+        .is_ok();
+    let n = if nonce_ok {
+        u64::from_le_bytes(nonce)
+    } else {
+        (nanos as u64) ^ (u64::from(std::process::id()) << 32)
+    };
+    format!(
+        ".warden-quarantine-{}-{nanos:x}-{n:016x}.stage",
+        std::process::id()
+    )
+}
+
+fn remove_quarantine_artifact(path: &Path) {
+    let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+    let _ = fs::remove_file(path);
+}
+
+/// Clean both artifacts and restore the staged original after a post-staging
+/// quarantine failure. Both recovery actions are attempted even if one fails.
+fn abort_quarantine(
+    parent_dir: &File,
+    staged_name: &str,
+    leaf_name: &str,
+    trimmed: &str,
+    payload_dest: &Path,
+    meta_dest: &Path,
+    cause: anyhow::Error,
+) -> anyhow::Error {
+    remove_quarantine_artifact(payload_dest);
+    remove_quarantine_artifact(meta_dest);
+    match rename_no_replace_in_dir(parent_dir, staged_name, leaf_name) {
+        Ok(()) => cause,
+        Err(restore_err) => anyhow::anyhow!(
+            "{cause:#}; quarantine rollback also failed to restore {trimmed} from {staged_name}: {restore_err:#}"
+        ),
+    }
 }
 
 /// Quarantine a regular non-protected file safely into `quarantine_dir` (`0000`)
@@ -423,7 +477,7 @@ pub fn execute_quarantine_file(raw_path: &str, quarantine_dir: &Path) -> Result<
     // `/tmp/sym/etc/shadow` cannot bypass PROTECTED_QUARANTINE_PREFIXES, and read
     // strictly bounded bytes (64 MiB + 1) to eliminate pre-check-to-read TOCTOU OOM.
     const MAX_QUARANTINE_BYTES: usize = 64 * 1024 * 1024;
-    let (parent_dir, leaf_c, src) = open_regular_nofollow_components(path)?;
+    let (parent_dir, leaf_name, src) = open_regular_nofollow_components(path)?;
     let meta = src.metadata()?;
     if !meta.file_type().is_file() {
         bail!("refusing to quarantine non-regular file {trimmed}");
@@ -454,10 +508,85 @@ pub fn execute_quarantine_file(raw_path: &str, quarantine_dir: &Path) -> Result<
     ensure_secure_parent_dir(&payload_dest, TrustPolicy::spool())?;
     let _ = fs::set_permissions(quarantine_dir, fs::Permissions::from_mode(0o700));
 
-    // Write quarantine copy 0600 -> chmod 0000 -> unlink original (handles EXDEV cleanly).
-    crate::blind_spots::atomic_write_0600_nofollow_strict(&payload_dest, &content)
-        .map_err(|e| anyhow::anyhow!("writing quarantine payload: {e}"))?;
-    fs::set_permissions(&payload_dest, fs::Permissions::from_mode(0o000))?;
+    // Atomically move the leaf out of its original name with RENAME_NOREPLACE,
+    // then verify the staged inode is exactly the descriptor we read/hashed.
+    // This removes the old fstatat(leaf) -> unlinkat(leaf) swap window. On any
+    // mismatch or later failure the staged leaf is restored to its name.
+    let staged_name = quarantine_stage_name();
+    if let Err(e) = rename_no_replace_in_dir(&parent_dir, &leaf_name, &staged_name) {
+        return Err(e)
+            .with_context(|| format!("staging {trimmed} for quarantine in its parent directory"));
+    }
+    let staged_c = match CString::new(staged_name.as_bytes()) {
+        Ok(c) => c,
+        Err(_) => {
+            return Err(abort_quarantine(
+                &parent_dir,
+                &staged_name,
+                &leaf_name,
+                trimmed,
+                &payload_dest,
+                &meta_dest,
+                anyhow::anyhow!("staged quarantine name contains a NUL byte"),
+            ));
+        }
+    };
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    let fstat_rc = unsafe {
+        libc::fstatat(
+            parent_dir.as_raw_fd(),
+            staged_c.as_ptr(),
+            &mut st,
+            libc::AT_SYMLINK_NOFOLLOW,
+        )
+    };
+    if fstat_rc != 0 {
+        let err = std::io::Error::last_os_error();
+        return Err(abort_quarantine(
+            &parent_dir,
+            &staged_name,
+            &leaf_name,
+            trimmed,
+            &payload_dest,
+            &meta_dest,
+            anyhow::anyhow!(err).context(format!("fstatat staged quarantine copy of {trimmed}")),
+        ));
+    }
+    if st.st_dev != src_dev || st.st_ino != src_ino {
+        return Err(abort_quarantine(
+            &parent_dir,
+            &staged_name,
+            &leaf_name,
+            trimmed,
+            &payload_dest,
+            &meta_dest,
+            anyhow::anyhow!("quarantine aborted: {trimmed} changed on disk before staging"),
+        ));
+    }
+
+    // Write quarantine copy 0600 -> chmod 0000 -> unlink staged original.
+    if let Err(e) = crate::blind_spots::atomic_write_0600_nofollow_strict(&payload_dest, &content) {
+        return Err(abort_quarantine(
+            &parent_dir,
+            &staged_name,
+            &leaf_name,
+            trimmed,
+            &payload_dest,
+            &meta_dest,
+            anyhow::anyhow!("writing quarantine payload: {e}"),
+        ));
+    }
+    if let Err(e) = fs::set_permissions(&payload_dest, fs::Permissions::from_mode(0o000)) {
+        return Err(abort_quarantine(
+            &parent_dir,
+            &staged_name,
+            &leaf_name,
+            trimmed,
+            &payload_dest,
+            &meta_dest,
+            anyhow::Error::new(e).context("securing quarantine payload permissions"),
+        ));
+    }
 
     let meta_doc = QuarantineMetadata {
         original_path: trimmed.to_string(),
@@ -468,39 +597,45 @@ pub fn execute_quarantine_file(raw_path: &str, quarantine_dir: &Path) -> Result<
         gid: meta.gid(),
         quarantined_at_unix: ts,
     };
-    let meta_bytes = serde_json::to_vec_pretty(&meta_doc)?;
+    let meta_bytes = match serde_json::to_vec_pretty(&meta_doc) {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            return Err(abort_quarantine(
+                &parent_dir,
+                &staged_name,
+                &leaf_name,
+                trimmed,
+                &payload_dest,
+                &meta_dest,
+                anyhow::Error::new(e).context("serializing quarantine metadata"),
+            ));
+        }
+    };
     if let Err(e) = crate::blind_spots::atomic_write_0600_nofollow_strict(&meta_dest, &meta_bytes) {
-        let _ = fs::remove_file(&payload_dest);
-        return Err(anyhow::anyhow!("writing quarantine metadata: {e}"));
+        return Err(abort_quarantine(
+            &parent_dir,
+            &staged_name,
+            &leaf_name,
+            trimmed,
+            &payload_dest,
+            &meta_dest,
+            anyhow::anyhow!("writing quarantine metadata: {e}"),
+        ));
     }
 
-    // Verify leaf identity (dev, ino) still matches hashed fd before unlinkat.
-    let mut st: libc::stat = unsafe { std::mem::zeroed() };
-    let fstat_rc = unsafe {
-        libc::fstatat(
-            parent_dir.as_raw_fd(),
-            leaf_c.as_ptr(),
-            &mut st,
-            libc::AT_SYMLINK_NOFOLLOW,
-        )
-    };
-    if fstat_rc != 0 {
-        let err = std::io::Error::last_os_error();
-        let _ = fs::set_permissions(&payload_dest, fs::Permissions::from_mode(0o600));
-        let _ = fs::remove_file(&payload_dest);
-        let _ = fs::remove_file(&meta_dest);
-        return Err(err).with_context(|| format!("fstatat before unlinking {trimmed}"));
-    }
-    if st.st_dev != src_dev || st.st_ino != src_ino {
-        let _ = fs::set_permissions(&payload_dest, fs::Permissions::from_mode(0o600));
-        let _ = fs::remove_file(&payload_dest);
-        let _ = fs::remove_file(&meta_dest);
-        bail!("quarantine aborted: {trimmed} changed on disk before unlink");
-    }
-    let unlink_rc = unsafe { libc::unlinkat(parent_dir.as_raw_fd(), leaf_c.as_ptr(), 0) };
+    let unlink_rc = unsafe { libc::unlinkat(parent_dir.as_raw_fd(), staged_c.as_ptr(), 0) };
     if unlink_rc != 0 {
-        return Err(std::io::Error::last_os_error())
-            .with_context(|| format!("unlinking quarantined original {trimmed}"));
+        let err = std::io::Error::last_os_error();
+        return Err(abort_quarantine(
+            &parent_dir,
+            &staged_name,
+            &leaf_name,
+            trimmed,
+            &payload_dest,
+            &meta_dest,
+            anyhow::anyhow!(err)
+                .context(format!("unlinking staged quarantined original {trimmed}")),
+        ));
     }
 
     Ok(format!(
@@ -756,8 +891,83 @@ mod tests {
         assert_eq!(bins.len(), 1);
         let qmode = bins[0].metadata().unwrap().permissions().mode() & 0o777;
         assert_eq!(qmode, 0o000);
+        let metas = fs::read_dir(&qdir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".meta.json"))
+            .count();
+        assert_eq!(metas, 1, "quarantine must write the metadata sidecar");
+        let staged_leftovers = fs::read_dir(&work)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().contains(".stage"))
+            .count();
+        assert_eq!(
+            staged_leftovers, 0,
+            "successful quarantine must leave no staged original behind"
+        );
 
         let _ = fs::set_permissions(bins[0].path(), fs::Permissions::from_mode(0o600));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn quarantine_post_staging_failure_restores_original_and_cleans_artifacts() {
+        let dir = std::env::temp_dir().join(format!(
+            "warden_qrollback_test_{}_{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let work = dir.join("work");
+        let qdir = dir.join("quarantine");
+        fs::create_dir_all(&work).unwrap();
+        fs::create_dir_all(&qdir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::set_permissions(&work, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::set_permissions(&qdir, fs::Permissions::from_mode(0o700)).unwrap();
+
+        let content = b"ROLLBACK_PAYLOAD";
+        let sample = work.join("payload.elf");
+        fs::write(&sample, content).unwrap();
+        let digest = hex_lower(&sha256(content));
+        // Collide with the deterministic payload name for every plausible second
+        // so the post-staging payload publish fails and exercises rollback.
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let mut collisions = Vec::new();
+        for ts in now..now + 5 {
+            let p = qdir.join(format!("{ts}_{}.bin", &digest[..16]));
+            fs::create_dir_all(&p).unwrap();
+            fs::set_permissions(&p, fs::Permissions::from_mode(0o700)).unwrap();
+            collisions.push(p);
+        }
+        let err = execute_quarantine_file(sample.to_str().unwrap(), &qdir)
+            .expect_err("colliding directory at payload destination must fail quarantine");
+        assert!(!format!("{err:#}").is_empty());
+
+        // Original must be restored byte-for-byte and no staged name left.
+        assert_eq!(fs::read(&sample).unwrap(), content);
+        let staged_leftovers = fs::read_dir(&work)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().contains(".stage"))
+            .count();
+        assert_eq!(staged_leftovers, 0, "rollback must not leave a staged file");
+        let meta_leftovers = fs::read_dir(&qdir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".meta.json"))
+            .count();
+        assert_eq!(meta_leftovers, 0, "rollback must not leave metadata behind");
+        for p in collisions {
+            let _ = fs::remove_dir(&p);
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 

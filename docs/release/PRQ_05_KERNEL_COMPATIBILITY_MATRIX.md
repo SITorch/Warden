@@ -1,48 +1,75 @@
 # WARDEN-PRQ-01 — Phase 5 Kernel / Distribution Compatibility Matrix
 
-status=`NOT_QUALIFIED — RC.6 five guest rows (655 PASS / 0 FAIL / 0 BLOCKED) and bare-host row (57 PASS / 0 FAIL / 0 BLOCKED with host config isolated) executed, armed egress 14/14, exhaustive egress matrix 96/96 and eight-hook matrix 74/74 on five kernels; real host containment PASS 168/168 on a Debian 13 disposable VM; 24 h soak NOT_RUN`
+status=`NOT_QUALIFIED — RC.7 qualification build not executed: five guest rows, bare-host row, armed egress, exhaustive egress, nine-hook armed matrix, kill-responder matrix, containment, remote actions, live Cloud/SENTINEL delivery, E-09 and 24 h soak all NOT_RUN; historical rc.6 rows (655 PASS / 0 FAIL / 0 BLOCKED + 57/0/0 isolated) apply only to artifact 80828fb0… / object 241dd44b…`
 
-artifact 80828fb077787ab90f0c238cdd838e3d94fe15059b95e7aa20724dcc7fb8bf4b
-version warden 0.1.0-rc.6
+artifact a5c297e8e41c2847a6f25e4c4f2af0f01faf711cf2754097caf2482520887a6d
+version warden 0.1.0-rc.7
 
-The current candidate is `warden 0.1.0-rc.6`, an **unpublished** qualification
-build. Its embedded eBPF object is 1,744,440 bytes, object SHA-256
-`241dd44b84be807368ced6506830f4f0f5bbcaddec13a093eca7c948222554d0`,
-FNV-1a `242f69259ab6f9b3` — unchanged from rc.4 and rc.5. What changed in rc.6
-is userspace and harness only: rc.5 could not attach its cgroup egress hooks on
-any tested kernel, so its armed egress row was a **failure**, not a
-qualification. The five guest rows in §1.2 ran against the rc.6 artifact and
-include a live armed egress matrix and the per-hook eight-hook armed matrix,
-both of which pass on every one of the five kernels. The bare-host row on
-Ubuntu 26.04.1 (`7.0.0-15-generic`) also ran on the rc.6 artifact: its
-clean-config execution passed 57 checks / 0 FAIL / 0 BLOCKED (the initial run
-against the host's pre-existing invalid `/etc/warden/warden.toml` was 57 PASS /
-1 FAIL, `selftest.exit`, and is preserved, not counted as PASS); the
-eight-hook matrix was not run on the bare host. Real host containment was
-executed separately on the Debian 13 disposable VM with
-`scripts/qualification/containment_live.py`: **168 PASS / 0 FAIL / 0 BLOCKED**
-against the real daemon, a real cgroup v2 leaf and native XDP on a throwaway
-veth pair (§1.3.1, §1.4). A standalone exhaustive cgroup egress matrix,
-`scripts/qualification/egress_matrix_live.py`, passed **96 PASS / 0 FAIL /
-0 BLOCKED** on each of the same five guest kernels (480 PASS total; not part of
-the 131-check guest-row total), covering direct UDP6, `SIGHUP` shadow→armed,
-rule change while armed, disarm back to shadow with counter proof,
-`extra_cgroups`, sibling confinement, non-matching port/protocol/address
-controls and a `cgroup_path` change plus restart (§1.4). The 24 h soak remains
-`NOT_RUN`, so the candidate is explicitly **not qualified**.
+The current candidate is `warden 0.1.0-rc.7`, an **unpublished** qualification
+candidate. Its rebuilt embedded eBPF object is 2,063,088 bytes, object SHA-256
+`5cec550c4583b104f3b899f00e7616c8cae7ed9c569c59a34b1f36a8ec49e6b9`,
+FNV-1a `69891dbc0257a604` (64 program entries: 52 logical programs, 3
+cross-kernel ABI variants, 9 `fentry` trampolines; 30 observational sensors,
+6 `fexit` volume counters, nine BPF-LSM guarded-file hooks including the
+optional `lsm/inode_link`, 4 cgroup egress gates, 2 `cgroup_skb` wire taps and
+1 optional XDP shield). It carries the RASA wave source fixes: BPF lifecycle
+authorization, kernelfs mount exemptions, verified sticky-origin and ancestor
+name classification, and atomic staged quarantine with rollback cleanup.
 
-Qualification used one portable binary artifact, SHA-256
-`80828fb077787ab90f0c238cdd838e3d94fe15059b95e7aa20724dcc7fb8bf4b`, built
-from source revision `97e8c6c` in an Ubuntu 22.04.5 container (rustc 1.95.0,
-max `GLIBC_2.34`). The artifact is not published and is not part of a package;
-it exists only to make the executed rows comparable against one binary. §2 and §3
-preserve the rc.2 and rc.1 matrices as historical evidence for *their* objects
-only; this section's historical subsections keep the rc.5, rc.4 and rc.3
-records as history for their previous objects.
+**No privileged qualification has been run on this object.** Every qualification
+row below is `NOT_RUN`, and the candidate is explicitly **not qualified**.
+Historical Release Candidate 6 evidence (artifact `80828fb0…` / object
+`241dd44b…`) is retained below for that prior object only and must not be
+carried forward as qualification of the current Release Candidate 7 object.
 
-## 1. Release Candidate 6 candidate (five guest rows, eight-hook and kill-responder edge matrices on five guests, and bare-host row executed; not fully qualified)
+## 1. Release Candidate 7 candidate (unpublished qualification build; every privileged qualification row NOT_RUN)
 
-### 1.1 Method and harness
+### 1.1 Method and harness boundary
+
+The current Release Candidate 7 embedded eBPF object is 2,063,088 bytes,
+SHA-256 `5cec550c4583b104f3b899f00e7616c8cae7ed9c569c59a34b1f36a8ec49e6b9`,
+FNV-1a `69891dbc0257a604` (64 entries / 52 logical programs / 9 BPF-LSM hooks).
+The harness and pre-registered soak plans in the repository are pinned to the
+historical rc.6 artifact and have not been executed against rc.7. Reusing the
+same scripts on the rc.7 object requires an explicit run and review; no row
+result transfers by similarity of source or object shape.
+
+### 1.2 Qualification rows on this object
+
+| Qualification row | Status on Release Candidate 7 object | Boundary |
+|---|---|---|
+| Five guest-kernel compatibility rows (Debian 13, Debian 12, Rocky Linux 9.9, Ubuntu 22.04, Ubuntu 24.04) | `NOT_RUN` | No rc.7 artifact has been booted, loaded or attached on any guest kernel |
+| Bare-host row (Ubuntu 26.04.1, `7.0.0-15-generic`) | `NOT_RUN` | Requires user interactive sudo; rc.7 was not executed on the host |
+| Armed egress enforcement matrix (4 hooks) | `NOT_RUN` | Not executed against the rc.7 artifact |
+| Exhaustive cgroup egress matrix | `NOT_RUN` | Not executed against the rc.7 artifact |
+| Per-hook BPF-LSM armed matrix (nine hooks including `inode_link`) | `NOT_RUN` | Not executed against the rc.7 artifact |
+| Kill-responder edge matrix | `NOT_RUN` | Not executed against the rc.7 artifact |
+| Real host containment (`contain_host` / `lift_containment`) on a disposable VM | `NOT_RUN` | Not executed against the rc.7 artifact |
+| Deep remote actions (`kill_process`, `freeze_cgroup`, `thaw_cgroup`, `quarantine_file`, `fetch_forensics`) | `NOT_RUN` | Not executed against the rc.7 artifact |
+| Phase 2 posture upload and `set_posture` / `scan_posture` | `NOT_RUN` | Not executed against the rc.7 artifact |
+| Live WARDEN Cloud / SENTINEL delivery | `NOT_RUN` | No authorized endpoint, tenant, credential or permission; not executed against the rc.7 artifact |
+| E-09 forced `map_full` live insert refusal | `NOT_RUN` | Capacity guards make a natural full-map insert unreachable on this object |
+| 24 h soak | `NOT_RUN` | No soak has run on the rc.7 object; the rc.6 plan is historical |
+
+`NOT_RUN`, `BLOCKED` and `SKIP` are never reported as `PASS`. The current
+candidate remains `NOT_QUALIFIED`.
+
+### 1.3 Historical Release Candidate 6 evidence (not rc.7 qualification)
+
+The subsections below preserve the rc.6 record for artifact `80828fb0…` /
+object `241dd44b…` only. The rc.6 candidate ran five guest-kernel rows
+(655 PASS / 0 FAIL / 0 BLOCKED, 131 per guest, including a 14/14 armed egress
+matrix and a 74/74 eight-hook per-hook matrix on 5.14, 5.15, 6.1, 6.8 and
+6.12), a bare-host row on Ubuntu 26.04.1 (57 PASS / 0 FAIL / 0 BLOCKED in
+clean-config isolation; the raw host-config attempt 57 PASS / 1 FAIL is
+preserved, not counted as PASS), standalone exhaustive egress 96/96 per guest,
+kill-responder edge matrix 49/49 per guest, and real host containment
+168/168 on one Debian 13 disposable VM. Its 24 h soak was `NOT_RUN`. That
+record does not transfer to the rc.7 object.
+
+### Historical Release Candidate 6 candidate (five guest rows, eight-hook and kill-responder edge matrices on five guests, and bare-host row executed; not fully qualified; applies only to artifact `80828fb0…` / object `241dd44b…`)
+
+#### 1.1 Method and harness
 
 One row is one run of `scripts/qualification/run_guest_matrix.sh` on one guest.
 The orchestrator executes five durable harnesses and counts their
@@ -112,7 +139,7 @@ and 24.04; guest boot configuration, not a Warden code change), a C compiler
 for the responder victim, and `io_uring_disabled=0`, so no row needed a
 kernel-disabled `SKIP`.
 
-### 1.2 Guest rows on artifact `80828fb0…` (object `241dd44b…`)
+#### 1.2 Guest rows on artifact `80828fb0…` (object `241dd44b…`)
 
 | Kernel / distribution | PASS | FAIL | BLOCKED | Notes |
 |---|---|---|---|---|
@@ -162,7 +189,7 @@ compatibility evidence for one Ubuntu 26.04.1 host kernel, not production
 qualification. The separate `/etc/warden/warden.toml` validation failure is
 also recorded in `PRQ_08_INSTALLER_OPERATOR_REPORT.md`.
 
-### 1.3 Live control-plane and posture tests (Debian 13 guest)
+#### 1.3 Live control-plane and posture tests (Debian 13 guest)
 
 Three ignored cross-process tests were built from the same revision, copied to
 the Debian 13 guest and run as root against the real `WardenCloud` binary:
@@ -256,7 +283,7 @@ claimed as live runs here; the harness records that boundary in its summary.
 Loopback traffic only; one anchored victim per phase; one `SIGHUP`
 disarm/re-arm cycle; not run on the bare host and not a soak.
 
-### 1.4 Open qualification rows on this object
+#### 1.4 Open qualification rows on this object
 
 | Qualification check | Status | Boundary |
 |---|---|---|

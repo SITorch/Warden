@@ -1,4 +1,4 @@
-# WARDEN Public Release Candidate 6 — sanitized live-validation runbook
+# WARDEN Public Release Candidate 7 — sanitized live-validation runbook
 
 This runbook is the public-facing replacement for excluded raw validation logs
 (`scripts/LIVE_VALIDATION.md`) and superseded operator guides. It describes how
@@ -6,57 +6,51 @@ to reproduce only the read-only checks and the narrowly scoped, disposable-VM
 checks whose sanitized results are summarized in the PRQ reports below. It does
 not contain a raw host log, credential, hostname, account, PID, or private IP.
 
-> **Status boundary:** WARDEN `v0.1.0-rc.6` is an unpublished, experimental
-> build and not a production-qualified EDR/XDR replacement. Five guest-kernel
-> rows ran against its artifact `80828fb0…` and object `241dd44b…` (1,744,440
-> bytes) with **655 checks: 655 PASS / 0 FAIL / 0 BLOCKED** (131 per guest),
+> **Status boundary:** WARDEN `v0.1.0-rc.7` is an unpublished, experimental
+> candidate and not a production-qualified EDR/XDR replacement. Its rebuilt
+> embedded eBPF object is 2,063,088 bytes, SHA-256
+> `5cec550c4583b104f3b899f00e7616c8cae7ed9c569c59a34b1f36a8ec49e6b9`,
+> FNV-1a `69891dbc0257a604` (64 entries: 52 logical programs including 30
+> observational sensors, 9 BPF-LSM guards including the optional
+> `lsm/inode_link`, plus 3 cross-kernel ABI variants and 9 `fentry` trampolines),
+> and its local qualification artifact is
+> `a5c297e8e41c2847a6f25e4c4f2af0f01faf711cf2754097caf2482520887a6d`
+> (9,146,784 bytes; unpublished, untagged).
+>
+> **No privileged qualification has been run against the current object.**
+> Every qualification row is `NOT_RUN` on Release Candidate 7: the five
+> guest-kernel rows, bare-host row, armed egress and per-hook nine-hook BPF-LSM
+> matrices, exhaustive egress matrix, kill-responder edge matrix, real host
+> containment, deep remote actions, live WARDEN Cloud/SENTINEL delivery, E-09
+> forced insert refusal, clean-host install/service/reload/deadman row and 24 h
+> soak. `NOT_RUN`, `SKIP` and `BLOCKED` are never reported as `PASS`.
+>
+> Historical Release Candidate 6 evidence (artifact `80828fb0…` / object
+> `241dd44b…`, 1,744,440 bytes, 63 entries) describes that prior object only:
+> five guest-kernel rows (655 PASS / 0 FAIL / 0 BLOCKED, 131 per guest,
 > including a 14/14 armed egress matrix and a 74/74 eight-hook per-hook matrix
-> on each of 5.14, 5.15, 6.1, 6.8 and 6.12. The bare-host row on Ubuntu 26.04.1
-> (`7.0.0-15-generic`) passed **57 PASS / 0 FAIL / 0 BLOCKED** with host config
-> isolated; the raw host-config attempt was 57 PASS / 1 FAIL (`selftest.exit`
-> on the host's pre-existing invalid `/etc/warden/warden.toml`) and is
-> preserved, not counted as PASS; the eight-hook matrix was not run on the bare
-> host. That is compatibility evidence for those five kernels and one host
-> kernel, not host-wide qualification: real host containment passed **168 PASS /
-> 0 FAIL / 0 BLOCKED** on one Debian 13 disposable VM (`6.12.121+deb13-amd64`)
-> via `scripts/qualification/containment_live.py` (real cgroup v2 egress hooks,
-> native XDP on a throwaway veth pair, real WardenCloud mTLS/SSE) but was not run
-> on the bare host; the standalone exhaustive cgroup egress matrix
-> (`scripts/qualification/egress_matrix_live.py`) passed 96 PASS / 0 FAIL /
-> 0 BLOCKED on each of the five guest kernels (480 PASS total, loopback-only
-> throwaway namespaces, `pkt_arm` false, E-09 forced insert still `NOT_RUN`);
-> the standalone kill-responder edge matrix
-> (`scripts/qualification/kill_responder_matrix_live.py`) passed 49 PASS /
-> 0 FAIL / 0 BLOCKED on each of the same five guest kernels (245 PASS total,
-> safe defaults, repeated takedown, protected-sender refusal, `SIGHUP`
-> disarm/re-arm and the four live kill classes), while default-safety
-> remains `PARTIAL` (reboot persistence is observed for the guarded file but
-> not yet for egress or kill-responder arming), E-09 insert-refusal telemetry
-> is blocked (the shipped capacity guards refuse over-capacity configs before
-> attach) and the 24 h soak is `NOT_RUN` (the soak criteria are pre-registered
-> unchanged in `RC6_SOAK_PLAN.md`). The clean-host
-> install/service/reload/deadman row is `PASS` on the shipped units after the
-> scoped tracefs group grant in `warden-tracefs.service`; the grant is now
-> reversible (restore on stop/uninstall, re-apply on restart, pre-start check),
-> with the revised-unit row in `PRQ_08` §11. The pre-grant `FAIL`
-> (`tracefs not found` under `User=warden` on a stock `0700` tracefs) is
-> preserved in `PRQ_08` §9 and the first `PASS` is §10,
-> and the rc.5 artifact
-> `890af731…` could not
-> attach a cgroup egress hook at all (`bpf_link_create` `EINVAL`), so nothing
-> from rc.5 may be cited for enforcement. The rc.3 object's five guest-kernel
-> rows, its `BLOCKED` bare-host row and its 6 h short soak (`soak.ring_drops`
-> FAIL, 329 startup events lost) belong to a previous object and do not
-> transfer. The 2026-12-09 rc.1 rows and the seven-kernel rc.2 rows likewise
-> belong to previous objects; see `PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md`.
+> on 5.14, 5.15, 6.1, 6.8 and 6.12), the bare-host row on Ubuntu 26.04.1
+> (`7.0.0-15-generic`; 57 PASS / 0 FAIL / 0 BLOCKED with host config isolated;
+> the raw host-config attempt was 57 PASS / 1 FAIL, `selftest.exit` on the
+> host's pre-existing invalid `/etc/warden/warden.toml`, preserved and not
+> counted as PASS; the eight-hook matrix was not run on the bare host), real
+> host containment 168 PASS / 0 FAIL / 0 BLOCKED on one Debian 13 disposable VM
+> (`6.12.121+deb13-amd64`) via `scripts/qualification/containment_live.py`,
+> standalone exhaustive egress 96/96 per guest, standalone kill-responder edge
+> matrix 49/49 per guest, and the clean-host install/service/reload/deadman row
+> on a fresh Debian 13.8 VM with the reversible scoped tracefs group grant
+> (`PRQ_08` §9–§11). The rc.6 24 h soak was `NOT_RUN`; the rc.5 artifact could
+> not attach a cgroup egress hook at all (`bpf_link_create` `EINVAL`), so its
+> armed egress row was a failure; the rc.3 6 h short soak failed
+> `soak.ring_drops` (329 startup events lost); and the rc.2 24 h soak failed
+> `soak.cpu` (mean 18.45 %, p95 20.18 %, against a 15 % bound). All historical
+> evidence is retained for its own object and must not be carried forward as
+> qualification of the current Release Candidate 7 object.
+>
 > Repeat the full matrix and a 24 h soak against the exact current object before
-> claiming live host-wide enforcement. A skipped or unavailable check is
-> reported as `SKIP`, `BLOCKED`, or `NOT_RUN`; it is never a `PASS`. Host
-> containment and deep remote actions have unit, in-process and live
-> control-plane tests; the signed cloud `freeze_cgroup`/`thaw_cgroup` round-trip
-> passed live on the Debian 13 guest against a real disposable cgroup v2 leaf,
-> and real containment effects passed 168/168 on that Debian 13 disposable VM;
-> they have not run on the bare host. Do not enable `allow_remote_commands` on a
+> claiming live host-wide enforcement. Host containment and deep remote actions
+> have unit, in-process and live control-plane tests on the historical rc.6
+> object; on rc.7 they are `NOT_RUN`. Do not enable `allow_remote_commands` on a
 > host you cannot recover through an out-of-band console.
 
 ## 15. Preflight and kernel compatibility
@@ -160,7 +154,7 @@ truncated in place. A spool rewrite failure rolls back and preserves surviving
 findings. For installation, uninstall, configuration rollback, and health
 checks after rollback, use `WARDEN_FINAL_OPERATOR_HANDOFF.md`.
 
-## Remote control, containment and posture checks (rc.6; real containment effects PASS 168/168 on a Debian 13 disposable VM)
+## Remote control, containment and posture checks (historical rc.6 evidence; rc.7 NOT_RUN; real containment effects PASS 168/168 on a Debian 13 disposable VM)
 
 On the Debian 13 guest, signed `kill_process`, `freeze_cgroup`/`thaw_cgroup`,
 `quarantine_file` and `fetch_forensics` commands completed WardenCloud

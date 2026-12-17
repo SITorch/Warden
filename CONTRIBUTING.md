@@ -196,7 +196,7 @@ record stays truthful.
 ## BPF-specific requirements
 
 - Keep ABI structs in `bpf/warden.h` and their Rust mirrors in `src/events.rs` / tests in sync. ABI drift is guarded by `tests/*abi*.rs`.
-- The eight `lsm/*` programs (seven required plus the optional `inode_rmdir` hook) are deny-capable only when the `bpf` LSM is active, the program is attached, `guarded_inodes` is populated, and `CFG_ENFORCE_ARM` is set. The four `cgroup/sock_addr` programs are a separate denial axis. Neither may be described as "always on" or as full-host protection.
+- The nine `lsm/*` programs (seven required plus the optional `inode_rmdir` and `inode_link` hooks) are deny-capable only when the `bpf` LSM is active, the program is attached, `guarded_inodes` is populated, and `CFG_ENFORCE_ARM` is set. The four `cgroup/sock_addr` programs are a separate denial axis. Neither may be described as "always on" or as full-host protection.
 
 ## Privileged test requirements
 

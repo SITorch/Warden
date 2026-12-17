@@ -165,19 +165,22 @@ pub fn parse_ns_symlink(target: &str) -> Option<u64> {
     inner.parse::<u64>().ok()
 }
 
-fn classify_sticky_origins(comm: &str, exe: Option<&str>) -> Vec<&'static str> {
+fn classify_sticky_origins(exe: Option<&str>) -> Vec<&'static str> {
     let mut out = Vec::new();
-    merge_sticky_origins(&mut out, comm, exe);
+    merge_sticky_origins(&mut out, exe);
     out
 }
 
-fn merge_sticky_origins(out: &mut Vec<&'static str>, comm: &str, exe: Option<&str>) {
-    let base = exe
-        .and_then(|p| p.rsplit('/').next())
-        .unwrap_or(comm)
-        .trim_end_matches(" (deleted)")
-        .to_ascii_lowercase();
-    let c = comm.to_ascii_lowercase();
+fn merge_sticky_origins(out: &mut Vec<&'static str>, exe: Option<&str>) {
+    // Origin tags come only from the verified executable basename. `comm` is
+    // settable via `prctl(PR_SET_NAME)` and must never mint sticky origins; a
+    // process whose exe cannot be read simply gains no new tag (inherited tags
+    // still propagate through the parent chain).
+    let Some(raw) = exe else {
+        return;
+    };
+    let path = raw.strip_suffix(" (deleted)").unwrap_or(raw);
+    let base = path.rsplit('/').next().unwrap_or("").to_ascii_lowercase();
     let check = |name: &str| -> Option<&'static str> {
         if matches!(
             name,
@@ -225,11 +228,9 @@ fn merge_sticky_origins(out: &mut Vec<&'static str>, comm: &str, exe: Option<&st
             None
         }
     };
-    for cand in [base.as_str(), c.as_str()] {
-        if let Some(tag) = check(cand) {
-            if !out.contains(&tag) {
-                out.push(tag);
-            }
+    if let Some(tag) = check(base.as_str()) {
+        if !out.contains(&tag) {
+            out.push(tag);
         }
     }
 }
@@ -304,7 +305,7 @@ impl ProcessIdentityEngine {
             let exe_inode = stat_exe_inode(exe.as_deref());
             let key = ProcessKey::Anchored { pid, starttime };
 
-            let sticky_origins = classify_sticky_origins(&comm, exe.as_deref());
+            let sticky_origins = classify_sticky_origins(exe.as_deref());
             self.active_by_pid.insert(pid, key);
             self.records.insert(
                 key,
@@ -403,7 +404,6 @@ impl ProcessIdentityEngine {
                     }
                 })
             });
-            merge_sticky_origins(&mut inherited_origins, &e.comm, None);
             self.records
                 .entry(child_key)
                 .or_insert_with(|| CanonicalProcessIdentity {
@@ -464,6 +464,11 @@ impl ProcessIdentityEngine {
         // unanchored record that will upgrade cleanly once `upsert_process` runs.
         self.ensure_capacity(e.ts_ns);
         let key = ProcessKey::Unanchored { pid };
+        let seed_exe = if matches!(e.kind, Kind::Exec) && !e.filename.is_empty() {
+            Some(e.filename.clone())
+        } else {
+            None
+        };
         let rec = CanonicalProcessIdentity {
             key,
             ppid: e.actor_ppid,
@@ -471,11 +476,7 @@ impl ProcessIdentityEngine {
             uid: e.actor_uid,
             pid_ns: None,
             comm: e.comm.clone(),
-            exe: if matches!(e.kind, Kind::Exec) && !e.filename.is_empty() {
-                Some(e.filename.clone())
-            } else {
-                None
-            },
+            exe: seed_exe.clone(),
             exe_inode: kernel_inode,
             cmdline: None,
             cgroup: None,
@@ -486,7 +487,7 @@ impl ProcessIdentityEngine {
             fork_count: 0,
             children: Vec::new(),
             lifecycle: LifecycleState::Active,
-            sticky_origins: classify_sticky_origins(&e.comm, None),
+            sticky_origins: classify_sticky_origins(seed_exe.as_deref()),
         };
         self.records.insert(key, rec);
         self.active_by_pid.insert(pid, key);
@@ -553,7 +554,7 @@ impl ProcessIdentityEngine {
                     if matches!(transition, LifecycleTransition::Exec) {
                         rec.exec_count = rec.exec_count.saturating_add(1);
                     }
-                    merge_sticky_origins(&mut rec.sticky_origins, &proc.comm, proc.exe.as_deref());
+                    merge_sticky_origins(&mut rec.sticky_origins, proc.exe.as_deref());
                     return rec.clone();
                 }
             } else {
@@ -647,7 +648,7 @@ impl ProcessIdentityEngine {
                 }
             }
         }
-        merge_sticky_origins(&mut sticky_origins, &proc.comm, proc.exe.as_deref());
+        merge_sticky_origins(&mut sticky_origins, proc.exe.as_deref());
 
         let rec = CanonicalProcessIdentity {
             key: new_key,
@@ -744,6 +745,7 @@ impl ProcessIdentityEngine {
                 pid: p_pid,
                 comm: p.comm.clone(),
                 exe: p.exe.clone(),
+                synthetic: false,
             });
             cur_child_starttime = p.key.starttime().or(cur_child_starttime);
             cur_key = p.parent.as_ref().map(|gp| gp.key);
@@ -767,13 +769,17 @@ impl ProcessIdentityEngine {
                         "pkg_manager" => "npm",
                         _ => tag,
                     };
-                    if !hops_rev.iter().any(|h| h.comm == representative) {
+                    if !hops_rev
+                        .iter()
+                        .any(|h| h.verified_name() == Some(representative))
+                    {
                         hops_rev.insert(
                             0,
                             AncestorHop {
                                 pid: 0,
                                 comm: representative.to_string(),
                                 exe: None,
+                                synthetic: true,
                             },
                         );
                     }

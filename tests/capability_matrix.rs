@@ -5,7 +5,7 @@
 //! notes described capabilities the build does not have — an in-kernel egress
 //! *block* (`cgroup/connect4|6`) and an in-kernel kill (`bpf_send_signal`) — while
 //! under-describing what it did ship at the time (seven `lsm/*` guarded-file
-//! programs; eight in the current object). Prose
+//! programs; nine in the current object). Prose
 //! cannot fail, so the drift survived across revisions: `DESIGN.md` asserted
 //! "egress-block already works" while no such program existed anywhere.
 //!
@@ -23,12 +23,12 @@
 //! shipping artifact and not a copy of it) and freezes the set of eBPF programs
 //! that ship. Then it asserts:
 //!
-//!   1. the shipped program set is exactly the documented 54 object entries:
-//!      51 logical programs (thirty observational programs including
+//!   1. the shipped program set is exactly the documented 64 object entries:
+//!      52 logical programs (thirty observational programs including
 //!      fork/exit/mprotect/mmap and io_uring ring creation, six fexit volume
-//!      counters, eight BPF-LSM file-integrity hooks, four optional Phase 7
+//!      counters, nine BPF-LSM file-integrity hooks, four optional Phase 7
 //!      cgroup egress hooks, two cgroup_skb taps and optional XDP) plus three
-//!      cross-kernel ABI variants;
+//!      cross-kernel ABI variants and nine fentry fast-path trampolines;
 //!   2. the cgroup egress set is exactly the four Phase 7 programs — neither a
 //!      fifth hook nor a missing v6/sendmsg half may slip in;
 //!   3. every shipped section is named in `README.md`, and the README and DESIGN
@@ -113,13 +113,14 @@ fn program_sections(elf: &[u8]) -> Vec<String> {
     names
 }
 
-/// The 51 logical programs the build ships: thirty observational sensors
+/// The 52 logical programs the build ships: thirty observational sensors
 /// (including `sched_process_fork`, `sched_process_exit`, `security_file_mprotect`,
 /// `security_mmap_file`, `io_uring_create` and the six `set*id` checks), six
-/// `fexit` volume counters, eight BPF-LSM file-integrity hooks, and the four
+/// `fexit` volume counters, nine BPF-LSM file-integrity hooks, and the four
 /// Phase 7 cgroup egress programs plus the two `cgroup_skb` taps and XDP (OFF by
-/// default — see the next test). The ELF object carries 54 entries because three
-/// cross-kernel ABI variants ship alongside the 51 logical hooks.
+/// default — see the next test). The ELF object carries 64 entries because three
+/// cross-kernel ABI variants and nine fentry fast-path trampolines ship alongside
+/// the 52 logical hooks.
 const SHIPPED: &[&str] = &[
     // ── thirty observational program rows ───────────────────────────────────
     "kprobe/commit_creds",
@@ -257,8 +258,8 @@ fn the_only_cgroup_hooks_are_the_four_documented_phase7_egress_programs() {
         "unexpected xdp hook shipped ({xdp:?})"
     );
 
-    // The eight LSM programs are the file-guard surface. Pinning the count keeps
-    // "the file guard" from silently growing a ninth hook that no document
+    // The nine LSM programs are the file-guard surface. Pinning the count keeps
+    // "the file guard" from silently growing a tenth hook that no document
     // describes, and keeps the two deny families distinct in the docs.
     let lsm: Vec<&String> = sections.iter().filter(|s| s.starts_with("lsm/")).collect();
     assert_eq!(

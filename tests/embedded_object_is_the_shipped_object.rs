@@ -57,17 +57,19 @@ fn the_embedded_object_is_byte_for_byte_the_object_on_disk() {
     }
 
     // The disk object is the one that ships, so the program set is counted from it
-    // rather than only from the embedded copy. The object carries 54 entries: 51
+    // rather than only from the embedded copy. The object carries 64 entries: 52
     // logical programs — 30 observational sensors (including fork/exit, the two
     // in-memory exec guards, `security_move_mount`, `io_uring_create` and six
-    // `set*id` entry/return probes), six fexit volume counters, eight BPF-LSM
+    // `set*id` entry/return probes), six fexit volume counters, nine BPF-LSM
     // guards, four optional cgroup egress programs, two cgroup_skb wire taps, and
-    // the optional XDP shield — plus 3 cross-kernel ABI variants. The cgroup/XDP
-    // programs are compiled in but not attached by default.
+    // the optional XDP shield — plus 3 cross-kernel ABI variants and 9 fentry
+    // fast-path trampolines. The cgroup/XDP programs are compiled in but not
+    // attached by default.
     let obj = aya_obj::Object::parse(&disk).expect("parse the on-disk eBPF object");
-    // 51 logical hooks + 3 cross-kernel ABI variants
+    // 52 logical hooks + 3 cross-kernel ABI variants
     // (`warden_guard_inode_setattr_legacy`, `warden_vol_udp_in_legacy`,
-    // `warden_vol_udp6_in_legacy`) = 54 embedded programs.
+    // `warden_vol_udp6_in_legacy`) + 9 fentry fast-path trampolines = 64
+    // embedded programs.
     assert_eq!(
         obj.programs.len(),
         64,

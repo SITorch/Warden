@@ -106,8 +106,8 @@ structural/focused test in this tree, **not** a privileged live attack test.
 
 ## 5. Reconciliation with current architecture
 
-- **Prevention** exists only in two places: eight BPF-LSM guards keyed by inode
-  (seven required plus the optional `inode_rmdir` hook; `arm=false` by default,
+- **Prevention** exists only in two places: nine BPF-LSM guards keyed by inode
+  (seven required plus the optional `inode_rmdir` and `inode_link` hooks; `arm=false` by default,
   shadow-first) and four cgroup socket-address hooks (`enabled=false` by
   default, require a validated isolated cgroup v2 target).
 - **Detection** is deterministic rules plus bounded behavioral counters. There

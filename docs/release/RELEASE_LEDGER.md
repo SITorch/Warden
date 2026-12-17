@@ -20,6 +20,7 @@ under a version that already names different bytes.
 
 | Version | Date | Artifact SHA-256 | eBPF object SHA-256 | Kernel matrix | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
+| `0.1.0-rc.7` | 2026-12-17 | `a5c297e8e41c2847a6f25e4c4f2af0f01faf711cf2754097caf2482520887a6d` | `5cec550c4583b104f3b899f00e7616c8cae7ed9c569c59a34b1f36a8ec49e6b9` | every qualification row `NOT_RUN` on this object (five guest kernels, bare host, armed egress, exhaustive egress, nine-hook BPF-LSM matrix, kill-responder, containment, remote actions, live Cloud/SENTINEL delivery, E-09, 24 h soak) | portable qualification build (9,146,784 B, built locally from `ee0f9ee` on `release/rc7`; rebuilt object 64 entries / 52 logical programs / 9 BPF-LSM incl. `lsm/inode_link`; carries RASA wave source fixes); NOT FOR PUBLICATION and NOT QUALIFIED |
 | `0.1.0-beta.2` | 2026-12-07 | `1e19c81b717cff505abdf4766f2096f3153482879603dcc3002ececd5f14e144` | `253dc6f1e2e0bc7e96454a0ca299352737d3566e2a6117a68a666aff2b06f8a5` | five kernels | qualification-only; NOT FOR PUBLICATION under beta.2 |
 | `0.1.0-rc.1` | 2026-12-09 | `d2dde3fd418b4f4fe220f2904215034b8151ce496f9056575c4893caa1c83865` | `253dc6f1e2e0bc7e96454a0ca299352737d3566e2a6117a68a666aff2b06f8a5` | five kernels (78 PASS / 0 FAIL / 2 SKIP) | release-candidate build; published as pre-release under `v0.1.0-rc.1` |
 | `0.1.0-rc.2` | 2026-12-12 | `f170751f6c6b1f6312c6b17b9a6128228b2daefd977963b7641d93cc0e85f79e` | `1343ce72e4daee3cb9f9591ef324a23a44fa938309ec5bb47e1939a7fc57623e` | 7 of 7 rows run (115 PASS / 0 FAIL / 4 SKIP); Rocky 10.3 added post-publication on a rented AVX2 host | portable build (`v9.1` security hardening), 8,304,912 B on Ubuntu 22.04.5, max `GLIBC_2.34`; published as pre-release under `v0.1.0-rc.2`; production NOT QUALIFIED |
@@ -167,3 +168,15 @@ under a version that already names different bytes.
     grant lets the `warden` group read kernel trace data, an accepted residual
     risk recorded in `WARDEN_FINAL_KNOWN_LIMITATIONS.md` row 50. This does not
     qualify the release; production remains `NOT QUALIFIED`.
+13. `0.1.0-rc.7` is an unpublished candidate built from `ee0f9ee` on branch
+    `release/rc7`, with artifact `a5c297e8…` (9,146,784 B) and rebuilt eBPF
+    object `5cec550c…` (2,063,088 B, FNV-1a `69891dbc0257a604`; 64 entries /
+    52 logical programs / 9 BPF-LSM hooks including `lsm/inode_link`). It fixes
+    the RASA wave source issues (BPF lifecycle authorization, kernelfs mount
+    exemptions, verified sticky-origin and ancestor-name classification, atomic
+    staged quarantine rollback/cleanup). Every privileged, containment, live
+    Cloud/SENTINEL, E-09 and 24 h soak row is `NOT_RUN` on this object; it must
+    not be tagged or published, production remains `NOT QUALIFIED`, and the
+    historical rc.1, rc.2, rc.3, rc.5 and rc.6 evidence, including the rc.2
+    `soak.cpu` FAIL and the rc.3 `soak.ring_drops` FAIL, remains immutable and
+    does not transfer to rc.7.

@@ -8,19 +8,19 @@
   </a>
 </p>
 
-[![Release](https://img.shields.io/badge/Release-v0.1.0--rc.6-orange)](https://github.com/SITorch/Warden/releases)
+[![Release](https://img.shields.io/badge/Release-v0.1.0--rc.7-orange)](https://github.com/SITorch/Warden/releases)
 [![Stack](https://img.shields.io/badge/Rust-CO--RE%20eBPF-181717?logo=rust)](https://github.com/SITorch/Warden)
 [![Kernel](https://img.shields.io/badge/Linux-5.14%2B%20(7%20distros%20tested)-informational)](#kernel-compatibility-evidence)
 [![License](https://img.shields.io/badge/License-GPL--2.0--only-blue)](LICENSE)
 
 **Linux Host Security, Built for Deeper Visibility.**
 
-**WARDEN** is an open-source, observe-first Linux host security agent written in **Rust** and **CO-RE eBPF**. Its embedded ELF object (`1,744,440` bytes) contains **63 program entries**—51 programs (the logical sensors and hooks), 3 cross-kernel ABI compatibility variants, and 9 `fentry` fast-path trampolines that run the same hook bodies as their kprobe counterparts on kernels with BTF trampoline support and fall back to kprobes—covering process lineage, privilege transitions, persistence, file integrity, kernel/eBPF tampering, container mount boundaries, and network telemetry. Sensor attachment depends on host kernel support and runtime configuration; all optional **BPF-LSM**, **egress**, and **XDP** enforcement hooks are **disabled by default**.
+**WARDEN** is an open-source, observe-first Linux host security agent written in **Rust** and **CO-RE eBPF**. Its embedded ELF object (`2,063,088` bytes) contains **64 program entries**—52 programs (the logical sensors and hooks), 3 cross-kernel ABI compatibility variants, and 9 `fentry` fast-path trampolines that run the same hook bodies as their kprobe counterparts on kernels with BTF trampoline support and fall back to kprobes—covering process lineage, privilege transitions, persistence, file integrity, kernel/eBPF tampering, container mount boundaries, and network telemetry. Sensor attachment depends on host kernel support and runtime configuration; all optional **BPF-LSM**, **egress**, and **XDP** enforcement hooks are **disabled by default**.
 
 > [!IMPORTANT]
-> **EXPERIMENTAL RELEASE CANDIDATE 6 (`v0.1.0-rc.6`) — NOT PUBLISHED, NOT PRODUCTION QUALIFIED**
+> **EXPERIMENTAL RELEASE CANDIDATE 7 (`v0.1.0-rc.7`) — NOT PUBLISHED, NOT PRODUCTION QUALIFIED**
 >
-> `v0.1.0-rc.6` is an **unpublished** candidate. Its embedded object `241dd44b…` (1,744,440 bytes) is unchanged from rc.4/rc.5: a 4 MiB events ring with one counted reserve helper, so a full ring cannot lose events silently. rc.6 fixes a real armed-egress failure in rc.5: aya forwarded `CgroupAttachMode` as `bpf_link_create.flags`, the kernel rejected every non-zero flag with `EINVAL`, and the agent could not attach any cgroup hook, so rc.5's armed egress row was a failure. The three attach sites now request flags 0, and armed egress passed **14/14 checks on each of five kernels (5.14, 5.15, 6.1, 6.8, 6.12)** and the eight-hook per-hook matrix passed **74/74 on each kernel**. The five guest rows total **655 checks: 655 PASS, 0 FAIL, 0 BLOCKED** (131 per guest), with the live WardenCloud control-plane, posture, and signed cloud freezer round-trip tests passing on the Debian 13 guest. The bare-host row on Ubuntu 26.04.1 (`7.0.0-15-generic`) passed **57 PASS / 0 FAIL / 0 BLOCKED** with host config isolated; the raw host-config run was 57 PASS / 1 FAIL (`selftest.exit` on the host's pre-existing invalid `/etc/warden/warden.toml`) and is preserved, not counted as PASS; the eight-hook matrix was not run on the bare host. **Real host containment (cgroup egress/XDP), the remaining exhaustive egress and kill-responder edge-case matrices, and the 24 h soak are still `NOT_RUN` or open**, so the candidate is explicitly unqualified. The rc.3 object (`59e6447e…`) completed five guest-kernel rows (93 PASS / 0 FAIL / 2 SKIP) and a 6 h short soak that **FAILED `soak.ring_drops`** (329 startup events lost with the 256 KiB ring), but that evidence belongs to the previous object and does not transfer. The published `v0.1.0-rc.2` artifact (`f170751f…`, object `1343ce72…`) completed seven kernel rows (**119 checks: 115 PASS, 0 FAIL, 4 SKIP**), but its 24 h soak **FAILED** the pre-registered `soak.cpu` bound (mean 18.45 %, p95 20.18 %, against 15 %); that failure is retained in the record, not waived. **WARDEN is not a production-ready EDR/XDR replacement.** Review the [known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) and [release notes](docs/release/WARDEN_ALPHA_RELEASE_NOTES.md) before evaluating in an isolated, disposable VM.
+> `v0.1.0-rc.7` is an **unpublished** candidate. Its rebuilt embedded eBPF object `5cec550c…` (2,063,088 bytes, FNV-1a `69891dbc0257a604`; 64 entries) adds the optional ninth BPF-LSM hook `lsm/inode_link` and fixes the RASA wave issues: BPF lifecycle authorization, kernelfs mount exemptions, verified sticky-origin and ancestor-name classification, and atomic staged quarantine rollback with cleanup. **No privileged qualification has been run against this Release Candidate 7 object:** the guest-kernel compatibility matrix, bare-host row, armed egress and per-hook matrices, containment, live WardenCloud/SENTINEL delivery, E-09 forced insert refusal and 24 h soak are all `NOT_RUN`, so the candidate is explicitly unqualified. Historical rc.6 artifact `80828fb0…` / object `241dd44b…` five guest rows (655 PASS / 0 FAIL / 0 BLOCKED, 131 per guest including eight-hook 74/74 each), bare-host row (57 PASS / 0 FAIL / 0 BLOCKED with host config isolated; raw host-config run 57 PASS / 1 FAIL preserved, not counted as PASS), real host containment (168 PASS / 0 FAIL / 0 BLOCKED on one Debian 13 disposable VM), kill-responder edge matrix (49/49 per guest) and exhaustive egress matrix (96/96 per guest) apply **only** to that rc.6 object and must not be carried forward. The rc.2 24 h soak `soak.cpu` FAIL and the rc.3 short-soak `soak.ring_drops` FAIL are preserved for their own objects. Full exhaustive matrices, soak, live-platform integration and production qualification remain open.
 
 <p align="center">
   <img src="docs/assets/warden-architecture.jpg" alt="WARDEN architecture diagram showing Linux CO-RE eBPF kernel sensors feeding the Rust agent, host and container-related telemetry, and optional Cloud, SIEM, and metrics integration paths." width="100%" />
@@ -34,8 +34,8 @@
 - **[Why WARDEN](#why-warden)** — core engineering design and defensive boundaries.
 - **[Example finding](#example-finding)** — real JSON schema emitted by the Rust detection engine.
 - **[Quick start](#quick-start)** — verify prebuilt packages or build from source for read-only preflight checks.
-- **[What WARDEN focuses on](#what-warden-focuses-on)** — detection domains and full 51-program kernel sensor inventory.
-- **[Kernel compatibility evidence](#kernel-compatibility-evidence)** — `v0.1.0-rc.6` five-guest-kernel harness matrix (`5.14` to `6.12`; 655 PASS / 0 FAIL / 0 BLOCKED, including eight-hook 74/74 per guest), with the bare-host row 57 PASS / 0 FAIL / 0 BLOCKED in clean-config isolation (eight-hook not run there) and the 24 h soak `NOT_RUN`.
+- **[What WARDEN focuses on](#what-warden-focuses-on)** — detection domains and full 52-program kernel sensor inventory.
+- **[Kernel compatibility evidence](#kernel-compatibility-evidence)** — current Release Candidate 7 object has all privileged and soak qualification rows `NOT_RUN`; the historical rc.6 five-guest-kernel harness matrix (`5.14` to `6.12`; 655 PASS / 0 FAIL / 0 BLOCKED, including eight-hook 74/74 per guest) and bare-host row are retained for that prior object only.
 - **[Architecture & ecosystem](#architecture--ecosystem)** — standalone GPL-2.0 Agent vs. optional `WardenCloud` boundary.
 - **[Security & contributing](#get-involved)** — reporting vulnerabilities, evaluation, and contributing.
 
@@ -127,9 +127,9 @@ For live evaluation, use an isolated, disposable VM with recovery access and rea
 This is an overview, not a promise of complete coverage. Individual sensors have different validation levels and limitations; see the [capability reference](README_TECHNICAL_REFERENCE.md#capability-status) and [security coverage docs](docs/security/).
 
 <details>
-<summary><strong>Advanced: kernel sensor inventory (51 logical programs + 3 ABI variants + 9 fentry fast-paths)</strong></summary>
+<summary><strong>Advanced: kernel sensor inventory (52 logical programs + 3 ABI variants + 9 fentry fast-paths)</strong></summary>
 
-The embedded ELF object contains **63 program entries**: the 51 logical programs below, three cross-kernel ABI compatibility variants (`warden_guard_inode_setattr_legacy`, `warden_vol_udp_in_legacy`, and `warden_vol_udp6_in_legacy`), and nine `fentry` fast-path trampolines (`commit_creds`, `security_file_mprotect`, `security_inode_create`, `security_inode_rename`, `security_inode_unlink`, `security_ptrace_access_check`, `security_socket_connect`, `security_task_kill`, `wake_up_new_task`). The ABI variants preserve compatibility across kernel differences and the `fentry` entries are alternate attach paths for existing hook bodies; neither group is an additional logical sensor. See the [technical reference](README_TECHNICAL_REFERENCE.md#what-it-detects-today) for per-program behavior and limitations.
+The embedded ELF object contains **64 program entries**: the 52 logical programs below, three cross-kernel ABI compatibility variants (`warden_guard_inode_setattr_legacy`, `warden_vol_udp_in_legacy`, and `warden_vol_udp6_in_legacy`), and nine `fentry` fast-path trampolines (`commit_creds`, `security_file_mprotect`, `security_inode_create`, `security_inode_rename`, `security_inode_unlink`, `security_ptrace_access_check`, `security_socket_connect`, `security_task_kill`, `wake_up_new_task`). The ABI variants preserve compatibility across kernel differences and the `fentry` entries are alternate attach paths for existing hook bodies; neither group is an additional logical sensor. See the [technical reference](README_TECHNICAL_REFERENCE.md#what-it-detects-today) for per-program behavior and limitations.
 
 | eBPF program | Output / finding |
 |---|---|
@@ -194,7 +194,11 @@ Not every sensor emits an `endpoint:*` finding: some feed paired sensors, and ot
 
 ## Kernel compatibility evidence
 
-One identical `v0.1.0-rc.6` artifact (`SHA-256: 80828fb0...`, embedded eBPF object `241dd44b...`) completed five guest-kernel rows of the qualification harness with **655 checks: 655 PASS, 0 FAIL, 0 BLOCKED** (131 checks per guest, including a 14/14 armed egress matrix and a 74/74 eight-hook per-hook matrix on every kernel; full logs and honesty notes in [`PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md`](docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md)):
+The current Release Candidate 7 object (`5cec550c…`, 2,063,088 bytes, FNV-1a `69891dbc0257a604`) has **not** been requalified: every guest-kernel compatibility, bare-host, armed-enforcement, containment, live-delivery and soak row is `NOT_RUN`.
+
+### Historical Release Candidate 6 compatibility evidence (not rc.7 qualification)
+
+The following table is the preserved historical record for the rc.6 artifact (`SHA-256: 80828fb0...`, embedded eBPF object `241dd44b...`). It applies only to that prior object and must not be carried forward as qualification of the current Release Candidate 7 object.
 
 | Distribution | Kernel | PASS | FAIL | BLOCKED | Notes |
 |---|---|---:|---:|---:|---|
@@ -204,7 +208,7 @@ One identical `v0.1.0-rc.6` artifact (`SHA-256: 80828fb0...`, embedded eBPF obje
 | Ubuntu 22.04.5 | `5.15.0-208-generic` | 131 | 0 | 0 | Full harness after enabling `bpf` in the guest LSM list; egress 14/14; eight-hook 74/74 |
 | Ubuntu 24.04.5 | `6.8.0-155-generic` | 131 | 0 | 0 | Full harness after enabling `bpf` in the guest LSM list; egress 14/14; eight-hook 74/74 |
 
-A `BLOCKED` or `SKIP` is never counted as a `PASS`. The bare-host row on Ubuntu 26.04.1 (`7.0.0-15-generic`) passed **57 PASS / 0 FAIL / 0 BLOCKED** in clean-config isolation; the raw host-config attempt was 57 PASS / 1 FAIL (`selftest.exit` on the pre-existing invalid `/etc/warden/warden.toml`) and is preserved, not counted as PASS; the eight-hook matrix was not run on the bare host. Real host containment, the remaining exhaustive egress and kill-responder edge-case matrices, and the 24 h soak remain `NOT_RUN` or open, so the rc.6 guest matrix is compatibility evidence only, not production qualification. Historical rc.1/rc.2/rc.3 tables remain in `PRQ_05`.
+A `BLOCKED` or `SKIP` is never counted as a `PASS`. When the rc.6 row was run, the bare-host row on Ubuntu 26.04.1 (`7.0.0-15-generic`) passed **57 PASS / 0 FAIL / 0 BLOCKED** in clean-config isolation; the raw host-config attempt was 57 PASS / 1 FAIL (`selftest.exit` on the pre-existing invalid `/etc/warden/warden.toml`) and is preserved, not counted as PASS; the eight-hook matrix was not run on the bare host. Real host containment, the remaining exhaustive egress and kill-responder edge-case matrices, and the 24 h soak remained `NOT_RUN` or open, so the rc.6 guest matrix was compatibility evidence only, not production qualification. Historical rc.1/rc.2/rc.3 tables remain in `PRQ_05`.
 
 ## Architecture & ecosystem
 
@@ -223,8 +227,8 @@ Contributions are welcome across Rust/eBPF engineering, kernel compatibility tes
 
 ## Project status & security
 
-- **Release stage:** Experimental Release Candidate 6 (`v0.1.0-rc.6`) source candidate—not tagged, not published, and unqualified. The last published pre-release is `v0.1.0-rc.2` (unsigned packages; canonical artifact hashes in [`docs/release/RELEASE_LEDGER.md`](docs/release/RELEASE_LEDGER.md)).
-- **Production qualification:** Not achieved (soak testing and full armed-enforcement qualification remain open).
+- **Release stage:** Experimental Release Candidate 7 (`v0.1.0-rc.7`) source candidate—not tagged, not published, and unqualified. The last published pre-release is `v0.1.0-rc.2` (unsigned packages; canonical artifact hashes in [`docs/release/RELEASE_LEDGER.md`](docs/release/RELEASE_LEDGER.md)).
+- **Production qualification:** Not achieved. All privileged qualification rows and the 24 h soak are `NOT_RUN` on the current Release Candidate 7 object (soak testing and full armed-enforcement qualification remain open).
 - **Security & limitations:** Report vulnerabilities via [**SECURITY.md**](SECURITY.md) (GitHub Private Vulnerability Reporting is enabled) and review [**Known Limitations**](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) before live testing.
 - **License:** `GPL-2.0-only` ([`LICENSE`](LICENSE)).
 

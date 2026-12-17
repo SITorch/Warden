@@ -4,28 +4,30 @@
 
 Observe. Understand. Respond. Protect.
 
-> **PUBLIC RELEASE CANDIDATE 6 — EXPERIMENTAL — NOT PUBLISHED, NOT PRODUCTION QUALIFIED**
+> **PUBLIC RELEASE CANDIDATE 7 — EXPERIMENTAL — NOT PUBLISHED, NOT PRODUCTION QUALIFIED**
 >
-> `PROJECT_STATUS=EXPERIMENTAL_RC` · `RELEASE_VERSION=0.1.0-rc.6` · `PRODUCTION_READY=NO`
+> `PROJECT_STATUS=EXPERIMENTAL_RC` · `RELEASE_VERSION=0.1.0-rc.7` · `PRODUCTION_READY=NO`
 >
 > WARDEN is an observe-first eBPF host agent with optional, off-by-default
-> response. It is not a production-ready EDR/XDR replacement. Current Release Candidate 6
-> BPF object identity: `241dd44b84be807368ced6506830f4f0f5bbcaddec13a093eca7c948222554d0`
-> (1,744,440 bytes, FNV-1a `242f69259ab6f9b3`). Artifact `80828fb0…` passed five
-> guest-kernel rows (655 checks: 655 PASS / 0 FAIL / 0 BLOCKED, 131 per guest,
-> including a 14/14 armed egress matrix and a 74/74 eight-hook per-hook matrix
-> on 5.14, 5.15, 6.1, 6.8 and 6.12). The bare-host row on
-> Ubuntu 26.04.1 (`7.0.0-15-generic`) passed 57 PASS / 0 FAIL / 0 BLOCKED in
-> clean-config isolation; the raw host-config attempt was 57 PASS / 1 FAIL
-> (`selftest.exit` on the host's pre-existing invalid `/etc/warden/warden.toml`)
-> and is preserved, not counted as PASS; the eight-hook matrix was not run on
-> the bare host. The live WardenCloud control-plane,
-> posture, and signed cloud `freeze_cgroup`/`thaw_cgroup` round-trip tests
-> passed on the Debian 13 guest. That is compatibility evidence for those
-> kernels and one host kernel, not host-wide qualification: real host
-> containment, the remaining exhaustive egress and kill-responder edge-case
-> matrices, and the 24 h soak are `NOT_RUN` or open.
-> rc.5 could not attach a cgroup egress hook at all
+> response. It is not a production-ready EDR/XDR replacement. Current Release Candidate 7
+> BPF object identity: `5cec550c4583b104f3b899f00e7616c8cae7ed9c569c59a34b1f36a8ec49e6b9`
+> (2,063,088 bytes, FNV-1a `69891dbc0257a604`). The current built object is 2,063,088 bytes, SHA-256 `5cec550c4583b104f3b899f00e7616c8cae7ed9c569c59a34b1f36a8ec49e6b9`, FNV-1a `69891dbc0257a604`.
+> This Release Candidate 7 object has **not been requalified**: every
+> privileged compatibility, armed-enforcement, containment, live-delivery and
+> 24 h soak row is `NOT_RUN`, so the candidate is explicitly unqualified and
+> production remains `NOT QUALIFIED`.
+>
+> Historical Release Candidate 6 artifact `80828fb0…` / object `241dd44b…`
+> (1,744,440 bytes) passed five guest-kernel rows (655 checks: 655 PASS / 0 FAIL
+> / 0 BLOCKED, 131 per guest, including a 14/14 armed egress matrix and a 74/74
+> eight-hook per-hook matrix on 5.14, 5.15, 6.1, 6.8 and 6.12), plus a bare-host
+> Ubuntu 26.04.1 row (57 PASS / 0 FAIL / 0 BLOCKED in clean-config isolation;
+> the raw host-config attempt was 57 PASS / 1 FAIL, `selftest.exit` on the
+> host's pre-existing invalid `/etc/warden/warden.toml`, preserved and not
+> counted as PASS), and live WardenCloud control-plane, posture and signed
+> `freeze_cgroup`/`thaw_cgroup` round-trip tests on the Debian 13 guest. That
+> evidence applies only to that prior rc.6 object and must not be carried
+> forward. rc.5 could not attach a cgroup egress hook at all
 > (`bpf_link_create` `EINVAL`), so its armed egress row was a failure and its
 > rows apply only to artifact `890af731…`. The rc.3 five-row matrix and 6 h short
 > soak (`soak.ring_drops` FAIL, 329 startup events lost), and the published rc.2
@@ -34,7 +36,7 @@ Observe. Understand. Respond. Protect.
 > bound (mean 18.45 %, p95 20.18 %, versus 15 %), and that failure is retained.
 > Full exhaustive matrices, soak, live-platform integration and production
 > qualification remain open. See [Known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md)
-> and [Release Candidate 6 release notes](docs/release/WARDEN_ALPHA_RELEASE_NOTES.md).
+> and [Release Candidate 7 release notes](docs/release/WARDEN_ALPHA_RELEASE_NOTES.md).
 
 WARDEN watches a Linux host from the kernel boundary: process execution,
 signals and ptrace against protected processes, connect/listen activity,
@@ -45,7 +47,7 @@ programs emit compact records; all judgement lives in the Rust userspace agent.
 contact is required for the supported local checks.
 
 WARDEN can optionally ship findings to a WardenCloud ingest endpoint when a
-`[bridge]` is configured. **Live WardenCloud delivery is not qualified in this Release Candidate 6
+`[bridge]` is configured. **Live WardenCloud delivery is not qualified in this Release Candidate 7
 candidate** and is reported as `BLOCKED / NOT_RUN`.
 
 ## Start here
@@ -58,20 +60,21 @@ candidate** and is reported as `BLOCKED / NOT_RUN`.
 - [Contributing](CONTRIBUTING.md) · [Support boundaries](SUPPORT.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 - [Report a bug](.github/ISSUE_TEMPLATE/bug_report.md) · [Report a vulnerability privately](SECURITY.md#where-to-report-private-channel)
 
-The detailed operational reference follows below; the short Release Candidate 6 summary above
+The detailed operational reference follows below; the short Release Candidate 7 summary above
 is the authoritative status boundary for this release candidate.
 
 ## What it detects today
 
-The embedded object contains 63 program entries: 51 logical programs, three
+The embedded object contains 64 program entries: 52 logical programs, three
 cross-kernel ABI compatibility variants (`warden_guard_inode_setattr_legacy`,
 `warden_vol_udp_in_legacy`, and `warden_vol_udp6_in_legacy`), and nine `fentry`
 fast-path trampolines that execute the same hook bodies as their kprobe
-counterparts where BTF trampolines are available. The 51 logical
+counterparts where BTF trampolines are available. The 52 logical
 programs are thirty observational tracepoints/kprobes/kretprobes (including the
 fork/exit lifecycle edges, the `io_uring` ring-creation sensor, both in-memory
 exec guards, and the six `set*id` LSM check programs), six `fexit` volume
-counters, eight BPF-LSM guarded-file programs, four Phase 7
+counters, nine BPF-LSM guarded-file programs (including the optional
+`lsm/inode_rmdir` and `lsm/inode_link` hooks), four Phase 7
 `cgroup/sock_addr` egress gates, the two V3 `cgroup_skb` wire-tap hooks, and the
 optional `xdp` ingress shield. The cgroup
 and XDP programs are **disabled by default** — they are compiled in but attach only
@@ -118,7 +121,7 @@ ELF section names they attach under:
 | `kprobe/security_inode_create`        | a file created in a boot/login-survival location (persistence) | `endpoint:new_service`      |
 | `kprobe/security_inode_rename`        | rename into a ransom extension, watched-name tamper, modification burst | `endpoint:file_tamper`      |
 | `kprobe/security_inode_unlink`        | unlink of a watched-name file, or a burst of destructive ops | `endpoint:file_tamper`      |
-| `lsm/file_permission` (+ the other six `lsm/*` guards) | an actor touching a guarded inode — either denied in-kernel (`arm=true`) or, in the shipped `arm=false` posture, the attempt it **would** have denied | `endpoint:access_denied`    |
+| `lsm/file_permission` (+ the other eight `lsm/*` guards) | an actor touching a guarded inode — either denied in-kernel (`arm=true`) or, in the shipped `arm=false` posture, the attempt it **would** have denied | `endpoint:access_denied`    |
 | (periodic delivery tick)              | Warden's own uplink degraded — findings LOST, dead-lettered, or isolated. A delta, not a steady-state heartbeat; no kill intent | `endpoint:self_degraded`   |
 
 Those two `endpoint:self_tamper` rows share one WardenCloud slot, so the verdict is
@@ -141,7 +144,7 @@ Two invariants hold across all of them: a `comm` alone never earns a demotion
 what enforcement may do — `kill_takedown_attacker` still fires only for SIGKILL,
 SIGTERM, SIGSTOP, SIGQUIT and SIGABRT from an unauthorized actor.
 
-Two sets of programs can deny: the eight `lsm/*` file guards (below) deny
+Two sets of programs can deny: the nine `lsm/*` file guards (below) deny
 **file/inode** access when `[enforce]` is armed and `bpf` is in the kernel's boot
 `lsm=` list; four optional `cgroup/sock_addr` programs deny **egress** when
 `[egress] enabled = true`, `arm = true`, and an exact rule matches (disabled by
@@ -156,6 +159,8 @@ default). Observational kprobes/tracepoints/fexit programs never deny.
 | `lsm/inode_setattr`            | chmod/chown on a guarded file                        |
 | `lsm/file_permission`          | a read/write through an fd, even one opened before arming |
 | `lsm/file_mprotect`            | an `mprotect()` that turns an already-guarded mapping writable/executable |
+| `lsm/inode_rmdir`              | removal of a guarded directory (optional hook)        |
+| `lsm/inode_link`               | hardlink creation targeting a guarded inode (optional hook) |
 
 The kernel side is deliberately dumb: it observes, does one map lookup (e.g. "is
 the victim protected?" / "is this sensor emitting?"), stamps a fixed 344-byte
@@ -203,9 +208,9 @@ do not expect it.
 | Destructive-op burst detection | Implemented | `kprobe/security_inode_unlink` + the burst window |
 | Content-entropy ransomware detection | **Bounded userspace sampling** | `shannon_entropy` samples up to 4 KiB (with `O_NOFOLLOW`, minimum 256 B) on `Kind::File` non-unlink events once the 4-level path ladder resolves an absolute path, strictly after `is_privacy_refused_path()` and `!is_persistence_artifact_path()` refuse sensitive/persistence paths. `lsm/file_permission` itself still carries no written bytes |
 | `kallsyms` / `/dev/mem` open detection | **Not supported** | `DESIGN.md` T6 names them; no hook covers them |
-| Guarded-file open/mmap/permission **denial** | `PASS` on five rc.6 guest kernels (inode guard 16/16 each; eight-hook per-hook matrix 74/74 each); `NOT_RUN` on the bare host | Eight `lsm/*` programs need `bpf` in the boot `lsm=` list **and** an armed `[enforce]`; unarmed they observe. The pre-opened-fd `-EPERM` result on `6.12.107+deb13-amd64` belongs to the earlier FINAL-02 object and is historical evidence only. On 2026-12-09 the rc.1 object (`253dc6f1…`) passed `attach.bpf_lsm` and `guard.deny` (read+write denied) on five kernels, and the rc.2 artifact (`1343ce72…`) passed the same rows on seven kernels. The rc.3 portable artifact (`579f4436…`, object `59e6447e…`) passed the same coarse `guard.deny` row on five guest kernels; its bare-host row is `BLOCKED`. The rc.6 artifact (`80828fb0…`) passed the eight-hook per-hook matrix on all five guest kernels (shadow allow + medium finding, armed `-EPERM` + HIGH finding, authorised uid allow, unrelated control allow, `SIGHUP` disarm allow + shadow finding for each of the eight hooks) and the 16/16 inode-guard row; its bare-host row is 57/0/0 with host config isolated and did not include the eight-hook matrix. A default `cargo test` pass is not evidence of denial |
-| Retracting access through an fd opened *before* arming | `PASS` (coarse) on the rc.1, rc.2 and rc.3 objects; full matrix `NOT_RUN` on rc.3 | The earlier VM runner observed `-EPERM` for `read`, `write`, `ftruncate` and `fchmod` through a pre-armed fd on the prior object. The rc.1 object (`253dc6f1…`) passed `privileged.preopened_fd` (read/write/ftruncate/fchmod denied with EPERM) on five kernels on 2026-12-09, and the rc.2 artifact (`1343ce72…`) passed it on seven kernels. The rc.3 portable artifact (`579f4436…`, object `59e6447e…`) passed the same `privileged.preopened_fd` row on five guest kernels; the bare-host row is `BLOCKED`. A writable **mapping** created before arming is still not revoked — page faults bypass the hook |
-| Kill a confirmed offender | `PASS` (coarse) on the rc.1, rc.2 and rc.3 objects; full matrix `NOT_RUN` on rc.3 | `src/respond.rs`, opt-in per rule; signals through a `pidfd` where the kernel has one, `kill(2)` otherwise. The earlier VM run killed a throwaway signalling actor via `pidfd_send_signal` and logged `action=killed`; the rc.1 object (`253dc6f1…`) passed `respond.takedown` (attacker terminated) on five kernels on 2026-12-09, and the rc.2 artifact (`1343ce72…`) passed it on seven kernels. The rc.3 portable artifact (`579f4436…`, object `59e6447e…`) passed the same coarse `respond.takedown` row on five guest kernels; the bare-host row is `BLOCKED`. PID reuse, exclusions, other flags, repeated events, disarm and fallback remain open. See `docs/release/PRQ_FINAL_ENFORCEMENT_PROOF.md` |
+| Guarded-file open/mmap/permission **denial** | `NOT_RUN` on the current Release Candidate 7 object; `PASS` on five historical rc.6 guest kernels (inode guard 16/16 each; eight-hook per-hook matrix 74/74 each), `NOT_RUN` on the bare host | Nine `lsm/*` programs need `bpf` in the boot `lsm=` list **and** an armed `[enforce]`; unarmed they observe. Release Candidate 7 adds the optional `lsm/inode_link` hook and has not been requalified on any kernel. The pre-opened-fd `-EPERM` result on `6.12.107+deb13-amd64` belongs to the earlier FINAL-02 object and is historical evidence only. On 2026-12-09 the rc.1 object (`253dc6f1…`) passed `attach.bpf_lsm` and `guard.deny` (read+write denied) on five kernels, and the rc.2 artifact (`1343ce72…`) passed the same rows on seven kernels. The rc.3 portable artifact (`579f4436…`, object `59e6447e…`) passed the same coarse `guard.deny` row on five guest kernels; its bare-host row is `BLOCKED`. The rc.6 artifact (`80828fb0…`) passed the eight-hook per-hook matrix on all five guest kernels (shadow allow + medium finding, armed `-EPERM` + HIGH finding, authorised uid allow, unrelated control allow, `SIGHUP` disarm allow + shadow finding for each of the eight hooks) and the 16/16 inode-guard row; its bare-host row is 57/0/0 with host config isolated and did not include the eight-hook matrix. A default `cargo test` pass is not evidence of denial |
+| Retracting access through an fd opened *before* arming | `NOT_RUN` on the current Release Candidate 7 object; `PASS` (coarse) on the rc.1, rc.2 and rc.3 objects; full matrix `NOT_RUN` on rc.3 | The earlier VM runner observed `-EPERM` for `read`, `write`, `ftruncate` and `fchmod` through a pre-armed fd on the prior object. The rc.1 object (`253dc6f1…`) passed `privileged.preopened_fd` (read/write/ftruncate/fchmod denied with EPERM) on five kernels on 2026-12-09, and the rc.2 artifact (`1343ce72…`) passed it on seven kernels. The rc.3 portable artifact (`579f4436…`, object `59e6447e…`) passed the same `privileged.preopened_fd` row on five guest kernels; the bare-host row is `BLOCKED`. A writable **mapping** created before arming is still not revoked — page faults bypass the hook |
+| Kill a confirmed offender | `NOT_RUN` on the current Release Candidate 7 object; `PASS` (coarse) on the rc.1, rc.2 and rc.3 objects; full matrix `NOT_RUN` on rc.3 | `src/respond.rs`, opt-in per rule; signals through a `pidfd` where the kernel has one, `kill(2)` otherwise. The earlier VM run killed a throwaway signalling actor via `pidfd_send_signal` and logged `action=killed`; the rc.1 object (`253dc6f1…`) passed `respond.takedown` (attacker terminated) on five kernels on 2026-12-09, and the rc.2 artifact (`1343ce72…`) passed it on seven kernels. The rc.3 portable artifact (`579f4436…`, object `59e6447e…`) passed the same coarse `respond.takedown` row on five guest kernels; the bare-host row is `BLOCKED`. PID reuse, exclusions, other flags, repeated events, disarm and fallback remain open. See `docs/release/PRQ_FINAL_ENFORCEMENT_PROOF.md` |
 | Kill identity check (pid reuse) | Implemented | The process start time is captured at enrichment and re-verified against a `pidfd` before anything is signalled, so a recycled pid is **refused** rather than killed (W-R3) |
 | Protected-set identity | Partial | `[[protect.targets]]` with `exe`/real `uid`/exact `cgroup` grants immunity (all named fields must hold); F09 excludes `comms` and comm-only targets from immunity while keeping them in the PID-keyed tripwire. Kill-immunity is bound to the pid's start time (W-R4), and the takedown/inspection judges check that same binding before reporting, so a recycled pid no longer produces a false `endpoint:self_tamper` (W2K-10). The kernel's `protected_pids` map is still keyed by pid alone — the record is still emitted for the stale number and is dropped in userspace, with a `debug` line naming why |
 | Kill from inside the kernel | **Planned** | `bpf_send_signal` is not called. `src/config.rs` says so in as many words; `DESIGN.md` §4/§6 describe the host probe |
@@ -495,7 +500,7 @@ daemon; the line says so.
 
 | Command | What it answers | What it does NOT answer |
 |---|---|---|
-| `warden --version` | Which build this is, and the FNV-1a digest of the eBPF object compiled into it. The digest is the part that identifies the object: its **length** does not — a comment-only edit to `bpf/warden.bpf.c` changes the bytes. The current built object is 1,744,440 bytes, SHA-256 `241dd44b84be807368ced6506830f4f0f5bbcaddec13a093eca7c948222554d0`, FNV-1a `242f69259ab6f9b3`; `bpf/.built-from` records the BPF source-hash bundling `143a4068…` that produced it. It has not been requalified for production: on the rc.6 artifact the five guest rows passed 655 checks (655 PASS / 0 FAIL / 0 BLOCKED; 131 per guest, including a 74/74 eight-hook per-hook matrix) and the bare-host Ubuntu 26.04.1 row passed 57 checks (57 PASS / 0 FAIL / 0 BLOCKED with host config isolated; raw host-config run 57 PASS / 1 FAIL, `selftest.exit`, preserved; eight-hook not run there), while real host containment, the remaining exhaustive egress and kill-responder edge-case matrices, and the 24 h soak remain `NOT_RUN` or open. The rc.3 five-row matrix (93 PASS / 0 FAIL / 2 SKIP), its bare-host `BLOCKED` row and its 6 h short soak (15 of 16 criteria, `soak.ring_drops` FAIL with 329 startup events lost) belong to the previous object and do not transfer. The rc.1 and rc.2 matrices and the rc.2 24 h soak `soak.cpu` FAIL likewise identify different builds. Treat this object as unqualified for production. It is built with debug path prefixes relativised via `-fdebug-prefix-map`, so no builder home path is published. `make bpf` refreshes the provenance stamp after a source change. | Whether the object loads or is compatible with an untested kernel. |
+| `warden --version` | Which build this is, and the FNV-1a digest of the eBPF object compiled into it. The digest is the part that identifies the object: its **length** does not — a comment-only edit to `bpf/warden.bpf.c` changes the bytes. The current built object is 2,063,088 bytes, SHA-256 `5cec550c4583b104f3b899f00e7616c8cae7ed9c569c59a34b1f36a8ec49e6b9`, FNV-1a `69891dbc0257a604`; `bpf/.built-from` records the BPF source-hash bundling `6c883e81…` that produced it. It has not been requalified for production: every privileged compatibility, armed-enforcement, containment, live-delivery and 24 h soak row is `NOT_RUN` on the current Release Candidate 7 object. Historical rc.6 rows (five guest rows 655 checks: 655 PASS / 0 FAIL / 0 BLOCKED, 131 per guest including a 74/74 eight-hook per-hook matrix; bare-host Ubuntu 26.04.1 row 57 PASS / 0 FAIL / 0 BLOCKED with host config isolated, raw host-config run 57 PASS / 1 FAIL preserved, eight-hook not run there) belong only to artifact `80828fb0…` / object `241dd44b…` and do not transfer. The rc.3 five-row matrix (93 PASS / 0 FAIL / 2 SKIP), its bare-host `BLOCKED` row and its 6 h short soak (15 of 16 criteria, `soak.ring_drops` FAIL with 329 startup events lost) belong to the previous object and do not transfer. The rc.1 and rc.2 matrices and the rc.2 24 h soak `soak.cpu` FAIL likewise identify different builds. Treat this object as unqualified for production. It is built with debug path prefixes relativised via `-fdebug-prefix-map`, so no builder home path is published. `make bpf` refreshes the provenance stamp after a source change. | Whether the object loads or is compatible with an untested kernel. |
 | `warden --check` | What the **config** would cover: every coverage sentence the agent will run on, plus the warnings it refuses to keep to itself (unread keys, empty loader allowlist, a plaintext uplink, an empty app cgroup). Reads the file only — safe as `ExecStartPre`, safe in CI, safe unprivileged. | Anything about the kernel. `net_vol`'s line deliberately ends "the hooks and their totals are unknown here". |
 | `warden --check --strict` | The same config audit, but unread keys become a hard failure instead of a warning — for CI and the deploy gate. Names only key names, never values. Refused beside any mode other than `--check`/`--doctor`. | Anything about the kernel; normal startup still uses the non-fatal audit. |
 | `warden --profile-list --config-json` | M16: the five profile contracts (features, prerequisites, risks, enforcement and degradation behavior), machine-readable. | Whether a profile can attach on this kernel; that needs the privileged VM gate. |
@@ -865,7 +870,7 @@ requests an on-demand check.
 The Cloud service itself is separate from this repository; this public tree
 contains the Agent client only. See the
 [Cloud ingest contract](docs/CLOUD_INGEST_CONTRACT.md). Live WARDEN Cloud
-delivery/control-plane operation is not qualified by this Release Candidate 6
+delivery/control-plane operation is not qualified by this Release Candidate 7
 candidate.
 
 ## WardenCloud bridge
@@ -1008,10 +1013,11 @@ claim — each scenario lists the exact log lines and the pass condition.
 bpf/warden.h         kernel↔userspace ABI (the 344-byte record)
 bpf/warden.bpf.c     the observational CO-RE sensors (30, incl. io_uring ring
                      creation), six fexit volume counters (incl. the IPv6
-                     datagram pair), eight LSM guarded-file programs, four
-                     OPTIONAL cgroup egress hooks, the two cgroup_skb wire taps
-                     and the optional XDP shield (51 logical + 3 ABI variants
-                     + 9 fentry fast-path trampolines = 63 object entries)
+                     datagram pair), nine LSM guarded-file programs (incl.
+                     inode_rmdir and inode_link), four OPTIONAL cgroup egress
+                     hooks, the two cgroup_skb wire taps and the optional XDP
+                     shield (52 logical + 3 ABI variants + 9 fentry fast-path
+                     trampolines = 64 object entries)
 bpf/vmlinux.h        generated from this host's BTF
 src/events.rs        ABI mirror + /proc enrichment
 src/config.rs        warden.toml policy + cgroup/mTLS validation + schema version

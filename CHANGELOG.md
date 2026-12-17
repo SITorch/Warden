@@ -7,7 +7,52 @@ and the project follows Semantic Versioning.
 
 ## [Unreleased]
 
-No changes are queued after `0.1.0-rc.6`.
+No changes are queued after `0.1.0-rc.7`.
+
+## [0.1.0-rc.7] — 2026-12-17
+
+Unpublished, untagged, and not qualified. This candidate fixes the source-code
+issues flagged across the four RASA review waves, rebuilding the embedded eBPF
+object to 64 entries. No privileged qualification has been run against the
+rc.7 object: compatibility, armed-enforcement, containment, live-delivery and
+24 h soak rows are `NOT_RUN`, and rc.6 evidence belongs to its own artifact and
+does not transfer. Production remains `NOT QUALIFIED`.
+
+### Fixed
+
+- **BPF lifecycle authorization.** Lifecycle commands are authorized only by an
+  explicit `allow_loader_exes` entry, an exact non-deleted trusted runtime
+  executable path (`TRUSTED_BPF_LIFECYCLE_EXES`), or Warden's own pid when the
+  current executable matches; `comm` is never trusted, and unreadable or
+  deleted executables still fire.
+- **Kernelfs mount exemptions.** Outside the app cgroup, high-risk kernelfs
+  mounts are suppressed only for explicit `allow_sources`, an exact
+  non-deleted trusted or allowlisted actor executable, or `MS_REMOUNT=32`;
+  inside the app cgroup they always fire. `comm` is never consulted.
+- **Verified sticky-origin classification.** Sticky-origin classification comes
+  only from the verified executable basename (`classify_sticky_origins` /
+  `merge_sticky_origins`), never `comm`. `AncestorHop` carries an explicit
+  synthetic marker for test placeholders, and `verified_name()` returns the
+  verified executable basename (with `" (deleted)"` stripped) except on
+  synthetic hops. Lineage, cloud/AI defense ancestor checks and binary
+  provenance consume `verified_name()`, and synthetic RASA-075 placeholders
+  still classify.
+- **Atomic staged quarantine with rollback cleanup.** `quarantine_file` stages
+  the original leaf in its same parent directory through an open directory fd
+  and unique `.stage` name, verifies the staged `dev/ino` against the hashed
+  fd, writes payload/metadata, then unlinks the staged leaf. `abort_quarantine`
+  removes payload/metadata and restores the staged leaf on mismatch or any
+  post-staging failure.
+- **Release security gate.** Replaced the production
+  `CString::new("/").unwrap()` in `src/remote_control.rs` with a static C
+  string literal; `scripts/check_release_security.py` passes.
+- **Inventory and regression coverage.** Updated shipped inventory expectations
+  and documentation to the 64-entry / 52-logical-program object (30
+  observational, 6 fexit, 9 BPF-LSM hooks including `lsm/inode_link`, 4 cgroup,
+  2 cgroup_skb, 1 XDP; plus 3 cross-kernel ABI variants and 9 fentry
+  fast-path trampolines). Added regression tests for lifecycle trust,
+  kernelfs exemptions, spoofed sticky origins, synthetic ancestor
+  classification and quarantine post-staging rollback.
 
 ## [0.1.0-rc.6] — 2026-12-15
 

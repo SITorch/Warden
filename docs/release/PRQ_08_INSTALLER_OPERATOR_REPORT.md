@@ -1,5 +1,13 @@
 # WARDEN-PRQ-01 — Phase 8 Installer & Operator Experience Report
 
+> **Release Candidate 7 boundary (2026-12-17):** the current candidate is
+> `0.1.0-rc.7` (artifact `a5c297e8…`, object `5cec550c…`, 2,063,088 bytes). Its
+> clean-host install/service/reload/deadman row and all other qualification
+> rows are `NOT_RUN` on the current object. The rc.6 installer evidence below
+> applies only to artifact `80828fb0…` / object `241dd44b…` and does not
+> transfer.
+
+
 status=`PASS_WITH_LIMITATIONS` for the packaged CLI/installer; `NOT_RUN` for a
 real installation on a production or staging host.
 

@@ -1,5 +1,12 @@
 # WARDEN-PRQ-01 — Phase 7 Test Coverage & Performance / Soak Report
 
+> **Release Candidate 7 boundary (2026-12-17):** the current candidate is
+> `0.1.0-rc.7` (artifact `a5c297e8…`, object `5cec550c…`, 2,063,088 bytes). It
+> has not been requalified: every privileged and soak row is `NOT_RUN` on the
+> current object. The rc.3/rc.6 soak evidence and plan below apply only to their
+> own historical objects and do not transfer.
+
+
 status=`PASS` for unprivileged test execution; the rc.3 six-hour short soak
 FAILED `soak.ring_drops` (startup transient), and the 24 h soak and
 long-duration qualification remain `NOT_RUN`.
@@ -218,7 +225,12 @@ to `RESULT.txt`), guest identity and tool hashes, and the ring-size probe.
 string in the shared analyzer, explained in `ENVIRONMENT.md` §4. The pinned
 artifact hash in `run.log`, `meta.txt` and every sample is `579f4436…` (rc.3).
 
-### 3.3 RC.6 24-hour soak plan (pre-registered, NOT_RUN)
+### 3.3 RC.6 24-hour soak plan (historical pre-registration; rc.7 24 h soak NOT_RUN)
+
+> **Release Candidate 7 boundary (2026-12-17):** the rc.7 object `5cec550c…`
+> (artifact `a5c297e8…`, 2,063,088 bytes) has **not been requalified**. No soak
+> has run on rc.7 and its 24 h soak is `NOT_RUN`; `RC6_SOAK_PLAN.md` remains the
+> historical rc.6 pre-registration only and does not transfer to rc.7.
 
 The rc.6 artifact `80828fb0…` (object `241dd44b…`) has **not** run a soak.
 `docs/release/RC6_SOAK_PLAN.md` pre-registers the run before it starts: the
@@ -255,5 +267,7 @@ Unprivileged test execution: `PASS`. Long-duration performance/soak
 qualification for rc.2: `FAIL` — the 24 h run missed the pre-registered CPU mean
 bound (18.45 % > 15 %), and the raw analyzer's `OVERALL: PASS` is invalid
 because it included an impossible sample. For the current rc.3 object the soak
-is `NOT_RUN` (§3.2). Production remains `NOT QUALIFIED`, a production
-qualification blocker. No performance superiority or capacity claim is made.
+is `NOT_RUN` (§3.2). The current Release Candidate 7 object `5cec550c…` has not
+been requalified and its 24 h soak is `NOT_RUN`. Production remains
+`NOT QUALIFIED`, a production qualification blocker. No performance superiority
+or capacity claim is made.

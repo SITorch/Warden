@@ -339,6 +339,7 @@ fn wrd_28_lineage_detects_pr_set_name_via_exe_basename() {
         pid: 100,
         comm: "renamed_srv".to_string(),
         exe: Some("/usr/sbin/nginx".to_string()),
+        synthetic: false,
     }];
     let child = ProcessInfo {
         pid: 200,
@@ -4561,16 +4562,19 @@ fn w8_l12_recon_burst_tracker_anchors_on_immediate_parent_not_pid1() {
             pid: 1,
             comm: "systemd".into(),
             exe: Some("/sbin/init".into()),
+            synthetic: false,
         },
         warden::lineage::AncestorHop {
             pid: 500,
             comm: "sshd".into(),
             exe: Some("/usr/sbin/sshd".into()),
+            synthetic: false,
         },
         warden::lineage::AncestorHop {
             pid: 7000,
             comm: "bash".into(),
             exe: Some("/bin/bash".into()),
+            synthetic: false,
         },
     ];
     let mk = |ppid: u32, comm: &str, cmd: &str| warden::detect::ProcessInfo {

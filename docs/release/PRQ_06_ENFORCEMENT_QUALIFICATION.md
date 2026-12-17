@@ -1,5 +1,14 @@
 # WARDEN-PRQ-01 — Phase 6 Enforcement Qualification Status
 
+> **Release Candidate 7 boundary (2026-12-17):** the executed rows in this
+> report belong to the historical Release Candidate 6 artifact `80828fb0…` /
+> object `241dd44b…`. Release Candidate 7 (`0.1.0-rc.7`, artifact `a5c297e8…`,
+> object `5cec550c…`, 2,063,088 bytes) has **not been requalified**: every
+> enforcement qualification row is `NOT_RUN` on the current object. The rc.6
+> status token and evidence below are retained as historical record only and do
+> not transfer to Release Candidate 7.
+
+
 status=`EXECUTED on five guest kernels, the Ubuntu 26.04 bare host, and one Debian 13 disposable VM for Release Candidate 6 (guest rows 655 PASS / 0 FAIL / 0 BLOCKED, including eight-hook 74/74 each and exhaustive egress 96/96 each; bare-host row 57 PASS / 0 FAIL / 0 BLOCKED with host config isolated; real host containment 168 PASS / 0 FAIL / 0 BLOCKED on Debian 13 disposable VM); not a production qualification`
 
 The three enforcement axes now each have live, armed evidence on the rc.6
