@@ -89,7 +89,7 @@ if grep -rnE "(/home/[a-zA-Z0-9_-]+|/Users/[a-zA-Z0-9_-]+|BEGIN (RSA |EC |OPENSS
      "$STAGE/src" "$STAGE/bpf/warden.bpf.c" "$STAGE/bpf/warden.h" \
      "$STAGE/config" "$STAGE/systemd" "$STAGE/scripts" "$STAGE/tests" \
      "$STAGE/docs" "$STAGE/README.md" "$STAGE/Makefile" \
-     2>/dev/null | grep -vE '(/home/user"|/home/user/|/home/u/|/home/dev/warden|export_clean_release\.sh|src/safe_log\.rs:[0-9]+:.*KEY_CANARY)'; then
+     2>/dev/null | grep -vE '(/home/user"|/home/user/|/home/u/|/home/dev/warden|export_clean_release\.sh|src/safe_log\.rs:[0-9]+:.*KEY_CANARY|src/persistence\.rs:[0-9]+:.*classify_artifact\("/home/alice/\.zshrc"\))'; then
   fail "potential path or secret leak detected in staged tree (see above)"
 fi
 

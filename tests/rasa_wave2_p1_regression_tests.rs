@@ -375,7 +375,8 @@ fn rasa_055_guarded_access_sets_wants_kill_when_kill_ransomware_enabled() {
         denied: false,
         observed: false,
         would_deny: true,
-        dev: meta.st_dev(),
+        // AccessInfo.dev is the raw kernel dev_t stamped by BPF, not glibc st_dev.
+        dev: warden::guard::to_kernel_dev(meta.st_dev()),
         ino: meta.st_ino(),
         authorized_uid: 0,
         allow_root: false,
