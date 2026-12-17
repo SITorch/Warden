@@ -387,7 +387,11 @@ impl IocEngine {
             });
         }
         match ip {
-            IpAddr::V4(v4) => self.match_cidr_v4(v4),
+            IpAddr::V4(v4) => self.match_cidr_v4(v4).or_else(|| {
+                // RC7-261: Also match IPv4-mapped IPv6 CIDRs with prefix < 96
+                // (e.g. `::ffff:0:0/80`) stored in `cidrs_v6`.
+                self.match_cidr_v6(v4.to_ipv6_mapped())
+            }),
             IpAddr::V6(v6) => self.match_cidr_v6(v6),
         }
     }

@@ -739,9 +739,6 @@ pub fn collect_live_socket_coverage() -> SocketCoverageSnapshot {
     let mut holders_capped = false;
     let mut total_holders = 0usize;
     for pid in pids_to_scan {
-        if holders_capped {
-            break;
-        }
         let ns = read_ns_tuple(pid);
         if let Some(netns) = ns.netns_ino {
             if let Some(cands) = netns_rep_pids.get_mut(&netns) {
@@ -753,6 +750,11 @@ pub fn collect_live_socket_coverage() -> SocketCoverageSnapshot {
             } else {
                 netns_capped = true;
             }
+        }
+        // RC7-REG-08: Always continue discovering `netns_rep_pids` across all PIDs
+        // even after per-socket holder tracking reaches `MAX_SOCKET_HOLDERS_TOTAL`.
+        if holders_capped {
+            continue;
         }
 
         let fd_dir = format!("/proc/{pid}/fd");

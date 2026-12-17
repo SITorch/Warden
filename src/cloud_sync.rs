@@ -377,6 +377,8 @@ struct WireShunDelta {
     signature_ed25519: String,
     #[serde(default)]
     public_key_ed25519: String,
+    #[serde(default)]
+    sig_version: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -397,6 +399,8 @@ struct WireBundle {
     signature_ed25519: String,
     public_key_ed25519: String,
     active: bool,
+    #[serde(default)]
+    sig_version: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -409,12 +413,16 @@ struct WireCommandList {
 struct WireCommand {
     id: String,
     node_id: String,
+    #[serde(default)]
+    tenant_id: Option<String>,
     action: String,
     #[serde(default)]
     payload: serde_json::Value,
     payload_sha256: String,
     signature_ed25519: String,
     expires_at: String,
+    #[serde(default)]
+    sig_version: Option<String>,
 }
 
 /// Extract a raw JSON value token for `field_name` from a UTF-8 JSON object
@@ -545,6 +553,50 @@ fn extract_raw_json_field(body: &str, field_name: &str) -> anyhow::Result<Option
         }
     }
     Ok(matched)
+}
+
+/// RC7-078: Encode a length-prefixed, domain-separated canonical byte preimage
+/// so arbitrary field delimiters can never collide across message types.
+fn build_len_prefixed_preimage(domain_tag: &str, fields: &[&[u8]]) -> Vec<u8> {
+    let cap: usize = 8 + domain_tag.len() + fields.iter().map(|f| 8 + f.len()).sum::<usize>();
+    let mut out = Vec::with_capacity(cap);
+    out.extend_from_slice(&(domain_tag.len() as u64).to_be_bytes());
+    out.extend_from_slice(domain_tag.as_bytes());
+    for field in fields {
+        out.extend_from_slice(&(field.len() as u64).to_be_bytes());
+        out.extend_from_slice(field);
+    }
+    out
+}
+
+/// RC7-078: Domain-separated v2 bundle digest binding `wire.id`, `tenant_id`,
+/// `version`, scope, and raw payload sections with unambiguous length prefixes.
+#[allow(clippy::too_many_arguments)]
+pub fn compute_bundle_digest_v2(
+    bundle_id: &str,
+    tenant_id: &str,
+    version: i64,
+    scope_type: &str,
+    scope_id: &str,
+    rules_toml: &str,
+    ioc_csv: &str,
+    raw_exceptions_json: &str,
+) -> String {
+    let ver_str = version.to_string();
+    let preimage = build_len_prefixed_preimage(
+        "warden-bundle-v2",
+        &[
+            bundle_id.as_bytes(),
+            tenant_id.as_bytes(),
+            ver_str.as_bytes(),
+            scope_type.as_bytes(),
+            scope_id.as_bytes(),
+            rules_toml.as_bytes(),
+            ioc_csv.as_bytes(),
+            raw_exceptions_json.as_bytes(),
+        ],
+    );
+    hex(&sha256(&preimage))
 }
 
 /// Compute `bundleDigest` matching `WardenCloud/internal/policy/manager.go`.
@@ -2056,9 +2108,34 @@ pub fn apply_signed_fleet_security_update(
             }
         } else if let Some(applied_rot) = chain.iter().rfind(|r| r.new_key_id == cand.active_key_id)
         {
-            // At-least-once delivery: the agent already sits on `new_key_id`
-            // (either the single rotation or the tip/suffix of a rotation chain).
-            let step_keys = cand.trusted_public_keys(now_unix);
+            // RC7-265: At-least-once delivery for an already-applied rotation chain.
+            // Require the delivered envelope's `new_pub_hex` to match our persisted
+            // `active_pub_hex` AND accept either a currently trusted key or the
+            // recorded `previous_pub_hex` (provided it is not revoked) so expired
+            // grace windows never wedge idempotent re-delivery.
+            let same_new_pub = ct_eq(
+                applied_rot
+                    .new_pub_hex
+                    .trim()
+                    .to_ascii_lowercase()
+                    .as_bytes(),
+                cand.active_pub_hex.trim().to_ascii_lowercase().as_bytes(),
+            );
+            if !same_new_pub {
+                return Err("rotation_rejected:already_applied_new_pub_mismatch".to_string());
+            }
+            let mut step_keys = cand.trusted_public_keys(now_unix);
+            if let Some(prev_pk) = cand.previous_pub_hex.as_ref() {
+                let prev_id_revoked = cand
+                    .previous_key_id
+                    .as_ref()
+                    .is_some_and(|id| cand.revoked_key_ids.contains(id));
+                let prev_pk_lower = prev_pk.trim().to_ascii_lowercase();
+                let prev_pk_revoked = cand.revoked_pub_keys_hex.contains(&prev_pk_lower);
+                if !prev_id_revoked && !prev_pk_revoked && !step_keys.contains(&prev_pk_lower) {
+                    step_keys.push(prev_pk_lower);
+                }
+            }
             let msg = applied_rot.canonical_sign_payload();
             let sig_ok = step_keys
                 .iter()
@@ -2351,12 +2428,21 @@ pub fn process_apply_receipt(
             succeeded: true,
             ..
         } => {
-            if let Some((pv, raw)) = pending_bundle_raw.take() {
-                if pv == *version {
-                    if let Err(e) = persist_verified_bundle_cache(state_dir, &raw) {
-                        log::warn!(
-                            "cloud_control: failed to persist active signed bundle cache v{version}: {e}"
-                        );
+            // RC7-257: Persist the verified cache BEFORE advancing `cloud_anti_rollback.json`
+            // and keep `pending_bundle_raw` on failure so an ephemeral disk error never
+            // permanently strands the node at a higher watermark without a cached bundle.
+            if let Some((pv, raw)) = pending_bundle_raw.as_ref() {
+                if pv == version {
+                    match persist_verified_bundle_cache(state_dir, raw) {
+                        Ok(()) => {
+                            *pending_bundle_raw = None;
+                        }
+                        Err(e) => {
+                            log::error!(
+                                "cloud_control: failed to persist active signed bundle cache v{version} ({e}); deferring anti-rollback commit"
+                            );
+                            return;
+                        }
                     }
                 }
             }
@@ -2378,16 +2464,22 @@ pub fn process_apply_receipt(
             status: ShunApplyStatus::Applied,
             ..
         } => {
-            if let Some((pv, raw)) = pending_shun_raw.take() {
-                if pv == *version {
+            if let Some((pv, raw)) = pending_shun_raw.as_ref() {
+                if pv == version {
                     let now_unix = SystemTime::now()
                         .duration_since(UNIX_EPOCH)
                         .map(|d| d.as_secs() as i64)
                         .unwrap_or(0);
-                    if let Err(e) = persist_verified_shun_cache(state_dir, &raw, now_unix) {
-                        log::warn!(
-                            "cloud_control: failed to persist active signed shun cache v{version}: {e}"
-                        );
+                    match persist_verified_shun_cache(state_dir, raw, now_unix) {
+                        Ok(()) => {
+                            *pending_shun_raw = None;
+                        }
+                        Err(e) => {
+                            log::error!(
+                                "cloud_control: failed to persist active signed shun cache v{version} ({e}); deferring anti-rollback commit"
+                            );
+                            return;
+                        }
                     }
                 }
             }
@@ -2564,6 +2656,20 @@ fn run_poller(
     let mut anti_rollback = match load_anti_rollback_state_strict(&anti_rollback_path) {
         Ok(st) => st,
         Err(e) => {
+            // RC7-243: Lock BEFORE quarantining so a concurrent reader/restart can
+            // never observe quarantined absence without `state_degraded.lock`.
+            if !is_state_degraded_locked(&state_dir) {
+                if let Err(le) = write_state_degraded_lock(
+                    &state_dir,
+                    "corrupted anti-rollback state detected on startup",
+                ) {
+                    log::error!(
+                        "cloud_control: aborting poller FAIL-CLOSED: cannot persist {} before quarantining anti-rollback state ({le})",
+                        STATE_DEGRADED_LOCK_FILE
+                    );
+                    return;
+                }
+            }
             let q = crate::blind_spots::quarantine_corrupted_state(&anti_rollback_path);
             log::error!(
                 "cloud_control: CRITICAL anti-rollback state load failed ({e}); quarantined={q:?}; entering FAIL-CLOSED state_degraded mode"
@@ -2594,6 +2700,18 @@ fn run_poller(
     ) {
         Ok(pair) => pair,
         Err(e) => {
+            if !is_state_degraded_locked(&state_dir) {
+                if let Err(le) = write_state_degraded_lock(
+                    &state_dir,
+                    "corrupted replay ledger detected on startup",
+                ) {
+                    log::error!(
+                        "cloud_control: aborting poller FAIL-CLOSED: cannot persist {} before quarantining replay ledger ({le})",
+                        STATE_DEGRADED_LOCK_FILE
+                    );
+                    return;
+                }
+            }
             let q = crate::blind_spots::quarantine_corrupted_state(&effective_replay_path);
             log::error!(
                     "cloud_control: CRITICAL replay ledger load failed ({e}); quarantined={q:?}; entering FAIL-CLOSED state_degraded mode"
@@ -2610,6 +2728,18 @@ fn run_poller(
     ) {
         Ok(j) => j,
         Err(e) => {
+            if !is_state_degraded_locked(&state_dir) {
+                if let Err(le) = write_state_degraded_lock(
+                    &state_dir,
+                    "corrupted ACK journal detected on startup",
+                ) {
+                    log::error!(
+                        "cloud_control: aborting poller FAIL-CLOSED: cannot persist {} before quarantining ACK journal ({le})",
+                        STATE_DEGRADED_LOCK_FILE
+                    );
+                    return;
+                }
+            }
             let q = crate::blind_spots::quarantine_corrupted_state(&ack_journal_path);
             log::error!(
                 "cloud_control: CRITICAL ACK journal load failed ({e}); quarantined={q:?}; entering FAIL-CLOSED state_degraded mode"
@@ -2645,6 +2775,18 @@ fn run_poller(
     {
         Ok(inbox) => inbox,
         Err(e) => {
+            if !is_state_degraded_locked(&state_dir) {
+                if let Err(le) = write_state_degraded_lock(
+                    &state_dir,
+                    "corrupted command inbox detected on startup",
+                ) {
+                    log::error!(
+                        "cloud_control: aborting poller FAIL-CLOSED: cannot persist {} before quarantining command inbox ({le})",
+                        STATE_DEGRADED_LOCK_FILE
+                    );
+                    return;
+                }
+            }
             let q = crate::blind_spots::quarantine_corrupted_state(&command_inbox_path);
             log::error!(
                 "cloud_control: CRITICAL command inbox load failed ({e}); quarantined={q:?}; entering FAIL-CLOSED state_degraded mode"
@@ -2671,6 +2813,18 @@ fn run_poller(
         Ok(fi) => Some(fi),
         Err(crate::blind_spots::StateLoadError::NotFoundFirstRun) => None,
         Err(e) => {
+            if !is_state_degraded_locked(&state_dir) {
+                if let Err(le) = write_state_degraded_lock(
+                    &state_dir,
+                    "corrupted fleet identity state detected on startup",
+                ) {
+                    log::error!(
+                        "cloud_control: aborting poller FAIL-CLOSED: cannot persist {} before quarantining fleet identity ({le})",
+                        STATE_DEGRADED_LOCK_FILE
+                    );
+                    return;
+                }
+            }
             let q = crate::blind_spots::quarantine_corrupted_state(&fleet_id_path);
             log::error!(
                 "cloud_control: CRITICAL fleet identity state load failed ({e}); quarantined={q:?}; entering FAIL-CLOSED state_degraded mode"
@@ -2899,24 +3053,30 @@ fn run_poller(
                                             previous_pub_hex: None,
                                             grace_until_unix: 0,
                                             revoked_key_ids: std::collections::BTreeSet::new(),
+                                            revoked_pub_keys_hex: std::collections::BTreeSet::new(),
                                             node_revoked: false,
                                         };
                                         match pinned.save(&fleet_id_path) {
                                             Ok(()) => {
                                                 fleet_identity = Some(pinned);
+                                                trusted_pub_hex = Some(clean);
+                                                log::info!(
+                                                    "cloud_control: pinned WardenCloud Ed25519 signing key"
+                                                );
                                             }
                                             Err(e) => {
-                                                log::warn!(
-                                                    "cloud_control: failed to persist TOFU key to {}: {e}",
+                                                log::error!(
+                                                    "cloud_control: failed to persist TOFU key to {} ({e}); refusing in-memory trust",
                                                     fleet_id_path.display()
                                                 );
                                             }
                                         }
+                                    } else {
+                                        trusted_pub_hex = Some(clean);
+                                        log::info!(
+                                            "cloud_control: pinned WardenCloud Ed25519 signing key"
+                                        );
                                     }
-                                    trusted_pub_hex = Some(clean);
-                                    log::info!(
-                                        "cloud_control: pinned WardenCloud Ed25519 signing key"
-                                    );
                                 }
                             }
                         }
@@ -4063,15 +4223,28 @@ fn verify_and_parse_bundle_scoped_with_keys_inner(
             wire.id
         );
     }
-    let computed = compute_bundle_digest(
-        &wire.tenant_id,
-        wire.version,
-        &wire.scope_type,
-        &wire.scope_id,
-        &wire.rules_toml,
-        &wire.ioc_csv,
-        &raw_exc,
-    );
+    let computed = match wire.sig_version.as_deref() {
+        Some("v2") => compute_bundle_digest_v2(
+            &wire.id,
+            &wire.tenant_id,
+            wire.version,
+            &wire.scope_type,
+            &wire.scope_id,
+            &wire.rules_toml,
+            &wire.ioc_csv,
+            &raw_exc,
+        ),
+        None | Some("v1") | Some("") => compute_bundle_digest(
+            &wire.tenant_id,
+            wire.version,
+            &wire.scope_type,
+            &wire.scope_id,
+            &wire.rules_toml,
+            &wire.ioc_csv,
+            &raw_exc,
+        ),
+        Some(other) => anyhow::bail!("unsupported bundle sig_version {:?}", other),
+    };
     if !ct_eq(
         computed.as_bytes(),
         wire.sha256_hex.to_ascii_lowercase().as_bytes(),
@@ -4193,17 +4366,43 @@ fn verify_and_parse_commands_with_keys(
             );
             continue;
         }
-        let sign_msg = format!(
-            "{}|{}|{}|{}|{}",
-            cmd.id,
-            cmd.node_id,
-            cmd.action,
-            cmd.payload_sha256.to_ascii_lowercase(),
-            exp_unix
-        );
+        let sign_bytes: Vec<u8> = match cmd.sig_version.as_deref() {
+            Some("v2") => {
+                let exp_str = exp_unix.to_string();
+                let payload_sha_lower = cmd.payload_sha256.to_ascii_lowercase();
+                build_len_prefixed_preimage(
+                    "warden-cmd-v2",
+                    &[
+                        cmd.id.as_bytes(),
+                        cmd.node_id.as_bytes(),
+                        cmd.tenant_id.as_deref().unwrap_or("").as_bytes(),
+                        cmd.action.as_bytes(),
+                        payload_sha_lower.as_bytes(),
+                        exp_str.as_bytes(),
+                    ],
+                )
+            }
+            None | Some("v1") | Some("") => format!(
+                "{}|{}|{}|{}|{}",
+                cmd.id,
+                cmd.node_id,
+                cmd.action,
+                cmd.payload_sha256.to_ascii_lowercase(),
+                exp_unix
+            )
+            .into_bytes(),
+            Some(other) => {
+                log::error!(
+                    "cloud_control: REJECTED command {} (unsupported sig_version {:?})",
+                    cmd.id,
+                    other
+                );
+                continue;
+            }
+        };
         if !trusted_keys
             .iter()
-            .any(|pk| verify_ed25519_hex(pk, sign_msg.as_bytes(), &cmd.signature_ed25519))
+            .any(|pk| verify_ed25519_hex(pk, &sign_bytes, &cmd.signature_ed25519))
         {
             log::error!(
                 "cloud_control: REJECTED command {} (invalid Ed25519 signature)",
@@ -4424,6 +4623,29 @@ fn verify_and_parse_commands_with_keys(
     Ok(out)
 }
 
+fn compute_shun_delta_digest_v2(
+    delta_id: &str,
+    tenant_id: &str,
+    version: u64,
+    entries: &[WireShunEntry],
+) -> String {
+    let ver_str = version.to_string();
+    let mut fields_owned: Vec<Vec<u8>> = Vec::with_capacity(3 + entries.len() * 3);
+    fields_owned.push(delta_id.as_bytes().to_vec());
+    fields_owned.push(tenant_id.as_bytes().to_vec());
+    fields_owned.push(ver_str.as_bytes().to_vec());
+    for e in entries {
+        fields_owned.push(e.cidr.trim().as_bytes().to_vec());
+        fields_owned.push(e.ttl_secs.to_string().into_bytes());
+        fields_owned.push(e.reason.trim().as_bytes().to_vec());
+    }
+    let refs: Vec<&[u8]> = fields_owned.iter().map(Vec::as_slice).collect();
+    hex(&sha256(&build_len_prefixed_preimage(
+        "warden-shun-delta-v2",
+        &refs,
+    )))
+}
+
 fn compute_shun_delta_digest(tenant_id: &str, version: u64, entries: &[WireShunEntry]) -> String {
     let mut buf = format!("warden-shun-delta-v1\n{tenant_id}\n{version}\n");
     for e in entries {
@@ -4546,7 +4768,15 @@ fn verify_and_parse_shun_delta_scoped_with_keys_inner(
             wire.id
         );
     }
-    let expected_digest = compute_shun_delta_digest(&wire.tenant_id, wire.version, &wire.entries);
+    let expected_digest = match wire.sig_version.as_deref() {
+        Some("v2") => {
+            compute_shun_delta_digest_v2(&wire.id, &wire.tenant_id, wire.version, &wire.entries)
+        }
+        None | Some("v1") | Some("") => {
+            compute_shun_delta_digest(&wire.tenant_id, wire.version, &wire.entries)
+        }
+        Some(other) => anyhow::bail!("unsupported shun-delta sig_version {:?}", other),
+    };
     if !ct_eq(
         wire.sha256_hex.to_ascii_lowercase().as_bytes(),
         expected_digest.as_bytes(),
@@ -5858,6 +6088,7 @@ mod tests {
             previous_pub_hex: Some(pub1.clone()),
             grace_until_unix: 1_700_000_100,
             revoked_key_ids: ["key-1".to_string()].into_iter().collect(),
+            revoked_pub_keys_hex: Default::default(),
             node_revoked: false,
         });
         fleet_id.as_ref().unwrap().save(&fleet_path).unwrap();
@@ -5928,6 +6159,7 @@ mod tests {
             previous_pub_hex: Some(pub1.clone()),
             grace_until_unix: 1_700_010_000,
             revoked_key_ids: Default::default(),
+            revoked_pub_keys_hex: Default::default(),
             node_revoked: false,
         });
         let mut trusted_pub = Some(pub2.clone());

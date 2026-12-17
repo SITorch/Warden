@@ -157,13 +157,16 @@ impl AlertBudgetController {
             .get("reason")
             .and_then(|v| v.as_str())
             .unwrap_or("unknown");
-        // W8-H12: Separate enforcement-armed findings from unarmed analytic
-        // buckets so unarmed floods can never share a key with armed findings.
+        // W8-H12 / RC7-073: Separate enforcement-armed findings, distinct PID
+        // lifetimes (`starttime`), and severity tiers (`severity`) so low-severity
+        // noise or an earlier PID occupant can never starve High/Critical alerts.
         let bucket_key = format!(
-            "{}|{}|{}|{}",
+            "{}|{}|{}|{}|{:?}|{}",
             finding.event_type.as_str(),
             reason,
             finding.process.pid,
+            finding.process.starttime.unwrap_or(0),
+            finding.severity,
             finding.wants_kill as u8
         );
 
@@ -381,6 +384,15 @@ impl ExceptionEngine {
         {
             return None;
         }
+        // RC7-089: Fileless / deleted executables can never be exempted by any rule.
+        if finding
+            .process
+            .exe
+            .as_deref()
+            .is_some_and(|e| e.ends_with(" (deleted)"))
+        {
+            return None;
+        }
         let reason = finding
             .detail
             .get("reason")
@@ -406,6 +418,10 @@ impl ExceptionEngine {
                 if !crate::detect::has_path_prefix(exe, pfx.as_str()) {
                     continue;
                 }
+            } else if rule.comm.is_some() && exe.is_empty() {
+                // RC7-089: A comm-only rule without an exe prefix must not
+                // exempt an actor whose `/proc/<pid>/exe` is unreadable.
+                continue;
             }
             if let Some(ref needle) = rule.cgroup_contains {
                 if !cg.contains(needle.as_str()) {

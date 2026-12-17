@@ -31,8 +31,17 @@ use crate::egress::{
     EgressRule, LpmRule, LpmV4Data, LpmV4KeySpec, LpmV6Data, LpmV6KeySpec,
 };
 use crate::loader::Loaded;
-use crate::secure_fs::{ensure_secure_parent_dir, TrustPolicy};
+use crate::secure_fs::{ensure_secure_parent_dir, remove_file_strict, TrustPolicy};
 use crate::xdp::{canonicalize_ip, parse_cidr, CidrNet, XdpMode};
+
+fn write_degraded_lock_next_to(path: &Path) {
+    if let Some(dir) = path.parent() {
+        let lock_path = dir.join("state_degraded.lock");
+        if ensure_secure_parent_dir(&lock_path, TrustPolicy::spool()).is_ok() {
+            let _ = atomic_write_0600_nofollow_strict(&lock_path, b"degraded\n");
+        }
+    }
+}
 
 pub const CLOUD_CONTAINMENT_FILE: &str = "cloud_containment.json";
 
@@ -52,6 +61,9 @@ pub struct ContainmentState {
     pub prev_egress_pkt_arm: Option<bool>,
     #[serde(default)]
     pub prev_xdp_mode: Option<u32>,
+    /// RC7-270: Prior `CFG_XDP_SYNPROXY_ARM` state captured before containment.
+    #[serde(default)]
+    pub prev_xdp_synproxy_arm: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,6 +98,9 @@ pub struct ContainmentController {
     /// RASA-046: Monotonic in-process deadline so NTP/wall-clock jumps cannot
     /// prematurely lift or indefinitely extend active containment.
     auto_lift_deadline: Option<std::time::Instant>,
+    /// RC7-118: Fail-closed flag set when persisted containment state on disk
+    /// is corrupt/unreadable so callers refuse silent lift or posture downgrade.
+    pub degraded_reason: Option<String>,
 }
 
 impl ContainmentController {
@@ -96,13 +111,31 @@ impl ContainmentController {
             state: None,
             handles: InstalledKernelHandles::default(),
             auto_lift_deadline: None,
+            degraded_reason: None,
         };
         ctrl.load_from_disk();
         ctrl
     }
 
     pub fn is_contained(&self) -> bool {
-        self.state.as_ref().is_some_and(|s| s.contained)
+        self.degraded_reason.is_some() || self.state.as_ref().is_some_and(|s| s.contained)
+    }
+
+    /// RC7-256: Compute remaining auto-lift seconds from the monotonic
+    /// deadline when present, falling back to `auto_lift_at_unix` only after restart.
+    pub fn remaining_auto_lift_secs(&self, now_unix: i64) -> u64 {
+        if let Some(deadline) = self.auto_lift_deadline {
+            let now = std::time::Instant::now();
+            return deadline
+                .saturating_duration_since(now)
+                .as_secs()
+                .max(if deadline > now { 1 } else { 0 });
+        }
+        self.state
+            .as_ref()
+            .and_then(|s| s.auto_lift_at_unix)
+            .map(|exp| exp.saturating_sub(now_unix).max(0) as u64)
+            .unwrap_or(0)
     }
 
     pub fn active_state(&self) -> Option<&ContainmentState> {
@@ -130,24 +163,36 @@ impl ContainmentController {
             Ok(bytes) => match serde_json::from_slice::<ContainmentState>(&bytes) {
                 Ok(st) if st.contained => {
                     self.state = Some(st);
+                    self.degraded_reason = None;
                 }
                 Ok(_) => {
                     self.state = None;
+                    self.degraded_reason = None;
                 }
                 Err(e) => {
-                    log::error!(
-                        "containment: corrupt {} ({e}); refusing stale state",
+                    let msg = format!(
+                        "containment: corrupt {} ({e}); failing closed",
                         path.display()
                     );
+                    log::error!("{msg}");
                     self.state = None;
+                    self.degraded_reason = Some(msg);
+                    write_degraded_lock_next_to(path);
                 }
             },
             Err(StateLoadError::NotFoundFirstRun) => {
                 self.state = None;
+                self.degraded_reason = None;
             }
             Err(e) => {
-                log::error!("containment: failed reading {}: {e}", path.display());
+                let msg = format!(
+                    "containment: failed reading {} ({e}); failing closed",
+                    path.display()
+                );
+                log::error!("{msg}");
                 self.state = None;
+                self.degraded_reason = Some(msg);
+                write_degraded_lock_next_to(path);
             }
         }
     }
@@ -164,7 +209,8 @@ impl ContainmentController {
                     .map_err(|e| anyhow::anyhow!("persisting {}: {e}", path.display()))?;
             }
             _ => {
-                let _ = std::fs::remove_file(path);
+                // RC7-118: Remove containment file via validated parent dirfd + parent fsync.
+                remove_file_strict(path, TrustPolicy::spool())?;
             }
         }
         Ok(())
@@ -387,6 +433,7 @@ impl ContainmentController {
             prev_egress_arm: prev_gates.0,
             prev_egress_pkt_arm: prev_gates.1,
             prev_xdp_mode: prev_gates.2,
+            prev_xdp_synproxy_arm: None,
         });
         if let Err(e) = self.persist_state() {
             if let (Some(pol), Some(m4), Some(m6)) = (egress_pol, lpm_v4, lpm_v6) {
@@ -489,10 +536,10 @@ impl ContainmentController {
         mono_now_ns: u64,
         auto_lift_secs: u64,
     ) -> Result<ContainmentApplySummary> {
-        let has_egress = loaded.egress_hooks_attached();
+        let has_egress = loaded.egress_containment_usable();
         let has_xdp = loaded.xdp_effective();
         if !has_egress && !has_xdp {
-            bail!("containment refused: zero kernel network hooks attached (neither cgroup egress nor XDP)");
+            bail!("containment refused: zero usable kernel network hooks attached (neither active cgroup egress nor XDP)");
         }
 
         let prev_egress_arm = if has_egress {
@@ -507,6 +554,11 @@ impl ContainmentController {
         };
         let prev_xdp_mode = if has_xdp {
             Some(loaded.xdp_mode().unwrap_or(XdpMode::Disabled).as_u32())
+        } else {
+            None
+        };
+        let prev_xdp_synproxy_arm = if has_xdp {
+            Some(loaded.xdp_synproxy_armed().unwrap_or(false))
         } else {
             None
         };
@@ -527,9 +579,15 @@ impl ContainmentController {
             ),
             None => (prev_egress_arm, prev_egress_pkt_arm, prev_xdp_mode),
         };
+        let preserved_synproxy = self
+            .state
+            .as_ref()
+            .filter(|s| s.contained)
+            .and_then(|s| s.prev_xdp_synproxy_arm)
+            .or(prev_xdp_synproxy_arm);
 
-        // RASA-004: Install egress containment maps & rollback on any XDP/gate error
-        // so partial failures never strand XDP/egress half-armed without state.
+        // RASA-004 + RC7-REG-04: Install egress & XDP containment maps, arm
+        // `CFG_CONTAINMENT_ARM = 1` on BOTH egress and XDP-only hosts, and roll back cleanly on failure.
         let lifeline_entries = if has_egress {
             let (pol, m4, m6) = loaded.egress_policy_and_lpm_ungated();
             let count = self.engage_on_maps(
@@ -555,7 +613,7 @@ impl ContainmentController {
             }
             count
         } else {
-            self.engage_on_maps(
+            let count = self.engage_on_maps(
                 None,
                 None,
                 None,
@@ -566,8 +624,19 @@ impl ContainmentController {
                 mono_now_ns,
                 auto_lift_secs,
                 preserved_gates,
-            )?
+            )?;
+            if let Err(e) = loaded.set_containment_arm(true) {
+                let _ = loaded.set_containment_arm(false);
+                self.lift_loaded(loaded, false);
+                return Err(e);
+            }
+            count
         };
+        if let Some(ref mut st) = self.state {
+            st.prev_xdp_synproxy_arm = preserved_synproxy;
+            let _ = self.persist_state();
+        }
+        self.degraded_reason = None;
 
         if has_xdp {
             let xdp_res = build_xdp_allow_sets(lifeline).and_then(|(xv4, xv6)| {
@@ -590,10 +659,45 @@ impl ContainmentController {
         })
     }
 
+    /// RC7-256: Re-apply containment maps after SIGHUP without resetting
+    /// `engaged_at_unix`, `auto_lift_at_unix`, or the monotonic `auto_lift_deadline`.
+    pub fn rehydrate_loaded(
+        &mut self,
+        loaded: &mut Loaded,
+        lifeline: &ContainmentLifeline,
+        now_unix: i64,
+        mono_now_ns: u64,
+    ) -> Result<ContainmentApplySummary> {
+        let Some(orig) = self.active_state().cloned() else {
+            bail!("containment is not active");
+        };
+        let orig_deadline = self.auto_lift_deadline;
+        let rem_secs = self.remaining_auto_lift_secs(now_unix);
+        let summary = self.engage_loaded(
+            loaded,
+            lifeline,
+            &orig.command_id,
+            &orig.reason,
+            now_unix,
+            mono_now_ns,
+            rem_secs,
+        )?;
+        if let Some(ref mut st) = self.state {
+            st.engaged_at_unix = orig.engaged_at_unix;
+            st.auto_lift_at_unix = orig.auto_lift_at_unix;
+            let _ = self.persist_state();
+        }
+        if orig_deadline.is_some() {
+            self.auto_lift_deadline = orig_deadline;
+        }
+        Ok(summary)
+    }
+
     pub fn lift_loaded(&mut self, loaded: &mut Loaded, force_disarm: bool) -> bool {
         let had = self.is_contained();
         let _ = loaded.set_containment_arm(false);
-        let prev = if loaded.egress_hooks_attached() {
+        self.degraded_reason = None;
+        let prev = if loaded.egress_containment_usable() {
             let (pol, m4, m6) = loaded.egress_policy_and_lpm_ungated();
             self.lift_on_maps(Some(pol), Some(m4), Some(m6))
         } else {
@@ -604,7 +708,7 @@ impl ContainmentController {
         let _ = loaded.xdp_clear_containment_allow();
 
         if let Some(st) = prev {
-            if loaded.egress_hooks_attached() {
+            if loaded.egress_containment_usable() && loaded.egress_runtime().enabled {
                 let arm = if force_disarm {
                     false
                 } else {

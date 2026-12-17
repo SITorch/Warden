@@ -30,13 +30,27 @@
 /* W8-H02: Synthetic flag stamped into e->aux by warden_on_move_mount(2) so
  * userspace judge_mount never discards detached open_tree+move_mount under bind_only=true. */
 #define WARDEN_MOUNT_MOVE_MOUNT 0x80000000U
+#define WARDEN_MOUNT_PIVOT_ROOT 0x40000000U
+#define WARDEN_MOUNT_UMOUNT     0x20000000U
 
-/* RASA-032 / RASA-051: Kernel file-backing flags stamped into e->aux on
- * WARDEN_EXEC and evaluated on mmap/mprotect for unlinked/tmpfs/memfd code. */
-#define WARDEN_EXEC_F_UNLINKED 0x1u
-#define WARDEN_EXEC_F_TMPFS    0x2u
-#define WARDEN_EXEC_F_MEMFD    0x4u
-#define WARDEN_TMPFS_MAGIC     0x01021994u
+/* RASA-032 / RASA-051 / RC7-269: Kernel file-backing flags stamped into e->aux on
+ * WARDEN_EXEC and evaluated on mmap/mprotect for unlinked/tmpfs/ramfs/hugetlb/memfd code. */
+#define WARDEN_EXEC_F_UNLINKED  0x1u
+#define WARDEN_EXEC_F_TMPFS     0x2u
+#define WARDEN_EXEC_F_MEMFD     0x4u
+#define WARDEN_EXEC_F_RAMFS     0x8u
+#define WARDEN_EXEC_F_HUGETLB   0x10u
+#define WARDEN_TMPFS_MAGIC      0x01021994u
+#define WARDEN_RAMFS_MAGIC      0x858458f6u
+#define WARDEN_HUGETLBFS_MAGIC  0x958458f6u
+
+/* RASA-031: Per-TGID exec/mmap/prctl taint bits for WARDEN_GUARD_REQUIRE_EXE. */
+#define WARDEN_TASK_TAINT_UNSAFE_EXEC         0x1u
+#define WARDEN_TASK_TAINT_PR_MM_EXE           0x2u
+#define WARDEN_TASK_TAINT_UNTRUSTED_EXEC_MMAP 0x4u
+
+/* RC7-185: Initial user namespace inode constant on Linux (PROC_USER_INIT_INO). */
+#define WARDEN_PROC_INIT_USER_NS_INO 0xEFFFFFFDu
 
 /* RASA-066 / RASA-069: Mount fstype & destination root indicator packed into e->aux2
  * on WARDEN_MOUNT records alongside destination parent/leaf in cap_old, cap_new & daddr. */

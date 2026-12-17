@@ -72,7 +72,7 @@ fn the_embedded_object_is_byte_for_byte_the_object_on_disk() {
     // embedded programs.
     assert_eq!(
         obj.programs.len(),
-        64,
-        "the object on disk does not carry the 64 programs (52 logical + 3 cross-kernel ABI variants + 9 fentry fast-paths, including lsm/inode_rmdir, lsm/inode_link, and kprobe link/symlink/wake_up_new_task)"
+        71,
+        "the object on disk does not carry the 71 programs (59 logical + 3 cross-kernel ABI variants + 9 fentry fast-paths, including pivot_root/umount, ptrace/prctl/bprm/file_receive LSM hooks, and kprobe link/symlink/wake_up_new_task)"
     );
 }

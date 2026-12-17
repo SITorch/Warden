@@ -2503,8 +2503,11 @@ mod tests {
         }
 
         let silent: [(&str, &[&str]); 5] = [
-            // a routine /proc reader doing a read, not an attach.
-            ("ptrace", &["target=99", "mode=read", "comm=fuser"][..]),
+            // a routine /proc reader doing a read with verified exe, not an attach.
+            (
+                "ptrace",
+                &["target=99", "mode=read", "comm=fuser", "exe=/usr/bin/fuser"][..],
+            ),
             // allowlisted name AND clean taints — the pair, not either half.
             ("module", &["path=nf_conntrack"][..]),
             ("service", &["path=/etc/passwd"][..]),
@@ -2519,6 +2522,14 @@ mod tests {
                 "{kind} with {fields:?} must stay silent"
             );
         }
+        assert!(
+            fires(
+                "ptrace",
+                &["target=99", "mode=read", "comm=fuser"][..],
+                &cfg
+            ),
+            "RASA-005: ptrace READ with unresolved exe must fail closed"
+        );
 
         // The name-collision spoof stays a finding: an allowlisted name carrying the
         // out-of-tree bit. This is the half of the module rule that the pair above

@@ -550,7 +550,12 @@ fn load_sshd_directives_checked(sys_root: &Path) -> (BTreeMap<String, String>, b
     let main_exists = fs::symlink_metadata(&main_cfg).is_ok();
     let mut files = Vec::new();
     if let Ok(rd) = fs::read_dir(sys_root.join("etc/ssh/sshd_config.d")) {
-        let mut dropins: Vec<_> = rd.flatten().map(|e| e.path()).collect();
+        let mut dropins: Vec<_> = rd
+            .flatten()
+            .map(|e| e.path())
+            // RC7-161: OpenSSH only includes `*.conf` drop-ins under sshd_config.d.
+            .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("conf"))
+            .collect();
         dropins.sort();
         files.extend(dropins);
     }
@@ -576,9 +581,21 @@ fn load_sshd_directives_checked(sys_root: &Path) -> (BTreeMap<String, String>, b
             if line.to_ascii_lowercase().starts_with("match ") {
                 break;
             }
-            let mut parts = line.split_whitespace();
-            let Some(k) = parts.next() else { continue };
-            let Some(v) = parts.next() else { continue };
+            // RC7-161: Support OpenSSH `Key Value`, `Key\tValue`, and `Key=Value`
+            // syntax (with optional surrounding whitespace/quotes around `=`).
+            let Some((k_raw, v_raw)) = line.split_once([' ', '\t', '=']) else {
+                continue;
+            };
+            let k = k_raw.trim();
+            let v = v_raw
+                .trim_start_matches([' ', '\t', '='])
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .trim_matches(['"', '\'']);
+            if k.is_empty() || v.is_empty() {
+                continue;
+            }
             map.entry(k.to_ascii_lowercase())
                 .or_insert_with(|| v.to_ascii_lowercase());
         }
@@ -701,32 +718,36 @@ fn check_mount_hardening(proc_root: &Path) -> (bool, bool) {
 }
 
 fn count_staging_suid(sys_root: &Path) -> usize {
+    // RC7-015: Use per-root breadth-first search (`VecDeque`) with an
+    // independent entry budget per staging directory so flooding `/dev/shm`
+    // cannot starve SUID detection in `/tmp` or `/var/tmp`.
+    const PER_ROOT_BUDGET: usize = 512;
     let mut count = 0usize;
-    let mut visited = 0usize;
-    let mut stack: Vec<(std::path::PathBuf, usize)> = ["tmp", "var/tmp", "dev/shm"]
-        .into_iter()
-        .map(|rel| (sys_root.join(rel), 0))
-        .collect();
-    while let Some((dir, depth)) = stack.pop() {
-        let Ok(rd) = fs::read_dir(&dir) else {
-            continue;
-        };
-        for e in rd.flatten() {
-            if visited >= 1024 {
-                return count;
-            }
-            visited += 1;
-            let p = e.path();
-            let Ok(meta) = fs::symlink_metadata(&p) else {
+    for rel in ["tmp", "var/tmp", "dev/shm"] {
+        let mut visited = 0usize;
+        let mut queue = std::collections::VecDeque::new();
+        queue.push_back((sys_root.join(rel), 0usize));
+        'root: while let Some((dir, depth)) = queue.pop_front() {
+            let Ok(rd) = fs::read_dir(&dir) else {
                 continue;
             };
-            if meta.file_type().is_symlink() {
-                continue;
-            }
-            if meta.file_type().is_file() && (meta.mode() & 0o6000) != 0 {
-                count += 1;
-            } else if meta.file_type().is_dir() && depth < 4 {
-                stack.push((p, depth + 1));
+            for e in rd.flatten() {
+                if visited >= PER_ROOT_BUDGET {
+                    break 'root;
+                }
+                visited += 1;
+                let p = e.path();
+                let Ok(meta) = fs::symlink_metadata(&p) else {
+                    continue;
+                };
+                if meta.file_type().is_symlink() {
+                    continue;
+                }
+                if meta.file_type().is_file() && (meta.mode() & 0o6000) != 0 {
+                    count += 1;
+                } else if meta.file_type().is_dir() && depth < 4 {
+                    queue.push_back((p, depth + 1));
+                }
             }
         }
     }

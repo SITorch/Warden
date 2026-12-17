@@ -848,8 +848,9 @@ fn rasa_035_039_040_067_090_091_source_and_binary_contracts() {
     let main_src = std::fs::read_to_string("src/main.rs").expect("src/main.rs");
 
     assert!(
-        bpf_c.contains("signal->live.counter"),
-        "RASA-067: warden_on_exit must check signal->live.counter <= 1"
+        bpf_c.contains("BPF_CORE_READ(task, signal, live.counter)")
+            && bpf_c.contains("if (tgid == 0 || live > 0)"),
+        "RC7-REG-01: warden_on_exit must check signal->live.counter > 0"
     );
     assert!(
         bpf_h.contains("#define WARDEN_SOCK_TLS_MAX_SEGS")

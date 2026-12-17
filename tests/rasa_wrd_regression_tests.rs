@@ -669,6 +669,7 @@ fn v6_01_and_02_active_authority_key_excludes_previous_key_and_tofu_revocation_b
         previous_pub_hex: Some("11".repeat(32)),
         grace_until_unix: 9_999_999_999,
         revoked_key_ids: std::collections::BTreeSet::new(),
+        revoked_pub_keys_hex: std::collections::BTreeSet::new(),
         node_revoked: false,
         enrolled_at_unix: 1_000,
     };
@@ -1784,8 +1785,9 @@ fn w8_h14_judge_file_early_returns_and_canary_dedup_preserve_kill_ransomware() {
         "W8-H14: canary deduplication in judge_and_drain must propagate wants_kill"
     );
     assert!(
-        det_src.contains("let check_ransom_kill ="),
-        "W8-H14: judge_file early returns must check ransom extension / burst kill_ransomware"
+        (det_src.contains("let check_ransom_kill =") || det_src.contains("let scoped_ransom_kill ="))
+            && det_src.contains("winner.wants_kill = winner.wants_kill || any_wants_kill;"),
+        "W8-H14: judge_file candidate ranking must preserve ransom extension / burst kill_ransomware"
     );
 }
 
@@ -1915,8 +1917,9 @@ fn w8_m37_wire_tap_extra_details_are_merged_before_audit_chain_seal() {
     );
     let main_src = std::fs::read_to_string("src/main.rs").expect("read src/main.rs");
     assert!(
-        main_src.contains("inspect_wire_payload_with_extra("),
-        "W8-M37: main.rs must pass wire-tap attribution/TLS/DNS metadata into inspect_wire_payload_with_extra before sealing"
+        main_src.contains("inspect_wire_payload_with_extra(")
+            || main_src.contains("inspect_wire_payload_typed("),
+        "W8-M37: main.rs must pass wire-tap attribution/TLS/DNS metadata into inspect_wire_payload before sealing"
     );
     // Live behavioral verification: a finding sealed with extra_detail passes audit_chain::verify_chain
     let cfg = warden::config::Config::safe_default();
@@ -4862,7 +4865,10 @@ fn w8_l26_doctor_computes_host_wide_egress_ready_from_btf_cap_net_admin_and_prof
 #[test]
 fn w8_l27_audit_chain_logs_load_errors_and_uses_secure_fs_atomic_write() {
     let ac_src = std::fs::read_to_string("src/audit_chain.rs").unwrap();
-    assert!(ac_src.contains("crate::secure_fs::atomic_write("));
+    assert!(
+        ac_src.contains("crate::secure_fs::atomic_write(")
+            || ac_src.contains("crate::secure_fs::atomic_write_nosync(")
+    );
     assert!(ac_src.contains("audit_chain: state file {} is not a regular file"));
 }
 

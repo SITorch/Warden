@@ -157,19 +157,25 @@ fn analyze_module_load(finding: &Finding) -> Option<KernelThreatSignal> {
         .as_deref()
         .unwrap_or("")
         .to_ascii_lowercase();
-    let standard_loader = matches!(
-        exe_l.as_str(),
-        "/usr/bin/kmod"
-            | "/bin/kmod"
-            | "/usr/sbin/modprobe"
-            | "/sbin/modprobe"
-            | "/usr/sbin/insmod"
-            | "/sbin/insmod"
-            | "/usr/lib/systemd/systemd-udevd"
-            | "/lib/systemd/systemd-udevd"
-            | "/usr/lib/systemd/systemd-modules-load"
-            | "/lib/systemd/systemd-modules-load"
-    );
+    let loader_identity_unverified = finding
+        .detail
+        .get("unverified_loader_identity")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let standard_loader = !loader_identity_unverified
+        && matches!(
+            exe_l.as_str(),
+            "/usr/bin/kmod"
+                | "/bin/kmod"
+                | "/usr/sbin/modprobe"
+                | "/sbin/modprobe"
+                | "/usr/sbin/insmod"
+                | "/sbin/insmod"
+                | "/usr/lib/systemd/systemd-udevd"
+                | "/lib/systemd/systemd-udevd"
+                | "/usr/lib/systemd/systemd-modules-load"
+                | "/lib/systemd/systemd-modules-load"
+        );
     if tainted && !standard_loader {
         return Some(KernelThreatSignal {
             indicator: "tainted_lkm_from_nonstandard_loader",

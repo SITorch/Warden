@@ -329,6 +329,11 @@ pub struct Loaded {
     /// guard policy would be a lie, so we drop the handle and `sync_guarded_inodes`
     /// becomes a no-op that says so.
     guarded_inodes: Option<HashMap<MapData, InodeKey, GuardPolicy>>,
+    /// RC7-091: BPF_MAP_TYPE_INODE_STORAGE maps for Btrfs/OverlayFS inode pinning.
+    guarded_inode_storage: Option<aya::maps::Map>,
+    authorized_exe_storage: Option<aya::maps::Map>,
+    /// RC7-159: Non-fatal optional hook attach warnings recorded at startup.
+    pub optional_hook_warnings: Vec<String>,
     /// Whether the seven required BPF-LSM enforcing programs actually attached.
     /// The optional `inode_rmdir` hook is attached separately and does not gate
     /// this flag. False on a kernel without the "bpf" LSM in its active list; the
@@ -446,10 +451,83 @@ pub const LSM_PROGRAMS: &[(&str, &str)] = &[
     ("warden_guard_file_mprotect", "file_mprotect"),
 ];
 
-/// W8-L01 / RASA-034: Optional additive LSM hooks attached whenever present in the BPF object.
+fn raw_fd_of_map(map: &aya::maps::Map) -> std::os::fd::RawFd {
+    use std::os::fd::{AsFd, AsRawFd};
+    match map {
+        aya::maps::Map::Unsupported(d)
+        | aya::maps::Map::HashMap(d)
+        | aya::maps::Map::Array(d)
+        | aya::maps::Map::BloomFilter(d)
+        | aya::maps::Map::CpuMap(d)
+        | aya::maps::Map::DevMap(d)
+        | aya::maps::Map::DevMapHash(d)
+        | aya::maps::Map::LpmTrie(d)
+        | aya::maps::Map::LruHashMap(d)
+        | aya::maps::Map::PerCpuArray(d)
+        | aya::maps::Map::PerCpuHashMap(d)
+        | aya::maps::Map::PerCpuLruHashMap(d)
+        | aya::maps::Map::PerfEventArray(d)
+        | aya::maps::Map::ProgramArray(d)
+        | aya::maps::Map::Queue(d)
+        | aya::maps::Map::RingBuf(d)
+        | aya::maps::Map::SockHash(d)
+        | aya::maps::Map::SockMap(d)
+        | aya::maps::Map::Stack(d)
+        | aya::maps::Map::StackTraceMap(d)
+        | aya::maps::Map::XskMap(d) => d.fd().as_fd().as_raw_fd(),
+    }
+}
+
+/// RC7-091: Update a `BPF_MAP_TYPE_INODE_STORAGE` map entry keyed by open `target_fd`.
+fn bpf_inode_storage_update_pod<T>(
+    map_fd: std::os::fd::RawFd,
+    target_fd: std::os::fd::RawFd,
+    val: &T,
+) -> std::io::Result<()> {
+    #[repr(C)]
+    struct BpfMapUpdateAttr {
+        map_fd: u32,
+        _pad: u32,
+        key: u64,
+        value: u64,
+        flags: u64,
+        _rest: [u64; 12],
+    }
+    let key_fd: i32 = target_fd;
+    let mut attr = BpfMapUpdateAttr {
+        map_fd: map_fd as u32,
+        _pad: 0,
+        key: (&key_fd as *const i32) as u64,
+        value: (val as *const T) as u64,
+        flags: 0, // BPF_ANY
+        _rest: [0; 12],
+    };
+    const BPF_MAP_UPDATE_ELEM: libc::c_long = 2;
+    let rc = unsafe {
+        libc::syscall(
+            libc::SYS_bpf,
+            BPF_MAP_UPDATE_ELEM,
+            (&mut attr as *mut BpfMapUpdateAttr) as *mut libc::c_void,
+            32usize,
+        )
+    };
+    if rc == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+/// W8-L01 / RASA-031 / RASA-034 / RASA-052 / RC7-253: Optional additive LSM hooks
+/// attached whenever present in the BPF object.
 pub const OPTIONAL_LSM_PROGRAMS: &[(&str, &str)] = &[
     ("warden_guard_inode_rmdir", "inode_rmdir"),
     ("warden_guard_inode_link", "inode_link"),
+    ("warden_guard_bprm_check", "bprm_check_security"),
+    ("warden_guard_task_prctl", "task_prctl"),
+    ("warden_guard_ptrace_access", "ptrace_access_check"),
+    ("warden_guard_ptrace_traceme", "ptrace_traceme"),
+    ("warden_on_file_receive", "file_receive"),
 ];
 
 /// Per-hook lifecycle state. An earlier implementation attached these seven
@@ -1857,6 +1935,7 @@ impl Loaded {
         }
 
         // 1b. real-time process lifecycle (fork & exit) + in-memory RWX guards (best-effort).
+        let mut optional_hook_warnings: Vec<String> = Vec::new();
         if let Err(e) = Self::attach_prefer_fentry(
             &mut ebpf,
             "warden_on_fork_fentry",
@@ -1864,22 +1943,36 @@ impl Loaded {
             "wake_up_new_task",
             kernel_btf.as_ref(),
         ) {
-            log::warn!("optional hook wake_up_new_task unavailable: {e}");
+            let msg = format!("optional hook wake_up_new_task unavailable: {e}");
+            log::warn!("{msg}");
+            optional_hook_warnings.push(msg);
         }
         let mut on_exit_attached = false;
-        if let Some(raw_p) = ebpf.program_mut("warden_on_exit") {
-            if let Ok(prog) = <&mut TracePoint>::try_from(raw_p) {
-                match prog
+        match ebpf.program_mut("warden_on_exit") {
+            Some(raw_p) => match <&mut TracePoint>::try_from(raw_p) {
+                Ok(prog) => match prog
                     .load()
                     .and_then(|_| prog.attach("sched", "sched_process_exit"))
                 {
                     Ok(_) => on_exit_attached = true,
                     Err(e) => {
-                        log::warn!(
-                            "optional hook tp/sched/sched_process_exit unavailable ({e});                              userspace periodic stash reaper enabled (WRD-22)"
+                        let msg = format!(
+                            "optional hook tp/sched/sched_process_exit unavailable ({e}); userspace periodic stash reaper enabled (WRD-22)"
                         );
+                        log::warn!("{msg}");
+                        optional_hook_warnings.push(msg);
                     }
+                },
+                Err(e) => {
+                    let msg = format!("optional hook warden_on_exit type mismatch: {e}");
+                    log::warn!("{msg}");
+                    optional_hook_warnings.push(msg);
                 }
+            },
+            None => {
+                let msg = "optional hook warden_on_exit missing from BPF object".to_string();
+                log::warn!("{msg}");
+                optional_hook_warnings.push(msg);
             }
         }
         if let Err(e) = Self::attach_prefer_fentry(
@@ -1889,16 +1982,33 @@ impl Loaded {
             "security_file_mprotect",
             kernel_btf.as_ref(),
         ) {
-            log::warn!("optional hook security_file_mprotect unavailable: {e}");
+            let msg = format!("optional hook security_file_mprotect unavailable: {e}");
+            log::warn!("{msg}");
+            optional_hook_warnings.push(msg);
         }
-        if let Some(raw_p) = ebpf.program_mut("warden_on_mmap") {
-            if let Ok(prog) = <&mut KProbe>::try_from(raw_p) {
-                if let Err(e) = prog
-                    .load()
-                    .and_then(|_| prog.attach("security_mmap_file", 0))
-                {
-                    log::warn!("optional hook kprobe/security_mmap_file unavailable: {e}");
+        match ebpf.program_mut("warden_on_mmap") {
+            Some(raw_p) => match <&mut KProbe>::try_from(raw_p) {
+                Ok(prog) => {
+                    if let Err(e) = prog
+                        .load()
+                        .and_then(|_| prog.attach("security_mmap_file", 0))
+                    {
+                        let msg =
+                            format!("optional hook kprobe/security_mmap_file unavailable: {e}");
+                        log::warn!("{msg}");
+                        optional_hook_warnings.push(msg);
+                    }
                 }
+                Err(e) => {
+                    let msg = format!("optional hook warden_on_mmap type mismatch: {e}");
+                    log::warn!("{msg}");
+                    optional_hook_warnings.push(msg);
+                }
+            },
+            None => {
+                let msg = "optional hook warden_on_mmap missing from BPF object".to_string();
+                log::warn!("{msg}");
+                optional_hook_warnings.push(msg);
             }
         }
 
@@ -2244,19 +2354,45 @@ impl Loaded {
             prog.load()?;
             prog.attach("security_sb_mount", 0)?;
         }
-        {
-            let prog: &mut KProbe = ebpf
-                .program_mut("warden_on_move_mount")
-                .ok_or_else(|| anyhow::anyhow!("program warden_on_move_mount missing"))?
-                .try_into()?;
-            if let Err(e) = prog
-                .load()
-                .and_then(|_| prog.attach("security_move_mount", 0))
-            {
-                log::warn!(
-                    "mount: optional kprobe/security_move_mount attach failed ({e}); \
-                     new mount API (open_tree/move_mount) unmonitored on this kernel"
-                );
+        for (prog_name, sym, desc) in [
+            (
+                "warden_on_move_mount",
+                "security_move_mount",
+                "new mount API (open_tree/move_mount)",
+            ),
+            (
+                "warden_on_sb_pivotroot",
+                "security_sb_pivotroot",
+                "pivot_root(2) container root swap",
+            ),
+            (
+                "warden_on_sb_umount",
+                "security_sb_umount",
+                "umount2(2) tracefs/mount tamper",
+            ),
+        ] {
+            match ebpf.program_mut(prog_name) {
+                Some(raw_p) => match <&mut KProbe>::try_from(raw_p) {
+                    Ok(prog) => {
+                        if let Err(e) = prog.load().and_then(|_| prog.attach(sym, 0)) {
+                            let msg = format!(
+                                "mount: optional kprobe/{sym} attach failed ({e}); {desc} unmonitored"
+                            );
+                            log::warn!("{msg}");
+                            optional_hook_warnings.push(msg);
+                        }
+                    }
+                    Err(e) => {
+                        let msg = format!("mount: {prog_name} type mismatch: {e}");
+                        log::warn!("{msg}");
+                        optional_hook_warnings.push(msg);
+                    }
+                },
+                None => {
+                    let msg = format!("mount: optional hook {prog_name} missing from BPF object");
+                    log::warn!("{msg}");
+                    optional_hook_warnings.push(msg);
+                }
             }
         }
 
@@ -2325,7 +2461,11 @@ impl Loaded {
                                     );
                                 }
                                 Err(e) => {
-                                    log::warn!("enforce: optional {prog_name} on lsm/{hook} unavailable ({e})");
+                                    let msg = format!(
+                                        "enforce: optional {prog_name} on lsm/{hook} unavailable ({e})"
+                                    );
+                                    log::warn!("{msg}");
+                                    optional_hook_warnings.push(msg);
                                 }
                             }
                         }
@@ -2485,14 +2625,32 @@ impl Loaded {
                 let refs: Vec<&File> = cgroups.iter().collect();
                 for hook in EgressHook::ALL {
                     if let Err(e) = Self::attach_one_cgroup_refs(&mut ebpf, hook, &refs) {
-                        log::warn!(
+                        let msg = format!(
                             "wire_tap: {} attach failed ({e}); socket_cookie attribution partial",
                             hook.program_name()
                         );
+                        log::warn!("{msg}");
+                        optional_hook_warnings.push(msg);
                     }
                 }
-                let out_ok = Self::attach_pkt_egress_refs(&mut ebpf, &refs).is_ok();
-                let in_ok = Self::attach_wire_ingress_refs(&mut ebpf, &refs).is_ok();
+                let out_ok = match Self::attach_pkt_egress_refs(&mut ebpf, &refs) {
+                    Ok(()) => true,
+                    Err(e) => {
+                        let msg = format!("wire_tap: cgroup_skb/egress attach failed ({e})");
+                        log::warn!("{msg}");
+                        optional_hook_warnings.push(msg);
+                        false
+                    }
+                };
+                let in_ok = match Self::attach_wire_ingress_refs(&mut ebpf, &refs) {
+                    Ok(()) => true,
+                    Err(e) => {
+                        let msg = format!("wire_tap: cgroup_skb/ingress attach failed ({e})");
+                        log::warn!("{msg}");
+                        optional_hook_warnings.push(msg);
+                        false
+                    }
+                };
                 (
                     EgressHooks::default(),
                     false,
@@ -2659,8 +2817,8 @@ impl Loaded {
         // attached (it's a plain hash map). Only keep a handle to it when the
         // programs that READ it are live — otherwise policy written here enforces
         // nothing, and holding the handle would invite exactly that illusion.
-        let guarded_inodes = if lsm_attached {
-            match ebpf.take_map("guarded_inodes") {
+        let (guarded_inodes, guarded_inode_storage, authorized_exe_storage) = if lsm_attached {
+            let hash = match ebpf.take_map("guarded_inodes") {
                 Some(m) => Some(HashMap::try_from(m)?),
                 None => {
                     log::warn!(
@@ -2669,9 +2827,12 @@ impl Loaded {
                     );
                     None
                 }
-            }
+            };
+            let storage = ebpf.take_map("guarded_inode_storage");
+            let exe_storage = ebpf.take_map("authorized_exe_storage");
+            (hash, storage, exe_storage)
         } else {
-            None
+            (None, None, None)
         };
 
         Ok(Self {
@@ -2685,6 +2846,9 @@ impl Loaded {
             volume_hooks,
             cred_hooks,
             guarded_inodes,
+            guarded_inode_storage,
+            authorized_exe_storage,
+            optional_hook_warnings,
             lsm_attached,
             lsm_hooks,
             network_hooks,
@@ -3002,9 +3166,14 @@ impl Loaded {
             || self.egress_runtime.hooks.sendmsg4
             || self.egress_runtime.hooks.sendmsg6
             || self.egress_runtime.pkt_attached;
-        if on && !any_hook {
+        if on && (!any_hook || self.egress_runtime.cgroup_orphaned) {
             anyhow::bail!(
-                "egress: arm=true requested but zero cgroup egress hooks are attached                  (check CAP_NET_ADMIN and cgroup v2 path); refusing to write the arm slot                  because nothing would deny."
+                "egress: arm=true refused ({})",
+                if self.egress_runtime.cgroup_orphaned {
+                    "startup cgroup hooks orphaned after cgroup_path change; restart required"
+                } else {
+                    "zero cgroup egress hooks are attached"
+                }
             );
         }
         self.runtime_cfg
@@ -3029,11 +3198,9 @@ impl Loaded {
     /// closed at the write instead, so the claim can only be made when the
     /// sensor that backs it is live. Disarming (`on == false`) is always allowed.
     pub fn set_egress_pkt_arm(&mut self, on: bool) -> anyhow::Result<()> {
-        if on && !self.egress_runtime.pkt_attached {
+        if on && (!self.egress_runtime.pkt_attached || self.egress_runtime.cgroup_orphaned) {
             anyhow::bail!(
-                "egress: pkt_arm=true requested but warden_egress_pkt is not attached \
-                 (cgroup_skb/egress attach failed or egress is disabled); refusing to write \
-                 the arm slot because already-established connections would not be cut off."
+                "egress: pkt_arm=true refused (warden_egress_pkt detached or cgroup orphaned)"
             );
         }
         self.runtime_cfg.set(CFG_EGRESS_PKT_ARM, u32::from(on), 0)?;
@@ -3300,6 +3467,12 @@ impl Loaded {
             || self.egress_runtime.pkt_attached
     }
 
+    /// RC7-070: True only when cgroup egress hooks are attached AND still point
+    /// at the configured cgroup (not orphaned by a `CgroupPathChanged` SIGHUP).
+    pub fn egress_containment_usable(&self) -> bool {
+        !self.egress_runtime.cgroup_orphaned && self.egress_hooks_attached()
+    }
+
     /// Read back `CFG_EGRESS_PKT_ARM` directly from kernel `runtime_cfg`.
     pub fn egress_pkt_armed(&self) -> anyhow::Result<bool> {
         Ok(self.runtime_cfg.get(&CFG_EGRESS_PKT_ARM, 0)? == 1)
@@ -3493,6 +3666,8 @@ impl Loaded {
             EgressReloadTransition::EnabledToDisabled | EgressReloadTransition::CgroupPathChanged
         ) {
             self.set_egress_pkt_arm(false)?;
+            self.egress_runtime.pkt_attached = false;
+            self.egress_runtime.pkt_armed = false;
             let resolve_cg = |p: &Path| -> anyhow::Result<u64> {
                 let f = open_validated_cgroup(p)?;
                 Ok(file_identity(&f)?.1)
@@ -3857,6 +4032,111 @@ impl Loaded {
         // failed insert/remove can never be described as a successful reconcile.
         let live = map.keys().filter_map(|k| k.ok()).count();
         Ok(live)
+    }
+
+    /// RC7-091: Populate `BPF_MAP_TYPE_INODE_STORAGE` maps (`guarded_inode_storage` &
+    /// `authorized_exe_storage`) using opened file descriptors + OverlayFS backing paths
+    /// so Btrfs subvolumes and OverlayFS containers never suffer `st_dev` vs `s_dev` misses.
+    pub fn sync_guarded_storage_paths(
+        &mut self,
+        files: &[crate::config::GuardedFile],
+        sensitive: &[crate::config::SensitiveFile],
+        resolved: &BTreeMap<(u64, u64), GuardPolicy>,
+    ) {
+        if !self.lsm_attached {
+            return;
+        }
+        let mountinfo = std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
+        if let Some(ref storage_map) = self.guarded_inode_storage {
+            let map_fd = raw_fd_of_map(storage_map);
+            if map_fd >= 0 {
+                use std::os::fd::AsRawFd;
+                for g in files {
+                    if let Ok((fd, meta)) = crate::guard::open_regular_nofollow_fd(&g.path) {
+                        use std::os::unix::fs::MetadataExt;
+                        let key = (crate::guard::to_kernel_dev(meta.dev()), meta.ino());
+                        if let Some(pol) = resolved.get(&key) {
+                            let _ = bpf_inode_storage_update_pod(map_fd, fd.as_raw_fd(), pol);
+                            if crate::guard::fd_is_overlayfs(&fd) {
+                                for back in crate::guard::overlay_backing_paths(&g.path, &mountinfo)
+                                {
+                                    if let Ok((bfd, _)) =
+                                        crate::guard::open_regular_nofollow_fd(&back)
+                                    {
+                                        let _ = bpf_inode_storage_update_pod(
+                                            map_fd,
+                                            bfd.as_raw_fd(),
+                                            pol,
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    for (anc_key, anc_fd) in crate::guard::open_ancestor_dirs_nofollow(&g.path) {
+                        if let Some(pol) = resolved.get(&anc_key) {
+                            let _ = bpf_inode_storage_update_pod(map_fd, anc_fd.as_raw_fd(), pol);
+                        }
+                    }
+                }
+                for s in sensitive {
+                    if let Ok((fd, meta)) = crate::guard::open_regular_nofollow_fd(&s.path) {
+                        use std::os::unix::fs::MetadataExt;
+                        let key = (crate::guard::to_kernel_dev(meta.dev()), meta.ino());
+                        if let Some(pol) = resolved.get(&key) {
+                            let _ = bpf_inode_storage_update_pod(map_fd, fd.as_raw_fd(), pol);
+                            if crate::guard::fd_is_overlayfs(&fd) {
+                                for back in crate::guard::overlay_backing_paths(&s.path, &mountinfo)
+                                {
+                                    if let Ok((bfd, _)) =
+                                        crate::guard::open_regular_nofollow_fd(&back)
+                                    {
+                                        let _ = bpf_inode_storage_update_pod(
+                                            map_fd,
+                                            bfd.as_raw_fd(),
+                                            pol,
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(ref exe_map) = self.authorized_exe_storage {
+            let map_fd = raw_fd_of_map(exe_map);
+            if map_fd >= 0 {
+                use std::os::fd::AsRawFd;
+                use std::os::unix::fs::MetadataExt;
+                for g in files {
+                    if let Some(ref exe_path) = g.authorized_exe {
+                        if let Ok((fd, meta)) = crate::guard::open_regular_nofollow_fd(exe_path) {
+                            let tag = InodeKey {
+                                dev: crate::guard::to_kernel_dev(meta.dev()),
+                                ino: meta.ino(),
+                            };
+                            let _ = bpf_inode_storage_update_pod(map_fd, fd.as_raw_fd(), &tag);
+                            if crate::guard::fd_is_overlayfs(&fd) {
+                                for back in
+                                    crate::guard::overlay_backing_paths(exe_path, &mountinfo)
+                                {
+                                    if let Ok((bfd, _)) =
+                                        crate::guard::open_regular_nofollow_fd(&back)
+                                    {
+                                        let _ = bpf_inode_storage_update_pod(
+                                            map_fd,
+                                            bfd.as_raw_fd(),
+                                            &tag,
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// Reconcile the kernel's protected-pid set with `want`: push pids that are

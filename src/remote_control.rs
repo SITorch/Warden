@@ -451,25 +451,45 @@ fn abort_quarantine(
 /// without following symlinks at any path component and computing SHA-256 over the
 /// exact opened descriptor.
 pub fn execute_quarantine_file(raw_path: &str, quarantine_dir: &Path) -> Result<String> {
+    execute_quarantine_file_inner(raw_path, quarantine_dir, None)
+}
+
+fn execute_quarantine_file_inner(
+    raw_path: &str,
+    quarantine_dir: &Path,
+    seq_override: Option<u64>,
+) -> Result<String> {
     let trimmed = raw_path.trim();
     if !trimmed.starts_with('/') || trimmed.contains('\0') || trimmed.len() > 1024 {
         bail!("quarantine_file requires a valid absolute path");
     }
     let path = Path::new(trimmed);
+    if trimmed.contains("//") {
+        bail!("quarantine_file refuses non-canonical duplicate slashes in path {trimmed}");
+    }
+    let mut normalized = PathBuf::from("/");
     for comp in path.components() {
-        if matches!(comp, Component::ParentDir | Component::CurDir) {
-            bail!("quarantine_file refuses '.' or '..' path traversal");
+        match comp {
+            Component::RootDir => {}
+            Component::Normal(seg) => normalized.push(seg),
+            Component::ParentDir | Component::CurDir | Component::Prefix(_) => {
+                bail!("quarantine_file refuses '.' or '..' path traversal");
+            }
         }
     }
+    let norm_str = normalized.to_string_lossy();
     for prefix in PROTECTED_QUARANTINE_PREFIXES {
-        if *prefix == "/dev" && trimmed.starts_with("/dev/shm/") {
+        if *prefix == "/dev"
+            && normalized.starts_with("/dev/shm")
+            && normalized != Path::new("/dev/shm")
+        {
             continue;
         }
-        if trimmed == *prefix || trimmed.starts_with(&format!("{prefix}/")) {
-            bail!("quarantine_file refuses protected OS/warden path {trimmed}");
+        if normalized == Path::new(prefix) || normalized.starts_with(prefix) {
+            bail!("quarantine_file refuses protected OS/warden path {norm_str}");
         }
     }
-    if path.starts_with(quarantine_dir) {
+    if normalized.starts_with(quarantine_dir) {
         bail!("file is already inside quarantine directory");
     }
 
@@ -478,6 +498,21 @@ pub fn execute_quarantine_file(raw_path: &str, quarantine_dir: &Path) -> Result<
     // strictly bounded bytes (64 MiB + 1) to eliminate pre-check-to-read TOCTOU OOM.
     const MAX_QUARANTINE_BYTES: usize = 64 * 1024 * 1024;
     let (parent_dir, leaf_name, src) = open_regular_nofollow_components(path)?;
+    // RC7-250: Refuse remote/FUSE filesystems whose page-cache reads can hang the event loop.
+    let mut stfs: libc::statfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::fstatfs(src.as_raw_fd(), &mut stfs) } == 0 {
+        let ftype = stfs.f_type as i64;
+        if matches!(
+            ftype,
+            0x6573_5546 /* FUSE_SUPER_MAGIC */
+                | 0x6969 /* NFS_SUPER_MAGIC */
+                | 0xfe53_4d42 /* SMB2_SUPER_MAGIC */
+                | 0xff53_4d42 /* CIFS_SUPER_MAGIC */
+                | 0x0187 /* AUTOFS_SUPER_MAGIC */
+        ) {
+            bail!("refusing to quarantine file on remote/FUSE filesystem (fs_type={ftype:#x})");
+        }
+    }
     let meta = src.metadata()?;
     if !meta.file_type().is_file() {
         bail!("refusing to quarantine non-regular file {trimmed}");
@@ -497,11 +532,14 @@ pub fn execute_quarantine_file(raw_path: &str, quarantine_dir: &Path) -> Result<
     let src_ino = meta.ino();
     let digest = hex_lower(&sha256(&content));
 
+    static QUARANTINE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let ts = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
-    let q_name = format!("{}_{}", ts, &digest[..16]);
+    let seq = seq_override
+        .unwrap_or_else(|| QUARANTINE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+    let q_name = format!("{}_{:04}_{}", ts, seq, &digest[..16]);
     let payload_dest = quarantine_dir.join(format!("{q_name}.bin"));
     let meta_dest = quarantine_dir.join(format!("{q_name}.meta.json"));
 
@@ -942,12 +980,12 @@ mod tests {
             .as_secs();
         let mut collisions = Vec::new();
         for ts in now..now + 5 {
-            let p = qdir.join(format!("{ts}_{}.bin", &digest[..16]));
+            let p = qdir.join(format!("{ts}_0000_{}.bin", &digest[..16]));
             fs::create_dir_all(&p).unwrap();
             fs::set_permissions(&p, fs::Permissions::from_mode(0o700)).unwrap();
             collisions.push(p);
         }
-        let err = execute_quarantine_file(sample.to_str().unwrap(), &qdir)
+        let err = execute_quarantine_file_inner(sample.to_str().unwrap(), &qdir, Some(0))
             .expect_err("colliding directory at payload destination must fail quarantine");
         assert!(!format!("{err:#}").is_empty());
 

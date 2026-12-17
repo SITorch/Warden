@@ -150,10 +150,11 @@ impl Responder {
 
         let pid = f.process.pid;
 
-        // Never kill init, never kill ourselves.
-        if pid <= 1 || pid == std::process::id() {
+        // Never kill init, never kill ourselves, and never kill any warden ancestor supervisor.
+        let self_ancestors = crate::remote_control::self_ancestor_pids();
+        if pid <= 1 || pid == std::process::id() || self_ancestors.contains(&pid) {
             log::warn!(
-                "refusing to kill pid {} ({}): self/init",
+                "refusing to kill pid {} ({}): self/init/ancestor",
                 pid,
                 f.process.comm
             );

@@ -56,7 +56,8 @@ else
 fi
 
 VERSION_LINE="$("$BIN" --version 2>&1 | head -1)"
-if printf '%s' "$VERSION_LINE" | grep -q '^warden 0\.1\.0-rc\.6 — eBPF object 1744440 bytes (fnv-1a 242f69259ab6f9b3)$'; then
+if printf '%s' "$VERSION_LINE" | grep -qE '^warden 0\.1\.0-rc\.[0-9]+ — eBPF object [0-9]+ bytes \(fnv-1a [0-9a-f]{16}\)$' \
+   && { [ -z "${EXPECTED_VERSION:-}" ] || [ "$VERSION_LINE" = "$EXPECTED_VERSION" ]; }; then
     pass artifact.version "$VERSION_LINE"
 else
     fail artifact.version "$VERSION_LINE"

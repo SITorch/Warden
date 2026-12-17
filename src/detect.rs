@@ -586,10 +586,12 @@ pub struct Detector {
     /// This process's own pid. The proc scanner reads /proc/<pid> of every
     /// protected process to keep its identity table fresh, and each read raises
     /// `security_ptrace_access_check`; without this the guardian reports *itself*
-    /// tens of times a second and fills the bridge spool with its own
-    /// supervision (seen live: endpoint:self_tamper at ~50/s). A pid cannot be
-    /// spoofed the way a comm can, so this is the precise filter.
+    /// A pid cannot be spoofed the way a comm can, and RASA-006 further anchors
+    /// this identity to `self_starttime` and `self_exe_inode` so PID reuse
+    /// or process impersonation can never claim Warden's self-exemptions.
     self_pid: u32,
+    self_starttime: Option<u64>,
+    self_exe_inode: Option<ExeIdentity>,
     /// D4: the control-plane addresses this daemon itself dials. A connect by
     /// `self_pid` to one of these is Warden's own uplink, not host egress, and
     /// must not be reported as C2. IP literals are collected from the config in
@@ -707,7 +709,8 @@ pub(crate) fn exe_identity(exe: &str) -> &str {
 /// Exact executable paths of trusted system/runtime processes that legitimately
 /// issue kernel BPF lifecycle commands (attach/detach/link update). This is an
 /// identity allowlist read from `/proc/<pid>/exe`; the spoofable `comm` is never
-/// consulted. A deleted executable or an unreadable exe is deliberately excluded.
+/// consulted. A deleted executable, unreadable exe, `/usr/local/*`, or `bpftool`
+/// is deliberately excluded (`RC7-REG-02`).
 const TRUSTED_BPF_LIFECYCLE_EXES: &[&str] = &[
     "/usr/lib/systemd/systemd",
     "/lib/systemd/systemd",
@@ -719,29 +722,20 @@ const TRUSTED_BPF_LIFECYCLE_EXES: &[&str] = &[
     "/usr/sbin/systemd-executor",
     "/usr/bin/runc",
     "/usr/sbin/runc",
-    "/usr/local/bin/runc",
     "/usr/bin/crun",
     "/usr/sbin/crun",
-    "/usr/local/bin/crun",
     "/usr/bin/containerd",
     "/usr/sbin/containerd",
-    "/usr/local/bin/containerd",
     "/usr/bin/dockerd",
     "/usr/sbin/dockerd",
-    "/usr/local/bin/dockerd",
     "/usr/bin/podman",
     "/usr/sbin/podman",
-    "/usr/local/bin/podman",
-    "/usr/bin/bpftool",
-    "/usr/sbin/bpftool",
-    "/usr/local/bin/bpftool",
-    "/usr/local/sbin/bpftool",
 ];
 
 /// Exact executable paths of host init/mount helpers whose kernel-filesystem
 /// mounts (cgroup2 at boot, tracefs option remounts) are routine host management.
 /// Only honoured outside the monitored app cgroup; in-cgroup cgroup/debugfs
-/// mounts always fire.
+/// mounts always fire (`RC7-REG-03`).
 const TRUSTED_KERNELFS_MOUNT_EXES: &[&str] = &[
     "/usr/lib/systemd/systemd",
     "/lib/systemd/systemd",
@@ -763,19 +757,14 @@ const TRUSTED_KERNELFS_MOUNT_EXES: &[&str] = &[
     "/sbin/umount",
     "/usr/bin/runc",
     "/usr/sbin/runc",
-    "/usr/local/bin/runc",
     "/usr/bin/crun",
     "/usr/sbin/crun",
-    "/usr/local/bin/crun",
     "/usr/bin/containerd",
     "/usr/sbin/containerd",
-    "/usr/local/bin/containerd",
     "/usr/bin/dockerd",
     "/usr/sbin/dockerd",
-    "/usr/local/bin/dockerd",
     "/usr/bin/podman",
     "/usr/sbin/podman",
-    "/usr/local/bin/podman",
 ];
 
 /// Is the file the kernel named one of the files these paths name?
@@ -806,6 +795,39 @@ fn inode_matches_any_path(id: ExeIdentity, paths: &[String]) -> Option<bool> {
         }
     }
     any_resolved.then_some(false)
+}
+
+/// RC7-187: Verify that a claimed system binary path is non-deleted and, in live
+/// daemon mode (`!allow_synthetic`), exists on the host as a regular root-owned
+/// non-group/world-writable file matching `kernel_inode` when available.
+fn is_verified_host_root_binary(
+    raw_path: &str,
+    kernel_inode: Option<ExeIdentity>,
+    allow_synthetic: bool,
+) -> bool {
+    if raw_path.ends_with(" (deleted)") {
+        return false;
+    }
+    let path = exe_identity(raw_path);
+    if path.is_empty() || !path.starts_with('/') {
+        return false;
+    }
+    if allow_synthetic {
+        return true;
+    }
+    use std::os::unix::fs::MetadataExt as _;
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    if !meta.file_type().is_file() || meta.uid() != 0 || (meta.mode() & 0o022) != 0 {
+        return false;
+    }
+    if let Some(kid) = kernel_inode {
+        if ExeIdentity::of_path(path) != Some(kid) {
+            return false;
+        }
+    }
+    true
 }
 
 /// Can the name the process chose for itself be the reason a finding is dropped?
@@ -841,7 +863,9 @@ fn inode_matches_any_path(id: ExeIdentity, paths: &[String]) -> Option<bool> {
 /// separately. An operator who wants the name to buy nothing at all pins the real
 /// paths — `benign_reader_exes`, `expected_privilege_exes`, `allow_loader_exes`.
 fn name_agrees_with_exe(comm: &str, exe: Option<&str>) -> bool {
-    let Some(exe) = exe else { return true };
+    // RASA-005: Fail closed when `/proc/<pid>/exe` is unreadable — a spoofable
+    // `comm` must never suppress findings without a verified executable path.
+    let Some(exe) = exe else { return false };
     // W8-M69: A deleted executable must never be cleared by name agreement.
     if exe.ends_with(" (deleted)") {
         return false;
@@ -1130,6 +1154,10 @@ impl Detector {
             provenance_tier_cache: RefCell::new(HashMap::new()),
             enrich_failed: Cell::new(0),
             self_pid: std::process::id(),
+            self_starttime: crate::events::starttime_of(std::process::id()),
+            self_exe_inode: std::env::current_exe()
+                .ok()
+                .and_then(|p| p.to_str().and_then(ExeIdentity::of_path)),
             own_uplink_ips: RefCell::new(own_uplink_ips),
             own_state_dirs,
             protected: RefCell::new(Protected::default()),
@@ -1497,7 +1525,7 @@ impl Detector {
                 detail["k8s_pod_uid"] = serde_json::json!(pod_uid);
             }
         }
-        let mut f = Finding {
+        let f = Finding {
             source_ts_ns: ts_ns,
             event_type: FindingType::NetworkIntel,
             severity: Severity::High,
@@ -1513,14 +1541,8 @@ impl Detector {
             target_pid: None,
             wants_kill: false,
         };
-        if matches!(
-            self.alert_budget.borrow_mut().admit(&f),
-            BudgetDecision::Suppress
-        ) {
-            return None;
-        }
-        self.seal_and_attach_audit(&mut f);
-        Some(f)
+        let (_, canon_ancestors) = self.process_engine.borrow().ancestry(&f.process);
+        self.finalize_finding(f, &canon_ancestors, true, true, None)
     }
 
     /// Bind an observed DNS resolution `domain -> dest_ip` for a process so
@@ -1561,6 +1583,30 @@ impl Detector {
         ts_ns: u64,
         extra_detail: Option<&serde_json::Map<String, serde_json::Value>>,
     ) -> Option<Finding> {
+        self.inspect_wire_payload_typed(
+            proc,
+            dest_ip,
+            dest_port,
+            None,
+            payload,
+            ts_ns,
+            extra_detail,
+        )
+    }
+
+    /// RC7-247: Protocol-typed variant of [`Self::inspect_wire_payload_with_extra`]
+    /// using explicit `WireProtocol` classification for DNS-layer vs TLS-layer checks.
+    #[allow(clippy::too_many_arguments)]
+    pub fn inspect_wire_payload_typed(
+        &self,
+        proc: &ProcessInfo,
+        dest_ip: &str,
+        dest_port: Option<u16>,
+        wire_proto: Option<crate::dpi_meta::WireProtocol>,
+        payload: &[u8],
+        ts_ns: u64,
+        extra_detail: Option<&serde_json::Map<String, serde_json::Value>>,
+    ) -> Option<Finding> {
         let service_key = proc
             .cgroup
             .as_deref()
@@ -1583,8 +1629,10 @@ impl Detector {
         let dpi_alert = self.dpi_engine.borrow_mut().ingest_and_analyze_wire(pkt);
 
         // Also check Threat-Intel IoC matches on bounded payloads.
+        let mut parsed_proto = None;
         let ioc_override = if !payload.is_empty() && payload.len() <= MAX_PAYLOAD_BYTES {
             if let Some(tls_meta) = parse_tls_client_hello(payload) {
+                parsed_proto = Some(crate::dpi_meta::WireProtocol::Tls);
                 let ja4_hit = self.ioc_engine.borrow().match_ja4(&tls_meta.ja4);
                 let sni_hit = tls_meta
                     .sni
@@ -1652,6 +1700,7 @@ impl Detector {
                     (None, None) => None,
                 }
             } else if let Some(dns_meta) = parse_dns_message(payload) {
+                parsed_proto = Some(crate::dpi_meta::WireProtocol::Dns);
                 self.ioc_engine
                     .borrow()
                     .match_domain(&dns_meta.qname)
@@ -1679,12 +1728,29 @@ impl Detector {
             None
         };
 
+        // RC7-112: Pick highest severity across IoC match and behavioral DPI alert
+        // so an IoC match never masks a higher-severity DPI escalation.
         let (reason, severity, mitre, summary, domain_opt, ja4_opt) =
-            if let Some(hit) = ioc_override {
-                hit
-            } else {
-                let al = dpi_alert?;
-                (
+            match (ioc_override, dpi_alert) {
+                (Some(hit), Some(al)) => {
+                    if al.severity > hit.1 {
+                        (
+                            al.kind,
+                            al.severity,
+                            al.mitre_technique.to_string(),
+                            format!(
+                                "DPI intelligence alert ({}): pid {} ({}) -> {} — {}",
+                                al.mitre_technique, proc.pid, proc.comm, dest_ip, al.summary
+                            ),
+                            al.domain,
+                            al.ja4,
+                        )
+                    } else {
+                        hit
+                    }
+                }
+                (Some(hit), None) => hit,
+                (None, Some(al)) => (
                     al.kind,
                     al.severity,
                     al.mitre_technique.to_string(),
@@ -1694,14 +1760,22 @@ impl Detector {
                     ),
                     al.domain,
                     al.ja4,
-                )
+                ),
+                (None, None) => return None,
             };
 
-        // W8-M13: Never attach an IP containment proposal for DNS-layer findings
-        // (peer_ip is the DNS resolver such as 8.8.8.8/1.1.1.1; resolved answer
-        // IPs are contained by `dns_pin_engine`, never the resolver itself).
-        let is_dns_layer =
-            reason == "ioc_domain_match" || reason.contains("dns") || dest_port == Some(53);
+        // W8-M13 + RC7-247: Never attach an IP containment proposal for DNS-layer
+        // findings (`WireProtocol::Dns`), using explicit protocol classification
+        // rather than `reason.contains("dns")` so TLS DGA/SNI findings on port 443
+        // still retain destination IP containment proposals.
+        let eff_proto = wire_proto.or(parsed_proto).unwrap_or_else(|| {
+            if dest_port == Some(53) {
+                crate::dpi_meta::WireProtocol::Dns
+            } else {
+                crate::dpi_meta::WireProtocol::Unknown
+            }
+        });
+        let is_dns_layer = eff_proto == crate::dpi_meta::WireProtocol::Dns;
         let mut detail = serde_json::json!({
             "reason": reason,
             "mitre_techniques": mitre,
@@ -1718,7 +1792,7 @@ impl Detector {
         if let Some(ja4) = ja4_opt {
             detail["correlated_ja4"] = serde_json::json!(ja4);
         }
-        let mut f = Finding {
+        let f = Finding {
             source_ts_ns: ts_ns,
             event_type: FindingType::NetworkIntel,
             severity,
@@ -1729,31 +1803,7 @@ impl Detector {
             wants_kill: false,
         };
         let (_, ancestor_pids) = self.process_engine.borrow().ancestry(proc);
-        self.kill_chain
-            .borrow_mut()
-            .correlate_and_enrich(&mut f, &ancestor_pids);
-        let inc = self.incidents.borrow_mut().correlate(&f, &ancestor_pids);
-        if let Some(obj) = f.detail.as_object_mut() {
-            obj.insert(
-                "incident_id".to_string(),
-                serde_json::json!(inc.incident_id),
-            );
-            obj.insert(
-                "incident_finding_count".to_string(),
-                serde_json::json!(inc.finding_count),
-            );
-            obj.insert(
-                "playbook_code".to_string(),
-                serde_json::json!(inc.playbook_code),
-            );
-            if let Some(extra) = extra_detail {
-                for (k, v) in extra {
-                    obj.insert(k.clone(), v.clone());
-                }
-            }
-        }
-        self.seal_and_attach_audit(&mut f);
-        Some(f)
+        self.finalize_finding(f, &ancestor_pids, true, true, extra_detail)
     }
 
     /// Evaluate parsed TLS server certificate metadata (self-signed, weak key,
@@ -1787,7 +1837,7 @@ impl Detector {
         if let Some(sni) = requested_sni {
             detail["correlated_domain"] = serde_json::json!(sni);
         }
-        let mut f = Finding {
+        let f = Finding {
             source_ts_ns: ts_ns,
             event_type: FindingType::NetworkIntel,
             severity: sig.severity,
@@ -1801,26 +1851,7 @@ impl Detector {
             wants_kill: false,
         };
         let (_, ancestor_pids) = self.process_engine.borrow().ancestry(proc);
-        self.kill_chain
-            .borrow_mut()
-            .correlate_and_enrich(&mut f, &ancestor_pids);
-        let inc = self.incidents.borrow_mut().correlate(&f, &ancestor_pids);
-        if let Some(obj) = f.detail.as_object_mut() {
-            obj.insert(
-                "incident_id".to_string(),
-                serde_json::json!(inc.incident_id),
-            );
-            obj.insert(
-                "incident_finding_count".to_string(),
-                serde_json::json!(inc.finding_count),
-            );
-            obj.insert(
-                "playbook_code".to_string(),
-                serde_json::json!(inc.playbook_code),
-            );
-        }
-        self.seal_and_attach_audit(&mut f);
-        Some(f)
+        self.finalize_finding(f, &ancestor_pids, true, true, None)
     }
 
     pub fn visibility_counts(&self) -> (u64, u64) {
@@ -1880,8 +1911,57 @@ impl Detector {
         Self {
             fabricated: Some(fabricated),
             self_pid: IMPOSSIBLE_PID,
+            self_starttime: None,
+            self_exe_inode: None,
             ..Self::new(cfg)
         }
+    }
+
+    /// RASA-006: Verify that a claimed self-PID action genuinely comes from
+    /// this running daemon instance (`pid`, `starttime`, and executable inode).
+    fn is_verified_self_actor(
+        &self,
+        pid: u32,
+        starttime: Option<u64>,
+        exe: Option<&str>,
+        kernel_inode: Option<ExeIdentity>,
+    ) -> bool {
+        if pid != self.self_pid {
+            return false;
+        }
+        if self.fabricated.is_some() {
+            return true;
+        }
+        if let Some(expected_st) = self.self_starttime {
+            let eff_st = starttime.or_else(|| crate::events::starttime_of(pid));
+            if eff_st != Some(expected_st) {
+                return false;
+            }
+        }
+        if let Some(expected_ino) = self.self_exe_inode {
+            if let Some(kid) = kernel_inode {
+                if kid != expected_ino {
+                    return false;
+                }
+            } else if let Some(path) = exe {
+                if path.ends_with(" (deleted)")
+                    || ExeIdentity::of_path(exe_identity(path)) != Some(expected_ino)
+                {
+                    return false;
+                }
+            } else {
+                let live_ino = std::fs::read_link(format!("/proc/{pid}/exe"))
+                    .ok()
+                    .and_then(|p| {
+                        p.to_str()
+                            .and_then(|s| ExeIdentity::of_path(exe_identity(s)))
+                    });
+                if live_ino != Some(expected_ino) {
+                    return false;
+                }
+            }
+        }
+        true
     }
 
     /// W2K-10 / F09: hand the judges the identity table behind the pid set that
@@ -2332,6 +2412,75 @@ impl Detector {
         !name_only_clears_a_load(pidfd_liveness(pid))
     }
 
+    /// RC7-262 / RC7-076: Unified post-detection pipeline shared by primary and
+    /// auxiliary finding emitters so exception rules, kill-chain correlation,
+    /// alert budgeting, incident correlation, optional extra metadata, and
+    /// tamper-evident audit sealing execute consistently in one place.
+    fn finalize_finding(
+        &self,
+        mut f: Finding,
+        canon_ancestors: &[u32],
+        respect_budget_gate: bool,
+        apply_exceptions_and_budget: bool,
+        extra_detail: Option<&serde_json::Map<String, serde_json::Value>>,
+    ) -> Option<Finding> {
+        if apply_exceptions_and_budget {
+            let now_epoch = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            if self
+                .exceptions
+                .borrow_mut()
+                .match_exception(&f, now_epoch)
+                .is_some()
+            {
+                return None;
+            }
+        }
+        self.kill_chain
+            .borrow_mut()
+            .correlate_and_enrich(&mut f, canon_ancestors);
+        if apply_exceptions_and_budget && (!respect_budget_gate || is_budget_eligible(f.event_type))
+        {
+            match self.alert_budget.borrow_mut().admit(&f) {
+                BudgetDecision::Suppress => return None,
+                BudgetDecision::Emit { suppressed_prior } => {
+                    if suppressed_prior > 0 {
+                        if let Some(obj) = f.detail.as_object_mut() {
+                            obj.insert(
+                                "suppressed_prior".to_string(),
+                                serde_json::json!(suppressed_prior),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        let inc = self.incidents.borrow_mut().correlate(&f, canon_ancestors);
+        if let Some(obj) = f.detail.as_object_mut() {
+            obj.insert(
+                "incident_id".to_string(),
+                serde_json::json!(inc.incident_id),
+            );
+            obj.insert(
+                "incident_finding_count".to_string(),
+                serde_json::json!(inc.finding_count),
+            );
+            obj.insert(
+                "playbook_code".to_string(),
+                serde_json::json!(inc.playbook_code),
+            );
+            if let Some(extra) = extra_detail {
+                for (k, v) in extra {
+                    obj.insert(k.clone(), v.clone());
+                }
+            }
+        }
+        self.seal_and_attach_audit(&mut f);
+        Some(f)
+    }
+
     /// Judge one event. Returns None when the event is benign in context (e.g.
     /// a routine non-shell exec, or a shell outside the app cgroup when we have
     /// an app cgroup configured).
@@ -2530,56 +2679,7 @@ impl Detector {
                     }
                 }
             }
-            let now_epoch = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|d| d.as_secs())
-                .unwrap_or(0);
-            if self
-                .exceptions
-                .borrow_mut()
-                .match_exception(&f, now_epoch)
-                .is_some()
-            {
-                return None;
-            }
-            self.kill_chain
-                .borrow_mut()
-                .correlate_and_enrich(&mut f, &canon_ancestor_pids);
-            if is_budget_eligible(f.event_type) {
-                match self.alert_budget.borrow_mut().admit(&f) {
-                    BudgetDecision::Suppress => return None,
-                    BudgetDecision::Emit { suppressed_prior } => {
-                        if suppressed_prior > 0 {
-                            if let Some(obj) = f.detail.as_object_mut() {
-                                obj.insert(
-                                    "suppressed_prior".to_string(),
-                                    serde_json::json!(suppressed_prior),
-                                );
-                            }
-                        }
-                    }
-                }
-            }
-            let inc = self
-                .incidents
-                .borrow_mut()
-                .correlate(&f, &canon_ancestor_pids);
-            if let Some(obj) = f.detail.as_object_mut() {
-                obj.insert(
-                    "incident_id".to_string(),
-                    serde_json::json!(inc.incident_id),
-                );
-                obj.insert(
-                    "incident_finding_count".to_string(),
-                    serde_json::json!(inc.finding_count),
-                );
-                obj.insert(
-                    "playbook_code".to_string(),
-                    serde_json::json!(inc.playbook_code),
-                );
-            }
-            self.seal_and_attach_audit(&mut f);
-            Some(f)
+            self.finalize_finding(f, &canon_ancestor_pids, true, true, None)
         })
     }
 
@@ -2648,7 +2748,11 @@ impl Detector {
             .borrow_mut()
             .drain()
             .into_iter()
-            .map(|p| self.persistence_finding(p))
+            .filter_map(|p| {
+                let f = self.build_persistence_finding(p);
+                let (_, canon_ancestors) = self.process_engine.borrow().ancestry(&f.process);
+                self.finalize_finding(f, &canon_ancestors, true, true, None)
+            })
             .collect()
     }
 
@@ -2750,7 +2854,11 @@ impl Detector {
             .borrow_mut()
             .drain()
             .into_iter()
-            .map(|n| self.network_intel_finding(n))
+            .filter_map(|n| {
+                let f = self.network_intel_finding(n);
+                let (_, canon_ancestors) = self.process_engine.borrow().ancestry(&f.process);
+                self.finalize_finding(f, &canon_ancestors, true, true, None)
+            })
             .collect()
     }
 
@@ -2833,7 +2941,15 @@ impl Detector {
             Kind::Ptrace
                 if e.target_pid > 1
                     && (e.aux & 0x02) != 0
-                    && e.actor_pid != self.self_pid
+                    && !self.is_verified_self_actor(
+                        e.actor_pid,
+                        actor_st,
+                        None,
+                        e.actor_exe_file.map(|id| ExeIdentity {
+                            dev: id.dev,
+                            ino: id.ino,
+                        }),
+                    )
                     && self.target_is_protected(e.target_pid) =>
             {
                 let target_st = proc_engine.starttime_of_pid(e.target_pid);
@@ -2921,7 +3037,7 @@ impl Detector {
                     cgroup: None,
                     starttime: None,
                 });
-            let mut f = Finding {
+            let f = Finding {
                 event_type: FindingType::NetworkIntel,
                 severity: Severity::Critical,
                 summary: format!(
@@ -2951,32 +3067,9 @@ impl Detector {
                 }),
             };
             let (_, canon_ancestors) = self.process_engine.borrow().ancestry(&f.process);
-            self.kill_chain
-                .borrow_mut()
-                .correlate_and_enrich(&mut f, &canon_ancestors);
-            if matches!(
-                self.alert_budget.borrow_mut().admit(&f),
-                BudgetDecision::Suppress
-            ) {
-                continue;
+            if let Some(finalized) = self.finalize_finding(f, &canon_ancestors, false, true, None) {
+                out.push(finalized);
             }
-            let inc = self.incidents.borrow_mut().correlate(&f, &canon_ancestors);
-            if let Some(obj) = f.detail.as_object_mut() {
-                obj.insert(
-                    "incident_id".to_string(),
-                    serde_json::json!(inc.incident_id),
-                );
-                obj.insert(
-                    "incident_finding_count".to_string(),
-                    serde_json::json!(inc.finding_count),
-                );
-                obj.insert(
-                    "playbook_code".to_string(),
-                    serde_json::json!(inc.playbook_code),
-                );
-            }
-            self.seal_and_attach_audit(&mut f);
-            out.push(f);
         }
         out
     }
@@ -3048,7 +3141,11 @@ impl Detector {
             };
             self.network_intel.borrow_mut().observe(&obs);
         }
-        out.extend(lifecycle.into_iter().map(|p| self.persistence_finding(p)));
+        out.extend(lifecycle.into_iter().filter_map(|p| {
+            let f = self.build_persistence_finding(p);
+            let (_, canon_ancestors) = self.process_engine.borrow().ancestry(&f.process);
+            self.finalize_finding(f, &canon_ancestors, true, true, None)
+        }));
         out.extend(self.drain_network_intel());
         out.extend(self.drain_taint_exfil());
         // WZ-11: Run live coverage-upgrade behavioral engines on the canonical event stream.
@@ -3065,7 +3162,7 @@ impl Detector {
             matches!(f.event_type, FindingType::NewService)
                 && f.summary.contains("persistence rename-into-path")
         });
-        for mut f in self.evaluate_coverage_upgrade(e, exit_anchor) {
+        for f in self.evaluate_coverage_upgrade(e, exit_anchor) {
             let reason = f.detail.get("reason").and_then(|v| v.as_str());
             if guard_canary && reason == Some("ransomware_canary_file_touched") {
                 // W8-H14: Never let canary deduplication discard an armed `wants_kill`
@@ -3084,47 +3181,10 @@ impl Detector {
             if guard_rename_into && reason == Some("persistence_rename_into_path") {
                 continue;
             }
-            // WRD-10: Route coverage-upgrade findings through the unified
-            // exception, kill-chain, alert-budget, incident, and audit-seal pipeline.
-            let now_epoch_secs = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_secs())
-                .unwrap_or(0);
-            if self
-                .exceptions
-                .borrow_mut()
-                .match_exception(&f, now_epoch_secs)
-                .is_some()
-            {
-                continue;
-            }
             let (_, canon_ancestors) = self.process_engine.borrow().ancestry(&f.process);
-            self.kill_chain
-                .borrow_mut()
-                .correlate_and_enrich(&mut f, &canon_ancestors);
-            if matches!(
-                self.alert_budget.borrow_mut().admit(&f),
-                BudgetDecision::Suppress
-            ) {
-                continue;
+            if let Some(finalized) = self.finalize_finding(f, &canon_ancestors, false, true, None) {
+                out.push(finalized);
             }
-            let inc = self.incidents.borrow_mut().correlate(&f, &canon_ancestors);
-            if let Some(obj) = f.detail.as_object_mut() {
-                obj.insert(
-                    "incident_id".to_string(),
-                    serde_json::json!(inc.incident_id),
-                );
-                obj.insert(
-                    "incident_finding_count".to_string(),
-                    serde_json::json!(inc.finding_count),
-                );
-                obj.insert(
-                    "playbook_code".to_string(),
-                    serde_json::json!(inc.playbook_code),
-                );
-            }
-            self.seal_and_attach_audit(&mut f);
-            out.push(f);
         }
         out
     }
@@ -3182,7 +3242,31 @@ impl Detector {
     /// `RansomwareBehaviorEngine`, and `analyze_credential_abuse`.
     fn evaluate_coverage_upgrade(&self, e: &Event, exit_anchor: Option<u64>) -> Vec<Finding> {
         let mut findings = Vec::new();
-        if matches!(e.kind, Kind::ProcFork | Kind::ConnectResult | Kind::Flow) {
+        if e.kind == Kind::ProcFork {
+            // RC7-253: Propagate io_uring ring-holder state across fork/clone so child
+            // processes inheriting a ring FD keep post-ring RWX/C2 correlation.
+            if e.target_pid > 1 {
+                let pe = self.process_engine.borrow();
+                if let Some(parent_st) = pe.starttime_of_pid(e.actor_pid) {
+                    let child_rec = pe.get_active(e.target_pid);
+                    let child_st = child_rec
+                        .and_then(|r| r.key.starttime())
+                        .or_else(|| crate::events::starttime_of(e.target_pid))
+                        .unwrap_or(e.ts_ns);
+                    let child_exe = child_rec.and_then(|r| r.exe.as_deref());
+                    self.io_uring_guard.borrow_mut().on_fork(
+                        e.actor_pid,
+                        parent_st,
+                        e.target_pid,
+                        child_st,
+                        child_exe,
+                        e.ts_ns,
+                    );
+                }
+            }
+            return findings;
+        }
+        if matches!(e.kind, Kind::ConnectResult | Kind::Flow) {
             return findings;
         }
         if e.kind == Kind::ProcExit {
@@ -3304,6 +3388,30 @@ impl Detector {
                     });
                 }
             }
+            Kind::BpfLoad if e.filename == "io_uring_fd_receive" => {
+                if let Some(esc) = self.io_uring_guard.borrow_mut().record_fd_receive(
+                    e.actor_pid,
+                    starttime,
+                    exe_opt,
+                    e.ts_ns,
+                ) {
+                    findings.push(Finding {
+                        source_ts_ns: e.ts_ns,
+                        event_type: FindingType::BpfLoad,
+                        severity: esc.severity,
+                        summary: esc.summary,
+                        detail: serde_json::json!({
+                            "reason": esc.reason,
+                            "mitre": esc.mitre,
+                            "total_rings": esc.total_rings,
+                            "engine": "io_uring_behavioral_guard",
+                        }),
+                        process: proc.clone(),
+                        target_pid: None,
+                        wants_kill: false,
+                    });
+                }
+            }
             Kind::Mprotect | Kind::Connect => {
                 let is_rwx = e.kind == Kind::Mprotect;
                 let is_ext_connect = e.kind == Kind::Connect
@@ -3315,6 +3423,30 @@ impl Detector {
                     starttime,
                     is_rwx,
                     is_ext_connect,
+                ) {
+                    findings.push(Finding {
+                        source_ts_ns: e.ts_ns,
+                        event_type: FindingType::BpfLoad,
+                        severity: esc.severity,
+                        summary: esc.summary,
+                        detail: serde_json::json!({
+                            "reason": esc.reason,
+                            "mitre": esc.mitre,
+                            "total_rings": esc.total_rings,
+                            "engine": "io_uring_behavioral_guard",
+                        }),
+                        process: proc.clone(),
+                        target_pid: None,
+                        wants_kill: false,
+                    });
+                }
+            }
+            Kind::BpfLoad if e.filename == "io_uring_fd_receive" => {
+                if let Some(esc) = self.io_uring_guard.borrow_mut().record_fd_receive(
+                    e.actor_pid,
+                    starttime,
+                    exe_opt,
+                    e.ts_ns,
                 ) {
                     findings.push(Finding {
                         source_ts_ns: e.ts_ns,
@@ -3900,7 +4032,7 @@ impl Detector {
         let summary = n.summary.clone();
         let source_ts_ns = n.source_ts_ns;
         let actor = n.actor;
-        let mut f = Finding {
+        Finding {
             event_type: FindingType::NetworkIntel,
             severity,
             summary,
@@ -3918,12 +4050,10 @@ impl Detector {
             target_pid: None,
             wants_kill: false,
             detail,
-        };
-        self.seal_and_attach_audit(&mut f);
-        f
+        }
     }
 
-    fn persistence_finding(&self, p: PersistenceEvent) -> Finding {
+    fn build_persistence_finding(&self, p: PersistenceEvent) -> Finding {
         let level = p.severity_level;
         let severity = match level {
             1 => Severity::Low,
@@ -3985,6 +4115,12 @@ impl Detector {
             );
         }
         finding.source_ts_ns = p.source_ts_ns;
+        finding
+    }
+
+    #[cfg(test)]
+    fn persistence_finding(&self, p: PersistenceEvent) -> Finding {
+        let mut finding = self.build_persistence_finding(p);
         self.seal_and_attach_audit(&mut finding);
         finding
     }
@@ -4160,11 +4296,14 @@ impl Detector {
         // with the higher severity that outranks the name match.
         let exe = proc.exe.as_deref().map(exe_identity);
         let matched = self.shell_identity(e, exe);
-        // RASA-032: Honour kernel-stamped unlinked/memfd exec flags immediately
-        // so short-lived memfd_create + execveat(AT_EMPTY_PATH) processes never
-        // evade fileless detection when /proc/<pid>/exe disappears before enrich().
+        // RASA-032 + RC7-269: Honour kernel-stamped unlinked/memfd/ramfs/hugetlbfs
+        // exec flags immediately so short-lived fileless executions never evade
+        // detection when `/proc/<pid>/exe` disappears before enrich().
         let kernel_fileless = (e.aux
-            & (crate::events::WARDEN_EXEC_F_UNLINKED | crate::events::WARDEN_EXEC_F_MEMFD))
+            & (crate::events::WARDEN_EXEC_F_UNLINKED
+                | crate::events::WARDEN_EXEC_F_MEMFD
+                | crate::events::WARDEN_EXEC_F_RAMFS
+                | crate::events::WARDEN_EXEC_F_HUGETLB))
             != 0;
         let deleted_exe = self.cfg.exec_rules.flag_deleted_exe
             && (kernel_fileless
@@ -4207,17 +4346,25 @@ impl Detector {
             .as_deref()
             .map(extract_domains_from_cmdline)
             .unwrap_or_default();
+        // RC7-271: Evaluate ALL cmdline domains and keep the highest-severity hit
+        // across both IoC domain matching and DGA/tunneling behavioral signals.
         let ioc_domain_hit = cmdline_domains
             .iter()
-            .find_map(|d| self.ioc_engine.borrow().match_domain(d));
-        let mut cmdline_dns_threat = None;
+            .filter_map(|d| self.ioc_engine.borrow().match_domain(d))
+            .max_by_key(|m| m.severity);
+        let mut cmdline_dns_threat: Option<crate::dpi_meta::DpiIntelAlert> = None;
         for d in &cmdline_domains {
-            let alert = self
+            if let Some(alert) = self
                 .dpi_engine
                 .borrow_mut()
-                .observe_cmdline_domain(proc, d, e.ts_ns);
-            if cmdline_dns_threat.is_none() {
-                cmdline_dns_threat = alert;
+                .observe_cmdline_domain(proc, d, e.ts_ns)
+            {
+                if cmdline_dns_threat
+                    .as_ref()
+                    .is_none_or(|prev| alert.severity > prev.severity)
+                {
+                    cmdline_dns_threat = Some(alert);
+                }
             }
         }
         // Binary provenance lineage correlation consumes only verified names:
@@ -4803,9 +4950,16 @@ impl Detector {
         let is_attach = e.aux & PTRACE_MODE_ATTACH != 0;
 
         // The guardian supervising the processes it protects is not an intrusion.
-        // Only READs are exempt: an ATTACH from our own pid would be a real bug
-        // and must still surface.
-        if !is_attach && e.actor_pid == self.self_pid {
+        // Only READs from the verified live daemon identity are exempt: an ATTACH
+        // or a reused-PID / impersonated actor still surfaces (RASA-006).
+        let ptrace_k_ino = e.actor_exe_file.map(|id| ExeIdentity {
+            dev: id.dev,
+            ino: id.ino,
+        });
+        let ptrace_actor_st = self.process_engine.borrow().starttime_of_pid(e.actor_pid);
+        if !is_attach
+            && self.is_verified_self_actor(e.actor_pid, ptrace_actor_st, None, ptrace_k_ino)
+        {
             return None;
         }
         // W2K-10: same pid-keyed caveat as the signal path — the kernel fires for
@@ -4815,6 +4969,16 @@ impl Detector {
             return None;
         }
         let proc = self.enrich(e);
+        if !is_attach
+            && self.is_verified_self_actor(
+                e.actor_pid,
+                proc.starttime,
+                proc.exe.as_deref(),
+                ptrace_k_ino,
+            )
+        {
+            return None;
+        }
 
         // Read-only /proc introspection is silent for routine readers (scanner
         // daemons walking /proc, the container runtime joining namespaces); any
@@ -5019,7 +5183,16 @@ impl Detector {
         // job. Only this process's connects to the exact configured uplink
         // addresses are exempted; every other process (including a shell
         // spawned by Warden) is judged normally.
-        if e.actor_pid == self.self_pid {
+        let connect_k_ino = e.actor_exe_file.map(|id| ExeIdentity {
+            dev: id.dev,
+            ino: id.ino,
+        });
+        if self.is_verified_self_actor(
+            e.actor_pid,
+            proc.starttime,
+            proc.exe.as_deref(),
+            connect_k_ino,
+        ) {
             if let Some(ip) = ip.as_deref() {
                 if self.is_own_uplink_ip(ip) {
                     return None;
@@ -5120,61 +5293,97 @@ impl Detector {
             })
         };
 
-        // RASA-094: Evaluate explicit `deny_destinations` BEFORE `app_egress_only`
-        // (matching IOC/custom rules) and canonicalize IPv6 literals so non-app
-        // processes dialing forbidden destinations are never silently dropped.
-        if let Some(d) = &dest {
+        // RASA-094 + RC7-REG-07 + RASA-096 + RC7-112: Evaluate explicit `deny_destinations`
+        // BEFORE `app_egress_only` (canonicalizing bracketed IPv6+port literals), feed behavioral
+        // network_intel/c2 state first so denied targets still build C2 history, and keep
+        // `network_rules.deny_destinations` strictly `observe_only`.
+        let denied_by_rule = if let Some(d) = &dest {
             let bare = ip.as_deref().unwrap_or("");
             let bare_ip_parsed = bare.parse::<std::net::IpAddr>().ok();
-            let denied = rules.deny_destinations.iter().any(|x| {
-                if x == d || (!bare.is_empty() && x == bare) {
+            rules.deny_destinations.iter().any(|x| {
+                let xt = x.trim();
+                if xt == d || (!bare.is_empty() && xt == bare) {
                     return true;
+                }
+                if let Ok(sa) = xt.parse::<std::net::SocketAddr>() {
+                    return bare_ip_parsed == Some(sa.ip()) && port == Some(sa.port());
                 }
                 if let (Some(target_ip), Ok(rule_ip)) = (
                     bare_ip_parsed,
-                    x.trim_start_matches('[')
+                    xt.trim_start_matches('[')
                         .trim_end_matches(']')
                         .parse::<std::net::IpAddr>(),
                 ) {
                     return target_ip == rule_ip;
                 }
                 false
-            });
-            if denied {
-                // RASA-096: `network_rules.deny_destinations` is a userspace policy
-                // rule, not a kernel `egress_policy` map entry, so always report
-                // `observe_only` when kernel_deny_program is false (or unverified).
-                let decision = match self.egress_preflight.get() {
-                    Some(proof) if proof.kernel_deny_program => {
-                        crate::policy::DenyDecision::verified(self.cfg.mode, proof, false)
-                    }
-                    _ => crate::policy::DenyDecision::observe_only(self.cfg.mode),
-                };
-                debug_assert!(
-                    decision.is_honest(),
-                    "a policy decision must never claim enforcement"
+            })
+        } else {
+            false
+        };
+        if denied_by_rule {
+            let d = dest.as_deref().unwrap_or("");
+            if let Some(bare_ip) = ip.as_deref() {
+                let _ = self.net_defense.borrow_mut().observe_dial(
+                    proc.pid,
+                    proc.starttime,
+                    bare_ip,
+                    port,
+                    e.ts_ns,
                 );
-                return Some(Finding {
-                    source_ts_ns: 0,
-                    event_type: FindingType::NetworkConnect,
-                    severity: Severity::Critical,
-                    summary: format!(
-                        "policy DENY (not enforced): pid {} ({}) dialed forbidden destination {}; \
-                         traffic was NOT blocked",
-                        proc.pid, proc.comm, d
-                    ),
-                    detail: serde_json::json!({
-                        "reason": "egress_denied_by_policy",
-                        "policy_decision": decision,
-                        "destination": dest,
-                        "dest_ip": ip,
-                        "dest_port": port,
-                    }),
-                    process: proc,
-                    target_pid: None,
-                    wants_kill: false,
-                });
+                let sample = ConnectSample {
+                    ts_ns: e.ts_ns,
+                    pid: proc.pid,
+                    starttime: proc.starttime,
+                    destination: bare_ip.to_string(),
+                    port,
+                };
+                let _ = self
+                    .c2
+                    .borrow_mut()
+                    .observe(&sample, self.c2_ring_loss.get());
             }
+            let decision = crate::policy::DenyDecision::observe_only(self.cfg.mode);
+            debug_assert!(
+                decision.is_honest(),
+                "a policy decision must never claim enforcement"
+            );
+            let mut detail = serde_json::json!({
+                "reason": "egress_denied_by_policy",
+                "policy_decision": decision,
+                "destination": dest,
+                "dest_ip": ip,
+                "dest_port": port,
+            });
+            let mut wants_kill = false;
+            if let Some(ref ioc_m) = ioc_ip_hit {
+                detail["ioc_match"] = serde_json::json!(ioc_m);
+                if let Some(obj) = detail.as_object_mut() {
+                    merge_mitre_technique(obj, &ioc_m.mitre_technique);
+                }
+                wants_kill |= in_app_cgroup && self.cfg.respond.kill_reverse_shell;
+            }
+            if let Some(ref rule_m) = rule_hit {
+                detail["custom_rule_id"] = serde_json::json!(rule_m.rule_id);
+                if let Some(obj) = detail.as_object_mut() {
+                    merge_mitre_technique(obj, &rule_m.mitre_technique);
+                }
+                wants_kill |= in_app_cgroup && self.cfg.respond.kill_reverse_shell;
+            }
+            return Some(Finding {
+                source_ts_ns: 0,
+                event_type: FindingType::NetworkConnect,
+                severity: Severity::Critical,
+                summary: format!(
+                    "policy DENY (not enforced): pid {} ({}) dialed forbidden destination {}; \
+                     traffic was NOT blocked",
+                    proc.pid, proc.comm, d
+                ),
+                detail,
+                process: proc,
+                target_pid: None,
+                wants_kill,
+            });
         }
 
         // Attribution first: with app_egress_only, a connect that isn't from the
@@ -5510,6 +5719,9 @@ impl Detector {
         // The transition, folded out of the wire slots during decode. A CREDS
         // event without it is malformed — decline rather than guess.
         let change = e.creds.as_ref()?;
+        // RC7-185: `target_pid == 2` is stamped by `do_warden_on_commit_creds` when
+        // a task transitions from a non-initial user namespace into `init_user_ns`.
+        let init_userns_escape = e.target_pid == 2;
 
         // Attribution first, mirroring judge_connect: with app_privesc_only, a
         // raise that isn't from the app cgroup is someone's login, not the worker
@@ -5554,7 +5766,7 @@ impl Detector {
                 wants_kill: false,
             }
         };
-        if rules.app_privesc_only {
+        if rules.app_privesc_only && !init_userns_escape {
             let have_app_cgroup = !self.cfg.app.cgroup_contains.is_empty();
             if !have_app_cgroup || !self.actor_in_app_cgroup(&proc) {
                 return staging_root_jump.then(|| staging_finding(&proc));
@@ -5589,7 +5801,7 @@ impl Detector {
         } else {
             comm_expected && name_agrees_with_exe(&e.comm, exe)
         };
-        if expected_actor {
+        if expected_actor && !init_userns_escape {
             // An operator-pinned executable path is an explicit authorization,
             // even when it lives in staging. A comm-only match, however, must not
             // let a staging binary wear an expected name and hide the root jump.
@@ -5610,17 +5822,25 @@ impl Detector {
         // than inlined: clippy's nonminimal_bool rule (gated in CI) rejects the
         // negated-conjunction spelling of this same test.
         let cap_gain_flagged = gained != 0 && rules.flag_capability_gain;
-        if !became_root && !cap_gain_flagged {
+        if !became_root && !cap_gain_flagged && !init_userns_escape {
             return None;
         }
 
         let gained_names = cap_names(gained);
-        // W8-M03: Unprivileged `unshare(CLONE_NEWUSER)` (e.g. Chromium, Podman,
-        // Bubblewrap sandboxes) grants capabilities scoped only to a new user
-        // namespace (`old_cred->user_ns != new->user_ns`). Distinguish it from
-        // same-namespace host privilege escalation so sandboxes are not killed.
-        let cross_user_ns_caps_only = change.user_ns_changed && !became_root;
-        let (severity, summary) = if became_root {
+        // W8-M03 + RC7-185: Unprivileged `unshare(CLONE_NEWUSER)` grants capabilities
+        // scoped only to a new user namespace, EXCEPT when `init_userns_escape` is
+        // true (`old_user_ns != init_user_ns -> new == init_user_ns`), which is always
+        // a Critical container/namespace escape.
+        let cross_user_ns_caps_only = change.user_ns_changed && !became_root && !init_userns_escape;
+        let (severity, summary) = if init_userns_escape {
+            (
+                Severity::Critical,
+                format!(
+                    "init_user_ns credential escape (T1611): pid {} ({}) entered initial user namespace",
+                    proc.pid, proc.comm
+                ),
+            )
+        } else if became_root {
             (
                 Severity::Critical,
                 format!(
@@ -5676,7 +5896,8 @@ impl Detector {
             severity,
             summary,
             detail: serde_json::json!({
-                "reason": if became_root { "uid_to_root" } else if cross_user_ns_caps_only { "user_ns_capability_gain" } else { "capability_gain" },
+                "reason": if init_userns_escape { "init_userns_escape" } else if became_root { "uid_to_root" } else if cross_user_ns_caps_only { "user_ns_capability_gain" } else { "capability_gain" },
+                "init_userns_escape": init_userns_escape,
                 "user_ns_changed": change.user_ns_changed,
                 "old_uid": change.old_uid,
                 "new_uid": change.new_uid,
@@ -5822,12 +6043,16 @@ impl Detector {
         }
         let snap = e.cred_state.as_ref()?;
         let proc = self.enrich_metadata(e);
-        if !self.in_credential_scope(&proc) {
+        // RC7-185: `target_pid == 2` is stamped by `do_warden_on_commit_creds`
+        // when a credential transition escapes from a non-initial user namespace
+        // back to `init_user_ns`. Never drop or downgrade to Low.
+        let init_userns_escape = e.target_pid == 2;
+        if !init_userns_escape && !self.in_credential_scope(&proc) {
             return None;
         }
         let agent_ns = current_user_ns_inum();
         let (scope, appears_initial) = namespace_scope(snap, agent_ns);
-        let same_scope_as_agent = scope == "same_namespace_as_agent";
+        let same_scope_as_agent = init_userns_escape || scope == "same_namespace_as_agent";
         // Deliberately no "host root" claim: an agent in a container may itself
         // be in a non-initial user namespace, and UID 0 there is not host root.
         // RASA-037: Treat transitions into root via euid, fsuid, uid, or suid
@@ -5855,7 +6080,7 @@ impl Detector {
         let exec_ctx = executable_context(proc.exe.as_deref(), rules.executable_context);
         let attempts = self.correlated_credential_attempts(e, snap.thread_id);
 
-        let mut severity = if root_in_agent_scope && same_scope_as_agent {
+        let mut severity = if init_userns_escape || (root_in_agent_scope && same_scope_as_agent) {
             Severity::Critical
         } else if root_in_agent_scope || any_sensitive {
             Severity::High
@@ -5873,7 +6098,7 @@ impl Detector {
             // escalation on their own.
             Severity::Low
         };
-        if expected {
+        if expected && !init_userns_escape {
             // Routine sudo/su/sshd plumbing stays visible in the new stream,
             // but at the bottom of the ladder. The legacy judge still drops it
             // entirely; this branch changes no enforcement behaviour.
@@ -5912,6 +6137,7 @@ impl Detector {
             summary,
             detail: serde_json::json!({
                 "reason": "credential_state_committed",
+                "init_userns_escape": init_userns_escape,
                 "snapshot_version": snap.version,
                 "committed": true,
                 "report_only": true,
@@ -6125,6 +6351,20 @@ impl Detector {
         } else {
             module.clone()
         };
+        // RC7-268: Verify the module loader binary against host `(dev, ino)` and
+        // root ownership when in live mode so mount-namespace spoofed `/usr/bin/kmod`
+        // cannot bypass `analyze_module_load` in `rootkit_defense`.
+        let module_k_ino = e.actor_exe_file.map(|id| ExeIdentity {
+            dev: id.dev,
+            ino: id.ino,
+        });
+        let unverified_loader_identity = if self.fabricated.is_some() {
+            false
+        } else {
+            proc.exe
+                .as_deref()
+                .is_none_or(|p| !is_verified_host_root_binary(p, module_k_ino, false))
+        };
 
         Some(Finding {
             source_ts_ns: 0,
@@ -6143,6 +6383,9 @@ impl Detector {
                 "module": module,
                 "taints": e.aux,
                 "tainted_out_of_tree_or_unsigned": is_tainted,
+                "loader_exe_dev": module_k_ino.map(|id| id.dev),
+                "loader_exe_ino": module_k_ino.map(|id| id.ino),
+                "unverified_loader_identity": unverified_loader_identity,
             }),
             process: proc,
             target_pid: None,
@@ -6179,11 +6422,17 @@ impl Detector {
         let name = e.filename.clone();
         let name_l = name.to_ascii_lowercase();
 
-        // D4: the daemon's own writes to its spool, replay ledger, heartbeat
-        // sequence and audit head are bookkeeping, not host file tamper. The
-        // exemption is scoped to this pid AND its configured state dirs.
-        if e.actor_pid == self.self_pid && self.is_own_state_path(&name) {
-            return None;
+        // D4 + RASA-006: the daemon's own writes to its spool, replay ledger, heartbeat
+        // sequence and audit head are bookkeeping, not host file tamper.
+        if self.is_own_state_path(&name) {
+            let file_k_ino = e.actor_exe_file.map(|id| ExeIdentity {
+                dev: id.dev,
+                ino: id.ino,
+            });
+            let file_actor_st = self.process_engine.borrow().starttime_of_pid(e.actor_pid);
+            if self.is_verified_self_actor(e.actor_pid, file_actor_st, None, file_k_ino) {
+                return None;
+            }
         }
 
         // Rule 1: a watched sensitive name, for ANY actor. Substring match so an
@@ -6236,44 +6485,37 @@ impl Detector {
             dev: i.dev,
             ino: i.ino,
         });
-        // W8-H14 / V9-H03: Pre-compute app-scoped ransom extension and burst state so
-        // early-return branches (persistence-rename, `RansomwareGuard`, cloud/AI secret
-        // access, web-tier threat) can never disarm armed `respond.kill_ransomware = true`.
-        let check_ransom_kill = |proc: &ProcessInfo| -> bool {
-            if !self.cfg.respond.kill_ransomware {
-                return false;
-            }
-            let in_scope = if rules.app_files_only {
-                !self.cfg.app.cgroup_contains.is_empty() && self.actor_in_app_cgroup(proc)
-            } else {
-                true
-            };
-            if !in_scope {
-                return false;
-            }
-            let ext_hit = op == Some(FileOp::Rename)
-                && !name.is_empty()
-                && rules
-                    .ransom_extensions
-                    .iter()
-                    .any(|ext| name_l.ends_with(&ext.to_ascii_lowercase()));
-            let burst_hit = if rules.burst_threshold > 0 {
-                let count = self.record_and_count_burst_for(
-                    e.actor_pid,
-                    actor_starttime,
-                    e.ts_ns,
-                    rules.burst_window_secs,
-                );
-                count >= rules.burst_threshold as usize
-            } else {
-                false
-            };
-            ext_hit || burst_hit
+        let proc = self.enrich(e);
+        let in_app_cgroup = self.actor_in_app_cgroup(&proc);
+        let in_app_scope =
+            !rules.app_files_only || (!self.cfg.app.cgroup_contains.is_empty() && in_app_cgroup);
+        let matched_ransom_ext = if op == Some(FileOp::Rename) && !name.is_empty() {
+            rules
+                .ransom_extensions
+                .iter()
+                .find(|ext| name_l.ends_with(&ext.to_ascii_lowercase()))
+        } else {
+            None
         };
+        let burst_count = if in_app_scope && rules.burst_threshold > 0 {
+            self.record_and_count_burst_for(
+                e.actor_pid,
+                actor_starttime,
+                e.ts_ns,
+                rules.burst_window_secs,
+            )
+        } else {
+            0
+        };
+        let burst_hit = rules.burst_threshold > 0 && burst_count >= rules.burst_threshold as usize;
+        let scoped_ransom_signal = in_app_scope && (matched_ransom_ext.is_some() || burst_hit);
+        let scoped_ransom_kill = self.cfg.respond.kill_ransomware && scoped_ransom_signal;
 
-        // V9-H03: Always feed the event into ransomware lifecycle accounting BEFORE
-        // checking persistence-rename so rapid destructive renames into persistence
-        // directories cannot bypass ransomware burst/canary/kill evaluation.
+        // V9-H03 + RC7-111: Evaluate ALL file-level rules and rank candidates by
+        // `(severity, specificity)` so lower-severity rules (e.g. `persistence_rename`,
+        // `cloud_ai`, `web_tier`) never shadow a Critical `ransom_extension` or
+        // `modification_burst` kill/alert, while preserving `FindingType::NewService`
+        // + `wants_kill` when a persistence rename carries ransomware indicators.
         let rw_obs = self.ransomware.borrow_mut().observe_file_lifecycle(
             e.actor_pid,
             actor_starttime,
@@ -6282,24 +6524,33 @@ impl Detector {
             file_id,
             e.ts_ns,
         );
+        let mut candidates: Vec<(Severity, u8, Finding)> = Vec::new();
 
         if op == Some(FileOp::Rename) && !name.is_empty() {
             if let Some(ren_f) = crate::blind_spots::classify_rename_into_persistence("", &name) {
-                let proc = self.enrich(e);
-                let rw_kill = check_ransom_kill(&proc)
+                let rw_kill = scoped_ransom_kill
                     || (self.cfg.respond.kill_ransomware
                         && rw_obs
                             .as_ref()
                             .is_some_and(|rw| rw.canary_hit || rw.severity >= Severity::High));
-                let eff_sev = match rw_obs.as_ref() {
-                    Some(rw) if rw.severity > ren_f.severity => rw.severity,
-                    _ if rw_kill && ren_f.severity < Severity::High => Severity::High,
-                    _ => ren_f.severity,
+                let eff_sev = if scoped_ransom_signal {
+                    Severity::Critical
+                } else {
+                    match rw_obs.as_ref() {
+                        Some(rw) if rw.severity > ren_f.severity => rw.severity,
+                        _ if rw_kill && ren_f.severity < Severity::High => Severity::High,
+                        _ => ren_f.severity,
+                    }
                 };
                 let summary = if let Some(ref rw) = rw_obs {
                     format!(
                         "persistence rename-into-path + ransomware ({}, {}): pid {} ({}) renamed into {}",
                         ren_f.mitre, rw.indicator, proc.pid, proc.comm, name
+                    )
+                } else if scoped_ransom_signal {
+                    format!(
+                        "persistence rename-into-path + ransomware ({}): pid {} ({}) renamed into {}",
+                        ren_f.mitre, proc.pid, proc.comm, name
                     )
                 } else {
                     format!(
@@ -6307,188 +6558,196 @@ impl Detector {
                         ren_f.mitre, proc.pid, proc.comm, name
                     )
                 };
-                return Some(Finding {
-                    source_ts_ns: 0,
-                    event_type: FindingType::NewService,
-                    severity: eff_sev,
-                    summary,
-                    detail: serde_json::json!({
-                        "reason": ren_f.kind,
-                        "operation": "rename",
-                        "filename": name,
-                        "mitre_techniques": ren_f.mitre,
-                        "matched_tags": ren_f.matched_tags,
-                        "ransomware_indicator": rw_obs.as_ref().map(|rw| rw.indicator),
-                        "ransomware_kill_triggered": rw_kill,
-                        "no_new_privs": crate::blind_spots::read_proc_no_new_privs(proc.pid),
-                        "in_app_cgroup": self.actor_in_app_cgroup(&proc),
-                    }),
-                    process: proc,
-                    target_pid: None,
-                    wants_kill: rw_kill,
-                });
+                let rank = if scoped_ransom_signal || rw_obs.is_some() || rw_kill {
+                    96
+                } else {
+                    85
+                };
+                candidates.push((
+                    eff_sev,
+                    rank,
+                    Finding {
+                        source_ts_ns: 0,
+                        event_type: FindingType::NewService,
+                        severity: eff_sev,
+                        summary,
+                        detail: serde_json::json!({
+                            "reason": ren_f.kind,
+                            "operation": "rename",
+                            "filename": name,
+                            "mitre_techniques": ren_f.mitre,
+                            "matched_tags": ren_f.matched_tags,
+                            "matched_ransom_extension": matched_ransom_ext,
+                            "ransomware_indicator": rw_obs.as_ref().map(|rw| rw.indicator),
+                            "ransomware_kill_triggered": rw_kill,
+                            "no_new_privs": crate::blind_spots::read_proc_no_new_privs(proc.pid),
+                            "in_app_cgroup": in_app_cgroup,
+                        }),
+                        process: proc.clone(),
+                        target_pid: None,
+                        wants_kill: rw_kill,
+                    },
+                ));
             }
         }
 
         if let Some(rw) = rw_obs {
-            let proc = self.enrich(e);
             let rw_kill = (self.cfg.respond.kill_ransomware
                 && matches!(rw.severity, Severity::High | Severity::Critical))
-                || check_ransom_kill(&proc);
-            return Some(Finding {
-                source_ts_ns: 0,
-                event_type: FindingType::FileTamper,
-                severity: rw.severity,
-                summary: format!(
-                    "ransomware defense ({}): pid {} ({}) — {} ({})",
-                    rw.mitre_technique, proc.pid, proc.comm, rw.summary, name
-                ),
-                detail: serde_json::json!({
-                    "reason": rw.indicator,
-                    "operation": op.map(|o| o.as_str()).unwrap_or("modify"),
-                    "filename": name,
-                    "mitre_techniques": rw.mitre_technique,
-                    "in_app_cgroup": self.actor_in_app_cgroup(&proc),
-                }),
-                process: proc,
-                target_pid: None,
-                wants_kill: rw_kill,
-            });
+                || scoped_ransom_kill;
+            let rank = if rw.canary_hit { 98 } else { 88 };
+            candidates.push((
+                rw.severity,
+                rank,
+                Finding {
+                    source_ts_ns: 0,
+                    event_type: FindingType::FileTamper,
+                    severity: rw.severity,
+                    summary: format!(
+                        "ransomware defense ({}): pid {} ({}) — {} ({})",
+                        rw.mitre_technique, proc.pid, proc.comm, rw.summary, name
+                    ),
+                    detail: serde_json::json!({
+                        "reason": rw.indicator,
+                        "operation": op.map(|o| o.as_str()).unwrap_or("modify"),
+                        "filename": name,
+                        "mitre_techniques": rw.mitre_technique,
+                        "in_app_cgroup": in_app_cgroup,
+                    }),
+                    process: proc.clone(),
+                    target_pid: None,
+                    wants_kill: rw_kill,
+                },
+            ));
         }
 
         {
-            let proc_for_ca = self.enrich(e);
-            let (canon_hops_ca, _) = self.process_engine.borrow().ancestry(&proc_for_ca);
-            if let Some(ca_file) = analyze_cloud_ai_file_access(&name, &proc_for_ca, &canon_hops_ca)
-            {
-                let ca_kill = check_ransom_kill(&proc_for_ca);
-                return Some(Finding {
-                    source_ts_ns: 0,
-                    event_type: FindingType::FileTamper,
-                    severity: ca_file.severity,
-                    summary: format!(
-                        "cloud/AI secret file access ({}): pid {} ({}) — {} ({})",
-                        ca_file.mitre_technique,
-                        proc_for_ca.pid,
-                        proc_for_ca.comm,
-                        ca_file.summary,
-                        name
-                    ),
-                    detail: serde_json::json!({
-                        "reason": ca_file.id,
-                        "operation": op.map(|o| o.as_str()).unwrap_or("modify"),
-                        "filename": name,
-                        "mitre_techniques": ca_file.mitre_technique,
-                        "in_app_cgroup": self.actor_in_app_cgroup(&proc_for_ca),
-                    }),
-                    process: proc_for_ca,
-                    target_pid: None,
-                    wants_kill: ca_kill,
-                });
+            let (canon_hops_ca, _) = self.process_engine.borrow().ancestry(&proc);
+            if let Some(ca_file) = analyze_cloud_ai_file_access(&name, &proc, &canon_hops_ca) {
+                let ca_kill = scoped_ransom_kill;
+                candidates.push((
+                    ca_file.severity,
+                    82,
+                    Finding {
+                        source_ts_ns: 0,
+                        event_type: FindingType::FileTamper,
+                        severity: ca_file.severity,
+                        summary: format!(
+                            "cloud/AI secret file access ({}): pid {} ({}) — {} ({})",
+                            ca_file.mitre_technique, proc.pid, proc.comm, ca_file.summary, name
+                        ),
+                        detail: serde_json::json!({
+                            "reason": ca_file.id,
+                            "operation": op.map(|o| o.as_str()).unwrap_or("modify"),
+                            "filename": name,
+                            "mitre_techniques": ca_file.mitre_technique,
+                            "in_app_cgroup": in_app_cgroup,
+                        }),
+                        process: proc.clone(),
+                        target_pid: None,
+                        wants_kill: ca_kill,
+                    },
+                ));
             }
         }
 
         if let Some(web_sig) = analyze_web_enterprise_threat(&name, &e.comm) {
-            let proc = self.enrich(e);
-            let web_kill = check_ransom_kill(&proc);
-            return Some(Finding {
-                source_ts_ns: 0,
-                event_type: FindingType::FileTamper,
-                severity: web_sig.severity,
-                summary: format!(
-                    "web-tier enterprise threat ({}): pid {} ({}) — {} ({})",
-                    web_sig.mitre_technique, proc.pid, proc.comm, web_sig.summary, name
-                ),
-                detail: serde_json::json!({
-                    "reason": web_sig.indicator,
-                    "operation": op.map(|o| o.as_str()).unwrap_or("modify"),
-                    "filename": name,
-                    "mitre_techniques": web_sig.mitre_technique,
-                    "in_app_cgroup": self.actor_in_app_cgroup(&proc),
-                }),
-                process: proc,
-                target_pid: None,
-                wants_kill: web_kill,
-            });
-        }
-
-        // Rules 2 & 3 are app-attributed. With app_files_only and no identifiable
-        // app cgroup, we can't tell an encryptor from a build, so we stay silent —
-        // exactly as exec/connect/creds do.
-        if rules.app_files_only {
-            let proc = self.enrich(e);
-            let have_app_cgroup = !self.cfg.app.cgroup_contains.is_empty();
-            if !have_app_cgroup || !self.actor_in_app_cgroup(&proc) {
-                return None;
-            }
-        }
-
-        // Rule 2: a rename INTO a known ransom extension/suffix.
-        if op == Some(FileOp::Rename) && !name.is_empty() {
-            if let Some(ext) = rules
-                .ransom_extensions
-                .iter()
-                .find(|ext| name_l.ends_with(&ext.to_ascii_lowercase()))
-            {
-                let proc = self.enrich(e);
-                return Some(Finding {
+            let web_kill = scoped_ransom_kill;
+            candidates.push((
+                web_sig.severity,
+                80,
+                Finding {
                     source_ts_ns: 0,
                     event_type: FindingType::FileTamper,
-                    severity: Severity::Critical,
+                    severity: web_sig.severity,
                     summary: format!(
-                        "ransomware marker: pid {} ({}) renamed a file to {}",
-                        proc.pid, proc.comm, name
+                        "web-tier enterprise threat ({}): pid {} ({}) — {} ({})",
+                        web_sig.mitre_technique, proc.pid, proc.comm, web_sig.summary, name
                     ),
                     detail: serde_json::json!({
-                        "reason": "ransom_extension",
-                        "operation": "rename",
-                        "filename": name,
-                        "matched_extension": ext,
-                        "in_app_cgroup": self.actor_in_app_cgroup(&proc),
-                    }),
-                    process: proc,
-                    target_pid: None,
-                    wants_kill: self.cfg.respond.kill_ransomware,
-                });
-            }
-        }
-
-        // Rule 3: the behavioural burst. Record this op in the actor's window and
-        // see whether the count over the last `burst_window_secs` crosses the
-        // threshold. Threshold 0 disables the rule entirely.
-        if rules.burst_threshold > 0 {
-            let count = self.record_and_count_burst_for(
-                e.actor_pid,
-                actor_starttime,
-                e.ts_ns,
-                rules.burst_window_secs,
-            );
-            if count >= rules.burst_threshold as usize {
-                let proc = self.enrich(e);
-                return Some(Finding {
-                    source_ts_ns: 0,
-                    event_type: FindingType::FileTamper,
-                    severity: Severity::Critical,
-                    summary: format!(
-                        "mass file modification: pid {} ({}) performed {} destructive file ops in {}s",
-                        proc.pid, proc.comm, count, rules.burst_window_secs
-                    ),
-                    detail: serde_json::json!({
-                        "reason": "modification_burst",
+                        "reason": web_sig.indicator,
                         "operation": op.map(|o| o.as_str()).unwrap_or("modify"),
-                        "ops_in_window": count,
-                        "window_secs": rules.burst_window_secs,
-                        "last_filename": name,
-                        "in_app_cgroup": self.actor_in_app_cgroup(&proc),
+                        "filename": name,
+                        "mitre_techniques": web_sig.mitre_technique,
+                        "in_app_cgroup": in_app_cgroup,
                     }),
-                    process: proc,
+                    process: proc.clone(),
                     target_pid: None,
-                    wants_kill: self.cfg.respond.kill_ransomware,
-                });
+                    wants_kill: web_kill,
+                },
+            ));
+        }
+
+        if in_app_scope {
+            // Rule 2: a rename INTO a known ransom extension/suffix.
+            if let Some(ext) = matched_ransom_ext {
+                candidates.push((
+                    Severity::Critical,
+                    95,
+                    Finding {
+                        source_ts_ns: 0,
+                        event_type: FindingType::FileTamper,
+                        severity: Severity::Critical,
+                        summary: format!(
+                            "ransomware marker: pid {} ({}) renamed a file to {}",
+                            proc.pid, proc.comm, name
+                        ),
+                        detail: serde_json::json!({
+                            "reason": "ransom_extension",
+                            "operation": "rename",
+                            "filename": name,
+                            "matched_extension": ext,
+                            "in_app_cgroup": in_app_cgroup,
+                        }),
+                        process: proc.clone(),
+                        target_pid: None,
+                        wants_kill: self.cfg.respond.kill_ransomware,
+                    },
+                ));
+            }
+
+            // Rule 3: the behavioural burst.
+            if burst_hit {
+                candidates.push((
+                    Severity::Critical,
+                    92,
+                    Finding {
+                        source_ts_ns: 0,
+                        event_type: FindingType::FileTamper,
+                        severity: Severity::Critical,
+                        summary: format!(
+                            "mass file modification: pid {} ({}) performed {} destructive file ops in {}s",
+                            proc.pid, proc.comm, burst_count, rules.burst_window_secs
+                        ),
+                        detail: serde_json::json!({
+                            "reason": "modification_burst",
+                            "operation": op.map(|o| o.as_str()).unwrap_or("modify"),
+                            "ops_in_window": burst_count,
+                            "window_secs": rules.burst_window_secs,
+                            "last_filename": name,
+                            "in_app_cgroup": in_app_cgroup,
+                        }),
+                        process: proc,
+                        target_pid: None,
+                        wants_kill: self.cfg.respond.kill_ransomware,
+                    },
+                ));
             }
         }
 
-        None
+        if candidates.is_empty() {
+            return None;
+        }
+        let any_wants_kill = candidates.iter().any(|(_, _, f)| f.wants_kill);
+        let winner_idx = candidates
+            .iter()
+            .enumerate()
+            .max_by_key(|(_, (sev, rank, _))| (*sev, *rank))
+            .map(|(i, _)| i)
+            .unwrap_or(0);
+        let mut winner = candidates.swap_remove(winner_idx).2;
+        winner.wants_kill = winner.wants_kill || any_wants_kill;
+        Some(winner)
     }
 
     /// Judge a persistence-create event. A file appeared in a boot/login-survival
@@ -6878,28 +7137,49 @@ impl Detector {
         }
 
         let proc = self.enrich(e);
+        let bpf_k_ino = e.actor_exe_file.map(|id| ExeIdentity {
+            dev: id.dev,
+            ino: id.ino,
+        });
         if is_lifecycle_cmd {
             let exe = proc.exe.as_deref().map(exe_identity);
-            let exe_authorised =
-                exe.is_some_and(|path| rules.allow_loader_exes.iter().any(|a| a == path));
-            // Trusted system/runtime identities and Warden itself are verified
-            // from a non-deleted `/proc/<pid>/exe` path. A comm alone never
-            // authorizes a lifecycle command; an unreadable or deleted exe still
-            // surfaces as tampering.
-            let trusted_exe = proc
-                .exe
-                .as_deref()
-                .filter(|raw| !raw.ends_with(" (deleted)"))
-                .is_some_and(|raw| {
-                    let path = exe_identity(raw);
-                    TRUSTED_BPF_LIFECYCLE_EXES.contains(&path)
-                        || (proc.pid == self.self_pid
-                            && std::env::current_exe()
-                                .ok()
-                                .and_then(|p| p.to_str().map(str::to_string))
-                                .as_deref()
-                                == Some(path))
-                });
+            let exe_authorised = exe.is_some_and(|path| {
+                is_verified_host_root_binary(path, bpf_k_ino, self.fabricated.is_some())
+                    && rules.allow_loader_exes.iter().any(|a| a == path)
+            });
+            // RC7-REG-02 / RC7-187: Trusted system/runtime identities and Warden
+            // itself are verified from host root ownership and kernel `(dev, ino)`
+            // matching `/proc/<pid>/exe`. Non-systemd helpers cannot detach/update
+            // existing links (`is_tamper`) without explicit `allow_loader_exes`.
+            let is_tamper = matches!(
+                e.aux,
+                BPF_CMD_PROG_DETACH | BPF_CMD_LINK_UPDATE | BPF_CMD_LINK_DETACH
+            );
+            let is_systemd_init = proc.exe.as_deref().map(exe_identity).is_some_and(|p| {
+                matches!(
+                    p,
+                    "/usr/lib/systemd/systemd"
+                        | "/lib/systemd/systemd"
+                        | "/usr/bin/systemd"
+                        | "/usr/sbin/systemd"
+                        | "/usr/lib/systemd/systemd-executor"
+                        | "/lib/systemd/systemd-executor"
+                        | "/usr/bin/systemd-executor"
+                        | "/usr/sbin/systemd-executor"
+                )
+            });
+            let self_ok = self.is_verified_self_actor(
+                proc.pid,
+                proc.starttime,
+                proc.exe.as_deref(),
+                bpf_k_ino,
+            );
+            let trusted_exe = proc.exe.as_deref().is_some_and(|raw| {
+                is_verified_host_root_binary(raw, bpf_k_ino, self.fabricated.is_some())
+                    && (self_ok
+                        || (TRUSTED_BPF_LIFECYCLE_EXES.contains(&exe_identity(raw))
+                            && (!is_tamper || is_systemd_init)))
+            });
             if exe_authorised || trusted_exe {
                 return None;
             }
@@ -6911,10 +7191,6 @@ impl Detector {
                 BPF_CMD_LINK_DETACH => "BPF_LINK_DETACH",
                 _ => "BPF_CMD_UNKNOWN",
             };
-            let is_tamper = matches!(
-                e.aux,
-                BPF_CMD_PROG_DETACH | BPF_CMD_LINK_UPDATE | BPF_CMD_LINK_DETACH
-            );
             return Some(Finding {
                 source_ts_ns: e.ts_ns,
                 event_type: FindingType::BpfLoad,
@@ -7108,7 +7384,6 @@ impl Detector {
         // host path into a new location. A non-bind mount's source is a device,
         // which is ordinary, so under the default `bind_only` we ignore it.
         const MS_BIND: u32 = 4096;
-        const MS_REMOUNT: u32 = 32;
         let is_bind = e.aux & MS_BIND != 0;
         let is_move_mount = e.aux & crate::events::WARDEN_MOUNT_MOVE_MOUNT != 0;
         // RASA-069: Evaluate procfs PID-hiding mountpoint on kernel-captured target
@@ -7175,21 +7450,24 @@ impl Detector {
             // (c) an MS_REMOUNT (e.g. the tracefs group/mode grant unit).
             // None of these apply to an actor inside the app cgroup, so a
             // contained cgroup2/debugfs mount still fires.
-            let trusted_actor_exe = proc
-                .exe
-                .as_deref()
-                .filter(|raw| !raw.ends_with(" (deleted)"))
-                .map(exe_identity)
-                .is_some_and(|path| {
+            let mnt_k_ino = e.actor_exe_file.map(|id| ExeIdentity {
+                dev: id.dev,
+                ino: id.ino,
+            });
+            let trusted_actor_exe = proc.exe.as_deref().is_some_and(|raw| {
+                is_verified_host_root_binary(raw, mnt_k_ino, self.fabricated.is_some()) && {
+                    let path = exe_identity(raw);
                     TRUSTED_KERNELFS_MOUNT_EXES.contains(&path)
                         || rules
                             .allow_actor_exes
                             .iter()
                             .any(|a| a.eq_ignore_ascii_case(path))
-                });
-            let routine_remount = e.aux & MS_REMOUNT != 0;
-            if !in_app_cgroup && (source_explicitly_allowed || trusted_actor_exe || routine_remount)
-            {
+                }
+            });
+            // RC7-REG-03: Never allow an unverified actor's `MS_REMOUNT` to silently
+            // suppress `cgroup`/`debugfs`/`tracefs`/`securityfs` mounts; require an
+            // explicitly allowed source or a host-verified trusted mount helper exe.
+            if !in_app_cgroup && (source_explicitly_allowed || trusted_actor_exe) {
                 return None;
             }
             return Some(Finding {
@@ -7399,12 +7677,17 @@ impl Detector {
                     || resolved_l.as_deref().is_some_and(|rl| rl.starts_with(&pl))
             });
         if !source_is_exempt && !self.actor_in_app_cgroup(&proc) {
+            let mnt_k_ino = e.actor_exe_file.map(|id| ExeIdentity {
+                dev: id.dev,
+                ino: id.ino,
+            });
             if let Some(exe) = proc.exe.as_deref() {
-                let exe_ok = !exe.ends_with("(deleted)")
-                    && rules
-                        .allow_actor_exes
-                        .iter()
-                        .any(|a| a.eq_ignore_ascii_case(exe));
+                let exe_ok =
+                    is_verified_host_root_binary(exe, mnt_k_ino, self.fabricated.is_some())
+                        && rules
+                            .allow_actor_exes
+                            .iter()
+                            .any(|a| a.eq_ignore_ascii_case(exe));
                 if exe_ok {
                     return None;
                 }
@@ -7964,19 +8247,41 @@ pub fn normalize_proc_slashes(s: &str) -> String {
 
 fn resolve_through_actor(actor_pid: u32, source: &str) -> Option<String> {
     let clean = normalize_proc_slashes(source);
+    let same_mnt_ns = || {
+        let mine = std::fs::read_link("/proc/self/ns/mnt").ok();
+        let actor = std::fs::read_link(format!("/proc/{actor_pid}/ns/mnt")).ok();
+        mine.is_some() && mine == actor
+    };
     let rewritten = if clean == "/proc/self" || clean == "/proc/thread-self" {
         format!("/proc/{actor_pid}")
     } else if let Some(rest) = clean.strip_prefix("/proc/self/") {
         format!("/proc/{actor_pid}/{rest}")
     } else if let Some(rest) = clean.strip_prefix("/proc/thread-self/") {
         format!("/proc/{actor_pid}/{rest}")
+    } else if !clean.starts_with('/') && !clean.is_empty() {
+        format!("/proc/{actor_pid}/cwd/{clean}")
+    } else if clean.starts_with('/') && !clean.starts_with("/proc/") && !same_mnt_ns() {
+        let in_actor_root = format!("/proc/{actor_pid}/root{clean}");
+        if std::path::Path::new(&in_actor_root).exists() {
+            in_actor_root
+        } else {
+            clean
+        }
     } else {
         clean
     };
-    std::fs::canonicalize(&rewritten)
+    let canon = std::fs::canonicalize(&rewritten)
         .ok()?
-        .to_str()
-        .map(str::to_string)
+        .to_str()?
+        .to_string();
+    let actor_root_prefix = format!("/proc/{actor_pid}/root");
+    if canon == actor_root_prefix {
+        Some("/".to_string())
+    } else if let Some(stripped) = canon.strip_prefix(&format!("{actor_root_prefix}/")) {
+        Some(format!("/{stripped}"))
+    } else {
+        Some(canon)
+    }
 }
 
 /// The indirection shapes whose target can be any path: `/proc/.../fd/N`,
@@ -8915,8 +9220,10 @@ mod tests {
         assert!(det.judge(&creds_event("sudo", 1000, 0, 0, 0)).is_none());
         let det = cred_actor(CredRules::default(), Some("/usr/sbin/sshd"));
         assert!(det.judge(&creds_event("sshd", 0, 0, 0, 1 << 21)).is_none());
+        // RASA-005: Unresolved /proc/<pid>/exe must fail closed rather than
+        // allowing a spoofable `comm` to suppress root escalation.
         let det = cred_actor(CredRules::default(), None);
-        assert!(det.judge(&creds_event("sudo", 1000, 0, 0, 0)).is_none());
+        assert!(det.judge(&creds_event("sudo", 1000, 0, 0, 0)).is_some());
     }
 
     #[test]
@@ -9017,9 +9324,8 @@ mod tests {
         // not a rule that trades the 192-line storm for a new one.
         assert!(det.benign_reader("systemd", Some("/usr/lib/systemd/systemd")));
         assert!(det.benign_reader("systemd-journal", Some("/usr/lib/systemd/systemd-journald")));
-        // And a reader whose executable could not be read is still carried by its
-        // name, exactly as before: the weaker posture, not a new silence.
-        assert!(det.benign_reader("systemd", None));
+        // RASA-005: Unreadable executables fail closed instead of clearing by comm.
+        assert!(!det.benign_reader("systemd", None));
 
         // End to end, so the suppression is proved at the judge and not only in the
         // predicate it calls.
@@ -9137,8 +9443,8 @@ mod tests {
                 false,
                 "an empty name claims nothing",
             ),
-            // Nothing to contradict the name: the caller's weaker-posture arm.
-            ("sudo", None, true, "the executable could not be read"),
+            // RASA-005: Fail closed when executable is unreadable.
+            ("sudo", None, false, "unreadable executable fails closed"),
         ];
         for (comm, exe, want, why) in cases {
             assert_eq!(
@@ -11177,35 +11483,65 @@ mod tests {
         assert_eq!(f2.severity, Severity::High);
     }
 
+    fn ptrace_det_with_exe(exe: Option<&str>) -> Detector {
+        Detector::for_explain(
+            Config::safe_default(),
+            FabricatedEvidence {
+                exe: exe.map(str::to_string),
+                cmdline: None,
+                cgroup: None,
+            },
+        )
+    }
+
     #[test]
     fn a_benign_reader_proc_read_is_silent() {
         // THE self_tamper storm fix: fuser/journald/systemd walking /proc/<pid>/*
         // issue PTRACE_MODE_READ (0x01, no 0x02). Those 192 benign High lines are
-        // now silent — the three default benign_reader_comms.
-        let det = Detector::new(Config::safe_default());
-        assert!(det.judge(&ptrace_event("fuser", 0x01)).is_none());
-        assert!(det.judge(&ptrace_event("systemd-journal", 0x01)).is_none()); // 15-char trunc
-        assert!(det.judge(&ptrace_event("systemd", 0x01)).is_none());
-        // Docker's runtime joining a container's namespaces; it exits before its
-        // exe can be resolved, so the comm is what identifies it.
-        assert!(det.judge(&ptrace_event("runc", 0x01)).is_none());
-        assert!(det.judge(&ptrace_event("runc:[1:CHILD]", 0x01)).is_none());
+        // silent ONLY when the resolved executable agrees with the benign reader
+        // comm/allowlist; unresolved `exe == None` fails closed (RASA-005).
+        for (exe, comm) in [
+            ("/usr/bin/fuser", "fuser"),
+            ("/usr/lib/systemd/systemd-journald", "systemd-journal"),
+            ("/usr/lib/systemd/systemd", "systemd"),
+            ("/usr/bin/runc", "runc"),
+            ("/usr/bin/runc", "runc:[1:CHILD]"),
+        ] {
+            let det = ptrace_det_with_exe(Some(exe));
+            assert!(
+                det.judge(&ptrace_event(comm, 0x01)).is_none(),
+                "verified {exe} ({comm}) PTRACE_MODE_READ should be silent"
+            );
+        }
+        let unverified = Detector::new(Config::safe_default());
+        assert!(
+            unverified.judge(&ptrace_event("fuser", 0x01)).is_some(),
+            "RASA-005: unresolved exe must fail closed on PTRACE_MODE_READ"
+        );
     }
 
     #[test]
     fn an_attributed_but_silent_tamper_event_is_still_counted_as_observed() {
-        let det = Detector::new(Config::safe_default());
-        // Five benign READs: the judge is deliberately silent, but the kernel
-        // did raise security_ptrace_access_check five times. "No finding" must
-        // never again be rendered as "nothing was observed".
-        for comm in ["fuser", "systemd", "systemd-journal", "runc"] {
+        let mut total_obs = 0u64;
+        let mut total_emit = 0u64;
+        for (exe, comm) in [
+            ("/usr/bin/fuser", "fuser"),
+            ("/usr/lib/systemd/systemd", "systemd"),
+            ("/usr/lib/systemd/systemd-journald", "systemd-journal"),
+            ("/usr/bin/runc", "runc"),
+        ] {
+            let det = ptrace_det_with_exe(Some(exe));
             assert!(det.judge(&ptrace_event(comm, 0x01)).is_none());
+            let (obs, emit) = det.visibility_counts();
+            total_obs += obs;
+            total_emit += emit;
         }
-        assert_eq!(det.visibility_counts(), (4, 0));
+        assert_eq!((total_obs, total_emit), (4, 0));
         // An ATTACH from the same shape does produce a finding, and the ledger
         // separates emitted findings from raw observations.
+        let det = Detector::new(Config::safe_default());
         assert!(det.judge(&ptrace_event("gdb", 0x02)).is_some());
-        assert_eq!(det.visibility_counts(), (5, 1));
+        assert_eq!(det.visibility_counts(), (1, 1));
     }
 
     #[test]
@@ -11243,10 +11579,10 @@ mod tests {
             !det.benign_reader("custom-runtime", None),
             "an actor whose exe cannot be resolved is not exempt by path"
         );
-        // The runtime itself is exempt by comm too: it exits before enrich can
-        // resolve its exe, so the path allowlist alone misses the real reads.
-        assert!(det.benign_reader("runc", None));
-        assert!(det.benign_reader("runc:[1:CHILD]", None));
+        // RASA-005: Even for allowlisted comms, an unresolved `exe == None`
+        // must fail closed rather than allowing prctl(PR_SET_NAME) spoofing.
+        assert!(!det.benign_reader("runc", None));
+        assert!(!det.benign_reader("runc:[1:CHILD]", None));
     }
 
     #[test]
@@ -13459,11 +13795,17 @@ mod tests {
             .judge(&ev)
             .is_some());
 
-        // Routine tracefs MS_REMOUNT outside the app cgroup is silent for an unknown helper.
+        // RC7-REG-03: Routine tracefs MS_REMOUNT outside the app cgroup is silent
+        // ONLY for verified trusted mount helpers, never an arbitrary helper.
         let remount = kernelfs_event("tracefs", "tracefs", 32, "mount");
+        assert!(
+            det(Some("/usr/lib/systemd/systemd-remount-fs"), None, false)
+                .judge(&remount)
+                .is_none()
+        );
         assert!(det(Some("/tmp/remount-helper"), None, false)
             .judge(&remount)
-            .is_none());
+            .is_some());
 
         // Inside the app cgroup even trusted exe / remount must fire.
         let inside = det(

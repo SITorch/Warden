@@ -345,22 +345,53 @@ impl Spool {
             crate::secure_fs::TrustPolicy::spool(),
         )?;
 
+        const MAX_SPOOL_LINE_BYTES: usize = 512 * 1024;
         let mut queued = VecDeque::new();
+        let mut hydrated_bytes: u64 = 0;
+        let mut cap_reached = false;
         let mut skipped = 0usize;
         let mut last_newline_end: u64 = 0;
         let mut last_line_valid_unterminated = false;
         let mut pos: u64 = 0;
         {
+            use std::io::Read as _;
             let mut reader = BufReader::new(&file);
             let mut buf = Vec::new();
             loop {
                 buf.clear();
-                let n = reader.read_until(b'\n', &mut buf)?;
+                let n = std::io::Read::by_ref(&mut reader)
+                    .take((MAX_SPOOL_LINE_BYTES as u64).saturating_add(1))
+                    .read_until(b'\n', &mut buf)?;
                 if n == 0 {
                     break;
                 }
                 pos = pos.saturating_add(n as u64);
-                let terminated = buf.last() == Some(&b'\n');
+                let mut terminated = buf.last() == Some(&b'\n');
+                if buf.len() > MAX_SPOOL_LINE_BYTES && !terminated {
+                    // Drain the rest of the oversized line in fixed chunks via `read_until`
+                    // so we stop right at `\n` without reading past into the next record.
+                    let mut drain = Vec::with_capacity(8192);
+                    loop {
+                        drain.clear();
+                        let d = std::io::Read::by_ref(&mut reader)
+                            .take(8192)
+                            .read_until(b'\n', &mut drain)?;
+                        if d == 0 {
+                            break;
+                        }
+                        pos = pos.saturating_add(d as u64);
+                        if drain.last() == Some(&b'\n') {
+                            terminated = true;
+                            break;
+                        }
+                    }
+                    last_line_valid_unterminated = false;
+                    skipped += 1;
+                    if terminated {
+                        last_newline_end = pos;
+                    }
+                    continue;
+                }
                 if terminated {
                     last_newline_end = pos;
                 }
@@ -374,7 +405,21 @@ impl Spool {
                 }
                 match parse_spool_line(line) {
                     Some(rec) => {
-                        queued.push_back(rec);
+                        let next_bytes = hydrated_bytes.saturating_add(line.len() as u64 + 1);
+                        if !cap_reached && (queued.is_empty() || next_bytes <= max_bytes) {
+                            hydrated_bytes = next_bytes;
+                            queued.push_back(rec);
+                        } else {
+                            if !cap_reached {
+                                cap_reached = true;
+                                log::warn!(
+                                    "bridge: spool {} exceeds spool_max_bytes={}; truncating hydration backlog to bound memory",
+                                    path.display(),
+                                    max_bytes
+                                );
+                            }
+                            skipped += 1;
+                        }
                         last_line_valid_unterminated = !terminated;
                     }
                     // A torn last line from a crash mid-append. It is dropped rather
@@ -1147,6 +1192,10 @@ const SPOOL_GROUP_COMMIT_MAX: usize = 64;
 
 pub struct Deliverer {
     tx: SyncSender<Record>,
+    /// RC7-116: Dedicated high-priority lane for `Severity::Critical`,
+    /// `FindingType::SelfTamper`, and `FindingType::SelfDegraded` so normal-severity
+    /// alert bursts cannot starve tamper/critical alerts in memory.
+    priority_tx: SyncSender<Record>,
     /// Bounded channel to the dedicated `warden-spool` writer thread so the
     /// ring-buffer drain loop never blocks on `Mutex<Spool>` or `sync_data()`.
     spool_tx: Option<SyncSender<Record>>,
@@ -1196,6 +1245,7 @@ impl Deliverer {
 
         let spool = Arc::new(Mutex::new(spool));
         let (tx, rx) = sync_channel(cfg.queue_max.max(1));
+        let (priority_tx, priority_rx) = sync_channel((cfg.queue_max / 4).clamp(64, 1024));
         let (spool_tx, spool_rx) = sync_channel(cfg.queue_max.max(64));
         let stop = Arc::new(AtomicBool::new(false));
 
@@ -1215,7 +1265,7 @@ impl Deliverer {
                 let counters = Arc::clone(&counters);
                 let stop = Arc::clone(&stop);
                 let cfg = cfg.clone();
-                move || worker(client, spool, rx, counters, stop, &cfg)
+                move || worker(client, spool, rx, priority_rx, counters, stop, &cfg)
             })
             .context("spawning the bridge sender thread")?;
 
@@ -1233,6 +1283,7 @@ impl Deliverer {
 
         Ok(Self {
             tx,
+            priority_tx,
             spool_tx: Some(spool_tx),
             spool,
             host: cfg.host.clone(),
@@ -1311,7 +1362,17 @@ impl Deliverer {
 
         // The record owns its id; the journal line gets the same stable copy.
         let event_id_for_log = event_id.clone();
-        match self.tx.try_send(Record { event_id, body }) {
+        let is_priority = matches!(f.severity, crate::detect::Severity::Critical)
+            || matches!(
+                f.event_type,
+                crate::detect::FindingType::SelfTamper | crate::detect::FindingType::SelfDegraded
+            );
+        let send_tx = if is_priority {
+            &self.priority_tx
+        } else {
+            &self.tx
+        };
+        match send_tx.try_send(Record { event_id, body }) {
             Ok(()) => {
                 self.counters.queued.fetch_add(1, Ordering::Relaxed);
             }
@@ -1498,6 +1559,7 @@ fn refresh_gauges(c: &Counters, s: &Spool) {
 }
 
 /// Write one record to the spool, or count it as lost.
+#[cfg(test)]
 fn spool_one(spool: &Arc<Mutex<Spool>>, c: &Counters, rec: Record) {
     let event_id = rec.event_id.clone();
     let mut s = lock(spool);
@@ -1591,9 +1653,23 @@ fn spool_writer_loop(rx: Receiver<Record>, spool: Arc<Mutex<Spool>>, c: Arc<Coun
     }
 }
 
-/// Move everything already in the channel onto disk in group-commit batches.
-fn absorb(rx: &Receiver<Record>, spool: &Arc<Mutex<Spool>>, c: &Counters) {
+/// Move everything already in the channels onto disk in group-commit batches,
+/// draining the priority lane first so critical/tamper alerts land ahead of
+/// bulk low-severity floods.
+fn absorb(
+    rx: &Receiver<Record>,
+    priority_rx: &Receiver<Record>,
+    spool: &Arc<Mutex<Spool>>,
+    c: &Counters,
+) {
     let mut batch = Vec::with_capacity(SPOOL_GROUP_COMMIT_MAX);
+    while let Ok(rec) = priority_rx.try_recv() {
+        c.taken.fetch_add(1, Ordering::Relaxed);
+        batch.push(rec);
+        if batch.len() >= SPOOL_GROUP_COMMIT_MAX {
+            spool_batch(spool, c, std::mem::take(&mut batch));
+        }
+    }
     while let Ok(rec) = rx.try_recv() {
         c.taken.fetch_add(1, Ordering::Relaxed);
         batch.push(rec);
@@ -1705,6 +1781,7 @@ fn worker(
     client: BridgeClient,
     spool: Arc<Mutex<Spool>>,
     rx: Receiver<Record>,
+    priority_rx: Receiver<Record>,
     c: Arc<Counters>,
     stop: Arc<AtomicBool>,
     cfg: &Bridge,
@@ -1740,15 +1817,46 @@ fn worker(
                     state = State::Draining;
                     continue;
                 }
-                match rx.recv_timeout(TICK) {
-                    Ok(first) => {
+                let first_opt = match priority_rx.try_recv() {
+                    Ok(rec) => Some(rec),
+                    Err(_) => match rx.recv_timeout(TICK) {
+                        Ok(rec) => Some(rec),
+                        Err(RecvTimeoutError::Timeout) => priority_rx.try_recv().ok(),
+                        Err(RecvTimeoutError::Disconnected) => {
+                            if let Ok(rec) = priority_rx.try_recv() {
+                                Some(rec)
+                            } else {
+                                break;
+                            }
+                        }
+                    },
+                };
+                if let Some(first) = first_opt {
+                    {
                         c.taken.fetch_add(1, Ordering::Relaxed);
-                        // Coalesce whatever else is already waiting. Under a normal
-                        // rate this is a batch of one; under a storm it is up to
-                        // BATCH_MAX findings per request, which is what keeps the
-                        // spool from filling faster than it can drain.
+                        // Coalesce whatever else is already waiting, pulling from the
+                        // high-priority lane first so critical/tamper alerts never wait
+                        // behind a normal-severity burst.
                         let mut batch = Vec::with_capacity(batch_cap);
                         batch.push(first);
+                        while batch.len() < batch_cap {
+                            match priority_rx.try_recv() {
+                                Ok(rec) => {
+                                    c.taken.fetch_add(1, Ordering::Relaxed);
+                                    batch.push(rec);
+                                }
+                                Err(_) => break,
+                            }
+                        }
+                        while batch.len() < batch_cap {
+                            match priority_rx.try_recv() {
+                                Ok(rec) => {
+                                    c.taken.fetch_add(1, Ordering::Relaxed);
+                                    batch.push(rec);
+                                }
+                                Err(_) => break,
+                            }
+                        }
                         while batch.len() < batch_cap {
                             match rx.try_recv() {
                                 Ok(rec) => {
@@ -1797,9 +1905,7 @@ fn worker(
                                     batch[0].event_id,
                                     n
                                 );
-                                    for rec in batch {
-                                        spool_one(&spool, &c, rec);
-                                    }
+                                    spool_batch(&spool, &c, batch);
                                     c.transient.fetch_add(1, Ordering::Relaxed);
                                     retry_at = Instant::now() + backoff;
                                     backoff = (backoff * 2).min(max);
@@ -1827,10 +1933,8 @@ fn worker(
                                 // The rest is an ordinary transient failure: keep it
                                 // durably and back off, exactly as below.
                                 c.transient.fetch_add(1, Ordering::Relaxed);
-                                for rec in survivors {
-                                    spool_one(&spool, &c, rec);
-                                }
-                                absorb(&rx, &spool, &c);
+                                spool_batch(&spool, &c, survivors);
+                                absorb(&rx, &priority_rx, &spool, &c);
                                 retry_at = Instant::now() + backoff;
                                 backoff = (backoff * 2).min(max);
                                 state = State::Backoff;
@@ -1853,28 +1957,24 @@ fn worker(
                                 cfg.spool_path.display(),
                                 backoff.as_secs_f64(),
                             );
-                                for rec in batch {
-                                    spool_one(&spool, &c, rec);
-                                }
+                                spool_batch(&spool, &c, batch);
                                 // Everything else already in the queue follows it to
                                 // disk. Draining the channel here, rather than
                                 // letting it fill and having the producer spool
                                 // directly, keeps the on-disk order closest to the
                                 // order the findings were produced in.
-                                absorb(&rx, &spool, &c);
+                                absorb(&rx, &priority_rx, &spool, &c);
                                 retry_at = Instant::now() + backoff;
                                 backoff = (backoff * 2).min(max);
                                 state = State::Backoff;
                             }
                         }
                     }
-                    Err(RecvTimeoutError::Timeout) => {}
-                    Err(RecvTimeoutError::Disconnected) => break,
                 }
             }
 
             State::Backoff => {
-                absorb(&rx, &spool, &c);
+                absorb(&rx, &priority_rx, &spool, &c);
                 let now = Instant::now();
                 if now >= retry_at {
                     state = State::Draining;
@@ -1913,6 +2013,15 @@ fn worker(
                         // backlog was being worked off. They are newer than every
                         // spooled record, so appending them preserves FIFO order
                         // and keeps them off the file entirely.
+                        while batch.len() < batch_cap {
+                            match priority_rx.try_recv() {
+                                Ok(rec) => {
+                                    c.taken.fetch_add(1, Ordering::Relaxed);
+                                    batch.push(rec);
+                                }
+                                Err(_) => break,
+                            }
+                        }
                         while batch.len() < batch_cap {
                             match rx.try_recv() {
                                 Ok(rec) => {
@@ -1965,9 +2074,7 @@ fn worker(
                                         batch[0].event_id,
                                         n.saturating_sub(spooled_n as u64)
                                     );
-                                    for rec in batch.drain(spooled_n..) {
-                                        spool_one(&spool, &c, rec);
-                                    }
+                                    spool_batch(&spool, &c, batch.drain(spooled_n..).collect());
                                     refresh_gauges(&c, &lock(&spool));
                                     retry_at = Instant::now() + backoff;
                                     backoff = (backoff * 2).min(max);
@@ -2012,10 +2119,10 @@ fn worker(
                                 // The first `remaining_spooled` survivors are
                                 // still in the spool; only the newer ones need
                                 // to be written back, preserving FIFO order.
-                                for rec in survivors.into_iter().skip(remaining_spooled) {
-                                    spool_one(&spool, &c, rec);
-                                }
-                                absorb(&rx, &spool, &c);
+                                let channel_survivors: Vec<Record> =
+                                    survivors.into_iter().skip(remaining_spooled).collect();
+                                spool_batch(&spool, &c, channel_survivors);
+                                absorb(&rx, &priority_rx, &spool, &c);
                                 retry_at = Instant::now() + backoff;
                                 backoff = (backoff * 2).min(max);
                                 state = State::Backoff;
@@ -2036,10 +2143,8 @@ fn worker(
                                 // queued; only the records that never reached disk
                                 // have to be written back, after the spooled ones,
                                 // so the on-disk order remains the produced order.
-                                for rec in batch.drain(spooled_n..) {
-                                    spool_one(&spool, &c, rec);
-                                }
-                                absorb(&rx, &spool, &c);
+                                spool_batch(&spool, &c, batch.drain(spooled_n..).collect());
+                                absorb(&rx, &priority_rx, &spool, &c);
                                 let pending = lock(&spool).len();
                                 log::warn!(
                                     "bridge: still failing ({e}); {pending} finding(s) waiting on \
@@ -2070,7 +2175,7 @@ fn worker(
     // Shutdown. Findings this process accepted but has not persisted live only
     // in memory, so they go to disk now; the next start delivers them. Then
     // compact, so that start does not re-read what has already been delivered.
-    absorb(&rx, &spool, &c);
+    absorb(&rx, &priority_rx, &spool, &c);
     let mut s = lock(&spool);
     if let Err(e) = s.sync() {
         log::error!("bridge: final spool fsync failed ({e})");

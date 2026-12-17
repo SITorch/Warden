@@ -140,6 +140,7 @@ pub struct FileSecuritySnapshot {
     pub path: String,
     pub dev: u64,
     pub ino: u64,
+    pub size: u64,
     pub uid: u32,
     pub gid: u32,
     pub mode: u32,
@@ -1380,9 +1381,9 @@ pub fn detect_file_security_drift(
         });
     }
 
-    // 2. Binary replaced at tracked path (different SHA-256, Build-ID, or
-    // WRD-05: transition from hashed to oversized/unhashed binary even if an
-    // attacker copied the original NT_GNU_BUILD_ID note).
+    // 2. Binary replaced at tracked path (different SHA-256, Build-ID,
+    // WRD-05: transition from hashed to oversized/unhashed binary, OR RC7-260:
+    // dev/ino/size replacement on oversized >64 MiB binaries where sha256 is None).
     let hash_changed = match (prev.sha256.as_deref(), curr.sha256.as_deref()) {
         (Some(a), Some(b)) => a != b,
         (Some(_), None) => true,
@@ -1392,7 +1393,10 @@ pub fn detect_file_security_drift(
         (Some(a), Some(b)) => a != b,
         _ => false,
     };
-    if hash_changed || build_id_changed {
+    let oversized_replaced = prev.sha256.is_none()
+        && curr.sha256.is_none()
+        && (prev.dev != curr.dev || prev.ino != curr.ino || prev.size != curr.size);
+    if hash_changed || build_id_changed || oversized_replaced {
         return Some(ProvenanceAlert {
             kind: "binary_replaced_at_path",
             mitre_technique: "T1554",
@@ -1930,6 +1934,7 @@ impl BinaryProvenanceEngine {
             path: r.path.clone(),
             dev: r.dev,
             ino: r.ino,
+            size: r.size,
             uid: r.uid,
             gid: r.gid,
             mode: r.mode,
@@ -2018,10 +2023,14 @@ impl BinaryProvenanceEngine {
             // Dedup against the most recent observed state, while always measuring
             // privilege escalation / content tampering against the immutable boot baseline.
             let changed_since_last = self.suid_cap_baseline.get(path).is_none_or(|prev| {
-                prev.mode != curr_snap.mode
+                prev.dev != curr_snap.dev
+                    || prev.ino != curr_snap.ino
+                    || prev.size != curr_snap.size
+                    || prev.mode != curr_snap.mode
                     || prev.uid != curr_snap.uid
                     || prev.gid != curr_snap.gid
                     || prev.sha256 != curr_snap.sha256
+                    || prev.build_id != curr_snap.build_id
                     || prev.file_caps != curr_snap.file_caps
                     || prev.fs_verity_enabled != curr_snap.fs_verity_enabled
             });
@@ -2441,6 +2450,7 @@ fn scan_dirs_for_suid_and_caps(
                     path: path_str.clone(),
                     dev: meta.dev(),
                     ino: meta.ino(),
+                    size: meta.size(),
                     uid: meta.uid(),
                     gid: meta.gid(),
                     mode,
@@ -2695,6 +2705,7 @@ mod tests {
             path: "/usr/bin/helper".to_string(),
             dev: 1,
             ino: 500,
+            size: 1024,
             uid: 0,
             gid: 0,
             mode: 0o100755,

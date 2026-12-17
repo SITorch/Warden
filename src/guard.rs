@@ -18,9 +18,11 @@
 use std::collections::{BTreeMap, HashSet};
 use std::ffi::CString;
 use std::fs::{File, Metadata};
-use std::os::fd::FromRawFd;
+use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::linux::fs::MetadataExt;
 use std::sync::{Mutex, MutexGuard, OnceLock};
+
+const OVERLAYFS_SUPER_MAGIC: i64 = 0x794c_7630;
 
 use crate::config::{GuardedFile, SensitiveFile, WARDEN_GUARD_ALLOW_ROOT};
 
@@ -34,12 +36,8 @@ pub const WARDEN_GUARD_DIR_NO_RENAME: u32 = 0x4;
 /// refresh tick.
 /// WARDEN-V6-03: Collect `(dev, ino)` of every non-root ancestor directory of an
 /// absolute path using component-by-component `openat(O_PATH | O_NOFOLLOW | O_DIRECTORY)`.
-fn stat_ancestor_dirs_nofollow(path: &str) -> Vec<(u64, u64)> {
-    use std::ffi::CString;
-    use std::fs::File;
-    use std::os::unix::fs::MetadataExt;
-    use std::os::unix::io::FromRawFd;
-
+/// Collect open O_PATH handles + `(dev, ino)` for every non-root ancestor directory.
+pub fn open_ancestor_dirs_nofollow(path: &str) -> Vec<((u64, u64), File)> {
     let mut out = Vec::new();
     if !path.starts_with('/') {
         return out;
@@ -64,7 +62,7 @@ fn stat_ancestor_dirs_nofollow(path: &str) -> Vec<(u64, u64)> {
         };
         let next_fd = unsafe {
             libc::openat(
-                std::os::unix::io::AsRawFd::as_raw_fd(&dir_file),
+                dir_file.as_raw_fd(),
                 c_comp.as_ptr(),
                 libc::O_PATH | libc::O_NOFOLLOW | libc::O_DIRECTORY | libc::O_CLOEXEC,
             )
@@ -72,15 +70,108 @@ fn stat_ancestor_dirs_nofollow(path: &str) -> Vec<(u64, u64)> {
         if next_fd < 0 {
             break;
         }
-        dir_file = unsafe { File::from_raw_fd(next_fd) };
-        if let Ok(m) = dir_file.metadata() {
-            out.push((to_kernel_dev(m.dev()), m.ino()));
+        let next_file = unsafe { File::from_raw_fd(next_fd) };
+        if let Ok(m) = next_file.metadata() {
+            use std::os::unix::fs::MetadataExt as _;
+            let dev_ino = (to_kernel_dev(m.dev()), m.ino());
+            // Reopen a fresh O_PATH handle for caller ownership while keeping traversal dir_file.
+            let dup_fd = unsafe { libc::fcntl(next_file.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 0) };
+            if dup_fd >= 0 {
+                let dup_file = unsafe { File::from_raw_fd(dup_fd) };
+                out.push((dev_ino, dup_file));
+            }
+        }
+        dir_file = next_file;
+    }
+    out
+}
+
+fn stat_ancestor_dirs_nofollow(path: &str) -> Vec<(u64, u64)> {
+    open_ancestor_dirs_nofollow(path)
+        .into_iter()
+        .map(|(k, _)| k)
+        .collect()
+}
+
+/// RC7-091: Return backing file paths from OverlayFS `upperdir=`/`lowerdir=` mount
+/// options in `/proc/self/mountinfo` when `path` resides on an overlay mount.
+pub fn overlay_backing_paths(path: &str, mountinfo: &str) -> Vec<String> {
+    if !path.starts_with('/') {
+        return Vec::new();
+    }
+    let mut best_mp = "";
+    let mut best_opts = "";
+    for line in mountinfo.lines() {
+        let Some((left, right)) = line.split_once(" - ") else {
+            continue;
+        };
+        let left_fields: Vec<&str> = left.split_whitespace().collect();
+        let right_fields: Vec<&str> = right.split_whitespace().collect();
+        if left_fields.len() < 5 || right_fields.len() < 3 {
+            continue;
+        }
+        if right_fields[0] != "overlay" {
+            continue;
+        }
+        let mp = left_fields[4];
+        let matches = path == mp
+            || mp == "/"
+            || path
+                .strip_prefix(mp)
+                .is_some_and(|rest| rest.starts_with('/'));
+        if matches && mp.len() >= best_mp.len() {
+            best_mp = mp;
+            best_opts = right_fields[2];
+        }
+    }
+    if best_mp.is_empty() || best_opts.is_empty() {
+        return Vec::new();
+    }
+    let rel = if best_mp == "/" {
+        path.trim_start_matches('/')
+    } else {
+        path.strip_prefix(best_mp)
+            .unwrap_or("")
+            .trim_start_matches('/')
+    };
+    let mut out = Vec::new();
+    for opt in best_opts.split(',') {
+        if let Some(upper) = opt.strip_prefix("upperdir=") {
+            let p = if rel.is_empty() {
+                upper.to_string()
+            } else {
+                format!("{}/{}", upper.trim_end_matches('/'), rel)
+            };
+            out.push(p);
+        } else if let Some(lowers) = opt.strip_prefix("lowerdir=") {
+            for lower in lowers.split(':') {
+                let p = if rel.is_empty() {
+                    lower.to_string()
+                } else {
+                    format!("{}/{}", lower.trim_end_matches('/'), rel)
+                };
+                out.push(p);
+            }
         }
     }
     out
 }
 
-fn stat_regular_nofollow(path: &str) -> std::io::Result<Metadata> {
+/// RC7-091: Open a regular file safely via component-by-component `O_NOFOLLOW`.
+pub fn open_regular_nofollow_fd(path: &str) -> std::io::Result<(File, Metadata)> {
+    let meta_file = open_regular_nofollow_raw(path)?;
+    let meta = meta_file.metadata()?;
+    Ok((meta_file, meta))
+}
+
+/// Return true if the opened file descriptor resides on OverlayFS (`OVERLAYFS_SUPER_MAGIC`).
+pub fn fd_is_overlayfs(fd: &File) -> bool {
+    let mut st: libc::statfs = unsafe { std::mem::zeroed() };
+    let rc = unsafe { libc::fstatfs(fd.as_raw_fd(), &mut st) };
+    rc == 0 && (st.f_type as i64) == OVERLAYFS_SUPER_MAGIC
+}
+
+fn open_regular_nofollow_raw(path: &str) -> std::io::Result<File> {
     if path.as_bytes().contains(&0) {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
@@ -157,6 +248,7 @@ fn stat_regular_nofollow(path: &str) -> std::io::Result<Metadata> {
         if fd < 0 {
             return Err(std::io::Error::last_os_error());
         }
+        // SAFETY: `fd` is owned and opened above.
         unsafe { File::from_raw_fd(fd) }
     };
     let meta = file.metadata()?;
@@ -166,7 +258,12 @@ fn stat_regular_nofollow(path: &str) -> std::io::Result<Metadata> {
             "target is not a regular file",
         ));
     }
-    Ok(meta)
+    Ok(file)
+}
+
+fn stat_regular_nofollow(path: &str) -> std::io::Result<Metadata> {
+    let f = open_regular_nofollow_raw(path)?;
+    f.metadata()
 }
 
 /// Wire-identical to `struct warden_inode_key` in warden.h: the (dev, ino) the

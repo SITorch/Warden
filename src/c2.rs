@@ -359,22 +359,25 @@ fn normalized_interval_entropy(values: &[u64]) -> f64 {
 /// (`k in 1..=3`) of the estimated fundamental period `T` (first quartile).
 /// Catches sleep-masked beacons that occasionally skip a beat.
 fn harmonic_periodicity_ratio(values: &[u64], min_ns: u64, max_ns: u64) -> (f64, f64, usize) {
-    if values.is_empty() {
+    // RC7-248: Analyze the trailing in-band run (`min_ns <= v <= max_ns`) so one
+    // earlier dormant gap does not permanently blind harmonic detection.
+    let in_band = values
+        .iter()
+        .rev()
+        .take_while(|&&v| v >= min_ns && v <= max_ns)
+        .count();
+    if in_band == 0 {
         return (0.0, 0.0, 0);
     }
-    // An out-of-band long gap (> max_ns) or burst (< min_ns) breaks the sequence;
-    // harmonic matching only applies when every interval stays inside [min_ns, max_ns].
-    if !values.iter().all(|&v| v >= min_ns && v <= max_ns) {
-        return (0.0, 0.0, 0);
-    }
-    let (q1, _, _) = quartiles(values);
+    let slice = &values[values.len() - in_band..];
+    let (q1, _, _) = quartiles(slice);
     let base = q1.max(1.0);
     if base < min_ns as f64 || base > max_ns as f64 {
         return (0.0, base, 0);
     }
     let mut matched = 0usize;
     let mut skipped_beats = 0usize;
-    for &v in values {
+    for &v in slice {
         let ratio = v as f64 / base;
         let k = ratio.round();
         if (1.0..=3.0).contains(&k) && ((ratio - k).abs() / k) <= 0.15 {
@@ -384,7 +387,7 @@ fn harmonic_periodicity_ratio(values: &[u64], min_ns: u64, max_ns: u64) -> (f64,
             }
         }
     }
-    (matched as f64 / values.len() as f64, base, skipped_beats)
+    (matched as f64 / slice.len() as f64, base, skipped_beats)
 }
 
 /// RITA-inspired composite beacon score in `[0.0, 1.0]` combining:
@@ -460,8 +463,15 @@ impl C2Tracker {
             !m.is_empty()
         });
         while self.dest_actors.len() > 1024 {
-            if let Some(k) = self.dest_actors.keys().next().cloned() {
-                self.dest_actors.remove(&k);
+            // RC7-259: Evict the destination with the oldest latest activity (LRU)
+            // rather than arbitrary HashMap iteration order.
+            if let Some(oldest_k) = self
+                .dest_actors
+                .iter()
+                .min_by_key(|(_, m)| m.values().copied().max().unwrap_or(0))
+                .map(|(k, _)| k.clone())
+            {
+                self.dest_actors.remove(&oldest_k);
             } else {
                 break;
             }
@@ -745,17 +755,31 @@ impl C2Tracker {
                 && harmonic_ratio >= 0.85
                 && rita_score >= 0.45;
 
-            // Rotating multi-destination C2: actor rotates across >= 3 destinations
-            // while maintaining tight actor-wide rhythmic cadence and RITA score.
-            let rotating_ok = rotating_mode
+            // RC7-248: Extend rotating multi-destination C2 to catch jittered trailing
+            // runs (MAD-based) and harmonic sleep-masked cadences alongside strict fixed cadence.
+            let rotating_fixed = rotating_mode
                 && intervals_ns.iter().all(|&d| d >= min_ns && d <= max_ns)
                 && window_jitter <= self.max_jitter
                 && rita_score >= 0.65;
+            let rotating_jittered = rotating_mode
+                && !rotating_fixed
+                && in_band > self.min_dials
+                && run_median >= min_ns as f64
+                && run_median <= max_ns as f64
+                && run_jitter <= self.max_jitter
+                && rita_score >= 0.55;
+            let rotating_harmonic = rotating_mode
+                && !rotating_fixed
+                && in_band >= self.min_dials
+                && skipped_beats >= 2
+                && harmonic_ratio >= 0.85
+                && rita_score >= 0.45;
+            let rotating_ok = rotating_fixed || rotating_jittered || rotating_harmonic;
 
-            if harmonic_ok {
+            if harmonic_ok || rotating_harmonic {
                 median_ns = harmonic_base;
                 statistics_population = "harmonic_multiples";
-            } else if jittered_ok {
+            } else if jittered_ok || rotating_jittered {
                 median_ns = run_median;
                 mad_ns = run_mad;
                 decision_jitter = run_jitter;
@@ -799,14 +823,33 @@ impl C2Tracker {
                 (
                     "rotating_multi_dest",
                     "rotating_c2_beaconing",
-                    (1.0 - window_jitter / self.max_jitter).max(rita_score),
+                    (1.0 - decision_jitter / self.max_jitter)
+                        .max(harmonic_ratio)
+                        .max(rita_score),
                     0.82,
                 )
             };
 
-            // Cooldown: one finding per actor+destination (or actor-rotating key) per window.
+            // RC7-259: Key rotating C2 cooldown on the sorted set of rotating
+            // destinations so rotating onto a brand-new set of IPs alerts immediately.
             let cooldown_key = if rotating_ok {
-                "__rotating_c2__".to_string()
+                let mut dests: Vec<&str> = actor_window
+                    .iter()
+                    .map(|(_, d, _)| *d)
+                    .collect::<HashSet<&str>>()
+                    .into_iter()
+                    .collect();
+                dests.sort_unstable();
+                let mut h: u64 = 0xcbf29ce484222325;
+                for d in dests {
+                    for b in d.as_bytes() {
+                        h ^= *b as u64;
+                        h = h.wrapping_mul(0x100000001b3);
+                    }
+                    h ^= b'|' as u64;
+                    h = h.wrapping_mul(0x100000001b3);
+                }
+                format!("__rotating_c2__:{h:016x}")
             } else {
                 sample.destination.clone()
             };

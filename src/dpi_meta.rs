@@ -66,11 +66,25 @@ pub struct BoundedWirePacket {
     pub payload: Vec<u8>,
 }
 
+/// RC7-247: Explicit protocol classification passed into wire inspection so
+/// DNS-layer vs TLS-layer containment policies never rely on substring heuristics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WireProtocol {
+    Unknown,
+    Dns,
+    Tls,
+    Quic,
+}
+
 /// Real, strictly bounded ingestion pipeline for raw DNS/TLS wire headers.
+/// RC7-246: Enforces per-actor `(pid, starttime)` rate buckets beneath a higher
+/// global cap (`MAX_INGEST_PER_SEC * 4`) so a single noisy actor cannot starve
+/// telemetry for unrelated PIDs.
 #[derive(Debug, Default)]
 pub struct DpiIngestionPipeline {
     queue: VecDeque<BoundedWirePacket>,
     recent_sec_ns: VecDeque<u64>,
+    per_actor_sec_ns: HashMap<(u32, Option<u64>), VecDeque<u64>>,
     pub stats: IngestionStats,
 }
 
@@ -81,15 +95,14 @@ impl DpiIngestionPipeline {
     }
 
     /// Admit a raw wire header into the bounded ingestion queue.
-    /// Rejects payloads > `MAX_PAYLOAD_BYTES`, enforces `MAX_INGEST_PER_SEC`,
-    /// and enforces `MAX_INGEST_QUEUE` without ever panicking or allocating unboundedly.
+    /// Rejects payloads > `MAX_PAYLOAD_BYTES`, enforces per-actor `MAX_INGEST_PER_SEC`
+    /// and global cap (`MAX_INGEST_PER_SEC * 4`), and bounds queue length cleanly.
     pub fn enqueue(&mut self, pkt: BoundedWirePacket) -> bool {
         if pkt.payload.is_empty() || pkt.payload.len() > MAX_PAYLOAD_BYTES {
             self.stats.dropped_oversized = self.stats.dropped_oversized.saturating_add(1);
             return false;
         }
-        // WRD-30: Never bypass rate-limiting when pkt.ts_ns == 0; anchor zero-timestamp
-        // packets to the latest observed timestamp (or 1) so they still count against MAX_INGEST_PER_SEC.
+        let actor_key = (pkt.pid, pkt.starttime);
         let eff_ts = if pkt.ts_ns > 0 {
             pkt.ts_ns
         } else {
@@ -102,7 +115,42 @@ impl DpiIngestionPipeline {
                 break;
             }
         }
-        if self.recent_sec_ns.len() >= MAX_INGEST_PER_SEC {
+        let global_cap = MAX_INGEST_PER_SEC.saturating_mul(4);
+        if self.recent_sec_ns.len() >= global_cap {
+            self.stats.dropped_rate_limited = self.stats.dropped_rate_limited.saturating_add(1);
+            return false;
+        }
+        if !self.per_actor_sec_ns.contains_key(&actor_key) && self.per_actor_sec_ns.len() >= 1024 {
+            self.per_actor_sec_ns.retain(|_, q| {
+                while let Some(&front) = q.front() {
+                    if eff_ts.saturating_sub(front) > ONE_SEC_NS {
+                        q.pop_front();
+                    } else {
+                        break;
+                    }
+                }
+                !q.is_empty()
+            });
+            if self.per_actor_sec_ns.len() >= 1024 {
+                if let Some(oldest_k) = self
+                    .per_actor_sec_ns
+                    .iter()
+                    .min_by_key(|(_, q)| q.back().copied().unwrap_or(0))
+                    .map(|(k, _)| *k)
+                {
+                    self.per_actor_sec_ns.remove(&oldest_k);
+                }
+            }
+        }
+        let actor_q = self.per_actor_sec_ns.entry(actor_key).or_default();
+        while let Some(&front) = actor_q.front() {
+            if eff_ts.saturating_sub(front) > ONE_SEC_NS {
+                actor_q.pop_front();
+            } else {
+                break;
+            }
+        }
+        if actor_q.len() >= MAX_INGEST_PER_SEC {
             self.stats.dropped_rate_limited = self.stats.dropped_rate_limited.saturating_add(1);
             return false;
         }
@@ -110,6 +158,7 @@ impl DpiIngestionPipeline {
             self.stats.dropped_queue_full = self.stats.dropped_queue_full.saturating_add(1);
             return false;
         }
+        actor_q.push_back(eff_ts);
         self.recent_sec_ns.push_back(eff_ts);
         self.queue.push_back(pkt);
         self.stats.accepted = self.stats.accepted.saturating_add(1);
@@ -366,41 +415,60 @@ pub struct TlsThreatSignal {
 }
 
 /// Evaluate parsed TLS ClientHello metadata for raw-IP SNI, legacy TLS 1.0/1.1,
-/// missing SNI/ALPN on port 443, or DGA/tunneling SNI hostnames.
+/// missing SNI/ALPN on port 443, or DGA/tunneling SNI hostnames (`RC7-245`: rank
+/// candidates by severity so legacy TLS never masks a higher-severity SNI threat).
 pub fn analyze_tls_threat(meta: &TlsClientHelloMeta) -> Option<TlsThreatSignal> {
+    let mut best: Option<(Severity, u8, TlsThreatSignal)> = None;
+    let mut push_cand = |rank: u8, sig: TlsThreatSignal| {
+        if best
+            .as_ref()
+            .is_none_or(|(bsev, brank, _)| (sig.severity, rank) > (*bsev, *brank))
+        {
+            best = Some((sig.severity, rank, sig));
+        }
+    };
     if meta.sni_is_ip_literal {
-        return Some(TlsThreatSignal {
-            kind: "tls_sni_ip_literal",
-            mitre_technique: "T1071.001",
-            severity: Severity::High,
-            ja4: meta.ja4.clone(),
-            sni: meta.sni.clone(),
-            summary: "TLS ClientHello placed a raw IP literal in SNI (RFC 6066 violation common in C2 implants)",
-        });
-    }
-    if matches!(meta.tls_version, "10" | "11") {
-        return Some(TlsThreatSignal {
-            kind: "tls_legacy_protocol_downgrade",
-            mitre_technique: "T1573",
-            severity: Severity::Medium,
-            ja4: meta.ja4.clone(),
-            sni: meta.sni.clone(),
-            summary: "outbound TLS ClientHello negotiated deprecated TLS 1.0/1.1",
-        });
-    }
-    if let Some(ref host) = meta.sni {
-        if let Some(dns_sig) = analyze_dns_domain(host) {
-            return Some(TlsThreatSignal {
-                kind: dns_sig.kind,
-                mitre_technique: dns_sig.mitre_technique,
+        push_cand(
+            90,
+            TlsThreatSignal {
+                kind: "tls_sni_ip_literal",
+                mitre_technique: "T1071.001",
                 severity: Severity::High,
                 ja4: meta.ja4.clone(),
                 sni: meta.sni.clone(),
-                summary: dns_sig.summary,
-            });
+                summary: "TLS ClientHello placed a raw IP literal in SNI (RFC 6066 violation common in C2 implants)",
+            },
+        );
+    }
+    if matches!(meta.tls_version, "10" | "11") {
+        push_cand(
+            50,
+            TlsThreatSignal {
+                kind: "tls_legacy_protocol_downgrade",
+                mitre_technique: "T1573",
+                severity: Severity::Medium,
+                ja4: meta.ja4.clone(),
+                sni: meta.sni.clone(),
+                summary: "outbound TLS ClientHello negotiated deprecated TLS 1.0/1.1",
+            },
+        );
+    }
+    if let Some(ref host) = meta.sni {
+        if let Some(dns_sig) = analyze_dns_domain(host) {
+            push_cand(
+                85,
+                TlsThreatSignal {
+                    kind: dns_sig.kind,
+                    mitre_technique: dns_sig.mitre_technique,
+                    severity: Severity::High,
+                    ja4: meta.ja4.clone(),
+                    sni: meta.sni.clone(),
+                    summary: dns_sig.summary,
+                },
+            );
         }
     }
-    None
+    best.map(|(_, _, sig)| sig)
 }
 
 // ── Suspicious Certificate Metadata Analyzer ────────────────────────────────
@@ -452,18 +520,30 @@ pub fn analyze_certificate_metadata(
 ) -> Option<CertThreatSignal> {
     let subj_l = cert.subject_cn.to_ascii_lowercase();
     let iss_l = cert.issuer_cn.to_ascii_lowercase();
+    let mut best: Option<(Severity, u8, CertThreatSignal)> = None;
+    let mut push_cand = |rank: u8, sig: CertThreatSignal| {
+        if best
+            .as_ref()
+            .is_none_or(|(bsev, brank, _)| (sig.severity, rank) > (*bsev, *brank))
+        {
+            best = Some((sig.severity, rank, sig));
+        }
+    };
 
     if KNOWN_C2_CERT_MARKERS
         .iter()
         .any(|m| subj_l.contains(m) || iss_l.contains(m))
     {
-        return Some(CertThreatSignal {
-            kind: "known_c2_framework_certificate",
-            mitre_technique: "T1587.003",
-            severity: Severity::Critical,
-            subject_cn: cert.subject_cn.clone(),
-            summary: "TLS peer certificate CN/Issuer matches a known C2 framework default",
-        });
+        push_cand(
+            100,
+            CertThreatSignal {
+                kind: "known_c2_framework_certificate",
+                mitre_technique: "T1587.003",
+                severity: Severity::Critical,
+                subject_cn: cert.subject_cn.clone(),
+                summary: "TLS peer certificate CN/Issuer matches a known C2 framework default",
+            },
+        );
     }
 
     // W8-M19: Classify IPv6 ULA (fc00::/7), link-local (fe80::/10), and
@@ -486,33 +566,42 @@ pub fn analyze_certificate_metadata(
         .unwrap_or(true);
 
     if cert.self_signed && is_external {
-        return Some(CertThreatSignal {
-            kind: "external_self_signed_certificate",
-            mitre_technique: "T1587.003",
-            severity: Severity::High,
-            subject_cn: cert.subject_cn.clone(),
-            summary: "external TLS endpoint presented a self-signed certificate",
-        });
+        push_cand(
+            85,
+            CertThreatSignal {
+                kind: "external_self_signed_certificate",
+                mitre_technique: "T1587.003",
+                severity: Severity::High,
+                subject_cn: cert.subject_cn.clone(),
+                summary: "external TLS endpoint presented a self-signed certificate",
+            },
+        );
     }
 
     if cert.key_bits > 0 && cert.key_bits < 2048 {
-        return Some(CertThreatSignal {
-            kind: "weak_certificate_public_key",
-            mitre_technique: "T1573",
-            severity: Severity::Medium,
-            subject_cn: cert.subject_cn.clone(),
-            summary: "TLS peer certificate uses a weak public key (< 2048 bits)",
-        });
+        push_cand(
+            55,
+            CertThreatSignal {
+                kind: "weak_certificate_public_key",
+                mitre_technique: "T1573",
+                severity: Severity::Medium,
+                subject_cn: cert.subject_cn.clone(),
+                summary: "TLS peer certificate uses a weak public key (< 2048 bits)",
+            },
+        );
     }
 
     if now_epoch > 0 && cert.not_after_epoch > 0 && now_epoch > cert.not_after_epoch {
-        return Some(CertThreatSignal {
-            kind: "expired_peer_certificate",
-            mitre_technique: "T1587.003",
-            severity: Severity::Medium,
-            subject_cn: cert.subject_cn.clone(),
-            summary: "external TLS peer presented an expired certificate",
-        });
+        push_cand(
+            50,
+            CertThreatSignal {
+                kind: "expired_peer_certificate",
+                mitre_technique: "T1587.003",
+                severity: Severity::Medium,
+                subject_cn: cert.subject_cn.clone(),
+                summary: "external TLS peer presented an expired certificate",
+            },
+        );
     }
 
     if let Some(sni) = requested_sni {
@@ -521,17 +610,20 @@ pub fn analyze_certificate_metadata(
             && !cert.san_dns.iter().any(|san| san_matches(san, &sni_l))
             && !san_matches(&cert.subject_cn, &sni_l)
         {
-            return Some(CertThreatSignal {
-                kind: "tls_sni_certificate_san_mismatch",
-                mitre_technique: "T1090.004",
-                severity: Severity::High,
-                subject_cn: cert.subject_cn.clone(),
-                summary: "TLS certificate SANs do not match requested SNI (possible domain fronting / MITM)",
-            });
+            push_cand(
+                80,
+                CertThreatSignal {
+                    kind: "tls_sni_certificate_san_mismatch",
+                    mitre_technique: "T1090.004",
+                    severity: Severity::High,
+                    subject_cn: cert.subject_cn.clone(),
+                    summary: "TLS certificate SANs do not match requested SNI (possible domain fronting / MITM)",
+                },
+            );
         }
     }
 
-    None
+    best.map(|(_, _, sig)| sig)
 }
 
 fn san_matches(pattern: &str, host_lower: &str) -> bool {
@@ -1440,28 +1532,37 @@ impl DpiUnixSocketTap {
                 "dpi socket path must be absolute without parent traversal",
             ));
         }
+        // RC7-079: Walk every ancestor directory from `/` down to `parent`,
+        // refusing symlinks, untrusted ownership, or unsticky group/world write bits.
+        // SAFETY: `geteuid()` has no memory invariants.
+        let my_uid = unsafe { libc::geteuid() };
         if let Some(parent) = path.parent() {
-            let pmeta = std::fs::symlink_metadata(parent)?;
-            if pmeta.file_type().is_symlink() || !pmeta.is_dir() {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::PermissionDenied,
-                    "dpi socket parent must be a real non-symlink directory",
-                ));
-            }
-            // SAFETY: `geteuid()` has no memory invariants.
-            let my_uid = unsafe { libc::geteuid() };
-            let owner_uid = pmeta.uid();
-            if owner_uid != 0 && owner_uid != my_uid {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::PermissionDenied,
-                    "dpi socket parent directory is not owned by root or current user",
-                ));
-            }
-            if (pmeta.mode() & 0o022) != 0 {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::PermissionDenied,
-                    "dpi socket parent directory must not be group- or world-writable",
-                ));
+            let mut cur = std::path::PathBuf::new();
+            for comp in parent.components() {
+                cur.push(comp);
+                let meta = std::fs::symlink_metadata(&cur)?;
+                if meta.file_type().is_symlink() || !meta.is_dir() {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::PermissionDenied,
+                        "dpi socket ancestor must be a real non-symlink directory",
+                    ));
+                }
+                let owner_uid = meta.uid();
+                if owner_uid != 0 && owner_uid != my_uid {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::PermissionDenied,
+                        "dpi socket ancestor directory is not owned by root or current user",
+                    ));
+                }
+                let mode = meta.mode();
+                let is_immediate_parent = cur == parent;
+                let sticky_root_dir = owner_uid == 0 && (mode & 0o1000) != 0;
+                if (mode & 0o022) != 0 && (is_immediate_parent || !sticky_root_dir) {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::PermissionDenied,
+                        "dpi socket parent directory must not be group- or world-writable",
+                    ));
+                }
             }
         }
         if let Ok(meta) = std::fs::symlink_metadata(path) {
@@ -1484,24 +1585,83 @@ impl DpiUnixSocketTap {
         };
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
         sock.set_nonblocking(true)?;
+        // RC7-079: Enable `SO_PASSCRED` so `recvmsg` authenticates kernel peer UIDs.
+        {
+            use std::os::fd::AsRawFd;
+            let one: libc::c_int = 1;
+            // SAFETY: valid bound Unix socket descriptor and initialized c_int option.
+            let rc = unsafe {
+                libc::setsockopt(
+                    sock.as_raw_fd(),
+                    libc::SOL_SOCKET,
+                    libc::SO_PASSCRED,
+                    (&one as *const libc::c_int).cast(),
+                    std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+                )
+            };
+            if rc != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+        }
         Ok(Self {
             sock,
             path: path.to_path_buf(),
         })
     }
 
-    /// Drain up to `max_batch` bounded wire-header packets without blocking.
+    /// Drain up to `max_batch` bounded wire-header packets without blocking,
+    /// authenticating kernel `SCM_CREDENTIALS` peer UIDs (`0` or current euid).
     pub fn poll_packets(&self, max_batch: usize, now_ns: u64) -> Vec<BoundedWirePacket> {
+        use std::os::fd::AsRawFd;
         let mut out = Vec::new();
         let mut buf = [0u8; 7 + 64 + MAX_PAYLOAD_BYTES];
+        let mut cmsg_buf = [0u8; 128];
+        // SAFETY: `geteuid()` has no memory invariants.
+        let my_uid = unsafe { libc::geteuid() };
+        let fd = self.sock.as_raw_fd();
         for _ in 0..max_batch {
-            match self.sock.recv(&mut buf) {
-                Ok(n) => {
-                    if let Some(pkt) = decode_dpi_frame(&buf[..n], now_ns) {
-                        out.push(pkt);
+            let mut iov = libc::iovec {
+                iov_base: buf.as_mut_ptr().cast(),
+                iov_len: buf.len(),
+            };
+            let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
+            msg.msg_iov = &mut iov;
+            msg.msg_iovlen = 1;
+            msg.msg_control = cmsg_buf.as_mut_ptr().cast();
+            msg.msg_controllen = cmsg_buf.len() as _;
+            // SAFETY: valid `msghdr` with properly sized `iov` and `msg_control`.
+            let n = unsafe { libc::recvmsg(fd, &mut msg, 0) };
+            if n <= 0 {
+                break;
+            }
+            let n = n as usize;
+            let mut cred_ok = false;
+            // SAFETY: walking kernel-populated `cmsghdr` buffer bounded by `msg_controllen`.
+            unsafe {
+                let mut cmsg = libc::CMSG_FIRSTHDR(&msg);
+                while !cmsg.is_null() {
+                    if (*cmsg).cmsg_level == libc::SOL_SOCKET
+                        && (*cmsg).cmsg_type == libc::SCM_CREDENTIALS
+                        && (*cmsg).cmsg_len as usize
+                            >= libc::CMSG_LEN(std::mem::size_of::<libc::ucred>() as u32) as usize
+                    {
+                        let mut ucred: libc::ucred = std::mem::zeroed();
+                        std::ptr::copy_nonoverlapping(
+                            libc::CMSG_DATA(cmsg),
+                            (&mut ucred as *mut libc::ucred).cast::<u8>(),
+                            std::mem::size_of::<libc::ucred>(),
+                        );
+                        cred_ok = ucred.uid == 0 || ucred.uid == my_uid;
+                        break;
                     }
+                    cmsg = libc::CMSG_NXTHDR(&msg, cmsg);
                 }
-                Err(_) => break,
+            }
+            if !cred_ok {
+                continue;
+            }
+            if let Some(pkt) = decode_dpi_frame(&buf[..n], now_ns) {
+                out.push(pkt);
             }
         }
         out

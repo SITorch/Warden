@@ -83,20 +83,18 @@ tar -C "$REPO_DIR" \
 # Remove any empty directories left behind
 find "$STAGE" -type d -empty -delete
 
-# 4. Leak scan on staged files
+# 4. Leak scan on entire staged tree (RC7-266)
 log "scanning staged tree for leaked paths or private keys..."
 if grep -rnE "(/home/[a-zA-Z0-9_-]+|/Users/[a-zA-Z0-9_-]+|BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY|ghp_[a-zA-Z0-9]{20,}|AKIA[0-9A-Z]{16})" \
-     "$STAGE/src" "$STAGE/bpf/warden.bpf.c" "$STAGE/bpf/warden.h" \
-     "$STAGE/config" "$STAGE/systemd" "$STAGE/scripts" "$STAGE/tests" \
-     "$STAGE/docs" "$STAGE/README.md" "$STAGE/Makefile" \
+     "$STAGE" \
      2>/dev/null | grep -vE '(/home/user"|/home/user/|/home/u/|/home/dev/warden|export_clean_release\.sh|src/safe_log\.rs:[0-9]+:.*KEY_CANARY|src/persistence\.rs:[0-9]+:.*classify_artifact\("/home/alice/\.zshrc"\))'; then
   fail "potential path or secret leak detected in staged tree (see above)"
 fi
 
-# 5. Package archive + SHA256SUMS
+# 5. Package deterministic archive + SHA256SUMS
 mkdir -p "$OUT_DIR"
 ARCHIVE="$OUT_DIR/warden-${VERSION}-clean.tar.gz"
-tar -C "$STAGE_ROOT" -czf "$ARCHIVE" "warden-$VERSION"
+tar --sort=name --mtime='UTC 2026-01-01' --owner=0 --group=0 --numeric-owner -C "$STAGE_ROOT" -czf "$ARCHIVE" "warden-$VERSION"
 (cd "$OUT_DIR" && sha256sum "$(basename "$ARCHIVE")" > "warden-${VERSION}-clean.tar.gz.sha256")
 
 log "created: $ARCHIVE"

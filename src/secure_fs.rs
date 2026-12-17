@@ -1280,6 +1280,32 @@ pub fn atomic_write_slices<'a, I>(
 where
     I: IntoIterator<Item = &'a [u8]>,
 {
+    atomic_write_slices_inner(path, slices, mode, policy, true)
+}
+
+/// Non-fsyncing equivalent of [`atomic_write`] for high-frequency state files
+/// (such as the audit chain tip head) that intentionally trade power-loss
+/// durability for bounded event-loop latency while still enforcing strict parent
+/// trust, `O_NOFOLLOW`, `0600` clamping, and atomic `renameat`.
+pub fn atomic_write_nosync(
+    path: &Path,
+    bytes: &[u8],
+    mode: u32,
+    policy: TrustPolicy,
+) -> Result<WriteOutcome> {
+    atomic_write_slices_inner(path, std::iter::once(bytes), mode, policy, false)
+}
+
+fn atomic_write_slices_inner<'a, I>(
+    path: &Path,
+    slices: I,
+    mode: u32,
+    policy: TrustPolicy,
+    sync_disk: bool,
+) -> Result<WriteOutcome>
+where
+    I: IntoIterator<Item = &'a [u8]>,
+{
     if policy.forbid_group_world_write && mode & 0o022 != 0 {
         bail!(
             "{}: refusing to create a group/world-writable file",
@@ -1390,17 +1416,19 @@ where
                 return Err(last_error()).context("fchmod temporary file");
             }
 
-            #[cfg(test)]
-            if with_faults(|f| {
-                let hit = f.file_sync_fail;
-                f.file_sync_fail = false;
-                hit
-            }) {
-                return Err(io::Error::from_raw_os_error(libc::EIO))
-                    .context("fsync temporary file");
+            if sync_disk {
+                #[cfg(test)]
+                if with_faults(|f| {
+                    let hit = f.file_sync_fail;
+                    f.file_sync_fail = false;
+                    hit
+                }) {
+                    return Err(io::Error::from_raw_os_error(libc::EIO))
+                        .context("fsync temporary file");
+                }
+                file.sync_all()
+                    .context("fsync temporary file (data + metadata)")?;
             }
-            file.sync_all()
-                .context("fsync temporary file (data + metadata)")?;
             drop(file);
 
             #[cfg(test)]
@@ -1429,6 +1457,10 @@ where
             published = true;
             temp_created = false;
             temp_name = None;
+
+            if !sync_disk {
+                return Ok(WriteOutcome::PublishedUnconfirmed);
+            }
 
             #[cfg(test)]
             let dir_sync_failed = with_faults(|f| {
@@ -1474,6 +1506,28 @@ where
         }
     }
     result
+}
+
+/// Atomically unlink `path` via its validated parent directory descriptor (`O_NOFOLLOW`
+/// semantics relative to the pinned parent fd) and `fsync` the parent directory when removed.
+pub fn remove_file_strict(path: &Path, policy: TrustPolicy) -> Result<()> {
+    let dir = ensure_secure_parent_dir(path, policy)?;
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+        return Err(anyhow!("{}: missing file name to remove", path.display()));
+    };
+    let c_name = CString::new(name)
+        .map_err(|_| anyhow!("{}: file name contains interior NUL", path.display()))?;
+    let rc = unsafe { libc::unlinkat(dir.as_raw_fd(), c_name.as_ptr(), 0) };
+    if rc != 0 {
+        let err = std::io::Error::last_os_error();
+        if err.kind() != std::io::ErrorKind::NotFound {
+            return Err(anyhow!("unlinking {}: {err}", path.display()));
+        }
+        return Ok(());
+    }
+    dir.sync_all()
+        .map_err(|e| anyhow!("syncing parent dir of {}: {e}", path.display()))?;
+    Ok(())
 }
 
 #[cfg(test)]

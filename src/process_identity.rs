@@ -512,6 +512,7 @@ impl ProcessIdentityEngine {
         let mut inherited_children: Vec<ProcessKey> = Vec::new();
         let mut inherited_first_seen = ts_ns;
         let mut inherited_pid_ns: Option<u64> = None;
+        let mut inherited_sticky_origins: Vec<&'static str> = Vec::new();
 
         if let Some(&prev_key) = self.active_by_pid.get(&pid) {
             if prev_key == new_key {
@@ -522,7 +523,12 @@ impl ProcessIdentityEngine {
                     if proc.ppid > 0 {
                         rec.ppid = proc.ppid;
                     }
-                    if !proc.comm.is_empty() {
+                    // RC7-267: Only overwrite `rec.comm` on `Exec` / `Bootstrap` or when
+                    // previously empty, preventing worker threads calling `prctl(PR_SET_NAME)`
+                    // from clobbering the thread-group leader's canonical `comm`.
+                    if !proc.comm.is_empty()
+                        && (rec.comm.is_empty() || matches!(transition, LifecycleTransition::Exec))
+                    {
                         rec.comm = proc.comm.clone();
                     }
                     if proc.exe.is_some() {
@@ -571,6 +577,7 @@ impl ProcessIdentityEngine {
                                 ts_ns
                             };
                             inherited_pid_ns = old.pid_ns;
+                            inherited_sticky_origins = old.sticky_origins;
                             // DEFECT-04: Rewrite every child's `parent.key` from the removed
                             // `Unanchored` key to `new_key` so `ancestry()` never breaks.
                             for child_key in &inherited_children {
@@ -638,7 +645,7 @@ impl ProcessIdentityEngine {
         let exec_count = inherited_exec_count
             .saturating_add(u32::from(matches!(transition, LifecycleTransition::Exec)));
 
-        let mut sticky_origins: Vec<&'static str> = Vec::new();
+        let mut sticky_origins: Vec<&'static str> = inherited_sticky_origins;
         if let Some(ref p) = parent_ident {
             if let Some(prec) = self.records.get(&p.key) {
                 for &tag in &prec.sticky_origins {
@@ -829,16 +836,27 @@ impl ProcessIdentityEngine {
                 }
                 exited.into_iter().map(|(_, k)| k).collect()
             } else {
-                let mut all: Vec<(u64, ProcessKey)> = self
+                // RC7-075: When active processes must be evicted at capacity, prefer
+                // evicting non-system/transient actors first so anchored root/systemd
+                // daemons (`ppid <= 2 && uid == 0 && sticky_origins.is_empty()`) keep
+                // their canonical parent/ancestry identity across PID storms.
+                let mut candidates: Vec<(bool, u64, ProcessKey)> = self
                     .records
                     .iter()
-                    .map(|(k, r)| (r.last_seen_ns, *k))
+                    .map(|(k, r)| {
+                        let is_anchored_daemon = matches!(r.key, ProcessKey::Anchored { .. })
+                            && r.ppid <= 2
+                            && r.uid == 0
+                            && r.sticky_origins.is_empty();
+                        (is_anchored_daemon, r.last_seen_ns, *k)
+                    })
                     .collect();
-                if all.len() > evict_target {
-                    all.select_nth_unstable_by_key(evict_target, |(ts, _)| *ts);
-                    all.truncate(evict_target);
+                if candidates.len() > evict_target {
+                    candidates
+                        .select_nth_unstable_by_key(evict_target, |(daemon, ts, _)| (*daemon, *ts));
+                    candidates.truncate(evict_target);
                 }
-                all.into_iter().map(|(_, k)| k).collect()
+                candidates.into_iter().map(|(_, _, k)| k).collect()
             };
             for victim in victims {
                 self.records.remove(&victim);

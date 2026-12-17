@@ -644,9 +644,22 @@ impl KernelIntegrityMonitor {
             }
         }
 
-        // 9. Kernel lockdown & security sysctl weakening detection.
-        if let (Some(base_ld), Some(cur_ld)) = (&base.lockdown_mode, &current.lockdown_mode) {
-            if base_ld != cur_ld && cur_ld == "none" {
+        // 9. Kernel lockdown & security sysctl weakening detection (RC7-273).
+        let lockdown_rank = |mode: Option<&str>| -> Option<u8> {
+            match mode {
+                Some("confidentiality") => Some(2),
+                Some("integrity") => Some(1),
+                Some("none") => Some(0),
+                _ => None,
+            }
+        };
+        match (
+            &base.lockdown_mode,
+            &current.lockdown_mode,
+            lockdown_rank(base.lockdown_mode.as_deref()),
+            lockdown_rank(current.lockdown_mode.as_deref()),
+        ) {
+            (Some(base_ld), Some(cur_ld), Some(br), Some(cr)) if cr < br => {
                 drifts.push(KernelDriftEvent {
                     domain: "kernel_lockdown",
                     change: DriftChange::Changed,
@@ -658,6 +671,19 @@ impl KernelIntegrityMonitor {
                     ),
                 });
             }
+            (Some(base_ld), None, _, _) => {
+                drifts.push(KernelDriftEvent {
+                    domain: "kernel_lockdown",
+                    change: DriftChange::Changed,
+                    object_key: format!("lockdown:{base_ld}->unreadable"),
+                    mitre_technique: "T1562.001",
+                    severity: Severity::High,
+                    summary: format!(
+                        "kernel lockdown mode became unreadable at runtime (was {base_ld})"
+                    ),
+                });
+            }
+            _ => {}
         }
         for (k, base_v) in &base.hardening_sysctls {
             if let Some(cur_v) = current.hardening_sysctls.get(k) {
@@ -778,16 +804,60 @@ impl KernelIntegrityMonitor {
         };
         let mut payload = String::with_capacity(512);
         payload.push_str(&format!(
-            "seq={}|prev={}|taint={:?}|lockdown={:?}|hidden={}|",
-            self.attestation_seq, prev, snap.kernel_tainted, snap.lockdown_mode, hidden_lkm_count
+            "seq={}|prev={}|taint={:?}|lockdown={:?}|hidden={}|complete={},{},{},{},{},{},{}|counts={},{},{},{}|",
+            self.attestation_seq,
+            prev,
+            snap.kernel_tainted,
+            snap.lockdown_mode,
+            hidden_lkm_count,
+            snap.completeness.modules_complete,
+            snap.completeness.sysfs_modules_complete,
+            snap.completeness.bpf_programs_complete,
+            snap.completeness.bpf_maps_complete,
+            snap.completeness.bpf_links_complete,
+            snap.completeness.ftrace_complete,
+            snap.completeness.lsm_complete,
+            snap.modules.len(),
+            snap.bpf_programs.len(),
+            snap.bpf_maps.len(),
+            snap.bpf_links.len(),
         ));
-        for name in snap.modules.keys() {
-            payload.push_str("m:");
+        for (name, m) in &snap.modules {
+            payload.push_str(&format!("m:{}:{}:{};", name, m.size_bytes, m.taint_markers));
+        }
+        for name in &snap.sysfs_loadable_modules {
+            payload.push_str("sm:");
             payload.push_str(name);
             payload.push(';');
         }
-        for id in snap.bpf_programs.keys() {
-            payload.push_str(&format!("p:{id};"));
+        for (id, p) in &snap.bpf_programs {
+            payload.push_str(&format!(
+                "p:{id}:{}:{}:{};",
+                p.prog_type.map_or(-1, |v| v as i64),
+                p.name,
+                p.tag_hex
+            ));
+        }
+        for (id, bm) in &snap.bpf_maps {
+            payload.push_str(&format!(
+                "bm:{id}:{}:{};",
+                bm.map_type.map_or(-1, |v| v as i64),
+                bm.name
+            ));
+        }
+        for (id, bl) in &snap.bpf_links {
+            payload.push_str(&format!("bl:{id}:{};", bl.prog_id));
+        }
+        for lsm in &snap.lsm_stack {
+            payload.push_str("lsm:");
+            payload.push_str(lsm);
+            payload.push(';');
+        }
+        for id in &snap.lsm_bpf_prog_ids {
+            payload.push_str(&format!("lpid:{id};"));
+        }
+        for (k, v) in &snap.hardening_sysctls {
+            payload.push_str(&format!("sys:{k}={v};"));
         }
         for sym in &snap.ftrace_sensitive_hooks {
             payload.push_str("f:");

@@ -171,6 +171,8 @@ The embedded ELF object contains **64 program entries**: the 52 logical programs
 | `kprobe/security_bpf` | `endpoint:bpf_load` |
 | `kprobe/security_sb_mount` | `endpoint:mount` |
 | `kprobe/security_move_mount` | `endpoint:mount` (Linux 5.2+ `open_tree`/`move_mount` new mount API) |
+| `kprobe/security_sb_pivotroot` | `endpoint:mount` (`pivot_root(2)` container root swaps) |
+| `kprobe/security_sb_umount` | `endpoint:mount` (`umount2(2)` filesystem/tracefs detach) |
 | `fentry/security_inode_create` (fallback `kprobe/security_inode_create`) | `endpoint:new_service` |
 | `kprobe/security_inode_link` | `endpoint:new_service` |
 | `kprobe/security_inode_symlink` | `endpoint:new_service` |
@@ -185,6 +187,11 @@ The embedded ELF object contains **64 program entries**: the 52 logical programs
 | `lsm/inode_setattr` | `endpoint:access_denied` |
 | `lsm/inode_rmdir` | `endpoint:access_denied` (optional LSM guard protecting guarded directories from removal) |
 | `lsm/inode_link` | `endpoint:access_denied` (optional LSM guard blocking hardlink pinning of guarded inodes) |
+| `lsm/bprm_check_security` | `endpoint:access_denied` (tracks/taints unsafe exec against `WARDEN_GUARD_REQUIRE_EXE` pinning) |
+| `lsm/task_prctl` | `endpoint:access_denied` (taints/denies `PR_SET_MM_EXE_FILE` spoofing against guarded binaries) |
+| `lsm/ptrace_access_check` | `endpoint:ptrace` (optional armed `-EPERM` denial for `PTRACE_MODE_ATTACH` against protected PIDs) |
+| `lsm/ptrace_traceme` | `endpoint:ptrace` (optional armed `-EPERM` denial for `PTRACE_TRACEME` on protected PIDs) |
+| `lsm/file_receive` | `endpoint:bpf_load` (detects cross-process `SCM_RIGHTS` `io_uring` FD transfers) |
 
 **Egress boundary:** Optional egress blocking hooks are **disabled by default**. They attach only when `[egress] enabled = true` targets an isolated cgroup, operate in shadow mode while `arm = false`, and deny traffic only when `arm = true` and an exact rule matches.
 

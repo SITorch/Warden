@@ -18,14 +18,19 @@ pub const WARDEN_ADDR_LEN: usize = 16;
 pub const WARDEN_SVC_SLOT: usize = 64;
 pub const WARDEN_SVC_DEPTH: usize = MAX_FILENAME / WARDEN_SVC_SLOT;
 
-/// W8-H02: Synthetic flag stamped into `Event::aux` by `warden_on_move_mount`.
+/// W8-H02 / RC7-254: Synthetic flags stamped into `Event::aux` by mount hooks.
 pub const WARDEN_MOUNT_MOVE_MOUNT: u32 = 0x8000_0000;
+pub const WARDEN_MOUNT_PIVOT_ROOT: u32 = 0x4000_0000;
+pub const WARDEN_MOUNT_UMOUNT: u32 = 0x2000_0000;
 
-/// RASA-032: Fileless/unlinked execution flags stamped into `Event::aux` on `Kind::Exec`.
+/// RASA-032 / RASA-051 / RC7-269: Fileless/unlinked execution flags stamped into
+/// `Event::aux` on `Kind::Exec` when the image is unlinked, volatile-fs, or memfd.
 pub const WARDEN_EXEC_F_UNLINKED: u32 = 0x1;
 #[allow(dead_code)]
 pub const WARDEN_EXEC_F_TMPFS: u32 = 0x2;
 pub const WARDEN_EXEC_F_MEMFD: u32 = 0x4;
+pub const WARDEN_EXEC_F_RAMFS: u32 = 0x8;
+pub const WARDEN_EXEC_F_HUGETLB: u32 = 0x10;
 
 /// RASA-066 / RASA-069: Mount fstype & root-target bits packed into `raw.aux2`.
 pub const WARDEN_MOUNT_FS_MASK: u32 = 0xFF;
@@ -1235,14 +1240,17 @@ impl RawEvent {
         // file: it is what an object built before the kernel stamped these leaves
         // behind, and what a task with no address space gives, and the caller must
         // fall back to its weaker evidence rather than match against inode 0.
-        let actor_exe_file = if (kind == Kind::BpfLoad || kind == Kind::Exec) && raw.cap_new != 0 {
-            Some(ExeIdentity {
-                dev: raw.cap_old,
-                ino: raw.cap_new,
-            })
-        } else {
-            None
-        };
+        let actor_exe_file =
+            if (kind == Kind::BpfLoad || kind == Kind::Exec || kind == Kind::Module)
+                && raw.cap_new != 0
+            {
+                Some(ExeIdentity {
+                    dev: raw.cap_old,
+                    ino: raw.cap_new,
+                })
+            } else {
+                None
+            };
         let signal_from_parent = kind == Kind::Signal && raw.aux2 & WARDEN_SIGNAL_FROM_PARENT != 0;
         // W2K-04: which call aimed the signal. Only the hook can say — the siginfo is
         // gone by the time this record is read. Decoded for SIGNAL alone, because
@@ -1297,7 +1305,10 @@ impl RawEvent {
             service_path(&raw.filename)
         } else if kind == Kind::File {
             file_path(&raw.filename)
-        } else if kind == Kind::Mount && (raw.aux & WARDEN_MOUNT_MOVE_MOUNT != 0) {
+        } else if kind == Kind::Mount
+            && (raw.aux & (WARDEN_MOUNT_MOVE_MOUNT | WARDEN_MOUNT_PIVOT_ROOT | WARDEN_MOUNT_UMOUNT)
+                != 0)
+        {
             move_mount_path(&raw.filename)
         } else if kind == Kind::Mprotect && raw.aux2 == 2 {
             "mmap_anon_rwx".to_string()
@@ -3533,14 +3544,17 @@ mod tests {
             if kind == Kind::BpfLoad as u32 {
                 assert_eq!(e.bpf_prog_type, Some(raw.aux2), "iteration {i}");
             }
-            if kind == Kind::BpfLoad as u32 || kind == Kind::Exec as u32 {
+            if kind == Kind::BpfLoad as u32
+                || kind == Kind::Exec as u32
+                || kind == Kind::Module as u32
+            {
                 assert_eq!(
                     e.actor_exe_file,
                     (raw.cap_new != 0).then_some(ExeIdentity {
                         dev: raw.cap_old,
                         ino: raw.cap_new,
                     }),
-                    "iteration {i}: bpfload/exec record folds its two free slots"
+                    "iteration {i}: bpfload/exec/module record folds its two free slots"
                 );
             } else {
                 assert_eq!(

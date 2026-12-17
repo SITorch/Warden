@@ -1043,6 +1043,22 @@ impl PersistenceTracker {
                 .collect()
         };
         if candidates.len() != 1 {
+            // RC7-160: An atomic write-then-rename (`rename` into `/etc/cron.d/`
+            // or `/etc/systemd/system/`) creates the persistence artifact without a
+            // preceding in-place `create` in that directory. Register and advance it
+            // when the canonical full destination path classifies as persistence.
+            if candidates.is_empty() && is_full_path && obs.operation == "rename" {
+                if let Some(class) = classify_artifact(&clean) {
+                    let new_key = self.upsert(obs, class);
+                    self.advance(
+                        &new_key,
+                        LifecycleStage::Modified,
+                        obs,
+                        "high",
+                        "rename_installed",
+                    );
+                }
+            }
             return;
         }
         let key = candidates[0].clone();

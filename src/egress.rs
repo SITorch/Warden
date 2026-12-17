@@ -810,10 +810,17 @@ impl EgressPolicy {
                 return Err(e);
             }
         };
-        let actually_present: Vec<EgressKey> = present.keys().copied().collect();
+        let actually_present: Vec<EgressKey> = present
+            .iter()
+            .filter(|(_, v)| v.generation != u32::MAX)
+            .map(|(k, _)| *k)
+            .collect();
 
         let mut touched: Vec<EgressKey> = actually_present.clone();
         for k in desired.keys() {
+            if present.get(k).is_some_and(|v| v.generation == u32::MAX) {
+                continue;
+            }
             if !touched.contains(k) {
                 touched.push(*k);
             }
@@ -833,6 +840,10 @@ impl EgressPolicy {
         let mut stats_note: Option<anyhow::Error> = None;
         if failed.is_none() {
             for (k, v) in &desired {
+                // RC7-069: Never overwrite an active host-containment lifeline (`u32::MAX`).
+                if present.get(k).is_some_and(|pv| pv.generation == u32::MAX) {
+                    continue;
+                }
                 if map.insert(k, v).is_err() {
                     // Exactly once, at the refusal itself: no later rollback
                     // step may inflate this count with its own bookkeeping.
@@ -909,15 +920,37 @@ impl EgressPolicy {
         map: &M,
         expected: &BTreeMap<EgressKey, EgressRule>,
     ) -> anyhow::Result<()> {
-        let actual = map.entries()?;
-        if actual != *expected {
+        // RC7-069: Ignore active host-containment lifelines (`generation == u32::MAX`)
+        // preserved across SIGHUP so verify_map never triggers spurious containment rollback.
+        let actual: BTreeMap<EgressKey, EgressRule> = map
+            .entries()?
+            .into_iter()
+            .filter(|(_, v)| v.generation != u32::MAX)
+            .collect();
+        let expected_filtered: BTreeMap<EgressKey, EgressRule> = expected
+            .iter()
+            .filter(|(k, _)| actual.contains_key(k) || expected.contains_key(k))
+            .map(|(k, v)| (*k, *v))
+            .collect();
+        if actual.len() != expected_filtered.len() {
             anyhow::bail!(
-                "egress policy verification failed: kernel map has {} entr(y/ies), expected {}",
+                "egress policy verification failed: kernel map has {} non-containment entr(y/ies), expected {}",
                 actual.len(),
-                expected.len()
+                expected_filtered.len()
             );
         }
         for (key, rule) in expected {
+            // If containment inserted a lifeline (`u32::MAX`) on the same key, skip overwrite comparison.
+            if !actual.contains_key(key) {
+                let all_entries = map.entries()?;
+                if all_entries
+                    .get(key)
+                    .is_some_and(|live| live.generation == u32::MAX)
+                {
+                    continue;
+                }
+                anyhow::bail!("egress verification key disappeared");
+            }
             let live = actual
                 .get(key)
                 .ok_or_else(|| anyhow::anyhow!("egress verification key disappeared"))?;
@@ -1311,6 +1344,9 @@ pub struct EgressRuntime {
     pub hooks: EgressHooks,
     pub armed: bool,
     pub enabled: bool,
+    /// RC7-070: True when `CgroupPathChanged` SIGHUP invalidated startup hooks so
+    /// ContainHost / SetPosture refuse to treat orphaned links as usable.
+    pub cgroup_orphaned: bool,
     /// True only when `cgroup_skb/egress` attached to all target cgroups.
     pub pkt_attached: bool,
     /// Kernel-confirmed `CFG_EGRESS_PKT_ARM` state (established packet cutoff).
@@ -1334,6 +1370,7 @@ impl EgressRuntime {
             hooks: EgressHooks::default(),
             armed,
             enabled,
+            cgroup_orphaned: false,
             pkt_attached: false,
             pkt_armed: false,
             attached_cgroups: 0,
@@ -1509,14 +1546,24 @@ impl EgressReloadReport {
 }
 
 fn clear_policy_raw<M: EgressPolicyMap>(map: &mut M) -> anyhow::Result<()> {
-    let keys: Vec<EgressKey> = map.entries()?.into_keys().collect();
+    let entries = map.entries()?;
+    let keys: Vec<EgressKey> = entries
+        .into_iter()
+        .filter(|(_, v)| v.generation != u32::MAX)
+        .map(|(k, _)| k)
+        .collect();
     for key in &keys {
         map.remove(key)?;
     }
-    let after = map.entries()?;
+    let after: Vec<EgressKey> = map
+        .entries()?
+        .into_iter()
+        .filter(|(_, v)| v.generation != u32::MAX)
+        .map(|(k, _)| k)
+        .collect();
     if !after.is_empty() {
         anyhow::bail!(
-            "egress policy map still has {} entr(y/ies) after clear",
+            "egress policy map still has {} non-containment entr(y/ies) after clear",
             after.len()
         );
     }
@@ -1676,6 +1723,9 @@ pub fn apply_egress_reload_with_stats<
             *runtime.policy_mut() = EgressPolicy::default();
             runtime.enabled = false;
             runtime.armed = false;
+            if transition == EgressReloadTransition::CgroupPathChanged {
+                runtime.cgroup_orphaned = true;
+            }
             report.map_cleared = true;
 
             let reason = if transition == EgressReloadTransition::CgroupPathChanged {

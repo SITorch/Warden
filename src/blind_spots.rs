@@ -244,6 +244,25 @@ const KNOWN_DOH_SNI_SUFFIXES: &[&str] = &[
 
 /// Detect encrypted DNS channels (DoT, DoQ, DoH) so DNS blind spots are
 /// explicitly surfaced instead of silently missed.
+fn canonicalize_dns_ip(dst_ip: &str) -> String {
+    let trimmed = dst_ip.trim().trim_start_matches('[').trim_end_matches(']');
+    if let Ok(ip) = trimmed.parse::<std::net::IpAddr>() {
+        match ip {
+            std::net::IpAddr::V4(v4) => v4.to_string(),
+            std::net::IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+                Some(v4) => v4.to_string(),
+                None => v6.to_string(),
+            },
+        }
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn canonicalize_dns_sni(sni: &str) -> String {
+    sni.trim().trim_end_matches('.').to_ascii_lowercase()
+}
+
 pub fn classify_encrypted_dns(
     proto: &str,
     dst_ip: &str,
@@ -260,11 +279,11 @@ pub fn classify_encrypted_dns(
         }
     }
     if dst_port == 443 && (p == "tcp" || p == "udp") {
-        let ip_clean = dst_ip.trim();
-        if KNOWN_DOH_IPS.contains(&ip_clean) {
+        let ip_clean = canonicalize_dns_ip(dst_ip);
+        if KNOWN_DOH_IPS.contains(&ip_clean.as_str()) {
             return Some(EncryptedDnsKind::DnsOverHttps);
         }
-        if let Some(host) = sni.map(|s| s.trim().to_ascii_lowercase()) {
+        if let Some(host) = sni.map(canonicalize_dns_sni).filter(|h| !h.is_empty()) {
             if KNOWN_DOH_SNI_SUFFIXES
                 .iter()
                 .any(|&sfx| host == sfx || host.ends_with(&format!(".{sfx}")))
@@ -295,7 +314,7 @@ pub fn classify_encrypted_dns_deep(
     payload: Option<&[u8]>,
 ) -> Option<EncryptedDnsKind> {
     let p = proto.to_ascii_lowercase();
-    if let Some(host) = sni.map(|s| s.trim().to_ascii_lowercase()) {
+    if let Some(host) = sni.map(canonicalize_dns_sni).filter(|h| !h.is_empty()) {
         if KNOWN_ODOH_SNIS.iter().any(|&pat| host.contains(pat)) {
             return Some(EncryptedDnsKind::ObliviousDoH);
         }
@@ -1303,12 +1322,15 @@ pub fn read_state_file_strict(path: &Path, max_bytes: usize) -> Result<Vec<u8>, 
 /// `<filename>.corrupt.<unix_secs>` so forensic evidence is preserved and
 /// subsequent runs do not silently re-parse garbage (P0 #5).
 pub fn quarantine_corrupted_state(path: &Path) -> Option<PathBuf> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
     let ts = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
     let fname = path.file_name()?.to_str()?;
-    let dest = path.with_file_name(format!("{fname}.corrupt.{ts}"));
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+    let dest = path.with_file_name(format!("{fname}.corrupt.{ts}.{seq}"));
     if dest.exists() {
         return None;
     }

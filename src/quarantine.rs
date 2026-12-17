@@ -193,6 +193,22 @@ impl QuarantineController {
         self.mode = mode;
     }
 
+    /// RC7-258: Prune expired entries in memory and return active `(ip, expires_at_ns)`
+    /// targets for XDP synchronization on `Shadow -> Armed` or `SIGHUP`.
+    pub fn prune_and_collect_shun_targets(&mut self, now_ns: u64) -> Vec<(IpAddr, u64)> {
+        self.active.retain(|_, e| e.expires_at_ns > now_ns);
+        let mut out = Vec::new();
+        for entry in self.active.values() {
+            if entry.expires_at_ns <= now_ns || self.is_protected_dest(&entry.dest_ip) {
+                continue;
+            }
+            if let Ok(ip) = entry.dest_ip.trim().parse::<IpAddr>() {
+                out.push((canonical_ip(ip), entry.expires_at_ns));
+            }
+        }
+        out
+    }
+
     /// Re-push all active non-expired quarantine entries into `egress_policy`
     /// when `Armed` (e.g. after a `Shadow -> Armed` transition or `SIGHUP` static
     /// egress reload that cleared dynamic keys).
@@ -203,12 +219,36 @@ impl QuarantineController {
         let Some(ref mut policy_map) = map else {
             return 0;
         };
+        let live_entries = policy_map.entries().unwrap_or_default();
         let rule = EgressRule {
             deny: 1,
             generation: self.generation,
         };
         let mut pushed = 0usize;
+        let protected_ips = &self.protected_ips;
+        let protected_raw = &self.protected_raw;
+        let static_keys = &self.static_keys;
         for (key, entry) in self.active.iter_mut() {
+            if static_keys.contains(key)
+                || live_entries
+                    .get(key)
+                    .is_some_and(|lv| lv.generation == u32::MAX)
+            {
+                continue;
+            }
+            let trimmed = entry
+                .dest_ip
+                .trim()
+                .trim_start_matches('[')
+                .trim_end_matches(']');
+            let is_prot = if let Ok(p) = trimmed.parse::<IpAddr>() {
+                protected_ips.contains(&canonical_ip(p))
+            } else {
+                protected_raw.contains(&trimmed.to_ascii_lowercase())
+            };
+            if is_prot {
+                continue;
+            }
             if policy_map.insert(key, &rule).is_ok() {
                 entry.kernel_synced = true;
                 pushed += 1;
@@ -738,6 +778,9 @@ impl QuarantineController {
         let mut agg_v4: Vec<(crate::egress::LpmV4KeySpec, LpmRule)> = Vec::new();
         let mut agg_v6: Vec<(crate::egress::LpmV6KeySpec, LpmRule)> = Vec::new();
         for entry in self.active.values() {
+            if self.is_protected_dest(&entry.dest_ip) {
+                continue;
+            }
             if let Ok(compiled) = compile_cidr_key(&entry.dest_ip, 0) {
                 let cand = LpmRule {
                     deny: 1,

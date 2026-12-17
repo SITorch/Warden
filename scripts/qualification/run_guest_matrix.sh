@@ -115,10 +115,16 @@ for guest in "${GUESTS[@]}"; do
         echo "pass=$pass_n"
         echo "fail=$fail_n"
         echo "blocked=$blocked_n"
-        echo "verdict=$([ "$fail_n" -eq 0 ] && echo PASS || echo FAIL)"
+        rc_nonzero=0
+        if [ -f "$out/rc.txt" ] && grep -qvE '^[^=]+=0$' "$out/rc.txt"; then
+            rc_nonzero=1
+        fi
+        guest_ok=0
+        [ "$fail_n" -eq 0 ] && [ "$rc_nonzero" -eq 0 ] && guest_ok=1
+        echo "verdict=$([ "$guest_ok" -eq 1 ] && echo PASS || echo FAIL)"
     } > "$out/RESULT.txt"
     echo "--- $guest: $pass_n PASS / $fail_n FAIL / $blocked_n BLOCKED"
-    [ "$fail_n" -eq 0 ] || overall_fail=1
+    [ "$guest_ok" -eq 1 ] || overall_fail=1
 done
 
 echo "########## totals ##########"

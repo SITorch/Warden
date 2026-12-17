@@ -169,6 +169,7 @@ fn rasa_056_rotation_grace_anchored_to_issued_at_and_old_revocations_accepted() 
         previous_pub_hex: None,
         grace_until_unix: 0,
         revoked_key_ids: Default::default(),
+        revoked_pub_keys_hex: Default::default(),
         node_revoked: false,
     };
     let issued_at = 1_700_000_000i64;

@@ -624,6 +624,10 @@ pub struct FleetIdentityState {
     pub grace_until_unix: i64,
     #[serde(default)]
     pub revoked_key_ids: BTreeSet<String>,
+    /// RC7-264: Track revoked Ed25519 public-key hex bytes so a compromised key
+    /// cannot be re-introduced under a fresh `key_id`.
+    #[serde(default)]
+    pub revoked_pub_keys_hex: BTreeSet<String>,
     #[serde(default)]
     pub node_revoked: bool,
 }
@@ -693,6 +697,14 @@ impl RevocationEnvelope {
     /// WARDEN-V6-13: Reject pipe/newline/NUL delimiter smuggling in all envelope
     /// fields and enforce bounded `issued_at_unix` freshness.
     pub fn validate_fields(&self, now_unix: i64) -> Result<(), &'static str> {
+        // RC7-090: Require at least one non-empty target and reject Some("") to
+        // eliminate ambiguous `None` vs `Some("")` preimage/node-ID matching.
+        if self.revoke_key_id.as_deref().is_some_and(str::is_empty)
+            || self.revoke_node_id.as_deref().is_some_and(str::is_empty)
+            || (self.revoke_key_id.is_none() && self.revoke_node_id.is_none())
+        {
+            return Err("invalid_revocation_empty_target");
+        }
         if self
             .revoke_key_id
             .as_deref()
@@ -788,13 +800,21 @@ impl FleetIdentityState {
             return Vec::new();
         }
         let mut keys = Vec::new();
-        if !self.active_pub_hex.is_empty() && !self.revoked_key_ids.contains(&self.active_key_id) {
+        let active_clean = self.active_pub_hex.trim().to_ascii_lowercase();
+        if !active_clean.is_empty()
+            && !self.revoked_key_ids.contains(&self.active_key_id)
+            && !self.revoked_pub_keys_hex.contains(&active_clean)
+        {
             keys.push(self.active_pub_hex.clone());
         }
         if now_unix <= self.grace_until_unix {
             if let (Some(prev_id), Some(prev_pub)) = (&self.previous_key_id, &self.previous_pub_hex)
             {
-                if !self.revoked_key_ids.contains(prev_id) && !keys.contains(prev_pub) {
+                let prev_clean = prev_pub.trim().to_ascii_lowercase();
+                if !self.revoked_key_ids.contains(prev_id)
+                    && !self.revoked_pub_keys_hex.contains(&prev_clean)
+                    && !keys.contains(prev_pub)
+                {
                     keys.push(prev_pub.clone());
                 }
             }
@@ -818,7 +838,15 @@ impl FleetIdentityState {
         if clean.len() != 64 || !clean.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err("invalid_new_ed25519_key");
         }
-        if self.revoked_key_ids.contains(&env.new_key_id) {
+        // RC7-264: Forbid self-rotation / key-ID aliasing and reject revoked public-key bytes.
+        if env.new_key_id == self.active_key_id
+            || clean == self.active_pub_hex.trim().to_ascii_lowercase()
+        {
+            return Err("self_rotation_rejected");
+        }
+        if self.revoked_key_ids.contains(&env.new_key_id)
+            || self.revoked_pub_keys_hex.contains(&clean)
+        {
             return Err("new_key_id_already_revoked");
         }
         self.previous_key_id = Some(self.active_key_id.clone());
@@ -837,9 +865,21 @@ impl FleetIdentityState {
     pub fn apply_verified_revocation(&mut self, env: &RevocationEnvelope) {
         if let Some(ref kid) = env.revoke_key_id {
             self.revoked_key_ids.insert(kid.clone());
+            if kid == &self.active_key_id && !self.active_pub_hex.is_empty() {
+                self.revoked_pub_keys_hex
+                    .insert(self.active_pub_hex.trim().to_ascii_lowercase());
+            }
+            if self.previous_key_id.as_deref() == Some(kid.as_str()) {
+                if let Some(ref pp) = self.previous_pub_hex {
+                    if !pp.is_empty() {
+                        self.revoked_pub_keys_hex
+                            .insert(pp.trim().to_ascii_lowercase());
+                    }
+                }
+            }
         }
         if let Some(ref nid) = env.revoke_node_id {
-            if nid == &self.node_id {
+            if !self.node_id.is_empty() && !nid.is_empty() && nid == &self.node_id {
                 self.node_revoked = true;
             }
         }

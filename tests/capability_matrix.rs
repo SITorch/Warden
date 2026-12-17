@@ -133,6 +133,8 @@ const SHIPPED: &[&str] = &[
     "kprobe/security_ptrace_access_check",
     "kprobe/security_sb_mount",
     "kprobe/security_move_mount",
+    "kprobe/security_sb_pivotroot",
+    "kprobe/security_sb_umount",
     "kprobe/security_socket_connect",
     "kprobe/security_socket_listen",
     "kprobe/security_task_kill",
@@ -170,16 +172,21 @@ const SHIPPED: &[&str] = &[
     "fexit/udp_sendmsg",
     "fexit/udpv6_recvmsg",
     "fexit/udpv6_sendmsg",
-    // ── nine LSM guarded-file programs ─────────────────────────────────────
+    // ── fourteen LSM guarded-file / process-hardening programs ───────────────
+    "lsm/bprm_check_security",
     "lsm/file_mprotect",
     "lsm/file_open",
     "lsm/file_permission",
+    "lsm/file_receive",
     "lsm/inode_link",
     "lsm/inode_rename",
     "lsm/inode_rmdir",
     "lsm/inode_setattr",
     "lsm/inode_unlink",
     "lsm/mmap_file",
+    "lsm/ptrace_access_check",
+    "lsm/ptrace_traceme",
+    "lsm/task_prctl",
     // ── Phase 7 egress hooks + V3 cgroup_skb & XDP wire shield hooks ───────
     "cgroup/connect4",
     "cgroup/connect6",
@@ -258,14 +265,14 @@ fn the_only_cgroup_hooks_are_the_four_documented_phase7_egress_programs() {
         "unexpected xdp hook shipped ({xdp:?})"
     );
 
-    // The nine LSM programs are the file-guard surface. Pinning the count keeps
-    // "the file guard" from silently growing a tenth hook that no document
-    // describes, and keeps the two deny families distinct in the docs.
+    // The fourteen LSM programs are the expanded file-guard, execution, FD-passing,
+    // prctl, and ptrace surface. Pinning the count keeps LSM hooks explicitly
+    // accounted for in docs and release audits.
     let lsm: Vec<&String> = sections.iter().filter(|s| s.starts_with("lsm/")).collect();
     assert_eq!(
         lsm.len(),
-        9,
-        "expected exactly nine lsm/* guarded-file programs (including lsm/inode_rmdir and lsm/inode_link), found {}: {lsm:?}",
+        14,
+        "expected exactly fourteen lsm/* enforcement programs, found {}: {lsm:?}",
         lsm.len()
     );
 }

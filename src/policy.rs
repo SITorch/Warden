@@ -233,6 +233,7 @@ impl DenyDecision {
     /// is set ONLY when the caller supplies positive evidence that the kernel
     /// actually returned a denial — a matched DENY rule or an ARMED config alone
     /// is not such evidence. A DENY decision is not a traffic disposition.
+    #[allow(dead_code)]
     pub fn verified(mode: Mode, preflight: Preflight, kernel_denied: bool) -> Self {
         let state = preflight.state(mode, true);
         let actually_blocked = kernel_denied && state == EnforcementState::Enforce;

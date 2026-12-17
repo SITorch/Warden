@@ -2204,22 +2204,60 @@ const UPLINK_DNS_BUDGET: Duration = Duration::from_secs(2);
 /// short-circuits and never touches the resolver, which is why the shipped
 /// `url = "http://127.0.0.1:…"` shape costs no DNS at all.
 pub fn lookup_uplink_host(host: &str) -> anyhow::Result<Vec<IpAddr>> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
     if let Ok(ip) = host.parse::<IpAddr>() {
         return Ok(vec![ip]);
     }
-    let host = host.to_string();
+    type DnsCacheEntry = (std::time::Instant, Vec<IpAddr>);
+    type DnsCacheMap = std::collections::HashMap<String, DnsCacheEntry>;
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<DnsCacheMap>> = std::sync::OnceLock::new();
+    static IN_FLIGHT_DNS: AtomicUsize = AtomicUsize::new(0);
+    const MAX_IN_FLIGHT_DNS: usize = 8;
+    const DNS_CACHE_TTL: Duration = Duration::from_secs(30);
+
+    let key = host.trim().to_ascii_lowercase();
+    let cache = CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    if let Ok(guard) = cache.lock() {
+        if let Some((at, ips)) = guard.get(&key) {
+            if at.elapsed() < DNS_CACHE_TTL && !ips.is_empty() {
+                return Ok(ips.clone());
+            }
+        }
+    }
+    let cur = IN_FLIGHT_DNS.fetch_add(1, Ordering::AcqRel);
+    if cur >= MAX_IN_FLIGHT_DNS {
+        IN_FLIGHT_DNS.fetch_sub(1, Ordering::AcqRel);
+        anyhow::bail!("DNS lookup concurrency cap ({MAX_IN_FLIGHT_DNS}) reached");
+    }
+    struct Guard<'a>(&'a AtomicUsize);
+    impl<'a> Drop for Guard<'a> {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, Ordering::AcqRel);
+        }
+    }
+    let _in_flight = Guard(&IN_FLIGHT_DNS);
+    let host_owned = host.to_string();
     let (tx, rx) = mpsc::sync_channel(1);
     thread::Builder::new()
         .name("warden-uplink-dns".into())
         .spawn(move || {
-            let found = (host.as_str(), 0u16)
+            let found = (host_owned.as_str(), 0u16)
                 .to_socket_addrs()
                 .map(|addrs| addrs.map(|a| a.ip()).collect::<Vec<_>>());
-            // Capacity 1: this send never blocks, even if the caller gave up.
             let _ = tx.send(found);
         })?;
     match rx.recv_timeout(UPLINK_DNS_BUDGET) {
-        Ok(Ok(ips)) => Ok(ips),
+        Ok(Ok(ips)) => {
+            if !ips.is_empty() {
+                if let Ok(mut guard) = cache.lock() {
+                    if guard.len() >= 128 {
+                        guard.clear();
+                    }
+                    guard.insert(key, (std::time::Instant::now(), ips.clone()));
+                }
+            }
+            Ok(ips)
+        }
         Ok(Err(e)) => anyhow::bail!("DNS lookup failed: {e}"),
         Err(mpsc::RecvTimeoutError::Timeout) => {
             anyhow::bail!("DNS lookup did not finish within {UPLINK_DNS_BUDGET:?}")
