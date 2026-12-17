@@ -104,6 +104,7 @@ fi
 [ "$(id -u)" -eq 0 ] || { echo "error: run as root (sudo $0 ...)" >&2; exit 1; }
 
 SBINDIR="$PREFIX/sbin"
+LIBEXECDIR="$PREFIX/libexec/warden"
 DOCDIR="$PREFIX/share/doc/warden"
 CONFDIR=/etc/warden
 UNITDIR=/usr/lib/systemd/system
@@ -118,13 +119,19 @@ if [ "$UNINSTALL" -eq 1 ]; then
     daemon_reload
     if [ -d /run/systemd/system ]; then
         systemctl stop warden.service >/dev/null 2>&1 || true
+        systemctl stop warden-tracefs.service >/dev/null 2>&1 || true
         systemctl disable warden.service >/dev/null 2>&1 || true
+    fi
+    if [ -x "$LIBEXECDIR/warden-tracefs-grant" ]; then
+        "$LIBEXECDIR/warden-tracefs-grant" restore >/dev/null 2>&1 || true
     fi
     if [ ! -e "$SBINDIR/warden" ]; then
         echo "warning: no binary at $SBINDIR/warden; --uninstall uses the same --prefix as the install (default /usr/local)" >&2
     fi
     rm -f "$SBINDIR/warden" \
+          "$LIBEXECDIR/warden-tracefs-grant" \
           "$UNITDIR/warden.service" \
+          "$UNITDIR/warden-tracefs.service" \
           "$UNITDIR/warden-deadman@.service" \
           "$SYSUSERSDIR/warden.conf" \
           "$DOCDIR/README.md" \
@@ -134,6 +141,7 @@ if [ "$UNINSTALL" -eq 1 ]; then
           "$DOCDIR/security/warden_coverage_matrix.md" \
           "$DOCDIR/security/warden_phase7_egress_enforcement.md" \
           "$DOCDIR/install.sh"
+    rmdir "$LIBEXECDIR" 2>/dev/null || true
     rmdir "$DOCDIR/security" 2>/dev/null || true
     rmdir "$DOCDIR" 2>/dev/null || true
     daemon_reload
@@ -145,10 +153,11 @@ getent group warden >/dev/null 2>&1 || groupadd --system warden
 id -u warden >/dev/null 2>&1 || useradd --system --gid warden \
     --home-dir /var/lib/warden --no-create-home --shell /usr/sbin/nologin warden
 
-install -d -m 0755 "$SBINDIR" "$DOCDIR" "$DOCDIR/security"
+install -d -m 0755 "$SBINDIR" "$LIBEXECDIR" "$DOCDIR" "$DOCDIR/security"
 install -d -m 0750 -o root -g warden "$CONFDIR"
 install -d -m 0700 -o warden -g warden /var/lib/warden
 install -m 0755 "$SELF_DIR/warden" "$SBINDIR/warden"
+install -m 0755 "$SELF_DIR/libexec/warden-tracefs-grant" "$LIBEXECDIR/warden-tracefs-grant"
 
 if [ -f "$CONFDIR/warden.toml" ]; then
     install -m 0640 -o root -g warden "$SELF_DIR/config/warden.toml" \
@@ -160,14 +169,18 @@ else
 fi
 
 # The shipped units use the default /usr/local prefix. Rewrite only when the
-# operator chose a different one.
+# operator chose a different one (NSD-011: escape sed replacement metacharacters
+# and install atomically via temporary file).
 install -d -m 0755 "$UNITDIR" "$SYSUSERSDIR"
-for unit in warden.service warden-deadman@.service; do
+ESC_PREFIX=$(printf '%s' "$PREFIX" | sed -e 's/[\\&|]/\\&/g')
+for unit in warden.service warden-tracefs.service warden-deadman@.service; do
     if [ "$PREFIX" = /usr/local ]; then
         install -m 0644 "$SELF_DIR/systemd/$unit" "$UNITDIR/$unit"
     else
-        sed "s#/usr/local#${PREFIX}#g" "$SELF_DIR/systemd/$unit" >"$UNITDIR/$unit"
-        chmod 0644 "$UNITDIR/$unit"
+        TMP_UNIT=$(mktemp "$UNITDIR/.${unit}.XXXXXX")
+        sed "s|/usr/local|${ESC_PREFIX}|g" "$SELF_DIR/systemd/$unit" >"$TMP_UNIT"
+        chmod 0644 "$TMP_UNIT"
+        mv -f "$TMP_UNIT" "$UNITDIR/$unit"
     fi
 done
 install -m 0644 "$SELF_DIR/systemd/warden.sysusers" "$SYSUSERSDIR/warden.conf"

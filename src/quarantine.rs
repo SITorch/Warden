@@ -533,7 +533,14 @@ impl QuarantineController {
             flushed += 1;
         }
         self.mode = QuarantineMode::Shadow;
-        self.generation = self.generation.saturating_add(1);
+        // Keep QuarantineController generation strictly below DNS_PIN_GENERATION_BASE
+        // so emergency_disarm_lpm can distinguish quarantine vs DNS-pin vs containment rules.
+        let next_gen = self.generation.saturating_add(1);
+        self.generation = if next_gen >= crate::wire_tap::DNS_PIN_GENERATION_BASE {
+            1
+        } else {
+            next_gen.max(1)
+        };
         flushed
     }
 
@@ -643,10 +650,15 @@ impl QuarantineController {
                                 );
                                 return;
                             }
-                            // WRD-16 / V9-L04: Merge overlapping DENY rules — preserve max TTL
-                            // and widen differing port/proto to wildcard (0) so a /32 quarantine
-                            // never shadows a covering port-scoped permanent CIDR DENY.
-                            merged.expires_ns = merged.expires_ns.max(ev.expires_ns);
+                            // WRD-16 / V9-L04 / RASA-003: Merge overlapping DENY rules —
+                            // preserve max TTL (only inheriting permanence on exact-prefix static
+                            // rules so covering-CIDR v9_l04 keeps its timed /32) and widen
+                            // differing port/proto to wildcard (0).
+                            if ev.expires_ns == 0 && ek.prefix_len == k.prefix_len {
+                                merged.expires_ns = 0;
+                            } else if merged.expires_ns != 0 && ev.expires_ns != 0 {
+                                merged.expires_ns = merged.expires_ns.max(ev.expires_ns);
+                            }
                             if ev.port == 0 || merged.port == 0 || ev.port != merged.port {
                                 merged.port = 0;
                             }
@@ -683,10 +695,18 @@ impl QuarantineController {
                                 );
                                 return;
                             }
-                            // WRD-16: Merge overlapping timed DENY rules — preserve max TTL and broadest port.
-                            merged.expires_ns = merged.expires_ns.max(ev.expires_ns);
+                            // WRD-16 / V9-L04 / RASA-003: Merge overlapping IPv6 DENY rules —
+                            // preserve max TTL and widen differing port AND proto to wildcard (0).
+                            if ev.expires_ns == 0 && ek.prefix_len == k.prefix_len {
+                                merged.expires_ns = 0;
+                            } else if merged.expires_ns != 0 && ev.expires_ns != 0 {
+                                merged.expires_ns = merged.expires_ns.max(ev.expires_ns);
+                            }
                             if ev.port == 0 || merged.port == 0 || ev.port != merged.port {
                                 merged.port = 0;
+                            }
+                            if ev.proto == 0 || merged.proto == 0 || ev.proto != merged.proto {
+                                merged.proto = 0;
                             }
                         }
                     }
@@ -769,15 +789,19 @@ impl QuarantineController {
             if covered {
                 continue;
             }
-            if let Some((_, prev)) = existing_v4.iter().find(|(ek, ev)| {
-                ev.deny == 1
-                    && ev.expires_ns > 0
-                    && ek.prefix_len == k.prefix_len
-                    && ek.data.addr == k.data.addr
-            }) {
-                rule.expires_ns = rule.expires_ns.max(prev.expires_ns);
-                if prev.port != rule.port {
-                    rule.port = 0;
+            for (ek, ev) in &existing_v4 {
+                if ev.deny == 1 && lpm_v4_key_covers(ek, &k, false) {
+                    if ev.expires_ns == 0 && ek.prefix_len == k.prefix_len {
+                        rule.expires_ns = 0;
+                    } else if rule.expires_ns != 0 && ev.expires_ns != 0 {
+                        rule.expires_ns = rule.expires_ns.max(ev.expires_ns);
+                    }
+                    if ev.port == 0 || rule.port == 0 || ev.port != rule.port {
+                        rule.port = 0;
+                    }
+                    if ev.proto == 0 || rule.proto == 0 || ev.proto != rule.proto {
+                        rule.proto = 0;
+                    }
                 }
             }
             if map4.insert(&k, &rule).is_ok() {
@@ -796,15 +820,19 @@ impl QuarantineController {
             if covered {
                 continue;
             }
-            if let Some((_, prev)) = existing_v6.iter().find(|(ek, ev)| {
-                ev.deny == 1
-                    && ev.expires_ns > 0
-                    && ek.prefix_len == k.prefix_len
-                    && ek.data.addr == k.data.addr
-            }) {
-                rule.expires_ns = rule.expires_ns.max(prev.expires_ns);
-                if prev.port != rule.port {
-                    rule.port = 0;
+            for (ek, ev) in &existing_v6 {
+                if ev.deny == 1 && lpm_v6_key_covers(ek, &k, false) {
+                    if ev.expires_ns == 0 && ek.prefix_len == k.prefix_len {
+                        rule.expires_ns = 0;
+                    } else if rule.expires_ns != 0 && ev.expires_ns != 0 {
+                        rule.expires_ns = rule.expires_ns.max(ev.expires_ns);
+                    }
+                    if ev.port == 0 || rule.port == 0 || ev.port != rule.port {
+                        rule.port = 0;
+                    }
+                    if ev.proto == 0 || rule.proto == 0 || ev.proto != rule.proto {
+                        rule.proto = 0;
+                    }
                 }
             }
             if map6.insert(&k, &rule).is_ok() {
@@ -897,25 +925,51 @@ impl QuarantineController {
         }
     }
 
-    /// Flush all dynamic TTL quarantine rules (`expires_ns > 0`) from `egress_lpm_v4|v6`.
+    /// Flush dynamic TTL quarantine rules (`1 <= generation < DNS_PIN_GENERATION_BASE`)
+    /// from `egress_lpm_v4|v6`, preserving host-containment rules (`u32::MAX`) and
+    /// DNS-pinned rules (`>= DNS_PIN_GENERATION_BASE`) across `Armed -> Shadow` (RASA-104).
     pub fn emergency_disarm_lpm(
         &self,
         maps: Option<(&mut dyn EgressLpmV4Map, &mut dyn EgressLpmV6Map)>,
     ) -> usize {
+        self.flush_lpm_matching(maps, |v| {
+            v.expires_ns > 0
+                && v.generation > 0
+                && v.generation < crate::wire_tap::DNS_PIN_GENERATION_BASE
+        })
+    }
+
+    /// Flush ALL timed dynamic LPM rules (`expires_ns > 0`, including DNS pins and
+    /// timed containment catch-alls) on `EmergencyDisarm` or egress shutdown.
+    pub fn emergency_disarm_lpm_all(
+        &self,
+        maps: Option<(&mut dyn EgressLpmV4Map, &mut dyn EgressLpmV6Map)>,
+    ) -> usize {
+        self.flush_lpm_matching(maps, |v| v.expires_ns > 0)
+    }
+
+    fn flush_lpm_matching<F>(
+        &self,
+        maps: Option<(&mut dyn EgressLpmV4Map, &mut dyn EgressLpmV6Map)>,
+        pred: F,
+    ) -> usize
+    where
+        F: Fn(&LpmRule) -> bool,
+    {
         let Some((map4, map6)) = maps else {
             return 0;
         };
         let mut flushed = 0usize;
         if let Ok(entries4) = map4.entries() {
             for (k, v) in entries4 {
-                if v.expires_ns > 0 && map4.remove(&k).is_ok() {
+                if pred(&v) && map4.remove(&k).is_ok() {
                     flushed += 1;
                 }
             }
         }
         if let Ok(entries6) = map6.entries() {
             for (k, v) in entries6 {
-                if v.expires_ns > 0 && map6.remove(&k).is_ok() {
+                if pred(&v) && map6.remove(&k).is_ok() {
                     flushed += 1;
                 }
             }
@@ -1232,5 +1286,108 @@ mod tests {
             1
         );
         assert_eq!(map4.0.len(), 3);
+    }
+
+    #[test]
+    fn rasa_104_003_armed_to_shadow_preserves_containment_and_dns_pins() {
+        let ctrl = QuarantineController::new(QuarantineMode::Armed);
+        let mut map4 = MockLpm4::default();
+        let mut map6 = MockLpm6::default();
+
+        // 1. Dynamic quarantine rule (generation < DNS_PIN_GENERATION_BASE)
+        ctrl.insert_quarantine_lpm(
+            "203.0.113.5",
+            Some(4444),
+            99_999,
+            Some((&mut map4, &mut map6)),
+        );
+        // 2. DNS pin rule (generation >= DNS_PIN_GENERATION_BASE)
+        let dns_k = match compile_cidr_key("203.0.113.6/32", 7).unwrap() {
+            CompiledLpmKey::V4(k) => k,
+            _ => unreachable!(),
+        };
+        map4.0.insert(
+            dns_k,
+            LpmRule {
+                deny: 1,
+                generation: crate::wire_tap::DNS_PIN_GENERATION_BASE,
+                expires_ns: 99_999,
+                port: 0,
+                proto: 0,
+                pkt_enforce: 1,
+                _pad: 0,
+            },
+        );
+        // 3. Containment catch-all (generation == u32::MAX)
+        let contain_k = match compile_cidr_key("0.0.0.0/0", 0).unwrap() {
+            CompiledLpmKey::V4(k) => k,
+            _ => unreachable!(),
+        };
+        map4.0.insert(
+            contain_k,
+            LpmRule {
+                deny: 1,
+                generation: u32::MAX,
+                expires_ns: 99_999,
+                port: 0,
+                proto: 0,
+                pkt_enforce: 1,
+                _pad: 0,
+            },
+        );
+
+        let flushed = ctrl.emergency_disarm_lpm(Some((&mut map4, &mut map6)));
+        assert_eq!(
+            flushed, 1,
+            "only the quarantine rule must be flushed on Armed->Shadow"
+        );
+        assert!(
+            map4.0.contains_key(&dns_k),
+            "DNS pin must survive Armed->Shadow"
+        );
+        assert!(
+            map4.0.contains_key(&contain_k),
+            "containment must survive Armed->Shadow"
+        );
+
+        let flushed_all = ctrl.emergency_disarm_lpm_all(Some((&mut map4, &mut map6)));
+        assert_eq!(
+            flushed_all, 2,
+            "EmergencyDisarm flushes all timed LPM rules"
+        );
+        assert!(map4.0.is_empty());
+
+        // RASA-003 IPv6 proto widening: overlapping IPv6 DENY with different proto must widen proto to 0.
+        let v6_k = match compile_cidr_key("2001:db8::/64", 0).unwrap() {
+            CompiledLpmKey::V6(k) => k,
+            _ => unreachable!(),
+        };
+        map6.0.insert(
+            v6_k,
+            LpmRule {
+                deny: 1,
+                generation: 1,
+                expires_ns: 50_000,
+                port: 0,
+                proto: libc::IPPROTO_UDP as u8,
+                pkt_enforce: 1,
+                _pad: 0,
+            },
+        );
+        ctrl.insert_quarantine_lpm(
+            "2001:db8::1",
+            Some(443),
+            90_000,
+            Some((&mut map4, &mut map6)),
+        );
+        let inserted_v6 = map6
+            .0
+            .iter()
+            .find(|(k, _)| k.prefix_len == 192)
+            .map(|(_, v)| *v)
+            .expect("inserted v6 /128");
+        assert_eq!(inserted_v6.proto, 0, "differing IPv6 proto must widen to 0");
+        assert_eq!(inserted_v6.port, 0);
+        assert_eq!(inserted_v6.expires_ns, 90_000);
     }
 }

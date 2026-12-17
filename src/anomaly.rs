@@ -228,7 +228,15 @@ impl BehavioralAnomalyEngine {
         // Bucket rolled over: W8-M72 — skip folding alerted anomalous burst buckets
         // into the Welford baseline so attacks cannot poison future Z-scores.
         if prof.last_alerted_bucket_id != prof.current_bucket_id {
-            let completed = prof.current_bucket_events as f64;
+            let mut completed = prof.current_bucket_events as f64;
+            // RASA-080: Winsorize completed bucket counts once warmed up so
+            // sub-threshold spikes cannot gradually inflate the Welford baseline.
+            if prof.active_buckets >= MIN_WARMUP_BUCKETS {
+                let cap = (prof.event_rate_stats.mean()
+                    + 3.0 * prof.event_rate_stats.stddev().max(1.0))
+                .max(16.0);
+                completed = completed.min(cap);
+            }
             prof.event_rate_stats.update(completed);
             if prof.current_bucket_events > 0 {
                 prof.active_buckets = prof.active_buckets.saturating_add(1);

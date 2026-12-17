@@ -268,6 +268,14 @@ fn default_cloud_poll_secs() -> u64 {
     30
 }
 
+fn default_posture_interval_secs() -> u64 {
+    300
+}
+
+fn default_posture_full_resync_secs() -> u64 {
+    21_600
+}
+
 fn default_replay_state_path() -> Option<PathBuf> {
     Some(PathBuf::from("/var/lib/warden/cloud_replay_ledger.txt"))
 }
@@ -310,6 +318,19 @@ pub struct CloudControl {
     /// omit `tenant_id` when pulling signed bundles without remote commands (P1 #10).
     #[serde(default)]
     pub allow_global_unscoped_tenant: bool,
+    /// Maintain a persistent outbound SSE stream (`GET /api/v1/agent/stream`) for
+    /// sub-second remote-command and policy wakeups, with automatic polling fallback.
+    #[serde(default = "default_true")]
+    pub stream_enabled: bool,
+    /// Enable Phase 2 periodic Delta Package Inventory + CIS Hardening & Drift checks.
+    #[serde(default = "default_true")]
+    pub posture_enabled: bool,
+    /// Seconds between Phase 2 posture checks (delta uploads happen only on change).
+    #[serde(default = "default_posture_interval_secs")]
+    pub posture_interval_secs: u64,
+    /// Seconds between forced full inventory baseline resyncs.
+    #[serde(default = "default_posture_full_resync_secs")]
+    pub posture_full_resync_secs: u64,
 }
 
 impl Default for CloudControl {
@@ -326,6 +347,10 @@ impl Default for CloudControl {
             allow_remote_commands: false,
             pinned_public_key_hex: None,
             allow_global_unscoped_tenant: false,
+            stream_enabled: true,
+            posture_enabled: true,
+            posture_interval_secs: default_posture_interval_secs(),
+            posture_full_resync_secs: default_posture_full_resync_secs(),
         }
     }
 }
@@ -343,7 +368,7 @@ pub enum Mode {
 /// ring Warden has always shipped with; `tests/ringbuf_drop_counter.rs` pins the
 /// object side and `the_runtime_defaults_reproduce_the_shipped_behaviour` pins
 /// this side.
-pub const DEFAULT_RING_KIB: u32 = 256;
+pub const DEFAULT_RING_KIB: u32 = 4096;
 /// Smallest configurable ring. 64 KiB is a power-of-two page count on both 4 KiB
 /// and 64 KiB-page kernels, so the floor is the same number everywhere.
 pub const MIN_RING_KIB: u32 = 64;
@@ -1407,8 +1432,8 @@ pub const NET_VOLUME_TICK_GRANULARITY_SECS: u64 = 10;
 /// back once per interval.
 ///
 /// This section exists because the events ring cannot answer a volume question. A
-/// 344-byte record carrying ~12 bytes of network fact, on a 256 KiB lossy ring
-/// that holds ≈760 records in flight, loses the records that would have summed to
+/// 344-byte record carrying ~12 bytes of network fact, on a 4 MiB lossy ring
+/// that holds ≈12,000 records in flight, loses the records that would have summed to
 /// the answer exactly when the answer matters — under load. Counting in the kernel
 /// and reading the totals in userspace inverts the cost: a few atomic adds per
 /// syscall, and no per-byte trip into userspace at all.
@@ -1686,9 +1711,12 @@ pub struct GuardedFile {
 
     /// Which intents are denied to an unauthorised actor: any of "read", "write",
     /// "exec". A secret key denies ["read","write"]; an append-only audit log might
-    /// deny only ["write"]. Empty means nothing is denied (the file is watched-only
-    /// — every access still emits a shadow record, but none would ever be blocked),
-    /// which is rarely what you want; default is read+write when omitted.
+    /// deny only ["write"]. The list must name at least one recognised intent —
+    /// an empty list (or one of only unknown words) is refused by
+    /// [`Config::validate`], because a guarded file whose mask is zero enforces
+    /// nothing while reading as configured. A file you only want to *watch*
+    /// belongs in `[[sensitive_files]]`, which is observe-only by design.
+    /// Default is read+write when omitted.
     #[serde(default = "default_deny_intents")]
     pub deny: Vec<String>,
 
@@ -2615,18 +2643,26 @@ fn default_persistence_dirs() -> Vec<String> {
     // The three-ancestor ladder the kernel captures is deep enough for every
     // substring here to be visible in the path we match against.
     [
-        "systemd/system",  // rogue unit: /etc/, /usr/lib/, /run/ systemd/system
-        "systemd/user",    // per-user unit (logon persistence)
-        "/cron",           // /etc/cron.d, cron.daily/hourly/…, /var/spool/cron
-        "crontab",         // /etc/crontab, /var/spool/cron/crontabs
-        "autostart",       // XDG ~/.config/autostart/*.desktop (desktop logon)
-        "init.d",          // SysV /etc/init.d script
-        "rc.local",        // /etc/rc.local boot hook
-        "ld.so.preload",   // /etc/ld.so.preload — library-injection persistence
-        "ld.so.conf",      // /etc/ld.so.conf.d/* — linker search-path injection
-        "profile.d",       // /etc/profile.d/*.sh — shell-logon persistence
-        "authorized_keys", // ~/.ssh/authorized_keys — SSH key implant
-        "sudoers.d",       // /etc/sudoers.d/* — privilege persistence
+        "systemd/system",    // rogue unit: /etc/, /usr/lib/, /run/ systemd/system
+        "systemd/user",      // per-user unit (logon persistence)
+        "system-generators", // RASA-072: systemd system generators
+        "user-generators",   // RASA-072: systemd user generators
+        "/cron",             // /etc/cron.d, cron.daily/hourly/…, /var/spool/cron
+        "crontab",           // /etc/crontab, /var/spool/cron/crontabs
+        "var/spool/at",      // at(1) delayed execution jobs
+        "autostart",         // XDG ~/.config/autostart/*.desktop (desktop logon)
+        "init.d",            // SysV /etc/init.d script
+        "rc.local",          // /etc/rc.local boot hook
+        "udev/rules.d",      // udev RUN+= persistence
+        "modprobe.d",        // install/softdep module-load hooks
+        "ld.so.preload",     // /etc/ld.so.preload — library-injection persistence
+        "ld.so.conf",        // /etc/ld.so.conf.d/* — linker search-path injection
+        "profile.d",         // /etc/profile.d/*.sh — shell-logon persistence
+        ".bashrc",           // per-user shell startup
+        ".zshrc",            // per-user zsh startup
+        ".profile",          // per-user login profile
+        "authorized_keys",   // ~/.ssh/authorized_keys — SSH key implant
+        "sudoers.d",         // /etc/sudoers.d/* — privilege persistence
     ]
     .iter()
     .map(|s| s.to_string())
@@ -3155,7 +3191,7 @@ impl Config {
             }
             if g.deny_mask() == 0 {
                 anyhow::bail!(
-                    "enforce.guarded_files[{index}] ({}) has deny_mask() == 0: specify at least one deny intent (read, write, unlink)",
+                    "enforce.guarded_files[{index}] ({}) has deny_mask() == 0: specify at least one deny intent (read, write, exec). A guarded file whose mask is zero would enforce nothing while reading as configured; a file you only want to watch belongs in [[sensitive_files]].",
                     g.path
                 );
             }
@@ -3424,6 +3460,16 @@ impl Config {
                      every finding as soon as WardenCloud is unreachable."
                 );
             }
+            const MAX_SPOOL_BYTES: u64 = 256 * 1024 * 1024;
+            if b.spool_max_bytes > MAX_SPOOL_BYTES {
+                anyhow::bail!(
+                    "bridge.spool_max_bytes ({}) exceeds the {} MiB maximum ({} bytes): \
+                     spool compaction/replay holds queued records bounded in RAM.",
+                    b.spool_max_bytes,
+                    MAX_SPOOL_BYTES / (1024 * 1024),
+                    MAX_SPOOL_BYTES
+                );
+            }
             if b.timeout_ms == 0 {
                 anyhow::bail!(
                     "bridge.timeout_ms must be greater than 0: a zero budget expires \
@@ -3581,6 +3627,20 @@ impl Config {
         // attacker exactly when the host went quiet — the one thing the switch is
         // for. Same rule, same attestation flag.
         if let Some(h) = &self.heartbeat {
+            // RASA-063: Validate heartbeat.seq_file path hygiene.
+            let seq_trimmed = h.seq_file.trim();
+            if seq_trimmed.is_empty()
+                || seq_trimmed.contains('\0')
+                || !std::path::Path::new(seq_trimmed).is_absolute()
+                || std::path::Path::new(seq_trimmed)
+                    .components()
+                    .any(|c| matches!(c, std::path::Component::ParentDir))
+            {
+                anyhow::bail!(
+                    "heartbeat.seq_file ({:?}) must be a clean absolute path without '..' or NUL",
+                    h.seq_file
+                );
+            }
             let hb_material = [
                 ("tls_ca_file", &h.tls_ca_file),
                 ("tls_cert_file", &h.tls_cert_file),
@@ -4890,18 +4950,18 @@ burst_window_secs = 0
     #[test]
     fn the_runtime_defaults_reproduce_the_shipped_behaviour() {
         // W2K-13 added two knobs, and the whole point is that an operator who never
-        // hears about them gets exactly what Warden shipped with: the 256 KiB ring
+        // hears about them gets exactly what Warden ships with: the 4 MiB ring
         // baked into `bpf/warden.bpf.c`, and an enrichment cache short enough that
         // no finding is ever judged against attribution more than a tenth of a
         // second old.
         let cfg: Config = toml::from_str("mode = \"observe\"\n").unwrap();
         assert_eq!(cfg.runtime.ring_size_kib, DEFAULT_RING_KIB);
-        assert_eq!(cfg.runtime.ring_bytes(), 256 * 1024);
-        assert_eq!(cfg.runtime.effective_ring_bytes(4096), 256 * 1024);
+        assert_eq!(cfg.runtime.ring_bytes(), 4 * 1024 * 1024);
+        assert_eq!(cfg.runtime.effective_ring_bytes(4096), 4 * 1024 * 1024);
         assert_eq!(
             cfg.runtime.effective_ring_bytes(65536),
-            256 * 1024,
-            "256 KiB is four 64 KiB pages, so the shipped size survives rounding on \
+            4 * 1024 * 1024,
+            "4096 KiB is 64 pages of 64 KiB, so the shipped size survives rounding on \
              a large-page kernel too"
         );
         assert!(cfg.runtime.ring_size_problem(4096).is_none());

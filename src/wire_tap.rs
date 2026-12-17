@@ -290,7 +290,9 @@ pub fn parse_dns_answers(raw: &[u8], proto: u8) -> Option<DnsAnswerSet> {
     if is_response {
         let mut cnames: Vec<(String, String)> = Vec::new();
         let mut addr_rrs: Vec<(String, DnsResolvedIp)> = Vec::new();
-        let rr_limit = ancount.min(64);
+        // RASA-045: Scan up to 256 Answer RRs while capping address RRs separately
+        // at 64, so CNAME/TXT/RRSIG padding cannot push trailing A/AAAA out of sight.
+        let rr_limit = ancount.min(256);
         for _ in 0..rr_limit {
             let Some((rr_owner, after_name)) = read_dns_name(pkt, cursor) else {
                 break;
@@ -328,11 +330,11 @@ pub fn parse_dns_answers(raw: &[u8], proto: u8) -> Option<DnsAnswerSet> {
                             cnames.push((owner_lc, cname_target.to_ascii_lowercase()));
                         }
                     }
-                    (1, 4) => {
+                    (1, 4) if addr_rrs.len() < 64 => {
                         let ip = IpAddr::V4(Ipv4Addr::new(rdata[0], rdata[1], rdata[2], rdata[3]));
                         addr_rrs.push((owner_lc, DnsResolvedIp { ip, ttl_secs: ttl }));
                     }
-                    (28, 16) => {
+                    (28, 16) if addr_rrs.len() < 64 => {
                         if let Ok(octets) = <[u8; 16]>::try_from(rdata) {
                             let v6 = Ipv6Addr::from(octets);
                             let ip = match v6.to_ipv4_mapped() {
@@ -434,6 +436,11 @@ pub fn domain_matches_pattern(fqdn: &str, pattern: &str) -> bool {
     }
 }
 
+/// Distinct generation band for DNS-pinned rules so quarantine `emergency_disarm_lpm`
+/// (which uses `1..DNS_PIN_GENERATION_BASE`) and containment (`u32::MAX`) never
+/// collide with or accidentally flush DNS pins.
+pub const DNS_PIN_GENERATION_BASE: u32 = 0x8000_0000;
+
 /// Result of evaluating a resolved FQDN against `[dpi].dns_pin_*` policy.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DnsPinOutcome {
@@ -474,7 +481,7 @@ impl DnsPinnedPolicyEngine {
             protected_ips: HashSet::new(),
             trusted_resolvers: HashSet::new(),
             active_pins: HashMap::new(),
-            generation: 1,
+            generation: DNS_PIN_GENERATION_BASE,
             truncated_dns_responses: 0,
         }
     }
@@ -534,6 +541,10 @@ impl DnsPinnedPolicyEngine {
         }
     }
 
+    pub fn clear_protected_ips(&mut self) {
+        self.protected_ips.clear();
+    }
+
     pub fn protect_ip(&mut self, raw: &str) {
         let trimmed = raw.trim().trim_start_matches('[').trim_end_matches(']');
         if let Ok(ip) = trimmed.parse::<IpAddr>() {
@@ -545,7 +556,15 @@ impl DnsPinnedPolicyEngine {
         self.pin_deny = pin_deny;
         self.pin_allow = pin_allow;
         self.enforce = enforce;
-        self.generation = self.generation.wrapping_add(1).max(1);
+        if !enforce {
+            self.active_pins.clear();
+        }
+        self.generation =
+            if self.generation >= u32::MAX - 1 || self.generation < DNS_PIN_GENERATION_BASE {
+                DNS_PIN_GENERATION_BASE
+            } else {
+                self.generation + 1
+            };
     }
 
     fn is_protected_or_local(ip: IpAddr, protected: &HashSet<IpAddr>) -> bool {
@@ -578,6 +597,19 @@ impl DnsPinnedPolicyEngine {
         }
     }
 
+    /// True when `domain` matches `pin_deny` without matching `pin_allow`.
+    pub fn is_denied_domain(&self, domain: &str) -> bool {
+        !self.pin_deny.is_empty()
+            && !self
+                .pin_allow
+                .iter()
+                .any(|pat| domain_matches_pattern(domain, pat))
+            && self
+                .pin_deny
+                .iter()
+                .any(|pat| domain_matches_pattern(domain, pat))
+    }
+
     /// Evaluate resolved DNS answers against FQDN pin rules, scoped strictly to
     /// the requesting `cgroup_id` and verified resolver `src_ip` (H-1).
     pub fn apply_dns_answers_scoped(
@@ -588,13 +620,28 @@ impl DnsPinnedPolicyEngine {
         now_ns: u64,
         mut maps: Option<(&mut dyn EgressLpmV4Map, &mut dyn EgressLpmV6Map)>,
     ) -> Option<DnsPinOutcome> {
-        if !answers.is_response
-            || answers.rcode != 0
-            || answers.answers.is_empty()
-            || self.pin_deny.is_empty()
-            || cgroup_id == 0
+        if !answers.is_response || answers.rcode != 0 || self.pin_deny.is_empty() || cgroup_id == 0
         {
             return None;
+        }
+        if !self.is_denied_domain(&answers.qname) {
+            return None;
+        }
+        if answers.answers.is_empty() {
+            // RASA-045: Surface empty-answer outcomes on pin_deny responses (e.g. truncated
+            // >1024B / >256-RR padding evasion attempts) rather than silently returning None.
+            log::warn!(
+                "wire_tap [dns_pin_evasion_suspect enforce={}]: zero pin-able addresses extracted for denied domain {}",
+                self.enforce,
+                answers.qname
+            );
+            return Some(DnsPinOutcome {
+                domain: answers.qname.clone(),
+                pinned_ips: Vec::new(),
+                skipped_protected: 0,
+                enforced: false,
+                ttl_secs: 0,
+            });
         }
         let canon_src = Self::canonicalize_ip(src_ip);
         if self.enforce && !self.trusted_resolvers.contains(&canon_src) {
@@ -647,60 +694,13 @@ impl DnsPinnedPolicyEngine {
                 continue;
             }
             let pin_key = (cgroup_id, ans.ip);
-            // W8-H08: Enforce per-cgroup quota (512) and global MAX_PINNED_IPS via
-            // soonest-expiring eviction rather than silently halting all DNS pinning.
-            const MAX_PINNED_IPS_PER_CGROUP: usize = 512;
-            if !self.active_pins.contains_key(&pin_key) {
-                let cg_count = self
-                    .active_pins
-                    .keys()
-                    .filter(|(cg, _)| *cg == cgroup_id)
-                    .count();
-                let victim: Option<(u64, IpAddr)> = if cg_count >= MAX_PINNED_IPS_PER_CGROUP {
-                    self.active_pins
-                        .iter()
-                        .filter(|((cg, _), _)| *cg == cgroup_id)
-                        .min_by_key(|(_, exp)| **exp)
-                        .map(|(k, _)| *k)
-                } else if self.active_pins.len() >= MAX_PINNED_IPS {
-                    self.active_pins
-                        .iter()
-                        .min_by_key(|(_, exp)| **exp)
-                        .map(|(k, _)| *k)
-                } else {
-                    None
-                };
-                if let Some((ev_cg, ev_ip)) = victim {
-                    self.active_pins.remove(&(ev_cg, ev_ip));
-                    if self.enforce {
-                        if let Some((ref mut map4, ref mut map6)) = maps {
-                            let ev_cidr = match ev_ip {
-                                IpAddr::V4(v4) => format!("{v4}/32"),
-                                IpAddr::V6(v6) => format!("{v6}/128"),
-                            };
-                            if let Ok(compiled_ev) = compile_cidr_key(&ev_cidr, ev_cg) {
-                                match compiled_ev {
-                                    CompiledLpmKey::V4(k) => {
-                                        let _ = map4.remove(&k);
-                                    }
-                                    CompiledLpmKey::V6(k) => {
-                                        let _ = map6.remove(&k);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    log::warn!(
-                        "wire_tap: DNS pin capacity pressure (total={}, cg={}); evicted soonest-expiring pin ({ev_ip})",
-                        self.active_pins.len(),
-                        cg_count
-                    );
-                }
-            }
             let ttl_secs = u64::from(ans.ttl_secs).clamp(30, MAX_DNS_PIN_TTL_SECS);
             let expires_ns = eff_now.saturating_add(ttl_secs.saturating_mul(1_000_000_000));
             max_ttl_secs = max_ttl_secs.max(ttl_secs);
 
+            // RASA-068: Check static ALLOW/DENY preservation BEFORE evicting any
+            // existing active pin, and only remove victim BPF entries that still
+            // belong to the DNS-pin generation band (`DNS_PIN_GENERATION_BASE..u32::MAX`).
             if self.enforce {
                 if let Some((ref mut map4, ref mut map6)) = maps {
                     let cidr = match ans.ip {
@@ -728,6 +728,70 @@ impl DnsPinnedPolicyEngine {
                             skipped_protected += 1;
                             continue;
                         }
+
+                        // W8-H08: Enforce per-cgroup quota (512) and global MAX_PINNED_IPS via
+                        // soonest-expiring eviction only after static-preservation check passes.
+                        const MAX_PINNED_IPS_PER_CGROUP: usize = 512;
+                        if !self.active_pins.contains_key(&pin_key) {
+                            let cg_count = self
+                                .active_pins
+                                .keys()
+                                .filter(|(cg, _)| *cg == cgroup_id)
+                                .count();
+                            let victim: Option<(u64, IpAddr)> =
+                                if cg_count >= MAX_PINNED_IPS_PER_CGROUP {
+                                    self.active_pins
+                                        .iter()
+                                        .filter(|((cg, _), _)| *cg == cgroup_id)
+                                        .min_by_key(|(_, exp)| **exp)
+                                        .map(|(k, _)| *k)
+                                } else if self.active_pins.len() >= MAX_PINNED_IPS {
+                                    self.active_pins
+                                        .iter()
+                                        .min_by_key(|(_, exp)| **exp)
+                                        .map(|(k, _)| *k)
+                                } else {
+                                    None
+                                };
+                            if let Some((ev_cg, ev_ip)) = victim {
+                                self.active_pins.remove(&(ev_cg, ev_ip));
+                                let ev_cidr = match ev_ip {
+                                    IpAddr::V4(v4) => format!("{v4}/32"),
+                                    IpAddr::V6(v6) => format!("{v6}/128"),
+                                };
+                                if let Ok(compiled_ev) = compile_cidr_key(&ev_cidr, ev_cg) {
+                                    let is_dns_pin = |r: &LpmRule| {
+                                        r.expires_ns > 0
+                                            && r.generation >= DNS_PIN_GENERATION_BASE
+                                            && r.generation < u32::MAX
+                                    };
+                                    match compiled_ev {
+                                        CompiledLpmKey::V4(k) => {
+                                            if existing_v4
+                                                .iter()
+                                                .any(|(ek, r)| *ek == k && is_dns_pin(r))
+                                            {
+                                                let _ = map4.remove(&k);
+                                            }
+                                        }
+                                        CompiledLpmKey::V6(k) => {
+                                            if existing_v6
+                                                .iter()
+                                                .any(|(ek, r)| *ek == k && is_dns_pin(r))
+                                            {
+                                                let _ = map6.remove(&k);
+                                            }
+                                        }
+                                    }
+                                }
+                                log::warn!(
+                                    "wire_tap: DNS pin capacity pressure (total={}, cg={}); evicted soonest-expiring pin ({ev_ip})",
+                                    self.active_pins.len(),
+                                    cg_count
+                                );
+                            }
+                        }
+
                         let rule = LpmRule {
                             deny: 1,
                             generation: self.generation,
@@ -1096,5 +1160,109 @@ mod tests {
             "RFC1918, CGNAT, ULA, and static-ALLOW-covered IP must all be skipped"
         );
         assert!(m6.0.is_empty(), "IPv6 ULA must never be inserted");
+    }
+
+    #[test]
+    fn rasa_068_dns_pin_eviction_skips_static_preserves_and_non_dns_entries() {
+        let mut engine = DnsPinnedPolicyEngine::new(vec!["*.evil.example".into()], vec![], true);
+        let resolver: IpAddr = "9.9.9.9".parse().unwrap();
+        engine.load_trusted_resolvers(&["9.9.9.9".into()]);
+
+        let mut m4 = MockLpm4::default();
+        let mut m6 = MockLpm6::default();
+
+        // Fill per-cgroup quota (512) with genuine DNS pins (`generation >= DNS_PIN_GENERATION_BASE`),
+        // except replace index 0's BPF map value with a `generation = 5` Quarantine rule to
+        // prove victim eviction won't delete non-DNS-pin BPF entries.
+        let non_dns_k = match compile_cidr_key("198.51.100.1/32", 42).unwrap() {
+            CompiledLpmKey::V4(k) => k,
+            _ => unreachable!(),
+        };
+        for idx in 1..=512u32 {
+            let b3 = 100 + ((idx - 1) / 250) as u8;
+            let b4 = 1 + ((idx - 1) % 250) as u8;
+            let ip: IpAddr = format!("198.51.{b3}.{b4}").parse().unwrap();
+            engine.active_pins.insert((42, ip), 1_000 + u64::from(idx));
+            if let CompiledLpmKey::V4(k) = compile_cidr_key(&format!("{ip}/32"), 42).unwrap() {
+                m4.0.insert(
+                    k,
+                    LpmRule {
+                        deny: 1,
+                        generation: if idx == 1 { 5 } else { DNS_PIN_GENERATION_BASE },
+                        expires_ns: 1_000 + u64::from(idx),
+                        port: 0,
+                        proto: 0,
+                        pkt_enforce: 1,
+                        _pad: 0,
+                    },
+                );
+            }
+        }
+        // Protect 203.0.113.0/24 with a static ALLOW so an incoming answer inside it
+        // does NOT trigger eviction at index 1 or index 2.
+        if let CompiledLpmKey::V4(allow_k) = compile_cidr_key("203.0.113.0/24", 0).unwrap() {
+            m4.0.insert(
+                allow_k,
+                LpmRule {
+                    deny: 0,
+                    generation: 1,
+                    expires_ns: 0,
+                    port: 0,
+                    proto: 0,
+                    pkt_enforce: 0,
+                    _pad: 0,
+                },
+            );
+        }
+
+        let protected_ans = DnsAnswerSet {
+            txid: 0x2222,
+            qname: "cdn.evil.example".into(),
+            rcode: 0,
+            is_response: true,
+            answers: vec![DnsResolvedIp {
+                ip: "203.0.113.55".parse().unwrap(),
+                ttl_secs: 60,
+            }],
+        };
+        let _ = engine.apply_dns_answers_scoped(
+            resolver,
+            42,
+            &protected_ans,
+            5_000_000_000,
+            Some((&mut m4, &mut m6)),
+        );
+        assert!(
+            m4.0.contains_key(&non_dns_k),
+            "static-preserved IP must not trigger eviction of unrelated pins"
+        );
+
+        // Now resolve a non-allowlisted public IP under quota pressure: eviction triggers for
+        // soonest-expiring (idx=1), but idx=1 in BPF map has generation=5 (quarantine), so BPF map
+        // preserves `non_dns_k`.
+        let new_ans = DnsAnswerSet {
+            txid: 0x2223,
+            qname: "c2.evil.example".into(),
+            rcode: 0,
+            is_response: true,
+            answers: vec![DnsResolvedIp {
+                ip: "203.0.114.99".parse().unwrap(),
+                ttl_secs: 60,
+            }],
+        };
+        let out = engine
+            .apply_dns_answers_scoped(
+                resolver,
+                42,
+                &new_ans,
+                5_000_000_000,
+                Some((&mut m4, &mut m6)),
+            )
+            .expect("new pin admitted");
+        assert_eq!(out.pinned_ips.len(), 1);
+        assert!(
+            m4.0.contains_key(&non_dns_k),
+            "eviction must never delete a non-DNS-pin rule (generation=5)"
+        );
     }
 }

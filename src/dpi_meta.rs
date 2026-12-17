@@ -228,10 +228,17 @@ pub fn parse_tls_client_hello(buf: &[u8]) -> Option<TlsClientHelloMeta> {
 
             match ext_type {
                 0x0000 if ext_data.len() >= 5 => {
+                    // RASA-049: Validate server_name_list_length before reading entry.
+                    let list_len = u16::from_be_bytes([ext_data[0], ext_data[1]]) as usize;
                     let name_type = ext_data[2];
                     let name_len = u16::from_be_bytes([ext_data[3], ext_data[4]]) as usize;
                     // W8-L19: Explicitly reject 0-length SNI so empty SNI never sets 'd'.
-                    if name_type == 0x00 && name_len > 0 && 5 + name_len <= ext_data.len() {
+                    if list_len >= 3
+                        && 2 + list_len <= ext_data.len()
+                        && name_type == 0x00
+                        && name_len > 0
+                        && 5 + name_len <= 2 + list_len
+                    {
                         if let Ok(host) = std::str::from_utf8(&ext_data[5..5 + name_len]) {
                             // W8-M18: Strip ASCII control characters from parsed SNI.
                             let clean: String = host.chars().filter(|c| !c.is_control()).collect();
@@ -287,11 +294,17 @@ pub fn parse_tls_client_hello(buf: &[u8]) -> Option<TlsClientHelloMeta> {
         'i'
     };
     let alpn_code = match alpn_first.as_deref() {
-        Some(p) if p.len() >= 2 => {
+        Some(p) if !p.is_empty() => {
             let b = p.as_bytes();
-            format!("{}{}", b[0] as char, b[b.len() - 1] as char)
+            let first = b[0];
+            let last = b[b.len() - 1];
+            if first.is_ascii_alphanumeric() && last.is_ascii_alphanumeric() {
+                format!("{}{}", first as char, last as char)
+            } else {
+                // RASA-049: Hex-encode non-ASCII/non-alphanumeric ALPN bytes per JA4 spec.
+                format!("{:02x}", first)
+            }
         }
-        Some(p) if p.len() == 1 => format!("{p}{p}"),
         _ => "00".to_string(),
     };
 
@@ -717,13 +730,28 @@ pub fn analyze_dns_domain(domain: &str) -> Option<DnsThreatSignal> {
 pub fn extract_domains_from_cmdline(cmdline: &str) -> Vec<String> {
     let mut out = Vec::new();
     let tokens: Vec<&str> = cmdline.split_whitespace().collect();
+    let first_bin = tokens
+        .first()
+        .map(|s| s.rsplit('/').next().unwrap_or(s).to_ascii_lowercase());
+    let is_dns_tool = matches!(first_bin.as_deref(), Some("dig" | "nslookup" | "host"));
     for (idx, raw) in tokens.iter().enumerate() {
-        let tok = raw.trim_matches(|c: char| matches!(c, '\'' | '"' | ';' | ',' | ')' | '('));
-        let after_scheme = tok
-            .strip_prefix("https://")
-            .or_else(|| tok.strip_prefix("http://"));
+        let mut tok = raw.trim_matches(|c: char| matches!(c, '\'' | '"' | ';' | ',' | ')' | '('));
+        // RASA-061: Handle `--url=https://...` / `-H=http://...` style flag values.
+        if tok.starts_with('-') {
+            if let Some((_, val)) = tok.split_once('=') {
+                tok = val.trim_matches(|c: char| matches!(c, '\'' | '"' | ';' | ','));
+            }
+        }
+        let lower = tok.to_ascii_lowercase();
+        let after_scheme = if lower.starts_with("https://") {
+            Some(&tok[8..])
+        } else if lower.starts_with("http://") {
+            Some(&tok[7..])
+        } else {
+            None
+        };
         if let Some(rest) = after_scheme {
-            let host_port = rest.split('/').next().unwrap_or("");
+            let host_port = rest.split(['/', '?', '#']).next().unwrap_or("");
             let host = host_port
                 .rsplit('@')
                 .next()
@@ -731,6 +759,13 @@ pub fn extract_domains_from_cmdline(cmdline: &str) -> Vec<String> {
                 .split(':')
                 .next()
                 .unwrap_or("");
+            if looks_like_domain(host) {
+                out.push(host.to_ascii_lowercase());
+            }
+            continue;
+        }
+        if is_dns_tool && idx > 0 && !tok.starts_with('-') && !tok.starts_with('@') {
+            let host = tok.split(':').next().unwrap_or(tok);
             if looks_like_domain(host) {
                 out.push(host.to_ascii_lowercase());
             }

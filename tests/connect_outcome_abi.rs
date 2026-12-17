@@ -232,7 +232,29 @@ fn the_attempt_and_the_verdict_agree_on_the_endpoint_and_the_task() {
     for (where_, body) in [
         (
             "warden_on_connect",
-            probe_body(BPF, "BPF_KPROBE", "warden_on_connect"),
+            if probe_body(BPF, "BPF_KPROBE", "warden_on_connect").contains("do_warden_on_connect(")
+            {
+                let start = BPF
+                    .find("static __always_inline int do_warden_on_connect(")
+                    .expect("do_warden_on_connect helper missing");
+                let open = start + BPF[start..].find('{').unwrap();
+                let mut depth = 0usize;
+                let mut end = open;
+                for (i, b) in BPF[open..].bytes().enumerate() {
+                    if b == b'{' {
+                        depth += 1;
+                    } else if b == b'}' {
+                        depth -= 1;
+                        if depth == 0 {
+                            end = open + i + 1;
+                            break;
+                        }
+                    }
+                }
+                &BPF[open..end]
+            } else {
+                probe_body(BPF, "BPF_KPROBE", "warden_on_connect")
+            },
         ),
         ("the entry probe", entry),
     ] {

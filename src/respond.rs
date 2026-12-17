@@ -20,7 +20,7 @@
 
 use crate::config::{Mode, RespondAction};
 use crate::detect::Finding;
-use crate::events::{identity_of, ProcIdentity};
+use crate::events::{identity_of, started_after_event, ProcIdentity};
 use crate::procscan::Protected;
 
 /// Why a kill was or wasn't performed — surfaced in the log line and shipped to
@@ -184,6 +184,34 @@ impl Responder {
         // same one reading feeds both decisions below: whether the pid is still a
         // process we protect, and whether it is still the process the event named.
         let live = identity_of(pid);
+
+        // The last identity anchor, and the one that holds even when the recorded
+        // and live start times compare equal. `identity_outcome` below compares the
+        // start time recorded at enrichment against the live one; if the pid was
+        // recycled *before* enrichment read it, both reads see the impostor and
+        // match. A process that came into existence *after* the kernel event it is
+        // being judged for cannot be that event's actor, so this refuses it using
+        // the event's own timestamp (`source_ts_ns`, MONOTONIC) rather than any
+        // /proc snapshot. F-01.
+        //
+        // Shaped as a guarded match so the log line can name the tick the refusal
+        // was based on, and so a recycled-pid refusal has exactly one spelling.
+        let started_after = match live {
+            ProcIdentity::Known(start) if started_after_event(start, f.source_ts_ns) => Some(start),
+            _ => None,
+        };
+        if let Some(start) = started_after {
+            log::error!(
+                "refusing to kill pid {pid} ({}): the process holding the number started at \
+                 tick {start}, after the kernel event it is accused of (ts_ns {}). A pid \
+                 recycled between the event and enforcement cannot be its actor; no signal \
+                 was sent.",
+                f.process.comm,
+                f.source_ts_ns
+            );
+            close_pidfd(pidfd);
+            return Action::IdentityChanged;
+        }
 
         // W-R4: membership in the protected set is not a bare pid match. The set
         // records the start time each protected process had when the policy was
@@ -387,6 +415,121 @@ impl Responder {
                 Action::Failed
             }
         }
+    }
+}
+
+/// Race-free pidfd-anchored signal delivery for remote control & host containment
+/// session severing. Never signals PID <= 1, self PID, kernel threads, protected
+/// PIDs, or PIDs whose live start time disagrees with `expected_start_time`.
+#[allow(clippy::too_many_arguments)]
+pub fn signal_pid_anchored(
+    pid: u32,
+    expected_start_time: Option<u64>,
+    sig: libc::c_int,
+    protected: &Protected,
+    protect_cfg: Option<&crate::config::Protect>,
+    self_ancestors: &std::collections::HashSet<u32>,
+    require_start_time: bool,
+) -> (Action, String) {
+    if pid <= 1 || pid == std::process::id() || self_ancestors.contains(&pid) {
+        return (
+            Action::Refused,
+            format!("refused pid {pid}: init, self, or warden ancestor"),
+        );
+    }
+
+    let pidfd = open_pidfd(pid);
+    let fallback_reason = match &pidfd {
+        Ok(_) => None,
+        Err(err) if err.raw_os_error() == Some(libc::ESRCH) => None,
+        Err(err) => Some(err.raw_os_error().unwrap_or(0)),
+    };
+
+    let live = identity_of(pid);
+    if protected.immune(pid, live.as_starttime()) {
+        close_pidfd(pidfd);
+        return (Action::Refused, format!("refused pid {pid}: protected"));
+    }
+    if let Some(cfg) = protect_cfg {
+        if crate::procscan::is_pid_protected_live(cfg, pid) {
+            close_pidfd(pidfd);
+            return (
+                Action::Refused,
+                format!("refused pid {pid}: protected (live check)"),
+            );
+        }
+    }
+    if let Err(err) = &pidfd {
+        if err.raw_os_error() == Some(libc::ESRCH) {
+            return (Action::Failed, format!("pid {pid} not running (ESRCH)"));
+        }
+    }
+    if require_start_time && expected_start_time.is_none() {
+        close_pidfd(pidfd);
+        return (
+            Action::Unproven,
+            format!("refused pid {pid}: missing expected start_time anchor"),
+        );
+    }
+
+    let pin = match &pidfd {
+        Ok(fd) if live == ProcIdentity::Gone => probe_pin(*fd),
+        _ => PinLife::NotAsked,
+    };
+    let exit_corroborated = pin_corroborates_exit(live, pin)
+        && !matches!(fallback_reason, Some(libc::EPERM) | Some(libc::EACCES));
+
+    match identity_outcome(expected_start_time, live, exit_corroborated) {
+        IdentityOutcome::Match => {}
+        IdentityOutcome::Unproven => {
+            if require_start_time {
+                close_pidfd(pidfd);
+                return (
+                    Action::Unproven,
+                    format!("refused pid {pid}: unproven identity"),
+                );
+            }
+        }
+        IdentityOutcome::Recycled => {
+            close_pidfd(pidfd);
+            return (
+                Action::IdentityChanged,
+                format!("refused pid {pid}: PID recycled ({})", live.explain()),
+            );
+        }
+        IdentityOutcome::Exited => {
+            close_pidfd(pidfd);
+            return (Action::Failed, format!("pid {pid} already exited"));
+        }
+        IdentityOutcome::Unverifiable => {
+            close_pidfd(pidfd);
+            return (
+                Action::Unverifiable,
+                format!("refused pid {pid}: /proc identity unreadable"),
+            );
+        }
+    }
+
+    if let Some(errno) = fallback_reason {
+        close_pidfd(pidfd);
+        return (
+            Action::NotApplied,
+            format!(
+                "refused pid {pid}: pidfd_open failed ({})",
+                std::io::Error::from_raw_os_error(errno)
+            ),
+        );
+    }
+
+    let (res, mech) = signal_via(pidfd, pid, sig);
+    let act = if sig == libc::SIGSTOP {
+        Action::Frozen
+    } else {
+        Action::Killed
+    };
+    match res {
+        Ok(()) => (act, format!("delivered sig={sig} to pid {pid} via {mech}")),
+        Err(e) => (Action::Failed, format!("signal pid {pid} failed: {e}")),
     }
 }
 
@@ -783,6 +926,85 @@ mod tests {
         assert_eq!(r.act(&f, &resolution.protected), Action::Refused);
 
         // Clean up the protected child without going through the responder.
+        let _ = unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+        let _ = child.wait();
+    }
+
+    fn monotonic_now_ns() -> u64 {
+        let mut ts = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        // SAFETY: clock_gettime fills the provided timespec; CLOCK_MONOTONIC is
+        // always present on Linux.
+        let rc = unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) };
+        assert_eq!(rc, 0, "CLOCK_MONOTONIC is readable");
+        ts.tv_sec as u64 * 1_000_000_000 + ts.tv_nsec as u64
+    }
+
+    /// F-01 acceptance: the pid-recycle case that the recorded-vs-live comparison
+    /// cannot see because the recycle happened *before* enrichment read /proc.
+    /// The event is stamped at the very start of monotonic time while the host
+    /// has been up for more than two seconds; the child starts well after that;
+    /// a start time that postdates the event cannot be its actor. The responder
+    /// must return `IdentityChanged` and — the part that matters — leave the
+    /// process alive, because a returned enum with a delivered SIGKILL would be
+    /// the bug.
+    #[test]
+    fn f01_a_process_started_after_the_event_is_not_signalled() {
+        use std::time::{Duration, Instant};
+
+        // The event is stamped at monotonic nanosecond 1 (below) — an event that
+        // happened at boot — while the host has been up for over two seconds, so
+        // the child starts at ≥ 2 s of monotonic time. `started_after_event`
+        // converts the event into the boot clock by adding the current suspend
+        // offset; `/proc/<pid>/stat` field 22 is already on that same boot clock,
+        // so the offset cancels and the ~2 s gap survives any amount of prior
+        // suspend. It is far beyond the two-tick slack either way. A retired
+        // `now - 1 s` stamp was rejected: the exec-wait loop below could exceed
+        // one second and make the event land after the child's start.
+        if monotonic_now_ns() < 2_000_000_000 {
+            return;
+        }
+
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("spawn a sacrificial `sleep 30`");
+        let pid = child.id();
+
+        // `spawn()` returns after fork but before exec; wait until the child has
+        // become `sleep` so the start time it reports is its own.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default();
+            if comm.trim_end() == "sleep" {
+                break;
+            }
+            assert!(Instant::now() < deadline, "child never exec'd as `sleep`");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        let recorded = starttime_of(pid).expect("child start time is readable");
+        let r = Responder::new(Mode::Enforce, true);
+        let mut f = finding_with_starttime(pid, true, Some(recorded));
+        f.process.comm = "sleep".into();
+        // See the guard above: monotonic instant 1 is ~2 s before the child's
+        // start, leaving a margin the two-tick slack cannot consume.
+        f.source_ts_ns = 1;
+
+        assert_eq!(
+            r.act(&f, &Protected::default()),
+            Action::IdentityChanged,
+            "an event older than the live process must withhold the signal"
+        );
+        // The refusal must be real: the child is still alive and unsignalled.
+        let alive = unsafe { libc::kill(pid as libc::pid_t, 0) };
+        assert_eq!(
+            alive, 0,
+            "the responder returned IdentityChanged but still signalled the child"
+        );
+
         let _ = unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
         let _ = child.wait();
     }

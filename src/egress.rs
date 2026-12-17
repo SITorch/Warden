@@ -37,7 +37,7 @@ use crate::policy::Preflight;
 
 /// Capacity of `egress_policy` — must match `WARDEN_EGRESS_POLICY_MAX` in
 /// `bpf/warden.h`, checked against the shipped object by a structural test.
-pub const EGRESS_POLICY_MAX: usize = 256;
+pub const EGRESS_POLICY_MAX: usize = 1024;
 
 /// Capacity of each LPM_TRIE egress map (`egress_lpm_v4`, `egress_lpm_v6`).
 /// Must match `WARDEN_EGRESS_LPM_MAX` in `bpf/warden.h`.
@@ -61,6 +61,10 @@ pub const CFG_EGRESS_ARM: u32 = 13;
 /// `CFG_EGRESS_PKT_ARM` — must match warden.h. Controls packet-level drop on
 /// already-established connections in `cgroup_skb/egress` (SHADOW by default).
 pub const CFG_EGRESS_PKT_ARM: u32 = 16;
+
+/// `CFG_CONTAINMENT_ARM` — must match warden.h. When 1, kernel egress and XDP
+/// fail closed for all traffic except explicit exact lifelines and loopback.
+pub const CFG_CONTAINMENT_ARM: u32 = 21;
 
 /// Wire-identical to `struct warden_egress_key` in `bpf/warden.h`.
 ///
@@ -816,7 +820,11 @@ impl EgressPolicy {
         }
 
         let mut failed: Option<anyhow::Error> = None;
-        for k in &actually_present {
+        for (k, v) in &present {
+            // Preserve live containment allow rules (`generation == u32::MAX`) across SIGHUP.
+            if v.generation == u32::MAX {
+                continue;
+            }
             if !desired.contains_key(k) && map.remove(k).is_err() {
                 failed = Some(anyhow::anyhow!("could not remove stale egress rule {k:?}"));
                 break;
@@ -1133,6 +1141,9 @@ impl LpmPolicyState {
         // shadowed by a broader permanent wildcard DENY rule (SEC-03, mirroring
         // XDP C-04), while reconciling static generation rules (`expires_ns == 0`).
         for (k, v) in &live_v4 {
+            if v.generation == u32::MAX {
+                continue;
+            }
             let shadowed_by_perm_deny = v.expires_ns != 0
                 && desired_v4.iter().any(|(dk, dv)| {
                     dv.deny == 1 && dv.expires_ns == 0 && lpm_v4_key_covers(dk, k, false)
@@ -1149,6 +1160,9 @@ impl LpmPolicyState {
         }
         if fail.is_none() {
             for (k, v) in &live_v6 {
+                if v.generation == u32::MAX {
+                    continue;
+                }
                 let shadowed_by_perm_deny = v.expires_ns != 0
                     && desired_v6.iter().any(|(dk, dv)| {
                         dv.deny == 1 && dv.expires_ns == 0 && lpm_v6_key_covers(dk, k, false)
@@ -1176,7 +1190,11 @@ impl LpmPolicyState {
                     let overflow = cur_v4.len().saturating_add(new_needed) - EGRESS_LPM_MAX;
                     let mut dyn_v4: Vec<(LpmV4KeySpec, LpmRule)> = cur_v4
                         .iter()
-                        .filter(|(ck, cv)| cv.expires_ns != 0 && !desired_v4.contains_key(ck))
+                        .filter(|(ck, cv)| {
+                            cv.expires_ns != 0
+                                && cv.generation != u32::MAX
+                                && !desired_v4.contains_key(ck)
+                        })
                         .map(|(ck, cv)| (*ck, *cv))
                         .collect();
                     dyn_v4.sort_by_key(|(_, rule)| rule.expires_ns);
@@ -1196,7 +1214,11 @@ impl LpmPolicyState {
                     let overflow = cur_v6.len().saturating_add(new_needed) - EGRESS_LPM_MAX;
                     let mut dyn_v6: Vec<(LpmV6KeySpec, LpmRule)> = cur_v6
                         .iter()
-                        .filter(|(ck, cv)| cv.expires_ns != 0 && !desired_v6.contains_key(ck))
+                        .filter(|(ck, cv)| {
+                            cv.expires_ns != 0
+                                && cv.generation != u32::MAX
+                                && !desired_v6.contains_key(ck)
+                        })
                         .map(|(ck, cv)| (*ck, *cv))
                         .collect();
                     dyn_v6.sort_by_key(|(_, rule)| rule.expires_ns);
@@ -1344,7 +1366,7 @@ impl EgressRuntime {
     /// can confirm it back from `runtime_cfg`; see `Loader::egress_armed`.
     pub fn preflight(&self) -> Preflight {
         Preflight::from_facts(
-            self.enabled && self.hooks.all(),
+            self.enabled && self.armed && self.hooks.all(),
             self.hooks.all(),
             !self.enabled || (self.policy.preflight_part() && self.lpm_policy.ready),
         )

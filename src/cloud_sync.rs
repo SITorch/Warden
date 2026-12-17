@@ -191,10 +191,70 @@ pub struct VerifiedBundle {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RemoteAction {
     ReloadPolicy,
-    QuarantineIp { ip: String, ttl_secs: u64 },
-    UnquarantineIp { ip: String },
+    QuarantineIp {
+        ip: String,
+        ttl_secs: u64,
+    },
+    UnquarantineIp {
+        ip: String,
+    },
     EmergencyDisarm,
     CollectDiagnostics,
+    ContainHost {
+        reason: String,
+        kill_sessions: bool,
+        auto_lift_secs: u64,
+        lifeline_cidrs: Vec<String>,
+    },
+    LiftContainment {
+        reason: String,
+    },
+    KillProcess {
+        pid: u32,
+        start_time: Option<u64>,
+        signal: String,
+    },
+    FreezeCgroup {
+        cgroup: String,
+    },
+    ThawCgroup {
+        cgroup: String,
+    },
+    QuarantineFile {
+        path: String,
+    },
+    FetchForensics {
+        pid: Option<u32>,
+        include_sockets: bool,
+    },
+    SetPosture {
+        profile: String,
+    },
+    ScanPosture {
+        full_inventory: bool,
+    },
+}
+
+/// Phase 2 OS + Delta Inventory + CIS Hardening posture payload uploaded to
+/// `POST /api/v1/agent/posture`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PostureUploadPayload {
+    pub node_id: String,
+    pub hostname: String,
+    pub collected_at_unix: i64,
+    pub os: crate::inventory::OsIdentity,
+    pub inventory_mode: String,
+    pub inventory_hash: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prev_hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub packages: Vec<crate::inventory::PackageRecord>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removed_packages: Vec<String>,
+    pub cis_score: u32,
+    pub cis_checks: Vec<crate::cis_audit::CisCheckResult>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cis_drifts: Vec<crate::cis_audit::CisDriftEvent>,
 }
 
 /// Maximum allowed lifetime for any signed remote command (P0 #7).
@@ -274,6 +334,8 @@ pub struct CloudControlHandle {
     pub ack_tx: Sender<CommandAck>,
     pub receipt_tx: Sender<ApplyReceipt>,
     pub digest_tx: SyncSender<crate::net_sketch::NetworkTelemetryDigest>,
+    pub posture_tx: SyncSender<PostureUploadPayload>,
+    pub posture_resync_requested: Arc<AtomicBool>,
     running: Arc<AtomicBool>,
     join: Option<thread::JoinHandle<()>>,
 }
@@ -582,6 +644,7 @@ struct OriginTarget {
     port: u16,
     use_tls: bool,
     host_header: String,
+    base_path: String,
 }
 
 impl OriginTarget {
@@ -600,7 +663,10 @@ impl OriginTarget {
         } else {
             anyhow::bail!("cloud_control: bridge.url must use http:// or https://");
         };
-        let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+        let (authority, raw_after_auth) = match rest.find(['/', '?', '#']) {
+            Some(i) => (&rest[..i], &rest[i..]),
+            None => (rest, ""),
+        };
         let authority = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
         let default_port = if use_tls { 443 } else { 80 };
         let (host, port) = if let Some(b) = authority.strip_prefix('[') {
@@ -627,26 +693,43 @@ impl OriginTarget {
             anyhow::bail!("cloud_control: invalid origin host");
         }
         let host_header = if host.contains(':') {
-            format!("[{host}]:{port}")
+            if port == default_port {
+                format!("[{host}]")
+            } else {
+                format!("[{host}]:{port}")
+            }
         } else if port == default_port {
             host.clone()
         } else {
             format!("{host}:{port}")
         };
+        // Preserve an optional reverse-proxy prefix when bridge.url is e.g.
+        // https://proxy.example.com/warden/api/v1/ingest/findings -> base_path="/warden".
+        let raw_path = raw_after_auth.split(['?', '#']).next().unwrap_or("");
+        let stripped = raw_path
+            .strip_suffix("/api/v1/ingest/findings")
+            .or_else(|| raw_path.strip_suffix("/api/v1/ingest"))
+            .unwrap_or("");
+        let base_path = stripped.trim_end_matches('/').to_string();
+        if base_path.bytes().any(|b| b <= 0x20 || b == 0x7f) {
+            anyhow::bail!("cloud_control: invalid origin base path");
+        }
         Ok(Self {
             host,
             port,
             use_tls,
             host_header,
+            base_path,
         })
     }
 }
 
+#[derive(Clone)]
 struct ControlHttpClient {
     origin: OriginTarget,
     api_key: String,
     timeout: Duration,
-    tls: Option<TlsContext>,
+    tls: Option<Arc<TlsContext>>,
     tls_sni: Option<String>,
     allow_public_plaintext: bool,
 }
@@ -769,8 +852,13 @@ impl ControlHttpClient {
         stream.set_read_timeout(Some(self.timeout))?;
         stream.set_write_timeout(Some(self.timeout))?;
 
+        let full_path = if self.origin.base_path.is_empty() {
+            path.to_string()
+        } else {
+            format!("{}{path}", self.origin.base_path)
+        };
         let mut head = format!(
-            "{method} {path} HTTP/1.1\r\nHost: {}\r\nX-API-Key: {}\r\nUser-Agent: warden/{}\r\nConnection: close\r\n",
+            "{method} {full_path} HTTP/1.1\r\nHost: {}\r\nX-API-Key: {}\r\nUser-Agent: warden/{}\r\nConnection: close\r\n",
             self.origin.host_header,
             self.api_key,
             env!("CARGO_PKG_VERSION"),
@@ -828,6 +916,226 @@ impl ControlHttpClient {
         }
         parse_http_response(&resp_bytes)
     }
+
+    fn build_full_path(&self, path: &str) -> anyhow::Result<String> {
+        if path.bytes().any(|b| b <= 0x20 || b == 0x7f) || self.api_key.bytes().any(|b| b < 0x20) {
+            anyhow::bail!("control header/path contains illegal control bytes");
+        }
+        Ok(if self.origin.base_path.is_empty() {
+            path.to_string()
+        } else {
+            format!("{}{path}", self.origin.base_path)
+        })
+    }
+
+    /// Open a persistent SSE stream (`GET /api/v1/agent/stream`) and trigger
+    /// `wake` whenever the control plane emits `sync_wake` / `ready` / `revoked`.
+    fn stream_sse_until_closed(
+        &self,
+        path: &str,
+        running: &AtomicBool,
+        wake: &AtomicBool,
+    ) -> anyhow::Result<u16> {
+        let full_path = self.build_full_path(path)?;
+        let addr = self.connect_addr()?;
+        let stream = TcpStream::connect_timeout(&addr, self.timeout)?;
+        let sse_read_timeout = Duration::from_secs(25);
+        stream.set_read_timeout(Some(sse_read_timeout))?;
+        stream.set_write_timeout(Some(self.timeout))?;
+        let raw_sock = stream.try_clone().ok();
+
+        let req_head = format!(
+            "GET {full_path} HTTP/1.1\r\nHost: {}\r\nX-API-Key: {}\r\nAccept: text/event-stream\r\nUser-Agent: warden/{}\r\nConnection: keep-alive\r\n\r\n",
+            self.origin.host_header,
+            self.api_key,
+            env!("CARGO_PKG_VERSION"),
+        );
+
+        let mut reader: Box<dyn Read + Send> = if let Some(ref tls) = self.tls {
+            let sni_host = tls_identity_for_origin(&self.origin.host, self.tls_sni.as_deref());
+            let mut tls_stream = tls.connect(stream, sni_host)?;
+            tls_stream.write_all(req_head.as_bytes())?;
+            tls_stream.flush()?;
+            Box::new(tls_stream)
+        } else {
+            let mut tcp = stream;
+            tcp.write_all(req_head.as_bytes())?;
+            tcp.flush()?;
+            Box::new(tcp)
+        };
+
+        consume_sse_http_stream(&mut reader, raw_sock.as_ref(), running, wake)
+    }
+}
+
+fn consume_sse_http_stream<R: Read>(
+    reader: &mut R,
+    _sock: Option<&TcpStream>,
+    running: &AtomicBool,
+    wake: &AtomicBool,
+) -> anyhow::Result<u16> {
+    // 1. Read HTTP response headers up to 16 KiB.
+    let mut buf = Vec::with_capacity(2048);
+    let mut byte_buf = [0u8; 1024];
+    let (hdr_end, sep_len) = loop {
+        if !running.load(Ordering::Relaxed) {
+            return Ok(200);
+        }
+        match reader.read(&mut byte_buf) {
+            Ok(0) => anyhow::bail!("stream closed before HTTP headers"),
+            Ok(n) => {
+                if buf.len() + n > 16 * 1024 {
+                    anyhow::bail!("stream HTTP response headers exceeded 16 KiB");
+                }
+                buf.extend_from_slice(&byte_buf[..n]);
+                if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                    break (pos, 4usize);
+                }
+                if let Some(pos) = buf.windows(2).position(|w| w == b"\n\n") {
+                    break (pos, 2usize);
+                }
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e.into()),
+        }
+    };
+
+    let hdr_str = std::str::from_utf8(&buf[..hdr_end])?;
+    let mut lines = hdr_str.lines();
+    let status_line = lines
+        .next()
+        .ok_or_else(|| anyhow::anyhow!("missing stream HTTP status line"))?;
+    let status: u16 = status_line
+        .split_whitespace()
+        .nth(1)
+        .ok_or_else(|| anyhow::anyhow!("missing stream HTTP status code"))?
+        .parse()?;
+    let mut is_chunked = false;
+    for l in lines {
+        if let Some((k, v)) = l.split_once(':') {
+            if k.trim().eq_ignore_ascii_case("transfer-encoding")
+                && v.to_ascii_lowercase().contains("chunked")
+            {
+                is_chunked = true;
+            }
+        }
+    }
+    if status != 200 {
+        return Ok(status);
+    }
+
+    let mut raw_rem = buf[hdr_end + sep_len..].to_vec();
+    let mut sse_buf = Vec::with_capacity(2048);
+    let mut cur_event = String::new();
+    // RASA-008: Track only whether `data:` lines were seen for the current SSE
+    // frame instead of accumulating unbounded `cur_data` bytes in RAM.
+    let mut has_data = false;
+    let mut chunk_rem: usize = 0;
+    let mut need_chunk_eol = false;
+    let mut eof_chunk = false;
+
+    while running.load(Ordering::Relaxed) {
+        if is_chunked {
+            // Decode as much chunked payload from raw_rem into sse_buf as possible.
+            loop {
+                if need_chunk_eol {
+                    if raw_rem.starts_with(b"\r\n") {
+                        raw_rem.drain(..2);
+                        need_chunk_eol = false;
+                    } else if raw_rem.starts_with(b"\n") {
+                        raw_rem.drain(..1);
+                        need_chunk_eol = false;
+                    } else {
+                        break;
+                    }
+                }
+                if chunk_rem > 0 {
+                    let take = chunk_rem.min(raw_rem.len());
+                    if take == 0 {
+                        break;
+                    }
+                    sse_buf.extend_from_slice(&raw_rem[..take]);
+                    raw_rem.drain(..take);
+                    chunk_rem -= take;
+                    if chunk_rem == 0 {
+                        need_chunk_eol = true;
+                    }
+                    continue;
+                }
+                let eol = raw_rem
+                    .windows(2)
+                    .position(|w| w == b"\r\n")
+                    .map(|p| (p, 2usize))
+                    .or_else(|| {
+                        raw_rem
+                            .iter()
+                            .position(|&b| b == b'\n')
+                            .map(|p| (p, 1usize))
+                    });
+                let Some((line_end, elen)) = eol else {
+                    break;
+                };
+                let line_str = std::str::from_utf8(&raw_rem[..line_end])?;
+                let hex_part = line_str.split(';').next().unwrap_or("").trim();
+                let sz = usize::from_str_radix(hex_part, 16)
+                    .map_err(|_| anyhow::anyhow!("malformed chunk size {hex_part:?}"))?;
+                raw_rem.drain(..line_end + elen);
+                if sz == 0 {
+                    eof_chunk = true;
+                    break;
+                }
+                chunk_rem = sz;
+            }
+        } else if !raw_rem.is_empty() {
+            sse_buf.append(&mut raw_rem);
+        }
+
+        // Process complete lines in sse_buf.
+        while let Some(pos) = sse_buf.iter().position(|&b| b == b'\n') {
+            let mut line_bytes = sse_buf.drain(..=pos).collect::<Vec<u8>>();
+            while matches!(line_bytes.last(), Some(b'\n' | b'\r')) {
+                line_bytes.pop();
+            }
+            let line = String::from_utf8_lossy(&line_bytes);
+            if line.is_empty() {
+                if !cur_event.is_empty() || has_data {
+                    if cur_event == "sync_wake" || cur_event == "revoked" {
+                        wake.store(true, Ordering::Release);
+                        if cur_event == "revoked" {
+                            return Ok(200);
+                        }
+                    }
+                    cur_event.clear();
+                    has_data = false;
+                }
+            } else if let Some(ev) = line.strip_prefix("event:") {
+                if cur_event.len() <= 256 {
+                    cur_event = ev.trim().chars().take(128).collect();
+                }
+            } else if line.starts_with("data:") {
+                has_data = true;
+            }
+        }
+
+        if eof_chunk {
+            return Ok(200);
+        }
+
+        if sse_buf.len() > 256 * 1024 || raw_rem.len() > 256 * 1024 {
+            anyhow::bail!("SSE stream buffer exceeded 256 KiB line limit");
+        }
+
+        match reader.read(&mut byte_buf) {
+            Ok(0) => break,
+            Ok(n) => raw_rem.extend_from_slice(&byte_buf[..n]),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof && e.to_string() == "TLS closed" => {
+                break
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(200)
 }
 
 fn read_http_limited<R: Read>(
@@ -983,7 +1291,7 @@ pub fn spawn(cfg: &CloudControl, bridge: &Bridge) -> anyhow::Result<CloudControl
             .tls_key_file
             .as_deref()
             .unwrap_or_else(|| Path::new(""));
-        Some(TlsContext::new(ca, cert, key)?)
+        Some(Arc::new(TlsContext::new(ca, cert, key)?))
     } else {
         None
     };
@@ -1001,6 +1309,9 @@ pub fn spawn(cfg: &CloudControl, bridge: &Bridge) -> anyhow::Result<CloudControl
     let (ack_tx, ack_rx) = mpsc::channel::<CommandAck>();
     let (receipt_tx, receipt_rx) = mpsc::channel::<ApplyReceipt>();
     let (digest_tx, digest_rx) = mpsc::sync_channel::<crate::net_sketch::NetworkTelemetryDigest>(8);
+    let (posture_tx, posture_rx) = mpsc::sync_channel::<PostureUploadPayload>(4);
+    let posture_resync_requested = Arc::new(AtomicBool::new(false));
+    let posture_resync_c = Arc::clone(&posture_resync_requested);
     let cfg_clone = cfg.clone();
 
     let running = Arc::new(AtomicBool::new(true));
@@ -1009,7 +1320,15 @@ pub fn spawn(cfg: &CloudControl, bridge: &Bridge) -> anyhow::Result<CloudControl
         .name("warden-cloud".into())
         .spawn(move || {
             run_poller(
-                client, cfg_clone, updates_tx, ack_rx, receipt_rx, digest_rx, running_c,
+                client,
+                cfg_clone,
+                updates_tx,
+                ack_rx,
+                receipt_rx,
+                digest_rx,
+                posture_rx,
+                posture_resync_c,
+                running_c,
             );
         })?;
 
@@ -1018,6 +1337,8 @@ pub fn spawn(cfg: &CloudControl, bridge: &Bridge) -> anyhow::Result<CloudControl
         ack_tx,
         receipt_tx,
         digest_tx,
+        posture_tx,
+        posture_resync_requested,
         running,
         join: Some(join),
     })
@@ -1105,10 +1426,26 @@ impl AckJournal {
 
     fn commit_candidate(
         &mut self,
-        candidate: AckJournalDisk,
+        mut candidate: AckJournalDisk,
     ) -> Result<(), crate::blind_spots::SpoolError> {
-        let bytes = serde_json::to_vec(&candidate)
+        // RASA-092: Keep serialized journal strictly below DEFAULT_STATE_FILE_MAX_BYTES
+        // so restart recovery (`open_strict`) can never refuse our own committed file.
+        const ACK_JOURNAL_MAX_BYTES: usize =
+            crate::blind_spots::DEFAULT_STATE_FILE_MAX_BYTES - 64 * 1024;
+        let mut bytes = serde_json::to_vec(&candidate)
             .map_err(|e| crate::blind_spots::SpoolError::Serialization(e.to_string()))?;
+        while bytes.len() > ACK_JOURNAL_MAX_BYTES && !candidate.dead_letter.is_empty() {
+            let _ = candidate.dead_letter.pop_front();
+            bytes = serde_json::to_vec(&candidate)
+                .map_err(|e| crate::blind_spots::SpoolError::Serialization(e.to_string()))?;
+        }
+        if bytes.len() > ACK_JOURNAL_MAX_BYTES {
+            return Err(crate::blind_spots::SpoolError::Serialization(format!(
+                "ack journal size {} exceeds {} byte safety ceiling",
+                bytes.len(),
+                ACK_JOURNAL_MAX_BYTES
+            )));
+        }
         if self
             .path
             .parent()
@@ -2168,6 +2505,7 @@ pub fn is_state_degraded_locked(state_dir: &Path) -> bool {
     state_dir.join(STATE_DEGRADED_LOCK_FILE).exists()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_poller(
     client: ControlHttpClient,
     cfg: CloudControl,
@@ -2175,6 +2513,8 @@ fn run_poller(
     ack_rx: Receiver<CommandAck>,
     receipt_rx: Receiver<ApplyReceipt>,
     digest_rx: Receiver<crate::net_sketch::NetworkTelemetryDigest>,
+    posture_rx: Receiver<PostureUploadPayload>,
+    posture_resync_requested: Arc<AtomicBool>,
     running: Arc<AtomicBool>,
 ) {
     let poll_interval = Duration::from_secs(cfg.poll_interval_secs.max(5));
@@ -2361,6 +2701,9 @@ fn run_poller(
     let mut digest_backoff_ticks: u32 = 0;
     let mut digest_consecutive_failures: u32 = 0;
     let mut dropped_digests: u64 = 0;
+    let mut pending_posture: Option<PostureUploadPayload> = None;
+    let mut posture_backoff_ticks: u32 = 0;
+    let mut posture_failures: u32 = 0;
     let mut warned_http_key_refusal = false;
     if state_degraded && !is_state_degraded_locked(&state_dir) {
         if let Err(e) = write_state_degraded_lock(
@@ -2378,6 +2721,54 @@ fn run_poller(
     // re-hydrate them across daemon restarts and SIGHUP reloads.
     let mut pending_bundle_raw: Option<(i64, Vec<u8>)> = None;
     let mut pending_shun_raw: Option<(u64, Vec<u8>)> = None;
+    let stream_wake = Arc::new(AtomicBool::new(false));
+
+    if cfg.stream_enabled && !state_degraded {
+        let stream_client = client.clone();
+        let stream_running = Arc::clone(&running);
+        let stream_wake_c = Arc::clone(&stream_wake);
+        if let Err(e) = thread::Builder::new()
+            .name("warden-cloud-stream".into())
+            .spawn(move || {
+                let mut backoff = Duration::from_secs(1);
+                while stream_running.load(Ordering::Relaxed) {
+                    match stream_client.stream_sse_until_closed(
+                        "/api/v1/agent/stream",
+                        &stream_running,
+                        &stream_wake_c,
+                    ) {
+                        Ok(200) => {
+                            backoff = Duration::from_secs(1);
+                        }
+                        Ok(404 | 405 | 501) => {
+                            log::info!(
+                                "cloud_stream: server does not expose /api/v1/agent/stream; polling fallback active"
+                            );
+                            backoff = Duration::from_secs(60);
+                        }
+                        Ok(code @ (401 | 403)) => {
+                            log::warn!("cloud_stream: HTTP {code} from /api/v1/agent/stream");
+                            backoff = Duration::from_secs(30);
+                        }
+                        Ok(code) => {
+                            log::debug!("cloud_stream: HTTP {code}; retrying in {}s", backoff.as_secs());
+                        }
+                        Err(e) => {
+                            log::debug!("cloud_stream: disconnected ({e}); retrying in {}s", backoff.as_secs());
+                        }
+                    }
+                    let mut slept = Duration::ZERO;
+                    while slept < backoff && stream_running.load(Ordering::Relaxed) {
+                        thread::sleep(Duration::from_millis(250));
+                        slept += Duration::from_millis(250);
+                    }
+                    backoff = (backoff * 2).min(Duration::from_secs(30));
+                }
+            })
+        {
+            log::warn!("cloud_control: failed to spawn stream listener thread: {e}");
+        }
+    }
 
     while running.load(Ordering::Relaxed) {
         // W8-M30 / W8-M31: Retry any deferred durable commits before polling or crash-recovery dispatch.
@@ -2920,6 +3311,16 @@ fn run_poller(
             }
         }
 
+        // 5b. Upload latest Phase 2 OS/Delta Inventory + CIS Posture report.
+        flush_posture_queue(
+            &client,
+            &posture_rx,
+            &mut pending_posture,
+            &mut posture_backoff_ticks,
+            &mut posture_failures,
+            &posture_resync_requested,
+        );
+
         // 6. Poll Ed25519-verified Ephemeral Shun Deltas (P0 #2: PENDING until Applied receipt!).
         // W8-M33: Gate ShunDelta ingestion on explicit bundle/shun opt-in.
         let node_revoked_for_shun = fleet_identity.as_ref().is_some_and(|fi| fi.node_revoked);
@@ -2990,7 +3391,8 @@ fn run_poller(
             }
         }
 
-        // Sleep in small slices so ACKs, apply receipts, and shutdown are processed immediately.
+        // Sleep in small slices so ACKs, apply receipts, real-time stream wakeups,
+        // and shutdown are processed immediately.
         let mut waited = Duration::ZERO;
         while waited < poll_interval && running.load(Ordering::Relaxed) {
             while let Ok(rcpt) = receipt_rx.try_recv() {
@@ -3010,7 +3412,22 @@ fn run_poller(
                     &mut deferred_ar_commits,
                 );
             }
-            match ack_rx.recv_timeout(Duration::from_millis(250)) {
+            if stream_wake.swap(false, Ordering::AcqRel) {
+                break;
+            }
+            if let Ok(p) = posture_rx.try_recv() {
+                pending_posture = Some(p);
+                posture_backoff_ticks = 0;
+                flush_posture_queue(
+                    &client,
+                    &posture_rx,
+                    &mut pending_posture,
+                    &mut posture_backoff_ticks,
+                    &mut posture_failures,
+                    &posture_resync_requested,
+                );
+            }
+            match ack_rx.recv_timeout(Duration::from_millis(50)) {
                 Ok(ack) => {
                     if ack
                         .command_id
@@ -3048,7 +3465,22 @@ fn run_poller(
                     break;
                 }
             }
-            waited += Duration::from_millis(250);
+            if stream_wake.swap(false, Ordering::AcqRel) {
+                break;
+            }
+            if let Ok(p) = posture_rx.try_recv() {
+                pending_posture = Some(p);
+                posture_backoff_ticks = 0;
+                flush_posture_queue(
+                    &client,
+                    &posture_rx,
+                    &mut pending_posture,
+                    &mut posture_backoff_ticks,
+                    &mut posture_failures,
+                    &posture_resync_requested,
+                );
+            }
+            waited += Duration::from_millis(50);
         }
     }
 
@@ -3203,6 +3635,69 @@ fn compute_backoff_ticks(consecutive_failures: u32, jitter_seed: u64) -> u32 {
     let exp = 1u32 << consecutive_failures.saturating_sub(1).min(3); // 1, 2, 4, 8
     let jitter = (jitter_seed % 3) as u32;
     (exp + jitter).min(16)
+}
+
+fn flush_posture_queue(
+    client: &ControlHttpClient,
+    posture_rx: &Receiver<PostureUploadPayload>,
+    pending_posture: &mut Option<PostureUploadPayload>,
+    backoff_ticks: &mut u32,
+    failures: &mut u32,
+    resync_requested: &Arc<AtomicBool>,
+) {
+    while let Ok(p) = posture_rx.try_recv() {
+        *pending_posture = Some(p);
+        *backoff_ticks = 0;
+    }
+    if *backoff_ticks > 0 {
+        *backoff_ticks -= 1;
+        return;
+    }
+    let Some(ref p) = pending_posture else {
+        return;
+    };
+    let Ok(json_bytes) = serde_json::to_vec(p) else {
+        *pending_posture = None;
+        return;
+    };
+    let idem = crate::stage3_hardening::compute_idempotency_key("posture", &json_bytes);
+    let hdr = [("X-Idempotency-Key", idem.as_str())];
+    match client.request("POST", "/api/v1/agent/posture", &hdr, Some(&json_bytes)) {
+        Ok((code, resp_body)) if (200..300).contains(&code) => {
+            *failures = 0;
+            if serde_json::from_slice::<serde_json::Value>(&resp_body)
+                .ok()
+                .and_then(|v| v.get("resync_required").and_then(|b| b.as_bool()))
+                == Some(true)
+            {
+                resync_requested.store(true, Ordering::Release);
+            }
+            *pending_posture = None;
+        }
+        Ok((code, _)) if is_permanent_http_error(code) => {
+            log::warn!(
+                "cloud_control: posture report rejected with permanent HTTP {code}; dropping stale report"
+            );
+            *pending_posture = None;
+            *failures = 0;
+        }
+        Ok((code, _)) => {
+            *failures = failures.saturating_add(1);
+            *backoff_ticks = compute_backoff_ticks(*failures, json_bytes.len() as u64);
+            log::warn!(
+                "cloud_control: posture push HTTP {code}; backing off {} tick(s)",
+                *backoff_ticks
+            );
+        }
+        Err(e) => {
+            *failures = failures.saturating_add(1);
+            *backoff_ticks = compute_backoff_ticks(*failures, json_bytes.len() as u64);
+            log::warn!(
+                "cloud_control: posture push failed ({e}); backing off {} tick(s)",
+                *backoff_ticks
+            );
+        }
+    }
 }
 
 /// Transactional ACK delivery loop operating on the single-file [`AckJournal`] (P0 #8).
@@ -3752,6 +4247,168 @@ fn verify_and_parse_commands_with_keys(
                 }
                 RemoteAction::UnquarantineIp { ip }
             }
+            "contain_host" => {
+                let reason = cmd
+                    .payload
+                    .get("reason")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                if reason.is_empty() || reason.len() > 256 || reason.as_bytes().contains(&0) {
+                    continue;
+                }
+                let kill_sessions = cmd
+                    .payload
+                    .get("kill_sessions")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let auto_lift_secs = cmd
+                    .payload
+                    .get("auto_lift_secs")
+                    .and_then(|v| v.as_u64())
+                    .map(|n| if n == 0 { 0 } else { n.clamp(60, 86_400) })
+                    .unwrap_or(0);
+                let lifeline_cidrs = cmd
+                    .payload
+                    .get("lifeline_cidrs")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|x| x.as_str().map(|s| s.trim().to_string()))
+                            .filter(|s| !s.is_empty())
+                            .take(16)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                RemoteAction::ContainHost {
+                    reason,
+                    kill_sessions,
+                    auto_lift_secs,
+                    lifeline_cidrs,
+                }
+            }
+            "lift_containment" => {
+                let reason = cmd
+                    .payload
+                    .get("reason")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("operator_lifted")
+                    .trim()
+                    .to_string();
+                RemoteAction::LiftContainment { reason }
+            }
+            "kill_process" => {
+                let Some(pid_u64) = cmd.payload.get("pid").and_then(|v| v.as_u64()) else {
+                    continue;
+                };
+                let Ok(pid) = u32::try_from(pid_u64) else {
+                    continue;
+                };
+                if pid <= 1 {
+                    continue;
+                }
+                let start_time = cmd.payload.get("start_time").and_then(|v| v.as_u64());
+                let signal = cmd
+                    .payload
+                    .get("signal")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("kill")
+                    .trim()
+                    .to_ascii_lowercase();
+                if !matches!(
+                    signal.as_str(),
+                    "kill" | "sigkill" | "term" | "sigterm" | "stop" | "sigstop"
+                ) {
+                    continue;
+                }
+                RemoteAction::KillProcess {
+                    pid,
+                    start_time,
+                    signal,
+                }
+            }
+            "freeze_cgroup" => {
+                let cgroup = cmd
+                    .payload
+                    .get("cgroup")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                if cgroup.is_empty() || cgroup.as_bytes().contains(&0) {
+                    continue;
+                }
+                RemoteAction::FreezeCgroup { cgroup }
+            }
+            "thaw_cgroup" => {
+                let cgroup = cmd
+                    .payload
+                    .get("cgroup")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                if cgroup.is_empty() || cgroup.as_bytes().contains(&0) {
+                    continue;
+                }
+                RemoteAction::ThawCgroup { cgroup }
+            }
+            "quarantine_file" => {
+                let path = cmd
+                    .payload
+                    .get("path")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                if path.is_empty()
+                    || !path.starts_with('/')
+                    || path.as_bytes().contains(&0)
+                    || path.len() > 4096
+                {
+                    continue;
+                }
+                RemoteAction::QuarantineFile { path }
+            }
+            "fetch_forensics" => {
+                let pid = cmd
+                    .payload
+                    .get("pid")
+                    .and_then(|v| v.as_u64())
+                    .and_then(|p| u32::try_from(p).ok())
+                    .filter(|&p| p > 0);
+                let include_sockets = cmd
+                    .payload
+                    .get("include_sockets")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true);
+                RemoteAction::FetchForensics {
+                    pid,
+                    include_sockets,
+                }
+            }
+            "set_posture" => {
+                let profile = cmd
+                    .payload
+                    .get("profile")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_ascii_lowercase();
+                if !matches!(profile.as_str(), "observe" | "balanced" | "lockdown") {
+                    continue;
+                }
+                RemoteAction::SetPosture { profile }
+            }
+            "scan_posture" => {
+                let full_inventory = cmd
+                    .payload
+                    .get("full_inventory")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true);
+                RemoteAction::ScanPosture { full_inventory }
+            }
             other => {
                 log::warn!("cloud_control: rejected non-allowlisted action {other:?}");
                 continue;
@@ -3902,8 +4559,17 @@ fn verify_and_parse_shun_delta_scoped_with_keys_inner(
     {
         anyhow::bail!("shun-delta Ed25519 signature verification failed");
     }
+    // RASA-057: Reject oversized shun deltas instead of silently truncating
+    // entries past 256 while advancing anti-rollback version/etag state.
+    if wire.entries.len() > 256 {
+        anyhow::bail!(
+            "shun-delta {} has {} entries (max 256 supported); refusing partial apply",
+            wire.id,
+            wire.entries.len()
+        );
+    }
     let mut out = Vec::with_capacity(wire.entries.len());
-    for e in wire.entries.into_iter().take(256) {
+    for e in wire.entries {
         let parsed = crate::xdp::parse_cidr(&e.cidr)?;
         let ttl = e.ttl_secs.clamp(60, 3600);
         out.push((parsed, ttl, e.reason));
@@ -3950,10 +4616,13 @@ pub fn hydrate_cached_bundle(
     anti_rollback_version: Option<i64>,
 ) -> anyhow::Result<Option<VerifiedBundle>> {
     let path = state_dir.join(CLOUD_ACTIVE_BUNDLE_FILE);
-    let raw = match std::fs::read(&path) {
+    let raw = match crate::blind_spots::read_state_file_strict(
+        &path,
+        crate::blind_spots::DEFAULT_STATE_FILE_MAX_BYTES,
+    ) {
         Ok(b) => b,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e.into()),
+        Err(crate::blind_spots::StateLoadError::NotFoundFirstRun) => return Ok(None),
+        Err(e) => return Err(anyhow::anyhow!("reading {}: {e}", path.display())),
     };
     let vb = verify_and_parse_bundle_scoped_with_keys_inner(
         trusted_keys,
@@ -3994,10 +4663,13 @@ pub fn hydrate_cached_shun_delta(
     now_unix: i64,
 ) -> anyhow::Result<Option<VerifiedShunDelta>> {
     let path = state_dir.join(CLOUD_ACTIVE_SHUN_FILE);
-    let raw = match std::fs::read(&path) {
+    let raw = match crate::blind_spots::read_state_file_strict(
+        &path,
+        crate::blind_spots::DEFAULT_STATE_FILE_MAX_BYTES,
+    ) {
         Ok(b) => b,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e.into()),
+        Err(crate::blind_spots::StateLoadError::NotFoundFirstRun) => return Ok(None),
+        Err(e) => return Err(anyhow::anyhow!("reading {}: {e}", path.display())),
     };
     let cache: PersistedShunCache = serde_json::from_slice(&raw)?;
     let mut delta = verify_and_parse_shun_delta_scoped_with_keys_inner(
@@ -4061,7 +4733,18 @@ pub fn hydrate_active_cloud_state_from_disk(
     let fleet_id_path =
         crate::stage3_hardening::FleetIdentityState::derive_path(Some(&effective_replay_path))
             .unwrap_or_else(|| state_dir.join("cloud_fleet_identity.json"));
-    let fleet_identity = crate::stage3_hardening::FleetIdentityState::load(&fleet_id_path);
+    let fleet_identity = match crate::stage3_hardening::FleetIdentityState::load_strict(
+        &fleet_id_path,
+    ) {
+        Ok(fi) => Some(fi),
+        Err(crate::blind_spots::StateLoadError::NotFoundFirstRun) => None,
+        Err(e) => {
+            log::error!(
+                "cloud_control: refusing cached cloud-state hydration because fleet identity state is corrupted/unreadable ({e})"
+            );
+            return (None, None);
+        }
+    };
     if fleet_identity.as_ref().is_some_and(|fi| fi.node_revoked) {
         log::warn!("cloud_control: node is revoked; skipping cached cloud-state hydration");
         return (None, None);
@@ -4093,8 +4776,10 @@ pub fn hydrate_active_cloud_state_from_disk(
         None
     };
 
-    // V9-M02: Gate cached shun-delta hydration on explicit policy opt-in (`apply_signed_shuns`).
-    let shun = if cfg.apply_signed_shuns {
+    // Keep cached ShunDelta hydration aligned with live Step 6 polling gate
+    // (`apply_signed_bundles || apply_signed_shuns`) so committed versions never
+    // strand active fleet XDP shuns across restarts or SIGHUP reloads.
+    let shun = if cfg.apply_signed_bundles || cfg.apply_signed_shuns {
         match hydrate_cached_shun_delta(
             &state_dir,
             &verify_keys,
@@ -5435,5 +6120,353 @@ mod tests {
         assert_eq!(trusted_b.as_deref(), Some(pub2.as_str()));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn origin_target_preserves_proxy_prefix_and_ipv6_default_ports() {
+        let mk_bridge = |url: &str| -> Bridge {
+            toml::from_str(&format!("url = \"{url}\"\napi_key = \"test\"\n")).expect("parse bridge")
+        };
+
+        let prefixed = OriginTarget::from_bridge(&mk_bridge(
+            "https://proxy.example.com:8443/warden/api/v1/ingest/findings",
+        ))
+        .expect("prefixed findings url");
+        assert_eq!(prefixed.host, "proxy.example.com");
+        assert_eq!(prefixed.port, 8443);
+        assert!(prefixed.use_tls);
+        assert_eq!(prefixed.base_path, "/warden");
+        assert_eq!(prefixed.host_header, "proxy.example.com:8443");
+
+        let bare_ingest = OriginTarget::from_bridge(&mk_bridge(
+            "https://proxy.example.com/custom-prefix/api/v1/ingest",
+        ))
+        .expect("bare ingest url");
+        assert_eq!(bare_ingest.base_path, "/custom-prefix");
+        assert_eq!(bare_ingest.port, 443);
+        assert_eq!(bare_ingest.host_header, "proxy.example.com");
+
+        let ipv6_default =
+            OriginTarget::from_bridge(&mk_bridge("https://[::1]:443/api/v1/ingest/findings"))
+                .expect("ipv6 443 url");
+        assert_eq!(ipv6_default.host, "::1");
+        assert_eq!(ipv6_default.port, 443);
+        assert_eq!(ipv6_default.base_path, "");
+        assert_eq!(ipv6_default.host_header, "[::1]");
+
+        let ipv6_custom =
+            OriginTarget::from_bridge(&mk_bridge("https://[::1]:8443/edge/api/v1/ingest/findings"))
+                .expect("ipv6 8443 url");
+        assert_eq!(ipv6_custom.host, "::1");
+        assert_eq!(ipv6_custom.port, 8443);
+        assert_eq!(ipv6_custom.base_path, "/edge");
+        assert_eq!(ipv6_custom.host_header, "[::1]:8443");
+    }
+
+    #[test]
+    fn hydrate_active_cloud_state_hydrates_shuns_with_bundles_and_fails_closed_on_corrupt_identity()
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        use std::process::Command;
+
+        let dir = std::env::temp_dir().join(format!(
+            "warden_hydrate_shun_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let state_dir = dir.join("state");
+        std::fs::create_dir_all(&state_dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::set_permissions(&state_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        let key_pem = dir.join("k.pem");
+        let pub_der = dir.join("k.der");
+        assert!(Command::new("openssl")
+            .args(["genpkey", "-algorithm", "ED25519", "-out"])
+            .arg(&key_pem)
+            .status()
+            .unwrap()
+            .success());
+        assert!(Command::new("openssl")
+            .args(["pkey", "-in"])
+            .arg(&key_pem)
+            .args(["-pubout", "-outform", "DER", "-out"])
+            .arg(&pub_der)
+            .status()
+            .unwrap()
+            .success());
+        let der = std::fs::read(&pub_der).unwrap();
+        let pub_hex = hex(&der[der.len() - 32..]);
+
+        let entries = vec![WireShunEntry {
+            cidr: "203.0.113.55/32".into(),
+            ttl_secs: 600,
+            reason: "cached_shun_test".into(),
+        }];
+        let digest = compute_shun_delta_digest("tenant-a", 4, &entries);
+        let msg_path = dir.join("msg.bin");
+        let sig_path = dir.join("sig.bin");
+        std::fs::write(&msg_path, digest.as_bytes()).unwrap();
+        assert!(Command::new("openssl")
+            .args(["pkeyutl", "-sign", "-inkey"])
+            .arg(&key_pem)
+            .args(["-rawin", "-in"])
+            .arg(&msg_path)
+            .args(["-out"])
+            .arg(&sig_path)
+            .status()
+            .unwrap()
+            .success());
+        let sig_hex = hex(&std::fs::read(&sig_path).unwrap());
+
+        let raw_shun = serde_json::json!({
+            "id": "shun-4",
+            "tenant_id": "tenant-a",
+            "version": 4,
+            "entries": [{"cidr": "203.0.113.55/32", "ttl_secs": 600, "reason": "cached_shun_test"}],
+            "sha256_hex": digest,
+            "signature_ed25519": sig_hex,
+            "public_key_ed25519": pub_hex,
+        })
+        .to_string();
+        persist_verified_shun_cache(&state_dir, raw_shun.as_bytes(), 1_700_000_000)
+            .expect("persist verified shun cache");
+
+        let cfg = CloudControl {
+            enabled: true,
+            node_id: Some("node-a".into()),
+            tenant_id: Some("tenant-a".into()),
+            replay_state_path: Some(state_dir.join("cloud_replay.log")),
+            apply_signed_bundles: true,
+            apply_signed_shuns: false,
+            pinned_public_key_hex: Some(pub_hex.clone()),
+            ..Default::default()
+        };
+
+        // 1. Even with apply_signed_shuns=false, apply_signed_bundles=true pulls & caches shuns so startup hydration must restore them.
+        let (bundle, shun) = hydrate_active_cloud_state_from_disk(&cfg, 1_700_000_010);
+        assert!(bundle.is_none());
+        let hydrated_shun = shun.expect("shun cache hydrated when apply_signed_bundles=true");
+        assert_eq!(hydrated_shun.version, 4);
+        assert_eq!(hydrated_shun.entries.len(), 1);
+
+        // 2. Corrupted cloud_fleet_identity.json must fail closed (never overwrite trust or hydrate stale data).
+        let fleet_id_path = state_dir.join("cloud_fleet_identity.json");
+        std::fs::write(&fleet_id_path, b"{corrupt_json").unwrap();
+        std::fs::set_permissions(&fleet_id_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let (bundle_bad, shun_bad) = hydrate_active_cloud_state_from_disk(&cfg, 1_700_000_020);
+        assert!(bundle_bad.is_none());
+        assert!(
+            shun_bad.is_none(),
+            "corrupted cloud_fleet_identity.json must fail closed during hydration"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn phase1_verify_all_eight_remote_actions_and_reject_invalid_payloads() {
+        let dir = std::env::temp_dir().join(format!(
+            "warden_p1_cmds_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (key_pem, pub_hex) = gen_ed25519_keypair(&dir, "cmd");
+        let now_unix = 1_700_000_000i64;
+        let exp_rfc = "2023-11-14T23:00:00Z";
+        let exp_unix = parse_rfc3339_unix(exp_rfc).unwrap();
+        assert!(exp_unix > now_unix && exp_unix <= now_unix + MAX_COMMAND_TTL_SECS);
+
+        let sign_cmd = |id: &str, action: &str, payload: serde_json::Value| -> serde_json::Value {
+            let payload_sha = canonical_payload_sha256(&payload).unwrap();
+            let sign_msg = format!("{id}|node-p1|{action}|{payload_sha}|{exp_unix}");
+            let msg_path = dir.join(format!("{id}.msg"));
+            let sig_path = dir.join(format!("{id}.sig"));
+            std::fs::write(&msg_path, sign_msg.as_bytes()).unwrap();
+            assert!(std::process::Command::new("openssl")
+                .args(["pkeyutl", "-sign", "-inkey"])
+                .arg(&key_pem)
+                .args(["-rawin", "-in"])
+                .arg(&msg_path)
+                .args(["-out"])
+                .arg(&sig_path)
+                .status()
+                .unwrap()
+                .success());
+            let sig_hex = hex(&std::fs::read(&sig_path).unwrap());
+            serde_json::json!({
+                "id": id,
+                "node_id": "node-p1",
+                "action": action,
+                "payload": payload,
+                "payload_sha256": payload_sha,
+                "expires_at": exp_rfc,
+                "signature_ed25519": sig_hex,
+            })
+        };
+
+        let body = serde_json::json!({
+            "commands": [
+                sign_cmd("cmd-contain", "contain_host", serde_json::json!({
+                    "reason": "lateral_movement",
+                    "kill_sessions": true,
+                    "auto_lift_secs": 900,
+                    "lifeline_cidrs": ["10.20.0.0/24"],
+                })),
+                sign_cmd("cmd-lift", "lift_containment", serde_json::json!({
+                    "reason": "operator_cleared",
+                })),
+                sign_cmd("cmd-kill", "kill_process", serde_json::json!({
+                    "pid": 4242,
+                    "start_time": 123456,
+                    "signal": "SIGKILL",
+                })),
+                sign_cmd("cmd-freeze", "freeze_cgroup", serde_json::json!({
+                    "cgroup": "warden-test.slice",
+                })),
+                sign_cmd("cmd-thaw", "thaw_cgroup", serde_json::json!({
+                    "cgroup": "/warden-test.slice",
+                })),
+                sign_cmd("cmd-quar", "quarantine_file", serde_json::json!({
+                    "path": "/tmp/evil.bin",
+                })),
+                sign_cmd("cmd-for", "fetch_forensics", serde_json::json!({
+                    "pid": 4242,
+                    "include_sockets": false,
+                })),
+                sign_cmd("cmd-posture", "set_posture", serde_json::json!({
+                    "profile": "lockdown",
+                })),
+                // Invalid cases (signed cleanly, must be rejected by field validation):
+                sign_cmd("bad-kill-pid0", "kill_process", serde_json::json!({
+                    "pid": 0,
+                })),
+                sign_cmd("bad-kill-sig", "kill_process", serde_json::json!({
+                    "pid": 4242,
+                    "signal": "SIGUSR1",
+                })),
+                sign_cmd("bad-quar-rel", "quarantine_file", serde_json::json!({
+                    "path": "relative/evil.bin",
+                })),
+                sign_cmd("bad-posture", "set_posture", serde_json::json!({
+                    "profile": "nuclear",
+                })),
+            ]
+        })
+        .to_string();
+
+        let cmds = verify_and_parse_commands_with_keys(
+            &[pub_hex],
+            Some("node-p1"),
+            now_unix,
+            body.as_bytes(),
+        )
+        .expect("parse signed command list");
+
+        assert_eq!(
+            cmds.len(),
+            8,
+            "all 8 valid commands accepted, 4 invalid rejected"
+        );
+        assert_eq!(
+            cmds[0].action,
+            RemoteAction::ContainHost {
+                reason: "lateral_movement".into(),
+                kill_sessions: true,
+                auto_lift_secs: 900,
+                lifeline_cidrs: vec!["10.20.0.0/24".into()],
+            }
+        );
+        assert_eq!(
+            cmds[1].action,
+            RemoteAction::LiftContainment {
+                reason: "operator_cleared".into(),
+            }
+        );
+        assert_eq!(
+            cmds[2].action,
+            RemoteAction::KillProcess {
+                pid: 4242,
+                start_time: Some(123456),
+                signal: "sigkill".into(),
+            }
+        );
+        assert_eq!(
+            cmds[3].action,
+            RemoteAction::FreezeCgroup {
+                cgroup: "warden-test.slice".into(),
+            }
+        );
+        assert_eq!(
+            cmds[4].action,
+            RemoteAction::ThawCgroup {
+                cgroup: "/warden-test.slice".into(),
+            }
+        );
+        assert_eq!(
+            cmds[5].action,
+            RemoteAction::QuarantineFile {
+                path: "/tmp/evil.bin".into(),
+            }
+        );
+        assert_eq!(
+            cmds[6].action,
+            RemoteAction::FetchForensics {
+                pid: Some(4242),
+                include_sockets: false,
+            }
+        );
+        assert_eq!(
+            cmds[7].action,
+            RemoteAction::SetPosture {
+                profile: "lockdown".into(),
+            }
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn phase1_consume_sse_http_stream_handles_chunked_and_unchunked_events() {
+        let chunk_payload = "event: sync_wake\ndata: {\"reason\":\"cmd\"}\n\n";
+        let chunked = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n{}\r\n0\r\n\r\n",
+            chunk_payload.len(),
+            chunk_payload
+        );
+        let running = AtomicBool::new(true);
+        let wake = AtomicBool::new(false);
+        let mut cursor = std::io::Cursor::new(chunked.into_bytes());
+        let status = consume_sse_http_stream(&mut cursor, None, &running, &wake).unwrap();
+        assert_eq!(status, 200);
+        assert!(
+            wake.load(Ordering::Acquire),
+            "chunked sync_wake + immediate 0-chunk must set wake"
+        );
+
+        let unchunked = b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\nevent: ready\ndata: {}\n\n: ping\n\nevent: sync_wake\ndata: {}\n\n";
+        let wake2 = AtomicBool::new(false);
+        let mut cursor2 = std::io::Cursor::new(unchunked.as_slice());
+        let status2 = consume_sse_http_stream(&mut cursor2, None, &running, &wake2).unwrap();
+        assert_eq!(status2, 200);
+        assert!(
+            wake2.load(Ordering::Acquire),
+            "unchunked sync_wake must set wake"
+        );
+
+        let non_200 = b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n";
+        let wake3 = AtomicBool::new(false);
+        let mut cursor3 = std::io::Cursor::new(non_200.as_slice());
+        let status3 = consume_sse_http_stream(&mut cursor3, None, &running, &wake3).unwrap();
+        assert_eq!(status3, 401);
+        assert!(!wake3.load(Ordering::Acquire));
     }
 }

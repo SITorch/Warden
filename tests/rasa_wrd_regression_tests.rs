@@ -339,6 +339,7 @@ fn wrd_28_lineage_detects_pr_set_name_via_exe_basename() {
         pid: 100,
         comm: "renamed_srv".to_string(),
         exe: Some("/usr/sbin/nginx".to_string()),
+        synthetic: false,
     }];
     let child = ProcessInfo {
         pid: 200,
@@ -511,6 +512,7 @@ fn mk_file_event(
         access: None,
         signal_from_parent: false,
         signal_delivery: None,
+        mount_info: None,
     }
 }
 
@@ -625,13 +627,19 @@ fn v6_defect_05_responder_live_protect_refuses_fresh_protected_pid() {
 
             let responder = Responder::new(Mode::Enforce, false);
             let empty_cache = Protected::default();
+            // The finding must describe the live process consistently: a
+            // fabricated event timestamp of 1 makes the responder's
+            // recycled-pid check fire (the process started after the event)
+            // before the live protect check this test exercises, on hosts
+            // whose cgroup path enters this branch.
+            let live_start = warden::events::starttime_of(pid);
             let finding = Finding {
-                source_ts_ns: 1,
+                source_ts_ns: 0,
                 event_type: FindingType::FileTamper,
                 severity: Severity::Critical,
                 summary: "test".to_string(),
                 detail: serde_json::json!({}),
-                process: mk_proc(pid, 1, "sleep", None),
+                process: mk_proc(pid, 1, "sleep", live_start),
                 target_pid: None,
                 wants_kill: true,
             };
@@ -1173,6 +1181,102 @@ fn warden_v6_23_systemd_unit_runs_unprivileged_without_dac_override() {
             .lines()
             .any(|l| !l.trim_start().starts_with('#') && l.contains("CAP_DAC_OVERRIDE")),
         "WARDEN-V6-23: systemd/warden.service must not grant CAP_DAC_OVERRIDE"
+    );
+}
+
+#[test]
+fn warden_v6_35_tracefs_read_is_a_scoped_group_grant_not_a_dac_capability() {
+    // The tracefs read that aya needs before it can attach the first sensor is
+    // supplied by warden-tracefs.service as a group grant on one kernel
+    // filesystem. It must never be replaced by CAP_DAC_READ_SEARCH, which would
+    // bypass DAC on every path on the host for the process lifetime.
+    for unit in ["systemd/warden.service", "systemd/warden-tracefs.service"] {
+        let text = std::fs::read_to_string(unit).unwrap_or_else(|e| panic!("{unit}: {e}"));
+        assert!(
+            !text
+                .lines()
+                .any(|l| { !l.trim_start().starts_with('#') && l.contains("CAP_DAC_READ_SEARCH") }),
+            "WARDEN-V6-35: {unit} must not grant CAP_DAC_READ_SEARCH"
+        );
+    }
+
+    let svc = std::fs::read_to_string("systemd/warden.service").expect("systemd/warden.service");
+    let mut lines = svc.lines().map(str::trim);
+    assert!(
+        lines.clone().any(|l| l == "Wants=warden-tracefs.service"),
+        "WARDEN-V6-35: the guardian must pull the tracefs grant in"
+    );
+    assert!(
+        lines.clone().any(|l| l == "After=warden-tracefs.service"),
+        "WARDEN-V6-35: the tracefs grant must be ordered before the daemon starts"
+    );
+    assert!(
+        !lines.any(|l| l == "Requires=warden-tracefs.service"),
+        "WARDEN-V6-35: a failed grant must not silently suppress the guardian unit; \
+         Warden has to start and fail loudly so OnFailure reaches an operator"
+    );
+    let svc_text = std::fs::read_to_string("systemd/warden.service").expect("warden.service");
+    let check = svc_text
+        .lines()
+        .position(|l| {
+            l.trim() == "ExecStartPre=/usr/local/libexec/warden/warden-tracefs-grant check"
+        })
+        .expect("WARDEN-V6-35: warden.service must verify the grant before starting");
+    let config_check = svc_text
+        .lines()
+        .position(|l| {
+            l.trim()
+                == "ExecStartPre=/usr/local/sbin/warden --check --config /etc/warden/warden.toml"
+        })
+        .expect("WARDEN-V6-35: warden.service must keep its config pre-check");
+    assert!(
+        check < config_check,
+        "WARDEN-V6-35: the tracefs grant check must run before the binary pre-check"
+    );
+
+    let grant =
+        std::fs::read_to_string("systemd/warden-tracefs.service").expect("warden-tracefs.service");
+    for needle in [
+        "Type=oneshot",
+        "RemainAfterExit=yes",
+        "ConditionPathIsDirectory=/sys/kernel/tracing",
+        "After=sys-kernel-tracing.mount",
+        "Before=warden.service",
+        "PartOf=sys-kernel-tracing.mount",
+        "PartOf=warden.service",
+        "ExecStart=/usr/local/libexec/warden/warden-tracefs-grant apply",
+        "ExecStop=/usr/local/libexec/warden/warden-tracefs-grant restore",
+    ] {
+        assert!(
+            grant.contains(needle),
+            "WARDEN-V6-35: warden-tracefs.service must contain {needle}"
+        );
+    }
+
+    // The grant must be reversible and idempotent, not a one-way remount that
+    // leaves `gid=warden` behind after the service or the account is removed.
+    let helper = std::fs::read_to_string("scripts/warden-tracefs-grant.sh")
+        .expect("scripts/warden-tracefs-grant.sh");
+    for needle in [
+        "apply_grant()",
+        "check_grant()",
+        "restore_grant()",
+        "recorded pre-grant tracefs root owner",
+        "remount,uid=$uid,gid=$gid,mode=$mode",
+        "A remount may have reset it",
+    ] {
+        assert!(
+            helper.contains(needle),
+            "WARDEN-V6-35: the tracefs helper must contain {needle}"
+        );
+    }
+    let mode = std::fs::metadata("scripts/warden-tracefs-grant.sh")
+        .expect("tracefs helper metadata")
+        .permissions();
+    use std::os::unix::fs::PermissionsExt;
+    assert!(
+        mode.mode() & 0o111 != 0,
+        "WARDEN-V6-35: the tracefs helper must be executable"
     );
 }
 
@@ -2222,6 +2326,7 @@ fn mk_test_event(
         access: None,
         signal_from_parent: false,
         signal_delivery: None,
+        mount_info: None,
     }
 }
 
@@ -2790,6 +2895,7 @@ fn mk_p3_event(
         access: None,
         signal_from_parent: false,
         signal_delivery: None,
+        mount_info: None,
     }
 }
 
@@ -4456,16 +4562,19 @@ fn w8_l12_recon_burst_tracker_anchors_on_immediate_parent_not_pid1() {
             pid: 1,
             comm: "systemd".into(),
             exe: Some("/sbin/init".into()),
+            synthetic: false,
         },
         warden::lineage::AncestorHop {
             pid: 500,
             comm: "sshd".into(),
             exe: Some("/usr/sbin/sshd".into()),
+            synthetic: false,
         },
         warden::lineage::AncestorHop {
             pid: 7000,
             comm: "bash".into(),
             exe: Some("/bin/bash".into()),
+            synthetic: false,
         },
     ];
     let mk = |ppid: u32, comm: &str, cmd: &str| warden::detect::ProcessInfo {

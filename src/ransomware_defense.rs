@@ -192,6 +192,19 @@ impl RansomwareGuard {
         Self::default()
     }
 
+    /// Reclaim per-PID file-activity state on process exit.
+    pub fn on_exit(&mut self, pid: u32, starttime: Option<u64>) {
+        match starttime {
+            Some(st) => {
+                self.actors.remove(&(pid, Some(st)));
+                self.actors.remove(&(pid, None));
+            }
+            None => {
+                self.actors.retain(|(p, _), _| *p != pid);
+            }
+        }
+    }
+
     /// Register an optional decoy/canary file by filesystem path.
     /// Uses `std::fs::symlink_metadata` ONLY to capture `(dev, ino)` — never
     /// opens or reads file contents.

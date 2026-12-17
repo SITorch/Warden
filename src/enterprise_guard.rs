@@ -21,6 +21,8 @@ const BUDGET_WINDOW_NS: u64 = 60_000_000_000;
 const DEFAULT_PER_KEY_PER_MIN: usize = 30;
 /// Default global findings ceiling per 60s before storm throttling activates.
 const DEFAULT_GLOBAL_PER_MIN: usize = 300;
+/// Maximum distinct `(uid, event_type)` High-priority partitions tracked in memory.
+const MAX_HIGH_PARTITIONS: usize = 512;
 
 /// Decision returned by [`AlertBudgetController::admit`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,8 +55,11 @@ pub struct AlertBudgetController {
     /// Priority-isolated 60s window for Low/Medium findings so noisy alerts
     /// can never starve High/Critical security findings.
     low_med_global_ts: VecDeque<u64>,
-    /// Priority-isolated 60s window for High/Critical findings.
+    /// Priority-isolated 60s aggregate ceiling for High findings.
     high_crit_global_ts: VecDeque<u64>,
+    /// RASA-053: Per-`(uid, event_type)` partitioned 60s windows for unarmed
+    /// `Severity::High` findings so one noisy UID/detector cannot starve others.
+    high_partition_ts: HashMap<(u32, &'static str), VecDeque<u64>>,
     total_suppressed: u64,
 }
 
@@ -72,6 +77,7 @@ impl AlertBudgetController {
             keys: HashMap::new(),
             low_med_global_ts: VecDeque::new(),
             high_crit_global_ts: VecDeque::new(),
+            high_partition_ts: HashMap::new(),
             total_suppressed: 0,
         }
     }
@@ -115,6 +121,36 @@ impl AlertBudgetController {
                 break;
             }
         }
+        let part_key = (finding.process.uid, finding.event_type.as_str());
+        if finding.severity == Severity::High {
+            if !self.high_partition_ts.contains_key(&part_key)
+                && self.high_partition_ts.len() >= MAX_HIGH_PARTITIONS
+            {
+                self.high_partition_ts.retain(|_, q| {
+                    q.back()
+                        .is_some_and(|&ts| now_ns.saturating_sub(ts) <= BUDGET_WINDOW_NS)
+                });
+                if self.high_partition_ts.len() >= MAX_HIGH_PARTITIONS {
+                    if let Some(oldest) = self
+                        .high_partition_ts
+                        .iter()
+                        .min_by_key(|(_, q)| q.back().copied().unwrap_or(0))
+                        .map(|(k, _)| *k)
+                    {
+                        self.high_partition_ts.remove(&oldest);
+                    }
+                }
+            }
+            if let Some(pq) = self.high_partition_ts.get_mut(&part_key) {
+                while let Some(&front) = pq.front() {
+                    if now_ns.saturating_sub(front) > BUDGET_WINDOW_NS {
+                        pq.pop_front();
+                    } else {
+                        break;
+                    }
+                }
+            }
+        }
 
         let reason = finding
             .detail
@@ -150,12 +186,18 @@ impl AlertBudgetController {
         let is_first_critical = is_critical && kw.timestamps_ns.is_empty();
 
         let over_per_key = kw.timestamps_ns.len() >= self.per_key_limit;
-        // WRD-26: Never let a High flood starve Critical alerts via the shared
-        // 300/min global window (per-key dedup still bounds identical Critical spam).
+        // WRD-26 + RASA-053: Never let a High flood starve Critical alerts, and
+        // partition unarmed High global budgets by `(uid, event_type)` so one noisy
+        // tenant/detector cannot starve unrelated UIDs or detectors.
+        let part_count = self
+            .high_partition_ts
+            .get(&part_key)
+            .map_or(0, VecDeque::len);
         let over_global = if is_critical {
             false
-        } else if is_high_priority {
-            self.high_crit_global_ts.len() >= self.global_limit
+        } else if finding.severity == Severity::High {
+            part_count >= self.global_limit
+                || self.high_crit_global_ts.len() >= self.global_limit.saturating_mul(8)
         } else {
             self.low_med_global_ts.len() >= self.global_limit
         };
@@ -173,6 +215,10 @@ impl AlertBudgetController {
         // so a Critical burst cannot starve unrelated standalone `Severity::High` alerts.
         if finding.severity == Severity::High {
             self.high_crit_global_ts.push_back(now_ns);
+            self.high_partition_ts
+                .entry(part_key)
+                .or_default()
+                .push_back(now_ns);
         } else if !is_critical {
             self.low_med_global_ts.push_back(now_ns);
         }

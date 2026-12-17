@@ -864,16 +864,18 @@ impl NetworkIntelTracker {
 
     fn relay_detail(st: &ActorState, ip: &str, port: u16, now: u64) -> Option<serde_json::Value> {
         let cutoff = now.saturating_sub(CORRELATION_WINDOW_NS);
+        // RASA-082: Match both same-peer hairpin relays and cross-peer pivots (Peer A accept -> Peer B dial),
+        // and include long-lived open listeners beyond the 5-minute window.
         let accept = st
             .accepts
             .iter()
             .rev()
-            .find(|a| a.ts_ns >= cutoff && a.peer_ip == ip && a.local_port != port);
+            .find(|a| a.ts_ns >= cutoff && (a.peer_ip != ip || a.local_port != port));
         let listen = st
             .listens
             .iter()
             .rev()
-            .find(|l| l.ts_ns >= cutoff && l.scope != "loopback" && l.port != Some(port));
+            .find(|l| l.scope != "loopback" && l.port != Some(port));
         if accept.is_none() && listen.is_none() {
             return None;
         }
@@ -1030,7 +1032,7 @@ impl NetworkIntelTracker {
             .connects
             .iter()
             .rev()
-            .find(|c| c.ts_ns >= cutoff && c.ip == ip && c.port != Some(port))
+            .find(|c| c.ts_ns >= cutoff && (c.ip != ip || c.port != Some(port)))
         {
             queued.push((
                 event(

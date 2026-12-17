@@ -34,6 +34,7 @@ fn base_event(kind: Kind, pid: u32, uid: u32, comm: &str, ts_ns: u64) -> Event {
         access: None,
         signal_from_parent: false,
         signal_delivery: None,
+        mount_info: None,
     }
 }
 
@@ -198,6 +199,7 @@ fn main() {
             pid: 8000,
             comm: "mcp-server".into(),
             exe: Some("/usr/local/bin/mcp-server".into()),
+            synthetic: false,
         }];
         let mk = |c: &str, cmd: &str| ProcessInfo {
             pid: 8001,
@@ -239,7 +241,8 @@ fn main() {
         let anc = vec![AncestorHop {
             pid: 8000,
             comm: "mcp-server".into(),
-            exe: None,
+            exe: Some("/usr/local/bin/mcp-server".into()),
+            synthetic: false,
         }];
         let f_hit = analyze_cloud_ai_file_access("/home/app/.aws/credentials", &p, &anc);
         let v6_hit = analyze_cloud_imds_connect("[fd00:ec2::254]:80", &p, &anc);

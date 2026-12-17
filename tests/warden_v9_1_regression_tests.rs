@@ -73,6 +73,7 @@ fn blank_event(kind: Kind) -> Event {
         access: None,
         signal_from_parent: false,
         signal_delivery: None,
+        mount_info: None,
     }
 }
 

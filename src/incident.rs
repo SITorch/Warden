@@ -195,6 +195,7 @@ impl IncidentCorrelator {
         let finding_count = if let Some(inc) = self.incidents.get_mut(&inc_id) {
             inc.finding_count = inc.finding_count.saturating_add(1);
             inc.last_seen_ns = inc.last_seen_ns.max(ts_ns);
+            let promotes_severity = finding.severity >= inc.peak_severity;
             if finding.severity > inc.peak_severity {
                 inc.peak_severity = finding.severity;
             }
@@ -213,7 +214,9 @@ impl IncidentCorrelator {
                     reason,
                 });
             }
-            inc.recommended_playbook = playbook_steps(playbook_code);
+            if promotes_severity || inc.recommended_playbook.is_empty() {
+                inc.recommended_playbook = playbook_steps(playbook_code);
+            }
             inc.finding_count
         } else {
             1
@@ -237,8 +240,11 @@ impl IncidentCorrelator {
         let max_pid_entries = MAX_ACTIVE_INCIDENTS * 4;
         if self.pid_to_incident.len() > max_pid_entries {
             let excess = self.pid_to_incident.len() - max_pid_entries;
-            let drop_keys: Vec<_> = self.pid_to_incident.keys().take(excess).copied().collect();
-            for k in drop_keys {
+            // RASA-081: Deterministic pruning order (lowest PID/starttime first) instead of
+            // arbitrary HashMap bucket iteration order.
+            let mut keys: Vec<_> = self.pid_to_incident.keys().copied().collect();
+            keys.sort_unstable();
+            for k in keys.into_iter().take(excess) {
                 self.pid_to_incident.remove(&k);
             }
         }
@@ -255,10 +261,11 @@ impl IncidentCorrelator {
             });
         }
         if self.incidents.len() >= MAX_ACTIVE_INCIDENTS {
+            // RASA-081: Evict lowest peak_severity first, breaking ties by oldest last_seen_ns.
             if let Some(oldest) = self
                 .incidents
                 .iter()
-                .min_by_key(|(_, inc)| inc.last_seen_ns)
+                .min_by_key(|(_, inc)| (inc.peak_severity, inc.last_seen_ns))
                 .map(|(k, _)| k.clone())
             {
                 self.incidents.remove(&oldest);

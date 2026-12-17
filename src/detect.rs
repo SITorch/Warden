@@ -281,6 +281,82 @@ impl Drop for EventScope<'_> {
     }
 }
 
+/// Short-lived provenance trust-tier memo for a single `(pid, starttime)` identity.
+/// Bounded by `PROVENANCE_TIER_TTL` so in-place binary replacements on long-lived
+/// processes are re-verified promptly, and never caches failed inspections.
+const PROVENANCE_TIER_TTL: Duration = Duration::from_secs(5);
+
+struct ProvenanceTierEntry {
+    exe: String,
+    is_unpackaged: bool,
+    is_packaged_trusted: bool,
+    cached_at: Instant,
+}
+
+type ProvenanceTierCache = HashMap<(u32, u64), ProvenanceTierEntry>;
+
+/// Returns true when an executable path points to an ephemeral/world-writable
+/// staging location or an unlinked binary — paths where legitimate setuid/system
+/// binaries never live.
+fn is_staging_or_ephemeral_exe(path: &str) -> bool {
+    let p = path.trim();
+    if p.is_empty() {
+        return false;
+    }
+    p.starts_with("/tmp/")
+        || p.starts_with("/var/tmp/")
+        || p.starts_with("/dev/shm/")
+        || p.starts_with("/run/shm/")
+        || p.starts_with("memfd:")
+        || p.starts_with("/memfd:")
+        || p.ends_with("(deleted)")
+}
+
+/// Returns true ONLY when `ip` is a globally routable public IP address
+/// (excludes loopback, RFC1918 private, link-local, CGNAT 100.64.0.0/10, ULA,
+/// unspecified, broadcast, and multicast).
+fn is_public_external_ip(ip_str: &str) -> bool {
+    let Ok(ip) = ip_str.parse::<std::net::IpAddr>() else {
+        return false;
+    };
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            let oct = v4.octets();
+            let is_cgnat = oct[0] == 100 && (oct[1] & 0b1100_0000) == 64;
+            !v4.is_loopback()
+                && !v4.is_private()
+                && !v4.is_link_local()
+                && !v4.is_unspecified()
+                && !v4.is_broadcast()
+                && !v4.is_multicast()
+                && !is_cgnat
+        }
+        std::net::IpAddr::V6(v6) => {
+            let seg0 = v6.segments()[0];
+            let is_ula = (seg0 & 0xfe00) == 0xfc00;
+            let is_link_local = (seg0 & 0xffc0) == 0xfe80;
+            !v6.is_loopback()
+                && !v6.is_unspecified()
+                && !v6.is_multicast()
+                && !is_ula
+                && !is_link_local
+        }
+    }
+}
+
+/// Matches a numeric `/proc/<pid>` mount path (classic non-bind `mount -t tmpfs`
+/// PID-hiding rootkit technique). Never matches `/proc`, `/proc/self/fd/*`, or
+/// `/proc/sys/*`.
+fn is_proc_pid_mount_target(path: &str) -> bool {
+    let collapsed = normalize_proc_slashes(path.trim());
+    let Some(rest) = collapsed.strip_prefix("/proc/") else {
+        return false;
+    };
+    let rest = rest.trim_end_matches('/');
+    let first = rest.split('/').next().unwrap_or("");
+    !first.is_empty() && first.bytes().all(|b| b.is_ascii_digit())
+}
+
 /// One set*id LSM attempt retained for bounded correlation with a later
 /// `commit_creds` state. Keyed by `(process id, kernel thread id)`; the kernel
 /// stamped both independently, so nothing here infers a thread from a pid.
@@ -499,6 +575,9 @@ pub struct Detector {
     /// per-event memo is only real if this stays at one per event; the test
     /// below asserts exactly that.
     anchor_reads: Cell<u64>,
+    /// Bounded `(pid, starttime) -> (exe, is_unpackaged, is_packaged_trusted)` cache
+    /// for `evaluate_coverage_upgrade`, invalidated on `Kind::Exec` and `Kind::ProcExit`.
+    provenance_tier_cache: RefCell<ProvenanceTierCache>,
     /// Fetches that returned an incomplete attribution: no kernel start-time
     /// anchor, or no executable path. This is a MEASURED failure count, not an
     /// inference from silence — an unreadable `/proc` is reported here instead
@@ -624,6 +703,80 @@ pub(crate) fn basename(path: &str) -> &str {
 pub(crate) fn exe_identity(exe: &str) -> &str {
     exe.strip_suffix(" (deleted)").unwrap_or(exe)
 }
+
+/// Exact executable paths of trusted system/runtime processes that legitimately
+/// issue kernel BPF lifecycle commands (attach/detach/link update). This is an
+/// identity allowlist read from `/proc/<pid>/exe`; the spoofable `comm` is never
+/// consulted. A deleted executable or an unreadable exe is deliberately excluded.
+const TRUSTED_BPF_LIFECYCLE_EXES: &[&str] = &[
+    "/usr/lib/systemd/systemd",
+    "/lib/systemd/systemd",
+    "/usr/bin/systemd",
+    "/usr/sbin/systemd",
+    "/usr/lib/systemd/systemd-executor",
+    "/lib/systemd/systemd-executor",
+    "/usr/bin/systemd-executor",
+    "/usr/sbin/systemd-executor",
+    "/usr/bin/runc",
+    "/usr/sbin/runc",
+    "/usr/local/bin/runc",
+    "/usr/bin/crun",
+    "/usr/sbin/crun",
+    "/usr/local/bin/crun",
+    "/usr/bin/containerd",
+    "/usr/sbin/containerd",
+    "/usr/local/bin/containerd",
+    "/usr/bin/dockerd",
+    "/usr/sbin/dockerd",
+    "/usr/local/bin/dockerd",
+    "/usr/bin/podman",
+    "/usr/sbin/podman",
+    "/usr/local/bin/podman",
+    "/usr/bin/bpftool",
+    "/usr/sbin/bpftool",
+    "/usr/local/bin/bpftool",
+    "/usr/local/sbin/bpftool",
+];
+
+/// Exact executable paths of host init/mount helpers whose kernel-filesystem
+/// mounts (cgroup2 at boot, tracefs option remounts) are routine host management.
+/// Only honoured outside the monitored app cgroup; in-cgroup cgroup/debugfs
+/// mounts always fire.
+const TRUSTED_KERNELFS_MOUNT_EXES: &[&str] = &[
+    "/usr/lib/systemd/systemd",
+    "/lib/systemd/systemd",
+    "/usr/bin/systemd",
+    "/usr/sbin/systemd",
+    "/usr/lib/systemd/systemd-executor",
+    "/lib/systemd/systemd-executor",
+    "/usr/bin/systemd-executor",
+    "/usr/sbin/systemd-executor",
+    "/usr/lib/systemd/systemd-remount-fs",
+    "/lib/systemd/systemd-remount-fs",
+    "/usr/bin/mount",
+    "/bin/mount",
+    "/usr/sbin/mount",
+    "/sbin/mount",
+    "/usr/bin/umount",
+    "/bin/umount",
+    "/usr/sbin/umount",
+    "/sbin/umount",
+    "/usr/bin/runc",
+    "/usr/sbin/runc",
+    "/usr/local/bin/runc",
+    "/usr/bin/crun",
+    "/usr/sbin/crun",
+    "/usr/local/bin/crun",
+    "/usr/bin/containerd",
+    "/usr/sbin/containerd",
+    "/usr/local/bin/containerd",
+    "/usr/bin/dockerd",
+    "/usr/sbin/dockerd",
+    "/usr/local/bin/dockerd",
+    "/usr/bin/podman",
+    "/usr/sbin/podman",
+    "/usr/local/bin/podman",
+];
 
 /// Is the file the kernel named one of the files these paths name?
 ///
@@ -912,6 +1065,15 @@ fn own_state_dirs(cfg: &Config) -> Vec<PathBuf> {
 
 impl Detector {
     pub fn new(cfg: Config) -> Self {
+        if cfg.app.cgroup_contains.is_empty()
+            && (cfg.cred_rules.app_privesc_only || cfg.network_rules.app_egress_only)
+        {
+            log::warn!(
+                "config coverage notice: [app].cgroup_contains is empty while app_privesc_only={} and app_egress_only={};                  app-scoped shell, non-staging privesc, and non-staging egress rules are inactive until [app].cgroup_contains is configured",
+                cfg.cred_rules.app_privesc_only,
+                cfg.network_rules.app_egress_only
+            );
+        }
         let c2 = C2Tracker::new(cfg.c2_rules.clone());
         let exceptions = ExceptionEngine::from_rules(cfg.exceptions.clone());
         let canary_paths: Vec<String> = cfg
@@ -946,7 +1108,9 @@ impl Detector {
                     let mut pre = Vec::with_capacity(32 + secret.len());
                     pre.extend_from_slice(b"warden-audit-chain-hmac-v1|");
                     pre.extend_from_slice(secret.as_bytes());
-                    AuditChain::with_hmac_key(crate::hmac::sha256(&pre).to_vec())
+                    let key = crate::hmac::sha256(&pre).to_vec();
+                    crate::hmac::zeroize_bytes(&mut pre);
+                    AuditChain::with_hmac_key(key)
                 }
                 None => AuditChain::new(),
             }
@@ -963,6 +1127,7 @@ impl Detector {
             event_start: Cell::new(None),
             event_scope_depth: Cell::new(0),
             anchor_reads: Cell::new(0),
+            provenance_tier_cache: RefCell::new(HashMap::new()),
             enrich_failed: Cell::new(0),
             self_pid: std::process::id(),
             own_uplink_ips: RefCell::new(own_uplink_ips),
@@ -1110,6 +1275,7 @@ impl Detector {
     /// (`audit_seq`, `audit_prev_hash`, `audit_record_hash`, optional `audit_hmac_tag`);
     /// `bridge::envelope_with_health` wraps them into nested `audit_chain` on the wire.
     pub fn seal_and_attach_audit(&self, f: &mut Finding) {
+        crate::safe_log::redact_finding_in_place(f);
         let seal = self.audit_chain.borrow_mut().seal_finding(f);
         if let Some(obj) = f.detail.as_object_mut() {
             obj.insert("audit_seq".to_string(), serde_json::json!(seal.seq));
@@ -1419,27 +1585,72 @@ impl Detector {
         // Also check Threat-Intel IoC matches on bounded payloads.
         let ioc_override = if !payload.is_empty() && payload.len() <= MAX_PAYLOAD_BYTES {
             if let Some(tls_meta) = parse_tls_client_hello(payload) {
-                self.ioc_engine
-                    .borrow()
-                    .match_ja4(&tls_meta.ja4)
-                    .map(|ja4_hit| {
-                        (
-                            "ioc_ja4_match",
-                            ja4_hit.severity,
-                            ja4_hit.mitre_technique.clone(),
+                let ja4_hit = self.ioc_engine.borrow().match_ja4(&tls_meta.ja4);
+                let sni_hit = tls_meta
+                    .sni
+                    .as_deref()
+                    .and_then(|sni| self.ioc_engine.borrow().match_domain(sni));
+                // RASA-044: Evaluate extracted TLS SNI against domain IoCs
+                // independently of JA4 match (choosing highest severity if both fire).
+                match (ja4_hit, sni_hit) {
+                    (Some(jh), Some(dh)) if dh.severity > jh.severity => {
+                        let sni_val = tls_meta.sni.clone().unwrap_or_default();
+                        Some((
+                            "ioc_domain_match",
+                            dh.severity,
+                            dh.mitre_technique.clone(),
                             format!(
-                                "Threat-Intel JA4 match ({}): pid {} ({}) -> {} matched {} ({})",
-                                ja4_hit.mitre_technique,
+                                "Threat-Intel TLS SNI match ({}): pid {} ({}) -> {} SNI {} matched {} ({})",
+                                dh.mitre_technique,
                                 proc.pid,
                                 proc.comm,
                                 dest_ip,
-                                ja4_hit.threat_actor,
+                                sni_val,
+                                dh.threat_actor,
                                 tls_meta.ja4
                             ),
                             tls_meta.sni.clone(),
                             Some(tls_meta.ja4),
-                        )
-                    })
+                        ))
+                    }
+                    (Some(jh), _) => Some((
+                        "ioc_ja4_match",
+                        jh.severity,
+                        jh.mitre_technique.clone(),
+                        format!(
+                            "Threat-Intel JA4 match ({}): pid {} ({}) -> {} matched {} ({})",
+                            jh.mitre_technique,
+                            proc.pid,
+                            proc.comm,
+                            dest_ip,
+                            jh.threat_actor,
+                            tls_meta.ja4
+                        ),
+                        tls_meta.sni.clone(),
+                        Some(tls_meta.ja4),
+                    )),
+                    (None, Some(dh)) => {
+                        let sni_val = tls_meta.sni.clone().unwrap_or_default();
+                        Some((
+                            "ioc_domain_match",
+                            dh.severity,
+                            dh.mitre_technique.clone(),
+                            format!(
+                                "Threat-Intel TLS SNI match ({}): pid {} ({}) -> {} SNI {} matched {} ({})",
+                                dh.mitre_technique,
+                                proc.pid,
+                                proc.comm,
+                                dest_ip,
+                                sni_val,
+                                dh.threat_actor,
+                                tls_meta.ja4
+                            ),
+                            tls_meta.sni.clone(),
+                            Some(tls_meta.ja4),
+                        ))
+                    }
+                    (None, None) => None,
+                }
             } else if let Some(dns_meta) = parse_dns_message(payload) {
                 self.ioc_engine
                     .borrow()
@@ -1769,6 +1980,11 @@ impl Detector {
 
     pub fn config(&self) -> &Config {
         &self.cfg
+    }
+
+    #[cfg(feature = "enterprise")]
+    pub fn set_mode(&mut self, mode: crate::config::Mode) {
+        self.cfg.mode = mode;
     }
 
     /// Open the per-event enrichment scope unless one is already open. The outer
@@ -2382,10 +2598,15 @@ impl Detector {
                 "",
             ),
             Kind::File => {
-                if !self
-                    .persistence
-                    .borrow()
-                    .has_leaf_candidate(basename(&e.filename))
+                // RASA-072: Forward persistence-targeting renames into PersistenceTracker
+                // even before an existing leaf was tracked on create.
+                let is_persist_rename = e.aux == FileOp::Rename as u32
+                    && crate::persistence::classify_artifact(&e.filename).is_some();
+                if !is_persist_rename
+                    && !self
+                        .persistence
+                        .borrow()
+                        .has_leaf_candidate(basename(&e.filename))
                 {
                     return;
                 }
@@ -2770,6 +2991,16 @@ impl Detector {
         // Held across `judge` and `evaluate_coverage_upgrade`, so the evidence
         // read while judging this event also serves the coverage engines.
         let _scope = self.enter_event_scope();
+        // Capture the active starttime anchor BEFORE `self.judge(e)` ingests
+        // `ProcExit` and removes `e.actor_pid` from `process_engine.active_by_pid`.
+        let exit_anchor = if e.kind == Kind::ProcExit {
+            self.process_engine
+                .borrow()
+                .get_active(e.actor_pid)
+                .and_then(|r| r.key.starttime())
+        } else {
+            None
+        };
         let mut out = Vec::with_capacity(2);
         if let Some(f) = self.judge(e) {
             out.push(f);
@@ -2834,7 +3065,7 @@ impl Detector {
             matches!(f.event_type, FindingType::NewService)
                 && f.summary.contains("persistence rename-into-path")
         });
-        for mut f in self.evaluate_coverage_upgrade(e) {
+        for mut f in self.evaluate_coverage_upgrade(e, exit_anchor) {
             let reason = f.detail.get("reason").and_then(|v| v.as_str());
             if guard_canary && reason == Some("ransomware_canary_file_touched") {
                 // W8-H14: Never let canary deduplication discard an armed `wants_kill`
@@ -2949,8 +3180,66 @@ impl Detector {
 
     /// WZ-11: Live runtime integration for `IoUringBehavioralGuard`,
     /// `RansomwareBehaviorEngine`, and `analyze_credential_abuse`.
-    fn evaluate_coverage_upgrade(&self, e: &Event) -> Vec<Finding> {
+    fn evaluate_coverage_upgrade(&self, e: &Event, exit_anchor: Option<u64>) -> Vec<Finding> {
         let mut findings = Vec::new();
+        if matches!(e.kind, Kind::ProcFork | Kind::ConnectResult | Kind::Flow) {
+            return findings;
+        }
+        if e.kind == Kind::ProcExit {
+            let resolved_starttime = exit_anchor.or_else(|| {
+                self.process_engine
+                    .borrow()
+                    .get_active(e.actor_pid)
+                    .and_then(|r| r.key.starttime())
+            });
+            self.io_uring_guard
+                .borrow_mut()
+                .on_exit(e.actor_pid, resolved_starttime);
+            self.dpi_engine
+                .borrow_mut()
+                .on_proc_exit(e.actor_pid, resolved_starttime);
+            // Reclaim exited PID entries across bounded stateful engines with
+            // (pid, starttime) anchoring so dead short-lived PIDs neither bloat
+            // RAM nor evict live actors.
+            match resolved_starttime {
+                Some(st) => {
+                    let mut pe = self.proc_evidence.borrow_mut();
+                    pe.remove(&(e.actor_pid, st));
+                    pe.remove(&(e.actor_pid, 0));
+                    let mut pt = self.provenance_tier_cache.borrow_mut();
+                    pt.remove(&(e.actor_pid, st));
+                    pt.remove(&(e.actor_pid, 0));
+                }
+                None => {
+                    self.proc_evidence
+                        .borrow_mut()
+                        .retain(|(pid, _), _| *pid != e.actor_pid);
+                    self.provenance_tier_cache
+                        .borrow_mut()
+                        .retain(|(pid, _), _| *pid != e.actor_pid);
+                }
+            }
+            let same_anchor = resolved_starttime.is_none()
+                || self.file_burst_anchors.borrow().get(&e.actor_pid).copied()
+                    == resolved_starttime;
+            if same_anchor {
+                self.file_bursts.borrow_mut().remove(&e.actor_pid);
+                self.file_burst_anchors.borrow_mut().remove(&e.actor_pid);
+            }
+            self.ransomware
+                .borrow_mut()
+                .on_exit(e.actor_pid, resolved_starttime);
+            self.ransomware_behavior
+                .borrow_mut()
+                .on_exit(e.actor_pid, resolved_starttime);
+            self.exfil_correlator
+                .borrow_mut()
+                .on_exit(e.actor_pid, resolved_starttime);
+            self.unknown_malware
+                .borrow_mut()
+                .on_exit(e.actor_pid, resolved_starttime);
+            return findings;
+        }
         let proc = self.enrich(e);
         // W8-L10: Avoid conflating distinct unreadable-`/proc` processes under a
         // shared `(pid, 0)` key: fall back to the cached canonical starttime from
@@ -2985,16 +3274,6 @@ impl Detector {
         let mut persistence_or_cred = false;
 
         match e.kind {
-            Kind::ProcExit => {
-                // W8-M53: Reap exited io_uring holders so short-lived children cannot evict live parents.
-                self.io_uring_guard
-                    .borrow_mut()
-                    .on_exit(e.actor_pid, resolved_starttime);
-                // W8-L16: Reclaim per-process DPI bindings on process exit.
-                self.dpi_engine
-                    .borrow_mut()
-                    .on_proc_exit(e.actor_pid, resolved_starttime);
-            }
             Kind::BpfLoad if e.filename == "io_uring_create" => {
                 if let Some(esc) = self
                     .io_uring_guard
@@ -3397,7 +3676,27 @@ impl Detector {
         // `high_entropy_or_multidir_churn` (+40), `persistence_or_cred_tamper` (+30),
         // `packaged_trusted_system_bin` (-20), and decouple `unpackaged_binary` from `is_staging`.
         let (is_unpackaged, is_packaged_trusted) = if !exe_s.is_empty() && !is_deleted {
-            if let Some(prov) = self
+            let cache_key = (e.actor_pid, starttime);
+            let now = Instant::now();
+            let cached = if e.kind == Kind::Exec {
+                let mut pt = self.provenance_tier_cache.borrow_mut();
+                pt.remove(&cache_key);
+                pt.remove(&(e.actor_pid, 0));
+                None
+            } else {
+                self.provenance_tier_cache
+                    .borrow()
+                    .get(&cache_key)
+                    .and_then(|entry| {
+                        (entry.exe == exe_s
+                            && now.saturating_duration_since(entry.cached_at)
+                                <= PROVENANCE_TIER_TTL)
+                            .then_some((entry.is_unpackaged, entry.is_packaged_trusted))
+                    })
+            };
+            if let Some(pair) = cached {
+                pair
+            } else if let Some(prov) = self
                 .provenance
                 .borrow_mut()
                 .inspect_binary_for_pid(e.actor_pid, exe_s)
@@ -3414,8 +3713,27 @@ impl Detector {
                         | crate::binary_provenance::BinaryTrustTier::UnpackagedSystemPath
                         | crate::binary_provenance::BinaryTrustTier::PackageIntegrityMismatch
                 );
+                let mut cache = self.provenance_tier_cache.borrow_mut();
+                if cache.len() >= 2048 && !cache.contains_key(&cache_key) {
+                    cache.retain(|_, v| {
+                        now.saturating_duration_since(v.cached_at) <= PROVENANCE_TIER_TTL
+                    });
+                    if cache.len() >= 2048 {
+                        cache.clear();
+                    }
+                }
+                cache.insert(
+                    cache_key,
+                    ProvenanceTierEntry {
+                        exe: exe_s.to_string(),
+                        is_unpackaged: unpackaged,
+                        is_packaged_trusted: trusted,
+                        cached_at: now,
+                    },
+                );
                 (unpackaged, trusted)
             } else {
+                // Never cache transient inspection failures.
                 let sys_path = exe_s.starts_with("/usr/")
                     || exe_s.starts_with("/bin/")
                     || exe_s.starts_with("/sbin/")
@@ -3769,10 +4087,13 @@ impl Detector {
         }
         let is_anon_mmap = e.filename == "mmap_anon_rwx";
         let is_file_mmap = e.filename == "mmap_file_rwx";
+        let is_memfd_mmap = e.filename == "mmap_memfd_exec";
         let kind_label = if is_anon_mmap {
             "anonymous mmap RWX W^X violation"
         } else if is_file_mmap {
             "file-backed/memfd mmap RWX W^X violation"
+        } else if is_memfd_mmap {
+            "memfd/tmpfs/unlinked mmap PROT_EXEC"
         } else if rwx {
             "RWX W^X violation"
         } else {
@@ -3793,7 +4114,15 @@ impl Detector {
             summary,
             detail: serde_json::json!({
                 "reason": if rwx { "mprotect_rwx_violation" } else { "mprotect_anon_exec" },
-                "memory_op": if is_anon_mmap { "mmap_anon_rwx" } else if is_file_mmap { "mmap_file_rwx" } else { "mprotect" },
+                "memory_op": if is_anon_mmap {
+                    "mmap_anon_rwx"
+                } else if is_file_mmap {
+                    "mmap_file_rwx"
+                } else if is_memfd_mmap {
+                    "mmap_memfd_exec"
+                } else {
+                    "mprotect"
+                },
                 "mitre_techniques": "T1055,T1620",
                 "mprotect_reqprot": e.aux,
             }),
@@ -3831,12 +4160,19 @@ impl Detector {
         // with the higher severity that outranks the name match.
         let exe = proc.exe.as_deref().map(exe_identity);
         let matched = self.shell_identity(e, exe);
+        // RASA-032: Honour kernel-stamped unlinked/memfd exec flags immediately
+        // so short-lived memfd_create + execveat(AT_EMPTY_PATH) processes never
+        // evade fileless detection when /proc/<pid>/exe disappears before enrich().
+        let kernel_fileless = (e.aux
+            & (crate::events::WARDEN_EXEC_F_UNLINKED | crate::events::WARDEN_EXEC_F_MEMFD))
+            != 0;
         let deleted_exe = self.cfg.exec_rules.flag_deleted_exe
-            && proc
-                .exe
-                .as_deref()
-                .map(|p| p.ends_with("(deleted)"))
-                .unwrap_or(false);
+            && (kernel_fileless
+                || proc
+                    .exe
+                    .as_deref()
+                    .map(|p| p.ends_with("(deleted)"))
+                    .unwrap_or(false));
 
         // A configured app cgroup narrows both context rules to app-spawned
         // processes. With no app cgroup set, we can't attribute, so we stay quiet
@@ -3884,7 +4220,13 @@ impl Detector {
                 cmdline_dns_threat = alert;
             }
         }
-        let ancestor_comms: Vec<String> = active_ancestors.iter().map(|h| h.comm.clone()).collect();
+        // Binary provenance lineage correlation consumes only verified names:
+        // natural hop exe basenames or explicit synthetic placeholders, never
+        // the spoofable `comm` of a natural hop.
+        let ancestor_comms: Vec<String> = active_ancestors
+            .iter()
+            .filter_map(|h| h.verified_name().map(str::to_string))
+            .collect();
         let (prov_rec, prov_alert) =
             self.provenance
                 .borrow_mut()
@@ -4492,7 +4834,8 @@ impl Detector {
         let reader_verified = proc.exe.is_some()
             && proc.cgroup.is_some()
             && !self.cfg.app.cgroup_contains.is_empty()
-            && !self.actor_in_app_cgroup(&proc);
+            && !self.actor_in_app_cgroup(&proc)
+            && !proc.exe.as_deref().is_some_and(is_staging_or_ephemeral_exe);
         let (reason, note) = if is_attach {
             (
                 "ptrace_attach",
@@ -4692,7 +5035,20 @@ impl Detector {
         // in 3.5 minutes (§113.2). A destination the decoder could not split at
         // all (`dest = None`) is still surfaced below: that shape is unusual by
         // itself and worth seeing.
-        if ip.as_deref().is_some_and(is_unspecified_addr) || port == Some(0) {
+        // RASA-088: Suppress unspecified addresses (`0.0.0.0` / `::`), and only
+        // suppress `port == Some(0)` for unconnected/unspecified-transport or
+        // non-IoC TCP sockets so ICMP/ICMPv6/GRE/RAW/UDP port-0 egress dials
+        // (which genuinely have `dport == 0`) and IoC hits are never blinded,
+        // while preserving §113.2 suppression of `[2a00::]:0` unconnected states.
+        if ip.as_deref().is_some_and(is_unspecified_addr) {
+            return None;
+        }
+        if port == Some(0)
+            && matches!(e.protocol, None | Some(Protocol::Tcp))
+            && ip
+                .as_deref()
+                .is_none_or(|bare| self.ioc_engine.borrow().match_ip(bare).is_none())
+        {
             return None;
         }
 
@@ -4764,36 +5120,35 @@ impl Detector {
             })
         };
 
-        // Attribution first: with app_egress_only, a connect that isn't from the
-        // app cgroup is someone's shell, not the worker beaconing. If we can't
-        // even identify the app (no cgroup configured), egress detection would be
-        // all false positives, so we stay silent — unless an IOC or custom rule hit.
-        if rules.app_egress_only {
-            let have_app_cgroup = !self.cfg.app.cgroup_contains.is_empty();
-            if !have_app_cgroup || !self.actor_in_app_cgroup(&proc) {
-                return build_bypass_intel_finding(proc);
-            }
-        }
-
-        // Phase 3 → Phase 7: a configured deny rule is a POLICY DECISION, not
-        // a per-connection kernel disposition. The cgroup hook is optional and
-        // off by default; even when it is attached, this connect record is an
-        // observation, not a denial record from the hook, so `kernel_denied`
-        // is deliberately false here. Network deny and process termination
-        // stay separate responses: the finding never acquires kill intent
-        // from a policy match alone.
+        // RASA-094: Evaluate explicit `deny_destinations` BEFORE `app_egress_only`
+        // (matching IOC/custom rules) and canonicalize IPv6 literals so non-app
+        // processes dialing forbidden destinations are never silently dropped.
         if let Some(d) = &dest {
             let bare = ip.as_deref().unwrap_or("");
-            let denied = rules
-                .deny_destinations
-                .iter()
-                .any(|x| x == d || (!bare.is_empty() && x == bare));
+            let bare_ip_parsed = bare.parse::<std::net::IpAddr>().ok();
+            let denied = rules.deny_destinations.iter().any(|x| {
+                if x == d || (!bare.is_empty() && x == bare) {
+                    return true;
+                }
+                if let (Some(target_ip), Ok(rule_ip)) = (
+                    bare_ip_parsed,
+                    x.trim_start_matches('[')
+                        .trim_end_matches(']')
+                        .parse::<std::net::IpAddr>(),
+                ) {
+                    return target_ip == rule_ip;
+                }
+                false
+            });
             if denied {
+                // RASA-096: `network_rules.deny_destinations` is a userspace policy
+                // rule, not a kernel `egress_policy` map entry, so always report
+                // `observe_only` when kernel_deny_program is false (or unverified).
                 let decision = match self.egress_preflight.get() {
-                    Some(proof) => {
+                    Some(proof) if proof.kernel_deny_program => {
                         crate::policy::DenyDecision::verified(self.cfg.mode, proof, false)
                     }
-                    None => crate::policy::DenyDecision::observe_only(self.cfg.mode),
+                    _ => crate::policy::DenyDecision::observe_only(self.cfg.mode),
                 };
                 debug_assert!(
                     decision.is_honest(),
@@ -4814,15 +5169,71 @@ impl Detector {
                         "destination": dest,
                         "dest_ip": ip,
                         "dest_port": port,
-                        // Deliberately no `protocol` field here: the egress and
-                        // listener findings own that ABI slot (pinned by
-                        // tests/network_abi.rs). A policy finding needs only the
-                        // destination and the honest decision annotation.
                     }),
                     process: proc,
                     target_pid: None,
                     wants_kill: false,
                 });
+            }
+        }
+
+        // Attribution first: with app_egress_only, a connect that isn't from the
+        // app cgroup is someone's shell, not the worker beaconing. If we can't
+        // even identify the app (no cgroup configured), egress detection would be
+        // all false positives, so we stay silent — unless an IOC or custom rule hit.
+        if rules.app_egress_only {
+            let have_app_cgroup = !self.cfg.app.cgroup_contains.is_empty();
+            if !have_app_cgroup || !self.actor_in_app_cgroup(&proc) {
+                if let Some(intel_f) = build_bypass_intel_finding(proc.clone()) {
+                    return Some(intel_f);
+                }
+                // Host-wide high-signal guard: an ephemeral/staging/deleted binary
+                // dialing a public external IP is suspicious even outside [app].cgroup_contains.
+                let cached_exe = self
+                    .process_engine
+                    .borrow()
+                    .get_active(e.actor_pid)
+                    .and_then(|r| r.exe.clone());
+                let staged_exe = proc
+                    .exe
+                    .as_deref()
+                    .filter(|p| is_staging_or_ephemeral_exe(p))
+                    .or_else(|| {
+                        cached_exe
+                            .as_deref()
+                            .filter(|p| is_staging_or_ephemeral_exe(p))
+                    });
+                if let (Some(exe_path), Some(bare_ip)) = (staged_exe, ip.as_deref()) {
+                    if is_public_external_ip(bare_ip) {
+                        let where_to = dest.clone().unwrap_or_else(|| bare_ip.to_string());
+                        return Some(Finding {
+                            source_ts_ns: e.ts_ns,
+                            event_type: FindingType::NetworkConnect,
+                            severity: Severity::High,
+                            summary: format!(
+                                "staging/ephemeral binary external egress (T1071): pid {} ({}) at {} dialed {}",
+                                proc.pid, proc.comm, exe_path, where_to
+                            ),
+                            detail: {
+                                let proto = e.protocol.map(Protocol::as_str);
+                                serde_json::json!({
+                                    "reason": "staging_binary_external_egress",
+                                    "mitre_techniques": "T1071,T1105",
+                                    "exe": exe_path,
+                                    "destination": dest,
+                                    "dest_ip": bare_ip,
+                                    "dest_port": port,
+                                    "protocol": proto,
+                                    "in_app_cgroup": false,
+                                })
+                            },
+                            process: proc,
+                            target_pid: None,
+                            wants_kill: false,
+                        });
+                    }
+                }
+                return None;
             }
         }
 
@@ -4857,6 +5268,22 @@ impl Detector {
         // CONNECT to the bounded beacon tracker and, when the evidence clears
         // its minimum, return the confidence-bearing C2 finding INSTEAD of the
         // generic egress finding so one dial never produces two records.
+        let recon_signal = ip.as_deref().and_then(|bare_ip| {
+            self.net_defense.borrow_mut().observe_dial(
+                proc.pid,
+                proc.starttime,
+                bare_ip,
+                port,
+                e.ts_ns,
+            )
+        });
+        let high_risk_ep = ip
+            .as_deref()
+            .and_then(|bare_ip| classify_high_risk_endpoint(bare_ip, port));
+
+        // Feed this CONNECT to the bounded beacon tracker and, when the evidence
+        // clears its minimum, merge IOC/custom-rule/recon signals and kill policy
+        // into the C2Beaconing finding (RASA-089).
         if let Some(bare_ip) = ip.as_deref() {
             let sample = ConnectSample {
                 ts_ns: e.ts_ns,
@@ -4870,11 +5297,21 @@ impl Detector {
                 .borrow_mut()
                 .observe(&sample, self.c2_ring_loss.get());
             if let Some(a) = assessment {
-                let severity = match a.confidence_label {
+                let mut severity = match a.confidence_label {
                     crate::c2::ConfidenceLabel::Low => Severity::Low,
                     crate::c2::ConfidenceLabel::Medium => Severity::Medium,
                     crate::c2::ConfidenceLabel::High => Severity::High,
                 };
+                if let Some(ref ioc_m) = ioc_ip_hit {
+                    if ioc_m.severity > severity {
+                        severity = ioc_m.severity;
+                    }
+                }
+                if let Some(ref rule_m) = rule_hit {
+                    if rule_m.severity > severity {
+                        severity = rule_m.severity;
+                    }
+                }
                 return Some(Finding {
                     source_ts_ns: 0,
                     event_type: FindingType::C2Beaconing,
@@ -4897,6 +5334,27 @@ impl Detector {
                         let mut val = serde_json::to_value(&a).unwrap_or_else(
                             |_| serde_json::json!({"detector": "local_beaconing_v1"}),
                         );
+                        if let Some(ref ioc_m) = ioc_ip_hit {
+                            val["ioc_match"] = serde_json::json!(ioc_m);
+                            if let Some(obj) = val.as_object_mut() {
+                                merge_mitre_technique(obj, &ioc_m.mitre_technique);
+                            }
+                        }
+                        if let Some(ref rule_m) = rule_hit {
+                            val["custom_rule_id"] = serde_json::json!(rule_m.rule_id);
+                            if let Some(obj) = val.as_object_mut() {
+                                merge_mitre_technique(obj, &rule_m.mitre_technique);
+                            }
+                        }
+                        if let Some(ref recon) = recon_signal {
+                            val["recon_signal"] = serde_json::json!(recon);
+                            if let Some(obj) = val.as_object_mut() {
+                                merge_mitre_technique(obj, recon.mitre_technique);
+                            }
+                        }
+                        if let Some(ref hr) = high_risk_ep {
+                            val["high_risk_endpoint"] = serde_json::json!(hr);
+                        }
                         if let Some(ctx) = self.dpi_engine.borrow().correlate_connection_anchored(
                             proc.pid,
                             proc.starttime,
@@ -4946,23 +5404,10 @@ impl Detector {
                     },
                     process: proc,
                     target_pid: None,
-                    wants_kill: false,
+                    wants_kill: self.cfg.respond.kill_reverse_shell,
                 });
             }
         }
-
-        let recon_signal = ip.as_deref().and_then(|bare_ip| {
-            self.net_defense.borrow_mut().observe_dial(
-                proc.pid,
-                proc.starttime,
-                bare_ip,
-                port,
-                e.ts_ns,
-            )
-        });
-        let high_risk_ep = ip
-            .as_deref()
-            .and_then(|bare_ip| classify_high_risk_endpoint(bare_ip, port));
 
         let where_to = dest
             .clone()
@@ -5070,10 +5515,49 @@ impl Detector {
         // raise that isn't from the app cgroup is someone's login, not the worker
         // being pivoted. If we can't identify the app at all, every `sudo` on the
         // box would be a false positive, so we stay silent.
+        let staging_root_jump = change.old_uid != 0
+            && change.new_uid == 0
+            && !change.user_ns_changed
+            && (proc.exe.as_deref().is_some_and(is_staging_or_ephemeral_exe)
+                || is_staging_or_ephemeral_exe(&e.filename));
+        // A staging-binary root jump is Critical, but it must not mask the richer
+        // `uid_to_root` finding (comm/name-spoof evidence and the authorization
+        // hint) for an actor that is already judged. Build it lazily and use it
+        // only where the ordinary path would otherwise stay silent: outside the
+        // app scope, or behind a comm-based expected-privilege match whose
+        // executable is staging. An operator-pinned `expected_privilege_exes`
+        // path remains an explicit authorization even if it lives in staging.
+        let staging_finding = |proc: &ProcessInfo| -> Finding {
+            let exe_label = proc
+                .exe
+                .as_deref()
+                .filter(|p| !p.is_empty())
+                .unwrap_or(&e.filename);
+            Finding {
+                source_ts_ns: e.ts_ns,
+                event_type: FindingType::PrivilegeChange,
+                severity: Severity::Critical,
+                summary: format!(
+                    "staging/ephemeral binary privilege escalation (T1068): pid {} ({}) at {} jumped uid {} -> 0",
+                    proc.pid, proc.comm, exe_label, change.old_uid
+                ),
+                detail: serde_json::json!({
+                    "reason": "staging_binary_privesc",
+                    "mitre_techniques": "T1068,T1548",
+                    "old_uid": change.old_uid,
+                    "new_uid": change.new_uid,
+                    "exe": exe_label,
+                    "cap_gained": format!("{:#x}", change.gained_caps()),
+                }),
+                process: proc.clone(),
+                target_pid: None,
+                wants_kill: false,
+            }
+        };
         if rules.app_privesc_only {
             let have_app_cgroup = !self.cfg.app.cgroup_contains.is_empty();
             if !have_app_cgroup || !self.actor_in_app_cgroup(&proc) {
-                return None;
+                return staging_root_jump.then(|| staging_finding(&proc));
             }
         }
 
@@ -5106,7 +5590,13 @@ impl Detector {
             comm_expected && name_agrees_with_exe(&e.comm, exe)
         };
         if expected_actor {
-            return None;
+            // An operator-pinned executable path is an explicit authorization,
+            // even when it lives in staging. A comm-only match, however, must not
+            // let a staging binary wear an expected name and hide the root jump.
+            if !rules.expected_privilege_exes.is_empty() || !staging_root_jump {
+                return None;
+            }
+            return Some(staging_finding(&proc));
         }
         // The shape the old rule swallowed: an expected name worn by a binary that
         // is not that name's program.
@@ -5340,7 +5830,12 @@ impl Detector {
         let same_scope_as_agent = scope == "same_namespace_as_agent";
         // Deliberately no "host root" claim: an agent in a container may itself
         // be in a non-initial user namespace, and UID 0 there is not host root.
-        let root_in_agent_scope = snap.new_uids.euid == 0 && snap.old_uids.euid != 0;
+        // RASA-037: Treat transitions into root via euid, fsuid, uid, or suid
+        // identically so fsuid=0 DAC bypasses never downgrade to Severity::Low.
+        let root_in_agent_scope = (snap.new_uids.euid == 0 && snap.old_uids.euid != 0)
+            || (snap.new_uids.fsuid == 0 && snap.old_uids.fsuid != 0)
+            || (snap.new_uids.uid == 0 && snap.old_uids.uid != 0)
+            || (snap.new_uids.suid == 0 && snap.old_uids.suid != 0);
         let sensitive_mask = sensitive_cap_mask(&rules.sensitive_capabilities);
         let gained = |set: usize| snap.gained_in(set);
         let gained_eff = gained(CAP_SET_EFFECTIVE);
@@ -5601,9 +6096,24 @@ impl Detector {
         // spoofs an allowlisted module name (e.g. names itself "wireguard") still
         // fires, because it carries the out-of-tree/unsigned taint the real module
         // does not. This closes the name-spoof hole a bare name allowlist leaves.
+        // RASA-071: Check TAINT_FORCED_MODULE (bit 1), TAINT_OUT_OF_TREE (bit 12),
+        // TAINT_UNSIGNED_MODULE (bit 13), and TAINT_LIVEPATCH (bit 15), plus live
+        // `/sys/module/<name>/taint` when present, so MODULE_INFO(intree,"Y") on
+        // CONFIG_MODULE_SIG=n kernels or forced/livepatch loads cannot bypass.
+        const TAINT_FORCED_MODULE: u32 = 1 << 1;
         const TAINT_OUT_OF_TREE: u32 = 1 << 12;
         const TAINT_UNSIGNED_MODULE: u32 = 1 << 13;
-        let is_tainted = e.aux & (TAINT_OUT_OF_TREE | TAINT_UNSIGNED_MODULE) != 0;
+        const TAINT_LIVEPATCH: u32 = 1 << 15;
+        let sysfs_tainted = !module.is_empty()
+            && !module.contains('/')
+            && !module.contains("..")
+            && std::fs::read_to_string(format!("/sys/module/{module}/taint"))
+                .map(|s| !s.trim().is_empty())
+                .unwrap_or(false);
+        let is_tainted = (e.aux
+            & (TAINT_FORCED_MODULE | TAINT_OUT_OF_TREE | TAINT_UNSIGNED_MODULE | TAINT_LIVEPATCH))
+            != 0
+            || sysfs_tainted;
 
         if !module.is_empty() && !is_tainted && rules.allow_modules.iter().any(|m| m == &module) {
             return None;
@@ -6023,10 +6533,26 @@ impl Detector {
         // `~/.config/autostart/evil.desktop` (autostart is a real dir) still fires
         // while the generator leaf does not. Prefix-of-component is preserved so
         // "cron" still catches "cron.d" and "ld.so.conf" catches "ld.so.conf.d".
-        let in_persistence_dir = rules
-            .persistence_dirs
-            .iter()
-            .any(|d| persistence_match(&path_l, &d.to_ascii_lowercase()));
+        // RASA-041: If an operator-configured `persistence_dirs` entry is an anchored
+        // path (starts with '/') and the kernel 4-component ladder truncated its leading
+        // prefix (e.g. `/etc/systemd/system` vs `/systemd/system/foo.service.d/override.conf`),
+        // also test the trailing `(WARDEN_SVC_DEPTH - 1)` components at a boundary.
+        let truncated_ladder =
+            path_l.trim_start_matches('/').split('/').count() >= crate::events::WARDEN_SVC_DEPTH;
+        let in_persistence_dir = rules.persistence_dirs.iter().any(|d| {
+            let dl = d.to_ascii_lowercase();
+            if persistence_match(&path_l, &dl) {
+                return true;
+            }
+            if truncated_ladder && dl.starts_with('/') {
+                let parts: Vec<&str> = dl.trim_matches('/').split('/').collect();
+                if parts.len() >= 2 {
+                    let suffix = parts[1..].join("/");
+                    return persistence_match(&path_l, &suffix);
+                }
+            }
+            false
+        });
         if !in_persistence_dir {
             return None;
         }
@@ -6271,6 +6797,18 @@ impl Detector {
                 if !in_trusted_dir {
                     return false;
                 }
+                // RASA-078: In live mode, require the binary on disk to be root-owned
+                // and non-group/world-writable before exempting io_uring_create.
+                if self.fabricated.is_none() {
+                    use std::os::unix::fs::MetadataExt;
+                    let Ok(meta) = std::fs::symlink_metadata(exe) else {
+                        return false;
+                    };
+                    if !meta.file_type().is_file() || meta.uid() != 0 || (meta.mode() & 0o022) != 0
+                    {
+                        return false;
+                    }
+                }
                 let base = basename(exe).to_ascii_lowercase();
                 matches!(
                     base.as_str(),
@@ -6309,13 +6847,29 @@ impl Detector {
             });
         }
         let rules = &self.cfg.bpf_rules;
+        // RASA-038: Surface runtime BPF attach/detach/link-update tampering commands
+        // separately from BPF_PROG_LOAD (5) so watch_prog_types never drops them.
+        const BPF_CMD_PROG_ATTACH: u32 = 8;
+        const BPF_CMD_PROG_DETACH: u32 = 9;
+        const BPF_CMD_LINK_CREATE: u32 = 28;
+        const BPF_CMD_LINK_UPDATE: u32 = 29;
+        const BPF_CMD_LINK_DETACH: u32 = 34;
+
+        let is_lifecycle_cmd = matches!(
+            e.aux,
+            BPF_CMD_PROG_ATTACH
+                | BPF_CMD_PROG_DETACH
+                | BPF_CMD_LINK_CREATE
+                | BPF_CMD_LINK_UPDATE
+                | BPF_CMD_LINK_DETACH
+        );
 
         // Type gate first — the discriminator that separates a rootkit hook from
         // the resource filters the init system loads all day. An empty watch list
         // disables the gate (every load is candidate). A type of 0 (UNSPEC, e.g.
         // an unreadable attr) is "unknown" and falls through — fail toward
         // surfacing rather than silently trusting an unreadable load.
-        if !rules.watch_prog_types.is_empty() {
+        if !is_lifecycle_cmd && !rules.watch_prog_types.is_empty() {
             let prog_type = e.bpf_prog_type.unwrap_or(0);
             let implant_capable = prog_type == 0 || rules.watch_prog_types.contains(&prog_type);
             if !implant_capable {
@@ -6324,6 +6878,70 @@ impl Detector {
         }
 
         let proc = self.enrich(e);
+        if is_lifecycle_cmd {
+            let exe = proc.exe.as_deref().map(exe_identity);
+            let exe_authorised =
+                exe.is_some_and(|path| rules.allow_loader_exes.iter().any(|a| a == path));
+            // Trusted system/runtime identities and Warden itself are verified
+            // from a non-deleted `/proc/<pid>/exe` path. A comm alone never
+            // authorizes a lifecycle command; an unreadable or deleted exe still
+            // surfaces as tampering.
+            let trusted_exe = proc
+                .exe
+                .as_deref()
+                .filter(|raw| !raw.ends_with(" (deleted)"))
+                .is_some_and(|raw| {
+                    let path = exe_identity(raw);
+                    TRUSTED_BPF_LIFECYCLE_EXES.contains(&path)
+                        || (proc.pid == self.self_pid
+                            && std::env::current_exe()
+                                .ok()
+                                .and_then(|p| p.to_str().map(str::to_string))
+                                .as_deref()
+                                == Some(path))
+                });
+            if exe_authorised || trusted_exe {
+                return None;
+            }
+            let cmd_name = match e.aux {
+                BPF_CMD_PROG_ATTACH => "BPF_PROG_ATTACH",
+                BPF_CMD_PROG_DETACH => "BPF_PROG_DETACH",
+                BPF_CMD_LINK_CREATE => "BPF_LINK_CREATE",
+                BPF_CMD_LINK_UPDATE => "BPF_LINK_UPDATE",
+                BPF_CMD_LINK_DETACH => "BPF_LINK_DETACH",
+                _ => "BPF_CMD_UNKNOWN",
+            };
+            let is_tamper = matches!(
+                e.aux,
+                BPF_CMD_PROG_DETACH | BPF_CMD_LINK_UPDATE | BPF_CMD_LINK_DETACH
+            );
+            return Some(Finding {
+                source_ts_ns: e.ts_ns,
+                event_type: FindingType::BpfLoad,
+                severity: if is_tamper {
+                    Severity::Critical
+                } else {
+                    parse_severity(&rules.severity).unwrap_or(Severity::High)
+                },
+                summary: format!(
+                    "unauthorized runtime eBPF lifecycle operation ({cmd_name}): pid {} ({})",
+                    proc.pid, proc.comm
+                ),
+                detail: serde_json::json!({
+                    "reason": if is_tamper {
+                        "bpf_link_or_prog_lifecycle_tamper"
+                    } else {
+                        "bpf_link_or_prog_attach"
+                    },
+                    "bpf_cmd": e.aux,
+                    "bpf_cmd_name": cmd_name,
+                    "mitre_techniques": "T1014,T1562.001",
+                }),
+                process: proc,
+                target_pid: None,
+                wants_kill: false,
+            });
+        }
 
         // W2K-18: a comm is not an identity. `prctl(PR_SET_NAME)` sets it from inside
         // any process, so a loader that called itself "warden" used to be permitted to
@@ -6490,12 +7108,126 @@ impl Detector {
         // host path into a new location. A non-bind mount's source is a device,
         // which is ordinary, so under the default `bind_only` we ignore it.
         const MS_BIND: u32 = 4096;
+        const MS_REMOUNT: u32 = 32;
         let is_bind = e.aux & MS_BIND != 0;
         let is_move_mount = e.aux & crate::events::WARDEN_MOUNT_MOVE_MOUNT != 0;
-        // W8-H02: open_tree(OPEN_TREE_CLONE)+move_mount(2) is the modern Linux
-        // bind-mount API; never drop it under bind_only=true.
-        if rules.bind_only && !is_bind && !is_move_mount {
+        // RASA-069: Evaluate procfs PID-hiding mountpoint on kernel-captured target
+        // (falling back to filename only for synthetic tests without mount_info),
+        // regardless of MS_BIND or move_mount.
+        let target_path = e
+            .mount_info
+            .as_ref()
+            .map(|m| m.target.as_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&e.filename);
+        if is_proc_pid_mount_target(target_path) {
+            return Some(Finding {
+                source_ts_ns: e.ts_ns,
+                event_type: FindingType::MountEscape,
+                severity: Severity::Critical,
+                summary: format!(
+                    "procfs PID-hiding mount (T1014): pid {} ({}) mounted over {}",
+                    proc.pid, proc.comm, target_path
+                ),
+                detail: serde_json::json!({
+                    "reason": "proc_pid_mount_hiding",
+                    "mitre_techniques": "T1014,T1564.001",
+                    "target": target_path,
+                    "source": e.filename,
+                    "flags": e.aux,
+                }),
+                process: proc,
+                target_pid: None,
+                wants_kill: false,
+            });
+        }
+        // RASA-066: Exempt high-risk virtual/kernel filesystems (cgroup, cgroup2,
+        // debugfs, tracefs, securityfs) from `bind_only` suppression inside the
+        // monitored app cgroup or when mounted explicitly.
+        let kernel_fs_type = e
+            .mount_info
+            .as_ref()
+            .map(|m| m.fstype)
+            .filter(|fs| !fs.is_empty());
+        let is_high_risk_kernelfs = matches!(
+            kernel_fs_type,
+            Some("cgroup" | "cgroup2" | "debugfs" | "tracefs" | "securityfs")
+        );
+        if rules.bind_only && !is_bind && !is_move_mount && !is_high_risk_kernelfs {
             return None;
+        }
+        if is_high_risk_kernelfs {
+            let fs = kernel_fs_type.unwrap_or("kernelfs");
+            let dst = e
+                .mount_info
+                .as_ref()
+                .map(|m| m.target.as_str())
+                .unwrap_or("");
+            let in_app_cgroup = self.actor_in_app_cgroup(&proc);
+            let source_explicitly_allowed = rules
+                .allow_sources
+                .iter()
+                .any(|s| s.eq_ignore_ascii_case(&e.filename) || s.eq_ignore_ascii_case(fs));
+            // Routine kernel-filesystem management outside the app cgroup:
+            // (a) an init/mount helper or operator-configured confinement actor
+            //     identified by exact, non-deleted `/proc/<pid>/exe`,
+            // (b) an explicit operator `allow_sources` entry, or
+            // (c) an MS_REMOUNT (e.g. the tracefs group/mode grant unit).
+            // None of these apply to an actor inside the app cgroup, so a
+            // contained cgroup2/debugfs mount still fires.
+            let trusted_actor_exe = proc
+                .exe
+                .as_deref()
+                .filter(|raw| !raw.ends_with(" (deleted)"))
+                .map(exe_identity)
+                .is_some_and(|path| {
+                    TRUSTED_KERNELFS_MOUNT_EXES.contains(&path)
+                        || rules
+                            .allow_actor_exes
+                            .iter()
+                            .any(|a| a.eq_ignore_ascii_case(path))
+                });
+            let routine_remount = e.aux & MS_REMOUNT != 0;
+            if !in_app_cgroup && (source_explicitly_allowed || trusted_actor_exe || routine_remount)
+            {
+                return None;
+            }
+            return Some(Finding {
+                source_ts_ns: e.ts_ns,
+                event_type: FindingType::MountEscape,
+                severity: if fs == "cgroup" || fs == "cgroup2" {
+                    Severity::Critical
+                } else {
+                    Severity::High
+                },
+                summary: format!(
+                    "high-risk kernel filesystem mount ({fs}): pid {} ({}) mounted {} at {}",
+                    proc.pid,
+                    proc.comm,
+                    if e.filename.is_empty() {
+                        fs
+                    } else {
+                        &e.filename
+                    },
+                    if dst.is_empty() { "(unknown)" } else { dst },
+                ),
+                detail: serde_json::json!({
+                    "reason": if fs == "cgroup" || fs == "cgroup2" {
+                        "mount_cgroup_escape_surface"
+                    } else {
+                        "mount_sensitive_kernelfs"
+                    },
+                    "mitre_techniques": "T1611",
+                    "fstype": fs,
+                    "source": e.filename,
+                    "target": dst,
+                    "flags": e.aux,
+                    "in_app_cgroup": self.actor_in_app_cgroup(&proc),
+                }),
+                process: proc,
+                target_pid: None,
+                wants_kill: false,
+            });
         }
 
         // The mount source (device / bind path) rode in on `filename`; an empty
@@ -6784,7 +7516,7 @@ impl Detector {
                             }),
                             process: proc,
                             target_pid: None,
-                            wants_kill: false,
+                            wants_kill: self.cfg.respond.kill_ransomware,
                         });
                     }
                     // W8-M61: Surface non-canary ransomware assessments (e.g. abnormal_truncate_burst,
@@ -6819,7 +7551,7 @@ impl Detector {
                         }),
                         process: proc,
                         target_pid: None,
-                        wants_kill: false,
+                        wants_kill: self.cfg.respond.kill_ransomware,
                     });
                 }
             }
@@ -7332,6 +8064,7 @@ mod tests {
             access: None,
             signal_from_parent: false,
             signal_delivery: None,
+            mount_info: None,
             actor_exe_file: None,
         }
     }
@@ -7362,6 +8095,7 @@ mod tests {
             access: None,
             signal_from_parent: false,
             signal_delivery: Some(SignalDelivery::User),
+            mount_info: None,
             actor_exe_file: None,
         }
     }
@@ -7401,6 +8135,7 @@ mod tests {
             access: None,
             signal_from_parent: false,
             signal_delivery: None,
+            mount_info: None,
             actor_exe_file: None,
         }
     }
@@ -7471,6 +8206,7 @@ mod tests {
             access: None,
             signal_from_parent: false,
             signal_delivery: None,
+            mount_info: None,
             actor_exe_file: None,
         }
     }
@@ -8475,6 +9211,7 @@ mod tests {
             access: None,
             signal_from_parent: false,
             signal_delivery: None,
+            mount_info: None,
             actor_exe_file: None,
         }
     }
@@ -8560,6 +9297,7 @@ mod tests {
             access: None,
             signal_from_parent: false,
             signal_delivery: None,
+            mount_info: None,
             actor_exe_file: None,
         }
     }
@@ -8745,6 +9483,7 @@ mod tests {
             access: None,
             signal_from_parent: false,
             signal_delivery: None,
+            mount_info: None,
             actor_exe_file: None,
         }
     }
@@ -9034,6 +9773,7 @@ mod tests {
             access: None,
             signal_from_parent: false,
             signal_delivery: None,
+            mount_info: None,
             actor_exe_file: None,
         }
     }
@@ -9135,6 +9875,7 @@ mod tests {
             access: None,
             signal_from_parent: false,
             signal_delivery: None,
+            mount_info: None,
             actor_exe_file: None,
         }
     }
@@ -9808,6 +10549,7 @@ mod tests {
             access: None,
             signal_from_parent: false,
             signal_delivery: None,
+            mount_info: None,
             actor_exe_file: None,
         }
     }
@@ -10252,6 +10994,7 @@ mod tests {
             }),
             signal_from_parent: false,
             signal_delivery: None,
+            mount_info: None,
             actor_exe_file: None,
         }
     }
@@ -10410,6 +11153,7 @@ mod tests {
             access: None,
             signal_from_parent: false,
             signal_delivery: None,
+            mount_info: None,
             actor_exe_file: None,
         }
     }
@@ -11900,6 +12644,7 @@ mod tests {
             access: None,
             signal_from_parent: false,
             signal_delivery: None,
+            mount_info: None,
         }
     }
 
@@ -12305,6 +13050,7 @@ mod tests {
             access: None,
             signal_from_parent: false,
             signal_delivery: None,
+            mount_info: None,
         };
         // 1) Random-suffix ransomware rename fires live through judge_and_drain
         let mut rename_ev = mk(Kind::File, 4444, "enc", 1_000_000_000);
@@ -12621,6 +13367,115 @@ mod tests {
                 .map(|f| (&f.summary, f.detail.get("reason")))
                 .collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn rc7_bpf_lifecycle_trusts_only_verified_non_deleted_executables() {
+        let det = |exe: Option<&str>| {
+            Detector::for_explain(
+                Config::safe_default(),
+                FabricatedEvidence {
+                    exe: exe.map(str::to_string),
+                    cmdline: None,
+                    cgroup: None,
+                },
+            )
+        };
+        for cmd in [8u32, 9, 28, 29, 34] {
+            let mut ev = bpf_event_from("systemd", 0, 1234);
+            ev.aux = cmd;
+            // Verified system executable is authorized without an operator list.
+            assert!(
+                det(Some("/usr/lib/systemd/systemd")).judge(&ev).is_none(),
+                "trusted systemd exe must authorize BPF lifecycle cmd {cmd}"
+            );
+            // A spoofed comm on an untrusted exe still convicts.
+            let spoof = det(Some("/tmp/fake-systemd"))
+                .judge(&ev)
+                .unwrap_or_else(|| panic!("spoofed comm must not authorize cmd {cmd}"));
+            assert_eq!(spoof.severity, Severity::Critical);
+            assert!(
+                spoof.detail["reason"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .starts_with("bpf_link_or_prog_"),
+                "unexpected BPF lifecycle reason for cmd {cmd}: {:?}",
+                spoof.detail["reason"]
+            );
+            // Unreadable and deleted executables are never trusted by name.
+            assert!(
+                det(None).judge(&ev).is_some(),
+                "unreadable exe must still fire for cmd {cmd}"
+            );
+            assert!(
+                det(Some("/usr/lib/systemd/systemd (deleted)"))
+                    .judge(&ev)
+                    .is_some(),
+                "deleted trusted-name exe must still fire for cmd {cmd}"
+            );
+        }
+    }
+
+    #[test]
+    fn rc7_kernelfs_mount_exemptions_require_trusted_exe_outside_app_cgroup() {
+        let det = |exe: Option<&str>, cgroup: Option<&str>, app_cgroup: bool| {
+            let mut cfg = Config::safe_default();
+            if app_cgroup {
+                cfg.app.cgroup_contains = vec!["/system.slice/app.service".into()];
+            }
+            Detector::for_explain(
+                cfg,
+                FabricatedEvidence {
+                    exe: exe.map(str::to_string),
+                    cmdline: None,
+                    cgroup: cgroup.map(str::to_string),
+                },
+            )
+        };
+        let kernelfs_event = |source: &str, fstype: &'static str, flags: u32, comm: &str| {
+            let mut ev = mount_event(source, flags);
+            ev.comm = comm.into();
+            ev.mount_info = Some(crate::events::MountInfo {
+                target: "/sys/fs/cgroup".into(),
+                target_root: true,
+                fstype,
+            });
+            ev
+        };
+
+        // Trusted host helper outside the app cgroup: routine cgroup2 mount is silent.
+        let ev = kernelfs_event("cgroup2", "cgroup2", 0, "systemd");
+        assert!(det(Some("/usr/lib/systemd/systemd"), None, false)
+            .judge(&ev)
+            .is_none());
+        // Spoofed comm or deleted/unreadable exe outside the cgroup still fires.
+        let spoof = det(Some("/tmp/fake-systemd"), None, false)
+            .judge(&ev)
+            .expect("spoofed kernelfs actor must fire");
+        assert_eq!(spoof.severity, Severity::Critical);
+        assert_eq!(spoof.detail["reason"], "mount_cgroup_escape_surface");
+        assert!(det(None, None, false).judge(&ev).is_some());
+        assert!(det(Some("/usr/lib/systemd/systemd (deleted)"), None, false)
+            .judge(&ev)
+            .is_some());
+
+        // Routine tracefs MS_REMOUNT outside the app cgroup is silent for an unknown helper.
+        let remount = kernelfs_event("tracefs", "tracefs", 32, "mount");
+        assert!(det(Some("/tmp/remount-helper"), None, false)
+            .judge(&remount)
+            .is_none());
+
+        // Inside the app cgroup even trusted exe / remount must fire.
+        let inside = det(
+            Some("/usr/lib/systemd/systemd"),
+            Some("/system.slice/app.service"),
+            true,
+        );
+        let f = inside
+            .judge(&ev)
+            .expect("contained cgroup2 mount must fire even from trusted exe");
+        assert_eq!(f.severity, Severity::Critical);
+        assert!(inside.judge(&remount).is_some());
     }
 
     #[test]

@@ -123,11 +123,23 @@ impl IocEngine {
             // WRD-27: Reject `/0` CIDRs (`0.0.0.0/0`) so a malformed or poisoned
             // feed can never match every IPv4 destination and trigger alert/quarantine DoS.
             IpAddr::V4(v4) => {
-                if !(1..=32).contains(&prefix) || self.cidrs_v4.len() >= MAX_CIDRS {
+                if !(1..=32).contains(&prefix) {
                     return false;
                 }
                 let mask = u32::MAX << (32 - prefix);
                 let net = u32::from(v4) & mask;
+                if let Some(existing) = self
+                    .cidrs_v4
+                    .iter_mut()
+                    .find(|c| c.network == net && c.mask == mask)
+                {
+                    existing.label = cidr.to_string();
+                    existing.meta = meta;
+                    return true;
+                }
+                if self.cidrs_v4.len() >= MAX_CIDRS {
+                    return false;
+                }
                 self.cidrs_v4.push(CidrV4 {
                     network: net,
                     mask,
@@ -148,11 +160,23 @@ impl IocEngine {
                 if let Some(v4) = v6.to_ipv4_mapped() {
                     if prefix >= 96 {
                         let v4_prefix = prefix - 96;
-                        if !(1..=32).contains(&v4_prefix) || self.cidrs_v4.len() >= MAX_CIDRS {
+                        if !(1..=32).contains(&v4_prefix) {
                             return false;
                         }
                         let mask = u32::MAX << (32 - v4_prefix);
                         let net = u32::from(v4) & mask;
+                        if let Some(existing) = self
+                            .cidrs_v4
+                            .iter_mut()
+                            .find(|c| c.network == net && c.mask == mask)
+                        {
+                            existing.label = cidr.to_string();
+                            existing.meta = meta;
+                            return true;
+                        }
+                        if self.cidrs_v4.len() >= MAX_CIDRS {
+                            return false;
+                        }
                         self.cidrs_v4.push(CidrV4 {
                             network: net,
                             mask,
@@ -162,11 +186,20 @@ impl IocEngine {
                         return true;
                     }
                 }
+                let mask = u128::MAX << (128 - prefix);
+                let net = u128::from(v6) & mask;
+                if let Some(existing) = self
+                    .cidrs_v6
+                    .iter_mut()
+                    .find(|c| c.network == net && c.mask == mask)
+                {
+                    existing.label = cidr.to_string();
+                    existing.meta = meta;
+                    return true;
+                }
                 if self.cidrs_v6.len() >= MAX_CIDRS {
                     return false;
                 }
-                let mask = u128::MAX << (128 - prefix);
-                let net = u128::from(v6) & mask;
                 self.cidrs_v6.push(CidrV6 {
                     network: net,
                     mask,
@@ -181,7 +214,12 @@ impl IocEngine {
     /// Add a malicious domain (matches exact domain and any subdomain).
     #[allow(dead_code)]
     pub fn add_domain(&mut self, domain: &str, meta: IocMeta) {
-        let clean = domain.trim().trim_end_matches('.').to_ascii_lowercase();
+        let clean = domain
+            .trim()
+            .trim_start_matches("*.")
+            .trim_start_matches('.')
+            .trim_end_matches('.')
+            .to_ascii_lowercase();
         if !clean.is_empty() && self.domains.len() < MAX_EXACT_IOCS {
             self.domains.insert(clean, meta);
         }

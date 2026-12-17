@@ -1,10 +1,12 @@
 #!/bin/bash
-# RC.2 soak driver. Runs the agent from the published artifact against a
-# synthetic workload, samples it every minute, performs one planned bridge
+# Release-candidate soak driver. Runs the agent from the named artifact against
+# a synthetic workload, samples it every minute, performs one planned bridge
 # outage, one SIGHUP and one graceful restart, then writes RESULT.txt.
 #
-# The plan and every acceptance criterion are fixed in
-# docs/release/RC2_SOAK_PLAN.md before this script is started.
+# The plan and every acceptance criterion are fixed in a plan document under
+# docs/release/ before this script is started (RC6_SOAK_PLAN.md for the rc.6
+# 24 h run; RC2_SOAK_PLAN.md and RC3_SHORT_SOAK_DEVIATION.md are the historical
+# rc.2/rc.3 records).
 #
 # Usage (on the disposable guest, as root):
 #   nohup bash run-soak.sh --duration 86400 >out/nohup.log 2>&1 &
@@ -15,7 +17,14 @@ STATE=${STATE:-/var/lib/warden-soak}
 OUT=$STATE/out
 WARDEN=${WARDEN:-/usr/local/bin/warden-soak}
 CONFIG=${CONFIG:-/etc/warden-soak/soak.toml}
-EXPECTED_SHA=f170751f6c6b1f6312c6b17b9a6128228b2daefd977963b7641d93cc0e85f79e
+# 0.1.0-rc.6 portable artifact built in an Ubuntu 22.04.5 container (glibc
+# 2.34+), embedding eBPF object 241dd44b... / FNV-1a 242f69259ab6f9b3. The
+# pre-registered 24 h plan for this artifact is docs/release/RC6_SOAK_PLAN.md
+# (criteria unchanged from RC2_SOAK_PLAN.md §4); it is still NOT_RUN. The rc.2
+# run failed `soak.cpu`, the rc.3 short run failed `soak.ring_drops`, and the
+# rc.5 70-minute smoke (RC5_SOAK_SMOKE_DEVIATION.md) was `PARTIAL` on a
+# superseded artifact; none of them transfers to this artifact.
+EXPECTED_SHA=80828fb077787ab90f0c238cdd838e3d94fe15059b95e7aa20724dcc7fb8bf4b
 SINK_PORT=18080
 
 DURATION=86400
@@ -291,7 +300,7 @@ main() {
 
   cat >/etc/systemd/system/warden-soak-sink.service <<EOF
 [Unit]
-Description=Warden RC.2 soak local sink
+Description=Warden soak local sink
 [Service]
 Type=simple
 ExecStart=/usr/bin/python3 $BASE/sink.py --port $SINK_PORT --stats $OUT/sink-stats.json --log $OUT/sink.log
@@ -302,7 +311,7 @@ EOF
 
   cat >/etc/systemd/system/warden-soak.service <<EOF
 [Unit]
-Description=Warden RC.2 soak agent
+Description=Warden soak agent
 After=network.target
 [Service]
 Type=simple
@@ -339,7 +348,7 @@ EOF
     sleep 1
     tries=$((tries + 1))
   done
-  event workload_start "cgroup=$(cat /sys/fs/cgroup/soak.slice/soak-workload.service/cgroup.procs 2>/dev/null | tr '\n' ' ')"
+  event workload_start "cgroup=$(tr '\n' ' ' 2>/dev/null < /sys/fs/cgroup/soak.slice/soak-workload.service/cgroup.procs)"
 
   if ! start_warden; then
     jlog "FATAL: warden did not reach the event loop"

@@ -550,6 +550,7 @@ fn scenario(cfg: &Config, req: &Request) -> Result<Scenario> {
             Some(v) => Some(parse_delivery(&v)?),
             None => None,
         },
+        mount_info: None,
     };
 
     let evidence = FabricatedEvidence {
@@ -2621,6 +2622,7 @@ mod tests {
             access: None,
             signal_from_parent: false,
             signal_delivery: None,
+            mount_info: None,
             actor_exe_file: None,
         };
         ev.ts_ns = 0;

@@ -244,8 +244,11 @@ impl KernelIntegrityMonitor {
 
         let mut drifts = Vec::new();
 
-        // 1. Kernel Modules: Added / Removed / Replaced
-        if base.completeness.modules_complete && current.completeness.modules_complete {
+        // 1. Kernel Modules: Added / Removed / Replaced (RASA-070: Added/Replaced
+        // still run on partial snapshots; only Removed requires full completeness).
+        if base.completeness.modules_complete
+            && (current.completeness.modules_complete || !current.modules.is_empty())
+        {
             for (name, cur_mod) in &current.modules {
                 match base.modules.get(name) {
                     None => {
@@ -289,16 +292,18 @@ impl KernelIntegrityMonitor {
                     }
                 }
             }
-            for name in base.modules.keys() {
-                if !current.modules.contains_key(name) {
-                    drifts.push(KernelDriftEvent {
-                        domain: "kernel_module",
-                        change: DriftChange::Removed,
-                        object_key: name.clone(),
-                        mitre_technique: "T1562.001",
-                        severity: Severity::Medium,
-                        summary: format!("baseline kernel module '{}' was unloaded", name),
-                    });
+            if current.completeness.modules_complete {
+                for name in base.modules.keys() {
+                    if !current.modules.contains_key(name) {
+                        drifts.push(KernelDriftEvent {
+                            domain: "kernel_module",
+                            change: DriftChange::Removed,
+                            object_key: name.clone(),
+                            mitre_technique: "T1562.001",
+                            severity: Severity::Medium,
+                            summary: format!("baseline kernel module '{}' was unloaded", name),
+                        });
+                    }
                 }
             }
         }
@@ -393,8 +398,11 @@ impl KernelIntegrityMonitor {
                 }
             }
         }
-        // 3. BPF Maps: Added / Removed / Replaced (shape or id swap on named map)
-        if base.completeness.bpf_maps_complete && current.completeness.bpf_maps_complete {
+        // 3. BPF Maps: Added / Removed / Replaced (RASA-070: Added/Replaced run
+        // on partial snapshots; only Removed requires full completeness).
+        if base.completeness.bpf_maps_complete
+            && (current.completeness.bpf_maps_complete || !current.bpf_maps.is_empty())
+        {
             // WRD-12: Group by map name into vectors so two distinct maps sharing
             // a 15-byte truncated kernel name never overwrite each other in a map.
             let mut base_maps_by_name: BTreeMap<&str, Vec<&BpfMapRecord>> = BTreeMap::new();
@@ -448,25 +456,30 @@ impl KernelIntegrityMonitor {
                     });
                 }
             }
-            for (id, base_m) in &base.bpf_maps {
-                if !current.bpf_maps.contains_key(id) && !replaced_map_ids.contains(id) {
-                    drifts.push(KernelDriftEvent {
-                        domain: "bpf_map",
-                        change: DriftChange::Removed,
-                        object_key: format!("map:{}:{}", id, base_m.name),
-                        mitre_technique: "T1562.001",
-                        severity: Severity::High,
-                        summary: format!(
-                            "baseline BPF map removed: id={} name='{}'",
-                            id, base_m.name
-                        ),
-                    });
+            if current.completeness.bpf_maps_complete {
+                for (id, base_m) in &base.bpf_maps {
+                    if !current.bpf_maps.contains_key(id) && !replaced_map_ids.contains(id) {
+                        drifts.push(KernelDriftEvent {
+                            domain: "bpf_map",
+                            change: DriftChange::Removed,
+                            object_key: format!("map:{}:{}", id, base_m.name),
+                            mitre_technique: "T1562.001",
+                            severity: Severity::High,
+                            summary: format!(
+                                "baseline BPF map removed: id={} name='{}'",
+                                id, base_m.name
+                            ),
+                        });
+                    }
                 }
             }
         }
 
-        // 4. BPF Links: Unexpected Attach / Detach / Retarget
-        if base.completeness.bpf_links_complete && current.completeness.bpf_links_complete {
+        // 4. BPF Links: Unexpected Attach / Detach / Retarget (RASA-070:
+        // Attached/Replaced run on partial snapshots; only Detached requires completeness).
+        if base.completeness.bpf_links_complete
+            && (current.completeness.bpf_links_complete || !current.bpf_links.is_empty())
+        {
             for (id, cur_l) in &current.bpf_links {
                 match base.bpf_links.get(id) {
                     None => drifts.push(KernelDriftEvent {
@@ -496,19 +509,21 @@ impl KernelIntegrityMonitor {
                     _ => {}
                 }
             }
-            for (id, base_l) in &base.bpf_links {
-                if !current.bpf_links.contains_key(id) {
-                    drifts.push(KernelDriftEvent {
-                        domain: "bpf_link",
-                        change: DriftChange::Detached,
-                        object_key: format!("link:{}:prog:{}", id, base_l.prog_id),
-                        mitre_technique: "T1562.001",
-                        severity: Severity::Critical,
-                        summary: format!(
-                            "baseline BPF link unexpectedly detached: link_id={} prog_id={}",
-                            id, base_l.prog_id
-                        ),
-                    });
+            if current.completeness.bpf_links_complete {
+                for (id, base_l) in &base.bpf_links {
+                    if !current.bpf_links.contains_key(id) {
+                        drifts.push(KernelDriftEvent {
+                            domain: "bpf_link",
+                            change: DriftChange::Detached,
+                            object_key: format!("link:{}:prog:{}", id, base_l.prog_id),
+                            mitre_technique: "T1562.001",
+                            severity: Severity::Critical,
+                            summary: format!(
+                                "baseline BPF link unexpectedly detached: link_id={} prog_id={}",
+                                id, base_l.prog_id
+                            ),
+                        });
+                    }
                 }
             }
         }
@@ -529,21 +544,37 @@ impl KernelIntegrityMonitor {
                     ),
                 });
             }
-            if base.completeness.bpf_programs_complete
-                && current.completeness.bpf_programs_complete
-                && base.lsm_bpf_prog_ids != current.lsm_bpf_prog_ids
-            {
-                drifts.push(KernelDriftEvent {
-                    domain: "lsm_hooks",
-                    change: DriftChange::Changed,
-                    object_key: "bpf_lsm_program_set".to_string(),
-                    mitre_technique: "T1014",
-                    severity: Severity::Critical,
-                    summary: format!(
-                        "attached BPF-LSM hook program set changed ({:?} -> {:?})",
-                        base.lsm_bpf_prog_ids, current.lsm_bpf_prog_ids
-                    ),
-                });
+            if base.completeness.bpf_programs_complete {
+                if current.completeness.bpf_programs_complete {
+                    if base.lsm_bpf_prog_ids != current.lsm_bpf_prog_ids {
+                        drifts.push(KernelDriftEvent {
+                            domain: "lsm_hooks",
+                            change: DriftChange::Changed,
+                            object_key: "bpf_lsm_program_set".to_string(),
+                            mitre_technique: "T1014",
+                            severity: Severity::Critical,
+                            summary: format!(
+                                "attached BPF-LSM hook program set changed ({:?} -> {:?})",
+                                base.lsm_bpf_prog_ids, current.lsm_bpf_prog_ids
+                            ),
+                        });
+                    }
+                } else {
+                    for &id in &current.lsm_bpf_prog_ids {
+                        if !base.lsm_bpf_prog_ids.contains(&id) {
+                            drifts.push(KernelDriftEvent {
+                                domain: "lsm_hooks",
+                                change: DriftChange::Attached,
+                                object_key: format!("bpf_lsm_prog:{id}"),
+                                mitre_technique: "T1014",
+                                severity: Severity::Critical,
+                                summary: format!(
+                                    "unexpected BPF-LSM hook program attached (id={id}) during partial scan"
+                                ),
+                            });
+                        }
+                    }
+                }
             }
         }
         if let (Some(bt), Some(ct)) = (base.kernel_tainted, current.kernel_tainted) {
@@ -572,7 +603,10 @@ impl KernelIntegrityMonitor {
 
         // 7. Cross-view DKOM hidden LKM detection: `/sys/module/<name>/refcnt` vs `/proc/modules`.
         let mut hidden_lkm_count = 0usize;
-        if current.completeness.modules_complete && current.completeness.sysfs_modules_complete {
+        if current.completeness.modules_complete
+            && (current.completeness.sysfs_modules_complete
+                || !current.sysfs_loadable_modules.is_empty())
+        {
             for mod_name in &current.sysfs_loadable_modules {
                 if !current.modules.contains_key(mod_name) {
                     hidden_lkm_count += 1;
@@ -591,7 +625,9 @@ impl KernelIntegrityMonitor {
         }
 
         // 8. Live ftrace syscall/security-hook hijacking detection (catches non-BPF ftrace rootkits).
-        if current.completeness.ftrace_complete {
+        if base.completeness.ftrace_complete
+            && (current.completeness.ftrace_complete || !current.ftrace_sensitive_hooks.is_empty())
+        {
             for sym in &current.ftrace_sensitive_hooks {
                 if !base.ftrace_sensitive_hooks.contains(sym) {
                     drifts.push(KernelDriftEvent {
@@ -861,6 +897,7 @@ pub fn drift_to_finding(drift: &KernelDriftEvent, ts_ns: u64) -> Finding {
     let event_type = match drift.domain {
         "kernel_module" => FindingType::ModuleLoad,
         "bpf_program" | "bpf_map" | "bpf_link" => FindingType::BpfLoad,
+        "integrity_coverage_gap" => FindingType::SelfDegraded,
         _ => FindingType::SelfTamper,
     };
     Finding {

@@ -445,6 +445,13 @@ impl Stream {
             Self::Tls(s) => s.set_read_timeout(timeout),
         }
     }
+
+    fn set_write_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+        match self {
+            Self::Plain(s) => s.set_write_timeout(timeout),
+            Self::Tls(s) => s.set_write_timeout(timeout),
+        }
+    }
 }
 
 impl Read for Stream {
@@ -697,7 +704,16 @@ pub fn envelope_with_health(
         "agent_observed_at"
     };
 
+    let summary_wire = crate::safe_log::redact_secrets(&f.summary);
+    let mut process_wire = f.process.clone();
+    if let Some(ref mut cmd) = process_wire.cmdline {
+        let red_cmd = crate::safe_log::redact_secrets(cmd);
+        if red_cmd != *cmd {
+            *cmd = red_cmd;
+        }
+    }
     let mut detail_wire = f.detail.clone();
+    crate::safe_log::redact_json_value(&mut detail_wire);
     if let Some(obj) = detail_wire.as_object_mut() {
         if !obj.contains_key("audit_chain") {
             if let (Some(seq), Some(prev_hash), Some(record_hash)) = (
@@ -748,8 +764,8 @@ pub fn envelope_with_health(
         "event_time_clock": "realtime_unix_ms",
         "event_type": f.event_type,
         "severity": f.severity,
-        "summary": f.summary,
-        "process": f.process,
+        "summary": summary_wire,
+        "process": process_wire,
         "identity_consistency": identity_consistency(f).as_str(),
         "target_pid": f.target_pid,
         "action": action.as_str(),
@@ -839,6 +855,9 @@ pub struct BridgeClient {
     /// Phase 7: outstanding bounded lookups. A stalled OS resolver consumes a
     /// slot until it answers; above the cap, attempts fail closed immediately.
     dns_inflight: Arc<AtomicUsize>,
+    /// Persistent HTTP/1.1 keep-alive connection (plain TCP or mTLS) reused across
+    /// batches to avoid per-batch TCP 3-way and OpenSSL mTLS handshakes.
+    pooled_conn: Mutex<Option<Stream>>,
 }
 
 impl BridgeClient {
@@ -871,6 +890,7 @@ impl BridgeClient {
             resolved: Mutex::new(None),
             resolver: Arc::new(SystemDnsResolver),
             dns_inflight: Arc::new(AtomicUsize::new(0)),
+            pooled_conn: Mutex::new(None),
         })
     }
 
@@ -950,6 +970,20 @@ impl BridgeClient {
     /// `ResolveFailure`, never an empty clean inventory of addresses.
     fn resolve_within(&self, budget: Duration) -> Result<SocketAddr, ResolveFailure> {
         if let Some(addr) = self.cached() {
+            return self.check_uplink(addr);
+        }
+        // An IP literal needs no resolver and must never consume one of the
+        // deliberately scarce DNS slots: parsing it locally keeps concurrent
+        // first-deliveries from starving each other on the resolver gate.
+        let literal_host = self
+            .target
+            .host
+            .strip_prefix('[')
+            .and_then(|h| h.strip_suffix(']'))
+            .unwrap_or(&self.target.host);
+        if let Ok(ip) = literal_host.parse::<IpAddr>() {
+            let addr = SocketAddr::new(ip, self.target.port);
+            *self.resolved.lock().unwrap_or_else(|e| e.into_inner()) = Some(addr);
             return self.check_uplink(addr);
         }
         if budget.is_zero() {
@@ -1152,7 +1186,7 @@ impl BridgeClient {
              {sig_block}\
              Content-Type: application/json\r\n\
              Content-Length: {len}\r\n\
-             Connection: close\r\n\
+             Connection: keep-alive\r\n\
              \r\n",
             path = self.target.path,
             host = self.target.host_header,
@@ -1162,142 +1196,377 @@ impl BridgeClient {
         ))
     }
 
+    fn take_pooled_conn(&self) -> Option<Stream> {
+        match self.pooled_conn.lock() {
+            Ok(mut g) => g.take(),
+            Err(poisoned) => poisoned.into_inner().take(),
+        }
+    }
+
+    fn return_pooled_conn(&self, stream: Stream) {
+        match self.pooled_conn.lock() {
+            Ok(mut g) => *g = Some(stream),
+            Err(poisoned) => *poisoned.into_inner() = Some(stream),
+        }
+    }
+
     fn post_body(&self, body: &[u8], label: &str) -> Attempt {
         let started = Instant::now();
         let budget_ms = self.cfg.timeout_ms;
 
-        // Phase 7: resolution is inside the same end-to-end budget as the rest
-        // of the attempt. The worker is bounded, so a stalled OS resolver can
-        // hold at most one slot until it answers; the caller returns at the
-        // deadline with an explicit retry reason instead of hanging the drain
-        // loop or caching an empty answer as "clean".
-        let Some(dns_budget) = self.remaining(started) else {
-            return Attempt::Retry(format!("timeout_ms={budget_ms} spent before resolving"));
-        };
-        let addr = match self.resolve_within(dns_budget) {
-            Ok(a) => a,
-            Err(e) => return Attempt::Retry(format!("resolving {}: {e}", self.target.host)),
-        };
-
-        let Some(left) = self.remaining(started) else {
-            return Attempt::Retry(format!("timeout_ms={budget_ms} spent before connecting"));
-        };
-        let tcp = match TcpStream::connect_timeout(&addr, left) {
-            Ok(s) => s,
-            Err(e) => {
-                self.forget();
-                return Attempt::Retry(format!("connecting to {addr}: {e}"));
-            }
-        };
-        let _ = tcp.set_nodelay(true);
-
-        let Some(left) = self.remaining(started) else {
-            return Attempt::Retry(format!("timeout_ms={budget_ms} spent connecting"));
-        };
-        if let Err(e) = tcp
-            .set_write_timeout(Some(left))
-            .and_then(|()| tcp.set_read_timeout(Some(left)))
-        {
-            return Attempt::Retry(format!("setting transport timeout: {e}"));
-        }
-        // Both timeouts are installed on the fd BEFORE the TLS handshake: a
-        // stalled server must not be able to hold the drain loop past the one
-        // budget the operator configured.
-        let mut stream = match &self.tls {
-            Some(ctx) => {
-                let hostname = tls_identity(&self.target.host, self.cfg.tls_sni.as_deref());
-                match ctx.connect(tcp, hostname) {
-                    Ok(s) => Stream::Tls(s),
-                    Err(e) => {
-                        self.forget();
-                        return Attempt::Retry(format!(
-                            "mutual TLS handshake with {hostname}: {e:#}"
-                        ));
-                    }
-                }
-            }
-            None => Stream::Plain(tcp),
-        };
-
+        // Validate headers and compute HMAC signature before touching the network.
         let req = match self.request_head_for_body(body) {
             Ok(head) => head,
             // Unsafe config is permanent: replaying the same poisoned bytes
             // later cannot fix them, and the error never contains the key.
             Err(e) => return Attempt::Refused(format!("unsafe bridge request config: {e}")),
         };
-        // A partial write leaves the peer with a truncated request, so it counts
-        // as a transient failure — the far side may have seen nothing at all.
-        if let Err(e) = stream
-            .write_all(req.as_bytes())
-            .and_then(|()| stream.write_all(body))
-            .and_then(|()| stream.flush())
-        {
-            self.forget();
-            return Attempt::Retry(format!("sending {label}: {e}"));
-        }
 
-        // Read only the status line first. Draining the body on every success
-        // would let a peer that dribbles its response hold the sender for the
-        // whole budget; the 400 case reads the short error body separately,
-        // below, because that is where the per-index reasons live.
-        let mut buf = Vec::with_capacity(256);
-        let mut chunk = [0u8; 256];
-        loop {
-            let Some(left) = self.remaining(started) else {
-                return Attempt::Retry(format!(
-                    "timeout_ms={budget_ms} spent before a response arrived"
-                ));
-            };
-            if let Err(e) = stream.set_read_timeout(Some(left)) {
-                return Attempt::Retry(format!("setting read timeout: {e}"));
-            }
-            match stream.read(&mut chunk) {
-                Ok(0) => break,
-                Ok(n) => {
-                    buf.extend_from_slice(&chunk[..n]);
-                    if buf.contains(&b'\n') || buf.len() >= MAX_RESPONSE {
-                        break;
+        // At most 2 passes: pass 0 may reuse a pooled keep-alive connection; if
+        // the server closed that idle socket before answering, pass 1 opens a
+        // fresh TCP(+mTLS) connection inside the same end-to-end budget.
+        for attempt_idx in 0..2 {
+            let (mut stream, reused) = if attempt_idx == 0 {
+                if let Some(s) = self.take_pooled_conn() {
+                    let Some(left) = self.remaining(started) else {
+                        return Attempt::Retry(format!(
+                            "timeout_ms={budget_ms} spent before reusing connection"
+                        ));
+                    };
+                    if s.set_write_timeout(Some(left)).is_ok()
+                        && s.set_read_timeout(Some(left)).is_ok()
+                    {
+                        (s, true)
+                    } else {
+                        match self.open_fresh_stream(started, budget_ms) {
+                            Ok(fresh) => (fresh, false),
+                            Err(retry) => return retry,
+                        }
+                    }
+                } else {
+                    match self.open_fresh_stream(started, budget_ms) {
+                        Ok(fresh) => (fresh, false),
+                        Err(retry) => return retry,
                     }
                 }
-                Err(e)
-                    if e.kind() == std::io::ErrorKind::WouldBlock
-                        || e.kind() == std::io::ErrorKind::TimedOut =>
-                {
-                    return Attempt::Retry(format!(
-                        "reading the response: no complete status line within timeout_ms={budget_ms}"
-                    ));
+            } else {
+                match self.open_fresh_stream(started, budget_ms) {
+                    Ok(fresh) => (fresh, false),
+                    Err(retry) => return retry,
                 }
-                Err(e) => return Attempt::Retry(format!("reading the response: {e}")),
+            };
+
+            // A partial write leaves the peer with a truncated request, so it counts
+            // as a transient failure — the far side may have seen nothing at all.
+            if let Err(e) = stream
+                .write_all(req.as_bytes())
+                .and_then(|()| stream.write_all(body))
+                .and_then(|()| stream.flush())
+            {
+                if reused {
+                    continue;
+                }
+                self.forget();
+                return Attempt::Retry(format!("sending {label}: {e}"));
             }
+
+            // Read response headers (up to `\r\n\r\n` or EOF). A peer closing an
+            // idle keep-alive socket returns 0 bytes; transparently reconnect once.
+            let mut buf = Vec::with_capacity(256);
+            let mut chunk = [0u8; 256];
+            let mut eof = false;
+            loop {
+                let Some(left) = self.remaining(started) else {
+                    return Attempt::Retry(format!(
+                        "timeout_ms={budget_ms} spent before a response arrived"
+                    ));
+                };
+                if let Err(e) = stream.set_read_timeout(Some(left)) {
+                    return Attempt::Retry(format!("setting read timeout: {e}"));
+                }
+                match stream.read(&mut chunk) {
+                    Ok(0) => {
+                        eof = true;
+                        break;
+                    }
+                    Ok(n) => {
+                        buf.extend_from_slice(&chunk[..n]);
+                        if find_header_end(&buf).is_some() || buf.len() >= MAX_RESPONSE {
+                            break;
+                        }
+                        // If a minimal server sent only a status line without a full
+                        // header block and is about to close or stall, keep reading
+                        // until header end, EOF, or budget.
+                    }
+                    Err(e)
+                        if e.kind() == std::io::ErrorKind::WouldBlock
+                            || e.kind() == std::io::ErrorKind::TimedOut =>
+                    {
+                        if buf.contains(&b'\n') {
+                            break;
+                        }
+                        return Attempt::Retry(format!(
+                            "reading the response: no complete status line within timeout_ms={budget_ms}"
+                        ));
+                    }
+                    Err(e) => {
+                        if reused && buf.is_empty() {
+                            break;
+                        }
+                        return Attempt::Retry(format!("reading the response: {e}"));
+                    }
+                }
+            }
+
+            if buf.is_empty() {
+                if reused {
+                    continue;
+                }
+                // Accepted, then closed without answering. Whether the row was
+                // stored is unknowable from here, which is exactly the case the
+                // event id exists for: retrying is safe because a redelivery is
+                // recognisable.
+                return Attempt::Retry(format!("{label}: connection closed with no response"));
+            }
+
+            let status = match parse_status(&buf) {
+                Ok(status) => status,
+                Err(e) => return Attempt::Retry(format!("unparseable response: {e}")),
+            };
+
+            if status == 400 {
+                // A validation refusal carries `errors[].index`. Read the rest of
+                // this short body inside the SAME budget; without it we cannot tell
+                // which finding was bad and would be back to dropping the batch.
+                if !eof {
+                    read_error_body(&mut stream, &mut buf, started, budget_ms);
+                }
+                return match parse_rejections(&buf) {
+                    Some((rejections, detail)) => Attempt::NamedRejections(rejections, detail),
+                    None => Attempt::Refused(
+                        "WardenCloud ingest returned HTTP 400 without a usable errors[] list"
+                            .to_string(),
+                    ),
+                };
+            }
+
+            let attempt = classify(status);
+            // Reuse the connection ONLY on 2xx when the server did not ask to close
+            // and the response body framing is explicitly bounded and fully drained.
+            if matches!(attempt, Attempt::Accepted)
+                && !eof
+                && drain_keepalive_body(&mut stream, &mut buf, status, started, budget_ms)
+            {
+                self.return_pooled_conn(stream);
+            }
+            return attempt;
         }
 
-        if buf.is_empty() {
-            // Accepted, then closed without answering. Whether the row was
-            // stored is unknowable from here, which is exactly the case the
-            // event id exists for: retrying is safe because a redelivery is
-            // recognisable.
-            return Attempt::Retry(format!("{label}: connection closed with no response"));
-        }
-        let status = match parse_status(&buf) {
-            Ok(status) => status,
-            Err(e) => return Attempt::Retry(format!("unparseable response: {e}")),
+        Attempt::Retry(format!("{label}: keep-alive reconnect exhausted"))
+    }
+
+    fn open_fresh_stream(&self, started: Instant, budget_ms: u64) -> Result<Stream, Attempt> {
+        let Some(dns_budget) = self.remaining(started) else {
+            return Err(Attempt::Retry(format!(
+                "timeout_ms={budget_ms} spent before resolving"
+            )));
+        };
+        let addr = match self.resolve_within(dns_budget) {
+            Ok(a) => a,
+            Err(e) => {
+                return Err(Attempt::Retry(format!(
+                    "resolving {}: {e}",
+                    self.target.host
+                )))
+            }
         };
 
-        if status == 400 {
-            // A validation refusal carries `errors[].index`. Read the rest of
-            // this short body inside the SAME budget; without it we cannot tell
-            // which finding was bad and would be back to dropping the batch.
-            read_error_body(&mut stream, &mut buf, started, budget_ms);
-            return match parse_rejections(&buf) {
-                Some((rejections, detail)) => Attempt::NamedRejections(rejections, detail),
-                None => Attempt::Refused(
-                    "WardenCloud ingest returned HTTP 400 without a usable errors[] list"
-                        .to_string(),
-                ),
-            };
+        let Some(left) = self.remaining(started) else {
+            return Err(Attempt::Retry(format!(
+                "timeout_ms={budget_ms} spent before connecting"
+            )));
+        };
+        let tcp = match TcpStream::connect_timeout(&addr, left) {
+            Ok(s) => s,
+            Err(e) => {
+                self.forget();
+                return Err(Attempt::Retry(format!("connecting to {addr}: {e}")));
+            }
+        };
+        let _ = tcp.set_nodelay(true);
+
+        let Some(left) = self.remaining(started) else {
+            return Err(Attempt::Retry(format!(
+                "timeout_ms={budget_ms} spent connecting"
+            )));
+        };
+        if let Err(e) = tcp
+            .set_write_timeout(Some(left))
+            .and_then(|()| tcp.set_read_timeout(Some(left)))
+        {
+            return Err(Attempt::Retry(format!("setting transport timeout: {e}")));
         }
-        classify(status)
+        // Both timeouts are installed on the fd BEFORE the TLS handshake: a
+        // stalled server must not be able to hold the drain loop past the one
+        // budget the operator configured.
+        match &self.tls {
+            Some(ctx) => {
+                let hostname = tls_identity(&self.target.host, self.cfg.tls_sni.as_deref());
+                match ctx.connect(tcp, hostname) {
+                    Ok(s) => Ok(Stream::Tls(s)),
+                    Err(e) => {
+                        self.forget();
+                        Err(Attempt::Retry(format!(
+                            "mutual TLS handshake with {hostname}: {e:#}"
+                        )))
+                    }
+                }
+            }
+            None => Ok(Stream::Plain(tcp)),
+        }
     }
+}
+
+/// Inspect HTTP/1.1 response headers and drain any bounded response body so the
+/// underlying TCP/TLS stream is cleanly positioned for keep-alive reuse.
+/// Returns `true` ONLY when the stream is provably reusable.
+fn drain_keepalive_body(
+    stream: &mut Stream,
+    buf: &mut Vec<u8>,
+    status: u16,
+    started: Instant,
+    budget_ms: u64,
+) -> bool {
+    let Some((hdr_end, sep_len)) = find_header_end(buf) else {
+        return false;
+    };
+    let Ok(head) = std::str::from_utf8(&buf[..hdr_end]) else {
+        return false;
+    };
+    let mut is_http_11 = false;
+    let mut conn_close = false;
+    let mut conn_keep_alive = false;
+    let mut content_length: Option<usize> = None;
+    let mut has_transfer_encoding = false;
+    let mut is_chunked = false;
+
+    for (idx, line) in head.lines().enumerate() {
+        if idx == 0 {
+            is_http_11 = line.starts_with("HTTP/1.1 ");
+            continue;
+        }
+        if let Some((name, val)) = line.split_once(':') {
+            let v = val.trim();
+            if name.eq_ignore_ascii_case("connection") {
+                for tok in v.split(',') {
+                    let t = tok.trim();
+                    if t.eq_ignore_ascii_case("close") {
+                        conn_close = true;
+                    } else if t.eq_ignore_ascii_case("keep-alive") {
+                        conn_keep_alive = true;
+                    }
+                }
+            } else if name.eq_ignore_ascii_case("content-length") {
+                // RFC 9112 §6.3: reject non-digit signs/lists and conflicting duplicates.
+                if v.is_empty() || !v.bytes().all(|b| b.is_ascii_digit()) {
+                    return false;
+                }
+                let Ok(n) = v.parse::<usize>() else {
+                    return false;
+                };
+                if let Some(prev) = content_length {
+                    if prev != n {
+                        return false;
+                    }
+                } else {
+                    content_length = Some(n);
+                }
+            } else if name.eq_ignore_ascii_case("transfer-encoding") {
+                has_transfer_encoding = true;
+                // RFC 9112 §6.3: `chunked` must be the final transfer-coding.
+                let last_coding = v
+                    .split(',')
+                    .map(str::trim)
+                    .rfind(|s| !s.is_empty())
+                    .unwrap_or("");
+                is_chunked = last_coding.eq_ignore_ascii_case("chunked");
+            }
+        }
+    }
+
+    // RFC 9112 §6.3: never reuse a connection when Transfer-Encoding and
+    // Content-Length both appear (request/response smuggling ambiguity), or
+    // when a non-chunked Transfer-Encoding is present.
+    if has_transfer_encoding && (content_length.is_some() || !is_chunked) {
+        return false;
+    }
+
+    if conn_close || (!is_http_11 && !conn_keep_alive) {
+        return false;
+    }
+
+    // 1xx, 204, 304 responses have no body per RFC 9112.
+    if (100..200).contains(&status) || status == 204 || status == 304 {
+        return buf.len() == hdr_end + sep_len;
+    }
+
+    let body_start = hdr_end + sep_len;
+    if let Some(cl) = content_length {
+        if cl > MAX_RESPONSE {
+            return false;
+        }
+        let target_len = body_start.saturating_add(cl);
+        if buf.len() > target_len {
+            return false;
+        }
+        let mut chunk = [0u8; 256];
+        while buf.len() < target_len {
+            let elapsed = started.elapsed().as_millis() as u64;
+            if elapsed >= budget_ms {
+                return false;
+            }
+            let left = Duration::from_millis((budget_ms - elapsed).max(1));
+            if stream.set_read_timeout(Some(left)).is_err() {
+                return false;
+            }
+            let want = (target_len - buf.len()).min(chunk.len());
+            match stream.read(&mut chunk[..want]) {
+                Ok(0) | Err(_) => return false,
+                Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            }
+        }
+        return buf.len() == target_len;
+    }
+
+    if is_chunked {
+        let mut chunk = [0u8; 256];
+        loop {
+            if let Some(consumed) = chunked_body_consumed_len(&buf[body_start..]) {
+                // Stream is reusable ONLY when the entire chunked body (including
+                // terminating `0\r\n`, any optional trailer lines, and final `\r\n`)
+                // was consumed with zero extra unread bytes remaining in `buf`.
+                return body_start + consumed == buf.len();
+            }
+            if buf.len() >= MAX_RESPONSE {
+                return false;
+            }
+            let elapsed = started.elapsed().as_millis() as u64;
+            if elapsed >= budget_ms {
+                return false;
+            }
+            let left = Duration::from_millis((budget_ms - elapsed).max(1));
+            if stream.set_read_timeout(Some(left)).is_err() {
+                return false;
+            }
+            match stream.read(&mut chunk) {
+                Ok(0) | Err(_) => return false,
+                Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            }
+        }
+    }
+
+    // No Content-Length and not chunked => close-delimited body, cannot reuse.
+    false
 }
 
 /// Finish reading a 400 body. Best-effort by design: stops as soon as
@@ -1371,6 +1640,40 @@ fn find_header_end(buf: &[u8]) -> Option<(usize, usize)> {
 
 /// Byte-level RFC 9112 chunked transfer decoder. Operates strictly on raw bytes
 /// so multi-byte UTF-8 characters split across chunk boundaries can never panic.
+/// RFC 9112 strict chunked-body framing validator: returns the exact number of
+/// bytes consumed including every chunk, the `0[;ext]\r\n` terminator, any
+/// optional trailer header lines, and the final empty `\r\n`.
+fn chunked_body_consumed_len(raw: &[u8]) -> Option<usize> {
+    let mut pos = 0usize;
+    loop {
+        let rest = raw.get(pos..)?;
+        let rel_crlf = rest.windows(2).position(|w| w == b"\r\n")?;
+        let size_line = std::str::from_utf8(&rest[..rel_crlf]).ok()?;
+        let size_hex = size_line.split(';').next()?.trim();
+        let size = usize::from_str_radix(size_hex, 16).ok()?;
+        pos += rel_crlf + 2;
+        if size == 0 {
+            // Consume optional trailer header lines until the terminating empty line `\r\n`.
+            loop {
+                let tail = raw.get(pos..)?;
+                let line_end = tail.windows(2).position(|w| w == b"\r\n")?;
+                pos += line_end + 2;
+                if line_end == 0 {
+                    return Some(pos);
+                }
+            }
+        }
+        let end = pos.checked_add(size)?;
+        if raw.len() < end.checked_add(2)? {
+            return None;
+        }
+        if &raw[end..end + 2] != b"\r\n" {
+            return None;
+        }
+        pos = end + 2;
+    }
+}
+
 fn decode_chunked_bytes(raw: &[u8]) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     let mut rem = raw;
@@ -1760,6 +2063,7 @@ mod tests {
             resolved: Mutex::new(None),
             resolver,
             dns_inflight: Arc::new(AtomicUsize::new(0)),
+            pooled_conn: Mutex::new(None),
         }
     }
 

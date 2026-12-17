@@ -1,7 +1,7 @@
 # Security Policy
 
-WARDEN is experimental Beta software that runs with elevated privileges and
-interacts with kernel security hooks. Security reports are taken seriously and
+WARDEN is experimental Release Candidate software that runs with elevated
+privileges and interacts with kernel security hooks. Security reports are taken seriously and
 handled with coordinated disclosure.
 
 > **Release gate status (2026-12-02):** this policy designates GitHub Private
@@ -29,9 +29,19 @@ The repository administrator records all three checks here:
 
 | Version | Supported |
 |---|---|
-| `v0.1.0-rc.2` (current candidate) | Release candidate — security fixes on a best-effort basis, no stability guarantee |
+| `v0.1.0-rc.7` (current source candidate) | Unpublished and unqualified; security fixes on the current line on a best-effort basis, no stability guarantee |
+| `v0.1.0-rc.6` (previous source candidate) | Historical only; unpublished and unqualified; superseded by `v0.1.0-rc.7`; its five-guest compatibility, containment and clean-host evidence belongs to artifact `80828fb0…` / object `241dd44b…` and does not transfer |
+| `v0.1.0-rc.5` (previous source candidate) | Historical only; superseded by `v0.1.0-rc.6`; its egress enforcement attach failed on every kernel (`bpf_link_create EINVAL`) and is not a supported build |
+| `v0.1.0-rc.4` (previous source candidate) | Historical only; superseded by `v0.1.0-rc.5` |
+| `v0.1.0-rc.3` (previous source candidate) | Historical only; superseded by `v0.1.0-rc.4` |
+| `v0.1.0-rc.2` (last published pre-release) | Security fixes on a best-effort basis; superseded by `v0.1.0-rc.7` |
 | `v0.1.0-rc.1` (previous candidate) | Historical only; superseded by `v0.1.0-rc.2` |
 | development `main` | Yes — preferred target for reports against current code |
+
+The current Release Candidate 7 object (`5cec550c…`, 2,063,088 bytes) has **not
+been requalified**: privileged compatibility, armed-enforcement, containment,
+live-delivery and 24 h soak rows are `NOT_RUN`, and production remains
+`NOT QUALIFIED`.
 
 Pre-Alpha internal builds are not supported. Because there are no prior public
 releases, there is no supported older line.

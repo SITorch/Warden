@@ -136,6 +136,10 @@ pub struct CanonicalProcessIdentity {
     pub fork_count: u32,
     pub children: Vec<ProcessKey>,
     pub lifecycle: LifecycleState,
+    /// RASA-075: Sticky workload-origin tags (`web_server`, `db_server`,
+    /// `ai_agent`, `pkg_manager`) propagated across fork/exec past the 8-hop cap.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sticky_origins: Vec<&'static str>,
 }
 
 impl CanonicalProcessIdentity {
@@ -159,6 +163,76 @@ impl CanonicalProcessIdentity {
 pub fn parse_ns_symlink(target: &str) -> Option<u64> {
     let inner = target.strip_prefix("pid:[")?.strip_suffix(']')?;
     inner.parse::<u64>().ok()
+}
+
+fn classify_sticky_origins(exe: Option<&str>) -> Vec<&'static str> {
+    let mut out = Vec::new();
+    merge_sticky_origins(&mut out, exe);
+    out
+}
+
+fn merge_sticky_origins(out: &mut Vec<&'static str>, exe: Option<&str>) {
+    // Origin tags come only from the verified executable basename. `comm` is
+    // settable via `prctl(PR_SET_NAME)` and must never mint sticky origins; a
+    // process whose exe cannot be read simply gains no new tag (inherited tags
+    // still propagate through the parent chain).
+    let Some(raw) = exe else {
+        return;
+    };
+    let path = raw.strip_suffix(" (deleted)").unwrap_or(raw);
+    let base = path.rsplit('/').next().unwrap_or("").to_ascii_lowercase();
+    let check = |name: &str| -> Option<&'static str> {
+        if matches!(
+            name,
+            "nginx"
+                | "apache2"
+                | "httpd"
+                | "caddy"
+                | "haproxy"
+                | "envoy"
+                | "lighttpd"
+                | "gunicorn"
+                | "uvicorn"
+                | "puma"
+        ) || name.starts_with("php-fpm")
+        {
+            Some("web_server")
+        } else if matches!(
+            name,
+            "postgres" | "postmaster" | "mysqld" | "mariadbd" | "mongod" | "redis-server"
+        ) {
+            Some("db_server")
+        } else if matches!(
+            name,
+            "ollama" | "vllm" | "langchain" | "crewai" | "claude" | "codex" | "mcp"
+        ) {
+            Some("ai_agent")
+        } else if matches!(
+            name,
+            "dpkg"
+                | "apt"
+                | "apt-get"
+                | "pip"
+                | "pip3"
+                | "npm"
+                | "yarn"
+                | "pnpm"
+                | "cargo"
+                | "gem"
+                | "dnf"
+                | "yum"
+                | "rpm"
+        ) {
+            Some("pkg_manager")
+        } else {
+            None
+        }
+    };
+    if let Some(tag) = check(base.as_str()) {
+        if !out.contains(&tag) {
+            out.push(tag);
+        }
+    }
 }
 
 /// Best-effort read of `/proc/<pid>/ns/pid` namespace inode (never panics).
@@ -231,6 +305,7 @@ impl ProcessIdentityEngine {
             let exe_inode = stat_exe_inode(exe.as_deref());
             let key = ProcessKey::Anchored { pid, starttime };
 
+            let sticky_origins = classify_sticky_origins(exe.as_deref());
             self.active_by_pid.insert(pid, key);
             self.records.insert(
                 key,
@@ -252,6 +327,7 @@ impl ProcessIdentityEngine {
                     fork_count: 0,
                     children: Vec::new(),
                     lifecycle: LifecycleState::Active,
+                    sticky_origins,
                 },
             );
             loaded += 1;
@@ -303,10 +379,16 @@ impl ProcessIdentityEngine {
             let child_key = ProcessKey::Unanchored { pid: child_pid };
             self.active_by_pid.insert(child_pid, child_key);
             let mut inherited_uid = e.actor_uid;
+            let mut inherited_origins: Vec<&'static str> = Vec::new();
             let parent_id = parent_key.and_then(|pk| {
                 self.records.get_mut(&pk).map(|prec| {
                     if inherited_uid == 0 && prec.uid != 0 {
                         inherited_uid = prec.uid;
+                    }
+                    for &tag in &prec.sticky_origins {
+                        if !inherited_origins.contains(&tag) {
+                            inherited_origins.push(tag);
+                        }
                     }
                     prec.fork_count = prec.fork_count.saturating_add(1);
                     prec.last_seen_ns = e.ts_ns.max(prec.last_seen_ns);
@@ -342,6 +424,7 @@ impl ProcessIdentityEngine {
                     fork_count: 1,
                     children: Vec::new(),
                     lifecycle: LifecycleState::Active,
+                    sticky_origins: inherited_origins,
                 });
             return;
         }
@@ -381,6 +464,11 @@ impl ProcessIdentityEngine {
         // unanchored record that will upgrade cleanly once `upsert_process` runs.
         self.ensure_capacity(e.ts_ns);
         let key = ProcessKey::Unanchored { pid };
+        let seed_exe = if matches!(e.kind, Kind::Exec) && !e.filename.is_empty() {
+            Some(e.filename.clone())
+        } else {
+            None
+        };
         let rec = CanonicalProcessIdentity {
             key,
             ppid: e.actor_ppid,
@@ -388,11 +476,7 @@ impl ProcessIdentityEngine {
             uid: e.actor_uid,
             pid_ns: None,
             comm: e.comm.clone(),
-            exe: if matches!(e.kind, Kind::Exec) && !e.filename.is_empty() {
-                Some(e.filename.clone())
-            } else {
-                None
-            },
+            exe: seed_exe.clone(),
             exe_inode: kernel_inode,
             cmdline: None,
             cgroup: None,
@@ -403,6 +487,7 @@ impl ProcessIdentityEngine {
             fork_count: 0,
             children: Vec::new(),
             lifecycle: LifecycleState::Active,
+            sticky_origins: classify_sticky_origins(seed_exe.as_deref()),
         };
         self.records.insert(key, rec);
         self.active_by_pid.insert(pid, key);
@@ -469,6 +554,7 @@ impl ProcessIdentityEngine {
                     if matches!(transition, LifecycleTransition::Exec) {
                         rec.exec_count = rec.exec_count.saturating_add(1);
                     }
+                    merge_sticky_origins(&mut rec.sticky_origins, proc.exe.as_deref());
                     return rec.clone();
                 }
             } else {
@@ -552,6 +638,18 @@ impl ProcessIdentityEngine {
         let exec_count = inherited_exec_count
             .saturating_add(u32::from(matches!(transition, LifecycleTransition::Exec)));
 
+        let mut sticky_origins: Vec<&'static str> = Vec::new();
+        if let Some(ref p) = parent_ident {
+            if let Some(prec) = self.records.get(&p.key) {
+                for &tag in &prec.sticky_origins {
+                    if !sticky_origins.contains(&tag) {
+                        sticky_origins.push(tag);
+                    }
+                }
+            }
+        }
+        merge_sticky_origins(&mut sticky_origins, proc.exe.as_deref());
+
         let rec = CanonicalProcessIdentity {
             key: new_key,
             ppid: proc.ppid,
@@ -570,6 +668,7 @@ impl ProcessIdentityEngine {
             fork_count: inherited_fork_count,
             children: inherited_children,
             lifecycle: LifecycleState::Active,
+            sticky_origins,
         };
         self.records.insert(new_key, rec.clone());
         self.active_by_pid.insert(pid, new_key);
@@ -646,6 +745,7 @@ impl ProcessIdentityEngine {
                 pid: p_pid,
                 comm: p.comm.clone(),
                 exe: p.exe.clone(),
+                synthetic: false,
             });
             cur_child_starttime = p.key.starttime().or(cur_child_starttime);
             cur_key = p.parent.as_ref().map(|gp| gp.key);
@@ -653,6 +753,39 @@ impl ProcessIdentityEngine {
         }
 
         hops_rev.reverse();
+        // RASA-075: If the 8-hop cap truncated the walk, inject sticky workload
+        // origin tags so downstream lineage/cloud-AI/IMDS severity never drops.
+        if hops_rev.len() >= MAX_ANCESTRY_HOPS {
+            if let Some(rec) = self
+                .records
+                .get(&ProcessKey::from_parts(proc.pid, proc.starttime))
+                .or_else(|| self.get_active(proc.pid))
+            {
+                for &tag in &rec.sticky_origins {
+                    let representative = match tag {
+                        "web_server" => "nginx",
+                        "db_server" => "postgres",
+                        "ai_agent" => "ollama",
+                        "pkg_manager" => "npm",
+                        _ => tag,
+                    };
+                    if !hops_rev
+                        .iter()
+                        .any(|h| h.verified_name() == Some(representative))
+                    {
+                        hops_rev.insert(
+                            0,
+                            AncestorHop {
+                                pid: 0,
+                                comm: representative.to_string(),
+                                exe: None,
+                                synthetic: true,
+                            },
+                        );
+                    }
+                }
+            }
+        }
         (hops_rev, ancestor_pids)
     }
 
@@ -678,20 +811,40 @@ impl ProcessIdentityEngine {
                 }
             });
         }
-        // M-10: If still at capacity, prefer evicting the oldest EXITED record
-        // first so quiet long-lived Active daemons are not evicted ahead of
-        // already-terminated processes.
+        // M-10 + amortized batch eviction: if still at capacity, evict the oldest
+        // ~12.5% (EXITED first, Active only if no exited records exist) in one pass
+        // instead of scanning 8,192 entries on every single execve (O(N^2) -> O(1) amortized).
         if self.records.len() >= MAX_TRACKED_PROCESSES {
-            let victim = self
+            let evict_target = (MAX_TRACKED_PROCESSES / 8).max(1);
+            let mut exited: Vec<(u64, ProcessKey)> = self
                 .records
                 .iter()
                 .filter(|(_, r)| matches!(r.lifecycle, LifecycleState::Exited { .. }))
-                .min_by_key(|(_, r)| r.last_seen_ns)
-                .or_else(|| self.records.iter().min_by_key(|(_, r)| r.last_seen_ns))
-                .map(|(k, _)| *k);
-            if let Some(oldest_key) = victim {
-                self.records.remove(&oldest_key);
-                self.active_by_pid.retain(|_, k| *k != oldest_key);
+                .map(|(k, r)| (r.last_seen_ns, *k))
+                .collect();
+            let victims: Vec<ProcessKey> = if !exited.is_empty() {
+                if exited.len() > evict_target {
+                    exited.select_nth_unstable_by_key(evict_target, |(ts, _)| *ts);
+                    exited.truncate(evict_target);
+                }
+                exited.into_iter().map(|(_, k)| k).collect()
+            } else {
+                let mut all: Vec<(u64, ProcessKey)> = self
+                    .records
+                    .iter()
+                    .map(|(k, r)| (r.last_seen_ns, *k))
+                    .collect();
+                if all.len() > evict_target {
+                    all.select_nth_unstable_by_key(evict_target, |(ts, _)| *ts);
+                    all.truncate(evict_target);
+                }
+                all.into_iter().map(|(_, k)| k).collect()
+            };
+            for victim in victims {
+                self.records.remove(&victim);
+                if self.active_by_pid.get(&victim.pid()) == Some(&victim) {
+                    self.active_by_pid.remove(&victim.pid());
+                }
             }
         }
     }

@@ -21,7 +21,9 @@
 //! * The private key is read by OpenSSL from a path; its bytes are never copied
 //!   into a Rust string, a log line, an envelope, or the spool.
 //! * Every raw pointer is owned and freed on exactly one path. `SSL_CTX` is
-//!   shared read-only across delivery retries; `SSL` belongs to one attempt.
+//!   shared read-only across delivery retries; each `SSL` (`TlsStream`) is
+//!   exclusively owned (either in flight or idle inside the bridge keep-alive
+//!   `Mutex`) and never accessed concurrently.
 
 use std::ffi::{c_char, c_int, c_long, c_ulong, c_void, CString};
 use std::io::{self, Read, Write};
@@ -217,26 +219,21 @@ pub(crate) fn read_validated_pem_file(
     label: &str,
     is_private_key: bool,
 ) -> anyhow::Result<Vec<u8>> {
-    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    use std::os::unix::fs::MetadataExt;
     const MAX_TLS_PEM_BYTES: u64 = 1024 * 1024;
-    let _parent =
-        crate::secure_fs::open_secure_parent(path, crate::secure_fs::TrustPolicy::config())
-            .with_context(|| {
-                format!(
-                    "refusing {label} in untrusted parent directory: {}",
-                    path.display()
-                )
-            })?;
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
-        .open(path)
-        .with_context(|| {
-            format!(
-                "refusing unreadable, missing, or symlinked {label} at {}",
-                path.display()
-            )
-        })?;
+    // FINDING-006: open the file through `open_trusted_read`, which walks every
+    // ancestor with O_NOFOLLOW, opens the final component with openat2
+    // (RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS) relative to that held directory
+    // descriptor, and verifies the opened inode. The previous shape validated
+    // the parent and then re-opened by full path, leaving a window in which the
+    // final component could be swapped between the check and the read.
+    //
+    // `TrustPolicy::tls()` keeps this reader's historical acceptance — a
+    // root-owned, non-group/world-writable PEM in any group — while adding the
+    // descriptor-relative ancestor checks. A private key is separately required
+    // to be 0600/0400 below.
+    let file = crate::secure_fs::open_trusted_read(path, crate::secure_fs::TrustPolicy::tls())
+        .with_context(|| format!("refusing untrusted {label} at {}", path.display()))?;
     let meta = file
         .metadata()
         .with_context(|| format!("cannot fstat {label} at {}", path.display()))?;
@@ -646,9 +643,18 @@ pub struct TlsStream {
     fatal_error: bool,
 }
 
+// SAFETY: `TlsStream` uniquely owns its OpenSSL `SSL*` handle and underlying
+// `TcpStream`. Moving it across threads while idle (protected by a `Mutex`) is
+// sound in OpenSSL 3; it is intentionally NOT `Sync`.
+unsafe impl Send for TlsStream {}
+
 impl TlsStream {
     pub fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
         self.stream.set_read_timeout(timeout)
+    }
+
+    pub fn set_write_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+        self.stream.set_write_timeout(timeout)
     }
 
     /// PRQ-01: map the *classified* result from SSL_get_error, not the raw

@@ -565,7 +565,11 @@ impl C2Tracker {
                 .entry(sample.destination.clone())
                 .or_default();
             dring.push_back((sample.ts_ns, novelty, sample.port));
-            while dring.len() > self.max_history {
+            // RASA-054: Retain enough raw samples so sub-floor multi-tap bursts
+            // (e.g. double/triple retry per wake cycle) do not evict prior cycles
+            // before burst coalescing runs.
+            let dest_ring_cap = self.max_history.saturating_mul(4).max(self.max_history);
+            while dring.len() > dest_ring_cap {
                 dring.pop_front();
             }
 
@@ -670,12 +674,16 @@ impl C2Tracker {
                 }
             }
 
+            let min_ns = self.min_interval.as_nanos() as u64;
+            let max_ns = self.max_interval.as_nanos() as u64;
+            // RASA-054: Coalesce sub-floor (< min_interval) burst dials within a single
+            // wake cycle while ensuring continuous < min_interval floods collapse into a
+            // single cluster (preserving rejection of steady retry floods).
+            let times = coalesce_subfloor_bursts(times, min_ns);
             let intervals_ns: Vec<u64> = times.windows(2).map(|w| w[1] - w[0]).collect();
             if intervals_ns.len() < self.min_dials {
                 break 'evaluate None;
             }
-            let min_ns = self.min_interval.as_nanos() as u64;
-            let max_ns = self.max_interval.as_nanos() as u64;
             let n = intervals_ns.len() as f64;
             let mean_ns = intervals_ns.iter().sum::<u64>() as f64 / n;
             let variance = intervals_ns
@@ -963,6 +971,25 @@ impl C2Tracker {
         self.enforce_actor_cap();
         result
     }
+}
+
+/// RASA-054: Coalesce sub-floor (`< min_ns`) burst dials within a single wake
+/// cycle so double/triple retry bursts preserve cadence, while continuous
+/// sub-floor floods merge into a single cluster and remain rejected.
+fn coalesce_subfloor_bursts(times: Vec<u64>, min_ns: u64) -> Vec<u64> {
+    if times.len() <= 1 || min_ns == 0 {
+        return times;
+    }
+    let mut collapsed = Vec::with_capacity(times.len());
+    let mut prev_raw = times[0];
+    collapsed.push(prev_raw);
+    for &t in &times[1..] {
+        if t.saturating_sub(prev_raw) >= min_ns {
+            collapsed.push(t);
+        }
+        prev_raw = t;
+    }
+    collapsed
 }
 
 #[cfg(test)]

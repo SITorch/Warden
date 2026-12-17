@@ -20,7 +20,7 @@ use aya::maps::lpm_trie::LpmTrie;
 use aya::maps::{loaded_maps, Array, HashMap, Map, MapData, PerCpuArray, RingBuf};
 use aya::programs::lsm::LsmLinkId;
 use aya::programs::{
-    CgroupAttachMode, CgroupSkb, CgroupSkbAttachType, CgroupSockAddr, FExit, KProbe, Lsm,
+    CgroupAttachMode, CgroupSkb, CgroupSkbAttachType, CgroupSockAddr, FEntry, FExit, KProbe, Lsm,
     TracePoint, Xdp,
 };
 use aya::{include_bytes_aligned, Btf, Ebpf, EbpfLoader};
@@ -359,8 +359,11 @@ pub struct Loaded {
     pub wire_meta_ring: RingBuf<MapData>,
     /// Per-CPU counters for the kernel Wire Metadata Tap.
     wire_meta_stats: PerCpuArray<MapData, u64>,
-    /// True when `cgroup_skb/ingress` and companion socket hooks attached for wire tap.
+    /// True when `cgroup_skb/ingress` and companion socket hooks attached for full wire tap coverage.
     pub wire_tap_attached: bool,
+    /// RASA-090: True when ANY wire-tap eBPF hook (`warden_egress_pkt` or `warden_wire_ingress`)
+    /// attached and can write to `wire_meta_ring`, even if coverage is partial.
+    pub wire_tap_any_attached: bool,
     /// Phase 3 (V3): attached XDP interfaces and their verified kernel mode (`xdpdrv`/`xdpoffload`/`xdpgeneric_degraded`).
     pub xdp_attached: Vec<(String, XdpAttachKind)>,
     xdp_policy_cfg: Array<MapData, XdpPolicyCfg>,
@@ -405,6 +408,8 @@ const CFG_NET_VOLUME_EMIT: u32 = 12;
 /// credential telemetry gates. They must match `warden.h`.
 const CFG_CRED_STATE_EMIT: u32 = 14;
 const CFG_CRED_ATTEMPT_EMIT: u32 = 15;
+const CFG_AGENT_TGID: u32 = 20;
+const CFG_CONTAINMENT_ARM: u32 = crate::egress::CFG_CONTAINMENT_ARM;
 
 /// Cgroups the kernel's volume map can track — must match `WARDEN_NET_VOLUME_MAX`
 /// in `bpf/warden.h`, and is asserted against the shipped object by
@@ -441,8 +446,11 @@ pub const LSM_PROGRAMS: &[(&str, &str)] = &[
     ("warden_guard_file_mprotect", "file_mprotect"),
 ];
 
-/// W8-L01: Optional additive LSM hooks attached whenever present in the BPF object.
-pub const OPTIONAL_LSM_PROGRAMS: &[(&str, &str)] = &[("warden_guard_inode_rmdir", "inode_rmdir")];
+/// W8-L01 / RASA-034: Optional additive LSM hooks attached whenever present in the BPF object.
+pub const OPTIONAL_LSM_PROGRAMS: &[(&str, &str)] = &[
+    ("warden_guard_inode_rmdir", "inode_rmdir"),
+    ("warden_guard_inode_link", "inode_link"),
+];
 
 /// Per-hook lifecycle state. An earlier implementation attached these seven
 /// programs in sequence and flipped one boolean only after all of them succeeded;
@@ -1005,6 +1013,9 @@ pub struct BpfSnapshot {
     /// The expected map manifest could not be parsed from the embedded object.
     /// This is a local definition failure, not a kernel read failure.
     pub map_definition_failed: bool,
+    /// RASA-087: Cgroup BPF links whose `cgroup_id` collapsed to 0 (detached
+    /// after cgroup rmdir / container death while the link fd stayed open).
+    pub detached_cgroup_links: Vec<u32>,
     /// IDs captured from this agent's own loaded map handles. Used only on the
     /// expected side; an observed snapshot leaves this default/incomplete.
     pub map_identity: MapIdentitySnapshot,
@@ -1069,6 +1080,8 @@ impl BpfInspection for KernelBpfInspection {
         }
 
         let mut seen_links = BTreeSet::new();
+        // `BPF_LINK_TYPE_CGROUP` from linux/bpf.h (`enum bpf_link_type`).
+        const BPF_LINK_TYPE_CGROUP: u32 = 3;
         // `loaded_links()` is public but `#[doc(hidden)]` in aya 0.13 (upstream
         // issue 645). It is the only in-tree way to enumerate links; if a later
         // aya removes it, the link dimension degrades to UNAVAILABLE at compile
@@ -1088,6 +1101,14 @@ impl BpfInspection for KernelBpfInspection {
                             id: info.id,
                             prog_id: info.prog_id,
                         });
+                        // RASA-087: When an attached cgroup directory is removed,
+                        // the kernel orphans the bpf_link with `cgroup_id == 0`
+                        // even though `link_id` & `prog_id` keep enumerating.
+                        if info.type_ == BPF_LINK_TYPE_CGROUP
+                            && unsafe { info.__bindgen_anon_1.cgroup.cgroup_id } == 0
+                        {
+                            out.detached_cgroup_links.push(info.id);
+                        }
                     } else {
                         out.links_omitted_at_least = out.links_omitted_at_least.saturating_add(1);
                     }
@@ -1176,6 +1197,13 @@ fn warden_scoped(raw: &BpfSnapshot) -> BpfSnapshot {
             .iter()
             .filter(|l| our_ids.contains(&l.prog_id))
             .cloned(),
+    );
+    let our_link_ids: BTreeSet<u32> = out.links.iter().map(|l| l.id).collect();
+    out.detached_cgroup_links.extend(
+        raw.detached_cgroup_links
+            .iter()
+            .filter(|id| our_link_ids.contains(id))
+            .copied(),
     );
     // Carry the limits through: scoping removes entries, so an incomplete walk
     // remains incomplete even if everything retained happens to be ours.
@@ -1343,6 +1371,8 @@ pub struct ReconciliationReport {
     pub unexpected_maps: Vec<String>,
     pub map_shape_mismatches: Vec<String>,
     pub duplicate_map_ids: Vec<u32>,
+    /// RASA-087: Cgroup links owned by Warden whose `cgroup_id == 0` (detached).
+    pub detached_cgroup_links: Vec<u32>,
 }
 
 impl ReconciliationReport {
@@ -1512,6 +1542,7 @@ pub fn reconcile_bpf(expected: &BpfSnapshot, raw_observed: &BpfSnapshot) -> Reco
         || !unexpected_links.is_empty()
         || !link_program_drifts.is_empty()
         || !observed_link_duplicates.is_empty()
+        || !observed.detached_cgroup_links.is_empty()
     {
         BpfReconciliationVerdict::Drift
     } else if expected.link_iteration_failed || observed.link_iteration_failed {
@@ -1731,6 +1762,7 @@ pub fn reconcile_bpf(expected: &BpfSnapshot, raw_observed: &BpfSnapshot) -> Reco
         unexpected_maps,
         map_shape_mismatches,
         duplicate_map_ids,
+        detached_cgroup_links: observed.detached_cgroup_links,
     }
 }
 
@@ -1745,9 +1777,9 @@ impl Loaded {
     ///
     /// `ring_bytes` is the capacity policy asked for (`[runtime].ring_size_kib`);
     /// it is applied at map *creation*, which is the only moment a ring's size is
-    /// still a decision. Passing the default re-states the 256 KiB baked into
-    /// `bpf/warden.bpf.c` and changes nothing, so an operator who never edits the
-    /// new key runs exactly the ring Warden has always run.
+    /// still a decision. Passing the default re-states the 4 MiB baked into
+    /// `bpf/warden.bpf.c`; an operator who never edits the new key still gets a
+    /// ring large enough for the attach-window burst measured on rc.3.
     #[allow(dead_code)]
     pub fn attach(ring_bytes: u32, egress: Option<(&Path, bool)>) -> anyhow::Result<Self> {
         Self::attach_v3(ring_bytes, egress.map(|(p, arm)| (p, &[][..], arm)), None)
@@ -1784,34 +1816,35 @@ impl Loaded {
             .set_max_entries("events", ring_bytes)
             .load(WARDEN_OBJ)?;
 
-        // Seed `runtime_cfg` emit gates to fail-open (`1`) BEFORE attaching any
-        // eBPF program so kernel-zeroed array slots never silently mute sensors
-        // during the startup window between attach and policy application.
-        // Enforcement gates (`CFG_ENFORCE_ARM`, `CFG_EGRESS_ARM`) and
-        // `CFG_NET_VOLUME_EMIT` stay `0` (safe-by-default).
+        // RASA-091: Keep event emit gates (`CFG_*_EMIT`), enforcement arm gates
+        // (`CFG_ENFORCE_ARM`, `CFG_EGRESS_ARM`, `CFG_EGRESS_PKT_ARM`), and
+        // `CFG_NET_VOLUME_EMIT` muted (`0`, kernel-default) during `attach_v4` so
+        // telemetry never floods an undrained ring buffer while userspace resolves
+        // policy maps, guarded inodes, and protected PIDs. Only `CFG_AGENT_TGID`
+        // is published before program attach.
         {
             let cfg_map = ebpf
                 .map_mut("runtime_cfg")
                 .ok_or_else(|| anyhow::anyhow!("map runtime_cfg missing"))?;
             let mut runtime_cfg_seed: Array<&mut MapData, u32> = Array::try_from(cfg_map)?;
-            for slot in [
-                CFG_EXEC_EMIT,
-                CFG_CONNECT_EMIT,
-                CFG_MODULE_EMIT,
-                CFG_FILE_EMIT,
-                CFG_SERVICE_EMIT,
-                CFG_LISTEN_EMIT,
-                CFG_BPF_EMIT,
-                CFG_MOUNT_EMIT,
-                CFG_ACCESS_EMIT,
-                CFG_CONNECT_RESULT_EMIT,
-                CFG_FLOW_EMIT,
-                CFG_CRED_STATE_EMIT,
-                CFG_CRED_ATTEMPT_EMIT,
-            ] {
-                runtime_cfg_seed.set(slot, 1u32, 0)?;
+            // Publish Warden's own tgid ONLY when running in the kernel init PID
+            // namespace (`PROC_PID_INIT_INO = 0xEFFFFFFC = 4026531836`). Inside a
+            // non-init PID namespace, `std::process::id()` differs from the kernel's
+            // global `bpf_get_current_pid_tgid() >> 32` and could collide with an
+            // unrelated host process, so leave slot 0 (filter disabled, zero blind spot).
+            const PROC_PID_INIT_NS: &str = "pid:[4026531836]";
+            let in_init_pid_ns = std::fs::read_link("/proc/self/ns/pid")
+                .ok()
+                .and_then(|p| p.to_str().map(|s| s == PROC_PID_INIT_NS))
+                .unwrap_or(false);
+            if in_init_pid_ns {
+                let _ = runtime_cfg_seed.set(CFG_AGENT_TGID, std::process::id(), 0);
             }
         }
+
+        // Load kernel BTF once (best-effort) so hot hooks prefer zero-overhead fentry
+        // trampolines on Linux 5.10+ and transparently fall back to kprobes otherwise.
+        let kernel_btf = Btf::from_sys_fs().ok();
 
         // 1. exec tripwire — tracepoint sched:sched_process_exec.
         {
@@ -1824,12 +1857,14 @@ impl Loaded {
         }
 
         // 1b. real-time process lifecycle (fork & exit) + in-memory RWX guards (best-effort).
-        if let Some(raw_p) = ebpf.program_mut("warden_on_fork") {
-            if let Ok(prog) = <&mut KProbe>::try_from(raw_p) {
-                if let Err(e) = prog.load().and_then(|_| prog.attach("wake_up_new_task", 0)) {
-                    log::warn!("optional hook kprobe/wake_up_new_task unavailable: {e}");
-                }
-            }
+        if let Err(e) = Self::attach_prefer_fentry(
+            &mut ebpf,
+            "warden_on_fork_fentry",
+            "warden_on_fork",
+            "wake_up_new_task",
+            kernel_btf.as_ref(),
+        ) {
+            log::warn!("optional hook wake_up_new_task unavailable: {e}");
         }
         let mut on_exit_attached = false;
         if let Some(raw_p) = ebpf.program_mut("warden_on_exit") {
@@ -1847,15 +1882,14 @@ impl Loaded {
                 }
             }
         }
-        if let Some(raw_p) = ebpf.program_mut("warden_on_mprotect") {
-            if let Ok(prog) = <&mut KProbe>::try_from(raw_p) {
-                if let Err(e) = prog
-                    .load()
-                    .and_then(|_| prog.attach("security_file_mprotect", 0))
-                {
-                    log::warn!("optional hook kprobe/security_file_mprotect unavailable: {e}");
-                }
-            }
+        if let Err(e) = Self::attach_prefer_fentry(
+            &mut ebpf,
+            "warden_on_mprotect_fentry",
+            "warden_on_mprotect",
+            "security_file_mprotect",
+            kernel_btf.as_ref(),
+        ) {
+            log::warn!("optional hook security_file_mprotect unavailable: {e}");
         }
         if let Some(raw_p) = ebpf.program_mut("warden_on_mmap") {
             if let Ok(prog) = <&mut KProbe>::try_from(raw_p) {
@@ -1868,35 +1902,32 @@ impl Loaded {
             }
         }
 
-        // 2. takedown tripwire — kprobe on security_task_kill.
-        {
-            let prog: &mut KProbe = ebpf
-                .program_mut("warden_on_task_kill")
-                .ok_or_else(|| anyhow::anyhow!("program warden_on_task_kill missing"))?
-                .try_into()?;
-            prog.load()?;
-            prog.attach("security_task_kill", 0)?;
-        }
+        // 2. takedown tripwire — fentry (fallback kprobe) on security_task_kill.
+        Self::attach_prefer_fentry(
+            &mut ebpf,
+            "warden_on_task_kill_fentry",
+            "warden_on_task_kill",
+            "security_task_kill",
+            kernel_btf.as_ref(),
+        )?;
 
-        // 3. inspect/inject tripwire — kprobe on security_ptrace_access_check.
-        {
-            let prog: &mut KProbe = ebpf
-                .program_mut("warden_on_ptrace")
-                .ok_or_else(|| anyhow::anyhow!("program warden_on_ptrace missing"))?
-                .try_into()?;
-            prog.load()?;
-            prog.attach("security_ptrace_access_check", 0)?;
-        }
+        // 3. inspect/inject tripwire — fentry (fallback kprobe) on security_ptrace_access_check.
+        Self::attach_prefer_fentry(
+            &mut ebpf,
+            "warden_on_ptrace_fentry",
+            "warden_on_ptrace",
+            "security_ptrace_access_check",
+            kernel_btf.as_ref(),
+        )?;
 
-        // 4. egress tripwire — kprobe on security_socket_connect (C2 dial-out).
-        {
-            let prog: &mut KProbe = ebpf
-                .program_mut("warden_on_connect")
-                .ok_or_else(|| anyhow::anyhow!("program warden_on_connect missing"))?
-                .try_into()?;
-            prog.load()?;
-            prog.attach("security_socket_connect", 0)?;
-        }
+        // 4. egress tripwire — fentry (fallback kprobe) on security_socket_connect (C2 dial-out).
+        Self::attach_prefer_fentry(
+            &mut ebpf,
+            "warden_on_connect_fentry",
+            "warden_on_connect",
+            "security_socket_connect",
+            kernel_btf.as_ref(),
+        )?;
 
         // 4b/4c. Internal-function network probes. These are OPTIONAL
         // enrichment: `__inet_stream_connect` and `inet_accept` are not stable
@@ -2040,14 +2071,13 @@ impl Loaded {
         // 5. privilege-escalation tripwire — kprobe on commit_creds (privesc).
         // This one is mandatory: it carries both the legacy raise record and
         // the append-only verified state snapshot.
-        {
-            let prog: &mut KProbe = ebpf
-                .program_mut("warden_on_commit_creds")
-                .ok_or_else(|| anyhow::anyhow!("program warden_on_commit_creds missing"))?
-                .try_into()?;
-            prog.load()?;
-            prog.attach("commit_creds", 0)?;
-        }
+        Self::attach_prefer_fentry(
+            &mut ebpf,
+            "warden_on_commit_creds_fentry",
+            "warden_on_commit_creds",
+            "commit_creds",
+            kernel_btf.as_ref(),
+        )?;
 
         // 5b. set*id LSM ATTEMPT/RESULT probes. Unlike commit_creds these are
         // OPTIONAL: `security_task_fix_set*` are static kernel functions whose
@@ -2138,35 +2168,32 @@ impl Loaded {
 
         // 7. ransomware / tamper tripwires — kprobes on the two destructive-file
         // LSM chokepoints. Both feed one WARDEN_FILE kind, distinguished by op.
-        {
-            let prog: &mut KProbe = ebpf
-                .program_mut("warden_on_inode_rename")
-                .ok_or_else(|| anyhow::anyhow!("program warden_on_inode_rename missing"))?
-                .try_into()?;
-            prog.load()?;
-            prog.attach("security_inode_rename", 0)?;
-        }
-        {
-            let prog: &mut KProbe = ebpf
-                .program_mut("warden_on_inode_unlink")
-                .ok_or_else(|| anyhow::anyhow!("program warden_on_inode_unlink missing"))?
-                .try_into()?;
-            prog.load()?;
-            prog.attach("security_inode_unlink", 0)?;
-        }
+        Self::attach_prefer_fentry(
+            &mut ebpf,
+            "warden_on_inode_rename_fentry",
+            "warden_on_inode_rename",
+            "security_inode_rename",
+            kernel_btf.as_ref(),
+        )?;
+        Self::attach_prefer_fentry(
+            &mut ebpf,
+            "warden_on_inode_unlink_fentry",
+            "warden_on_inode_unlink",
+            "security_inode_unlink",
+            kernel_btf.as_ref(),
+        )?;
 
         // 8. persistence tripwire — kprobe on security_inode_create. A file
         // dropped into a boot/login-survival directory (systemd unit, cron,
         // autostart, authorized_keys, …); the kernel captures the path ladder and
         // userspace holds the persistence-dir allowlist.
-        {
-            let prog: &mut KProbe = ebpf
-                .program_mut("warden_on_inode_create")
-                .ok_or_else(|| anyhow::anyhow!("program warden_on_inode_create missing"))?
-                .try_into()?;
-            prog.load()?;
-            prog.attach("security_inode_create", 0)?;
-        }
+        Self::attach_prefer_fentry(
+            &mut ebpf,
+            "warden_on_inode_create_fentry",
+            "warden_on_inode_create",
+            "security_inode_create",
+            kernel_btf.as_ref(),
+        )?;
         // W8-M05: Hardlink (O_TMPFILE materialization) & symlink persistence hooks.
         for (prog_name, sym) in [
             ("warden_on_inode_link", "security_inode_link"),
@@ -2360,6 +2387,7 @@ impl Loaded {
             egress_enabled,
             egress_armed,
             wire_tap_attached,
+            wire_tap_any_attached,
         ) = match (egress, wire_tap_cgroups) {
             (Some((cgroup_path, extras, arm)), wire_opt) => {
                 // Validate and deduplicate primary + extra_cgroups + tap_cgroups from open fds
@@ -2441,6 +2469,7 @@ impl Loaded {
                     true,
                     arm,
                     wire_opt.is_some() && pkt_attached && wire_in_ok && wire_extra.is_empty(),
+                    wire_opt.is_some() && (pkt_attached || wire_in_ok),
                 )
             }
             (None, Some(wt_list)) => {
@@ -2471,9 +2500,10 @@ impl Loaded {
                     false,
                     false,
                     !refs.is_empty() && out_ok && in_ok,
+                    !refs.is_empty() && (out_ok || in_ok),
                 )
             }
-            (None, None) => (EgressHooks::default(), false, 0, false, false, false),
+            (None, None) => (EgressHooks::default(), false, 0, false, false, false, false),
         };
 
         // 14. Phase 3 (V3) XDP wire shield (OPTIONAL, OFF BY DEFAULT).
@@ -2666,6 +2696,7 @@ impl Loaded {
             wire_meta_ring,
             wire_meta_stats,
             wire_tap_attached,
+            wire_tap_any_attached,
             xdp_attached,
             xdp_policy_cfg,
             xdp_allow_v4,
@@ -2753,6 +2784,14 @@ impl Loaded {
 
     /// Load once and attach a cgroup socket-address program across all validated cgroups.
     /// WRD-19: Rolls back all already-attached links if any later cgroup attach fails.
+    ///
+    /// Attach mode: aya forwards `CgroupAttachMode` as `bpf_link_create.flags`.
+    /// The kernel's cgroup link path rejects any non-zero flags with `EINVAL`
+    /// (`cgroup_bpf_link_attach`) and always installs the link with
+    /// `BPF_F_ALLOW_MULTI` internally, so `Single` (flags 0) is the only valid
+    /// mode for the link path used on Linux >= 5.7. The legacy
+    /// `BPF_PROG_ATTACH` path (pre-5.7) is below this project's minimum
+    /// supported kernel, so no multi-attach flag is needed there either.
     fn attach_one_cgroup_refs(
         ebpf: &mut Ebpf,
         hook: EgressHook,
@@ -2765,7 +2804,7 @@ impl Loaded {
         prog.load()?;
         let mut attached = Vec::with_capacity(cgroups.len());
         for cg in cgroups {
-            match prog.attach(cg.as_fd(), CgroupAttachMode::AllowMultiple) {
+            match prog.attach(cg.as_fd(), CgroupAttachMode::Single) {
                 Ok(link_id) => attached.push(link_id),
                 Err(e) => {
                     for id in attached {
@@ -2793,7 +2832,7 @@ impl Loaded {
             match prog.attach(
                 cg.as_fd(),
                 CgroupSkbAttachType::Egress,
-                CgroupAttachMode::AllowMultiple,
+                CgroupAttachMode::Single,
             ) {
                 Ok(link_id) => attached.push(link_id),
                 Err(e) => {
@@ -2820,7 +2859,7 @@ impl Loaded {
             match prog.attach(
                 cg.as_fd(),
                 CgroupSkbAttachType::Ingress,
-                CgroupAttachMode::AllowMultiple,
+                CgroupAttachMode::Single,
             ) {
                 Ok(link_id) => attached.push(link_id),
                 Err(e) => {
@@ -2845,6 +2884,46 @@ impl Loaded {
         prog.load()?;
         prog.attach(target, 0)?;
         Ok(())
+    }
+
+    /// Prefer a BTF-backed `fentry` trampoline (5–10x lower per-call kernel overhead
+    /// than `kprobe` on Linux 5.10+) and transparently fall back to the identical
+    /// `kprobe` program whenever kernel BTF or trampoline attachment is unavailable.
+    fn attach_prefer_fentry(
+        ebpf: &mut Ebpf,
+        fentry_prog: &str,
+        kprobe_prog: &str,
+        target: &str,
+        btf: Option<&Btf>,
+    ) -> anyhow::Result<&'static str> {
+        if let Some(btf) = btf {
+            if let Some(raw_p) = ebpf.program_mut(fentry_prog) {
+                if let Ok(prog) = <&mut FEntry>::try_from(raw_p) {
+                    match prog.load(target, btf) {
+                        Ok(()) => match prog.attach() {
+                            Ok(_) => {
+                                log::info!("attached fast-path fentry/{target} ({fentry_prog})");
+                                return Ok("fentry");
+                            }
+                            Err(e) => {
+                                log::debug!(
+                                    "fentry/{target} ({fentry_prog}) attach failed, falling back to kprobe: {e}"
+                                );
+                                let _ = prog.unload();
+                            }
+                        },
+                        Err(e) => {
+                            log::debug!(
+                                "fentry/{target} ({fentry_prog}) load failed, falling back to kprobe: {e}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        Self::attach_one_kprobe(ebpf, kprobe_prog, target)?;
+        log::info!("attached fallback kprobe/{target} ({kprobe_prog})");
+        Ok("kprobe")
     }
 
     /// Load one BPF-LSM program and attach it to its hook. Split out so the attach
@@ -2942,7 +3021,21 @@ impl Loaded {
     }
 
     /// Flip `CFG_EGRESS_PKT_ARM` (cgroup_skb/egress packet cutoff on established connections).
+    ///
+    /// Mirrors [`set_egress_arm`]: arming a cutoff whose program was never
+    /// attached (the `cgroup_skb/egress` attach failed, or egress is disabled)
+    /// would write "armed" into a map nothing consults, and every report would
+    /// claim established connections are cut off while they keep flowing. Fail
+    /// closed at the write instead, so the claim can only be made when the
+    /// sensor that backs it is live. Disarming (`on == false`) is always allowed.
     pub fn set_egress_pkt_arm(&mut self, on: bool) -> anyhow::Result<()> {
+        if on && !self.egress_runtime.pkt_attached {
+            anyhow::bail!(
+                "egress: pkt_arm=true requested but warden_egress_pkt is not attached \
+                 (cgroup_skb/egress attach failed or egress is disabled); refusing to write \
+                 the arm slot because already-established connections would not be cut off."
+            );
+        }
         self.runtime_cfg.set(CFG_EGRESS_PKT_ARM, u32::from(on), 0)?;
         self.egress_runtime.pkt_armed = on;
         Ok(())
@@ -2952,6 +3045,18 @@ impl Loaded {
     pub fn set_wire_tap_emit(&mut self, on: bool) -> anyhow::Result<()> {
         self.runtime_cfg.set(CFG_WIRE_TAP_EMIT, u32::from(on), 0)?;
         Ok(())
+    }
+
+    /// Flip `CFG_CONTAINMENT_ARM` (nuclear drop/allow bypass gate for host containment).
+    pub fn set_containment_arm(&mut self, on: bool) -> anyhow::Result<()> {
+        self.runtime_cfg
+            .set(CFG_CONTAINMENT_ARM, u32::from(on), 0)?;
+        Ok(())
+    }
+
+    /// Read back `CFG_CONTAINMENT_ARM` from kernel `runtime_cfg`.
+    pub fn containment_armed(&self) -> anyhow::Result<bool> {
+        Ok(self.runtime_cfg.get(&CFG_CONTAINMENT_ARM, 0)? == 1)
     }
 
     /// Sample Phase 2 kernel Wire Metadata Tap statistics summed across CPUs.
@@ -3059,10 +3164,21 @@ impl Loaded {
             }
         }
 
+        if let Err(e) = self.set_containment_arm(false) {
+            failures.push(format!("containment_arm write failed: {e}"));
+        } else {
+            match self.containment_armed() {
+                Ok(false) => {}
+                Ok(true) => failures.push("containment_arm read-back still true".into()),
+                Err(e) => failures.push(format!("containment_arm read-back failed: {e}")),
+            }
+        }
+
         if failures.is_empty() {
             (
                 true,
-                "all 5 kernel gates verified disarmed (enforce_arm=false, egress_arm=false,                  egress_pkt_arm=false, xdp_synproxy_arm=false, xdp_mode=Disabled)"
+                "all 6 kernel gates verified disarmed (enforce_arm=false, egress_arm=false, \
+                 egress_pkt_arm=false, xdp_synproxy_arm=false, xdp_mode=Disabled, containment_arm=false)"
                     .to_string(),
             )
         } else {
@@ -3167,6 +3283,75 @@ impl Loaded {
             .clear_dynamic(&mut self.xdp_shun_v4, &mut self.xdp_shun_v6)
     }
 
+    /// RASA-104: Clear ONLY operator/auto quarantine shuns (`SHUN_REASON_QUARANTINE`),
+    /// preserving host containment catch-all rules (`SHUN_REASON_CONTAINMENT`) and
+    /// static config shuns (`SHUN_REASON_CONFIG`).
+    pub fn xdp_clear_quarantine_shuns(&mut self) -> usize {
+        self.xdp_shun_state
+            .clear_quarantine_only(&mut self.xdp_shun_v4, &mut self.xdp_shun_v6)
+    }
+
+    /// True if at least one cgroup egress hook is attached in the kernel.
+    pub fn egress_hooks_attached(&self) -> bool {
+        self.egress_runtime.hooks.connect4
+            || self.egress_runtime.hooks.connect6
+            || self.egress_runtime.hooks.sendmsg4
+            || self.egress_runtime.hooks.sendmsg6
+            || self.egress_runtime.pkt_attached
+    }
+
+    /// Read back `CFG_EGRESS_PKT_ARM` directly from kernel `runtime_cfg`.
+    pub fn egress_pkt_armed(&self) -> anyhow::Result<bool> {
+        Ok(self.runtime_cfg.get(&CFG_EGRESS_PKT_ARM, 0)? == 1)
+    }
+
+    /// Borrow egress policy & LPM maps without gating on current armed state (for
+    /// transactional host-containment engage/lift).
+    pub fn egress_policy_and_lpm_ungated(
+        &mut self,
+    ) -> (
+        &mut dyn crate::egress::EgressPolicyMap,
+        &mut dyn EgressLpmV4Map,
+        &mut dyn EgressLpmV6Map,
+    ) {
+        (
+            &mut self.egress_policy,
+            &mut self.egress_lpm_v4,
+            &mut self.egress_lpm_v6,
+        )
+    }
+
+    pub fn xdp_set_containment_allow(
+        &mut self,
+        extra_v4: std::collections::HashSet<([u8; 4], u32)>,
+        extra_v6: std::collections::HashSet<([u8; 16], u32)>,
+    ) -> anyhow::Result<()> {
+        self.xdp_allow_state.set_containment_allow(
+            &mut self.xdp_allow_v4,
+            &mut self.xdp_allow_v6,
+            extra_v4,
+            extra_v6,
+        )
+    }
+
+    pub fn xdp_clear_containment_allow(&mut self) -> anyhow::Result<()> {
+        self.xdp_allow_state
+            .clear_containment_allow(&mut self.xdp_allow_v4, &mut self.xdp_allow_v6)
+    }
+
+    pub fn xdp_engage_containment(&mut self, expires_ns: u64) -> anyhow::Result<()> {
+        self.xdp_shun_state.engage_containment(
+            &mut self.xdp_shun_v4,
+            &mut self.xdp_shun_v6,
+            expires_ns,
+        )
+    }
+
+    pub fn xdp_clear_containment(&mut self) -> usize {
+        self.xdp_shun_state
+            .clear_containment(&mut self.xdp_shun_v4, &mut self.xdp_shun_v6)
+    }
+
     /// Sample Phase 3 per-CPU XDP counters summed across CPUs.
     pub fn xdp_stats(&self) -> anyhow::Result<XdpStats> {
         Ok(XdpStats {
@@ -3181,11 +3366,6 @@ impl Loaded {
             syn_cookie_ok: per_cpu_total(&self.xdp_stats, 8)?,
             drop_bad_cookie: per_cpu_total(&self.xdp_stats, 9)?,
         })
-    }
-
-    /// Read back `CFG_EGRESS_PKT_ARM` directly from `runtime_cfg`.
-    pub fn egress_pkt_armed(&self) -> anyhow::Result<bool> {
-        Ok(self.runtime_cfg.get(&CFG_EGRESS_PKT_ARM, 0)? == 1)
     }
 
     /// The verified egress state (hooks, arm, policy generation/readiness).
@@ -3607,9 +3787,12 @@ impl Loaded {
         // Drop stale — a guarded file that was removed from policy, or whose inode
         // changed (its old inode lingers here until we reap it). PRQ-01: removals
         // are no longer silently ignored; a stale policy that fails to be removed
-        // must be surfaced rather than reported as a clean desired-state count.
+        // RASA-001: Record stale-key removal failures without aborting before
+        // installing active wanted inodes, so a single ENOENT/EPERM removal cannot
+        // leave all replacement/new guarded files unprotected after SIGHUP.
+        let want_keys: BTreeSet<(u64, u64)> = want.keys().copied().collect();
         let mut removal_errors = Vec::new();
-        for (dev, ino) in have.difference(&want.keys().copied().collect()) {
+        for (dev, ino) in have.difference(&want_keys) {
             if let Err(e) = map.remove(&InodeKey {
                 dev: *dev,
                 ino: *ino,
@@ -3617,18 +3800,26 @@ impl Loaded {
                 removal_errors.push(format!("({dev}, {ino}): {e}"));
             }
         }
-        if !removal_errors.is_empty() {
-            anyhow::bail!(
-                "guarded-inode reconcile failed to remove {} stale key(s): {}",
-                removal_errors.len(),
-                removal_errors.join("; ")
-            );
-        }
 
         // W8-L04: Insert enforcing guarded_files (`deny_intents != 0`) BEFORE
         // observe-only sensitive_files (`deny_intents == 0`) so observe-only
         // entries can never displace armed enforcement at the 4096-slot ceiling.
+        //
+        // Capacity is accounted deterministically from the live key count rather
+        // than inferred from an insert error's message. The old shape matched
+        // `format!("{e}").contains("E2BIG")`, which is both brittle (an aya
+        // message change silently turns a full map into a fatal reconcile error
+        // and a restart loop) and wrong at the boundary (`want.len() >
+        // GUARDED_INODES_MAX` only recognises overflow when the *desired* set is
+        // oversize, not when the kernel map is already full). Below capacity any
+        // insert error is a real failure and stays fatal.
         const GUARDED_INODES_MAX: usize = 4096;
+        // Count every key the kernel map still holds, decodable or not: an
+        // undecodable key is skipped by `have` yet still occupies a slot, and the
+        // kernel enforces the cap over real slots. Keys already present AND still
+        // wanted will be overwritten in place and consume no new slot, so only
+        // genuinely new keys grow this count.
+        let mut live_at_start = map.keys().count();
         let mut capacity_overflow = 0usize;
         let prioritized = want
             .iter()
@@ -3639,18 +3830,27 @@ impl Loaded {
                 dev: *dev,
                 ino: *ino,
             };
-            if let Err(e) = map.insert(key, *policy, 0) {
-                if want.len() > GUARDED_INODES_MAX || format!("{e}").contains("E2BIG") {
-                    capacity_overflow += 1;
-                    continue;
-                }
-                return Err(e.into());
+            let already_present = have.contains(&(*dev, *ino));
+            if !already_present && live_at_start >= GUARDED_INODES_MAX {
+                capacity_overflow += 1;
+                continue;
+            }
+            map.insert(key, *policy, 0)?;
+            if !already_present {
+                live_at_start += 1;
             }
         }
         if capacity_overflow > 0 {
             log::error!(
                 "enforce: guarded_inodes map (capacity {GUARDED_INODES_MAX}) could not admit \
                  {capacity_overflow} inode(s); coverage is INCOMPLETE"
+            );
+        }
+        if !removal_errors.is_empty() {
+            anyhow::bail!(
+                "guarded-inode reconcile failed to remove {} stale key(s): {}",
+                removal_errors.len(),
+                removal_errors.join("; ")
             );
         }
         // PRQ-01: report what the kernel actually holds, not `want.len()`, so a
@@ -3676,17 +3876,24 @@ impl Loaded {
 
         // Add new, bounded cleanly by the 4096-slot kernel map so a fork storm
         // inside a protected cgroup degrades loudly instead of crashing the agent.
+        //
+        // Capacity is accounted from the map's real key count, not inferred from
+        // an insert error's message or from `want.len()`: a stale key whose removal
+        // failed silently still occupies a slot, so `want.len() <= cap` does not
+        // prove the map has room. Below capacity any insert error is a real failure
+        // and stays fatal; the string match on `E2BIG` is removed for the same
+        // reason it was removed from `sync_guarded_inodes`.
         const PROTECTED_PIDS_MAX: usize = 4096;
+        let mut live_at_start = self.protected_pids.keys().count();
         let mut added = 0usize;
         let mut overflow = 0usize;
         for pid in want.difference(&have) {
-            if let Err(e) = self.protected_pids.insert(*pid, 1u8, 0) {
-                if want.len() > PROTECTED_PIDS_MAX || format!("{e}").contains("E2BIG") {
-                    overflow += 1;
-                    continue;
-                }
-                return Err(e.into());
+            if live_at_start >= PROTECTED_PIDS_MAX {
+                overflow += 1;
+                continue;
             }
+            self.protected_pids.insert(*pid, 1u8, 0)?;
+            live_at_start += 1;
             added += 1;
         }
         if overflow > 0 {
@@ -3709,24 +3916,30 @@ impl Loaded {
         for pid in have.difference(&want) {
             let _ = self.protected_pids.remove(pid);
         }
+        // Same deterministic bound as `sync_protected`: count real slots (a failed
+        // stale removal still holds one) and refuse new inserts at the ceiling
+        // instead of matching `E2BIG` in an error string. Tier order is preserved:
+        // an insert that does not fit is dropped from the tail, which is exactly
+        // the spoofable tripwires this ordering exists to sacrifice first.
+        let mut live_at_start = self.protected_pids.keys().count();
         let mut added = 0usize;
         let mut overflow = 0usize;
         for &pid in ordered {
             if have.contains(&pid) {
                 continue;
             }
-            if let Err(e) = self.protected_pids.insert(pid, 1u8, 0) {
-                if ordered.len() > PROTECTED_PIDS_MAX || format!("{e}").contains("E2BIG") {
-                    overflow += 1;
-                    continue;
-                }
-                return Err(e.into());
+            if live_at_start >= PROTECTED_PIDS_MAX {
+                overflow += 1;
+                continue;
             }
+            self.protected_pids.insert(pid, 1u8, 0)?;
+            live_at_start += 1;
             added += 1;
         }
         if overflow > 0 {
             log::error!(
-                "protect: protected_pids map (capacity {PROTECTED_PIDS_MAX}) dropped {overflow}                  lower-priority PID(s); protect_self and anchored targets were admitted first"
+                "protect: protected_pids map (capacity {PROTECTED_PIDS_MAX}) dropped {overflow} \
+                 lower-priority PID(s); protect_self and anchored targets were admitted first"
             );
         }
         Ok(added)
@@ -4390,5 +4603,29 @@ mod tests {
         let summary = report.summary();
         assert!(summary.contains("read-only"));
         assert!(summary.contains("no automatic repair"));
+    }
+
+    #[test]
+    fn rasa_087_detached_cgroup_link_triggers_drift_only_when_owned_by_warden() {
+        let expected = snapshot(&[10], &[(100, 10)]);
+
+        let mut foreign_detached = snapshot(&[10], &[(100, 10)]);
+        foreign_detached.links.push(ObservedLink {
+            id: 999,
+            prog_id: 9999,
+        });
+        foreign_detached.detached_cgroup_links.push(999);
+        let foreign_report = reconcile_bpf(&expected, &foreign_detached);
+        assert_eq!(
+            foreign_report.links_verdict,
+            BpfReconciliationVerdict::Matched
+        );
+        assert!(foreign_report.detached_cgroup_links.is_empty());
+
+        let mut own_detached = snapshot(&[10], &[(100, 10)]);
+        own_detached.detached_cgroup_links.push(100);
+        let own_report = reconcile_bpf(&expected, &own_detached);
+        assert_eq!(own_report.links_verdict, BpfReconciliationVerdict::Drift);
+        assert_eq!(own_report.detached_cgroup_links, vec![100]);
     }
 }

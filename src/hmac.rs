@@ -90,6 +90,12 @@ pub fn sha256(msg: &[u8]) -> [u8; 32] {
     for (i, word) in h.iter().enumerate() {
         out[i * 4..i * 4 + 4].copy_from_slice(&word.to_be_bytes());
     }
+    // The padded buffer is a heap copy of the message, and callers hash secrets
+    // through here (`ioc_engine`, `audit_chain`, HMAC's over-block key path).
+    // Zero it before the Vec is dropped so the plaintext does not outlive the
+    // digest. `hmac_sha256` already does this for its own buffers; this closes
+    // the same gap on the standalone entry point.
+    zeroize_bytes(&mut data);
     out
 }
 

@@ -2502,6 +2502,7 @@ mod tests {
             access: None,
             signal_from_parent: false,
             signal_delivery: None,
+            mount_info: None,
             actor_exe_file: None,
         }
     }

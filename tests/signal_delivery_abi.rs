@@ -171,7 +171,8 @@ fn the_kernel_maps_si_code_to_the_class_without_silencing_anything() {
         .find("si_code = BPF_CORE_READ")
         .expect("the kill hook reads si_code");
     let reserve = BPF[read..]
-        .find("bpf_ringbuf_reserve(&events")
+        .find("warden_reserve_event(WARDEN_SIGNAL")
+        .or_else(|| BPF[read..].find("bpf_ringbuf_reserve(&events"))
         .map(|off| read + off)
         .expect("the kill hook reserves its ring record after reading si_code");
     let between = &BPF[read..reserve];

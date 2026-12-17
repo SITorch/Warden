@@ -20,9 +20,14 @@ under a version that already names different bytes.
 
 | Version | Date | Artifact SHA-256 | eBPF object SHA-256 | Kernel matrix | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
+| `0.1.0-rc.7` | 2026-12-17 | `a5c297e8e41c2847a6f25e4c4f2af0f01faf711cf2754097caf2482520887a6d` | `5cec550c4583b104f3b899f00e7616c8cae7ed9c569c59a34b1f36a8ec49e6b9` | every qualification row `NOT_RUN` on this object (five guest kernels, bare host, armed egress, exhaustive egress, nine-hook BPF-LSM matrix, kill-responder, containment, remote actions, live Cloud/SENTINEL delivery, E-09, 24 h soak) | portable qualification build (9,146,784 B, built locally from `ee0f9ee` on `release/rc7`; rebuilt object 64 entries / 52 logical programs / 9 BPF-LSM incl. `lsm/inode_link`; carries RASA wave source fixes); NOT FOR PUBLICATION and NOT QUALIFIED |
 | `0.1.0-beta.2` | 2026-12-07 | `1e19c81b717cff505abdf4766f2096f3153482879603dcc3002ececd5f14e144` | `253dc6f1e2e0bc7e96454a0ca299352737d3566e2a6117a68a666aff2b06f8a5` | five kernels | qualification-only; NOT FOR PUBLICATION under beta.2 |
 | `0.1.0-rc.1` | 2026-12-09 | `d2dde3fd418b4f4fe220f2904215034b8151ce496f9056575c4893caa1c83865` | `253dc6f1e2e0bc7e96454a0ca299352737d3566e2a6117a68a666aff2b06f8a5` | five kernels (78 PASS / 0 FAIL / 2 SKIP) | release-candidate build; published as pre-release under `v0.1.0-rc.1` |
 | `0.1.0-rc.2` | 2026-12-12 | `f170751f6c6b1f6312c6b17b9a6128228b2daefd977963b7641d93cc0e85f79e` | `1343ce72e4daee3cb9f9591ef324a23a44fa938309ec5bb47e1939a7fc57623e` | 7 of 7 rows run (115 PASS / 0 FAIL / 4 SKIP); Rocky 10.3 added post-publication on a rented AVX2 host | portable build (`v9.1` security hardening), 8,304,912 B on Ubuntu 22.04.5, max `GLIBC_2.34`; published as pre-release under `v0.1.0-rc.2`; production NOT QUALIFIED |
+| `0.1.0-rc.6` | 2026-12-15 | `80828fb077787ab90f0c238cdd838e3d94fe15059b95e7aa20724dcc7fb8bf4b` | `241dd44b84be807368ced6506830f4f0f5bbcaddec13a093eca7c948222554d0` | five guest rows (655 PASS / 0 FAIL / 0 BLOCKED; 131 per guest incl. eight-hook 74/74 each); bare-host row on Ubuntu 26.04.1 `7.0.0-15-generic` (57 PASS / 0 FAIL / 0 BLOCKED with host config isolated; raw host-config run 57 PASS / 1 FAIL on pre-existing invalid `/etc/warden/warden.toml` preserved; eight-hook not run on bare host); armed egress 14/14 and exhaustive egress 96/96 on each of 5.14, 5.15, 6.1, 6.8, 6.12 (480 PASS total standalone); real host containment on a Debian 13 disposable VM (168 PASS / 0 FAIL / 0 BLOCKED via `containment_live.py`: cgroup egress + native XDP, throwaway veth, real WardenCloud mTLS/SSE); clean-host install/service/reload/deadman `PASS` on a fresh Debian 13.8 VM with the shipped units incl. the new `warden-tracefs.service` scoped group grant (start, arm, guarded-write denial, SIGHUP disarm/re-arm, rejected invalid reload, invalid-restart deadman, recovery, real-reboot re-arm; pre-grant `FAIL` preserved); 24 h soak `NOT_RUN` (criteria pre-registered unchanged in `RC6_SOAK_PLAN.md`) | portable qualification build (Ubuntu 22.04.5 container, 8,731,536 B, max `GLIBC_2.34`); live control-plane/posture E2E `PASS` on Debian 13; fixes the rc.5 cgroup attach defect; eight-hook matrix and exhaustive egress matrix `PASS` on five guest kernels; real host containment `PASS` on Debian 13 disposable VM; tracefs read supplied by a scoped group grant, not `CAP_DAC_READ_SEARCH`, with a reversible lifecycle (recorded pre-grant owner/mode restored on stop/uninstall, re-applied by a warden restart, pre-start `check`; `PRQ_08` §11); NOT FOR PUBLICATION and NOT QUALIFIED |
+| `0.1.0-rc.5` | 2026-12-14 | `890af7311abcae5cae1d278895e78d7e799052688095a1823a154370c82e5ec0` | `241dd44b84be807368ced6506830f4f0f5bbcaddec13a093eca7c948222554d0` | five guest rows (98 PASS / 0 FAIL / 2 SKIP); bare-host row `NOT_RUN`; 24 h soak `NOT_RUN` (70-minute smoke: 15/15 observed criteria PASS, verdict `PARTIAL`) | portable qualification build (Ubuntu 22.04 container, max `GLIBC_2.34`); live control-plane/posture E2E `PASS` on Debian 13; NOT FOR PUBLICATION and NOT QUALIFIED |
+| `0.1.0-rc.4` | 2026-12-14 | `source-only` | `241dd44b84be807368ced6506830f4f0f5bbcaddec13a093eca7c948222554d0` | no matrix row executed; 24 h soak `NOT_RUN` | source-only candidate; NOT FOR PUBLICATION and NOT QUALIFIED |
+| `0.1.0-rc.3` | 2026-12-13 | `579f44366ddf1d7a6b0fd5cbe7d23f605a37fd33b681794a5f48297351edf688` | `59e6447ed5752e58aad10681ba54289837879b6012542bb9cb42ad4ce2aa19e3` | five guest rows (93 PASS / 0 FAIL / 2 SKIP); bare-host row `BLOCKED`; 24 h soak `NOT_RUN` (6 h short soak: 15 of 16 PASS, `ring_drops` FAIL) | local portable build; NOT FOR PUBLICATION and NOT QUALIFIED |
 
 ## Rules
 
@@ -51,3 +56,127 @@ under a version that already names different bytes.
    mean bound (18.45 % > 15 %). It did not change the artifact or object bytes
    and it does not qualify the release; production remains `NOT QUALIFIED`.
    See `PRQ_07_TEST_AND_PERFORMANCE_REPORT.md` §3.1.
+9. `0.1.0-rc.3` is an unpublished portable build. Its local artifact
+   `579f4436…` and object `59e6447e…` are recorded so the version cannot later
+   name different bytes, but it must not be tagged or published. Five guest
+   kernel rows executed on that object (93 PASS / 0 FAIL / 2 SKIP); the
+   bare-host row is `BLOCKED` and the 24 h soak is `NOT_RUN` (only a 6 h short
+   soak ran, a deviation reported in `RC3_SHORT_SOAK_DEVIATION.md`; it passed
+   15 of 16 criteria and failed `soak.ring_drops`, 329 startup events lost).
+   The rc.2 matrix and soak results do not transfer.
+10. `0.1.0-rc.4` is an unpublished source-only candidate over object `241dd44b…`.
+    `0.1.0-rc.5` is an unpublished portable qualification build (`890af731…`)
+    over the same object; its five guest-kernel rows ran (98 PASS / 0 FAIL /
+    2 SKIP), while the bare-host row and the 24 h soak are `NOT_RUN`. A
+    pre-registered 70-minute soak smoke completed with 15 of 15 observed
+    criteria `PASS` but its verdict is `PARTIAL` (the 12-hour memory tail does
+    not exist in 70 minutes), as reported in `RC5_SOAK_SMOKE_DEVIATION.md`.
+    rc.5 integrates new userspace control-plane, containment and posture code:
+    the live control-plane and posture tests passed on Debian 13, but real
+    host containment, live freeze/thaw and the eight-hook armed matrix remain
+    `NOT_RUN`. Neither version may be tagged or published under its version
+    string, and no earlier evidence transfers.
+11. `0.1.0-rc.6` is an unpublished portable qualification build
+    (`80828fb0…`) over the same object `241dd44b…`. It exists because the rc.5
+    binary could not attach any cgroup egress hook: aya 0.13 forwarded
+    `CgroupAttachMode` as `bpf_link_create.flags`, the kernel rejected every
+    non-zero value with `EINVAL`, and the agent enforced nothing. rc.6 requests
+    flags 0 at all three attach sites; the object bytes are unchanged. Five
+    guest rows ran on the rc.6 artifact (655 PASS / 0 FAIL / 0 BLOCKED,
+    131 per guest, including a 14/14 armed egress matrix and a 74/74
+    eight-hook per-hook matrix on each of five kernels). The bare-host row ran
+    on the Ubuntu 26.04.1 host kernel `7.0.0-15-generic`: the initial run
+    against the host's pre-existing invalid `/etc/warden/warden.toml` was
+    57 PASS / 1 FAIL (`selftest.exit`) and is preserved, not counted as PASS; a
+    clean-config execution with `/etc/warden` isolated in a private mount
+    namespace passed 57 PASS / 0 FAIL / 0 BLOCKED (host file unchanged; the
+    eight-hook matrix was not run on the bare host). The live signed
+    `freeze_cgroup`/`thaw_cgroup` round-trip passed on the Debian 13 guest. The
+    eight-hook armed matrix is `PASS` on the five guest kernels. Real host
+    containment passed 168 PASS / 0 FAIL / 0 BLOCKED on one Debian 13
+    disposable VM (`6.12.121+deb13-amd64`) via
+    `scripts/qualification/containment_live.py` (real cgroup v2 egress hooks,
+    native XDP on a throwaway veth pair, real WardenCloud mTLS/SSE); it was not
+    run on the bare host, and after a local `auto_lift_secs` deadline the cloud
+    node `contained` flag stays `true` until `lift_containment`. The standalone
+    exhaustive cgroup egress matrix (`scripts/qualification/egress_matrix_live.py`)
+    also passed 96 PASS / 0 FAIL / 0 BLOCKED on each of the five guest kernels
+    (480 PASS total standalone, loopback-only throwaway namespaces; `pkt_arm`
+    false, one `cgroup_path` change/restart cycle, E-09 forced `map_full`
+    insert still `NOT_RUN`, blocked by the shipped capacity guards: a live
+    probe showed over-capacity configs are refused at `--check` before attach,
+    and dynamic entries are evicted before the insert loop, so no natural
+    full-map insert is reachable on this object). The standalone kill-responder edge matrix
+    (`scripts/qualification/kill_responder_matrix_live.py`) passed
+    49 PASS / 0 FAIL / 0 BLOCKED on each of the same five guest kernels (245
+    PASS total standalone): safe defaults with every `respond.kill_*` false,
+    repeated takedown, unprotected control, protected-sender `action=refused`,
+    `SIGHUP` disarm/re-arm proven by behaviour, and live
+    `process_creation`/`network_connect`/`privilege_change`/`file_tamper` kills;
+    PID-reuse/self/init/unproven identity branches remain unit-test-only. The
+    24 h soak is `NOT_RUN` and its criteria are pre-registered unchanged in
+    `RC6_SOAK_PLAN.md`; E-09 insert-refusal telemetry and live SENTINEL
+    delivery remain open, and default safety remains `PARTIAL` because post-arm
+    reboot persistence is observed for the guarded file but not yet for egress
+    or kill-responder arming. The clean-host
+    install/service/reload/deadman row is `PASS` on the shipped units. The
+    first attempt on the pre-grant `warden.service` is preserved as `FAIL`: on a
+    clean Debian 13.8 VM the service exited 1 with `tracefs not found` because
+    `/sys/kernel/tracing` is `0700 root:root` and `User=warden` lacks
+    `CAP_DAC_READ_SEARCH`; the deadman unit alerted on every failed attempt, and
+    a diagnostic drop-in adding that capability made the same lifecycle pass.
+    That diagnostic is not a qualification. The fix is a scoped group grant:
+    the new `systemd/warden-tracefs.service` oneshot remounts tracefs with
+    `gid=warden,mode=0750`, which makes the existing `0440` tracepoint `id`
+    files group-readable and the root directory group-traversable without adding
+    any DAC capability; `warden.service` pulls it in with `Wants=`/`After=`
+    (not `Requires=`, so a failed grant still lets the guardian start and fail
+    loudly). On a second fresh Debian 13.8 VM the shipped wizard installed
+    `warden.service` (`149a8048…`), `warden-tracefs.service` (`a13c0e66…`) and
+    `warden-deadman@.service` (`54ad8297…`); both units came up `active`, the
+    guardian armed, a root write to the guarded inode was denied with an
+    unchanged SHA-256, `SIGHUP` disarm (3,061 ms) allowed the write and re-arm
+    (2,070 ms) denied it again, an invalid reload was rejected while the armed
+    policy survived, an invalid restart ended `Result=exit-code` with four
+    deadman alerts, recovery re-armed, and after a real reboot (`6a72ea3f…`)
+    both units were up, the grant was re-applied, `arm=true` held and the write
+    was denied. `CapEff` was `000000c000281020` with no DAC capability in the
+    bounding set, and `/etc/shadow`, `/proc/1/mem` and `/root` stayed denied for
+    `warden`. The mechanism was also measured on Debian 12 (`6.1.0-58-amd64`)
+    and Ubuntu 22.04 (`5.15.0-208-generic`). The grant is scoped to tracefs and
+    does not satisfy the separate open claim to read guarded `0600` application
+    files as `warden`. The rc.5
+    rows and the rc.5 artifact `890af731…` must not be cited for egress
+    enforcement, and rc.6 may not be tagged or published under its version
+    string.
+12. The `warden-tracefs.service` grant was revised on 2026-12-16 without any
+    source or object change; artifact `80828fb0…` and object `241dd44b…` are
+    unchanged. The first unit had no `ExecStop`, so a stop or uninstall left
+    `gid=warden` on tracefs until reboot, and an unrelated remount reset the
+    options without a rerun of the `RemainAfterExit` unit on
+    `systemctl restart warden`. The new helper
+    `/usr/local/libexec/warden/warden-tracefs-grant` (`a98ffdad…`) records the
+    pre-grant owner/mode once in `/run/warden-tracefs-grant.state` and restores
+    it; `ExecStop` calls `restore`, `PartOf=warden.service` re-applies the grant
+    on a warden restart, `warden.service` runs the helper's `check` as `warden`
+    before its config pre-check, and uninstall stops the units and restores the
+    mount before deleting the helper. Unit hashes are now
+    `warden.service` `53a33484…` (13,115 B) and `warden-tracefs.service`
+    `1a082a02…` (3,573 B). Because the unit changed, the clean-host row was
+    re-run on a fresh Debian 13.8 VM and is recorded in `PRQ_08` §11; the
+    earlier row remains valid only for the units it ran (§10). While active the
+    grant lets the `warden` group read kernel trace data, an accepted residual
+    risk recorded in `WARDEN_FINAL_KNOWN_LIMITATIONS.md` row 50. This does not
+    qualify the release; production remains `NOT QUALIFIED`.
+13. `0.1.0-rc.7` is an unpublished candidate built from `ee0f9ee` on branch
+    `release/rc7`, with artifact `a5c297e8…` (9,146,784 B) and rebuilt eBPF
+    object `5cec550c…` (2,063,088 B, FNV-1a `69891dbc0257a604`; 64 entries /
+    52 logical programs / 9 BPF-LSM hooks including `lsm/inode_link`). It fixes
+    the RASA wave source issues (BPF lifecycle authorization, kernelfs mount
+    exemptions, verified sticky-origin and ancestor-name classification, atomic
+    staged quarantine rollback/cleanup). Every privileged, containment, live
+    Cloud/SENTINEL, E-09 and 24 h soak row is `NOT_RUN` on this object; it must
+    not be tagged or published, production remains `NOT QUALIFIED`, and the
+    historical rc.1, rc.2, rc.3, rc.5 and rc.6 evidence, including the rc.2
+    `soak.cpu` FAIL and the rc.3 `soak.ring_drops` FAIL, remains immutable and
+    does not transfer to rc.7.

@@ -14,7 +14,7 @@
 //! faked: `BPF_MAP_CREATE` needs `CAP_BPF`, and a test that asserts on a map it
 //! never created would prove nothing. Without the privilege the test says so and
 //! returns, exactly as `tests/preopened_fd_guard.rs` does for its LSM run. What it
-//! can check without privileges — that the shipped object still bakes 256 KiB, so
+//! can check without privileges — that the shipped object still bakes 4096 KiB, so
 //! that the override is the thing deciding the size — is checked first, always.
 
 use aya::include_bytes_aligned;
@@ -44,8 +44,8 @@ fn the_shipped_object_still_bakes_the_default_ring() {
         .expect("the embedded object has no `events` ring buffer");
     assert_eq!(
         ring.max_entries(),
-        256 * 1024,
-        "`bpf/warden.bpf.c` baked a different ring than the 256 KiB `[runtime]` defaults \
+        4 * 1024 * 1024,
+        "`bpf/warden.bpf.c` baked a different ring than the 4096 KiB `[runtime]` defaults \
          to, so the default config is no longer a no-op"
     );
 }

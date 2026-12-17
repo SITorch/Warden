@@ -43,6 +43,11 @@ GOT=$(sha256sum "$WORK/root/usr/sbin/warden" | awk '{print $1}')
 [ "$(stat -c %a "$WORK/root/etc/warden/warden.toml")" = "640" ] || fail "config mode"
 grep -q '^ExecStart=/usr/sbin/warden ' \
     "$WORK/root/usr/lib/systemd/system/warden.service" || fail "unit ExecStart path"
+grep -q '^ExecStartPre=/usr/libexec/warden/warden-tracefs-grant check$' \
+    "$WORK/root/usr/lib/systemd/system/warden.service" || fail "unit ExecStartPre tracefs path"
+grep -q '^ExecStart=/usr/libexec/warden/warden-tracefs-grant apply$' \
+    "$WORK/root/usr/lib/systemd/system/warden-tracefs.service" || fail "tracefs unit ExecStart path"
+[ -x "$WORK/root/usr/libexec/warden/warden-tracefs-grant" ] || fail "tracefs grant helper missing"
 grep -q '^Documentation=file:/usr/share/doc/warden/README.md$' \
     "$WORK/root/usr/lib/systemd/system/warden.service" || fail "unit Documentation path"
 
@@ -61,6 +66,8 @@ DIR=$(basename "$TARBALL" .tar.gz)
     sha256sum -c SHA256SUMS >/dev/null
 ) || fail "tarball SHA256SUMS"
 [ -x "$WORK/$DIR/install.sh" ] || fail "tarball install.sh missing"
+[ -x "$WORK/$DIR/libexec/warden-tracefs-grant" ] || fail "tarball tracefs grant helper missing"
+[ -f "$WORK/$DIR/systemd/warden-tracefs.service" ] || fail "tarball warden-tracefs.service missing"
 [ "$(sha256sum "$WORK/$DIR/warden" | awk '{print $1}')" = "$WARDEN_ARTIFACT_SHA256" ] \
     || fail "tarball payload hash"
 

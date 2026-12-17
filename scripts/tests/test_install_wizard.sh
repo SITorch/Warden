@@ -35,6 +35,9 @@ printf 'NO\n' | "$WIZARD" --profile balanced --binary "$BIN" \
   echo "FAIL: test-mode config mode is not 0600" >&2; exit 1;
 }
 [[ -f "$UNIT_DIR/warden.service" ]] || { echo "FAIL: unit missing" >&2; exit 1; }
+[[ -x "$PREFIX/libexec/warden/warden-tracefs-grant" ]] || {
+  echo "FAIL: tracefs grant helper missing or not executable" >&2; exit 1;
+}
 
 printf '\n# OPERATOR_MARKER\n' >>"$CONF_DIR/warden.toml"
 "$WIZARD" --unattended --test-mode --profile hardened --binary "$BIN" \
@@ -50,6 +53,9 @@ grep -q 'OPERATOR_MARKER' "$CONF_DIR/warden.toml" || {
   >"$WORK/uninstall.txt"
 [[ ! -e "$PREFIX/sbin/warden" ]] || { echo "FAIL: binary survived uninstall" >&2; exit 1; }
 [[ ! -e "$UNIT_DIR/warden.service" ]] || { echo "FAIL: unit survived uninstall" >&2; exit 1; }
+[[ ! -e "$PREFIX/libexec/warden/warden-tracefs-grant" ]] || {
+  echo "FAIL: tracefs grant helper survived uninstall" >&2; exit 1;
+}
 grep -q 'OPERATOR_MARKER' "$CONF_DIR/warden.toml" || {
   echo "FAIL: uninstall removed operator config" >&2; exit 1;
 }

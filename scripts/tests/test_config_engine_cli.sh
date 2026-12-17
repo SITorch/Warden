@@ -37,7 +37,14 @@ if grep -q '"status": "DRIFT"' "$WORK/drift-same.json"; then
   echo "FAIL: unchanged config reported drift" >&2; exit 1
 fi
 printf 'schema_version = 1\nmode = "enforce"\n' >"$WORK/legacy.toml"
-"$BIN" --config-drift "$WORK/baseline.json" --config-json >"$WORK/drift-changed.json"
+# RASA-102: drifted configs exit non-zero (2) for CI/automation while still
+# emitting the JSON report on stdout.
+drift_rc=0
+"$BIN" --config-drift "$WORK/baseline.json" --config-json >"$WORK/drift-changed.json" || drift_rc=$?
+if [[ "$drift_rc" -ne 2 ]]; then
+  echo "FAIL: drifted config exited $drift_rc, expected 2" >&2
+  exit 1
+fi
 grep -q '"status": "DRIFT"' "$WORK/drift-changed.json"
 
 printf 'schema_version = 1\nmode = "observe"\n' >"$WORK/target.toml"
