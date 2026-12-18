@@ -1,96 +1,98 @@
-# WARDEN — Public Release Candidate 7 Release Notes (`v0.1.0-rc.7`)
+# WARDEN — Public Release Candidate 8 Release Notes (`v0.1.0-rc.8`)
 
-> **Legacy path notice:** this filename is retained to preserve historical PRQ and inbound links. The Release Candidate 6, Release Candidate 5, Release Candidate 4, Release Candidate 2, Release Candidate 1, and Beta 2 notes are retained as historical record below.
+> **Legacy path notice:** this filename is retained to preserve historical PRQ and inbound links. The Release Candidate 7, Release Candidate 6, Release Candidate 5, Release Candidate 4, Release Candidate 2, Release Candidate 1, and Beta 2 notes are retained as historical record below.
 
-> **Current candidate is not published.** `v0.1.0-rc.7` exists only as an
-> unpublished source tree and a local unpublished qualification binary: there
-> is no tag, no published package, and no published binary asset. The candidate
-> rebuilds the embedded eBPF object to **72 entries** (60 logical programs,
-> including 32 observational sensors and 15 BPF-LSM guards with the optional
-> `lsm/inode_link` and `lsm/inode_getattr` hooks) and fixes the issues flagged across the RASA/RC8 review
-> waves: BPF lifecycle authorization, kernelfs mount exemptions, verified
-> sticky-origin and ancestor-name classification, and atomic staged quarantine
-> rollback with cleanup. **No privileged qualification has been run against
-> this object**: the five guest-kernel rows, bare-host row, armed egress and
-> per-hook BPF-LSM matrices, exhaustive egress matrix, kill-responder matrix,
-> real host containment, deep remote actions, live WARDEN Cloud/SENTINEL
-> delivery, E-09 forced insert refusal, clean-host row and 24 h soak are all
-> `NOT_RUN`, so the candidate is explicitly unqualified. Historical Release
-> Candidate 6 evidence belongs only to artifact `80828fb0…` / object
-> `241dd44b…` and must not be carried forward. The last published pre-release
-> is `v0.1.0-rc.2`.
+> **Current candidate is not published.** `v0.1.0-rc.8` exists only as an
+> unpublished source tree: there is no tag, no published package, no published
+> binary asset, and no qualification artifact. The candidate integrates the
+> Wave-3 hardening package and rebuilds the embedded eBPF object to **76
+> program sections / 79 program symbols** (67 logical programs, including 32
+> observational sensors and twenty-two BPF-LSM hooks) and fixes the issues
+> raised across the Wave 1/Wave 2/Wave 3 review series: guarded mount
+> boundaries, kernel BPF-map write protection, taint propagation, container
+> `AF_PACKET` blocking, fail-closed guard merging, bounded TCP DNS reassembly,
+> transactional XDP allowlist updates and fail-visible runtime-config and
+> containment cleanup. **No privileged qualification has been run against this
+> object**: the five guest-kernel rows, bare-host row, armed egress and per-hook
+> BPF-LSM matrices, exhaustive egress matrix, kill-responder matrix, real host
+> containment, deep remote actions, live WARDEN Cloud/SENTINEL delivery, E-09
+> forced insert refusal, clean-host row and 24 h soak are all `NOT_RUN`, so the
+> candidate is explicitly unqualified. Historical Release Candidate 7 and 6
+> evidence belongs only to its own artifacts and objects and must not be
+> carried forward. The last published pre-release is `v0.1.0-rc.2`.
 
-These notes describe the `v0.1.0-rc.7` source candidate: an **experimental,
+These notes describe the `v0.1.0-rc.8` source candidate: an **experimental,
 observe-first** Linux host sensor with optional, off-by-default enforcement. It
-is **not production-qualified** and has not been published. The candidate fixes
-the RASA wave issues on the source lineage that carries the rc.6 cgroup attach
-fix, the rc.5 realtime Cloud control plane, host containment, deep remote
-actions and Phase 2 posture agent, plus the rc.4 ring fix.
+is **not production-qualified** and has not been published. The candidate
+integrates the Wave-3 source fixes on the source lineage that carries the Wave 2
+and Wave 1 hardening, the rc.6 cgroup attach fix, the rc.5 realtime Cloud
+control plane, host containment, deep remote actions and Phase 2 posture agent,
+plus the rc.4 ring fix.
 
-## Status (Release Candidate 7)
+## Status (Release Candidate 8)
 
 | Item | State |
 |---|---|
-| Version | `0.1.0-rc.7` (unpublished candidate; not tagged, not published) |
-| Dependency basis | `Cargo.toml` and `Cargo.lock` at `0.1.0-rc.7` |
-| eBPF object | 2,074,256 bytes, SHA-256 `7be8fcc1d2e7bd8f589920094ee2251317eb34f5c7005ca14c853f1c491df2f5`; 72 entries (60 logical programs: 32 observational, 6 `fexit`, 15 BPF-LSM including `lsm/inode_link` and `lsm/inode_getattr`, 4 cgroup, 2 `cgroup_skb`, 1 XDP; plus 3 ABI variants and 9 `fentry` trampolines) |
-| Provenance stamp | `bpf/.built-from` source digest `6c883e81…` paired with the object above |
-| Qualification artifact | `a5c297e8e41c2847a6f25e4c4f2af0f01faf711cf2754097caf2482520887a6d`, 9,146,784 B, built locally from `ee0f9ee` on `release/rc7`; not published |
+| Version | `0.1.0-rc.8` (unpublished candidate; not tagged, not published) |
+| Dependency basis | `Cargo.toml` and `Cargo.lock` at `0.1.0-rc.8` |
+| eBPF object | 2,311,040 bytes, SHA-256 `cd61c76ca4321a99b189c8249206a931a6ef5506c0742271c8a1b44a4e155787`; 76 program sections / 79 program symbols (67 logical programs: 32 observational, 6 `fexit`, twenty-two BPF-LSM including `lsm/inode_getattr`, `lsm/bpf_map`, `lsm/task_alloc` and the mount guards, 4 cgroup, 2 `cgroup_skb`, 1 XDP; plus 3 ABI variants and 9 `fentry` trampolines) |
+| Provenance stamp | `bpf/.built-from` source digest `35f68085…` paired with the object above |
+| Qualification artifact | None recorded; unpublished source candidate with no tag or packaged artifact |
 | Five-kernel harness | `NOT_RUN` on this object |
 | Armed egress attach | `NOT_RUN` on this object |
 | Exhaustive egress matrix | `NOT_RUN` on this object |
 | Live cloud E2E | `NOT_RUN` on this object (no authorized endpoint, tenant, credential or permission) |
 | Bare-host row | `NOT_RUN` on this object (requires user interactive sudo) |
-| Per-hook BPF-LSM armed matrix | `NOT_RUN` on this object (fifteen hooks including optional `lsm/inode_rmdir`, `lsm/inode_link`, and `lsm/inode_getattr`) |
+| Per-hook BPF-LSM armed matrix | `NOT_RUN` on this object (twenty-two hooks including optional `lsm/inode_rmdir`, `lsm/inode_link`, `lsm/inode_getattr`, `lsm/bpf_map`, `lsm/task_alloc` and the mount guards) |
 | Kill-responder edge matrix | `NOT_RUN` on this object |
 | Clean-host install/service/reload/deadman | `NOT_RUN` on this object |
 | Host containment (live) | `NOT_RUN` on this object |
 | E-09 forced `map_full` live insert refusal | `NOT_RUN` on this object |
 | 24 h soak | `NOT_RUN` on this object; rc.2 `soak.cpu` FAIL and rc.3 `soak.ring_drops` FAIL are retained for their own objects only |
-| Tag / GitHub Release | None for `v0.1.0-rc.7`; `v0.1.0-rc.2` remains the last published pre-release |
+| Tag / GitHub Release | None for `v0.1.0-rc.8`; `v0.1.0-rc.2` remains the last published pre-release |
 | Production qualification | Not achieved (`NOT QUALIFIED`) |
 
-## What changed in Release Candidate 7
+## What changed in Release Candidate 8
 
-- **Fixed: BPF lifecycle authorization.** Lifecycle commands are authorized only
-  by an explicit `allow_loader_exes` entry, an exact non-deleted trusted runtime
-  executable path (`TRUSTED_BPF_LIFECYCLE_EXES`), or Warden's own pid when the
-  current executable matches. `comm` is never trusted, and unreadable or deleted
-  executables still fire.
-- **Fixed: kernelfs mount exemptions.** Outside the app cgroup, high-risk
-  kernelfs mounts are suppressed only for explicit `allow_sources`, an exact
-  non-deleted trusted or allowlisted actor executable
-  (`TRUSTED_KERNELFS_MOUNT_EXES` or `rules.allow_actor_exes`), or
-  `MS_REMOUNT=32`; inside the app cgroup they always fire. `comm` is never
-  trusted.
-- **Fixed: verified sticky-origin classification.** Sticky-origin classification
-  comes only from the verified executable basename (`classify_sticky_origins` /
-  `merge_sticky_origins`), never `comm`. `AncestorHop` carries an explicit
-  synthetic marker (`serde` default, skipped when false), and `verified_name()`
-  returns the verified executable basename (with `" (deleted)"` stripped) except
-  on synthetic test placeholders; synthetic RASA-075 placeholders still
-  classify.
-- **Fixed: verified ancestor names.** Lineage classification, all
-  cloud/AI-defense ancestor checks and recon shell detection, and binary
-  provenance `ancestor_comms` consume `verified_name()` instead of `comm`.
-- **Fixed: atomic staged quarantine with rollback cleanup.** `quarantine_file`
-  atomically stages the original leaf in its same parent directory through an
-  open directory fd and a unique `.stage` name, verifies the staged `dev/ino`
-  against the hashed fd, writes payload/metadata, then unlinks the staged leaf.
-  `abort_quarantine` cleans payload/metadata and restores the staged leaf on
-  mismatch or any post-staging failure.
-- **Fixed: release security gate.** Replaced the production
-  `CString::new("/").unwrap()` in `src/remote_control.rs` with a static C string
-  literal; `scripts/check_release_security.py` passes.
-- **Inventory and regression coverage.** The rebuilt object contains **72
-  program entries**: **60 logical CO-RE eBPF programs**—32 observational sensors,
-  6 `fexit` volume counters, 15 BPF-LSM guarded-file/process-hardening programs
-  (including the optional `lsm/inode_link` and `lsm/inode_getattr`), 4 cgroup
-  egress gates, 2 `cgroup_skb` wire taps and
-  1 optional XDP shield—plus 3 cross-kernel ABI variants and 9 `fentry` fast-path
-  trampolines. Added regression tests for lifecycle trust, kernelfs exemptions,
-  spoofed sticky origins, synthetic ancestor classification and quarantine
-  post-staging rollback, and updated inventory expectations and documentation.
+- **Added: guarded mount boundaries.** `lsm/sb_mount`, `lsm/move_mount` and
+  `lsm/sb_umount` deny writes to guarded mount points with the same
+  shadow/armed, root and `authorized_uid` semantics as the file guards, and
+  record the attempted `(dev, ino)` identity.
+- **Added: kernel BPF-map protection and attribute-read guarding.**
+  `lsm/bpf_map` denies foreign writers to Warden's own maps while the agent is
+  registered; `lsm/inode_getattr` covers metadata-only reads of guarded inodes.
+- **Added: taint propagation and container socket blocking.**
+  `lsm/task_alloc`, `lsm/bprm_committing_creds` and `lsm/ptrace_access_check`
+  propagate taint across task, exec and ptrace edges; `lsm/socket_create`
+  blocks `AF_PACKET` sockets inside a contained cgroup.
+- **Fixed: fail-closed guard merging.** Auto-guarding an `authorized_exe` inode
+  and its ancestor directories clears any prior `authorized_uid` grant and
+  `ALLOW_ROOT`, and stale guarded keys are retained when a tracked path now
+  resolves to a wanted key on another device so overmount detection stays
+  effective.
+- **Fixed: critical LSM attach rollback.** Missing critical additive LSM
+  programs and partial attach failures now fail as `endpoint:self_degraded` and
+  roll back every attached critical and base link instead of continuing.
+- **Fixed: runtime-config tamper detection and containment cleanup.** Applied
+  state covers every runtime slot, SIGHUP setter errors are logged, and failed
+  enforcement/XDP cleanup during containment lift is reported as
+  `endpoint:self_degraded` instead of discarded. XDP allowlist updates are
+  transactional on failure.
+- **Fixed: bounded TCP DNS stream reassembly.** The reassembler keys streams by
+  direction, accepts full 65,535-byte RFC 1035 frames, resynchronizes after
+  malformed length prefixes and enforces per-stream and aggregate memory
+  budgets. UDP sendmsg telemetry is emitted only for UDP datagrams while every
+  socket type is still judged by egress policy.
+- **Fixed: RASA-006 explanation consistency.** The detector no longer emits an
+  explanation that contradicts the recorded decision.
+- **Inventory and regression coverage.** The rebuilt object contains **76
+  program sections / 79 program symbols**: **67 logical CO-RE eBPF
+  programs**—32 observational sensors, 6 `fexit` volume counters, twenty-two
+  BPF-LSM guarded-file/process-hardening programs, 4 cgroup egress gates, 2
+  `cgroup_skb` wire taps and 1 optional XDP shield—plus 3 cross-kernel ABI
+  variants and 9 `fentry` fast-path trampolines. Added regression coverage for
+  guard merging, TCP DNS reassembly, XDP rollback, runtime-config applied
+  state, sendmsg gating and containment cleanup.
 
 ## What WARDEN is
 
@@ -105,20 +107,22 @@ Warden Cloud client for signed policy/IoC synchronization, a fixed allowlist of
 defensive control commands, and an optional posture reporter; the Cloud service
 itself is separate, proprietary, and not part of this repository. The SENTINEL
 event bridge is a distinct optional integration. Neither live Cloud nor SENTINEL
-delivery is production-qualified by this Release Candidate 7.
+delivery is production-qualified by this Release Candidate 8.
 
 ## What is included in this candidate
 
-- 60 logical CO-RE eBPF programs in a 72-entry object: 32 observational sensors
-  (including the six `set*id` entry/return credential-attempt probes, the
-  `io_uring` ring-creation sensor, and both in-memory exec guards), 6 volume
-  counters, 15 BPF-LSM file/process guards (including the optional `lsm/inode_link`
-  and `lsm/inode_getattr`), 4
-  optional cgroup egress hooks, 2 `cgroup_skb` wire taps, and 1 optional XDP
-  ingress shield. The remaining entries are 3 cross-kernel ABI compatibility
-  variants (`warden_guard_inode_setattr_legacy`, `warden_vol_udp_in_legacy`, and
-  `warden_vol_udp6_in_legacy`) plus 9 `fentry` fast-path trampolines for
-  existing hooks.
+- 67 logical CO-RE eBPF programs in a 76-section / 79-symbol object: 32
+  observational sensors (including the six `set*id` entry/return
+  credential-attempt probes, the `io_uring` ring-creation sensor, and both
+  in-memory exec guards), 6 volume counters, twenty-two BPF-LSM
+  file/process-hardening guards (including the optional `lsm/inode_link`,
+  `lsm/inode_getattr`, `lsm/bpf_map`, `lsm/bprm_committing_creds`,
+  `lsm/task_alloc`, `lsm/sb_mount`, `lsm/move_mount`, `lsm/sb_umount` and
+  `lsm/socket_create`), 4 optional cgroup egress hooks, 2 `cgroup_skb` wire
+  taps, and 1 optional XDP ingress shield. The remaining symbols are 3
+  cross-kernel ABI compatibility variants (`warden_guard_inode_setattr_legacy`,
+  `warden_vol_udp_in_legacy`, and `warden_vol_udp6_in_legacy`) plus 9 `fentry`
+  fast-path trampolines for existing hooks.
 - Zero-content-read taint tracking with fork/exit propagation and
   `exfiltration_from_tainted_lineage` findings.
 - Anonymous `mmap(PROT_WRITE|PROT_EXEC)` observation through the
@@ -164,34 +168,32 @@ disposable VMs with verified recovery. `77` is `SKIP`, never a pass.
 
 ## Release assets
 
-No `v0.1.0-rc.7` binary, `SHA256SUMS`, or published SBOM asset exists. The
+No `v0.1.0-rc.8` binary, `SHA256SUMS`, or published SBOM asset exists. The
 candidate has not been tagged and is not a release. When assets are published,
 verify them with `sha256sum -c SHA256SUMS` before use.
 
 ## Honest status and known limitations
 
 - Repository publication: `PUBLIC` — `https://github.com/SITorch/Warden`.
-- GitHub Release / version tag: none for `v0.1.0-rc.7`; `v0.1.0-rc.2` remains
+- GitHub Release / version tag: none for `v0.1.0-rc.8`; `v0.1.0-rc.2` remains
   the last published GitHub **pre-release** (2026-12-12).
 - Production: `NOT QUALIFIED`.
-- Release Candidate 7 has **not been requalified**: the five-kernel
+- Release Candidate 8 has **not been requalified**: the five-kernel
   compatibility matrix, bare-host row, armed egress and per-hook BPF-LSM
   matrices, exhaustive egress matrix, kill-responder edge matrix, real host
   containment, deep remote actions, live WARDEN Cloud/SENTINEL delivery, E-09
   forced insert refusal, clean-host install/service/reload/deadman row and the
-  24 h soak are all `NOT_RUN` on artifact `a5c297e8…` / object `5cec550c…`.
-- Historical Release Candidate 6 evidence (artifact `80828fb0…` / object
-  `241dd44b…`, 63 entries) is retained below for that prior object only: five
-  guest-kernel rows 655 PASS / 0 FAIL / 0 BLOCKED, bare-host row 57 PASS /
-  0 FAIL / 0 BLOCKED with host config isolated, eight-hook matrix, containment,
-  kill-responder edge matrix and clean-host checks. That evidence does not
-  transfer to rc.7.
-- 24 h soak: `NOT_RUN` on the rc.7 object. The rc.3 6 h short soak passed 15 of
+  24 h soak are all `NOT_RUN` on object `cd61c76c…`.
+- Historical Release Candidate 7 (artifact `a5c297e8…` / object `5cec550c…`,
+  64 entries) and Release Candidate 6 (artifact `80828fb0…` / object
+  `241dd44b…`, 63 entries) evidence is retained below for those prior objects
+  only; that evidence does not transfer to rc.8.
+- 24 h soak: `NOT_RUN` on the rc.8 object. The rc.3 6 h short soak passed 15 of
   16 criteria but **failed `soak.ring_drops`** (329 startup events lost with the
   256 KiB ring); the rc.2 24 h soak **FAILED** the pre-registered `soak.cpu`
   bound (mean 18.45 %, p95 20.18 %, bound 15 %). Both failures are retained for
-  their own objects and are not rc.7 results.
-- Real SENTINEL/cloud delivery is not qualified and not run on rc.7.
+  their own objects and are not rc.8 results.
+- Real SENTINEL/cloud delivery is not qualified and not run on rc.8.
   `contain_host` can lock out an operator whose management path is outside the
   configured lifeline; validate on a disposable VM with console access before
   enabling remote commands.
@@ -199,18 +201,26 @@ verify them with `sha256sum -c SHA256SUMS` before use.
   and one harmless end-to-end report remain `NOT_TESTED`.
 - Not a complete EDR, host firewall, or intrusion-prevention system.
 
-Read the [authoritative Release Candidate 7 limitations](WARDEN_FINAL_KNOWN_LIMITATIONS.md)
+Read the [authoritative Release Candidate 8 limitations](WARDEN_FINAL_KNOWN_LIMITATIONS.md)
 before evaluating. `WARDEN_KNOWN_LIMITATIONS.md` is retained as a historical
 PRQ-01 snapshot and is not the current authority. Historical VM cases are not
 current-object qualification; no host-wide containment, full-matrix denial,
 production stability, real backend delivery, or zero-risk claim is made.
 
+## Superseded — Release Candidate 7 (unpublished, historical)
+
+> **Historical record only.** Release Candidate 7 was an unpublished,
+> unqualified candidate: artifact `a5c297e8…` / rebuilt object `5cec550c…`
+> (2,063,088 bytes, 64 entries / 52 logical programs / 9 BPF-LSM hooks). Its
+> privileged qualification rows were all `NOT_RUN`, and its evidence does not
+> apply to `v0.1.0-rc.8`.
+
 ## Superseded — Release Candidate 6 (unpublished, historical)
 
 > **Historical record only.** The material below describes `v0.1.0-rc.6`,
 > artifact `80828fb0…` / object `241dd44b…` (63 entries). It does not apply to
-> `v0.1.0-rc.7` and must not be carried forward as qualification of the current
-> Release Candidate 7 object.
+> `v0.1.0-rc.8` and must not be carried forward as qualification of the current
+> Release Candidate 8 object.
 
 ### Status (Release Candidate 6)
 

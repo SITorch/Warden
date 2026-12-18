@@ -1116,9 +1116,13 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
 
     // Resolve the guarded-files policy to (dev, ino) → guard policy and push it
     // into the kernel map BEFORE `set_enforce_arm` is enabled.
-    let guarded = guard::resolve_with(&cfg.enforce.guarded_files, &cfg.sensitive_files.files);
+    let mut guarded = guard::resolve_with(&cfg.enforce.guarded_files, &cfg.sensitive_files.files);
+    // W8-HI-10: Enroll absolute canary/watch paths into kernel `WARDEN_INTENT_WRITE`
+    // observation so in-place writes without unlink/rename still trigger alerts.
+    guard::enroll_canary_observe_inodes(&mut guarded, &cfg.file_rules.watch_names);
     let observed_inodes = guarded.values().filter(|p| p.observe_intents != 0).count();
-    let g = loaded.sync_guarded_inodes(&guarded)?;
+    let tracked_guard_paths = configured_guard_paths(&cfg);
+    let g = loaded.sync_guarded_inodes(&guarded, &tracked_guard_paths)?;
     loaded.sync_guarded_storage_paths(
         &cfg.enforce.guarded_files,
         &cfg.sensitive_files.files,
@@ -1576,6 +1580,8 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
         cfg.dpi.dns_pin_allow.clone(),
         cfg.dpi.dns_pin_enforce,
     );
+    let mut tcp_dns_assembler = wire_tap::TcpDnsStreamAssembler::new();
+    let mut tcp_dns_dpi_assembler = wire_tap::TcpDnsStreamAssembler::new();
     dns_pin_engine.load_trusted_resolvers(&cfg.dpi.dns_trusted_resolvers);
     // W8-M13 / V9-M08: Protect all resolved infrastructure IPs (bridge/cloud-control,
     // heartbeat, /etc/resolv.conf, and dns_trusted_resolvers) from quarantine and
@@ -1971,13 +1977,21 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                             );
                         }
                     }
-                    let guarded = guard::resolve_with(
+                    // W8-HI-03: Reset authorized_exe SHA-256/(dev,ino) pins only on
+                    // explicit operator SIGHUP reload so authorized upgrades re-pin.
+                    guard::reset_authorized_exe_pins_for_reload();
+                    let mut guarded = guard::resolve_with(
                         &fresh.enforce.guarded_files,
                         &fresh.sensitive_files.files,
                     );
+                    guard::enroll_canary_observe_inodes(
+                        &mut guarded,
+                        &fresh.file_rules.watch_names,
+                    );
                     let observed_inodes =
                         guarded.values().filter(|p| p.observe_intents != 0).count();
-                    let g = match loaded.sync_guarded_inodes(&guarded) {
+                    let tracked_guard_paths = configured_guard_paths(&fresh);
+                    let g = match loaded.sync_guarded_inodes(&guarded, &tracked_guard_paths) {
                         Ok(n) => {
                             loaded.sync_guarded_storage_paths(
                                 &fresh.enforce.guarded_files,
@@ -2063,8 +2077,13 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                     // VULN-18 & GAP-2: preserve cryptographic audit_chain across SIGHUP,
                     // drop the previous Detector before allocating the replacement to avoid
                     // peak double-allocation of host provenance tables, and trim glibc arenas.
-                    let _ = loaded
-                        .set_wire_tap_emit(fresh.dpi.in_kernel_tap && loaded.wire_tap_any_attached);
+                    if let Err(e) = loaded
+                        .set_wire_tap_emit(fresh.dpi.in_kernel_tap && loaded.wire_tap_any_attached)
+                    {
+                        log::error!(
+                            "SIGHUP: set_wire_tap_emit failed ({e}); keeping previous applied gate"
+                        );
+                    }
                     if !loaded.xdp_attached.is_empty()
                         && (fresh.xdp.enabled || (contained && !cloud_emergency_disarmed))
                     {
@@ -2106,8 +2125,12 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                             && fresh.xdp.synproxy
                             && eff_mode == xdp::XdpMode::Armed
                             && xdp::synproxy_kernel_ready().is_ok();
-                        let _ = loaded.set_xdp_synproxy_arm(eff_synproxy);
-                        let _ = loaded.set_xdp_mode(eff_mode);
+                        if let Err(e) = loaded.set_xdp_synproxy_arm(eff_synproxy) {
+                            log::error!("SIGHUP: set_xdp_synproxy_arm failed: {e}");
+                        }
+                        if let Err(e) = loaded.set_xdp_mode(eff_mode) {
+                            log::error!("SIGHUP: set_xdp_mode failed: {e}");
+                        }
                         log::warn!(
                             "SIGHUP: xdp policy updated (mode={}, synproxy={}, allow={}, shun={})",
                             eff_mode,
@@ -2116,8 +2139,12 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                             fresh.xdp.shun_cidrs.len()
                         );
                     } else if !loaded.xdp_attached.is_empty() && !fresh.xdp.enabled {
-                        let _ = loaded.set_xdp_synproxy_arm(false);
-                        let _ = loaded.set_xdp_mode(xdp::XdpMode::Disabled);
+                        if let Err(e) = loaded.set_xdp_synproxy_arm(false) {
+                            log::error!("SIGHUP: set_xdp_synproxy_arm(false) failed: {e}");
+                        }
+                        if let Err(e) = loaded.set_xdp_mode(xdp::XdpMode::Disabled) {
+                            log::error!("SIGHUP: set_xdp_mode(Disabled) failed: {e}");
+                        }
                         log::warn!("SIGHUP: xdp disabled -> set CFG_XDP_MODE=disabled");
                     }
                     dns_pin_engine.clear_protected_ips();
@@ -2581,11 +2608,16 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
             // keep pointing at the old, now-unlinked inode and silently guard
             // nothing. Re-running resolve() each tick is what makes protection track
             // the file's CURRENT inode within one PROTECT_REFRESH of it changing.
-            let guarded = guard::resolve_with(
+            let mut guarded = guard::resolve_with(
                 &detector.config().enforce.guarded_files,
                 &detector.config().sensitive_files.files,
             );
-            if let Err(e) = loaded.sync_guarded_inodes(&guarded) {
+            guard::enroll_canary_observe_inodes(
+                &mut guarded,
+                &detector.config().file_rules.watch_names,
+            );
+            let tracked_guard_paths = configured_guard_paths(detector.config());
+            if let Err(e) = loaded.sync_guarded_inodes(&guarded, &tracked_guard_paths) {
                 log::warn!("periodic sync_guarded_inodes failed: {e}");
             } else {
                 loaded.sync_guarded_storage_paths(
@@ -2593,6 +2625,91 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                     &detector.config().sensitive_files.files,
                     &guarded,
                 );
+            }
+            // W8-HI-01: Detect and restore any out-of-band tampering of runtime_cfg
+            // BPF map slots (e.g. enforce/egress/XDP arming bits) on every tick.
+            let cfg_now = detector.config();
+            let expected_cfg_slots = [
+                (loader::CFG_AGENT_TGID, std::process::id()),
+                (
+                    loader::CFG_ENFORCE_ARM,
+                    u32::from(
+                        cfg_now.enforce.arm
+                            && loaded.enforce_arm_effective()
+                            && !cloud_emergency_disarmed,
+                    ),
+                ),
+                (loader::CFG_EXEC_EMIT, 1u32),
+                (loader::CFG_CONNECT_EMIT, 1u32),
+                (loader::CFG_MODULE_EMIT, 1u32),
+                (loader::CFG_FILE_EMIT, 1u32),
+                (loader::CFG_SERVICE_EMIT, 1u32),
+                (loader::CFG_LISTEN_EMIT, 1u32),
+                (loader::CFG_BPF_EMIT, 1u32),
+                (loader::CFG_MOUNT_EMIT, 1u32),
+                (loader::CFG_ACCESS_EMIT, 1u32),
+                (loader::CFG_CONNECT_RESULT_EMIT, 1u32),
+                (loader::CFG_FLOW_EMIT, 1u32),
+                (
+                    loader::CFG_NET_VOLUME_EMIT,
+                    u32::from(loaded.net_volume_emit_applied()),
+                ),
+                (
+                    egress::CFG_EGRESS_ARM,
+                    u32::from(loaded.egress_runtime.armed),
+                ),
+                (
+                    loader::CFG_CRED_STATE_EMIT,
+                    u32::from(loaded.cred_state_emit_applied()),
+                ),
+                (
+                    loader::CFG_CRED_ATTEMPT_EMIT,
+                    u32::from(loaded.cred_attempt_emit_applied()),
+                ),
+                (
+                    egress::CFG_EGRESS_PKT_ARM,
+                    u32::from(loaded.egress_runtime.pkt_armed),
+                ),
+                (
+                    wire_tap::CFG_WIRE_TAP_EMIT,
+                    u32::from(loaded.wire_tap_emit_applied()),
+                ),
+                (xdp::CFG_XDP_MODE, loaded.xdp_mode_applied().as_u32()),
+                (
+                    xdp::CFG_XDP_SYNPROXY_ARM,
+                    u32::from(loaded.xdp_synproxy_arm_applied()),
+                ),
+                (
+                    loader::CFG_CONTAINMENT_ARM,
+                    u32::from(loaded.containment_arm_applied()),
+                ),
+            ];
+            let cfg_drifts = loaded.verify_and_restore_runtime_cfg(&expected_cfg_slots);
+            if !cfg_drifts.is_empty() {
+                log::error!(
+                    "self_tamper: restored {} drifted runtime_cfg slot(s): {:?}",
+                    cfg_drifts.len(),
+                    cfg_drifts
+                );
+                let tamper_finding = detect::Finding {
+                    source_ts_ns: 0,
+                    event_type: detect::FindingType::SelfTamper,
+                    severity: detect::Severity::Critical,
+                    summary: format!(
+                        "Warden runtime_cfg BPF map tampered out-of-band ({} slot(s) restored)",
+                        cfg_drifts.len()
+                    ),
+                    detail: serde_json::json!({
+                        "reason": "runtime_cfg_out_of_band_tamper",
+                        "drifted_slots": cfg_drifts,
+                    }),
+                    process: detector.resolve_process_for_pid(std::process::id()),
+                    target_pid: None,
+                    wants_kill: false,
+                };
+                if let Some(d) = deliverer.as_ref() {
+                    let _ = d.enqueue(&tamper_finding, respond::Action::Observed);
+                }
             }
             last_refresh = Instant::now();
 
@@ -3370,11 +3487,16 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
             }
         }
         if let Some(changed_path) = pending_guard_refresh_path.take() {
-            let guarded = guard::resolve_with(
+            let mut guarded = guard::resolve_with(
                 &detector.config().enforce.guarded_files,
                 &detector.config().sensitive_files.files,
             );
-            if let Err(e) = loaded.sync_guarded_inodes(&guarded) {
+            guard::enroll_canary_observe_inodes(
+                &mut guarded,
+                &detector.config().file_rules.watch_names,
+            );
+            let tracked_guard_paths = configured_guard_paths(detector.config());
+            if let Err(e) = loaded.sync_guarded_inodes(&guarded, &tracked_guard_paths) {
                 log::warn!("event-driven sync_guarded_inodes failed: {e}");
             } else {
                 loaded.sync_guarded_storage_paths(
@@ -3429,7 +3551,23 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                             dns_pin_engine.truncated_dns_count()
                         );
                     }
-                    if let Some(ans) = wire_tap::parse_dns_answers(&rec.payload, rec.proto) {
+                    // W8-HI-13: For TCP DNS (proto == 6), reassemble split length
+                    // prefixes and drain all RFC 7766 pipelined DNS messages.
+                    let dns_sets: Vec<wire_tap::DnsAnswerSet> = if rec.proto == 6 {
+                        tcp_dns_assembler.push_tcp_chunk_for_dir(
+                            true,
+                            rec.socket_cookie,
+                            rec.peer_ip,
+                            rec.cgroup_id,
+                            &rec.payload,
+                            rec.ts_ns,
+                        )
+                    } else {
+                        wire_tap::parse_dns_answers(&rec.payload, rec.proto)
+                            .into_iter()
+                            .collect()
+                    };
+                    for ans in dns_sets {
                         if let Some(pin_out) = dns_pin_engine.apply_dns_answers_scoped(
                             rec.peer_ip,
                             rec.cgroup_id,
@@ -3607,26 +3745,39 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                 // length prefix on DNS-over-TCP frames.
                 let defer_tls_frag = rec.hint == wire_tap::WireProtoHint::TlsHello
                     && tls_conf == Some(blind_spots::TlsParseConfidence::TruncatedOrFragmented)
-                    && frags_merged < 4
+                    && frags_merged < 16
                     && effective_payload.len() < dpi_meta::MAX_PAYLOAD_BYTES;
-                let dpi_slice: &[u8] = if rec.proto == 6
+                // W8-HI-13: For TCP/53 (egress queries & ingress responses), reassemble
+                // split 2-byte length prefixes and inspect ALL pipelined DNS frames via DPI.
+                let tcp_dns_frames: Vec<Vec<u8>> = if rec.proto == 6
+                    && matches!(
+                        rec.hint,
+                        wire_tap::WireProtoHint::DnsEgress | wire_tap::WireProtoHint::DnsIngress
+                    ) {
+                    // W8-HI-13: Direction is an explicit key component (not a
+                    // bit-flip on the opaque 64-bit cookie, which could collide
+                    // with another flow's real cookie).
+                    tcp_dns_dpi_assembler.push_tcp_raw_frames_for_dir(
+                        rec.hint == wire_tap::WireProtoHint::DnsIngress,
+                        rec.socket_cookie,
+                        rec.peer_ip,
+                        rec.cgroup_id,
+                        &effective_payload,
+                        rec.ts_ns,
+                    )
+                } else {
+                    Vec::new()
+                };
+                let dpi_slice: &[u8] = if let Some(first) = tcp_dns_frames.first() {
+                    first.as_slice()
+                } else if rec.proto == 6
                     && matches!(
                         rec.hint,
                         wire_tap::WireProtoHint::DnsEgress | wire_tap::WireProtoHint::DnsIngress
                     )
-                    && effective_payload.len() >= 14
                 {
-                    let declared = usize::from(u16::from_be_bytes([
-                        effective_payload[0],
-                        effective_payload[1],
-                    ]));
-                    if declared >= 12 && declared <= effective_payload.len() - 2 {
-                        &effective_payload[2..2 + declared]
-                    } else if declared >= 12 {
-                        &effective_payload[2..]
-                    } else {
-                        &effective_payload
-                    }
+                    // Incomplete TCP/53 fragment buffered in tcp_dns_dpi_assembler; wait for completion.
+                    &[]
                 } else {
                     &effective_payload
                 };
@@ -3655,7 +3806,41 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                     wire_tap::WireProtoHint::TlsHello => dpi_meta::WireProtocol::Tls,
                     wire_tap::WireProtoHint::QuicInitial => dpi_meta::WireProtocol::Quic,
                 };
-                if let Some(dpi_f) = if defer_tls_frag {
+                let is_dns_hint = matches!(
+                    rec.hint,
+                    wire_tap::WireProtoHint::DnsEgress | wire_tap::WireProtoHint::DnsIngress
+                );
+                // W8-HI-13: If RFC 7766 pipelining yielded >1 TCP/53 frame in this
+                // segment, inspect frames #2..N in addition to frame #1 and route
+                // them through the same delivery/logging/containment handling.
+                for extra_frame in tcp_dns_frames.iter().skip(1) {
+                    if let Some(extra_f) = detector.inspect_wire_payload_typed(
+                        &wire_proc,
+                        &peer_str,
+                        Some(rec.dport),
+                        Some(wire_proto),
+                        extra_frame,
+                        rec.ts_ns,
+                        Some(&wt_extra),
+                    ) {
+                        if !is_dns_hint && extra_f.detail.get("containment_proposal").is_some() {
+                            #[cfg(feature = "network")]
+                            net_sketch.record_flood_suspect(rec.peer_ip);
+                            pending_quarantine.push((extra_f.detail.clone(), extra_f.source_ts_ns));
+                        }
+                        emit_auxiliary_finding(
+                            &extra_f,
+                            &deliverer,
+                            #[cfg(feature = "enterprise")]
+                            &siem_exporter,
+                            #[cfg(feature = "enterprise")]
+                            &hostname,
+                            &mut log_throttle,
+                            &mut stats,
+                        );
+                    }
+                }
+                if let Some(dpi_f) = if defer_tls_frag || dpi_slice.is_empty() {
                     None
                 } else {
                     detector.inspect_wire_payload_typed(
@@ -3668,10 +3853,6 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                         Some(&wt_extra),
                     )
                 } {
-                    let is_dns_hint = matches!(
-                        rec.hint,
-                        wire_tap::WireProtoHint::DnsEgress | wire_tap::WireProtoHint::DnsIngress
-                    );
                     if !is_dns_hint && dpi_f.detail.get("containment_proposal").is_some() {
                         #[cfg(feature = "network")]
                         net_sketch.record_flood_suspect(rec.peer_ip);
@@ -4773,6 +4954,23 @@ fn extract_dns_resolver_ips(cfg: &config::Config) -> Vec<std::net::IpAddr> {
         }
     }
     out
+}
+
+/// Configured paths whose inode identity feeds W8-HI-04 overmount detection.
+fn configured_guard_paths(cfg: &config::Config) -> Vec<String> {
+    cfg.enforce
+        .guarded_files
+        .iter()
+        .map(|g| g.path.clone())
+        .chain(cfg.sensitive_files.files.iter().map(|s| s.path.clone()))
+        .chain(
+            cfg.file_rules
+                .watch_names
+                .iter()
+                .filter(|p| p.starts_with('/'))
+                .cloned(),
+        )
+        .collect()
 }
 
 fn extract_infra_ips(cfg: &config::Config) -> Vec<std::net::IpAddr> {

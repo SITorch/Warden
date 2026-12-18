@@ -967,7 +967,7 @@ pub struct CredRules {
     /// and the name rule plus its executable check decides. Name
     /// `/usr/bin/sudo`, `/usr/sbin/sshd`, `/usr/bin/pkexec` and the rest of this
     /// host's real setuid plumbing to pin the suppression to files.
-    #[serde(default)]
+    #[serde(default = "default_privilege_exes")]
     pub expected_privilege_exes: Vec<String>,
 
     /// Flag a pure capability gain (no uid→root) as well as an outright root
@@ -977,12 +977,37 @@ pub struct CredRules {
     pub flag_capability_gain: bool,
 }
 
+/// W8-HI-07: Canonical host paths for standard setuid/privilege-transition
+/// binaries. Populating `expected_privilege_exes` by default pins privilege-
+/// transition suppression to exact verified host paths instead of falling back
+/// to spoofable basename matching.
+pub fn default_privilege_exes() -> Vec<String> {
+    [
+        "/usr/bin/sudo",
+        "/bin/su",
+        "/usr/bin/su",
+        "/usr/sbin/sshd",
+        "/sbin/sshd",
+        "/bin/login",
+        "/usr/bin/login",
+        "/usr/bin/pkexec",
+        "/usr/lib/polkit-1/polkitd",
+        "/usr/lib/systemd/systemd",
+        "/lib/systemd/systemd",
+        "/usr/lib/systemd/systemd-logind",
+        "/lib/systemd/systemd-logind",
+    ]
+    .iter()
+    .map(|s| (*s).to_string())
+    .collect()
+}
+
 impl Default for CredRules {
     fn default() -> Self {
         Self {
             app_privesc_only: true,
             expected_privilege_comms: default_privilege_comms(),
-            expected_privilege_exes: Vec::new(),
+            expected_privilege_exes: default_privilege_exes(),
             flag_capability_gain: true,
         }
     }
@@ -1432,7 +1457,7 @@ pub const NET_VOLUME_TICK_GRANULARITY_SECS: u64 = 10;
 /// back once per interval.
 ///
 /// This section exists because the events ring cannot answer a volume question. A
-/// 344-byte record carrying ~12 bytes of network fact, on a 4 MiB lossy ring
+/// 360-byte record carrying ~12 bytes of network fact, on a 4 MiB lossy ring
 /// that holds ≈12,000 records in flight, loses the records that would have summed to
 /// the answer exactly when the answer matters — under load. Counting in the kernel
 /// and reading the totals in userspace inverts the cost: a few atomic adds per
@@ -4588,8 +4613,10 @@ burst_window_secs = 0
         // name — it is "nothing here is authorised by path", which `--check` names.
         let cfg: Config = toml::from_str("[app]\ncgroup_contains = [\"x\"]\n").unwrap();
         assert!(
-            cfg.cred_rules.expected_privilege_exes.is_empty(),
-            "a pre-W2K-30 file must not gain an armed exe allowlist"
+            cfg.cred_rules
+                .expected_privilege_exes
+                .contains(&"/usr/bin/sudo".to_string()),
+            "W8-HI-07: default expected_privilege_exes must pin canonical system binaries"
         );
         assert!(cfg
             .cred_rules

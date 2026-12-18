@@ -3632,12 +3632,16 @@ fn mk_p4_finding(
 fn w8_m27_bootstrap_rotation_and_revocation_chain_continuity() {
     let src = std::fs::read_to_string("src/cloud_sync.rs").unwrap();
     assert!(
-        src.contains("let bootstrap_rev_kid = if first_rot.is_none()"),
-        "W8-M27: bootstrap must prefer rotation chain old_key_id over revocation key_id"
+        src.contains("let first_rot = update.rotations.first().or(update.rotation.as_ref());"),
+        "W8-M27: bootstrap chain must select the first verified rotation envelope"
     );
     assert!(
-        src.contains("if let Some(first) = first_rot {") && src.contains("if cand.active_key_id == \"initial\" && first_rot.is_none()"),
-        "W8-M27: bootstrap must bind active_key_id to first_rot.old_key_id before checking revocations"
+        src.contains("if cand.active_key_id == \"initial\"") && src.contains("if let Some(first) = first_rot {"),
+        "RC7-077/W8-M27: bootstrap must bind sentinel initial only from a verified rotation chain old_key_id before checking revocations"
+    );
+    assert!(
+        !src.contains("let bootstrap_rev_kid = if first_rot.is_none()"),
+        "RC7-077: standalone revocation key_id must never bind/overwrite the unbound TOFU sentinel"
     );
 }
 
@@ -4408,6 +4412,7 @@ fn w8_l01_lsm_inode_rmdir_hook_wired_in_bpf_and_optional_loader() {
     assert!(bpf.contains("warden_guard_inode_rmdir"));
     assert!(warden::loader::OPTIONAL_LSM_PROGRAMS
         .iter()
+        .chain(warden::loader::CRITICAL_ADDITIVE_LSM_PROGRAMS.iter())
         .any(|(prog, hook)| *prog == "warden_guard_inode_rmdir" && *hook == "inode_rmdir"));
 }
 

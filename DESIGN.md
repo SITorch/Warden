@@ -761,7 +761,7 @@ Project/Warden/
                                #   4 optional cgroup/sock_addr gates, 2 cgroup_skb
                                #   wire taps, 1 optional XDP shield, plus 3
                                #   cross-kernel ABI variants and 9 fentry trampolines)
-    warden.h                   # kernel↔userspace ABI (the 344-byte record)
+    warden.h                   # kernel↔userspace ABI (the 360-byte record)
     vmlinux.h                  # bpftool-generated from this host's BTF
     warden.bpf.o               # built from warden.bpf.c, embedded at compile time
   src/                         # Rust (aya) userspace agent, flat modules
@@ -968,7 +968,7 @@ plan and the build diverged in *capability* (not just ordering) is M3's
 What actually shipped differs slightly from the milestone *ordering* above (the
 sensors were built in one sustained pass rather than strictly M-by-M), but every
 buildable milestone's substance is present. The single ABI carries all sensors;
-`assert_abi_size` pins it at **344 bytes**.
+`assert_abi_size` pins it at **360 bytes** in rc.8 (the earlier record was 344 bytes before the Wave-3 `exe_dev`/`exe_ino` fields).
 
 **Done — builds green, unit-tested, no root required:**
 

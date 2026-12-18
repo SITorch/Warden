@@ -248,6 +248,219 @@ fn read_dns_name(pkt: &[u8], start: usize) -> Option<(String, usize)> {
 
 /// Extract DNS query domain, response code, and `A`/`AAAA` answers with TTLs.
 /// Handles raw UDP DNS and TCP DNS (with 2-byte length prefix when `proto == IPPROTO_TCP`).
+/// W8-HI-13: Stateful per-flow TCP DNS stream reassembler (RFC 1035 §4.2.2 + RFC 7766).
+/// Buffers arbitrarily split 2-byte length prefixes and payloads across TCP segments
+/// and extracts all complete pipelined DNS messages from a single segment or stream.
+///
+/// Direction is part of the stream key explicitly (rather than folded into the
+/// opaque socket cookie), so egress queries and ingress responses with the same
+/// cookie never share or corrupt each other's reassembly buffer.
+#[derive(Debug, Default)]
+pub struct TcpDnsStreamAssembler {
+    streams: HashMap<(u64, IpAddr, u64, bool), TcpDnsStreamBuf>,
+}
+
+#[derive(Debug)]
+struct TcpDnsStreamBuf {
+    buf: Vec<u8>,
+    last_ts_ns: u64,
+}
+
+impl TcpDnsStreamAssembler {
+    const MAX_STREAMS: usize = 512;
+    /// RFC 1035 §4.2.2 maximum TCP DNS frame: 2-byte length prefix (65,535
+    /// max payload) + 65,535 payload bytes. Anything smaller truncates valid
+    /// large DNS messages and desynchronizes the stream.
+    const MAX_STREAM_BYTES: usize = u16::MAX as usize + 2;
+    /// Aggregate retained reassembly budget across all streams (4 MiB).
+    /// When exceeded, the oldest stream buffer is evicted first; a stream may
+    /// still hold at most one maximum-size partial frame. Per-stream buffers
+    /// are bounded by `MAX_STREAM_BYTES` (65,537 bytes) and stream count by
+    /// `MAX_STREAMS` (512); this total cap keeps worst-case memory bounded well
+    /// below `512 * 65,537` (~32 MiB).
+    const MAX_TOTAL_STREAM_BYTES: usize = 4 * 1024 * 1024;
+    const IDLE_TTL_NS: u64 = 30_000_000_000;
+
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn evict_for_budget(&mut self, incoming: usize) {
+        let mut total: usize = self.streams.values().map(|s| s.buf.len()).sum();
+        while total.saturating_add(incoming) > Self::MAX_TOTAL_STREAM_BYTES {
+            let Some(oldest_k) = self
+                .streams
+                .iter()
+                .min_by_key(|(_, v)| v.last_ts_ns)
+                .map(|(k, _)| *k)
+            else {
+                break;
+            };
+            if let Some(removed) = self.streams.remove(&oldest_k) {
+                total = total.saturating_sub(removed.buf.len());
+            }
+        }
+    }
+
+    fn make_room_for_stream(&mut self, key: (u64, IpAddr, u64, bool), ts_ns: u64) {
+        if self.streams.contains_key(&key) || self.streams.len() < Self::MAX_STREAMS {
+            return;
+        }
+        self.streams
+            .retain(|_, s| ts_ns.saturating_sub(s.last_ts_ns) <= Self::IDLE_TTL_NS);
+        while self.streams.len() >= Self::MAX_STREAMS {
+            let Some(oldest_k) = self
+                .streams
+                .iter()
+                .min_by_key(|(_, v)| v.last_ts_ns)
+                .map(|(k, _)| *k)
+            else {
+                break;
+            };
+            self.streams.remove(&oldest_k);
+        }
+    }
+
+    /// Drain every complete frame currently in `buf`. A declared length below
+    /// the 12-byte DNS header minimum is invalid framing: consume that declared
+    /// frame (or wait for its bounded <=13 bytes) and continue, so a malformed
+    /// prefix cannot leave later pipelined frames silently misaligned.
+    fn drain_complete_frames(buf: &mut Vec<u8>, out: &mut Vec<Vec<u8>>) {
+        loop {
+            if buf.len() < 2 {
+                break;
+            }
+            let msg_len = u16::from_be_bytes([buf[0], buf[1]]) as usize;
+            let frame_total = 2 + msg_len;
+            if msg_len < 12 {
+                if buf.len() < frame_total {
+                    break;
+                }
+                buf.drain(..frame_total);
+                continue;
+            }
+            if buf.len() < frame_total {
+                break;
+            }
+            out.push(buf[2..frame_total].to_vec());
+            buf.drain(..frame_total);
+        }
+        // Defense-in-depth: with u16 framing a pending partial frame can never
+        // exceed MAX_STREAM_BYTES; if internal state ever did, fail closed by
+        // clearing rather than growing without bound.
+        if buf.len() > Self::MAX_STREAM_BYTES {
+            buf.clear();
+        }
+    }
+
+    fn push_frames_for_dir(
+        &mut self,
+        ingress: bool,
+        socket_cookie: u64,
+        peer_ip: IpAddr,
+        cgroup_id: u64,
+        chunk: &[u8],
+        ts_ns: u64,
+    ) -> Vec<Vec<u8>> {
+        if chunk.is_empty() {
+            return Vec::new();
+        }
+        let key = (socket_cookie, peer_ip, cgroup_id, ingress);
+        let mut out = Vec::new();
+        let mut offset = 0usize;
+        while offset < chunk.len() {
+            let remaining = chunk.len() - offset;
+            self.evict_for_budget(remaining.min(Self::MAX_STREAM_BYTES));
+            self.make_room_for_stream(key, ts_ns);
+            let entry = self.streams.entry(key).or_insert_with(|| TcpDnsStreamBuf {
+                buf: Vec::with_capacity(512),
+                last_ts_ns: ts_ns,
+            });
+            if ts_ns.saturating_sub(entry.last_ts_ns) > Self::IDLE_TTL_NS {
+                entry.buf.clear();
+            }
+            entry.last_ts_ns = ts_ns;
+            let room = Self::MAX_STREAM_BYTES
+                .saturating_sub(entry.buf.len())
+                .max(1);
+            let take = room.min(chunk.len() - offset);
+            entry.buf.extend_from_slice(&chunk[offset..offset + take]);
+            offset += take;
+            Self::drain_complete_frames(&mut entry.buf, &mut out);
+            if entry.buf.is_empty() {
+                self.streams.remove(&key);
+            }
+        }
+        out
+    }
+
+    /// Feed a TCP DNS chunk for `(socket_cookie, peer_ip, cgroup_id)` and return
+    /// all complete `DnsAnswerSet` frames decoded from the reassembled stream.
+    ///
+    /// Compatibility wrapper retained for crate-level callers/tests; the daemon
+    /// routes through the direction-aware `push_tcp_chunk_for_dir`.
+    #[allow(dead_code)]
+    pub fn push_tcp_chunk(
+        &mut self,
+        socket_cookie: u64,
+        peer_ip: IpAddr,
+        cgroup_id: u64,
+        chunk: &[u8],
+        ts_ns: u64,
+    ) -> Vec<DnsAnswerSet> {
+        self.push_tcp_chunk_for_dir(false, socket_cookie, peer_ip, cgroup_id, chunk, ts_ns)
+    }
+
+    /// Direction-aware TCP DNS answer reassembly. `ingress == true` keys
+    /// DNS responses separately from egress queries sharing a socket cookie.
+    pub fn push_tcp_chunk_for_dir(
+        &mut self,
+        ingress: bool,
+        socket_cookie: u64,
+        peer_ip: IpAddr,
+        cgroup_id: u64,
+        chunk: &[u8],
+        ts_ns: u64,
+    ) -> Vec<DnsAnswerSet> {
+        self.push_frames_for_dir(ingress, socket_cookie, peer_ip, cgroup_id, chunk, ts_ns)
+            .into_iter()
+            .filter_map(|frame| parse_dns_answers(&frame, 17))
+            .collect()
+    }
+
+    /// W8-HI-13: Reassemble raw TCP/53 DNS frames (queries OR responses) across
+    /// arbitrary split 2-byte length prefixes and RFC 7766 pipelined segments so
+    /// userspace DPI / DGA / tunneling / domain IoC matching inspects every frame.
+    ///
+    /// Compatibility wrapper retained for crate-level callers/tests; the daemon
+    /// routes through the direction-aware `push_tcp_raw_frames_for_dir`.
+    #[allow(dead_code)]
+    pub fn push_tcp_raw_frames(
+        &mut self,
+        socket_cookie: u64,
+        peer_ip: IpAddr,
+        cgroup_id: u64,
+        chunk: &[u8],
+        ts_ns: u64,
+    ) -> Vec<Vec<u8>> {
+        self.push_tcp_raw_frames_for_dir(false, socket_cookie, peer_ip, cgroup_id, chunk, ts_ns)
+    }
+
+    /// Direction-aware raw TCP DNS frame reassembly; direction is part of the
+    /// reassembly key so ingress and egress stream state never collides.
+    pub fn push_tcp_raw_frames_for_dir(
+        &mut self,
+        ingress: bool,
+        socket_cookie: u64,
+        peer_ip: IpAddr,
+        cgroup_id: u64,
+        chunk: &[u8],
+        ts_ns: u64,
+    ) -> Vec<Vec<u8>> {
+        self.push_frames_for_dir(ingress, socket_cookie, peer_ip, cgroup_id, chunk, ts_ns)
+    }
+}
+
 pub fn parse_dns_answers(raw: &[u8], proto: u8) -> Option<DnsAnswerSet> {
     let pkt = if proto == libc::IPPROTO_TCP as u8 && raw.len() >= 14 {
         let tcp_len = usize::from(u16::from_be_bytes([raw[0], raw[1]]));
@@ -392,12 +605,23 @@ pub fn parse_quic_initial(pkt: &[u8]) -> Option<QuicInitialMeta> {
         return None;
     }
     let first = pkt[0];
-    // Long header bit (0x80) and Initial packet type bits (0b00 in 0x30)
-    if (first & 0x80) == 0 || ((first & 0x30) >> 4) != 0 {
+    // Long header bit (0x80).
+    if (first & 0x80) == 0 {
         return None;
     }
     let version = u32::from_be_bytes([pkt[1], pkt[2], pkt[3], pkt[4]]);
     if version == 0 {
+        return None;
+    }
+    // W8-HI-14: QUIC v1 (RFC 9000) uses packet type 0b00 for Initial,
+    // whereas QUIC v2 (RFC 9369, version 0x6b3343cf) uses packet type 0b01.
+    let pkt_type = (first & 0x30) >> 4;
+    let is_initial = if version == 0x6b33_43cf {
+        pkt_type == 1
+    } else {
+        pkt_type == 0
+    };
+    if !is_initial {
         return None;
     }
     let dcid_len = usize::from(*pkt.get(5)?);

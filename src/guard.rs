@@ -443,6 +443,14 @@ pub fn to_kernel_dev(st_dev: u64) -> u64 {
     ((major & 0xfff) << 20) | (minor & 0xf_ffff)
 }
 
+/// Resolve one configured guarded/sensitive path to its current kernel
+/// `(dev, ino)` identity, using the same no-follow opener as `resolve_with`.
+/// Returns `None` when the path cannot be stat'ed right now.
+pub fn path_identity(path: &str) -> Option<(u64, u64)> {
+    let meta = stat_regular_nofollow(path).ok()?;
+    Some((to_kernel_dev(meta.st_dev()), meta.st_ino()))
+}
+
 /// Resolve the operator's path-based guard list into the inode-keyed policy the
 /// kernel map wants. Each path is stat()ed to (dev, ino); a path that cannot be
 /// resolved (missing, permission, a dangling symlink) is SKIPPED with a warning —
@@ -493,10 +501,28 @@ pub fn resolve_with(
         {
             flags |= WARDEN_GUARD_REQUIRE_EXE;
             match stat_regular_nofollow(exe_path) {
-                Ok(em) => (to_kernel_dev(em.st_dev()), em.st_ino()),
+                Ok(em) => {
+                    let cur_dev = to_kernel_dev(em.st_dev());
+                    let cur_ino = em.st_ino();
+                    // W8-HI-03: Pin initial (dev, ino, sha256) of every authorized_exe.
+                    // On periodic refresh ticks, refuse to auto-pin a replaced binary and
+                    // fail closed (0, 0) with a Critical self-tamper error.
+                    match verify_or_pin_authorized_exe(exe_path, cur_dev, cur_ino) {
+                        Ok(()) => (cur_dev, cur_ino),
+                        Err(reason) => {
+                            log::error!(
+                                "endpoint:self_tamper: authorized_exe {:?} for {:?} drifted ({}); refusing re-pin (fail-closed 0,0)",
+                                exe_path,
+                                g.path,
+                                reason
+                            );
+                            (0u64, 0u64)
+                        }
+                    }
+                }
                 Err(e) => {
                     log::error!(
-                        "enforce: authorized_exe {:?} for guarded file {:?} could not be resolved ({e});                          failing closed (0, 0) so no binary matches",
+                        "enforce: authorized_exe {:?} for guarded file {:?} could not be resolved ({e}); failing closed (0, 0) so no binary matches",
                         exe_path,
                         g.path
                     );
@@ -652,6 +678,64 @@ pub fn resolve_with(
             }
         }
     }
+    // W8-HI-03: Auto-guard every configured `authorized_exe` binary (WRITE/UNLINK/RENAME/
+    // SETATTR deny) and its non-root ancestor directories (`DIR_NO_RENAME`) so an attacker
+    // cannot replace an authorized executable or swap its parent directory.
+    for g in files {
+        let Some(ref exe_path) = g.authorized_exe else {
+            continue;
+        };
+        if let Ok(em) = stat_regular_nofollow(exe_path) {
+            let exe_key = (to_kernel_dev(em.st_dev()), em.st_ino());
+            let exe_guard = GuardPolicy {
+                authorized_uid: u32::MAX, // W8-HI-03: deny even uid=0 root from modifying pinned authorized_exe
+                deny_intents: crate::config::WARDEN_INTENT_WRITE,
+                flags: 0,
+                observe_intents: 0,
+                authorized_exe_dev: 0,
+                authorized_exe_ino: 0,
+            };
+            match out.get_mut(&exe_key) {
+                Some(existing) => {
+                    // W8-HI-03 fail-closed: auto-guarding an executable must also
+                    // clear any prior authorized_uid grant, otherwise an existing
+                    // guard policy for the same inode would keep authorizing its
+                    // app uid to rewrite the pinned binary.
+                    existing.authorized_uid = u32::MAX;
+                    existing.deny_intents |= crate::config::WARDEN_INTENT_WRITE;
+                    existing.flags &= !WARDEN_GUARD_ALLOW_ROOT;
+                }
+                None => {
+                    out.insert(exe_key, exe_guard);
+                }
+            }
+            let anc_pol = GuardPolicy {
+                authorized_uid: u32::MAX, // W8-HI-03: deny even uid=0 root from renaming ancestor dirs
+                deny_intents: crate::config::WARDEN_INTENT_WRITE,
+                flags: WARDEN_GUARD_DIR_NO_RENAME,
+                observe_intents: 0,
+                authorized_exe_dev: 0,
+                authorized_exe_ino: 0,
+            };
+            for anc_key in stat_ancestor_dirs_nofollow(exe_path) {
+                match out.get_mut(&anc_key) {
+                    Some(existing) => {
+                        // W8-HI-03 fail-closed, same as the pinned binary itself:
+                        // the directory ancestor's prior authorized_uid must not
+                        // keep permitting an app uid to rename it away.
+                        existing.authorized_uid = u32::MAX;
+                        existing.deny_intents |= crate::config::WARDEN_INTENT_WRITE;
+                        existing.flags &= !WARDEN_GUARD_ALLOW_ROOT;
+                        existing.flags |= WARDEN_GUARD_DIR_NO_RENAME;
+                    }
+                    None => {
+                        out.insert(anc_key, anc_pol);
+                    }
+                }
+            }
+        }
+    }
+
     for s in sensitive {
         let meta = match stat_regular_nofollow(&s.path) {
             Ok(m) => {
@@ -692,6 +776,107 @@ pub fn resolve_with(
     out
 }
 
+type PinnedExeFingerprint = (u64, u64, [u8; 32]);
+type PinnedAuthorizedExes =
+    std::sync::Mutex<std::collections::HashMap<String, PinnedExeFingerprint>>;
+
+static PINNED_AUTHORIZED_EXES: std::sync::OnceLock<PinnedAuthorizedExes> =
+    std::sync::OnceLock::new();
+
+fn sha256_regular_nofollow(path: &str) -> std::io::Result<[u8; 32]> {
+    use std::io::Read;
+    let (opath_fd, meta) = open_regular_nofollow_fd(path)?;
+    if !meta.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "authorized_exe is not a regular file",
+        ));
+    }
+    // Re-open the already-validated O_PATH descriptor via /proc/self/fd/<n>
+    // so we read the exact pinned inode without any TOCTOU symlink traversal.
+    let mut file = File::open(format!("/proc/self/fd/{}", opath_fd.as_raw_fd()))?;
+    let mut hasher = crate::hmac::Sha256Hasher::new();
+    let mut buf = [0u8; 8192];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hasher.finalize())
+}
+
+/// W8-HI-03: Pin the initial `(dev, ino, sha256)` of an `authorized_exe` binary on
+/// first observation and reject any subsequent silent replacement without an explicit
+/// authorized reload reset.
+pub fn verify_or_pin_authorized_exe(path: &str, dev: u64, ino: u64) -> Result<(), String> {
+    let digest = sha256_regular_nofollow(path)
+        .map_err(|e| format!("failed to hash authorized_exe {path:?}: {e}"))?;
+    let map = PINNED_AUTHORIZED_EXES
+        .get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    let mut guard = map.lock().unwrap_or_else(|e| e.into_inner());
+    match guard.get(path) {
+        Some(&(p_dev, p_ino, p_digest)) => {
+            if p_dev != dev || p_ino != ino || p_digest != digest {
+                return Err(format!(
+                    "inode/digest changed from ({p_dev},{p_ino}) to ({dev},{ino})"
+                ));
+            }
+            Ok(())
+        }
+        None => {
+            guard.insert(path.to_string(), (dev, ino, digest));
+            Ok(())
+        }
+    }
+}
+
+/// W8-HI-03: Explicitly clear pinned `authorized_exe` digests ONLY during an
+/// authorized operator/signed SIGHUP configuration reload.
+pub fn reset_authorized_exe_pins_for_reload() {
+    if let Some(map) = PINNED_AUTHORIZED_EXES.get() {
+        let mut guard = map.lock().unwrap_or_else(|e| e.into_inner());
+        guard.clear();
+    }
+}
+
+/// W8-HI-10: Enroll ransomware canary / watched absolute paths as observe-only
+/// WRITE/SETATTR inodes (`observe_intents = WARDEN_INTENT_WRITE`) so in-place
+/// `O_RDWR`/`pwrite`/`ftruncate` encryption triggers `WARDEN_ACCESS_OBSERVED`
+/// telemetry even without `rename`/`unlink`.
+pub fn enroll_canary_observe_inodes(
+    out: &mut std::collections::BTreeMap<(u64, u64), GuardPolicy>,
+    canary_paths: &[String],
+) {
+    for path in canary_paths {
+        if !path.starts_with('/') {
+            continue;
+        }
+        if let Ok(meta) = stat_regular_nofollow(path) {
+            let key = (to_kernel_dev(meta.st_dev()), meta.st_ino());
+            match out.get_mut(&key) {
+                Some(existing) => {
+                    existing.observe_intents |= crate::config::WARDEN_INTENT_WRITE;
+                }
+                None => {
+                    out.insert(
+                        key,
+                        GuardPolicy {
+                            authorized_uid: 0,
+                            deny_intents: 0,
+                            flags: WARDEN_GUARD_ALLOW_ROOT,
+                            observe_intents: crate::config::WARDEN_INTENT_WRITE,
+                            authorized_exe_dev: 0,
+                            authorized_exe_ino: 0,
+                        },
+                    );
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -722,11 +907,10 @@ mod tests {
             allow_root: false,
             authorized_exe: Some(bin.to_string_lossy().into_owned()),
         };
+        let sec_meta = std::fs::metadata(&secret).unwrap();
+        let sec_key = (to_kernel_dev(sec_meta.st_dev()), sec_meta.st_ino());
         let map_ok = resolve(&[rule_ok]);
-        let pol_ok = map_ok
-            .values()
-            .find(|p| p.flags & WARDEN_GUARD_DIR_NO_RENAME == 0)
-            .expect("policy resolved");
+        let pol_ok = map_ok.get(&sec_key).expect("policy resolved");
         assert_ne!(pol_ok.flags & WARDEN_GUARD_REQUIRE_EXE, 0);
         assert_ne!(pol_ok.authorized_exe_ino, 0);
 
@@ -738,10 +922,7 @@ mod tests {
             authorized_exe: Some("/nonexistent/warden_missing_bin_99999".into()),
         };
         let map_fail = resolve(&[rule_missing]);
-        let pol_fail = map_fail
-            .values()
-            .find(|p| p.flags & WARDEN_GUARD_DIR_NO_RENAME == 0)
-            .expect("fail-closed policy");
+        let pol_fail = map_fail.get(&sec_key).expect("fail-closed policy");
         assert_ne!(pol_fail.flags & WARDEN_GUARD_REQUIRE_EXE, 0);
         assert_eq!(pol_fail.authorized_exe_dev, 0);
         assert_eq!(pol_fail.authorized_exe_ino, 0);

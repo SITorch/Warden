@@ -57,23 +57,25 @@ fn the_embedded_object_is_byte_for_byte_the_object_on_disk() {
     }
 
     // The disk object is the one that ships, so the program set is counted from it
-    // rather than only from the embedded copy. The object carries 72 entries: 60
+    // rather than only from the embedded copy. The object carries 79 programs: 67
     // logical programs — 32 observational sensors (including fork/exit, the two
     // in-memory exec guards, `security_move_mount`, `pivot_root`/`umount`,
     // `inode_link`/`symlink`, `wake_up_new_task`, `io_uring_create` and six
-    // `set*id` entry/return probes), six fexit volume counters, fifteen BPF-LSM
-    // guards (including `lsm/inode_getattr`), four optional cgroup egress programs,
-    // two cgroup_skb wire taps, and the optional XDP shield — plus 3 cross-kernel
-    // ABI variants and 9 fentry fast-path trampolines. The cgroup/XDP programs are
-    // compiled in but not attached by default.
+    // `set*id` entry/return probes), six fexit volume counters, twenty-two BPF-LSM
+    // guards (including `lsm/inode_getattr`, `lsm/bpf_map`, `lsm/bprm_committing_creds`,
+    // `lsm/task_alloc`, `lsm/sb_mount`, `lsm/move_mount`, `lsm/sb_umount`, and
+    // `lsm/socket_create`), four optional cgroup egress programs, two cgroup_skb
+    // wire taps, and the optional XDP shield — plus 3 cross-kernel ABI variants
+    // and 9 fentry fast-path trampolines. The cgroup/XDP programs are compiled in
+    // but not attached by default.
     let obj = aya_obj::Object::parse(&disk).expect("parse the on-disk eBPF object");
-    // 60 logical hooks + 3 cross-kernel ABI variants
+    // 67 logical hooks + 3 cross-kernel ABI variants
     // (`warden_guard_inode_setattr_legacy`, `warden_vol_udp_in_legacy`,
-    // `warden_vol_udp6_in_legacy`) + 9 fentry fast-path trampolines = 72
+    // `warden_vol_udp6_in_legacy`) + 9 fentry fast-path trampolines = 79
     // embedded programs.
     assert_eq!(
         obj.programs.len(),
-        72,
-        "the object on disk does not carry the 72 programs (60 logical + 3 cross-kernel ABI variants + 9 fentry fast-paths, including pivot_root/umount, inode_getattr/ptrace/prctl/bprm/file_receive LSM hooks, and kprobe link/symlink/wake_up_new_task)"
+        79,
+        "the object on disk does not carry the 79 programs (67 logical + 3 cross-kernel ABI variants + 9 fentry fast-paths, including pivot_root/umount, inode_getattr/ptrace/prctl/bprm/file_receive/bpf_map/task_alloc/sb_mount/move_mount/sb_umount/socket_create LSM hooks, and kprobe link/symlink/wake_up_new_task)"
     );
 }

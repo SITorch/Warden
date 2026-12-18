@@ -15,12 +15,12 @@
 
 **Linux Host Security, Built for Deeper Visibility.**
 
-**WARDEN** is an open-source, observe-first Linux host security agent written in **Rust** and **CO-RE eBPF**. Its embedded ELF object (`2,074,256` bytes) contains **72 program entries**—60 programs (the logical sensors and hooks), 3 cross-kernel ABI compatibility variants, and 9 `fentry` fast-path trampolines that run the same hook bodies as their kprobe counterparts on kernels with BTF trampoline support and fall back to kprobes—covering process lineage, privilege transitions, persistence, file integrity, kernel/eBPF tampering, container mount boundaries, and network telemetry. Sensor attachment depends on host kernel support and runtime configuration; all optional **BPF-LSM**, **egress**, and **XDP** enforcement hooks are **disabled by default**.
+**WARDEN** is an open-source, observe-first Linux host security agent written in **Rust** and **CO-RE eBPF**. Its embedded ELF object (`2,311,040` bytes) contains **79 program entries**—67 programs (the logical sensors and hooks), 3 cross-kernel ABI compatibility variants, and 9 `fentry` fast-path trampolines that run the same hook bodies as their kprobe counterparts on kernels with BTF trampoline support and fall back to kprobes—covering process lineage, privilege transitions, persistence, file integrity, kernel/eBPF tampering, container mount boundaries, and network telemetry. Sensor attachment depends on host kernel support and runtime configuration; all optional **BPF-LSM**, **egress**, and **XDP** enforcement hooks are **disabled by default**.
 
 > [!IMPORTANT]
-> **EXPERIMENTAL RELEASE CANDIDATE 7 (`v0.1.0-rc.7`) — NOT PUBLISHED, NOT PRODUCTION QUALIFIED**
+> **EXPERIMENTAL RELEASE CANDIDATE 8 (`v0.1.0-rc.8`) — NOT PUBLISHED, NOT PRODUCTION QUALIFIED**
 >
-> `v0.1.0-rc.7` is an **unpublished** candidate. Its rebuilt embedded eBPF object `7be8fcc1…` (2,074,256 bytes; 72 entries / 60 logical programs including 15 BPF-LSM hooks with `lsm/inode_getattr`) fixes the RC7/Wave 1/Wave 2 hardening findings across BPF lifecycle authorization, attribute-read LSM guarding (`inode_getattr`), kernelfs mount exemptions, verified sticky-origin and ancestor-name classification, and atomic staged quarantine rollback with cleanup. **No privileged qualification has been run against this Release Candidate 7 object:** the guest-kernel compatibility matrix, bare-host row, armed egress and per-hook matrices, containment, live WardenCloud/SENTINEL delivery, E-09 forced insert refusal and 24 h soak are all `NOT_RUN`, so the candidate is explicitly unqualified. Historical rc.6 artifact `80828fb0…` / object `241dd44b…` five guest rows (655 PASS / 0 FAIL / 0 BLOCKED, 131 per guest including eight-hook 74/74 each), bare-host row (57 PASS / 0 FAIL / 0 BLOCKED with host config isolated; raw host-config run 57 PASS / 1 FAIL preserved, not counted as PASS), real host containment (168 PASS / 0 FAIL / 0 BLOCKED on one Debian 13 disposable VM), kill-responder edge matrix (49/49 per guest) and exhaustive egress matrix (96/96 per guest) apply **only** to that rc.6 object and must not be carried forward. The rc.2 24 h soak `soak.cpu` FAIL and the rc.3 short-soak `soak.ring_drops` FAIL are preserved for their own objects. Full exhaustive matrices, soak, live-platform integration and production qualification remain open.
+> `v0.1.0-rc.8` is an **unpublished** candidate. Its rebuilt embedded eBPF object `cd61c76c…` (2,311,040 bytes; 79 entries / 67 logical programs including 22 BPF-LSM hooks with `lsm/inode_getattr`, `lsm/bpf_map`, `lsm/bprm_committing_creds`, `lsm/task_alloc`, `lsm/sb_mount`, `lsm/move_mount`, `lsm/sb_umount`, and `lsm/socket_create`) fixes the Wave 1/Wave 2/Wave 3 hardening findings across BPF lifecycle authorization, attribute-read LSM guarding (`inode_getattr`), kernel BPF-map write protection (`bpf_map`), taint propagation (`task_alloc`/`bprm_committing_creds`/`ptrace_access_check`), guarded mount boundaries (`sb_mount`/`move_mount`/`sb_umount`), container `AF_PACKET` socket blocking, kernelfs mount exemptions, verified sticky-origin and ancestor-name classification, and atomic staged quarantine rollback with cleanup. **No privileged qualification has been run against this Release Candidate 8 object:** the guest-kernel compatibility matrix, bare-host row, armed egress and per-hook matrices, containment, live WardenCloud/SENTINEL delivery, E-09 forced insert refusal and 24 h soak are all `NOT_RUN`, so the candidate is explicitly unqualified. Historical rc.6 artifact `80828fb0…` / object `241dd44b…` five guest rows (655 PASS / 0 FAIL / 0 BLOCKED, 131 per guest including eight-hook 74/74 each), bare-host row (57 PASS / 0 FAIL / 0 BLOCKED with host config isolated; raw host-config run 57 PASS / 1 FAIL preserved, not counted as PASS), real host containment (168 PASS / 0 FAIL / 0 BLOCKED on one Debian 13 disposable VM), kill-responder edge matrix (49/49 per guest) and exhaustive egress matrix (96/96 per guest) apply **only** to that rc.6 object and must not be carried forward. The rc.2 24 h soak `soak.cpu` FAIL and the rc.3 short-soak `soak.ring_drops` FAIL are preserved for their own objects. Full exhaustive matrices, soak, live-platform integration and production qualification remain open.
 
 <p align="center">
   <img src="docs/assets/warden-architecture.jpg" alt="WARDEN architecture diagram showing Linux CO-RE eBPF kernel sensors feeding the Rust agent, host and container-related telemetry, and optional Cloud, SIEM, and metrics integration paths." width="100%" />
@@ -34,7 +34,7 @@
 - **[Why WARDEN](#why-warden)** — core engineering design and defensive boundaries.
 - **[Example finding](#example-finding)** — real JSON schema emitted by the Rust detection engine.
 - **[Quick start](#quick-start)** — verify prebuilt packages or build from source for read-only preflight checks.
-- **[What WARDEN focuses on](#what-warden-focuses-on)** — detection domains and full 60-program kernel sensor inventory.
+- **[What WARDEN focuses on](#what-warden-focuses-on)** — detection domains and full 67-program kernel sensor inventory.
 - **[Kernel compatibility evidence](#kernel-compatibility-evidence)** — current Release Candidate 7 object has all privileged and soak qualification rows `NOT_RUN`; the historical rc.6 five-guest-kernel harness matrix (`5.14` to `6.12`; 655 PASS / 0 FAIL / 0 BLOCKED, including eight-hook 74/74 per guest) and bare-host row are retained for that prior object only.
 - **[Architecture & ecosystem](#architecture--ecosystem)** — standalone GPL-2.0 Agent vs. optional `WardenCloud` boundary.
 - **[Security & contributing](#get-involved)** — reporting vulnerabilities, evaluation, and contributing.
@@ -127,9 +127,9 @@ For live evaluation, use an isolated, disposable VM with recovery access and rea
 This is an overview, not a promise of complete coverage. Individual sensors have different validation levels and limitations; see the [capability reference](README_TECHNICAL_REFERENCE.md#capability-status) and [security coverage docs](docs/security/).
 
 <details>
-<summary><strong>Advanced: kernel sensor inventory (60 logical programs + 3 ABI variants + 9 fentry fast-paths)</strong></summary>
+<summary><strong>Advanced: kernel sensor inventory (67 logical programs + 3 ABI variants + 9 fentry fast-paths)</strong></summary>
 
-The embedded ELF object contains **72 program entries**: the 60 logical programs below, three cross-kernel ABI compatibility variants (`warden_guard_inode_setattr_legacy`, `warden_vol_udp_in_legacy`, and `warden_vol_udp6_in_legacy`), and nine `fentry` fast-path trampolines (`commit_creds`, `security_file_mprotect`, `security_inode_create`, `security_inode_rename`, `security_inode_unlink`, `security_ptrace_access_check`, `security_socket_connect`, `security_task_kill`, `wake_up_new_task`). The ABI variants preserve compatibility across kernel differences and the `fentry` entries are alternate attach paths for existing hook bodies; neither group is an additional logical sensor. See the [technical reference](README_TECHNICAL_REFERENCE.md#what-it-detects-today) for per-program behavior and limitations.
+The embedded ELF object contains **79 program entries**: the 67 logical programs below, three cross-kernel ABI compatibility variants (`warden_guard_inode_setattr_legacy`, `warden_vol_udp_in_legacy`, and `warden_vol_udp6_in_legacy`), and nine `fentry` fast-path trampolines (`commit_creds`, `security_file_mprotect`, `security_inode_create`, `security_inode_rename`, `security_inode_unlink`, `security_ptrace_access_check`, `security_socket_connect`, `security_task_kill`, `wake_up_new_task`). The ABI variants preserve compatibility across kernel differences and the `fentry` entries are alternate attach paths for existing hook bodies; neither group is an additional logical sensor. See the [technical reference](README_TECHNICAL_REFERENCE.md#what-it-detects-today) for per-program behavior and limitations.
 
 | eBPF program | Output / finding |
 |---|---|
@@ -192,6 +192,13 @@ The embedded ELF object contains **72 program entries**: the 60 logical programs
 | `lsm/ptrace_access_check` | `endpoint:ptrace` (optional armed `-EPERM` denial for `PTRACE_MODE_ATTACH` against protected PIDs) |
 | `lsm/ptrace_traceme` | `endpoint:ptrace` (optional armed `-EPERM` denial for `PTRACE_TRACEME` on protected PIDs) |
 | `lsm/file_receive` | `endpoint:bpf_load` (detects cross-process `SCM_RIGHTS` `io_uring` FD transfers) |
+| `lsm/bpf_map` | `endpoint:access_denied` (unconditionally denies foreign write-capable access to Warden's own BPF maps and emits a `WARDEN_BPFLOAD` record) |
+| `lsm/bprm_committing_creds` | `endpoint:access_denied` (clears or preserves per-task unsafe-exec taint at exec commit; internal taint state, no direct finding) |
+| `lsm/task_alloc` | `endpoint:access_denied` (propagates parent per-task taint to a newly allocated child task; internal taint state) |
+| `lsm/sb_mount` | `endpoint:access_denied` (denies mounting over a guarded inode or an ancestor directory by non-Warden actors when armed) |
+| `lsm/move_mount` | `endpoint:access_denied` (denies `move_mount` onto a guarded inode or ancestor path by non-Warden actors when armed) |
+| `lsm/sb_umount` | `endpoint:access_denied` (denies unmounting a mount rooted at a guarded inode or ancestor path by non-Warden actors when armed) |
+| `lsm/socket_create` | `endpoint:access_denied` (denies non-Warden `AF_PACKET` socket creation while containment is armed) |
 
 **Egress boundary:** Optional egress blocking hooks are **disabled by default**. They attach only when `[egress] enabled = true` targets an isolated cgroup, operate in shadow mode while `arm = false`, and deny traffic only when `arm = true` and an exact rule matches.
 
@@ -201,7 +208,7 @@ Not every sensor emits an `endpoint:*` finding: some feed paired sensors, and ot
 
 ## Kernel compatibility evidence
 
-The current Release Candidate 7 object (`5cec550c…`, 2,063,088 bytes, FNV-1a `69891dbc0257a604`) has **not** been requalified: every guest-kernel compatibility, bare-host, armed-enforcement, containment, live-delivery and soak row is `NOT_RUN`.
+The current Release Candidate 7 object (`b70353c1…`, 2,390,760 bytes, FNV-1a `d666d549045eedd9`) has **not** been requalified: every guest-kernel compatibility, bare-host, armed-enforcement, containment, live-delivery and soak row is `NOT_RUN`.
 
 ### Historical Release Candidate 6 compatibility evidence (not rc.7 qualification)
 
@@ -234,7 +241,7 @@ Contributions are welcome across Rust/eBPF engineering, kernel compatibility tes
 
 ## Project status & security
 
-- **Release stage:** Experimental Release Candidate 7 (`v0.1.0-rc.7`) source candidate—not tagged, not published, and unqualified. The last published pre-release is `v0.1.0-rc.2` (unsigned packages; canonical artifact hashes in [`docs/release/RELEASE_LEDGER.md`](docs/release/RELEASE_LEDGER.md)).
+- **Release stage:** Experimental Release Candidate 8 (`v0.1.0-rc.8`) source candidate—not tagged, not published, and unqualified. The last published pre-release is `v0.1.0-rc.2` (unsigned packages; canonical artifact hashes in [`docs/release/RELEASE_LEDGER.md`](docs/release/RELEASE_LEDGER.md)).
 - **Production qualification:** Not achieved. All privileged qualification rows and the 24 h soak are `NOT_RUN` on the current Release Candidate 7 object (soak testing and full armed-enforcement qualification remain open).
 - **Security & limitations:** Report vulnerabilities via [**SECURITY.md**](SECURITY.md) (GitHub Private Vulnerability Reporting is enabled) and review [**Known Limitations**](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) before live testing.
 - **License:** `GPL-2.0-only` ([`LICENSE`](LICENSE)).

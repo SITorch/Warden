@@ -9,7 +9,7 @@
 //!
 //! WHY THIS EXISTS AT ALL. docs/release/WARDEN_PUBLIC_LIVE_RUNBOOK.md §39 measured the problem: the
 //! events ring is lossy and defaults to 4 MiB — about 12,000 records in flight at
-//! 344 bytes each — while a record about a connection carries roughly twelve
+//! 360 bytes each — while a record about a connection carries roughly twelve
 //! bytes of network fact. An operator asking "how much did this container move"
 //! cannot be answered from a ring that drops under load, because the records that
 //! would have summed to the answer are precisely the ones lost first. A counter

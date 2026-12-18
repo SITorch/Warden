@@ -1,13 +1,14 @@
 # Support
 
-WARDEN is a community-maintained release candidate (`v0.1.0-rc.7`). This document describes the
+WARDEN is a community-maintained release candidate (`v0.1.0-rc.8`). This document describes the
 support boundary that actually exists; it does not promise a service level.
 
 ## Supported versions
 
 | Version | Security fixes | General help |
 |---|---|---|
-| `v0.1.0-rc.7` (current source candidate) | Best effort on the current candidate line | Current source only; unpublished and unqualified; privileged and soak qualification rows `NOT_RUN` |
+| `v0.1.0-rc.8` (current source candidate) | Best effort on the current candidate line | Current source only; unpublished and unqualified; privileged and soak qualification rows `NOT_RUN` |
+| `v0.1.0-rc.7` (previous source candidate) | Historical only | Historical only; unpublished and unqualified; superseded by `v0.1.0-rc.8`; its evidence belongs to artifact `a5c297e8…` / object `5cec550c…` and does not transfer |
 | `v0.1.0-rc.6` (previous source candidate) | Historical only | Historical only; superseded by `v0.1.0-rc.7`; its evidence belongs to artifact `80828fb0…` / object `241dd44b…` and does not transfer |
 | `v0.1.0-rc.5` (previous source candidate) | Historical only | Historical only; superseded by `v0.1.0-rc.6`; its armed egress attach failed on every tested kernel |
 | `v0.1.0-rc.4` (previous source candidate) | Historical only | Historical only; superseded by `v0.1.0-rc.5` |

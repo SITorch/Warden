@@ -226,12 +226,13 @@ pub enum AccessHook {
     Mprotect = 7,
     /// `lsm/inode_getattr`: metadata/stat inspection (including `O_PATH` + `fstat`/`statx`).
     Getattr = 8,
+    Mount = 9,
 }
 
 impl AccessHook {
     /// The file-access chokepoints the enforcing layer can deny at, in wire
     /// order. See [`SignalDelivery::ALL`] for why the list is public.
-    pub const ALL: [AccessHook; 8] = [
+    pub const ALL: [AccessHook; 9] = [
         AccessHook::Open,
         AccessHook::Mmap,
         AccessHook::Unlink,
@@ -240,6 +241,7 @@ impl AccessHook {
         AccessHook::Permission,
         AccessHook::Mprotect,
         AccessHook::Getattr,
+        AccessHook::Mount,
     ];
 
     pub fn from_u32(v: u32) -> Option<Self> {
@@ -252,6 +254,7 @@ impl AccessHook {
             6 => Some(AccessHook::Permission),
             7 => Some(AccessHook::Mprotect),
             8 => Some(AccessHook::Getattr),
+            9 => Some(AccessHook::Mount),
             _ => None,
         }
     }
@@ -265,6 +268,7 @@ impl AccessHook {
             AccessHook::Permission => "permission",
             AccessHook::Mprotect => "mprotect",
             AccessHook::Getattr => "getattr",
+            AccessHook::Mount => "mount",
         }
     }
 }
@@ -587,6 +591,8 @@ pub struct RawEvent {
     pub daddr: [u8; WARDEN_ADDR_LEN],
     pub comm: [u8; TASK_COMM_LEN],
     pub filename: [u8; MAX_FILENAME],
+    pub exe_dev: u64,
+    pub exe_ino: u64,
 }
 
 /// CREDS only: the privilege transition `commit_creds` just applied. Folded out
@@ -1245,10 +1251,16 @@ impl RawEvent {
         // file: it is what an object built before the kernel stamped these leaves
         // behind, and what a task with no address space gives, and the caller must
         // fall back to its weaker evidence rather than match against inode 0.
-        let actor_exe_file = if (kind == Kind::BpfLoad
-            || kind == Kind::Exec
-            || kind == Kind::Module
-            || kind == Kind::Mount)
+        // W8-HI-18 / W8-HI-19: Prefer dedicated non-aliased raw.exe_dev/raw.exe_ino
+        // across all event kinds (Creds, CredState, Mprotect, Ptrace, Mount, Access, etc.).
+        // Fall back to legacy cap_old/cap_new ONLY for BpfLoad/Exec/Module (never Mount,
+        // where cap_old/cap_new carries the mount target's parent directory name).
+        let actor_exe_file = if raw.exe_ino != 0 {
+            Some(ExeIdentity {
+                dev: raw.exe_dev,
+                ino: raw.exe_ino,
+            })
+        } else if (kind == Kind::BpfLoad || kind == Kind::Exec || kind == Kind::Module)
             && raw.cap_new != 0
         {
             Some(ExeIdentity {
@@ -2063,11 +2075,11 @@ mod tests {
     #[test]
     fn assert_abi_size() {
         // 8 * u32 = 32, + ts_ns u64 = 40, + cap_old u64 = 48, + cap_new u64 = 56,
-        // + 16 daddr = 72, + 16 comm = 88, + 256 filename = 344. Every u64 sits at
-        // an 8-aligned offset (32/40/48) and 344 is a multiple of 8, so there is no
-        // hidden padding on either side. If this fails, the C struct and the Rust
-        // mirror have drifted.
-        assert_eq!(std::mem::size_of::<RawEvent>(), 344);
+        // + 16 daddr = 72, + 16 comm = 88, + 256 filename = 344, + exe_dev u64 = 352,
+        // + exe_ino u64 = 360. Every u64 sits at an 8-aligned offset (32/40/48/344/352)
+        // and 360 is a multiple of 8, so there is no hidden padding on either side.
+        // If this fails, the C struct and the Rust mirror have drifted.
+        assert_eq!(std::mem::size_of::<RawEvent>(), 360);
 
         // The two append-only credential records live in `filename`, so their
         // packed widths are part of the decoder's ABI even though Rust does not
@@ -2151,6 +2163,8 @@ mod tests {
             daddr: [203, 0, 113, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
             comm: [0u8; TASK_COMM_LEN],
             filename: [0u8; MAX_FILENAME],
+            exe_dev: 0,
+            exe_ino: 0,
         };
         let bytes = unsafe {
             std::slice::from_raw_parts(
@@ -2182,6 +2196,8 @@ mod tests {
             daddr,
             comm: [0u8; TASK_COMM_LEN],
             filename: [0u8; MAX_FILENAME],
+            exe_dev: 0,
+            exe_ino: 0,
         };
         let bytes = unsafe {
             std::slice::from_raw_parts(
@@ -2212,6 +2228,8 @@ mod tests {
             daddr,
             comm: [0u8; TASK_COMM_LEN],
             filename: [0u8; MAX_FILENAME],
+            exe_dev: 0,
+            exe_ino: 0,
         };
         let bytes = unsafe {
             std::slice::from_raw_parts(
@@ -2249,6 +2267,8 @@ mod tests {
             daddr,
             comm: [0u8; TASK_COMM_LEN],
             filename: [0u8; MAX_FILENAME],
+            exe_dev: 0,
+            exe_ino: 0,
         };
         let bytes = unsafe {
             std::slice::from_raw_parts(
@@ -2596,6 +2616,8 @@ mod tests {
             daddr: [1u8; WARDEN_ADDR_LEN],
             comm: [0u8; TASK_COMM_LEN],
             filename: [0u8; MAX_FILENAME],
+            exe_dev: 0,
+            exe_ino: 0,
         };
         let bytes = unsafe {
             std::slice::from_raw_parts(
@@ -2627,6 +2649,8 @@ mod tests {
             daddr: [0u8; WARDEN_ADDR_LEN],
             comm: [0u8; TASK_COMM_LEN],
             filename: [0u8; MAX_FILENAME],
+            exe_dev: 0,
+            exe_ino: 0,
         };
         let bytes = unsafe {
             std::slice::from_raw_parts(
@@ -2682,6 +2706,8 @@ mod tests {
             daddr: [0u8; WARDEN_ADDR_LEN],
             comm: [0u8; TASK_COMM_LEN],
             filename,
+            exe_dev: 0,
+            exe_ino: 0,
         };
         let bytes = unsafe {
             std::slice::from_raw_parts(
@@ -2707,6 +2733,8 @@ mod tests {
             filename
         };
         let make_raw = |op: FileOp, filename: [u8; MAX_FILENAME]| RawEvent {
+            exe_dev: 0,
+            exe_ino: 0,
             kind: Kind::File as u32,
             actor_pid: 8888,
             actor_tid: 8888,
@@ -2789,6 +2817,8 @@ mod tests {
             daddr: [0u8; WARDEN_ADDR_LEN],
             comm: [0u8; TASK_COMM_LEN],
             filename,
+            exe_dev: 0,
+            exe_ino: 0,
         }
     }
 
@@ -2855,6 +2885,8 @@ mod tests {
             daddr: [0u8; WARDEN_ADDR_LEN], // 0.0.0.0 — listen on all interfaces
             comm: [0u8; TASK_COMM_LEN],
             filename: [0u8; MAX_FILENAME],
+            exe_dev: 0,
+            exe_ino: 0,
         };
         let ev = decode_raw(&raw);
         assert_eq!(ev.kind, Kind::Listen);
@@ -2881,6 +2913,8 @@ mod tests {
             daddr,
             comm: [0u8; TASK_COMM_LEN],
             filename: [0u8; MAX_FILENAME],
+            exe_dev: 0,
+            exe_ino: 0,
         };
         assert_eq!(decode_raw(&raw).dest.as_deref(), Some("[::1]:31337"));
     }
@@ -2904,6 +2938,8 @@ mod tests {
             daddr: [0u8; WARDEN_ADDR_LEN],
             comm: [0u8; TASK_COMM_LEN],
             filename: [0u8; MAX_FILENAME],
+            exe_dev: 0,
+            exe_ino: 0,
         };
         let ev = decode_raw(&raw);
         assert_eq!(ev.kind, Kind::BpfLoad);
@@ -3141,6 +3177,8 @@ mod tests {
             daddr: [0u8; WARDEN_ADDR_LEN],
             comm: [0u8; TASK_COMM_LEN],
             filename,
+            exe_dev: 0,
+            exe_ino: 0,
         };
         let ev = decode_raw(&raw);
         assert_eq!(ev.kind, Kind::Mount);
@@ -3168,6 +3206,8 @@ mod tests {
             daddr: [0u8; WARDEN_ADDR_LEN],
             comm: [0u8; TASK_COMM_LEN],
             filename: [0u8; MAX_FILENAME],
+            exe_dev: 0,
+            exe_ino: 0,
         }
     }
 
@@ -3394,7 +3434,7 @@ mod tests {
     #[test]
     fn every_short_buffer_is_rejected_before_the_struct_read() {
         // Exhaustive, not random: the guard is a single `len <` comparison and a
-        // one-byte error in it means reading past the ring slice for 344 records
+        // one-byte error in it means reading past the ring slice for 360 records
         // out of every flood.
         let size = std::mem::size_of::<RawEvent>();
         let mut a = crate::arb::Arb::new(ARB_SEED);
@@ -3553,10 +3593,18 @@ mod tests {
             if kind == Kind::BpfLoad as u32 {
                 assert_eq!(e.bpf_prog_type, Some(raw.aux2), "iteration {i}");
             }
-            if kind == Kind::BpfLoad as u32
+            if raw.exe_ino != 0 {
+                assert_eq!(
+                    e.actor_exe_file,
+                    Some(ExeIdentity {
+                        dev: raw.exe_dev,
+                        ino: raw.exe_ino,
+                    }),
+                    "iteration {i}: dedicated exe_dev/exe_ino slots"
+                );
+            } else if kind == Kind::BpfLoad as u32
                 || kind == Kind::Exec as u32
                 || kind == Kind::Module as u32
-                || kind == Kind::Mount as u32
             {
                 assert_eq!(
                     e.actor_exe_file,
@@ -3564,12 +3612,12 @@ mod tests {
                         dev: raw.cap_old,
                         ino: raw.cap_new,
                     }),
-                    "iteration {i}: bpfload/exec/module/mount record folds its two free slots"
+                    "iteration {i}: bpfload/exec/module record folds its legacy free slots"
                 );
             } else {
                 assert_eq!(
                     e.actor_exe_file, None,
-                    "iteration {i}: kind {kind} has no kernel-stamped executable"
+                    "iteration {i}: kind {kind} has no kernel-stamped executable when exe_ino == 0"
                 );
             }
             if kind == Kind::Flow as u32 {

@@ -189,15 +189,29 @@ impl IocEngine {
         }
     }
 
+    /// W8-HI-16: Canonicalize domain IOC entries from feeds and API callers:
+    /// trim whitespace, strip leading wildcard (`*.`) or leading dot (`.`),
+    /// strip trailing dot (`.`), and lowercase so wildcard entries like
+    /// `*.evil.com` or `.evil.com` match both `evil.com` and all subdomains
+    /// via `match_domain`'s parent-suffix walk.
+    pub fn normalize_domain_entry(domain: &str) -> String {
+        let mut d = domain.trim().to_ascii_lowercase();
+        loop {
+            if let Some(rest) = d.strip_prefix("*.") {
+                d = rest.to_string();
+            } else if let Some(rest) = d.strip_prefix('.') {
+                d = rest.to_string();
+            } else {
+                break;
+            }
+        }
+        d.trim_end_matches('.').to_string()
+    }
+
     /// Add a malicious domain (matches exact domain and any subdomain).
     #[allow(dead_code)]
     pub fn add_domain(&mut self, domain: &str, meta: IocMeta) {
-        let clean = domain
-            .trim()
-            .trim_start_matches("*.")
-            .trim_start_matches('.')
-            .trim_end_matches('.')
-            .to_ascii_lowercase();
+        let clean = Self::normalize_domain_entry(domain);
         if !clean.is_empty() && self.domains.len() < MAX_EXACT_IOCS {
             self.domains.insert(clean, meta);
         }
@@ -293,8 +307,8 @@ impl IocEngine {
                     }
                 }
                 "domain" => {
-                    let clean = val.trim().trim_end_matches('.').to_ascii_lowercase();
-                    if clean.is_empty() {
+                    let clean = Self::normalize_domain_entry(val);
+                    if clean.is_empty() || !clean.contains('.') {
                         skipped_malformed += 1;
                     } else if self.domains.contains_key(&clean)
                         || self.domains.len() < MAX_EXACT_IOCS
@@ -558,8 +572,8 @@ impl IocEngine {
                     }
                 }
                 "domain" => {
-                    let clean = val.trim().trim_end_matches('.').to_ascii_lowercase();
-                    if clean.is_empty() {
+                    let clean = Self::normalize_domain_entry(val);
+                    if clean.is_empty() || !clean.contains('.') {
                         skipped_malformed += 1;
                     } else if self.domains.contains_key(&clean)
                         || self.domains.len() < MAX_EXACT_IOCS
@@ -776,8 +790,9 @@ impl IocEngine {
         if let Some(arr) = json_val.get("domains").and_then(|v| v.as_array()) {
             for item in arr {
                 if let Some((val, meta)) = parse_item(item, "T1071.001", &["domain"]) {
-                    let clean = val.trim_end_matches('.').to_ascii_lowercase();
+                    let clean = Self::normalize_domain_entry(&val);
                     if !clean.is_empty()
+                        && clean.contains('.')
                         && (self.domains.contains_key(&clean)
                             || self.domains.len() < MAX_EXACT_IOCS)
                     {

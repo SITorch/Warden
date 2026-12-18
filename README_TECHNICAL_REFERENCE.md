@@ -4,15 +4,15 @@
 
 Observe. Understand. Respond. Protect.
 
-> **PUBLIC RELEASE CANDIDATE 7 — EXPERIMENTAL — NOT PUBLISHED, NOT PRODUCTION QUALIFIED**
+> **PUBLIC RELEASE CANDIDATE 8 — EXPERIMENTAL — NOT PUBLISHED, NOT PRODUCTION QUALIFIED**
 >
-> `PROJECT_STATUS=EXPERIMENTAL_RC` · `RELEASE_VERSION=0.1.0-rc.7` · `PRODUCTION_READY=NO`
+> `PROJECT_STATUS=EXPERIMENTAL_RC` · `RELEASE_VERSION=0.1.0-rc.8` · `PRODUCTION_READY=NO`
 >
 > WARDEN is an observe-first eBPF host agent with optional, off-by-default
-> response. It is not a production-ready EDR/XDR replacement. Current Release Candidate 7
-> BPF object identity: `5cec550c4583b104f3b899f00e7616c8cae7ed9c569c59a34b1f36a8ec49e6b9`
-> (2,063,088 bytes, FNV-1a `69891dbc0257a604`). The current built object is 2,074,256 bytes, SHA-256 `7be8fcc1d2e7bd8f589920094ee2251317eb34f5c7005ca14c853f1c491df2f5`, FNV-1a `d92496f7709f42da`.
-> This Release Candidate 7 object has **not been requalified**: every
+> response. It is not a production-ready EDR/XDR replacement. Current Release Candidate 8
+> BPF object identity: `cd61c76ca4321a99b189c8249206a931a6ef5506c0742271c8a1b44a4e155787`
+> (2,311,040 bytes, FNV-1a `6ba6ed4a009da028`). The current built object is 2,311,040 bytes, SHA-256 `cd61c76ca4321a99b189c8249206a931a6ef5506c0742271c8a1b44a4e155787`, FNV-1a `6ba6ed4a009da028`.
+> This Release Candidate 8 object has **not been requalified**: every
 > privileged compatibility, armed-enforcement, containment, live-delivery and
 > 24 h soak row is `NOT_RUN`, so the candidate is explicitly unqualified and
 > production remains `NOT QUALIFIED`.
@@ -36,7 +36,7 @@ Observe. Understand. Respond. Protect.
 > bound (mean 18.45 %, p95 20.18 %, versus 15 %), and that failure is retained.
 > Full exhaustive matrices, soak, live-platform integration and production
 > qualification remain open. See [Known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md)
-> and [Release Candidate 7 release notes](docs/release/WARDEN_ALPHA_RELEASE_NOTES.md).
+> and [Release Candidate 8 release notes](docs/release/WARDEN_ALPHA_RELEASE_NOTES.md).
 
 WARDEN watches a Linux host from the kernel boundary: process execution,
 signals and ptrace against protected processes, connect/listen activity,
@@ -47,7 +47,7 @@ programs emit compact records; all judgement lives in the Rust userspace agent.
 contact is required for the supported local checks.
 
 WARDEN can optionally ship findings to a WardenCloud ingest endpoint when a
-`[bridge]` is configured. **Live WardenCloud delivery is not qualified in this Release Candidate 7
+`[bridge]` is configured. **Live WardenCloud delivery is not qualified in this Release Candidate 8
 candidate** and is reported as `BLOCKED / NOT_RUN`.
 
 ## Start here
@@ -65,17 +65,19 @@ is the authoritative status boundary for this release candidate.
 
 ## What it detects today
 
-The embedded object contains 72 program entries: 60 logical programs, three
+The embedded object contains 76 program entries: 67 logical programs, three
 cross-kernel ABI compatibility variants (`warden_guard_inode_setattr_legacy`,
 `warden_vol_udp_in_legacy`, and `warden_vol_udp6_in_legacy`), and nine `fentry`
 fast-path trampolines that execute the same hook bodies as their kprobe
-counterparts where BTF trampolines are available. The 60 logical
+counterparts where BTF trampolines are available. The 67 logical
 programs are thirty-two observational tracepoints/kprobes/kretprobes (including the
 fork/exit lifecycle edges, `inode_link`/`symlink`, `pivot_root`/`umount`,
 the `io_uring` ring-creation sensor, both in-memory exec guards, and the six
-`set*id` LSM check programs), six `fexit` volume counters, fifteen BPF-LSM
+`set*id` LSM check programs), six `fexit` volume counters, twenty-two BPF-LSM
 guarded-file/process-hardening programs (including the optional
-`lsm/inode_rmdir`, `lsm/inode_link`, and `lsm/inode_getattr` hooks), four Phase 7
+`lsm/inode_rmdir`, `lsm/inode_link`, `lsm/inode_getattr`, `lsm/bpf_map`,
+`lsm/bprm_committing_creds`, `lsm/task_alloc`, `lsm/sb_mount`, `lsm/move_mount`,
+`lsm/sb_umount`, and `lsm/socket_create` hooks), four Phase 7
 `cgroup/sock_addr` egress gates, the two V3 `cgroup_skb` wire-tap hooks, and the
 optional `xdp` ingress shield. The cgroup
 and XDP programs are **disabled by default** — they are compiled in but attach only
@@ -164,7 +166,7 @@ default). Observational kprobes/tracepoints/fexit programs never deny.
 | `lsm/inode_link`               | hardlink creation targeting a guarded inode (optional hook) |
 
 The kernel side is deliberately dumb: it observes, does one map lookup (e.g. "is
-the victim protected?" / "is this sensor emitting?"), stamps a fixed 344-byte
+the victim protected?" / "is this sensor emitting?"), stamps a fixed 360-byte
 record, and hands it to userspace over a BPF ring buffer. **All judgement lives
 in Rust** — the shell/egress/ransom allowlists, the app-cgroup attribution, and
 the burst window are all userspace policy. A policy change never touches kernel
@@ -365,7 +367,7 @@ If no `[bridge]` is configured there is nothing to replay.
         │        └────────────┴───── ring buffer ───────────────┼──┐
         │   protected_pids (hash)   runtime_cfg (array)         │  │
         └───────────────────────────────────────────────────────┘  │
-                                                                    │ 344-byte
+                                                                    │ 360-byte
         ┌────────────────────── userspace (Rust) ──────────────────┘ records
         │  loader (aya)  →  decode  →  detect  →  ┬─ log (journald)
         │                                          ├─ respond (kill, opt-in)
@@ -501,7 +503,7 @@ daemon; the line says so.
 
 | Command | What it answers | What it does NOT answer |
 |---|---|---|
-| `warden --version` | Which build this is, and the FNV-1a digest of the eBPF object compiled into it. The digest is the part that identifies the object: its **length** does not — a comment-only edit to `bpf/warden.bpf.c` changes the bytes. The current built object is 2,074,256 bytes, SHA-256 `7be8fcc1d2e7bd8f589920094ee2251317eb34f5c7005ca14c853f1c491df2f5`, FNV-1a `d92496f7709f42da`; `bpf/.built-from` records the BPF source-hash bundling `6c883e81…` that produced it. It has not been requalified for production: every privileged compatibility, armed-enforcement, containment, live-delivery and 24 h soak row is `NOT_RUN` on the current Release Candidate 7 object. Historical rc.6 rows (five guest rows 655 checks: 655 PASS / 0 FAIL / 0 BLOCKED, 131 per guest including a 74/74 eight-hook per-hook matrix; bare-host Ubuntu 26.04.1 row 57 PASS / 0 FAIL / 0 BLOCKED with host config isolated, raw host-config run 57 PASS / 1 FAIL preserved, eight-hook not run there) belong only to artifact `80828fb0…` / object `241dd44b…` and do not transfer. The rc.3 five-row matrix (93 PASS / 0 FAIL / 2 SKIP), its bare-host `BLOCKED` row and its 6 h short soak (15 of 16 criteria, `soak.ring_drops` FAIL with 329 startup events lost) belong to the previous object and do not transfer. The rc.1 and rc.2 matrices and the rc.2 24 h soak `soak.cpu` FAIL likewise identify different builds. Treat this object as unqualified for production. It is built with debug path prefixes relativised via `-fdebug-prefix-map`, so no builder home path is published. `make bpf` refreshes the provenance stamp after a source change. | Whether the object loads or is compatible with an untested kernel. |
+| `warden --version` | Which build this is, and the FNV-1a digest of the eBPF object compiled into it. The digest is the part that identifies the object: its **length** does not — a comment-only edit to `bpf/warden.bpf.c` changes the bytes. The current built object is 2,311,040 bytes, SHA-256 `cd61c76ca4321a99b189c8249206a931a6ef5506c0742271c8a1b44a4e155787`, FNV-1a `6ba6ed4a009da028`; `bpf/.built-from` records the BPF source-hash bundling `6c883e81…` that produced it. It has not been requalified for production: every privileged compatibility, armed-enforcement, containment, live-delivery and 24 h soak row is `NOT_RUN` on the current Release Candidate 7 object. Historical rc.6 rows (five guest rows 655 checks: 655 PASS / 0 FAIL / 0 BLOCKED, 131 per guest including a 74/74 eight-hook per-hook matrix; bare-host Ubuntu 26.04.1 row 57 PASS / 0 FAIL / 0 BLOCKED with host config isolated, raw host-config run 57 PASS / 1 FAIL preserved, eight-hook not run there) belong only to artifact `80828fb0…` / object `241dd44b…` and do not transfer. The rc.3 five-row matrix (93 PASS / 0 FAIL / 2 SKIP), its bare-host `BLOCKED` row and its 6 h short soak (15 of 16 criteria, `soak.ring_drops` FAIL with 329 startup events lost) belong to the previous object and do not transfer. The rc.1 and rc.2 matrices and the rc.2 24 h soak `soak.cpu` FAIL likewise identify different builds. Treat this object as unqualified for production. It is built with debug path prefixes relativised via `-fdebug-prefix-map`, so no builder home path is published. `make bpf` refreshes the provenance stamp after a source change. | Whether the object loads or is compatible with an untested kernel. |
 | `warden --check` | What the **config** would cover: every coverage sentence the agent will run on, plus the warnings it refuses to keep to itself (unread keys, empty loader allowlist, a plaintext uplink, an empty app cgroup). Reads the file only — safe as `ExecStartPre`, safe in CI, safe unprivileged. | Anything about the kernel. `net_vol`'s line deliberately ends "the hooks and their totals are unknown here". |
 | `warden --check --strict` | The same config audit, but unread keys become a hard failure instead of a warning — for CI and the deploy gate. Names only key names, never values. Refused beside any mode other than `--check`/`--doctor`. | Anything about the kernel; normal startup still uses the non-fatal audit. |
 | `warden --profile-list --config-json` | M16: the five profile contracts (features, prerequisites, risks, enforcement and degradation behavior), machine-readable. | Whether a profile can attach on this kernel; that needs the privileged VM gate. |
@@ -1011,14 +1013,16 @@ claim — each scenario lists the exact log lines and the pass condition.
 ## Layout
 
 ```
-bpf/warden.h         kernel↔userspace ABI (the 344-byte record)
+bpf/warden.h         kernel↔userspace ABI (the 360-byte record)
 bpf/warden.bpf.c     the observational CO-RE sensors (32, incl. io_uring ring
                      creation, link/symlink, pivot_root/umount), six fexit volume
-                     counters (incl. the IPv6 datagram pair), fifteen LSM guards
-                     (incl. inode_rmdir, inode_link, and inode_getattr), four
+                     counters (incl. the IPv6 datagram pair), twenty-two LSM
+                     guards (incl. inode_rmdir, inode_link, inode_getattr,
+                     bpf_map, bprm_committing_creds, task_alloc, sb_mount,
+                     move_mount, sb_umount and socket_create), four
                      OPTIONAL cgroup egress hooks, the two cgroup_skb wire taps
-                     and the optional XDP shield (60 logical + 3 ABI variants +
-                     9 fentry fast-path trampolines = 72 object entries)
+                     and the optional XDP shield (67 logical + 3 ABI variants +
+                     9 fentry fast-path trampolines = 76 object sections / 79 symbols)
 bpf/vmlinux.h        generated from this host's BTF
 src/events.rs        ABI mirror + /proc enrichment
 src/config.rs        warden.toml policy + cgroup/mTLS validation + schema version

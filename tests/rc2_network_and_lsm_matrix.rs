@@ -102,6 +102,8 @@ fn all_seven_access_hook_variants_decode_and_produce_access_findings() {
                 daddr: [0u8; WARDEN_ADDR_LEN],
                 comm: [0u8; TASK_COMM_LEN],
                 filename,
+                exe_dev: 0,
+                exe_ino: 0,
             };
             let bytes = unsafe {
                 std::slice::from_raw_parts(
@@ -148,6 +150,8 @@ fn ipv6_connect_decodes_and_disarm_reload_transitions_to_safe_observe() {
         daddr,
         comm: [0u8; TASK_COMM_LEN],
         filename: [0u8; MAX_FILENAME],
+        exe_dev: 0,
+        exe_ino: 0,
     };
     let bytes = unsafe {
         std::slice::from_raw_parts(

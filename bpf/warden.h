@@ -48,6 +48,21 @@
 #define WARDEN_TASK_TAINT_UNSAFE_EXEC         0x1u
 #define WARDEN_TASK_TAINT_PR_MM_EXE           0x2u
 #define WARDEN_TASK_TAINT_UNTRUSTED_EXEC_MMAP 0x4u
+#define WARDEN_TASK_TAINT_PTRACE_ATTACH       0x8u
+
+/* W8-HI-05: Role bitmask stored in xdp_allow_v4/v6 values so ContainHost
+ * passes ONLY containment lifelines and never baseline allow_cidrs/infra_ips. */
+#define WARDEN_XDP_ALLOW_NORMAL               0x1u
+#define WARDEN_XDP_ALLOW_CONTAINMENT_LIFELINE 0x2u
+
+/* C16B-01: Linux personality READ_IMPLIES_EXEC bit (include/uapi/linux/personality.h). */
+#define WARDEN_READ_IMPLIES_EXEC              0x0400000u
+#ifndef AF_PACKET
+#define AF_PACKET 17
+#endif
+#ifndef ETH_P_ARP
+#define ETH_P_ARP 0x0806
+#endif
 
 /* RC7-185: Initial user namespace inode constant on Linux (PROC_USER_INIT_INO). */
 #define WARDEN_PROC_INIT_USER_NS_INO 0xEFFFFFFDu
@@ -144,6 +159,7 @@ enum warden_access_hook {
 	WARDEN_ACCESS_MPROTECT = 7,   /* lsm/file_mprotect   — a process mprotect()ed a guarded
 				       * file-backed mapping (H-2) */
 	WARDEN_ACCESS_GETATTR = 8,    /* lsm/inode_getattr   — metadata/stat inspection (incl. O_PATH) */
+	WARDEN_ACCESS_MOUNT = 9,      /* lsm/sb_mount|move_mount|sb_umount — guarded path overmount */
 };
 
 struct warden_dns_req_key {
@@ -555,6 +571,11 @@ struct warden_event {
 	__u8  daddr[WARDEN_ADDR_LEN];   /* CONNECT/LISTEN/FLOW: address (network order) */
 	__u8  comm[TASK_COMM_LEN];      /* actor comm */
 	__u8  filename[MAX_FILENAME];   /* EXEC: executed path (best-effort) */
+	/* W8-HI-18 / W8-HI-19: Dedicated non-overlapping kernel executable identity
+	 * (s_dev, i_ino) so fill_mount_target/Creds/CredState/Mprotect/Ptrace never
+	 * alias or clobber cap_old/cap_new. */
+	__u64 exe_dev;
+	__u64 exe_ino;
 };
 
 /* runtime_cfg array slots — a single-flip per-sensor emit gate userspace toggles

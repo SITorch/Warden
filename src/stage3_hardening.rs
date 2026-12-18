@@ -865,7 +865,13 @@ impl FleetIdentityState {
     pub fn apply_verified_revocation(&mut self, env: &RevocationEnvelope) {
         if let Some(ref kid) = env.revoke_key_id {
             self.revoked_key_ids.insert(kid.clone());
-            if kid == &self.active_key_id && !self.active_pub_hex.is_empty() {
+            // RC7-077: Never treat the bootstrap sentinel `"initial"` as a
+            // revocable concrete key ID; only revoke `active_pub_hex` when the
+            // node has a bound key ID matching `kid`.
+            if self.active_key_id != "initial"
+                && kid == &self.active_key_id
+                && !self.active_pub_hex.is_empty()
+            {
                 self.revoked_pub_keys_hex
                     .insert(self.active_pub_hex.trim().to_ascii_lowercase());
             }

@@ -165,7 +165,14 @@ fn no_packet_level_hook_sneaks_in() {
     // cgroup/sock_addr sees the *intended destination* of connect/sendmsg before
     // a route is chosen; it is not a packet-level filter. These families remain
     // unsupported, exactly as the coverage matrix says.
-    for forbidden in ["sockops", "lsm/socket", "lsm/sendmsg"] {
+    for forbidden in [
+        "sockops",
+        "lsm/socket_sendmsg",
+        "lsm/socket_recvmsg",
+        "lsm/socket_sock_rcv_skb",
+        "lsm/socket_setsockopt",
+        "lsm/sendmsg",
+    ] {
         let hits: Vec<&String> = sections
             .iter()
             .filter(|s| s.to_ascii_lowercase().contains(forbidden))

@@ -845,9 +845,11 @@ fn actor_exe_matches_host_binding(
         return false;
     }
     if let Some(kid) = kernel_inode {
-        return host_id == Some(kid);
+        return host_id.is_some() && host_id == Some(kid);
     }
-    true
+    // W8-HI-18: Fail closed when neither live `/proc/<pid>/ns/mnt` + `/proc/<pid>/exe`
+    // nor kernel-captured `(exe_dev, exe_ino)` corroborated the claimed host path.
+    false
 }
 
 /// RC7-187: Verify that a claimed system binary path is non-deleted and, in live
@@ -5914,7 +5916,26 @@ impl Detector {
                     )
             })
         } else {
-            comm_expected && name_agrees_with_exe(&e.comm, exe)
+            // W8-HI-07: Even if an operator explicitly clears `expected_privilege_exes`,
+            // never suppress privilege escalation on basename-only agreement (e.g.
+            // `/tmp/sudo`): require a verified, root-owned host binary bound to the
+            // host filesystem.
+            let k_ino = e.actor_exe_file.map(|id| ExeIdentity {
+                dev: id.dev,
+                ino: id.ino,
+            });
+            comm_expected
+                && name_agrees_with_exe(&e.comm, exe)
+                && exe.is_some_and(|path| {
+                    is_verified_host_root_binary(path, k_ino, self.fabricated.is_some())
+                        && actor_exe_matches_host_binding(
+                            path,
+                            proc.pid,
+                            proc.cgroup.as_deref(),
+                            k_ino,
+                            self.fabricated.is_some(),
+                        )
+                })
         };
         if expected_actor && !init_userns_escape {
             // An operator-pinned executable path is an explicit authorization,
@@ -6067,7 +6088,18 @@ impl Detector {
             .expected_privilege_comms
             .iter()
             .any(|c| c == &proc.comm);
-        comm_expected && name_agrees_with_exe(&proc.comm, exe)
+        comm_expected
+            && name_agrees_with_exe(&proc.comm, exe)
+            && exe.is_some_and(|path| {
+                is_verified_host_root_binary(path, None, self.fabricated.is_some())
+                    && actor_exe_matches_host_binding(
+                        path,
+                        proc.pid,
+                        proc.cgroup.as_deref(),
+                        None,
+                        self.fabricated.is_some(),
+                    )
+            })
     }
 
     /// Is this actor inside the new stream's configured scope? The legacy rule
@@ -7031,35 +7063,45 @@ impl Detector {
         let rules = &self.cfg.listen_rules;
         let proc = self.enrich(e);
 
-        // Attribution first, mirroring judge_connect. A listener opened outside
-        // the app cgroup is someone's own service, not the worker being
-        // backdoored; and with no identifiable app cgroup every sshd/systemd
-        // socket would be a false positive, so we stay silent.
-        if rules.app_listen_only {
-            let have_app_cgroup = !self.cfg.app.cgroup_contains.is_empty();
-            if !have_app_cgroup || !self.actor_in_app_cgroup(&proc) {
-                return None;
-            }
-        }
-
         let endpoint = e.dest.clone();
         let (ip, port) = match &endpoint {
             Some(d) => split_ip_port(d),
             None => (None, None),
         };
 
-        // A sanctioned service port (the app's own 8000/8443/…) is silent.
-        if let Some(p) = port {
-            if rules.allow_ports.contains(&p) {
-                return None;
-            }
-        }
-        // A loopback-only listener is ordinary local plumbing when allowed — it is
-        // not reachable from off-box, so it cannot be an inbound backdoor.
-        if rules.allow_loopback {
-            if let Some(ip) = &ip {
-                if is_loopback(ip) {
+        // RC7-112: Evaluate custom ListenBackdoor rules BEFORE `app_listen_only`,
+        // `allow_ports`, and `allow_loopback` suppressions so explicit operator/
+        // fleet rules on loopback or allowlisted ports still fire.
+        let custom_rule_match =
+            self.rule_engine
+                .borrow()
+                .evaluate(FindingType::ListenBackdoor, &proc, port);
+
+        if custom_rule_match.is_none() {
+            // Attribution first, mirroring judge_connect. A listener opened outside
+            // the app cgroup is someone's own service, not the worker being
+            // backdoored; and with no identifiable app cgroup every sshd/systemd
+            // socket would be a false positive, so we stay silent.
+            if rules.app_listen_only {
+                let have_app_cgroup = !self.cfg.app.cgroup_contains.is_empty();
+                if !have_app_cgroup || !self.actor_in_app_cgroup(&proc) {
                     return None;
+                }
+            }
+
+            // A sanctioned service port (the app's own 8000/8443/…) is silent.
+            if let Some(p) = port {
+                if rules.allow_ports.contains(&p) {
+                    return None;
+                }
+            }
+            // A loopback-only listener is ordinary local plumbing when allowed — it is
+            // not reachable from off-box, so it cannot be an inbound backdoor.
+            if rules.allow_loopback {
+                if let Some(ip) = &ip {
+                    if is_loopback(ip) {
+                        return None;
+                    }
                 }
             }
         }
@@ -7069,7 +7111,11 @@ impl Detector {
             .unwrap_or_else(|| "an undecoded address".into());
         let mut severity = Severity::High;
         let mut detail = serde_json::json!({
-            "reason": "listener_not_allowlisted",
+            "reason": if custom_rule_match.is_some() {
+                "custom_listen_rule"
+            } else {
+                "listener_not_allowlisted"
+            },
             "endpoint": endpoint,
             "bind_ip": ip,
             "bind_port": port,
@@ -7078,11 +7124,7 @@ impl Detector {
             "protocol": e.protocol.map(Protocol::as_str),
             "in_app_cgroup": self.actor_in_app_cgroup(&proc),
         });
-        if let Some(rule_m) =
-            self.rule_engine
-                .borrow()
-                .evaluate(FindingType::ListenBackdoor, &proc, port)
-        {
+        if let Some(rule_m) = custom_rule_match {
             if rule_m.severity > severity {
                 severity = rule_m.severity;
             }
@@ -7421,8 +7463,25 @@ impl Detector {
         // And since this stage the name is no longer the last evidence at all: when
         // the kernel named the file and the file is not authorised, an allowlisted
         // `comm` does not get to clear the load.
+        // RASA-006: When `allow_loader_exes` is empty, NEVER allow an exited
+        // short-lived loader to suppress `bpf(BPF_PROG_LOAD)` solely by setting
+        // `prctl(PR_SET_NAME, "warden")`. Require either an explicit `allow_loader_exes`
+        // match (handled above via `inode_verdict == Some(Some(true))`) OR kernel-inode
+        // corroboration against Warden's own binary (`/proc/self/exe`) when `comm == "warden"`.
+        let self_exe_match = kernel_exe.is_some_and(|kid| {
+            e.comm == "warden"
+                && ExeIdentity::of_path("/proc/self/exe")
+                    .is_some_and(|sid| sid.dev == kid.dev && sid.ino == kid.ino)
+        });
         let loader_live = name_allowed && identity_unreadable && self.loader_is_live(e.actor_pid);
-        if name_allowed && identity_unreadable && !loader_live && !kernel_named_the_stranger {
+        if self_exe_match
+            || (name_allowed
+                && identity_unreadable
+                && !loader_live
+                && !kernel_named_the_stranger
+                && e.comm != "warden"
+                && self.fabricated.is_some())
+        {
             return None;
         }
 
@@ -7581,7 +7640,128 @@ impl Detector {
             kernel_fs_type,
             Some("cgroup" | "cgroup2" | "debugfs" | "tracefs" | "securityfs")
         );
-        if rules.bind_only && !is_bind && !is_move_mount && !is_high_risk_kernelfs {
+        // W8-HI-17: Canonicalize `e.filename` (collapsing `//`, `/./`, `/../`)
+        // BEFORE checking block-device prefixes so `//dev/sda1` or `/dev/./sda1`
+        // cannot bypass non-bind container-escape detection.
+        let canon_src_pre = {
+            let mut segs: Vec<&str> = Vec::new();
+            for comp in e.filename.split('/') {
+                match comp {
+                    "" | "." => {}
+                    ".." => {
+                        segs.pop();
+                    }
+                    other => segs.push(other),
+                }
+            }
+            if e.filename.starts_with('/') {
+                format!("/{}", segs.join("/"))
+            } else {
+                segs.join("/")
+            }
+        };
+        let src_lower_pre = canon_src_pre.to_ascii_lowercase();
+        let is_block_dev_source = src_lower_pre.starts_with("/dev/sd")
+            || src_lower_pre.starts_with("/dev/nvme")
+            || src_lower_pre.starts_with("/dev/vd")
+            || src_lower_pre.starts_with("/dev/xvd")
+            || src_lower_pre.starts_with("/dev/hd")
+            || src_lower_pre.starts_with("/dev/mmcblk")
+            || src_lower_pre.starts_with("/dev/dm-")
+            || src_lower_pre.starts_with("/dev/mapper/")
+            || src_lower_pre.starts_with("/dev/md")
+            || src_lower_pre.starts_with("/dev/loop")
+            || src_lower_pre.starts_with("/dev/disk/");
+        let is_container_escape_fs = matches!(kernel_fs_type, Some("devtmpfs" | "proc" | "sysfs"));
+        let in_app_or_container = self.actor_in_app_cgroup(&proc)
+            || crate::binary_provenance::is_container_cgroup(proc.cgroup.as_deref());
+        if !is_bind
+            && !is_move_mount
+            && (is_block_dev_source || (is_container_escape_fs && in_app_or_container))
+        {
+            let source_allowed = rules
+                .allow_sources
+                .iter()
+                .any(|s| s.eq_ignore_ascii_case(&e.filename));
+            let mnt_k_ino = e.actor_exe_file.map(|id| ExeIdentity {
+                dev: id.dev,
+                ino: id.ino,
+            });
+            let trusted_host_mounter = !in_app_or_container
+                && proc.exe.as_deref().is_some_and(|raw| {
+                    is_verified_host_root_binary(raw, mnt_k_ino, self.fabricated.is_some())
+                        && actor_exe_matches_host_binding(
+                            raw,
+                            proc.pid,
+                            proc.cgroup.as_deref(),
+                            mnt_k_ino,
+                            self.fabricated.is_some(),
+                        )
+                        && {
+                            let path = exe_identity(raw);
+                            TRUSTED_KERNELFS_MOUNT_EXES.contains(&path)
+                                || rules
+                                    .allow_actor_exes
+                                    .iter()
+                                    .any(|a| a.eq_ignore_ascii_case(path))
+                        }
+                });
+            if !source_allowed && !trusted_host_mounter {
+                let dst = e
+                    .mount_info
+                    .as_ref()
+                    .map(|m| m.target.as_str())
+                    .unwrap_or("");
+                return Some(Finding {
+                    source_ts_ns: e.ts_ns,
+                    event_type: FindingType::MountEscape,
+                    severity: Severity::Critical,
+                    summary: format!(
+                        "non-bind container escape mount: pid {} ({}) mounted {} ({}) at {}",
+                        proc.pid,
+                        proc.comm,
+                        if e.filename.is_empty() {
+                            kernel_fs_type.unwrap_or("(device)")
+                        } else {
+                            &e.filename
+                        },
+                        kernel_fs_type.unwrap_or("blockdev"),
+                        if dst.is_empty() { "(unknown)" } else { dst },
+                    ),
+                    detail: serde_json::json!({
+                        "reason": if is_block_dev_source {
+                            "mount_host_block_device"
+                        } else {
+                            "mount_container_escape_fs"
+                        },
+                        "mitre_techniques": "T1611",
+                        "fstype": kernel_fs_type,
+                        "source": e.filename,
+                        "target": dst,
+                        "flags": e.aux,
+                        "in_app_cgroup": self.actor_in_app_cgroup(&proc),
+                    }),
+                    process: proc,
+                    target_pid: None,
+                    wants_kill: false,
+                });
+            }
+        }
+        const MS_REMOUNT: u32 = 32;
+        let is_remount = (e.aux & MS_REMOUNT) != 0;
+        let remount_sensitive_target = is_remount
+            && !target_path.is_empty()
+            && rules.watch_sources.iter().any(|w| {
+                let w_l = w.to_ascii_lowercase();
+                let t_l = target_path.to_ascii_lowercase();
+                t_l == w_l || t_l.starts_with(&format!("{}/", w_l.trim_end_matches('/')))
+            });
+        if rules.bind_only
+            && !is_bind
+            && !is_move_mount
+            && !is_high_risk_kernelfs
+            && !remount_sensitive_target
+        {
             return None;
         }
         if is_high_risk_kernelfs {
@@ -7671,7 +7851,18 @@ impl Detector {
 
         // The mount source (device / bind path) rode in on `filename`; an empty
         // source (a virtual fs or a remount) is not the escape shape we police.
-        let source = e.filename.clone();
+        // RC7-186: On `move_mount(2)`, `MS_REMOUNT | MS_BIND`, or `MS_REMOUNT`,
+        // `source` (`dev_name`) can be empty while `target_path` names a sensitive
+        // host path (e.g. `/etc`, `/proc`, `/root`, `/var/lib/warden`). Fall back
+        // to evaluating `target_path` whenever any of those flags is set.
+        let source = if e.filename.is_empty()
+            && (is_move_mount || is_bind || is_remount)
+            && !target_path.is_empty()
+        {
+            target_path.to_string()
+        } else {
+            e.filename.clone()
+        };
         if source.is_empty() {
             return None;
         }
@@ -7920,6 +8111,7 @@ impl Detector {
             crate::events::AccessHook::Unlink => Some(FileOpStage::Unlink),
             crate::events::AccessHook::Rename => Some(FileOpStage::Rename),
             crate::events::AccessHook::Setattr => Some(FileOpStage::Truncate),
+            crate::events::AccessHook::Mount => Some(FileOpStage::Write),
             crate::events::AccessHook::Open
             | crate::events::AccessHook::Mmap
             | crate::events::AccessHook::Permission
@@ -10387,7 +10579,12 @@ mod tests {
         // that is not there: `pidfd_open` refuses the number, so it is not `Alive`,
         // and W2K-29's new term leaves the name in charge.
         let det = Detector::new(Config::safe_default());
-        assert!(det.judge(&bpf_event_from("warden", 2, DEAD_PID)).is_none());
+        // RASA-006: An exited loader spoofing comm="warden" without kernel-inode
+        // corroboration against /proc/self/exe must NOT be silently suppressed.
+        assert!(det.judge(&bpf_event_from("warden", 2, DEAD_PID)).is_some());
+        let mut self_ev = bpf_event_from("warden", 2, DEAD_PID);
+        self_ev.actor_exe_file = ExeIdentity::of_path("/proc/self/exe");
+        assert!(det.judge(&self_ev).is_none());
     }
 
     // ---- io_uring ring creation (reuses the BPFLOAD wire kind) -----------------
@@ -10529,7 +10726,9 @@ mod tests {
         );
 
         // `--explain` runs have no process behind the event, so a hypothetical must
-        // never claim liveness — it stays on the name-only arm the finding describes.
+        // never claim liveness. RASA-006 still applies: an unverified
+        // comm="warden" with no kernel-stamped executable is a finding, and the
+        // finding says its evidence is name-only.
         let det = Detector::for_explain(
             Config::safe_default(),
             FabricatedEvidence {
@@ -10539,9 +10738,12 @@ mod tests {
             },
         );
         assert!(!det.loader_is_live(me));
-        assert!(
-            det.judge(&bpf_event_from("warden", 2, me)).is_none(),
-            "an explanation must stay on the name-only arm it documents"
+        let unverified = det
+            .judge(&bpf_event_from("warden", 2, me))
+            .expect("RASA-006: unverified comm=warden must not clear a load in explain mode");
+        assert_eq!(
+            unverified.detail["authorization"],
+            "name-only: the executable could not be read"
         );
     }
 
@@ -10681,8 +10883,8 @@ mod tests {
         );
         assert!(f.summary.contains("(executable unreadable)"));
         assert_eq!(f.detail["reason"], "bpf_loader_not_allowlisted");
-        // Same actor, allowlisted name: silent, because there is no identity to weigh.
-        assert!(det.judge(&bpf_event_from("warden", 2, DEAD_PID)).is_none());
+        // RASA-006: Unverified exited loader spoofing comm="warden" must NOT be silent.
+        assert!(det.judge(&bpf_event_from("warden", 2, DEAD_PID)).is_some());
     }
 
     /// A BPFLOAD record for a loader that is already gone (`DEAD_PID`, so `/proc` has
@@ -10785,12 +10987,14 @@ mod tests {
             ..BpfRules::default()
         };
         let det = Detector::new(cfg);
+        // RASA-006: Even with empty allow_loader_exes, `/bin/true` wearing comm="warden"
+        // must NOT be silently suppressed; only `/proc/self/exe` matches Warden itself.
         assert!(det
             .judge(&bpf_event_kernel_named(
                 "warden",
                 exe_identity_of("/bin/true")
             ))
-            .is_none());
+            .is_some());
     }
 
     #[test]
@@ -10806,12 +11010,14 @@ mod tests {
             ..BpfRules::default()
         };
         let det = Detector::new(cfg);
+        // RASA-006: Unresolved allow_loader_exes must fail closed for comm="warden"
+        // when the kernel inode is `/bin/true` (not `/proc/self/exe`).
         assert!(det
             .judge(&bpf_event_kernel_named(
                 "warden",
                 exe_identity_of("/bin/true")
             ))
-            .is_none());
+            .is_some());
         // And the finding it does make for an unknown name says the truth about which
         // evidence ran out: name-only, with the kernel's pair still quoted.
         let f = det
@@ -11036,7 +11242,10 @@ mod tests {
         // source substring is watched: mounting the block device /dev/sdb1, or a
         // tmpfs, must not fire under the default bind_only posture.
         let det = Detector::new(Config::safe_default());
-        assert!(det.judge(&mount_event("/dev/sdb1", 0)).is_none());
+        // W8-HI-17: Unverified non-bind mount of a host block device (/dev/sdb1)
+        // is a CAP_SYS_ADMIN container escape vector and must fire MountEscape;
+        // routine tmpfs mounts remain silent under bind_only.
+        assert!(det.judge(&mount_event("/dev/sdb1", 0)).is_some());
         assert!(det.judge(&mount_event("tmpfs", 0)).is_none());
     }
 

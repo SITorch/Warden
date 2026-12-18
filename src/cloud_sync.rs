@@ -1982,18 +1982,13 @@ pub fn apply_signed_fleet_security_update(
     }
 
     let first_rot = update.rotations.first().or(update.rotation.as_ref());
-    // FINDING-001 / W8-M27: On a fresh bootstrap node (no persisted FleetIdentityState
-    // yet), prefer the rotation chain's `old_key_id` when present so an unrelated
-    // superseded-key revocation never bricks an active authority key. Only fall back
-    // to `rev.revoke_key_id` when a standalone revocation arrives with no rotation chain.
-    let bootstrap_rev_kid = if first_rot.is_none() {
-        update
-            .revocation
-            .as_ref()
-            .and_then(|rev| rev.revoke_key_id.clone())
-    } else {
-        None
-    };
+    // FINDING-001 / W8-M27 / RC7-077: On a fresh bootstrap node (no persisted
+    // FleetIdentityState yet), ONLY bind `active_key_id` from a cryptographically
+    // chained rotation's `old_key_id` (which proves `old_key_id` corresponds to
+    // our pinned `active_pub_hex`). NEVER bind `"initial"` to a standalone
+    // `RevocationEnvelope`'s `revoke_key_id` — an unrelated revocation for another
+    // key ID would otherwise falsely match and revoke our own active key, bricking
+    // the node.
     let mut cand = match fleet_identity.clone() {
         Some(fi) => fi,
         None => crate::stage3_hardening::FleetIdentityState {
@@ -2003,7 +1998,6 @@ pub fn apply_signed_fleet_security_update(
             enrolled_at_unix: now_unix,
             active_key_id: first_rot
                 .map(|r| r.old_key_id.clone())
-                .or(bootstrap_rev_kid)
                 .unwrap_or_else(|| "initial".to_string()),
             active_pub_hex: verify_keys[0].clone(),
             ..Default::default()
@@ -2048,17 +2042,9 @@ pub fn apply_signed_fleet_security_update(
         if !sig_ok {
             return Err("invalid_revocation_ed25519_signature".to_string());
         }
-        // WARDEN-V6-01 / W8-M27: On TOFU-enrolled nodes where `active_key_id` is still
-        // the unbound sentinel `"initial"` (i.e. no verified rotation chain identified a
-        // distinct active key ID), bind it to `rev.revoke_key_id` so standalone
-        // bootstrap key revocation fails closed immediately.
-        if cand.active_key_id == "initial" && first_rot.is_none() {
-            if let Some(ref rkid) = rev.revoke_key_id {
-                if !rkid.is_empty() {
-                    cand.active_key_id = rkid.clone();
-                }
-            }
-        }
+        // RC7-077: Never overwrite sentinel `"initial"` with an unrelated standalone
+        // `RevocationEnvelope`'s `revoke_key_id`; only a verified rotation chain
+        // cryptographically binds `"initial"` to `first_rot.old_key_id`.
         let before = cand.clone();
         cand.apply_verified_revocation(rev);
         if cand != before {
@@ -6301,14 +6287,15 @@ mod tests {
         let pub1 = gen_key(&key1_pem);
         let pub2 = gen_key(&key2_pem);
 
-        // Part A: Standalone revocation of bootstrap key BEFORE first rotation must fail closed.
+        // Part A (RC7-077): Standalone key_id revocation on an unbound "initial" TOFU node
+        // must record the revoked key_id WITHOUT mutating active_key_id or bricking trust.
         let id_path_a = dir.join("fleet_id_a.json");
         let mut fleet_a: Option<crate::stage3_hardening::FleetIdentityState> = None;
         let mut trusted_a = Some(pub1.clone());
         let mut boot_rev = crate::stage3_hardening::RevocationEnvelope {
             revoke_key_id: Some("k-boot-1".into()),
             revoke_node_id: None,
-            reason: "bootstrap_compromised".into(),
+            reason: "unrelated_key_revocation".into(),
             issued_at_unix: 1_700_000_100,
             signature_hex: String::new(),
         };
@@ -6328,17 +6315,23 @@ mod tests {
         )
         .unwrap();
         assert!(changed);
-        assert!(
-            trusted_a.is_none(),
-            "revoked bootstrap key must immediately lose trust"
+        assert_eq!(
+            fleet_a.as_ref().unwrap().active_key_id,
+            "initial",
+            "RC7-077: unbound TOFU active_key_id must not be overwritten by revocation key_id"
+        );
+        assert_eq!(
+            trusted_a.as_deref(),
+            Some(pub1.as_str()),
+            "RC7-077: unbound TOFU bootstrap key must not be bricked by unrelated key_id revocation"
         );
         assert!(
             fleet_a
                 .as_ref()
                 .unwrap()
-                .trusted_public_keys(1_700_000_100)
-                .is_empty(),
-            "persisted identity must expose zero trusted keys after bootstrap revocation"
+                .revoked_key_ids
+                .contains("k-boot-1"),
+            "revoked key_id must still be persisted in revoked_key_ids"
         );
 
         // Part B: If a prior sentinel "initial" state exists (e.g. from unrelated node revocation),

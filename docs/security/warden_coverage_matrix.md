@@ -61,7 +61,7 @@ available. A BTF preflight result alone is never a live bump.
 | `xdp` | Line-rate L2/VLAN/L3/TCP wire headers (`warden_xdp_shield`) | Optional, disabled by default (`CFG_XDP_MODE`, shadow/armed, anti-lockout LPM, TTL shun, LRU flood RL, IPv4 SYNPROXY) | IPv4/IPv6 + Ethernet/VLAN |
 | 8 × `lsm/*` file/inode guards (incl. `lsm/file_mprotect` and `lsm/file_permission`) | File/inode access & mprotect escalation | Yes (`-EPERM`), only when `enforce.arm` is true and the inode is in the configured guard set | Not network |
 
-The four `cgroup/` programs, `cgroup_skb/*`, and `xdp` are **optional and disabled by default**. No TC, `sock_ops`, or `lsm/socket` program ships. The structural test pins both the presence of these documented hooks and the absence of every forbidden family.
+The four `cgroup/` programs, `cgroup_skb/*`, and `xdp` are **optional and disabled by default**. No TC, `sock_ops`, or packet/payload-level `lsm/socket_*` hook ships. The only `lsm/socket*` program is `lsm/socket_create`, a containment-only guard that denies non-Warden `AF_PACKET` socket creation while containment is armed; it does not inspect or filter packets. The structural test pins both the presence of these documented hooks and the absence of every forbidden family.
 
 ## 3. Egress enforcement
 
@@ -154,7 +154,7 @@ F-009 clock lineage (`observed_at_unix_ms`, `kernel_event_ts_ns`,
 `kernel_event_unix_ms`, `kernel_event_clock`, `event_time_clock`); the backend
 stores it in the sealed record and refuses a `kernel_monotonic` label that
 contradicts it. FLOW does not carry bytes, duration or listener socket inode.
-The fixed 344-byte `RawEvent` is ABI-pinned by
+The fixed 360-byte `RawEvent` is ABI-pinned by
 `tests/network_abi.rs`, `connect_outcome_abi.rs`, `accept_flow_abi.rs` and
 `net_volume_abi.rs`.
 
@@ -246,7 +246,7 @@ verdict is in `docs/security/WARDEN_PERSISTENCE_FINAL_REPORT.md`.
 
 ## 12. Credential and sensitive-file observation delta (source complete, not live-qualified)
 
-This pass adds two append-only event kinds without changing the fixed 344-byte
+This pass adds two append-only event kinds without changing the fixed 360-byte
 `RawEvent` ABI: `WARDEN_CRED_STATE` (15) carries a 192-byte full credential
 snapshot in `filename`, and `WARDEN_CRED_ATTEMPT` (16) carries a 64-byte
 before/commit LSM attempt record. The legacy `WARDEN_CREDS` tripwire and its

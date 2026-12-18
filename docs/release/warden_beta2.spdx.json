@@ -2,32 +2,32 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "name": "WARDEN-v0.1.0-rc.7-source-candidate",
-  "documentNamespace": "https://example.invalid/spdx/warden/rc7-candidate-20261217",
+  "name": "WARDEN-v0.1.0-rc.8-source-candidate",
+  "documentNamespace": "https://example.invalid/spdx/warden/rc8-candidate-20261218",
   "creationInfo": {
-    "created": "2026-12-17T00:00:00Z",
+    "created": "2026-12-18T00:00:00Z",
     "creators": [
       "Tool: warden-prq-01-spdx-fallback-1.0",
       "Organization: WARDEN contributors"
     ],
-    "comment": "Fallback SBOM originally generated from cargo metadata --offline --locked, Cargo.lock checksums, ldd, and BPF object hashes. Refreshed the serde_json component identity/checksum and the root component's Cargo.lock digest against the updated application lockfile on 2026-12-07. Package inventory and dependency relationships are retained; this is a lock-aligned metadata refresh, not a new full SBOM scan. Namespace remains a placeholder and is not a published resolvable URI. The document identity and root artifact were updated for the v0.1.0-rc.7 candidate on 2026-12-17; that candidate is unpublished and unqualified, and its qualification artifact is a5c297e8e41c2847a6f25e4c4f2af0f01faf711cf2754097caf2482520887a6d."
+    "comment": "Fallback SBOM originally generated from cargo metadata --offline --locked, Cargo.lock checksums, ldd, and BPF object hashes. Refreshed the serde_json component identity/checksum and the root component's Cargo.lock digest against the updated application lockfile on 2026-12-07. Package inventory and dependency relationships are retained; this is a lock-aligned metadata refresh, not a new full SBOM scan. Namespace remains a placeholder and is not a published resolvable URI. The document identity and root artifact were updated for the v0.1.0-rc.8 source candidate on 2026-12-18; that candidate is unpublished and unqualified, with no qualification artifact recorded."
   },
   "packages": [
     {
       "SPDXID": "SPDXRef-warden",
       "name": "warden",
-      "versionInfo": "0.1.0-rc.7",
+      "versionInfo": "0.1.0-rc.8",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "licenseConcluded": "GPL-2.0-only",
       "licenseDeclared": "GPL-2.0-only",
       "copyrightText": "NOASSERTION",
       "supplier": "Organization: WARDEN contributors",
-      "comment": "Unpublished rc.7 portable qualification build; no packaged release artifact is recorded for v0.1.0-rc.7. The ledger row identifies qualification artifact a5c297e8e41c2847a6f25e4c4f2af0f01faf711cf2754097caf2482520887a6d.",
+      "comment": "Unpublished rc.8 source candidate; no packaged release artifact or qualification artifact is recorded for v0.1.0-rc.8.",
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "51064786ced8a4561b5071706b485a8023a503bac2b5c6c73fc6c8cea19c1a17"
+          "checksumValue": "37e78c65593dc533d79e2b902e511a5a4024ea402af321250354ca40415a76fb"
         }
       ]
     },
@@ -1708,7 +1708,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "9d339ecb409578d6a5d587e6c537a8f9589b8a13fefba30d167433a4b5758bee"
+          "checksumValue": "e898b75d98406c52d1297317440c172d435f2f2d8edfe0cc067681a990923343"
         }
       ]
     },
@@ -1771,10 +1771,10 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "7be8fcc1d2e7bd8f589920094ee2251317eb34f5c7005ca14c853f1c491df2f5"
+          "checksumValue": "cd61c76ca4321a99b189c8249206a931a6ef5506c0742271c8a1b44a4e155787"
         }
       ],
-      "comment": "Prebuilt 64-entry CO-RE eBPF object rebuilt with -fdebug-prefix-map for public release (builder paths removed). Source provenance in bpf/.built-from."
+      "comment": "Prebuilt 76-section / 79-symbol CO-RE eBPF object rebuilt with -fdebug-prefix-map for public release (builder paths removed). Source provenance in bpf/.built-from."
     }
   ],
   "relationships": [

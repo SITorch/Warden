@@ -195,6 +195,8 @@ fn rasa_051_mprotect_memfd_exec_decodes_and_flags_high() {
         daddr: [0u8; 16],
         comm: [0u8; 16],
         filename: [0u8; 256],
+        exe_dev: 0,
+        exe_ino: 0,
     };
     let ev = RawEvent::decode(raw_to_bytes(&raw)).expect("decode mprotect");
     assert_eq!(ev.filename, "mmap_memfd_exec");
@@ -406,6 +408,8 @@ fn rasa_066_and_069_mount_target_and_high_risk_fstype_bypass_closure() {
         daddr: [0u8; 16],
         comm: [0u8; 16],
         filename: [0u8; 256],
+        exe_dev: 0,
+        exe_ino: 0,
     };
     raw.filename[..5].copy_from_slice(b"/tmp/");
     let ev_dec = RawEvent::decode(raw_to_bytes(&raw)).expect("decode mount");

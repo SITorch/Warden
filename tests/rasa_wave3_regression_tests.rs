@@ -8,7 +8,7 @@ use warden::config::Config;
 use warden::detect::{Detector, FindingType, ProcessInfo, Severity};
 use warden::events::{CredSnapshot, Event, GidQuad, IdQuad, Kind, WARDEN_CRED_CHANGE_FSUID};
 use warden::lineage::{classify_lineage_hops, AncestorHop};
-use warden::loader::OPTIONAL_LSM_PROGRAMS;
+use warden::loader::{CRITICAL_ADDITIVE_LSM_PROGRAMS, OPTIONAL_LSM_PROGRAMS};
 use warden::process_identity::{LifecycleTransition, ProcessIdentityEngine};
 use warden::stage3_hardening::{FleetIdentityState, KeyRotationEnvelope, RevocationEnvelope};
 
@@ -74,8 +74,9 @@ fn rasa_034_036_037_038_kernel_hooks_and_userspace_wiring() {
     assert!(
         OPTIONAL_LSM_PROGRAMS
             .iter()
+            .chain(CRITICAL_ADDITIVE_LSM_PROGRAMS.iter())
             .any(|(prog, hook)| *prog == "warden_guard_inode_link" && *hook == "inode_link"),
-        "RASA-034: warden_guard_inode_link must be registered in OPTIONAL_LSM_PROGRAMS"
+        "RASA-034: warden_guard_inode_link must be registered in the additive LSM hook lists"
     );
     let bpf_c = std::fs::read_to_string("bpf/warden.bpf.c").expect("bpf/warden.bpf.c");
     assert!(

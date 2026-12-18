@@ -7,7 +7,62 @@ and the project follows Semantic Versioning.
 
 ## [Unreleased]
 
-No changes are queued after `0.1.0-rc.7`.
+No changes are queued after `0.1.0-rc.8`.
+
+## [0.1.0-rc.8] — 2026-12-18
+
+Unpublished, untagged, and not qualified. This candidate integrates the Wave-3
+hardening package and rebuilds the embedded eBPF object to 76 program sections
+(79 program symbols): 67 logical programs, three cross-kernel ABI variants and
+nine `fentry` fast-path trampolines. No privileged qualification has been run
+against the rc.8 object: compatibility, armed-enforcement, containment,
+live-delivery and 24 h soak rows are `NOT_RUN`, and rc.6/rc.7 evidence belongs
+to its own artifacts and does not transfer. Production remains `NOT QUALIFIED`.
+
+### Added
+
+- **Guarded mount boundaries.** New `lsm/sb_mount`, `lsm/move_mount` and
+  `lsm/sb_umount` hooks reject writes to guarded mount points and record the
+  attempted `(dev, ino)` identity, with the same shadow/armed, root and
+  `authorized_uid` semantics as the file guards.
+- **Kernel BPF-map protection and attribute-read guarding.** `lsm/bpf_map`
+  denies foreign writers to Warden's own maps while the agent is registered,
+  and `lsm/inode_getattr` covers metadata-only reads of guarded inodes.
+- **Taint propagation and container socket blocking.** `lsm/task_alloc`,
+  `lsm/bprm_committing_creds` and `lsm/ptrace_access_check` propagate taint
+  across task, exec and ptrace edges; `lsm/socket_create` blocks `AF_PACKET`
+  sockets inside a contained cgroup.
+- **Wave-3 regression coverage.** New guard, TCP DNS, runtime-config, XDP and
+  containment tests, including fail-closed auto-guard merges and transactional
+  XDP allowlist rollback.
+
+### Fixed
+
+- **Fail-closed guard merging.** Auto-guarding an `authorized_exe` inode and
+  its ancestor directories now clears any prior `authorized_uid` grant and
+  `ALLOW_ROOT`, so an existing policy cannot keep authorizing a rewrite of the
+  pinned binary or its parent.
+- **Overmount evidence retention.** `sync_guarded_inodes` retains a stale
+  guarded key when a tracked path now resolves to a wanted key on a different
+  device, keeping sticky overmount detection and its tamper finding intact.
+- **Critical LSM attach rollback.** Missing critical additive LSM programs and
+  partial attach failures now fail as `endpoint:self_degraded` and roll back
+  every attached critical and base link instead of silently continuing.
+- **Runtime-config tamper detection.** Applied-state tracking covers all
+  runtime slots, including egress, XDP, wire-tap, containment and emit gates,
+  so a failed write is retried instead of being recorded as applied.
+- **Bounded DNS stream reassembly.** The TCP DNS assembler keys streams by
+  direction, accepts the full 65,535-byte RFC 1035 frame, resynchronizes after
+  malformed length prefixes and enforces per-stream and aggregate memory
+  budgets with oldest-first eviction.
+- **UDP telemetry gating.** `cgroup/sendmsg4` and `cgroup/sendmsg6` emit
+  CONNECT telemetry only for UDP datagrams while still judging every socket
+  type through the egress policy.
+- **XDP and containment cleanup.** XDP allowlist sync/set/clear operations are
+  transactional on failure, and containment lift now logs failed enforcement
+  and XDP cleanup as `endpoint:self_degraded` instead of discarding errors.
+- **RASA-006 explanation consistency.** The detector no longer emits an
+  explanation that contradicts the recorded decision.
 
 ## [0.1.0-rc.7] — 2026-12-17
 

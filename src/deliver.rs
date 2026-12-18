@@ -328,13 +328,25 @@ enum RewriteFaultStage {
     Rename,
 }
 
+/// RC7-116: Parse top-level JSON fields rather than doing raw substring matching
+/// so attacker-controlled cmdline/path strings cannot spoof priority status.
 fn record_is_priority(rec: &Record) -> bool {
     let Ok(s) = std::str::from_utf8(&rec.body) else {
         return false;
     };
-    s.contains("\"severity\":\"critical\"")
-        || s.contains("\"event_type\":\"self_tamper\"")
-        || s.contains("\"event_type\":\"self_degraded\"")
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(s) else {
+        return false;
+    };
+    let Some(obj) = val.as_object() else {
+        return false;
+    };
+    matches!(
+        obj.get("severity").and_then(|v| v.as_str()),
+        Some("critical")
+    ) || matches!(
+        obj.get("event_type").and_then(|v| v.as_str()),
+        Some("self_tamper" | "self_degraded" | "endpoint:self_tamper" | "endpoint:self_degraded")
+    )
 }
 
 impl Spool {

@@ -475,8 +475,20 @@ pub fn mandatory_anti_lockout_cidrs() -> [CidrNet; 2] {
     ]
 }
 
-pub type XdpAllowV4Set = HashSet<([u8; 4], u32)>;
-pub type XdpAllowV6Set = HashSet<([u8; 16], u32)>;
+pub type XdpAllowV4Key = ([u8; 4], u32);
+pub type XdpAllowV6Key = ([u8; 16], u32);
+pub type XdpAllowV4Set = HashSet<XdpAllowV4Key>;
+pub type XdpAllowV6Set = HashSet<XdpAllowV6Key>;
+type XdpAllowV4Map = HashMap<XdpAllowV4Key, u32>;
+type XdpAllowV6Map = HashMap<XdpAllowV6Key, u32>;
+type XdpAllowV4Upsert = (XdpAllowV4Key, u32);
+type XdpAllowV6Upsert = (XdpAllowV6Key, u32);
+type XdpAllowV4Applied = (XdpAllowV4Key, Option<u32>);
+type XdpAllowV6Applied = (XdpAllowV6Key, Option<u32>);
+type XdpAllowV4Removed = (XdpAllowV4Key, u32);
+type XdpAllowV6Removed = (XdpAllowV6Key, u32);
+type XdpShunV4Map = HashMap<XdpAllowV4Key, XdpShunVal>;
+type XdpShunV6Map = HashMap<XdpAllowV6Key, XdpShunVal>;
 
 /// Splits user-configured allowlist CIDRs plus protected infrastructure IPs
 /// (loopback, control-plane endpoints) into deduplicated V4/V6 LPM sets.
@@ -536,15 +548,94 @@ pub fn build_allow_sets(
     Ok((v4, v6))
 }
 
+/// W8-HI-05: Role bitmask matching `WARDEN_XDP_ALLOW_*` in `bpf/warden.h`.
+pub const WARDEN_XDP_ALLOW_NORMAL: u32 = 0x1;
+pub const WARDEN_XDP_ALLOW_CONTAINMENT_LIFELINE: u32 = 0x2;
+
 /// Transactional userspace mirror of `xdp_allow_v4` / `xdp_allow_v6`.
 #[derive(Debug, Default)]
 pub struct XdpAllowState {
-    v4: HashSet<([u8; 4], u32)>,
-    v6: HashSet<([u8; 16], u32)>,
-    base_v4: HashSet<([u8; 4], u32)>,
-    base_v6: HashSet<([u8; 16], u32)>,
-    extra_v4: HashSet<([u8; 4], u32)>,
-    extra_v6: HashSet<([u8; 16], u32)>,
+    v4: XdpAllowV4Map,
+    v6: XdpAllowV6Map,
+    base_v4: XdpAllowV4Set,
+    base_v6: XdpAllowV6Set,
+    extra_v4: XdpAllowV4Set,
+    extra_v6: XdpAllowV6Set,
+}
+
+/// Minimal allowlist map abstraction so `XdpAllowState` rollback semantics can
+/// be exercised with fault-injecting fake maps in unit tests.
+trait XdpAllowMap<K> {
+    fn allow_insert(&mut self, prefix: u32, addr: K, value: u32) -> Result<()>;
+    fn allow_remove(&mut self, prefix: u32, addr: K) -> Result<()>;
+}
+
+impl XdpAllowMap<[u8; 4]> for LpmTrie<MapData, [u8; 4], u32> {
+    fn allow_insert(&mut self, prefix: u32, addr: [u8; 4], value: u32) -> Result<()> {
+        self.insert(&LpmKey::new(prefix, addr), value, 0)
+            .map_err(anyhow::Error::from)
+            .with_context(|| format!("inserting xdp_allow_v4/{prefix}"))
+    }
+
+    fn allow_remove(&mut self, prefix: u32, addr: [u8; 4]) -> Result<()> {
+        self.remove(&LpmKey::new(prefix, addr))
+            .map_err(anyhow::Error::from)
+            .with_context(|| format!("removing xdp_allow_v4/{prefix}"))
+    }
+}
+
+impl XdpAllowMap<[u8; 16]> for LpmTrie<MapData, [u8; 16], u32> {
+    fn allow_insert(&mut self, prefix: u32, addr: [u8; 16], value: u32) -> Result<()> {
+        self.insert(&LpmKey::new(prefix, addr), value, 0)
+            .map_err(anyhow::Error::from)
+            .with_context(|| format!("inserting xdp_allow_v6/{prefix}"))
+    }
+
+    fn allow_remove(&mut self, prefix: u32, addr: [u8; 16]) -> Result<()> {
+        self.remove(&LpmKey::new(prefix, addr))
+            .map_err(anyhow::Error::from)
+            .with_context(|| format!("removing xdp_allow_v6/{prefix}"))
+    }
+}
+
+fn rollback_allow_upserts<M4, M6>(
+    v4_map: &mut M4,
+    v6_map: &mut M6,
+    applied_v4: &[XdpAllowV4Applied],
+    applied_v6: &[XdpAllowV6Applied],
+) where
+    M4: XdpAllowMap<[u8; 4]>,
+    M6: XdpAllowMap<[u8; 16]>,
+{
+    for ((addr, pref), prev) in applied_v4 {
+        let _ = match prev {
+            Some(old_val) => v4_map.allow_insert(*pref, *addr, *old_val),
+            None => v4_map.allow_remove(*pref, *addr),
+        };
+    }
+    for ((addr, pref), prev) in applied_v6 {
+        let _ = match prev {
+            Some(old_val) => v6_map.allow_insert(*pref, *addr, *old_val),
+            None => v6_map.allow_remove(*pref, *addr),
+        };
+    }
+}
+
+fn restore_removed_allow_entries<M4, M6>(
+    v4_map: &mut M4,
+    v6_map: &mut M6,
+    removed_v4: &[XdpAllowV4Removed],
+    removed_v6: &[XdpAllowV6Removed],
+) where
+    M4: XdpAllowMap<[u8; 4]>,
+    M6: XdpAllowMap<[u8; 16]>,
+{
+    for ((addr, pref), old_val) in removed_v4 {
+        let _ = v4_map.allow_insert(*pref, *addr, *old_val);
+    }
+    for ((addr, pref), old_val) in removed_v6 {
+        let _ = v6_map.allow_insert(*pref, *addr, *old_val);
+    }
 }
 
 impl XdpAllowState {
@@ -552,21 +643,54 @@ impl XdpAllowState {
         &mut self,
         v4_map: &mut LpmTrie<MapData, [u8; 4], u32>,
         v6_map: &mut LpmTrie<MapData, [u8; 16], u32>,
-        desired_v4: &HashSet<([u8; 4], u32)>,
-        desired_v6: &HashSet<([u8; 16], u32)>,
+        desired_v4: &XdpAllowV4Set,
+        desired_v6: &XdpAllowV6Set,
     ) -> Result<()> {
-        self.base_v4 = desired_v4.clone();
-        self.base_v6 = desired_v6.clone();
-        self.sync_union(v4_map, v6_map)
+        self.sync_maps(v4_map, v6_map, desired_v4, desired_v6)
+    }
+
+    fn sync_maps<M4, M6>(
+        &mut self,
+        v4_map: &mut M4,
+        v6_map: &mut M6,
+        desired_v4: &XdpAllowV4Set,
+        desired_v6: &XdpAllowV6Set,
+    ) -> Result<()>
+    where
+        M4: XdpAllowMap<[u8; 4]>,
+        M6: XdpAllowMap<[u8; 16]>,
+    {
+        let prev_base_v4 = std::mem::replace(&mut self.base_v4, desired_v4.clone());
+        let prev_base_v6 = std::mem::replace(&mut self.base_v6, desired_v6.clone());
+        if let Err(e) = self.sync_union(v4_map, v6_map) {
+            self.base_v4 = prev_base_v4;
+            self.base_v6 = prev_base_v6;
+            return Err(e);
+        }
+        Ok(())
     }
 
     pub fn set_containment_allow(
         &mut self,
         v4_map: &mut LpmTrie<MapData, [u8; 4], u32>,
         v6_map: &mut LpmTrie<MapData, [u8; 16], u32>,
-        extra_v4: HashSet<([u8; 4], u32)>,
-        extra_v6: HashSet<([u8; 16], u32)>,
+        extra_v4: XdpAllowV4Set,
+        extra_v6: XdpAllowV6Set,
     ) -> Result<()> {
+        self.set_containment_allow_maps(v4_map, v6_map, extra_v4, extra_v6)
+    }
+
+    fn set_containment_allow_maps<M4, M6>(
+        &mut self,
+        v4_map: &mut M4,
+        v6_map: &mut M6,
+        extra_v4: XdpAllowV4Set,
+        extra_v6: XdpAllowV6Set,
+    ) -> Result<()>
+    where
+        M4: XdpAllowMap<[u8; 4]>,
+        M6: XdpAllowMap<[u8; 16]>,
+    {
         let prev_v4 = std::mem::replace(&mut self.extra_v4, extra_v4);
         let prev_v6 = std::mem::replace(&mut self.extra_v6, extra_v6);
         if let Err(e) = self.sync_union(v4_map, v6_map) {
@@ -582,79 +706,145 @@ impl XdpAllowState {
         v4_map: &mut LpmTrie<MapData, [u8; 4], u32>,
         v6_map: &mut LpmTrie<MapData, [u8; 16], u32>,
     ) -> Result<()> {
+        self.clear_containment_allow_maps(v4_map, v6_map)
+    }
+
+    fn clear_containment_allow_maps<M4, M6>(
+        &mut self,
+        v4_map: &mut M4,
+        v6_map: &mut M6,
+    ) -> Result<()>
+    where
+        M4: XdpAllowMap<[u8; 4]>,
+        M6: XdpAllowMap<[u8; 16]>,
+    {
         if self.extra_v4.is_empty() && self.extra_v6.is_empty() {
             return Ok(());
         }
-        self.extra_v4.clear();
-        self.extra_v6.clear();
-        self.sync_union(v4_map, v6_map)
+        let prev_v4 = std::mem::take(&mut self.extra_v4);
+        let prev_v6 = std::mem::take(&mut self.extra_v6);
+        if let Err(e) = self.sync_union(v4_map, v6_map) {
+            self.extra_v4 = prev_v4;
+            self.extra_v6 = prev_v6;
+            return Err(e);
+        }
+        Ok(())
     }
 
-    fn sync_union(
-        &mut self,
-        v4_map: &mut LpmTrie<MapData, [u8; 4], u32>,
-        v6_map: &mut LpmTrie<MapData, [u8; 16], u32>,
-    ) -> Result<()> {
-        let mut desired_v4: HashSet<([u8; 4], u32)> =
-            self.base_v4.union(&self.extra_v4).copied().collect();
-        let mut desired_v6: HashSet<([u8; 16], u32)> =
-            self.base_v6.union(&self.extra_v6).copied().collect();
+    /// W8-HI-05: Compute desired role bitmasks (`NORMAL = 1`, `CONTAINMENT_LIFELINE = 2`)
+    /// so `warden_xdp_shield` drops baseline `allow_cidrs`/`infra_ips` during `ContainHost`.
+    pub fn compute_desired_roles(
+        base_v4: &XdpAllowV4Set,
+        extra_v4: &XdpAllowV4Set,
+        base_v6: &XdpAllowV6Set,
+        extra_v6: &XdpAllowV6Set,
+    ) -> (XdpAllowV4Map, XdpAllowV6Map) {
+        let mut desired_v4: XdpAllowV4Map = HashMap::new();
+        let mut desired_v6: XdpAllowV6Map = HashMap::new();
+        for k in base_v4 {
+            *desired_v4.entry(*k).or_insert(0) |= WARDEN_XDP_ALLOW_NORMAL;
+        }
+        for k in extra_v4 {
+            *desired_v4.entry(*k).or_insert(0) |= WARDEN_XDP_ALLOW_CONTAINMENT_LIFELINE;
+        }
+        for k in base_v6 {
+            *desired_v6.entry(*k).or_insert(0) |= WARDEN_XDP_ALLOW_NORMAL;
+        }
+        for k in extra_v6 {
+            *desired_v6.entry(*k).or_insert(0) |= WARDEN_XDP_ALLOW_CONTAINMENT_LIFELINE;
+        }
         for net in mandatory_anti_lockout_cidrs() {
             match net {
                 CidrNet::V4(a, p) => {
-                    desired_v4.insert((a, p));
+                    *desired_v4.entry((a, p)).or_insert(0) |=
+                        WARDEN_XDP_ALLOW_NORMAL | WARDEN_XDP_ALLOW_CONTAINMENT_LIFELINE;
                 }
                 CidrNet::V6(a, p) => {
-                    desired_v6.insert((a, p));
+                    *desired_v6.entry((a, p)).or_insert(0) |=
+                        WARDEN_XDP_ALLOW_NORMAL | WARDEN_XDP_ALLOW_CONTAINMENT_LIFELINE;
                 }
             }
         }
+        (desired_v4, desired_v6)
+    }
+
+    fn sync_union<M4, M6>(&mut self, v4_map: &mut M4, v6_map: &mut M6) -> Result<()>
+    where
+        M4: XdpAllowMap<[u8; 4]>,
+        M6: XdpAllowMap<[u8; 16]>,
+    {
+        let (desired_v4, desired_v6) = Self::compute_desired_roles(
+            &self.base_v4,
+            &self.extra_v4,
+            &self.base_v6,
+            &self.extra_v6,
+        );
         if desired_v4.len() > WARDEN_XDP_ALLOW_MAX || desired_v6.len() > WARDEN_XDP_ALLOW_MAX {
             bail!("XDP allowlist exceeds WARDEN_XDP_ALLOW_MAX");
         }
 
-        let to_add_v4: Vec<_> = desired_v4.difference(&self.v4).copied().collect();
-        let to_add_v6: Vec<_> = desired_v6.difference(&self.v6).copied().collect();
+        let to_upsert_v4: Vec<XdpAllowV4Upsert> = desired_v4
+            .iter()
+            .filter(|(k, v)| self.v4.get(*k) != Some(*v))
+            .map(|(k, v)| (*k, *v))
+            .collect();
+        let to_upsert_v6: Vec<XdpAllowV6Upsert> = desired_v6
+            .iter()
+            .filter(|(k, v)| self.v6.get(*k) != Some(*v))
+            .map(|(k, v)| (*k, *v))
+            .collect();
+        let to_rm_v4: Vec<XdpAllowV4Key> = self
+            .v4
+            .keys()
+            .filter(|k| !desired_v4.contains_key(*k))
+            .copied()
+            .collect();
+        let to_rm_v6: Vec<XdpAllowV6Key> = self
+            .v6
+            .keys()
+            .filter(|k| !desired_v6.contains_key(*k))
+            .copied()
+            .collect();
 
-        let mut added_v4 = Vec::with_capacity(to_add_v4.len());
-        let mut added_v6 = Vec::with_capacity(to_add_v6.len());
+        let mut applied_v4: Vec<XdpAllowV4Applied> = Vec::with_capacity(to_upsert_v4.len());
+        let mut applied_v6: Vec<XdpAllowV6Applied> = Vec::with_capacity(to_upsert_v6.len());
+        let mut removed_v4: Vec<XdpAllowV4Removed> = Vec::with_capacity(to_rm_v4.len());
+        let mut removed_v6: Vec<XdpAllowV6Removed> = Vec::with_capacity(to_rm_v6.len());
 
-        let rollback = |v4_m: &mut LpmTrie<MapData, [u8; 4], u32>,
-                        v6_m: &mut LpmTrie<MapData, [u8; 16], u32>,
-                        av4: &[([u8; 4], u32)],
-                        av6: &[([u8; 16], u32)]| {
-            for (addr, pref) in av4 {
-                let _ = v4_m.remove(&LpmKey::new(*pref, *addr));
+        for ((addr, pref), role_mask) in &to_upsert_v4 {
+            if let Err(e) = v4_map.allow_insert(*pref, *addr, *role_mask) {
+                rollback_allow_upserts(v4_map, v6_map, &applied_v4, &applied_v6);
+                return Err(e);
             }
-            for (addr, pref) in av6 {
-                let _ = v6_m.remove(&LpmKey::new(*pref, *addr));
-            }
-        };
-
-        for (addr, pref) in &to_add_v4 {
-            let key = LpmKey::new(*pref, *addr);
-            if let Err(e) = v4_map.insert(&key, 1u32, 0) {
-                rollback(v4_map, v6_map, &added_v4, &added_v6);
-                return Err(e).with_context(|| format!("inserting xdp_allow_v4/{pref}"));
-            }
-            added_v4.push((*addr, *pref));
+            applied_v4.push(((*addr, *pref), self.v4.get(&(*addr, *pref)).copied()));
         }
-        for (addr, pref) in &to_add_v6 {
-            let key = LpmKey::new(*pref, *addr);
-            if let Err(e) = v6_map.insert(&key, 1u32, 0) {
-                rollback(v4_map, v6_map, &added_v4, &added_v6);
-                return Err(e).with_context(|| format!("inserting xdp_allow_v6/{pref}"));
+        for ((addr, pref), role_mask) in &to_upsert_v6 {
+            if let Err(e) = v6_map.allow_insert(*pref, *addr, *role_mask) {
+                rollback_allow_upserts(v4_map, v6_map, &applied_v4, &applied_v6);
+                return Err(e);
             }
-            added_v6.push((*addr, *pref));
+            applied_v6.push(((*addr, *pref), self.v6.get(&(*addr, *pref)).copied()));
         }
 
-        let to_rm_v4: Vec<_> = self.v4.difference(&desired_v4).copied().collect();
-        let to_rm_v6: Vec<_> = self.v6.difference(&desired_v6).copied().collect();
-        for (addr, pref) in to_rm_v4 {
-            let _ = v4_map.remove(&LpmKey::new(pref, addr));
+        for (addr, pref) in &to_rm_v4 {
+            if let Err(e) = v4_map.allow_remove(*pref, *addr) {
+                restore_removed_allow_entries(v4_map, v6_map, &removed_v4, &removed_v6);
+                rollback_allow_upserts(v4_map, v6_map, &applied_v4, &applied_v6);
+                return Err(e);
+            }
+            if let Some(old_val) = self.v4.get(&(*addr, *pref)).copied() {
+                removed_v4.push(((*addr, *pref), old_val));
+            }
         }
-        for (addr, pref) in to_rm_v6 {
-            let _ = v6_map.remove(&LpmKey::new(pref, addr));
+        for (addr, pref) in &to_rm_v6 {
+            if let Err(e) = v6_map.allow_remove(*pref, *addr) {
+                restore_removed_allow_entries(v4_map, v6_map, &removed_v4, &removed_v6);
+                rollback_allow_upserts(v4_map, v6_map, &applied_v4, &applied_v6);
+                return Err(e);
+            }
+            if let Some(old_val) = self.v6.get(&(*addr, *pref)).copied() {
+                removed_v6.push(((*addr, *pref), old_val));
+            }
         }
 
         self.v4 = desired_v4;
@@ -672,8 +862,8 @@ impl XdpAllowState {
 /// static configured CIDRs and dynamic quarantine/auto shuns separated by `reason`.
 #[derive(Debug, Default)]
 pub struct XdpShunState {
-    v4: HashMap<([u8; 4], u32), XdpShunVal>,
-    v6: HashMap<([u8; 16], u32), XdpShunVal>,
+    v4: XdpShunV4Map,
+    v6: XdpShunV6Map,
 }
 
 fn ipv4_prefix_covers(net: [u8; 4], net_pfx: u32, target: [u8; 4], target_pfx: u32) -> bool {
@@ -776,10 +966,10 @@ impl XdpShunState {
 
         // W8-L05: Snapshot overwritten pre-existing entries (e.g. dynamic shuns)
         // so partial-failure rollback restores them cleanly.
-        let mut added_v4: Vec<([u8; 4], u32)> = Vec::new();
-        let mut added_v6: Vec<([u8; 16], u32)> = Vec::new();
-        let mut overwritten_v4: Vec<(([u8; 4], u32), XdpShunVal)> = Vec::new();
-        let mut overwritten_v6: Vec<(([u8; 16], u32), XdpShunVal)> = Vec::new();
+        let mut added_v4: Vec<XdpAllowV4Key> = Vec::new();
+        let mut added_v6: Vec<XdpAllowV6Key> = Vec::new();
+        let mut overwritten_v4: Vec<(XdpAllowV4Key, XdpShunVal)> = Vec::new();
+        let mut overwritten_v6: Vec<(XdpAllowV6Key, XdpShunVal)> = Vec::new();
         for k in &desired_v4 {
             if self.v4.get(k).is_some_and(|v| *v == static_val) {
                 continue;
@@ -1055,7 +1245,7 @@ impl XdpShunState {
                 // WARDEN-V6-08: Evict narrower covered timed entries whose expiry is
                 // <= the newly inserted broader CIDR so their earlier expiry cannot
                 // shadow the active broader shun until the next 10s purge tick.
-                let subsumed_v4: Vec<([u8; 4], u32)> = self
+                let subsumed_v4: Vec<XdpAllowV4Key> = self
                     .v4
                     .iter()
                     .filter(|(&(cnet, cpref), cval)| {
@@ -1112,7 +1302,7 @@ impl XdpShunState {
                 self.v6.insert(k, merged);
                 // WARDEN-V6-08: Evict narrower covered IPv6 timed entries subsumed by
                 // this broader CIDR so they cannot create a TTL-shadowing bypass window.
-                let subsumed_v6: Vec<([u8; 16], u32)> = self
+                let subsumed_v6: Vec<XdpAllowV6Key> = self
                     .v6
                     .iter()
                     .filter(|(&(cnet, cpref), cval)| {
@@ -1301,9 +1491,15 @@ impl XdpShunState {
             .map(|(k, _)| *k)
             .collect();
         for k in c4 {
-            let _ = v4_map.remove(&LpmKey::new(k.1, k.0));
-            self.v4.remove(&k);
-            cleared += 1;
+            match v4_map.remove(&LpmKey::new(k.1, k.0)) {
+                Ok(()) => {
+                    self.v4.remove(&k);
+                    cleared += 1;
+                }
+                Err(e) => log::error!(
+                    "xdp: endpoint:self_degraded: removing containment xdp_shun_v4 entry ({e}); mirror retained for retry"
+                ),
+            }
         }
         let c6: Vec<_> = self
             .v6
@@ -1312,9 +1508,15 @@ impl XdpShunState {
             .map(|(k, _)| *k)
             .collect();
         for k in c6 {
-            let _ = v6_map.remove(&LpmKey::new(k.1, k.0));
-            self.v6.remove(&k);
-            cleared += 1;
+            match v6_map.remove(&LpmKey::new(k.1, k.0)) {
+                Ok(()) => {
+                    self.v6.remove(&k);
+                    cleared += 1;
+                }
+                Err(e) => log::error!(
+                    "xdp: endpoint:self_degraded: removing containment xdp_shun_v6 entry ({e}); mirror retained for retry"
+                ),
+            }
         }
         cleared
     }
@@ -1690,5 +1892,170 @@ mod tests {
             Ipv6Addr::LOCALHOST.octets(),
             128
         ));
+    }
+
+    #[derive(Default)]
+    struct FakeAllowMap<K: Eq + std::hash::Hash + Copy> {
+        entries: HashMap<(u32, K), u32>,
+        fail_insert: Option<(u32, K)>,
+        fail_remove: Option<(u32, K)>,
+    }
+
+    impl<K: Eq + std::hash::Hash + Copy> XdpAllowMap<K> for FakeAllowMap<K> {
+        fn allow_insert(&mut self, prefix: u32, addr: K, value: u32) -> Result<()> {
+            if self.fail_insert == Some((prefix, addr)) {
+                anyhow::bail!("injected allow insert failure");
+            }
+            self.entries.insert((prefix, addr), value);
+            Ok(())
+        }
+
+        fn allow_remove(&mut self, prefix: u32, addr: K) -> Result<()> {
+            if self.fail_remove == Some((prefix, addr)) {
+                anyhow::bail!("injected allow remove failure");
+            }
+            if self.entries.remove(&(prefix, addr)).is_none() {
+                anyhow::bail!("missing allow entry");
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn xdp_allow_sync_failure_rolls_back_base_and_kernel_entries() {
+        let mut state = XdpAllowState::default();
+        let mut f4: FakeAllowMap<[u8; 4]> = FakeAllowMap::default();
+        let mut f6: FakeAllowMap<[u8; 16]> = FakeAllowMap::default();
+        let k4 = ([198, 51, 100, 0], 24u32);
+        let k6 = (
+            [0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+            128u32,
+        );
+        let base_v4: HashSet<([u8; 4], u32)> = [k4].into_iter().collect();
+        let base_v6: HashSet<([u8; 16], u32)> = [k6].into_iter().collect();
+
+        f6.fail_insert = Some((k6.1, k6.0));
+        let err = state
+            .sync_maps(&mut f4, &mut f6, &base_v4, &base_v6)
+            .expect_err("injected v6 insert failure must fail sync");
+        assert!(err.to_string().contains("injected allow insert failure"));
+        assert!(state.base_v4.is_empty(), "failed sync must restore base_v4");
+        assert!(state.base_v6.is_empty(), "failed sync must restore base_v6");
+        assert_eq!(
+            state.counts(),
+            (0, 0),
+            "failed sync must not publish mirror"
+        );
+        assert!(
+            f4.entries.is_empty(),
+            "v4 upserts must be rolled back after v6 failure"
+        );
+        assert!(f6.entries.is_empty(), "v6 upserts must be rolled back");
+
+        f6.fail_insert = None;
+        state
+            .sync_maps(&mut f4, &mut f6, &base_v4, &base_v6)
+            .expect("retry after clearing fault must succeed");
+        assert_eq!(
+            f4.entries.get(&(k4.1, k4.0)),
+            Some(&WARDEN_XDP_ALLOW_NORMAL)
+        );
+        assert_eq!(
+            f6.entries.get(&(k6.1, k6.0)),
+            Some(&WARDEN_XDP_ALLOW_NORMAL)
+        );
+        assert_eq!(state.counts(), (f4.entries.len(), f6.entries.len()));
+    }
+
+    #[test]
+    fn xdp_allow_containment_set_and_clear_failures_are_transactional() {
+        let mut state = XdpAllowState::default();
+        let mut f4: FakeAllowMap<[u8; 4]> = FakeAllowMap::default();
+        let mut f6: FakeAllowMap<[u8; 16]> = FakeAllowMap::default();
+        let shared = ([192, 0, 2, 5], 32u32);
+        let extra = ([198, 51, 100, 10], 32u32);
+        let base_v4: HashSet<([u8; 4], u32)> = [shared].into_iter().collect();
+        let empty6: HashSet<([u8; 16], u32)> = HashSet::new();
+        state
+            .sync_maps(&mut f4, &mut f6, &base_v4, &empty6)
+            .expect("base sync");
+        assert_eq!(
+            f4.entries.get(&(shared.1, shared.0)),
+            Some(&WARDEN_XDP_ALLOW_NORMAL)
+        );
+        let baseline_entries = f4.entries.clone();
+
+        // A failing containment-lifeline upsert must roll back earlier role-mask
+        // changes (shared moves NORMAL -> NORMAL|LIFELINE) and keep extra empty.
+        let extras: HashSet<([u8; 4], u32)> = [shared, extra].into_iter().collect();
+        f4.fail_insert = Some((extra.1, extra.0));
+        assert!(state
+            .set_containment_allow_maps(&mut f4, &mut f6, extras.clone(), empty6.clone())
+            .is_err());
+        assert_eq!(
+            f4.entries, baseline_entries,
+            "failed set must restore kernel map"
+        );
+        assert!(
+            state.extra_v4.is_empty(),
+            "failed set must restore extra_v4 mirror"
+        );
+        assert_eq!(
+            f4.entries.get(&(shared.1, shared.0)),
+            Some(&WARDEN_XDP_ALLOW_NORMAL)
+        );
+
+        f4.fail_insert = None;
+        state
+            .set_containment_allow_maps(&mut f4, &mut f6, extras.clone(), empty6.clone())
+            .expect("set containment allow");
+        assert_eq!(
+            f4.entries.get(&(shared.1, shared.0)),
+            Some(&(WARDEN_XDP_ALLOW_NORMAL | WARDEN_XDP_ALLOW_CONTAINMENT_LIFELINE))
+        );
+        assert_eq!(
+            f4.entries.get(&(extra.1, extra.0)),
+            Some(&WARDEN_XDP_ALLOW_CONTAINMENT_LIFELINE)
+        );
+        let with_extra_entries = f4.entries.clone();
+        let with_extra_counts = state.counts();
+
+        // Clearing containment must never silently ignore a failed removal: the
+        // lift owner could otherwise keep stale lifeline allows in normal mode.
+        f4.fail_remove = Some((extra.1, extra.0));
+        assert!(state
+            .clear_containment_allow_maps(&mut f4, &mut f6)
+            .is_err());
+        assert_eq!(
+            f4.entries, with_extra_entries,
+            "failed clear must restore kernels and roll back role-mask upserts"
+        );
+        assert_eq!(
+            state.counts(),
+            with_extra_counts,
+            "failed clear must restore extra mirror"
+        );
+        assert_eq!(
+            f4.entries.get(&(shared.1, shared.0)),
+            Some(&(WARDEN_XDP_ALLOW_NORMAL | WARDEN_XDP_ALLOW_CONTAINMENT_LIFELINE))
+        );
+
+        f4.fail_remove = None;
+        state
+            .clear_containment_allow_maps(&mut f4, &mut f6)
+            .expect("retry clear containment allow");
+        assert_eq!(
+            f4.entries.get(&(shared.1, shared.0)),
+            Some(&WARDEN_XDP_ALLOW_NORMAL)
+        );
+        assert!(!f4.entries.contains_key(&(extra.1, extra.0)));
+        assert!(state.extra_v4.is_empty());
+        assert_eq!(state.counts(), (f4.entries.len(), f6.entries.len()));
+
+        // Empty-extra fast path remains a no-op even if maps would fail.
+        f4.fail_insert = Some((shared.1, shared.0));
+        state
+            .clear_containment_allow_maps(&mut f4, &mut f6)
+            .expect("empty extra clear is a no-op");
     }
 }

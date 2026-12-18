@@ -334,6 +334,26 @@ pub struct Loaded {
     authorized_exe_storage: Option<aya::maps::Map>,
     synced_guarded_storage_paths: std::collections::BTreeSet<String>,
     synced_authorized_storage_paths: std::collections::BTreeSet<String>,
+    /// W8-HI-04: last resolved identity for each configured guard/sensitive
+    /// path. A path whose identity moves to a wanted inode on a different device
+    /// is treated as an overmount: its previous key is retained as an underlying
+    /// guard and this mapping is intentionally kept pinned to that old identity.
+    guarded_path_identities: BTreeMap<String, (u64, u64)>,
+    /// Stale keys already reported as retained overmount evidence, so the tamper
+    /// log fires once per retained key rather than every refresh tick.
+    overmount_retained_keys: BTreeSet<(u64, u64)>,
+    /// W8-HI-01: kernel-confirmed values of the non-arm runtime_cfg gates, updated
+    /// only after a successful map write. The periodic tamper check compares the
+    /// live kernel slots against these applied values (never against a stdout of
+    /// config that may have been refused), so out-of-band edits are both detected
+    /// and restored to the last accepted state.
+    net_volume_emit_applied: bool,
+    cred_state_emit_applied: bool,
+    cred_attempt_emit_applied: bool,
+    wire_tap_emit_applied: bool,
+    containment_arm_applied: bool,
+    xdp_mode_applied: XdpMode,
+    xdp_synproxy_arm_applied: bool,
     /// RC7-159: Non-fatal optional hook attach warnings recorded at startup.
     pub optional_hook_warnings: Vec<String>,
     /// Whether the seven required BPF-LSM enforcing programs actually attached.
@@ -398,25 +418,25 @@ pub struct Loaded {
 /// runtime_cfg slot indices — must match `enum warden_cfg_slot` in warden.h.
 /// The kernel reads these to decide whether a sensor emits; userspace writes
 /// them here. Numbered, never reused.
-const CFG_EXEC_EMIT: u32 = 0;
-const CFG_CONNECT_EMIT: u32 = 1;
-const CFG_MODULE_EMIT: u32 = 2;
-const CFG_FILE_EMIT: u32 = 3;
-const CFG_SERVICE_EMIT: u32 = 4;
-const CFG_LISTEN_EMIT: u32 = 5;
-const CFG_BPF_EMIT: u32 = 6;
-const CFG_MOUNT_EMIT: u32 = 7;
-const CFG_ACCESS_EMIT: u32 = 8;
-const CFG_ENFORCE_ARM: u32 = 9;
-const CFG_CONNECT_RESULT_EMIT: u32 = 10;
-const CFG_FLOW_EMIT: u32 = 11;
-const CFG_NET_VOLUME_EMIT: u32 = 12;
+pub const CFG_EXEC_EMIT: u32 = 0;
+pub const CFG_CONNECT_EMIT: u32 = 1;
+pub const CFG_MODULE_EMIT: u32 = 2;
+pub const CFG_FILE_EMIT: u32 = 3;
+pub const CFG_SERVICE_EMIT: u32 = 4;
+pub const CFG_LISTEN_EMIT: u32 = 5;
+pub const CFG_BPF_EMIT: u32 = 6;
+pub const CFG_MOUNT_EMIT: u32 = 7;
+pub const CFG_ACCESS_EMIT: u32 = 8;
+pub const CFG_ENFORCE_ARM: u32 = 9;
+pub const CFG_CONNECT_RESULT_EMIT: u32 = 10;
+pub const CFG_FLOW_EMIT: u32 = 11;
+pub const CFG_NET_VOLUME_EMIT: u32 = 12;
 /// CFG slots 13 (egress arm) lives in `egress.rs`; these two are the append-only
 /// credential telemetry gates. They must match `warden.h`.
-const CFG_CRED_STATE_EMIT: u32 = 14;
-const CFG_CRED_ATTEMPT_EMIT: u32 = 15;
-const CFG_AGENT_TGID: u32 = 20;
-const CFG_CONTAINMENT_ARM: u32 = crate::egress::CFG_CONTAINMENT_ARM;
+pub const CFG_CRED_STATE_EMIT: u32 = 14;
+pub const CFG_CRED_ATTEMPT_EMIT: u32 = 15;
+pub const CFG_AGENT_TGID: u32 = 20;
+pub const CFG_CONTAINMENT_ARM: u32 = crate::egress::CFG_CONTAINMENT_ARM;
 
 /// Cgroups the kernel's volume map can track — must match `WARDEN_NET_VOLUME_MAX`
 /// in `bpf/warden.h`, and is asserted against the shipped object by
@@ -560,15 +580,29 @@ fn bpf_inode_storage_delete_fd(
     }
 }
 
-/// W8-L01 / RASA-031 / RASA-034 / RASA-052 / RC7-253: Optional additive LSM hooks
-/// attached whenever present in the BPF object.
-pub const OPTIONAL_LSM_PROGRAMS: &[(&str, &str)] = &[
+/// W8-HI-11 / W8-HI-01..09: Security-critical additive LSM hooks that enforce
+/// anti-bypass interlocks (tainting, PR_SET_MM_EXE_FILE, ptrace, BPF map protection,
+/// mount overmount blocking, AF_PACKET containment, rmdir/link). Failure to attach
+/// any of these when enforcement is armed marks enforcement DEGRADED rather than
+/// silently reporting full readiness.
+pub const CRITICAL_ADDITIVE_LSM_PROGRAMS: &[(&str, &str)] = &[
     ("warden_guard_inode_rmdir", "inode_rmdir"),
     ("warden_guard_inode_link", "inode_link"),
     ("warden_guard_bprm_check", "bprm_check_security"),
+    ("warden_guard_bprm_commit", "bprm_committing_creds"),
+    ("warden_guard_task_alloc", "task_alloc"),
     ("warden_guard_task_prctl", "task_prctl"),
     ("warden_guard_ptrace_access", "ptrace_access_check"),
     ("warden_guard_ptrace_traceme", "ptrace_traceme"),
+    ("warden_guard_bpf_map", "bpf_map"),
+    ("warden_guard_sb_mount", "sb_mount"),
+    ("warden_guard_move_mount", "move_mount"),
+    ("warden_guard_sb_umount", "sb_umount"),
+    ("warden_guard_socket_create", "socket_create"),
+];
+
+/// Truly optional observe-only additive LSM hooks.
+pub const OPTIONAL_LSM_PROGRAMS: &[(&str, &str)] = &[
     ("warden_on_file_receive", "file_receive"),
     ("warden_guard_inode_getattr", "inode_getattr"),
 ];
@@ -1887,6 +1921,31 @@ pub fn reconcile_bpf(expected: &BpfSnapshot, raw_observed: &BpfSnapshot) -> Reco
     }
 }
 
+/// W8-HI-04: Compute which stale guarded keys are genuine overmount evidence.
+///
+/// A stale key is retained only when some tracked path previously resolved to it
+/// and that same path now resolves to a currently wanted key on a different
+/// device. Everything else (a removed rule, a missing path, or a same-device
+/// inode replacement) is safe to reap.
+fn stale_guard_keys_to_retain(
+    have: &BTreeSet<(u64, u64)>,
+    want_keys: &BTreeSet<(u64, u64)>,
+    previous_paths: &BTreeMap<String, (u64, u64)>,
+    current_paths: &BTreeMap<String, Option<(u64, u64)>>,
+) -> BTreeSet<(u64, u64)> {
+    let mut retained = BTreeSet::new();
+    for (path, previous) in previous_paths {
+        if have.contains(previous) && !want_keys.contains(previous) {
+            if let Some(Some(current)) = current_paths.get(path) {
+                if want_keys.contains(current) && current.0 != previous.0 {
+                    retained.insert(*previous);
+                }
+            }
+        }
+    }
+    retained
+}
+
 impl Loaded {
     /// Load the object, load+attach the sensor programs, and take ownership of
     /// the maps. Requires CAP_BPF+CAP_PERFMON for the BPF side, and — because
@@ -2455,10 +2514,17 @@ impl Loaded {
         // unavailable on this host", log it loudly ONCE, and continue detection-only.
         // `lsm_attached` records which world we're in; main.rs surfaces it and
         // `sync_guarded_inodes` refuses to pretend it's guarding when it isn't.
+        // W8-HI-01: Populate `warden_owned_maps` with every map ID owned by this
+        // Warden instance BEFORE attaching `warden_guard_bpf_map` so any foreign
+        // process attempting `BPF_MAP_GET_FD_BY_ID` / `BPF_OBJ_GET` against our
+        // maps is immediately blocked by the kernel LSM hook.
+        Self::populate_owned_map_ids(&mut ebpf);
+
         let mut lsm_hooks = LsmCoverage::new();
         let lsm_attached = match &cached_sys_btf {
             Ok(btf) => {
                 let mut attached_links: Vec<(&'static str, &'static str, LsmLinkId)> = Vec::new();
+                let mut critical_links: Vec<(&'static str, LsmLinkId)> = Vec::new();
                 let mut failure: Option<String> = None;
                 for (prog_name, hook) in LSM_PROGRAMS {
                     lsm_hooks.set(prog_name, LsmHookState::Attaching);
@@ -2498,8 +2564,39 @@ impl Loaded {
                     }
                 }
                 if failure.is_none() {
-                    // W8-L01: Attach additive LSM hooks (e.g., lsm/inode_rmdir) whenever
-                    // compiled into the embedded BPF object.
+                    // W8-HI-11: Attach security-critical additive LSM interlocks; any failure
+                    // (including a missing program in the shipped object) is logged as
+                    // endpoint:self_degraded and recorded as a critical warning.
+                    for (prog_name, hook) in CRITICAL_ADDITIVE_LSM_PROGRAMS {
+                        if ebpf.program(prog_name).is_none() {
+                            let msg = format!(
+                                "endpoint:self_degraded: critical LSM hook {prog_name} on lsm/{hook} is MISSING from the object"
+                            );
+                            log::error!("{msg}");
+                            optional_hook_warnings.push(msg.clone());
+                            failure = Some(msg);
+                            break;
+                        }
+                        match Self::attach_one_lsm(&mut ebpf, prog_name, hook, btf) {
+                            Ok(link) => {
+                                log::info!(
+                                    "enforce: attached critical additive {prog_name} on lsm/{hook}"
+                                );
+                                critical_links.push((prog_name, link));
+                            }
+                            Err(e) => {
+                                let msg = format!(
+                                    "endpoint:self_degraded: critical LSM hook {prog_name} on lsm/{hook} FAILED to attach ({e})"
+                                );
+                                log::error!("{msg}");
+                                optional_hook_warnings.push(msg.clone());
+                                failure = Some(msg);
+                                break;
+                            }
+                        }
+                    }
+                }
+                if failure.is_none() {
                     for (prog_name, hook) in OPTIONAL_LSM_PROGRAMS {
                         if ebpf.program(prog_name).is_some() {
                             match Self::attach_one_lsm(&mut ebpf, prog_name, hook, btf) {
@@ -2520,9 +2617,21 @@ impl Loaded {
                     }
                 }
                 if let Some(reason) = failure {
-                    // All seven hooks are mandatory for enforcement. Roll back
-                    // every link that did attach: leaving them live while
-                    // reporting "unavailable" was the original false claim.
+                    // All mandatory hooks are required for enforcement. Roll back
+                    // every link that did attach — including critical additive
+                    // hooks — so no orphan enforcement link stays live while the
+                    // endpoint is reported unusable.
+                    for (prog_name, link) in critical_links {
+                        match Self::detach_one_lsm(&mut ebpf, prog_name, link) {
+                            Ok(()) => {}
+                            Err(e) => {
+                                log::error!(
+                                    "endpoint:self_degraded: rollback of critical LSM hook \
+                                     {prog_name} failed ({e}); its attachment state is UNKNOWN"
+                                );
+                            }
+                        }
+                    }
                     for (logical_name, actual_prog, link) in attached_links {
                         match Self::detach_one_lsm(&mut ebpf, actual_prog, link) {
                             Ok(()) => lsm_hooks.set(logical_name, LsmHookState::Detached),
@@ -2709,7 +2818,40 @@ impl Loaded {
                     !refs.is_empty() && (out_ok || in_ok),
                 )
             }
-            (None, None) => (EgressHooks::default(), false, 0, false, false, false, false),
+            (None, None) => {
+                // W8-HI-15: Even when neither [egress] nor [wire_tap] is configured,
+                // best-effort attach cgroup/sendmsg4+6 on the default cgroup v2 root
+                // so unconnected UDP sendto()/sendmsg() traffic is still observed.
+                let mut hooks = EgressHooks::default();
+                match open_validated_cgroup(Path::new("/sys/fs/cgroup")) {
+                    Ok(cg) => {
+                        let refs = [&cg];
+                        for hook in [EgressHook::Sendmsg4, EgressHook::Sendmsg6] {
+                            match Self::attach_one_cgroup_refs(&mut ebpf, hook, &refs) {
+                                Ok(()) => hooks.mark(hook),
+                                Err(e) => {
+                                    let msg = format!(
+                                        "default egress telemetry: {} ({}) attach failed ({e})",
+                                        hook.program_name(),
+                                        hook.section()
+                                    );
+                                    log::warn!("{msg}");
+                                    optional_hook_warnings.push(msg);
+                                }
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        let msg = format!(
+                            "default egress telemetry: /sys/fs/cgroup unavailable ({e}); \
+                             unconnected UDP sendmsg()/sendto() telemetry unmonitored"
+                        );
+                        log::warn!("{msg}");
+                        optional_hook_warnings.push(msg);
+                    }
+                }
+                (hooks, false, 0, false, false, false, false)
+            }
         };
 
         // 14. Phase 3 (V3) XDP wire shield (OPTIONAL, OFF BY DEFAULT).
@@ -2898,6 +3040,15 @@ impl Loaded {
             authorized_exe_storage,
             synced_guarded_storage_paths: std::collections::BTreeSet::new(),
             synced_authorized_storage_paths: std::collections::BTreeSet::new(),
+            guarded_path_identities: BTreeMap::new(),
+            overmount_retained_keys: BTreeSet::new(),
+            net_volume_emit_applied: false,
+            cred_state_emit_applied: false,
+            cred_attempt_emit_applied: false,
+            wire_tap_emit_applied: false,
+            containment_arm_applied: false,
+            xdp_mode_applied: XdpMode::Disabled,
+            xdp_synproxy_arm_applied: false,
             optional_hook_warnings,
             lsm_attached,
             lsm_hooks,
@@ -3201,7 +3352,13 @@ impl Loaded {
     pub fn set_net_volume_emit(&mut self, on: bool) -> anyhow::Result<()> {
         self.runtime_cfg
             .set(CFG_NET_VOLUME_EMIT, if on { 1u32 } else { 0u32 }, 0)?;
+        self.net_volume_emit_applied = on;
         Ok(())
+    }
+
+    /// Last successfully applied `CFG_NET_VOLUME_EMIT` value.
+    pub fn net_volume_emit_applied(&self) -> bool {
+        self.net_volume_emit_applied
     }
 
     /// Flip the Phase 7 egress arm gate. `true` lets a matched DENY rule return
@@ -3261,14 +3418,26 @@ impl Loaded {
     /// Enable or mute `CFG_WIRE_TAP_EMIT` (Phase 2 native DNS/TLS/QUIC kernel metadata tap).
     pub fn set_wire_tap_emit(&mut self, on: bool) -> anyhow::Result<()> {
         self.runtime_cfg.set(CFG_WIRE_TAP_EMIT, u32::from(on), 0)?;
+        self.wire_tap_emit_applied = on;
         Ok(())
+    }
+
+    /// Last successfully applied `CFG_WIRE_TAP_EMIT` value.
+    pub fn wire_tap_emit_applied(&self) -> bool {
+        self.wire_tap_emit_applied
     }
 
     /// Flip `CFG_CONTAINMENT_ARM` (nuclear drop/allow bypass gate for host containment).
     pub fn set_containment_arm(&mut self, on: bool) -> anyhow::Result<()> {
         self.runtime_cfg
             .set(CFG_CONTAINMENT_ARM, u32::from(on), 0)?;
+        self.containment_arm_applied = on;
         Ok(())
+    }
+
+    /// Last successfully applied `CFG_CONTAINMENT_ARM` value.
+    pub fn containment_arm_applied(&self) -> bool {
+        self.containment_arm_applied
     }
 
     /// Read back `CFG_CONTAINMENT_ARM` from kernel `runtime_cfg`.
@@ -3296,7 +3465,13 @@ impl Loaded {
     /// Set `CFG_XDP_MODE` (`Disabled = 0`, `Shadow = 1`, `Armed = 2`).
     pub fn set_xdp_mode(&mut self, mode: XdpMode) -> anyhow::Result<()> {
         self.runtime_cfg.set(CFG_XDP_MODE, mode.as_u32(), 0)?;
+        self.xdp_mode_applied = mode;
         Ok(())
+    }
+
+    /// Last successfully applied `CFG_XDP_MODE` value.
+    pub fn xdp_mode_applied(&self) -> XdpMode {
+        self.xdp_mode_applied
     }
 
     /// Read back `CFG_XDP_MODE` directly from kernel `runtime_cfg`.
@@ -3309,7 +3484,13 @@ impl Loaded {
     pub fn set_xdp_synproxy_arm(&mut self, on: bool) -> anyhow::Result<()> {
         self.runtime_cfg
             .set(CFG_XDP_SYNPROXY_ARM, u32::from(on), 0)?;
+        self.xdp_synproxy_arm_applied = on;
         Ok(())
+    }
+
+    /// Last successfully applied `CFG_XDP_SYNPROXY_ARM` value.
+    pub fn xdp_synproxy_arm_applied(&self) -> bool {
+        self.xdp_synproxy_arm_applied
     }
 
     /// Read back `CFG_XDP_SYNPROXY_ARM` directly from kernel `runtime_cfg`.
@@ -3954,7 +4135,13 @@ impl Loaded {
     pub fn set_cred_state_emit(&mut self, on: bool) -> anyhow::Result<()> {
         self.runtime_cfg
             .set(CFG_CRED_STATE_EMIT, if on { 1u32 } else { 0u32 }, 0)?;
+        self.cred_state_emit_applied = on;
         Ok(())
+    }
+
+    /// Last successfully applied `CFG_CRED_STATE_EMIT` value.
+    pub fn cred_state_emit_applied(&self) -> bool {
+        self.cred_state_emit_applied
     }
 
     /// Gate the optional set*id LSM attempt/result kind (16). This never
@@ -3963,7 +4150,13 @@ impl Loaded {
     pub fn set_cred_attempt_emit(&mut self, on: bool) -> anyhow::Result<()> {
         self.runtime_cfg
             .set(CFG_CRED_ATTEMPT_EMIT, if on { 1u32 } else { 0u32 }, 0)?;
+        self.cred_attempt_emit_applied = on;
         Ok(())
+    }
+
+    /// Last successfully applied `CFG_CRED_ATTEMPT_EMIT` value.
+    pub fn cred_attempt_emit_applied(&self) -> bool {
+        self.cred_attempt_emit_applied
     }
 
     /// Flip the ENFORCE arm gate — the one switch that turns a would-deny into an
@@ -4011,6 +4204,7 @@ impl Loaded {
     pub fn sync_guarded_inodes(
         &mut self,
         want: &BTreeMap<(u64, u64), GuardPolicy>,
+        tracked_paths: &[String],
     ) -> anyhow::Result<usize> {
         let map = match self.guarded_inodes.as_mut() {
             Some(m) => m,
@@ -4032,8 +4226,32 @@ impl Loaded {
         // installing active wanted inodes, so a single ENOENT/EPERM removal cannot
         // leave all replacement/new guarded files unprotected after SIGHUP.
         let want_keys: BTreeSet<(u64, u64)> = want.keys().copied().collect();
+        let stale_keys: BTreeSet<(u64, u64)> = have.difference(&want_keys).copied().collect();
+        let current_paths: BTreeMap<String, Option<(u64, u64)>> = tracked_paths
+            .iter()
+            .map(|path| (path.clone(), crate::guard::path_identity(path)))
+            .collect();
+        // W8-HI-04: Retain a stale key only when a tracked path that previously
+        // resolved to it NOW resolves to a wanted key on a different device —
+        // concrete overmount evidence. A policy removal, or an in-place rewrite
+        // on the same device, must reap the old key cleanly without a tamper log.
+        let retained = stale_guard_keys_to_retain(
+            &have,
+            &want_keys,
+            &self.guarded_path_identities,
+            &current_paths,
+        );
         let mut removal_errors = Vec::new();
-        for (dev, ino) in have.difference(&want_keys) {
+        for (dev, ino) in &stale_keys {
+            let key = (*dev, *ino);
+            if retained.contains(&key) {
+                if self.overmount_retained_keys.insert(key) {
+                    log::error!(
+                        "endpoint:self_tamper: guarded inode ({dev}, {ino}) disappeared across device change (possible overmount); retaining underlying inode guard"
+                    );
+                }
+                continue;
+            }
             if let Err(e) = map.remove(&InodeKey {
                 dev: *dev,
                 ino: *ino,
@@ -4041,6 +4259,39 @@ impl Loaded {
                 removal_errors.push(format!("({dev}, {ino}): {e}"));
             }
         }
+        self.overmount_retained_keys
+            .retain(|key| retained.contains(key));
+        // Update per-path identities. For an overmount path we keep the prior
+        // identity pinned so retention stays sticky on later ticks and logs once;
+        // ordinary inode changes advance to the new identity; removed paths drop.
+        let mut next_identities = self.guarded_path_identities.clone();
+        for (path, current) in &current_paths {
+            let previous = self.guarded_path_identities.get(path).copied();
+            let keep_overmount = matches!(
+                (previous, current),
+                (Some(prev), Some(cur))
+                    if prev != *cur
+                        && prev.0 != cur.0
+                        && want_keys.contains(cur)
+                        && retained.contains(&prev)
+            );
+            match (keep_overmount, current) {
+                (true, _) => {
+                    // Keep the original (underlying) mapping pinned.
+                    if let Some(prev) = previous {
+                        next_identities.insert(path.clone(), prev);
+                    }
+                }
+                (false, Some(cur)) => {
+                    next_identities.insert(path.clone(), *cur);
+                }
+                (false, None) => {
+                    next_identities.remove(path);
+                }
+            }
+        }
+        next_identities.retain(|path, _| current_paths.contains_key(path));
+        self.guarded_path_identities = next_identities;
 
         // W8-L04: Insert enforcing guarded_files (`deny_intents != 0`) BEFORE
         // observe-only sensitive_files (`deny_intents == 0`) so observe-only
@@ -4260,6 +4511,48 @@ impl Loaded {
     /// newly protected, drop pids that no longer are. Returns how many were
     /// newly inserted this call. The kernel map is the live source of truth the
     /// signal/ptrace probes consult, so this is what actually arms protection.
+    /// W8-HI-01: Populate `warden_owned_maps` with every loaded Warden BPF map ID
+    /// so `lsm/bpf_map` denies unauthorized write access from non-agent processes.
+    pub fn populate_owned_map_ids(ebpf: &mut aya::Ebpf) -> usize {
+        let mut ids: Vec<u32> = Vec::new();
+        for (_, map) in ebpf.maps() {
+            if let Ok(info) = map_data(map).info() {
+                ids.push(info.id());
+            }
+        }
+        let mut inserted = 0usize;
+        if let Some(m) = ebpf.map_mut("warden_owned_maps") {
+            if let Ok(mut hm) = aya::maps::HashMap::<_, u32, u32>::try_from(m) {
+                for id in ids {
+                    if hm.insert(id, 1u32, 0).is_ok() {
+                        inserted += 1;
+                    }
+                }
+            }
+        }
+        inserted
+    }
+
+    /// W8-HI-01: Verify live `runtime_cfg` kernel slots against expected desired
+    /// values, automatically restoring any tampered/drifted slot and returning
+    /// `(slot, expected, observed)` mismatches so callers emit `endpoint:self_tamper`.
+    pub fn verify_and_restore_runtime_cfg(
+        &mut self,
+        expected_slots: &[(u32, u32)],
+    ) -> Vec<(u32, u32, u32)> {
+        let mut drifts = Vec::new();
+        for &(slot, expected) in expected_slots {
+            match self.runtime_cfg.get(&slot, 0) {
+                Ok(actual) if actual != expected => {
+                    drifts.push((slot, expected, actual));
+                    let _ = self.runtime_cfg.set(slot, expected, 0);
+                }
+                _ => {}
+            }
+        }
+        drifts
+    }
+
     #[allow(dead_code)]
     pub fn sync_protected(&mut self, want: &BTreeSet<u32>) -> anyhow::Result<usize> {
         // Current keys in the kernel map.
@@ -4347,6 +4640,72 @@ impl Loaded {
 mod tests {
     use super::*;
     use crate::events::Kind;
+
+    #[test]
+    fn w8_hi_04_stale_guard_keys_retain_only_cross_device_overmount_evidence() {
+        let previous = (10u64, 100u64);
+        let current = (11u64, 200u64);
+        let path = "/etc/warden-protected.conf".to_string();
+        let have: BTreeSet<(u64, u64)> = [previous].into_iter().collect();
+        let want_keys: BTreeSet<(u64, u64)> = [current].into_iter().collect();
+        let mut previous_paths = BTreeMap::new();
+        previous_paths.insert(path.clone(), previous);
+        let mut current_paths = BTreeMap::new();
+        current_paths.insert(path.clone(), Some(current));
+
+        assert_eq!(
+            stale_guard_keys_to_retain(&have, &want_keys, &previous_paths, &current_paths),
+            [previous].into_iter().collect(),
+            "a tracked path now resolving to a wanted key on another device is overmount evidence"
+        );
+
+        // Same-device inode replacement is a normal rewrite, not an overmount:
+        // the old key must be reaped so a stale policy cannot linger.
+        current_paths.insert(path.clone(), Some((previous.0, 999)));
+        assert!(
+            stale_guard_keys_to_retain(&have, &want_keys, &previous_paths, &current_paths)
+                .is_empty()
+        );
+
+        // Missing path, a path no longer tracked, and a current key that is not
+        // wanted are all safe to reap.
+        current_paths.insert(path.clone(), None);
+        assert!(
+            stale_guard_keys_to_retain(&have, &want_keys, &previous_paths, &current_paths)
+                .is_empty()
+        );
+        assert!(
+            stale_guard_keys_to_retain(&have, &want_keys, &BTreeMap::new(), &current_paths)
+                .is_empty()
+        );
+        current_paths.insert(path, Some((11u64, 999)));
+        assert!(
+            stale_guard_keys_to_retain(&have, &want_keys, &previous_paths, &current_paths)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn w8_hi_04_previous_mapping_is_pinned_for_sticky_overmount_detection() {
+        let key = (10u64, 100u64);
+        let path = "/etc/shadow".to_string();
+        let mut previous_paths = BTreeMap::new();
+        previous_paths.insert(path.clone(), key);
+        let have: BTreeSet<(u64, u64)> = [key].into_iter().collect();
+        let want_keys: BTreeSet<(u64, u64)> = [(11u64, 200u64)].into_iter().collect();
+        let mut current_paths = BTreeMap::new();
+        current_paths.insert(path, Some((11u64, 200u64)));
+        assert_eq!(
+            stale_guard_keys_to_retain(&have, &want_keys, &previous_paths, &current_paths),
+            [key].into_iter().collect()
+        );
+        // Once the path mapping is retained, a second tick with the same evidence
+        // must keep reporting the same stale key (not forget it after one pass).
+        assert_eq!(
+            stale_guard_keys_to_retain(&have, &want_keys, &previous_paths, &current_paths),
+            [key].into_iter().collect()
+        );
+    }
 
     #[test]
     fn the_perf_gate_refuses_only_when_both_facts_agree() {

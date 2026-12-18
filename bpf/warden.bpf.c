@@ -304,24 +304,104 @@ struct {
 	__uint(map_flags, BPF_F_NO_PREALLOC);
 } authorized_exe_storage SEC(".maps");
 
-/* RASA-031: Per-TGID dynamic-linker / PR_SET_MM_EXE_FILE / volatile-mmap taint. */
+/* W8-HI-01: Map IDs owned by Warden, populated by loader.rs at startup so
+ * lsm/bpf_map denies unauthorized write-capable access to Warden's BPF maps. */
 struct {
-	__uint(type, BPF_MAP_TYPE_LRU_HASH);
-	__uint(max_entries, 32768);
+	__uint(type, BPF_MAP_TYPE_HASH);
+	__uint(max_entries, 128);
+	__type(key, __u32);
+	__type(value, __u32);
+} warden_owned_maps SEC(".maps");
+
+/* W8-HI-02: Non-evictable kernel-managed per-task taint storage (primary). */
+struct {
+	__uint(type, BPF_MAP_TYPE_TASK_STORAGE);
+	__uint(max_entries, 0);
+	__type(key, int);
+	__type(value, __u32);
+	__uint(map_flags, BPF_F_NO_PREALLOC);
+} guard_task_taint_storage SEC(".maps");
+
+/* RASA-031: Per-TGID mirror map retained for userspace visibility / compatibility. */
+/* W8-HI-02: Non-evictable HASH map (cleaned on thread-group exit) so sibling
+ * threads always share TGID taint without LRU eviction. */
+struct {
+	__uint(type, BPF_MAP_TYPE_HASH);
+	__uint(max_entries, 65536);
 	__type(key, __u32);
 	__type(value, __u32);
 } guard_task_taint SEC(".maps");
 
+/* W8-HI-14: Per-(socket_cookie, dcid_hash) QUIC dedup so multiplexed UDP sockets
+ * are never permanently blinded after a single Initial packet. */
+struct warden_quic_dedup_key {
+	__u64 cookie;
+	__u64 dcid_hash;
+};
+struct {
+	__uint(type, BPF_MAP_TYPE_LRU_HASH);
+	__uint(max_entries, 16384);
+	__type(key, struct warden_quic_dedup_key);
+	__type(value, __u8);
+} quic_dcid_dedup SEC(".maps");
+
+/* W8-HI-15: Rate-limited dedup map for unconnected UDP sendmsg4/6 telemetry. */
+struct warden_udp_send_key {
+	__u32 tgid;
+	__u16 dport;
+	__u16 family;
+	__u8  daddr[WARDEN_ADDR_LEN];
+};
+struct {
+	__uint(type, BPF_MAP_TYPE_LRU_HASH);
+	__uint(max_entries, 16384);
+	__type(key, struct warden_udp_send_key);
+	__type(value, __u64);
+} udp_send_dedup SEC(".maps");
+
+static __always_inline void set_task_taint_for(struct task_struct *task, __u32 tgid, __u32 bit)
+{
+	if (task) {
+		__u32 *st = bpf_task_storage_get(&guard_task_taint_storage, task, 0,
+						 BPF_LOCAL_STORAGE_GET_F_CREATE);
+		if (st)
+			__sync_fetch_and_or(st, bit);
+	}
+	if (tgid != 0) {
+		__u32 *cur = bpf_map_lookup_elem(&guard_task_taint, &tgid);
+		if (cur) {
+			__sync_fetch_and_or(cur, bit);
+		} else {
+			bpf_map_update_elem(&guard_task_taint, &tgid, &bit, BPF_NOEXIST);
+		}
+	}
+}
+
 static __always_inline void set_task_taint(__u32 tgid, __u32 bit)
 {
-	if (tgid == 0)
-		return;
-	__u32 *cur = bpf_map_lookup_elem(&guard_task_taint, &tgid);
-	if (cur) {
-		__sync_fetch_and_or(cur, bit);
-	} else {
-		bpf_map_update_elem(&guard_task_taint, &tgid, &bit, BPF_NOEXIST);
+	struct task_struct *task = bpf_get_current_task_btf();
+	set_task_taint_for(task, tgid, bit);
+}
+
+static __always_inline __u32 get_current_task_taint(__u32 tgid)
+{
+	struct task_struct *task = bpf_get_current_task_btf();
+	__u32 *st = task ? bpf_task_storage_get(&guard_task_taint_storage, task, 0, 0) : NULL;
+	if (st && *st != 0)
+		return *st;
+	__u32 *cur = tgid ? bpf_map_lookup_elem(&guard_task_taint, &tgid) : NULL;
+	return cur ? *cur : 0u;
+}
+
+static __always_inline unsigned long expand_read_implies_exec(unsigned long prot)
+{
+	if ((prot & PROT_READ) && !(prot & PROT_EXEC)) {
+		struct task_struct *cur = (struct task_struct *)bpf_get_current_task();
+		unsigned int pers = BPF_CORE_READ(cur, personality);
+		if (pers & WARDEN_READ_IMPLIES_EXEC)
+			return prot | PROT_EXEC;
 	}
+	return prot;
 }
 
 /* What the entry half of the connect-outcome pair keeps while the dial runs.
@@ -495,6 +575,32 @@ static __always_inline __u32 classify_file_backing(struct file *f)
 	return flags;
 }
 
+/* W8-HI-08 + C16B-01: Taint untrusted PROT_EXEC mappings for the REQUIRE_EXE
+ * guard. Anonymous mappings are handled by the security_mmap_file/mprotect
+ * kprobe paths: the LSM file pointer argument is typed trusted, so the
+ * verifier prunes a file == NULL branch there. */
+static __always_inline void taint_untrusted_file_exec_mmap(struct file *file)
+{
+	struct inode *inode = BPF_CORE_READ(file, f_inode);
+	__u32 f_uid = inode ? (__u32)BPF_CORE_READ(inode, i_uid.val) : 0u;
+	__u16 f_mode = inode ? (__u16)BPF_CORE_READ(inode, i_mode) : 0u;
+	if (classify_file_backing(file) != 0 || f_uid != 0u || (f_mode & 0022u) != 0u) {
+		__u32 tgid = (__u32)(bpf_get_current_pid_tgid() >> 32);
+		set_task_taint(tgid, WARDEN_TASK_TAINT_UNTRUSTED_EXEC_MMAP);
+	}
+}
+
+static __always_inline void taint_exec_mmap(struct file *file)
+{
+	if (!file) {
+		__u32 tgid = (__u32)(bpf_get_current_pid_tgid() >> 32);
+		set_task_taint(tgid, WARDEN_TASK_TAINT_UNTRUSTED_EXEC_MMAP);
+		return;
+	}
+	taint_untrusted_file_exec_mmap(file);
+}
+
+
 static __always_inline void fill_exe_inode(struct warden_event *e)
 {
 	struct task_struct *task = (struct task_struct *)bpf_get_current_task();
@@ -516,8 +622,15 @@ static __always_inline void fill_exe_inode(struct warden_event *e)
 	if (ino == 0)
 		return;
 
-	e->cap_old = BPF_CORE_READ(exe, f_inode, i_sb, s_dev);
-	e->cap_new = ino;
+	__u64 dev = BPF_CORE_READ(exe, f_inode, i_sb, s_dev);
+	e->exe_dev = dev;
+	e->exe_ino = ino;
+	/* Preserve legacy cap_old/cap_new encoding ONLY for event kinds that do not
+	 * reuse cap_old/cap_new for capabilities, mount targets, or inode keys. */
+	if (e->kind == WARDEN_BPFLOAD || e->kind == WARDEN_EXEC || e->kind == WARDEN_MODULE) {
+		e->cap_old = dev;
+		e->cap_new = ino;
+	}
 }
 
 /* Stamp a victim dentry's (s_dev, i_ino) into cap_old/cap_new on WARDEN_FILE
@@ -749,6 +862,7 @@ static __always_inline int do_warden_on_ptrace(struct task_struct *child, unsign
 	__builtin_memset(e, 0, sizeof(*e));
 	e->kind = WARDEN_PTRACE;
 	fill_actor(e);
+	fill_exe_inode(e);
 	e->target_pid = target;
 	e->aux = mode;
 
@@ -1602,6 +1716,7 @@ static __always_inline int do_warden_on_commit_creds(struct cred *new)
 				__builtin_memset(cs, 0, sizeof(*cs));
 				cs->kind = WARDEN_CRED_STATE;
 				fill_actor(cs);
+				fill_exe_inode(cs);
 				struct warden_cred_snapshot *snap =
 					(struct warden_cred_snapshot *)cs->filename;
 				snap->version = WARDEN_CRED_SNAPSHOT_VERSION;
@@ -1658,6 +1773,7 @@ static __always_inline int do_warden_on_commit_creds(struct cred *new)
 	__builtin_memset(e, 0, sizeof(*e));
 	e->kind = WARDEN_CREDS;
 	fill_actor(e);
+	fill_exe_inode(e);
 	e->aux     = new_euid;   /* new euid */
 	e->aux2    = old_euid;   /* old euid */
 	e->cap_old = cap_old;
@@ -1791,19 +1907,19 @@ static __always_inline int do_warden_on_inode_rename(struct inode *old_dir, stru
 	count_submit(WARDEN_FILE);
 	bpf_ringbuf_submit(e, 0);
 
-	/* RASA-036: On RENAME_EXCHANGE or atomic overwrite (both dentries carry
-	 * distinct inodes), also emit the old_dentry path so watched/persistence
-	 * targets swapped out via renameat2(RENAME_EXCHANGE) are never blinded. */
+	/* RASA-036 + C16B-02: Always emit the old_dentry path on rename (both
+	 * non-overwriting renames where new_ino == NULL and RENAME_EXCHANGE/overwrites)
+	 * so watch_names, Cloud/AI secrets, and web-tier files moved aside are never blinded. */
 	struct inode *old_ino = BPF_CORE_READ(old_dentry, d_inode);
 	struct inode *new_ino = BPF_CORE_READ(new_dentry, d_inode);
-	if (old_ino && new_ino && old_ino != new_ino) {
+	if (old_ino && old_ino != new_ino) {
 		struct warden_event *e2 = warden_reserve_event(WARDEN_FILE);
 		if (e2) {
 			__builtin_memset(e2, 0, sizeof(*e2));
 			e2->kind = WARDEN_FILE;
 			fill_actor(e2);
 			e2->aux = WARDEN_FILE_RENAME;
-			fill_dentry_inode(e2, new_dentry);
+			fill_dentry_inode(e2, new_ino ? new_dentry : old_dentry);
 			fill_dentry_ladder(e2, old_dentry);
 			count_submit(WARDEN_FILE);
 			bpf_ringbuf_submit(e2, 0);
@@ -2059,12 +2175,28 @@ int BPF_KPROBE(warden_on_bpf, int cmd, union bpf_attr *attr)
 	if (!sensor_emitting(CFG_BPF_EMIT))
 		return 0;
 
-	/* RASA-038: Monitor program loads as well as link/program attach/update/detach
-	 * commands so runtime BPF link hijacking or detachment is observed live. */
-	if (cmd != BPF_PROG_LOAD && cmd != BPF_LINK_CREATE &&
+	/* RASA-038 + W8-HI-01: Monitor program loads, link/program attach/update/detach,
+	 * AND map access/mutation commands (excluding Warden's own agent TGID for map ops). */
+	bool is_map_op = (cmd == BPF_MAP_GET_FD_BY_ID || cmd == BPF_MAP_UPDATE_ELEM ||
+			  cmd == BPF_MAP_DELETE_ELEM || cmd == BPF_MAP_UPDATE_BATCH ||
+			  cmd == BPF_MAP_DELETE_BATCH);
+	if (is_map_op) {
+		__u32 self_tgid = (__u32)(bpf_get_current_pid_tgid() >> 32);
+		__u32 agent_tgid = agent_self_tgid();
+		if (agent_tgid != 0 && self_tgid == agent_tgid)
+			return 0;
+		if (cmd == BPF_MAP_GET_FD_BY_ID) {
+			__u32 map_id = BPF_CORE_READ(attr, map_id);
+			if (!bpf_map_lookup_elem(&warden_owned_maps, &map_id))
+				return 0;
+		} else {
+			return 0;
+		}
+	} else if (cmd != BPF_PROG_LOAD && cmd != BPF_LINK_CREATE &&
 	    cmd != BPF_LINK_UPDATE && cmd != BPF_LINK_DETACH &&
-	    cmd != BPF_PROG_ATTACH && cmd != BPF_PROG_DETACH)
+	    cmd != BPF_PROG_ATTACH && cmd != BPF_PROG_DETACH) {
 		return 0;
+	}
 
 	struct warden_event *e = warden_reserve_event(WARDEN_BPFLOAD);
 	if (!e)
@@ -2344,7 +2476,7 @@ static __always_inline int guard_inode(struct inode *inode, __u32 intent, __u32 
 	 * normal directory traversal/reads. */
 	if ((pol->flags & WARDEN_GUARD_DIR_NO_RENAME) != 0 &&
 	    hook != WARDEN_ACCESS_RENAME && hook != WARDEN_ACCESS_UNLINK &&
-	    hook != WARDEN_ACCESS_SETATTR)
+	    hook != WARDEN_ACCESS_SETATTR && hook != WARDEN_ACCESS_MOUNT)
 		return 0;
 
 	/* Does this operation's intent intersect either what we deny OR what we
@@ -2373,8 +2505,8 @@ static __always_inline int guard_inode(struct inode *inode, __u32 intent, __u32 
 	 * `(s_dev, i_ino)` matching against `authorized_exe_*`. */
 	if (authorized_for_deny && (pol->flags & WARDEN_GUARD_REQUIRE_EXE)) {
 		__u32 self_tgid = (__u32)(bpf_get_current_pid_tgid() >> 32);
-		__u32 *taint = self_tgid ? bpf_map_lookup_elem(&guard_task_taint, &self_tgid) : NULL;
-		if (taint && *taint != 0) {
+		__u32 taint = get_current_task_taint(self_tgid);
+		if (taint != 0) {
 			authorized_for_deny = false;
 		} else {
 			struct file *exe = BPF_CORE_READ(task, mm, exe_file);
@@ -2422,6 +2554,7 @@ static __always_inline int guard_inode(struct inode *inode, __u32 intent, __u32 
 			__builtin_memset(e, 0, sizeof(*e));
 			e->kind = WARDEN_ACCESS;
 			fill_actor(e);
+			fill_exe_inode(e);
 			e->aux = hook; /* enum warden_access_hook — which chokepoint fired */
 			e->aux2 = (intent & 0xF)
 				| (armed ? WARDEN_ACCESS_DENIED : 0)
@@ -2512,25 +2645,17 @@ SEC("lsm/mmap_file")
 int BPF_PROG(warden_guard_mmap_file, struct file *file, unsigned long reqprot,
 	     unsigned long prot, unsigned long flags)
 {
-	/* Linux 7.0 types this hook argument as nullable (an anonymous
-	 * mmap(RWX) really does pass NULL here) and the verifier then refuses
-	 * any pointer arithmetic on `trusted_ptr_or_null_file` before an
-	 * explicit null check: "pointer arithmetic on trusted_ptr_or_null
-	 * prohibited, null-check it first". Older kernels spell the same
-	 * argument as trusted non-null, where this branch is provably dead and
-	 * pruned. The check comes first so the object loads on both. */
+	unsigned long eff_prot = expand_read_implies_exec(reqprot | prot);
+
 	if (!file)
 		return 0;
 
 	struct inode *inode = BPF_CORE_READ(file, f_inode);
-	unsigned long eff_prot = reqprot | prot;
 
-	/* RASA-031: Mapping a volatile/unlinked/memfd object with PROT_EXEC taints
-	 * the task against WARDEN_GUARD_REQUIRE_EXE trust. */
-	if ((eff_prot & PROT_EXEC) && classify_file_backing(file) != 0) {
-		__u32 tgid = (__u32)(bpf_get_current_pid_tgid() >> 32);
-		set_task_taint(tgid, WARDEN_TASK_TAINT_UNTRUSTED_EXEC_MMAP);
-	}
+	/* RASA-031: Taint on ephemeral/unlinked OR non-root/group-or-world-writable
+	 * PROT_EXEC file mappings (untrusted dynamic library injection defense). */
+	if (eff_prot & PROT_EXEC)
+		taint_untrusted_file_exec_mmap(file);
 
 	__u32 intent = 0;
 	if (eff_prot & PROT_READ)
@@ -2550,13 +2675,15 @@ SEC("lsm/file_mprotect")
 int BPF_PROG(warden_guard_file_mprotect, struct vm_area_struct *vma,
 	     unsigned long reqprot, unsigned long prot)
 {
+	unsigned long eff_prot = expand_read_implies_exec(reqprot | prot);
 	struct file *file = BPF_CORE_READ(vma, vm_file);
 	if (!file)
 		return 0;
 
 	struct inode *inode = BPF_CORE_READ(file, f_inode);
+	if (eff_prot & PROT_EXEC)
+		taint_untrusted_file_exec_mmap(file);
 	unsigned long vm_flags = BPF_CORE_READ(vma, vm_flags);
-	unsigned long eff_prot = reqprot | prot;
 
 	__u32 intent = 0;
 	if (eff_prot & PROT_READ)
@@ -2682,7 +2809,8 @@ int BPF_PROG(warden_guard_inode_setattr_legacy, struct dentry *dentry, struct ia
  * This runs on every read/write of every file, so the common case must stay a
  * single hash miss. guard_inode does exactly one lookup for an unguarded inode.
  */
-/* ── RASA-031 / RASA-052 / RC7-253 additive LSM enforcement & attribution ── */
+/* ── RASA-031 / RASA-052 / RC7-253 / W8-HI-01..09 LSM enforcement & attribution ── */
+
 SEC("lsm/bprm_check_security")
 int BPF_PROG(warden_guard_bprm_check, struct linux_binprm *bprm)
 {
@@ -2690,11 +2818,46 @@ int BPF_PROG(warden_guard_bprm_check, struct linux_binprm *bprm)
 	if (tgid == 0)
 		return 0;
 	unsigned int unsafe_flags = BPF_CORE_READ(bprm, unsafe);
-	if (unsafe_flags & (LSM_UNSAFE_NO_NEW_PRIVS | LSM_UNSAFE_PTRACE | LSM_UNSAFE_PTRACE_CAP)) {
-		__u32 taint = WARDEN_TASK_TAINT_UNSAFE_EXEC;
-		bpf_map_update_elem(&guard_task_taint, &tgid, &taint, BPF_ANY);
+	struct file *bprm_file = BPF_CORE_READ(bprm, file);
+	if ((unsafe_flags & (LSM_UNSAFE_NO_NEW_PRIVS | LSM_UNSAFE_PTRACE | LSM_UNSAFE_PTRACE_CAP)) ||
+	    (bprm_file && classify_file_backing(bprm_file) != 0)) {
+		set_task_taint(tgid, WARDEN_TASK_TAINT_UNSAFE_EXEC);
+	}
+	return 0;
+}
+
+SEC("lsm/bprm_committing_creds")
+int BPF_PROG(warden_guard_bprm_commit, struct linux_binprm *bprm)
+{
+	__u32 tgid = (__u32)(bpf_get_current_pid_tgid() >> 32);
+	if (tgid == 0)
+		return 0;
+	unsigned int unsafe_flags = BPF_CORE_READ(bprm, unsafe);
+	struct file *bprm_file = BPF_CORE_READ(bprm, file);
+	bool is_unsafe = ((unsafe_flags & (LSM_UNSAFE_NO_NEW_PRIVS | LSM_UNSAFE_PTRACE | LSM_UNSAFE_PTRACE_CAP)) != 0) ||
+			 (bprm_file && classify_file_backing(bprm_file) != 0);
+	struct task_struct *task = bpf_get_current_task_btf();
+	if (is_unsafe) {
+		set_task_taint_for(task, tgid, WARDEN_TASK_TAINT_UNSAFE_EXEC);
 	} else {
+		__u32 *st = task ? bpf_task_storage_get(&guard_task_taint_storage, task, 0, 0) : NULL;
+		if (st)
+			*st = 0;
 		bpf_map_delete_elem(&guard_task_taint, &tgid);
+	}
+	return 0;
+}
+
+SEC("lsm/task_alloc")
+int BPF_PROG(warden_guard_task_alloc, struct task_struct *task, unsigned long clone_flags)
+{
+	__u32 parent_tgid = (__u32)(bpf_get_current_pid_tgid() >> 32);
+	__u32 ptaint = get_current_task_taint(parent_tgid);
+	if (ptaint != 0 && task) {
+		__u32 *cst = bpf_task_storage_get(&guard_task_taint_storage, task, 0,
+						  BPF_LOCAL_STORAGE_GET_F_CREATE);
+		if (cst)
+			__sync_fetch_and_or(cst, ptaint);
 	}
 	return 0;
 }
@@ -2715,14 +2878,195 @@ int BPF_PROG(warden_guard_task_prctl, int option, unsigned long arg2,
 SEC("lsm/ptrace_access_check")
 int BPF_PROG(warden_guard_ptrace_access, struct task_struct *child, unsigned int mode)
 {
-	if (!(mode & PTRACE_MODE_ATTACH) || !enforce_armed())
+	if (!(mode & PTRACE_MODE_ATTACH))
 		return 0;
 	__u32 target = BPF_CORE_READ(child, tgid);
 	__u32 self_tgid = (__u32)(bpf_get_current_pid_tgid() >> 32);
-	if (target == 0 || target == self_tgid)
+	__u32 agent_tgid = agent_self_tgid();
+	if (target == 0 || target == self_tgid || (agent_tgid != 0 && self_tgid == agent_tgid))
 		return 0;
-	if (pid_is_protected(target) || target == agent_self_tgid())
+
+	set_task_taint_for(child, target, WARDEN_TASK_TAINT_PTRACE_ATTACH);
+
+	if (!enforce_armed())
+		return 0;
+	if (pid_is_protected(target) || target == agent_tgid)
 		return -EPERM;
+
+	struct file *exe = BPF_CORE_READ(child, mm, exe_file);
+	struct inode *exe_inode = exe ? BPF_CORE_READ(exe, f_inode) : NULL;
+	if (exe_inode && bpf_inode_storage_get(&authorized_exe_storage, exe_inode, 0, 0))
+		return -EPERM;
+
+	return 0;
+}
+
+SEC("lsm/bpf_map")
+int BPF_PROG(warden_guard_bpf_map, struct bpf_map *map, fmode_t fmode)
+{
+	if (!map || !(fmode & FMODE_WRITE))
+		return 0;
+	__u32 map_id = BPF_CORE_READ(map, id);
+	if (!bpf_map_lookup_elem(&warden_owned_maps, &map_id))
+		return 0;
+	__u32 self_tgid = (__u32)(bpf_get_current_pid_tgid() >> 32);
+	__u32 agent_tgid = agent_self_tgid();
+	/* W8-HI-01: Only protect Warden's maps once this Warden instance has
+	 * registered its agent tgid. Before registration (or after teardown) do not
+	 * block unrelated writers and do not manufacture a BPFLOAD claim. */
+	if (agent_tgid == 0 || self_tgid == agent_tgid)
+		return 0;
+
+	struct warden_event *e = warden_reserve_event(WARDEN_BPFLOAD);
+	if (e) {
+		__builtin_memset(e, 0, sizeof(*e));
+		e->kind = WARDEN_BPFLOAD;
+		fill_actor(e);
+		fill_exe_inode(e);
+		e->aux = BPF_MAP_UPDATE_ELEM;
+		/* BPFLOAD aux2 is `enum bpf_prog_type`; a map write has no program type,
+		 * so emit UNSPEC (0) rather than mislabelling the map id as a prog type. */
+		e->aux2 = 0;
+		count_submit(WARDEN_BPFLOAD);
+		bpf_ringbuf_submit(e, 0);
+	}
+	/* W8-HI-01: Block foreign write access to Warden's own BPF maps whenever
+	 * agent_tgid is registered (even in observe/shadow mode). */
+	return -EPERM;
+}
+
+/* W8-HI-04: Dedicated mount/umount guard that denies all non-Warden actors
+ * (ignoring allow_root / authorized_uid == 0) whenever an inode or ancestor
+ * directory is guarded and enforcement is armed. */
+static __always_inline int guard_mount_inode(struct inode *inode)
+{
+	if (!inode)
+		return 0;
+	struct warden_inode_key key = {};
+	key.ino = (__u64)BPF_CORE_READ(inode, i_ino);
+	key.dev = (__u64)BPF_CORE_READ(inode, i_sb, s_dev);
+	if (key.ino == 0)
+		return 0;
+	/* RC7-091 / W8-HI-04: inode-storage first so Btrfs subvolume and OverlayFS
+	 * backing inodes resolve regardless of `s_dev`, then the hash fallback. */
+	struct warden_guard_policy *pol =
+		bpf_inode_storage_get(&guarded_inode_storage, inode, 0, 0);
+	if (!pol) {
+		pol = bpf_map_lookup_elem(&guarded_inodes, &key);
+		if (!pol)
+			return 0;
+	}
+	if (pol->deny_intents == 0 && (pol->flags & WARDEN_GUARD_DIR_NO_RENAME) == 0)
+		return 0;
+	__u32 armed = enforce_armed();
+	volatile int verdict = 0;
+	if (armed)
+		verdict = -EPERM;
+	if (sensor_emitting(CFG_ACCESS_EMIT)) {
+		struct warden_event *e = warden_reserve_event(WARDEN_ACCESS);
+		if (e) {
+			__builtin_memset(e, 0, sizeof(*e));
+			e->kind = WARDEN_ACCESS;
+			fill_actor(e);
+			fill_exe_inode(e);
+			e->aux = WARDEN_ACCESS_MOUNT;
+			e->aux2 = (WARDEN_INTENT_WRITE & 0xF)
+				| WARDEN_ACCESS_WOULD_DENY
+				| (armed ? WARDEN_ACCESS_DENIED : 0)
+				| (pol->flags & WARDEN_GUARD_ALLOW_ROOT
+					   ? WARDEN_ACCESS_ALLOW_ROOT
+					   : 0);
+			e->cap_old = key.dev;
+			e->cap_new = key.ino;
+			e->target_pid = pol->authorized_uid;
+			count_submit(WARDEN_ACCESS);
+			bpf_ringbuf_submit(e, 0);
+		}
+	}
+	if (verdict < 0)
+		return -EPERM;
+	return 0;
+}
+
+/* Walk the mounted dentry and its ancestors (bounded to 16 levels so the
+ * verifier can bound the loop) stopping at the root dentry. Every non-Warden
+ * actor reaching this guard is unauthorized. */
+static __always_inline int guard_mount_dentry(struct dentry *dentry)
+{
+	if (!dentry)
+		return 0;
+	struct dentry *cur = dentry;
+#pragma clang loop unroll(disable)
+	for (int i = 0; i < 16; i++) {
+		if (!cur)
+			return 0;
+		struct inode *inode = BPF_CORE_READ(cur, d_inode);
+		int r = guard_mount_inode(inode);
+		if (r)
+			return r;
+		struct dentry *parent = BPF_CORE_READ(cur, d_parent);
+		if (!parent || parent == cur)
+			return 0;
+		cur = parent;
+	}
+	return 0;
+}
+
+SEC("lsm/sb_mount")
+int BPF_PROG(warden_guard_sb_mount, const char *dev_name, const struct path *path,
+	     const char *type, unsigned long flags)
+{
+	if (!path)
+		return 0;
+	__u32 self_tgid = (__u32)(bpf_get_current_pid_tgid() >> 32);
+	__u32 agent_tgid = agent_self_tgid();
+	if (agent_tgid != 0 && self_tgid == agent_tgid)
+		return 0;
+	struct dentry *dentry = BPF_CORE_READ(path, dentry);
+	return guard_mount_dentry(dentry);
+}
+
+SEC("lsm/move_mount")
+int BPF_PROG(warden_guard_move_mount, const struct path *from_path,
+	     const struct path *to_path)
+{
+	if (!to_path)
+		return 0;
+	__u32 self_tgid = (__u32)(bpf_get_current_pid_tgid() >> 32);
+	__u32 agent_tgid = agent_self_tgid();
+	if (agent_tgid != 0 && self_tgid == agent_tgid)
+		return 0;
+	struct dentry *dentry = BPF_CORE_READ(to_path, dentry);
+	return guard_mount_dentry(dentry);
+}
+
+SEC("lsm/sb_umount")
+int BPF_PROG(warden_guard_sb_umount, struct vfsmount *mnt, int flags)
+{
+	if (!mnt)
+		return 0;
+	__u32 self_tgid = (__u32)(bpf_get_current_pid_tgid() >> 32);
+	__u32 agent_tgid = agent_self_tgid();
+	if (agent_tgid != 0 && self_tgid == agent_tgid)
+		return 0;
+	struct dentry *root = BPF_CORE_READ(mnt, mnt_root);
+	return guard_mount_dentry(root);
+}
+
+static __always_inline bool egress_containment_armed(void);
+
+SEC("lsm/socket_create")
+int BPF_PROG(warden_guard_socket_create, int family, int type, int protocol, int kern)
+{
+	if (kern)
+		return 0;
+	if (family == AF_PACKET && egress_containment_armed()) {
+		__u32 self_tgid = (__u32)(bpf_get_current_pid_tgid() >> 32);
+		__u32 agent_tgid = agent_self_tgid();
+		if (agent_tgid != 0 && self_tgid == agent_tgid)
+			return 0;
+		return -EPERM;
+	}
 	return 0;
 }
 
@@ -3007,34 +3351,38 @@ static __always_inline void wire_tap_inspect_skb(struct __sk_buff *skb,
 	bool is_dns = (sport_be == bpf_htons(53) || dport_be == bpf_htons(53));
 	__u32 captured = avail > WARDEN_WIRE_MAX_PAYLOAD ? WARDEN_WIRE_MAX_PAYLOAD : avail;
 	if (is_dns) {
-		if (avail < 12)
+		if (proto == IPPROTO_UDP && avail < 12)
+			return;
+		if (proto == IPPROTO_TCP && avail < 1)
 			return;
 		wire_kind = is_ingress ? WARDEN_WIRE_DNS_INGRESS : WARDEN_WIRE_DNS_EGRESS;
 		wire_count(WARDEN_WIRE_STAT_DNS);
 	} else if (!is_ingress && proto == IPPROTO_TCP && sctx &&
 		   (sctx->flags & WARDEN_SOCK_TLS_SPLIT) &&
 		   !(sctx->flags & WARDEN_SOCK_TLS_SENT)) {
-		/* RASA-013 / RASA-076: Capture up to WARDEN_SOCK_TLS_MAX_SEGS (16)
-		 * segments until the ClientHello handshake byte budget reaches 0. */
 		__u32 old_flags = __sync_fetch_and_or(&sctx->flags, 0u);
 		__u32 segs = (old_flags >> WARDEN_SOCK_TLS_SEG_SHIFT) & WARDEN_SOCK_TLS_SEG_MASK;
 		__u32 rem = (old_flags >> WARDEN_SOCK_TLS_REM_SHIFT) & WARDEN_SOCK_TLS_REM_MASK;
-		segs += 1u;
-		rem = (rem > captured) ? (rem - captured) : 0u;
+		if (segs < WARDEN_SOCK_TLS_SEG_MASK)
+			segs += 1u;
+		/* W8-HI-12: Exclude 5-byte TLS continuation record headers from remaining
+		 * handshake payload byte count. */
+		__u32 payload_bytes = captured;
+		if (have_probe6 && probe[0] == 0x16 && probe[1] == 0x03 && captured > 5u)
+			payload_bytes = captured - 5u;
+		rem = (rem > payload_bytes) ? (rem - payload_bytes) : 0u;
 		__u32 new_flags = (old_flags &
 				   ~((WARDEN_SOCK_TLS_SEG_MASK << WARDEN_SOCK_TLS_SEG_SHIFT) |
 				     (WARDEN_SOCK_TLS_REM_MASK << WARDEN_SOCK_TLS_REM_SHIFT))) |
 				  ((segs & WARDEN_SOCK_TLS_SEG_MASK) << WARDEN_SOCK_TLS_SEG_SHIFT) |
 				  ((rem & WARDEN_SOCK_TLS_REM_MASK) << WARDEN_SOCK_TLS_REM_SHIFT);
-		if (rem == 0 || segs >= WARDEN_SOCK_TLS_MAX_SEGS)
+		if (rem == 0)
 			new_flags |= WARDEN_SOCK_TLS_SENT;
 		__sync_val_compare_and_swap(&sctx->flags, old_flags, new_flags);
 		wire_kind = WARDEN_WIRE_TLS_HELLO;
 		wire_count(WARDEN_WIRE_STAT_TLS);
 	} else if (!is_ingress && proto == IPPROTO_TCP && have_probe6 &&
 		   probe[0] == 0x16 && probe[5] == 0x01) {
-		/* WARDEN-V6-09: Lazily allocate sock_proc_map on TLS ClientHello if
-		 * evicted from the LRU so continuation segments are still tracked. */
 		if (!sctx && cookie) {
 			struct warden_sock_ctx lazy = {};
 			lazy.cgroup_id = bpf_skb_cgroup_id(skb);
@@ -3047,20 +3395,21 @@ static __always_inline void wire_tap_inspect_skb(struct __sk_buff *skb,
 			__u32 rec_len = (((__u32)probe[3]) << 8) | (__u32)probe[4];
 			__u32 want_total = 5u + rec_len;
 			__u8 hs_len_buf[3] = {};
+			bool have_hs_len = false;
 			if (avail >= 9 && bpf_skb_load_bytes(skb, l7_off + 6, hs_len_buf, 3) == 0) {
+				have_hs_len = true;
 				__u32 hs_total = 9u +
 					(((__u32)hs_len_buf[0] << 16) |
 					 ((__u32)hs_len_buf[1] << 8) |
 					 (__u32)hs_len_buf[2]);
 				if (hs_total > want_total)
 					want_total = hs_total;
+			} else {
+				want_total = 2048u;
 			}
 			if (want_total > 4096u)
 				want_total = 4096u;
-			/* Set SENT only when BOTH record and ClientHello handshake fit in this
-			 * single segment; otherwise track remaining bytes across multi-record
-			 * or 1-byte TCP splits (RASA-013 / RASA-076). */
-			if (avail >= want_total && avail <= WARDEN_WIRE_MAX_PAYLOAD) {
+			if (have_hs_len && avail >= want_total && avail <= WARDEN_WIRE_MAX_PAYLOAD) {
 				__sync_fetch_and_or(&sctx->flags, WARDEN_SOCK_TLS_SENT);
 			} else {
 				__u32 rem = (want_total > captured) ? (want_total - captured) : 0u;
@@ -3078,7 +3427,6 @@ static __always_inline void wire_tap_inspect_skb(struct __sk_buff *skb,
 		wire_count(WARDEN_WIRE_STAT_TLS);
 	} else if (!is_ingress && proto == IPPROTO_TCP && !have_probe6 &&
 		   probe[0] == 0x16) {
-		/* WRD-18 / RASA-013: 1..5 byte TLS Handshake record prefix. */
 		if (!sctx && cookie) {
 			struct warden_sock_ctx lazy = {};
 			lazy.cgroup_id = bpf_skb_cgroup_id(skb);
@@ -3101,12 +3449,22 @@ static __always_inline void wire_tap_inspect_skb(struct __sk_buff *skb,
 		wire_kind = WARDEN_WIRE_TLS_HELLO;
 		wire_count(WARDEN_WIRE_STAT_TLS);
 	} else if (!is_ingress && proto == IPPROTO_UDP && avail >= 20 &&
-		   (probe[0] & 0x80u) != 0 && ((probe[0] & 0x30u) >> 4) == 0 &&
+		   (probe[0] & 0x80u) != 0 &&
 		   (probe[1] || probe[2] || probe[3] || probe[4])) {
-		if (sctx) {
-			if (__sync_fetch_and_or(&sctx->flags, WARDEN_SOCK_QUIC_SENT) & WARDEN_SOCK_QUIC_SENT)
-				return;
-		}
+		__u32 qver = (((__u32)probe[1]) << 24) | (((__u32)probe[2]) << 16) |
+			     (((__u32)probe[3]) << 8) | (__u32)probe[4];
+		__u8 qtype = (probe[0] & 0x30u) >> 4;
+		bool is_quic_v1_init = (qver != 0x6b3343cfu && qtype == 0u);
+		bool is_quic_v2_init = (qver == 0x6b3343cfu && qtype == 1u);
+		if (!is_quic_v1_init && !is_quic_v2_init)
+			return;
+		__u64 dcid_h = 0;
+		bpf_skb_load_bytes(skb, l7_off + 6, &dcid_h, sizeof(dcid_h));
+		struct warden_quic_dedup_key qk = { .cookie = cookie, .dcid_hash = dcid_h };
+		if (bpf_map_lookup_elem(&quic_dcid_dedup, &qk))
+			return;
+		__u8 seen = 1;
+		bpf_map_update_elem(&quic_dcid_dedup, &qk, &seen, BPF_ANY);
 		wire_kind = WARDEN_WIRE_QUIC_INITIAL;
 		wire_count(WARDEN_WIRE_STAT_QUIC);
 	} else {
@@ -3593,12 +3951,53 @@ int warden_egress_connect6(struct bpf_sock_addr *ctx)
 	return egress_decide_v6(ctx);
 }
 
+static __always_inline void emit_udp_sendmsg_telemetry(__u32 family, __u16 dport_host, const __u8 *daddr16)
+{
+	if (!sensor_emitting(CFG_CONNECT_EMIT))
+		return;
+	__u32 tgid = (__u32)(bpf_get_current_pid_tgid() >> 32);
+	if (tgid == 0)
+		return;
+	struct warden_udp_send_key uk = {};
+	uk.tgid = tgid;
+	uk.dport = dport_host;
+	uk.family = (__u16)family;
+	__builtin_memcpy(uk.daddr, daddr16, WARDEN_ADDR_LEN);
+
+	__u64 now_ns = bpf_ktime_get_ns();
+	__u64 *last = bpf_map_lookup_elem(&udp_send_dedup, &uk);
+	if (last && (now_ns - *last) < 5000000000ULL)
+		return;
+	bpf_map_update_elem(&udp_send_dedup, &uk, &now_ns, BPF_ANY);
+
+	struct warden_event *e = warden_reserve_event(WARDEN_CONNECT);
+	if (!e)
+		return;
+	__builtin_memset(e, 0, sizeof(*e));
+	e->kind = WARDEN_CONNECT;
+	fill_actor(e);
+	fill_exe_inode(e);
+	e->aux = (__u32)dport_host;
+	e->aux2 = warden_net_aux2(family, IPPROTO_UDP);
+	__builtin_memcpy(e->daddr, daddr16, WARDEN_ADDR_LEN);
+	count_submit(WARDEN_CONNECT);
+	bpf_ringbuf_submit(e, 0);
+}
+
 /* ── 21. cgroup/sendmsg4: unconnected UDP datagram destination ──────────── */
 SEC("cgroup/sendmsg4")
 int warden_egress_sendmsg4(struct bpf_sock_addr *ctx)
 {
 	if (ctx->user_family != AF_INET)
 		return 1;
+	__u8 daddr[WARDEN_ADDR_LEN] = {};
+	__be32 ip4 = ctx->user_ip4;
+	__builtin_memcpy(daddr, &ip4, 4);
+	/* W8-HI-15: cgroup/sendmsg4 is invoked for connected TCP sendmsg() too.
+	 * Only stamp UDP destination telemetry for SOCK_DGRAM/IPPROTO_UDP so TCP
+	 * traffic is never mislabeled as UDP; policy still judges every socket. */
+	if (ctx->type == SOCK_DGRAM && ctx->protocol == IPPROTO_UDP)
+		emit_udp_sendmsg_telemetry(AF_INET, bpf_ntohs((__u16)ctx->user_port), daddr);
 	return egress_decide_v4(ctx);
 }
 
@@ -3608,6 +4007,12 @@ int warden_egress_sendmsg6(struct bpf_sock_addr *ctx)
 {
 	if (ctx->user_family != AF_INET6)
 		return 1;
+	__u8 daddr[WARDEN_ADDR_LEN] = {};
+	__u32 ip6[4] = { ctx->user_ip6[0], ctx->user_ip6[1], ctx->user_ip6[2], ctx->user_ip6[3] };
+	__builtin_memcpy(daddr, ip6, 16);
+	/* W8-HI-15: see sendmsg4 above: UDP datagrams only for CONNECT telemetry. */
+	if (ctx->type == SOCK_DGRAM && ctx->protocol == IPPROTO_UDP)
+		emit_udp_sendmsg_telemetry(AF_INET6, bpf_ntohs((__u16)ctx->user_port), daddr);
 	return egress_decide_v6(ctx);
 }
 
@@ -3919,6 +4324,13 @@ int warden_wire_ingress(struct __sk_buff *skb)
 	}
 
 	if (sport_be == bpf_htons(53)) {
+		/* W8-HI-13: Forward TCP/53 stream chunks directly to wire_tap_inspect_skb
+		 * for stateful RFC 1035/7766 userspace reassembly; keep dns_pending_req
+		 * anti-spoofing strictly on UDP/53. */
+		if (proto == IPPROTO_TCP) {
+			wire_tap_inspect_skb(skb, true, family, proto, addr, sport_be, dport_be, l4_off);
+			return 1;
+		}
 		__u16 txid_be = 0;
 		bool is_resp = false;
 		if (!dns_hdr_extract(skb, proto, l4_off, &txid_be, &is_resp) || !is_resp)
@@ -3951,13 +4363,22 @@ int warden_wire_ingress(struct __sk_buff *skb)
  * excluding CLONE_THREAD worker threads that would orphan taint/lineage state. */
 static __always_inline int do_warden_on_fork(struct task_struct *p)
 {
-	if (!sensor_emitting(CFG_EXEC_EMIT))
-		return 0;
-
 	__u64 cur_id = bpf_get_current_pid_tgid();
 	__u32 parent_tgid = (__u32)(cur_id >> 32);
 	__u32 child_pid = (__u32)BPF_CORE_READ(p, pid);
 	__u32 child_tgid = (__u32)BPF_CORE_READ(p, tgid);
+
+	if (parent_tgid != 0 && child_tgid != 0 && child_tgid != parent_tgid) {
+		__u32 *ptaint = bpf_map_lookup_elem(&guard_task_taint, &parent_tgid);
+		if (ptaint && *ptaint != 0) {
+			__u32 val = *ptaint;
+			bpf_map_update_elem(&guard_task_taint, &child_tgid, &val, BPF_ANY);
+		}
+	}
+
+	if (!sensor_emitting(CFG_EXEC_EMIT))
+		return 0;
+
 	if (child_pid == 0 || child_pid != child_tgid || child_pid == parent_tgid)
 		return 0;
 
@@ -4034,10 +4455,7 @@ int warden_on_exit(struct trace_event_raw_sched_process_exit *ctx)
  * shellcode staging) OR requests simultaneous PROT_WRITE | PROT_EXEC (RWX). */
 static __always_inline int do_warden_on_mprotect(struct vm_area_struct *vma, unsigned long reqprot, unsigned long prot)
 {
-	if (!sensor_emitting(CFG_EXEC_EMIT))
-		return 0;
-
-	unsigned long eff_prot = reqprot | prot;
+	unsigned long eff_prot = expand_read_implies_exec(reqprot | prot);
 	if (!(eff_prot & PROT_EXEC))
 		return 0;
 
@@ -4045,6 +4463,12 @@ static __always_inline int do_warden_on_mprotect(struct vm_area_struct *vma, uns
 		return 0;
 
 	struct file *vm_file = BPF_CORE_READ(vma, vm_file);
+	/* W8-HI-08 + C16B-01: Anonymous PROT_EXEC taints the task against
+	 * WARDEN_GUARD_REQUIRE_EXE; kprobe/fentry arguments allow the NULL check. */
+	taint_exec_mmap(vm_file);
+
+	if (!sensor_emitting(CFG_EXEC_EMIT))
+		return 0;
 	/* RASA-051: Treat memfd / tmpfs / unlinked file mappings the same as
 	 * anonymous PROT_EXEC memory so RW->RX W^X-compliant memfd execution triggers. */
 	bool is_anon = (vm_file == NULL) || (classify_file_backing(vm_file) != 0);
@@ -4060,6 +4484,7 @@ static __always_inline int do_warden_on_mprotect(struct vm_area_struct *vma, uns
 	__builtin_memset(e, 0, sizeof(*e));
 	e->kind = WARDEN_MPROTECT;
 	fill_actor(e);
+	fill_exe_inode(e);
 	e->aux = (__u32)(eff_prot & 0xFF);
 	e->aux2 = is_anon ? 1u : 0u;
 	__u64 start = BPF_CORE_READ(vma, vm_start);
@@ -4098,14 +4523,18 @@ SEC("kprobe/security_mmap_file")
 int BPF_KPROBE(warden_on_mmap, struct file *file, unsigned long prot,
 	       unsigned long flags)
 {
+	/* W8-M06 + RASA-051 + C16B-01: Expand READ_IMPLIES_EXEC personality before
+	 * evaluating RWX and memfd/tmpfs/unlinked PROT_EXEC. */
+	unsigned long eff_prot = expand_read_implies_exec(prot);
+	if (eff_prot & PROT_EXEC)
+		taint_exec_mmap(file);
+
 	if (!sensor_emitting(CFG_EXEC_EMIT))
 		return 0;
 
-	/* W8-M06 + RASA-051: Emit WARDEN_MPROTECT for anonymous RWX (aux2=2),
-	 * file-backed RWX (aux2=3), AND memfd/tmpfs/unlinked PROT_EXEC (aux2=4). */
 	__u32 fflags = file ? classify_file_backing(file) : 0;
-	bool is_rwx = ((prot & (PROT_WRITE | PROT_EXEC)) == (PROT_WRITE | PROT_EXEC));
-	bool is_memfd_exec = ((prot & PROT_EXEC) != 0) && (fflags != 0);
+	bool is_rwx = ((eff_prot & (PROT_WRITE | PROT_EXEC)) == (PROT_WRITE | PROT_EXEC));
+	bool is_memfd_exec = ((eff_prot & PROT_EXEC) != 0) && (fflags != 0);
 	if (!is_rwx && !is_memfd_exec)
 		return 0;
 
@@ -4116,7 +4545,8 @@ int BPF_KPROBE(warden_on_mmap, struct file *file, unsigned long prot,
 	__builtin_memset(e, 0, sizeof(*e));
 	e->kind = WARDEN_MPROTECT;
 	fill_actor(e);
-	e->aux = (__u32)(prot & 0xFF);
+	fill_exe_inode(e);
+	e->aux = (__u32)(eff_prot & 0xFF);
 	e->aux2 = (file == NULL) ? 2u : (is_rwx ? 3u : 4u);
 
 	count_submit(WARDEN_MPROTECT);
@@ -4589,16 +5019,20 @@ int warden_xdp_shield(struct xdp_md *ctx)
 		if (iph->saddr == iph->daddr)
 			return xdp_verdict_drop(WARDEN_XDP_STAT_DROP_MALFORMED, mode);
 
-		/* Anti-lockout allowlist checked BEFORE shun, RL, SYNPROXY. */
 		struct warden_xdp_lpm_v4_key lpm4 = { .prefixlen = 32 };
 		__builtin_memcpy(lpm4.addr, &iph->saddr, 4);
-		if (bpf_map_lookup_elem(&xdp_allow_v4, &lpm4)) {
+		__u32 *allow4 = bpf_map_lookup_elem(&xdp_allow_v4, &lpm4);
+		if (egress_containment_armed()) {
+			if (allow4 && (*allow4 & WARDEN_XDP_ALLOW_CONTAINMENT_LIFELINE) != 0) {
+				xdp_stat_inc(WARDEN_XDP_STAT_PASS_ALLOWLIST);
+				return XDP_PASS;
+			}
+			return xdp_verdict_drop(WARDEN_XDP_STAT_DROP_SHUN, mode);
+		}
+		if (allow4) {
 			xdp_stat_inc(WARDEN_XDP_STAT_PASS_ALLOWLIST);
 			return XDP_PASS;
 		}
-
-		if (egress_containment_armed())
-			return xdp_verdict_drop(WARDEN_XDP_STAT_DROP_SHUN, mode);
 
 		struct warden_xdp_shun_val *shun = bpf_map_lookup_elem(&xdp_shun_v4, &lpm4);
 		if (shun && (shun->expires_ns == 0 || now_ns < shun->expires_ns))
@@ -4853,12 +5287,18 @@ int warden_xdp_shield(struct xdp_md *ctx)
 				return xdp_verdict_drop(WARDEN_XDP_STAT_DROP_MALFORMED, mode);
 			struct warden_xdp_lpm_v4_key mapped_lpm4 = { .prefixlen = 32 };
 			__builtin_memcpy(mapped_lpm4.addr, &lpm6.addr[12], 4);
-			if (bpf_map_lookup_elem(&xdp_allow_v4, &mapped_lpm4)) {
+			__u32 *mallow4 = bpf_map_lookup_elem(&xdp_allow_v4, &mapped_lpm4);
+			if (egress_containment_armed()) {
+				if (mallow4 && (*mallow4 & WARDEN_XDP_ALLOW_CONTAINMENT_LIFELINE) != 0) {
+					xdp_stat_inc(WARDEN_XDP_STAT_PASS_ALLOWLIST);
+					return XDP_PASS;
+				}
+				return xdp_verdict_drop(WARDEN_XDP_STAT_DROP_SHUN, mode);
+			}
+			if (mallow4) {
 				xdp_stat_inc(WARDEN_XDP_STAT_PASS_ALLOWLIST);
 				return XDP_PASS;
 			}
-			if (egress_containment_armed())
-				return xdp_verdict_drop(WARDEN_XDP_STAT_DROP_SHUN, mode);
 			struct warden_xdp_shun_val *mshun4 = bpf_map_lookup_elem(&xdp_shun_v4, &mapped_lpm4);
 			if (mshun4 && (mshun4->expires_ns == 0 || now_ns < mshun4->expires_ns))
 				return xdp_verdict_drop(WARDEN_XDP_STAT_DROP_SHUN, mode);
@@ -4873,12 +5313,18 @@ int warden_xdp_shield(struct xdp_md *ctx)
 			if (!xdp_rl_allow(&xdp_rl_v4, &mrl4_key, now_ns, pcfg))
 				return xdp_verdict_drop(WARDEN_XDP_STAT_DROP_RATELIMIT, mode);
 		} else {
-			if (bpf_map_lookup_elem(&xdp_allow_v6, &lpm6)) {
+			__u32 *allow6 = bpf_map_lookup_elem(&xdp_allow_v6, &lpm6);
+			if (egress_containment_armed()) {
+				if (allow6 && (*allow6 & WARDEN_XDP_ALLOW_CONTAINMENT_LIFELINE) != 0) {
+					xdp_stat_inc(WARDEN_XDP_STAT_PASS_ALLOWLIST);
+					return XDP_PASS;
+				}
+				return xdp_verdict_drop(WARDEN_XDP_STAT_DROP_SHUN, mode);
+			}
+			if (allow6) {
 				xdp_stat_inc(WARDEN_XDP_STAT_PASS_ALLOWLIST);
 				return XDP_PASS;
 			}
-			if (egress_containment_armed())
-				return xdp_verdict_drop(WARDEN_XDP_STAT_DROP_SHUN, mode);
 
 			struct warden_xdp_shun_val *shun6 = bpf_map_lookup_elem(&xdp_shun_v6, &lpm6);
 			if (shun6 && (shun6->expires_ns == 0 || now_ns < shun6->expires_ns))
@@ -5097,6 +5543,9 @@ int warden_xdp_shield(struct xdp_md *ctx)
 		xdp_stat_inc(WARDEN_XDP_STAT_PASS_NORMAL);
 		return XDP_PASS;
 	}
+
+	if (egress_containment_armed() && eth_proto != ETH_P_ARP)
+		return xdp_verdict_drop(WARDEN_XDP_STAT_DROP_SHUN, mode);
 
 	xdp_stat_inc(WARDEN_XDP_STAT_PASS_NORMAL);
 	return XDP_PASS;

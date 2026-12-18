@@ -1,4 +1,4 @@
-# WARDEN Public Release Candidate 7 — sanitized live-validation runbook
+# WARDEN Public Release Candidate 8 — sanitized live-validation runbook
 
 This runbook is the public-facing replacement for excluded raw validation logs
 (`scripts/LIVE_VALIDATION.md`) and superseded operator guides. It describes how
@@ -6,24 +6,28 @@ to reproduce only the read-only checks and the narrowly scoped, disposable-VM
 checks whose sanitized results are summarized in the PRQ reports below. It does
 not contain a raw host log, credential, hostname, account, PID, or private IP.
 
-> **Status boundary:** WARDEN `v0.1.0-rc.7` is an unpublished, experimental
+> **Status boundary:** WARDEN `v0.1.0-rc.8` is an unpublished, experimental
 > candidate and not a production-qualified EDR/XDR replacement. Its rebuilt
-> embedded eBPF object is 2,063,088 bytes, SHA-256
-> `5cec550c4583b104f3b899f00e7616c8cae7ed9c569c59a34b1f36a8ec49e6b9`,
-> FNV-1a `69891dbc0257a604` (64 entries: 52 logical programs including 30
-> observational sensors, 9 BPF-LSM guards including the optional
-> `lsm/inode_link`, plus 3 cross-kernel ABI variants and 9 `fentry` trampolines),
-> and its local qualification artifact is
-> `a5c297e8e41c2847a6f25e4c4f2af0f01faf711cf2754097caf2482520887a6d`
-> (9,146,784 bytes; unpublished, untagged).
+> embedded eBPF object is 2,311,040 bytes, SHA-256
+> `cd61c76ca4321a99b189c8249206a931a6ef5506c0742271c8a1b44a4e155787`,
+> FNV-1a `6ba6ed4a009da028` (76 program sections / 79 program symbols: 67
+> logical programs including 32 observational sensors, 6 `fexit` counters and
+> twenty-two BPF-LSM hooks such as the optional `lsm/inode_link`,
+> `lsm/inode_getattr`, `lsm/bpf_map`, `lsm/task_alloc` and mount guards, plus 3
+> cross-kernel ABI variants and 9 `fentry` trampolines). There is no published
+> rc.8 artifact, tag or release.
 >
 > **No privileged qualification has been run against the current object.**
-> Every qualification row is `NOT_RUN` on Release Candidate 7: the five
-> guest-kernel rows, bare-host row, armed egress and per-hook nine-hook BPF-LSM
-> matrices, exhaustive egress matrix, kill-responder edge matrix, real host
-> containment, deep remote actions, live WARDEN Cloud/SENTINEL delivery, E-09
-> forced insert refusal, clean-host install/service/reload/deadman row and 24 h
-> soak. `NOT_RUN`, `SKIP` and `BLOCKED` are never reported as `PASS`.
+> Every qualification row is `NOT_RUN` on Release Candidate 8: the five
+> guest-kernel rows, bare-host row, armed egress and per-hook twenty-two-hook
+> BPF-LSM matrices, exhaustive egress matrix, kill-responder edge matrix, real
+> host containment, deep remote actions, live WARDEN Cloud/SENTINEL delivery,
+> E-09 forced insert refusal, clean-host install/service/reload/deadman row and
+> 24 h soak. `NOT_RUN`, `SKIP` and `BLOCKED` are never reported as `PASS`.
+>
+> Historical Release Candidate 7 evidence (artifact `a5c297e8…` / object
+> `5cec550c…`, 2,063,088 bytes, 64 entries) was itself unqualified and all rows
+> were `NOT_RUN`.
 >
 > Historical Release Candidate 6 evidence (artifact `80828fb0…` / object
 > `241dd44b…`, 1,744,440 bytes, 63 entries) describes that prior object only:
@@ -45,12 +49,12 @@ not contain a raw host log, credential, hostname, account, PID, or private IP.
 > `soak.ring_drops` (329 startup events lost); and the rc.2 24 h soak failed
 > `soak.cpu` (mean 18.45 %, p95 20.18 %, against a 15 % bound). All historical
 > evidence is retained for its own object and must not be carried forward as
-> qualification of the current Release Candidate 7 object.
+> qualification of the current Release Candidate 8 object.
 >
 > Repeat the full matrix and a 24 h soak against the exact current object before
 > claiming live host-wide enforcement. Host containment and deep remote actions
 > have unit, in-process and live control-plane tests on the historical rc.6
-> object; on rc.7 they are `NOT_RUN`. Do not enable `allow_remote_commands` on a
+> object; on rc.8 they are `NOT_RUN`. Do not enable `allow_remote_commands` on a
 > host you cannot recover through an out-of-band console.
 
 ## 15. Preflight and kernel compatibility
@@ -154,7 +158,7 @@ truncated in place. A spool rewrite failure rolls back and preserves surviving
 findings. For installation, uninstall, configuration rollback, and health
 checks after rollback, use `WARDEN_FINAL_OPERATOR_HANDOFF.md`.
 
-## Remote control, containment and posture checks (historical rc.6 evidence; rc.7 NOT_RUN; real containment effects PASS 168/168 on a Debian 13 disposable VM)
+## Remote control, containment and posture checks (historical rc.6 evidence; rc.8 NOT_RUN; real containment effects PASS 168/168 on a Debian 13 disposable VM)
 
 On the Debian 13 guest, signed `kill_process`, `freeze_cgroup`/`thaw_cgroup`,
 `quarantine_file` and `fetch_forensics` commands completed WardenCloud

@@ -143,6 +143,9 @@ impl ContainmentController {
     }
 
     pub fn status_summary(&self) -> String {
+        if let Some(ref reason) = self.degraded_reason {
+            return format!("degraded_contained(reason={reason})");
+        }
         match &self.state {
             Some(st) if st.contained => {
                 let ttl_part = match st.auto_lift_at_unix {
@@ -171,11 +174,25 @@ impl ContainmentController {
                 }
                 Err(e) => {
                     let msg = format!(
-                        "containment: corrupt {} ({e}); failing closed",
+                        "containment: corrupt {} ({e}); failing closed into emergency containment",
                         path.display()
                     );
                     log::error!("{msg}");
-                    self.state = None;
+                    self.state = Some(ContainmentState {
+                        contained: true,
+                        command_id: "corrupt_state_fail_closed".to_string(),
+                        reason: "corrupt_state_fail_closed".to_string(),
+                        engaged_at_unix: std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_secs() as i64)
+                            .unwrap_or(0),
+                        auto_lift_at_unix: None,
+                        lifeline_cidrs: Vec::new(),
+                        prev_egress_arm: None,
+                        prev_egress_pkt_arm: None,
+                        prev_xdp_mode: None,
+                        prev_xdp_synproxy_arm: None,
+                    });
                     self.degraded_reason = Some(msg);
                     write_degraded_lock_next_to(path);
                 }
@@ -186,11 +203,25 @@ impl ContainmentController {
             }
             Err(e) => {
                 let msg = format!(
-                    "containment: failed reading {} ({e}); failing closed",
+                    "containment: failed reading {} ({e}); failing closed into emergency containment",
                     path.display()
                 );
                 log::error!("{msg}");
-                self.state = None;
+                self.state = Some(ContainmentState {
+                    contained: true,
+                    command_id: "unreadable_state_fail_closed".to_string(),
+                    reason: "unreadable_state_fail_closed".to_string(),
+                    engaged_at_unix: std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_secs() as i64)
+                        .unwrap_or(0),
+                    auto_lift_at_unix: None,
+                    lifeline_cidrs: Vec::new(),
+                    prev_egress_arm: None,
+                    prev_egress_pkt_arm: None,
+                    prev_xdp_mode: None,
+                    prev_xdp_synproxy_arm: None,
+                });
                 self.degraded_reason = Some(msg);
                 write_degraded_lock_next_to(path);
             }
@@ -674,7 +705,16 @@ impl ContainmentController {
                 return Err(e);
             }
         }
-        self.degraded_reason = None;
+        // RC7-118: Only clear `degraded_reason` when an explicit operator command
+        // engages containment; preserve degraded status during fail-closed boot
+        // recovery from a corrupt or unreadable containment state file.
+        let is_boot_failsafe = matches!(
+            self.state.as_ref().map(|s| s.command_id.as_str()),
+            Some("corrupt_state_fail_closed" | "unreadable_state_fail_closed")
+        );
+        if !is_boot_failsafe {
+            self.degraded_reason = None;
+        }
 
         if has_xdp {
             let xdp_res = build_xdp_allow_sets(lifeline).and_then(|(xv4, xv6)| {
@@ -738,34 +778,42 @@ impl ContainmentController {
 
     pub fn lift_loaded(&mut self, loaded: &mut Loaded, force_disarm: bool) -> bool {
         let had = self.is_contained();
-        let _ = loaded.set_containment_arm(false);
+        if let Err(e) = loaded.set_containment_arm(false) {
+            log::error!(
+                "containment: endpoint:self_degraded: clearing CFG_CONTAINMENT_ARM during lift failed ({e})"
+            );
+        }
         self.degraded_reason = None;
-        let prev = if loaded.egress_containment_usable() {
+        // NEW-1: Always clean up BPF containment maps (`u32::MAX` lifelines and `/0`
+        // deny rules) and restore egress arming state even if `cgroup_orphaned` flipped
+        // true while contained.
+        let prev = {
             let (pol, m4, m6) = loaded.egress_policy_and_lpm_ungated();
             self.lift_on_maps(Some(pol), Some(m4), Some(m6))
-        } else {
-            self.lift_on_maps(None, None, None)
         };
 
-        let _ = loaded.xdp_clear_containment();
-        let _ = loaded.xdp_clear_containment_allow();
+        let removed_xdp_shun = loaded.xdp_clear_containment();
+        log::debug!("containment: cleared {removed_xdp_shun} XDP containment shun entries");
+        if let Err(e) = loaded.xdp_clear_containment_allow() {
+            log::error!(
+                "containment: endpoint:self_degraded: clearing XDP containment lifeline allowlist failed ({e})"
+            );
+        }
 
         if let Some(st) = prev {
-            if loaded.egress_containment_usable() {
-                let restore_egress = loaded.egress_runtime().enabled && !force_disarm;
-                let arm = if restore_egress {
-                    st.prev_egress_arm.unwrap_or(false)
-                } else {
-                    false
-                };
-                let pkt = if restore_egress {
-                    st.prev_egress_pkt_arm.unwrap_or(false)
-                } else {
-                    false
-                };
-                let _ = loaded.set_egress_arm(arm);
-                let _ = loaded.set_egress_pkt_arm(pkt);
-            }
+            let restore_egress = loaded.egress_runtime().enabled && !force_disarm;
+            let arm = if restore_egress {
+                st.prev_egress_arm.unwrap_or(false)
+            } else {
+                false
+            };
+            let pkt = if restore_egress {
+                st.prev_egress_pkt_arm.unwrap_or(false)
+            } else {
+                false
+            };
+            let _ = loaded.set_egress_arm(arm);
+            let _ = loaded.set_egress_pkt_arm(pkt);
             if loaded.xdp_effective() {
                 let xmode = if force_disarm {
                     XdpMode::Disabled

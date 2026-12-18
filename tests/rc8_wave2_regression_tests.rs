@@ -1,7 +1,7 @@
 //! RC8 Wave 2 Security & Quality Regression Tests
 //!
 //! Covers Wave 2 fixes across:
-//! - Kernel/LSM (`lsm/inode_getattr`, `AccessHook::Getattr`, 72 ELF program entries, mount hooks carrying exe inode)
+//! - Kernel/LSM (`lsm/inode_getattr`, `AccessHook::Getattr`, mount hooks carrying exe inode)
 //! - Detection & Provenance (`finalize_auxiliary_finding`, `io_uring_fd_receive` handling, `mitre_techniques` key unification, budget-first kill-chain correlation, `FileSecuritySnapshot` mtime/hash/build_id drift)
 //! - Taint, Anomaly, Persistence, Incident & Ransomware (`TaintTracker::gc` missing-proc safety + `>=` priority hop preservation + `on_exit` starttime guard, `BehavioralAnomalyEngine` novel-exe post-warmup isolation & idle-bucket preservation, `IncidentCorrelator` playbook preservation on equal severity & ancestor starttime guard, `RansomwareGuard::match_canary` exact equality, `is_benign_high_io_exe` boundary)
 //! - Network Canonicalization, IoC JSON, WireTap Shadow Cap, C2 Cap & CIS (`net_canon`, `load_json_iocs` structured objects, `DnsPinnedPolicyEngine` shadow-mode capacity cap, `C2Tracker` comm_dest_rings/comm_reported cap, `CisAuditEngine` sshd `Include` glob & `Match` cutoff)

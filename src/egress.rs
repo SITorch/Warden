@@ -860,12 +860,27 @@ impl EgressPolicy {
             // Best-effort rollback to the pre-call snapshot. Every key we might
             // have changed is in `touched`; restore old rules, remove new ones.
             let mut rollback_ok = true;
+            // RC7-069: Never remove or overwrite active host-containment lifelines
+            // (`generation == u32::MAX`) during policy apply rollback.
+            let live_lifelines: std::collections::BTreeSet<EgressKey> = map
+                .entries()
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|(_, v)| v.generation == u32::MAX)
+                .map(|(k, _)| k)
+                .collect();
             for k in &touched {
+                if live_lifelines.contains(k) {
+                    continue;
+                }
                 if map.remove(k).is_err() {
                     rollback_ok = false;
                 }
             }
             for (k, v) in &snapshot {
+                if live_lifelines.contains(k) {
+                    continue;
+                }
                 if map.insert(k, v).is_err() {
                     rollback_ok = false;
                 }
@@ -922,14 +937,19 @@ impl EgressPolicy {
     ) -> anyhow::Result<()> {
         // RC7-069: Ignore active host-containment lifelines (`generation == u32::MAX`)
         // preserved across SIGHUP so verify_map never triggers spurious containment rollback.
-        let actual: BTreeMap<EgressKey, EgressRule> = map
-            .entries()?
+        let all_entries = map.entries()?;
+        let lifeline_keys: std::collections::BTreeSet<EgressKey> = all_entries
+            .iter()
+            .filter(|(_, v)| v.generation == u32::MAX)
+            .map(|(k, _)| *k)
+            .collect();
+        let actual: BTreeMap<EgressKey, EgressRule> = all_entries
             .into_iter()
             .filter(|(_, v)| v.generation != u32::MAX)
             .collect();
         let expected_filtered: BTreeMap<EgressKey, EgressRule> = expected
             .iter()
-            .filter(|(k, _)| actual.contains_key(k) || expected.contains_key(k))
+            .filter(|(k, _)| !lifeline_keys.contains(k))
             .map(|(k, v)| (*k, *v))
             .collect();
         if actual.len() != expected_filtered.len() {
@@ -1591,7 +1611,18 @@ fn restore_exact<M: EgressPolicyMap, A: EgressArmSlot>(
     old_runtime: &EgressRuntime,
 ) -> anyhow::Result<()> {
     clear_policy_raw(map)?;
+    // RC7-069: Collect live containment lifelines (generation == u32::MAX) still
+    // preserved in `map` after clear_policy_raw so rollback never overwrites them.
+    let live_lifelines: std::collections::BTreeSet<EgressKey> = map
+        .entries()?
+        .into_iter()
+        .filter(|(_, r)| r.generation == u32::MAX)
+        .map(|(k, _)| k)
+        .collect();
     for (key, rule) in old_map {
+        if live_lifelines.contains(key) {
+            continue;
+        }
         map.insert(key, rule)?;
     }
     EgressPolicy::verify(map, old_map)?;

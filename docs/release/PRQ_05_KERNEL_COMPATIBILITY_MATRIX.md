@@ -1,62 +1,75 @@
 # WARDEN-PRQ-01 — Phase 5 Kernel / Distribution Compatibility Matrix
 
-status=`NOT_QUALIFIED — RC.7 qualification build not executed: five guest rows, bare-host row, armed egress, exhaustive egress, fifteen-hook armed matrix, kill-responder matrix, containment, remote actions, live Cloud/SENTINEL delivery, E-09 and 24 h soak all NOT_RUN; historical rc.6 rows (655 PASS / 0 FAIL / 0 BLOCKED + 57/0/0 isolated) apply only to artifact 80828fb0… / object 241dd44b…`
+status=`NOT_QUALIFIED — RC.8 qualification build not executed: five guest rows, bare-host row, armed egress, exhaustive egress, twenty-two-hook armed matrix, kill-responder matrix, containment, remote actions, live Cloud/SENTINEL delivery, E-09 and 24 h soak all NOT_RUN; historical rc.6/rc.7 evidence applies only to its own artifacts/objects`
 
-artifact 51064786ced8a4561b5071706b485a8023a503bac2b5c6c73fc6c8cea19c1a17
-version warden 0.1.0-rc.7
+version warden 0.1.0-rc.8
 
-The current candidate is `warden 0.1.0-rc.7`, an **unpublished** qualification
-candidate. Its rebuilt embedded eBPF object is 2,074,256 bytes, object SHA-256
-`7be8fcc1d2e7bd8f589920094ee2251317eb34f5c7005ca14c853f1c491df2f5`,
-FNV-1a `d92496f7709f42da` (72 program entries: 60 logical programs, 3
-cross-kernel ABI variants, 9 `fentry` trampolines; 32 observational sensors,
-6 `fexit` volume counters, fifteen BPF-LSM guarded-file hooks including the
-optional `lsm/inode_link` and `lsm/inode_getattr`, 4 cgroup egress gates, 2
-`cgroup_skb` wire taps and 1 optional XDP shield). It carries the RASA and Wave 1/Wave 2
-source fixes: BPF lifecycle authorization, kernelfs mount exemptions, verified
-sticky-origin and ancestor name classification, atomic staged quarantine with
-rollback cleanup, `lsm/inode_getattr` metadata guard, and unified network
-canonicalization.
+The current candidate is `warden 0.1.0-rc.8`, an **unpublished** qualification
+candidate. Its rebuilt embedded eBPF object is 2,311,040 bytes, object SHA-256
+`cd61c76ca4321a99b189c8249206a931a6ef5506c0742271c8a1b44a4e155787`,
+FNV-1a `6ba6ed4a009da028` (76 program sections / 79 program symbols: 67
+logical programs, 3 cross-kernel ABI variants, 9 `fentry` trampolines; 32
+observational sensors, 6 `fexit` volume counters, twenty-two BPF-LSM
+guarded-file/process-hardening hooks including the optional `lsm/inode_link`,
+`lsm/inode_getattr`, `lsm/bpf_map`, `lsm/bprm_committing_creds`,
+`lsm/task_alloc`, `lsm/sb_mount`, `lsm/move_mount`, `lsm/sb_umount` and
+`lsm/socket_create`, 4 cgroup egress gates, 2 `cgroup_skb` wire taps and 1
+optional XDP shield). It carries the Wave 1/Wave 2/Wave 3 source fixes: BPF
+lifecycle authorization, kernelfs mount exemptions, verified sticky-origin and
+ancestor name classification, atomic staged quarantine with rollback cleanup,
+`lsm/inode_getattr` metadata guard, unified network canonicalization, guarded
+mount boundaries, kernel BPF-map write protection, taint propagation, bounded
+TCP DNS stream reassembly, transactional XDP allowlist updates and fail-visible
+runtime-config/containment cleanup.
 
 **No privileged qualification has been run on this object.** Every qualification
 row below is `NOT_RUN`, and the candidate is explicitly **not qualified**.
 Historical Release Candidate 6 evidence (artifact `80828fb0…` / object
-`241dd44b…`) is retained below for that prior object only and must not be
-carried forward as qualification of the current Release Candidate 7 object.
+`241dd44b…`) and Release Candidate 7 evidence (artifact `a5c297e8…` / object
+`5cec550c…`) are retained for those prior objects only and must not be
+carried forward as qualification of the current Release Candidate 8 object.
 
-## 1. Release Candidate 7 candidate (unpublished qualification build; every privileged qualification row NOT_RUN)
+## 1. Release Candidate 8 candidate (unpublished qualification build; every privileged qualification row NOT_RUN)
 
 ### 1.1 Method and harness boundary
 
-The current Release Candidate 7 embedded eBPF object is 2,074,256 bytes,
-SHA-256 `7be8fcc1d2e7bd8f589920094ee2251317eb34f5c7005ca14c853f1c491df2f5`,
-FNV-1a `d92496f7709f42da` (72 entries / 60 logical programs / 15 BPF-LSM hooks).
+The current Release Candidate 8 embedded eBPF object is 2,311,040 bytes,
+SHA-256 `cd61c76ca4321a99b189c8249206a931a6ef5506c0742271c8a1b44a4e155787`,
+FNV-1a `6ba6ed4a009da028` (76 sections / 79 symbols / 67 logical programs / 22
+BPF-LSM hooks).
 The harness and pre-registered soak plans in the repository are pinned to the
-historical rc.6 artifact and have not been executed against rc.7. Reusing the
-same scripts on the rc.7 object requires an explicit run and review; no row
-result transfers by similarity of source or object shape.
+historical rc.6 or rc.7 artifacts and have not been executed against rc.8.
+Reusing the same scripts on the rc.8 object requires an explicit run and
+review; no row result transfers by similarity of source or object shape.
 
 ### 1.2 Qualification rows on this object
 
-| Qualification row | Status on Release Candidate 7 object | Boundary |
+| Qualification row | Status on Release Candidate 8 object | Boundary |
 |---|---|---|
-| Five guest-kernel compatibility rows (Debian 13, Debian 12, Rocky Linux 9.9, Ubuntu 22.04, Ubuntu 24.04) | `NOT_RUN` | No rc.7 artifact has been booted, loaded or attached on any guest kernel |
-| Bare-host row (Ubuntu 26.04.1, `7.0.0-15-generic`) | `NOT_RUN` | Requires user interactive sudo; rc.7 was not executed on the host |
-| Armed egress enforcement matrix (4 hooks) | `NOT_RUN` | Not executed against the rc.7 artifact |
-| Exhaustive cgroup egress matrix | `NOT_RUN` | Not executed against the rc.7 artifact |
-| Per-hook BPF-LSM armed matrix (fifteen hooks including `inode_link` and `inode_getattr`) | `NOT_RUN` | Not executed against the rc.7 artifact |
-| Kill-responder edge matrix | `NOT_RUN` | Not executed against the rc.7 artifact |
-| Real host containment (`contain_host` / `lift_containment`) on a disposable VM | `NOT_RUN` | Not executed against the rc.7 artifact |
-| Deep remote actions (`kill_process`, `freeze_cgroup`, `thaw_cgroup`, `quarantine_file`, `fetch_forensics`) | `NOT_RUN` | Not executed against the rc.7 artifact |
-| Phase 2 posture upload and `set_posture` / `scan_posture` | `NOT_RUN` | Not executed against the rc.7 artifact |
-| Live WARDEN Cloud / SENTINEL delivery | `NOT_RUN` | No authorized endpoint, tenant, credential or permission; not executed against the rc.7 artifact |
+| Five guest-kernel compatibility rows (Debian 13, Debian 12, Rocky Linux 9.9, Ubuntu 22.04, Ubuntu 24.04) | `NOT_RUN` | No rc.8 artifact has been booted, loaded or attached on any guest kernel |
+| Bare-host row (Ubuntu 26.04.1, `7.0.0-15-generic`) | `NOT_RUN` | Requires user interactive sudo; rc.8 was not executed on the host |
+| Armed egress enforcement matrix (4 hooks) | `NOT_RUN` | Not executed against the rc.8 artifact |
+| Exhaustive cgroup egress matrix | `NOT_RUN` | Not executed against the rc.8 artifact |
+| Per-hook BPF-LSM armed matrix (twenty-two hooks including `inode_link`, `inode_getattr`, `bpf_map`, `task_alloc` and the mount guards) | `NOT_RUN` | Not executed against the rc.8 artifact |
+| Kill-responder edge matrix | `NOT_RUN` | Not executed against the rc.8 artifact |
+| Real host containment (`contain_host` / `lift_containment`) on a disposable VM | `NOT_RUN` | Not executed against the rc.8 artifact |
+| Deep remote actions (`kill_process`, `freeze_cgroup`, `thaw_cgroup`, `quarantine_file`, `fetch_forensics`) | `NOT_RUN` | Not executed against the rc.8 artifact |
+| Phase 2 posture upload and `set_posture` / `scan_posture` | `NOT_RUN` | Not executed against the rc.8 artifact |
+| Live WARDEN Cloud / SENTINEL delivery | `NOT_RUN` | No authorized endpoint, tenant, credential or permission; not executed against the rc.8 artifact |
 | E-09 forced `map_full` live insert refusal | `NOT_RUN` | Capacity guards make a natural full-map insert unreachable on this object |
-| 24 h soak | `NOT_RUN` | No soak has run on the rc.7 object; the rc.6 plan is historical |
+| 24 h soak | `NOT_RUN` | No soak has run on the rc.8 object; the rc.6/rc.7 plans are historical |
 
 `NOT_RUN`, `BLOCKED` and `SKIP` are never reported as `PASS`. The current
 candidate remains `NOT_QUALIFIED`.
 
-### 1.3 Historical Release Candidate 6 evidence (not rc.7 qualification)
+### 1.3 Historical Release Candidate 7 evidence (not rc.8 qualification)
+
+Release Candidate 7 was an unpublished, unqualified candidate: artifact
+`a5c297e8…` / rebuilt object `5cec550c…` (2,063,088 bytes, 64 entries / 52
+logical programs / 9 BPF-LSM hooks). Every privileged qualification row was
+`NOT_RUN` for that object, and its evidence does not transfer to rc.8.
+
+### 1.4 Historical Release Candidate 6 evidence (not rc.8 qualification)
 
 The subsections below preserve the rc.6 record for artifact `80828fb0…` /
 object `241dd44b…` only. The rc.6 candidate ran five guest-kernel rows
@@ -67,7 +80,7 @@ clean-config isolation; the raw host-config attempt 57 PASS / 1 FAIL is
 preserved, not counted as PASS), standalone exhaustive egress 96/96 per guest,
 kill-responder edge matrix 49/49 per guest, and real host containment
 168/168 on one Debian 13 disposable VM. Its 24 h soak was `NOT_RUN`. That
-record does not transfer to the rc.7 object.
+record does not transfer to the rc.8 object.
 
 ### Historical Release Candidate 6 candidate (five guest rows, eight-hook and kill-responder edge matrices on five guests, and bare-host row executed; not fully qualified; applies only to artifact `80828fb0…` / object `241dd44b…`)
 
