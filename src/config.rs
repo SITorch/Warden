@@ -2214,19 +2214,30 @@ pub fn lookup_uplink_host(host: &str) -> anyhow::Result<Vec<IpAddr>> {
     static IN_FLIGHT_DNS: AtomicUsize = AtomicUsize::new(0);
     const MAX_IN_FLIGHT_DNS: usize = 8;
     const DNS_CACHE_TTL: Duration = Duration::from_secs(30);
+    const DNS_STALE_GRACE_TTL: Duration = Duration::from_secs(900);
 
     let key = host.trim().to_ascii_lowercase();
     let cache = CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    let mut stale_fallback: Option<Vec<IpAddr>> = None;
     if let Ok(guard) = cache.lock() {
         if let Some((at, ips)) = guard.get(&key) {
-            if at.elapsed() < DNS_CACHE_TTL && !ips.is_empty() {
-                return Ok(ips.clone());
+            if !ips.is_empty() {
+                let age = at.elapsed();
+                if age < DNS_CACHE_TTL {
+                    return Ok(ips.clone());
+                }
+                if age < DNS_STALE_GRACE_TTL {
+                    stale_fallback = Some(ips.clone());
+                }
             }
         }
     }
     let cur = IN_FLIGHT_DNS.fetch_add(1, Ordering::AcqRel);
     if cur >= MAX_IN_FLIGHT_DNS {
         IN_FLIGHT_DNS.fetch_sub(1, Ordering::AcqRel);
+        if let Some(ips) = stale_fallback {
+            return Ok(ips);
+        }
         anyhow::bail!("DNS lookup concurrency cap ({MAX_IN_FLIGHT_DNS}) reached");
     }
     struct Guard<'a>(&'a AtomicUsize);
@@ -2250,16 +2261,34 @@ pub fn lookup_uplink_host(host: &str) -> anyhow::Result<Vec<IpAddr>> {
         Ok(Ok(ips)) => {
             if !ips.is_empty() {
                 if let Ok(mut guard) = cache.lock() {
-                    if guard.len() >= 128 {
-                        guard.clear();
+                    if !guard.contains_key(&key) && guard.len() >= 128 {
+                        if let Some(oldest_k) = guard
+                            .iter()
+                            .min_by_key(|(_, (at, _))| *at)
+                            .map(|(k, _)| k.clone())
+                        {
+                            guard.remove(&oldest_k);
+                        }
                     }
                     guard.insert(key, (std::time::Instant::now(), ips.clone()));
                 }
+                return Ok(ips);
+            }
+            if let Some(stale) = stale_fallback {
+                return Ok(stale);
             }
             Ok(ips)
         }
-        Ok(Err(e)) => anyhow::bail!("DNS lookup failed: {e}"),
+        Ok(Err(e)) => {
+            if let Some(stale) = stale_fallback {
+                return Ok(stale);
+            }
+            anyhow::bail!("DNS lookup failed: {e}")
+        }
         Err(mpsc::RecvTimeoutError::Timeout) => {
+            if let Some(stale) = stale_fallback {
+                return Ok(stale);
+            }
             anyhow::bail!("DNS lookup did not finish within {UPLINK_DNS_BUDGET:?}")
         }
         Err(mpsc::RecvTimeoutError::Disconnected) => anyhow::bail!("DNS helper thread died"),

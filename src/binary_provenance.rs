@@ -141,6 +141,8 @@ pub struct FileSecuritySnapshot {
     pub dev: u64,
     pub ino: u64,
     pub size: u64,
+    pub mtime_sec: i64,
+    pub mtime_nsec: i64,
     pub uid: u32,
     pub gid: u32,
     pub mode: u32,
@@ -206,6 +208,8 @@ pub struct BinaryProvenanceRecord {
     pub dev: u64,
     pub ino: u64,
     pub size: u64,
+    pub mtime_sec: i64,
+    pub mtime_nsec: i64,
     pub uid: u32,
     pub gid: u32,
     pub mode: u32,
@@ -1382,20 +1386,17 @@ pub fn detect_file_security_drift(
     }
 
     // 2. Binary replaced at tracked path (different SHA-256, Build-ID,
-    // WRD-05: transition from hashed to oversized/unhashed binary, OR RC7-260:
-    // dev/ino/size replacement on oversized >64 MiB binaries where sha256 is None).
-    let hash_changed = match (prev.sha256.as_deref(), curr.sha256.as_deref()) {
-        (Some(a), Some(b)) => a != b,
-        (Some(_), None) => true,
-        _ => false,
-    };
-    let build_id_changed = match (prev.build_id.as_deref(), curr.build_id.as_deref()) {
-        (Some(a), Some(b)) => a != b,
-        _ => false,
-    };
+    // WRD-05 / RC8-W2: any SHA-256 or Build-ID presence/value transition, OR
+    // dev/ino/size/mtime replacement on oversized >64 MiB binaries where sha256 is None).
+    let hash_changed = prev.sha256 != curr.sha256;
+    let build_id_changed = prev.build_id != curr.build_id;
     let oversized_replaced = prev.sha256.is_none()
         && curr.sha256.is_none()
-        && (prev.dev != curr.dev || prev.ino != curr.ino || prev.size != curr.size);
+        && (prev.dev != curr.dev
+            || prev.ino != curr.ino
+            || prev.size != curr.size
+            || prev.mtime_sec != curr.mtime_sec
+            || prev.mtime_nsec != curr.mtime_nsec);
     if hash_changed || build_id_changed || oversized_replaced {
         return Some(ProvenanceAlert {
             kind: "binary_replaced_at_path",
@@ -1781,6 +1782,8 @@ impl BinaryProvenanceEngine {
             dev: meta.dev(),
             ino: meta.ino(),
             size: meta.size(),
+            mtime_sec: meta.mtime(),
+            mtime_nsec: meta.mtime_nsec(),
             uid: meta.uid(),
             gid: meta.gid(),
             mode,
@@ -1833,8 +1836,14 @@ impl BinaryProvenanceEngine {
         };
 
         // 1. Check LD_PRELOAD / LD_AUDIT / GCONV_PATH abuse in `/proc/<pid>/environ`
-        //    (skipping pid <= 1 and Warden's own PID) plus zero-I/O cmdline fallback.
-        let mut ld_hits = if proc.pid > 1 && proc.pid != self_pid {
+        //    (skipping pid <= 1, Warden's own PID, and PIDs recycled since `proc.starttime`)
+        //    plus zero-I/O cmdline fallback.
+        let proc_live_same = proc.pid > 1
+            && proc.pid != self_pid
+            && proc
+                .starttime
+                .is_none_or(|st| crate::events::starttime_of(proc.pid) == Some(st));
+        let mut ld_hits = if proc_live_same {
             inspect_proc_ld_env(proc.pid)
         } else {
             Vec::new()
@@ -1898,7 +1907,7 @@ impl BinaryProvenanceEngine {
         }
 
         // 2. Check `/proc/<pid>/maps` for untrusted/deleted `.so` or `memfd:` exec mappings
-        let map_anoms = if proc.pid > 1 && proc.pid != self_pid {
+        let map_anoms = if proc_live_same {
             inspect_proc_maps(proc.pid)
         } else {
             Vec::new()
@@ -1935,6 +1944,8 @@ impl BinaryProvenanceEngine {
             dev: r.dev,
             ino: r.ino,
             size: r.size,
+            mtime_sec: r.mtime_sec,
+            mtime_nsec: r.mtime_nsec,
             uid: r.uid,
             gid: r.gid,
             mode: r.mode,
@@ -2026,6 +2037,8 @@ impl BinaryProvenanceEngine {
                 prev.dev != curr_snap.dev
                     || prev.ino != curr_snap.ino
                     || prev.size != curr_snap.size
+                    || prev.mtime_sec != curr_snap.mtime_sec
+                    || prev.mtime_nsec != curr_snap.mtime_nsec
                     || prev.mode != curr_snap.mode
                     || prev.uid != curr_snap.uid
                     || prev.gid != curr_snap.gid
@@ -2451,6 +2464,8 @@ fn scan_dirs_for_suid_and_caps(
                     dev: meta.dev(),
                     ino: meta.ino(),
                     size: meta.size(),
+                    mtime_sec: meta.mtime(),
+                    mtime_nsec: meta.mtime_nsec(),
                     uid: meta.uid(),
                     gid: meta.gid(),
                     mode,
@@ -2665,6 +2680,8 @@ mod tests {
             dev: 1,
             ino: 99,
             size: 4096,
+            mtime_sec: 1_700_000_000,
+            mtime_nsec: 0,
             uid: 33,
             gid: 33,
             mode: 0o100755,
@@ -2706,6 +2723,8 @@ mod tests {
             dev: 1,
             ino: 500,
             size: 1024,
+            mtime_sec: 1_700_000_000,
+            mtime_nsec: 0,
             uid: 0,
             gid: 0,
             mode: 0o100755,

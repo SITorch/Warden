@@ -6,7 +6,10 @@
 #   sudo cp systemd/warden-xdp.conf.example /etc/systemd/system/warden.service.d/xdp.conf
 #   sudo systemctl daemon-reload && sudo systemctl restart warden
 [Service]
+RestrictAddressFamilies=
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 # W8-H11 + RC7-251: XDP / cgroup BPF attachment requires CAP_NET_ADMIN (omit CAP_KILL).
+AmbientCapabilities=
 AmbientCapabilities=CAP_BPF CAP_PERFMON CAP_SYS_PTRACE CAP_SYS_ADMIN CAP_NET_ADMIN
+CapabilityBoundingSet=
 CapabilityBoundingSet=CAP_BPF CAP_PERFMON CAP_SYS_PTRACE CAP_SYS_ADMIN CAP_NET_ADMIN

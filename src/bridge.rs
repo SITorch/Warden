@@ -781,16 +781,31 @@ pub fn envelope_with_health(
 /// `SocketAddr` fed to the existing `TcpStream` path.
 trait DnsResolver: Send + Sync {
     fn lookup(&self, host: &str, port: u16) -> io::Result<SocketAddr>;
+    fn lookup_all(&self, host: &str, port: u16) -> io::Result<Vec<SocketAddr>> {
+        self.lookup(host, port).map(|a| vec![a])
+    }
 }
 
 struct SystemDnsResolver;
 
 impl DnsResolver for SystemDnsResolver {
     fn lookup(&self, host: &str, port: u16) -> io::Result<SocketAddr> {
-        (host, port)
-            .to_socket_addrs()?
+        self.lookup_all(host, port)?
+            .into_iter()
             .next()
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "resolved to no addresses"))
+    }
+
+    fn lookup_all(&self, host: &str, port: u16) -> io::Result<Vec<SocketAddr>> {
+        let addrs: Vec<SocketAddr> = (host, port).to_socket_addrs()?.take(8).collect();
+        if addrs.is_empty() {
+            Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "resolved to no addresses",
+            ))
+        } else {
+            Ok(addrs)
+        }
     }
 }
 

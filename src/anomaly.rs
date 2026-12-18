@@ -91,7 +91,7 @@ pub struct AnomalySignal {
 #[derive(Debug, Default)]
 struct ServiceProfile {
     last_seen_ns: u64,
-    current_bucket_id: u64,
+    current_bucket_id: Option<u64>,
     current_bucket_events: u64,
     last_alerted_bucket_id: u64,
     /// W8-M72: Count of completed active (non-idle, non-alerted) buckets so idle
@@ -141,10 +141,10 @@ impl BehavioralAnomalyEngine {
             if let Some(exe) = proc.exe.as_deref() {
                 if !exe.is_empty() && !prof.known_exes.contains(exe) {
                     let warmed_up = prof.total_execs > MIN_WARMUP_EXECS;
-                    // WARDEN-V6-29: Rotate `overflow_alerted_exes` via bounded FIFO
-                    // once full (128) instead of permanently blinding novel-binary
-                    // detection after 192 distinct executables.
-                    let recorded = if prof.known_exes.len() < MAX_KNOWN_EXES {
+                    // Record into `known_exes` ONLY during warmup; post-warmup
+                    // novel binaries are tracked in bounded `overflow_alerted_exes`
+                    // so alerting once never whitelists a rogue binary into baseline.
+                    let recorded = if !warmed_up && prof.known_exes.len() < MAX_KNOWN_EXES {
                         prof.known_exes.insert(exe.to_string());
                         true
                     } else if !prof.overflow_alerted_exes.contains(exe) {
@@ -180,16 +180,19 @@ impl BehavioralAnomalyEngine {
             return novel_exe_alert;
         }
         let bucket_id = ts_ns / BUCKET_WIDTH_NS;
-        if prof.current_bucket_id == 0 {
-            prof.current_bucket_id = bucket_id;
-            prof.current_bucket_events = 1;
-            return novel_exe_alert;
-        }
-        if bucket_id < prof.current_bucket_id {
+        let current_bucket_id = match prof.current_bucket_id {
+            Some(id) => id,
+            None => {
+                prof.current_bucket_id = Some(bucket_id);
+                prof.current_bucket_events = 1;
+                return novel_exe_alert;
+            }
+        };
+        if bucket_id < current_bucket_id {
             // Out-of-order per-CPU timestamp: do not roll backwards or fold prematurely.
             return novel_exe_alert;
         }
-        if bucket_id == prof.current_bucket_id {
+        if bucket_id == current_bucket_id {
             prof.current_bucket_events = prof.current_bucket_events.saturating_add(1);
             if novel_exe_alert.is_some() {
                 return novel_exe_alert;
@@ -227,7 +230,7 @@ impl BehavioralAnomalyEngine {
 
         // Bucket rolled over: W8-M72 — skip folding alerted anomalous burst buckets
         // into the Welford baseline so attacks cannot poison future Z-scores.
-        if prof.last_alerted_bucket_id != prof.current_bucket_id {
+        if prof.last_alerted_bucket_id != current_bucket_id {
             let mut completed = prof.current_bucket_events as f64;
             // RASA-080: Winsorize completed bucket counts once warmed up so
             // sub-threshold spikes cannot gradually inflate the Welford baseline.
@@ -242,26 +245,18 @@ impl BehavioralAnomalyEngine {
                 prof.active_buckets = prof.active_buckets.saturating_add(1);
             }
         }
-        let skipped = bucket_id
-            .saturating_sub(prof.current_bucket_id)
-            .saturating_sub(1);
-        for _ in 0..skipped.min(60) {
-            prof.event_rate_stats.update(0.0);
-        }
-        prof.current_bucket_id = bucket_id;
+        prof.current_bucket_id = Some(bucket_id);
         prof.current_bucket_events = 1;
         novel_exe_alert
     }
 
     fn evict_oldest(&mut self) {
         // W8-M72: Protect established/warmed-up service profiles from ephemeral
-        // churn eviction by preferring to evict unestablished profiles first.
+        // churn eviction by preferring to evict profiles below MIN_WARMUP_BUCKETS.
         let candidate = self
             .profiles
             .iter()
-            .filter(|(_, p)| {
-                p.active_buckets < MIN_WARMUP_BUCKETS && p.total_execs < MIN_WARMUP_EXECS
-            })
+            .filter(|(_, p)| p.active_buckets < MIN_WARMUP_BUCKETS)
             .min_by_key(|(_, p)| p.last_seen_ns)
             .or_else(|| self.profiles.iter().min_by_key(|(_, p)| p.last_seen_ns))
             .map(|(k, _)| k.clone());

@@ -38,14 +38,9 @@ const MAX_TTL_SECS: u64 = 86_400;
 /// Canonicalize an `IpAddr`: unwrap IPv4-mapped IPv6 (`::ffff:a.b.c.d`) into
 /// `IpAddr::V4` so userspace keys and allowlists match the kernel's
 /// `egress_decide_v6` canonicalization byte-for-byte.
+#[inline]
 fn canonical_ip(ip: IpAddr) -> IpAddr {
-    match ip {
-        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
-            Some(v4) => IpAddr::V4(v4),
-            None => IpAddr::V6(v6),
-        },
-        other => other,
-    }
+    crate::net_canon::canonicalize_ip(ip)
 }
 
 /// Operating mode of the closed-loop quarantine controller.

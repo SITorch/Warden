@@ -117,6 +117,7 @@ pub struct TaintTracker {
     pending: Vec<TaintExfilAlert>,
     connect_cooldowns: HashMap<(u32, String), u64>,
     evictions_total: u64,
+    pending_dropped_total: u64,
 }
 
 impl TaintTracker {
@@ -139,6 +140,11 @@ impl TaintTracker {
     /// Total entries forcefully evicted due to reaching `MAX_TAINTED_PIDS`.
     pub fn evictions_total(&self) -> u64 {
         self.evictions_total
+    }
+
+    /// Total pending exfiltration alerts dropped when the bounded pending queue saturated.
+    pub fn pending_dropped_total(&self) -> u64 {
+        self.pending_dropped_total
     }
 
     /// Evict expired taint entries and enforce `MAX_TAINTED_PIDS`.
@@ -172,14 +178,14 @@ impl TaintTracker {
             }
         }
         if self.entries.len() >= MAX_TAINTED_PIDS {
-            // WARDEN-V6-19 + W8-L08: Reclaim already-exited or PID-reused anchored
-            // PIDs by verifying live `/proc/<pid>/stat` starttime equality before
-            // forcefully evicting live high-risk taints.
+            // WARDEN-V6-19 + W8-L08: Reclaim only PIDs that are provably reused
+            // (live `/proc/<pid>/stat` starttime != expected_st) so synthetic test
+            // entries or transient `/proc` read glitches do not strip active taints.
             self.entries.retain(|&pid, rec| {
                 let Some(expected_st) = rec.starttime else {
                     return true;
                 };
-                crate::events::starttime_of(pid) == Some(expected_st)
+                crate::events::starttime_of(pid).is_none_or(|live| live == expected_st)
             });
         }
         if self.entries.len() >= MAX_TAINTED_PIDS {
@@ -236,14 +242,14 @@ impl TaintTracker {
         if self.entries.len() >= MAX_TAINTED_PIDS {
             self.gc(ts_ns);
         }
-        // W8-L08: Preserve higher-priority taint source/origin/hop_depth when
-        // marking the same live process again (i.e. not a recycled PID).
+        // W8-L08: Preserve existing origin/hop_depth when re-tainting a live process
+        // with equal or lower priority taint source so attackers cannot launder hops.
         if let Some(existing) = self.entries.get_mut(&pid) {
             let pid_reused = match (existing.starttime, starttime) {
                 (Some(a), Some(b)) => a != b,
                 _ => false,
             };
-            if !pid_reused && existing.source.eviction_priority() > source.eviction_priority() {
+            if !pid_reused && existing.source.eviction_priority() >= source.eviction_priority() {
                 existing.tainted_ts_ns = existing.tainted_ts_ns.max(ts_ns);
                 if existing.starttime.is_none() {
                     existing.starttime = starttime;
@@ -316,7 +322,16 @@ impl TaintTracker {
     }
 
     /// Remove exited process from the taint table and per-PID connect cooldowns.
-    pub fn on_exit(&mut self, pid: u32) {
+    /// When `starttime` is supplied, refuse to clear an entry that clearly belongs
+    /// to a newer recycled process on the same PID.
+    pub fn on_exit(&mut self, pid: u32, starttime: Option<u64>) {
+        if let Some(exit_st) = starttime {
+            if let Some(rec) = self.entries.get(&pid) {
+                if matches!(rec.starttime, Some(stored_st) if stored_st != exit_st) {
+                    return;
+                }
+            }
+        }
         self.entries.remove(&pid);
         self.connect_cooldowns.retain(|(p, _), _| *p != pid);
     }
@@ -390,13 +405,23 @@ impl TaintTracker {
             self.connect_cooldowns
                 .retain(|_, ts| ts_ns.saturating_sub(*ts) < TAINT_CONNECT_COOLDOWN_NS);
             if self.connect_cooldowns.len() >= MAX_CONNECT_COOLDOWNS {
-                self.connect_cooldowns.clear();
+                let evict_n = (self.connect_cooldowns.len() / 4).max(1);
+                let mut entries: Vec<(u64, (u32, String))> = self
+                    .connect_cooldowns
+                    .iter()
+                    .map(|(k, &ts)| (ts, k.clone()))
+                    .collect();
+                entries.sort_unstable();
+                for (_, k) in entries.into_iter().take(evict_n) {
+                    self.connect_cooldowns.remove(&k);
+                }
             }
         }
         self.connect_cooldowns.insert(cd_key, ts_ns);
 
-        // Bound pending alert queue defensively.
+        // Bound pending alert queue defensively and track drops for telemetry blindness.
         if self.pending.len() >= 128 {
+            self.pending_dropped_total = self.pending_dropped_total.saturating_add(1);
             return;
         }
         self.pending.push(TaintExfilAlert {
@@ -491,7 +516,7 @@ mod tests {
         );
         t.on_fork(5000, 5001, 11_000);
         t.on_fork(5001, 5002, 12_000);
-        t.on_exit(5000);
+        t.on_exit(5000, None);
 
         t.on_connect(5002, 1000, "curl", "203.0.113.9:8443", 13_000);
         let alerts = t.drain();
@@ -501,7 +526,7 @@ mod tests {
         assert_eq!(alerts[0].hop_depth, 2);
         assert_eq!(alerts[0].source, TaintSource::InMemoryRwxStaging);
 
-        t.on_exit(5002);
+        t.on_exit(5002, None);
         t.on_connect(5002, 1000, "curl", "203.0.113.9:8443", 14_000);
         assert!(t.drain().is_empty());
     }

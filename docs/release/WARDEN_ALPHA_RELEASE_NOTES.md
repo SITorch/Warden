@@ -5,9 +5,9 @@
 > **Current candidate is not published.** `v0.1.0-rc.7` exists only as an
 > unpublished source tree and a local unpublished qualification binary: there
 > is no tag, no published package, and no published binary asset. The candidate
-> rebuilds the embedded eBPF object to **64 entries** (52 logical programs,
-> including 30 observational sensors and 9 BPF-LSM guards with the new optional
-> `lsm/inode_link`) and fixes the issues flagged across the four RASA review
+> rebuilds the embedded eBPF object to **72 entries** (60 logical programs,
+> including 32 observational sensors and 15 BPF-LSM guards with the optional
+> `lsm/inode_link` and `lsm/inode_getattr` hooks) and fixes the issues flagged across the RASA/RC8 review
 > waves: BPF lifecycle authorization, kernelfs mount exemptions, verified
 > sticky-origin and ancestor-name classification, and atomic staged quarantine
 > rollback with cleanup. **No privileged qualification has been run against
@@ -33,7 +33,7 @@ actions and Phase 2 posture agent, plus the rc.4 ring fix.
 |---|---|
 | Version | `0.1.0-rc.7` (unpublished candidate; not tagged, not published) |
 | Dependency basis | `Cargo.toml` and `Cargo.lock` at `0.1.0-rc.7` |
-| eBPF object | 2,063,088 bytes, SHA-256 `5cec550c4583b104f3b899f00e7616c8cae7ed9c569c59a34b1f36a8ec49e6b9`, FNV-1a `69891dbc0257a604`; 64 entries (52 logical programs: 30 observational, 6 `fexit`, 9 BPF-LSM including `lsm/inode_link`, 4 cgroup, 2 `cgroup_skb`, 1 XDP; plus 3 ABI variants and 9 `fentry` trampolines) |
+| eBPF object | 2,074,256 bytes, SHA-256 `7be8fcc1d2e7bd8f589920094ee2251317eb34f5c7005ca14c853f1c491df2f5`; 72 entries (60 logical programs: 32 observational, 6 `fexit`, 15 BPF-LSM including `lsm/inode_link` and `lsm/inode_getattr`, 4 cgroup, 2 `cgroup_skb`, 1 XDP; plus 3 ABI variants and 9 `fentry` trampolines) |
 | Provenance stamp | `bpf/.built-from` source digest `6c883e81…` paired with the object above |
 | Qualification artifact | `a5c297e8e41c2847a6f25e4c4f2af0f01faf711cf2754097caf2482520887a6d`, 9,146,784 B, built locally from `ee0f9ee` on `release/rc7`; not published |
 | Five-kernel harness | `NOT_RUN` on this object |
@@ -41,7 +41,7 @@ actions and Phase 2 posture agent, plus the rc.4 ring fix.
 | Exhaustive egress matrix | `NOT_RUN` on this object |
 | Live cloud E2E | `NOT_RUN` on this object (no authorized endpoint, tenant, credential or permission) |
 | Bare-host row | `NOT_RUN` on this object (requires user interactive sudo) |
-| Per-hook BPF-LSM armed matrix | `NOT_RUN` on this object (nine hooks including the optional `lsm/inode_link`) |
+| Per-hook BPF-LSM armed matrix | `NOT_RUN` on this object (fifteen hooks including optional `lsm/inode_rmdir`, `lsm/inode_link`, and `lsm/inode_getattr`) |
 | Kill-responder edge matrix | `NOT_RUN` on this object |
 | Clean-host install/service/reload/deadman | `NOT_RUN` on this object |
 | Host containment (live) | `NOT_RUN` on this object |
@@ -82,10 +82,11 @@ actions and Phase 2 posture agent, plus the rc.4 ring fix.
 - **Fixed: release security gate.** Replaced the production
   `CString::new("/").unwrap()` in `src/remote_control.rs` with a static C string
   literal; `scripts/check_release_security.py` passes.
-- **Inventory and regression coverage.** The rebuilt object contains **64
-  program entries**: **52 logical CO-RE eBPF programs**—30 observational sensors,
-  6 `fexit` volume counters, 9 BPF-LSM guarded-file programs (including the
-  optional `lsm/inode_link`), 4 cgroup egress gates, 2 `cgroup_skb` wire taps and
+- **Inventory and regression coverage.** The rebuilt object contains **72
+  program entries**: **60 logical CO-RE eBPF programs**—32 observational sensors,
+  6 `fexit` volume counters, 15 BPF-LSM guarded-file/process-hardening programs
+  (including the optional `lsm/inode_link` and `lsm/inode_getattr`), 4 cgroup
+  egress gates, 2 `cgroup_skb` wire taps and
   1 optional XDP shield—plus 3 cross-kernel ABI variants and 9 `fentry` fast-path
   trampolines. Added regression tests for lifecycle trust, kernelfs exemptions,
   spoofed sticky origins, synthetic ancestor classification and quarantine
@@ -108,10 +109,11 @@ delivery is production-qualified by this Release Candidate 7.
 
 ## What is included in this candidate
 
-- 52 logical CO-RE eBPF programs in a 64-entry object: 30 observational sensors
+- 60 logical CO-RE eBPF programs in a 72-entry object: 32 observational sensors
   (including the six `set*id` entry/return credential-attempt probes, the
   `io_uring` ring-creation sensor, and both in-memory exec guards), 6 volume
-  counters, 9 BPF-LSM file guards (including the optional `lsm/inode_link`), 4
+  counters, 15 BPF-LSM file/process guards (including the optional `lsm/inode_link`
+  and `lsm/inode_getattr`), 4
   optional cgroup egress hooks, 2 `cgroup_skb` wire taps, and 1 optional XDP
   ingress shield. The remaining entries are 3 cross-kernel ABI compatibility
   variants (`warden_guard_inode_setattr_legacy`, `warden_vol_udp_in_legacy`, and

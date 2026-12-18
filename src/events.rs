@@ -224,12 +224,14 @@ pub enum AccessHook {
     Permission = 6,
     /// `lsm/file_mprotect`: mprotect() escalation on an already-mapped guarded file (H-2).
     Mprotect = 7,
+    /// `lsm/inode_getattr`: metadata/stat inspection (including `O_PATH` + `fstat`/`statx`).
+    Getattr = 8,
 }
 
 impl AccessHook {
-    /// The seven file-access chokepoints the enforcing layer can deny at, in wire
+    /// The file-access chokepoints the enforcing layer can deny at, in wire
     /// order. See [`SignalDelivery::ALL`] for why the list is public.
-    pub const ALL: [AccessHook; 7] = [
+    pub const ALL: [AccessHook; 8] = [
         AccessHook::Open,
         AccessHook::Mmap,
         AccessHook::Unlink,
@@ -237,6 +239,7 @@ impl AccessHook {
         AccessHook::Setattr,
         AccessHook::Permission,
         AccessHook::Mprotect,
+        AccessHook::Getattr,
     ];
 
     pub fn from_u32(v: u32) -> Option<Self> {
@@ -248,6 +251,7 @@ impl AccessHook {
             5 => Some(AccessHook::Setattr),
             6 => Some(AccessHook::Permission),
             7 => Some(AccessHook::Mprotect),
+            8 => Some(AccessHook::Getattr),
             _ => None,
         }
     }
@@ -260,6 +264,7 @@ impl AccessHook {
             AccessHook::Setattr => "setattr",
             AccessHook::Permission => "permission",
             AccessHook::Mprotect => "mprotect",
+            AccessHook::Getattr => "getattr",
         }
     }
 }
@@ -1240,17 +1245,19 @@ impl RawEvent {
         // file: it is what an object built before the kernel stamped these leaves
         // behind, and what a task with no address space gives, and the caller must
         // fall back to its weaker evidence rather than match against inode 0.
-        let actor_exe_file =
-            if (kind == Kind::BpfLoad || kind == Kind::Exec || kind == Kind::Module)
-                && raw.cap_new != 0
-            {
-                Some(ExeIdentity {
-                    dev: raw.cap_old,
-                    ino: raw.cap_new,
-                })
-            } else {
-                None
-            };
+        let actor_exe_file = if (kind == Kind::BpfLoad
+            || kind == Kind::Exec
+            || kind == Kind::Module
+            || kind == Kind::Mount)
+            && raw.cap_new != 0
+        {
+            Some(ExeIdentity {
+                dev: raw.cap_old,
+                ino: raw.cap_new,
+            })
+        } else {
+            None
+        };
         let signal_from_parent = kind == Kind::Signal && raw.aux2 & WARDEN_SIGNAL_FROM_PARENT != 0;
         // W2K-04: which call aimed the signal. Only the hook can say — the siginfo is
         // gone by the time this record is read. Decoded for SIGNAL alone, because
@@ -3233,6 +3240,8 @@ mod tests {
         assert_eq!(AccessHook::Permission.as_str(), "permission");
         assert_eq!(AccessHook::from_u32(7), Some(AccessHook::Mprotect));
         assert_eq!(AccessHook::Mprotect.as_str(), "mprotect");
+        assert_eq!(AccessHook::from_u32(8), Some(AccessHook::Getattr));
+        assert_eq!(AccessHook::Getattr.as_str(), "getattr");
         assert_eq!(AccessHook::from_u32(0), None);
         assert_eq!(AccessHook::Rename.as_str(), "rename");
         assert_eq!(
@@ -3547,6 +3556,7 @@ mod tests {
             if kind == Kind::BpfLoad as u32
                 || kind == Kind::Exec as u32
                 || kind == Kind::Module as u32
+                || kind == Kind::Mount as u32
             {
                 assert_eq!(
                     e.actor_exe_file,
@@ -3554,7 +3564,7 @@ mod tests {
                         dev: raw.cap_old,
                         ino: raw.cap_new,
                     }),
-                    "iteration {i}: bpfload/exec/module record folds its two free slots"
+                    "iteration {i}: bpfload/exec/module/mount record folds its two free slots"
                 );
             } else {
                 assert_eq!(

@@ -328,6 +328,15 @@ enum RewriteFaultStage {
     Rename,
 }
 
+fn record_is_priority(rec: &Record) -> bool {
+    let Ok(s) = std::str::from_utf8(&rec.body) else {
+        return false;
+    };
+    s.contains("\"severity\":\"critical\"")
+        || s.contains("\"event_type\":\"self_tamper\"")
+        || s.contains("\"event_type\":\"self_degraded\"")
+}
+
 impl Spool {
     fn open(path: &Path, max_bytes: u64) -> anyhow::Result<Self> {
         // Phase 2 trust hardening: create/validate the parent once, hold its
@@ -539,9 +548,43 @@ impl Spool {
     /// record that looks complete and is not. The newest events are also the
     /// ones still flowing from a live incident, so evicting the oldest would
     /// discard the beginning of the story the operator is trying to read.
+    fn evict_non_priority_for(&mut self, deficit: u64) -> bool {
+        if deficit == 0 {
+            return true;
+        }
+        let mut drop_indices = Vec::new();
+        let mut reclaimed = 0u64;
+        for (i, rec) in self.queued.iter().enumerate() {
+            if record_is_priority(rec) {
+                continue;
+            }
+            drop_indices.push(i);
+            reclaimed = reclaimed.saturating_add(rec.body.len() as u64 + 1);
+            if reclaimed >= deficit {
+                break;
+            }
+        }
+        if drop_indices.is_empty() {
+            return false;
+        }
+        if self.rewrite_excluding(&drop_indices).is_err() {
+            return false;
+        }
+        let mut idx = 0usize;
+        self.queued.retain(|_| {
+            let keep = !drop_indices.contains(&idx);
+            idx += 1;
+            keep
+        });
+        deficit <= reclaimed
+    }
+
     fn append(&mut self, rec: Record) -> Result<(), SpoolError> {
         let need = rec.body.len() as u64 + 1;
-        if self.file_bytes + need > self.max_bytes && self.should_compact() {
+        let is_prio = record_is_priority(&rec);
+        if self.file_bytes + need > self.max_bytes
+            && (self.should_compact() || (is_prio && self.delivered > 0))
+        {
             // Reclaim before refusing. Delivered records occupy the file until a
             // rewrite, so without this the cap would fire while the *undelivered*
             // set was still far below it — a spool that refuses to buffer during
@@ -552,6 +595,10 @@ impl Spool {
                      file that still holds delivered records"
                 );
             }
+        }
+        if self.file_bytes + need > self.max_bytes && is_prio && need <= self.max_bytes {
+            let deficit = (self.file_bytes + need).saturating_sub(self.max_bytes);
+            let _ = self.evict_non_priority_for(deficit);
         }
         if self.file_bytes + need > self.max_bytes {
             return Err(SpoolError::Full);
@@ -585,11 +632,25 @@ impl Spool {
             return (0, 0, None);
         }
         let total_need: u64 = batch.iter().map(|r| r.body.len() as u64 + 1).sum();
-        if self.file_bytes + total_need > self.max_bytes && self.should_compact() {
+        let has_prio = batch.iter().any(record_is_priority);
+        if self.file_bytes + total_need > self.max_bytes
+            && (self.should_compact() || (has_prio && self.delivered > 0))
+        {
             if let Err(e) = self.compact() {
                 log::warn!(
                     "bridge: spool compaction failed ({e}); the cap is now measured against a                      file that still holds delivered records"
                 );
+            }
+        }
+        if has_prio {
+            let prio_need: u64 = batch
+                .iter()
+                .filter(|r| record_is_priority(r))
+                .map(|r| r.body.len() as u64 + 1)
+                .sum();
+            if self.file_bytes + prio_need > self.max_bytes && prio_need <= self.max_bytes {
+                let deficit = (self.file_bytes + prio_need).saturating_sub(self.max_bytes);
+                let _ = self.evict_non_priority_for(deficit);
             }
         }
 

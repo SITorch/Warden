@@ -219,7 +219,37 @@ impl ContainmentController {
     /// Engage host-wide network containment across kernel maps (`egress` + `xdp`),
     /// preserving any previous gate state for clean restoration on `lift`.
     #[allow(clippy::too_many_arguments)]
+    #[allow(dead_code)]
     pub fn engage_on_maps(
+        &mut self,
+        egress_pol: Option<&mut dyn EgressPolicyMap>,
+        lpm_v4: Option<&mut dyn EgressLpmV4Map>,
+        lpm_v6: Option<&mut dyn EgressLpmV6Map>,
+        lifeline: &ContainmentLifeline,
+        command_id: &str,
+        reason: &str,
+        now_unix: i64,
+        mono_now_ns: u64,
+        auto_lift_secs: u64,
+        prev_gates: (Option<bool>, Option<bool>, Option<u32>),
+    ) -> Result<usize> {
+        self.engage_on_maps_inner(
+            egress_pol,
+            lpm_v4,
+            lpm_v6,
+            lifeline,
+            command_id,
+            reason,
+            now_unix,
+            mono_now_ns,
+            auto_lift_secs,
+            prev_gates,
+            true,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn engage_on_maps_inner(
         &mut self,
         mut egress_pol: Option<&mut dyn EgressPolicyMap>,
         mut lpm_v4: Option<&mut dyn EgressLpmV4Map>,
@@ -231,6 +261,7 @@ impl ContainmentController {
         mono_now_ns: u64,
         auto_lift_secs: u64,
         prev_gates: (Option<bool>, Option<bool>, Option<u32>),
+        persist: bool,
     ) -> Result<usize> {
         let exp_mono = if auto_lift_secs > 0 {
             mono_now_ns.saturating_add(auto_lift_secs.saturating_mul(1_000_000_000))
@@ -435,14 +466,16 @@ impl ContainmentController {
             prev_xdp_mode: prev_gates.2,
             prev_xdp_synproxy_arm: None,
         });
-        if let Err(e) = self.persist_state() {
-            if let (Some(pol), Some(m4), Some(m6)) = (egress_pol, lpm_v4, lpm_v6) {
-                self.restore_handles(pol, m4, m6);
+        if persist {
+            if let Err(e) = self.persist_state() {
+                if let (Some(pol), Some(m4), Some(m6)) = (egress_pol, lpm_v4, lpm_v6) {
+                    self.restore_handles(pol, m4, m6);
+                }
+                self.handles = prev_handles;
+                self.state = prev_state;
+                let _ = self.persist_state();
+                return Err(e);
             }
-            self.handles = prev_handles;
-            self.state = prev_state;
-            let _ = self.persist_state();
-            return Err(e);
         }
         self.auto_lift_deadline = if auto_lift_secs > 0 {
             Some(std::time::Instant::now() + std::time::Duration::from_secs(auto_lift_secs))
@@ -590,7 +623,7 @@ impl ContainmentController {
         // `CFG_CONTAINMENT_ARM = 1` on BOTH egress and XDP-only hosts, and roll back cleanly on failure.
         let lifeline_entries = if has_egress {
             let (pol, m4, m6) = loaded.egress_policy_and_lpm_ungated();
-            let count = self.engage_on_maps(
+            let count = self.engage_on_maps_inner(
                 Some(pol),
                 Some(m4),
                 Some(m6),
@@ -601,6 +634,7 @@ impl ContainmentController {
                 mono_now_ns,
                 auto_lift_secs,
                 preserved_gates,
+                false,
             )?;
             if let Err(e) = loaded
                 .set_egress_arm(true)
@@ -613,7 +647,7 @@ impl ContainmentController {
             }
             count
         } else {
-            let count = self.engage_on_maps(
+            let count = self.engage_on_maps_inner(
                 None,
                 None,
                 None,
@@ -624,6 +658,7 @@ impl ContainmentController {
                 mono_now_ns,
                 auto_lift_secs,
                 preserved_gates,
+                false,
             )?;
             if let Err(e) = loaded.set_containment_arm(true) {
                 let _ = loaded.set_containment_arm(false);
@@ -634,7 +669,10 @@ impl ContainmentController {
         };
         if let Some(ref mut st) = self.state {
             st.prev_xdp_synproxy_arm = preserved_synproxy;
-            let _ = self.persist_state();
+            if let Err(e) = self.persist_state() {
+                self.lift_loaded(loaded, false);
+                return Err(e);
+            }
         }
         self.degraded_reason = None;
 
@@ -642,6 +680,7 @@ impl ContainmentController {
             let xdp_res = build_xdp_allow_sets(lifeline).and_then(|(xv4, xv6)| {
                 loaded.xdp_set_containment_allow(xv4, xv6)?;
                 loaded.xdp_engage_containment(exp_mono)?;
+                loaded.set_xdp_synproxy_arm(false)?;
                 loaded.set_xdp_mode(XdpMode::Armed)?;
                 Ok(())
             });
@@ -683,9 +722,13 @@ impl ContainmentController {
             rem_secs,
         )?;
         if let Some(ref mut st) = self.state {
+            let needs_persist = st.engaged_at_unix != orig.engaged_at_unix
+                || st.auto_lift_at_unix != orig.auto_lift_at_unix;
             st.engaged_at_unix = orig.engaged_at_unix;
             st.auto_lift_at_unix = orig.auto_lift_at_unix;
-            let _ = self.persist_state();
+            if needs_persist {
+                let _ = self.persist_state();
+            }
         }
         if orig_deadline.is_some() {
             self.auto_lift_deadline = orig_deadline;
@@ -708,16 +751,17 @@ impl ContainmentController {
         let _ = loaded.xdp_clear_containment_allow();
 
         if let Some(st) = prev {
-            if loaded.egress_containment_usable() && loaded.egress_runtime().enabled {
-                let arm = if force_disarm {
-                    false
-                } else {
+            if loaded.egress_containment_usable() {
+                let restore_egress = loaded.egress_runtime().enabled && !force_disarm;
+                let arm = if restore_egress {
                     st.prev_egress_arm.unwrap_or(false)
-                };
-                let pkt = if force_disarm {
-                    false
                 } else {
+                    false
+                };
+                let pkt = if restore_egress {
                     st.prev_egress_pkt_arm.unwrap_or(false)
+                } else {
+                    false
                 };
                 let _ = loaded.set_egress_arm(arm);
                 let _ = loaded.set_egress_pkt_arm(pkt);
@@ -728,6 +772,12 @@ impl ContainmentController {
                 } else {
                     XdpMode::from_u32(st.prev_xdp_mode.unwrap_or(0))
                 };
+                let prev_synproxy = if force_disarm || xmode != XdpMode::Armed {
+                    false
+                } else {
+                    st.prev_xdp_synproxy_arm.unwrap_or(false)
+                };
+                let _ = loaded.set_xdp_synproxy_arm(prev_synproxy);
                 let _ = loaded.set_xdp_mode(xmode);
             }
         }

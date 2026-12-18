@@ -113,16 +113,17 @@ fn program_sections(elf: &[u8]) -> Vec<String> {
     names
 }
 
-/// The 52 logical programs the build ships: thirty observational sensors
+/// The 60 logical programs the build ships: thirty-two observational sensors
 /// (including `sched_process_fork`, `sched_process_exit`, `security_file_mprotect`,
-/// `security_mmap_file`, `io_uring_create` and the six `set*id` checks), six
-/// `fexit` volume counters, nine BPF-LSM file-integrity hooks, and the four
-/// Phase 7 cgroup egress programs plus the two `cgroup_skb` taps and XDP (OFF by
-/// default — see the next test). The ELF object carries 64 entries because three
-/// cross-kernel ABI variants and nine fentry fast-path trampolines ship alongside
-/// the 52 logical hooks.
+/// `security_mmap_file`, `security_inode_link`, `security_inode_symlink`,
+/// `io_uring_create`, `wake_up_new_task`, and the six `set*id` checks), six
+/// `fexit` volume counters, fifteen BPF-LSM file/process-hardening hooks
+/// (including `lsm/inode_getattr`), and the four Phase 7 cgroup egress programs
+/// plus the two `cgroup_skb` taps and XDP (OFF by default — see the next test).
+/// The ELF object carries 72 entries because three cross-kernel ABI variants
+/// and nine fentry fast-path trampolines ship alongside the 60 logical hooks.
 const SHIPPED: &[&str] = &[
-    // ── thirty observational program rows ───────────────────────────────────
+    // ── thirty-two observational program rows ───────────────────────────────
     "kprobe/commit_creds",
     "kprobe/__inet_stream_connect",
     "kprobe/inet_accept",
@@ -172,12 +173,13 @@ const SHIPPED: &[&str] = &[
     "fexit/udp_sendmsg",
     "fexit/udpv6_recvmsg",
     "fexit/udpv6_sendmsg",
-    // ── fourteen LSM guarded-file / process-hardening programs ───────────────
+    // ── fifteen LSM guarded-file / process-hardening programs ────────────────
     "lsm/bprm_check_security",
     "lsm/file_mprotect",
     "lsm/file_open",
     "lsm/file_permission",
     "lsm/file_receive",
+    "lsm/inode_getattr",
     "lsm/inode_link",
     "lsm/inode_rename",
     "lsm/inode_rmdir",
@@ -265,14 +267,14 @@ fn the_only_cgroup_hooks_are_the_four_documented_phase7_egress_programs() {
         "unexpected xdp hook shipped ({xdp:?})"
     );
 
-    // The fourteen LSM programs are the expanded file-guard, execution, FD-passing,
-    // prctl, and ptrace surface. Pinning the count keeps LSM hooks explicitly
-    // accounted for in docs and release audits.
+    // The fifteen LSM programs are the expanded file-guard, attribute-read,
+    // execution, FD-passing, prctl, and ptrace surface. Pinning the count keeps
+    // LSM hooks explicitly accounted for in docs and release audits.
     let lsm: Vec<&String> = sections.iter().filter(|s| s.starts_with("lsm/")).collect();
     assert_eq!(
         lsm.len(),
-        14,
-        "expected exactly fourteen lsm/* enforcement programs, found {}: {lsm:?}",
+        15,
+        "expected exactly fifteen lsm/* enforcement programs, found {}: {lsm:?}",
         lsm.len()
     );
 }

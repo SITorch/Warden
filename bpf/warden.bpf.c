@@ -2173,6 +2173,7 @@ int BPF_KPROBE(warden_on_sb_mount, const char *dev_name, const struct path *path
 	__builtin_memset(e, 0, sizeof(*e));
 	e->kind = WARDEN_MOUNT;
 	fill_actor(e);
+	fill_exe_inode(e);
 	e->aux = (__u32)flags; /* low 32 bits of the MS_* mount flags (MS_BIND, …) */
 	e->aux2 = classify_mount_fstype(type);
 
@@ -2204,6 +2205,7 @@ int BPF_KPROBE(warden_on_move_mount, const struct path *from_path,
 	__builtin_memset(e, 0, sizeof(*e));
 	e->kind = WARDEN_MOUNT;
 	fill_actor(e);
+	fill_exe_inode(e);
 	/* W8-H02: Tag move_mount(2) with WARDEN_MOUNT_MOVE_MOUNT and capture the
 	 * 4-component dentry ladder rather than only the leaf dentry name. */
 	e->aux = WARDEN_MOUNT_MOVE_MOUNT;
@@ -2238,6 +2240,7 @@ int BPF_KPROBE(warden_on_sb_pivotroot, const struct path *old_path,
 	__builtin_memset(e, 0, sizeof(*e));
 	e->kind = WARDEN_MOUNT;
 	fill_actor(e);
+	fill_exe_inode(e);
 	e->aux = WARDEN_MOUNT_PIVOT_ROOT;
 	if (new_path) {
 		struct dentry *dentry = BPF_CORE_READ(new_path, dentry);
@@ -2266,6 +2269,7 @@ int BPF_KPROBE(warden_on_sb_umount, struct vfsmount *mnt, int flags)
 	__builtin_memset(e, 0, sizeof(*e));
 	e->kind = WARDEN_MOUNT;
 	fill_actor(e);
+	fill_exe_inode(e);
 	e->aux = ((__u32)flags & 0xFFFFu) | WARDEN_MOUNT_UMOUNT;
 	if (mnt) {
 		struct dentry *dentry = BPF_CORE_READ(mnt, mnt_root);
@@ -2467,6 +2471,25 @@ int BPF_PROG(warden_guard_file_open, struct file *file)
 
 	int ret = guard_inode(inode, intent, WARDEN_ACCESS_OPEN);
 	return ret;
+}
+
+/* Optional metadata/stat guard covering O_PATH + fstat/statx inspection on
+ * guarded non-directory inodes (directories bypass so path traversal/ls stay fast). */
+SEC("lsm/inode_getattr")
+int BPF_PROG(warden_guard_inode_getattr, const struct path *path)
+{
+	if (!path)
+		return 0;
+	struct dentry *dentry = BPF_CORE_READ(path, dentry);
+	if (!dentry)
+		return 0;
+	struct inode *inode = BPF_CORE_READ(dentry, d_inode);
+	if (!inode)
+		return 0;
+	umode_t mode = BPF_CORE_READ(inode, i_mode);
+	if ((mode & 0170000) == 0040000) /* S_ISDIR */
+		return 0;
+	return guard_inode(inode, WARDEN_INTENT_READ, WARDEN_ACCESS_GETATTR);
 }
 
 /* ── 14. lsm/mmap_file: deny an unauthorised memory-map of a guarded file ───── */

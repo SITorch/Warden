@@ -659,6 +659,7 @@ pub struct Detector {
     audit_persist_warned: std::cell::Cell<bool>,
     taint: RefCell<crate::taint::TaintTracker>,
     last_taint_evictions: std::cell::Cell<u64>,
+    last_taint_pending_dropped: std::cell::Cell<u64>,
     recon_burst: RefCell<ReconBurstTracker>,
     alert_budget: RefCell<AlertBudgetController>,
     #[allow(dead_code)]
@@ -795,6 +796,58 @@ fn inode_matches_any_path(id: ExeIdentity, paths: &[String]) -> Option<bool> {
         }
     }
     any_resolved.then_some(false)
+}
+
+/// Verify that `raw_path` claimed for `actor_pid` binds to the real file on
+/// the host (not a container/mount-namespace decoy of `/usr/bin/runc`, `/usr/bin/sudo`,
+/// etc.). Rejects deleted paths, mismatched kernel `(dev, ino)`, foreign mount
+/// namespaces, mismatched live `/proc/<pid>/exe`, and unverified container cgroups.
+fn actor_exe_matches_host_binding(
+    raw_path: &str,
+    actor_pid: u32,
+    actor_cgroup: Option<&str>,
+    kernel_inode: Option<ExeIdentity>,
+    allow_synthetic: bool,
+) -> bool {
+    if raw_path.ends_with(" (deleted)") {
+        return false;
+    }
+    let path = exe_identity(raw_path);
+    if path.is_empty() || !path.starts_with('/') {
+        return false;
+    }
+    if allow_synthetic {
+        return true;
+    }
+    let host_id = ExeIdentity::of_path(path);
+    // Live process verification in the daemon's own mount namespace takes precedence
+    // over spare kernel inode slots when `/proc/<pid>/exe` is readable and matches
+    // the claimed host file inode (same rootfs view, cannot spoof a host path).
+    if actor_pid > 1 {
+        if let (Ok(self_mnt), Ok(proc_mnt)) = (
+            std::fs::read_link("/proc/self/ns/mnt"),
+            std::fs::read_link(format!("/proc/{actor_pid}/ns/mnt")),
+        ) {
+            if self_mnt != proc_mnt {
+                return false;
+            }
+            if let Ok(proc_meta) = std::fs::metadata(format!("/proc/{actor_pid}/exe")) {
+                use std::os::unix::fs::MetadataExt as _;
+                let live_id = ExeIdentity {
+                    dev: crate::guard::to_kernel_dev(proc_meta.dev()),
+                    ino: proc_meta.ino(),
+                };
+                return host_id.is_some() && host_id == Some(live_id);
+            }
+        }
+    }
+    if crate::binary_provenance::is_container_cgroup(actor_cgroup) {
+        return false;
+    }
+    if let Some(kid) = kernel_inode {
+        return host_id == Some(kid);
+    }
+    true
 }
 
 /// RC7-187: Verify that a claimed system binary path is non-deleted and, in live
@@ -1177,6 +1230,7 @@ impl Detector {
             audit_persist_warned: std::cell::Cell::new(false),
             taint: RefCell::new(crate::taint::TaintTracker::new()),
             last_taint_evictions: std::cell::Cell::new(0),
+            last_taint_pending_dropped: std::cell::Cell::new(0),
             recon_burst: RefCell::new(ReconBurstTracker::new()),
             alert_budget: RefCell::new(AlertBudgetController::default()),
             exceptions: RefCell::new(exceptions),
@@ -1342,6 +1396,13 @@ impl Detector {
                 );
             }
         }
+    }
+
+    /// Run auxiliary sensors (`kernel_integrity`, `socket_coverage`,
+    /// `binary_provenance`) through kill-chain/incident correlation and audit sealing.
+    pub fn finalize_auxiliary_finding(&self, f: Finding) -> Option<Finding> {
+        let (_, canon_ancestors) = self.process_engine.borrow().ancestry(&f.process);
+        self.finalize_finding(f, &canon_ancestors, false, false, None)
     }
 
     /// Apply dynamic IoCs, custom rules, and exception rules from a verified
@@ -2438,9 +2499,6 @@ impl Detector {
                 return None;
             }
         }
-        self.kill_chain
-            .borrow_mut()
-            .correlate_and_enrich(&mut f, canon_ancestors);
         if apply_exceptions_and_budget && (!respect_budget_gate || is_budget_eligible(f.event_type))
         {
             match self.alert_budget.borrow_mut().admit(&f) {
@@ -2457,6 +2515,11 @@ impl Detector {
                 }
             }
         }
+        // Only admit non-suppressed findings into stateful kill-chain correlation so
+        // rate-limited floods or exception-matched workloads cannot advance stages.
+        self.kill_chain
+            .borrow_mut()
+            .correlate_and_enrich(&mut f, canon_ancestors);
         let inc = self.incidents.borrow_mut().correlate(&f, canon_ancestors);
         if let Some(obj) = f.detail.as_object_mut() {
             obj.insert(
@@ -2513,8 +2576,12 @@ impl Detector {
         // a kernel event (degradation reports, tests) keeps the explicit 0.
         // `ts_ns` is CLOCK_MONOTONIC from bpf_ktime_get_ns(), never a Unix time.
         // Pre-Detection Stage: update the unified Process Identity & Lifecycle Engine
-        // BEFORE any detection judge runs, and feed non-exec activity into the
-        // streaming behavioral baseline so normal steady-state host behavior is learned.
+        // BEFORE any detection judge runs, capturing pre-exit starttime first for taint cleanup.
+        let pre_exit_starttime = if e.kind == Kind::ProcExit {
+            self.process_engine.borrow().starttime_of_pid(e.actor_pid)
+        } else {
+            None
+        };
         self.process_engine.borrow_mut().ingest_kernel_event(e);
         let mut non_exec_anomaly: Option<(ProcessInfo, crate::anomaly::AnomalySignal)> = None;
         if !matches!(e.kind, Kind::Exec) {
@@ -2606,7 +2673,7 @@ impl Detector {
         // Its findings are queued and drained by main.rs so one event can yield
         // a normal finding, a persistence finding, and a network finding.
         self.observe_network_intel(e);
-        self.observe_taint_lineage(e);
+        self.observe_taint_lineage(e, pre_exit_starttime);
         if tamper_shaped && judged.is_some() {
             self.visibility.findings_from_tamper_shaped.set(
                 self.visibility
@@ -2703,10 +2770,9 @@ impl Detector {
                 let is_persist_rename = e.aux == FileOp::Rename as u32
                     && crate::persistence::classify_artifact(&e.filename).is_some();
                 if !is_persist_rename
-                    && !self
-                        .persistence
-                        .borrow()
-                        .has_leaf_candidate(basename(&e.filename))
+                    && !self.persistence.borrow().has_leaf_candidate(basename(
+                        &crate::persistence::normalize_path(&e.filename),
+                    ))
                 {
                     return;
                 }
@@ -2866,10 +2932,12 @@ impl Detector {
     /// Marks processes that touch sensitive/guarded inodes (`Kind::Access`) or
     /// stage RWX memory (`Kind::Mprotect`), propagates taint across `ProcFork`,
     /// cleans up on `ProcExit`, and escalates on external `Kind::Connect`.
-    fn observe_taint_lineage(&self, e: &Event) {
+    fn observe_taint_lineage(&self, e: &Event, pre_exit_starttime: Option<u64>) {
         let mut tracker = self.taint.borrow_mut();
         let proc_engine = self.process_engine.borrow();
-        let actor_st = proc_engine.starttime_of_pid(e.actor_pid);
+        let actor_st = proc_engine
+            .starttime_of_pid(e.actor_pid)
+            .or(pre_exit_starttime);
         match e.kind {
             Kind::Access => {
                 // Only taint when an unauthorized process actually read/observed a
@@ -2960,7 +3028,7 @@ impl Detector {
                 tracker.on_fork_anchored(e.actor_pid, actor_st, e.target_pid, child_st, e.ts_ns);
             }
             Kind::ProcExit => {
-                tracker.on_exit(e.actor_pid);
+                tracker.on_exit(e.actor_pid, pre_exit_starttime);
             }
             Kind::Connect => {
                 if let Some(dest) = e.dest.as_deref() {
@@ -2980,18 +3048,19 @@ impl Detector {
 
     /// Drain queued taint-exfiltration alerts as enriched, sealed `Finding` records.
     fn drain_taint_exfil(&self) -> Vec<Finding> {
-        let (alerts, evictions_now) = {
+        let (alerts, evictions_now, dropped_now) = {
             let mut tr = self.taint.borrow_mut();
             let a = tr.drain();
             let ev = tr.evictions_total();
-            (a, ev)
+            let dr = tr.pending_dropped_total();
+            (a, ev, dr)
         };
-        let mut out = Vec::with_capacity(alerts.len() + 1);
+        let mut out = Vec::with_capacity(alerts.len() + 2);
         let prev_ev = self.last_taint_evictions.get();
         if evictions_now > prev_ev {
             self.last_taint_evictions.set(evictions_now);
             let delta = evictions_now.saturating_sub(prev_ev);
-            let mut blind = Finding {
+            let blind = Finding {
                 event_type: FindingType::SelfTamper,
                 severity: Severity::High,
                 summary: format!(
@@ -3018,8 +3087,44 @@ impl Detector {
                     "mitre_techniques": "T1562.001",
                 }),
             };
-            self.seal_and_attach_audit(&mut blind);
-            out.push(blind);
+            if let Some(finalized) = self.finalize_finding(blind, &[], false, false, None) {
+                out.push(finalized);
+            }
+        }
+        let prev_dr = self.last_taint_pending_dropped.get();
+        if dropped_now > prev_dr {
+            self.last_taint_pending_dropped.set(dropped_now);
+            let delta = dropped_now.saturating_sub(prev_dr);
+            let blind = Finding {
+                event_type: FindingType::SelfTamper,
+                severity: Severity::High,
+                summary: format!(
+                    "telemetry blindness: taint exfil pending queue saturated and dropped {} alert(s) (total={})",
+                    delta, dropped_now
+                ),
+                source_ts_ns: 0,
+                process: ProcessInfo {
+                    pid: std::process::id(),
+                    ppid: 0,
+                    uid: 0,
+                    comm: "warden".to_string(),
+                    exe: None,
+                    cmdline: None,
+                    cgroup: None,
+                    starttime: None,
+                },
+                target_pid: None,
+                wants_kill: false,
+                detail: serde_json::json!({
+                    "reason": "telemetry_blindness_taint_queue_dropped",
+                    "dropped_delta": delta,
+                    "dropped_total": dropped_now,
+                    "mitre_techniques": "T1562.001",
+                }),
+            };
+            if let Some(finalized) = self.finalize_finding(blind, &[], false, false, None) {
+                out.push(finalized);
+            }
         }
         for a in alerts {
             let proc = self
@@ -3378,7 +3483,7 @@ impl Detector {
                         summary: esc.summary,
                         detail: serde_json::json!({
                             "reason": esc.reason,
-                            "mitre": esc.mitre,
+                            "mitre_techniques": esc.mitre,
                             "total_rings": esc.total_rings,
                             "engine": "io_uring_behavioral_guard",
                         }),
@@ -3402,7 +3507,7 @@ impl Detector {
                         summary: esc.summary,
                         detail: serde_json::json!({
                             "reason": esc.reason,
-                            "mitre": esc.mitre,
+                            "mitre_techniques": esc.mitre,
                             "total_rings": esc.total_rings,
                             "engine": "io_uring_behavioral_guard",
                         }),
@@ -3431,31 +3536,7 @@ impl Detector {
                         summary: esc.summary,
                         detail: serde_json::json!({
                             "reason": esc.reason,
-                            "mitre": esc.mitre,
-                            "total_rings": esc.total_rings,
-                            "engine": "io_uring_behavioral_guard",
-                        }),
-                        process: proc.clone(),
-                        target_pid: None,
-                        wants_kill: false,
-                    });
-                }
-            }
-            Kind::BpfLoad if e.filename == "io_uring_fd_receive" => {
-                if let Some(esc) = self.io_uring_guard.borrow_mut().record_fd_receive(
-                    e.actor_pid,
-                    starttime,
-                    exe_opt,
-                    e.ts_ns,
-                ) {
-                    findings.push(Finding {
-                        source_ts_ns: e.ts_ns,
-                        event_type: FindingType::BpfLoad,
-                        severity: esc.severity,
-                        summary: esc.summary,
-                        detail: serde_json::json!({
-                            "reason": esc.reason,
-                            "mitre": esc.mitre,
+                            "mitre_techniques": esc.mitre,
                             "total_rings": esc.total_rings,
                             "engine": "io_uring_behavioral_guard",
                         }),
@@ -3547,7 +3628,7 @@ impl Detector {
                                 summary: pf.summary,
                                 detail: serde_json::json!({
                                     "reason": pf.kind,
-                                    "mitre": pf.mitre,
+                                    "mitre_techniques": pf.mitre,
                                     "filename": e.filename,
                                     "matched_tags": pf.matched_tags,
                                     "content_truncated": content_truncated,
@@ -3593,7 +3674,7 @@ impl Detector {
                             summary: alert.summary,
                             detail: serde_json::json!({
                                 "reason": alert.reason,
-                                "mitre": alert.mitre,
+                                "mitre_techniques": alert.mitre,
                                 "distinct_dirs": alert.distinct_dirs,
                                 "ops_in_window": alert.ops_in_window,
                                 "filename": e.filename,
@@ -3628,7 +3709,7 @@ impl Detector {
                             summary: esc.summary,
                             detail: serde_json::json!({
                                 "reason": esc.reason,
-                                "mitre": esc.mitre,
+                                "mitre_techniques": esc.mitre,
                                 "total_rings": esc.total_rings,
                                 "engine": "io_uring_behavioral_guard",
                             }),
@@ -3656,7 +3737,7 @@ impl Detector {
                         summary: cf.summary,
                         detail: serde_json::json!({
                             "reason": cf.reason,
-                            "mitre": cf.mitre,
+                            "mitre_techniques": cf.mitre,
                             "no_new_privs": nnp,
                             "engine": "credential_abuse_analyzer",
                         }),
@@ -3789,7 +3870,7 @@ impl Detector {
                         detail: serde_json::json!({
                             "reason": "tiered_exfiltration_assessment",
                             "tier": ex.tier,
-                            "mitre": ex.mitre,
+                            "mitre_techniques": ex.mitre,
                             "sensitive_path": ex.sensitive_path,
                             "dest": ex.dest,
                             "tx_bytes": ex.tx_bytes,
@@ -4164,7 +4245,7 @@ impl Detector {
     /// `comm` is never consulted, because ceasing to trust it is the point.
     fn exe_allowlisted(&self, proc: &ProcessInfo) -> bool {
         proc.exe.as_deref().is_some_and(|raw| {
-            !raw.ends_with("(deleted)")
+            !raw.ends_with(" (deleted)")
                 && self
                     .cfg
                     .app
@@ -4213,10 +4294,22 @@ impl Detector {
                 return false;
             }
             let base = basename(exe).to_ascii_lowercase();
-            matches!(
+            let is_jit = matches!(
                 base.as_str(),
                 "node" | "java" | "dotnet" | "chrome" | "firefox" | "pypy3" | "bun" | "deno"
-            )
+            );
+            let k_ino = e.actor_exe_file.map(|id| ExeIdentity {
+                dev: id.dev,
+                ino: id.ino,
+            });
+            is_jit
+                && actor_exe_matches_host_binding(
+                    exe,
+                    proc.pid,
+                    proc.cgroup.as_deref(),
+                    k_ino,
+                    self.fabricated.is_some(),
+                )
         });
         if trusted_jit_exe && !self.actor_in_app_cgroup(&proc) {
             return None;
@@ -4983,7 +5076,18 @@ impl Detector {
         // Read-only /proc introspection is silent for routine readers (scanner
         // daemons walking /proc, the container runtime joining namespaces); any
         // other actor reading the protected process surfaces at Medium as recon.
-        if !is_attach && self.benign_reader(&e.comm, proc.exe.as_deref()) {
+        if !is_attach
+            && self.benign_reader(&e.comm, proc.exe.as_deref())
+            && proc.exe.as_deref().is_some_and(|raw| {
+                actor_exe_matches_host_binding(
+                    raw,
+                    proc.pid,
+                    proc.cgroup.as_deref(),
+                    ptrace_k_ino,
+                    self.fabricated.is_some(),
+                )
+            })
+        {
             return None;
         }
 
@@ -5791,12 +5895,23 @@ impl Detector {
         // W8-M69: When `expected_privilege_exes` is non-empty, it is authoritative
         // (no `expected_privilege_comms` fallback, and deleted executables never match).
         let expected_actor = if !rules.expected_privilege_exes.is_empty() {
+            let k_ino = e.actor_exe_file.map(|id| ExeIdentity {
+                dev: id.dev,
+                ino: id.ino,
+            });
             exe.is_some_and(|path| {
                 !path.ends_with(" (deleted)")
                     && rules
                         .expected_privilege_exes
                         .iter()
                         .any(|allowed| allowed == path)
+                    && actor_exe_matches_host_binding(
+                        path,
+                        proc.pid,
+                        proc.cgroup.as_deref(),
+                        k_ino,
+                        self.fabricated.is_some(),
+                    )
             })
         } else {
             comm_expected && name_agrees_with_exe(&e.comm, exe)
@@ -5939,6 +6054,13 @@ impl Detector {
                         .expected_privilege_exes
                         .iter()
                         .any(|allowed| allowed == path)
+                    && actor_exe_matches_host_binding(
+                        path,
+                        proc.pid,
+                        proc.cgroup.as_deref(),
+                        None,
+                        self.fabricated.is_some(),
+                    )
             });
         }
         let comm_expected = rules
@@ -7017,6 +7139,12 @@ impl Detector {
     /// before the BPF gates below, and it likewise trusts only a verified installed
     /// executable, never the spoofable comm.
     fn judge_bpf(&self, e: &Event) -> Option<Finding> {
+        if e.filename == "io_uring_fd_receive" {
+            // `io_uring_fd_receive` is an SCM_RIGHTS behavioral telemetry signal
+            // evaluated by `IoUringBehavioralGuard` in `evaluate_coverage_upgrade`,
+            // not a `bpf(BPF_PROG_LOAD)` syscall.
+            return None;
+        }
         if e.filename == "io_uring_create" {
             let proc = self.enrich(e);
             // The comm is chosen by the process itself (prctl(PR_SET_NAME)), so a
@@ -7065,6 +7193,19 @@ impl Detector {
                     };
                     if !meta.file_type().is_file() || meta.uid() != 0 || (meta.mode() & 0o022) != 0
                     {
+                        return false;
+                    }
+                    let k_ino = e.actor_exe_file.map(|id| ExeIdentity {
+                        dev: id.dev,
+                        ino: id.ino,
+                    });
+                    if !actor_exe_matches_host_binding(
+                        exe,
+                        proc.pid,
+                        proc.cgroup.as_deref(),
+                        k_ino,
+                        false,
+                    ) {
                         return false;
                     }
                 }
@@ -7227,8 +7368,20 @@ impl Detector {
         // is the normal shape for a short-lived loader and the weaker posture the
         // finding's `authorization` field names.
         let exe = proc.exe.as_deref().map(exe_identity);
-        let exe_authorised =
-            exe.is_some_and(|path| rules.allow_loader_exes.iter().any(|a| a == path));
+        let bpf_k_ino = e.actor_exe_file.map(|id| ExeIdentity {
+            dev: id.dev,
+            ino: id.ino,
+        });
+        let exe_authorised = exe.is_some_and(|path| {
+            rules.allow_loader_exes.iter().any(|a| a == path)
+                && actor_exe_matches_host_binding(
+                    path,
+                    proc.pid,
+                    proc.cgroup.as_deref(),
+                    bpf_k_ino,
+                    self.fabricated.is_some(),
+                )
+        });
         if exe_authorised {
             return None;
         }
@@ -7455,14 +7608,22 @@ impl Detector {
                 ino: id.ino,
             });
             let trusted_actor_exe = proc.exe.as_deref().is_some_and(|raw| {
-                is_verified_host_root_binary(raw, mnt_k_ino, self.fabricated.is_some()) && {
-                    let path = exe_identity(raw);
-                    TRUSTED_KERNELFS_MOUNT_EXES.contains(&path)
-                        || rules
-                            .allow_actor_exes
-                            .iter()
-                            .any(|a| a.eq_ignore_ascii_case(path))
-                }
+                is_verified_host_root_binary(raw, mnt_k_ino, self.fabricated.is_some())
+                    && actor_exe_matches_host_binding(
+                        raw,
+                        proc.pid,
+                        proc.cgroup.as_deref(),
+                        mnt_k_ino,
+                        self.fabricated.is_some(),
+                    )
+                    && {
+                        let path = exe_identity(raw);
+                        TRUSTED_KERNELFS_MOUNT_EXES.contains(&path)
+                            || rules
+                                .allow_actor_exes
+                                .iter()
+                                .any(|a| a.eq_ignore_ascii_case(path))
+                    }
             });
             // RC7-REG-03: Never allow an unverified actor's `MS_REMOUNT` to silently
             // suppress `cgroup`/`debugfs`/`tracefs`/`securityfs` mounts; require an
@@ -7684,6 +7845,13 @@ impl Detector {
             if let Some(exe) = proc.exe.as_deref() {
                 let exe_ok =
                     is_verified_host_root_binary(exe, mnt_k_ino, self.fabricated.is_some())
+                        && actor_exe_matches_host_binding(
+                            exe,
+                            proc.pid,
+                            proc.cgroup.as_deref(),
+                            mnt_k_ino,
+                            self.fabricated.is_some(),
+                        )
                         && rules
                             .allow_actor_exes
                             .iter()
@@ -7755,7 +7923,8 @@ impl Detector {
             crate::events::AccessHook::Open
             | crate::events::AccessHook::Mmap
             | crate::events::AccessHook::Permission
-            | crate::events::AccessHook::Mprotect => {
+            | crate::events::AccessHook::Mprotect
+            | crate::events::AccessHook::Getattr => {
                 if (a.intent & crate::events::WARDEN_INTENT_WRITE) != 0 {
                     Some(FileOpStage::Write)
                 } else {
@@ -8095,7 +8264,7 @@ pub(crate) fn bpf_prog_type_name(t: u32) -> String {
 /// Parse a config severity string into the ladder, case-insensitively. Returns
 /// None for an unknown string so the caller can fall back to a safe default
 /// rather than silently mis-tagging.
-fn parse_severity(s: &str) -> Option<Severity> {
+pub(crate) fn parse_severity(s: &str) -> Option<Severity> {
     match s.trim().to_ascii_lowercase().as_str() {
         "info" => Some(Severity::Info),
         "low" => Some(Severity::Low),
@@ -8111,12 +8280,7 @@ fn parse_severity(s: &str) -> Option<Severity> {
 /// caller degrades gracefully (a finding with a partial destination still fires).
 pub(crate) fn split_ip_port(dest: &str) -> (Option<String>, Option<u16>) {
     let canon = |addr: &str| -> String {
-        if let Ok(v6) = addr.parse::<std::net::Ipv6Addr>() {
-            if let Some(v4) = v6.to_ipv4_mapped() {
-                return v4.to_string();
-            }
-        }
-        addr.to_string()
+        crate::net_canon::canonicalize_ip_str(addr).unwrap_or_else(|| addr.to_string())
     };
     if let Some(rest) = dest.strip_prefix('[') {
         // IPv6: "[addr]:port" — W8-M17: unwrap ::ffff:a.b.c.d to IPv4.
@@ -8142,31 +8306,12 @@ pub(crate) fn split_ip_port(dest: &str) -> (Option<String>, Option<u16>) {
 /// dialled. Parsing rather than string matching keeps the zero spellings
 /// (`::0`, `0:0:0:0:0:0:0:0`, `::ffff:0.0.0.0`) in one place.
 pub(crate) fn is_unspecified_addr(ip: &str) -> bool {
-    if let Ok(v4) = ip.parse::<std::net::Ipv4Addr>() {
-        return v4.is_unspecified();
-    }
-    if let Ok(v6) = ip.parse::<std::net::Ipv6Addr>() {
-        return v6.is_unspecified()
-            || v6
-                .to_ipv4_mapped()
-                .is_some_and(|v4: std::net::Ipv4Addr| v4.is_unspecified());
-    }
-    false
+    crate::net_canon::parse_canonical_ip(ip).is_some_and(|addr| addr.is_unspecified())
 }
 
 /// Is this address loopback? Covers the whole 127.0.0.0/8 block and IPv6 ::1.
 pub(crate) fn is_loopback(ip: &str) -> bool {
-    let host = ip.split('%').next().unwrap_or(ip);
-    if let Ok(v4) = host.parse::<std::net::Ipv4Addr>() {
-        return v4.is_loopback();
-    }
-    if let Ok(v6) = host.parse::<std::net::Ipv6Addr>() {
-        return v6.is_loopback()
-            || v6
-                .to_ipv4_mapped()
-                .is_some_and(|v4: std::net::Ipv4Addr| v4.is_loopback());
-    }
-    false
+    crate::net_canon::parse_canonical_ip(ip).is_some_and(|addr| addr.is_loopback())
 }
 
 /// Does `path` begin with `prefix` at a *path-component boundary*, rather than as
@@ -8736,7 +8881,7 @@ mod tests {
     /// judgeable through `judge_exec_with`.
     fn proc_evidence(comm: &str, exe: Option<&str>, cgroup: Option<&str>) -> ProcessInfo {
         ProcessInfo {
-            pid: 4242,
+            pid: 4_194_305, // > Linux PID_MAX_LIMIT so synthetic tests never read live host /proc/<pid>/maps
             ppid: 1,
             uid: 33,
             comm: comm.into(),

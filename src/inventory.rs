@@ -602,7 +602,7 @@ fn decode_proc_net_ip_port(hex_addr_port: &str, v6: bool) -> Option<(IpAddr, u16
         let (ip_s, port_s) = rest.split_once("]:")?;
         let ip: Ipv6Addr = ip_s.parse().ok()?;
         let port: u16 = port_s.parse().ok()?;
-        Some((IpAddr::V6(ip), port))
+        Some((crate::net_canon::canonicalize_ip(IpAddr::V6(ip)), port))
     } else {
         let (ip_s, port_s) = formatted.split_once(':')?;
         let ip: Ipv4Addr = ip_s.parse().ok()?;

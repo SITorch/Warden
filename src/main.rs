@@ -48,6 +48,7 @@ mod ioc_engine;
 mod kernel_integrity;
 mod lineage;
 mod loader;
+mod net_canon;
 mod net_defense;
 #[cfg(feature = "network")]
 mod net_sketch;
@@ -1188,6 +1189,39 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
         Some(b) => Some(Deliverer::start(b).context("starting WardenCloud bridge delivery")?),
         None => None,
     };
+    if !loaded.optional_hook_warnings.is_empty() {
+        let degraded_finding = detect::Finding {
+            source_ts_ns: monotonic_now_ns(),
+            event_type: detect::FindingType::SelfDegraded,
+            severity: detect::Severity::Medium,
+            summary: format!(
+                "optional BPF hooks unavailable at startup ({}): {}",
+                loaded.optional_hook_warnings.len(),
+                loaded.optional_hook_warnings.join("; ")
+            ),
+            detail: serde_json::json!({
+                "reason": "optional_hook_degraded",
+                "warnings": &loaded.optional_hook_warnings,
+            }),
+            process: detect::ProcessInfo {
+                pid: std::process::id(),
+                ppid: 0,
+                uid: 0,
+                comm: "warden".into(),
+                exe: std::env::current_exe()
+                    .ok()
+                    .map(|p| p.to_string_lossy().into_owned()),
+                cmdline: None,
+                cgroup: None,
+                starttime: events::starttime_of(std::process::id()),
+            },
+            target_pid: None,
+            wants_kill: false,
+        };
+        if let Some(d) = deliverer.as_ref() {
+            d.enqueue(&degraded_finding, respond::Action::Observed);
+        }
+    }
     // RC7-243: Verify and hydrate persisted cloud state synchronously BEFORE
     // spawning `cloud_sync` or `posture_worker` so corrupt state files cannot
     // race daemon startup hydration vs. background state quarantining.
@@ -1311,13 +1345,17 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
     // `protected`, never this broader table.
     detector.set_protected(kernel_identity);
     #[cfg(feature = "enterprise")]
-    let mut siem_exporter = siem_export::SiemFileExporter::with_max_bytes(
-        cfg.siem_export.enabled,
-        cfg.siem_export.format.clone(),
-        cfg.siem_export.output_path.clone(),
-        cfg.siem_export.prometheus_path.clone(),
-        cfg.siem_export.max_bytes,
-    );
+    let mut siem_exporter = {
+        let mut s = siem_export::SiemFileExporter::with_max_bytes(
+            cfg.siem_export.enabled,
+            cfg.siem_export.format.clone(),
+            cfg.siem_export.output_path.clone(),
+            cfg.siem_export.prometheus_path.clone(),
+            cfg.siem_export.max_bytes,
+        );
+        s.enable_async_worker();
+        s
+    };
     if let Some(path) = args.config.as_ref() {
         report_config_integrity(
             path,
@@ -1498,6 +1536,8 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                 }
             },
         );
+    let mut last_dpi_unauth_drops = 0u64;
+    let mut last_dpi_malformed_drops = 0u64;
     log::info!("process_identity: bootstrapped {boot_procs} pre-existing process(es) from /proc");
     let mut kernel_monitor = kernel_integrity::KernelIntegrityMonitor::new();
     kernel_monitor.capture_live_baseline();
@@ -2061,6 +2101,7 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                             fresh.xdp.mode
                         };
                         let eff_synproxy = !cloud_emergency_disarmed
+                            && !contained
                             && allow_synced
                             && fresh.xdp.synproxy
                             && eff_mode == xdp::XdpMode::Armed
@@ -2198,6 +2239,7 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                             detector.config().siem_export.prometheus_path.clone(),
                             detector.config().siem_export.max_bytes,
                         );
+                        siem_exporter.enable_async_worker();
                     }
                     // A fresh detector means a fresh identity table too — the new
                     // policy's full kernel set was pushed above. Tripwire-only pids
@@ -2336,8 +2378,10 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                 log::warn!("containment: auto_lift deadline reached; host containment lifted");
             }
             let q_now = monotonic_now_ns();
-            let expired_q = quarantine_ctrl.reconcile_expired(q_now, loaded.egress_policy_map());
-            let expired_lpm = quarantine_ctrl.purge_expired_lpm(q_now, loaded.lpm_maps());
+            let expired_q =
+                quarantine_ctrl.reconcile_expired(q_now, Some(loaded.egress_policy_map_ungated()));
+            let expired_lpm =
+                quarantine_ctrl.purge_expired_lpm(q_now, Some(loaded.lpm_maps_ungated()));
             if expired_q > 0 || expired_lpm > 0 {
                 log::info!(
                     "quarantine: expired and removed {} exact + {} LPM TTL egress rule(s)",
@@ -2383,46 +2427,51 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                 );
             }
             for drift in &ki_report.drifts {
-                let mut ki_finding = kernel_integrity::drift_to_finding(drift, ki_now_ns);
-                detector.seal_and_attach_audit(&mut ki_finding);
-                emit_auxiliary_finding(
-                    &ki_finding,
-                    &deliverer,
-                    #[cfg(feature = "enterprise")]
-                    &siem_exporter,
-                    #[cfg(feature = "enterprise")]
-                    &hostname,
-                    &mut log_throttle,
-                    &mut stats,
-                );
+                if let Some(ki_finding) = detector.finalize_auxiliary_finding(
+                    kernel_integrity::drift_to_finding(drift, ki_now_ns),
+                ) {
+                    emit_auxiliary_finding(
+                        &ki_finding,
+                        &deliverer,
+                        #[cfg(feature = "enterprise")]
+                        &siem_exporter,
+                        #[cfg(feature = "enterprise")]
+                        &hostname,
+                        &mut log_throttle,
+                        &mut stats,
+                    );
+                }
             }
             #[cfg(feature = "network")]
-            for mut sc_finding in socket_cov_monitor.poll_live(ki_now_ns) {
-                detector.seal_and_attach_audit(&mut sc_finding);
-                emit_auxiliary_finding(
-                    &sc_finding,
-                    &deliverer,
-                    #[cfg(feature = "enterprise")]
-                    &siem_exporter,
-                    #[cfg(feature = "enterprise")]
-                    &hostname,
-                    &mut log_throttle,
-                    &mut stats,
-                );
+            for raw_sc in socket_cov_monitor.poll_live(ki_now_ns) {
+                if let Some(sc_finding) = detector.finalize_auxiliary_finding(raw_sc) {
+                    emit_auxiliary_finding(
+                        &sc_finding,
+                        &deliverer,
+                        #[cfg(feature = "enterprise")]
+                        &siem_exporter,
+                        #[cfg(feature = "enterprise")]
+                        &hostname,
+                        &mut log_throttle,
+                        &mut stats,
+                    );
+                }
             }
             for pa in provenance_monitor.poll_suid_cap_inventory() {
-                let mut pa_finding = binary_provenance::alert_to_finding(&pa, ki_now_ns);
-                detector.seal_and_attach_audit(&mut pa_finding);
-                emit_auxiliary_finding(
-                    &pa_finding,
-                    &deliverer,
-                    #[cfg(feature = "enterprise")]
-                    &siem_exporter,
-                    #[cfg(feature = "enterprise")]
-                    &hostname,
-                    &mut log_throttle,
-                    &mut stats,
-                );
+                if let Some(pa_finding) = detector
+                    .finalize_auxiliary_finding(binary_provenance::alert_to_finding(&pa, ki_now_ns))
+                {
+                    emit_auxiliary_finding(
+                        &pa_finding,
+                        &deliverer,
+                        #[cfg(feature = "enterprise")]
+                        &siem_exporter,
+                        #[cfg(feature = "enterprise")]
+                        &hostname,
+                        &mut log_throttle,
+                        &mut stats,
+                    );
+                }
             }
             let expired_iocs = detector.prune_expired_iocs(wall_epoch_now());
             if expired_iocs > 0 {
@@ -2739,6 +2788,9 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                         }
                     }
                     let reconciliation = loaded.reconcile_bpf();
+                    if !reconciliation.detached_cgroup_links.is_empty() {
+                        loaded.mark_egress_cgroups_detached();
+                    }
                     if reconciliation.verdict != loader::BpfReconciliationVerdict::Matched {
                         log::warn!("{}", reconciliation.summary());
                     }
@@ -2746,6 +2798,10 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                         telemetry::CoverageClaim::verified(
                             "lsm_hook_attachment",
                             !loaded.lsm_hooks.complete(),
+                        ),
+                        telemetry::CoverageClaim::verified(
+                            "optional_hook_attachment",
+                            !loaded.optional_hook_warnings.is_empty(),
                         ),
                         telemetry::CoverageClaim::verified(
                             "network_hook_attachment",
@@ -2826,10 +2882,17 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                                 .saturating_sub(last_delivery.map_or(0, |p| p.dropped))
                         }) > 0;
                         let reconciliation = loaded.reconcile_bpf();
+                        if !reconciliation.detached_cgroup_links.is_empty() {
+                            loaded.mark_egress_cgroups_detached();
+                        }
                         let mut sensor_claims = vec![
                             telemetry::CoverageClaim::verified(
                                 "lsm_hook_attachment",
                                 !loaded.lsm_hooks.complete(),
+                            ),
+                            telemetry::CoverageClaim::verified(
+                                "optional_hook_attachment",
+                                !loaded.optional_hook_warnings.is_empty(),
                             ),
                             telemetry::CoverageClaim::verified(
                                 "network_hook_attachment",
@@ -3102,7 +3165,8 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
             // BUG-01 + RASA-104: Flush ONLY dynamic quarantine rules on Armed -> Shadow
             // transitions so host containment (`u32::MAX` / `SHUN_REASON_CONTAINMENT`)
             // and DNS pins remain intact.
-            let flushed_q = quarantine_ctrl.emergency_disarm_all(loaded.egress_policy_map());
+            let flushed_q =
+                quarantine_ctrl.emergency_disarm_all(Some(loaded.egress_policy_map_ungated()));
             let flushed_lpm = quarantine_ctrl.emergency_disarm_lpm(Some(loaded.lpm_maps_ungated()));
             let flushed_xdp = loaded.xdp_clear_quarantine_shuns();
             if flushed_q > 0 || flushed_lpm > 0 || flushed_xdp > 0 {
@@ -3215,31 +3279,48 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
             // primary verdict and the two bounded supplemental trackers; this
             // call drains all of them through the same `Finding` stream so no
             // branch can be skipped and no signal is judged a second time.
-            // P1 #13 (R-11): Event-driven Guard inode refresh when a File event touches a
-            // guarded or sensitive path leaf (closes the 10s periodic refresh window on atomic replace).
-            if event.kind == events::Kind::File
-                && !event.filename.is_empty()
+            // P1 #13 (R-11) + RC7-091: Event-driven Guard inode refresh when a File event OR
+            // write/setattr/unlink/rename Access event (OverlayFS copy-up) touches a guarded/sensitive path.
+            let triggers_guard_refresh =
+                if event.kind == events::Kind::File && !event.filename.is_empty() {
+                    let leaf = event
+                        .filename
+                        .rsplit('/')
+                        .next()
+                        .unwrap_or(event.filename.as_str());
+                    let cfg_ref = detector.config();
+                    cfg_ref
+                        .enforce
+                        .guarded_files
+                        .iter()
+                        .any(|g| g.path.ends_with(leaf))
+                        || cfg_ref
+                            .sensitive_files
+                            .files
+                            .iter()
+                            .any(|s| s.path.ends_with(leaf))
+                } else if event.kind == events::Kind::Access {
+                    event.access.as_ref().is_some_and(|a| {
+                        !a.denied
+                            && ((a.intent & events::WARDEN_INTENT_WRITE) != 0
+                                || matches!(
+                                    a.hook,
+                                    events::AccessHook::Setattr
+                                        | events::AccessHook::Unlink
+                                        | events::AccessHook::Rename
+                                ))
+                    })
+                } else {
+                    false
+                };
+            if triggers_guard_refresh
                 && last_guard_event_refresh.elapsed() >= Duration::from_millis(100)
             {
-                let leaf = event
-                    .filename
-                    .rsplit('/')
-                    .next()
-                    .unwrap_or(event.filename.as_str());
-                let cfg_ref = detector.config();
-                let touches_guarded = cfg_ref
-                    .enforce
-                    .guarded_files
-                    .iter()
-                    .any(|g| g.path.ends_with(leaf))
-                    || cfg_ref
-                        .sensitive_files
-                        .files
-                        .iter()
-                        .any(|s| s.path.ends_with(leaf));
-                if touches_guarded {
-                    pending_guard_refresh_path = Some(event.filename.clone());
-                }
+                pending_guard_refresh_path = Some(if event.filename.is_empty() {
+                    "<access_copyup>".to_string()
+                } else {
+                    event.filename.clone()
+                });
             }
             if event.kind == events::Kind::ProcExit {
                 behav_edns.on_exit(event.actor_pid);
@@ -3635,6 +3716,58 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                     );
                 }
             }
+            let (unauth_drops, malformed_drops) = tap.drop_counts();
+            if unauth_drops > last_dpi_unauth_drops {
+                let delta = unauth_drops - last_dpi_unauth_drops;
+                last_dpi_unauth_drops = unauth_drops;
+                let tamper_raw = detect::Finding {
+                    source_ts_ns: dpi_now_ns,
+                    event_type: detect::FindingType::SelfTamper,
+                    severity: detect::Severity::High,
+                    summary: format!(
+                        "DPI Unix tap rejected {delta} unauthorized peer datagram(s) (total={unauth_drops})"
+                    ),
+                    detail: serde_json::json!({
+                        "reason": "dpi_tap_unauthorized_peer",
+                        "unauth_drops_delta": delta,
+                        "unauth_drops_total": unauth_drops,
+                        "mitre_techniques": "T1562.001",
+                    }),
+                    process: detect::ProcessInfo {
+                        pid: std::process::id(),
+                        ppid: 0,
+                        uid: 0,
+                        comm: "warden".into(),
+                        exe: std::env::current_exe()
+                            .ok()
+                            .map(|p| p.to_string_lossy().into_owned()),
+                        cmdline: None,
+                        cgroup: None,
+                        starttime: events::starttime_of(std::process::id()),
+                    },
+                    target_pid: None,
+                    wants_kill: false,
+                };
+                if let Some(tamper_f) = detector.finalize_auxiliary_finding(tamper_raw) {
+                    emit_auxiliary_finding(
+                        &tamper_f,
+                        &deliverer,
+                        #[cfg(feature = "enterprise")]
+                        &siem_exporter,
+                        #[cfg(feature = "enterprise")]
+                        &hostname,
+                        &mut log_throttle,
+                        &mut stats,
+                    );
+                }
+            }
+            if malformed_drops > last_dpi_malformed_drops {
+                let delta = malformed_drops - last_dpi_malformed_drops;
+                last_dpi_malformed_drops = malformed_drops;
+                log::warn!(
+                    "dpi: dropped {delta} malformed datagram(s) on unix tap (total={malformed_drops})"
+                );
+            }
         }
         #[cfg(feature = "enterprise")]
         if let Some(ref cc) = cloud_control_handle {
@@ -3801,9 +3934,9 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                             }
                             cloud_sync::RemoteAction::UnquarantineIp { ip } => {
                                 let removed = quarantine_ctrl
-                                    .remove_ip(&ip, loaded.egress_policy_map());
+                                    .remove_ip(&ip, Some(loaded.egress_policy_map_ungated()));
                                 let removed_lpm =
-                                    quarantine_ctrl.remove_ip_lpm(&ip, loaded.lpm_maps());
+                                    quarantine_ctrl.remove_ip_lpm(&ip, Some(loaded.lpm_maps_ungated()));
                                 if detector.config().xdp.enabled {
                                     if let Ok(parsed_ip) = ip.parse::<std::net::IpAddr>() {
                                         loaded.xdp_remove_shun_ip(parsed_ip);
@@ -3824,7 +3957,7 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                                 pending_quarantine.clear();
                                 let was_contained = containment_ctrl.lift_loaded(&mut loaded, true);
                                 let flushed = quarantine_ctrl
-                                    .emergency_disarm_all(loaded.egress_policy_map());
+                                    .emergency_disarm_all(Some(loaded.egress_policy_map_ungated()));
                                 let flushed_lpm = quarantine_ctrl
                                     .emergency_disarm_lpm_all(Some(loaded.lpm_maps_ungated()));
                                 let flushed_xdp = loaded.xdp_clear_dynamic_shuns();
@@ -4066,8 +4199,8 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
     // with nothing still in flight. Reporting first would be the same kind of
     // lie the ring-drop counter exists to prevent: a "0 waiting" that really
     // meant "0 written yet".
-    let flushed_q = quarantine_ctrl.emergency_disarm_all(loaded.armed_egress_policy_map());
-    let flushed_lpm = quarantine_ctrl.emergency_disarm_lpm(loaded.lpm_maps());
+    let flushed_q = quarantine_ctrl.emergency_disarm_all(Some(loaded.egress_policy_map_ungated()));
+    let flushed_lpm = quarantine_ctrl.emergency_disarm_lpm(Some(loaded.lpm_maps_ungated()));
     if flushed_q > 0 || flushed_lpm > 0 {
         log::info!(
             "quarantine: disarmed and flushed {} exact + {} LPM active TTL rule(s) on shutdown",
@@ -4856,7 +4989,9 @@ fn apply_posture_profile(
     if let Err(e) = loaded.set_enforce_arm(arm_lsm) {
         notes.push(format!("enforce_arm: {e}"));
     }
-    if loaded.egress_runtime().enabled && loaded.egress_containment_usable() {
+    if loaded.egress_containment_usable()
+        && (loaded.egress_runtime().enabled || (!arm_egress && !arm_pkt))
+    {
         if let Err(e) = loaded.set_egress_arm(arm_egress) {
             notes.push(format!("egress_arm: {e}"));
         }

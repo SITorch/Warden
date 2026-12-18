@@ -332,6 +332,8 @@ pub struct Loaded {
     /// RC7-091: BPF_MAP_TYPE_INODE_STORAGE maps for Btrfs/OverlayFS inode pinning.
     guarded_inode_storage: Option<aya::maps::Map>,
     authorized_exe_storage: Option<aya::maps::Map>,
+    synced_guarded_storage_paths: std::collections::BTreeSet<String>,
+    synced_authorized_storage_paths: std::collections::BTreeSet<String>,
     /// RC7-159: Non-fatal optional hook attach warnings recorded at startup.
     pub optional_hook_warnings: Vec<String>,
     /// Whether the seven required BPF-LSM enforcing programs actually attached.
@@ -518,6 +520,46 @@ fn bpf_inode_storage_update_pod<T>(
     }
 }
 
+/// RC7-091: Delete an entry from `BPF_MAP_TYPE_INODE_STORAGE` keyed by `target_fd`.
+fn bpf_inode_storage_delete_fd(
+    map_fd: std::os::fd::RawFd,
+    target_fd: std::os::fd::RawFd,
+) -> std::io::Result<()> {
+    #[repr(C)]
+    struct BpfMapDeleteAttr {
+        map_fd: u32,
+        _pad: u32,
+        key: u64,
+        _rest: [u64; 13],
+    }
+    let key_fd: i32 = target_fd;
+    let mut attr = BpfMapDeleteAttr {
+        map_fd: map_fd as u32,
+        _pad: 0,
+        key: (&key_fd as *const i32) as u64,
+        _rest: [0; 13],
+    };
+    const BPF_MAP_DELETE_ELEM: libc::c_long = 3;
+    let rc = unsafe {
+        libc::syscall(
+            libc::SYS_bpf,
+            BPF_MAP_DELETE_ELEM,
+            (&mut attr as *mut BpfMapDeleteAttr) as *mut libc::c_void,
+            16usize,
+        )
+    };
+    if rc == 0 {
+        Ok(())
+    } else {
+        let err = std::io::Error::last_os_error();
+        if err.raw_os_error() == Some(libc::ENOENT) {
+            Ok(())
+        } else {
+            Err(err)
+        }
+    }
+}
+
 /// W8-L01 / RASA-031 / RASA-034 / RASA-052 / RC7-253: Optional additive LSM hooks
 /// attached whenever present in the BPF object.
 pub const OPTIONAL_LSM_PROGRAMS: &[(&str, &str)] = &[
@@ -528,6 +570,7 @@ pub const OPTIONAL_LSM_PROGRAMS: &[(&str, &str)] = &[
     ("warden_guard_ptrace_access", "ptrace_access_check"),
     ("warden_guard_ptrace_traceme", "ptrace_traceme"),
     ("warden_on_file_receive", "file_receive"),
+    ("warden_guard_inode_getattr", "inode_getattr"),
 ];
 
 /// Per-hook lifecycle state. An earlier implementation attached these seven
@@ -2269,7 +2312,9 @@ impl Loaded {
                     .load()
                     .and_then(|_| prog.attach("io_uring", "io_uring_create"))
                 {
-                    log::warn!("optional hook tp/io_uring/io_uring_create unavailable: {e}");
+                    let msg = format!("optional hook tp/io_uring/io_uring_create unavailable: {e}");
+                    log::warn!("{msg}");
+                    optional_hook_warnings.push(msg);
                 } else {
                     log::info!("attached optional APT sensor tp/io_uring/io_uring_create");
                 }
@@ -2312,7 +2357,10 @@ impl Loaded {
             if let Some(raw_p) = ebpf.program_mut(prog_name) {
                 if let Ok(prog) = <&mut KProbe>::try_from(raw_p) {
                     if let Err(e) = prog.load().and_then(|_| prog.attach(sym, 0)) {
-                        log::warn!("optional persistence hook kprobe/{sym} unavailable: {e}");
+                        let msg =
+                            format!("optional persistence hook kprobe/{sym} unavailable: {e}");
+                        log::warn!("{msg}");
+                        optional_hook_warnings.push(msg);
                     }
                 }
             }
@@ -2848,6 +2896,8 @@ impl Loaded {
             guarded_inodes,
             guarded_inode_storage,
             authorized_exe_storage,
+            synced_guarded_storage_paths: std::collections::BTreeSet::new(),
+            synced_authorized_storage_paths: std::collections::BTreeSet::new(),
             optional_hook_warnings,
             lsm_attached,
             lsm_hooks,
@@ -3478,6 +3528,18 @@ impl Loaded {
         Ok(self.runtime_cfg.get(&CFG_EGRESS_PKT_ARM, 0)? == 1)
     }
 
+    /// RC7-070 / WS-02: Mark cgroup egress hooks detached when `reconcile_bpf()` detects
+    /// orphaned cgroup BPF links (`detached_cgroup_links`).
+    pub fn mark_egress_cgroups_detached(&mut self) {
+        self.egress_runtime.cgroup_orphaned = true;
+    }
+
+    /// Borrow egress policy & LPM maps without gating on current armed state (for
+    /// transactional host-containment engage/lift and cleanup).
+    pub fn egress_policy_map_ungated(&mut self) -> &mut dyn crate::egress::EgressPolicyMap {
+        &mut self.egress_policy
+    }
+
     /// Borrow egress policy & LPM maps without gating on current armed state (for
     /// transactional host-containment engage/lift).
     pub fn egress_policy_and_lpm_ungated(
@@ -3558,6 +3620,7 @@ impl Loaded {
 
     /// Borrow the live kernel `egress_policy` BPF map whenever egress is enabled,
     /// even when disarmed, so expired quarantine TTL entries can always be cleaned.
+    #[allow(dead_code)]
     pub fn egress_policy_map(&mut self) -> Option<&mut dyn crate::egress::EgressPolicyMap> {
         if self.egress_runtime.enabled {
             Some(&mut self.egress_policy)
@@ -3576,6 +3639,7 @@ impl Loaded {
     }
 
     /// Borrow live LPM v4/v6 maps whenever egress is enabled (for TTL cleanup & disarm).
+    #[allow(dead_code)]
     pub fn lpm_maps(&mut self) -> Option<(&mut dyn EgressLpmV4Map, &mut dyn EgressLpmV6Map)> {
         if self.egress_runtime.enabled {
             Some((&mut self.egress_lpm_v4, &mut self.egress_lpm_v6))
@@ -3666,7 +3730,9 @@ impl Loaded {
             EgressReloadTransition::EnabledToDisabled | EgressReloadTransition::CgroupPathChanged
         ) {
             self.set_egress_pkt_arm(false)?;
-            self.egress_runtime.pkt_attached = false;
+            if transition == EgressReloadTransition::CgroupPathChanged {
+                self.egress_runtime.pkt_attached = false;
+            }
             self.egress_runtime.pkt_armed = false;
             let resolve_cg = |p: &Path| -> anyhow::Result<u64> {
                 let f = open_validated_cgroup(p)?;
@@ -4036,7 +4102,8 @@ impl Loaded {
 
     /// RC7-091: Populate `BPF_MAP_TYPE_INODE_STORAGE` maps (`guarded_inode_storage` &
     /// `authorized_exe_storage`) using opened file descriptors + OverlayFS backing paths
-    /// so Btrfs subvolumes and OverlayFS containers never suffer `st_dev` vs `s_dev` misses.
+    /// so Btrfs subvolumes and OverlayFS containers never suffer `st_dev` vs `s_dev` misses,
+    /// and remove stale inode-storage entries when guarded rules are dropped.
     pub fn sync_guarded_storage_paths(
         &mut self,
         files: &[crate::config::GuardedFile],
@@ -4051,24 +4118,34 @@ impl Loaded {
             let map_fd = raw_fd_of_map(storage_map);
             if map_fd >= 0 {
                 use std::os::fd::AsRawFd;
+                use std::os::unix::fs::MetadataExt;
+                let mut current_paths = std::collections::BTreeSet::new();
                 for g in files {
+                    current_paths.insert(g.path.clone());
+                    let fallback_pol = GuardPolicy {
+                        authorized_uid: g.authorized_uid,
+                        deny_intents: g.deny_mask(),
+                        flags: g.flags()
+                            | if g.authorized_exe.is_some() {
+                                crate::guard::WARDEN_GUARD_REQUIRE_EXE
+                            } else {
+                                0
+                            },
+                        observe_intents: 0,
+                        authorized_exe_dev: 0,
+                        authorized_exe_ino: 0,
+                    };
                     if let Ok((fd, meta)) = crate::guard::open_regular_nofollow_fd(&g.path) {
-                        use std::os::unix::fs::MetadataExt;
                         let key = (crate::guard::to_kernel_dev(meta.dev()), meta.ino());
-                        if let Some(pol) = resolved.get(&key) {
-                            let _ = bpf_inode_storage_update_pod(map_fd, fd.as_raw_fd(), pol);
-                            if crate::guard::fd_is_overlayfs(&fd) {
-                                for back in crate::guard::overlay_backing_paths(&g.path, &mountinfo)
+                        let pol = resolved.get(&key).copied().unwrap_or(fallback_pol);
+                        let _ = bpf_inode_storage_update_pod(map_fd, fd.as_raw_fd(), &pol);
+                        if crate::guard::fd_is_overlayfs(&fd) {
+                            for back in crate::guard::overlay_backing_paths(&g.path, &mountinfo) {
+                                current_paths.insert(back.clone());
+                                if let Ok((bfd, _)) = crate::guard::open_regular_nofollow_fd(&back)
                                 {
-                                    if let Ok((bfd, _)) =
-                                        crate::guard::open_regular_nofollow_fd(&back)
-                                    {
-                                        let _ = bpf_inode_storage_update_pod(
-                                            map_fd,
-                                            bfd.as_raw_fd(),
-                                            pol,
-                                        );
-                                    }
+                                    let _ =
+                                        bpf_inode_storage_update_pod(map_fd, bfd.as_raw_fd(), &pol);
                                 }
                             }
                         }
@@ -4076,18 +4153,40 @@ impl Loaded {
                     for (anc_key, anc_fd) in crate::guard::open_ancestor_dirs_nofollow(&g.path) {
                         if let Some(pol) = resolved.get(&anc_key) {
                             let _ = bpf_inode_storage_update_pod(map_fd, anc_fd.as_raw_fd(), pol);
+                            if crate::guard::fd_is_overlayfs(&anc_fd) {
+                                let mut anc_path = std::path::Path::new(&g.path);
+                                while let Some(parent) = anc_path.parent() {
+                                    let p_str = parent.to_string_lossy();
+                                    if p_str == "/" || p_str.is_empty() {
+                                        break;
+                                    }
+                                    for back in
+                                        crate::guard::overlay_backing_paths(&p_str, &mountinfo)
+                                    {
+                                        if let Ok(bfd) = crate::guard::open_dir_nofollow_fd(&back) {
+                                            let _ = bpf_inode_storage_update_pod(
+                                                map_fd,
+                                                bfd.as_raw_fd(),
+                                                pol,
+                                            );
+                                        }
+                                    }
+                                    anc_path = parent;
+                                }
+                            }
                         }
                     }
                 }
                 for s in sensitive {
+                    current_paths.insert(s.path.clone());
                     if let Ok((fd, meta)) = crate::guard::open_regular_nofollow_fd(&s.path) {
-                        use std::os::unix::fs::MetadataExt;
                         let key = (crate::guard::to_kernel_dev(meta.dev()), meta.ino());
                         if let Some(pol) = resolved.get(&key) {
                             let _ = bpf_inode_storage_update_pod(map_fd, fd.as_raw_fd(), pol);
                             if crate::guard::fd_is_overlayfs(&fd) {
                                 for back in crate::guard::overlay_backing_paths(&s.path, &mountinfo)
                                 {
+                                    current_paths.insert(back.clone());
                                     if let Ok((bfd, _)) =
                                         crate::guard::open_regular_nofollow_fd(&back)
                                     {
@@ -4102,6 +4201,12 @@ impl Loaded {
                         }
                     }
                 }
+                for stale in self.synced_guarded_storage_paths.difference(&current_paths) {
+                    if let Ok((fd, _)) = crate::guard::open_regular_nofollow_fd(stale) {
+                        let _ = bpf_inode_storage_delete_fd(map_fd, fd.as_raw_fd());
+                    }
+                }
+                self.synced_guarded_storage_paths = current_paths;
             }
         }
         if let Some(ref exe_map) = self.authorized_exe_storage {
@@ -4109,8 +4214,10 @@ impl Loaded {
             if map_fd >= 0 {
                 use std::os::fd::AsRawFd;
                 use std::os::unix::fs::MetadataExt;
+                let mut current_exes = std::collections::BTreeSet::new();
                 for g in files {
                     if let Some(ref exe_path) = g.authorized_exe {
+                        current_exes.insert(exe_path.clone());
                         if let Ok((fd, meta)) = crate::guard::open_regular_nofollow_fd(exe_path) {
                             let tag = InodeKey {
                                 dev: crate::guard::to_kernel_dev(meta.dev()),
@@ -4121,6 +4228,7 @@ impl Loaded {
                                 for back in
                                     crate::guard::overlay_backing_paths(exe_path, &mountinfo)
                                 {
+                                    current_exes.insert(back.clone());
                                     if let Ok((bfd, _)) =
                                         crate::guard::open_regular_nofollow_fd(&back)
                                     {
@@ -4135,6 +4243,15 @@ impl Loaded {
                         }
                     }
                 }
+                for stale in self
+                    .synced_authorized_storage_paths
+                    .difference(&current_exes)
+                {
+                    if let Ok((fd, _)) = crate::guard::open_regular_nofollow_fd(stale) {
+                        let _ = bpf_inode_storage_delete_fd(map_fd, fd.as_raw_fd());
+                    }
+                }
+                self.synced_authorized_storage_paths = current_exes;
             }
         }
     }

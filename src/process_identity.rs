@@ -837,17 +837,15 @@ impl ProcessIdentityEngine {
                 exited.into_iter().map(|(_, k)| k).collect()
             } else {
                 // RC7-075: When active processes must be evicted at capacity, prefer
-                // evicting non-system/transient actors first so anchored root/systemd
-                // daemons (`ppid <= 2 && uid == 0 && sticky_origins.is_empty()`) keep
-                // their canonical parent/ancestry identity across PID storms.
+                // evicting non-system/transient actors first so all anchored system/init
+                // daemons (`ppid <= 2`) keep their canonical parent/ancestry identity
+                // across PID storms regardless of UID or sticky-origin inheritance.
                 let mut candidates: Vec<(bool, u64, ProcessKey)> = self
                     .records
                     .iter()
                     .map(|(k, r)| {
-                        let is_anchored_daemon = matches!(r.key, ProcessKey::Anchored { .. })
-                            && r.ppid <= 2
-                            && r.uid == 0
-                            && r.sticky_origins.is_empty();
+                        let is_anchored_daemon =
+                            matches!(r.key, ProcessKey::Anchored { .. }) && r.ppid <= 2;
                         (is_anchored_daemon, r.last_seen_ns, *k)
                     })
                     .collect();

@@ -1,20 +1,22 @@
 # WARDEN-PRQ-01 — Phase 5 Kernel / Distribution Compatibility Matrix
 
-status=`NOT_QUALIFIED — RC.7 qualification build not executed: five guest rows, bare-host row, armed egress, exhaustive egress, nine-hook armed matrix, kill-responder matrix, containment, remote actions, live Cloud/SENTINEL delivery, E-09 and 24 h soak all NOT_RUN; historical rc.6 rows (655 PASS / 0 FAIL / 0 BLOCKED + 57/0/0 isolated) apply only to artifact 80828fb0… / object 241dd44b…`
+status=`NOT_QUALIFIED — RC.7 qualification build not executed: five guest rows, bare-host row, armed egress, exhaustive egress, fifteen-hook armed matrix, kill-responder matrix, containment, remote actions, live Cloud/SENTINEL delivery, E-09 and 24 h soak all NOT_RUN; historical rc.6 rows (655 PASS / 0 FAIL / 0 BLOCKED + 57/0/0 isolated) apply only to artifact 80828fb0… / object 241dd44b…`
 
-artifact a5c297e8e41c2847a6f25e4c4f2af0f01faf711cf2754097caf2482520887a6d
+artifact 51064786ced8a4561b5071706b485a8023a503bac2b5c6c73fc6c8cea19c1a17
 version warden 0.1.0-rc.7
 
 The current candidate is `warden 0.1.0-rc.7`, an **unpublished** qualification
-candidate. Its rebuilt embedded eBPF object is 2,063,088 bytes, object SHA-256
-`5cec550c4583b104f3b899f00e7616c8cae7ed9c569c59a34b1f36a8ec49e6b9`,
-FNV-1a `69891dbc0257a604` (64 program entries: 52 logical programs, 3
-cross-kernel ABI variants, 9 `fentry` trampolines; 30 observational sensors,
-6 `fexit` volume counters, nine BPF-LSM guarded-file hooks including the
-optional `lsm/inode_link`, 4 cgroup egress gates, 2 `cgroup_skb` wire taps and
-1 optional XDP shield). It carries the RASA wave source fixes: BPF lifecycle
-authorization, kernelfs mount exemptions, verified sticky-origin and ancestor
-name classification, and atomic staged quarantine with rollback cleanup.
+candidate. Its rebuilt embedded eBPF object is 2,074,256 bytes, object SHA-256
+`7be8fcc1d2e7bd8f589920094ee2251317eb34f5c7005ca14c853f1c491df2f5`,
+FNV-1a `d92496f7709f42da` (72 program entries: 60 logical programs, 3
+cross-kernel ABI variants, 9 `fentry` trampolines; 32 observational sensors,
+6 `fexit` volume counters, fifteen BPF-LSM guarded-file hooks including the
+optional `lsm/inode_link` and `lsm/inode_getattr`, 4 cgroup egress gates, 2
+`cgroup_skb` wire taps and 1 optional XDP shield). It carries the RASA and Wave 1/Wave 2
+source fixes: BPF lifecycle authorization, kernelfs mount exemptions, verified
+sticky-origin and ancestor name classification, atomic staged quarantine with
+rollback cleanup, `lsm/inode_getattr` metadata guard, and unified network
+canonicalization.
 
 **No privileged qualification has been run on this object.** Every qualification
 row below is `NOT_RUN`, and the candidate is explicitly **not qualified**.
@@ -26,9 +28,9 @@ carried forward as qualification of the current Release Candidate 7 object.
 
 ### 1.1 Method and harness boundary
 
-The current Release Candidate 7 embedded eBPF object is 2,063,088 bytes,
-SHA-256 `5cec550c4583b104f3b899f00e7616c8cae7ed9c569c59a34b1f36a8ec49e6b9`,
-FNV-1a `69891dbc0257a604` (64 entries / 52 logical programs / 9 BPF-LSM hooks).
+The current Release Candidate 7 embedded eBPF object is 2,074,256 bytes,
+SHA-256 `7be8fcc1d2e7bd8f589920094ee2251317eb34f5c7005ca14c853f1c491df2f5`,
+FNV-1a `d92496f7709f42da` (72 entries / 60 logical programs / 15 BPF-LSM hooks).
 The harness and pre-registered soak plans in the repository are pinned to the
 historical rc.6 artifact and have not been executed against rc.7. Reusing the
 same scripts on the rc.7 object requires an explicit run and review; no row
@@ -42,7 +44,7 @@ result transfers by similarity of source or object shape.
 | Bare-host row (Ubuntu 26.04.1, `7.0.0-15-generic`) | `NOT_RUN` | Requires user interactive sudo; rc.7 was not executed on the host |
 | Armed egress enforcement matrix (4 hooks) | `NOT_RUN` | Not executed against the rc.7 artifact |
 | Exhaustive cgroup egress matrix | `NOT_RUN` | Not executed against the rc.7 artifact |
-| Per-hook BPF-LSM armed matrix (nine hooks including `inode_link`) | `NOT_RUN` | Not executed against the rc.7 artifact |
+| Per-hook BPF-LSM armed matrix (fifteen hooks including `inode_link` and `inode_getattr`) | `NOT_RUN` | Not executed against the rc.7 artifact |
 | Kill-responder edge matrix | `NOT_RUN` | Not executed against the rc.7 artifact |
 | Real host containment (`contain_host` / `lift_containment`) on a disposable VM | `NOT_RUN` | Not executed against the rc.7 artifact |
 | Deep remote actions (`kill_process`, `freeze_cgroup`, `thaw_cgroup`, `quarantine_file`, `fetch_forensics`) | `NOT_RUN` | Not executed against the rc.7 artifact |

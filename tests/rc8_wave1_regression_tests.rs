@@ -510,6 +510,8 @@ fn rc8_step4_identity_provenance_and_budget() {
         uid: 0,
         gid: 0,
         size: 70 * 1024 * 1024,
+        mtime_sec: 1_700_000_000,
+        mtime_nsec: 0,
         sha256: None,
         build_id: None,
         suid: false,

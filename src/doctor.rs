@@ -241,6 +241,20 @@ fn targets() -> Vec<&'static str> {
     v
 }
 
+/// Optional/additive kernel hook targets checked independently by `--doctor` so
+/// operators know before boot whether fork/mprotect/mmap/getattr/io_uring symbols
+/// exist on this kernel.
+fn optional_hook_targets() -> Vec<&'static str> {
+    let mut v = vec![
+        "security_file_mprotect",
+        "security_inode_getattr",
+        "security_mmap_file",
+        "wake_up_new_task",
+    ];
+    v.sort_unstable();
+    v
+}
+
 fn kernel_release() -> String {
     std::fs::read_to_string(OS_RELEASE)
         .map(|s| s.trim().to_string())
@@ -513,6 +527,35 @@ pub fn report() -> Vec<String> {
                  re-run as root before treating any load failure below as a missing BTF.",
         }
     ));
+
+    let opt_targets = optional_hook_targets();
+    let opt_src = symbol_source(&opt_targets);
+    if opt_src.authoritative_for_attach {
+        let missing_opt: Vec<&str> = opt_targets
+            .iter()
+            .copied()
+            .filter(|sym| !opt_src.found.contains(*sym))
+            .collect();
+        if missing_opt.is_empty() {
+            lines.push(format!(
+                "warden: doctor: optional-hooks ({}): all {} probed symbols present.",
+                opt_src.name,
+                opt_targets.len()
+            ));
+        } else {
+            lines.push(format!(
+                "warden: doctor: optional-hooks ({}): missing [{}]; optional sensors for these \
+                 hooks will degrade.",
+                opt_src.name,
+                missing_opt.join(", ")
+            ));
+        }
+    } else {
+        lines.push(format!(
+            "warden: doctor: optional-hooks ({}): symbol table unreadable; optional hook availability UNVERIFIED.",
+            opt_src.name
+        ));
+    }
 
     // M15: a symbol name in the ftrace list is only half of the fexit contract.
     // The other half is the kernel's own FUNC prototype: an fexit program whose

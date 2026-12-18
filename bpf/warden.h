@@ -143,6 +143,7 @@ enum warden_access_hook {
 				       * one opened BEFORE the guard was armed (W-R2) */
 	WARDEN_ACCESS_MPROTECT = 7,   /* lsm/file_mprotect   — a process mprotect()ed a guarded
 				       * file-backed mapping (H-2) */
+	WARDEN_ACCESS_GETATTR = 8,    /* lsm/inode_getattr   — metadata/stat inspection (incl. O_PATH) */
 };
 
 struct warden_dns_req_key {

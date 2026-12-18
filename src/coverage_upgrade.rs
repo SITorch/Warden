@@ -465,9 +465,16 @@ impl RansomwareBehaviorEngine {
         let Some(p) = exe else {
             return false;
         };
-        BENIGN_HIGH_IO_EXES
-            .iter()
-            .any(|&b| p == b || p.starts_with(b))
+        if p.ends_with(" (deleted)") {
+            return false;
+        }
+        BENIGN_HIGH_IO_EXES.iter().any(|&b| {
+            if b.ends_with('/') {
+                p.starts_with(b)
+            } else {
+                p == b
+            }
+        })
     }
 
     /// Observe a file mutation (`rename`, `unlink`, or `write`) with optional

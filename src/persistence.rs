@@ -327,7 +327,7 @@ struct ArtifactState {
 /// Normalize a kernel-supplied path for classification only. No filesystem
 /// access, no symlink resolution: this is metadata hygiene, not canonicalization
 /// of the host namespace.
-fn normalize_path(path: &str) -> String {
+pub(crate) fn normalize_path(path: &str) -> String {
     let cut = path.find('\0').unwrap_or(path.len());
     let mut out = String::with_capacity(cut);
     for ch in path[..cut].chars() {
@@ -922,6 +922,14 @@ impl PersistenceTracker {
         let Some(state) = self.artifacts.get_mut(key) else {
             return;
         };
+        if stage == LifecycleStage::Modified && state.stage < LifecycleStage::Disabled {
+            if state.stage < LifecycleStage::Modified {
+                state.stage = LifecycleStage::Modified;
+            }
+            Self::record_evidence(state, obs, detail, now);
+            self.emit(key, LifecycleStage::Modified, confidence);
+            return;
+        }
         if stage <= state.stage {
             // Still record the observation: repeat activations are evidence,
             // even though they do not advance the chain or emit again.
@@ -1082,12 +1090,15 @@ impl PersistenceTracker {
         } else {
             "leaf_only"
         };
-        let already_interesting = self
-            .artifacts
-            .get(&key)
-            .is_some_and(|a| a.stage >= LifecycleStage::Registered);
-        if already_interesting {
-            self.advance(&key, stage, obs, "medium", detail);
+        let can_advance = stage == LifecycleStage::Disabled
+            || stage == LifecycleStage::Modified
+            || self
+                .artifacts
+                .get(&key)
+                .is_some_and(|a| a.stage >= LifecycleStage::Registered);
+        if can_advance {
+            let conf = if is_full_path { "high" } else { "medium" };
+            self.advance(&key, stage, obs, conf, detail);
         } else {
             let now = self.clock_ns;
             if let Some(state) = self.artifacts.get_mut(&key) {

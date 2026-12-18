@@ -463,6 +463,7 @@ pub fn resolve_protected(cfg: &Protect) -> Resolution {
     let by_identity = !cfg.targets.is_empty();
 
     for pid in all_pids() {
+        let pre_st = starttime_of(pid);
         let (immune, tripwire_hit) = if by_identity {
             let id = ProcIdentity::read(pid);
             for (i, t) in cfg.targets.iter().enumerate() {
@@ -475,13 +476,20 @@ pub fn resolve_protected(cfg: &Protect) -> Resolution {
             (legacy_cgroup_match(cfg, pid), legacy_comm_match(cfg, pid))
         };
 
-        // F09: only the anchored half records a start time and reaches the
-        // responder's immunity check. A comm match is still worth an alert.
-        if immune {
-            protected.insert(pid, starttime_of(pid));
-        }
-        if tripwire_hit {
-            tripwire.insert(pid, starttime_of(pid));
+        // Re-verify starttime after reading `/proc/<pid>` attributes so a fast
+        // exit + PID reuse mid-scan cannot grant immunity to an unrelated successor.
+        if immune || tripwire_hit {
+            let post_st = starttime_of(pid);
+            let same_task = match (pre_st, post_st) {
+                (Some(a), Some(b)) => a == b,
+                _ => false,
+            };
+            if immune && same_task {
+                protected.insert(pid, pre_st);
+            }
+            if tripwire_hit && (same_task || post_st.is_none()) {
+                tripwire.insert(pid, post_st.or(pre_st));
+            }
         }
     }
 

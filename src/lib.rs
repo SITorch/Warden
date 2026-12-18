@@ -48,6 +48,7 @@ pub mod ioc_engine;
 pub mod kernel_integrity;
 pub mod lineage;
 pub mod loader;
+pub mod net_canon;
 pub mod net_defense;
 #[cfg(feature = "network")]
 pub mod net_sketch;

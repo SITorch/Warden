@@ -489,6 +489,31 @@ impl C2Tracker {
         });
         let cd_cutoff = now.saturating_sub(self.cooldown.as_nanos() as u64);
         self.comm_reported.retain(|_, ts| *ts >= cd_cutoff);
+        const MAX_COMM_DEST_RINGS: usize = 2048;
+        while self.comm_dest_rings.len() > MAX_COMM_DEST_RINGS {
+            if let Some(oldest_k) = self
+                .comm_dest_rings
+                .iter()
+                .min_by_key(|(_, q)| q.back().copied().unwrap_or(0))
+                .map(|(k, _)| k.clone())
+            {
+                self.comm_dest_rings.remove(&oldest_k);
+            } else {
+                break;
+            }
+        }
+        while self.comm_reported.len() > MAX_COMM_DEST_RINGS {
+            if let Some(oldest_k) = self
+                .comm_reported
+                .iter()
+                .min_by_key(|(_, ts)| **ts)
+                .map(|(k, _)| k.clone())
+            {
+                self.comm_reported.remove(&oldest_k);
+            } else {
+                break;
+            }
+        }
         self.enforce_actor_cap();
     }
 
@@ -502,6 +527,10 @@ impl C2Tracker {
             match oldest {
                 Some(k) => {
                     self.actors.remove(&k);
+                    self.dest_actors.retain(|_, m| {
+                        m.remove(&k);
+                        !m.is_empty()
+                    });
                 }
                 None => break,
             }

@@ -161,7 +161,7 @@ fn analyze_module_load(finding: &Finding) -> Option<KernelThreatSignal> {
         .detail
         .get("unverified_loader_identity")
         .and_then(|v| v.as_bool())
-        .unwrap_or(false);
+        .unwrap_or(true);
     let standard_loader = !loader_identity_unverified
         && matches!(
             exe_l.as_str(),

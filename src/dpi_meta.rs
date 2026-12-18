@@ -1500,6 +1500,8 @@ pub fn decode_dpi_frame(buf: &[u8], now_ns: u64) -> Option<BoundedWirePacket> {
 pub struct DpiUnixSocketTap {
     sock: std::os::unix::net::UnixDatagram,
     path: std::path::PathBuf,
+    unauth_peer_drops: std::sync::atomic::AtomicU64,
+    malformed_drops: std::sync::atomic::AtomicU64,
 }
 
 impl DpiUnixSocketTap {
@@ -1606,7 +1608,19 @@ impl DpiUnixSocketTap {
         Ok(Self {
             sock,
             path: path.to_path_buf(),
+            unauth_peer_drops: std::sync::atomic::AtomicU64::new(0),
+            malformed_drops: std::sync::atomic::AtomicU64::new(0),
         })
+    }
+
+    /// Return `(unauthenticated_peer_drops, malformed_frame_drops)` since bind.
+    pub fn drop_counts(&self) -> (u64, u64) {
+        (
+            self.unauth_peer_drops
+                .load(std::sync::atomic::Ordering::Relaxed),
+            self.malformed_drops
+                .load(std::sync::atomic::Ordering::Relaxed),
+        )
     }
 
     /// Drain up to `max_batch` bounded wire-header packets without blocking,
@@ -1658,10 +1672,15 @@ impl DpiUnixSocketTap {
                 }
             }
             if !cred_ok {
+                self.unauth_peer_drops
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 continue;
             }
             if let Some(pkt) = decode_dpi_frame(&buf[..n], now_ns) {
                 out.push(pkt);
+            } else {
+                self.malformed_drops
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             }
         }
         out

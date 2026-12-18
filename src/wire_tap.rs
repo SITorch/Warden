@@ -119,10 +119,7 @@ impl WireMetaRecord {
             libc::AF_INET6 => {
                 let raw6: [u8; 16] = peer_slice.try_into().ok()?;
                 let v6 = Ipv6Addr::from(raw6);
-                match v6.to_ipv4_mapped() {
-                    Some(v4) => IpAddr::V4(v4),
-                    None => IpAddr::V6(v6),
-                }
+                crate::net_canon::canonicalize_ip(IpAddr::V6(v6))
             }
             _ => return None,
         };
@@ -336,11 +333,9 @@ pub fn parse_dns_answers(raw: &[u8], proto: u8) -> Option<DnsAnswerSet> {
                     }
                     (28, 16) if addr_rrs.len() < 64 => {
                         if let Ok(octets) = <[u8; 16]>::try_from(rdata) {
-                            let v6 = Ipv6Addr::from(octets);
-                            let ip = match v6.to_ipv4_mapped() {
-                                Some(v4) => IpAddr::V4(v4),
-                                None => IpAddr::V6(v6),
-                            };
+                            let ip = crate::net_canon::canonicalize_ip(IpAddr::V6(Ipv6Addr::from(
+                                octets,
+                            )));
                             addr_rrs.push((owner_lc, DnsResolvedIp { ip, ttl_secs: ttl }));
                         }
                     }
@@ -502,14 +497,9 @@ impl DnsPinnedPolicyEngine {
         self.truncated_dns_responses
     }
 
+    #[inline]
     fn canonicalize_ip(ip: IpAddr) -> IpAddr {
-        match ip {
-            IpAddr::V6(v6) => v6
-                .to_ipv4_mapped()
-                .map(IpAddr::V4)
-                .unwrap_or(IpAddr::V6(v6)),
-            v4 => v4,
-        }
+        crate::net_canon::canonicalize_ip(ip)
     }
 
     /// Populate `trusted_resolvers` from explicit config entries or `/etc/resolv.conf`.
@@ -698,6 +688,35 @@ impl DnsPinnedPolicyEngine {
             let expires_ns = eff_now.saturating_add(ttl_secs.saturating_mul(1_000_000_000));
             max_ttl_secs = max_ttl_secs.max(ttl_secs);
 
+            // Evict soonest-expiring pin whenever per-cgroup (512) or global
+            // `MAX_PINNED_IPS` cap is reached — in BOTH Shadow and Enforce modes
+            // so `active_pins` can never grow without bound.
+            let evict_victim = || -> Option<(u64, IpAddr, usize)> {
+                const MAX_PINNED_IPS_PER_CGROUP: usize = 512;
+                if self.active_pins.contains_key(&pin_key) {
+                    return None;
+                }
+                let cg_count = self
+                    .active_pins
+                    .keys()
+                    .filter(|(cg, _)| *cg == cgroup_id)
+                    .count();
+                if cg_count >= MAX_PINNED_IPS_PER_CGROUP {
+                    self.active_pins
+                        .iter()
+                        .filter(|((cg, _), _)| *cg == cgroup_id)
+                        .min_by_key(|(_, exp)| **exp)
+                        .map(|(k, _)| (k.0, k.1, cg_count))
+                } else if self.active_pins.len() >= MAX_PINNED_IPS {
+                    self.active_pins
+                        .iter()
+                        .min_by_key(|(_, exp)| **exp)
+                        .map(|(k, _)| (k.0, k.1, cg_count))
+                } else {
+                    None
+                }
+            };
+
             // RASA-068: Check static ALLOW/DENY preservation BEFORE evicting any
             // existing active pin, and only remove victim BPF entries that still
             // belong to the DNS-pin generation band (`DNS_PIN_GENERATION_BASE..u32::MAX`).
@@ -731,65 +750,42 @@ impl DnsPinnedPolicyEngine {
 
                         // W8-H08: Enforce per-cgroup quota (512) and global MAX_PINNED_IPS via
                         // soonest-expiring eviction only after static-preservation check passes.
-                        const MAX_PINNED_IPS_PER_CGROUP: usize = 512;
-                        if !self.active_pins.contains_key(&pin_key) {
-                            let cg_count = self
-                                .active_pins
-                                .keys()
-                                .filter(|(cg, _)| *cg == cgroup_id)
-                                .count();
-                            let victim: Option<(u64, IpAddr)> =
-                                if cg_count >= MAX_PINNED_IPS_PER_CGROUP {
-                                    self.active_pins
-                                        .iter()
-                                        .filter(|((cg, _), _)| *cg == cgroup_id)
-                                        .min_by_key(|(_, exp)| **exp)
-                                        .map(|(k, _)| *k)
-                                } else if self.active_pins.len() >= MAX_PINNED_IPS {
-                                    self.active_pins
-                                        .iter()
-                                        .min_by_key(|(_, exp)| **exp)
-                                        .map(|(k, _)| *k)
-                                } else {
-                                    None
+                        if let Some((ev_cg, ev_ip, cg_count)) = evict_victim() {
+                            self.active_pins.remove(&(ev_cg, ev_ip));
+                            let ev_cidr = match ev_ip {
+                                IpAddr::V4(v4) => format!("{v4}/32"),
+                                IpAddr::V6(v6) => format!("{v6}/128"),
+                            };
+                            if let Ok(compiled_ev) = compile_cidr_key(&ev_cidr, ev_cg) {
+                                let is_dns_pin = |r: &LpmRule| {
+                                    r.expires_ns > 0
+                                        && r.generation >= DNS_PIN_GENERATION_BASE
+                                        && r.generation < u32::MAX
                                 };
-                            if let Some((ev_cg, ev_ip)) = victim {
-                                self.active_pins.remove(&(ev_cg, ev_ip));
-                                let ev_cidr = match ev_ip {
-                                    IpAddr::V4(v4) => format!("{v4}/32"),
-                                    IpAddr::V6(v6) => format!("{v6}/128"),
-                                };
-                                if let Ok(compiled_ev) = compile_cidr_key(&ev_cidr, ev_cg) {
-                                    let is_dns_pin = |r: &LpmRule| {
-                                        r.expires_ns > 0
-                                            && r.generation >= DNS_PIN_GENERATION_BASE
-                                            && r.generation < u32::MAX
-                                    };
-                                    match compiled_ev {
-                                        CompiledLpmKey::V4(k) => {
-                                            if existing_v4
-                                                .iter()
-                                                .any(|(ek, r)| *ek == k && is_dns_pin(r))
-                                            {
-                                                let _ = map4.remove(&k);
-                                            }
+                                match compiled_ev {
+                                    CompiledLpmKey::V4(k) => {
+                                        if existing_v4
+                                            .iter()
+                                            .any(|(ek, r)| *ek == k && is_dns_pin(r))
+                                        {
+                                            let _ = map4.remove(&k);
                                         }
-                                        CompiledLpmKey::V6(k) => {
-                                            if existing_v6
-                                                .iter()
-                                                .any(|(ek, r)| *ek == k && is_dns_pin(r))
-                                            {
-                                                let _ = map6.remove(&k);
-                                            }
+                                    }
+                                    CompiledLpmKey::V6(k) => {
+                                        if existing_v6
+                                            .iter()
+                                            .any(|(ek, r)| *ek == k && is_dns_pin(r))
+                                        {
+                                            let _ = map6.remove(&k);
                                         }
                                     }
                                 }
-                                log::warn!(
-                                    "wire_tap: DNS pin capacity pressure (total={}, cg={}); evicted soonest-expiring pin ({ev_ip})",
-                                    self.active_pins.len(),
-                                    cg_count
-                                );
                             }
+                            log::warn!(
+                                "wire_tap: DNS pin capacity pressure (total={}, cg={}); evicted soonest-expiring pin ({ev_ip})",
+                                self.active_pins.len(),
+                                cg_count
+                            );
                         }
 
                         let rule = LpmRule {
@@ -812,6 +808,9 @@ impl DnsPinnedPolicyEngine {
                     }
                 }
             } else {
+                if let Some((ev_cg, ev_ip, _)) = evict_victim() {
+                    self.active_pins.remove(&(ev_cg, ev_ip));
+                }
                 self.active_pins.insert(pin_key, expires_ns);
                 pinned_ips.push(ans.ip);
             }

@@ -1433,7 +1433,7 @@ fn defect_07_08_09_and_v6_12_25_29_source_guards() {
     );
     let anom = std::fs::read_to_string("src/anomaly.rs").expect("src/anomaly.rs");
     assert!(
-        anom.contains("overflow_order") && anom.contains("WARDEN-V6-29"),
+        anom.contains("overflow_order") && anom.contains("overflow_alerted_exes"),
         "WARDEN-V6-29: bounded FIFO rotation on overflow_alerted_exes must exist in anomaly.rs"
     );
 }
@@ -4511,7 +4511,8 @@ fn w8_l08_taint_preserves_higher_priority_source_and_verifies_starttime_in_gc() 
     );
 
     let taint_src = std::fs::read_to_string("src/taint.rs").unwrap();
-    assert!(taint_src.contains("crate::events::starttime_of(pid) == Some(expected_st)"));
+    assert!(taint_src
+        .contains("crate::events::starttime_of(pid).is_none_or(|live| live == expected_st)"));
 }
 
 #[test]

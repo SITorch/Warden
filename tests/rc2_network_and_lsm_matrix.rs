@@ -36,6 +36,7 @@ fn shipped_bpf_object_contains_all_eight_lsm_and_ipv6_udp6_programs() {
         "warden_guard_inode_rmdir",
         "warden_guard_inode_rename",
         "warden_guard_inode_setattr",
+        "warden_guard_inode_getattr",
     ];
     for name in expected_lsm {
         assert!(

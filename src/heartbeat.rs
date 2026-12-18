@@ -412,9 +412,9 @@ impl Drop for ResolverSlot {
 /// production shape of `heartbeat.url` — short-circuits and never touches the
 /// resolver. A hostname lookup runs on a helper thread so the beat can give up at
 /// the deadline; the resolver slot stays with that thread until libc returns.
-fn resolve_bounded(host: &str, port: u16, budget: Duration) -> anyhow::Result<SocketAddr> {
+fn resolve_bounded(host: &str, port: u16, budget: Duration) -> anyhow::Result<Vec<SocketAddr>> {
     if let Ok(ip) = host.parse::<IpAddr>() {
-        return Ok(SocketAddr::new(ip, port));
+        return Ok(vec![SocketAddr::new(ip, port)]);
     }
     let slot = ResolverSlot::try_acquire().ok_or_else(|| {
         anyhow::anyhow!(
@@ -430,13 +430,13 @@ fn resolve_bounded(host: &str, port: u16, budget: Duration) -> anyhow::Result<So
             let _slot = slot;
             let found = (lookup_host.as_str(), port)
                 .to_socket_addrs()
-                .map(|mut addrs| addrs.next());
+                .map(|addrs| addrs.take(8).collect::<Vec<SocketAddr>>());
             // Capacity 1: this send never blocks, even if the beat gave up.
             let _ = tx.send(found);
         })?;
     match rx.recv_timeout(budget) {
-        Ok(Ok(Some(addr))) => Ok(addr),
-        Ok(Ok(None)) => anyhow::bail!("heartbeat host resolved to no addresses"),
+        Ok(Ok(addrs)) if !addrs.is_empty() => Ok(addrs),
+        Ok(Ok(_)) => anyhow::bail!("heartbeat host resolved to no addresses"),
         Ok(Err(e)) => anyhow::bail!("heartbeat: DNS resolution failed: {e}"),
         Err(mpsc::RecvTimeoutError::Timeout) => {
             anyhow::bail!("heartbeat: DNS resolution did not finish within {budget:?}")
@@ -511,16 +511,28 @@ fn beat_with_auth(
     };
 
     let started = Instant::now();
-    let addr = resolve_bounded(&t.host, t.port, timeout.min(DNS_BUDGET_CAP))?;
+    let addrs = resolve_bounded(&t.host, t.port, timeout.min(DNS_BUDGET_CAP))?;
     // W2K-28 runtime gate: block DNS-rebinding downgrade to public cleartext HTTP.
-    if tls.is_none()
-        && crate::config::classify_ip(addr.ip()) == crate::config::UplinkTarget::Public
-        && !allow_public_plaintext
-    {
+    let mut allowed = Vec::with_capacity(addrs.len());
+    let mut refused_addr = None;
+    for addr in addrs {
+        if tls.is_none()
+            && crate::config::classify_ip(addr.ip()) == crate::config::UplinkTarget::Public
+            && !allow_public_plaintext
+        {
+            refused_addr.get_or_insert(addr);
+            continue;
+        }
+        allowed.push(addr);
+    }
+    if allowed.is_empty() {
+        let bad_ip = refused_addr
+            .map(|a| a.ip().to_string())
+            .unwrap_or_else(|| "unknown".to_string());
         anyhow::bail!(
             "heartbeat host {} resolved to public address {} over cleartext HTTP; refusing to send",
             t.host,
-            addr.ip()
+            bad_ip
         );
     }
     // Connect + write + read share what the lookup left, with a small floor so a
@@ -528,7 +540,21 @@ fn beat_with_auth(
     let io_timeout = timeout
         .saturating_sub(started.elapsed())
         .max(Duration::from_millis(100));
-    let tcp = TcpStream::connect_timeout(&addr, io_timeout)?;
+    let per_addr_timeout =
+        (io_timeout / (allowed.len().max(1) as u32)).max(Duration::from_millis(100));
+    let mut tcp_res = None;
+    for addr in allowed {
+        match TcpStream::connect_timeout(&addr, per_addr_timeout) {
+            Ok(s) => {
+                tcp_res = Some(Ok(s));
+                break;
+            }
+            Err(e) => tcp_res = Some(Err(e)),
+        }
+    }
+    let tcp = tcp_res
+        .transpose()?
+        .ok_or_else(|| anyhow::anyhow!("heartbeat: no connectable address"))?;
     tcp.set_read_timeout(Some(io_timeout))?;
     tcp.set_write_timeout(Some(io_timeout))?;
     // W8-L21: Retain a handle to tighten SO_RCVTIMEO before each read chunk.
@@ -713,8 +739,8 @@ mod tests {
         // The production shape of heartbeat.url — a collector address — must not
         // depend on (or consume a slot in) the bounded resolver pool.
         let before = INFLIGHT_RESOLVERS.load(Ordering::Acquire);
-        let addr = resolve_bounded("127.0.0.1", 8443, Duration::from_secs(1)).unwrap();
-        assert_eq!(addr, "127.0.0.1:8443".parse().unwrap());
+        let addrs = resolve_bounded("127.0.0.1", 8443, Duration::from_secs(1)).unwrap();
+        assert_eq!(addrs, vec!["127.0.0.1:8443".parse::<SocketAddr>().unwrap()]);
         assert_eq!(INFLIGHT_RESOLVERS.load(Ordering::Acquire), before);
     }
 

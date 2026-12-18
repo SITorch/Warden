@@ -352,7 +352,7 @@ fn open_regular_nofollow_components(abs_path: &Path) -> Result<(File, String, Fi
     let mut dir_fd = unsafe {
         let fd = libc::open(
             root_c.as_ptr(),
-            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
+            libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC,
         );
         if fd < 0 {
             return Err(std::io::Error::last_os_error()).context("opening /");
@@ -366,7 +366,7 @@ fn open_regular_nofollow_components(abs_path: &Path) -> Result<(File, String, Fi
             libc::openat(
                 dir_fd.as_raw_fd(),
                 c.as_ptr(),
-                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                libc::O_PATH | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
             )
         };
         if next_fd < 0 {
@@ -500,18 +500,23 @@ fn execute_quarantine_file_inner(
     let (parent_dir, leaf_name, src) = open_regular_nofollow_components(path)?;
     // RC7-250: Refuse remote/FUSE filesystems whose page-cache reads can hang the event loop.
     let mut stfs: libc::statfs = unsafe { std::mem::zeroed() };
-    if unsafe { libc::fstatfs(src.as_raw_fd(), &mut stfs) } == 0 {
-        let ftype = stfs.f_type as i64;
-        if matches!(
-            ftype,
-            0x6573_5546 /* FUSE_SUPER_MAGIC */
-                | 0x6969 /* NFS_SUPER_MAGIC */
-                | 0xfe53_4d42 /* SMB2_SUPER_MAGIC */
-                | 0xff53_4d42 /* CIFS_SUPER_MAGIC */
-                | 0x0187 /* AUTOFS_SUPER_MAGIC */
-        ) {
-            bail!("refusing to quarantine file on remote/FUSE filesystem (fs_type={ftype:#x})");
-        }
+    if unsafe { libc::fstatfs(src.as_raw_fd(), &mut stfs) } != 0 {
+        return Err(std::io::Error::last_os_error())
+            .with_context(|| format!("fstatfs failed for {trimmed}"));
+    }
+    let ftype = stfs.f_type as i64;
+    if matches!(
+        ftype,
+        0x6573_5546 /* FUSE_SUPER_MAGIC */
+            | 0x6573_5543 /* FUSE_CTL_SUPER_MAGIC */
+            | 0x6969 /* NFS_SUPER_MAGIC */
+            | 0xfe53_4d42 /* SMB2_SUPER_MAGIC */
+            | 0xff53_4d42 /* CIFS_SUPER_MAGIC */
+            | 0x0187 /* AUTOFS_SUPER_MAGIC */
+            | 0x0102_1997 /* V9FS_MAGIC */
+            | 0x00c3_6400 /* CEPH_SUPER_MAGIC */
+    ) {
+        bail!("refusing to quarantine file on remote/FUSE filesystem (fs_type={ftype:#x})");
     }
     let meta = src.metadata()?;
     if !meta.file_type().is_file() {
@@ -539,7 +544,7 @@ fn execute_quarantine_file_inner(
         .unwrap_or(0);
     let seq = seq_override
         .unwrap_or_else(|| QUARANTINE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
-    let q_name = format!("{}_{:04}_{}", ts, seq, &digest[..16]);
+    let q_name = format!("{}_{}_{:04}_{}", ts, std::process::id(), seq, &digest[..16]);
     let payload_dest = quarantine_dir.join(format!("{q_name}.bin"));
     let meta_dest = quarantine_dir.join(format!("{q_name}.meta.json"));
 
@@ -980,7 +985,11 @@ mod tests {
             .as_secs();
         let mut collisions = Vec::new();
         for ts in now..now + 5 {
-            let p = qdir.join(format!("{ts}_0000_{}.bin", &digest[..16]));
+            let p = qdir.join(format!(
+                "{ts}_{}_0000_{}.bin",
+                std::process::id(),
+                &digest[..16]
+            ));
             fs::create_dir_all(&p).unwrap();
             fs::set_permissions(&p, fs::Permissions::from_mode(0o700)).unwrap();
             collisions.push(p);

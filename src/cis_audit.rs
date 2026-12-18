@@ -304,14 +304,31 @@ impl CisAuditEngine {
 
         // 8. CIS-AUTH-1: shadow perms + unique UID 0 check
         let shadow_path = sys_root.join("etc/shadow");
-        let shadow_bad = fs::symlink_metadata(&shadow_path)
-            .ok()
-            .is_some_and(|m| (m.mode() & 0o037) != 0);
-        let extra_uid0 = count_uid0_accounts(&sys_root.join("etc/passwd"));
-        let auth1_st = if shadow_bad || extra_uid0 > 1 {
-            CisStatus::Fail
+        let passwd_path = sys_root.join("etc/passwd");
+        let shadow_meta = fs::symlink_metadata(&shadow_path);
+        let shadow_unreadable = shadow_meta
+            .as_ref()
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied);
+        let passwd_unreadable = fs::OpenOptions::new()
+            .read(true)
+            .open(&passwd_path)
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied);
+        let shadow_bad = shadow_meta.ok().is_some_and(|m| (m.mode() & 0o037) != 0);
+        let extra_uid0 = count_uid0_accounts(&passwd_path);
+        let (auth1_st, auth1_actual) = if shadow_unreadable || passwd_unreadable {
+            (
+                CisStatus::Unknown,
+                "shadow/passwd unreadable (EACCES/sandbox)".to_string(),
+            )
         } else {
-            CisStatus::Pass
+            (
+                if shadow_bad || extra_uid0 > 1 {
+                    CisStatus::Fail
+                } else {
+                    CisStatus::Pass
+                },
+                format!("shadow_loose={shadow_bad}, uid0_accounts={extra_uid0}"),
+            )
         };
         checks.push(CisCheckResult {
             id: "CIS-AUTH-1".into(),
@@ -320,7 +337,7 @@ impl CisAuditEngine {
             severity: "critical".into(),
             status: auth1_st,
             weight: 10,
-            actual: format!("shadow_loose={shadow_bad}, uid0_accounts={extra_uid0}"),
+            actual: auth1_actual,
             expected: "shadow_loose=false, uid0_accounts=1".into(),
             remediation: "Ensure `chmod 0640 /etc/shadow` and remove non-root UID 0 entries from /etc/passwd.".into(),
         });
@@ -544,60 +561,180 @@ fn compute_weighted_score(checks: &[CisCheckResult]) -> u32 {
     ((earned + total / 2) / total).min(100) as u32
 }
 
+fn expand_sshd_include_pattern(sys_root: &Path, pattern: &str) -> Vec<std::path::PathBuf> {
+    let trimmed = pattern.trim().trim_matches(['"', '\'']);
+    if trimmed.is_empty() || trimmed.contains("..") {
+        return Vec::new();
+    }
+    let resolved = if let Some(rel) = trimmed.strip_prefix('/') {
+        sys_root.join(rel)
+    } else {
+        sys_root.join("etc/ssh").join(trimmed)
+    };
+    let Some(file_pat) = resolved.file_name().and_then(|n| n.to_str()) else {
+        return Vec::new();
+    };
+    if !file_pat.contains('*') && !file_pat.contains('?') {
+        return if resolved.is_file() {
+            vec![resolved]
+        } else {
+            Vec::new()
+        };
+    }
+    let Some(parent) = resolved.parent() else {
+        return Vec::new();
+    };
+    let Ok(rd) = fs::read_dir(parent) else {
+        return Vec::new();
+    };
+    let mut matches: Vec<std::path::PathBuf> = rd
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|name| simple_glob_match(file_pat, name))
+        })
+        .collect();
+    matches.sort();
+    matches
+}
+
+fn simple_glob_match(pat: &str, text: &str) -> bool {
+    let p: Vec<char> = pat.chars().collect();
+    let t: Vec<char> = text.chars().collect();
+    let (mut pi, mut ti) = (0usize, 0usize);
+    let mut star_pi: Option<usize> = None;
+    let mut star_ti = 0usize;
+    while ti < t.len() {
+        if pi < p.len() && (p[pi] == '?' || p[pi] == t[ti]) {
+            pi += 1;
+            ti += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star_pi = Some(pi);
+            star_ti = ti;
+            pi += 1;
+        } else if let Some(sp) = star_pi {
+            pi = sp + 1;
+            star_ti += 1;
+            ti = star_ti;
+        } else {
+            return false;
+        }
+    }
+    while pi < p.len() && p[pi] == '*' {
+        pi += 1;
+    }
+    pi == p.len()
+}
+
+fn parse_sshd_file_recursive(
+    sys_root: &Path,
+    path: &Path,
+    depth: usize,
+    visited: &mut HashSet<std::path::PathBuf>,
+    map: &mut BTreeMap<String, String>,
+    saw_explicit_include: &mut bool,
+) -> bool {
+    if depth > 8 || !visited.insert(path.to_path_buf()) {
+        return false;
+    }
+    let Some(bytes) = read_path_bounded(path, MAX_CONF_BYTES) else {
+        return false;
+    };
+    let Ok(text) = std::str::from_utf8(&bytes) else {
+        return false;
+    };
+    for raw in text.lines() {
+        let line = raw.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        let low = line.to_ascii_lowercase();
+        if low.starts_with("match ") || low.starts_with("match\t") {
+            // Stop global parsing at the first `Match` block so host/user-conditional
+            // stanzas never overwrite global baseline posture.
+            break;
+        }
+        let Some((k_raw, v_raw)) = line.split_once([' ', '\t', '=']) else {
+            continue;
+        };
+        let k = k_raw.trim();
+        if k.eq_ignore_ascii_case("include") {
+            *saw_explicit_include = true;
+            for pat in v_raw.split_whitespace() {
+                for inc_path in expand_sshd_include_pattern(sys_root, pat) {
+                    let _ = parse_sshd_file_recursive(
+                        sys_root,
+                        &inc_path,
+                        depth + 1,
+                        visited,
+                        map,
+                        saw_explicit_include,
+                    );
+                }
+            }
+            continue;
+        }
+        let v = v_raw
+            .trim_start_matches([' ', '\t', '='])
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .trim_matches(['"', '\'']);
+        if k.is_empty() || v.is_empty() {
+            continue;
+        }
+        map.entry(k.to_ascii_lowercase())
+            .or_insert_with(|| v.to_ascii_lowercase());
+    }
+    true
+}
+
 fn load_sshd_directives_checked(sys_root: &Path) -> (BTreeMap<String, String>, bool) {
     let mut map = BTreeMap::new();
     let main_cfg = sys_root.join("etc/ssh/sshd_config");
     let main_exists = fs::symlink_metadata(&main_cfg).is_ok();
-    let mut files = Vec::new();
-    if let Ok(rd) = fs::read_dir(sys_root.join("etc/ssh/sshd_config.d")) {
-        let mut dropins: Vec<_> = rd
-            .flatten()
-            .map(|e| e.path())
-            // RC7-161: OpenSSH only includes `*.conf` drop-ins under sshd_config.d.
-            .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("conf"))
-            .collect();
-        dropins.sort();
-        files.extend(dropins);
-    }
-    files.push(main_cfg.clone());
+    let mut visited = HashSet::new();
+    let mut saw_explicit_include = false;
 
-    let mut main_read = false;
-    // OpenSSH "first match wins": scan drop-ins sorted lexicographically then main sshd_config.
-    for path in files {
-        let Some(bytes) = read_path_bounded(&path, MAX_CONF_BYTES) else {
-            continue;
-        };
-        if path == main_cfg {
-            main_read = true;
-        }
-        let Ok(text) = std::str::from_utf8(&bytes) else {
-            continue;
-        };
-        for raw in text.lines() {
-            let line = raw.split('#').next().unwrap_or("").trim();
-            if line.is_empty() {
-                continue;
+    // Parse `sshd_config` honoring inline `Include` directives in exact
+    // OpenSSH "first match wins" order, and fall back to scanning
+    // `etc/ssh/sshd_config.d/*.conf` when `sshd_config` omits an explicit `Include`.
+    let main_read = parse_sshd_file_recursive(
+        sys_root,
+        &main_cfg,
+        0,
+        &mut visited,
+        &mut map,
+        &mut saw_explicit_include,
+    );
+    if !saw_explicit_include {
+        if let Ok(rd) = fs::read_dir(sys_root.join("etc/ssh/sshd_config.d")) {
+            let mut dropins: Vec<_> = rd
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("conf"))
+                .collect();
+            dropins.sort();
+            for dropin in dropins {
+                let mut dropin_map = BTreeMap::new();
+                let mut dummy = false;
+                if parse_sshd_file_recursive(
+                    sys_root,
+                    &dropin,
+                    1,
+                    &mut visited,
+                    &mut dropin_map,
+                    &mut dummy,
+                ) {
+                    // For legacy configs without `Include`, let drop-ins override
+                    // when `sshd_config.d/` weakens or overrides a setting.
+                    for (k, v) in dropin_map {
+                        map.entry(k).and_modify(|cur| *cur = v.clone()).or_insert(v);
+                    }
+                }
             }
-            if line.to_ascii_lowercase().starts_with("match ") {
-                break;
-            }
-            // RC7-161: Support OpenSSH `Key Value`, `Key\tValue`, and `Key=Value`
-            // syntax (with optional surrounding whitespace/quotes around `=`).
-            let Some((k_raw, v_raw)) = line.split_once([' ', '\t', '=']) else {
-                continue;
-            };
-            let k = k_raw.trim();
-            let v = v_raw
-                .trim_start_matches([' ', '\t', '='])
-                .split_whitespace()
-                .next()
-                .unwrap_or("")
-                .trim_matches(['"', '\'']);
-            if k.is_empty() || v.is_empty() {
-                continue;
-            }
-            map.entry(k.to_ascii_lowercase())
-                .or_insert_with(|| v.to_ascii_lowercase());
         }
     }
     (map, main_exists && !main_read)

@@ -252,7 +252,7 @@ impl RansomwareGuard {
                 }
             }
             if let (Some(ref pl), Some(ref cpl)) = (&path_l, &c.path_lower) {
-                if pl == cpl || pl.ends_with(cpl.as_str()) {
+                if pl == cpl {
                     return Some(&c.label);
                 }
             }
@@ -360,7 +360,12 @@ impl RansomwareGuard {
             });
         }
 
-        if state.ops.len() >= MAX_OPS_PER_ACTOR {
+        let ops_cap = if pid == 0 {
+            MAX_OPS_PER_ACTOR * 16
+        } else {
+            MAX_OPS_PER_ACTOR
+        };
+        if state.ops.len() >= ops_cap {
             state.ops.pop_front();
         }
         state.ops.push_back(FileOpEvent {
@@ -664,11 +669,17 @@ impl RansomwareGuard {
             });
         }
         if self.actors.len() >= MAX_ACTORS {
+            // Prefer evicting benign actors without multi-stage lifecycle chains
+            // or backup wipe hits before evicting active suspicious writers.
             if let Some(oldest) = self
                 .actors
                 .iter()
                 .filter(|(k, _)| **k != (0, None))
-                .min_by_key(|(_, s)| s.last_seen_ns)
+                .min_by_key(|(_, s)| {
+                    let suspicious = s.files.values().any(|lc| lc.is_encryption_or_wipe_chain())
+                        || s.ops.iter().any(|o| o.is_backup_target);
+                    (suspicious, s.last_seen_ns)
+                })
                 .map(|(k, _)| *k)
             {
                 self.actors.remove(&oldest);

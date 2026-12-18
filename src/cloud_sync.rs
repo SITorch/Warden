@@ -800,7 +800,7 @@ fn tls_identity_for_origin<'a>(host: &'a str, configured_sni: Option<&'a str>) -
     }
 }
 
-type CloudDnsJob = (String, u16, mpsc::SyncSender<io::Result<SocketAddr>>);
+type CloudDnsJob = (String, u16, mpsc::SyncSender<io::Result<Vec<SocketAddr>>>);
 
 /// W8-M28: Bounded persistent DNS worker pool for `cloud_sync` so stalled OS
 /// resolvers cannot cause unbounded `warden-cloud-dns` thread accumulation.
@@ -821,10 +821,16 @@ fn cloud_dns_pool() -> &'static mpsc::SyncSender<CloudDnsJob> {
                         guard.recv()
                     };
                     let Ok((host, port, reply)) = job else { break };
-                    let res = (host.as_str(), port).to_socket_addrs().and_then(|mut it| {
-                        it.next().ok_or_else(|| {
-                            io::Error::new(io::ErrorKind::NotFound, "no address resolved")
-                        })
+                    let res = (host.as_str(), port).to_socket_addrs().and_then(|it| {
+                        let addrs: Vec<SocketAddr> = it.take(8).collect();
+                        if addrs.is_empty() {
+                            Err(io::Error::new(
+                                io::ErrorKind::NotFound,
+                                "no address resolved",
+                            ))
+                        } else {
+                            Ok(addrs)
+                        }
                     });
                     let _ = reply.send(res);
                 })
@@ -837,11 +843,12 @@ fn cloud_dns_pool() -> &'static mpsc::SyncSender<CloudDnsJob> {
 }
 
 impl ControlHttpClient {
-    fn connect_addr(&self) -> io::Result<SocketAddr> {
+    fn connect_addrs(&self) -> io::Result<Vec<SocketAddr>> {
         // DEFECT-07 + W8-M28: Bound DNS resolution to 5s on a fixed-size worker
-        // pool so unresponsive resolvers cannot stall the poller or leak threads.
-        let addr = if let Ok(ip) = self.origin.host.parse::<std::net::IpAddr>() {
-            SocketAddr::new(ip, self.origin.port)
+        // pool so unresponsive resolvers cannot stall the poller or leak threads,
+        // and retain up to 8 addresses for multi-IP/IPv4-IPv6 failover.
+        let addrs = if let Ok(ip) = self.origin.host.parse::<std::net::IpAddr>() {
+            vec![SocketAddr::new(ip, self.origin.port)]
         } else {
             let host = self.origin.host.clone();
             let port = self.origin.port;
@@ -875,18 +882,44 @@ impl ControlHttpClient {
                 }
             }
         };
-        if !self.origin.use_tls
-            && !self.allow_public_plaintext
-            && crate::config::classify_ip(addr.ip()) == crate::config::UplinkTarget::Public
-        {
+        let mut allowed = Vec::with_capacity(addrs.len());
+        let mut refused_addr = None;
+        for addr in addrs {
+            if !self.origin.use_tls
+                && !self.allow_public_plaintext
+                && crate::config::classify_ip(addr.ip()) == crate::config::UplinkTarget::Public
+            {
+                refused_addr.get_or_insert(addr);
+                continue;
+            }
+            allowed.push(addr);
+        }
+        if allowed.is_empty() {
+            let bad = refused_addr
+                .map(|a| a.to_string())
+                .unwrap_or_else(|| self.origin.host.clone());
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 format!(
-                    "cloud_control: refusing cleartext HTTP to PUBLICLY ROUTABLE address {addr}                      without bridge.allow_public_plaintext = true"
+                    "cloud_control: refusing cleartext HTTP to PUBLICLY ROUTABLE address {bad} without bridge.allow_public_plaintext = true"
                 ),
             ));
         }
-        Ok(addr)
+        Ok(allowed)
+    }
+
+    fn connect_stream(&self) -> io::Result<TcpStream> {
+        let addrs = self.connect_addrs()?;
+        let n = addrs.len().max(1) as u32;
+        let per_timeout = (self.timeout / n).max(Duration::from_millis(500));
+        let mut last_err = None;
+        for addr in addrs {
+            match TcpStream::connect_timeout(&addr, per_timeout) {
+                Ok(s) => return Ok(s),
+                Err(e) => last_err = Some(e),
+            }
+        }
+        Err(last_err.unwrap_or_else(|| io::Error::other("no connectable address")))
     }
 
     fn request(
@@ -899,8 +932,7 @@ impl ControlHttpClient {
         if path.bytes().any(|b| b <= 0x20 || b == 0x7f) || self.api_key.bytes().any(|b| b < 0x20) {
             anyhow::bail!("control header/path contains illegal control bytes");
         }
-        let addr = self.connect_addr()?;
-        let stream = TcpStream::connect_timeout(&addr, self.timeout)?;
+        let stream = self.connect_stream()?;
         stream.set_read_timeout(Some(self.timeout))?;
         stream.set_write_timeout(Some(self.timeout))?;
 
@@ -989,8 +1021,7 @@ impl ControlHttpClient {
         wake: &AtomicBool,
     ) -> anyhow::Result<u16> {
         let full_path = self.build_full_path(path)?;
-        let addr = self.connect_addr()?;
-        let stream = TcpStream::connect_timeout(&addr, self.timeout)?;
+        let stream = self.connect_stream()?;
         let sse_read_timeout = Duration::from_secs(25);
         stream.set_read_timeout(Some(sse_read_timeout))?;
         stream.set_write_timeout(Some(self.timeout))?;

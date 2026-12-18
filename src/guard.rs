@@ -93,14 +93,64 @@ fn stat_ancestor_dirs_nofollow(path: &str) -> Vec<(u64, u64)> {
         .collect()
 }
 
-/// RC7-091: Return backing file paths from OverlayFS `upperdir=`/`lowerdir=` mount
+/// RC7-091: Unescape `/proc/self/mountinfo` octal sequences (`\040`, `\134`, etc.).
+fn unescape_mountinfo_field(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\\'
+            && i + 3 < bytes.len()
+            && (b'0'..=b'7').contains(&bytes[i + 1])
+            && (b'0'..=b'7').contains(&bytes[i + 2])
+            && (b'0'..=b'7').contains(&bytes[i + 3])
+        {
+            let val =
+                ((bytes[i + 1] - b'0') << 6) | ((bytes[i + 2] - b'0') << 3) | (bytes[i + 3] - b'0');
+            out.push(val);
+            i += 4;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Split OverlayFS `lowerdir=` / `datadir=` lists honoring `\:` and `\\` escapes.
+fn split_overlay_dirs(raw: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut chars = raw.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            if let Some(next) = chars.next() {
+                cur.push(next);
+            } else {
+                cur.push(ch);
+            }
+        } else if ch == ':' {
+            if !cur.is_empty() {
+                out.push(std::mem::take(&mut cur));
+            }
+        } else {
+            cur.push(ch);
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+/// RC7-091: Return backing file paths from OverlayFS `upperdir=`/`lowerdir=`/`datadir=` mount
 /// options in `/proc/self/mountinfo` when `path` resides on an overlay mount.
 pub fn overlay_backing_paths(path: &str, mountinfo: &str) -> Vec<String> {
     if !path.starts_with('/') {
         return Vec::new();
     }
-    let mut best_mp = "";
-    let mut best_opts = "";
+    let mut best_mp = String::new();
+    let mut best_opts = String::new();
     for line in mountinfo.lines() {
         let Some((left, right)) = line.split_once(" - ") else {
             continue;
@@ -113,15 +163,15 @@ pub fn overlay_backing_paths(path: &str, mountinfo: &str) -> Vec<String> {
         if right_fields[0] != "overlay" {
             continue;
         }
-        let mp = left_fields[4];
+        let mp = unescape_mountinfo_field(left_fields[4]);
         let matches = path == mp
             || mp == "/"
             || path
-                .strip_prefix(mp)
+                .strip_prefix(mp.as_str())
                 .is_some_and(|rest| rest.starts_with('/'));
         if matches && mp.len() >= best_mp.len() {
             best_mp = mp;
-            best_opts = right_fields[2];
+            best_opts = unescape_mountinfo_field(right_fields[2]);
         }
     }
     if best_mp.is_empty() || best_opts.is_empty() {
@@ -130,31 +180,79 @@ pub fn overlay_backing_paths(path: &str, mountinfo: &str) -> Vec<String> {
     let rel = if best_mp == "/" {
         path.trim_start_matches('/')
     } else {
-        path.strip_prefix(best_mp)
+        path.strip_prefix(best_mp.as_str())
             .unwrap_or("")
             .trim_start_matches('/')
+    };
+    let join_rel = |base: &str| -> String {
+        if rel.is_empty() {
+            base.to_string()
+        } else {
+            format!("{}/{}", base.trim_end_matches('/'), rel)
+        }
     };
     let mut out = Vec::new();
     for opt in best_opts.split(',') {
         if let Some(upper) = opt.strip_prefix("upperdir=") {
-            let p = if rel.is_empty() {
-                upper.to_string()
-            } else {
-                format!("{}/{}", upper.trim_end_matches('/'), rel)
-            };
-            out.push(p);
-        } else if let Some(lowers) = opt.strip_prefix("lowerdir=") {
-            for lower in lowers.split(':') {
-                let p = if rel.is_empty() {
-                    lower.to_string()
-                } else {
-                    format!("{}/{}", lower.trim_end_matches('/'), rel)
-                };
-                out.push(p);
+            out.push(join_rel(upper));
+        } else if let Some(lowers) = opt
+            .strip_prefix("lowerdir=")
+            .or_else(|| opt.strip_prefix("datadir="))
+        {
+            for lower in split_overlay_dirs(lowers) {
+                out.push(join_rel(&lower));
             }
         }
     }
     out
+}
+
+/// RC7-091: Open a directory safely via component-by-component `O_PATH | O_NOFOLLOW | O_DIRECTORY`.
+pub fn open_dir_nofollow_fd(path: &str) -> std::io::Result<File> {
+    if path.as_bytes().contains(&0) || !path.starts_with('/') {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "invalid directory path",
+        ));
+    }
+    let components: Vec<&str> = path
+        .split('/')
+        .filter(|c| !c.is_empty() && *c != ".")
+        .collect();
+    if components.contains(&"..") {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "directory path traversal rejected",
+        ));
+    }
+    let root_c = CString::new("/").expect("static root"); // ALLOW-EXPECT: compile-time NUL-free literal
+    let root_fd = unsafe {
+        libc::open(
+            root_c.as_ptr(),
+            libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC,
+        )
+    };
+    if root_fd < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let mut dir_file = unsafe { File::from_raw_fd(root_fd) };
+    for comp in components {
+        let c_comp = CString::new(comp).map_err(|_| {
+            std::io::Error::new(std::io::ErrorKind::InvalidInput, "path contains NUL byte")
+        })?;
+        let next_fd = unsafe {
+            libc::openat(
+                dir_file.as_raw_fd(),
+                c_comp.as_ptr(),
+                libc::O_PATH | libc::O_NOFOLLOW | libc::O_DIRECTORY | libc::O_CLOEXEC,
+            )
+        };
+        if next_fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        dir_file = unsafe { File::from_raw_fd(next_fd) };
+    }
+    Ok(dir_file)
 }
 
 /// RC7-091: Open a regular file safely via component-by-component `O_NOFOLLOW`.

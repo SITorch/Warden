@@ -85,8 +85,8 @@ fn main() {
         );
         taint.on_fork(pid_seq, pid_seq + 1, 1_000_100);
         taint.on_connect(pid_seq + 1, 0, "curl", "198.51.100.44:443", 1_000_200);
-        taint.on_exit(pid_seq);
-        taint.on_exit(pid_seq + 1);
+        taint.on_exit(pid_seq, None);
+        taint.on_exit(pid_seq + 1, None);
         let _ = taint.drain();
     });
 
