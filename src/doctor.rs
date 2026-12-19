@@ -487,7 +487,12 @@ fn doctor_peer_line(peers: &[crate::procscan::PeerInstance]) -> String {
 
 /// The report: one line per thing an operator would otherwise have to remember
 /// to check by hand, and one last line about what the lines above are not.
+#[allow(dead_code)]
 pub fn report() -> Vec<String> {
+    report_with_config(&crate::config::Config::safe_default())
+}
+
+pub fn report_with_config(cfg: &crate::config::Config) -> Vec<String> {
     let targets = targets();
     let src = symbol_source(&targets);
     let page = page_size();
@@ -813,6 +818,90 @@ pub fn report() -> Vec<String> {
             ));
         }
     }
+
+    // Wave-5: read-only OS hardening posture (Secure Boot, lockdown, IMA,
+    // dm-verity). This is an attestation of what the host reports; Warden never
+    // changes bootloaders, keys, kernel command line, IMA policy, or dm tables.
+    let os_hardening = crate::os_hardening::assess(
+        &crate::os_hardening::ProbePaths::default(),
+        &cfg.os_hardening,
+    );
+    let issues_text = if os_hardening.issues.is_empty() {
+        "none".to_string()
+    } else {
+        os_hardening
+            .issues
+            .iter()
+            .map(|i| format!("{}({})", i.key, i.severity.as_str()))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    lines.push(format!(
+        "warden: doctor: os-hardening: tier={} (enabled={}, require_secure_boot={}, \
+         minimum_lockdown={}, require_ima={}, require_dm_verity={}). Report-only attestation: \
+         Warden does not modify Secure Boot, lockdown, IMA, or dm-verity state.",
+        os_hardening.tier.as_str(),
+        cfg.os_hardening.enabled,
+        cfg.os_hardening.require_secure_boot,
+        cfg.os_hardening.minimum_lockdown.as_str(),
+        cfg.os_hardening.require_ima,
+        cfg.os_hardening.require_dm_verity,
+    ));
+    lines.push(format!(
+        "warden: doctor: os-hardening secure-boot: status={} (efivars {}/firmware/efi/efivars). \
+         enabled requires SecureBoot=1 and SetupMode=0; missing efivars is unsupported, \
+         missing/unreadable/malformed variables are unknown.",
+        os_hardening.secure_boot.as_str(),
+        "/sys",
+    ));
+    lines.push(format!(
+        "warden: doctor: os-hardening lockdown: status={}, active_mode={}, minimum_required={}, \
+         meets_minimum={:?} (/sys/kernel/security/lockdown).",
+        os_hardening.lockdown.status.as_str(),
+        os_hardening
+            .lockdown
+            .active_mode
+            .map(|m| m.as_str())
+            .unwrap_or("none"),
+        os_hardening.lockdown.minimum_required.as_str(),
+        os_hardening.lockdown.meets_minimum,
+    ));
+    lines.push(format!(
+        "warden: doctor: os-hardening ima: status={}, evidence_complete={}, \
+         ascii_measurements={}, binary_measurements={}, count_file={}, count={:?}, \
+         violations_file={}, violations={:?}, policy_file={}, hash_algorithm={}, \
+         boot_cmdline_ima_policy={:?}, boot_cmdline_ima_appraise={:?} \
+         (boot cmdline args are boot-time inputs, not runtime proof).",
+        os_hardening.ima.status.as_str(),
+        os_hardening.ima.evidence_complete,
+        os_hardening.ima.ascii_runtime_measurements.as_str(),
+        os_hardening.ima.binary_runtime_measurements.as_str(),
+        os_hardening.ima.runtime_measurements_count.as_str(),
+        os_hardening.ima.measurement_count,
+        os_hardening.ima.violations.as_str(),
+        os_hardening.ima.violation_count,
+        os_hardening.ima.policy.as_str(),
+        os_hardening
+            .ima
+            .hash_algorithm
+            .as_deref()
+            .unwrap_or("unknown"),
+        os_hardening.ima.boot_cmdline_ima_policy,
+        os_hardening.ima.boot_cmdline_ima_appraise,
+    ));
+    lines.push(format!(
+        "warden: doctor: os-hardening dm-verity: status={}, dm_devices_examined={}, \
+         verity_devices=[{}], module_present={}. Missing/unreadable dm metadata with no active \
+         verity device is unknown, never absent.",
+        os_hardening.dm_verity.status.as_str(),
+        os_hardening.dm_verity.dm_devices_examined,
+        os_hardening.dm_verity.verity_devices.join(", "),
+        os_hardening.dm_verity.module_present,
+    ));
+    lines.push(format!(
+        "warden: doctor: os-hardening issues: {}.",
+        issues_text
+    ));
 
     lines.push(
         "warden: doctor: what this did NOT do: it loaded nothing, attached nothing, opened no \

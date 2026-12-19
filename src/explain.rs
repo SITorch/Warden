@@ -1741,6 +1741,9 @@ fn kill_reason(f: &Finding) -> String {
         F::NetworkIntel => {
             "report-only: bounded network correlation; no payload, DNS, TLS, or kill claim"
         }
+        F::OsPosture => {
+            "report-only: OS hardening posture attestation; Warden never alters boot, kernel, or key state"
+        }
     };
     format!("the class's own gate is {toggle}")
 }

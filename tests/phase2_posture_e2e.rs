@@ -81,6 +81,7 @@ fn to_cloud_payload(
         cis_score: cis.score,
         cis_checks: cis.checks,
         cis_drifts: cis.drifts,
+        os_hardening: None,
     }
 }
 
@@ -489,6 +490,7 @@ tls_sni = "localhost"
             cis_score: cis2.score,
             cis_checks: cis2.checks.clone(),
             cis_drifts: Vec::new(),
+            os_hardening: None,
         })
         .unwrap();
     let w_resync = Instant::now();

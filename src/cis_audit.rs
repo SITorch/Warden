@@ -109,7 +109,7 @@ impl CisAuditEngine {
         proc_root: &Path,
         agent_ctx: &AgentRuntimeContext,
     ) -> CisEvaluation {
-        let mut checks = Vec::with_capacity(14);
+        let mut checks = Vec::with_capacity(18);
         let (sshd_directives, sshd_unreadable) = load_sshd_directives_checked(sys_root);
 
         // 1. CIS-SSH-1: PermitRootLogin
@@ -498,6 +498,118 @@ impl CisAuditEngine {
             expected: "mode=Enforce with kernel egress/XDP active and healthy state".into(),
             remediation: "Set `mode = \"enforce\"` in warden.toml and enable [egress] or [xdp]."
                 .into(),
+        });
+
+        // 15-18. Wave-5 OS hardening posture (read-only, explicit Unknown on
+        // missing/unreadable evidence; never a fabricated Pass).
+        let posture = crate::os_hardening::assess(
+            &crate::os_hardening::ProbePaths::new(sys_root.join("sys"), proc_root),
+            &crate::config::OsHardeningConfig::default(),
+        );
+
+        let boot1_st = match posture.secure_boot {
+            crate::os_hardening::SecureBootStatus::Enabled => CisStatus::Pass,
+            crate::os_hardening::SecureBootStatus::Disabled
+            | crate::os_hardening::SecureBootStatus::SetupMode => CisStatus::Fail,
+            crate::os_hardening::SecureBootStatus::Unsupported => CisStatus::Warn,
+            crate::os_hardening::SecureBootStatus::Unknown => CisStatus::Unknown,
+        };
+        checks.push(CisCheckResult {
+            id: "CIS-BOOT-1".into(),
+            category: "Boot".into(),
+            title: "UEFI Secure Boot enabled with Setup Mode off".into(),
+            severity: "high".into(),
+            status: boot1_st,
+            weight: 8,
+            actual: format!("secure_boot={}", posture.secure_boot.as_str()),
+            expected: "SecureBoot=1 and SetupMode=0 (enabled)".into(),
+            remediation: "Enroll platform keys in firmware Setup Mode, then enable Secure Boot and disable Setup Mode.".into(),
+        });
+
+        let boot2_st = match posture.lockdown.status {
+            crate::os_hardening::LockdownProbeStatus::Observed => {
+                match posture.lockdown.active_mode {
+                    Some(m) if m >= crate::os_hardening::LockdownMode::Integrity => CisStatus::Pass,
+                    Some(_) => CisStatus::Fail,
+                    None => CisStatus::Unknown,
+                }
+            }
+            crate::os_hardening::LockdownProbeStatus::Unsupported => CisStatus::Warn,
+            crate::os_hardening::LockdownProbeStatus::Unknown => CisStatus::Unknown,
+        };
+        checks.push(CisCheckResult {
+            id: "CIS-BOOT-2".into(),
+            category: "Boot".into(),
+            title: "Kernel lockdown at integrity or confidentiality".into(),
+            severity: "high".into(),
+            status: boot2_st,
+            weight: 8,
+            actual: format!(
+                "lockdown_status={}, active_mode={}, minimum=integrity",
+                posture.lockdown.status.as_str(),
+                posture
+                    .lockdown
+                    .active_mode
+                    .map(|m| m.as_str())
+                    .unwrap_or("none")
+            ),
+            expected: "lockdown integrity or confidentiality".into(),
+            remediation: "Boot with `lockdown=integrity` or `lockdown=confidentiality` and `lsm=lockdown,...` per the hardening profile; Warden never edits boot arguments.".into(),
+        });
+
+        let ima1_st = match posture.ima.status {
+            crate::os_hardening::ImaPostureStatus::Active => {
+                if posture.ima.violation_count.is_some_and(|v| v > 0) {
+                    CisStatus::Fail
+                } else if posture.ima.violation_count == Some(0) && posture.ima.evidence_complete {
+                    CisStatus::Pass
+                } else {
+                    CisStatus::Unknown
+                }
+            }
+            crate::os_hardening::ImaPostureStatus::Unsupported => CisStatus::Warn,
+            crate::os_hardening::ImaPostureStatus::Unknown => CisStatus::Unknown,
+        };
+        checks.push(CisCheckResult {
+            id: "CIS-IMA-1".into(),
+            category: "Integrity".into(),
+            title: "IMA runtime measurements active with zero violations".into(),
+            severity: "high".into(),
+            status: ima1_st,
+            weight: 6,
+            actual: format!(
+                "ima_status={}, evidence_complete={}, count={:?}, violations={:?}, hash_algorithm={}",
+                posture.ima.status.as_str(),
+                posture.ima.evidence_complete,
+                posture.ima.measurement_count,
+                posture.ima.violation_count,
+                posture.ima.hash_algorithm.as_deref().unwrap_or("unknown")
+            ),
+            expected: "IMA active, evidence complete, violations=0".into(),
+            remediation: "Enable IMA policy via kernel command line (ima_policy=...) and ensure the Warden reader can read the root-only measurement files; unreadable evidence is reported Unknown, not Pass.".into(),
+        });
+
+        let verity1_st = match posture.dm_verity.status {
+            crate::os_hardening::DmVerityStatus::Active => CisStatus::Pass,
+            crate::os_hardening::DmVerityStatus::Absent
+            | crate::os_hardening::DmVerityStatus::Unsupported => CisStatus::Warn,
+            crate::os_hardening::DmVerityStatus::Unknown => CisStatus::Unknown,
+        };
+        checks.push(CisCheckResult {
+            id: "CIS-VERITY-1".into(),
+            category: "Integrity".into(),
+            title: "dm-verity verified block device present".into(),
+            severity: "medium".into(),
+            status: verity1_st,
+            weight: 6,
+            actual: format!(
+                "dm_verity_status={}, dm_devices={}, verity_devices={:?}",
+                posture.dm_verity.status.as_str(),
+                posture.dm_verity.dm_devices_examined,
+                posture.dm_verity.verity_devices
+            ),
+            expected: "active dm-verity mapping (CRYPT-VERITY-* or verity* name)".into(),
+            remediation: "For appliances/immutable hosts, configure dm-verity root/volume verification at image build time and mount read-only; dm-verity is reported independently and does not gate the hardening tier.".into(),
         });
 
         let score = compute_weighted_score(&checks);
@@ -943,6 +1055,49 @@ mod tests {
         )
         .unwrap();
 
+        // Wave-5 posture fixture so the hardened score remains meaningful.
+        let efivars = root.join("sys/firmware/efi/efivars");
+        std::fs::create_dir_all(&efivars).unwrap();
+        std::fs::write(
+            efivars.join(crate::os_hardening::SECURE_BOOT_VAR),
+            [0x06u8, 0, 0, 0, 1],
+        )
+        .unwrap();
+        std::fs::write(
+            efivars.join(crate::os_hardening::SETUP_MODE_VAR),
+            [0x06u8, 0, 0, 0, 0],
+        )
+        .unwrap();
+        let sec = root.join("sys/kernel/security");
+        let ima = sec.join("integrity/ima");
+        std::fs::create_dir_all(&ima).unwrap();
+        std::fs::write(sec.join("lockdown"), "none [integrity] confidentiality\n").unwrap();
+        std::os::unix::fs::symlink("integrity/ima", sec.join("ima")).unwrap();
+        std::fs::write(
+            ima.join("ascii_runtime_measurements_sha1"),
+            "10 0123456789abcdef0123456789abcdef01234567 ima-ng sha1:0123456789abcdef0123456789abcdef01234567 /usr/bin/warden\n",
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(
+            "ascii_runtime_measurements_sha1",
+            ima.join("ascii_runtime_measurements"),
+        )
+        .unwrap();
+        std::fs::write(ima.join("binary_runtime_measurements_sha1"), b"BIN").unwrap();
+        std::os::unix::fs::symlink(
+            "binary_runtime_measurements_sha1",
+            ima.join("binary_runtime_measurements"),
+        )
+        .unwrap();
+        std::fs::write(ima.join("runtime_measurements_count"), "7\n").unwrap();
+        std::fs::write(ima.join("violations"), "0\n").unwrap();
+        std::fs::write(ima.join("policy"), "dont_measure fsmagic=0x9fa0\n").unwrap();
+        let dm = root.join("sys/block/dm-0/dm");
+        std::fs::create_dir_all(&dm).unwrap();
+        std::fs::write(dm.join("name"), "vroot\n").unwrap();
+        std::fs::write(dm.join("uuid"), "CRYPT-VERITY-1111-2222\n").unwrap();
+        std::fs::create_dir_all(root.join("sys/module/dm_verity")).unwrap();
+
         let mut engine = CisAuditEngine::new();
         let ctx = AgentRuntimeContext {
             enforce_mode: Mode::Enforce,
@@ -962,7 +1117,16 @@ mod tests {
         std::fs::set_permissions(&suid_drop, std::fs::Permissions::from_mode(0o4755)).unwrap();
 
         let ev2 = engine.evaluate_from_roots(&root, &proc_dir, &ctx);
-        assert!(ev2.score < 85, "weakened score expected, got {}", ev2.score);
+        // The weakened host still has valid Wave-5 posture evidence, so only the
+        // weighted sshd and staging-SUID failures reduce the 18-check total. That
+        // is 19/138 weight (≈14 points); the score must stay clearly below the
+        // hardened 100 without demanding an arbitrary 15-point drop that assumed
+        // the pre-Wave-5 14-check denominator.
+        assert!(
+            ev2.score < 90,
+            "weakened score expected below 90, got {}",
+            ev2.score
+        );
         assert!(ev2
             .drifts
             .iter()

@@ -1,0 +1,27 @@
+# WARDEN deployment hardening profile: Secure Boot + kernel lockdown=integrity.
+#
+# This is a complete, minimal, OBSERVE-ONLY Warden policy. It attests host
+# hardening posture (Secure Boot, kernel lockdown, IMA, dm-verity) and reports
+# policy gaps; it never enrolls Secure Boot keys, edits bootloaders or kernel
+# command lines, writes IMA policy, or changes dm-verity tables.
+#
+# Use:
+#   warden --check --strict --config scripts/hardening/warden-os-hardening-profile.toml
+#   sudo warden --doctor --config /etc/warden/warden.toml
+#
+# To merge into an existing /etc/warden/warden.toml, copy the [os_hardening]
+# table below. See docs/security/WARDEN_OS_HARDENING_PROFILE.md.
+schema_version = 1
+mode = "observe"
+
+[os_hardening]
+# Emit report-only endpoint:os_posture findings when an issue appears.
+enabled = true
+# Minimum kernel lockdown posture; "integrity" or "confidentiality" pass.
+minimum_lockdown = "integrity"
+# Require UEFI Secure Boot enabled with Setup Mode off.
+require_secure_boot = true
+# Optional posture checks (disabled by default; the profile is Secure Boot +
+# lockdown=integrity). Enable per fleet policy where the host supports them.
+require_ima = false
+require_dm_verity = false

@@ -150,6 +150,11 @@ pub struct Config {
     #[serde(default)]
     pub respond: Respond,
 
+    /// Wave-5 OS hardening posture policy (monitor/attest only; never edits
+    /// bootloaders, kernel command line, or keys).
+    #[serde(default)]
+    pub os_hardening: OsHardeningConfig,
+
     /// The WardenCloud bridge. If absent, findings only hit the local log.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bridge: Option<Bridge>,
@@ -1901,6 +1906,40 @@ impl Default for Respond {
             kill_privilege_escalation: false,
             kill_ransomware: false,
             require_anchored_identity: true,
+        }
+    }
+}
+
+fn default_minimum_lockdown() -> crate::os_hardening::LockdownMode {
+    crate::os_hardening::LockdownMode::Integrity
+}
+
+/// Wave-5 OS hardening posture configuration. These switches govern reporting
+/// and the hardening tier only: Warden never modifies Secure Boot keys, the
+/// kernel command line, IMA policy, or dm-verity tables. `enabled` gates runtime
+/// monitor finding emission; `--doctor`, CIS, and posture payloads still probe.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OsHardeningConfig {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default = "default_minimum_lockdown")]
+    pub minimum_lockdown: crate::os_hardening::LockdownMode,
+    #[serde(default = "default_true")]
+    pub require_secure_boot: bool,
+    #[serde(default)]
+    pub require_ima: bool,
+    #[serde(default)]
+    pub require_dm_verity: bool,
+}
+
+impl Default for OsHardeningConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            minimum_lockdown: crate::os_hardening::LockdownMode::Integrity,
+            require_secure_boot: true,
+            require_ima: false,
+            require_dm_verity: false,
         }
     }
 }
@@ -4160,6 +4199,7 @@ impl Config {
             enforce: EnforceRules::default(),
             egress: Egress::default(),
             respond: Respond::default(),
+            os_hardening: OsHardeningConfig::default(),
             bridge: None,
             heartbeat: None,
             threat_intel: ThreatIntelConfig::default(),

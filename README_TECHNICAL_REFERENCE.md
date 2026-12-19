@@ -63,12 +63,14 @@ candidate** and is reported as `BLOCKED / NOT_RUN`.
 The detailed operational reference follows below; the short Release Candidate 8 summary above
 is the authoritative status boundary for this release candidate.
 
-This Release Candidate 8 tree carries the Wave-4 post-audit hardening changes in
-addition to Wave 1/Wave 2/Wave 3: fail-closed kernel executable binding,
+This Release Candidate 8 tree carries the Wave-4 post-audit hardening changes and
+the Wave-5 read-only OS hardening posture integration in addition to Wave 1/Wave 2/Wave 3: fail-closed kernel executable binding,
 anonymous executable tainting via kprobe/fentry, canonical XDP allowlist and
 shun boundaries with 4096-bucket miss tracking, bounded priority spool
-isolation, PID-reuse identity refresh, fail-closed CIS shadow checks, and
-protected-PID verification across nested cgroups before remote freeze. None of
+isolation, PID-reuse identity refresh, fail-closed CIS shadow checks,
+protected-PID verification across nested cgroups before remote freeze, and
+monitor/attest coverage for Secure Boot, kernel lockdown, IMA, and dm-verity
+with a `Secure Boot + lockdown=integrity` deployment profile. None of
 these source changes constitutes qualification; every privileged row remains
 `NOT_RUN` on the current object.
 
@@ -878,6 +880,45 @@ local CIS hardening checks, tracks dpkg/apk package inventory deltas and hashes,
 and uploads changes to `POST /api/v1/agent/posture` every 300 s (full resync
 every 21,600 s). `set_posture` selects a posture profile and `scan_posture`
 requests an on-demand check.
+
+**Wave-5 OS hardening posture (`src/os_hardening.rs`).** Warden monitors and
+attests host hardening; it never injects or changes kernel/OS policy. Bounded,
+read-only probes report:
+
+- **Secure Boot** from efivarfs `SecureBoot`/`SetupMode`: `enabled`, `disabled`,
+  `setup_mode`, `unsupported` (missing efivars), or `unknown` (missing,
+  unreadable, or malformed variable). Enabled requires `SecureBoot=1` and
+  `SetupMode=0`.
+- **Kernel Lockdown** from `/sys/kernel/security/lockdown`: observed active mode
+  (`none < integrity < confidentiality`), `unsupported`, or `unknown`, with
+  `minimum_lockdown` from config (default `integrity`).
+- **IMA** from `/sys/kernel/security/ima`: active/unsupported/unknown plus
+  per-file readable/permission-denied/missing/unreadable status for the
+  measurement files, count, violations, and write-only policy. Only in-directory
+  algorithm symlinks for measurement files are followed; unexpected or escaping
+  symlinks are refused. Unreadable counts remain `null`, never zero.
+  `evidence_complete` requires active IMA, a concrete count, concrete zero
+  violations, readable ASCII measurements, and a known hash algorithm.
+  `/proc/cmdline` `ima_policy=`/`ima_appraise=` values are reported as boot
+  arguments, not runtime proof.
+- **dm-verity** from `/sys/block/dm-*` `dm/name` and `dm/uuid`: `active` when a
+  mapping has a `CRYPT-VERITY-`/`VERITY-` UUID prefix or `verity` name prefix;
+  missing/unreadable metadata with no verified mapping is `unknown`, not
+  `absent`. dm-verity is reported independently and never gates the tier.
+
+`[os_hardening]` defaults are `enabled = true`, `minimum_lockdown =
+"integrity"`, `require_secure_boot = true`, `require_ima = false`,
+`require_dm_verity = false`. Known control failures produce `Standard`; Secure
+Boot plus lockdown at least `integrity` plus complete zero-violation IMA produce
+`Hardened`; met configured minimums produce `Baseline`; inconclusive evidence
+stays `Unknown`. Runtime issues surface as report-only `endpoint:os_posture`
+findings (`wants_kill = false`), deduplicated by active issue key and re-emitted
+after resolution+regression. `--doctor`, CIS (`CIS-BOOT-1`, `CIS-BOOT-2`,
+`CIS-IMA-1`, `CIS-VERITY-1`, 18 checks total), host capabilities/baseline
+drift, and the optional `os_hardening` cloud posture field expose the same
+attestation. The deployment profile, manual Secure Boot/lockdown guidance, and
+read-only verifier are in `docs/security/WARDEN_OS_HARDENING_PROFILE.md` and
+`scripts/hardening/`.
 
 The Cloud service itself is separate from this repository; this public tree
 contains the Agent client only. See the

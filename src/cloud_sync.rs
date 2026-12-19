@@ -255,6 +255,10 @@ pub struct PostureUploadPayload {
     pub cis_checks: Vec<crate::cis_audit::CisCheckResult>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cis_drifts: Vec<crate::cis_audit::CisDriftEvent>,
+    /// Wave-5 read-only OS hardening attestation (Secure Boot, kernel lockdown,
+    /// IMA, dm-verity). Optional so older agents and peers remain compatible.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub os_hardening: Option<crate::os_hardening::OsHardeningPosture>,
 }
 
 /// Maximum allowed lifetime for any signed remote command (P0 #7).

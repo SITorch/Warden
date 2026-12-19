@@ -135,6 +135,10 @@ pub enum FindingType {
     /// metadata-only observation, never a verdict and never a kill request.
     #[serde(rename = "endpoint:network_intel")]
     NetworkIntel,
+    /// Wave-5 report-only OS hardening posture finding (Secure Boot, kernel
+    /// lockdown, IMA, dm-verity). Never a kill request.
+    #[serde(rename = "endpoint:os_posture")]
+    OsPosture,
 }
 
 impl FindingType {
@@ -156,6 +160,7 @@ impl FindingType {
             FindingType::PersistenceChain => "endpoint:persistence_chain",
             FindingType::SensitiveFileObserved => "endpoint:sensitive_file_observed",
             FindingType::NetworkIntel => "endpoint:network_intel",
+            FindingType::OsPosture => "endpoint:os_posture",
         }
     }
 }

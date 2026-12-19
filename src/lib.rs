@@ -55,6 +55,7 @@ pub mod net_sketch;
 pub mod net_snap;
 pub mod net_vol;
 pub mod network_intel;
+pub mod os_hardening;
 pub mod persistence;
 pub mod policy;
 pub mod process_identity;

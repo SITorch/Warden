@@ -322,9 +322,49 @@ User-Agent: warden/0.1.0-rc.8
       "remediation": "Set `PermitRootLogin no` and reload sshd."
     }
   ],
-  "cis_drifts": []
+  "cis_drifts": [],
+  "os_hardening": {
+    "tier": "baseline",
+    "secure_boot": "enabled",
+    "lockdown": {
+      "status": "observed",
+      "active_mode": "integrity",
+      "minimum_required": "integrity",
+      "meets_minimum": true
+    },
+    "ima": {
+      "status": "unknown",
+      "ascii_runtime_measurements": "permission_denied",
+      "binary_runtime_measurements": "permission_denied",
+      "runtime_measurements_count": "permission_denied",
+      "violations": "permission_denied",
+      "policy": "permission_denied",
+      "measurement_count": null,
+      "violation_count": null,
+      "hash_algorithm": null,
+      "boot_cmdline_ima_policy": null,
+      "boot_cmdline_ima_appraise": null,
+      "evidence_complete": false
+    },
+    "dm_verity": {
+      "status": "absent",
+      "dm_devices_examined": 0,
+      "verity_devices": [],
+      "module_present": true
+    },
+    "issues": []
+  }
 }
 ```
+
+`os_hardening` is the optional Wave-5 read-only OS hardening attestation
+(Secure Boot, kernel lockdown, IMA, dm-verity). It is emitted by current agents
+and omitted by older peers; consumers must treat it as optional. It is
+attestation only: Warden never changes Secure Boot keys, bootloaders, kernel
+command lines, IMA policy, or dm-verity tables. `null` counts/evidence remain
+`null` (unknown/unreadable), never coerced to zero or `pass`. The full posture
+contract and deployment profile are documented in
+`docs/security/WARDEN_OS_HARDENING_PROFILE.md`.
 
 - A `2xx` response may include `{"resync_required": true}`, which forces a full
   baseline on the next tick.
