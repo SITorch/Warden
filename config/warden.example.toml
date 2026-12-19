@@ -347,8 +347,9 @@ require_anchored_identity = true
 # sets the configured CIS-BOOT-2 threshold (CIS enforces at least "integrity").
 # `require_ima` requires complete IMA evidence with measurement count > 1 and a
 # strong hash (sha1/md5 warn and cannot reach Hardened). `require_dm_verity =
-# true` gates Hardened/Baseline on the dm_verity module, a literal "verity"
-# table target with status V, and a read-only / or /usr mount backed by it.
+# true` gates Hardened/Baseline on the dm_verity module, an all-"verity"
+# non-empty table with status V (any C is corrupted), and the effective (last
+# mountinfo) read-only / or /usr mount backed by the device.
 [os_hardening]
 enabled = true
 minimum_lockdown = "integrity"

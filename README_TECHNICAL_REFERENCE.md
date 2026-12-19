@@ -917,14 +917,19 @@ bind-mounted substitute cannot pass as kernel metadata. They report:
   values are reported as boot arguments, not runtime proof.
 - **dm-verity** from `/sys/block/dm-*` metadata plus the read-only
   `DM_TABLE_STATUS` ioctl on `/dev/mapper/control`: `active` only when the
-  `dm_verity` module is present, the active table target type is literally
-  `verity`, and its status character is `V` (valid). `dm/uuid` is
-  user-controlled and used only as metadata; `dm/name` is
-  metadata-completeness evidence only and a `verity*` name prefix never proves
-  dm-verity. Status `C` is `corrupted` (High issue, never active). Verified
-  devices are cross-checked against `/proc/self/mountinfo` (procfs) for a
-  read-only `/` or `/usr` mount, surfacing `verity_mounts`,
-  `corrupted_devices`, `system_mount_verified`, and `table_status_verified`.
+  `dm_verity` module is present and the non-empty active table has **every**
+  target literally `verity` with status character `V` (valid); a mixed table
+  (for example `verity` + `linear`) is never accepted, any `verity` status `C`
+  marks the device `corrupted` (High issue, never active), and an unknown
+  status on any `verity` target fails closed to `unknown`. If the kernel sets
+  `DM_BUFFER_FULL_FLAG`, Warden retries once with a 64 KiB buffer and otherwise
+  fails closed to `unknown`. `dm/uuid` is user-controlled and used only as
+  metadata; `dm/name` is metadata-completeness evidence only and a `verity*`
+  name prefix never proves dm-verity. Verified devices are cross-checked against
+  `/proc/self/mountinfo` (procfs) using only the effective (last) record for
+  each `/` or `/usr` mount point, so a shadowed read-only entry cannot verify a
+  writable overmount; this surfaces `verity_mounts`, `corrupted_devices`,
+  `system_mount_verified`, and `table_status_verified`.
   With `require_dm_verity = true`, a genuine verity device without a verified
   system mount is `unmounted` (High issue); no dm devices with the module loaded
   is `absent`; without the module it is `unsupported`; missing/unreadable
@@ -935,6 +940,9 @@ The same verified no-follow/magic-checked kernel reads are used by
 `KernelIntegrityMonitor` for `/proc/modules`, `/sys/kernel/security/lsm`,
 `/proc/sys/kernel/tainted`, `/sys/kernel/security/lockdown`, and the four
 hardening sysctls, closing the bind-mount spoofing gap on kernel tamper drift.
+It also verifies `/sys/module` is sysfs before the DKOM module cross-view and
+verifies `/sys/kernel/tracing/enabled_functions` against tracefs or debugfs
+magic before parsing ftrace hooks.
 
 `[os_hardening]` defaults are `enabled = true`, `minimum_lockdown =
 "integrity"`, `require_secure_boot = true`, `require_ima = false`,

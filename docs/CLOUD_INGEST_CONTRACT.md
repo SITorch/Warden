@@ -369,11 +369,13 @@ command lines, IMA policy, or dm-verity tables. `null` counts/evidence remain
 `null` (unknown/unreadable), never coerced to zero or `pass`. IMA
 `evidence_complete` requires `measurement_count > 1` (a boot-aggregate-only log
 is reported with `ima_no_runtime_measurements`, never `pass`/Hardened).
-dm-verity `status` is `active` only with a verified literal `verity` target in
-status `V`; `corrupted` marks status `C`, and `verity_mounts` lists verified
-read-only `/` or `/usr` bindings (`"<dm-name>:<mount-point>"`);
-`system_mount_verified` and `table_status_verified` expose whether the mount
-cross-check and kernel table query succeeded. The full posture contract and
+dm-verity `status` is `active` only with a verified mapping whose entire
+non-empty active table is literal `verity` targets in status `V`; `corrupted`
+marks any `verity` status `C`, and `verity_mounts` lists verified read-only `/`
+or `/usr` bindings (`"<dm-name>:<mount-point>"`) using only the effective (last)
+mountinfo record per mount point; `system_mount_verified` and
+`table_status_verified` expose whether the effective mount cross-check and
+kernel table query succeeded. The full posture contract and
 deployment profile are documented in
 `docs/security/WARDEN_OS_HARDENING_PROFILE.md`.
 

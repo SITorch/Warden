@@ -1,7 +1,7 @@
 # Warden Build & Integrity Evidence Manifest (v18)
 
-- **Generated (UTC)**: `2026-12-19T14:36:59Z`
-- **Source Revision**: `61bca313692b508028d415240fd462808a83d130`
+- **Generated (UTC)**: `2026-12-19T15:10:44Z`
+- **Source Revision**: `a43261277c3c0616a4face914b5a12ed9136a62f`
 - **Rust modules (`src/*.rs`)**: `65`
 - **Qualification Notice**: Current artifact digest `99fcaf4e7faf…` (`warden`) (full SHA-256: `99fcaf4e7faf0ff2c644bd9a3959f5987c9b4370ba5c6109619996d722f6ecac`). Multi-kernel qualification records live in `docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md` and apply only to matching digests.
 
@@ -12,11 +12,11 @@
 | `Cargo.toml` | 1577 | `6e4667a9d53e752d6f762aeb39a368bbe2a60ada19b87c68da0e8469cb0c285b` |
 | `Cargo.lock` | 16687 | `7daae23f5fda5fe095adffc3a5995bfe9734f103f4f28b614b73720f2d8c28ed` |
 | `Makefile` | 11560 | `db719dcf1552bf5670bda150c00541766b010079b0987cfc52b99a1128b0259b` |
-| `config/warden.toml` | 70376 | `6bb8e8f1e0f19dac02c4c3829bebe30fd82a0950208d7a33f3cbe2404899725f` |
+| `config/warden.toml` | 70428 | `1491ac239551868f57bcc4b37bec24e2c543b5000464122945dd255a97579eda` |
 | `scripts/install_wizard.sh` | 15896 | `fe9d5f3ac1881f70ce972db3cdd5b791dd8f9283be8e0e279cfbc97a7f1222ce` |
 | `scripts/warden-tracefs-grant.sh` | 6829 | `a98ffdadff0870ee2b9cf7ebfb82c3986c41fb7cf6c054150d5fcdde44e4f140` |
-| `scripts/hardening/warden-os-hardening-profile.toml` | 1678 | `434e6592a1ab5ee24d12789b5f3a0e46e1e9007470be97e2951b98927df6672c` |
-| `scripts/hardening/verify_os_hardening.sh` | 4870 | `3828b21893422f34a5b7598f49aa1da14ae726edbd7fbec25fff045a47a38432` |
+| `scripts/hardening/warden-os-hardening-profile.toml` | 1755 | `76f2b08331e417c8406723a846c1acae38b47fa360eac293cefa55e514aff1bb` |
+| `scripts/hardening/verify_os_hardening.sh` | 6874 | `45485279b9691525331a79e7332656d24fee0e533d2326d19873720a07409290` |
 | `systemd/warden.service` | 13658 | `49006daeccf4d82c966bac446a2d966e24e4339f0d720afae9ee98dd23898377` |
 | `systemd/warden-tracefs.service` | 3573 | `1a082a0255e330a83e0b2f76eb53675edb2874e259ba39d0c2b8ec8ec6970452` |
 | `systemd/warden-deadman@.service` | 3063 | `54ad82978f239a39f034d5527858c8cee9da61b85a12ebf08863a6062fd4aa75` |
@@ -58,14 +58,14 @@
 | `src/events.rs` | 162579 | `1c8b3c442c814fc8fb2398c6330e907c11e79962d3b3214450cd526df5bfeb11` |
 | `src/explain.rs` | 111657 | `75920eb662fe5a1bd3d61321f1af35936287ae4d0118013f88ad51f518eac44b` |
 | `src/fleet_context.rs` | 11236 | `96a14488a2a477ba95babd84bc64573168207ac76fbacb1d165a3ee5f974f4ec` |
-| `src/guard.rs` | 54681 | `d6858fe8557e439624498a04c3c2dac5b0b03c1f751a42508113397d8a073470` |
+| `src/guard.rs` | 58977 | `9eb63eb34f4e1f748dd26508f4d52b8312ad87d31dbc99d47bcef8e186d9191a` |
 | `src/health.rs` | 126101 | `d2216985ba1dbbf88392cdb4170db60c5074c8e15e35dd762c7748aa7c8590fb` |
 | `src/heartbeat.rs` | 44211 | `e75e79d780859ec026684e2e72cfb992a85584f13903f417b32846ca37121887` |
 | `src/hmac.rs` | 14477 | `ca64b8a77e10442be96f4853186fee4ea55da3385e4345da5d6a453095bf0127` |
 | `src/incident.rs` | 16264 | `538496e5540fdf88a46e2a411eb8eaab264f02356033634751e066cc1d0f7705` |
 | `src/inventory.rs` | 30257 | `b806d92c98cf731de8a0c5c73f6ddfe3f5c93c23030b83c084eaaadab9fcd769` |
 | `src/ioc_engine.rs` | 34500 | `417515f8d2fd2449a674e5c615565debbff34afc6a4fe3b5e5812ec7b36fe568` |
-| `src/kernel_integrity.rs` | 59158 | `41fcc08c154b681cbd1e6729774817268ef67f24d80f5f6b89ba056647a95683` |
+| `src/kernel_integrity.rs` | 59829 | `797c3be465b1a5b48495af91091ca9e7a54bd7270cfce006d2bc6ab3354042bc` |
 | `src/lib.rs` | 1734 | `192b307b9c2de6478515649f91a707b293f44520f9f1fff6ee827198468f5cef` |
 | `src/lineage.rs` | 11974 | `8689e647667786be12d8f7e7e5fd45a111a3083e4904df1ec708414f70c77bbb` |
 | `src/loader.rs` | 235356 | `9303ad6f9d9c0d628cd004cbabb9e169bf34d5e5c89ae9d0cd1536d3874cc027` |
@@ -76,7 +76,7 @@
 | `src/net_snap.rs` | 99315 | `e34bac52c26114e5ba777b327a34cc7b8e0c7646b9b5c75fb5903088762a9f01` |
 | `src/net_vol.rs` | 46044 | `bca8ba3ce288b42f7de25dd5ac667911353881435473a0768e48b95225614f19` |
 | `src/network_intel.rs` | 59492 | `7ad8f901b9b424c197659a53c3374be1ede9bb1c16044e2691c4a738177a51b4` |
-| `src/os_hardening.rs` | 85496 | `21522fa780b11c24616b0c233e5af8b0106895c70e48066dd3aaaf9663853c43` |
+| `src/os_hardening.rs` | 89942 | `88324f606541bc50d823c0888d1fcecc4cc675d7243a1f5c430e4ccc6792641a` |
 | `src/persistence.rs` | 66905 | `a2815cf1874e73938ea68fe7138387fdf923dd7ef88a47cd6b5a02f7e1840a4e` |
 | `src/policy.rs` | 14869 | `684091f6d437dab468512bfa7bbeec9974d8c9b5923b0b2f3e4cfaaffb9bc30d` |
 | `src/process_identity.rs` | 39514 | `ecd040784a4bcd6538ac89aac43bc02d35e6cffcd0465d92aa2eb079fd5df75f` |

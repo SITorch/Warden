@@ -27,8 +27,9 @@ require_secure_boot = true
 # lockdown=integrity). Enable per fleet policy where the host supports them.
 # require_ima needs active, complete IMA evidence with runtime measurement
 # count > 1 and a SHA-256-or-stronger hash. require_dm_verity gates
-# Hardened/Baseline when true: active requires dm_verity loaded, a literal
-# "verity" table target with status V, and a read-only / or /usr mount backed by
-# the verified device; unknown evidence leaves the tier Unknown.
+# Hardened/Baseline when true: active requires dm_verity loaded, a non-empty
+# table whose every target is literal "verity" with status V (any C is
+# corrupted), and the effective (last mountinfo) read-only / or /usr mount
+# backed by the verified device; unknown evidence leaves the tier Unknown.
 require_ima = false
 require_dm_verity = false
