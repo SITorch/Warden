@@ -28,22 +28,37 @@ use crate::detect::{Finding, FindingType, ProcessInfo, Severity};
 const MAX_EFI_VAR_BYTES: usize = 64;
 const MAX_SMALL_TEXT_BYTES: usize = 4096;
 const MAX_LOCKDOWN_BYTES: usize = 256;
-const MAX_ASCII_MEASUREMENTS_BYTES: usize = 512 * 1024;
-const MAX_BINARY_MEASUREMENTS_BYTES: usize = 512 * 1024;
+/// IMA runtime measurement files are append-only kernel streams that routinely
+/// grow to several MiB on production hosts. Hash-algorithm discovery only needs
+/// the leading measurement lines, so both files are read as a bounded prefix
+/// instead of being rejected when they exceed a fixed whole-file cap.
+const MAX_IMA_MEASUREMENTS_PREFIX_BYTES: usize = 16 * 1024;
 const MAX_POLICY_BYTES: usize = 64 * 1024;
 const MAX_DM_META_BYTES: usize = 512;
 const MAX_DM_DEVICES: usize = 256;
+
+/// Linux `statfs` superblock magic values for the kernel pseudo-filesystems the
+/// probes read. Matching the magic of the opened descriptor rejects a regular
+/// file on tmpfs/ext4 bind-mounted over a kernel path.
+const EFIVARFS_MAGIC: i64 = 0xde5e_81e4;
+const SECURITYFS_MAGIC: i64 = 0x7363_6673;
+const SYSFS_MAGIC: i64 = 0x6265_6572;
+const PROC_SUPER_MAGIC: i64 = 0x9fa0;
 
 pub const EFIVARS_DIR: &str = "firmware/efi/efivars";
 pub const SECURE_BOOT_VAR: &str = "SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c";
 pub const SETUP_MODE_VAR: &str = "SetupMode-8be4df61-93ca-11d2-aa0d-00e098032b8c";
 
 /// Roots the read-only probes operate under. Production uses `/sys` and `/proc`;
-/// unit and integration tests inject a fixture tree.
+/// unit and integration tests inject a fixture tree without filesystem-magic
+/// verification. `ProbePaths::default()` verifies every opened kernel file's
+/// `fstatfs` magic; `ProbePaths::new()` is the fixture constructor and leaves
+/// that check disabled because fixtures live on ordinary test filesystems.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProbePaths {
     pub sys_root: PathBuf,
     pub proc_root: PathBuf,
+    pub verify_fs_magic: bool,
 }
 
 impl Default for ProbePaths {
@@ -51,16 +66,25 @@ impl Default for ProbePaths {
         Self {
             sys_root: PathBuf::from("/sys"),
             proc_root: PathBuf::from("/proc"),
+            verify_fs_magic: true,
         }
     }
 }
 
 impl ProbePaths {
+    /// Fixture constructor: uses the caller's root paths without `fstatfs`
+    /// magic checks. Live evaluation uses `ProbePaths::default()`.
+    #[allow(dead_code)] // also exercised by integration tests and library callers
     pub fn new(sys_root: impl Into<PathBuf>, proc_root: impl Into<PathBuf>) -> Self {
         Self {
             sys_root: sys_root.into(),
             proc_root: proc_root.into(),
+            verify_fs_magic: false,
         }
+    }
+
+    fn expected_magic(&self, magic: i64) -> Option<i64> {
+        self.verify_fs_magic.then_some(magic)
     }
 }
 
@@ -322,9 +346,14 @@ fn classify_io(err: &std::io::Error) -> ReadError {
     }
 }
 
-/// Bounded read of a regular file with `O_NOFOLLOW`: an unexpected final
-/// symlink is refused (`Other`), never followed.
-fn read_regular_bounded(path: &Path, max_bytes: usize) -> Result<Vec<u8>, ReadError> {
+/// Open a regular file with `O_NOFOLLOW` and, when `expected_magic` is set,
+/// verify on the opened descriptor that it resides on the expected kernel
+/// pseudo-filesystem. An unexpected final symlink, non-regular target, or
+/// bind-mounted substitute is refused (`Other`), never followed.
+fn open_regular_checked(
+    path: &Path,
+    expected_magic: Option<i64>,
+) -> Result<std::fs::File, ReadError> {
     let file = std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
@@ -334,6 +363,44 @@ fn read_regular_bounded(path: &Path, max_bytes: usize) -> Result<Vec<u8>, ReadEr
     if !meta.file_type().is_file() {
         return Err(ReadError::Other);
     }
+    if let Some(expected) = expected_magic {
+        if crate::guard::fd_fs_magic(&file) != Some(expected) {
+            return Err(ReadError::Other);
+        }
+    }
+    Ok(file)
+}
+
+/// Check that a directory exists as a real directory on the expected kernel
+/// pseudo-filesystem. When magic verification is disabled for fixtures this is
+/// a no-op; a missing directory stays `Missing` and any mismatch is `Other`.
+fn dir_matches_expected_fs(path: &Path, expected_magic: Option<i64>) -> Result<(), ReadError> {
+    let Some(expected) = expected_magic else {
+        return Ok(());
+    };
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY | libc::O_CLOEXEC)
+        .open(path)
+        .map_err(|e| classify_io(&e))?;
+    let meta = file.metadata().map_err(|e| classify_io(&e))?;
+    if !meta.is_dir() {
+        return Err(ReadError::Other);
+    }
+    if crate::guard::fd_fs_magic(&file) != Some(expected) {
+        return Err(ReadError::Other);
+    }
+    Ok(())
+}
+
+/// Bounded read of a regular file with `O_NOFOLLOW` and optional filesystem
+/// magic verification. A file larger than `max_bytes` is rejected.
+fn read_regular_bounded(
+    path: &Path,
+    max_bytes: usize,
+    expected_magic: Option<i64>,
+) -> Result<Vec<u8>, ReadError> {
+    let file = open_regular_checked(path, expected_magic)?;
     let mut buf = Vec::new();
     let mut handle = file.take((max_bytes as u64).saturating_add(1));
     handle.read_to_end(&mut buf).map_err(|e| classify_io(&e))?;
@@ -343,13 +410,34 @@ fn read_regular_bounded(path: &Path, max_bytes: usize) -> Result<Vec<u8>, ReadEr
     Ok(buf)
 }
 
-fn read_utf8(path: &Path, max_bytes: usize) -> Result<String, ReadError> {
-    let bytes = read_regular_bounded(path, max_bytes)?;
+/// Bounded-prefix read of a streaming kernel file with `O_NOFOLLOW` and
+/// optional filesystem magic verification. Unlike `read_regular_bounded`, a
+/// file larger than `max_bytes` is not an error: only the leading `max_bytes`
+/// are read and the descriptor is closed.
+fn read_regular_prefix(
+    path: &Path,
+    max_bytes: usize,
+    expected_magic: Option<i64>,
+) -> Result<Vec<u8>, ReadError> {
+    let file = open_regular_checked(path, expected_magic)?;
+    let mut buf = Vec::new();
+    let mut handle = file.take(max_bytes as u64);
+    handle.read_to_end(&mut buf).map_err(|e| classify_io(&e))?;
+    Ok(buf)
+}
+
+fn read_utf8(
+    path: &Path,
+    max_bytes: usize,
+    expected_magic: Option<i64>,
+) -> Result<String, ReadError> {
+    let bytes = read_regular_bounded(path, max_bytes, expected_magic)?;
     String::from_utf8(bytes).map_err(|_| ReadError::Other)
 }
 
 fn probe_secure_boot(paths: &ProbePaths) -> SecureBootStatus {
     let dir = paths.sys_root.join(EFIVARS_DIR);
+    let efivarfs_magic = paths.expected_magic(EFIVARFS_MAGIC);
     match std::fs::symlink_metadata(&dir) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             return SecureBootStatus::Unsupported;
@@ -359,11 +447,14 @@ fn probe_secure_boot(paths: &ProbePaths) -> SecureBootStatus {
             if meta.file_type().is_symlink() || !meta.is_dir() {
                 return SecureBootStatus::Unknown;
             }
+            if dir_matches_expected_fs(&dir, efivarfs_magic).is_err() {
+                return SecureBootStatus::Unknown;
+            }
         }
     }
 
     let read_var = |name: &str| -> Result<u8, ReadError> {
-        let bytes = read_regular_bounded(&dir.join(name), MAX_EFI_VAR_BYTES)?;
+        let bytes = read_regular_bounded(&dir.join(name), MAX_EFI_VAR_BYTES, efivarfs_magic)?;
         if bytes.len() != 5 {
             return Err(ReadError::Other);
         }
@@ -390,7 +481,11 @@ fn probe_secure_boot(paths: &ProbePaths) -> SecureBootStatus {
 
 fn probe_lockdown(paths: &ProbePaths, minimum: LockdownMode) -> LockdownReport {
     let path = paths.sys_root.join("kernel/security/lockdown");
-    match read_utf8(&path, MAX_LOCKDOWN_BYTES) {
+    match read_utf8(
+        &path,
+        MAX_LOCKDOWN_BYTES,
+        paths.expected_magic(SECURITYFS_MAGIC),
+    ) {
         Err(ReadError::Missing) => LockdownReport {
             status: LockdownProbeStatus::Unsupported,
             active_mode: None,
@@ -500,15 +595,22 @@ fn resolve_ima_entry(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn read_ima_entry(
     ima_dir: &Path,
     ima_canon: &Path,
     name: &str,
     allow_algorithm_symlink: bool,
     max_bytes: usize,
+    prefix_only: bool,
+    expected_magic: Option<i64>,
 ) -> Result<(Vec<u8>, Option<String>), ReadError> {
     let (path, algo) = resolve_ima_entry(ima_dir, ima_canon, name, allow_algorithm_symlink)?;
-    let bytes = read_regular_bounded(&path, max_bytes)?;
+    let bytes = if prefix_only {
+        read_regular_prefix(&path, max_bytes, expected_magic)?
+    } else {
+        read_regular_bounded(&path, max_bytes, expected_magic)?
+    };
     Ok((bytes, algo))
 }
 
@@ -567,9 +669,12 @@ fn parse_boot_cmdline_ima(bytes: &[u8]) -> (Option<String>, Option<String>) {
 
 fn probe_ima(paths: &ProbePaths) -> ImaReport {
     let mut report = ImaReport::default();
-    if let Ok(cmdline) =
-        read_regular_bounded(&paths.proc_root.join("cmdline"), MAX_SMALL_TEXT_BYTES)
-    {
+    let securityfs_magic = paths.expected_magic(SECURITYFS_MAGIC);
+    if let Ok(cmdline) = read_regular_bounded(
+        &paths.proc_root.join("cmdline"),
+        MAX_SMALL_TEXT_BYTES,
+        paths.expected_magic(PROC_SUPER_MAGIC),
+    ) {
         let (policy, appraise) = parse_boot_cmdline_ima(&cmdline);
         report.boot_cmdline_ima_policy = policy;
         report.boot_cmdline_ima_appraise = appraise;
@@ -587,6 +692,10 @@ fn probe_ima(paths: &ProbePaths) -> ImaReport {
         }
         Ok(meta) => {
             if meta.file_type().is_symlink() || !meta.is_dir() {
+                report.status = ImaPostureStatus::Unknown;
+                return report;
+            }
+            if dir_matches_expected_fs(&securityfs, securityfs_magic).is_err() {
                 report.status = ImaPostureStatus::Unknown;
                 return report;
             }
@@ -625,15 +734,23 @@ fn probe_ima(paths: &ProbePaths) -> ImaReport {
             return report;
         }
     }
+    if dir_matches_expected_fs(&ima_canon, securityfs_magic).is_err() {
+        report.status = ImaPostureStatus::Unknown;
+        return report;
+    }
     report.status = ImaPostureStatus::Active;
 
-    // ASCII measurements (bounded, in-directory algorithm symlink allowed).
+    // ASCII measurements (bounded leading prefix, in-directory algorithm
+    // symlink allowed). Hosts routinely append past 16 KiB; the prefix still
+    // carries the first 64 measurements for hash-algorithm discovery.
     let ascii = match read_ima_entry(
         &ima_link,
         &ima_canon,
         "ascii_runtime_measurements",
         true,
-        MAX_ASCII_MEASUREMENTS_BYTES,
+        MAX_IMA_MEASUREMENTS_PREFIX_BYTES,
+        true,
+        securityfs_magic,
     ) {
         Ok((bytes, algo)) => {
             let parsed_algo = parse_measurement_hash_algorithm(&bytes);
@@ -646,13 +763,15 @@ fn probe_ima(paths: &ProbePaths) -> ImaReport {
     };
     report.ascii_runtime_measurements = ascii.status();
 
-    // Binary measurements (status only, bounded).
+    // Binary measurements (status only, bounded leading prefix).
     let binary = match read_ima_entry(
         &ima_link,
         &ima_canon,
         "binary_runtime_measurements",
         true,
-        MAX_BINARY_MEASUREMENTS_BYTES,
+        MAX_IMA_MEASUREMENTS_PREFIX_BYTES,
+        true,
+        securityfs_magic,
     ) {
         Ok(_) => ImaFileRead::Readable,
         Err(e) => from_read_result::<()>(Err(e))
@@ -668,6 +787,8 @@ fn probe_ima(paths: &ProbePaths) -> ImaReport {
         "runtime_measurements_count",
         false,
         64,
+        false,
+        securityfs_magic,
     ) {
         Ok((bytes, _)) => match std::str::from_utf8(&bytes)
             .ok()
@@ -687,7 +808,15 @@ fn probe_ima(paths: &ProbePaths) -> ImaReport {
     report.runtime_measurements_count = count_status;
 
     // Violations count.
-    let violations_status = match read_ima_entry(&ima_link, &ima_canon, "violations", false, 64) {
+    let violations_status = match read_ima_entry(
+        &ima_link,
+        &ima_canon,
+        "violations",
+        false,
+        64,
+        false,
+        securityfs_magic,
+    ) {
         Ok((bytes, _)) => match std::str::from_utf8(&bytes)
             .ok()
             .and_then(|s| s.trim().parse::<u64>().ok())
@@ -707,14 +836,21 @@ fn probe_ima(paths: &ProbePaths) -> ImaReport {
 
     // Policy is write-only on typical hosts (0200 root:root); record its status
     // without requiring it for completeness.
-    let policy_status =
-        match read_ima_entry(&ima_link, &ima_canon, "policy", false, MAX_POLICY_BYTES) {
-            Ok(_) => ImaFileStatus::Readable,
-            Err(e) => from_read_result::<()>(Err(e))
-                .err()
-                .unwrap_or(ImaFileRead::Unreadable)
-                .status(),
-        };
+    let policy_status = match read_ima_entry(
+        &ima_link,
+        &ima_canon,
+        "policy",
+        false,
+        MAX_POLICY_BYTES,
+        false,
+        securityfs_magic,
+    ) {
+        Ok(_) => ImaFileStatus::Readable,
+        Err(e) => from_read_result::<()>(Err(e))
+            .err()
+            .unwrap_or(ImaFileRead::Unreadable)
+            .status(),
+    };
     report.policy = policy_status;
 
     report.evidence_complete = report.status == ImaPostureStatus::Active
@@ -727,15 +863,22 @@ fn probe_ima(paths: &ProbePaths) -> ImaReport {
 }
 
 fn dm_verity_module_present(paths: &ProbePaths) -> Result<bool, ()> {
-    match std::fs::symlink_metadata(paths.sys_root.join("module/dm_verity")) {
-        Ok(_) => Ok(true),
+    let module = paths.sys_root.join("module/dm_verity");
+    match std::fs::symlink_metadata(&module) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() || !meta.is_dir() {
+                return Err(());
+            }
+            dir_matches_expected_fs(&module, paths.expected_magic(SYSFS_MAGIC)).map_err(|_| ())?;
+            Ok(true)
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(_) => Err(()),
     }
 }
 
-fn read_dm_text(path: &Path) -> Result<String, ()> {
-    let bytes = read_regular_bounded(path, MAX_DM_META_BYTES).map_err(|_| ())?;
+fn read_dm_text(path: &Path, expected_magic: Option<i64>) -> Result<String, ()> {
+    let bytes = read_regular_bounded(path, MAX_DM_META_BYTES, expected_magic).map_err(|_| ())?;
     String::from_utf8(bytes)
         .map(|s| s.trim().to_string())
         .map_err(|_| ())
@@ -743,7 +886,17 @@ fn read_dm_text(path: &Path) -> Result<String, ()> {
 
 fn probe_dm_verity(paths: &ProbePaths) -> DmVerityReport {
     let block = paths.sys_root.join("block");
-    let module_present = dm_verity_module_present(paths).unwrap_or(false);
+    let sysfs_magic = paths.expected_magic(SYSFS_MAGIC);
+    let module_probe = dm_verity_module_present(paths);
+    let module_present = matches!(module_probe, Ok(true));
+    if dir_matches_expected_fs(&block, sysfs_magic).is_err() {
+        return DmVerityReport {
+            status: DmVerityStatus::Unknown,
+            dm_devices_examined: 0,
+            verity_devices: Vec::new(),
+            module_present,
+        };
+    }
     let read_dir = match std::fs::read_dir(&block) {
         Ok(rd) => rd,
         Err(_) => {
@@ -782,14 +935,12 @@ fn probe_dm_verity(paths: &ProbePaths) -> DmVerityReport {
     dm_paths.sort_by(|a, b| a.0.cmp(&b.0));
 
     if dm_paths.is_empty() {
-        let status = if dir_incomplete {
+        let status = if dir_incomplete || module_probe.is_err() {
             DmVerityStatus::Unknown
+        } else if module_present {
+            DmVerityStatus::Absent
         } else {
-            match dm_verity_module_present(paths) {
-                Ok(true) => DmVerityStatus::Absent,
-                Ok(false) => DmVerityStatus::Unsupported,
-                Err(()) => DmVerityStatus::Unknown,
-            }
+            DmVerityStatus::Unsupported
         };
         return DmVerityReport {
             status,
@@ -800,16 +951,15 @@ fn probe_dm_verity(paths: &ProbePaths) -> DmVerityReport {
     }
 
     let mut verity_devices: Vec<String> = Vec::new();
-    let mut metadata_incomplete = dir_incomplete;
+    let mut metadata_incomplete = dir_incomplete || module_probe.is_err();
     for (dev_name, dev_path) in &dm_paths {
-        let name = match read_dm_text(&dev_path.join("dm/name")) {
-            Ok(v) if !v.is_empty() => Some(v),
-            _ => {
-                metadata_incomplete = true;
-                None
-            }
-        };
-        let uuid = match read_dm_text(&dev_path.join("dm/uuid")) {
+        // The mapping name is read for metadata completeness only. A device
+        // whose name merely starts with "verity" is never accepted as verity.
+        let name = read_dm_text(&dev_path.join("dm/name"), sysfs_magic);
+        if !matches!(name, Ok(ref v) if !v.is_empty()) {
+            metadata_incomplete = true;
+        }
+        let uuid = match read_dm_text(&dev_path.join("dm/uuid"), sysfs_magic) {
             Ok(v) => Some(v),
             Err(()) => {
                 metadata_incomplete = true;
@@ -817,15 +967,12 @@ fn probe_dm_verity(paths: &ProbePaths) -> DmVerityReport {
             }
         };
         let mut is_verity = false;
-        if let Some(uuid) = uuid.as_deref() {
-            let upper = uuid.to_ascii_uppercase();
-            if upper.starts_with("CRYPT-VERITY-") || upper.starts_with("VERITY-") {
-                is_verity = true;
-            }
-        }
-        if let Some(name) = name.as_deref() {
-            if name.to_ascii_lowercase().starts_with("verity") {
-                is_verity = true;
+        if module_present {
+            if let Some(uuid) = uuid.as_deref() {
+                let upper = uuid.to_ascii_uppercase();
+                if upper.starts_with("CRYPT-VERITY-") || upper.starts_with("VERITY-") {
+                    is_verity = true;
+                }
             }
         }
         if is_verity && !verity_devices.contains(dev_name) {
@@ -1006,9 +1153,12 @@ fn evaluate_tier_and_issues(
     let ima_ok_for_hardened = ima.status == ImaPostureStatus::Active
         && ima.violation_count == Some(0)
         && ima.evidence_complete;
+    let dm_verity_ok = !policy.require_dm_verity || dm_verity.status == DmVerityStatus::Active;
 
-    let hardened = sb_enabled && lockdown_meets_integrity_min && ima_ok_for_hardened;
-    let baseline = sb_requirement_met && lockdown_meets_configured && ima_ok_for_baseline;
+    let hardened =
+        sb_enabled && lockdown_meets_integrity_min && ima_ok_for_hardened && dm_verity_ok;
+    let baseline =
+        sb_requirement_met && lockdown_meets_configured && ima_ok_for_baseline && dm_verity_ok;
 
     let sb_known_failure = policy.require_secure_boot
         && matches!(
@@ -1027,8 +1177,14 @@ fn evaluate_tier_and_issues(
     let ima_known_failure = (ima.status == ImaPostureStatus::Active
         && ima.violation_count.is_some_and(|v| v > 0))
         || (ima.status == ImaPostureStatus::Unsupported && policy.require_ima);
+    let dm_verity_known_failure = policy.require_dm_verity
+        && matches!(
+            dm_verity.status,
+            DmVerityStatus::Absent | DmVerityStatus::Unsupported
+        );
 
-    let known_failure = sb_known_failure || lockdown_known_failure || ima_known_failure;
+    let known_failure =
+        sb_known_failure || lockdown_known_failure || ima_known_failure || dm_verity_known_failure;
     let tier = if known_failure {
         HardeningTier::Standard
     } else if hardened {
@@ -1122,9 +1278,12 @@ fn issue_to_finding(
 
 /// Deduplicates OS-hardening findings by the currently active issue-key set.
 /// A key that resolves is removed; if it reappears later it is reported again.
+/// The monotonic IMA violation counter is tracked separately: every increase
+/// re-emits `ima_violations` even though that key remains active between polls.
 #[derive(Debug, Default)]
 pub struct OsHardeningMonitor {
     active_issue_keys: BTreeSet<String>,
+    last_violation_count: Option<u64>,
 }
 
 impl OsHardeningMonitor {
@@ -1134,11 +1293,17 @@ impl OsHardeningMonitor {
 
     pub fn reset(&mut self) {
         self.active_issue_keys.clear();
+        self.last_violation_count = None;
     }
 
     #[cfg(test)]
     pub fn active_issue_count(&self) -> usize {
         self.active_issue_keys.len()
+    }
+
+    #[allow(dead_code)] // observed by integration tests and library consumers
+    pub fn last_violation_count(&self) -> Option<u64> {
+        self.last_violation_count
     }
 
     pub fn poll(
@@ -1149,11 +1314,22 @@ impl OsHardeningMonitor {
     ) -> (OsHardeningPosture, Vec<Finding>) {
         let posture = assess(paths, policy);
         let current: BTreeSet<String> = posture.issues.iter().map(|i| i.key.clone()).collect();
-        let new_keys: Vec<String> = current
+        let mut emit_keys: BTreeSet<String> = current
             .difference(&self.active_issue_keys)
             .cloned()
             .collect();
-        let findings: Vec<Finding> = new_keys
+        if let Some(count) = posture.ima.violation_count {
+            let increased = self
+                .last_violation_count
+                .is_none_or(|previous| count > previous);
+            if count > 0 && current.contains("ima_violations") && increased {
+                emit_keys.insert("ima_violations".to_string());
+            }
+            self.last_violation_count = Some(count);
+        } else {
+            self.last_violation_count = None;
+        }
+        let findings: Vec<Finding> = emit_keys
             .iter()
             .filter_map(|key| {
                 posture
@@ -1480,7 +1656,8 @@ mod tests {
             .issues
             .iter()
             .any(|i| i.key == "dm_verity_unsupported_required"));
-        // dm-verity does not gate the tier; required IMA unsupported is a known failure.
+        // Both required IMA and required dm-verity are unsupported here, so
+        // both gate the tier as known failures (Standard).
         assert_eq!(posture.tier, HardeningTier::Standard);
 
         let policy2 = OsHardeningConfig::default();

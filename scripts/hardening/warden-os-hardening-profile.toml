@@ -18,10 +18,14 @@ mode = "observe"
 # Emit report-only endpoint:os_posture findings when an issue appears.
 enabled = true
 # Minimum kernel lockdown posture; "integrity" or "confidentiality" pass.
+# Also sets the CIS-BOOT-2 threshold.
 minimum_lockdown = "integrity"
 # Require UEFI Secure Boot enabled with Setup Mode off.
 require_secure_boot = true
 # Optional posture checks (disabled by default; the profile is Secure Boot +
 # lockdown=integrity). Enable per fleet policy where the host supports them.
+# require_ima needs active, complete IMA evidence. require_dm_verity gates
+# Hardened/Baseline when true: active requires dm_verity loaded plus a
+# CRYPT-VERITY-*/VERITY-* mapping UUID; unknown evidence leaves tier Unknown.
 require_ima = false
 require_dm_verity = false

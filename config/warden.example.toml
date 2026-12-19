@@ -343,6 +343,9 @@ kill_privilege_escalation = false
 kill_ransomware = false
 require_anchored_identity = true
 
+# Wave-5 OS hardening posture (monitor/attest only). `minimum_lockdown` also
+# sets the CIS-BOOT-2 threshold; `require_dm_verity = true` gates
+# Hardened/Baseline on dm_verity loaded plus a CRYPT-VERITY-*/VERITY-* UUID.
 [os_hardening]
 enabled = true
 minimum_lockdown = "integrity"

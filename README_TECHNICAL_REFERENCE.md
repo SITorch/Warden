@@ -883,12 +883,14 @@ requests an on-demand check.
 
 **Wave-5 OS hardening posture (`src/os_hardening.rs`).** Warden monitors and
 attests host hardening; it never injects or changes kernel/OS policy. Bounded,
-read-only probes report:
+read-only probes open kernel files with `O_NOFOLLOW` and verify the descriptor's
+`fstatfs` filesystem magic (efivarfs, securityfs, sysfs, procfs), so a
+bind-mounted substitute cannot pass as kernel metadata. They report:
 
 - **Secure Boot** from efivarfs `SecureBoot`/`SetupMode`: `enabled`, `disabled`,
-  `setup_mode`, `unsupported` (missing efivars), or `unknown` (missing,
-  unreadable, or malformed variable). Enabled requires `SecureBoot=1` and
-  `SetupMode=0`.
+  `setup_mode`, `unsupported` (missing efivars **directory**), or `unknown`
+  (existing efivars directory with a missing, unreadable, or malformed
+  variable). Enabled requires `SecureBoot=1` and `SetupMode=0`.
 - **Kernel Lockdown** from `/sys/kernel/security/lockdown`: observed active mode
   (`none < integrity < confidentiality`), `unsupported`, or `unknown`, with
   `minimum_lockdown` from config (default `integrity`).
@@ -896,28 +898,40 @@ read-only probes report:
   per-file readable/permission-denied/missing/unreadable status for the
   measurement files, count, violations, and write-only policy. Only in-directory
   algorithm symlinks for measurement files are followed; unexpected or escaping
-  symlinks are refused. Unreadable counts remain `null`, never zero.
-  `evidence_complete` requires active IMA, a concrete count, concrete zero
-  violations, readable ASCII measurements, and a known hash algorithm.
-  `/proc/cmdline` `ima_policy=`/`ima_appraise=` values are reported as boot
-  arguments, not runtime proof.
-- **dm-verity** from `/sys/block/dm-*` `dm/name` and `dm/uuid`: `active` when a
-  mapping has a `CRYPT-VERITY-`/`VERITY-` UUID prefix or `verity` name prefix;
-  missing/unreadable metadata with no verified mapping is `unknown`, not
-  `absent`. dm-verity is reported independently and never gates the tier.
+  symlinks are refused. `ascii_runtime_measurements` and
+  `binary_runtime_measurements` are read as a bounded 16 KiB prefix so
+  multi-MiB append-only logs remain readable; the hash algorithm is parsed from
+  that prefix. Unreadable counts remain `null`, never zero. `evidence_complete`
+  requires active IMA, a concrete count, concrete zero violations, readable
+  ASCII measurements, and a known hash algorithm. `/proc/cmdline`
+  `ima_policy=`/`ima_appraise=` values are reported as boot arguments, not
+  runtime proof.
+- **dm-verity** from `/sys/block/dm-*` `dm/name` and `dm/uuid`: `active` only
+  when the `dm_verity` module is present **and** a mapping UUID starts with
+  `CRYPT-VERITY-`/`VERITY-`; `dm/name` is metadata-completeness evidence only
+  and a `verity*` name prefix never proves dm-verity. No dm devices with the
+  module loaded is `absent`; without the module it is `unsupported`;
+  missing/unreadable metadata with no verified mapping is `unknown`, never
+  `absent`.
 
 `[os_hardening]` defaults are `enabled = true`, `minimum_lockdown =
 "integrity"`, `require_secure_boot = true`, `require_ima = false`,
-`require_dm_verity = false`. Known control failures produce `Standard`; Secure
-Boot plus lockdown at least `integrity` plus complete zero-violation IMA produce
-`Hardened`; met configured minimums produce `Baseline`; inconclusive evidence
-stays `Unknown`. Runtime issues surface as report-only `endpoint:os_posture`
-findings (`wants_kill = false`), deduplicated by active issue key and re-emitted
-after resolution+regression. `--doctor`, CIS (`CIS-BOOT-1`, `CIS-BOOT-2`,
-`CIS-IMA-1`, `CIS-VERITY-1`, 18 checks total), host capabilities/baseline
+`require_dm_verity = false`. Known required control failures (including
+`require_dm_verity = true` with dm-verity `absent`/`unsupported`) produce
+`Standard`; Secure Boot plus lockdown at least `integrity` plus complete
+zero-violation IMA, and active dm-verity when required, produce `Hardened`;
+met configured minimums produce `Baseline`; inconclusive evidence (including
+required dm-verity `unknown`) stays `Unknown`. Runtime issues surface as
+report-only `endpoint:os_posture` findings (`wants_kill = false`), deduplicated
+by active issue key and re-emitted after resolution+regression or when the IMA
+violation counter increases while `ima_violations` stays active.
+`--doctor`, CIS (`CIS-BOOT-1`, `CIS-BOOT-2`, `CIS-IMA-1`, `CIS-VERITY-1`,
+18 checks total; CIS uses the configured `[os_hardening]` policy and configured
+`minimum_lockdown` rather than a hardcoded default), host capabilities/baseline
 drift, and the optional `os_hardening` cloud posture field expose the same
-attestation. The deployment profile, manual Secure Boot/lockdown guidance, and
-read-only verifier are in `docs/security/WARDEN_OS_HARDENING_PROFILE.md` and
+attestation, with SIGHUP reloads propagating the new policy to the cloud
+posture worker. The deployment profile, manual Secure Boot/lockdown guidance,
+and read-only verifier are in `docs/security/WARDEN_OS_HARDENING_PROFILE.md` and
 `scripts/hardening/`.
 
 The Cloud service itself is separate from this repository; this public tree

@@ -1298,8 +1298,8 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                     egress_armed: loaded.egress_runtime().armed,
                     xdp_armed: loaded.xdp_effective(),
                     state_degraded: cloud_sync::is_state_degraded_locked(&cloud_sd),
+                    os_hardening: cfg.os_hardening.clone(),
                 },
-                cfg.os_hardening.clone(),
             ))
         }
         _ => None,
@@ -2186,6 +2186,20 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                     drop(detector);
                     detector = Detector::new(fresh);
                     detector.restore_audit_chain(preserved_audit_chain);
+                    // Wave-5 W5-06: propagate the reloaded [os_hardening] policy
+                    // into the posture worker context instead of keeping the
+                    // startup snapshot for the life of the process.
+                    #[cfg(feature = "enterprise")]
+                    if let Some(ref pw) = posture_worker {
+                        let cloud_sd = cloud_control_state_dir(detector.config());
+                        pw.update_ctx(cis_audit::AgentRuntimeContext {
+                            enforce_mode: detector.config().mode,
+                            egress_armed: loaded.egress_runtime().armed,
+                            xdp_armed: loaded.xdp_effective(),
+                            state_degraded: cloud_sync::is_state_degraded_locked(&cloud_sd),
+                            os_hardening: detector.config().os_hardening.clone(),
+                        });
+                    }
                     detector
                         .set_egress_preflight(fresh_egress_enabled.then_some(fresh_egress_proof));
                     detector.load_host_provenance_databases();
@@ -2601,6 +2615,7 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                         egress_armed: loaded.egress_runtime().armed,
                         xdp_armed: loaded.xdp_effective(),
                         state_degraded: cloud_sync::is_state_degraded_locked(&cloud_sd),
+                        os_hardening: detector.config().os_hardening.clone(),
                     });
                 }
             }
@@ -5979,7 +5994,6 @@ fn spawn_posture_worker(
     posture_tx: std::sync::mpsc::SyncSender<cloud_sync::PostureUploadPayload>,
     resync_requested: std::sync::Arc<std::sync::atomic::AtomicBool>,
     initial_ctx: cis_audit::AgentRuntimeContext,
-    os_hardening_cfg: config::OsHardeningConfig,
 ) -> PostureWorkerHandle {
     let running = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
     let state = std::sync::Arc::new((
@@ -6073,7 +6087,7 @@ fn spawn_posture_worker(
 
                     let os_hardening_posture = os_hardening::assess(
                         &os_hardening::ProbePaths::default(),
-                        &os_hardening_cfg,
+                        &ctx.os_hardening,
                     );
                     let report = cloud_sync::PostureUploadPayload {
                         node_id: node_id.clone(),
