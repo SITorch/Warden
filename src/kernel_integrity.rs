@@ -914,15 +914,29 @@ pub fn decode_taint_bits(mask: u64) -> Vec<&'static str> {
 
 /// Parse active lockdown mode from `/sys/kernel/security/lockdown`, e.g.
 /// `"[none] integrity confidentiality"` -> `Some("none")`.
+///
+/// Exactly one bracketed token must be present. Malformed multi-bracket input
+/// such as `"[integrity] [none]"` is rejected rather than silently picking the
+/// first bracketed token.
 pub fn parse_lockdown_mode(content: &str) -> Option<String> {
+    let mut found: Option<String> = None;
     for tok in content.split_whitespace() {
-        if let Some(inner) = tok.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-            if !inner.is_empty() {
-                return Some(inner.to_string());
-            }
+        let Some(inner) = tok.strip_prefix('[').and_then(|s| s.strip_suffix(']')) else {
+            continue;
+        };
+        if inner.is_empty()
+            || !inner
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+        {
+            return None;
         }
+        if found.is_some() {
+            return None;
+        }
+        found = Some(inner.to_string());
     }
-    None
+    found
 }
 
 /// Sensitive kernel symbols commonly targeted by ftrace-based LKM rootkits.
@@ -1051,18 +1065,37 @@ pub fn parse_lsm_stack(content: &str) -> Vec<String> {
 pub fn collect_live_kernel_snapshot() -> KernelStateSnapshot {
     let mut snap = KernelStateSnapshot::default();
 
+    // Magic-verified, O_NOFOLLOW reads for kernel pseudo-files so a root
+    // bind-mount over `/sys/kernel/security/lockdown` or a hardening sysctl
+    // cannot spoof the baseline and suppress tamper drift events.
+    const SECURITYFS_MAGIC: i64 = 0x7363_6673;
+    const PROC_SUPER_MAGIC: i64 = 0x9fa0;
+    const MAX_MODULES_BYTES: usize = 4 * 1024 * 1024;
+
     // 1. /proc/modules
-    if let Ok(text) = std::fs::read_to_string("/proc/modules") {
+    if let Some(text) = crate::os_hardening::read_verified_kernel_text(
+        std::path::Path::new("/proc/modules"),
+        MAX_MODULES_BYTES,
+        PROC_SUPER_MAGIC,
+    ) {
         snap.modules = parse_proc_modules(&text);
         snap.completeness.modules_complete = text.lines().count() <= MAX_SCAN_ITEMS;
     }
 
     // 2. /sys/kernel/security/lsm & /proc/sys/kernel/tainted
-    if let Ok(text) = std::fs::read_to_string("/sys/kernel/security/lsm") {
+    if let Some(text) = crate::os_hardening::read_verified_kernel_text(
+        std::path::Path::new("/sys/kernel/security/lsm"),
+        64 * 1024,
+        SECURITYFS_MAGIC,
+    ) {
         snap.lsm_stack = parse_lsm_stack(&text);
         snap.completeness.lsm_complete = true;
     }
-    if let Ok(text) = std::fs::read_to_string("/proc/sys/kernel/tainted") {
+    if let Some(text) = crate::os_hardening::read_verified_kernel_text(
+        std::path::Path::new("/proc/sys/kernel/tainted"),
+        64,
+        PROC_SUPER_MAGIC,
+    ) {
         snap.kernel_tainted = text.trim().parse::<u64>().ok();
     }
 
@@ -1088,8 +1121,12 @@ pub fn collect_live_kernel_snapshot() -> KernelStateSnapshot {
         snap.completeness.sysfs_modules_complete = ok;
     }
 
-    // 2c. Kernel lockdown mode & hardening sysctls.
-    if let Ok(text) = std::fs::read_to_string("/sys/kernel/security/lockdown") {
+    // 2c. Kernel lockdown mode & hardening sysctls (verified no-follow reads).
+    if let Some(text) = crate::os_hardening::read_verified_kernel_text(
+        std::path::Path::new("/sys/kernel/security/lockdown"),
+        256,
+        SECURITYFS_MAGIC,
+    ) {
         snap.lockdown_mode = parse_lockdown_mode(&text);
     }
     for (name, path) in [
@@ -1104,7 +1141,11 @@ pub fn collect_live_kernel_snapshot() -> KernelStateSnapshot {
         ),
         ("ftrace_enabled", "/proc/sys/kernel/ftrace_enabled"),
     ] {
-        if let Ok(text) = std::fs::read_to_string(path) {
+        if let Some(text) = crate::os_hardening::read_verified_kernel_text(
+            std::path::Path::new(path),
+            64,
+            PROC_SUPER_MAGIC,
+        ) {
             snap.hardening_sysctls
                 .insert(name.to_string(), text.trim().to_string());
         }

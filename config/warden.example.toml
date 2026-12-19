@@ -344,8 +344,11 @@ kill_ransomware = false
 require_anchored_identity = true
 
 # Wave-5 OS hardening posture (monitor/attest only). `minimum_lockdown` also
-# sets the CIS-BOOT-2 threshold; `require_dm_verity = true` gates
-# Hardened/Baseline on dm_verity loaded plus a CRYPT-VERITY-*/VERITY-* UUID.
+# sets the configured CIS-BOOT-2 threshold (CIS enforces at least "integrity").
+# `require_ima` requires complete IMA evidence with measurement count > 1 and a
+# strong hash (sha1/md5 warn and cannot reach Hardened). `require_dm_verity =
+# true` gates Hardened/Baseline on the dm_verity module, a literal "verity"
+# table target with status V, and a read-only / or /usr mount backed by it.
 [os_hardening]
 enabled = true
 minimum_lockdown = "integrity"

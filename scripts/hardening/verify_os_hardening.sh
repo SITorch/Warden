@@ -98,19 +98,25 @@ probe_lockdown() {
         return
     fi
     if [ ! -e "$LOCKDOWN_FILE" ]; then
-        echo "status=unsupported active_mode=none"
+        echo "status=unsupported active_mode=unsupported"
         return
     fi
     if [ ! -r "$LOCKDOWN_FILE" ] || [ ! -f "$LOCKDOWN_FILE" ]; then
         echo "status=unknown active_mode=unknown"
         return
     fi
-    local content token mode
+    local content tokens count token mode
     content=$(head -c 256 "$LOCKDOWN_FILE" 2>/dev/null) || {
         echo "status=unknown active_mode=unknown"
         return
     }
-    token=$(printf '%s\n' "$content" | grep -o '\[[^][]*\]' | head -n 1 || true)
+    tokens=$(printf '%s\n' "$content" | grep -o '\[[^][]*\]' || true)
+    count=$(printf '%s\n' "$tokens" | grep -c '^\[.*\]$' || true)
+    if [ "$count" != "1" ]; then
+        echo "status=unknown active_mode=unknown"
+        return
+    fi
+    token=$tokens
     mode=${token#\[}
     mode=${mode%\]}
     case "$mode" in

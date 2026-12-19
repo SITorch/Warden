@@ -124,6 +124,35 @@ to its own artifacts and does not transfer. Production remains `NOT QUALIFIED`.
   - The read-only verifier reports an existing efivars directory with missing
     variables as `unknown` (exit 2); `unsupported` is reserved for an absent
     efivars directory.
+- **Wave-5 OS hardening second-round review fixes (`W5-R2-01` … `W5-R4-01`).**
+  - IMA `evidence_complete`, baseline, `Hardened`, and `CIS-IMA-1 = Pass` now
+    require `runtime_measurements_count > 1`; a stock kernel with only the
+    single `boot_aggregate` entry emits `ima_no_runtime_measurements`
+    (`Medium` optional, `High` when `require_ima`) and CIS reports
+    `Warn`/`Fail`, never `Pass`.
+  - Weak IMA hash algorithms (`sha1`/`md5`) emit `ima_weak_hash_algorithm`
+    (`Medium`) and cannot reach `Hardened`, which requires SHA-256 or stronger.
+  - The 16 KiB IMA measurement-prefix parser trims at the last complete
+    newline before UTF-8 decoding (with lossy fallback), so a multi-byte
+    filename split at the boundary no longer drops the hash algorithm.
+  - Production dm-verity verification uses the read-only `DM_TABLE_STATUS`
+    ioctl on `/dev/mapper/control` to require a literal `verity` target type
+    and status `V`; `dm/uuid` is metadata only; status `C` reports
+    `corrupted`/High and fails CIS. Verified devices are cross-checked against
+    `/proc/self/mountinfo` for a read-only `/` or `/usr` mount, adding
+    `verity_mounts`, `corrupted_devices`, `system_mount_verified`, and
+    `table_status_verified`; required `unmounted`/`unknown` states fail closed.
+  - The lockdown probe verifies `/sys/kernel/security` is securityfs
+    (unmounted → `unknown`), `parse_lockdown_mode` requires exactly one valid
+    bracketed token, and unobserved active modes display `unknown`/`unsupported`
+    instead of `"none"`.
+  - Required IMA incomplete evidence now resolves to tier `Unknown` instead of
+    `Baseline`; active IMA violations map to `CapabilityState::Unavailable`.
+  - `CIS-BOOT-2` enforces at least `integrity` even when
+    `minimum_lockdown = "none"`.
+  - `KernelIntegrityMonitor` uses the shared `O_NOFOLLOW` + `fstatfs`-verified
+    reads for `/proc/modules`, securityfs files, tainted state, lockdown, and
+    hardening sysctls.
 
 ## [0.1.0-rc.7] — 2026-12-17
 

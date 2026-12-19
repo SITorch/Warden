@@ -242,6 +242,24 @@ impl CapabilityState {
     }
 }
 
+/// Active IMA integrity violations are a concrete failure, not missing
+/// evidence; map them to `Unavailable` before the completeness check.
+fn os_ima_capability_state(ima: &crate::os_hardening::ImaReport) -> CapabilityState {
+    match ima.status {
+        crate::os_hardening::ImaPostureStatus::Active => {
+            if ima.violation_count.is_some_and(|violations| violations > 0) {
+                CapabilityState::Unavailable
+            } else if ima.evidence_complete {
+                CapabilityState::Verified
+            } else {
+                CapabilityState::Unknown
+            }
+        }
+        crate::os_hardening::ImaPostureStatus::Unsupported => CapabilityState::Unsupported,
+        crate::os_hardening::ImaPostureStatus::Unknown => CapabilityState::Unknown,
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Capability {
     pub name: String,
@@ -507,26 +525,12 @@ impl HostCapabilities {
             detail: format!(
                 "lockdown status={}, active={}, minimum={}",
                 posture.lockdown.status.as_str(),
-                posture
-                    .lockdown
-                    .active_mode
-                    .map(|m| m.as_str())
-                    .unwrap_or("none"),
+                posture.lockdown.active_mode_display(),
                 posture.lockdown.minimum_required.as_str()
             ),
             required_for: "kernel lockdown=integrity minimum posture".into(),
         });
-        let ima_state = match posture.ima.status {
-            crate::os_hardening::ImaPostureStatus::Active => {
-                if posture.ima.evidence_complete {
-                    CapabilityState::Verified
-                } else {
-                    CapabilityState::Unknown
-                }
-            }
-            crate::os_hardening::ImaPostureStatus::Unsupported => CapabilityState::Unsupported,
-            crate::os_hardening::ImaPostureStatus::Unknown => CapabilityState::Unknown,
-        };
+        let ima_state = os_ima_capability_state(&posture.ima);
         capabilities.push(Capability {
             name: "os_ima".into(),
             state: ima_state,
@@ -541,7 +545,9 @@ impl HostCapabilities {
         });
         let verity_state = match posture.dm_verity.status {
             crate::os_hardening::DmVerityStatus::Active => CapabilityState::Verified,
-            crate::os_hardening::DmVerityStatus::Absent => CapabilityState::Unavailable,
+            crate::os_hardening::DmVerityStatus::Absent
+            | crate::os_hardening::DmVerityStatus::Unmounted
+            | crate::os_hardening::DmVerityStatus::Corrupted => CapabilityState::Unavailable,
             crate::os_hardening::DmVerityStatus::Unsupported => CapabilityState::Unsupported,
             crate::os_hardening::DmVerityStatus::Unknown => CapabilityState::Unknown,
         };
@@ -549,10 +555,13 @@ impl HostCapabilities {
             name: "os_dm_verity".into(),
             state: verity_state,
             detail: format!(
-                "dm-verity status={}, devices_examined={}, verity_devices={:?}",
+                "dm-verity status={}, devices_examined={}, verity_devices={:?}, \
+                 verity_mounts={:?}, corrupted_devices={:?}",
                 posture.dm_verity.status.as_str(),
                 posture.dm_verity.dm_devices_examined,
-                posture.dm_verity.verity_devices
+                posture.dm_verity.verity_devices,
+                posture.dm_verity.verity_mounts,
+                posture.dm_verity.corrupted_devices
             ),
             required_for: "appliance/immutable root filesystem attestation".into(),
         });
@@ -2075,5 +2084,40 @@ mod tests {
         let p = plan(ProfileName::Balanced, &cfg, &validation, &caps);
         assert!(p.simulation_notice.contains("SIMULATION ONLY"));
         assert!(!p.simulation_notice.contains("attached successfully"));
+    }
+
+    #[test]
+    fn active_ima_violations_map_to_unavailable_not_unknown() {
+        let (_path, dir) = temp_config("mode = \"observe\"\n");
+        let root = PathBuf::from(&dir);
+        let sec = root.join("sys/kernel/security");
+        let ima = sec.join("integrity/ima");
+        fs::create_dir_all(&ima).unwrap();
+        std::os::unix::fs::symlink("integrity/ima", sec.join("ima")).unwrap();
+        fs::write(
+            ima.join("ascii_runtime_measurements_sha256"),
+            "10 0123456789abcdef0123456789abcdef01234567 ima-ng sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef /usr/bin/warden\n",
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(
+            "ascii_runtime_measurements_sha256",
+            ima.join("ascii_runtime_measurements"),
+        )
+        .unwrap();
+        fs::write(ima.join("runtime_measurements_count"), "42\n").unwrap();
+        fs::write(ima.join("violations"), "3\n").unwrap();
+        let paths = crate::os_hardening::ProbePaths::new(root.join("sys"), root.join("proc"));
+        let posture =
+            crate::os_hardening::assess(&paths, &crate::config::OsHardeningConfig::default());
+        assert_eq!(
+            posture.ima.status,
+            crate::os_hardening::ImaPostureStatus::Active
+        );
+        assert_eq!(posture.ima.violation_count, Some(3));
+        assert_eq!(
+            os_ima_capability_state(&posture.ima),
+            CapabilityState::Unavailable
+        );
+        let _ = fs::remove_dir_all(&root);
     }
 }

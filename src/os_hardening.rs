@@ -36,6 +36,7 @@ const MAX_IMA_MEASUREMENTS_PREFIX_BYTES: usize = 16 * 1024;
 const MAX_POLICY_BYTES: usize = 64 * 1024;
 const MAX_DM_META_BYTES: usize = 512;
 const MAX_DM_DEVICES: usize = 256;
+const MAX_MOUNTINFO_BYTES: usize = 4 * 1024 * 1024;
 
 /// Linux `statfs` superblock magic values for the kernel pseudo-filesystems the
 /// probes read. Matching the magic of the opened descriptor rejects a regular
@@ -167,6 +168,21 @@ pub struct LockdownReport {
     pub meets_minimum: Option<bool>,
 }
 
+impl LockdownReport {
+    /// Operator-facing rendering of the active mode. `"none"` is reserved for
+    /// an observed `[none]`; an unreadable/unavailable interface is `"unknown"`
+    /// or `"unsupported"` so logs never conflate the two.
+    pub fn active_mode_display(&self) -> &'static str {
+        match self.active_mode {
+            Some(mode) => mode.as_str(),
+            None => match self.status {
+                LockdownProbeStatus::Unsupported => "unsupported",
+                LockdownProbeStatus::Observed | LockdownProbeStatus::Unknown => "unknown",
+            },
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ImaPostureStatus {
@@ -255,6 +271,11 @@ impl Default for ImaReport {
 pub enum DmVerityStatus {
     Active,
     Absent,
+    /// A genuine `verity` target exists but it does not back a read-only `/`
+    /// or `/usr` mount while `require_dm_verity = true`.
+    Unmounted,
+    /// A genuine `verity` target reported the corrupted (`C`) status.
+    Corrupted,
     Unsupported,
     Unknown,
 }
@@ -264,6 +285,8 @@ impl DmVerityStatus {
         match self {
             Self::Active => "active",
             Self::Absent => "absent",
+            Self::Unmounted => "unmounted",
+            Self::Corrupted => "corrupted",
             Self::Unsupported => "unsupported",
             Self::Unknown => "unknown",
         }
@@ -274,8 +297,22 @@ impl DmVerityStatus {
 pub struct DmVerityReport {
     pub status: DmVerityStatus,
     pub dm_devices_examined: usize,
+    /// Device-mapper names whose active table target type is literally
+    /// `verity` and whose status character is `V` (valid).
     pub verity_devices: Vec<String>,
+    /// `"<dm-name>:<mount-point>"` for each verified verity device backing a
+    /// read-only `/` or `/usr` mount.
+    pub verity_mounts: Vec<String>,
+    /// Device-mapper names whose active table target type is `verity` but whose
+    /// status character is `C` (corrupted).
+    pub corrupted_devices: Vec<String>,
     pub module_present: bool,
+    /// True only when a verified verity device backs a read-only `/` or `/usr`.
+    pub system_mount_verified: bool,
+    /// True when the kernel table target type/status was actually read for
+    /// every examined device. `/dev/mapper/control` being inaccessible leaves
+    /// this false and the status `Unknown`, never `Active`.
+    pub table_status_verified: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -435,6 +472,18 @@ fn read_utf8(
     String::from_utf8(bytes).map_err(|_| ReadError::Other)
 }
 
+/// Bounded UTF-8 read of a kernel pseudo-file with `O_NOFOLLOW` and mandatory
+/// `fstatfs(2)` magic verification. Shared by the OS-hardening probes and the
+/// kernel integrity monitor so both reject symlinked or bind-mounted
+/// substitutes with identical rules.
+pub(crate) fn read_verified_kernel_text(
+    path: &Path,
+    max_bytes: usize,
+    expected_magic: i64,
+) -> Option<String> {
+    read_utf8(path, max_bytes, Some(expected_magic)).ok()
+}
+
 fn probe_secure_boot(paths: &ProbePaths) -> SecureBootStatus {
     let dir = paths.sys_root.join(EFIVARS_DIR);
     let efivarfs_magic = paths.expected_magic(EFIVARFS_MAGIC);
@@ -480,12 +529,54 @@ fn probe_secure_boot(paths: &ProbePaths) -> SecureBootStatus {
 }
 
 fn probe_lockdown(paths: &ProbePaths, minimum: LockdownMode) -> LockdownReport {
-    let path = paths.sys_root.join("kernel/security/lockdown");
-    match read_utf8(
-        &path,
-        MAX_LOCKDOWN_BYTES,
-        paths.expected_magic(SECURITYFS_MAGIC),
-    ) {
+    let securityfs = paths.sys_root.join("kernel/security");
+    let securityfs_magic = paths.expected_magic(SECURITYFS_MAGIC);
+    match std::fs::symlink_metadata(&securityfs) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return LockdownReport {
+                status: LockdownProbeStatus::Unsupported,
+                active_mode: None,
+                minimum_required: minimum,
+                meets_minimum: if minimum == LockdownMode::None {
+                    Some(true)
+                } else {
+                    Some(false)
+                },
+            };
+        }
+        Err(_) => {
+            return LockdownReport {
+                status: LockdownProbeStatus::Unknown,
+                active_mode: None,
+                minimum_required: minimum,
+                meets_minimum: None,
+            };
+        }
+        Ok(meta) => {
+            if meta.file_type().is_symlink() || !meta.is_dir() {
+                return LockdownReport {
+                    status: LockdownProbeStatus::Unknown,
+                    active_mode: None,
+                    minimum_required: minimum,
+                    meets_minimum: None,
+                };
+            }
+            // An unmounted securityfs is an ordinary empty sysfs directory.
+            // Reading `kernel/security/lockdown` then fails with ENOENT, which
+            // must not be misreported as an unsupported kernel feature.
+            if dir_matches_expected_fs(&securityfs, securityfs_magic).is_err() {
+                return LockdownReport {
+                    status: LockdownProbeStatus::Unknown,
+                    active_mode: None,
+                    minimum_required: minimum,
+                    meets_minimum: None,
+                };
+            }
+        }
+    }
+
+    let path = securityfs.join("lockdown");
+    match read_utf8(&path, MAX_LOCKDOWN_BYTES, securityfs_magic) {
         Err(ReadError::Missing) => LockdownReport {
             status: LockdownProbeStatus::Unsupported,
             active_mode: None,
@@ -615,7 +706,25 @@ fn read_ima_entry(
 }
 
 fn parse_measurement_hash_algorithm(bytes: &[u8]) -> Option<String> {
-    let text = std::str::from_utf8(bytes).ok()?;
+    // The 16 KiB prefix can end in the middle of a multi-byte UTF-8 filename.
+    // Decode only through the last complete line first, then fall back to a
+    // lossy decode so one truncated trailing sequence never hides the
+    // algorithm carried by every leading measurement line.
+    let text: std::borrow::Cow<'_, str> = match std::str::from_utf8(bytes) {
+        Ok(s) => std::borrow::Cow::Borrowed(s),
+        Err(_) => {
+            let end = bytes
+                .iter()
+                .rposition(|&b| b == b'\n')
+                .map(|pos| pos + 1)
+                .unwrap_or(bytes.len());
+            let trimmed = &bytes[..end];
+            match std::str::from_utf8(trimmed) {
+                Ok(s) => std::borrow::Cow::Borrowed(s),
+                Err(_) => std::borrow::Cow::Owned(String::from_utf8_lossy(trimmed).into_owned()),
+            }
+        }
+    };
     for line in text.lines().take(64) {
         let mut parts = line.split_whitespace();
         let _pcr = match parts.next() {
@@ -854,7 +963,7 @@ fn probe_ima(paths: &ProbePaths) -> ImaReport {
     report.policy = policy_status;
 
     report.evidence_complete = report.status == ImaPostureStatus::Active
-        && report.measurement_count.is_some()
+        && report.measurement_count.is_some_and(|count| count > 1)
         && report.violation_count == Some(0)
         && report.ascii_runtime_measurements == ImaFileStatus::Readable
         && report.hash_algorithm.is_some();
@@ -884,7 +993,96 @@ fn read_dm_text(path: &Path, expected_magic: Option<i64>) -> Result<String, ()> 
         .map_err(|_| ())
 }
 
-fn probe_dm_verity(paths: &ProbePaths) -> DmVerityReport {
+#[derive(Debug, Clone)]
+struct MountInfoEntry {
+    device: String,
+    mount_point: String,
+    read_only: bool,
+}
+
+fn parse_mountinfo(bytes: &[u8]) -> Option<Vec<MountInfoEntry>> {
+    let text = std::str::from_utf8(bytes).ok()?;
+    let mut entries = Vec::new();
+    for line in text.lines() {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        if fields.len() < 7 {
+            continue;
+        }
+        let Some(sep) = fields.iter().position(|field| *field == "-") else {
+            continue;
+        };
+        let mut read_only = fields[5].split(',').any(|opt| opt == "ro");
+        if let Some(super_opts) = fields.get(sep + 3) {
+            if super_opts.split(',').any(|opt| opt == "ro") {
+                read_only = true;
+            }
+        }
+        entries.push(MountInfoEntry {
+            device: fields[2].to_string(),
+            mount_point: fields[4].to_string(),
+            read_only,
+        });
+    }
+    Some(entries)
+}
+
+fn read_mountinfo(paths: &ProbePaths) -> Option<Vec<MountInfoEntry>> {
+    let bytes = read_regular_bounded(
+        &paths.proc_root.join("self/mountinfo"),
+        MAX_MOUNTINFO_BYTES,
+        paths.expected_magic(PROC_SUPER_MAGIC),
+    )
+    .ok()?;
+    parse_mountinfo(&bytes)
+}
+
+/// Fixture-only device-mapper table evidence. Production hosts are queried
+/// through `DM_TABLE_STATUS`; fixture roots carry the same target type and
+/// status in `dm/target_type` + `dm/status` (or a single `dm/table` line).
+fn fixture_dm_target_status(
+    dev_path: &Path,
+    sysfs_magic: Option<i64>,
+) -> Result<Vec<(String, Option<char>)>, ()> {
+    if let Ok(target_type) = read_dm_text(&dev_path.join("dm/target_type"), sysfs_magic) {
+        if !target_type.is_empty() {
+            let status_text = read_dm_text(&dev_path.join("dm/status"), sysfs_magic)?;
+            let status = status_text.chars().next().filter(|c| c.is_ascii_graphic());
+            return Ok(vec![(target_type, status)]);
+        }
+    }
+    if let Ok(table) = read_dm_text(&dev_path.join("dm/table"), sysfs_magic) {
+        let mut parts = table.split_whitespace();
+        if let Some(target_type) = parts.next() {
+            if !target_type.is_empty() {
+                let status = parts.next().and_then(|s| s.chars().next());
+                return Ok(vec![(target_type.to_string(), status)]);
+            }
+        }
+    }
+    Err(())
+}
+
+fn dm_target_status(
+    paths: &ProbePaths,
+    dev_path: &Path,
+    name: &str,
+    sysfs_magic: Option<i64>,
+) -> Result<Vec<(String, Option<char>)>, ()> {
+    if paths.verify_fs_magic {
+        crate::guard::dm_table_status(name)
+            .map(|targets| {
+                targets
+                    .into_iter()
+                    .map(|target| (target.target_type, target.status))
+                    .collect()
+            })
+            .map_err(|_| ())
+    } else {
+        fixture_dm_target_status(dev_path, sysfs_magic)
+    }
+}
+
+fn probe_dm_verity(paths: &ProbePaths, require_system_mount: bool) -> DmVerityReport {
     let block = paths.sys_root.join("block");
     let sysfs_magic = paths.expected_magic(SYSFS_MAGIC);
     let module_probe = dm_verity_module_present(paths);
@@ -894,7 +1092,11 @@ fn probe_dm_verity(paths: &ProbePaths) -> DmVerityReport {
             status: DmVerityStatus::Unknown,
             dm_devices_examined: 0,
             verity_devices: Vec::new(),
+            verity_mounts: Vec::new(),
+            corrupted_devices: Vec::new(),
             module_present,
+            system_mount_verified: false,
+            table_status_verified: false,
         };
     }
     let read_dir = match std::fs::read_dir(&block) {
@@ -904,7 +1106,11 @@ fn probe_dm_verity(paths: &ProbePaths) -> DmVerityReport {
                 status: DmVerityStatus::Unknown,
                 dm_devices_examined: 0,
                 verity_devices: Vec::new(),
+                verity_mounts: Vec::new(),
+                corrupted_devices: Vec::new(),
                 module_present,
+                system_mount_verified: false,
+                table_status_verified: false,
             };
         }
     };
@@ -946,43 +1152,115 @@ fn probe_dm_verity(paths: &ProbePaths) -> DmVerityReport {
             status,
             dm_devices_examined: 0,
             verity_devices: Vec::new(),
+            verity_mounts: Vec::new(),
+            corrupted_devices: Vec::new(),
             module_present,
+            system_mount_verified: false,
+            table_status_verified: !dir_incomplete && module_probe.is_ok(),
         };
     }
 
     let mut verity_devices: Vec<String> = Vec::new();
+    let mut corrupted_devices: Vec<String> = Vec::new();
     let mut metadata_incomplete = dir_incomplete || module_probe.is_err();
+    let mut control_failed = false;
     for (dev_name, dev_path) in &dm_paths {
         // The mapping name is read for metadata completeness only. A device
         // whose name merely starts with "verity" is never accepted as verity.
-        let name = read_dm_text(&dev_path.join("dm/name"), sysfs_magic);
-        if !matches!(name, Ok(ref v) if !v.is_empty()) {
-            metadata_incomplete = true;
-        }
-        let uuid = match read_dm_text(&dev_path.join("dm/uuid"), sysfs_magic) {
-            Ok(v) => Some(v),
-            Err(()) => {
+        let name = match read_dm_text(&dev_path.join("dm/name"), sysfs_magic) {
+            Ok(v) if !v.is_empty() => Some(v),
+            _ => {
                 metadata_incomplete = true;
                 None
             }
         };
-        let mut is_verity = false;
-        if module_present {
-            if let Some(uuid) = uuid.as_deref() {
-                let upper = uuid.to_ascii_uppercase();
-                if upper.starts_with("CRYPT-VERITY-") || upper.starts_with("VERITY-") {
-                    is_verity = true;
+        // `dm/uuid` is an arbitrary user-supplied label accepted by
+        // DM_DEV_CREATE; it is checked for readability only and never proves
+        // the underlying table target type.
+        if read_dm_text(&dev_path.join("dm/uuid"), sysfs_magic).is_err() {
+            metadata_incomplete = true;
+        }
+        let Some(name) = name else {
+            continue;
+        };
+        let targets = match dm_target_status(paths, dev_path, &name, sysfs_magic) {
+            Ok(targets) => targets,
+            Err(()) => {
+                metadata_incomplete = true;
+                if paths.verify_fs_magic {
+                    control_failed = true;
                 }
+                continue;
+            }
+        };
+        let mut valid_verity = false;
+        let mut corrupted_verity = false;
+        for (target_type, status) in targets {
+            if target_type != "verity" {
+                continue;
+            }
+            match status {
+                Some('V') => valid_verity = true,
+                Some('C') => corrupted_verity = true,
+                _ => metadata_incomplete = true,
             }
         }
-        if is_verity && !verity_devices.contains(dev_name) {
+        if module_present && corrupted_verity {
+            if !corrupted_devices.contains(dev_name) {
+                corrupted_devices.push(dev_name.clone());
+            }
+        } else if module_present && valid_verity && !verity_devices.contains(dev_name) {
             verity_devices.push(dev_name.clone());
         }
     }
 
-    let status = if !verity_devices.is_empty() {
-        DmVerityStatus::Active
-    } else if metadata_incomplete {
+    let mut verity_mounts: Vec<String> = Vec::new();
+    let mut mount_evidence_incomplete = false;
+    if !verity_devices.is_empty() {
+        match read_mountinfo(paths) {
+            Some(entries) => {
+                for dev_name in &verity_devices {
+                    let Some((_, dev_path)) = dm_paths.iter().find(|(name, _)| name == dev_name)
+                    else {
+                        mount_evidence_incomplete = true;
+                        continue;
+                    };
+                    let dev_id = match read_dm_text(&dev_path.join("dev"), sysfs_magic) {
+                        Ok(v) if !v.is_empty() => v,
+                        _ => {
+                            mount_evidence_incomplete = true;
+                            continue;
+                        }
+                    };
+                    for entry in &entries {
+                        if entry.device == dev_id
+                            && entry.read_only
+                            && (entry.mount_point == "/" || entry.mount_point == "/usr")
+                        {
+                            let label = format!("{dev_name}:{}", entry.mount_point);
+                            if !verity_mounts.contains(&label) {
+                                verity_mounts.push(label);
+                            }
+                        }
+                    }
+                }
+            }
+            None => mount_evidence_incomplete = true,
+        }
+    }
+    let system_mount_verified = !verity_mounts.is_empty();
+
+    let status = if !corrupted_devices.is_empty() {
+        DmVerityStatus::Corrupted
+    } else if !verity_devices.is_empty() {
+        if !require_system_mount || system_mount_verified {
+            DmVerityStatus::Active
+        } else if mount_evidence_incomplete {
+            DmVerityStatus::Unknown
+        } else {
+            DmVerityStatus::Unmounted
+        }
+    } else if control_failed || metadata_incomplete {
         DmVerityStatus::Unknown
     } else {
         DmVerityStatus::Absent
@@ -992,7 +1270,11 @@ fn probe_dm_verity(paths: &ProbePaths) -> DmVerityReport {
         status,
         dm_devices_examined: dm_paths.len(),
         verity_devices,
+        verity_mounts,
+        corrupted_devices,
         module_present,
+        system_mount_verified,
+        table_status_verified: !control_failed && !metadata_incomplete,
     }
 }
 
@@ -1095,6 +1377,27 @@ fn evaluate_tier_and_issues(
                 ));
             }
         }
+        if ima.measurement_count.is_some_and(|count| count <= 1) {
+            issues.push(issue(
+                "ima_no_runtime_measurements",
+                if policy.require_ima {
+                    IssueSeverity::High
+                } else {
+                    IssueSeverity::Medium
+                },
+                "IMA runtime_measurements_count is <= 1 (only boot_aggregate); no IMA policy has measured runtime files",
+            ));
+        }
+        if matches!(ima.hash_algorithm.as_deref(), Some("sha1" | "md5")) {
+            issues.push(issue(
+                "ima_weak_hash_algorithm",
+                IssueSeverity::Medium,
+                format!(
+                    "IMA uses weak hash algorithm {}; configure ima_hash=sha256 or stronger",
+                    ima.hash_algorithm.as_deref().unwrap_or("unknown")
+                ),
+            ));
+        }
         if !ima.evidence_complete {
             issues.push(issue(
                 "ima_evidence_incomplete",
@@ -1118,6 +1421,16 @@ fn evaluate_tier_and_issues(
         ));
     }
 
+    if dm_verity.status == DmVerityStatus::Corrupted {
+        issues.push(issue(
+            "dm_verity_corrupted",
+            IssueSeverity::High,
+            format!(
+                "dm-verity target reported corrupted status (C) for: {}",
+                dm_verity.corrupted_devices.join(", ")
+            ),
+        ));
+    }
     if policy.require_dm_verity {
         match dm_verity.status {
             DmVerityStatus::Active => {}
@@ -1126,6 +1439,12 @@ fn evaluate_tier_and_issues(
                 IssueSeverity::High,
                 "no active dm-verity device was found and dm-verity is required by policy",
             )),
+            DmVerityStatus::Unmounted => issues.push(issue(
+                "dm_verity_unmounted_required",
+                IssueSeverity::High,
+                "a genuine dm-verity target is active but no read-only / or /usr mount is backed by it",
+            )),
+            DmVerityStatus::Corrupted => {}
             DmVerityStatus::Unsupported => issues.push(issue(
                 "dm_verity_unsupported_required",
                 IssueSeverity::High,
@@ -1149,10 +1468,17 @@ fn evaluate_tier_and_issues(
     let lockdown_meets_configured = lockdown.meets_minimum == Some(true);
 
     let ima_ok_for_baseline = !policy.require_ima
-        || (ima.status == ImaPostureStatus::Active && ima.violation_count == Some(0));
+        || (ima.status == ImaPostureStatus::Active
+            && ima.violation_count == Some(0)
+            && ima.evidence_complete);
+    let ima_strong_hash = matches!(
+        ima.hash_algorithm.as_deref(),
+        Some("sha256" | "sha384" | "sha512")
+    );
     let ima_ok_for_hardened = ima.status == ImaPostureStatus::Active
         && ima.violation_count == Some(0)
-        && ima.evidence_complete;
+        && ima.evidence_complete
+        && ima_strong_hash;
     let dm_verity_ok = !policy.require_dm_verity || dm_verity.status == DmVerityStatus::Active;
 
     let hardened =
@@ -1176,12 +1502,16 @@ fn evaluate_tier_and_issues(
     };
     let ima_known_failure = (ima.status == ImaPostureStatus::Active
         && ima.violation_count.is_some_and(|v| v > 0))
+        || (ima.status == ImaPostureStatus::Active
+            && policy.require_ima
+            && ima.measurement_count.is_some_and(|count| count <= 1))
         || (ima.status == ImaPostureStatus::Unsupported && policy.require_ima);
-    let dm_verity_known_failure = policy.require_dm_verity
-        && matches!(
-            dm_verity.status,
-            DmVerityStatus::Absent | DmVerityStatus::Unsupported
-        );
+    let dm_verity_known_failure = dm_verity.status == DmVerityStatus::Corrupted
+        || (policy.require_dm_verity
+            && matches!(
+                dm_verity.status,
+                DmVerityStatus::Absent | DmVerityStatus::Unsupported | DmVerityStatus::Unmounted
+            ));
 
     let known_failure =
         sb_known_failure || lockdown_known_failure || ima_known_failure || dm_verity_known_failure;
@@ -1204,7 +1534,7 @@ pub fn assess(paths: &ProbePaths, policy: &OsHardeningConfig) -> OsHardeningPost
         probe_secure_boot(paths),
         probe_lockdown(paths, policy.minimum_lockdown),
         probe_ima(paths),
-        probe_dm_verity(paths),
+        probe_dm_verity(paths, policy.require_dm_verity),
         policy,
     )
 }
@@ -1351,11 +1681,7 @@ pub fn posture_summary(posture: &OsHardeningPosture) -> String {
         posture.tier.as_str(),
         posture.secure_boot.as_str(),
         posture.lockdown.status.as_str(),
-        posture
-            .lockdown
-            .active_mode
-            .map(LockdownMode::as_str)
-            .unwrap_or("none"),
+        posture.lockdown.active_mode_display(),
         posture.ima.status.as_str(),
         posture.ima.evidence_complete,
         posture.dm_verity.status.as_str(),
@@ -1398,19 +1724,19 @@ mod tests {
         std::fs::create_dir_all(&ima).expect("create ima dir");
         std::os::unix::fs::symlink("integrity/ima", sec.join("ima")).expect("ima symlink");
         std::fs::write(
-            ima.join("ascii_runtime_measurements_sha1"),
-            "10 0123456789abcdef0123456789abcdef01234567 ima-ng sha1:0123456789abcdef0123456789abcdef01234567 /usr/bin/warden\n",
+            ima.join("ascii_runtime_measurements_sha256"),
+            "10 0123456789abcdef0123456789abcdef01234567 ima-ng sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef /usr/bin/warden\n",
         )
         .expect("ascii measurements");
         std::os::unix::fs::symlink(
-            "ascii_runtime_measurements_sha1",
+            "ascii_runtime_measurements_sha256",
             ima.join("ascii_runtime_measurements"),
         )
         .expect("ascii symlink");
-        std::fs::write(ima.join("binary_runtime_measurements_sha1"), b"BINARY")
+        std::fs::write(ima.join("binary_runtime_measurements_sha256"), b"BINARY")
             .expect("binary measurements");
         std::os::unix::fs::symlink(
-            "binary_runtime_measurements_sha1",
+            "binary_runtime_measurements_sha256",
             ima.join("binary_runtime_measurements"),
         )
         .expect("binary symlink");
@@ -1433,8 +1759,16 @@ mod tests {
         std::fs::create_dir_all(&dm).expect("dm dir");
         std::fs::write(dm.join("name"), "vroot\n").expect("dm name");
         std::fs::write(dm.join("uuid"), "CRYPT-VERITY-1234-5678-90ab-cdef\n").expect("dm uuid");
+        std::fs::write(dm.join("target_type"), "verity\n").expect("dm target type");
+        std::fs::write(dm.join("status"), "V\n").expect("dm status");
+        std::fs::write(root.join("sys/block/dm-0/dev"), "253:0\n").expect("dm dev");
         std::fs::create_dir_all(root.join("sys/module/dm_verity")).expect("module");
-        std::fs::create_dir_all(root.join("proc")).expect("proc");
+        std::fs::create_dir_all(root.join("proc/self")).expect("proc");
+        std::fs::write(
+            root.join("proc/self/mountinfo"),
+            "36 35 253:0 / / ro,relatime shared:1 - ext4 /dev/mapper/vroot ro\n",
+        )
+        .expect("mountinfo");
         std::fs::write(
             root.join("proc/cmdline"),
             "root=/dev/vda ro ima_policy=tcb ima_appraise=fix\n",
@@ -1444,7 +1778,7 @@ mod tests {
     }
 
     #[test]
-    fn hardened_fixture_reaches_hardened_tier_and_surfaces_sha1() {
+    fn hardened_fixture_reaches_hardened_tier_with_sha256_verity() {
         let root = hardened_fixture("hardened");
         let policy = OsHardeningConfig::default();
         let posture = assess(&paths(&root), &policy);
@@ -1458,7 +1792,7 @@ mod tests {
         );
         assert_eq!(posture.ima.measurement_count, Some(42));
         assert_eq!(posture.ima.violation_count, Some(0));
-        assert_eq!(posture.ima.hash_algorithm.as_deref(), Some("sha1"));
+        assert_eq!(posture.ima.hash_algorithm.as_deref(), Some("sha256"));
         assert!(posture.ima.evidence_complete);
         assert_eq!(posture.ima.boot_cmdline_ima_policy.as_deref(), Some("tcb"));
         assert_eq!(
@@ -1467,8 +1801,15 @@ mod tests {
         );
         assert_eq!(posture.dm_verity.status, DmVerityStatus::Active);
         assert_eq!(posture.dm_verity.verity_devices, vec!["dm-0".to_string()]);
+        assert_eq!(posture.dm_verity.verity_mounts, vec!["dm-0:/".to_string()]);
+        assert!(posture.dm_verity.table_status_verified);
+        assert!(posture.dm_verity.system_mount_verified);
         assert_eq!(posture.tier, HardeningTier::Hardened);
-        assert!(posture.issues.is_empty());
+        assert!(
+            posture.issues.is_empty(),
+            "unexpected issues: {:?}",
+            posture.issues
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1623,6 +1964,13 @@ mod tests {
         std::fs::create_dir_all(&dm).expect("dm metadata");
         std::fs::write(dm.join("name"), "cryptroot\n").expect("name");
         std::fs::write(dm.join("uuid"), "").expect("uuid");
+        // Target type is still missing: metadata remains incomplete -> Unknown.
+        assert_eq!(
+            assess(&p, &policy).dm_verity.status,
+            DmVerityStatus::Unknown
+        );
+        std::fs::write(dm.join("target_type"), "linear\n").expect("target type");
+        std::fs::write(dm.join("status"), "0\n").expect("status");
         assert_eq!(assess(&p, &policy).dm_verity.status, DmVerityStatus::Absent);
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -1712,5 +2060,243 @@ mod tests {
             |f| f.detail.get("issue").and_then(|v| v.as_str()) == Some("secure_boot_disabled")
         ));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn boot_aggregate_only_ima_is_not_complete_or_hardened() {
+        let root = hardened_fixture("boot-aggregate");
+        let ima = root.join("sys/kernel/security/integrity/ima");
+        std::fs::write(ima.join("runtime_measurements_count"), "1\n").expect("count");
+        std::fs::write(
+            ima.join("ascii_runtime_measurements_sha256"),
+            "10 0000000000000000000000000000000000000000 ima-ng sha256:0000000000000000000000000000000000000000000000000000000000000000 boot_aggregate\n",
+        )
+        .expect("boot aggregate");
+        let posture = assess(&paths(&root), &OsHardeningConfig::default());
+        assert_eq!(posture.ima.measurement_count, Some(1));
+        assert!(!posture.ima.evidence_complete);
+        assert_eq!(posture.tier, HardeningTier::Baseline);
+        let issue = posture
+            .issues
+            .iter()
+            .find(|i| i.key == "ima_no_runtime_measurements")
+            .expect("no runtime issue");
+        assert_eq!(issue.severity.as_str(), "medium");
+        assert!(posture
+            .issues
+            .iter()
+            .any(|i| i.key == "ima_evidence_incomplete"));
+
+        let required = OsHardeningConfig {
+            require_ima: true,
+            ..OsHardeningConfig::default()
+        };
+        let posture = assess(&paths(&root), &required);
+        assert_eq!(posture.tier, HardeningTier::Standard);
+        let issue = posture
+            .issues
+            .iter()
+            .find(|i| i.key == "ima_no_runtime_measurements")
+            .expect("required no runtime issue");
+        assert_eq!(issue.severity.as_str(), "high");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn weak_ima_hash_emits_warning_and_blocks_hardened() {
+        let root = hardened_fixture("weak-sha1");
+        let ima = root.join("sys/kernel/security/integrity/ima");
+        let ascii = ima.join("ascii_runtime_measurements");
+        std::fs::remove_file(&ascii).expect("remove ascii symlink");
+        std::fs::write(
+            &ascii,
+            "10 0123456789abcdef0123456789abcdef01234567 ima-ng sha1:0123456789abcdef0123456789abcdef01234567 /usr/bin/warden\n",
+        )
+        .expect("sha1 measurements");
+        let posture = assess(&paths(&root), &OsHardeningConfig::default());
+        assert_eq!(posture.ima.hash_algorithm.as_deref(), Some("sha1"));
+        assert!(posture.ima.evidence_complete);
+        let issue = posture
+            .issues
+            .iter()
+            .find(|i| i.key == "ima_weak_hash_algorithm")
+            .expect("weak hash issue");
+        assert_eq!(issue.severity.as_str(), "medium");
+        assert_ne!(posture.tier, HardeningTier::Hardened);
+        assert_eq!(posture.tier, HardeningTier::Baseline);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn required_ima_incomplete_evidence_resolves_to_unknown_tier() {
+        let root = hardened_fixture("ima-incomplete");
+        let ascii = root.join("sys/kernel/security/integrity/ima/ascii_runtime_measurements");
+        std::fs::remove_file(&ascii).expect("remove ascii symlink");
+        let required = OsHardeningConfig {
+            require_ima: true,
+            ..OsHardeningConfig::default()
+        };
+        let posture = assess(&paths(&root), &required);
+        assert_eq!(
+            posture.ima.ascii_runtime_measurements,
+            ImaFileStatus::Missing
+        );
+        assert!(!posture.ima.evidence_complete);
+        assert!(posture
+            .issues
+            .iter()
+            .any(|i| i.key == "ima_evidence_incomplete"));
+        assert_eq!(posture.tier, HardeningTier::Unknown);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn dm_verity_rejects_non_verity_corrupted_and_unmounted_targets() {
+        let root = hardened_fixture("dm-target");
+        let dm = root.join("sys/block/dm-0/dm");
+        let mountinfo = root.join("proc/self/mountinfo");
+        let policy = OsHardeningConfig::default();
+        let required = OsHardeningConfig {
+            require_dm_verity: true,
+            ..OsHardeningConfig::default()
+        };
+
+        // Non-verity target with a VERITY UUID is never Active.
+        std::fs::write(dm.join("target_type"), "linear\n").expect("linear target");
+        let posture = assess(&paths(&root), &policy);
+        assert_eq!(posture.dm_verity.status, DmVerityStatus::Absent);
+        assert!(posture.dm_verity.verity_devices.is_empty());
+        let required_posture = assess(&paths(&root), &required);
+        assert_eq!(required_posture.tier, HardeningTier::Standard);
+        assert!(required_posture
+            .issues
+            .iter()
+            .any(|i| i.key == "dm_verity_absent_required"));
+
+        // Corrupted (`C`) verity target is rejected.
+        std::fs::write(dm.join("target_type"), "verity\n").expect("verity target");
+        std::fs::write(dm.join("status"), "C\n").expect("corrupted status");
+        let posture = assess(&paths(&root), &policy);
+        assert_eq!(posture.dm_verity.status, DmVerityStatus::Corrupted);
+        assert_eq!(
+            posture.dm_verity.corrupted_devices,
+            vec!["dm-0".to_string()]
+        );
+        assert!(posture.dm_verity.verity_devices.is_empty());
+        assert!(posture
+            .issues
+            .iter()
+            .any(|i| i.key == "dm_verity_corrupted" && i.severity.as_str() == "high"));
+        assert_eq!(posture.tier, HardeningTier::Standard);
+
+        // Valid `V` status but the mapping backs no / or /usr mount.
+        std::fs::write(dm.join("status"), "V\n").expect("valid status");
+        std::fs::write(
+            &mountinfo,
+            "36 35 253:0 / /mnt/data ro,relatime shared:1 - ext4 /dev/dm-0 ro\n",
+        )
+        .expect("mountinfo");
+        let optional = assess(&paths(&root), &policy);
+        assert_eq!(optional.dm_verity.status, DmVerityStatus::Active);
+        assert!(!optional.dm_verity.system_mount_verified);
+        let posture = assess(&paths(&root), &required);
+        assert_eq!(posture.dm_verity.status, DmVerityStatus::Unmounted);
+        assert!(posture
+            .issues
+            .iter()
+            .any(|i| i.key == "dm_verity_unmounted_required" && i.severity.as_str() == "high"));
+        assert_eq!(posture.tier, HardeningTier::Standard);
+
+        // Missing mountinfo while required is Unknown, never Active.
+        std::fs::remove_file(&mountinfo).expect("remove mountinfo");
+        let posture = assess(&paths(&root), &required);
+        assert_eq!(posture.dm_verity.status, DmVerityStatus::Unknown);
+        assert_eq!(posture.tier, HardeningTier::Unknown);
+        assert!(posture
+            .issues
+            .iter()
+            .any(|i| i.key == "dm_verity_unknown_required"));
+
+        // Read-only /usr split mount satisfies required system protection.
+        std::fs::write(
+            &mountinfo,
+            "36 35 253:0 / /usr ro,relatime shared:1 - ext4 /dev/dm-0 ro\n",
+        )
+        .expect("mountinfo /usr");
+        let posture = assess(&paths(&root), &required);
+        assert_eq!(posture.dm_verity.status, DmVerityStatus::Active);
+        assert_eq!(
+            posture.dm_verity.verity_mounts,
+            vec!["dm-0:/usr".to_string()]
+        );
+        assert_eq!(posture.tier, HardeningTier::Hardened);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn live_dm_probe_never_falls_back_to_fixture_metadata() {
+        let root = hardened_fixture("dm-live");
+        let dev_path = root.join("sys/block/dm-0");
+        let mut live = paths(&root);
+        live.verify_fs_magic = true;
+        assert!(dm_target_status(&live, &dev_path, "warden-nonexistent-dm-probe", None).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn measurement_hash_parsing_survives_utf8_split_boundary() {
+        let line = b"10 00 ima-ng sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef /usr/bin/warden\n";
+        let mut bytes = line.to_vec();
+        bytes.extend_from_slice(&[0xE2, 0x82]);
+        assert_eq!(
+            parse_measurement_hash_algorithm(&bytes).as_deref(),
+            Some("sha256")
+        );
+
+        let mut no_newline =
+            b"10 00 ima-ng sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef /caf"
+                .to_vec();
+        no_newline.extend_from_slice(&[0xE2, 0x82]);
+        assert_eq!(
+            parse_measurement_hash_algorithm(&no_newline).as_deref(),
+            Some("sha256")
+        );
+    }
+
+    #[test]
+    fn lockdown_requires_mounted_securityfs_magic_and_unknown_display() {
+        let root = temp_root("lockdown-magic");
+        let sec = root.join("sys/kernel/security");
+        std::fs::create_dir_all(&sec).expect("security dir");
+        std::fs::write(sec.join("lockdown"), "none [integrity] confidentiality\n")
+            .expect("lockdown");
+        let mut p = paths(&root);
+        p.verify_fs_magic = true;
+        let posture = assess(&p, &OsHardeningConfig::default());
+        assert_eq!(posture.lockdown.status, LockdownProbeStatus::Unknown);
+        assert_eq!(posture.lockdown.active_mode, None);
+        assert_eq!(posture.lockdown.active_mode_display(), "unknown");
+
+        let missing = temp_root("lockdown-missing");
+        let posture = assess(&paths(&missing), &OsHardeningConfig::default());
+        assert_eq!(posture.lockdown.status, LockdownProbeStatus::Unsupported);
+        assert_eq!(posture.lockdown.active_mode, None);
+        assert_eq!(posture.lockdown.active_mode_display(), "unsupported");
+
+        // Observed [none] still renders "none".
+        let none_ok = temp_root("lockdown-none");
+        let sec_none = none_ok.join("sys/kernel/security");
+        std::fs::create_dir_all(&sec_none).expect("sec none");
+        std::fs::write(
+            sec_none.join("lockdown"),
+            "[none] integrity confidentiality\n",
+        )
+        .expect("lockdown none");
+        let posture = assess(&paths(&none_ok), &OsHardeningConfig::default());
+        assert_eq!(posture.lockdown.active_mode, Some(LockdownMode::None));
+        assert_eq!(posture.lockdown.active_mode_display(), "none");
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&missing);
+        let _ = std::fs::remove_dir_all(&none_ok);
     }
 }

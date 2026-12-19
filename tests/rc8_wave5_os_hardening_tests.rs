@@ -44,19 +44,19 @@ fn write_hardened_ima(root: &Path) {
     std::fs::create_dir_all(&ima).expect("create ima");
     std::os::unix::fs::symlink("integrity/ima", sec.join("ima")).expect("ima symlink");
     std::fs::write(
-        ima.join("ascii_runtime_measurements_sha1"),
-        "10 0123456789abcdef0123456789abcdef01234567 ima-ng sha1:0123456789abcdef0123456789abcdef01234567 /usr/bin/warden\n",
+        ima.join("ascii_runtime_measurements_sha256"),
+        "10 0123456789abcdef0123456789abcdef01234567 ima-ng sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef /usr/bin/warden\n",
     )
     .expect("ascii measurements");
     std::os::unix::fs::symlink(
-        "ascii_runtime_measurements_sha1",
+        "ascii_runtime_measurements_sha256",
         ima.join("ascii_runtime_measurements"),
     )
     .expect("ascii symlink");
-    std::fs::write(ima.join("binary_runtime_measurements_sha1"), b"BINARY")
+    std::fs::write(ima.join("binary_runtime_measurements_sha256"), b"BINARY")
         .expect("binary measurements");
     std::os::unix::fs::symlink(
-        "binary_runtime_measurements_sha1",
+        "binary_runtime_measurements_sha256",
         ima.join("binary_runtime_measurements"),
     )
     .expect("binary symlink");
@@ -77,8 +77,16 @@ fn hardened_fixture(tag: &str) -> PathBuf {
     std::fs::create_dir_all(&dm).expect("dm dir");
     std::fs::write(dm.join("name"), "vroot\n").expect("dm name");
     std::fs::write(dm.join("uuid"), "CRYPT-VERITY-1234-5678-90ab-cdef\n").expect("dm uuid");
+    std::fs::write(dm.join("target_type"), "verity\n").expect("dm target type");
+    std::fs::write(dm.join("status"), "V\n").expect("dm status");
+    std::fs::write(root.join("sys/block/dm-0/dev"), "253:0\n").expect("dm dev");
     std::fs::create_dir_all(root.join("sys/module/dm_verity")).expect("module");
-    std::fs::create_dir_all(root.join("proc")).expect("proc");
+    std::fs::create_dir_all(root.join("proc/self")).expect("proc");
+    std::fs::write(
+        root.join("proc/self/mountinfo"),
+        "36 35 253:0 / / ro,relatime shared:1 - ext4 /dev/mapper/vroot ro\n",
+    )
+    .expect("mountinfo");
     std::fs::write(
         root.join("proc/cmdline"),
         "root=/dev/vda ro ima_policy=tcb ima_appraise=fix\n",
@@ -110,7 +118,7 @@ fn rc8_w5_hardened_fixture_reports_full_posture() {
     );
     assert_eq!(posture.ima.measurement_count, Some(42));
     assert_eq!(posture.ima.violation_count, Some(0));
-    assert_eq!(posture.ima.hash_algorithm.as_deref(), Some("sha1"));
+    assert_eq!(posture.ima.hash_algorithm.as_deref(), Some("sha256"));
     assert_eq!(posture.ima.boot_cmdline_ima_policy.as_deref(), Some("tcb"));
     assert_eq!(
         posture.ima.boot_cmdline_ima_appraise.as_deref(),
@@ -119,6 +127,9 @@ fn rc8_w5_hardened_fixture_reports_full_posture() {
     assert!(posture.ima.evidence_complete);
     assert_eq!(posture.dm_verity.status, DmVerityStatus::Active);
     assert_eq!(posture.dm_verity.verity_devices, vec!["dm-0".to_string()]);
+    assert_eq!(posture.dm_verity.verity_mounts, vec!["dm-0:/".to_string()]);
+    assert!(posture.dm_verity.table_status_verified);
+    assert!(posture.dm_verity.system_mount_verified);
     assert_eq!(posture.tier, HardeningTier::Hardened);
     assert!(
         posture.issues.is_empty(),
@@ -300,13 +311,31 @@ fn rc8_w5_dm_verity_unknown_absent_unsupported_and_required_issues() {
         .iter()
         .any(|i| i.key == "dm_verity_unknown_required" && i.severity.as_str() == "medium"));
 
-    // Complete module + UUID evidence satisfies the requirement again.
+    // A non-verity target never satisfies the requirement even with a
+    // user-controlled VERITY UUID.
     let dm = root.join("sys/block/dm-0/dm");
     std::fs::create_dir_all(&dm).unwrap();
     std::fs::write(dm.join("name"), "vroot\n").unwrap();
     std::fs::write(dm.join("uuid"), "CRYPT-VERITY-aaaa-bbbb\n").unwrap();
+    std::fs::write(dm.join("target_type"), "linear\n").unwrap();
+    std::fs::write(dm.join("status"), "0\n").unwrap();
+    let posture = assess(&paths(&root), &required);
+    assert_eq!(posture.dm_verity.status, DmVerityStatus::Absent);
+    assert_eq!(posture.tier, HardeningTier::Standard);
+
+    // Genuine verity target + valid status + read-only / mount satisfies it.
+    std::fs::write(dm.join("target_type"), "verity\n").unwrap();
+    std::fs::write(dm.join("status"), "V\n").unwrap();
+    std::fs::write(root.join("sys/block/dm-0/dev"), "253:0\n").unwrap();
+    std::fs::create_dir_all(root.join("proc/self")).unwrap();
+    std::fs::write(
+        root.join("proc/self/mountinfo"),
+        "36 35 253:0 / / ro,relatime shared:1 - ext4 /dev/mapper/vroot ro\n",
+    )
+    .unwrap();
     let posture = assess(&paths(&root), &required);
     assert_eq!(posture.dm_verity.status, DmVerityStatus::Active);
+    assert_eq!(posture.dm_verity.verity_mounts, vec!["dm-0:/".to_string()]);
     assert_eq!(posture.tier, HardeningTier::Hardened);
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -315,14 +344,14 @@ fn rc8_w5_dm_verity_unknown_absent_unsupported_and_required_issues() {
 fn rc8_w5_large_ima_measurement_streams_stay_readable() {
     let root = hardened_fixture("ima_large");
     let ima = root.join("sys/kernel/security/integrity/ima");
-    let line = "10 0123456789abcdef0123456789abcdef01234567 ima-ng sha1:0123456789abcdef01234567 /usr/bin/warden\n";
+    let line = "10 0123456789abcdef0123456789abcdef01234567 ima-ng sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef /usr/bin/warden\n";
     let mut ascii = String::with_capacity(700 * 1024);
     while ascii.len() < 700 * 1024 {
         ascii.push_str(line);
     }
-    std::fs::write(ima.join("ascii_runtime_measurements_sha1"), ascii).unwrap();
+    std::fs::write(ima.join("ascii_runtime_measurements_sha256"), ascii).unwrap();
     std::fs::write(
-        ima.join("binary_runtime_measurements_sha1"),
+        ima.join("binary_runtime_measurements_sha256"),
         vec![0x5au8; 700 * 1024],
     )
     .unwrap();
@@ -335,38 +364,62 @@ fn rc8_w5_large_ima_measurement_streams_stay_readable() {
         posture.ima.binary_runtime_measurements,
         ImaFileStatus::Readable
     );
-    assert_eq!(posture.ima.hash_algorithm.as_deref(), Some("sha1"));
+    assert_eq!(posture.ima.hash_algorithm.as_deref(), Some("sha256"));
     assert!(posture.ima.evidence_complete);
     assert_eq!(posture.tier, HardeningTier::Hardened);
     let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
-fn rc8_w5_dm_verity_requires_module_and_verity_uuid_not_name_prefix() {
+fn rc8_w5_dm_verity_requires_verity_target_valid_status_and_module_not_name_or_uuid() {
     let root = fresh_temp_dir("dm_decoy");
     let dm = root.join("sys/block/dm-0/dm");
     std::fs::create_dir_all(&dm).unwrap();
     std::fs::write(dm.join("name"), "veritydecoy\n").unwrap();
     std::fs::write(dm.join("uuid"), "CRYPT-LINEAR-1234\n").unwrap();
+    std::fs::write(dm.join("target_type"), "verity\n").unwrap();
+    std::fs::write(dm.join("status"), "V\n").unwrap();
     let policy = OsHardeningConfig::default();
-    // Name prefix alone never fabricates Active.
+    // Name prefix/target alone without the module never fabricates Active.
     let without_module = assess(&paths(&root), &policy);
     assert_eq!(without_module.dm_verity.status, DmVerityStatus::Absent);
     assert!(without_module.dm_verity.verity_devices.is_empty());
 
-    // Even with the module present, a non-verity UUID is still not Active.
+    // Even with the module present, a non-verity target with a VERITY UUID is
+    // still not Active: `dm/uuid` is user-controlled and never proves target.
     std::fs::create_dir_all(root.join("sys/module/dm_verity")).unwrap();
+    std::fs::write(dm.join("target_type"), "linear\n").unwrap();
+    std::fs::write(dm.join("status"), "0\n").unwrap();
+    std::fs::write(dm.join("uuid"), "CRYPT-VERITY-1234-5678\n").unwrap();
     let decoy = assess(&paths(&root), &policy);
     assert_eq!(decoy.dm_verity.status, DmVerityStatus::Absent);
     assert!(decoy.dm_verity.verity_devices.is_empty());
 
-    // A verity UUID with the module present is the only accepted evidence.
-    std::fs::write(dm.join("uuid"), "CRYPT-VERITY-1234-5678\n").unwrap();
+    // Literal `verity` target type + status `V` with the module present is the
+    // only accepted evidence.
+    std::fs::write(dm.join("target_type"), "verity\n").unwrap();
+    std::fs::write(dm.join("status"), "V\n").unwrap();
     let active = assess(&paths(&root), &policy);
     assert_eq!(active.dm_verity.status, DmVerityStatus::Active);
     assert_eq!(active.dm_verity.verity_devices, vec!["dm-0".to_string()]);
+    assert!(active.dm_verity.table_status_verified);
 
-    // Remove the module: the same UUID no longer proves Active.
+    // Status `C` means the verity device detected corruption: never Active.
+    std::fs::write(dm.join("status"), "C\n").unwrap();
+    let corrupted = assess(&paths(&root), &policy);
+    assert_eq!(corrupted.dm_verity.status, DmVerityStatus::Corrupted);
+    assert_eq!(
+        corrupted.dm_verity.corrupted_devices,
+        vec!["dm-0".to_string()]
+    );
+    assert!(corrupted.dm_verity.verity_devices.is_empty());
+    assert!(corrupted
+        .issues
+        .iter()
+        .any(|i| i.key == "dm_verity_corrupted" && i.severity.as_str() == "high"));
+
+    // Remove the module: the same target/status no longer proves Active.
+    std::fs::write(dm.join("status"), "V\n").unwrap();
     std::fs::remove_dir_all(root.join("sys/module/dm_verity")).unwrap();
     let absent = assess(&paths(&root), &policy);
     assert_eq!(absent.dm_verity.status, DmVerityStatus::Absent);
@@ -667,6 +720,83 @@ fn rc8_w5_cloud_posture_payload_field_is_optional_and_roundtrips() {
     let decoded: PostureUploadPayload = serde_json::from_value(value).unwrap();
     assert_eq!(decoded.os_hardening, Some(posture));
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn rc8_w5_cis_ima_boot_aggregate_and_lockdown_floor() {
+    let root = hardened_fixture("cis_floor");
+    let ctx_default = AgentRuntimeContext::default();
+    let ima = root.join("sys/kernel/security/integrity/ima");
+    std::fs::write(ima.join("runtime_measurements_count"), "1\n").unwrap();
+    std::fs::write(
+        ima.join("ascii_runtime_measurements_sha256"),
+        "10 0000000000000000000000000000000000000000 ima-ng sha256:0000000000000000000000000000000000000000000000000000000000000000 boot_aggregate\n",
+    )
+    .unwrap();
+    let mut cis = CisAuditEngine::new();
+    let eval = cis.evaluate_from_roots(&root, &root.join("proc"), &ctx_default);
+    let ima1 = eval.checks.iter().find(|c| c.id == "CIS-IMA-1").unwrap();
+    assert_eq!(ima1.status, CisStatus::Warn, "{ima1:?}");
+
+    let required_ctx = AgentRuntimeContext {
+        os_hardening: OsHardeningConfig {
+            require_ima: true,
+            ..OsHardeningConfig::default()
+        },
+        ..AgentRuntimeContext::default()
+    };
+    let mut cis = CisAuditEngine::new();
+    let eval = cis.evaluate_from_roots(&root, &root.join("proc"), &required_ctx);
+    let ima1 = eval.checks.iter().find(|c| c.id == "CIS-IMA-1").unwrap();
+    assert_eq!(ima1.status, CisStatus::Fail, "{ima1:?}");
+
+    // Corrupted verity target is a fail, never a pass.
+    let dm = root.join("sys/block/dm-0/dm");
+    std::fs::write(dm.join("status"), "C\n").unwrap();
+    let mut cis = CisAuditEngine::new();
+    let eval = cis.evaluate_from_roots(&root, &root.join("proc"), &ctx_default);
+    let verity1 = eval.checks.iter().find(|c| c.id == "CIS-VERITY-1").unwrap();
+    assert_eq!(verity1.status, CisStatus::Fail, "{verity1:?}");
+    std::fs::write(dm.join("status"), "V\n").unwrap();
+
+    // Operator `minimum_lockdown = "none"` must not turn [none] into a Pass;
+    // CIS-BOOT-2 always requires at least `integrity`.
+    let sec = root.join("sys/kernel/security");
+    std::fs::write(sec.join("lockdown"), "[none] integrity confidentiality\n").unwrap();
+    let none_ctx = AgentRuntimeContext {
+        os_hardening: OsHardeningConfig {
+            minimum_lockdown: LockdownMode::None,
+            ..OsHardeningConfig::default()
+        },
+        ..AgentRuntimeContext::default()
+    };
+    let mut cis = CisAuditEngine::new();
+    let eval = cis.evaluate_from_roots(&root, &root.join("proc"), &none_ctx);
+    let boot2 = eval.checks.iter().find(|c| c.id == "CIS-BOOT-2").unwrap();
+    assert_eq!(boot2.status, CisStatus::Fail, "{boot2:?}");
+    assert!(boot2.actual.contains("active_mode=none"));
+    assert!(boot2.actual.contains("minimum=integrity"));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn rc8_w5_parse_lockdown_mode_rejects_multi_bracket_and_empty() {
+    use warden::kernel_integrity::parse_lockdown_mode;
+    assert_eq!(
+        parse_lockdown_mode("none [integrity] confidentiality\n"),
+        Some("integrity".into())
+    );
+    assert_eq!(
+        parse_lockdown_mode("[none] integrity confidentiality\n"),
+        Some("none".into())
+    );
+    assert_eq!(parse_lockdown_mode("[integrity] [none]\n"), None);
+    assert_eq!(parse_lockdown_mode("[] integrity\n"), None);
+    assert_eq!(
+        parse_lockdown_mode("none integrity confidentiality\n"),
+        None
+    );
+    assert_eq!(parse_lockdown_mode("[integrity\n"), None);
 }
 
 #[test]

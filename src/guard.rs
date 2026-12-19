@@ -275,6 +275,162 @@ pub fn fd_fs_magic(fd: &File) -> Option<i64> {
     }
 }
 
+/// One active device-mapper target returned by `DM_TABLE_STATUS`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DmTargetStatus {
+    pub target_type: String,
+    /// First character of the target's status arguments. For a genuine verity
+    /// target this is `V` (valid) or `C` (corrupted).
+    pub status: Option<char>,
+}
+
+/// Why `DM_TABLE_STATUS` on `/dev/mapper/control` produced no target list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DmStatusError {
+    /// The control node could not be opened or the ioctl was refused.
+    PermissionDenied,
+    NotFound,
+    /// The kernel does not implement device-mapper table status here.
+    Unsupported,
+    Other,
+}
+
+const DM_IOCTL_TYPE: u32 = 0xfd;
+const DM_TABLE_STATUS_CMD: u32 = 12;
+const DM_VERSION_MAJOR: u32 = 4;
+/// `struct dm_ioctl` including its `data[7]` padding (40 + 8 + 128 + 129 + 7).
+const DM_IOCTL_HEADER_BYTES: usize = 312;
+const DM_NAME_LEN: usize = 128;
+const DM_NAME_OFFSET: usize = 48;
+const DM_TARGET_SPEC_BYTES: usize = 40;
+const DM_STATUS_BUFFER_BYTES: usize = 16 * 1024;
+const DM_MAX_TARGETS: u32 = 64;
+
+/// `_IOWR(DM_IOCTL, DM_TABLE_STATUS_CMD, struct dm_ioctl)` computed from the
+/// Linux `_IOC` bit layout so no C macro binding is needed.
+fn dm_table_status_request() -> libc::c_ulong {
+    const IOC_NRBITS: u32 = 8;
+    const IOC_TYPEBITS: u32 = 8;
+    const IOC_SIZEBITS: u32 = 14;
+    const IOC_TYPESHIFT: u32 = IOC_NRBITS;
+    const IOC_SIZESHIFT: u32 = IOC_TYPESHIFT + IOC_TYPEBITS;
+    const IOC_DIRSHIFT: u32 = IOC_SIZESHIFT + IOC_SIZEBITS;
+    const IOC_WRITE: u32 = 1;
+    const IOC_READ: u32 = 2;
+    let request = ((IOC_READ | IOC_WRITE) << IOC_DIRSHIFT)
+        | ((DM_IOCTL_HEADER_BYTES as u32) << IOC_SIZESHIFT)
+        | (DM_IOCTL_TYPE << IOC_TYPESHIFT)
+        | DM_TABLE_STATUS_CMD;
+    request as libc::c_ulong
+}
+
+fn classify_dm_io_error(err: &std::io::Error) -> DmStatusError {
+    match err.raw_os_error() {
+        Some(libc::EACCES) | Some(libc::EPERM) => DmStatusError::PermissionDenied,
+        Some(libc::ENOENT) | Some(libc::ENODEV) => DmStatusError::NotFound,
+        Some(libc::ENOTTY) | Some(libc::EINVAL) | Some(libc::ENOSYS) => DmStatusError::Unsupported,
+        _ => match err.kind() {
+            std::io::ErrorKind::PermissionDenied => DmStatusError::PermissionDenied,
+            std::io::ErrorKind::NotFound => DmStatusError::NotFound,
+            _ => DmStatusError::Other,
+        },
+    }
+}
+
+/// Read the active table target type(s) and status character for the
+/// device-mapper mapping named `name` through the read-only `DM_TABLE_STATUS`
+/// ioctl on `/dev/mapper/control`. This never mutates device-mapper state; an
+/// inaccessible control node is reported as an error so callers fail closed to
+/// `Unknown` instead of trusting user-supplied `dm/uuid` metadata.
+pub fn dm_table_status(name: &str) -> Result<Vec<DmTargetStatus>, DmStatusError> {
+    if name.is_empty() || name.len() >= DM_NAME_LEN || name.as_bytes().contains(&0) {
+        return Err(DmStatusError::Other);
+    }
+    let path = c"/dev/mapper/control";
+    let fd = unsafe {
+        libc::open(
+            path.as_ptr(),
+            libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK,
+        )
+    };
+    if fd < 0 {
+        return Err(classify_dm_io_error(&std::io::Error::last_os_error()));
+    }
+    let file = unsafe { File::from_raw_fd(fd) };
+
+    let total = DM_IOCTL_HEADER_BYTES + DM_STATUS_BUFFER_BYTES;
+    let mut buf = vec![0u8; total];
+    buf[0..4].copy_from_slice(&DM_VERSION_MAJOR.to_ne_bytes());
+    buf[12..16].copy_from_slice(&(total as u32).to_ne_bytes());
+    buf[16..20].copy_from_slice(&(DM_IOCTL_HEADER_BYTES as u32).to_ne_bytes());
+    let name_bytes = name.as_bytes();
+    buf[DM_NAME_OFFSET..DM_NAME_OFFSET + name_bytes.len()].copy_from_slice(name_bytes);
+
+    let rc = unsafe {
+        libc::ioctl(
+            file.as_raw_fd(),
+            dm_table_status_request(),
+            buf.as_mut_ptr(),
+        )
+    };
+    if rc < 0 {
+        return Err(classify_dm_io_error(&std::io::Error::last_os_error()));
+    }
+
+    let data_start =
+        u32::from_ne_bytes(buf[16..20].try_into().map_err(|_| DmStatusError::Other)?) as usize;
+    let target_count =
+        u32::from_ne_bytes(buf[20..24].try_into().map_err(|_| DmStatusError::Other)?);
+    if data_start < DM_IOCTL_HEADER_BYTES || data_start >= total || target_count > DM_MAX_TARGETS {
+        return Err(DmStatusError::Other);
+    }
+
+    let mut targets = Vec::with_capacity(target_count as usize);
+    let mut pos = data_start;
+    for _ in 0..target_count {
+        if pos + DM_TARGET_SPEC_BYTES > total {
+            return Err(DmStatusError::Other);
+        }
+        let next = u32::from_ne_bytes(
+            buf[pos + 20..pos + 24]
+                .try_into()
+                .map_err(|_| DmStatusError::Other)?,
+        ) as usize;
+        let raw_type = &buf[pos + 24..pos + 40];
+        let type_end = raw_type
+            .iter()
+            .position(|&b| b == 0)
+            .unwrap_or(raw_type.len());
+        let target_type = std::str::from_utf8(&raw_type[..type_end])
+            .map_err(|_| DmStatusError::Other)?
+            .to_string();
+        let args_start = pos + DM_TARGET_SPEC_BYTES;
+        let args_end = buf[args_start..]
+            .iter()
+            .position(|&b| b == 0)
+            .map(|offset| args_start + offset)
+            .unwrap_or(total);
+        let status = buf
+            .get(args_start..args_end)
+            .and_then(|args| args.first().copied())
+            .filter(|byte| byte.is_ascii_graphic())
+            .map(char::from);
+        targets.push(DmTargetStatus {
+            target_type,
+            status,
+        });
+        if next == 0 {
+            break;
+        }
+        let next_pos = data_start.checked_add(next).ok_or(DmStatusError::Other)?;
+        if next_pos <= pos || next_pos >= total {
+            return Err(DmStatusError::Other);
+        }
+        pos = next_pos;
+    }
+    Ok(targets)
+}
+
 /// Return true if the opened file descriptor resides on OverlayFS (`OVERLAYFS_SUPER_MAGIC`).
 pub fn fd_is_overlayfs(fd: &File) -> bool {
     fd_fs_magic(fd) == Some(OVERLAYFS_SUPER_MAGIC)

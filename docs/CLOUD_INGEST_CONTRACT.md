@@ -350,7 +350,11 @@ User-Agent: warden/0.1.0-rc.8
       "status": "absent",
       "dm_devices_examined": 0,
       "verity_devices": [],
-      "module_present": true
+      "verity_mounts": [],
+      "corrupted_devices": [],
+      "module_present": true,
+      "system_mount_verified": false,
+      "table_status_verified": true
     },
     "issues": []
   }
@@ -362,8 +366,15 @@ User-Agent: warden/0.1.0-rc.8
 and omitted by older peers; consumers must treat it as optional. It is
 attestation only: Warden never changes Secure Boot keys, bootloaders, kernel
 command lines, IMA policy, or dm-verity tables. `null` counts/evidence remain
-`null` (unknown/unreadable), never coerced to zero or `pass`. The full posture
-contract and deployment profile are documented in
+`null` (unknown/unreadable), never coerced to zero or `pass`. IMA
+`evidence_complete` requires `measurement_count > 1` (a boot-aggregate-only log
+is reported with `ima_no_runtime_measurements`, never `pass`/Hardened).
+dm-verity `status` is `active` only with a verified literal `verity` target in
+status `V`; `corrupted` marks status `C`, and `verity_mounts` lists verified
+read-only `/` or `/usr` bindings (`"<dm-name>:<mount-point>"`);
+`system_mount_verified` and `table_status_verified` expose whether the mount
+cross-check and kernel table query succeeded. The full posture contract and
+deployment profile are documented in
 `docs/security/WARDEN_OS_HARDENING_PROFILE.md`.
 
 - A `2xx` response may include `{"resync_required": true}`, which forces a full
