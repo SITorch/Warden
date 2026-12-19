@@ -465,6 +465,30 @@ pub fn signal_pid_anchored(
             return (Action::Failed, format!("pid {pid} not running (ESRCH)"));
         }
     }
+    // W4-M03: Re-verify kernel-thread identity after pidfd pinning so a recycled
+    // PID can never target a kthreadd worker.
+    if pid == 2 {
+        close_pidfd(pidfd);
+        return (Action::Refused, format!("refused pid {pid}: kernel thread"));
+    }
+    if let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+        if let Some(rest) = stat.rfind(')').and_then(|rp| stat.get(rp + 2..)) {
+            let ppid = rest
+                .split_whitespace()
+                .nth(1)
+                .and_then(|s| s.parse::<u32>().ok());
+            if ppid == Some(2) {
+                close_pidfd(pidfd);
+                return (Action::Refused, format!("refused pid {pid}: kernel thread"));
+            }
+        }
+    } else if require_start_time {
+        close_pidfd(pidfd);
+        return (
+            Action::Unproven,
+            format!("refused pid {pid}: unreadable /proc/{pid}/stat"),
+        );
+    }
     if require_start_time && expected_start_time.is_none() {
         close_pidfd(pidfd);
         return (

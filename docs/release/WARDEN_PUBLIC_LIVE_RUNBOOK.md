@@ -8,14 +8,18 @@ not contain a raw host log, credential, hostname, account, PID, or private IP.
 
 > **Status boundary:** WARDEN `v0.1.0-rc.8` is an unpublished, experimental
 > candidate and not a production-qualified EDR/XDR replacement. Its rebuilt
-> embedded eBPF object is 2,311,040 bytes, SHA-256
-> `cd61c76ca4321a99b189c8249206a931a6ef5506c0742271c8a1b44a4e155787`,
-> FNV-1a `6ba6ed4a009da028` (76 program sections / 79 program symbols: 67
+> embedded eBPF object is 2,317,440 bytes, SHA-256
+> `9dab3b20a605d8785c75f2121dc957cbfed2be7867936d02088d084699d2db4d`,
+> FNV-1a `82e0dbc56ff0a215` (76 program sections / 79 program symbols: 67
 > logical programs including 32 observational sensors, 6 `fexit` counters and
 > twenty-two BPF-LSM hooks such as the optional `lsm/inode_link`,
 > `lsm/inode_getattr`, `lsm/bpf_map`, `lsm/task_alloc` and mount guards, plus 3
 > cross-kernel ABI variants and 9 `fentry` trampolines). There is no published
 > rc.8 artifact, tag or release.
+>
+> This object also includes the Wave-4 post-audit hardening fixes across BPF,
+> containment, delivery, detection, and process enforcement; those source
+> changes do not qualify the object.
 >
 > **No privileged qualification has been run against the current object.**
 > Every qualification row is `NOT_RUN` on Release Candidate 8: the five

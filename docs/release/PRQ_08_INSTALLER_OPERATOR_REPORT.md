@@ -1,5 +1,13 @@
 # WARDEN-PRQ-01 — Phase 8 Installer & Operator Experience Report
 
+> **Release Candidate 8 boundary (2026-12-19):** the current candidate is
+> `0.1.0-rc.8` (local binary `99fcaf4e…`, object `9dab3b20…`, 2,317,440 bytes,
+> FNV-1a `82e0dbc56ff0a215`, carrying Wave 1/Wave 2/Wave 3/Wave 4 source fixes).
+> Its clean-host install/service/reload/deadman row and all other qualification
+> rows are `NOT_RUN` on the current object. The rc.6 installer evidence and the
+> dated rc.7 boundary below apply only to their own historical artifacts and do
+> not transfer to Release Candidate 8.
+
 > **Release Candidate 7 boundary (2026-12-17):** the current candidate is
 > `0.1.0-rc.7` (artifact `a5c297e8…`, object `5cec550c…`, 2,063,088 bytes). Its
 > clean-host install/service/reload/deadman row and all other qualification

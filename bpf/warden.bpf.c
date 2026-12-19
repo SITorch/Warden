@@ -4463,7 +4463,9 @@ static __always_inline int do_warden_on_mprotect(struct vm_area_struct *vma, uns
 		return 0;
 
 	struct file *vm_file = BPF_CORE_READ(vma, vm_file);
-	/* W8-HI-08 + C16B-01: Anonymous PROT_EXEC taints the task against
+	/* W4-H06: Anonymous RW -> RX mprotect() transitions taint via kprobe/fentry
+	 * (before sensor_emitting check) so muted telemetry never disables tainting.
+	 * W8-HI-08 + C16B-01: Anonymous PROT_EXEC taints the task against
 	 * WARDEN_GUARD_REQUIRE_EXE; kprobe/fentry arguments allow the NULL check. */
 	taint_exec_mmap(vm_file);
 
@@ -4526,6 +4528,12 @@ int BPF_KPROBE(warden_on_mmap, struct file *file, unsigned long prot,
 	/* W8-M06 + RASA-051 + C16B-01: Expand READ_IMPLIES_EXEC personality before
 	 * evaluating RWX and memfd/tmpfs/unlinked PROT_EXEC. */
 	unsigned long eff_prot = expand_read_implies_exec(prot);
+	/* W4-H06: Anonymous executable mappings (RWX) taint via kprobe (not the
+	 * trusted LSM pointer) and run before sensor_emitting. */
+	if (!file && ((prot & (PROT_WRITE | PROT_EXEC)) == (PROT_WRITE | PROT_EXEC))) {
+		__u32 tgid = (__u32)(bpf_get_current_pid_tgid() >> 32);
+		set_task_taint(tgid, WARDEN_TASK_TAINT_UNTRUSTED_EXEC_MMAP);
+	}
 	if (eff_prot & PROT_EXEC)
 		taint_exec_mmap(file);
 
@@ -4754,7 +4762,7 @@ struct warden_xdp_miss_win {
 
 struct {
 	__uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
-	__uint(max_entries, 1);
+	__uint(max_entries, 4096);
 	__type(key, __u32);
 	__type(value, struct warden_xdp_miss_win);
 } xdp_rl_miss_window SEC(".maps");
@@ -4894,6 +4902,7 @@ static __always_inline __sum16 xdp_tcp4_24b_csum(__be32 saddr, __be32 daddr,
 }
 
 static __always_inline bool xdp_rl_allow(void *map, const void *key,
+					 __u32 miss_bucket,
 					 __u64 now_ns,
 					 const struct warden_xdp_cfg *pcfg)
 {
@@ -4910,10 +4919,10 @@ static __always_inline bool xdp_rl_allow(void *map, const void *key,
 
 	struct warden_xdp_rl_state *st = bpf_map_lookup_elem(map, key);
 	if (!st) {
-		/* RASA-040: Fail closed under heavy LRU miss thrashing (spoofed floods /
-		 * address rotation) rather than awarding fresh full bursts on every eviction. */
-		__u32 zero = 0;
-		struct warden_xdp_miss_win *mw = bpf_map_lookup_elem(&xdp_rl_miss_window, &zero);
+		/* W4-M01: 4096 per-CPU prefix miss buckets (/24 v4, /48 v6) raise
+		 * spoofed-prefix saturation cost 16x over 256 buckets. */
+		__u32 bucket = miss_bucket & 4095U;
+		struct warden_xdp_miss_win *mw = bpf_map_lookup_elem(&xdp_rl_miss_window, &bucket);
 		if (mw) {
 			__u64 cur_win = now_ns >> 30;
 			if (mw->window_sec != cur_win) {
@@ -5038,14 +5047,19 @@ int warden_xdp_shield(struct xdp_md *ctx)
 		if (shun && (shun->expires_ns == 0 || now_ns < shun->expires_ns))
 			return xdp_verdict_drop(WARDEN_XDP_STAT_DROP_SHUN, mode);
 		if (shun) {
-			lpm4.prefixlen = 31;
-			struct warden_xdp_shun_val *shun_cov = bpf_map_lookup_elem(&xdp_shun_v4, &lpm4);
-			if (shun_cov && (shun_cov->expires_ns == 0 || now_ns < shun_cov->expires_ns))
-				return xdp_verdict_drop(WARDEN_XDP_STAT_DROP_SHUN, mode);
+			const __u32 s4_lens[5] = { 31, 24, 16, 8, 0 };
+#pragma unroll
+			for (int i = 0; i < 5; i++) {
+				lpm4.prefixlen = s4_lens[i];
+				struct warden_xdp_shun_val *shun_cov = bpf_map_lookup_elem(&xdp_shun_v4, &lpm4);
+				if (shun_cov && (shun_cov->expires_ns == 0 || now_ns < shun_cov->expires_ns))
+					return xdp_verdict_drop(WARDEN_XDP_STAT_DROP_SHUN, mode);
+			}
 		}
 
 		__u32 src_ip = (__u32)iph->saddr;
-		if (!xdp_rl_allow(&xdp_rl_v4, &src_ip, now_ns, pcfg))
+		__u32 mb4 = (src_ip & 0x00FFFFFFU) * 2654435761U;
+		if (!xdp_rl_allow(&xdp_rl_v4, &src_ip, mb4 >> 20, now_ns, pcfg))
 			return xdp_verdict_drop(WARDEN_XDP_STAT_DROP_RATELIMIT, mode);
 
 		/* Stateless IPv4 TCP SYNPROXY via kernel-native socket lookup & syncookies (C-1):
@@ -5303,14 +5317,19 @@ int warden_xdp_shield(struct xdp_md *ctx)
 			if (mshun4 && (mshun4->expires_ns == 0 || now_ns < mshun4->expires_ns))
 				return xdp_verdict_drop(WARDEN_XDP_STAT_DROP_SHUN, mode);
 			if (mshun4) {
-				mapped_lpm4.prefixlen = 31;
-				struct warden_xdp_shun_val *mshun4_cov = bpf_map_lookup_elem(&xdp_shun_v4, &mapped_lpm4);
-				if (mshun4_cov && (mshun4_cov->expires_ns == 0 || now_ns < mshun4_cov->expires_ns))
-					return xdp_verdict_drop(WARDEN_XDP_STAT_DROP_SHUN, mode);
+				const __u32 ms4_lens[5] = { 31, 24, 16, 8, 0 };
+#pragma unroll
+				for (int i = 0; i < 5; i++) {
+					mapped_lpm4.prefixlen = ms4_lens[i];
+					struct warden_xdp_shun_val *mshun4_cov = bpf_map_lookup_elem(&xdp_shun_v4, &mapped_lpm4);
+					if (mshun4_cov && (mshun4_cov->expires_ns == 0 || now_ns < mshun4_cov->expires_ns))
+						return xdp_verdict_drop(WARDEN_XDP_STAT_DROP_SHUN, mode);
+				}
 			}
 			__u32 mrl4_key = 0;
 			__builtin_memcpy(&mrl4_key, &lpm6.addr[12], 4);
-			if (!xdp_rl_allow(&xdp_rl_v4, &mrl4_key, now_ns, pcfg))
+			__u32 mbm4 = (mrl4_key & 0x00FFFFFFU) * 2654435761U;
+			if (!xdp_rl_allow(&xdp_rl_v4, &mrl4_key, mbm4 >> 20, now_ns, pcfg))
 				return xdp_verdict_drop(WARDEN_XDP_STAT_DROP_RATELIMIT, mode);
 		} else {
 			__u32 *allow6 = bpf_map_lookup_elem(&xdp_allow_v6, &lpm6);
@@ -5330,17 +5349,25 @@ int warden_xdp_shield(struct xdp_md *ctx)
 			if (shun6 && (shun6->expires_ns == 0 || now_ns < shun6->expires_ns))
 				return xdp_verdict_drop(WARDEN_XDP_STAT_DROP_SHUN, mode);
 			if (shun6) {
-				lpm6.prefixlen = 127;
-				struct warden_xdp_shun_val *shun6_cov = bpf_map_lookup_elem(&xdp_shun_v6, &lpm6);
-				if (shun6_cov && (shun6_cov->expires_ns == 0 || now_ns < shun6_cov->expires_ns))
-					return xdp_verdict_drop(WARDEN_XDP_STAT_DROP_SHUN, mode);
+				const __u32 s6_lens[5] = { 127, 64, 48, 32, 0 };
+#pragma unroll
+				for (int i = 0; i < 5; i++) {
+					lpm6.prefixlen = s6_lens[i];
+					struct warden_xdp_shun_val *shun6_cov = bpf_map_lookup_elem(&xdp_shun_v6, &lpm6);
+					if (shun6_cov && (shun6_cov->expires_ns == 0 || now_ns < shun6_cov->expires_ns))
+						return xdp_verdict_drop(WARDEN_XDP_STAT_DROP_SHUN, mode);
+				}
 			}
 
 			/* RASA-035: Aggregate IPv6 rate limiting per /64 prefix so host-ID
 			 * rotation within a /64 cannot obtain fresh bursts or thrash xdp_rl_v6. */
 			struct warden_xdp_v6_addr rl6_key = {};
 			__builtin_memcpy(rl6_key.addr, &ip6h->saddr, 8);
-			if (!xdp_rl_allow(&xdp_rl_v6, &rl6_key, now_ns, pcfg))
+			__u32 w0 = 0, w1 = 0;
+			__builtin_memcpy(&w0, rl6_key.addr, 4);
+			__builtin_memcpy(&w1, rl6_key.addr + 4, 2);
+			__u32 mb6 = (w0 ^ (w1 * 2246822519U)) * 2654435761U;
+			if (!xdp_rl_allow(&xdp_rl_v6, &rl6_key, mb6 >> 20, now_ns, pcfg))
 				return xdp_verdict_drop(WARDEN_XDP_STAT_DROP_RATELIMIT, mode);
 		}
 

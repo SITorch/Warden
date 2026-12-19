@@ -377,6 +377,9 @@ impl ProcessIdentityEngine {
             let parent_key = self.active_by_pid.get(&e.actor_pid).copied();
             self.ensure_capacity(e.ts_ns);
             let child_key = ProcessKey::Unanchored { pid: child_pid };
+            // W4-M07: Replace any stale Unanchored entry on PID reuse instead of
+            // inheriting old parent/uid/comm/sticky_origins via `or_insert_with`.
+            self.records.remove(&child_key);
             self.active_by_pid.insert(child_pid, child_key);
             let mut inherited_uid = e.actor_uid;
             let mut inherited_origins: Vec<&'static str> = Vec::new();

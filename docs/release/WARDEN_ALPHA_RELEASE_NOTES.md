@@ -5,14 +5,16 @@
 > **Current candidate is not published.** `v0.1.0-rc.8` exists only as an
 > unpublished source tree: there is no tag, no published package, no published
 > binary asset, and no qualification artifact. The candidate integrates the
-> Wave-3 hardening package and rebuilds the embedded eBPF object to **76
-> program sections / 79 program symbols** (67 logical programs, including 32
-> observational sensors and twenty-two BPF-LSM hooks) and fixes the issues
-> raised across the Wave 1/Wave 2/Wave 3 review series: guarded mount
+> Wave-3 and Wave-4 hardening packages and rebuilds the embedded eBPF object to
+> **76 program sections / 79 program symbols** (67 logical programs, including
+> 32 observational sensors and twenty-two BPF-LSM hooks) and fixes the issues
+> raised across the Wave 1/Wave 2/Wave 3/Wave 4 review series: guarded mount
 > boundaries, kernel BPF-map write protection, taint propagation, container
 > `AF_PACKET` blocking, fail-closed guard merging, bounded TCP DNS reassembly,
-> transactional XDP allowlist updates and fail-visible runtime-config and
-> containment cleanup. **No privileged qualification has been run against this
+> transactional XDP allowlist updates, fail-visible runtime-config and
+> containment cleanup, fail-closed kernel executable binding, anonymous
+> executable tainting, canonical XDP allowlist and shun boundaries, isolated
+> priority spool channels, and nested-cgroup protected-PID freeze refusal. **No privileged qualification has been run against this
 > object**: the five guest-kernel rows, bare-host row, armed egress and per-hook
 > BPF-LSM matrices, exhaustive egress matrix, kill-responder matrix, real host
 > containment, deep remote actions, live WARDEN Cloud/SENTINEL delivery, E-09
@@ -24,7 +26,7 @@
 These notes describe the `v0.1.0-rc.8` source candidate: an **experimental,
 observe-first** Linux host sensor with optional, off-by-default enforcement. It
 is **not production-qualified** and has not been published. The candidate
-integrates the Wave-3 source fixes on the source lineage that carries the Wave 2
+integrates the Wave-3 and Wave-4 source fixes on the source lineage that carries the Wave 2
 and Wave 1 hardening, the rc.6 cgroup attach fix, the rc.5 realtime Cloud
 control plane, host containment, deep remote actions and Phase 2 posture agent,
 plus the rc.4 ring fix.
@@ -35,8 +37,9 @@ plus the rc.4 ring fix.
 |---|---|
 | Version | `0.1.0-rc.8` (unpublished candidate; not tagged, not published) |
 | Dependency basis | `Cargo.toml` and `Cargo.lock` at `0.1.0-rc.8` |
-| eBPF object | 2,311,040 bytes, SHA-256 `cd61c76ca4321a99b189c8249206a931a6ef5506c0742271c8a1b44a4e155787`; 76 program sections / 79 program symbols (67 logical programs: 32 observational, 6 `fexit`, twenty-two BPF-LSM including `lsm/inode_getattr`, `lsm/bpf_map`, `lsm/task_alloc` and the mount guards, 4 cgroup, 2 `cgroup_skb`, 1 XDP; plus 3 ABI variants and 9 `fentry` trampolines) |
-| Provenance stamp | `bpf/.built-from` source digest `35f68085…` paired with the object above |
+| eBPF object | 2,317,440 bytes, SHA-256 `9dab3b20a605d8785c75f2121dc957cbfed2be7867936d02088d084699d2db4d`; 76 program sections / 79 program symbols (67 logical programs: 32 observational, 6 `fexit`, twenty-two BPF-LSM including `lsm/inode_getattr`, `lsm/bpf_map`, `lsm/task_alloc` and the mount guards, 4 cgroup, 2 `cgroup_skb`, 1 XDP; plus 3 ABI variants and 9 `fentry` trampolines) |
+| Local binary | 9,780,744 bytes, SHA-256 `99fcaf4e7faf0ff2c644bd9a3959f5987c9b4370ba5c6109619996d722f6ecac` (unqualified local candidate build; not a published artifact) |
+| Provenance stamp | `bpf/.built-from` source digest `3c0a8412…` paired with the object above |
 | Qualification artifact | None recorded; unpublished source candidate with no tag or packaged artifact |
 | Five-kernel harness | `NOT_RUN` on this object |
 | Armed egress attach | `NOT_RUN` on this object |
@@ -85,6 +88,29 @@ plus the rc.4 ring fix.
   socket type is still judged by egress policy.
 - **Fixed: RASA-006 explanation consistency.** The detector no longer emits an
   explanation that contradicts the recorded decision.
+- **Added: Wave-4 post-audit hardening.**
+  - **Fail-closed kernel executable binding and taint.** Host-root executable
+    binding now fails closed when kernel `(dev, ino)` is unavailable, and
+    anonymous RWX and RW-to-RX transitions taint the task through
+    kprobe/fentry.
+  - **XDP and containment validation.** XDP allowlist/shun lookups walk
+    canonical prefix boundaries with 4096-bucket miss tracking, and lifeline
+    validation rejects broad and IPv4-mapped-overlapping IPv6 CIDRs with a
+    bounded extra-CIDR list.
+  - **Priority delivery and eviction.** Critical/SelfTamper/SelfDegraded events
+    use a bounded priority spool channel, priority alerts displace lower
+    priority pending alerts, and artifact/stage eviction preserves the
+    highest-severity queued findings.
+  - **Process and remote-action enforcement.** PID identity is refreshed on PID
+    reuse and re-verified after pidfd pinning; freeze requests refuse any
+    cgroup, including descendants, containing init, Warden, a supervisor, a
+    protected process or a live-protected process.
+  - **Fail-closed CIS authorization.** Missing or unreadable `/etc/shadow`
+    state reports `Unknown` instead of `Pass`.
+  - **Wave-4 regression coverage.** Added tests for BPF taint, buckets and shun
+    boundaries, lifeline CIDR validation, taint priority eviction, CIS shadow
+    handling, nested-cgroup freeze refusal, priority spool isolation and
+    fail-closed host-root binding.
 - **Inventory and regression coverage.** The rebuilt object contains **76
   program sections / 79 program symbols**: **67 logical CO-RE eBPF
   programs**—32 observational sensors, 6 `fexit` volume counters, twenty-two
@@ -92,7 +118,8 @@ plus the rc.4 ring fix.
   `cgroup_skb` wire taps and 1 optional XDP shield—plus 3 cross-kernel ABI
   variants and 9 `fentry` fast-path trampolines. Added regression coverage for
   guard merging, TCP DNS reassembly, XDP rollback, runtime-config applied
-  state, sendmsg gating and containment cleanup.
+  state, sendmsg gating, containment cleanup and the Wave-4 hardening
+  boundaries.
 
 ## What WARDEN is
 
@@ -168,9 +195,10 @@ disposable VMs with verified recovery. `77` is `SKIP`, never a pass.
 
 ## Release assets
 
-No `v0.1.0-rc.8` binary, `SHA256SUMS`, or published SBOM asset exists. The
-candidate has not been tagged and is not a release. When assets are published,
-verify them with `sha256sum -c SHA256SUMS` before use.
+No published `v0.1.0-rc.8` binary, `SHA256SUMS`, or published SBOM asset
+exists; only the unqualified local candidate build named in the status table
+exists. The candidate has not been tagged and is not a release. When assets are
+published, verify them with `sha256sum -c SHA256SUMS` before use.
 
 ## Honest status and known limitations
 
@@ -183,7 +211,7 @@ verify them with `sha256sum -c SHA256SUMS` before use.
   matrices, exhaustive egress matrix, kill-responder edge matrix, real host
   containment, deep remote actions, live WARDEN Cloud/SENTINEL delivery, E-09
   forced insert refusal, clean-host install/service/reload/deadman row and the
-  24 h soak are all `NOT_RUN` on object `cd61c76c…`.
+  24 h soak are all `NOT_RUN` on object `9dab3b20…`.
 - Historical Release Candidate 7 (artifact `a5c297e8…` / object `5cec550c…`,
   64 entries) and Release Candidate 6 (artifact `80828fb0…` / object
   `241dd44b…`, 63 entries) evidence is retained below for those prior objects

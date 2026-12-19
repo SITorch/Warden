@@ -419,10 +419,27 @@ impl TaintTracker {
         }
         self.connect_cooldowns.insert(cd_key, ts_ns);
 
-        // Bound pending alert queue defensively and track drops for telemetry blindness.
+        // Bound pending alert queue defensively with priority-aware eviction.
         if self.pending.len() >= 128 {
-            self.pending_dropped_total = self.pending_dropped_total.saturating_add(1);
-            return;
+            let incoming_prio = rec.source.eviction_priority();
+            if let Some((drop_idx, min_prio)) = self
+                .pending
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, a)| a.source.eviction_priority())
+                .map(|(i, a)| (i, a.source.eviction_priority()))
+            {
+                if min_prio < incoming_prio {
+                    self.pending.swap_remove(drop_idx);
+                    self.pending_dropped_total = self.pending_dropped_total.saturating_add(1);
+                } else {
+                    self.pending_dropped_total = self.pending_dropped_total.saturating_add(1);
+                    return;
+                }
+            } else {
+                self.pending_dropped_total = self.pending_dropped_total.saturating_add(1);
+                return;
+            }
         }
         self.pending.push(TaintExfilAlert {
             actor_pid: pid,

@@ -4244,16 +4244,41 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                                 Some(&detector.config().protect),
                             ),
                             cloud_sync::RemoteAction::FreezeCgroup { cgroup } => {
-                                match remote_control::set_cgroup_freeze(&cgroup, true, None) {
-                                    Ok(msg) => (true, msg),
-                                    Err(e) => (false, format!("freeze_cgroup failed: {e}")),
-                                }
+                                let prot_snap = protected.clone();
+                                let pcfg_snap = detector.config().protect.clone();
+                                run_bounded_remote_op(
+                                    std::time::Duration::from_secs(5),
+                                    "warden-rc-freeze",
+                                    move || {
+                                        if let Err(e) =
+                                            remote_control::verify_cgroup_has_no_protected_pids(
+                                                &cgroup,
+                                                &prot_snap,
+                                                Some(&pcfg_snap),
+                                                None,
+                                            )
+                                        {
+                                            return (false, format!("freeze_cgroup refused: {e}"));
+                                        }
+                                        match remote_control::set_cgroup_freeze(&cgroup, true, None)
+                                        {
+                                            Ok(msg) => (true, msg),
+                                            Err(e) => (false, format!("freeze_cgroup failed: {e}")),
+                                        }
+                                    },
+                                )
                             }
                             cloud_sync::RemoteAction::ThawCgroup { cgroup } => {
-                                match remote_control::set_cgroup_freeze(&cgroup, false, None) {
-                                    Ok(msg) => (true, msg),
-                                    Err(e) => (false, format!("thaw_cgroup failed: {e}")),
-                                }
+                                run_bounded_remote_op(
+                                    std::time::Duration::from_secs(5),
+                                    "warden-rc-thaw",
+                                    move || match remote_control::set_cgroup_freeze(
+                                        &cgroup, false, None,
+                                    ) {
+                                        Ok(msg) => (true, msg),
+                                        Err(e) => (false, format!("thaw_cgroup failed: {e}")),
+                                    },
+                                )
                             }
                             cloud_sync::RemoteAction::QuarantineFile { path } => {
                                 let qdir = cloud_state_dir.join("quarantine");

@@ -426,8 +426,19 @@ impl ContainmentController {
                 lifeline_count += 1;
             }
 
-            // 4. Seed optional operator lifeline CIDRs.
+            // 4. Seed optional operator lifeline CIDRs (rejecting split /1../7 v4, /1../31 v6, and broad v4-mapped v6).
+            if lifeline.extra_cidrs.len() > MAX_LIFELINE_EXTRA_CIDRS {
+                rollback(pol, m4, m6, &exact_keys, &v4_keys, &v6_keys);
+                bail!(
+                    "refusing containment lifeline with {} extra CIDRs (max {MAX_LIFELINE_EXTRA_CIDRS})",
+                    lifeline.extra_cidrs.len()
+                );
+            }
             for raw_cidr in &lifeline.extra_cidrs {
+                if let Err(e) = validate_lifeline_cidr(raw_cidr) {
+                    rollback(pol, m4, m6, &exact_keys, &v4_keys, &v6_keys);
+                    return Err(e);
+                }
                 if let Err(e) = insert_lpm_cidr(
                     raw_cidr,
                     allow_lpm(0, 0),
@@ -912,6 +923,53 @@ fn insert_lpm_cidr(
 
 type XdpAllowPrefixSets = (HashSet<([u8; 4], u32)>, HashSet<([u8; 16], u32)>);
 
+const MAX_LIFELINE_EXTRA_CIDRS: usize = 16;
+
+fn v6_overlaps_v4_mapped(octets: [u8; 16], prefix: u32) -> bool {
+    const V4_MAPPED_PREFIX: [u8; 12] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff];
+    let check_bits = prefix.min(96) as usize;
+    let full_bytes = check_bits / 8;
+    let rem_bits = check_bits % 8;
+    if octets[..full_bytes] != V4_MAPPED_PREFIX[..full_bytes] {
+        return false;
+    }
+    if rem_bits > 0 && full_bytes < 12 {
+        let mask = 0xFFu8 << (8 - rem_bits);
+        if (octets[full_bytes] & mask) != (V4_MAPPED_PREFIX[full_bytes] & mask) {
+            return false;
+        }
+    }
+    true
+}
+
+fn validate_lifeline_cidr(raw: &str) -> Result<CidrNet> {
+    let net = parse_cidr(raw)?;
+    match net {
+        CidrNet::V4(_, p) if p < 8 => {
+            bail!(
+                "refusing overly broad IPv4 containment lifeline CIDR {raw:?} (prefix /{p} < /8)"
+            );
+        }
+        CidrNet::V6(octets, p) if p < 96 && v6_overlaps_v4_mapped(octets, p) => {
+            bail!(
+                "refusing IPv6 containment lifeline CIDR {raw:?} overlapping ::ffff:0:0/96 with prefix /{p} < /96"
+            );
+        }
+        CidrNet::V6(_, p) if p < 32 => {
+            bail!(
+                "refusing overly broad IPv6 containment lifeline CIDR {raw:?} (prefix /{p} < /32)"
+            );
+        }
+        other => Ok(other),
+    }
+}
+
+/// Validate a containment lifeline CIDR against minimum prefix bounds.
+#[allow(dead_code)]
+pub fn validate_lifeline_cidr_policy(raw: &str) -> Result<()> {
+    validate_lifeline_cidr(raw).map(|_| ())
+}
+
 fn build_xdp_allow_sets(lifeline: &ContainmentLifeline) -> Result<XdpAllowPrefixSets> {
     let mut v4 = HashSet::new();
     let mut v6 = HashSet::new();
@@ -935,8 +993,14 @@ fn build_xdp_allow_sets(lifeline: &ContainmentLifeline) -> Result<XdpAllowPrefix
             }
         }
     }
+    if lifeline.extra_cidrs.len() > MAX_LIFELINE_EXTRA_CIDRS {
+        bail!(
+            "refusing containment lifeline with {} extra CIDRs (max {MAX_LIFELINE_EXTRA_CIDRS})",
+            lifeline.extra_cidrs.len()
+        );
+    }
     for raw in &lifeline.extra_cidrs {
-        match parse_cidr(raw)? {
+        match validate_lifeline_cidr(raw)? {
             CidrNet::V4(a, p) => {
                 if p == 0 {
                     bail!("refusing 0.0.0.0/0 as containment lifeline allowlist");

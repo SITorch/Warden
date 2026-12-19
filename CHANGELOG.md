@@ -9,10 +9,10 @@ and the project follows Semantic Versioning.
 
 No changes are queued after `0.1.0-rc.8`.
 
-## [0.1.0-rc.8] — 2026-12-18
+## [0.1.0-rc.8] — 2026-12-19
 
 Unpublished, untagged, and not qualified. This candidate integrates the Wave-3
-hardening package and rebuilds the embedded eBPF object to 76 program sections
+and Wave-4 hardening packages and rebuilds the embedded eBPF object to 76 program sections
 (79 program symbols): 67 logical programs, three cross-kernel ABI variants and
 nine `fentry` fast-path trampolines. No privileged qualification has been run
 against the rc.8 object: compatibility, armed-enforcement, containment,
@@ -35,6 +35,11 @@ to its own artifacts and does not transfer. Production remains `NOT QUALIFIED`.
 - **Wave-3 regression coverage.** New guard, TCP DNS, runtime-config, XDP and
   containment tests, including fail-closed auto-guard merges and transactional
   XDP allowlist rollback.
+- **Wave-4 post-audit regression coverage.** New tests cover BPF anonymous
+  executable tainting, 4096-bucket XDP miss tracking, canonical shun
+  boundaries, broad and IPv4-mapped-overlapping lifeline CIDR rejection,
+  priority taint eviction, CIS shadow handling, nested-cgroup freeze refusal,
+  priority spool isolation and fail-closed host-root binding.
 
 ### Fixed
 
@@ -63,6 +68,29 @@ to its own artifacts and does not transfer. Production remains `NOT QUALIFIED`.
   and XDP cleanup as `endpoint:self_degraded` instead of discarding errors.
 - **RASA-006 explanation consistency.** The detector no longer emits an
   explanation that contradicts the recorded decision.
+- **Fail-closed kernel executable binding.** Host-root executable binding now
+  fails closed when kernel `(dev, ino)` is unavailable instead of trusting an
+  unverified path identity.
+- **Anonymous executable taint propagation.** Anonymous RWX mappings and
+  RW-to-RX `mprotect` transitions taint the task through kprobe/fentry.
+- **XDP and containment boundaries.** XDP rate limiting uses 4096 per-CPU
+  miss buckets, shun lookups walk canonical prefix boundaries, and lifeline
+  CIDRs reject broad and IPv4-mapped-overlapping IPv6 ranges with a bounded
+  extra-CIDR list.
+- **Priority delivery and eviction.** Critical/SelfTamper/SelfDegraded
+  records use a bounded priority spool channel so low-severity floods cannot
+  starve them; pending taint and persistence queues evict lower-priority
+  entries first, and spool deficit targeting is capped.
+- **Process and remote-action identity.** PID reuse drops stale unanchored
+  identity state, pidfd takedown re-verifies kernel-thread identity and
+  `/proc/<pid>/stat`, and freeze requests recursively refuse cgroups containing
+  protected, live-protected, init, self or supervisor PIDs.
+- **Quarantine protections.** Quarantine refuses additional system, SSH,
+  container, dynamic-loader and scheduler paths and files.
+- **CIS authorization fail-closed.** Missing or unreadable `/etc/shadow`
+  reports `Unknown` rather than `Pass`.
+- **Hardened proc parsing.** `/proc/<pid>/stat` parsing avoids slice panics
+  on malformed input.
 
 ## [0.1.0-rc.7] — 2026-12-17
 
@@ -540,7 +568,7 @@ audit findings and all 17 `v9` verification follow-ups, rebuilding `bpf/warden.b
 
 ### Fixed
 
-- **Spool & Config Durability (`V9-L02`, `V9-L03`, `V9-L05`):** Replaced raw `0x00` bytes in `src/config.rs` with `' '`; preserved `0o640` (`root:warden`) config permissions on post-rollback safety restore; repaired valid unterminated JSON spool tails by appending `b'
+- **Spool & Config Durability (`V9-L02`, `V9-L03`, `V9-L05`):** Replaced raw `0x00` bytes in `src/config.rs` with `'\x00'`; preserved `0o640` (`root:warden`) config permissions on post-rollback safety restore; repaired valid unterminated JSON spool tails by appending `b'
 '` + `fsync` rather than truncating.
 - **Detection & Export Hygiene (`V9-L06`):** Gated exfiltration read correlation on `!a.denied`; anchored `SiemFileExporter` open/rotate/reopen on a live validated `DirFd` (`openat`/`renameat`); validated CIDR syntax prior to capacity checks in `IocEngine::add_cidr()`; added Low-severity telemetry on `[cmdline_truncated]` exec events.
 - **CI, SBOM & ABI Contract Suites (`V9-M05`, `V9-L01`):** Fixed `scripts/check_release_security.py` lexer-stripped scanning, allowlisted `src/main.rs`, resolved all 12 production `.expect()` sites, updated all 6 ABI integration tests, and synchronized SBOM and Tier 1/Tier 2 documentation.

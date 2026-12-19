@@ -877,10 +877,13 @@ fn is_verified_host_root_binary(
     if !meta.file_type().is_file() || meta.uid() != 0 || (meta.mode() & 0o022) != 0 {
         return false;
     }
-    if let Some(kid) = kernel_inode {
-        if ExeIdentity::of_path(path) != Some(kid) {
-            return false;
-        }
+    let Some(kid) = kernel_inode else {
+        // W4-H01: Fail closed when kernel exe (dev, ino) is unavailable so an
+        // unverified or foreign-namespace actor cannot claim a host root path.
+        return false;
+    };
+    if ExeIdentity::of_path(path) != Some(kid) {
+        return false;
     }
     true
 }

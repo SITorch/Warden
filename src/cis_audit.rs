@@ -306,9 +306,7 @@ impl CisAuditEngine {
         let shadow_path = sys_root.join("etc/shadow");
         let passwd_path = sys_root.join("etc/passwd");
         let shadow_meta = fs::symlink_metadata(&shadow_path);
-        let shadow_unreadable = shadow_meta
-            .as_ref()
-            .is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied);
+        let shadow_unreadable = shadow_meta.is_err();
         let passwd_unreadable = fs::OpenOptions::new()
             .read(true)
             .open(&passwd_path)

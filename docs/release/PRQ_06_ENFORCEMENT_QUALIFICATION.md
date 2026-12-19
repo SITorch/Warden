@@ -1,5 +1,13 @@
 # WARDEN-PRQ-01 — Phase 6 Enforcement Qualification Status
 
+> **Release Candidate 8 boundary (2026-12-19):** the current candidate is
+> `0.1.0-rc.8` (local binary `99fcaf4e…`, object `9dab3b20…`, 2,317,440 bytes,
+> FNV-1a `82e0dbc56ff0a215`, carrying Wave 1/Wave 2/Wave 3/Wave 4 source fixes).
+> It has **not been requalified**: every enforcement qualification row is
+> `NOT_RUN` on the current object. The executed rc.6 rows, status token and the
+> dated rc.7 boundary below are retained as historical record only and do not
+> transfer to Release Candidate 8.
+
 > **Release Candidate 7 boundary (2026-12-17):** the executed rows in this
 > report belong to the historical Release Candidate 6 artifact `80828fb0…` /
 > object `241dd44b…`. Release Candidate 7 (`0.1.0-rc.7`, artifact `a5c297e8…`,

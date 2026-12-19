@@ -38,12 +38,38 @@ const PROTECTED_QUARANTINE_PREFIXES: &[&str] = &[
     "/proc",
     "/sys",
     "/dev",
+    "/run",
+    "/var/run",
+    "/var/lib/warden",
+    "/var/lib/docker",
+    "/var/lib/containerd",
+    "/root/.ssh",
     "/etc/warden",
     "/etc/systemd",
+    "/etc/ssh",
+    "/etc/pam.d",
+    "/etc/security",
+    "/etc/ld.so.cache",
+    "/etc/ld.so.conf",
+    "/etc/ld.so.conf.d",
+    "/etc/ld.so.preload",
+    "/etc/fstab",
+    "/etc/crontab",
+    "/etc/cron.d",
+    "/etc/cron.daily",
+    "/etc/cron.hourly",
+    "/etc/cron.weekly",
+    "/etc/cron.monthly",
+    "/etc/ssl",
+    "/etc/pki",
+    "/etc/nsswitch.conf",
+    "/etc/resolv.conf",
+    "/etc/hosts",
     "/etc/passwd",
     "/etc/shadow",
     "/etc/group",
     "/etc/sudoers",
+    "/etc/sudoers.d",
 ];
 
 fn hex_lower(bytes: &[u8]) -> String {
@@ -256,6 +282,99 @@ pub fn validate_cgroup_target(raw: &str, self_cg: Option<&str>) -> Result<String
         }
     }
     Ok(clean.to_string())
+}
+
+/// W4-H07: Refuse freezing any cgroup that currently contains a `[protect]`-immune
+/// process, a live-protected process, or one of Warden's own supervisor ancestors.
+pub fn verify_cgroup_has_no_protected_pids(
+    cgroup_rel: &str,
+    protected: &Protected,
+    protect_cfg: Option<&Protect>,
+    root_override: Option<&Path>,
+) -> Result<()> {
+    let self_cg = self_cgroup_rel();
+    let rel = validate_cgroup_target(cgroup_rel, self_cg.as_deref())?;
+    let root = root_override
+        .map(Path::to_path_buf)
+        .unwrap_or_else(cgroup2_root);
+    let mut cur = root;
+    for seg in Path::new(&rel).components() {
+        if let Component::Normal(part) = seg {
+            cur.push(part);
+            let meta = fs::symlink_metadata(&cur)
+                .with_context(|| format!("cgroup path not found: {}", cur.display()))?;
+            if meta.file_type().is_symlink() || !meta.is_dir() {
+                bail!("cgroup component {} is not a real directory", cur.display());
+            }
+        }
+    }
+    let ancestors = self_ancestor_pids();
+    verify_cgroup_tree_no_protected_pids(&cur, rel.as_str(), protected, protect_cfg, &ancestors, 0)
+}
+
+/// Walk `cur` and every descendant cgroup: freezing a parent cgroup freezes
+/// the entire subtree, so a protected, init, supervisor, or live-protected
+/// process in any child cgroup must block the freeze just as one in `cur`
+/// does. Symlinks are never followed; the tree walk is depth-bounded.
+fn verify_cgroup_tree_no_protected_pids(
+    cur: &Path,
+    rel: &str,
+    protected: &Protected,
+    protect_cfg: Option<&Protect>,
+    ancestors: &HashSet<u32>,
+    depth: usize,
+) -> Result<()> {
+    if depth > 64 {
+        bail!("cgroup {rel} exceeds maximum nesting depth while verifying protected pids");
+    }
+    let procs_path = cur.join("cgroup.procs");
+    let raw = fs::read_to_string(&procs_path)
+        .with_context(|| format!("reading {}", procs_path.display()))?;
+    for line in raw.lines() {
+        let Ok(pid) = line.trim().parse::<u32>() else {
+            continue;
+        };
+        if pid <= 1 || pid == std::process::id() || ancestors.contains(&pid) {
+            bail!("cgroup {rel} contains init/self/supervisor pid {pid}");
+        }
+        if protected.immune(pid, crate::events::starttime_of(pid)) {
+            bail!("cgroup {rel} contains protected pid {pid}");
+        }
+        if let Some(cfg) = protect_cfg {
+            if crate::procscan::is_pid_protected_live(cfg, pid) {
+                bail!("cgroup {rel} contains live-protected pid {pid}");
+            }
+        }
+    }
+    let entries =
+        fs::read_dir(cur).with_context(|| format!("reading cgroup directory {}", cur.display()))?;
+    for entry in entries {
+        let entry = entry.with_context(|| format!("reading entry in {}", cur.display()))?;
+        let file_type = entry
+            .file_type()
+            .with_context(|| format!("stat {}", entry.path().display()))?;
+        if file_type.is_symlink() || !file_type.is_dir() {
+            continue;
+        }
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else {
+            continue;
+        };
+        // Skip cgroupfs internal/control directories that are not workload cgroups.
+        if matches!(name_str, "." | "..") {
+            continue;
+        }
+        let child_rel = format!("{rel}/{name_str}");
+        verify_cgroup_tree_no_protected_pids(
+            &entry.path(),
+            &child_rel,
+            protected,
+            protect_cfg,
+            ancestors,
+            depth + 1,
+        )?;
+    }
+    Ok(())
 }
 
 /// Freeze (`freeze = true`) or thaw (`freeze = false`) a cgroup v2 workload.

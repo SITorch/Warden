@@ -5,22 +5,25 @@ status=`NOT_QUALIFIED — RC.8 qualification build not executed: five guest rows
 version warden 0.1.0-rc.8
 
 The current candidate is `warden 0.1.0-rc.8`, an **unpublished** qualification
-candidate. Its rebuilt embedded eBPF object is 2,311,040 bytes, object SHA-256
-`cd61c76ca4321a99b189c8249206a931a6ef5506c0742271c8a1b44a4e155787`,
-FNV-1a `6ba6ed4a009da028` (76 program sections / 79 program symbols: 67
+candidate. Its rebuilt embedded eBPF object is 2,317,440 bytes, object SHA-256
+`9dab3b20a605d8785c75f2121dc957cbfed2be7867936d02088d084699d2db4d`,
+FNV-1a `82e0dbc56ff0a215` (76 program sections / 79 program symbols: 67
 logical programs, 3 cross-kernel ABI variants, 9 `fentry` trampolines; 32
 observational sensors, 6 `fexit` volume counters, twenty-two BPF-LSM
 guarded-file/process-hardening hooks including the optional `lsm/inode_link`,
 `lsm/inode_getattr`, `lsm/bpf_map`, `lsm/bprm_committing_creds`,
 `lsm/task_alloc`, `lsm/sb_mount`, `lsm/move_mount`, `lsm/sb_umount` and
 `lsm/socket_create`, 4 cgroup egress gates, 2 `cgroup_skb` wire taps and 1
-optional XDP shield). It carries the Wave 1/Wave 2/Wave 3 source fixes: BPF
+optional XDP shield). It carries the Wave 1/Wave 2/Wave 3/Wave 4 source fixes: BPF
 lifecycle authorization, kernelfs mount exemptions, verified sticky-origin and
 ancestor name classification, atomic staged quarantine with rollback cleanup,
 `lsm/inode_getattr` metadata guard, unified network canonicalization, guarded
 mount boundaries, kernel BPF-map write protection, taint propagation, bounded
-TCP DNS stream reassembly, transactional XDP allowlist updates and fail-visible
-runtime-config/containment cleanup.
+TCP DNS stream reassembly, transactional XDP allowlist updates, fail-visible
+runtime-config/containment cleanup, anonymous RWX/RX tainting via kprobe/fentry,
+4096-bucket XDP miss tracking, canonical XDP shun-boundary checks, isolated
+priority spool channel, fail-closed `CIS-AUTH-1`, and protected-PID verification
+across nested cgroups before remote freeze.
 
 **No privileged qualification has been run on this object.** Every qualification
 row below is `NOT_RUN`, and the candidate is explicitly **not qualified**.
@@ -33,9 +36,9 @@ carried forward as qualification of the current Release Candidate 8 object.
 
 ### 1.1 Method and harness boundary
 
-The current Release Candidate 8 embedded eBPF object is 2,311,040 bytes,
-SHA-256 `cd61c76ca4321a99b189c8249206a931a6ef5506c0742271c8a1b44a4e155787`,
-FNV-1a `6ba6ed4a009da028` (76 sections / 79 symbols / 67 logical programs / 22
+The current Release Candidate 8 embedded eBPF object is 2,317,440 bytes,
+SHA-256 `9dab3b20a605d8785c75f2121dc957cbfed2be7867936d02088d084699d2db4d`,
+FNV-1a `82e0dbc56ff0a215` (76 sections / 79 symbols / 67 logical programs / 22
 BPF-LSM hooks).
 The harness and pre-registered soak plans in the repository are pinned to the
 historical rc.6 or rc.7 artifacts and have not been executed against rc.8.

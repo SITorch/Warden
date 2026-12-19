@@ -39,10 +39,12 @@ The repository administrator records all three checks here:
 | `v0.1.0-rc.1` (previous candidate) | Historical only; superseded by `v0.1.0-rc.2` |
 | development `main` | Yes — preferred target for reports against current code |
 
-The current Release Candidate 8 object (`cd61c76c…`, 2,311,040 bytes) has **not
+The current Release Candidate 8 object (`9dab3b20…`, 2,317,440 bytes) has **not
 been requalified**: privileged compatibility, armed-enforcement, containment,
 live-delivery and 24 h soak rows are `NOT_RUN`, and production remains
-`NOT QUALIFIED`.
+`NOT QUALIFIED`. This object includes the Wave-4 post-audit hardening fixes
+across BPF, containment, delivery, detection, and process enforcement; those
+source fixes do not change the qualification boundary.
 
 Pre-Alpha internal builds are not supported. Because there are no prior public
 releases, there is no supported older line.

@@ -660,8 +660,9 @@ impl Spool {
                 .filter(|r| record_is_priority(r))
                 .map(|r| r.body.len() as u64 + 1)
                 .sum();
-            if self.file_bytes + prio_need > self.max_bytes && prio_need <= self.max_bytes {
-                let deficit = (self.file_bytes + prio_need).saturating_sub(self.max_bytes);
+            if self.file_bytes + prio_need.min(self.max_bytes) > self.max_bytes {
+                let target = prio_need.min(self.max_bytes);
+                let deficit = (self.file_bytes + target).saturating_sub(self.max_bytes);
                 let _ = self.evict_non_priority_for(deficit);
             }
         }
@@ -1272,6 +1273,9 @@ pub struct Deliverer {
     /// Bounded channel to the dedicated `warden-spool` writer thread so the
     /// ring-buffer drain loop never blocks on `Mutex<Spool>` or `sync_data()`.
     spool_tx: Option<SyncSender<Record>>,
+    /// W4-H10: Dedicated bounded overflow channel for Critical/SelfTamper/SelfDegraded
+    /// alerts so low-severity floods cannot starve priority records before reaching Spool.
+    priority_spool_tx: Option<SyncSender<Record>>,
     /// Shared with the sender and spool-writer threads.
     #[allow(dead_code)]
     spool: Arc<Mutex<Spool>>,
@@ -1320,6 +1324,8 @@ impl Deliverer {
         let (tx, rx) = sync_channel(cfg.queue_max.max(1));
         let (priority_tx, priority_rx) = sync_channel((cfg.queue_max / 4).clamp(64, 1024));
         let (spool_tx, spool_rx) = sync_channel(cfg.queue_max.max(64));
+        let (priority_spool_tx, priority_spool_rx) =
+            sync_channel((cfg.queue_max / 4).clamp(64, 1024));
         let stop = Arc::new(AtomicBool::new(false));
 
         let spool_worker = thread::Builder::new()
@@ -1327,7 +1333,7 @@ impl Deliverer {
             .spawn({
                 let spool = Arc::clone(&spool);
                 let counters = Arc::clone(&counters);
-                move || spool_writer_loop(spool_rx, spool, counters)
+                move || spool_writer_loop(spool_rx, priority_spool_rx, spool, counters)
             })
             .context("spawning the bridge spool-writer thread")?;
 
@@ -1358,6 +1364,7 @@ impl Deliverer {
             tx,
             priority_tx,
             spool_tx: Some(spool_tx),
+            priority_spool_tx: Some(priority_spool_tx),
             spool,
             host: cfg.host.clone(),
             sensor_health: Arc::new(Mutex::new(SensorHealth::unknown())),
@@ -1474,7 +1481,12 @@ impl Deliverer {
     /// thread so the ring-buffer drain loop never stalls on disk `fsync`.
     fn spool_one(&self, rec: Record) {
         let event_id = rec.event_id.clone();
-        match self.spool_tx.as_ref().map(|tx| tx.try_send(rec)) {
+        let tx_opt = if record_is_priority(&rec) {
+            self.priority_spool_tx.as_ref()
+        } else {
+            self.spool_tx.as_ref()
+        };
+        match tx_opt.map(|tx| tx.try_send(rec)) {
             Some(Ok(())) => {}
             Some(Err(TrySendError::Full(_))) => {
                 self.counters.spool_failed.fetch_add(1, Ordering::Relaxed);
@@ -1530,6 +1542,7 @@ impl Deliverer {
     fn stop_and_join(&mut self) {
         // Close the async spool channel and flush/join the spool writer first so
         // every overflowed record is durably group-committed before shutdown.
+        drop(self.priority_spool_tx.take());
         drop(self.spool_tx.take());
         if let Some(sh) = self.spool_worker.take() {
             if sh.join().is_err() {
@@ -1711,18 +1724,66 @@ fn spool_batch(spool: &Arc<Mutex<Spool>>, c: &Counters, batch: Vec<Record>) {
 /// Dedicated background spool-writer thread: drains overflowed records and
 /// persists them via group-commit batches so the ring-buffer drain loop never
 /// blocks on `fsync`.
-fn spool_writer_loop(rx: Receiver<Record>, spool: Arc<Mutex<Spool>>, c: Arc<Counters>) {
+fn spool_writer_loop(
+    rx: Receiver<Record>,
+    priority_rx: Receiver<Record>,
+    spool: Arc<Mutex<Spool>>,
+    c: Arc<Counters>,
+) {
     let mut batch = Vec::with_capacity(SPOOL_GROUP_COMMIT_MAX);
-    while let Ok(first) = rx.recv() {
+    let mut prio_closed = false;
+    let mut norm_closed = false;
+    loop {
         batch.clear();
-        batch.push(first);
-        while batch.len() < SPOOL_GROUP_COMMIT_MAX {
-            match rx.try_recv() {
-                Ok(rec) => batch.push(rec),
-                Err(_) => break,
+        if !prio_closed {
+            while batch.len() < SPOOL_GROUP_COMMIT_MAX {
+                match priority_rx.try_recv() {
+                    Ok(rec) => batch.push(rec),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        prio_closed = true;
+                        break;
+                    }
+                }
             }
         }
-        spool_batch(&spool, &c, std::mem::take(&mut batch));
+        if !norm_closed {
+            while batch.len() < SPOOL_GROUP_COMMIT_MAX {
+                match rx.try_recv() {
+                    Ok(rec) => batch.push(rec),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        norm_closed = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if !batch.is_empty() {
+            spool_batch(&spool, &c, std::mem::take(&mut batch));
+            continue;
+        }
+        if prio_closed && norm_closed {
+            break;
+        }
+        if !norm_closed {
+            match rx.recv_timeout(Duration::from_millis(2)) {
+                Ok(rec) => {
+                    batch.push(rec);
+                    spool_batch(&spool, &c, std::mem::take(&mut batch));
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => norm_closed = true,
+            }
+        } else if !prio_closed {
+            match priority_rx.recv() {
+                Ok(rec) => {
+                    batch.push(rec);
+                    spool_batch(&spool, &c, std::mem::take(&mut batch));
+                }
+                Err(_) => prio_closed = true,
+            }
+        }
     }
 }
 

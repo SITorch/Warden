@@ -3,14 +3,14 @@
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
   "name": "WARDEN-v0.1.0-rc.8-source-candidate",
-  "documentNamespace": "https://example.invalid/spdx/warden/rc8-candidate-20261218",
+  "documentNamespace": "https://example.invalid/spdx/warden/rc8-candidate-20261219",
   "creationInfo": {
-    "created": "2026-12-18T00:00:00Z",
+    "created": "2026-12-19T00:00:00Z",
     "creators": [
       "Tool: warden-prq-01-spdx-fallback-1.0",
       "Organization: WARDEN contributors"
     ],
-    "comment": "Fallback SBOM originally generated from cargo metadata --offline --locked, Cargo.lock checksums, ldd, and BPF object hashes. Refreshed the serde_json component identity/checksum and the root component's Cargo.lock digest against the updated application lockfile on 2026-12-07. Package inventory and dependency relationships are retained; this is a lock-aligned metadata refresh, not a new full SBOM scan. Namespace remains a placeholder and is not a published resolvable URI. The document identity and root artifact were updated for the v0.1.0-rc.8 source candidate on 2026-12-18; that candidate is unpublished and unqualified, with no qualification artifact recorded."
+    "comment": "Fallback SBOM originally generated from cargo metadata --offline --locked, Cargo.lock checksums, ldd, and BPF object hashes. Refreshed the serde_json component identity/checksum and the root component's Cargo.lock digest against the updated application lockfile on 2026-12-07. Package inventory and dependency relationships are retained; this is a lock-aligned metadata refresh, not a new full SBOM scan. Namespace remains a placeholder and is not a published resolvable URI. The document identity and root artifact were updated for the v0.1.0-rc.8 source candidate on 2026-12-18 and refreshed for the Wave-4 source candidate on 2026-12-19; that candidate remains unpublished and unqualified, with no qualification artifact recorded."
   },
   "packages": [
     {
@@ -27,7 +27,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "37e78c65593dc533d79e2b902e511a5a4024ea402af321250354ca40415a76fb"
+          "checksumValue": "99fcaf4e7faf0ff2c644bd9a3959f5987c9b4370ba5c6109619996d722f6ecac"
         }
       ]
     },
@@ -1771,7 +1771,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "cd61c76ca4321a99b189c8249206a931a6ef5506c0742271c8a1b44a4e155787"
+          "checksumValue": "9dab3b20a605d8785c75f2121dc957cbfed2be7867936d02088d084699d2db4d"
         }
       ],
       "comment": "Prebuilt 76-section / 79-symbol CO-RE eBPF object rebuilt with -fdebug-prefix-map for public release (builder paths removed). Source provenance in bpf/.built-from."

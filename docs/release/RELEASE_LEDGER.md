@@ -20,7 +20,7 @@ under a version that already names different bytes.
 
 | Version | Date | Artifact SHA-256 | eBPF object SHA-256 | Kernel matrix | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `0.1.0-rc.8` | 2026-12-18 | `37e78c65593dc533d79e2b902e511a5a4024ea402af321250354ca40415a76fb` | `cd61c76ca4321a99b189c8249206a931a6ef5506c0742271c8a1b44a4e155787` | every qualification row `NOT_RUN` on this object (five guest kernels, bare host, armed egress, exhaustive egress, twenty-two-hook BPF-LSM matrix, kill-responder, containment, remote actions, live Cloud/SENTINEL delivery, E-09, 24 h soak) | local unpublished build (9,755,520 B; rebuilt object 76 sections / 79 symbols / 67 logical programs / 22 BPF-LSM hooks; integrates Wave 1/Wave 2/Wave 3 hardening); NOT FOR PUBLICATION and NOT QUALIFIED |
+| `0.1.0-rc.8` | 2026-12-19 | `99fcaf4e7faf0ff2c644bd9a3959f5987c9b4370ba5c6109619996d722f6ecac` | `9dab3b20a605d8785c75f2121dc957cbfed2be7867936d02088d084699d2db4d` | every qualification row `NOT_RUN` on this object (five guest kernels, bare host, armed egress, exhaustive egress, twenty-two-hook BPF-LSM matrix, kill-responder, containment, remote actions, live Cloud/SENTINEL delivery, E-09, 24 h soak) | local unpublished build (9,780,744 B; rebuilt object 76 sections / 79 symbols / 67 logical programs / 22 BPF-LSM hooks; integrates Wave 1/Wave 2/Wave 3/Wave 4 hardening); NOT FOR PUBLICATION and NOT QUALIFIED |
 | `0.1.0-rc.7` | 2026-12-17 | `a5c297e8e41c2847a6f25e4c4f2af0f01faf711cf2754097caf2482520887a6d` | `5cec550c4583b104f3b899f00e7616c8cae7ed9c569c59a34b1f36a8ec49e6b9` | every qualification row `NOT_RUN` on this object (five guest kernels, bare host, armed egress, exhaustive egress, nine-hook BPF-LSM matrix, kill-responder, containment, remote actions, live Cloud/SENTINEL delivery, E-09, 24 h soak) | portable qualification build (9,146,784 B, built locally from `ee0f9ee` on `release/rc7`; rebuilt object 64 entries / 52 logical programs / 9 BPF-LSM incl. `lsm/inode_link`; carries RASA wave source fixes); NOT FOR PUBLICATION and NOT QUALIFIED |
 | `0.1.0-beta.2` | 2026-12-07 | `1e19c81b717cff505abdf4766f2096f3153482879603dcc3002ececd5f14e144` | `253dc6f1e2e0bc7e96454a0ca299352737d3566e2a6117a68a666aff2b06f8a5` | five kernels | qualification-only; NOT FOR PUBLICATION under beta.2 |
 | `0.1.0-rc.1` | 2026-12-09 | `d2dde3fd418b4f4fe220f2904215034b8151ce496f9056575c4893caa1c83865` | `253dc6f1e2e0bc7e96454a0ca299352737d3566e2a6117a68a666aff2b06f8a5` | five kernels (78 PASS / 0 FAIL / 2 SKIP) | release-candidate build; published as pre-release under `v0.1.0-rc.1` |
@@ -181,10 +181,11 @@ under a version that already names different bytes.
     historical rc.1, rc.2, rc.3, rc.5 and rc.6 evidence, including the rc.2
     `soak.cpu` FAIL and the rc.3 `soak.ring_drops` FAIL, remains immutable and
     does not transfer to rc.7.
-14. `0.1.0-rc.8` is an unpublished candidate that integrates the Wave-3
-    hardening package, with local artifact `37e78c65…` (9,755,520 B) and rebuilt
-    eBPF object `cd61c76c…` (2,311,040 B, FNV-1a `6ba6ed4a009da028`; 76 program
-    sections / 79 symbols / 67 logical programs / 22 BPF-LSM hooks). Every
+14. `0.1.0-rc.8` is an unpublished candidate that integrates the Wave-3 and
+    Wave-4 hardening packages, with local artifact `99fcaf4e…` (9,780,744 B)
+    and rebuilt eBPF object `9dab3b20…` (2,317,440 B, FNV-1a
+    `82e0dbc56ff0a215`; 76 program sections / 79 symbols / 67 logical programs /
+    22 BPF-LSM hooks; `bpf/.built-from` source digest `3c0a8412…`). Every
     privileged, containment, live Cloud/SENTINEL, E-09 and 24 h soak row is
     `NOT_RUN` on this object; it must not be tagged or published, production
     remains `NOT QUALIFIED`, and the historical rc.1, rc.2, rc.3, rc.5, rc.6 and

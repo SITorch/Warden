@@ -779,11 +779,12 @@ impl PersistenceTracker {
         if self.artifacts.len() < MAX_ARTIFACTS {
             return;
         }
-        let Some((key, _)) = self
+        // W4-M05: Evict lowest-stage, oldest artifact first without cloning paths in sort key.
+        let Some(key) = self
             .artifacts
             .iter()
-            .min_by_key(|(_, a)| (a.last_update_ns, a.path.clone()))
-            .map(|(k, a)| (k.clone(), a.last_update_ns))
+            .min_by_key(|(k, a)| (a.stage, a.last_update_ns, k.as_str()))
+            .map(|(k, _)| k.clone())
         else {
             return;
         };
@@ -793,8 +794,25 @@ impl PersistenceTracker {
 
     fn push_event(&mut self, mut event: PersistenceEvent) {
         if self.pending.len() >= MAX_PENDING {
-            self.pending.pop_front();
-            self.dropped_findings += 1;
+            // W4-M05: Prefer dropping the lowest-severity queued event over popping a high alert.
+            if let Some((drop_idx, min_sev)) = self
+                .pending
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, e)| e.severity_level)
+                .map(|(i, e)| (i, e.severity_level))
+            {
+                if min_sev <= event.severity_level {
+                    self.pending.remove(drop_idx);
+                    self.dropped_findings += 1;
+                } else {
+                    self.dropped_findings += 1;
+                    return;
+                }
+            } else {
+                self.pending.pop_front();
+                self.dropped_findings += 1;
+            }
         }
         // Stamp the counters *after* the drop, so the newest finding reports
         // the exact loss state of the queue that carries it.
