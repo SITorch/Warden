@@ -350,6 +350,7 @@ struct warden_guard_policy {
 #define WARDEN_GUARD_ALLOW_ROOT  0x1u /* uid 0 is also allowed (for files the app runs as root must touch) */
 #define WARDEN_GUARD_REQUIRE_EXE 0x2u /* require task->mm->exe_file (dev, ino) to match authorized_exe_* (fail-closed) */
 #define WARDEN_GUARD_DIR_NO_RENAME 0x4u /* WARDEN-V6-03: ancestor dir inode — deny unauthorized rename/unlink only */
+#define WARDEN_GUARD_ALLOW_INIT    0x8u /* W7-01: allow host PID 1 (systemd/init) + Warden itself (e.g. own cgroup.kill/freeze) */
 
 /* ── the CONNECT/LISTEN `aux2` packing (append-only; the numbers are ABI) ────
  * The two network kinds used the whole of `aux2` for the address family, which

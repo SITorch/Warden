@@ -33,7 +33,7 @@ DOCDIR       := $(PREFIX)/share/doc/warden
 # out of DWARF and BTF line info. The object is otherwise byte-for-byte the
 # eBPF program and BTF type data that M15/M16 validated; only debug path
 # strings are relativised, so a public checkout cannot leak a builder's path.
-CLANG_FLAGS  := -g -O2 -target bpf -D__TARGET_ARCH_$(ARCH) \
+CLANG_FLAGS  := -g -O2 -target bpf -mcpu=v3 -D__TARGET_ARCH_$(ARCH) \
                 -I$(BPF_DIR) -Wall -Wno-unused-function \
                 -fdebug-prefix-map='$(CURDIR)=.'
 

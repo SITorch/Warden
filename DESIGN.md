@@ -753,14 +753,17 @@ Kept as the proposal it was for the record; a reader should not go looking for
 Project/Warden/
   Makefile                     # clang bpf → cargo build → install unit
   bpf/
-    warden.bpf.c               # the ONE object: 64 entries / 52 logical CO-RE
-                               #   programs (30 observational tracepoints/kprobes/
-                               #   kretprobes incl. io_uring and the six set*id checks,
-                               #   6 fexit volume counters, 9 LSM guarded-file
-                               #   programs incl. inode_rmdir and inode_link,
-                               #   4 optional cgroup/sock_addr gates, 2 cgroup_skb
-                               #   wire taps, 1 optional XDP shield, plus 3
-                               #   cross-kernel ABI variants and 9 fentry trampolines)
+    warden.bpf.c               # the ONE object: 82 program sections / 88 symbols
+                               #   = 73 logical CO-RE programs (32 observational
+                               #   tracepoints/kprobes/kretprobes incl. io_uring
+                               #   and the six set*id checks, 6 fexit volume
+                               #   counters, 28 LSM guarded-file/process
+                               #   programs incl. inode_rmdir, inode_link,
+                               #   sb_pivotroot, task_kill, bpf, xattr and
+                               #   file_ioctl guards, 4 optional cgroup/sock_addr
+                               #   gates, 2 cgroup_skb wire taps, 1 optional XDP
+                               #   shield) plus 6 cross-kernel ABI variants and
+                               #   9 fentry trampolines
     warden.h                   # kernel↔userspace ABI (the 360-byte record)
     vmlinux.h                  # bpftool-generated from this host's BTF
     warden.bpf.o               # built from warden.bpf.c, embedded at compile time
@@ -1058,8 +1061,8 @@ buildable milestone's substance is present. The single ABI carries all sensors;
 
 **Deferred — needs sudo/root, held for the operator:**
 
-- [ ] Live **kernel-load smoke test** of the shipped programs (30 observational +
-  6 `fexit` + 9 BPF-LSM + the optional cgroup/cgroup_skb/XDP hooks) against the
+- [ ] Live **kernel-load smoke test** of the shipped programs (32 observational +
+  6 `fexit` + 28 BPF-LSM + the optional cgroup/cgroup_skb/XDP hooks) against the
   running kernel (CAP_BPF) — the one thing unit tests cannot cover.
   (`tests/capability_matrix.rs` pins the *shipped set* structurally, but it
   parses the object without loading it.) On the dev host the privileged
@@ -1207,7 +1210,7 @@ measured values and residual limitations.
 
 
 ### Operational Hardening & ABI Reference (Current Release)
-- **eBPF Kernel Programs**: 64-entry object (52 logical CO-RE programs + 3 cross-kernel ABI variants + 9 `fentry` fast-path trampolines) (`WARDEN_KIND_SLOTS = 20`, `CFG_SLOT_COUNT = 16` including `CFG_CRED_STATE_EMIT = 14` and `CFG_CRED_ATTEMPT_EMIT = 15`).
+- **eBPF Kernel Programs**: 88-symbol / 82-section object (73 logical CO-RE programs + 6 cross-kernel ABI variants + 9 `fentry` fast-path trampolines) (`WARDEN_KIND_SLOTS = 20`, `CFG_SLOT_COUNT = 16` including `CFG_CRED_STATE_EMIT = 14` and `CFG_CRED_ATTEMPT_EMIT = 15`).
 - **Process Identity**: Pre-existing `/proc` bootstrap with strict `Tgid == pid` filtering, real UID tracking, kernel-stamped executable `(dev, ino)` on `execve`, and unified lineage (`ProcessIdentityEngine` + `classify_lineage_hops`).
 - **Transactional SIGHUP Reload**: `[threat_intel].ioc_feed_paths` and `[threat_intel].custom_rule_paths` stage into fresh engines first and swap atomically only on full success; any parse or I/O error preserves live IoCs and rules.
 - **DPI Socket Trust**: `[dpi].socket_path` validates non-symlink parent dirs, refuses to unlink non-socket paths, binds with `0600` permissions, enforces `MAX_PAYLOAD_BYTES = 1024`, and removes the socket cleanly on `Drop`.

@@ -10,7 +10,7 @@
       "Tool: warden-prq-01-spdx-fallback-1.0",
       "Organization: WARDEN contributors"
     ],
-    "comment": "Fallback SBOM originally generated from cargo metadata --offline --locked, Cargo.lock checksums, ldd, and BPF object hashes. Refreshed the serde_json component identity/checksum and the root component's Cargo.lock digest against the updated application lockfile on 2026-12-07. Package inventory and dependency relationships are retained; this is a lock-aligned metadata refresh, not a new full SBOM scan. Namespace remains a placeholder and is not a published resolvable URI. The document identity and root artifact were updated for the v0.1.0-rc.8 source candidate on 2026-12-18 and refreshed for the Wave-4 source candidate on 2026-12-19; that candidate remains unpublished and unqualified, with no qualification artifact recorded."
+    "comment": "Fallback SBOM generated from cargo metadata --offline --locked, Cargo.lock checksums, ldd, and BPF object hashes. Refreshed the serde_json component identity/checksum and the root component Cargo.lock digest on 2026-12-07. Package inventory and dependency relationships are retained; this is a lock-aligned metadata refresh, not a new full SBOM scan. Namespace remains a placeholder and is not a published resolvable URI. The document identity was updated for the v0.1.0-rc.8 source candidate on 2026-12-18 and refreshed for the Wave-6/Wave-7/Wave-8 review-fixed rebuild on 2026-12-19. The candidate remains unpublished and unqualified, with no qualification artifact recorded. No release binary is built for the rebuilt object, so SPDXRef-warden deliberately does not carry a binary checksum and the prior Wave-4 local binary 99fcaf4e... is superseded."
   },
   "packages": [
     {
@@ -23,13 +23,7 @@
       "licenseDeclared": "GPL-2.0-only",
       "copyrightText": "NOASSERTION",
       "supplier": "Organization: WARDEN contributors",
-      "comment": "Unpublished rc.8 source candidate; no packaged release artifact or qualification artifact is recorded for v0.1.0-rc.8.",
-      "checksums": [
-        {
-          "algorithm": "SHA256",
-          "checksumValue": "99fcaf4e7faf0ff2c644bd9a3959f5987c9b4370ba5c6109619996d722f6ecac"
-        }
-      ]
+      "comment": "Unpublished rc.8 source candidate; no release binary is built for the rebuilt eBPF object and no packaged release artifact or qualification artifact is recorded for v0.1.0-rc.8. The prior Wave-4 local binary 99fcaf4e... is superseded and not paired with this object."
     },
     {
       "SPDXID": "SPDXRef-crate-aho_corasick-1_1_5",
@@ -1771,10 +1765,10 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "9dab3b20a605d8785c75f2121dc957cbfed2be7867936d02088d084699d2db4d"
+          "checksumValue": "1885a842365abf2dbcbcd2d0ce63d628fdaa98a31ab68db6428a002c931d3bcf"
         }
       ],
-      "comment": "Prebuilt 76-section / 79-symbol CO-RE eBPF object rebuilt with -fdebug-prefix-map for public release (builder paths removed). Source provenance in bpf/.built-from."
+      "comment": "Prebuilt 82-section / 88-symbol CO-RE eBPF object (73 logical programs, 6 cross-kernel ABI variants, 9 fentry fast-path trampolines; 28 BPF-LSM hooks) rebuilt with -fdebug-prefix-map for public release (builder paths removed). Source provenance in bpf/.built-from. No release binary is built for this rebuilt object."
     }
   ],
   "relationships": [

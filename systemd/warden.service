@@ -156,6 +156,9 @@ PrivateTmp=true
 ProtectKernelTunables=true
 ProtectKernelModules=true
 PrivateDevices=true
+# /dev/mapper/control is mode 0600 root:root. `User=warden` has no DAC bypass,
+# so PrivateDevices=true leaves it inaccessible and dm-verity status fails
+# closed to `unknown`; do not add a device node or capability just in case.
 ProtectKernelLogs=true
 ProtectControlGroups=true
 # Note (NSD-012): Base least-privilege sandboxing keeps `User=warden` without

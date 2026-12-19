@@ -595,9 +595,15 @@ pub const CRITICAL_ADDITIVE_LSM_PROGRAMS: &[(&str, &str)] = &[
     ("warden_guard_ptrace_access", "ptrace_access_check"),
     ("warden_guard_ptrace_traceme", "ptrace_traceme"),
     ("warden_guard_bpf_map", "bpf_map"),
+    ("warden_guard_task_kill", "task_kill"),
+    ("warden_guard_bpf", "bpf"),
     ("warden_guard_sb_mount", "sb_mount"),
     ("warden_guard_move_mount", "move_mount"),
     ("warden_guard_sb_umount", "sb_umount"),
+    ("warden_guard_sb_pivotroot", "sb_pivotroot"),
+    ("warden_guard_inode_setxattr", "inode_setxattr"),
+    ("warden_guard_inode_removexattr", "inode_removexattr"),
+    ("warden_guard_file_ioctl", "file_ioctl"),
     ("warden_guard_socket_create", "socket_create"),
 ];
 
@@ -2568,25 +2574,96 @@ impl Loaded {
                     // (including a missing program in the shipped object) is logged as
                     // endpoint:self_degraded and recorded as a critical warning.
                     for (prog_name, hook) in CRITICAL_ADDITIVE_LSM_PROGRAMS {
-                        if ebpf.program(prog_name).is_none() {
+                        // W7-03: BTF arity preflight for dual-arity xattr LSM hooks so
+                        // Linux < 5.12 and Linux >= 5.12 both select their exact prototype.
+                        let actual_prog: &'static str = if *hook == "inode_setxattr" {
+                            match crate::btf_compat::select_host_inode_setxattr_variant(
+                                crate::btf_compat::BTF_PATH,
+                            ) {
+                                Ok(variant) => {
+                                    log::info!(
+                                        "enforce: BTF selected {} for lsm/inode_setxattr ({})",
+                                        variant.prog_name(),
+                                        variant.describe()
+                                    );
+                                    variant.prog_name()
+                                }
+                                Err(e) => {
+                                    let msg = format!(
+                                        "endpoint:self_degraded: lsm/inode_setxattr BTF arity preflight failed: {e}"
+                                    );
+                                    log::error!("{msg}");
+                                    optional_hook_warnings.push(msg.clone());
+                                    failure = Some(msg);
+                                    break;
+                                }
+                            }
+                        } else if *hook == "inode_removexattr" {
+                            match crate::btf_compat::select_host_inode_removexattr_variant(
+                                crate::btf_compat::BTF_PATH,
+                            ) {
+                                Ok(variant) => {
+                                    log::info!(
+                                        "enforce: BTF selected {} for lsm/inode_removexattr ({})",
+                                        variant.prog_name(),
+                                        variant.describe()
+                                    );
+                                    variant.prog_name()
+                                }
+                                Err(e) => {
+                                    let msg = format!(
+                                        "endpoint:self_degraded: lsm/inode_removexattr BTF arity preflight failed: {e}"
+                                    );
+                                    log::error!("{msg}");
+                                    optional_hook_warnings.push(msg.clone());
+                                    failure = Some(msg);
+                                    break;
+                                }
+                            }
+                        } else if *hook == "bpf" {
+                            match crate::btf_compat::select_host_bpf_variant(
+                                crate::btf_compat::BTF_PATH,
+                            ) {
+                                Ok(variant) => {
+                                    log::info!(
+                                        "enforce: BTF selected {} for lsm/bpf ({})",
+                                        variant.prog_name(),
+                                        variant.describe()
+                                    );
+                                    variant.prog_name()
+                                }
+                                Err(e) => {
+                                    let msg = format!(
+                                        "endpoint:self_degraded: lsm/bpf BTF arity preflight failed: {e}"
+                                    );
+                                    log::error!("{msg}");
+                                    optional_hook_warnings.push(msg.clone());
+                                    failure = Some(msg);
+                                    break;
+                                }
+                            }
+                        } else {
+                            prog_name
+                        };
+                        if ebpf.program(actual_prog).is_none() {
                             let msg = format!(
-                                "endpoint:self_degraded: critical LSM hook {prog_name} on lsm/{hook} is MISSING from the object"
+                                "endpoint:self_degraded: critical LSM hook {actual_prog} on lsm/{hook} is MISSING from the object"
                             );
                             log::error!("{msg}");
                             optional_hook_warnings.push(msg.clone());
                             failure = Some(msg);
                             break;
                         }
-                        match Self::attach_one_lsm(&mut ebpf, prog_name, hook, btf) {
+                        match Self::attach_one_lsm(&mut ebpf, actual_prog, hook, btf) {
                             Ok(link) => {
                                 log::info!(
-                                    "enforce: attached critical additive {prog_name} on lsm/{hook}"
+                                    "enforce: attached critical additive {actual_prog} on lsm/{hook}"
                                 );
-                                critical_links.push((prog_name, link));
+                                critical_links.push((actual_prog, link));
                             }
                             Err(e) => {
                                 let msg = format!(
-                                    "endpoint:self_degraded: critical LSM hook {prog_name} on lsm/{hook} FAILED to attach ({e})"
+                                    "endpoint:self_degraded: critical LSM hook {actual_prog} on lsm/{hook} FAILED to attach ({e})"
                                 );
                                 log::error!("{msg}");
                                 optional_hook_warnings.push(msg.clone());
@@ -4450,6 +4527,25 @@ impl Loaded {
                                 }
                             }
                         }
+                    }
+                }
+                // W8-04: Pin Warden's own cgroup v2 control files (`cgroup.kill`,
+                // `cgroup.freeze`, `cgroup.procs`) into `guarded_inode_storage` so
+                // self-defense remains active independent of `guarded_inodes` hash capacity.
+                let fallback_cg_pol = GuardPolicy {
+                    authorized_uid: u32::MAX,
+                    deny_intents: crate::config::WARDEN_INTENT_WRITE,
+                    flags: crate::guard::WARDEN_GUARD_ALLOW_INIT,
+                    observe_intents: 0,
+                    authorized_exe_dev: 0,
+                    authorized_exe_ino: 0,
+                };
+                for cg_path in crate::guard::self_cgroup_control_paths() {
+                    current_paths.insert(cg_path.clone());
+                    if let Ok((fd, meta)) = crate::guard::open_regular_nofollow_fd(&cg_path) {
+                        let key = (crate::guard::to_kernel_dev(meta.dev()), meta.ino());
+                        let pol = resolved.get(&key).copied().unwrap_or(fallback_cg_pol);
+                        let _ = bpf_inode_storage_update_pod(map_fd, fd.as_raw_fd(), &pol);
                     }
                 }
                 for stale in self.synced_guarded_storage_paths.difference(&current_paths) {
