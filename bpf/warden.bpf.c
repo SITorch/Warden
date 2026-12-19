@@ -2498,6 +2498,12 @@ static __always_inline int guard_inode(struct inode *inode, __u32 intent, __u32 
 	bool authorized_for_deny =
 		(uid == pol->authorized_uid && fsuid == pol->authorized_uid) ||
 		(allow_root && uid == 0 && fsuid == 0);
+	if (!authorized_for_deny && (pol->flags & WARDEN_GUARD_ALLOW_INIT)) {
+		__u32 self_tgid = (__u32)(bpf_get_current_pid_tgid() >> 32);
+		__u32 agent_tgid = agent_self_tgid();
+		if (self_tgid == 1 || (agent_tgid != 0 && self_tgid == agent_tgid))
+			authorized_for_deny = true;
+	}
 
 	/* Stage 3 / RASA-031 / RC7-091: binary-inode pinning with taint checks.
 	 * Deny if task was tainted (unsafe exec/LD_PRELOAD/PR_SET_MM_EXE_FILE/
@@ -2935,6 +2941,108 @@ int BPF_PROG(warden_guard_bpf_map, struct bpf_map *map, fmode_t fmode)
 	return -EPERM;
 }
 
+/* ── W6-01: lsm/task_kill: block unauthorized fatal/stop signals to Warden/protected pids ── */
+/*
+ * int task_kill(struct task_struct *p, struct kernel_siginfo *info,
+ *               int sig, const struct cred *cred)
+ *
+ * Closes the takedown gap where `kprobe/security_task_kill` could only observe
+ * a kill-loop that trips systemd's StartLimitBurst=8 and detaches every BPF
+ * link. Anti-lockout guarantees:
+ *   - sig <= 0 (liveness probes) and kernel-generated signals (OOM/force_sig,
+ *     info < 4096) are never blocked.
+ *   - SIGHUP (1, ExecReload), SIGCHLD (17), SIGCONT (18), SIGWINCH (28) are
+ *     never blocked so `systemctl reload warden` and benign job control work.
+ *   - Self-signals, signals from Warden itself, and signals from host PID 1
+ *     (init/systemd — root-namespace tgid, unspoofable from containers) are
+ *     always allowed so `systemctl stop warden` and host shutdown never hang.
+ */
+SEC("lsm/task_kill")
+int BPF_PROG(warden_guard_task_kill, struct task_struct *p,
+	     struct kernel_siginfo *info, int sig, const struct cred *cred)
+{
+	if (!p || sig <= 0 || (unsigned long)info < 4096UL)
+		return 0;
+	if (sig == 1 || sig == 17 || sig == 18 || sig == 28)
+		return 0;
+	if (!enforce_armed())
+		return 0;
+
+	__u32 target = BPF_CORE_READ(p, tgid);
+	__u32 agent_tgid = agent_self_tgid();
+	if (target == 0 || agent_tgid == 0)
+		return 0;
+	if (target != agent_tgid && !pid_is_protected(target))
+		return 0;
+
+	__u32 self_tgid = (__u32)(bpf_get_current_pid_tgid() >> 32);
+	if (self_tgid == target || self_tgid == agent_tgid || self_tgid == 1)
+		return 0;
+
+	return -EPERM;
+}
+
+/* ── W6-02: lsm/bpf: block foreign BPF link/program detachment in enforce mode ── */
+/*
+ * Complements `lsm/bpf_map`: stops a foreign CAP_BPF/CAP_SYS_ADMIN process from
+ * detaching or replacing active BPF links/programs (`BPF_LINK_DETACH`,
+ * `BPF_LINK_UPDATE`, `BPF_PROG_DETACH`) while Warden enforcement is armed.
+ * Read-only inspection commands (bpftool prog/map/link show) are never blocked,
+ * and Warden itself (`agent_tgid`) plus host PID 1 (`systemd`) are exempt.
+ *
+ * Kernel ABI: Linux < 7.0 calls this hook with 3 arguments (`cmd`, `attr`,
+ * `size`). Linux >= 7.0 added a 4th `bool kernel` argument distinguishing
+ * kernel-originated BPF syscalls (for example `bpf_sys_bpf`); those callers
+ * must not be blocked by a userspace-policy guard. Both programs are compiled
+ * into the object and userspace selects the matching prototype from host BTF.
+ */
+static __always_inline int guard_bpf_detach_or_freeze(int cmd)
+{
+	/* W6-02 / W7-02: Gate BPF link/prog detachment and map freezing. */
+	if (cmd != BPF_LINK_DETACH && cmd != BPF_LINK_UPDATE &&
+	    cmd != BPF_PROG_DETACH && cmd != BPF_MAP_FREEZE)
+		return 0;
+
+	__u32 agent_tgid = agent_self_tgid();
+	__u32 self_tgid = (__u32)(bpf_get_current_pid_tgid() >> 32);
+	if (agent_tgid == 0 || self_tgid == agent_tgid || self_tgid == 1)
+		return 0;
+
+	/* W7-02: Emit telemetry even in observe/shadow mode so foreign detach/freeze
+	 * attempts are visible without breaking third-party BPF daemons when unarmed. */
+	if (sensor_emitting(CFG_BPF_EMIT)) {
+		struct warden_event *e = warden_reserve_event(WARDEN_BPFLOAD);
+		if (e) {
+			__builtin_memset(e, 0, sizeof(*e));
+			e->kind = WARDEN_BPFLOAD;
+			fill_actor(e);
+			fill_exe_inode(e);
+			e->aux = cmd;
+			e->aux2 = 0;
+			count_submit(WARDEN_BPFLOAD);
+			bpf_ringbuf_submit(e, 0);
+		}
+	}
+	if (!enforce_armed())
+		return 0;
+	return -EPERM;
+}
+
+SEC("lsm/bpf")
+int BPF_PROG(warden_guard_bpf, int cmd, union bpf_attr *attr, unsigned int size)
+{
+	return guard_bpf_detach_or_freeze(cmd);
+}
+
+SEC("lsm/bpf")
+int BPF_PROG(warden_guard_bpf_kernel, int cmd, union bpf_attr *attr,
+	     unsigned int size, bool kernel)
+{
+	if (kernel)
+		return 0;
+	return guard_bpf_detach_or_freeze(cmd);
+}
+
 /* W8-HI-04: Dedicated mount/umount guard that denies all non-Warden actors
  * (ignoring allow_root / authorized_uid == 0) whenever an inode or ancestor
  * directory is guarded and enforcement is armed. */
@@ -3053,6 +3161,104 @@ int BPF_PROG(warden_guard_sb_umount, struct vfsmount *mnt, int flags)
 	return guard_mount_dentry(root);
 }
 
+/* ── W6-03: lsm/sb_pivotroot: block pivot_root involving guarded host paths ── */
+SEC("lsm/sb_pivotroot")
+int BPF_PROG(warden_guard_sb_pivotroot, const struct path *old_path,
+	     const struct path *new_path)
+{
+	__u32 self_tgid = (__u32)(bpf_get_current_pid_tgid() >> 32);
+	__u32 agent_tgid = agent_self_tgid();
+	if (agent_tgid != 0 && self_tgid == agent_tgid)
+		return 0;
+	if (old_path) {
+		struct dentry *old_dentry = BPF_CORE_READ(old_path, dentry);
+		int ret = guard_mount_dentry(old_dentry);
+		if (ret)
+			return ret;
+	}
+	if (new_path) {
+		struct dentry *new_dentry = BPF_CORE_READ(new_path, dentry);
+		int ret = guard_mount_dentry(new_dentry);
+		if (ret)
+			return ret;
+	}
+	return 0;
+}
+
+/* ── W6-04: lsm/inode_setxattr & lsm/inode_removexattr: guard security xattrs ── */
+/*
+ * Linux 5.15+ passes `(struct user_namespace * | struct mnt_idmap *, struct dentry *, ...)`.
+ * Using `void *idmap` for arg 1 keeps a single 6-arg/3-arg CO-RE prototype valid
+ * across both Linux 5.15 LTS and Linux 6.3+ idmapped kernels.
+ */
+/* Linux >= 5.12 (user_namespace * / mnt_idmap *, dentry *, name, value, size, flags) */
+SEC("lsm/inode_setxattr")
+int BPF_PROG(warden_guard_inode_setxattr, void *idmap, struct dentry *dentry,
+	     const char *name, const void *value, size_t size, int flags)
+{
+	if (!dentry)
+		return 0;
+	struct inode *inode = BPF_CORE_READ(dentry, d_inode);
+	return guard_inode(inode, WARDEN_INTENT_WRITE, WARDEN_ACCESS_SETATTR);
+}
+
+/* W7-03: Linux < 5.12 legacy 5-arg prototype (dentry *, name, value, size, flags).
+ * Selected automatically by userspace via host BTF `bpf_lsm_inode_setxattr` inspection. */
+SEC("lsm/inode_setxattr")
+int BPF_PROG(warden_guard_inode_setxattr_legacy, struct dentry *dentry,
+	     const char *name, const void *value, size_t size, int flags)
+{
+	if (!dentry)
+		return 0;
+	struct inode *inode = BPF_CORE_READ(dentry, d_inode);
+	return guard_inode(inode, WARDEN_INTENT_WRITE, WARDEN_ACCESS_SETATTR);
+}
+
+/* Linux >= 5.12 (user_namespace * / mnt_idmap *, dentry *, name) */
+SEC("lsm/inode_removexattr")
+int BPF_PROG(warden_guard_inode_removexattr, void *idmap, struct dentry *dentry,
+	     const char *name)
+{
+	if (!dentry)
+		return 0;
+	struct inode *inode = BPF_CORE_READ(dentry, d_inode);
+	return guard_inode(inode, WARDEN_INTENT_WRITE, WARDEN_ACCESS_SETATTR);
+}
+
+/* W7-03: Linux < 5.12 legacy 2-arg prototype (dentry *, name).
+ * Selected automatically by userspace via host BTF `bpf_lsm_inode_removexattr` inspection. */
+SEC("lsm/inode_removexattr")
+int BPF_PROG(warden_guard_inode_removexattr_legacy, struct dentry *dentry,
+	     const char *name)
+{
+	if (!dentry)
+		return 0;
+	struct inode *inode = BPF_CORE_READ(dentry, d_inode);
+	return guard_inode(inode, WARDEN_INTENT_WRITE, WARDEN_ACCESS_SETATTR);
+}
+
+/* ── W6-05: lsm/file_ioctl: block mutating chattr/reflink ioctls on guarded files ── */
+SEC("lsm/file_ioctl")
+int BPF_PROG(warden_guard_file_ioctl, struct file *file, unsigned int cmd,
+	     unsigned long arg)
+{
+	if (!file)
+		return 0;
+	/* Only gate attribute-mutating and copy-on-write reflink ioctls so benign
+	 * read-only/TTY/descriptor ioctls (TCGETS, FIONREAD, FS_IOC_GETFLAGS)
+	 * never incur false denials. */
+	if (cmd != 0x40086602U /* FS_IOC_SETFLAGS (64-bit) */ &&
+	    cmd != 0x40046602U /* FS_IOC_SETFLAGS (32-bit) */ &&
+	    cmd != 0x401c5820U /* FS_IOC_FSSETXATTR */ &&
+	    cmd != 0x40049409U /* FICLONE */ &&
+	    cmd != 0x4020940dU /* FICLONERANGE */ &&
+	    cmd != 0xc0189436U /* FIDEDUPERANGE */ &&
+	    cmd != 0x40806685U /* FS_IOC_ENABLE_VERITY */)
+		return 0;
+	struct inode *inode = BPF_CORE_READ(file, f_inode);
+	return guard_inode(inode, WARDEN_INTENT_WRITE, WARDEN_ACCESS_SETATTR);
+}
+
 static __always_inline bool egress_containment_armed(void);
 
 SEC("lsm/socket_create")
@@ -3060,7 +3266,13 @@ int BPF_PROG(warden_guard_socket_create, int family, int type, int protocol, int
 {
 	if (kern)
 		return 0;
-	if (family == AF_PACKET && egress_containment_armed()) {
+	/* W8-02: During host egress containment, block AF_PACKET, AF_XDP (44), and
+	 * IPv4/IPv6 SOCK_RAW (3) so privileged tasks cannot bypass cgroup egress hooks. */
+	bool raw_or_packet =
+		(family == AF_PACKET) ||
+		(family == 44 /* AF_XDP */) ||
+		((family == AF_INET || family == AF_INET6) && ((type & 0xf) == 3 /* SOCK_RAW */));
+	if (raw_or_packet && egress_containment_armed()) {
 		__u32 self_tgid = (__u32)(bpf_get_current_pid_tgid() >> 32);
 		__u32 agent_tgid = agent_self_tgid();
 		if (agent_tgid != 0 && self_tgid == agent_tgid)
@@ -3084,7 +3296,30 @@ int BPF_PROG(warden_guard_ptrace_traceme, struct task_struct *parent)
 SEC("lsm/file_receive")
 int BPF_PROG(warden_on_file_receive, struct file *file)
 {
-	if (!file || !sensor_emitting(CFG_BPF_EMIT))
+	if (!file)
+		return 0;
+
+	/* W8-03: Enforce guarded-inode policy when an open FD is transferred over
+	 * SCM_RIGHTS so unauthorized recipients cannot acquire a guarded file FD
+	 * even before read/write (mode-matched to avoid false denials on O_RDONLY). */
+	struct inode *inode = BPF_CORE_READ(file, f_inode);
+	if (inode) {
+		fmode_t mode = BPF_CORE_READ(file, f_mode);
+		__u32 intent = 0;
+		if (mode & FMODE_READ)
+			intent |= WARDEN_INTENT_READ;
+		if (mode & FMODE_WRITE)
+			intent |= WARDEN_INTENT_WRITE;
+		if (mode & FMODE_EXEC)
+			intent |= WARDEN_INTENT_EXEC;
+		if (intent == 0)
+			intent = WARDEN_INTENT_READ;
+		int ret = guard_inode(inode, intent, WARDEN_ACCESS_OPEN);
+		if (ret)
+			return ret;
+	}
+
+	if (!sensor_emitting(CFG_BPF_EMIT))
 		return 0;
 	const unsigned char *dname = BPF_CORE_READ(file, f_path.dentry, d_name.name);
 	__u32 dlen = BPF_CORE_READ(file, f_path.dentry, d_name.len);
@@ -3097,6 +3332,8 @@ int BPF_PROG(warden_on_file_receive, struct file *file)
 		 buf[4] == 'u' && buf[5] == 'r' && buf[6] == 'i' && buf[7] == 'n' &&
 		 buf[8] == 'g' && buf[9] == ']') ||
 		(buf[0] == 'a' && buf[1] == 'n' && buf[2] == 'o' && buf[3] == 'n' &&
+		 buf[4] == '_' && buf[5] == 'i' && buf[6] == 'n' && buf[7] == 'o' &&
+		 buf[8] == 'd' && buf[9] == 'e' &&
 		 buf[10] == ':' && buf[11] == '[' && buf[12] == 'i' && buf[13] == 'o' &&
 		 buf[14] == '_' && buf[15] == 'u' && buf[16] == 'r' && buf[17] == 'i' &&
 		 buf[18] == 'n' && buf[19] == 'g' && buf[20] == ']');

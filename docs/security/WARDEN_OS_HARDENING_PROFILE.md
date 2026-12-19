@@ -72,6 +72,12 @@ on another filesystem (for example a tmpfs or ext4 file bind-mounted over
 The dm-verity table check uses the read-only `DM_TABLE_STATUS` ioctl on
 `/dev/mapper/control` (`src/guard.rs::dm_table_status`), which never mutates
 device-mapper state; an inaccessible control node fails closed to `unknown`.
+The shipped `systemd/warden.service` keeps `PrivateDevices=true`, grants no DAC
+capability and carries no device-access or `BindReadOnlyPaths` directive for
+`/dev/mapper/control`: that node is `0600 root:root`, so the unprivileged
+`User=warden` service cannot open it and dm-verity reports `Unknown`, not a
+fabricated `PASS`. Operators who require live dm-verity status must grant
+access outside the shipped unit and accept that change to the security posture.
 When the kernel sets `DM_BUFFER_FULL_FLAG` (the 16 KiB data buffer was too
 small), Warden retries once with a 64 KiB buffer and fails closed to `unknown`
 if it is still full, so an incomplete response is never mistaken for an empty

@@ -10,8 +10,8 @@ Observe. Understand. Respond. Protect.
 >
 > WARDEN is an observe-first eBPF host agent with optional, off-by-default
 > response. It is not a production-ready EDR/XDR replacement. Current Release Candidate 8
-> BPF object identity: `9dab3b20a605d8785c75f2121dc957cbfed2be7867936d02088d084699d2db4d`
-> (2,317,440 bytes, FNV-1a `82e0dbc56ff0a215`). The current built object is 2,317,440 bytes, SHA-256 `9dab3b20a605d8785c75f2121dc957cbfed2be7867936d02088d084699d2db4d`, FNV-1a `82e0dbc56ff0a215`.
+> BPF object identity: `1885a842365abf2dbcbcd2d0ce63d628fdaa98a31ab68db6428a002c931d3bcf`
+> (2,469,968 bytes, FNV-1a `d12ae3a702f080f5`; raw incoming Wave-8 object before review fixes was `838794a0…`, 2,680,952 bytes, FNV-1a `b44b44923b993b42`, and is superseded). The current built object is 2,469,968 bytes, SHA-256 `1885a842365abf2dbcbcd2d0ce63d628fdaa98a31ab68db6428a002c931d3bcf`, FNV-1a `d12ae3a702f080f5`; `bpf/.built-from` records the BPF source-hash bundling `bc74aeb7…`. No release binary is built for this rebuilt object; the prior Wave-4 local binary `99fcaf4e…` is superseded and not paired with it.
 > This Release Candidate 8 object has **not been requalified**: every
 > privileged compatibility, armed-enforcement, containment, live-delivery and
 > 24 h soak row is `NOT_RUN`, so the candidate is explicitly unqualified and
@@ -63,32 +63,42 @@ candidate** and is reported as `BLOCKED / NOT_RUN`.
 The detailed operational reference follows below; the short Release Candidate 8 summary above
 is the authoritative status boundary for this release candidate.
 
-This Release Candidate 8 tree carries the Wave-4 post-audit hardening changes and
-the Wave-5 read-only OS hardening posture integration in addition to Wave 1/Wave 2/Wave 3: fail-closed kernel executable binding,
-anonymous executable tainting via kprobe/fentry, canonical XDP allowlist and
-shun boundaries with 4096-bucket miss tracking, bounded priority spool
-isolation, PID-reuse identity refresh, fail-closed CIS shadow checks,
-protected-PID verification across nested cgroups before remote freeze, and
-monitor/attest coverage for Secure Boot, kernel lockdown, IMA, and dm-verity
-with a `Secure Boot + lockdown=integrity` deployment profile. None of
-these source changes constitutes qualification; every privileged row remains
-`NOT_RUN` on the current object.
+This Release Candidate 8 tree carries the Wave-4, Wave-5, Wave-6, Wave-7 and
+Wave-8 post-audit hardening changes in addition to Wave 1/Wave 2/Wave 3:
+fail-closed kernel executable binding, anonymous executable tainting via
+kprobe/fentry, canonical XDP allowlist and shun boundaries with 4096-bucket
+miss tracking, bounded priority spool isolation, PID-reuse identity refresh,
+fail-closed CIS shadow checks, protected-PID verification across nested cgroups
+before remote freeze, monitor/attest coverage for Secure Boot, kernel lockdown,
+IMA and dm-verity with a `Secure Boot + lockdown=integrity` deployment profile,
+self-defense guards for `task_kill`, dual-arity `lsm/bpf`, `sb_pivotroot`, xattr
+and `file_ioctl` boundaries, dm-verity systemd fail-closed boundaries, guarded
+init exemption and self-cgroup freeze/kill handling, `BPF_MAP_FREEZE` gating
+with `WARDEN_BPFLOAD` telemetry, BTF arity preflight, coalesced SIGHUP
+handling, pinned self-cgroup control paths with drift detection, container
+`AF_PACKET`/`AF_XDP`/`SOCK_RAW` socket blocking and `file_receive` FD-passing
+guards. None of these source changes constitutes qualification; every
+privileged row remains `NOT_RUN` on the current object, and no release binary
+is built for the rebuilt object.
 
 ## What it detects today
 
-The embedded object contains 76 program entries: 67 logical programs, three
+The embedded object contains 82 program entries across 82 program sections (88 program symbols): 73 logical programs, six
 cross-kernel ABI compatibility variants (`warden_guard_inode_setattr_legacy`,
-`warden_vol_udp_in_legacy`, and `warden_vol_udp6_in_legacy`), and nine `fentry`
+`warden_vol_udp_in_legacy`, `warden_vol_udp6_in_legacy`,
+`warden_guard_inode_setxattr_legacy`,
+`warden_guard_inode_removexattr_legacy`, and `warden_guard_bpf_kernel`), and nine `fentry`
 fast-path trampolines that execute the same hook bodies as their kprobe
-counterparts where BTF trampolines are available. The 67 logical
+counterparts where BTF trampolines are available. The 73 logical
 programs are thirty-two observational tracepoints/kprobes/kretprobes (including the
 fork/exit lifecycle edges, `inode_link`/`symlink`, `pivot_root`/`umount`,
 the `io_uring` ring-creation sensor, both in-memory exec guards, and the six
-`set*id` LSM check programs), six `fexit` volume counters, twenty-two BPF-LSM
+`set*id` LSM check programs), six `fexit` volume counters, twenty-eight BPF-LSM
 guarded-file/process-hardening programs (including the optional
 `lsm/inode_rmdir`, `lsm/inode_link`, `lsm/inode_getattr`, `lsm/bpf_map`,
 `lsm/bprm_committing_creds`, `lsm/task_alloc`, `lsm/sb_mount`, `lsm/move_mount`,
-`lsm/sb_umount`, and `lsm/socket_create` hooks), four Phase 7
+`lsm/sb_umount`, `lsm/sb_pivotroot`, `lsm/task_kill`, `lsm/bpf`, `lsm/inode_setxattr`,
+`lsm/inode_removexattr`, `lsm/file_ioctl` and `lsm/socket_create` hooks), four Phase 7
 `cgroup/sock_addr` egress gates, the two V3 `cgroup_skb` wire-tap hooks, and the
 optional `xdp` ingress shield. The cgroup
 and XDP programs are **disabled by default** — they are compiled in but attach only
@@ -514,7 +524,7 @@ daemon; the line says so.
 
 | Command | What it answers | What it does NOT answer |
 |---|---|---|
-| `warden --version` | Which build this is, and the FNV-1a digest of the eBPF object compiled into it. The digest is the part that identifies the object: its **length** does not — a comment-only edit to `bpf/warden.bpf.c` changes the bytes. The current built object is 2,317,440 bytes, SHA-256 `9dab3b20a605d8785c75f2121dc957cbfed2be7867936d02088d084699d2db4d`, FNV-1a `82e0dbc56ff0a215`; `bpf/.built-from` records the BPF source-hash bundling `3c0a8412…` that produced it. It has not been requalified for production: every privileged compatibility, armed-enforcement, containment, live-delivery and 24 h soak row is `NOT_RUN` on the current Release Candidate 8 object. Historical rc.6 rows (five guest rows 655 checks: 655 PASS / 0 FAIL / 0 BLOCKED, 131 per guest including a 74/74 eight-hook per-hook matrix; bare-host Ubuntu 26.04.1 row 57 PASS / 0 FAIL / 0 BLOCKED with host config isolated, raw host-config run 57 PASS / 1 FAIL preserved, eight-hook not run there) belong only to artifact `80828fb0…` / object `241dd44b…` and do not transfer. The rc.3 five-row matrix (93 PASS / 0 FAIL / 2 SKIP), its bare-host `BLOCKED` row and its 6 h short soak (15 of 16 criteria, `soak.ring_drops` FAIL with 329 startup events lost) belong to the previous object and do not transfer. The rc.1 and rc.2 matrices and the rc.2 24 h soak `soak.cpu` FAIL likewise identify different builds. Treat this object as unqualified for production. It is built with debug path prefixes relativised via `-fdebug-prefix-map`, so no builder home path is published. `make bpf` refreshes the provenance stamp after a source change. | Whether the object loads or is compatible with an untested kernel. |
+| `warden --version` | Which build this is, and the FNV-1a digest of the eBPF object compiled into it. The digest is the part that identifies the object: its **length** does not — a comment-only edit to `bpf/warden.bpf.c` changes the bytes. The current built object is 2,469,968 bytes, SHA-256 `1885a842365abf2dbcbcd2d0ce63d628fdaa98a31ab68db6428a002c931d3bcf`, FNV-1a `d12ae3a702f080f5`; `bpf/.built-from` records the BPF source-hash bundling `bc74aeb7…` that produced it. No release binary is built for this rebuilt object, and the prior Wave-4 local binary `99fcaf4e…` is superseded and not paired with it. It has not been requalified for production: every privileged compatibility, armed-enforcement, containment, live-delivery and 24 h soak row is `NOT_RUN` on the current Release Candidate 8 object. Historical rc.6 rows (five guest rows 655 checks: 655 PASS / 0 FAIL / 0 BLOCKED, 131 per guest including a 74/74 eight-hook per-hook matrix; bare-host Ubuntu 26.04.1 row 57 PASS / 0 FAIL / 0 BLOCKED with host config isolated, raw host-config run 57 PASS / 1 FAIL preserved, eight-hook not run there) belong only to artifact `80828fb0…` / object `241dd44b…` and do not transfer. The rc.3 five-row matrix (93 PASS / 0 FAIL / 2 SKIP), its bare-host `BLOCKED` row and its 6 h short soak (15 of 16 criteria, `soak.ring_drops` FAIL with 329 startup events lost) belong to the previous object and do not transfer. The rc.1 and rc.2 matrices and the rc.2 24 h soak `soak.cpu` FAIL likewise identify different builds. Treat this object as unqualified for production. It is built with debug path prefixes relativised via `-fdebug-prefix-map`, so no builder home path is published. `make bpf` refreshes the provenance stamp after a source change. | Whether the object loads or is compatible with an untested kernel. |
 | `warden --check` | What the **config** would cover: every coverage sentence the agent will run on, plus the warnings it refuses to keep to itself (unread keys, empty loader allowlist, a plaintext uplink, an empty app cgroup). Reads the file only — safe as `ExecStartPre`, safe in CI, safe unprivileged. | Anything about the kernel. `net_vol`'s line deliberately ends "the hooks and their totals are unknown here". |
 | `warden --check --strict` | The same config audit, but unread keys become a hard failure instead of a warning — for CI and the deploy gate. Names only key names, never values. Refused beside any mode other than `--check`/`--doctor`. | Anything about the kernel; normal startup still uses the non-fatal audit. |
 | `warden --profile-list --config-json` | M16: the five profile contracts (features, prerequisites, risks, enforcement and degradation behavior), machine-readable. | Whether a profile can attach on this kernel; that needs the privileged VM gate. |
@@ -1115,13 +1125,15 @@ claim — each scenario lists the exact log lines and the pass condition.
 bpf/warden.h         kernel↔userspace ABI (the 360-byte record)
 bpf/warden.bpf.c     the observational CO-RE sensors (32, incl. io_uring ring
                      creation, link/symlink, pivot_root/umount), six fexit volume
-                     counters (incl. the IPv6 datagram pair), twenty-two LSM
+                     counters (incl. the IPv6 datagram pair), twenty-eight LSM
                      guards (incl. inode_rmdir, inode_link, inode_getattr,
                      bpf_map, bprm_committing_creds, task_alloc, sb_mount,
-                     move_mount, sb_umount and socket_create), four
+                     move_mount, sb_umount, sb_pivotroot, task_kill, bpf,
+                     inode_setxattr, inode_removexattr, file_ioctl and
+                     socket_create), four
                      OPTIONAL cgroup egress hooks, the two cgroup_skb wire taps
-                     and the optional XDP shield (67 logical + 3 ABI variants +
-                     9 fentry fast-path trampolines = 76 object sections / 79 symbols)
+                     and the optional XDP shield (73 logical + 6 ABI variants +
+                     9 fentry fast-path trampolines = 82 program sections / 88 symbols)
 bpf/vmlinux.h        generated from this host's BTF
 src/events.rs        ABI mirror + /proc enrichment
 src/config.rs        warden.toml policy + cgroup/mTLS validation + schema version

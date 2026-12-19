@@ -8,22 +8,27 @@ not contain a raw host log, credential, hostname, account, PID, or private IP.
 
 > **Status boundary:** WARDEN `v0.1.0-rc.8` is an unpublished, experimental
 > candidate and not a production-qualified EDR/XDR replacement. Its rebuilt
-> embedded eBPF object is 2,317,440 bytes, SHA-256
-> `9dab3b20a605d8785c75f2121dc957cbfed2be7867936d02088d084699d2db4d`,
-> FNV-1a `82e0dbc56ff0a215` (76 program sections / 79 program symbols: 67
+> embedded eBPF object is 2,469,968 bytes, SHA-256
+> `1885a842365abf2dbcbcd2d0ce63d628fdaa98a31ab68db6428a002c931d3bcf`,
+> FNV-1a `d12ae3a702f080f5` (82 program sections / 88 program symbols: 73
 > logical programs including 32 observational sensors, 6 `fexit` counters and
-> twenty-two BPF-LSM hooks such as the optional `lsm/inode_link`,
-> `lsm/inode_getattr`, `lsm/bpf_map`, `lsm/task_alloc` and mount guards, plus 3
-> cross-kernel ABI variants and 9 `fentry` trampolines). There is no published
-> rc.8 artifact, tag or release.
+> twenty-eight BPF-LSM hooks such as the optional `lsm/inode_link`,
+> `lsm/inode_getattr`, `lsm/bpf_map`, `lsm/task_alloc`, `lsm/sb_pivotroot`,
+> `lsm/task_kill`, `lsm/bpf`, `lsm/inode_setxattr`, `lsm/inode_removexattr`,
+> `lsm/file_ioctl` and mount guards, plus 6 cross-kernel ABI variants and 9
+> `fentry` trampolines). Its `bpf/.built-from` source digest is `bc74aeb7…`.
+> There is no published rc.8 artifact, tag or release, and no release binary is
+> built for this rebuilt object (the prior Wave-4 local binary `99fcaf4e…` is
+> superseded and not paired with it).
 >
-> This object also includes the Wave-4 post-audit hardening fixes across BPF,
-> containment, delivery, detection, and process enforcement; those source
-> changes do not qualify the object.
+> This object also includes the Wave-4, Wave-5, Wave-6, Wave-7 and Wave-8
+> post-audit hardening fixes across BPF, containment, delivery, detection,
+> self-defense and process enforcement; those source changes do not qualify the
+> object.
 >
 > **No privileged qualification has been run against the current object.**
 > Every qualification row is `NOT_RUN` on Release Candidate 8: the five
-> guest-kernel rows, bare-host row, armed egress and per-hook twenty-two-hook
+> guest-kernel rows, bare-host row, armed egress and per-hook twenty-eight-hook
 > BPF-LSM matrices, exhaustive egress matrix, kill-responder edge matrix, real
 > host containment, deep remote actions, live WARDEN Cloud/SENTINEL delivery,
 > E-09 forced insert refusal, clean-host install/service/reload/deadman row and

@@ -11,10 +11,12 @@ No changes are queued after `0.1.0-rc.8`.
 
 ## [0.1.0-rc.8] — 2026-12-19
 
-Unpublished, untagged, and not qualified. This candidate integrates the Wave-3,
-Wave-4 and Wave-5 hardening packages and rebuilds the embedded eBPF object to 76 program sections
-(79 program symbols): 67 logical programs, three cross-kernel ABI variants and
-nine `fentry` fast-path trampolines. No privileged qualification has been run
+Unpublished, untagged, and not qualified. This candidate integrates the Wave-3
+through Wave-8 hardening packages and rebuilds the embedded eBPF object to 82 program sections
+(88 program symbols): 73 logical programs, six cross-kernel ABI variants and
+nine `fentry` fast-path trampolines. No release binary is built for this
+rebuilt object; the prior Wave-4 local binary `99fcaf4e…` is superseded and
+must not be paired with it. No privileged qualification has been run
 against the rc.8 object: compatibility, armed-enforcement, containment,
 live-delivery and 24 h soak rows are `NOT_RUN`, and rc.6/rc.7 evidence belongs
 to its own artifacts and does not transfer. Production remains `NOT QUALIFIED`.
@@ -52,6 +54,32 @@ to its own artifacts and does not transfer. Production remains `NOT QUALIFIED`.
   `scripts/hardening/verify_os_hardening.sh`). Warden never edits
   bootloaders, keys, kernel command lines, IMA policy, or dm-verity tables; the
   existing rc.8 qualification boundary is unchanged.
+- **Wave-6 LSM self-defense boundaries.** New `lsm/task_kill`,
+  `lsm/sb_pivotroot`, dual-arity `lsm/inode_setxattr` and
+  `lsm/inode_removexattr`, and `lsm/file_ioctl` (including
+  `FS_IOC_ENABLE_VERITY`) guards. `lsm/bpf` uses dual 3-arg/4-arg programs
+  (`warden_guard_bpf` and `warden_guard_bpf_kernel`) selected from the kernel
+  BTF prototype, blocking foreign BPF detach/update while allowing kernel-side
+  calls. The shipped systemd unit keeps `PrivateDevices=true` with no
+  misleading `/dev/mapper/control` access directive, so dm-verity fails closed
+  to `unknown` under `User=warden`.
+- **Wave-7 containment and preflight hardening.** Added
+  `WARDEN_GUARD_ALLOW_INIT` and automatic guarding of Warden's own
+  `cgroup.kill`/`cgroup.freeze`, a `BPF_MAP_FREEZE` gate with
+  `WARDEN_BPFLOAD` telemetry before `enforce_armed()`, BTF arity preflight for
+  the xattr LSM hooks, and a coalescing SIGHUP rate limiter
+  (`SIGHUP_MIN_INTERVAL`).
+- **Wave-8 self-cgroup and descriptor hardening.** `self_cgroup_control_paths()`
+  now includes `cgroup.procs` and is pinned at startup in
+  `guarded_inode_storage`; cgroup drift emits
+  `endpoint:self_tamper: Warden cgroup path drifted`. `socket_create` blocks
+  `AF_PACKET`, `AF_XDP` (44) and `SOCK_RAW` (3) during containment, and
+  `file_receive` enforces `guard_inode` plus full `anon_inode:[io_uring]`
+  matching.
+- **Wave-6/7/8 regression coverage.** Added self-defense, hardening and
+  dual-arity BTF-selection tests covering the new hooks, guarded init/self-cgroup
+  behavior, `BPF_MAP_FREEZE` ordering, drift detection, socket blocking and
+  FD-passing guards.
 
 ### Fixed
 
@@ -172,6 +200,18 @@ to its own artifacts and does not transfer. Production remains `NOT QUALIFIED`.
   - `KernelIntegrityMonitor` verifies `/sys/module` against `SYSFS_MAGIC` and
     `/sys/kernel/tracing/enabled_functions` against tracefs or debugfs magic
     before reading ftrace hooks or crossing module evidence.
+- **Wave-6/7/8 review fixes.**
+  - `lsm/bpf` loads a dual-arity 3-arg/4-arg program pair chosen from BTF
+    (`BPF_PROG_3ARG`/`BPF_PROG_4ARG`), so both older kernels and the Linux 7.0
+    4-argument LSM prototype are covered; `warden_guard_bpf_kernel` allows
+    kernel-originated calls and the legacy variant guards detach/update.
+  - The service unit drops the ineffective `/dev/mapper/control` device access
+    directives; the node is `0600 root:root`, so dm-verity fails closed to
+    `unknown` instead of claiming access the `warden` user does not have.
+  - Self-cgroup control paths include `cgroup.procs`, drift detection reports
+    `endpoint:self_tamper: Warden cgroup path drifted`, containment blocks
+    `AF_PACKET`/`AF_XDP`/`SOCK_RAW`, and `file_receive` enforces `guard_inode`
+    and full `anon_inode:[io_uring]` matching.
 
 ## [0.1.0-rc.7] — 2026-12-17
 

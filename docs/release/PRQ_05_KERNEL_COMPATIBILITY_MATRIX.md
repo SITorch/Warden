@@ -1,29 +1,39 @@
 # WARDEN-PRQ-01 — Phase 5 Kernel / Distribution Compatibility Matrix
 
-status=`NOT_QUALIFIED — RC.8 qualification build not executed: five guest rows, bare-host row, armed egress, exhaustive egress, twenty-two-hook armed matrix, kill-responder matrix, containment, remote actions, live Cloud/SENTINEL delivery, E-09 and 24 h soak all NOT_RUN; historical rc.6/rc.7 evidence applies only to its own artifacts/objects`
+status=`NOT_QUALIFIED — RC.8 qualification build not executed: five guest rows, bare-host row, armed egress, exhaustive egress, twenty-eight-hook armed matrix, kill-responder matrix, containment, remote actions, live Cloud/SENTINEL delivery, E-09 and 24 h soak all NOT_RUN; historical rc.6/rc.7 evidence applies only to its own artifacts/objects`
 
 version warden 0.1.0-rc.8
 
 The current candidate is `warden 0.1.0-rc.8`, an **unpublished** qualification
-candidate. Its rebuilt embedded eBPF object is 2,317,440 bytes, object SHA-256
-`9dab3b20a605d8785c75f2121dc957cbfed2be7867936d02088d084699d2db4d`,
-FNV-1a `82e0dbc56ff0a215` (76 program sections / 79 program symbols: 67
-logical programs, 3 cross-kernel ABI variants, 9 `fentry` trampolines; 32
-observational sensors, 6 `fexit` volume counters, twenty-two BPF-LSM
+candidate. Its rebuilt embedded eBPF object is 2,469,968 bytes, object SHA-256
+`1885a842365abf2dbcbcd2d0ce63d628fdaa98a31ab68db6428a002c931d3bcf`,
+FNV-1a `d12ae3a702f080f5` (82 program sections / 88 program symbols: 73
+logical programs, 6 cross-kernel ABI variants, 9 `fentry` trampolines; 32
+observational sensors, 6 `fexit` volume counters, twenty-eight BPF-LSM
 guarded-file/process-hardening hooks including the optional `lsm/inode_link`,
 `lsm/inode_getattr`, `lsm/bpf_map`, `lsm/bprm_committing_creds`,
-`lsm/task_alloc`, `lsm/sb_mount`, `lsm/move_mount`, `lsm/sb_umount` and
-`lsm/socket_create`, 4 cgroup egress gates, 2 `cgroup_skb` wire taps and 1
-optional XDP shield). It carries the Wave 1/Wave 2/Wave 3/Wave 4 source fixes: BPF
-lifecycle authorization, kernelfs mount exemptions, verified sticky-origin and
-ancestor name classification, atomic staged quarantine with rollback cleanup,
+`lsm/task_alloc`, `lsm/sb_mount`, `lsm/move_mount`, `lsm/sb_umount`,
+`lsm/sb_pivotroot`, `lsm/task_kill`, `lsm/bpf`, `lsm/inode_setxattr`,
+`lsm/inode_removexattr`, `lsm/file_ioctl` and `lsm/socket_create`, 4 cgroup
+egress gates, 2 `cgroup_skb` wire taps and 1 optional XDP shield). Its
+`bpf/.built-from` source digest is `bc74aeb7…`; no release binary is built for
+this rebuilt object (the prior Wave-4 local binary `99fcaf4e…` is superseded).
+It carries the Wave 1 through Wave 8 source fixes: BPF lifecycle authorization,
+kernelfs mount exemptions, verified sticky-origin and ancestor name
+classification, atomic staged quarantine with rollback cleanup,
 `lsm/inode_getattr` metadata guard, unified network canonicalization, guarded
-mount boundaries, kernel BPF-map write protection, taint propagation, bounded
-TCP DNS stream reassembly, transactional XDP allowlist updates, fail-visible
-runtime-config/containment cleanup, anonymous RWX/RX tainting via kprobe/fentry,
-4096-bucket XDP miss tracking, canonical XDP shun-boundary checks, isolated
-priority spool channel, fail-closed `CIS-AUTH-1`, and protected-PID verification
-across nested cgroups before remote freeze.
+mount and pivot-root boundaries, kernel BPF-map write protection, taint
+propagation, bounded TCP DNS stream reassembly, transactional XDP allowlist
+updates, fail-visible runtime-config/containment cleanup, anonymous RWX/RX
+tainting via kprobe/fentry, 4096-bucket XDP miss tracking, canonical XDP
+shun-boundary checks, isolated priority spool channel, fail-closed `CIS-AUTH-1`,
+protected-PID verification across nested cgroups before remote freeze, guarded
+init exemption and own-cgroup kill/freeze handling, `BPF_MAP_FREEZE` gating with
+`WARDEN_BPFLOAD` telemetry, BTF arity preflight, coalesced SIGHUP handling,
+pinned self-cgroup control paths with drift detection, container
+`AF_PACKET`/`AF_XDP`/`SOCK_RAW` socket blocking, `file_receive` FD-passing
+guards, read-only OS hardening posture, and the dm-verity systemd fail-closed
+boundary.
 
 **No privileged qualification has been run on this object.** Every qualification
 row below is `NOT_RUN`, and the candidate is explicitly **not qualified**.
@@ -36,10 +46,11 @@ carried forward as qualification of the current Release Candidate 8 object.
 
 ### 1.1 Method and harness boundary
 
-The current Release Candidate 8 embedded eBPF object is 2,317,440 bytes,
-SHA-256 `9dab3b20a605d8785c75f2121dc957cbfed2be7867936d02088d084699d2db4d`,
-FNV-1a `82e0dbc56ff0a215` (76 sections / 79 symbols / 67 logical programs / 22
-BPF-LSM hooks).
+The current Release Candidate 8 embedded eBPF object is 2,469,968 bytes,
+SHA-256 `1885a842365abf2dbcbcd2d0ce63d628fdaa98a31ab68db6428a002c931d3bcf`,
+FNV-1a `d12ae3a702f080f5` (82 sections / 88 symbols / 73 logical programs / 28
+BPF-LSM hooks). No release binary is built for this rebuilt object; the prior
+Wave-4 local binary `99fcaf4e…` is superseded and not paired with it.
 The harness and pre-registered soak plans in the repository are pinned to the
 historical rc.6 or rc.7 artifacts and have not been executed against rc.8.
 Reusing the same scripts on the rc.8 object requires an explicit run and
@@ -53,7 +64,7 @@ review; no row result transfers by similarity of source or object shape.
 | Bare-host row (Ubuntu 26.04.1, `7.0.0-15-generic`) | `NOT_RUN` | Requires user interactive sudo; rc.8 was not executed on the host |
 | Armed egress enforcement matrix (4 hooks) | `NOT_RUN` | Not executed against the rc.8 artifact |
 | Exhaustive cgroup egress matrix | `NOT_RUN` | Not executed against the rc.8 artifact |
-| Per-hook BPF-LSM armed matrix (twenty-two hooks including `inode_link`, `inode_getattr`, `bpf_map`, `task_alloc` and the mount guards) | `NOT_RUN` | Not executed against the rc.8 artifact |
+| Per-hook BPF-LSM armed matrix (twenty-eight hooks including `inode_link`, `inode_getattr`, `bpf_map`, `task_alloc`, `sb_pivotroot`, `task_kill`, `bpf`, `inode_setxattr`, `inode_removexattr`, `file_ioctl` and the mount guards) | `NOT_RUN` | Not executed against the rc.8 artifact |
 | Kill-responder edge matrix | `NOT_RUN` | Not executed against the rc.8 artifact |
 | Real host containment (`contain_host` / `lift_containment`) on a disposable VM | `NOT_RUN` | Not executed against the rc.8 artifact |
 | Deep remote actions (`kill_process`, `freeze_cgroup`, `thaw_cgroup`, `quarantine_file`, `fetch_forensics`) | `NOT_RUN` | Not executed against the rc.8 artifact |

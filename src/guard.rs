@@ -29,6 +29,10 @@ use crate::config::{GuardedFile, SensitiveFile, WARDEN_GUARD_ALLOW_ROOT};
 pub const WARDEN_GUARD_REQUIRE_EXE: u32 = 0x2;
 /// WARDEN-V6-03: Wire-identical to `WARDEN_GUARD_DIR_NO_RENAME` in `bpf/warden.h`.
 pub const WARDEN_GUARD_DIR_NO_RENAME: u32 = 0x4;
+/// W7-01: Wire-identical to `WARDEN_GUARD_ALLOW_INIT` in `bpf/warden.h`.
+/// Permits host PID 1 (`systemd`/init) and Warden itself while denying all other
+/// writers (including uid 0) on Warden's own cgroup control files.
+pub const WARDEN_GUARD_ALLOW_INIT: u32 = 0x8;
 
 /// Open `path` without following a final-component symlink (`O_NOFOLLOW`),
 /// without blocking on FIFOs (`O_NONBLOCK`), and verify via `fstat` that it is
@@ -993,6 +997,72 @@ pub fn resolve_with(
     out
 }
 
+/// W7-01: Extract the cgroup v2 unified relative path from `/proc/self/cgroup`
+/// contents (line starting with `0::`). Returns `None` for root cgroup (`/`)
+/// or malformed paths so we never guard the host root cgroup.
+pub fn parse_proc_cgroup_v2_path(contents: &str) -> Option<String> {
+    for line in contents.lines() {
+        if let Some(rel) = line.strip_prefix("0::") {
+            let rel = rel.trim();
+            if rel.is_empty() || rel == "/" || rel.contains("..") || !rel.starts_with('/') {
+                return None;
+            }
+            return Some(rel.to_string());
+        }
+    }
+    None
+}
+
+/// W7-01 / W8-01 / W8-04: Resolve Warden's own cgroup v2 control file paths
+/// (`cgroup.kill`, `cgroup.freeze`, `cgroup.procs`) from `/proc/self/cgroup`.
+pub fn self_cgroup_control_paths() -> Vec<String> {
+    let Ok(proc_cg) = std::fs::read_to_string("/proc/self/cgroup") else {
+        return Vec::new();
+    };
+    let Some(rel) = parse_proc_cgroup_v2_path(&proc_cg) else {
+        return Vec::new();
+    };
+    let base = format!("/sys/fs/cgroup{rel}");
+    ["cgroup.kill", "cgroup.freeze", "cgroup.procs"]
+        .into_iter()
+        .map(|leaf| format!("{base}/{leaf}"))
+        .collect()
+}
+
+/// W7-01 / W8-01: Auto-guard Warden's own cgroup v2 `cgroup.kill`, `cgroup.freeze`,
+/// and `cgroup.procs` control files (allowing host PID 1 + Warden itself via
+/// `WARDEN_GUARD_ALLOW_INIT`).
+pub fn enroll_self_cgroup_control_guards(
+    out: &mut std::collections::BTreeMap<(u64, u64), GuardPolicy>,
+) {
+    for path in self_cgroup_control_paths() {
+        if let Ok(meta) = stat_regular_nofollow(&path) {
+            let key = (to_kernel_dev(meta.st_dev()), meta.st_ino());
+            match out.get_mut(&key) {
+                Some(existing) => {
+                    existing.authorized_uid = u32::MAX;
+                    existing.deny_intents |= crate::config::WARDEN_INTENT_WRITE;
+                    existing.flags =
+                        (existing.flags & !WARDEN_GUARD_ALLOW_ROOT) | WARDEN_GUARD_ALLOW_INIT;
+                }
+                None => {
+                    out.insert(
+                        key,
+                        GuardPolicy {
+                            authorized_uid: u32::MAX,
+                            deny_intents: crate::config::WARDEN_INTENT_WRITE,
+                            flags: WARDEN_GUARD_ALLOW_INIT,
+                            observe_intents: 0,
+                            authorized_exe_dev: 0,
+                            authorized_exe_ino: 0,
+                        },
+                    );
+                }
+            }
+        }
+    }
+}
+
 type PinnedExeFingerprint = (u64, u64, [u8; 32]);
 type PinnedAuthorizedExes =
     std::sync::Mutex<std::collections::HashMap<String, PinnedExeFingerprint>>;
@@ -1119,7 +1189,11 @@ mod tests {
         buf[DM_FLAGS_OFFSET..DM_FLAGS_OFFSET + 4].copy_from_slice(&flags.to_ne_bytes());
         let mut pos = DM_IOCTL_HEADER_BYTES;
         for (idx, (target_type, args)) in targets.iter().enumerate() {
-            let next = if idx + 1 < targets.len() { 128usize } else { 0 };
+            let next = if idx + 1 < targets.len() {
+                (idx + 1) * 128usize
+            } else {
+                0
+            };
             buf[pos + 20..pos + 24].copy_from_slice(&(next as u32).to_ne_bytes());
             let type_bytes = target_type.as_bytes();
             buf[pos + 24..pos + 24 + type_bytes.len()].copy_from_slice(type_bytes);
@@ -1148,6 +1222,25 @@ mod tests {
         assert_eq!(
             parse_dm_table_status_response(&valid).unwrap(),
             DmTableStatusResponse::Targets(vec![
+                DmTargetStatus {
+                    target_type: "verity".into(),
+                    status: Some('V'),
+                },
+                DmTargetStatus {
+                    target_type: "linear".into(),
+                    status: Some('0'),
+                },
+            ])
+        );
+
+        let three = dm_status_response(0, &[("verity", "V"), ("verity", "V"), ("linear", "0")]);
+        assert_eq!(
+            parse_dm_table_status_response(&three).unwrap(),
+            DmTableStatusResponse::Targets(vec![
+                DmTargetStatus {
+                    target_type: "verity".into(),
+                    status: Some('V'),
+                },
                 DmTargetStatus {
                     target_type: "verity".into(),
                     status: Some('V'),

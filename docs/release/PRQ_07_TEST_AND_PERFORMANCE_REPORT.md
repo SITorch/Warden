@@ -1,9 +1,12 @@
 # WARDEN-PRQ-01 — Phase 7 Test Coverage & Performance / Soak Report
 
 > **Release Candidate 8 boundary (2026-12-19):** the current candidate is
-> `0.1.0-rc.8` (local binary `99fcaf4e…`, object `9dab3b20…`, 2,317,440 bytes,
-> FNV-1a `82e0dbc56ff0a215`, carrying Wave 1/Wave 2/Wave 3/Wave 4 source fixes).
-> It has **not been requalified**: every privileged and soak row is `NOT_RUN`
+> `0.1.0-rc.8` (no release binary built for the rebuilt object; object
+> `1885a842…`, 2,469,968 bytes, FNV-1a `d12ae3a702f080f5`, 82 sections / 88
+> symbols / 73 logical programs / 28 BPF-LSM hooks, carrying Wave 1 through
+> Wave 8 source fixes). The prior Wave-4 local binary `99fcaf4e…` is superseded
+> and must not be paired with this rebuilt object. It has **not been
+> requalified**: every privileged and soak row is `NOT_RUN`
 > on the current object. Unprivileged source tests pass on this tree, but they
 > do not qualify a kernel, enforcement path or soak. The rc.3/rc.6 soak
 > evidence and the dated rc.7 boundary below apply only to their own historical

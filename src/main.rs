@@ -1121,6 +1121,7 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
     // W8-HI-10: Enroll absolute canary/watch paths into kernel `WARDEN_INTENT_WRITE`
     // observation so in-place writes without unlink/rename still trigger alerts.
     guard::enroll_canary_observe_inodes(&mut guarded, &cfg.file_rules.watch_names);
+    guard::enroll_self_cgroup_control_guards(&mut guarded);
     let observed_inodes = guarded.values().filter(|p| p.observe_intents != 0).count();
     let tracked_guard_paths = configured_guard_paths(&cfg);
     let g = loaded.sync_guarded_inodes(&guarded, &tracked_guard_paths)?;
@@ -1795,15 +1796,65 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
         );
     }
     log::info!("entering event loop");
+    // W7-04: Coalescing SIGHUP cooldown (2s) prevents rapid SIGHUP floods from
+    // starving the main ringbuf event loop while guaranteeing that any reload
+    // arriving during cooldown executes once the window elapses.
+    // W8-01: Track Warden's initial cgroup v2 path so any unauthorized cgroup
+    // migration is flagged immediately as `endpoint:self_tamper` and re-guarded.
+    let mut tracked_self_cgroup: Option<String> = std::fs::read_to_string("/proc/self/cgroup")
+        .ok()
+        .and_then(|s| guard::parse_proc_cgroup_v2_path(&s));
+    const SIGHUP_MIN_INTERVAL: Duration = Duration::from_secs(2);
+    let mut last_sighup_reload: Option<Instant> = None;
+    let mut deferred_sighup: bool = false;
+    let mut suppressed_sighups: u64 = 0;
+
     main_loop_liveness.store(heartbeat::monotonic_now_ns(), Ordering::Relaxed);
     while !shutdown.load(Ordering::Relaxed) {
         // W8-M35: Record forward progress of the main eBPF event loop.
         main_loop_liveness.store(heartbeat::monotonic_now_ns(), Ordering::Relaxed);
-        // Policy reload on SIGHUP.
+        // Policy reload on SIGHUP (with W7-04 flood rate-limiting & coalescing).
         // BUG-02: NEVER clear `cloud_emergency_disarmed` automatically on SIGHUP;
         // an emergency disarm is a sticky safety latch that must not be silently
         // undone by a routine config reload.
-        if reload.swap(false, Ordering::Relaxed) {
+        let sighup_arrived = reload.swap(false, Ordering::Relaxed);
+        let run_sighup_reload = if sighup_arrived {
+            match last_sighup_reload {
+                Some(prev) if prev.elapsed() < SIGHUP_MIN_INTERVAL => {
+                    suppressed_sighups = suppressed_sighups.saturating_add(1);
+                    if !deferred_sighup {
+                        log::warn!(
+                            "SIGHUP: rate-limiting rapid reload burst (cooldown {}s); coalescing pending reload",
+                            SIGHUP_MIN_INTERVAL.as_secs()
+                        );
+                    }
+                    deferred_sighup = true;
+                    false
+                }
+                _ => {
+                    last_sighup_reload = Some(Instant::now());
+                    deferred_sighup = false;
+                    suppressed_sighups = 0;
+                    true
+                }
+            }
+        } else if deferred_sighup
+            && last_sighup_reload.is_none_or(|prev| prev.elapsed() >= SIGHUP_MIN_INTERVAL)
+        {
+            if suppressed_sighups > 1 {
+                log::warn!(
+                    "SIGHUP: executing coalesced reload after suppressing {} rapid signal(s)",
+                    suppressed_sighups
+                );
+            }
+            last_sighup_reload = Some(Instant::now());
+            deferred_sighup = false;
+            suppressed_sighups = 0;
+            true
+        } else {
+            false
+        };
+        if run_sighup_reload {
             if cloud_emergency_disarmed {
                 log::warn!(
                     "SIGHUP: emergency disarm latch is ACTIVE; reloading detection policy only                      while keeping ALL in-kernel enforcement gates disarmed"
@@ -2009,6 +2060,7 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                         &mut guarded,
                         &fresh.file_rules.watch_names,
                     );
+                    guard::enroll_self_cgroup_control_guards(&mut guarded);
                     let observed_inodes =
                         guarded.values().filter(|p| p.observe_intents != 0).count();
                     let tracked_guard_paths = configured_guard_paths(&fresh);
@@ -2657,6 +2709,18 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
             // keep pointing at the old, now-unlinked inode and silently guard
             // nothing. Re-running resolve() each tick is what makes protection track
             // the file's CURRENT inode within one PROTECT_REFRESH of it changing.
+            // W8-01: Detect unauthorized cgroup migration of Warden itself.
+            let cur_self_cg = std::fs::read_to_string("/proc/self/cgroup")
+                .ok()
+                .and_then(|s| guard::parse_proc_cgroup_v2_path(&s));
+            if tracked_self_cgroup.is_some() && cur_self_cg != tracked_self_cgroup {
+                log::error!(
+                    "endpoint:self_tamper: Warden cgroup path drifted ({:?} -> {:?}); re-enrolling cgroup.kill/freeze/procs guards",
+                    tracked_self_cgroup,
+                    cur_self_cg
+                );
+                tracked_self_cgroup = cur_self_cg;
+            }
             let mut guarded = guard::resolve_with(
                 &detector.config().enforce.guarded_files,
                 &detector.config().sensitive_files.files,
@@ -2665,6 +2729,7 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                 &mut guarded,
                 &detector.config().file_rules.watch_names,
             );
+            guard::enroll_self_cgroup_control_guards(&mut guarded);
             let tracked_guard_paths = configured_guard_paths(detector.config());
             if let Err(e) = loaded.sync_guarded_inodes(&guarded, &tracked_guard_paths) {
                 log::warn!("periodic sync_guarded_inodes failed: {e}");
@@ -3544,6 +3609,7 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                 &mut guarded,
                 &detector.config().file_rules.watch_names,
             );
+            guard::enroll_self_cgroup_control_guards(&mut guarded);
             let tracked_guard_paths = configured_guard_paths(detector.config());
             if let Err(e) = loaded.sync_guarded_inodes(&guarded, &tracked_guard_paths) {
                 log::warn!("event-driven sync_guarded_inodes failed: {e}");

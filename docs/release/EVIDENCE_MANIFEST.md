@@ -1,9 +1,9 @@
 # Warden Build & Integrity Evidence Manifest (v18)
 
-- **Generated (UTC)**: `2026-12-19T15:10:44Z`
-- **Source Revision**: `a43261277c3c0616a4face914b5a12ed9136a62f`
+- **Generated (UTC)**: `2026-12-19T17:56:23Z`
+- **Source Revision**: `7725aab6a82fa9c11537567c3ffb68d3eb04af55`
 - **Rust modules (`src/*.rs`)**: `65`
-- **Qualification Notice**: Current artifact digest `99fcaf4e7faf…` (`warden`) (full SHA-256: `99fcaf4e7faf0ff2c644bd9a3959f5987c9b4370ba5c6109619996d722f6ecac`). Multi-kernel qualification records live in `docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md` and apply only to matching digests.
+- **Qualification Notice**: Current artifact digest `1885a842365a…` (`bpf/warden.bpf.o`) (full SHA-256: `1885a842365abf2dbcbcd2d0ce63d628fdaa98a31ab68db6428a002c931d3bcf`). Multi-kernel qualification records live in `docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md` and apply only to matching digests.
 
 ## Core Build, Deployment, SBOM & eBPF Artifacts
 
@@ -11,24 +11,23 @@
 | :--- | ---: | :--- |
 | `Cargo.toml` | 1577 | `6e4667a9d53e752d6f762aeb39a368bbe2a60ada19b87c68da0e8469cb0c285b` |
 | `Cargo.lock` | 16687 | `7daae23f5fda5fe095adffc3a5995bfe9734f103f4f28b614b73720f2d8c28ed` |
-| `Makefile` | 11560 | `db719dcf1552bf5670bda150c00541766b010079b0987cfc52b99a1128b0259b` |
+| `Makefile` | 11569 | `8dce6b6d39e3ed538fd85986207607e1667925b20dcb13c852b98c29cb142dbd` |
 | `config/warden.toml` | 70428 | `1491ac239551868f57bcc4b37bec24e2c543b5000464122945dd255a97579eda` |
 | `scripts/install_wizard.sh` | 15896 | `fe9d5f3ac1881f70ce972db3cdd5b791dd8f9283be8e0e279cfbc97a7f1222ce` |
 | `scripts/warden-tracefs-grant.sh` | 6829 | `a98ffdadff0870ee2b9cf7ebfb82c3986c41fb7cf6c054150d5fcdde44e4f140` |
 | `scripts/hardening/warden-os-hardening-profile.toml` | 1755 | `76f2b08331e417c8406723a846c1acae38b47fa360eac293cefa55e514aff1bb` |
 | `scripts/hardening/verify_os_hardening.sh` | 6874 | `45485279b9691525331a79e7332656d24fee0e533d2326d19873720a07409290` |
-| `systemd/warden.service` | 13658 | `49006daeccf4d82c966bac446a2d966e24e4339f0d720afae9ee98dd23898377` |
+| `systemd/warden.service` | 13888 | `6ec017e6e170bf9f4001191e4ca40619c15fc63bbc3bdd06eb1a61dfd95e7770` |
 | `systemd/warden-tracefs.service` | 3573 | `1a082a0255e330a83e0b2f76eb53675edb2874e259ba39d0c2b8ec8ec6970452` |
 | `systemd/warden-deadman@.service` | 3063 | `54ad82978f239a39f034d5527858c8cee9da61b85a12ebf08863a6062fd4aa75` |
 | `systemd/warden.sysusers` | 152 | `ae37605e32ea37d1f935e5df76c3ff80839007a9b58a6252699cacd5fa386579` |
 | `systemd/warden-xdp.conf.example` | 770 | `2c88fbbb59fb053a7d1692e1aa36cb2c92c1b0e75599e9db9751423fd6809809` |
 | `systemd/warden-observe-minimal.conf.example` | 755 | `7b2bf71b94edc307e7f7d2b695173c0875db53eb303f46d85618c06e7cccbb30` |
-| `bpf/warden.h` | 60570 | `219b2be9df0dd63264c7599b6f60492d67651cd02f899f09dcc15958302ba386` |
-| `bpf/warden.bpf.c` | 219459 | `f7d89c86ae741b4b0c630f401a57b49d094be78578a52819779865c80919b775` |
-| `bpf/warden.bpf.o` | 2317440 | `9dab3b20a605d8785c75f2121dc957cbfed2be7867936d02088d084699d2db4d` |
-| `bpf/.built-from` | 130 | `8fec1fa67ede8ca300e8150020d3e16ac6503f9920acb58da5336f375b844b61` |
-| `docs/release/warden_beta2.spdx.json` | 69953 | `04c03cd6793a8d1d9c642e7a2d8989ed733c67a7813701a060572dfc7aee11d5` |
-| `target/release/warden` | 9780744 | `99fcaf4e7faf0ff2c644bd9a3959f5987c9b4370ba5c6109619996d722f6ecac` |
+| `bpf/warden.h` | 60701 | `cb93dcdd3e9e19f37d0a904a064bf50faf58195fbd6aca81180164784426a277` |
+| `bpf/warden.bpf.c` | 228358 | `ec0560eada7ba072fc179daa16099371aefd0321c7435768835285d7475c1eb3` |
+| `bpf/warden.bpf.o` | 2469968 | `1885a842365abf2dbcbcd2d0ce63d628fdaa98a31ab68db6428a002c931d3bcf` |
+| `bpf/.built-from` | 130 | `8a638fd86fda64b8ea65599b6f5a5d14cddf67fdc21496e341095636ac0f9e0d` |
+| `docs/release/warden_beta2.spdx.json` | 70197 | `5a03d2a722029eb52c975f8c07505d8442292cb7dabb372ad1e5229f3d305ac3` |
 
 ## Userspace Source Modules (`src/*.rs`)
 
@@ -40,7 +39,7 @@
 | `src/binary_provenance.rs` | 108994 | `df471eb5f642d2da9efffbc240bb5df10d86ca0c480b745448cb8211401cd167` |
 | `src/blind_spots.rs` | 86411 | `c33a0eaf0f611b6f5de606b26d2d458cc17e3ab700357983d13e035d5a3465e2` |
 | `src/bridge.rs` | 120182 | `34518bdf783474a22278271e325f98dfc671ea1998ab9cead65b3925e10ef4fc` |
-| `src/btf_compat.rs` | 41716 | `c26098ca6cffd0ff1770680c39db099e27a8449a58a04564b287dbd180c5df33` |
+| `src/btf_compat.rs` | 51962 | `995ab03b63d1288ca68673af2c29cc1378ceb25124068b53d7732892b0198a79` |
 | `src/c2.rs` | 63487 | `dcccbabdf6eeeef9c954ccdc242a673256540f95e20ae4877df0e50326333428` |
 | `src/cis_audit.rs` | 47062 | `bc39683038bd77684cfb38de8b384fb36456b2219d4063377489ecdab9cdd314` |
 | `src/cloud_ai_defense.rs` | 23835 | `3d426568849b4afee7e06000105caba2b9a1cce43ce591751b91bcf0b06f3308` |
@@ -58,7 +57,7 @@
 | `src/events.rs` | 162579 | `1c8b3c442c814fc8fb2398c6330e907c11e79962d3b3214450cd526df5bfeb11` |
 | `src/explain.rs` | 111657 | `75920eb662fe5a1bd3d61321f1af35936287ae4d0118013f88ad51f518eac44b` |
 | `src/fleet_context.rs` | 11236 | `96a14488a2a477ba95babd84bc64573168207ac76fbacb1d165a3ee5f974f4ec` |
-| `src/guard.rs` | 58977 | `9eb63eb34f4e1f748dd26508f4d52b8312ad87d31dbc99d47bcef8e186d9191a` |
+| `src/guard.rs` | 62622 | `cbba8d5221298f4daa42e6180c19351bc3f52cd3af0a4d026c8f881ba4eb0530` |
 | `src/health.rs` | 126101 | `d2216985ba1dbbf88392cdb4170db60c5074c8e15e35dd762c7748aa7c8590fb` |
 | `src/heartbeat.rs` | 44211 | `e75e79d780859ec026684e2e72cfb992a85584f13903f417b32846ca37121887` |
 | `src/hmac.rs` | 14477 | `ca64b8a77e10442be96f4853186fee4ea55da3385e4345da5d6a453095bf0127` |
@@ -68,8 +67,8 @@
 | `src/kernel_integrity.rs` | 59829 | `797c3be465b1a5b48495af91091ca9e7a54bd7270cfce006d2bc6ab3354042bc` |
 | `src/lib.rs` | 1734 | `192b307b9c2de6478515649f91a707b293f44520f9f1fff6ee827198468f5cef` |
 | `src/lineage.rs` | 11974 | `8689e647667786be12d8f7e7e5fd45a111a3083e4904df1ec708414f70c77bbb` |
-| `src/loader.rs` | 235356 | `9303ad6f9d9c0d628cd004cbabb9e169bf34d5e5c89ae9d0cd1536d3874cc027` |
-| `src/main.rs` | 323582 | `82e7279362e540abc276031616a15d56b76bf761554bcb22fc83d752ed67fb88` |
+| `src/loader.rs` | 240835 | `fd8ffb358bd4d81b1c07f109cb69c2bf7ea643200874c38c4f0b292ff4e3dd73` |
+| `src/main.rs` | 326780 | `0c6eacb6bc9e97a1e2d94fc72e591c9b727ca9a4e00aac0bc43737cce5e8f3d6` |
 | `src/net_canon.rs` | 2071 | `6a17d2affa1421e4ef04723e2efbe6d51e992003e8a57624db21c5c4f6b84902` |
 | `src/net_defense.rs` | 17200 | `c729cebdb0a57997e9c43358c03b8bd4c76675c5b47f111a438e0aba1a194772` |
 | `src/net_sketch.rs` | 10573 | `16332e077934d3f75f61ac2311641aab682dc0996804eee7a0bada877de6249d` |
