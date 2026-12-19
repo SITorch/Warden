@@ -11,8 +11,8 @@ No changes are queued after `0.1.0-rc.8`.
 
 ## [0.1.0-rc.8] — 2026-12-19
 
-Unpublished, untagged, and not qualified. This candidate integrates the Wave-3
-and Wave-4 hardening packages and rebuilds the embedded eBPF object to 76 program sections
+Unpublished, untagged, and not qualified. This candidate integrates the Wave-3,
+Wave-4 and Wave-5 hardening packages and rebuilds the embedded eBPF object to 76 program sections
 (79 program symbols): 67 logical programs, three cross-kernel ABI variants and
 nine `fentry` fast-path trampolines. No privileged qualification has been run
 against the rc.8 object: compatibility, armed-enforcement, containment,
@@ -40,6 +40,18 @@ to its own artifacts and does not transfer. Production remains `NOT QUALIFIED`.
   boundaries, broad and IPv4-mapped-overlapping lifeline CIDR rejection,
   priority taint eviction, CIS shadow handling, nested-cgroup freeze refusal,
   priority spool isolation and fail-closed host-root binding.
+- **Wave-5 read-only OS hardening posture.** New `[os_hardening]` policy and
+  bounded probes for Secure Boot, kernel lockdown, IMA, and dm-verity, with
+  explicit unknown/unsupported/permission-denied states, report-only
+  `endpoint:os_posture` monitor deduplication, `--doctor` lines, four CIS checks
+  (18 total), host-capability/baseline drift entries, and optional
+  `os_hardening` cloud posture payload. Ships the `Secure Boot +
+  lockdown=integrity` deployment profile
+  (`docs/security/WARDEN_OS_HARDENING_PROFILE.md`,
+  `scripts/hardening/warden-os-hardening-profile.toml`, and the read-only
+  `scripts/hardening/verify_os_hardening.sh`). Warden never edits
+  bootloaders, keys, kernel command lines, IMA policy, or dm-verity tables; the
+  existing rc.8 qualification boundary is unchanged.
 
 ### Fixed
 

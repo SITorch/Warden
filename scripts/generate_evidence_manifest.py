@@ -53,6 +53,8 @@ def main() -> None:
         "config/warden.toml",
         "scripts/install_wizard.sh",
         "scripts/warden-tracefs-grant.sh",
+        "scripts/hardening/warden-os-hardening-profile.toml",
+        "scripts/hardening/verify_os_hardening.sh",
         "systemd/warden.service",
         "systemd/warden-tracefs.service",
         "systemd/warden-deadman@.service",

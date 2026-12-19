@@ -467,6 +467,96 @@ impl HostCapabilities {
             required_for: "all eBPF program loading".into(),
         });
 
+        // Wave-5 OS hardening posture capabilities. These are read-only host
+        // measurements; an unverified/unknown posture never becomes Verified.
+        let posture = crate::os_hardening::assess(
+            &crate::os_hardening::ProbePaths::default(),
+            &crate::config::OsHardeningConfig::default(),
+        );
+        let sb_state = match posture.secure_boot {
+            crate::os_hardening::SecureBootStatus::Enabled => CapabilityState::Verified,
+            crate::os_hardening::SecureBootStatus::Disabled
+            | crate::os_hardening::SecureBootStatus::SetupMode => CapabilityState::Unavailable,
+            crate::os_hardening::SecureBootStatus::Unsupported => CapabilityState::Unsupported,
+            crate::os_hardening::SecureBootStatus::Unknown => CapabilityState::Unknown,
+        };
+        capabilities.push(Capability {
+            name: "os_secure_boot".into(),
+            state: sb_state,
+            detail: format!("Secure Boot posture: {}", posture.secure_boot.as_str()),
+            required_for: "UEFI Secure Boot chain attestation".into(),
+        });
+        let lockdown_state = match posture.lockdown.status {
+            crate::os_hardening::LockdownProbeStatus::Observed => {
+                if posture
+                    .lockdown
+                    .active_mode
+                    .is_some_and(|m| m >= crate::os_hardening::LockdownMode::Integrity)
+                {
+                    CapabilityState::Verified
+                } else {
+                    CapabilityState::Unavailable
+                }
+            }
+            crate::os_hardening::LockdownProbeStatus::Unsupported => CapabilityState::Unsupported,
+            crate::os_hardening::LockdownProbeStatus::Unknown => CapabilityState::Unknown,
+        };
+        capabilities.push(Capability {
+            name: "os_lockdown".into(),
+            state: lockdown_state,
+            detail: format!(
+                "lockdown status={}, active={}, minimum={}",
+                posture.lockdown.status.as_str(),
+                posture
+                    .lockdown
+                    .active_mode
+                    .map(|m| m.as_str())
+                    .unwrap_or("none"),
+                posture.lockdown.minimum_required.as_str()
+            ),
+            required_for: "kernel lockdown=integrity minimum posture".into(),
+        });
+        let ima_state = match posture.ima.status {
+            crate::os_hardening::ImaPostureStatus::Active => {
+                if posture.ima.evidence_complete {
+                    CapabilityState::Verified
+                } else {
+                    CapabilityState::Unknown
+                }
+            }
+            crate::os_hardening::ImaPostureStatus::Unsupported => CapabilityState::Unsupported,
+            crate::os_hardening::ImaPostureStatus::Unknown => CapabilityState::Unknown,
+        };
+        capabilities.push(Capability {
+            name: "os_ima".into(),
+            state: ima_state,
+            detail: format!(
+                "IMA status={}, evidence_complete={}, count={:?}, violations={:?}",
+                posture.ima.status.as_str(),
+                posture.ima.evidence_complete,
+                posture.ima.measurement_count,
+                posture.ima.violation_count
+            ),
+            required_for: "IMA runtime measurement and appraisal attestation".into(),
+        });
+        let verity_state = match posture.dm_verity.status {
+            crate::os_hardening::DmVerityStatus::Active => CapabilityState::Verified,
+            crate::os_hardening::DmVerityStatus::Absent => CapabilityState::Unavailable,
+            crate::os_hardening::DmVerityStatus::Unsupported => CapabilityState::Unsupported,
+            crate::os_hardening::DmVerityStatus::Unknown => CapabilityState::Unknown,
+        };
+        capabilities.push(Capability {
+            name: "os_dm_verity".into(),
+            state: verity_state,
+            detail: format!(
+                "dm-verity status={}, devices_examined={}, verity_devices={:?}",
+                posture.dm_verity.status.as_str(),
+                posture.dm_verity.dm_devices_examined,
+                posture.dm_verity.verity_devices
+            ),
+            required_for: "appliance/immutable root filesystem attestation".into(),
+        });
+
         for result in crate::btf_compat::check_all(btf_path) {
             let state = match result.status {
                 crate::btf_compat::Compatibility::Compatible => CapabilityState::Verified,

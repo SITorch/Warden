@@ -55,6 +55,7 @@ mod net_sketch;
 mod net_snap;
 mod net_vol;
 mod network_intel;
+mod os_hardening;
 mod persistence;
 mod policy;
 mod process_identity;
@@ -842,7 +843,7 @@ fn main() -> anyhow::Result<()> {
         if args.doctor {
             // Printed after the policy lines because they are the hedged ones: the
             // operator reads "the hooks are unknown here" and then the host answer.
-            for line in doctor::report() {
+            for line in doctor::report_with_config(&cfg) {
                 println!("{line}");
             }
         }
@@ -1298,6 +1299,7 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                     xdp_armed: loaded.xdp_effective(),
                     state_degraded: cloud_sync::is_state_degraded_locked(&cloud_sd),
                 },
+                cfg.os_hardening.clone(),
             ))
         }
         _ => None,
@@ -1545,6 +1547,7 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
     log::info!("process_identity: bootstrapped {boot_procs} pre-existing process(es) from /proc");
     let mut kernel_monitor = kernel_integrity::KernelIntegrityMonitor::new();
     kernel_monitor.capture_live_baseline();
+    let mut os_hardening_monitor = os_hardening::OsHardeningMonitor::new();
     #[cfg(feature = "network")]
     let mut socket_cov_monitor = {
         let mut m = socket_coverage::SocketCoverageMonitor::new();
@@ -1773,6 +1776,24 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
     let mut last_delivery: Option<deliver::DeliveryStats> = None;
     let mut last_suppressed = 0u64;
 
+    if let Some(posture) = poll_os_hardening_posture(
+        &mut os_hardening_monitor,
+        &detector.config().os_hardening,
+        monotonic_now_ns(),
+        &detector,
+        &deliverer,
+        #[cfg(feature = "enterprise")]
+        &siem_exporter,
+        #[cfg(feature = "enterprise")]
+        &hostname,
+        &mut log_throttle,
+        &mut stats,
+    ) {
+        log::info!(
+            "os_hardening: startup posture {} (report-only attestation)",
+            os_hardening::posture_summary(&posture)
+        );
+    }
     log::info!("entering event loop");
     main_loop_liveness.store(heartbeat::monotonic_now_ns(), Ordering::Relaxed);
     while !shutdown.load(Ordering::Relaxed) {
@@ -2500,6 +2521,19 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                     );
                 }
             }
+            let _ = poll_os_hardening_posture(
+                &mut os_hardening_monitor,
+                &detector.config().os_hardening,
+                ki_now_ns,
+                &detector,
+                &deliverer,
+                #[cfg(feature = "enterprise")]
+                &siem_exporter,
+                #[cfg(feature = "enterprise")]
+                &hostname,
+                &mut log_throttle,
+                &mut stats,
+            );
             let expired_iocs = detector.prune_expired_iocs(wall_epoch_now());
             if expired_iocs > 0 {
                 log::info!("ioc_engine: pruned {expired_iocs} expired indicator(s)");
@@ -4780,6 +4814,62 @@ fn report_config_integrity(
     }
 }
 
+/// Poll the read-only OS hardening posture monitor and emit only newly active
+/// issue keys through the auxiliary finding path. When `[os_hardening] enabled`
+/// is false the monitor state is reset and no findings are emitted; `--doctor`,
+/// CIS and posture uploads still probe independently.
+#[allow(clippy::too_many_arguments)]
+fn poll_os_hardening_posture(
+    monitor: &mut os_hardening::OsHardeningMonitor,
+    policy: &config::OsHardeningConfig,
+    ts_ns: u64,
+    detector: &Detector,
+    deliverer: &Option<Deliverer>,
+    #[cfg(feature = "enterprise")] siem_exporter: &siem_export::SiemFileExporter,
+    #[cfg(feature = "enterprise")] hostname: &str,
+    log_throttle: &mut FindingLogThrottle,
+    stats: &mut Stats,
+) -> Option<os_hardening::OsHardeningPosture> {
+    if !policy.enabled {
+        monitor.reset();
+        return None;
+    }
+    let (posture, findings) = monitor.poll(&os_hardening::ProbePaths::default(), policy, ts_ns);
+    if !findings.is_empty() {
+        log::info!(
+            "os_hardening: posture changed {} (report-only attestation)",
+            os_hardening::posture_summary(&posture)
+        );
+    }
+    for raw in findings {
+        if let Some(finding) = detector.finalize_auxiliary_finding(raw) {
+            let issue = finding
+                .detail
+                .get("issue")
+                .and_then(|v| v.as_str())
+                .unwrap_or("unknown");
+            log::warn!(
+                "os_hardening: posture finding issue={} severity={} tier={} \
+                 (report-only; no boot, kernel, key, or policy change applied)",
+                issue,
+                finding.severity_str(),
+                posture.tier.as_str()
+            );
+            emit_auxiliary_finding(
+                &finding,
+                deliverer,
+                #[cfg(feature = "enterprise")]
+                siem_exporter,
+                #[cfg(feature = "enterprise")]
+                hostname,
+                log_throttle,
+                stats,
+            );
+        }
+    }
+    Some(posture)
+}
+
 /// W8-M40: Centralized finding emission helper for auxiliary sensors so every
 /// finding is exported to SIEM, enqueued to the bridge first, and logged through
 /// `FindingLogThrottle` + `safe_log::FindingLog` (never raw `finding.summary`).
@@ -5880,6 +5970,7 @@ impl PostureWorkerHandle {
 }
 
 #[cfg(feature = "enterprise")]
+#[allow(clippy::too_many_arguments)]
 fn spawn_posture_worker(
     node_id: String,
     hostname: String,
@@ -5888,6 +5979,7 @@ fn spawn_posture_worker(
     posture_tx: std::sync::mpsc::SyncSender<cloud_sync::PostureUploadPayload>,
     resync_requested: std::sync::Arc<std::sync::atomic::AtomicBool>,
     initial_ctx: cis_audit::AgentRuntimeContext,
+    os_hardening_cfg: config::OsHardeningConfig,
 ) -> PostureWorkerHandle {
     let running = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
     let state = std::sync::Arc::new((
@@ -5979,6 +6071,10 @@ fn spawn_posture_worker(
                         }
                     };
 
+                    let os_hardening_posture = os_hardening::assess(
+                        &os_hardening::ProbePaths::default(),
+                        &os_hardening_cfg,
+                    );
                     let report = cloud_sync::PostureUploadPayload {
                         node_id: node_id.clone(),
                         hostname: hostname.clone(),
@@ -5992,6 +6088,7 @@ fn spawn_posture_worker(
                         cis_score: cis_eval.score,
                         cis_checks: cis_eval.checks,
                         cis_drifts: cis_eval.drifts,
+                        os_hardening: Some(os_hardening_posture),
                     };
 
                     if posture_tx.try_send(report).is_ok() {

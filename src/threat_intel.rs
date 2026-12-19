@@ -430,6 +430,7 @@ pub fn default_mitre_for_finding(kind: FindingType) -> (Tactic, &'static str) {
         FindingType::PersistenceChain => (Tactic::Persistence, "T1543"),
         FindingType::SensitiveFileObserved => (Tactic::CredentialAccess, "T1552.001"),
         FindingType::NetworkIntel => (Tactic::CommandAndControl, "T1095"),
+        FindingType::OsPosture => (Tactic::DefenseEvasion, "T1562.001"),
     }
 }
 

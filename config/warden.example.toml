@@ -342,3 +342,10 @@ kill_takedown_attacker = false
 kill_privilege_escalation = false
 kill_ransomware = false
 require_anchored_identity = true
+
+[os_hardening]
+enabled = true
+minimum_lockdown = "integrity"
+require_secure_boot = true
+require_ima = false
+require_dm_verity = false
