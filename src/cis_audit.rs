@@ -541,7 +541,13 @@ impl CisAuditEngine {
             remediation: "Enroll platform keys in firmware Setup Mode, then enable Secure Boot and disable Setup Mode.".into(),
         });
 
-        let required_lockdown = agent_ctx.os_hardening.minimum_lockdown;
+        // CIS compliance always requires at least `integrity`: an operator
+        // setting `minimum_lockdown = "none"` must not turn an unlocked host
+        // into a CIS-BOOT-2 Pass.
+        let required_lockdown = std::cmp::max(
+            agent_ctx.os_hardening.minimum_lockdown,
+            crate::os_hardening::LockdownMode::Integrity,
+        );
         let boot2_st = match posture.lockdown.status {
             crate::os_hardening::LockdownProbeStatus::Observed => {
                 match posture.lockdown.active_mode {
@@ -566,11 +572,7 @@ impl CisAuditEngine {
             actual: format!(
                 "lockdown_status={}, active_mode={}, minimum={}",
                 posture.lockdown.status.as_str(),
-                posture
-                    .lockdown
-                    .active_mode
-                    .map(|m| m.as_str())
-                    .unwrap_or("none"),
+                posture.lockdown.active_mode_display(),
                 required_lockdown.as_str()
             ),
             expected: format!(
@@ -587,6 +589,16 @@ impl CisAuditEngine {
             crate::os_hardening::ImaPostureStatus::Active => {
                 if posture.ima.violation_count.is_some_and(|v| v > 0) {
                     CisStatus::Fail
+                } else if posture
+                    .ima
+                    .measurement_count
+                    .is_some_and(|count| count <= 1)
+                {
+                    if agent_ctx.os_hardening.require_ima {
+                        CisStatus::Fail
+                    } else {
+                        CisStatus::Warn
+                    }
                 } else if posture.ima.violation_count == Some(0) && posture.ima.evidence_complete {
                     CisStatus::Pass
                 } else {
@@ -611,13 +623,15 @@ impl CisAuditEngine {
                 posture.ima.violation_count,
                 posture.ima.hash_algorithm.as_deref().unwrap_or("unknown")
             ),
-            expected: "IMA active, evidence complete, violations=0".into(),
-            remediation: "Enable IMA policy via kernel command line (ima_policy=...) and ensure the Warden reader can read the root-only measurement files; unreadable evidence is reported Unknown, not Pass.".into(),
+            expected: "IMA active, count>1, evidence complete, violations=0".into(),
+            remediation: "Enable IMA policy via kernel command line (ima_policy=...) and ensure the Warden reader can read the root-only measurement files; a stock kernel with only boot_aggregate (count<=1) is Warn/Fail, and unreadable evidence is reported Unknown, not Pass.".into(),
         });
 
         let verity1_st = match posture.dm_verity.status {
             crate::os_hardening::DmVerityStatus::Active => CisStatus::Pass,
+            crate::os_hardening::DmVerityStatus::Corrupted => CisStatus::Fail,
             crate::os_hardening::DmVerityStatus::Absent
+            | crate::os_hardening::DmVerityStatus::Unmounted
             | crate::os_hardening::DmVerityStatus::Unsupported => CisStatus::Warn,
             crate::os_hardening::DmVerityStatus::Unknown => CisStatus::Unknown,
         };
@@ -629,13 +643,15 @@ impl CisAuditEngine {
             status: verity1_st,
             weight: 6,
             actual: format!(
-                "dm_verity_status={}, dm_devices={}, verity_devices={:?}",
+                "dm_verity_status={}, dm_devices={}, verity_devices={:?}, verity_mounts={:?}, corrupted_devices={:?}",
                 posture.dm_verity.status.as_str(),
                 posture.dm_verity.dm_devices_examined,
-                posture.dm_verity.verity_devices
+                posture.dm_verity.verity_devices,
+                posture.dm_verity.verity_mounts,
+                posture.dm_verity.corrupted_devices
             ),
-            expected: "active dm-verity mapping with module dm_verity present and CRYPT-VERITY-*/VERITY-* UUID".into(),
-            remediation: "For appliances/immutable hosts, configure dm-verity root/volume verification at image build time and mount read-only. Status is always reported; when `require_dm_verity = true` it gates the hardening tier, and absent/unsupported is Standard while unknown evidence stays Unknown.".into(),
+            expected: "active dm-verity target type `verity` with status `V`, module dm_verity present, and a verified read-only / or /usr mount when required".into(),
+            remediation: "For appliances/immutable hosts, configure dm-verity root/volume verification at image build time and mount read-only. Status is always reported; when `require_dm_verity = true` it gates the hardening tier, and absent/unmounted/unsupported is Standard while unknown evidence stays Unknown.".into(),
         });
 
         let score = compute_weighted_score(&checks);
@@ -1100,18 +1116,18 @@ mod tests {
         std::fs::write(sec.join("lockdown"), "none [integrity] confidentiality\n").unwrap();
         std::os::unix::fs::symlink("integrity/ima", sec.join("ima")).unwrap();
         std::fs::write(
-            ima.join("ascii_runtime_measurements_sha1"),
-            "10 0123456789abcdef0123456789abcdef01234567 ima-ng sha1:0123456789abcdef0123456789abcdef01234567 /usr/bin/warden\n",
+            ima.join("ascii_runtime_measurements_sha256"),
+            "10 0123456789abcdef0123456789abcdef01234567 ima-ng sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef /usr/bin/warden\n",
         )
         .unwrap();
         std::os::unix::fs::symlink(
-            "ascii_runtime_measurements_sha1",
+            "ascii_runtime_measurements_sha256",
             ima.join("ascii_runtime_measurements"),
         )
         .unwrap();
-        std::fs::write(ima.join("binary_runtime_measurements_sha1"), b"BIN").unwrap();
+        std::fs::write(ima.join("binary_runtime_measurements_sha256"), b"BIN").unwrap();
         std::os::unix::fs::symlink(
-            "binary_runtime_measurements_sha1",
+            "binary_runtime_measurements_sha256",
             ima.join("binary_runtime_measurements"),
         )
         .unwrap();
@@ -1122,7 +1138,16 @@ mod tests {
         std::fs::create_dir_all(&dm).unwrap();
         std::fs::write(dm.join("name"), "vroot\n").unwrap();
         std::fs::write(dm.join("uuid"), "CRYPT-VERITY-1111-2222\n").unwrap();
+        std::fs::write(dm.join("target_type"), "verity\n").unwrap();
+        std::fs::write(dm.join("status"), "V\n").unwrap();
+        std::fs::write(root.join("sys/block/dm-0/dev"), "253:0\n").unwrap();
         std::fs::create_dir_all(root.join("sys/module/dm_verity")).unwrap();
+        std::fs::create_dir_all(proc_dir.join("self")).unwrap();
+        std::fs::write(
+            proc_dir.join("self/mountinfo"),
+            "36 35 253:0 / / ro,relatime shared:1 - ext4 /dev/mapper/vroot ro\n",
+        )
+        .unwrap();
 
         let mut engine = CisAuditEngine::new();
         let ctx = AgentRuntimeContext {

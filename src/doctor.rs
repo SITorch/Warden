@@ -858,11 +858,7 @@ pub fn report_with_config(cfg: &crate::config::Config) -> Vec<String> {
         "warden: doctor: os-hardening lockdown: status={}, active_mode={}, minimum_required={}, \
          meets_minimum={:?} (/sys/kernel/security/lockdown).",
         os_hardening.lockdown.status.as_str(),
-        os_hardening
-            .lockdown
-            .active_mode
-            .map(|m| m.as_str())
-            .unwrap_or("none"),
+        os_hardening.lockdown.active_mode_display(),
         os_hardening.lockdown.minimum_required.as_str(),
         os_hardening.lockdown.meets_minimum,
     ));
@@ -891,12 +887,18 @@ pub fn report_with_config(cfg: &crate::config::Config) -> Vec<String> {
     ));
     lines.push(format!(
         "warden: doctor: os-hardening dm-verity: status={}, dm_devices_examined={}, \
-         verity_devices=[{}], module_present={}. Missing/unreadable dm metadata with no active \
-         verity device is unknown, never absent.",
+         verity_devices=[{}], verity_mounts=[{}], corrupted_devices=[{}], \
+         module_present={}, table_status_verified={}, system_mount_verified={}. \
+         Missing/unreadable dm metadata or an inaccessible /dev/mapper/control with no \
+         verified target is unknown, never active.",
         os_hardening.dm_verity.status.as_str(),
         os_hardening.dm_verity.dm_devices_examined,
         os_hardening.dm_verity.verity_devices.join(", "),
+        os_hardening.dm_verity.verity_mounts.join(", "),
+        os_hardening.dm_verity.corrupted_devices.join(", "),
         os_hardening.dm_verity.module_present,
+        os_hardening.dm_verity.table_status_verified,
+        os_hardening.dm_verity.system_mount_verified,
     ));
     lines.push(format!(
         "warden: doctor: os-hardening issues: {}.",
