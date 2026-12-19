@@ -1070,6 +1070,9 @@ pub fn collect_live_kernel_snapshot() -> KernelStateSnapshot {
     // cannot spoof the baseline and suppress tamper drift events.
     const SECURITYFS_MAGIC: i64 = 0x7363_6673;
     const PROC_SUPER_MAGIC: i64 = 0x9fa0;
+    const SYSFS_MAGIC: i64 = 0x6265_6572;
+    const TRACEFS_MAGIC: i64 = 0x7472_6163;
+    const DEBUGFS_MAGIC: i64 = 0x6462_6720;
     const MAX_MODULES_BYTES: usize = 4 * 1024 * 1024;
 
     // 1. /proc/modules
@@ -1100,25 +1103,29 @@ pub fn collect_live_kernel_snapshot() -> KernelStateSnapshot {
     }
 
     // 2b. /sys/module/<name>/refcnt cross-view for DKOM hidden-LKM detection.
-    if let Ok(entries) = std::fs::read_dir("/sys/module") {
-        let mut ok = true;
-        let mut count = 0usize;
-        for entry in entries {
-            count += 1;
-            if count > MAX_SCAN_ITEMS {
-                ok = false;
-                break;
-            }
-            if let Ok(ent) = entry {
-                let path = ent.path();
-                if path.join("refcnt").exists() {
-                    if let Some(name) = ent.file_name().to_str() {
-                        snap.sysfs_loadable_modules.insert(name.to_string());
+    // Verify /sys/module is a real sysfs directory before traversing it so a
+    // bind-mounted substitute cannot hide modules from this cross-view.
+    if crate::os_hardening::dir_is_verified_fs(std::path::Path::new("/sys/module"), SYSFS_MAGIC) {
+        if let Ok(entries) = std::fs::read_dir("/sys/module") {
+            let mut ok = true;
+            let mut count = 0usize;
+            for entry in entries {
+                count += 1;
+                if count > MAX_SCAN_ITEMS {
+                    ok = false;
+                    break;
+                }
+                if let Ok(ent) = entry {
+                    let path = ent.path();
+                    if path.join("refcnt").exists() {
+                        if let Some(name) = ent.file_name().to_str() {
+                            snap.sysfs_loadable_modules.insert(name.to_string());
+                        }
                     }
                 }
             }
+            snap.completeness.sysfs_modules_complete = ok;
         }
-        snap.completeness.sysfs_modules_complete = ok;
     }
 
     // 2c. Kernel lockdown mode & hardening sysctls (verified no-follow reads).
@@ -1151,10 +1158,13 @@ pub fn collect_live_kernel_snapshot() -> KernelStateSnapshot {
         }
     }
 
-    // 2d. /sys/kernel/tracing/enabled_functions (bounded no-follow read).
-    if let Some(bytes) = crate::blind_spots::read_bounded_regular_nofollow(
-        "/sys/kernel/tracing/enabled_functions",
+    // 2d. /sys/kernel/tracing/enabled_functions (bounded no-follow read with
+    // fstatfs verification against tracefs/debugfs, so a bind-mounted regular
+    // file cannot hide ftrace hooks from tamper drift).
+    if let Some(bytes) = crate::os_hardening::read_verified_kernel_prefix_any(
+        std::path::Path::new("/sys/kernel/tracing/enabled_functions"),
         512 * 1024,
+        &[TRACEFS_MAGIC, DEBUGFS_MAGIC],
     ) {
         if let Ok(text) = std::str::from_utf8(&bytes) {
             snap.ftrace_sensitive_hooks = parse_ftrace_sensitive_hooks(text);

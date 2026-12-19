@@ -304,7 +304,18 @@ const DM_NAME_LEN: usize = 128;
 const DM_NAME_OFFSET: usize = 48;
 const DM_TARGET_SPEC_BYTES: usize = 40;
 const DM_STATUS_BUFFER_BYTES: usize = 16 * 1024;
+const DM_STATUS_RETRY_BUFFER_BYTES: usize = 64 * 1024;
 const DM_MAX_TARGETS: u32 = 64;
+const DM_FLAGS_OFFSET: usize = 28;
+/// Kernel `DM_BUFFER_FULL_FLAG`: `DM_TABLE_STATUS` succeeded but the supplied
+/// data buffer was too small and no complete target list was returned.
+const DM_BUFFER_FULL_FLAG: u32 = 1 << 8;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum DmTableStatusResponse {
+    BufferFull,
+    Targets(Vec<DmTargetStatus>),
+}
 
 /// `_IOWR(DM_IOCTL, DM_TABLE_STATUS_CMD, struct dm_ioctl)` computed from the
 /// Linux `_IOC` bit layout so no C macro binding is needed.
@@ -337,50 +348,24 @@ fn classify_dm_io_error(err: &std::io::Error) -> DmStatusError {
     }
 }
 
-/// Read the active table target type(s) and status character for the
-/// device-mapper mapping named `name` through the read-only `DM_TABLE_STATUS`
-/// ioctl on `/dev/mapper/control`. This never mutates device-mapper state; an
-/// inaccessible control node is reported as an error so callers fail closed to
-/// `Unknown` instead of trusting user-supplied `dm/uuid` metadata.
-pub fn dm_table_status(name: &str) -> Result<Vec<DmTargetStatus>, DmStatusError> {
-    if name.is_empty() || name.len() >= DM_NAME_LEN || name.as_bytes().contains(&0) {
-        return Err(DmStatusError::Other);
-    }
-    let path = c"/dev/mapper/control";
-    let fd = unsafe {
-        libc::open(
-            path.as_ptr(),
-            libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK,
-        )
-    };
-    if fd < 0 {
-        return Err(classify_dm_io_error(&std::io::Error::last_os_error()));
-    }
-    let file = unsafe { File::from_raw_fd(fd) };
+fn dm_read_u32_ne(buf: &[u8], offset: usize) -> Result<u32, DmStatusError> {
+    let end = offset.checked_add(4).ok_or(DmStatusError::Other)?;
+    let bytes: [u8; 4] = buf
+        .get(offset..end)
+        .ok_or(DmStatusError::Other)?
+        .try_into()
+        .map_err(|_| DmStatusError::Other)?;
+    Ok(u32::from_ne_bytes(bytes))
+}
 
-    let total = DM_IOCTL_HEADER_BYTES + DM_STATUS_BUFFER_BYTES;
-    let mut buf = vec![0u8; total];
-    buf[0..4].copy_from_slice(&DM_VERSION_MAJOR.to_ne_bytes());
-    buf[12..16].copy_from_slice(&(total as u32).to_ne_bytes());
-    buf[16..20].copy_from_slice(&(DM_IOCTL_HEADER_BYTES as u32).to_ne_bytes());
-    let name_bytes = name.as_bytes();
-    buf[DM_NAME_OFFSET..DM_NAME_OFFSET + name_bytes.len()].copy_from_slice(name_bytes);
-
-    let rc = unsafe {
-        libc::ioctl(
-            file.as_raw_fd(),
-            dm_table_status_request(),
-            buf.as_mut_ptr(),
-        )
-    };
-    if rc < 0 {
-        return Err(classify_dm_io_error(&std::io::Error::last_os_error()));
+fn parse_dm_table_status_response(buf: &[u8]) -> Result<DmTableStatusResponse, DmStatusError> {
+    let total = buf.len();
+    let flags = dm_read_u32_ne(buf, DM_FLAGS_OFFSET)?;
+    if flags & DM_BUFFER_FULL_FLAG != 0 {
+        return Ok(DmTableStatusResponse::BufferFull);
     }
-
-    let data_start =
-        u32::from_ne_bytes(buf[16..20].try_into().map_err(|_| DmStatusError::Other)?) as usize;
-    let target_count =
-        u32::from_ne_bytes(buf[20..24].try_into().map_err(|_| DmStatusError::Other)?);
+    let data_start = dm_read_u32_ne(buf, 16)? as usize;
+    let target_count = dm_read_u32_ne(buf, 20)?;
     if data_start < DM_IOCTL_HEADER_BYTES || data_start >= total || target_count > DM_MAX_TARGETS {
         return Err(DmStatusError::Other);
     }
@@ -388,14 +373,11 @@ pub fn dm_table_status(name: &str) -> Result<Vec<DmTargetStatus>, DmStatusError>
     let mut targets = Vec::with_capacity(target_count as usize);
     let mut pos = data_start;
     for _ in 0..target_count {
-        if pos + DM_TARGET_SPEC_BYTES > total {
-            return Err(DmStatusError::Other);
-        }
-        let next = u32::from_ne_bytes(
-            buf[pos + 20..pos + 24]
-                .try_into()
-                .map_err(|_| DmStatusError::Other)?,
-        ) as usize;
+        let spec_end = pos
+            .checked_add(DM_TARGET_SPEC_BYTES)
+            .filter(|end| *end <= total)
+            .ok_or(DmStatusError::Other)?;
+        let next = dm_read_u32_ne(buf, pos + 20)? as usize;
         let raw_type = &buf[pos + 24..pos + 40];
         let type_end = raw_type
             .iter()
@@ -404,7 +386,7 @@ pub fn dm_table_status(name: &str) -> Result<Vec<DmTargetStatus>, DmStatusError>
         let target_type = std::str::from_utf8(&raw_type[..type_end])
             .map_err(|_| DmStatusError::Other)?
             .to_string();
-        let args_start = pos + DM_TARGET_SPEC_BYTES;
+        let args_start = spec_end;
         let args_end = buf[args_start..]
             .iter()
             .position(|&b| b == 0)
@@ -428,7 +410,75 @@ pub fn dm_table_status(name: &str) -> Result<Vec<DmTargetStatus>, DmStatusError>
         }
         pos = next_pos;
     }
-    Ok(targets)
+    Ok(DmTableStatusResponse::Targets(targets))
+}
+
+fn dm_table_status_once(
+    file: &File,
+    name: &str,
+    status_buffer_bytes: usize,
+) -> Result<DmTableStatusResponse, DmStatusError> {
+    if name.is_empty() || name.len() >= DM_NAME_LEN || name.as_bytes().contains(&0) {
+        return Err(DmStatusError::Other);
+    }
+    let total = DM_IOCTL_HEADER_BYTES
+        .checked_add(status_buffer_bytes)
+        .ok_or(DmStatusError::Other)?;
+    let total_u32 = u32::try_from(total).map_err(|_| DmStatusError::Other)?;
+    let mut buf = vec![0u8; total];
+    buf[0..4].copy_from_slice(&DM_VERSION_MAJOR.to_ne_bytes());
+    buf[12..16].copy_from_slice(&total_u32.to_ne_bytes());
+    buf[16..20].copy_from_slice(&(DM_IOCTL_HEADER_BYTES as u32).to_ne_bytes());
+    let name_bytes = name.as_bytes();
+    buf[DM_NAME_OFFSET..DM_NAME_OFFSET + name_bytes.len()].copy_from_slice(name_bytes);
+
+    let rc = unsafe {
+        libc::ioctl(
+            file.as_raw_fd(),
+            dm_table_status_request(),
+            buf.as_mut_ptr(),
+        )
+    };
+    if rc < 0 {
+        return Err(classify_dm_io_error(&std::io::Error::last_os_error()));
+    }
+    parse_dm_table_status_response(&buf)
+}
+
+/// Read the active table target type(s) and status character for the
+/// device-mapper mapping named `name` through the read-only `DM_TABLE_STATUS`
+/// ioctl on `/dev/mapper/control`. This never mutates device-mapper state; an
+/// inaccessible control node is reported as an error so callers fail closed to
+/// `Unknown` instead of trusting user-supplied `dm/uuid` metadata.
+///
+/// If the kernel sets `DM_BUFFER_FULL_FLAG`, one retry is made with a larger
+/// (64 KiB) buffer; a still-full buffer is an error so callers never mistake
+/// an incomplete table for an empty or absent one.
+pub fn dm_table_status(name: &str) -> Result<Vec<DmTargetStatus>, DmStatusError> {
+    if name.is_empty() || name.len() >= DM_NAME_LEN || name.as_bytes().contains(&0) {
+        return Err(DmStatusError::Other);
+    }
+    let path = c"/dev/mapper/control";
+    let fd = unsafe {
+        libc::open(
+            path.as_ptr(),
+            libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK,
+        )
+    };
+    if fd < 0 {
+        return Err(classify_dm_io_error(&std::io::Error::last_os_error()));
+    }
+    let file = unsafe { File::from_raw_fd(fd) };
+
+    match dm_table_status_once(&file, name, DM_STATUS_BUFFER_BYTES)? {
+        DmTableStatusResponse::Targets(targets) => Ok(targets),
+        DmTableStatusResponse::BufferFull => {
+            match dm_table_status_once(&file, name, DM_STATUS_RETRY_BUFFER_BYTES)? {
+                DmTableStatusResponse::Targets(targets) => Ok(targets),
+                DmTableStatusResponse::BufferFull => Err(DmStatusError::Other),
+            }
+        }
+    }
 }
 
 /// Return true if the opened file descriptor resides on OverlayFS (`OVERLAYFS_SUPER_MAGIC`).
@@ -1057,6 +1107,57 @@ mod tests {
         // u64 = 32. If these drift the kernel reads garbage keys/policies.
         assert_eq!(std::mem::size_of::<InodeKey>(), 16);
         assert_eq!(std::mem::size_of::<GuardPolicy>(), 32);
+    }
+
+    fn dm_status_response(flags: u32, targets: &[(&str, &str)]) -> Vec<u8> {
+        let total = DM_IOCTL_HEADER_BYTES + 1024;
+        let mut buf = vec![0u8; total];
+        buf[0..4].copy_from_slice(&DM_VERSION_MAJOR.to_ne_bytes());
+        buf[12..16].copy_from_slice(&(total as u32).to_ne_bytes());
+        buf[16..20].copy_from_slice(&(DM_IOCTL_HEADER_BYTES as u32).to_ne_bytes());
+        buf[20..24].copy_from_slice(&(targets.len() as u32).to_ne_bytes());
+        buf[DM_FLAGS_OFFSET..DM_FLAGS_OFFSET + 4].copy_from_slice(&flags.to_ne_bytes());
+        let mut pos = DM_IOCTL_HEADER_BYTES;
+        for (idx, (target_type, args)) in targets.iter().enumerate() {
+            let next = if idx + 1 < targets.len() { 128usize } else { 0 };
+            buf[pos + 20..pos + 24].copy_from_slice(&(next as u32).to_ne_bytes());
+            let type_bytes = target_type.as_bytes();
+            buf[pos + 24..pos + 24 + type_bytes.len()].copy_from_slice(type_bytes);
+            let args_bytes = args.as_bytes();
+            buf[pos + 40..pos + 40 + args_bytes.len()].copy_from_slice(args_bytes);
+            pos += 128;
+        }
+        buf
+    }
+
+    #[test]
+    fn dm_table_status_buffer_full_flag_is_not_an_empty_target_list() {
+        let parsed = parse_dm_table_status_response(&dm_status_response(DM_BUFFER_FULL_FLAG, &[]))
+            .expect("buffer-full response parses");
+        assert_eq!(parsed, DmTableStatusResponse::BufferFull);
+
+        // Even if fields are present beside the flag, the table is incomplete
+        // and must not be trusted as a complete target list.
+        let flagged = dm_status_response(DM_BUFFER_FULL_FLAG, &[("verity", "V")]);
+        assert_eq!(
+            parse_dm_table_status_response(&flagged).unwrap(),
+            DmTableStatusResponse::BufferFull
+        );
+
+        let valid = dm_status_response(0, &[("verity", "V"), ("linear", "0")]);
+        assert_eq!(
+            parse_dm_table_status_response(&valid).unwrap(),
+            DmTableStatusResponse::Targets(vec![
+                DmTargetStatus {
+                    target_type: "verity".into(),
+                    status: Some('V'),
+                },
+                DmTargetStatus {
+                    target_type: "linear".into(),
+                    status: Some('0'),
+                },
+            ])
+        );
     }
 
     #[test]

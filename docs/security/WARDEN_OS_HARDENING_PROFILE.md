@@ -55,7 +55,7 @@ finding has `wants_kill = false` and `detail.reason = "os_hardening_posture"`.
 | `minimum_lockdown` | `"integrity"` | Minimum accepted lockdown mode (`none`, `integrity`, `confidentiality`); also the configured threshold for `CIS-BOOT-2`, which always enforces at least `integrity`. |
 | `require_secure_boot` | `true` | Missing/disabled/setup-mode Secure Boot raises issues. |
 | `require_ima` | `false` | Require active IMA with complete evidence: runtime measurement count > 1, zero violations, readable measurements, and a hash algorithm. Violations and boot-aggregate-only logs are always reported when observed; severity/status rises when required. |
-| `require_dm_verity` | `false` | Require a verified dm-verity mapping: `dm_verity` module present, literal `verity` target type with status `V`, and a read-only `/` or `/usr` mount backed by the device. Corrupted (`C`) status is always a High issue; absent/unsupported/unmounted is a required failure, and unknown evidence leaves the tier `Unknown`. |
+| `require_dm_verity` | `false` | Require a verified dm-verity mapping: `dm_verity` module present, a non-empty active table whose every target is literally `verity` in status `V`, and the effective (last) `/` or `/usr` mount record read-only and backed by the device. Any `verity` target in status `C` is always a High issue; absent/unsupported/unmounted is a required failure, and unknown evidence leaves the tier `Unknown`. |
 
 ### Evidence integrity
 
@@ -72,13 +72,21 @@ on another filesystem (for example a tmpfs or ext4 file bind-mounted over
 The dm-verity table check uses the read-only `DM_TABLE_STATUS` ioctl on
 `/dev/mapper/control` (`src/guard.rs::dm_table_status`), which never mutates
 device-mapper state; an inaccessible control node fails closed to `unknown`.
+When the kernel sets `DM_BUFFER_FULL_FLAG` (the 16 KiB data buffer was too
+small), Warden retries once with a 64 KiB buffer and fails closed to `unknown`
+if it is still full, so an incomplete response is never mistaken for an empty
+or absent table.
 
 The kernel integrity monitor (`KernelIntegrityMonitor`) uses the same
 verified no-follow reads for `/proc/modules`, `/sys/kernel/security/lsm`,
 `/proc/sys/kernel/tainted`, `/sys/kernel/security/lockdown`, and the four
 hardening sysctls (`modules_disabled`, `kexec_load_disabled`,
 `unprivileged_bpf_disabled`, `ftrace_enabled`), so bind-mounted substitutes
-cannot suppress tamper drift events.
+cannot suppress tamper drift events. It also verifies `/sys/module` is a real
+sysfs directory before the DKOM hidden-module cross-view and verifies
+`/sys/kernel/tracing/enabled_functions` against tracefs or debugfs filesystem
+magic before parsing ftrace hooks, closing the same bind-mount spoofing gap on
+those two paths.
 
 ## Host preparation (operator-managed)
 
@@ -146,9 +154,14 @@ scripts/hardening/verify_os_hardening.sh
 inspection it accepts `WARDEN_SYS_ROOT=/path/to/sys`. A host without an efivars
 directory is `unsupported` (`PROFILE_NOT_MET`); an existing efivars directory
 whose `SecureBoot`/`SetupMode` variables are missing, unreadable, or malformed
-is `unknown` (exit 2), matching the daemon. The script applies the same strict
-single-bracket lockdown parsing and never invokes bootloader, key, IMA, or
-device-mapper tools.
+is `unknown` (exit 2), matching the daemon. On a live host (`/sys`), the
+script verifies the efivarfs (`de5e81e4`) and securityfs (`73636673`) filesystem
+magic with `stat -f -c '%t'` before reading each efivar and the lockdown file;
+fixture roots supplied via `WARDEN_SYS_ROOT` are exempt because they live on
+ordinary test filesystems. The script splits lockdown content into
+whitespace-separated tokens and requires exactly one fully bracketed valid token
+(so adjacent text such as `foo[integrity]bar` is rejected), and never invokes
+bootloader, key, IMA, or device-mapper tools.
 
 `warden --doctor` prints the posture tier, per-component statuses, IMA evidence
 detail, dm-verity status and mount/table evidence, and active issue keys.
@@ -222,19 +235,24 @@ read for metadata completeness only and never proves dm-verity. A mapping is
 verified only when:
 
 - the `dm_verity` kernel module is present,
-- the active table target type read via `DM_TABLE_STATUS` is literally
-  `"verity"`, and
-- its target status character is `V` (valid). A status of `C` marks the device
-  `Corrupted`, emits a High `dm_verity_corrupted` issue, and makes
-  `CIS-VERITY-1` `Fail`; it is never `Active`.
+- the active table returned via `DM_TABLE_STATUS` is non-empty and **every**
+  target is literally `"verity"` with status character `V` (valid); a mixed
+  table (for example `verity` beside `linear` or `zero`) is never accepted as
+  verity, any `verity` target with status `C` anywhere in the table marks the
+  device `Corrupted`, emits a High `dm_verity_corrupted` issue, and makes
+  `CIS-VERITY-1` `Fail` (it is never `Active`), and any unknown/invalid status
+  on a `verity` target leaves that table incomplete (`unknown`).
 
 `verity_devices` lists verified mappings, `verity_mounts` records verified
 devices as `"<dm-name>:<mount-point>"`, and `corrupted_devices` lists corrupted
 mappings. Mount binding is cross-checked against `/proc/self/mountinfo` (on
-procfs) by matching each verified device's `dev` major:minor to a read-only `/`
-or `/usr` mount; `system_mount_verified` is true only when at least one such
-system mount is backed by a verified device. `table_status_verified` is true
-only when target type and status were read for every examined device.
+procfs) by matching each verified device's `dev` major:minor to the
+**effective (last) record** for `/` or `/usr`; an earlier read-only verity
+record shadowed by a later writable overmount on the same mount point does not
+count. `system_mount_verified` is true only when the effective `/` or `/usr`
+mount is read-only and backed by a verified device. `table_status_verified` is
+true only when target type and status were read completely for every examined
+device.
 
 Missing or unreadable dm metadata, or an inaccessible `/dev/mapper/control`,
 with no verified target is reported `unknown`, never `active` or `absent`. A

@@ -387,9 +387,9 @@ fn classify_io(err: &std::io::Error) -> ReadError {
 /// verify on the opened descriptor that it resides on the expected kernel
 /// pseudo-filesystem. An unexpected final symlink, non-regular target, or
 /// bind-mounted substitute is refused (`Other`), never followed.
-fn open_regular_checked(
+fn open_regular_checked_any(
     path: &Path,
-    expected_magic: Option<i64>,
+    expected_magics: &[i64],
 ) -> Result<std::fs::File, ReadError> {
     let file = std::fs::OpenOptions::new()
         .read(true)
@@ -400,12 +400,23 @@ fn open_regular_checked(
     if !meta.file_type().is_file() {
         return Err(ReadError::Other);
     }
-    if let Some(expected) = expected_magic {
-        if crate::guard::fd_fs_magic(&file) != Some(expected) {
+    if !expected_magics.is_empty() {
+        let magic = crate::guard::fd_fs_magic(&file);
+        if !magic.is_some_and(|m| expected_magics.contains(&m)) {
             return Err(ReadError::Other);
         }
     }
     Ok(file)
+}
+
+fn open_regular_checked(
+    path: &Path,
+    expected_magic: Option<i64>,
+) -> Result<std::fs::File, ReadError> {
+    match expected_magic {
+        Some(magic) => open_regular_checked_any(path, &[magic]),
+        None => open_regular_checked_any(path, &[]),
+    }
 }
 
 /// Check that a directory exists as a real directory on the expected kernel
@@ -428,6 +439,13 @@ fn dir_matches_expected_fs(path: &Path, expected_magic: Option<i64>) -> Result<(
         return Err(ReadError::Other);
     }
     Ok(())
+}
+
+/// Return true only when `path` is a real directory on the filesystem with
+/// `expected_magic`; a missing directory, symlink, or substituted filesystem
+/// returns false.
+pub(crate) fn dir_is_verified_fs(path: &Path, expected_magic: i64) -> bool {
+    dir_matches_expected_fs(path, Some(expected_magic)).is_ok()
 }
 
 /// Bounded read of a regular file with `O_NOFOLLOW` and optional filesystem
@@ -482,6 +500,25 @@ pub(crate) fn read_verified_kernel_text(
     expected_magic: i64,
 ) -> Option<String> {
     read_utf8(path, max_bytes, Some(expected_magic)).ok()
+}
+
+/// Bounded prefix read of a kernel pseudo-file with `O_NOFOLLOW` and mandatory
+/// `fstatfs(2)` magic verification against any of `expected_magics`. Used for
+/// ftrace's `enabled_functions`, which may live on tracefs or debugfs; an
+/// empty magic list is rejected so the read can never be left unverified.
+pub(crate) fn read_verified_kernel_prefix_any(
+    path: &Path,
+    max_bytes: usize,
+    expected_magics: &[i64],
+) -> Option<Vec<u8>> {
+    if expected_magics.is_empty() {
+        return None;
+    }
+    let file = open_regular_checked_any(path, expected_magics).ok()?;
+    let mut buf = Vec::new();
+    let mut handle = file.take(max_bytes as u64);
+    handle.read_to_end(&mut buf).ok()?;
+    Some(buf)
 }
 
 fn probe_secure_boot(paths: &ProbePaths) -> SecureBootStatus {
@@ -1037,12 +1074,33 @@ fn read_mountinfo(paths: &ProbePaths) -> Option<Vec<MountInfoEntry>> {
 }
 
 /// Fixture-only device-mapper table evidence. Production hosts are queried
-/// through `DM_TABLE_STATUS`; fixture roots carry the same target type and
-/// status in `dm/target_type` + `dm/status` (or a single `dm/table` line).
+/// through `DM_TABLE_STATUS`; fixture roots carry the same target types and
+/// statuses in `dm/targets` (one `type status` line per target), or the
+/// single-target `dm/target_type` + `dm/status` (or one-line `dm/table`).
 fn fixture_dm_target_status(
     dev_path: &Path,
     sysfs_magic: Option<i64>,
 ) -> Result<Vec<(String, Option<char>)>, ()> {
+    if let Ok(targets_text) = read_dm_text(&dev_path.join("dm/targets"), sysfs_magic) {
+        let mut targets = Vec::new();
+        for line in targets_text.lines() {
+            let mut parts = line.split_whitespace();
+            let Some(target_type) = parts.next() else {
+                continue;
+            };
+            if target_type.is_empty() {
+                continue;
+            }
+            let status = parts
+                .next()
+                .and_then(|arg| arg.chars().next())
+                .filter(|c| c.is_ascii_graphic());
+            targets.push((target_type.to_string(), status));
+        }
+        if !targets.is_empty() {
+            return Ok(targets);
+        }
+    }
     if let Ok(target_type) = read_dm_text(&dev_path.join("dm/target_type"), sysfs_magic) {
         if !target_type.is_empty() {
             let status_text = read_dm_text(&dev_path.join("dm/status"), sysfs_magic)?;
@@ -1193,23 +1251,27 @@ fn probe_dm_verity(paths: &ProbePaths, require_system_mount: bool) -> DmVerityRe
                 continue;
             }
         };
-        let mut valid_verity = false;
-        let mut corrupted_verity = false;
-        for (target_type, status) in targets {
-            if target_type != "verity" {
-                continue;
-            }
-            match status {
-                Some('V') => valid_verity = true,
-                Some('C') => corrupted_verity = true,
-                _ => metadata_incomplete = true,
-            }
+        let has_corrupted_verity = targets
+            .iter()
+            .any(|(target_type, status)| target_type == "verity" && *status == Some('C'));
+        let has_invalid_verity = targets.iter().any(|(target_type, status)| {
+            target_type == "verity" && !matches!(*status, Some('V') | Some('C'))
+        });
+        if has_invalid_verity {
+            metadata_incomplete = true;
         }
-        if module_present && corrupted_verity {
+        // A mapping is accepted as dm-verity only when the entire active table
+        // consists of literal `verity` targets in valid (`V`) state. Mixed
+        // targets (for example `verity` + `linear`) are never promoted.
+        let all_verity_valid = !targets.is_empty()
+            && targets
+                .iter()
+                .all(|(target_type, status)| target_type == "verity" && *status == Some('V'));
+        if has_corrupted_verity {
             if !corrupted_devices.contains(dev_name) {
                 corrupted_devices.push(dev_name.clone());
             }
-        } else if module_present && valid_verity && !verity_devices.contains(dev_name) {
+        } else if module_present && all_verity_valid && !verity_devices.contains(dev_name) {
             verity_devices.push(dev_name.clone());
         }
     }
@@ -1232,12 +1294,19 @@ fn probe_dm_verity(paths: &ProbePaths, require_system_mount: bool) -> DmVerityRe
                             continue;
                         }
                     };
-                    for entry in &entries {
-                        if entry.device == dev_id
-                            && entry.read_only
-                            && (entry.mount_point == "/" || entry.mount_point == "/usr")
-                        {
-                            let label = format!("{dev_name}:{}", entry.mount_point);
+                    for mount_point in ["/", "/usr"] {
+                        // Mountinfo order is mount order: only the last record
+                        // for a mount point is the effective, visible mount. An
+                        // earlier read-only verity record shadowed by a later
+                        // writable overmount must not verify the system mount.
+                        let Some(entry) = entries
+                            .iter()
+                            .rfind(|entry| entry.mount_point == mount_point)
+                        else {
+                            continue;
+                        };
+                        if entry.device == dev_id && entry.read_only {
+                            let label = format!("{dev_name}:{mount_point}");
                             if !verity_mounts.contains(&label) {
                                 verity_mounts.push(label);
                             }
@@ -2298,5 +2367,40 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&missing);
         let _ = std::fs::remove_dir_all(&none_ok);
+    }
+
+    #[test]
+    fn verified_kernel_prefix_requires_expected_filesystem_magic_and_nofollow() {
+        let root = temp_root("prefix-magic");
+        let file = root.join("enabled_functions");
+        std::fs::write(&file, b"func_a (1)\nfunc_b (1)\n").expect("write fixture");
+        let actual_magic = {
+            let opened = std::fs::File::open(&file).expect("open fixture");
+            crate::guard::fd_fs_magic(&opened).expect("fixture fs magic")
+        };
+        assert_eq!(
+            read_verified_kernel_prefix_any(&file, 64, &[actual_magic]),
+            Some(b"func_a (1)\nfunc_b (1)\n".to_vec())
+        );
+        assert_eq!(
+            read_verified_kernel_prefix_any(&file, 6, &[actual_magic]),
+            Some(b"func_a".to_vec()),
+            "prefix read must remain bounded"
+        );
+        assert!(
+            read_verified_kernel_prefix_any(&file, 64, &[0xdead_beef]).is_none(),
+            "a substituted filesystem magic must be rejected"
+        );
+        assert!(
+            read_verified_kernel_prefix_any(&file, 64, &[]).is_none(),
+            "an empty expected-magic list must fail closed"
+        );
+        let link = root.join("link");
+        std::os::unix::fs::symlink(&file, &link).expect("symlink fixture");
+        assert!(
+            read_verified_kernel_prefix_any(&link, 64, &[actual_magic]).is_none(),
+            "symlink must not be followed"
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

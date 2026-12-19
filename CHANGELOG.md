@@ -153,6 +153,25 @@ to its own artifacts and does not transfer. Production remains `NOT QUALIFIED`.
   - `KernelIntegrityMonitor` uses the shared `O_NOFOLLOW` + `fstatfs`-verified
     reads for `/proc/modules`, securityfs files, tainted state, lockdown, and
     hardening sysctls.
+- **Wave-5 OS hardening third-round review fixes (`W5-R5-01` … `W5-R5-05`).**
+  - dm-verity accepts a mapping only when the active table is non-empty and
+    every target is literally `verity` with status `V`; mixed tables such as
+    `verity` + `linear` are rejected, any `verity` `C` target marks the device
+    `Corrupted`, and an unknown status on any `verity` target fails closed to
+    `Unknown`.
+  - dm-verity mount verification uses only the last (effective) mountinfo
+    record for `/` and `/usr`, so an earlier read-only verity entry shadowed by
+    a writable overmount no longer verifies the system mount.
+  - `dm_table_status` checks `DM_BUFFER_FULL_FLAG` (`flags` at offset 28),
+    retries once with a 64 KiB data buffer, and returns an error if the buffer
+    is still full instead of treating the incomplete response as an empty table.
+  - `verify_os_hardening.sh` verifies live efivarfs (`de5e81e4`) and securityfs
+    (`73636673`) magic via `stat -f -c '%t'`, checks the security directory and
+    lockdown file, and parses lockdown as whitespace-separated tokens requiring
+    exactly one fully bracketed valid token.
+  - `KernelIntegrityMonitor` verifies `/sys/module` against `SYSFS_MAGIC` and
+    `/sys/kernel/tracing/enabled_functions` against tracefs or debugfs magic
+    before reading ftrace hooks or crossing module evidence.
 
 ## [0.1.0-rc.7] — 2026-12-17
 

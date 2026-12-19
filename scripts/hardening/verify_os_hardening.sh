@@ -22,10 +22,27 @@
 set -u
 
 SYS_ROOT="${WARDEN_SYS_ROOT:-/sys}"
+while [ "${SYS_ROOT%/}" != "$SYS_ROOT" ] && [ "$SYS_ROOT" != "/" ]; do
+    SYS_ROOT="${SYS_ROOT%/}"
+done
 EFIVARS_DIR="$SYS_ROOT/firmware/efi/efivars"
 SECURE_BOOT_VAR="$EFIVARS_DIR/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c"
 SETUP_MODE_VAR="$EFIVARS_DIR/SetupMode-8be4df61-93ca-11d2-aa0d-00e098032b8c"
 LOCKDOWN_FILE="$SYS_ROOT/kernel/security/lockdown"
+
+# On a live host (/sys), verify the opened path resides on the expected kernel
+# pseudo-filesystem via its statfs magic. Fixture roots are exempt because they
+# live on ordinary test filesystems.
+require_live_fs_magic() {
+    local path="$1" expected="$2" magic
+    if [ "$SYS_ROOT" != "/sys" ]; then
+        return 0
+    fi
+    magic=$(stat -f -c '%t' "$path" 2>/dev/null) || return 1
+    magic=${magic#0x}
+    magic=$(printf '%s' "$magic" | tr 'A-F' 'a-f')
+    [ "$magic" = "$expected" ]
+}
 
 read_efi_byte() {
     local path="$1"
@@ -41,6 +58,10 @@ read_efi_byte() {
         return
     fi
     if [ ! -r "$path" ] || [ ! -f "$path" ]; then
+        echo "unknown"
+        return
+    fi
+    if ! require_live_fs_magic "$path" "de5e81e4"; then
         echo "unknown"
         return
     fi
@@ -78,6 +99,10 @@ probe_secure_boot() {
         echo "unknown"
         return
     fi
+    if ! require_live_fs_magic "$EFIVARS_DIR" "de5e81e4"; then
+        echo "unknown"
+        return
+    fi
     local secure_boot setup_mode
     secure_boot=$(read_efi_byte "$SECURE_BOOT_VAR")
     setup_mode=$(read_efi_byte "$SETUP_MODE_VAR")
@@ -93,6 +118,23 @@ probe_secure_boot() {
 }
 
 probe_lockdown() {
+    local security_dir="$SYS_ROOT/kernel/security"
+    if [ -L "$security_dir" ]; then
+        echo "status=unknown active_mode=unknown"
+        return
+    fi
+    if [ ! -e "$security_dir" ]; then
+        echo "status=unsupported active_mode=unsupported"
+        return
+    fi
+    if [ ! -d "$security_dir" ] || [ ! -r "$security_dir" ] || [ ! -x "$security_dir" ]; then
+        echo "status=unknown active_mode=unknown"
+        return
+    fi
+    if ! require_live_fs_magic "$security_dir" "73636673"; then
+        echo "status=unknown active_mode=unknown"
+        return
+    fi
     if [ -L "$LOCKDOWN_FILE" ]; then
         echo "status=unknown active_mode=unknown"
         return
@@ -105,20 +147,41 @@ probe_lockdown() {
         echo "status=unknown active_mode=unknown"
         return
     fi
-    local content tokens count token mode
+    if ! require_live_fs_magic "$LOCKDOWN_FILE" "73636673"; then
+        echo "status=unknown active_mode=unknown"
+        return
+    fi
+    local content normalized token count=0 mode=""
     content=$(head -c 256 "$LOCKDOWN_FILE" 2>/dev/null) || {
         echo "status=unknown active_mode=unknown"
         return
     }
-    tokens=$(printf '%s\n' "$content" | grep -o '\[[^][]*\]' || true)
-    count=$(printf '%s\n' "$tokens" | grep -c '^\[.*\]$' || true)
-    if [ "$count" != "1" ]; then
+    normalized=$(printf '%s' "$content" | tr -s '[:space:]' '\n') || {
+        echo "status=unknown active_mode=unknown"
+        return
+    }
+    while IFS= read -r token; do
+        [ -z "$token" ] && continue
+        case "$token" in
+            \[*\])
+                token=${token#\[}
+                token=${token%\]}
+                if [[ ! "$token" =~ ^[a-z0-9_-]+$ ]]; then
+                    count=2
+                    break
+                fi
+                count=$((count + 1))
+                if [ "$count" -gt 1 ]; then
+                    break
+                fi
+                mode=$token
+                ;;
+        esac
+    done <<< "$normalized"
+    if [ "$count" -ne 1 ]; then
         echo "status=unknown active_mode=unknown"
         return
     fi
-    token=$tokens
-    mode=${token#\[}
-    mode=${mode%\]}
     case "$mode" in
         none|integrity|confidentiality)
             echo "status=observed active_mode=$mode"

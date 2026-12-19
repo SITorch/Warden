@@ -428,6 +428,108 @@ fn rc8_w5_dm_verity_requires_verity_target_valid_status_and_module_not_name_or_u
 }
 
 #[test]
+fn rc8_w5_dm_verity_multi_target_tables_require_all_verity_valid() {
+    let root = hardened_fixture("dm_multi");
+    let dm = root.join("sys/block/dm-0/dm");
+    let policy = OsHardeningConfig::default();
+    let required = OsHardeningConfig {
+        require_dm_verity: true,
+        ..OsHardeningConfig::default()
+    };
+
+    // Mixed verity + linear target: never accepted as a dm-verity mapping.
+    std::fs::write(dm.join("targets"), "verity V\nlinear 0\n").unwrap();
+    let mixed = assess(&paths(&root), &policy);
+    assert_eq!(mixed.dm_verity.status, DmVerityStatus::Absent);
+    assert!(mixed.dm_verity.verity_devices.is_empty());
+    assert!(!mixed.dm_verity.system_mount_verified);
+    let mixed_required = assess(&paths(&root), &required);
+    assert_eq!(mixed_required.tier, HardeningTier::Standard);
+    assert!(issue_keys(&mixed_required).contains(&"dm_verity_absent_required"));
+
+    // Any corrupted verity target marks the device Corrupted, even beside V.
+    std::fs::write(dm.join("targets"), "verity V\nverity C\n").unwrap();
+    let corrupted = assess(&paths(&root), &policy);
+    assert_eq!(corrupted.dm_verity.status, DmVerityStatus::Corrupted);
+    assert_eq!(
+        corrupted.dm_verity.corrupted_devices,
+        vec!["dm-0".to_string()]
+    );
+    assert!(corrupted.dm_verity.verity_devices.is_empty());
+
+    // Unknown/invalid status on any verity target fails closed to Unknown.
+    std::fs::write(dm.join("targets"), "verity V\nverity ?\n").unwrap();
+    let invalid = assess(&paths(&root), &policy);
+    assert_eq!(invalid.dm_verity.status, DmVerityStatus::Unknown);
+    assert!(invalid.dm_verity.verity_devices.is_empty());
+    assert!(!invalid.dm_verity.table_status_verified);
+
+    // Only a non-empty, homogeneous all-verity/all-V table is accepted.
+    std::fs::write(dm.join("targets"), "verity V\nverity V\n").unwrap();
+    let valid = assess(&paths(&root), &policy);
+    assert_eq!(valid.dm_verity.status, DmVerityStatus::Active);
+    assert_eq!(valid.dm_verity.verity_devices, vec!["dm-0".to_string()]);
+    assert!(valid.dm_verity.system_mount_verified);
+    assert!(valid.dm_verity.table_status_verified);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn rc8_w5_dm_verity_mountinfo_uses_effective_mount_only() {
+    let root = hardened_fixture("dm_shadow");
+    let mountinfo = root.join("proc/self/mountinfo");
+    let policy = OsHardeningConfig::default();
+    let required = OsHardeningConfig {
+        require_dm_verity: true,
+        ..OsHardeningConfig::default()
+    };
+
+    // A read-only verity mount shadowed by a later writable overmount on the
+    // same mount point must not verify / or /usr.
+    for mount_point in ["/", "/usr"] {
+        let content = format!(
+            "36 35 253:0 / {mount_point} ro,relatime shared:1 - ext4 /dev/mapper/vroot ro\n37 35 0:123 / {mount_point} rw,relatime shared:2 - overlay overlay rw\n"
+        );
+        std::fs::write(&mountinfo, content).unwrap();
+        let optional = assess(&paths(&root), &policy);
+        assert_eq!(
+            optional.dm_verity.status,
+            DmVerityStatus::Active,
+            "mount_point={mount_point}"
+        );
+        assert!(
+            !optional.dm_verity.system_mount_verified,
+            "shadowed {mount_point} must not verify the system mount"
+        );
+        assert!(optional.dm_verity.verity_mounts.is_empty());
+        let required_posture = assess(&paths(&root), &required);
+        assert_eq!(
+            required_posture.dm_verity.status,
+            DmVerityStatus::Unmounted,
+            "mount_point={mount_point}"
+        );
+        assert_eq!(required_posture.tier, HardeningTier::Standard);
+        assert!(issue_keys(&required_posture).contains(&"dm_verity_unmounted_required"));
+    }
+
+    // The effective (last) record being the read-only verity mount verifies.
+    std::fs::write(
+        &mountinfo,
+        "37 35 0:123 / / rw,relatime shared:2 - overlay overlay rw\n36 35 253:0 / / ro,relatime shared:1 - ext4 /dev/mapper/vroot ro\n",
+    )
+    .unwrap();
+    let effective = assess(&paths(&root), &required);
+    assert_eq!(effective.dm_verity.status, DmVerityStatus::Active);
+    assert!(effective.dm_verity.system_mount_verified);
+    assert_eq!(
+        effective.dm_verity.verity_mounts,
+        vec!["dm-0:/".to_string()]
+    );
+    assert_eq!(effective.tier, HardeningTier::Hardened);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn rc8_w5_magic_verification_rejects_synthetic_fixture_filesystem() {
     let root = hardened_fixture("magic");
     let mut magic_paths = paths(&root);
@@ -797,6 +899,8 @@ fn rc8_w5_parse_lockdown_mode_rejects_multi_bracket_and_empty() {
         None
     );
     assert_eq!(parse_lockdown_mode("[integrity\n"), None);
+    assert_eq!(parse_lockdown_mode("foo[integrity]bar\n"), None);
+    assert_eq!(parse_lockdown_mode("[integrity][none]\n"), None);
 }
 
 #[test]
@@ -888,6 +992,105 @@ fn rc8_w5_verification_script_is_read_only_and_status_accurate() {
     assert!(text.contains("secure_boot=unknown"), "stdout={text}");
     assert!(text.contains("result=UNKNOWN"), "stdout={text}");
     let _ = std::fs::remove_dir_all(&empty_vars);
+}
+
+#[test]
+fn rc8_w5_verification_script_live_magic_and_strict_lockdown_tokens() {
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let script_path = manifest_dir.join("scripts/hardening/verify_os_hardening.sh");
+    let script = std::fs::read_to_string(&script_path).expect("read verify script");
+    assert!(
+        script.contains("stat -f -c '%t'"),
+        "live verifier must check fstatfs magic via stat"
+    );
+    assert!(
+        script.contains("de5e81e4"),
+        "live verifier must require efivarfs magic for efivars"
+    );
+    assert!(
+        script.contains("73636673"),
+        "live verifier must require securityfs magic for lockdown"
+    );
+
+    let run = |root: &Path| {
+        Command::new("bash")
+            .arg(&script_path)
+            .env("WARDEN_SYS_ROOT", root.join("sys"))
+            .output()
+            .expect("run verifier")
+    };
+
+    for content in [
+        "foo[integrity]bar\n",
+        "[integrity] [none]\n",
+        "[integrity][none]\n",
+        "[] integrity\n",
+        "none integrity confidentiality\n",
+        "[INTEGRITY]\n",
+        "prefix [integrity] suffix [none]\n",
+    ] {
+        let root = fresh_temp_dir("script_tokens");
+        write_efi_var(&root, SECURE_BOOT_VAR, 1);
+        write_efi_var(&root, SETUP_MODE_VAR, 0);
+        let sec = root.join("sys/kernel/security");
+        std::fs::create_dir_all(&sec).unwrap();
+        std::fs::write(sec.join("lockdown"), content).unwrap();
+        let out = run(&root);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "malformed lockdown {content:?} must be UNKNOWN; stdout={stdout} stderr={stderr}"
+        );
+        assert!(
+            stdout.contains("result=UNKNOWN"),
+            "content={content:?} stdout={stdout}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    let root = fresh_temp_dir("script_tokens_ok");
+    write_efi_var(&root, SECURE_BOOT_VAR, 1);
+    write_efi_var(&root, SETUP_MODE_VAR, 0);
+    let sec = root.join("sys/kernel/security");
+    std::fs::create_dir_all(&sec).unwrap();
+    std::fs::write(sec.join("lockdown"), "none [integrity] confidentiality\n").unwrap();
+    let out = run(&root);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out.stdout).contains("result=PROFILE_MET"));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn rc8_w5_kernel_integrity_requires_magic_for_ftrace_and_sys_module() {
+    let source = std::fs::read_to_string("src/kernel_integrity.rs").unwrap();
+    let production = source
+        .split("#[cfg(test)]")
+        .next()
+        .expect("production section");
+    for needle in [
+        "TRACEFS_MAGIC",
+        "DEBUGFS_MAGIC",
+        "read_verified_kernel_prefix_any",
+        "SYSFS_MAGIC",
+        "dir_is_verified_fs",
+    ] {
+        assert!(
+            production.contains(needle),
+            "kernel_integrity production must verify magic/fs identity via {needle}"
+        );
+    }
+    assert!(
+        !production.contains("blind_spots::read_bounded_regular_nofollow"),
+        "enabled_functions must not use unverified raw no-follow reads"
+    );
 }
 
 #[test]
