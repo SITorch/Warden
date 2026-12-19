@@ -353,6 +353,7 @@ tls_sni = "localhost"
         egress_armed: true,
         xdp_armed: true,
         state_degraded: false,
+        os_hardening: warden::config::OsHardeningConfig::default(),
     };
     let mut delta = DeltaInventoryEngine::new();
     let mut cis_engine = CisAuditEngine::new();

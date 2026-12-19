@@ -15,8 +15,11 @@ The primary profile requires:
 
 IMA and dm-verity are monitored and reported independently. They are optional
 profile requirements (`require_ima`, `require_dm_verity`) and are disabled by
-default for this profile. dm-verity never gates the hardening tier; it is
-intended for appliance/immutable-image hosts.
+default for this profile. When `require_dm_verity = true`, an absent or
+unsupported dm-verity mapping is a known failure (`Standard`) and inconclusive
+verity evidence leaves the tier `Unknown`; with the default `false` it is
+reported without gating the tier. It is intended for appliance/immutable-image
+hosts.
 
 ## Warden configuration
 
@@ -47,10 +50,19 @@ finding has `wants_kill = false` and `detail.reason = "os_hardening_posture"`.
 | Key | Default | Meaning |
 |---|---|---|
 | `enabled` | `true` | Emit runtime posture findings for newly active issue keys. |
-| `minimum_lockdown` | `"integrity"` | Minimum accepted lockdown mode (`none`, `integrity`, `confidentiality`). |
+| `minimum_lockdown` | `"integrity"` | Minimum accepted lockdown mode (`none`, `integrity`, `confidentiality`); also the threshold used by `CIS-BOOT-2`. |
 | `require_secure_boot` | `true` | Missing/disabled/setup-mode Secure Boot raises issues. |
 | `require_ima` | `false` | Require active IMA with evidence; violations are always reported when observed. |
-| `require_dm_verity` | `false` | Require an active dm-verity mapping; observed status is always reported. |
+| `require_dm_verity` | `false` | Require an active dm-verity mapping (module present and `CRYPT-VERITY-`/`VERITY-` UUID); absent/unsupported gates `Hardened`/`Baseline`, unknown leaves the tier `Unknown`. |
+
+### Evidence integrity
+
+Every probe opens its kernel file with `O_NOFOLLOW` and checks the opened
+descriptor with `fstatfs`. Secure Boot evidence must reside on efivarfs,
+lockdown/IMA evidence on securityfs, dm-verity metadata and module evidence on
+sysfs, and `/proc/cmdline` on procfs. A regular file on another filesystem
+(for example a tmpfs or ext4 file bind-mounted over `/sys/kernel/security`)
+does not match and is reported `unknown`, never `enabled`/`active`.
 
 ## Host preparation (operator-managed)
 
@@ -97,6 +109,8 @@ cat /sys/kernel/security/lockdown
 If the interface is absent, Warden reports `unsupported` (an issue when a
 minimum above `none` is configured). If it is unreadable or unparseable,
 Warden reports `unknown`. Neither state counts as meeting the profile.
+`minimum_lockdown` also sets the threshold for `CIS-BOOT-2`, so a host
+configured with `"confidentiality"` fails CIS when only `integrity` is active.
 
 ### 3. Apply and verify
 
@@ -108,20 +122,28 @@ scripts/hardening/verify_os_hardening.sh
 
 `verify_os_hardening.sh` is read-only and reports `PROFILE_MET`,
 `PROFILE_NOT_MET`, or `UNKNOWN` (exit 0/1/2 respectively). For fixture or image
-inspection it accepts `WARDEN_SYS_ROOT=/path/to/sys`.
+inspection it accepts `WARDEN_SYS_ROOT=/path/to/sys`. A host without an efivars
+directory is `unsupported` (`PROFILE_NOT_MET`); an existing efivars directory
+whose `SecureBoot`/`SetupMode` variables are missing, unreadable, or malformed
+is `unknown` (exit 2), matching the daemon. The script reads only efivarfs and
+securityfs and never invokes bootloader, key, IMA, or device-mapper tools.
 
 `warden --doctor` prints the posture tier, per-component statuses, IMA evidence
 detail, dm-verity status, and active issue keys. Warden's hardening tiers are:
 
-- **Hardened** — Secure Boot enabled, lockdown at least `integrity`, and IMA
-  active with readable evidence, zero violations, and a known hash algorithm.
+- **Hardened** — Secure Boot enabled, lockdown at least `integrity`, IMA
+  active with readable evidence, zero violations, and a known hash algorithm,
+  plus active dm-verity when `require_dm_verity = true`.
 - **Baseline** — the configured Secure Boot and lockdown minimums are met
-  (and IMA meets policy if `require_ima = true`).
+  (and IMA meets policy if `require_ima = true`, and dm-verity is active if
+  `require_dm_verity = true`).
 - **Standard** — a known required control failure was observed (Secure Boot
   disabled/setup-mode/unsupported while required, lockdown below minimum or
-  unsupported while required, IMA violations, or required IMA unsupported).
+  unsupported while required, IMA violations, required IMA unsupported, or
+  required dm-verity absent/unsupported).
 - **Unknown** — evidence is missing, unreadable, or inconclusive; never
-  promoted to Baseline or Hardened.
+  promoted to Baseline or Hardened. This includes required dm-verity evidence
+  that is `unknown`.
 
 IMA violations are always reported as High when observed, even though
 `require_ima` defaults to false.
@@ -135,6 +157,11 @@ status as `readable`, `permission_denied`, `missing`, or `unreadable`.
   `unsupported`.
 - Only kernel-provided in-directory algorithm symlinks for the measurement
   files are followed; unexpected, escaping, or cyclic symlinks are refused.
+- `ascii_runtime_measurements` and `binary_runtime_measurements` are
+  append-only kernel streams that routinely exceed 512 KiB on production
+  hosts. Warden reads a bounded 16 KiB leading prefix instead of rejecting
+  large files, and discovers the hash algorithm from that prefix; a multi-MiB
+  measurement log therefore remains `readable`.
 - `runtime_measurements_count` and `violations` unreadable or malformed remain
   `None`, never fabricated as zero.
 - `evidence_complete` requires IMA active, a concrete measurement count,
@@ -152,23 +179,37 @@ service account can read complete evidence on a test host.
 
 ## Optional: dm-verity (appliance/immutable hosts)
 
-Warden inspects `/sys/block/dm-*` metadata read-only. A mapping is active when
-its UUID starts with `CRYPT-VERITY-`/`VERITY-` or its name starts with `verity`
-(case-insensitive). Missing or unreadable dm metadata with no verified mapping
-is reported `unknown`, never `absent`. dm-verity is built into the image and
-device-mapper tables by the image pipeline; Warden does not create or alter
-them, and dm-verity status does not gate the hardening tier. Set
-`require_dm_verity = true` only for fleets whose images guarantee a verity
-mapping and after testing the service account's read access.
+Warden inspects `/sys/block/dm-*` metadata read-only. A mapping is active only
+when the `dm_verity` kernel module is present **and** its `dm/uuid` starts with
+`CRYPT-VERITY-` or `VERITY-`. The mapping name (`dm/name`) is read to assess
+metadata completeness only; a name that merely starts with `verity` never
+proves dm-verity. Missing or unreadable dm metadata with no verified mapping is
+reported `unknown`, never `absent`; no dm devices with the module loaded is
+`absent`, and no dm devices without the module is `unsupported`. dm-verity is
+built into the image and device-mapper tables by the image pipeline; Warden
+does not create or alter them. Set `require_dm_verity = true` only for fleets
+whose images guarantee a verity mapping and after testing the service
+account's read access; the requirement then gates the tier as described above.
 
 ## Where posture appears
 
 - **Runtime findings:** `endpoint:os_posture` (report-only), deduplicated by
-  active issue key; a resolved key can re-emit if it regresses.
+  active issue key; a resolved key can re-emit if it regresses. The IMA
+  violation counter is tracked separately: if `violation_count` increases
+  while `ima_violations` is still active, the issue is re-emitted so a
+  growing violation stream is not hidden by deduplication. `reset()` clears
+  both active keys and the tracked counter.
 - **`warden --doctor`:** tier, policy, Secure Boot, lockdown, IMA evidence,
   dm-verity, and active issues.
 - **CIS audit:** `CIS-BOOT-1`, `CIS-BOOT-2`, `CIS-IMA-1`, `CIS-VERITY-1`
-  (18 checks total). Missing/unreadable evidence is `Unknown`, never `Pass`.
+  (18 checks total). CIS evaluates the configured `[os_hardening]` policy;
+  `CIS-BOOT-2` reports against the configured `minimum_lockdown` (not a
+  hardcoded `integrity`). Missing/unreadable evidence is `Unknown`, never
+  `Pass`.
+- **Config reload and posture worker:** SIGHUP reload propagates the reloaded
+  `[os_hardening]` policy into the cloud posture worker context; periodic
+  posture uploads use the current detector configuration rather than a
+  startup snapshot.
 - **Cloud posture:** optional `os_hardening` object on
   `POST /api/v1/agent/posture`; older peers that omit it remain compatible.
 - **Baseline/drift:** `os_secure_boot`, `os_lockdown`, `os_ima`, and

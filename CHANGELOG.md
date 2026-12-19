@@ -103,6 +103,27 @@ to its own artifacts and does not transfer. Production remains `NOT QUALIFIED`.
   reports `Unknown` rather than `Pass`.
 - **Hardened proc parsing.** `/proc/<pid>/stat` parsing avoids slice panics
   on malformed input.
+- **Wave-5 OS hardening review fixes.**
+  - IMA `ascii_runtime_measurements`/`binary_runtime_measurements` read a
+    bounded 16 KiB leading prefix instead of rejecting files over 512 KiB;
+    hash algorithm discovery is parsed from the prefix.
+  - dm-verity is `active` only with the `dm_verity` module present and a
+    `CRYPT-VERITY-`/`VERITY-` UUID; `dm/name` is completeness metadata and no
+    longer proves verity via a `verity*` prefix.
+  - Kernel probes verify `fstatfs` superblock magic (efivarfs, securityfs,
+    sysfs, procfs) on opened descriptors so bind-mounted regular files are
+    reported `unknown`.
+  - `require_dm_verity = true` gates `Hardened`/`Baseline`; absent/unsupported
+    is a known failure (`Standard`) and unknown leaves the tier `Unknown`.
+  - The report-only monitor re-emits `ima_violations` whenever the violation
+    counter increases while the issue remains active; `reset()` clears the
+    counter and active keys.
+  - CIS evaluates the configured `[os_hardening]` policy, reports
+    `CIS-BOOT-2` against the configured `minimum_lockdown`, and SIGHUP/refresh
+    propagate `[os_hardening]` into the cloud posture worker context.
+  - The read-only verifier reports an existing efivars directory with missing
+    variables as `unknown` (exit 2); `unsupported` is reserved for an absent
+    efivars directory.
 
 ## [0.1.0-rc.7] — 2026-12-17
 

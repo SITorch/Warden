@@ -13,7 +13,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::blind_spots::read_bounded_regular_nofollow;
-use crate::config::Mode;
+use crate::config::{Mode, OsHardeningConfig};
 
 const MAX_CONF_BYTES: usize = 256 * 1024;
 
@@ -75,6 +75,7 @@ pub struct AgentRuntimeContext {
     pub egress_armed: bool,
     pub xdp_armed: bool,
     pub state_degraded: bool,
+    pub os_hardening: OsHardeningConfig,
 }
 
 impl Default for AgentRuntimeContext {
@@ -84,6 +85,7 @@ impl Default for AgentRuntimeContext {
             egress_armed: false,
             xdp_armed: false,
             state_degraded: false,
+            os_hardening: OsHardeningConfig::default(),
         }
     }
 }
@@ -100,13 +102,28 @@ impl CisAuditEngine {
     }
 
     pub fn evaluate_live(&mut self, agent_ctx: &AgentRuntimeContext) -> CisEvaluation {
-        self.evaluate_from_roots(Path::new("/"), Path::new("/proc"), agent_ctx)
+        let probe_paths = crate::os_hardening::ProbePaths::default();
+        self.evaluate_with_paths(Path::new("/"), Path::new("/proc"), &probe_paths, agent_ctx)
     }
 
+    /// Fixture-root evaluation used by unit/integration tests; the binary's
+    /// runtime path calls `evaluate_live` with magic-verified production paths.
+    #[allow(dead_code)]
     pub fn evaluate_from_roots(
         &mut self,
         sys_root: &Path,
         proc_root: &Path,
+        agent_ctx: &AgentRuntimeContext,
+    ) -> CisEvaluation {
+        let probe_paths = crate::os_hardening::ProbePaths::new(sys_root.join("sys"), proc_root);
+        self.evaluate_with_paths(sys_root, proc_root, &probe_paths, agent_ctx)
+    }
+
+    fn evaluate_with_paths(
+        &mut self,
+        sys_root: &Path,
+        proc_root: &Path,
+        probe_paths: &crate::os_hardening::ProbePaths,
         agent_ctx: &AgentRuntimeContext,
     ) -> CisEvaluation {
         let mut checks = Vec::with_capacity(18);
@@ -501,11 +518,9 @@ impl CisAuditEngine {
         });
 
         // 15-18. Wave-5 OS hardening posture (read-only, explicit Unknown on
-        // missing/unreadable evidence; never a fabricated Pass).
-        let posture = crate::os_hardening::assess(
-            &crate::os_hardening::ProbePaths::new(sys_root.join("sys"), proc_root),
-            &crate::config::OsHardeningConfig::default(),
-        );
+        // missing/unreadable evidence; never a fabricated Pass). The operator's
+        // [os_hardening] policy and configured lockdown minimum drive CIS too.
+        let posture = crate::os_hardening::assess(probe_paths, &agent_ctx.os_hardening);
 
         let boot1_st = match posture.secure_boot {
             crate::os_hardening::SecureBootStatus::Enabled => CisStatus::Pass,
@@ -526,10 +541,11 @@ impl CisAuditEngine {
             remediation: "Enroll platform keys in firmware Setup Mode, then enable Secure Boot and disable Setup Mode.".into(),
         });
 
+        let required_lockdown = agent_ctx.os_hardening.minimum_lockdown;
         let boot2_st = match posture.lockdown.status {
             crate::os_hardening::LockdownProbeStatus::Observed => {
                 match posture.lockdown.active_mode {
-                    Some(m) if m >= crate::os_hardening::LockdownMode::Integrity => CisStatus::Pass,
+                    Some(m) if m >= required_lockdown => CisStatus::Pass,
                     Some(_) => CisStatus::Fail,
                     None => CisStatus::Unknown,
                 }
@@ -540,21 +556,31 @@ impl CisAuditEngine {
         checks.push(CisCheckResult {
             id: "CIS-BOOT-2".into(),
             category: "Boot".into(),
-            title: "Kernel lockdown at integrity or confidentiality".into(),
+            title: format!(
+                "Kernel lockdown at {} or stronger",
+                required_lockdown.as_str()
+            ),
             severity: "high".into(),
             status: boot2_st,
             weight: 8,
             actual: format!(
-                "lockdown_status={}, active_mode={}, minimum=integrity",
+                "lockdown_status={}, active_mode={}, minimum={}",
                 posture.lockdown.status.as_str(),
                 posture
                     .lockdown
                     .active_mode
                     .map(|m| m.as_str())
-                    .unwrap_or("none")
+                    .unwrap_or("none"),
+                required_lockdown.as_str()
             ),
-            expected: "lockdown integrity or confidentiality".into(),
-            remediation: "Boot with `lockdown=integrity` or `lockdown=confidentiality` and `lsm=lockdown,...` per the hardening profile; Warden never edits boot arguments.".into(),
+            expected: format!(
+                "lockdown {} or stronger",
+                required_lockdown.as_str()
+            ),
+            remediation: format!(
+                "Boot with `lockdown={}` or stronger and `lsm=lockdown,...` per the hardening profile; Warden never edits boot arguments.",
+                required_lockdown.as_str()
+            ),
         });
 
         let ima1_st = match posture.ima.status {
@@ -608,8 +634,8 @@ impl CisAuditEngine {
                 posture.dm_verity.dm_devices_examined,
                 posture.dm_verity.verity_devices
             ),
-            expected: "active dm-verity mapping (CRYPT-VERITY-* or verity* name)".into(),
-            remediation: "For appliances/immutable hosts, configure dm-verity root/volume verification at image build time and mount read-only; dm-verity is reported independently and does not gate the hardening tier.".into(),
+            expected: "active dm-verity mapping with module dm_verity present and CRYPT-VERITY-*/VERITY-* UUID".into(),
+            remediation: "For appliances/immutable hosts, configure dm-verity root/volume verification at image build time and mount read-only. Status is always reported; when `require_dm_verity = true` it gates the hardening tier, and absent/unsupported is Standard while unknown evidence stays Unknown.".into(),
         });
 
         let score = compute_weighted_score(&checks);
@@ -1104,6 +1130,7 @@ mod tests {
             egress_armed: true,
             xdp_armed: true,
             state_degraded: false,
+            os_hardening: OsHardeningConfig::default(),
         };
         let ev1 = engine.evaluate_from_roots(&root, &proc_dir, &ctx);
         assert_eq!(ev1.score, 100);

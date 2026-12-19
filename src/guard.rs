@@ -262,11 +262,22 @@ pub fn open_regular_nofollow_fd(path: &str) -> std::io::Result<(File, Metadata)>
     Ok((meta_file, meta))
 }
 
-/// Return true if the opened file descriptor resides on OverlayFS (`OVERLAYFS_SUPER_MAGIC`).
-pub fn fd_is_overlayfs(fd: &File) -> bool {
+/// Return the `fstatfs(2)` superblock magic of an opened descriptor, or `None`
+/// when the query fails. Callers compare it with the target filesystem magic
+/// so a bind-mounted or substituted file cannot pass as kernel metadata.
+pub fn fd_fs_magic(fd: &File) -> Option<i64> {
     let mut st: libc::statfs = unsafe { std::mem::zeroed() };
     let rc = unsafe { libc::fstatfs(fd.as_raw_fd(), &mut st) };
-    rc == 0 && (st.f_type as i64) == OVERLAYFS_SUPER_MAGIC
+    if rc == 0 {
+        Some(st.f_type as i64)
+    } else {
+        None
+    }
+}
+
+/// Return true if the opened file descriptor resides on OverlayFS (`OVERLAYFS_SUPER_MAGIC`).
+pub fn fd_is_overlayfs(fd: &File) -> bool {
+    fd_fs_magic(fd) == Some(OVERLAYFS_SUPER_MAGIC)
 }
 
 fn open_regular_nofollow_raw(path: &str) -> std::io::Result<File> {

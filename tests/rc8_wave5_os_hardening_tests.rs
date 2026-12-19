@@ -265,8 +265,8 @@ fn rc8_w5_dm_verity_unknown_absent_unsupported_and_required_issues() {
         .iter()
         .any(|k| k.starts_with("dm_verity")));
 
-    // Required dm-verity reports issues independently and never gates tier:
-    // with Secure Boot + lockdown + complete IMA the tier remains Hardened.
+    // Required dm-verity gates the tier: with Secure Boot + lockdown +
+    // complete IMA but no verity mapping, absent is a known failure (Standard).
     write_efi_var(&root, SECURE_BOOT_VAR, 1);
     write_efi_var(&root, SETUP_MODE_VAR, 0);
     std::fs::create_dir_all(root.join("sys/kernel/security")).unwrap();
@@ -282,21 +282,119 @@ fn rc8_w5_dm_verity_unknown_absent_unsupported_and_required_issues() {
         ..OsHardeningConfig::default()
     };
     let posture = assess(&paths(&root), &required);
-    assert_eq!(posture.tier, HardeningTier::Hardened);
+    assert_eq!(posture.tier, HardeningTier::Standard);
     assert!(issue_keys(&posture).contains(&"dm_verity_absent_required"));
     assert!(posture
         .issues
         .iter()
         .any(|i| i.key == "dm_verity_absent_required" && i.severity.as_str() == "high"));
 
-    // dm device present but metadata missing => Unknown (Medium issue when required).
+    // dm device present but metadata missing => Unknown (Medium issue when
+    // required); unknown required evidence leaves the tier Unknown.
     std::fs::create_dir_all(root.join("sys/block/dm-0")).unwrap();
     let posture = assess(&paths(&root), &required);
     assert_eq!(posture.dm_verity.status, DmVerityStatus::Unknown);
+    assert_eq!(posture.tier, HardeningTier::Unknown);
     assert!(posture
         .issues
         .iter()
         .any(|i| i.key == "dm_verity_unknown_required" && i.severity.as_str() == "medium"));
+
+    // Complete module + UUID evidence satisfies the requirement again.
+    let dm = root.join("sys/block/dm-0/dm");
+    std::fs::create_dir_all(&dm).unwrap();
+    std::fs::write(dm.join("name"), "vroot\n").unwrap();
+    std::fs::write(dm.join("uuid"), "CRYPT-VERITY-aaaa-bbbb\n").unwrap();
+    let posture = assess(&paths(&root), &required);
+    assert_eq!(posture.dm_verity.status, DmVerityStatus::Active);
+    assert_eq!(posture.tier, HardeningTier::Hardened);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn rc8_w5_large_ima_measurement_streams_stay_readable() {
+    let root = hardened_fixture("ima_large");
+    let ima = root.join("sys/kernel/security/integrity/ima");
+    let line = "10 0123456789abcdef0123456789abcdef01234567 ima-ng sha1:0123456789abcdef01234567 /usr/bin/warden\n";
+    let mut ascii = String::with_capacity(700 * 1024);
+    while ascii.len() < 700 * 1024 {
+        ascii.push_str(line);
+    }
+    std::fs::write(ima.join("ascii_runtime_measurements_sha1"), ascii).unwrap();
+    std::fs::write(
+        ima.join("binary_runtime_measurements_sha1"),
+        vec![0x5au8; 700 * 1024],
+    )
+    .unwrap();
+    let posture = assess(&paths(&root), &OsHardeningConfig::default());
+    assert_eq!(
+        posture.ima.ascii_runtime_measurements,
+        ImaFileStatus::Readable
+    );
+    assert_eq!(
+        posture.ima.binary_runtime_measurements,
+        ImaFileStatus::Readable
+    );
+    assert_eq!(posture.ima.hash_algorithm.as_deref(), Some("sha1"));
+    assert!(posture.ima.evidence_complete);
+    assert_eq!(posture.tier, HardeningTier::Hardened);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn rc8_w5_dm_verity_requires_module_and_verity_uuid_not_name_prefix() {
+    let root = fresh_temp_dir("dm_decoy");
+    let dm = root.join("sys/block/dm-0/dm");
+    std::fs::create_dir_all(&dm).unwrap();
+    std::fs::write(dm.join("name"), "veritydecoy\n").unwrap();
+    std::fs::write(dm.join("uuid"), "CRYPT-LINEAR-1234\n").unwrap();
+    let policy = OsHardeningConfig::default();
+    // Name prefix alone never fabricates Active.
+    let without_module = assess(&paths(&root), &policy);
+    assert_eq!(without_module.dm_verity.status, DmVerityStatus::Absent);
+    assert!(without_module.dm_verity.verity_devices.is_empty());
+
+    // Even with the module present, a non-verity UUID is still not Active.
+    std::fs::create_dir_all(root.join("sys/module/dm_verity")).unwrap();
+    let decoy = assess(&paths(&root), &policy);
+    assert_eq!(decoy.dm_verity.status, DmVerityStatus::Absent);
+    assert!(decoy.dm_verity.verity_devices.is_empty());
+
+    // A verity UUID with the module present is the only accepted evidence.
+    std::fs::write(dm.join("uuid"), "CRYPT-VERITY-1234-5678\n").unwrap();
+    let active = assess(&paths(&root), &policy);
+    assert_eq!(active.dm_verity.status, DmVerityStatus::Active);
+    assert_eq!(active.dm_verity.verity_devices, vec!["dm-0".to_string()]);
+
+    // Remove the module: the same UUID no longer proves Active.
+    std::fs::remove_dir_all(root.join("sys/module/dm_verity")).unwrap();
+    let absent = assess(&paths(&root), &policy);
+    assert_eq!(absent.dm_verity.status, DmVerityStatus::Absent);
+    assert!(absent.dm_verity.verity_devices.is_empty());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn rc8_w5_magic_verification_rejects_synthetic_fixture_filesystem() {
+    let root = hardened_fixture("magic");
+    let mut magic_paths = paths(&root);
+    assert!(
+        !magic_paths.verify_fs_magic,
+        "fixture constructor disables magic checks"
+    );
+    magic_paths.verify_fs_magic = true;
+    assert!(
+        ProbePaths::default().verify_fs_magic,
+        "production constructor enables magic checks"
+    );
+    let posture = assess(&magic_paths, &OsHardeningConfig::default());
+    // Ordinary temp filesystem is not efivarfs/securityfs/sysfs/procfs, so a
+    // bind-mount-like substitution can never be promoted to a hardened posture.
+    assert_eq!(posture.secure_boot, SecureBootStatus::Unknown);
+    assert_eq!(posture.lockdown.status, LockdownProbeStatus::Unknown);
+    assert_eq!(posture.ima.status, ImaPostureStatus::Unknown);
+    assert_eq!(posture.dm_verity.status, DmVerityStatus::Unknown);
+    assert_eq!(posture.tier, HardeningTier::Unknown);
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -348,6 +446,44 @@ fn rc8_w5_monitor_dedups_emits_report_only_and_reemits_on_regression() {
     assert!(fourth
         .iter()
         .any(|f| f.detail.get("issue").and_then(|v| v.as_str()) == Some("secure_boot_disabled")));
+    let hardened = fresh_temp_dir("monitor_ima");
+    write_efi_var(&hardened, SECURE_BOOT_VAR, 1);
+    write_efi_var(&hardened, SETUP_MODE_VAR, 0);
+    let sec = hardened.join("sys/kernel/security");
+    std::fs::create_dir_all(&sec).unwrap();
+    std::fs::write(sec.join("lockdown"), "none [integrity] confidentiality\n").unwrap();
+    write_hardened_ima(&hardened);
+    std::fs::create_dir_all(hardened.join("sys/block")).unwrap();
+    std::fs::create_dir_all(hardened.join("proc")).unwrap();
+    let hp = paths(&hardened);
+    let violations = sec.join("integrity/ima/violations");
+    std::fs::write(&violations, "1\n").unwrap();
+    let mut ima_monitor = OsHardeningMonitor::new();
+    let (_, first_ima) = ima_monitor.poll(&hp, &policy, 10);
+    assert_eq!(ima_monitor.last_violation_count(), Some(1));
+    assert!(first_ima
+        .iter()
+        .any(|f| f.detail.get("issue").and_then(|v| v.as_str()) == Some("ima_violations")));
+    // Same monotonic count while the issue key stays active: deduplicated.
+    let (_, same_ima) = ima_monitor.poll(&hp, &policy, 11);
+    assert!(same_ima.is_empty());
+    // A later increase re-emits even though ima_violations never resolved.
+    std::fs::write(&violations, "3\n").unwrap();
+    let (_, increased) = ima_monitor.poll(&hp, &policy, 12);
+    assert_eq!(ima_monitor.last_violation_count(), Some(3));
+    assert!(increased
+        .iter()
+        .any(|f| f.detail.get("issue").and_then(|v| v.as_str()) == Some("ima_violations")));
+    let (_, unchanged) = ima_monitor.poll(&hp, &policy, 13);
+    assert!(unchanged.is_empty());
+    // Reset clears the tracked counter as well as active keys.
+    ima_monitor.reset();
+    assert_eq!(ima_monitor.last_violation_count(), None);
+    let (_, after_reset) = ima_monitor.poll(&hp, &policy, 14);
+    assert!(after_reset
+        .iter()
+        .any(|f| f.detail.get("issue").and_then(|v| v.as_str()) == Some("ima_violations")));
+    let _ = std::fs::remove_dir_all(&hardened);
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -439,6 +575,24 @@ fn rc8_w5_cis_reports_18_checks_and_never_passes_missing_evidence() {
             .unwrap_or_else(|| panic!("missing {id}"));
         assert_eq!(check.status, CisStatus::Pass, "{id} should pass: {check:?}");
     }
+
+    // CIS honors the operator's configured minimum lockdown, not a hardcoded
+    // integrity default: integrity is below confidentiality.
+    let strict_ctx = AgentRuntimeContext {
+        os_hardening: OsHardeningConfig {
+            minimum_lockdown: LockdownMode::Confidentiality,
+            ..OsHardeningConfig::default()
+        },
+        ..AgentRuntimeContext::default()
+    };
+    let strict_eval = cis.evaluate_from_roots(&root, &root.join("proc"), &strict_ctx);
+    let strict_boot2 = strict_eval
+        .checks
+        .iter()
+        .find(|c| c.id == "CIS-BOOT-2")
+        .unwrap();
+    assert_eq!(strict_boot2.status, CisStatus::Fail);
+    assert!(strict_boot2.actual.contains("minimum=confidentiality"));
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -517,8 +671,9 @@ fn rc8_w5_cloud_posture_payload_field_is_optional_and_roundtrips() {
 
 #[test]
 fn rc8_w5_verification_script_is_read_only_and_status_accurate() {
-    let script = std::fs::read_to_string("scripts/hardening/verify_os_hardening.sh")
-        .expect("read verify script");
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let script_path = manifest_dir.join("scripts/hardening/verify_os_hardening.sh");
+    let script = std::fs::read_to_string(&script_path).expect("read verify script");
     for forbidden in [
         "efibootmgr",
         "mokutil",
@@ -543,7 +698,7 @@ fn rc8_w5_verification_script_is_read_only_and_status_accurate() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::metadata("scripts/hardening/verify_os_hardening.sh")
+        let mode = std::fs::metadata(&script_path)
             .unwrap()
             .permissions()
             .mode();
@@ -552,7 +707,7 @@ fn rc8_w5_verification_script_is_read_only_and_status_accurate() {
 
     let run = |root: &Path| {
         Command::new("bash")
-            .arg("scripts/hardening/verify_os_hardening.sh")
+            .arg(&script_path)
             .env("WARDEN_SYS_ROOT", root.join("sys"))
             .output()
             .expect("run verifier")
@@ -586,6 +741,23 @@ fn rc8_w5_verification_script_is_read_only_and_status_accurate() {
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stdout).contains("result=UNKNOWN"));
     let _ = std::fs::remove_dir_all(&unknown);
+
+    // Existing but empty efivars directory is missing evidence (Unknown),
+    // matching the daemon, not Unsupported.
+    let empty_vars = fresh_temp_dir("script_empty_efivars");
+    std::fs::create_dir_all(empty_vars.join("sys/firmware/efi/efivars")).unwrap();
+    std::fs::create_dir_all(empty_vars.join("sys/kernel/security")).unwrap();
+    std::fs::write(
+        empty_vars.join("sys/kernel/security/lockdown"),
+        "none [integrity] confidentiality\n",
+    )
+    .unwrap();
+    let out = run(&empty_vars);
+    assert_eq!(out.status.code(), Some(2));
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("secure_boot=unknown"), "stdout={text}");
+    assert!(text.contains("result=UNKNOWN"), "stdout={text}");
+    let _ = std::fs::remove_dir_all(&empty_vars);
 }
 
 #[test]

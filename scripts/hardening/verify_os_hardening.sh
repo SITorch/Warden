@@ -34,7 +34,10 @@ read_efi_byte() {
         return
     fi
     if [ ! -e "$path" ]; then
-        echo "unsupported"
+        # An existing efivars directory without the variable is missing
+        # evidence, matching the daemon's Unknown; Unsupported is reserved
+        # for a host whose efivars directory itself is absent.
+        echo "unknown"
         return
     fi
     if [ ! -r "$path" ] || [ ! -f "$path" ]; then
@@ -84,8 +87,6 @@ probe_secure_boot() {
         echo "disabled"
     elif [ "$secure_boot" = "1" ] && [ "$setup_mode" = "0" ]; then
         echo "enabled"
-    elif [ "$secure_boot" = "unsupported" ] && [ "$setup_mode" = "unsupported" ]; then
-        echo "unsupported"
     else
         echo "unknown"
     fi

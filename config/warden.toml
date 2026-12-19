@@ -888,6 +888,10 @@ require_anchored_identity = true
 # arguments. The tier is reported in --doctor, CIS, and posture payloads.
 # `enabled` gates runtime endpoint:os_posture findings only; probes still run.
 # minimum_lockdown = "none" | "integrity" | "confidentiality"
+# minimum_lockdown also sets the CIS-BOOT-2 threshold.
+# require_dm_verity gates Hardened/Baseline when true: active requires the
+# dm_verity module plus a CRYPT-VERITY-/VERITY- mapping UUID (absent/unknown
+# cannot pass). require_ima requires active complete IMA evidence.
 # Skeleton hardening profile: Secure Boot + lockdown=integrity (see
 # scripts/hardening/ and docs/security/WARDEN_OS_HARDENING_PROFILE.md).
 [os_hardening]
