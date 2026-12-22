@@ -78,9 +78,11 @@ the app boundary. Concrete adversary scenarios, each mapped to a sensor:
   thing that runs in kernel space.
 - **Userspace agent: Rust** (probed: rustc 1.95, cargo), using the **`aya`**
   crate — a pure-Rust eBPF loader (no libbcc/LLVM runtime dependency, one Rust
-  executable). It is embedded-object portable but **not fully static**: the
-  optional Phase 8 mTLS transport links against the host's `libssl.so` /
-  `libcrypto.so`. Rust because this is privileged, long-running, must never leak
+  executable). It is embedded-object portable but **not fully static** (it
+  links libc/libm/libgcc_s). The frozen rc.8 candidate linked the host's
+  `libssl.so`/`libcrypto.so` for optional Phase 8 mTLS; the unqualified rc.9
+  working tree uses pinned `rustls`/`ring` crates with no OpenSSL dynamic
+  linkage. Rust because this is privileged, long-running, must never leak
   or crash: memory-safe, fearless-concurrency, and `aya` gives us loader +
   perf/ring-buffer consumer in one toolchain that we already use for the
   perf-phase Rust work. Fast (low-level) where it touches the kernel, safe
@@ -753,14 +755,15 @@ Kept as the proposal it was for the record; a reader should not go looking for
 Project/Warden/
   Makefile                     # clang bpf → cargo build → install unit
   bpf/
-    warden.bpf.c               # the ONE object: 82 program sections / 88 symbols
-                               #   = 73 logical CO-RE programs (32 observational
+    warden.bpf.c               # the ONE object: 84 program sections / 90 symbols
+                               #   = 75 logical CO-RE programs (32 observational
                                #   tracepoints/kprobes/kretprobes incl. io_uring
                                #   and the six set*id checks, 6 fexit volume
-                               #   counters, 28 LSM guarded-file/process
+                               #   counters, 30 LSM guarded-file/process
                                #   programs incl. inode_rmdir, inode_link,
-                               #   sb_pivotroot, task_kill, bpf, xattr and
-                               #   file_ioctl guards, 4 optional cgroup/sock_addr
+                               #   sb_pivotroot, task_kill, bpf, xattr,
+                               #   file_ioctl, socket_sendmsg and netlink_send
+                               #   guards, 4 optional cgroup/sock_addr
                                #   gates, 2 cgroup_skb wire taps, 1 optional XDP
                                #   shield) plus 6 cross-kernel ABI variants and
                                #   9 fentry trampolines
@@ -781,7 +784,7 @@ Project/Warden/
     deliver.rs                 # durable finding spool + retry + 0600 dead-letter/quarantine + replay + self-degraded finding
     hmac.rs                    # HMAC-SHA256 for the heartbeat
     bridge.rs                  # the Sentinel uplink (cleartext HTTP or optional mTLS)
-    tls.rs                     # per-connection OpenSSL verification for mTLS
+    tls.rs                     # rustls/ring per-connection verification for mTLS
     egress.rs                  # exact deny rules + A–E reload state machine
     resources.rs               # resource budget + honest --doctor reporting
     heartbeat.rs               # dead-man's-switch emitter
@@ -977,7 +980,9 @@ buildable milestone's substance is present. The single ABI carries all sensors;
 
 - [x] **Toolchain (M0).** `make bpf` compiles the CO-RE object (clang `-target
   bpf`, `vmlinux.h`); Rust `aya` loader embeds it via `include_bytes_aligned!`
-  into one Rust executable with dynamic `libssl`/`libcrypto` for optional mTLS.
+  into one Rust executable (the frozen rc.8 candidate linked dynamic
+  `libssl`/`libcrypto` for optional mTLS; the unqualified rc.9 working tree
+  uses pinned `rustls`/`ring` instead).
   `warden --check` reports config OK + embedded object size.
 - [x] **Self-protection + heartbeat (M1).** `signal` (kprobe
   `security_task_kill`) and `ptrace` (kprobe `security_ptrace_access_check`)
@@ -1062,7 +1067,7 @@ buildable milestone's substance is present. The single ABI carries all sensors;
 **Deferred — needs sudo/root, held for the operator:**
 
 - [ ] Live **kernel-load smoke test** of the shipped programs (32 observational +
-  6 `fexit` + 28 BPF-LSM + the optional cgroup/cgroup_skb/XDP hooks) against the
+  6 `fexit` + 30 BPF-LSM + the optional cgroup/cgroup_skb/XDP hooks) against the
   running kernel (CAP_BPF) — the one thing unit tests cannot cover.
   (`tests/capability_matrix.rs` pins the *shipped set* structurally, but it
   parses the object without loading it.) On the dev host the privileged
@@ -1210,7 +1215,7 @@ measured values and residual limitations.
 
 
 ### Operational Hardening & ABI Reference (Current Release)
-- **eBPF Kernel Programs**: 88-symbol / 82-section object (73 logical CO-RE programs + 6 cross-kernel ABI variants + 9 `fentry` fast-path trampolines) (`WARDEN_KIND_SLOTS = 20`, `CFG_SLOT_COUNT = 16` including `CFG_CRED_STATE_EMIT = 14` and `CFG_CRED_ATTEMPT_EMIT = 15`).
+- **eBPF Kernel Programs**: 90-symbol / 84-section object (75 logical CO-RE programs + 6 cross-kernel ABI variants + 9 `fentry` fast-path trampolines) (`WARDEN_KIND_SLOTS = 20`, `CFG_SLOT_COUNT = 16` including `CFG_CRED_STATE_EMIT = 14` and `CFG_CRED_ATTEMPT_EMIT = 15`).
 - **Process Identity**: Pre-existing `/proc` bootstrap with strict `Tgid == pid` filtering, real UID tracking, kernel-stamped executable `(dev, ino)` on `execve`, and unified lineage (`ProcessIdentityEngine` + `classify_lineage_hops`).
 - **Transactional SIGHUP Reload**: `[threat_intel].ioc_feed_paths` and `[threat_intel].custom_rule_paths` stage into fresh engines first and swap atomically only on full success; any parse or I/O error preserves live IoCs and rules.
 - **DPI Socket Trust**: `[dpi].socket_path` validates non-symlink parent dirs, refuses to unlink non-socket paths, binds with `0600` permissions, enforces `MAX_PAYLOAD_BYTES = 1024`, and removes the socket cleanly on `Drop`.

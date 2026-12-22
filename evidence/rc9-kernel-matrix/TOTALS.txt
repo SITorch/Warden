@@ -1,0 +1,1 @@
+pass=250 fail=60 blocked=0

@@ -109,12 +109,15 @@ if ((UNINSTALL)); then
   TARGET_DEADMAN_EARLY="$UNIT_DIR/warden-deadman@.service"
   TARGET_GRANT_EARLY="$UNIT_DIR/warden-tracefs.service"
   TARGET_GRANT_HELPER_EARLY="$LIBEXEC_DIR/warden-tracefs-grant"
+  TARGET_BROKER_UNIT_EARLY="$UNIT_DIR/warden-bpf.service"
+  TARGET_PRIV_UNIT_EARLY="$UNIT_DIR/warden-priv.service"
+  TARGET_BROKER_IDS_EARLY="$CONFIG_DIR/broker-ids.env"
   TARGET_DOC_EARLY="$DOC_DIR/README.md"
   if ((UID_NOW_EARLY != 0)) && ((YES == 0)) && ((TEST_MODE == 0)); then
     log "preview only: uninstall requires root or --yes; nothing removed"
     exit 0
   fi
-  for target_early in "$TARGET_BIN_EARLY" "$TARGET_UNIT_EARLY" "$TARGET_DEADMAN_EARLY" "$TARGET_GRANT_EARLY" "$TARGET_GRANT_HELPER_EARLY" "$TARGET_DOC_EARLY"; do
+  for target_early in "$TARGET_BIN_EARLY" "$TARGET_UNIT_EARLY" "$TARGET_DEADMAN_EARLY" "$TARGET_GRANT_EARLY" "$TARGET_GRANT_HELPER_EARLY" "$TARGET_BROKER_UNIT_EARLY" "$TARGET_PRIV_UNIT_EARLY" "$TARGET_BROKER_IDS_EARLY" "$TARGET_DOC_EARLY"; do
     [[ -L "$target_early" ]] && fail "refusing to remove symlink target file: $target_early"
     if ((TEST_MODE)); then
       resolved="$(realpath -m -- "$target_early")"
@@ -122,7 +125,7 @@ if ((UNINSTALL)); then
     fi
   done
   if ((YES == 0)); then
-    read -r -p "Type UNINSTALL to remove only $TARGET_BIN_EARLY, $TARGET_UNIT_EARLY, $TARGET_DEADMAN_EARLY, $TARGET_GRANT_EARLY, $TARGET_GRANT_HELPER_EARLY and $TARGET_DOC_EARLY: " ANSWER
+    read -r -p "Type UNINSTALL to remove only $TARGET_BIN_EARLY, $TARGET_UNIT_EARLY, $TARGET_DEADMAN_EARLY, $TARGET_GRANT_EARLY, $TARGET_GRANT_HELPER_EARLY, $TARGET_BROKER_UNIT_EARLY, $TARGET_PRIV_UNIT_EARLY, $TARGET_BROKER_IDS_EARLY and $TARGET_DOC_EARLY: " ANSWER
     [[ "$ANSWER" == "UNINSTALL" ]] || fail "authorization not given; nothing removed"
   fi
   # Stop the guardian (which stops the grant through PartOf=) and restore the
@@ -132,8 +135,12 @@ if ((UNINSTALL)); then
   if ((TEST_MODE == 0)) && ((UID_NOW_EARLY == 0)); then
     if command -v systemctl >/dev/null 2>&1 && [[ -d /run/systemd/system ]]; then
       systemctl stop warden.service 2>/dev/null || true
+      systemctl stop warden-bpf.service 2>/dev/null || true
+      systemctl stop warden-priv.service 2>/dev/null || true
       systemctl stop warden-tracefs.service 2>/dev/null || true
       systemctl disable warden.service 2>/dev/null || true
+      systemctl disable warden-bpf.service 2>/dev/null || true
+      systemctl disable warden-priv.service 2>/dev/null || true
     fi
     if [[ -x "$TARGET_GRANT_HELPER_EARLY" ]]; then
       "$TARGET_GRANT_HELPER_EARLY" restore 2>/dev/null \
@@ -143,7 +150,9 @@ if ((UNINSTALL)); then
     log "uninstall: not root; skipped stopping units and restoring the tracefs grant"
   fi
   rm -f "$TARGET_BIN_EARLY" "$TARGET_UNIT_EARLY" "$TARGET_DEADMAN_EARLY" \
-    "$TARGET_GRANT_EARLY" "$TARGET_GRANT_HELPER_EARLY" "$TARGET_DOC_EARLY"
+    "$TARGET_GRANT_EARLY" "$TARGET_GRANT_HELPER_EARLY" \
+    "$TARGET_BROKER_UNIT_EARLY" "$TARGET_PRIV_UNIT_EARLY" \
+    "$TARGET_BROKER_IDS_EARLY" "$TARGET_DOC_EARLY"
   rmdir "$LIBEXEC_DIR" 2>/dev/null || true
   rmdir "$DOC_DIR" 2>/dev/null || true
   log "uninstall: removed WARDEN binary, helper, units and docs; policy under $CONFIG_DIR was kept"
@@ -173,6 +182,9 @@ TARGET_BIN="$SBINDIR/warden"
 TARGET_CONF="$CONFIG_DIR/warden.toml"
 TARGET_SAMPLE="$CONFIG_DIR/warden.toml.sample"
 TARGET_UNIT="$UNIT_DIR/warden.service"
+TARGET_BROKER_UNIT="$UNIT_DIR/warden-bpf.service"
+TARGET_PRIV_UNIT="$UNIT_DIR/warden-priv.service"
+TARGET_BROKER_IDS="$CONFIG_DIR/broker-ids.env"
 TARGET_DOC="$DOC_DIR/README.md"
 
 # ── 1-10: environment assessment (read-only) ───────────────────────────────
@@ -232,6 +244,9 @@ log "preview: config $GENERATED -> $TARGET_CONF (0600; existing config is preser
 log "preview: sample -> $TARGET_SAMPLE (0600)"
 log "preview: unit $UNIT_SOURCE -> $TARGET_UNIT (0644)"
 log "preview: unit $REPO_DIR/systemd/warden-tracefs.service -> $UNIT_DIR/warden-tracefs.service (0644)"
+log "preview: opt-in broker unit $REPO_DIR/systemd/warden-bpf.service -> $TARGET_BROKER_UNIT (0644; not enabled)"
+log "preview: opt-in responder broker unit $REPO_DIR/systemd/warden-priv.service -> $TARGET_PRIV_UNIT (0644; not enabled)"
+log "preview: broker account ids -> $TARGET_BROKER_IDS (0640 root:warden; required only when opting into a broker split)"
 log "preview: helper $REPO_DIR/scripts/warden-tracefs-grant.sh -> $LIBEXEC_DIR/warden-tracefs-grant (0755)"
 log "preview: docs -> $TARGET_DOC (0644)"
 log "preview: service enable/start = $([[ $ENABLE_SERVICE -eq 1 ]] && echo requested || echo no)"
@@ -247,7 +262,7 @@ TARGET_GRANT="$UNIT_DIR/warden-tracefs.service"
 TARGET_GRANT_HELPER="$LIBEXEC_DIR/warden-tracefs-grant"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 TARGET_BACKUP="$TARGET_CONF.before-wizard.$STAMP"
-for target_file in "$SBINDIR" "$LIBEXEC_DIR" "$TARGET_BIN" "$TARGET_CONF" "$TARGET_SAMPLE" "$TARGET_UNIT" "$TARGET_DEADMAN" "$TARGET_GRANT" "$TARGET_GRANT_HELPER" "$TARGET_DOC" "$TARGET_BACKUP"; do
+for target_file in "$SBINDIR" "$LIBEXEC_DIR" "$TARGET_BIN" "$TARGET_CONF" "$TARGET_SAMPLE" "$TARGET_UNIT" "$TARGET_DEADMAN" "$TARGET_GRANT" "$TARGET_GRANT_HELPER" "$TARGET_BROKER_UNIT" "$TARGET_PRIV_UNIT" "$TARGET_BROKER_IDS" "$TARGET_DOC" "$TARGET_BACKUP"; do
   [[ -L "$target_file" ]] && fail "refusing to overwrite symlink target: $target_file"
   if ((TEST_MODE)); then
     resolved="$(realpath -m -- "$target_file")"
@@ -266,6 +281,14 @@ if ((UID_NOW == 0)) && ((TEST_MODE == 0)); then
   if ! id -u warden >/dev/null 2>&1; then
     useradd --system --gid warden --home-dir /var/lib/warden --no-create-home --shell /usr/sbin/nologin warden
   fi
+  # H-01: the optional responder broker runs under its own account so the core
+  # cannot authenticate as it or signal it through the broker's fixed verbs.
+  if ! getent group warden-priv >/dev/null 2>&1; then
+    groupadd --system warden-priv
+  fi
+  if ! id -u warden-priv >/dev/null 2>&1; then
+    useradd --system --gid warden-priv --home-dir /var/lib/warden-priv --no-create-home --shell /usr/sbin/nologin warden-priv
+  fi
   CONF_MODE="0640"
   CONF_OWNER_ARGS=(-o root -g warden)
   if [[ -d /usr/lib/sysusers.d && -r "$REPO_DIR/systemd/warden.sysusers" ]]; then
@@ -280,6 +303,28 @@ install -m 0755 "$REPO_DIR/scripts/warden-tracefs-grant.sh" "$TARGET_GRANT_HELPE
 install -m 0644 "$UNIT_SOURCE" "$TARGET_UNIT"
 if [[ -r "$REPO_DIR/systemd/warden-tracefs.service" ]]; then
   install -m 0644 "$REPO_DIR/systemd/warden-tracefs.service" "$TARGET_GRANT"
+fi
+if [[ -r "$REPO_DIR/systemd/warden-bpf.service" ]]; then
+  install -m 0644 "$REPO_DIR/systemd/warden-bpf.service" "$TARGET_BROKER_UNIT"
+fi
+if [[ -r "$REPO_DIR/systemd/warden-priv.service" ]]; then
+  install -m 0644 "$REPO_DIR/systemd/warden-priv.service" "$TARGET_PRIV_UNIT"
+fi
+# rc.9 broker split: the broker CLI authenticates the exact numeric core
+# UID/GID. Resolve the dedicated `warden` and `warden-priv` accounts once at
+# install time so the opt-in broker units never have to parse account names.
+# Not activated here.
+if ((UID_NOW == 0)) && ((TEST_MODE == 0)) && id -u warden >/dev/null 2>&1 && id -u warden-priv >/dev/null 2>&1; then
+  CORE_UID="$(id -u warden)"
+  CORE_GID="$(getent group warden | cut -d: -f3)"
+  PRIV_UID="$(id -u warden-priv)"
+  PRIV_GID="$(getent group warden-priv | cut -d: -f3)"
+  BROKER_IDS_TMP="$WORK_DIR/broker-ids.env"
+  printf 'WARDEN_BROKER_CORE_UID=%s\nWARDEN_BROKER_CORE_GID=%s\nWARDEN_PRIV_UID=%s\nWARDEN_PRIV_GID=%s\n' \
+    "$CORE_UID" "$CORE_GID" "$PRIV_UID" "$PRIV_GID" >"$BROKER_IDS_TMP"
+  install -m 0640 -o root -g warden "$BROKER_IDS_TMP" "$TARGET_BROKER_IDS"
+else
+  log "broker ids: skipped (root install with the warden and warden-priv accounts required); opt-in broker units will fail loudly until $TARGET_BROKER_IDS is created"
 fi
 if [[ -r "$REPO_DIR/systemd/warden-deadman@.service" ]]; then
   install -m 0644 "$REPO_DIR/systemd/warden-deadman@.service" "$TARGET_DEADMAN"
@@ -330,5 +375,5 @@ if ((SELF_TEST)); then
 fi
 
 log "final report: os=$OS_NAME kernel=$KERNEL profile=${PROFILE:-$RECOMMENDED} mode=$(grep -m1 '^mode' "$TARGET_CONF" | tr -d '\r')"
-log "final report: installed binary=$TARGET_BIN config=$TARGET_CONF unit=$TARGET_UNIT"
+log "final report: installed binary=$TARGET_BIN config=$TARGET_CONF unit=$TARGET_UNIT opt-in-brokers=$TARGET_BROKER_UNIT,$TARGET_PRIV_UNIT"
 log "final report: validate with '$TARGET_BIN --check --strict --config $TARGET_CONF'; observe with '$TARGET_BIN --health'"

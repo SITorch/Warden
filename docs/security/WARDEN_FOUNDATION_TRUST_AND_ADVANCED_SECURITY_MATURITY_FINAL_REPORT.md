@@ -45,7 +45,7 @@ checks exit 0.
 - Rebuild or replacement of the shipped BPF object: none.
 - New detector, correlation engine, or parallel runtime: none.
 
-The project remains `PUBLIC ALPHA — EXPERIMENTAL — NOT PRODUCTION QUALIFIED`.
+The project remains `PUBLIC ALPHA — EXPERIMENTAL — NOT QUALIFIED`.
 
 ## 3. Authority, baseline, and source-state preservation
 
@@ -363,7 +363,7 @@ Standing status:
 - Automatic Enforcement Expansion: `NOT AUTHORIZED`.
 
 Unsupported claims explicitly avoided: kernel-qualified, live-validated,
-production-ready, content-inspecting, IMA/fs-verity-authenticated, and
+release-qualified, content-inspecting, IMA/fs-verity-authenticated, and
 continuously re-attested. Several telemetry stages remain UNKNOWN. Start time is
 not invented when missing. A journal-only signal is not called a platform
 finding.

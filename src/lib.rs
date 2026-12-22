@@ -19,6 +19,7 @@ pub const BUILD_PROFILE: &str = if cfg!(feature = "enterprise") {
 };
 
 pub mod blind_spots;
+pub mod broker;
 pub mod btf_compat;
 pub mod c2;
 pub mod cis_audit;
@@ -29,6 +30,8 @@ pub mod config;
 pub mod config_engine;
 pub mod containment;
 pub mod coverage_upgrade;
+pub mod crypto;
+pub mod daemon;
 pub mod deliver;
 pub mod detect;
 pub mod doctor;
@@ -58,6 +61,9 @@ pub mod network_intel;
 pub mod os_hardening;
 pub mod persistence;
 pub mod policy;
+pub mod priv_broker;
+pub mod privilege;
+pub mod proc_reader;
 pub mod process_identity;
 pub mod procscan;
 pub mod quarantine;

@@ -116,5 +116,5 @@ drops). Those readings are evidence for this artifact on this one kernel only.
 Boundary: one kernel, one virtual host, one synthetic local sink that accepted
 every request without validating a finding. The guest has no `bpf` LSM, so this
 run exercises observation, ring delivery, spooling and bridge recovery, not
-BPF-LSM denial. It is not a WardenCloud deployment and not a production
+BPF-LSM denial. It is not a WardenCloud deployment and not a
 qualification; the candidate remains **NOT QUALIFIED**.

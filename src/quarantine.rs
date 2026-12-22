@@ -191,7 +191,11 @@ impl QuarantineController {
     /// RC7-258: Prune expired entries in memory and return active `(ip, expires_at_ns)`
     /// targets for XDP synchronization on `Shadow -> Armed` or `SIGHUP`.
     pub fn prune_and_collect_shun_targets(&mut self, now_ns: u64) -> Vec<(IpAddr, u64)> {
-        self.active.retain(|_, e| e.expires_at_ns > now_ns);
+        // H-04: Do not drop an entry that may still live in the kernel maps
+        // until reconcile_expired/remove_ip/emergency_disarm_all has actually
+        // removed it with a live map handle.
+        self.active
+            .retain(|_, e| e.kernel_synced || e.expires_at_ns > now_ns);
         let mut out = Vec::new();
         for entry in self.active.values() {
             if entry.expires_at_ns <= now_ns || self.is_protected_dest(&entry.dest_ip) {
@@ -521,18 +525,25 @@ impl QuarantineController {
         for key in &expired {
             let synced = self.active.get(key).is_some_and(|e| e.kernel_synced);
             if synced && !self.static_keys.contains(key) {
-                if let Some(ref mut policy_map) = map {
-                    if let Err(e) = policy_map.remove(key) {
-                        let msg = e.to_string().to_ascii_lowercase();
-                        if !msg.contains("no such file")
-                            && !msg.contains("not found")
-                            && !msg.contains("enoent")
-                        {
-                            log::warn!(
-                                "quarantine: failed to remove expired kernel rule ({e}); will retry"
-                            );
-                            continue;
-                        }
+                // H-04: A kernel-synced rule can only be dropped from memory
+                // after the kernel map confirms removal. With no map handle we
+                // must retain it so a later tick cannot orphan a live deny.
+                let Some(policy_map) = map.as_deref_mut() else {
+                    log::warn!(
+                        "quarantine: no map handle to remove expired kernel rule; retaining for retry"
+                    );
+                    continue;
+                };
+                if let Err(e) = policy_map.remove(key) {
+                    let msg = e.to_string().to_ascii_lowercase();
+                    if !msg.contains("no such file")
+                        && !msg.contains("not found")
+                        && !msg.contains("enoent")
+                    {
+                        log::warn!(
+                            "quarantine: failed to remove expired kernel rule ({e}); will retry"
+                        );
+                        continue;
                     }
                 }
             }
@@ -551,16 +562,20 @@ impl QuarantineController {
         for key in &keys {
             let synced = self.active.get(key).is_some_and(|e| e.kernel_synced);
             if synced && !self.static_keys.contains(key) {
-                if let Some(ref mut policy_map) = map {
-                    if let Err(e) = policy_map.remove(key) {
-                        let msg = e.to_string().to_ascii_lowercase();
-                        if !msg.contains("no such file")
-                            && !msg.contains("not found")
-                            && !msg.contains("enoent")
-                        {
-                            log::warn!("quarantine: emergency disarm failed to remove rule ({e})");
-                            continue;
-                        }
+                let Some(policy_map) = map.as_deref_mut() else {
+                    log::warn!(
+                        "quarantine: emergency disarm has no map handle; retaining kernel-synced rule"
+                    );
+                    continue;
+                };
+                if let Err(e) = policy_map.remove(key) {
+                    let msg = e.to_string().to_ascii_lowercase();
+                    if !msg.contains("no such file")
+                        && !msg.contains("not found")
+                        && !msg.contains("enoent")
+                    {
+                        log::warn!("quarantine: emergency disarm failed to remove rule ({e})");
+                        continue;
                     }
                 }
             }
@@ -598,16 +613,20 @@ impl QuarantineController {
         for key in &keys {
             let synced = self.active.get(key).is_some_and(|e| e.kernel_synced);
             if synced && !self.static_keys.contains(key) {
-                if let Some(ref mut policy_map) = map {
-                    if let Err(e) = policy_map.remove(key) {
-                        let msg = e.to_string().to_ascii_lowercase();
-                        if !msg.contains("no such file")
-                            && !msg.contains("not found")
-                            && !msg.contains("enoent")
-                        {
-                            log::warn!("quarantine: unquarantine {target_ip} failed ({e})");
-                            continue;
-                        }
+                let Some(policy_map) = map.as_deref_mut() else {
+                    log::warn!(
+                        "quarantine: unquarantine {target_ip} has no map handle; retaining kernel-synced rule"
+                    );
+                    continue;
+                };
+                if let Err(e) = policy_map.remove(key) {
+                    let msg = e.to_string().to_ascii_lowercase();
+                    if !msg.contains("no such file")
+                        && !msg.contains("not found")
+                        && !msg.contains("enoent")
+                    {
+                        log::warn!("quarantine: unquarantine {target_ip} failed ({e})");
+                        continue;
                     }
                 }
             }
@@ -1427,5 +1446,51 @@ mod tests {
         assert_eq!(inserted_v6.proto, 0, "differing IPv6 proto must widen to 0");
         assert_eq!(inserted_v6.port, 0);
         assert_eq!(inserted_v6.expires_ns, 90_000);
+    }
+
+    fn armed_entry(ctrl: &mut QuarantineController, map: &mut MockPolicyMap, ip: &str) {
+        let p = propose_egress_containment(ip, Some(443), "c2_beacon", 60);
+        let d = ctrl.evaluate_proposal(&p, 1_000_000_000, Some(map));
+        assert_eq!(d.status, "armed_enforced");
+        assert_eq!(map.entries.len(), 1);
+    }
+
+    #[test]
+    fn h04_armed_expired_entry_is_retained_when_map_handle_is_missing() {
+        let mut ctrl = QuarantineController::new(QuarantineMode::Armed);
+        let mut map = MockPolicyMap::default();
+        armed_entry(&mut ctrl, &mut map, "198.51.100.70");
+
+        // Missing map handle: neither expiry nor disarm may drop the kernel-synced
+        // entry, because the live kernel rule has not been removed.
+        assert_eq!(ctrl.reconcile_expired(120_000_000_000, None), 0);
+        assert_eq!(ctrl.active_count(), 1);
+        assert_eq!(ctrl.emergency_disarm_all(None), 0);
+        assert_eq!(ctrl.active_count(), 1);
+        assert_eq!(ctrl.remove_ip("198.51.100.70", None), 0);
+        assert_eq!(ctrl.active_count(), 1);
+
+        // With a live handle the removal succeeds and memory converges.
+        let removed = ctrl.reconcile_expired(120_000_000_000, Some(&mut map));
+        assert_eq!(removed, 1);
+        assert_eq!(ctrl.active_count(), 0);
+        assert!(map.entries.is_empty());
+    }
+
+    #[test]
+    fn h04_prune_and_collect_retains_kernel_synced_expired_entry() {
+        let mut ctrl = QuarantineController::new(QuarantineMode::Armed);
+        let mut map = MockPolicyMap::default();
+        armed_entry(&mut ctrl, &mut map, "198.51.100.71");
+
+        let targets = ctrl.prune_and_collect_shun_targets(120_000_000_000);
+        assert!(targets.is_empty(), "expired entry must not be pushed to XDP");
+        assert_eq!(
+            ctrl.active_count(),
+            1,
+            "kernel-synced entry must survive in-memory pruning until map removal"
+        );
+        assert_eq!(ctrl.reconcile_expired(120_000_000_000, Some(&mut map)), 1);
+        assert_eq!(ctrl.active_count(), 0);
     }
 }

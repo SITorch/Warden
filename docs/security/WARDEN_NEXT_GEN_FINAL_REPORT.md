@@ -40,7 +40,7 @@ WARDEN is a substantial existing host-security product, not a greenfield prototy
 4. **Threat model as source document:** a new MITRE-mapped threat model records adversary profiles, trust boundaries, controls, limitations, and validation requirements. (`SUPPORTED` as documentation; control effectiveness remains status-labeled individually.)
 5. **Documentation reconciliation:** canonical coverage docs, operator guidance, doctor output, capability tests, and backend ingest tests were updated to match current source. (`VALIDATED` for machine-checked consistency.)
 
-The strongest defensible conclusion is that WARDEN is an **advanced host-security agent with broad telemetry and layered prevention controls**, several of which are only meaningful under specific kernel, privilege, configuration, and deployment conditions. It is **not proven in this pass** to be production-ready in arbitrary environments, to withstand kernel compromise, to cover all rootkit classes, or to provide universal container, DNS, SNI, or QUIC visibility.
+The strongest defensible conclusion is that WARDEN is an **advanced host-security agent with broad telemetry and layered prevention controls**, several of which are only meaningful under specific kernel, privilege, configuration, and deployment conditions. It is **not proven in this pass** to be qualified in arbitrary environments, to withstand kernel compromise, to cover all rootkit classes, or to provide universal container, DNS, SNI, or QUIC visibility.
 
 No live privileged validation was performed. The environment is unprivileged (`EUID=1000`, `CapEff=0x0`), and `/proc/kallsyms`/`available_filter_functions` require privileged access. Therefore all claims involving verifier acceptance, program attachment, map mutations, enforced cgroup policy, kill-path behavior, and runtime event volume remain explicitly limited.
 
@@ -334,7 +334,7 @@ SENTINEL ingest accepts and tests kernel-stamped envelope metadata. The full pyt
 | Backpressure/loss behavior | `UNKNOWN` |
 | Alert fidelity from analytics | `UNKNOWN` |
 
-The backend tests are evidence of ingest compatibility and contract enforcement, not of production delivery guarantees or detection correctness.
+The backend tests are evidence of ingest compatibility and contract enforcement, not of live delivery guarantees or detection correctness.
 
 ---
 

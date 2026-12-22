@@ -1,0 +1,22 @@
+## guest identity
+uname=Linux w-rc9-ubu24 6.8.0-155-generic #155-Ubuntu SMP PREEMPT_DYNAMIC Wed Dec  2 12:32:28 UTC 2026 x86_64 x86_64 x86_64 GNU/Linux
+PRETTY_NAME="Ubuntu 24.04.5 LTS"
+VERSION_ID="24.04"
+lsm=lockdown,capability,landlock,yama,apparmor,bpf
+cmdline=BOOT_IMAGE=/boot/vmlinuz-6.8.0-155-generic root=UUID=5146ad32-5832-415b-8514-03b958fde2ee ro quiet splash lsm=lockdown,capability,landlock,yama,apparmor,bpf console=tty1 console=ttyS0 vt.handoff=7
+gcc=gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+python3=Python 3.12.3
+
+## first critical LSM attach failure
+[2026-12-21T14:42:58.499Z ERROR warden::loader::attach] endpoint:self_degraded: critical LSM hook warden_guard_bprm_commit on lsm/bprm_committing_creds FAILED to attach (the BPF_PROG_LOAD syscall failed. Verifier output: 0: R1=ctx() R10=fp0
+
+## verifier rejection summary
+    The sequence of 8193 jumps is too complex.
+    processed 27225 insns (limit 1000000) max_states_per_insn 4 total_states 554 peak_states 539 mark_read 93
+
+## rollback / degraded state
+[2026-12-21T14:42:59.708Z WARN  warden::loader::attach] enforce: incomplete BPF-LSM attachment (0/7 LSM hooks attached (warden_guard_file_mprotect=DETACHED, warden_guard_file_open=DETACHED, warden_guard_file_permission=DETACHED, warden_guard_inode_rename=DETACHED, warden_guard_inode_setattr=DETACHED, warden_guard_inode_unlink=DETACHED, warden_guard_mmap_file=DETACHED); reason: endpoint:self_degraded: critical LSM hook warden_guard_bprm_commit on lsm/bprm_committing_creds FAILED to attach (the BPF_PROG_LOAD syscall failed. Verifier output: 0: R1=ctx() R10=fp0
+[2026-12-21T14:42:59.752Z WARN  warden::daemon] BPF-LSM enforcing programs NOT attached — running detection-only. The guarded-files policy will be resolved and logged but nothing is denied in-kernel. Enable the `bpf` LSM (add it to the boot `lsm=` list and reboot) to arm enforcement.
+
+## armed refusal
+    enforce: arm=true requested but file enforcement is not effective (no BPF-LSM program attached or guarded-inode map unavailable); refusing to write the arm slot because nothing would deny. Check the active `bpf` LSM and kernel CAP_BPF, then restart WARDEN.

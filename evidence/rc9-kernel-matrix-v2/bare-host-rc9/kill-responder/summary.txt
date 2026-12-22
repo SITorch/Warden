@@ -1,0 +1,9 @@
+check_exit=0
+victim_pid=43363
+attacker_pid=43384
+attacker_wait_status=137
+victim_survived=YES
+warden_pid=43369
+kernel=7.0.0-15-generic
+lsm=lockdown,capability,landlock,yama,apparmor,bpf,ima,evm
+warden_sha256=20e2c07197f7dce7bcbd64aa186863247830e125a6972eb6df966139455cb3d8

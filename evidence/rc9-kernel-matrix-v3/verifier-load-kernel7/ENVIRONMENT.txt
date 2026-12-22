@@ -1,0 +1,10 @@
+## verifier-load diagnostic (not a qualification row)
+uname=Linux w-bpftest-v3 7.0.0-15-generic #15-Ubuntu SMP PREEMPT_DYNAMIC Wed Apr 22 16:06:43 UTC 2026 x86_64 x86_64 x86_64 GNU/Linux
+host_kernel=7.0.0-15-generic
+environment=privileged disposable container sharing host kernel (kernel-7.0 verifier load check only)
+object_sha256=c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6
+program=warden_egress_pkt
+command=load_one /root/verifier/warden.bpf.o warden_egress_pkt /root/verifier/verifier.log
+result=LOAD OK (rc=0)
+summary=processed 42774 insns (limit 1000000) max_states_per_insn 26 total_states 2118 peak_states 1247 mark_read 0
+note=This diagnostic proves the rebuilt object's warden_egress_pkt program loads on kernel 7.0; it is not a bare-host qualification row and does not replace the blocked bare-host row.

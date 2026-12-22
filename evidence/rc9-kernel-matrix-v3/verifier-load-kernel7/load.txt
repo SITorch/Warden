@@ -1,0 +1,6 @@
+7.0.0-15-generic
+LOAD OK: warden_egress_pkt
+SUMMARY: processed 42774 insns (limit 1000000) max_states_per_insn 26 total_states 2118 peak_states 1247 mark_read 0
+
+rc=0
+c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6  /root/verifier/warden.bpf.o

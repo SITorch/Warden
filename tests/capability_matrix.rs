@@ -23,13 +23,13 @@
 //! shipping artifact and not a copy of it) and freezes the set of eBPF programs
 //! that ship. Then it asserts:
 //!
-//!   1. the shipped section set is exactly the documented 82 program sections:
-//!      73 logical programs (thirty-two observational programs including
+//!   1. the shipped section set is exactly the documented 84 program sections:
+//!      75 logical programs (thirty-two observational programs including
 //!      fork/exit/mprotect/mmap and io_uring ring creation, six fexit volume
-//!      counters, twenty-eight BPF-LSM file-integrity and process-hardening
+//!      counters, thirty BPF-LSM file-integrity and process-hardening
 //!      hooks, four optional Phase 7 cgroup egress hooks, two cgroup_skb taps
 //!      and optional XDP) plus nine fentry fast-path trampolines (the object's
-//!      88 program symbols also include six cross-kernel ABI variants that
+//!      90 program symbols also include six cross-kernel ABI variants that
 //!      share sections with their primary probes);
 //!   2. the cgroup egress set is exactly the four Phase 7 programs — neither a
 //!      fifth hook nor a missing v6/sendmsg half may slip in;
@@ -115,18 +115,18 @@ fn program_sections(elf: &[u8]) -> Vec<String> {
     names
 }
 
-/// The 73 logical programs the build ships: thirty-two observational sensors
+/// The 75 logical programs the build ships: thirty-two observational sensors
 /// (including `sched_process_fork`, `sched_process_exit`, `security_file_mprotect`,
 /// `security_mmap_file`, `security_inode_link`, `security_inode_symlink`,
 /// `io_uring_create`, `wake_up_new_task`, and the six `set*id` checks), six
-/// `fexit` volume counters, twenty-eight BPF-LSM file/process-hardening hooks
+/// `fexit` volume counters, thirty BPF-LSM file/process-hardening hooks
 /// (including `lsm/inode_getattr`, `lsm/bpf_map`, `lsm/bprm_committing_creds`,
 /// `lsm/task_alloc`, `lsm/sb_mount`, `lsm/move_mount`, `lsm/sb_umount`,
 /// `lsm/socket_create`, `lsm/task_kill`, `lsm/bpf`, `lsm/sb_pivotroot`,
 /// `lsm/inode_setxattr`, `lsm/inode_removexattr` and `lsm/file_ioctl`), and the
 /// four Phase 7 cgroup egress programs plus the two `cgroup_skb` taps and XDP
-/// (OFF by default — see the next test). The ELF object carries 88 programs
-/// across 82 sections because nine fentry fast-path trampolines and six
+/// (OFF by default — see the next test). The ELF object carries 90 programs
+/// across 84 sections because nine fentry fast-path trampolines and six
 /// cross-kernel ABI variants also ship.
 const SHIPPED: &[&str] = &[
     // ── thirty-two observational program rows ───────────────────────────────
@@ -179,7 +179,7 @@ const SHIPPED: &[&str] = &[
     "fexit/udp_sendmsg",
     "fexit/udpv6_recvmsg",
     "fexit/udpv6_sendmsg",
-    // ── twenty-eight LSM guarded-file / process-hardening programs ───────────
+    // ── thirty LSM guarded-file / process-hardening programs ─────────────────
     "lsm/bpf",
     "lsm/bpf_map",
     "lsm/bprm_check_security",
@@ -191,6 +191,7 @@ const SHIPPED: &[&str] = &[
     "lsm/file_receive",
     "lsm/inode_getattr",
     "lsm/inode_link",
+    "lsm/netlink_send",
     "lsm/inode_removexattr",
     "lsm/inode_rename",
     "lsm/inode_rmdir",
@@ -205,6 +206,7 @@ const SHIPPED: &[&str] = &[
     "lsm/sb_pivotroot",
     "lsm/sb_umount",
     "lsm/socket_create",
+    "lsm/socket_sendmsg",
     "lsm/task_alloc",
     "lsm/task_kill",
     "lsm/task_prctl",
@@ -286,16 +288,16 @@ fn the_only_cgroup_hooks_are_the_four_documented_phase7_egress_programs() {
         "unexpected xdp hook shipped ({xdp:?})"
     );
 
-    // The twenty-eight LSM programs are the expanded file-guard, attribute-read,
-    // execution, FD-passing, prctl, ptrace, mount, socket, BPF-map, xattr, ioctl
-    // and kill-defense surface.
+    // The thirty LSM programs are the expanded file-guard, attribute-read,
+    // execution, FD-passing, prctl, ptrace, mount, socket, BPF-map, netlink,
+    // xattr, ioctl and kill-defense surface.
     // Pinning the count keeps LSM hooks explicitly accounted for in docs and
     // release audits.
     let lsm: Vec<&String> = sections.iter().filter(|s| s.starts_with("lsm/")).collect();
     assert_eq!(
         lsm.len(),
-        28,
-        "expected exactly twenty-eight lsm/* enforcement programs, found {}: {lsm:?}",
+        30,
+        "expected exactly thirty lsm/* enforcement programs, found {}: {lsm:?}",
         lsm.len()
     );
 }

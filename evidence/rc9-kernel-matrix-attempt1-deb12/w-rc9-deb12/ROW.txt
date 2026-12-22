@@ -1,0 +1,9 @@
+guest=w-rc9-deb12
+kernel=6.1.0-59-amd64
+lsm=lockdown,capability,landlock,yama,apparmor,tomoyo,bpf
+artifact_sha256=637b55a60e8a432024a67dc2abe436dbd2dfbaecbe346dbf0e8017f3c55b2227
+row_rc=0
+egress_rc=0
+inode_guard_rc=1
+kill_responder_rc=2
+lsm_hook_rc=1

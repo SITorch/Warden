@@ -28,9 +28,10 @@ use std::os::unix::fs::MetadataExt;
 use crate::config::{Protect, ProtectTarget};
 use crate::detect::{basename, exe_identity};
 use crate::events::{cgroup_of, exe_of, starttime_of};
+use crate::proc_reader::{ProcMetadata, ProcReader};
 
 /// Read /proc/<pid>/comm (the 15-char kernel comm), trimmed.
-fn comm_of(pid: u32) -> Option<String> {
+pub(crate) fn comm_of(pid: u32) -> Option<String> {
     fs::read_to_string(format!("/proc/{pid}/comm"))
         .ok()
         .map(|s| s.trim_end().to_string())
@@ -44,7 +45,7 @@ fn comm_of(pid: u32) -> Option<String> {
 /// and the guarded-file layer documents that it attributes by real uid. A second
 /// meaning of the word in the protect policy would be a trap for whoever writes
 /// the next rule.
-fn uid_of(pid: u32) -> Option<u32> {
+pub(crate) fn uid_of(pid: u32) -> Option<u32> {
     let raw = fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
     parse_uid(&raw)
 }
@@ -103,6 +104,35 @@ impl ProcIdentity {
             exe: exe_of(pid),
             uid: uid_of(pid),
             cgroup: cgroup_of(pid),
+        }
+    }
+
+    /// Read through the configured [`ProcReader`]. Brokered readers take every
+    /// field from one `ReadProcIdentity` record and never fall back to direct
+    /// `/proc` reads; an unavailable broker leaves the constrained fields
+    /// `None`, which cannot satisfy any target constraint and is reported via
+    /// [`Resolution::unmatched_targets`] rather than silently matching.
+    pub fn read_with(reader: &ProcReader, pid: u32) -> Self {
+        if !reader.is_brokered() {
+            return Self::read(pid);
+        }
+        let meta = reader.metadata(pid);
+        Self {
+            pid,
+            comm: meta.comm,
+            exe: meta.exe,
+            uid: meta.uid,
+            cgroup: meta.cgroup,
+        }
+    }
+
+    fn from_metadata(meta: &ProcMetadata) -> Self {
+        Self {
+            pid: meta.pid,
+            comm: meta.comm.clone(),
+            exe: meta.exe.clone(),
+            uid: meta.uid,
+            cgroup: meta.cgroup.clone(),
         }
     }
 }
@@ -249,11 +279,22 @@ pub(crate) fn cgroup_matches_protected_needle(cg: &str, needle: &str) -> bool {
 }
 
 fn legacy_cgroup_match(cfg: &Protect, pid: u32) -> bool {
-    cgroup_of(pid).is_some_and(|cg| {
+    legacy_cgroup_match_value(cfg, cgroup_of(pid).as_deref())
+}
+
+fn legacy_cgroup_match_value(cfg: &Protect, cg: Option<&str>) -> bool {
+    cg.is_some_and(|cg| {
         cfg.cgroup_contains
             .iter()
-            .any(|needle| cgroup_matches_protected_needle(&cg, needle))
+            .any(|needle| cgroup_matches_protected_needle(cg, needle))
     })
+}
+
+fn legacy_comm_match_value(cfg: &Protect, comm: Option<&str>) -> bool {
+    if cfg.comms.is_empty() {
+        return false;
+    }
+    comm.is_some_and(|c| cfg.comms.iter().any(|want| want == c))
 }
 
 /// DEFECT-05: On-demand live immunity check for `Responder::act_with_protect` so
@@ -265,6 +306,31 @@ pub fn is_pid_protected_live(cfg: &Protect, pid: u32) -> bool {
     }
     let id = ProcIdentity::read(pid);
     cfg.grants_immunity(&id)
+}
+
+/// Broker-aware variant of [`is_pid_protected_live`].
+///
+/// A brokered reader cannot answer from direct `/proc` once the core has
+/// dropped `CAP_SYS_PTRACE`. If any protection policy could grant immunity and
+/// the broker cannot supply the identity, the answer is `true` (treat as
+/// protected/unknown) so a live-protected process is never killed because the
+/// protection metadata was momentarily unavailable. An empty policy still
+/// answers `false` without contacting the broker.
+pub fn is_pid_protected_live_with(reader: &ProcReader, cfg: &Protect, pid: u32) -> bool {
+    if !reader.is_brokered() {
+        return is_pid_protected_live(cfg, pid);
+    }
+    if cfg.targets.is_empty() && cfg.cgroup_contains.is_empty() {
+        return false;
+    }
+    let meta = reader.metadata(pid);
+    if meta.unavailable {
+        return true;
+    }
+    if cfg.targets.is_empty() {
+        return legacy_cgroup_match_value(cfg, meta.cgroup.as_deref());
+    }
+    cfg.grants_immunity(&ProcIdentity::from_metadata(&meta))
 }
 
 /// The resolved protected set: each pid with the start time it had when it was
@@ -438,7 +504,21 @@ impl Resolution {
 /// Resolve the protect policy to the concrete processes to guard. Always
 /// includes Warden's own pid when `protect_self`, so an attacker can't
 /// decapitate the guardian without tripping the takedown sensor.
+#[allow(dead_code)] // default local wrapper; daemon calls resolve_protected_with
 pub fn resolve_protected(cfg: &Protect) -> Resolution {
+    resolve_protected_with(&ProcReader::local(), cfg)
+}
+
+/// Resolve the protect policy through the configured process reader. In
+/// brokered mode every per-pid read is one bounded `ReadProcIdentity` request
+/// and there is no direct `/proc` fallback for the identity fields; a failed
+/// broker read is skipped (and therefore can never satisfy a target), which the
+/// caller surfaces as an unmatched target and the live protection check treats
+/// fail-closed.
+pub fn resolve_protected_with(reader: &ProcReader, cfg: &Protect) -> Resolution {
+    if reader.is_brokered() {
+        return resolve_protected_brokered(reader, cfg);
+    }
     let mut protected = Protected::default();
     let mut tripwire = Protected::default();
     let mut matched_target = vec![false; cfg.targets.len()];
@@ -503,6 +583,78 @@ pub fn resolve_protected(cfg: &Protect) -> Resolution {
         }
     }
 
+    Resolution {
+        protected,
+        tripwire,
+        unmatched_targets,
+    }
+}
+
+fn resolve_protected_brokered(reader: &ProcReader, cfg: &Protect) -> Resolution {
+    let mut protected = Protected::default();
+    let mut tripwire = Protected::default();
+    let mut matched_target = vec![false; cfg.targets.len()];
+
+    if cfg.protect_self {
+        let me = std::process::id();
+        protected.insert(me, reader.starttime(me));
+    }
+
+    if cfg.comms.is_empty() && cfg.cgroup_contains.is_empty() && cfg.targets.is_empty() {
+        return Resolution {
+            protected,
+            tripwire,
+            unmatched_targets: Vec::new(),
+        };
+    }
+
+    let by_identity = !cfg.targets.is_empty();
+    for pid in all_pids() {
+        let meta = reader.metadata(pid);
+        if meta.unavailable {
+            // No direct-/proc fallback: the broker is the identity source. The
+            // target stays unmatched (visible to the operator) and the live
+            // protection check fails closed while the broker is unreachable.
+            continue;
+        }
+        let id = ProcIdentity::from_metadata(&meta);
+        let (immune, tripwire_hit) = if by_identity {
+            for (i, t) in cfg.targets.iter().enumerate() {
+                if t.matches(&id) {
+                    matched_target[i] = true;
+                }
+            }
+            (cfg.grants_immunity(&id), cfg.matches_tripwire(&id))
+        } else {
+            (
+                legacy_cgroup_match_value(cfg, id.cgroup.as_deref()),
+                legacy_comm_match_value(cfg, id.comm.as_deref()),
+            )
+        };
+        if immune || tripwire_hit {
+            // The broker re-reads `/proc/<pid>/stat` after collecting the fields
+            // and rejects a record whose task changed hands, so a present start
+            // time is the same-task proof this scan needs.
+            let start = meta.starttime;
+            let same_task = start.is_some();
+            if immune && same_task {
+                protected.insert(pid, start);
+            }
+            if tripwire_hit && (same_task || start.is_none()) {
+                tripwire.insert(pid, start);
+            }
+        }
+    }
+
+    let mut unmatched_targets = Vec::new();
+    for (i, t) in cfg.targets.iter().enumerate() {
+        if !matched_target[i] {
+            unmatched_targets.push(format!(
+                "protect.targets[{i}] ({}) matched no live process",
+                t.describe()
+            ));
+        }
+    }
     Resolution {
         protected,
         tripwire,
@@ -1759,5 +1911,100 @@ mod tests {
 
         // No such pid, and the kernel-thread shape: no command line at all.
         assert_eq!(cmdline_of(0), None);
+    }
+
+    fn missing_broker(tag: &str) -> ProcReader {
+        ProcReader::with_broker(crate::priv_broker::PrivBrokerClient::new(
+            std::env::temp_dir().join(format!(
+                "warden_procscan_missing_{tag}_{}.sock",
+                std::process::id()
+            )),
+            0,
+            0,
+        ))
+    }
+
+    #[test]
+    fn brokered_proc_identity_reads_this_process_through_the_broker() {
+        let broker = crate::priv_broker::TestPrivBroker::start("procscan_identity");
+        let reader = ProcReader::with_broker(broker.client());
+        let me = std::process::id();
+        let via_broker = ProcIdentity::read_with(&reader, me);
+        let direct = ProcIdentity::read(me);
+        assert_eq!(via_broker.pid, me);
+        assert_eq!(via_broker.comm, direct.comm);
+        assert_eq!(via_broker.exe, direct.exe);
+        assert_eq!(via_broker.uid, direct.uid);
+        assert_eq!(via_broker.cgroup, direct.cgroup);
+        broker.stop().expect("stop broker");
+    }
+
+    #[test]
+    fn brokered_resolve_protected_uses_broker_and_reports_broker_failure() {
+        let broker = crate::priv_broker::TestPrivBroker::start("procscan_resolve");
+        let reader = ProcReader::with_broker(broker.client());
+        let me = std::process::id();
+        let comm = comm_of(me).expect("own comm");
+        let exe = exe_of(me).expect("own exe");
+        let uid = uid_of(me).expect("own uid");
+        let cfg = Protect {
+            comms: Vec::new(),
+            cgroup_contains: Vec::new(),
+            protect_self: false,
+            targets: vec![target(Some(&comm), Some(&exe), Some(uid), None)],
+        };
+
+        let resolved = resolve_protected_with(&reader, &cfg);
+        assert!(
+            resolved.protected.pids().contains(&me),
+            "broker-supplied identity must satisfy the protect target"
+        );
+        assert!(resolved.unmatched_targets.is_empty());
+
+        let missing = missing_broker("resolve");
+        let unresolved = resolve_protected_with(&missing, &cfg);
+        assert!(
+            !unresolved.protected.pids().contains(&me),
+            "a missing broker must not fall back to direct /proc"
+        );
+        assert_eq!(
+            unresolved.unmatched_targets.len(),
+            1,
+            "the missing broker must surface as an unmatched target"
+        );
+        broker.stop().expect("stop broker");
+    }
+
+    #[test]
+    fn brokered_live_protection_fails_closed_when_the_broker_cannot_answer() {
+        let me = std::process::id();
+        let uid = uid_of(me).expect("own uid");
+        let matching = Protect {
+            comms: Vec::new(),
+            cgroup_contains: Vec::new(),
+            protect_self: false,
+            targets: vec![target(None, None, Some(uid), None)],
+        };
+        let mismatching = Protect {
+            comms: Vec::new(),
+            cgroup_contains: Vec::new(),
+            protect_self: false,
+            targets: vec![target(None, None, Some(uid.wrapping_add(1)), None)],
+        };
+        let missing = missing_broker("live");
+        assert!(
+            is_pid_protected_live_with(&missing, &matching, me),
+            "an unavailable broker must be treated as protected/unknown"
+        );
+        assert!(
+            !is_pid_protected_live_with(&missing, &policy(vec![], vec![], false), me),
+            "an empty policy needs no broker answer"
+        );
+
+        let broker = crate::priv_broker::TestPrivBroker::start("procscan_live");
+        let reader = ProcReader::with_broker(broker.client());
+        assert!(is_pid_protected_live_with(&reader, &matching, me));
+        assert!(!is_pid_protected_live_with(&reader, &mismatching, me));
+        broker.stop().expect("stop broker");
     }
 }

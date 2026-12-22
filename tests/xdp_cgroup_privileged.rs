@@ -13,7 +13,7 @@ use std::process::Command;
 use aya::include_bytes_aligned;
 use aya::maps::{Array, PerCpuArray};
 use aya::programs::{CgroupAttachMode, CgroupSkb, CgroupSkbAttachType, Xdp, XdpFlags};
-use aya::Ebpf;
+use aya::EbpfLoader;
 
 fn embedded_object() -> &'static [u8] {
     include_bytes_aligned!(concat!(env!("CARGO_MANIFEST_DIR"), "/bpf/warden.bpf.o"))
@@ -70,7 +70,10 @@ fn xdp_drv_attaches_to_veth_and_cgroup_skb_attaches_to_isolated_cgroup() {
         .args(["link", "set", IFACE_A, "up"])
         .status();
 
-    let mut ebpf = Ebpf::load(embedded_object()).expect("load embedded eBPF object");
+    let mut ebpf = EbpfLoader::new()
+        .allow_unsupported_maps()
+        .load(embedded_object())
+        .expect("load embedded eBPF object");
 
     // 1. Attach XDP in native DRV_MODE on veth.
     {

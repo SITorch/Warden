@@ -1,0 +1,14 @@
+## guest identity
+uname=Linux w-rc9v2-ubu24 6.8.0-155-generic #155-Ubuntu SMP PREEMPT_DYNAMIC Wed Dec  2 12:32:28 UTC 2026 x86_64 x86_64 x86_64 GNU/Linux
+PRETTY_NAME=Ubuntu 24.04.5 LTS
+VERSION_ID=24.04
+lsm=lockdown,capability,landlock,yama,apparmor,bpf
+cmdline=BOOT_IMAGE=/boot/vmlinuz-6.8.0-155-generic root=UUID=5146ad32-5832-415b-8514-03b958fde2ee ro quiet splash lsm=lockdown,capability,landlock,yama,apparmor,bpf console=tty1 console=ttyS0 vt.handoff=7
+gcc=gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+libc=glibc 2.39
+python3=Python 3.12.3
+artifact_sha256=20e2c07197f7dce7bcbd64aa186863247830e125a6972eb6df966139455cb3d8  /root/qual/warden
+version=warden 0.1.0-rc.9 — eBPF object 2237928 bytes (fnv-1a 305e5310b1e2ea06)
+object_sha256=95cbbe104b0cc11d0d7a89fc5c7d53e7edbf2aa103a684923d27033c977c68d9
+guest_name=w-rc9v2-ubu24
+image_fingerprint=a28d44679ceec20ecd7b6adb2e03a8cb4c14842605713d771f68699411325c7f

@@ -2,28 +2,34 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "name": "WARDEN-v0.1.0-rc.8-source-candidate",
-  "documentNamespace": "https://example.invalid/spdx/warden/rc8-candidate-20261219",
+  "name": "WARDEN-v0.1.0-rc.9-source-candidate",
+  "documentNamespace": "https://example.invalid/spdx/warden/rc9-candidate-20261221",
   "creationInfo": {
-    "created": "2026-12-19T00:00:00Z",
+    "created": "2026-12-21T00:00:00Z",
     "creators": [
       "Tool: warden-prq-01-spdx-fallback-1.0",
       "Organization: WARDEN contributors"
     ],
-    "comment": "Fallback SBOM generated from cargo metadata --offline --locked, Cargo.lock checksums, ldd, and BPF object hashes. Refreshed the serde_json component identity/checksum and the root component Cargo.lock digest on 2026-12-07. Package inventory and dependency relationships are retained; this is a lock-aligned metadata refresh, not a new full SBOM scan. Namespace remains a placeholder and is not a published resolvable URI. The document identity was updated for the v0.1.0-rc.8 source candidate on 2026-12-18 and refreshed for the Wave-6/Wave-7/Wave-8 review-fixed rebuild on 2026-12-19. The candidate remains unpublished and unqualified, with no qualification artifact recorded. No release binary is built for the rebuilt object, so SPDXRef-warden deliberately does not carry a binary checksum and the prior Wave-4 local binary 99fcaf4e... is superseded."
+    "comment": "Fallback SBOM generated from cargo metadata --offline --locked, Cargo.lock checksums, ldd, and BPF object hashes. Refreshed the serde_json component identity/checksum and the root component Cargo.lock digest on 2026-12-07. Package inventory and dependency relationships are retained; this is a lock-aligned metadata refresh, not a new full SBOM scan. Namespace remains a placeholder and is not a published resolvable URI. The document identity was updated for the v0.1.0-rc.9 source candidate on 2026-12-22. The candidate remains unpublished and not qualified, with no tagged, packaged, published or qualification artifact recorded. Unpublished, unqualified portable candidate binary target/release/warden: 11,158,400 bytes, SHA-256 93456cbe186aa904cb8e4177ff5f2efae9b4fe73c9e1dc51ba9feeee27ed46b4, built from the rc.9 tree with Zig targeting glibc 2.34 (highest required symbol GLIBC_2.34; no libssl/libcrypto linkage), reporting warden 0.1.0-rc.9 \u2014 eBPF object 2249120 bytes (fnv-1a c05189a4cf75ef6d). It embeds the current BPF object c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6 (2,249,120 bytes, FNV-1a c05189a4cf75ef6d, source digest 2b64f01cdfd2cd7fd4df3e569d9b9a827b455c0dd144a35455354819714f4be3; 84 program sections / 90 program symbols / 75 logical programs: 32 observational, 6 fexit, 30 BPF-LSM, 4 cgroup, 2 cgroup_skb, 1 XDP; plus 6 cross-kernel ABI variants and 9 fentry trampolines). Executed from scratch on this rc.9 artifact/object: five guest-kernel rows PASS (253 PASS / 0 FAIL / 0 BLOCKED each; 1,265 PASS / 0 FAIL / 0 BLOCKED total) with all 30 BPF-LSM hooks attached on every kernel and one explicit NOT_RUN containment-armed lsm/socket_create check per guest not counted as PASS; standalone egress matrix PASS (96/96) and standalone kill-responder edge matrix PASS (49/49) on one Debian 12 guest; bare-host qualification row PASS (57 PASS / 0 FAIL / 0 BLOCKED / 0 SKIPPED, verdict=PASS, host config unchanged on host kernel 7.0.0-15-generic); clean-host installer/operator row FAIL pre-reboot (57 PASS / 4 FAIL / 0 BLOCKED / 0 SKIPPED, verdict=FAIL, post-reboot NOT_RUN) on four systemctl reload checks because the armed self-cgroup guard blocks systemd's reload helper cgroup attach (status=219/CGROUP; evidence/rc9-kernel-matrix-v3/clean-host-rc9/); evidence/rc9-kernel-matrix-v3/TOTALS.txt records pass=1524 fail=4 blocked=0; rebuilt object warden_egress_pkt kernel-7.0 verifier-load diagnostic LOAD OK (not a qualification row); every remaining privileged qualification row on this rc.9 artifact/object is NOT_RUN and production remains NOT QUALIFIED. Frozen rc.8 evidence (artifact 034c7517fdcad697bee6bed4d2c3f0c4bf3fce50fb7f3fed00c34eec9f46a10a / historical object de280808ef456edf68879add280b96d33849f78a151a89bfdc54ffde556d7932; five guest-kernel rows, 253 PASS / 0 FAIL / 0 BLOCKED each, 1,265 PASS total) applies only to that frozen historical artifact/object and must not be carried forward as qualification of the current Release Candidate 9 object. SBOM inventory refreshed 2026-12-22 to include the pinned rustls/ring Cargo.lock dependency graph and the two native libraries required by the candidate binary (libc.so.6, libm.so.6)."
   },
   "packages": [
     {
       "SPDXID": "SPDXRef-warden",
       "name": "warden",
-      "versionInfo": "0.1.0-rc.8",
+      "versionInfo": "0.1.0-rc.9",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "licenseConcluded": "GPL-2.0-only",
       "licenseDeclared": "GPL-2.0-only",
       "copyrightText": "NOASSERTION",
       "supplier": "Organization: WARDEN contributors",
-      "comment": "Unpublished rc.8 source candidate; no release binary is built for the rebuilt eBPF object and no packaged release artifact or qualification artifact is recorded for v0.1.0-rc.8. The prior Wave-4 local binary 99fcaf4e... is superseded and not paired with this object."
+      "comment": "Unpublished, unqualified rc.9 source candidate with an unpublished, unqualified portable candidate binary built from the rc.9 tree with Zig targeting glibc 2.34 (highest required symbol GLIBC_2.34; no libssl/libcrypto linkage): target/release/warden, 11,158,400 bytes, SHA-256 93456cbe186aa904cb8e4177ff5f2efae9b4fe73c9e1dc51ba9feeee27ed46b4, reporting warden 0.1.0-rc.9 \u2014 eBPF object 2249120 bytes (fnv-1a c05189a4cf75ef6d), embedding the current BPF object c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6. No tagged, packaged, published or qualification artifact is recorded for v0.1.0-rc.9. Executed from scratch on this rc.9 artifact/object: five guest-kernel rows PASS (253 PASS / 0 FAIL / 0 BLOCKED each; 1,265 PASS / 0 FAIL / 0 BLOCKED total) with all 30 BPF-LSM hooks attached on every kernel and one explicit NOT_RUN containment-armed lsm/socket_create check per guest not counted as PASS; standalone egress matrix PASS (96/96) and standalone kill-responder edge matrix PASS (49/49) on one Debian 12 guest; bare-host qualification row PASS (57 PASS / 0 FAIL / 0 BLOCKED / 0 SKIPPED, verdict=PASS, host config unchanged on host kernel 7.0.0-15-generic); clean-host installer/operator row FAIL pre-reboot (57 PASS / 4 FAIL / 0 BLOCKED / 0 SKIPPED, verdict=FAIL, post-reboot NOT_RUN) on four systemctl reload checks because the armed self-cgroup guard blocks systemd's reload helper cgroup attach (status=219/CGROUP; evidence/rc9-kernel-matrix-v3/clean-host-rc9/); evidence/rc9-kernel-matrix-v3/TOTALS.txt records pass=1524 fail=4 blocked=0; rebuilt object warden_egress_pkt kernel-7.0 verifier-load diagnostic LOAD OK (not a qualification row); every remaining privileged qualification row on this rc.9 artifact/object is NOT_RUN and production remains NOT QUALIFIED. Frozen rc.8 evidence (artifact 034c7517fdcad697bee6bed4d2c3f0c4bf3fce50fb7f3fed00c34eec9f46a10a / historical object de280808ef456edf68879add280b96d33849f78a151a89bfdc54ffde556d7932; five guest-kernel rows, 253 PASS / 0 FAIL / 0 BLOCKED each, 1,265 PASS total) applies only to that frozen historical artifact/object and must not be carried forward as qualification of the current Release Candidate 9 object.",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "93456cbe186aa904cb8e4177ff5f2efae9b4fe73c9e1dc51ba9feeee27ed46b4"
+        }
+      ]
     },
     {
       "SPDXID": "SPDXRef-crate-aho_corasick-1_1_5",
@@ -348,6 +354,29 @@
       ]
     },
     {
+      "SPDXID": "SPDXRef-crate-cc-1_4_7",
+      "name": "cc",
+      "versionInfo": "1.4.7",
+      "downloadLocation": "registry+https://github.com/rust-lang/crates.io-index",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT OR Apache-2.0",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:cargo/cc@1.4.7"
+        }
+      ],
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "54413ede23c2daf518f35156dfde027feb2374004d63bd497f983c8db9c0e313"
+        }
+      ]
+    },
+    {
       "SPDXID": "SPDXRef-crate-cfg_if-1_0_5",
       "name": "cfg-if",
       "versionInfo": "1.0.5",
@@ -601,6 +630,29 @@
       ]
     },
     {
+      "SPDXID": "SPDXRef-crate-find_msvc_tools-0_1_13",
+      "name": "find-msvc-tools",
+      "versionInfo": "0.1.13",
+      "downloadLocation": "registry+https://github.com/rust-lang/crates.io-index",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT OR Apache-2.0",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:cargo/find-msvc-tools@0.1.13"
+        }
+      ],
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "ef25905e51abafe4dcea6c15fec58c57b601cdbd0ee53d22ea1d3016c587d39b"
+        }
+      ]
+    },
+    {
       "SPDXID": "SPDXRef-crate-foldhash-0_1_5",
       "name": "foldhash",
       "versionInfo": "0.1.5",
@@ -620,6 +672,29 @@
         {
           "algorithm": "SHA256",
           "checksumValue": "d9c4f5dac5e15c24eb999c26181a6ca40b39fe946cbe4c263c7209467bc83af2"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-crate-getrandom-0_2_17",
+      "name": "getrandom",
+      "versionInfo": "0.2.17",
+      "downloadLocation": "registry+https://github.com/rust-lang/crates.io-index",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT OR Apache-2.0",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:cargo/getrandom@0.2.17"
+        }
+      ],
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "ff2abc00be7fca6ebc474524697ae276ad847ad0a6b3faa4bcb027e9a4614ad0"
         }
       ]
     },
@@ -1107,6 +1182,98 @@
       ]
     },
     {
+      "SPDXID": "SPDXRef-crate-ring-0_17_14",
+      "name": "ring",
+      "versionInfo": "0.17.14",
+      "downloadLocation": "registry+https://github.com/rust-lang/crates.io-index",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "Apache-2.0 AND ISC",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:cargo/ring@0.17.14"
+        }
+      ],
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "a4689e6c2294d81e88dc6261c768b63bc4fcdb852be6d1352498b114f61383b7"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-crate-rustls-0_23_46",
+      "name": "rustls",
+      "versionInfo": "0.23.46",
+      "downloadLocation": "registry+https://github.com/rust-lang/crates.io-index",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "Apache-2.0 OR ISC OR MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:cargo/rustls@0.23.46"
+        }
+      ],
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "48e13bd8c0e9365c43cfa5c9e8f9ad49d3c8444926c9aac819e0e4dc503c8fdf"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-crate-rustls_pki_types-1_15_1",
+      "name": "rustls-pki-types",
+      "versionInfo": "1.15.1",
+      "downloadLocation": "registry+https://github.com/rust-lang/crates.io-index",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT OR Apache-2.0",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:cargo/rustls-pki-types@1.15.1"
+        }
+      ],
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "2f4925028c7eb5d1fcdaf196971378ed9d2c1c4efc7dc5d011256f76c99c0a96"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-crate-rustls_webpki-0_103_16",
+      "name": "rustls-webpki",
+      "versionInfo": "0.103.16",
+      "downloadLocation": "registry+https://github.com/rust-lang/crates.io-index",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "ISC",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:cargo/rustls-webpki@0.103.16"
+        }
+      ],
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "4443b1b6d39d7c663139942cc4558262562d2c84123bb6282ef177009ca8b281"
+        }
+      ]
+    },
+    {
       "SPDXID": "SPDXRef-crate-serde-1_0_229",
       "name": "serde",
       "versionInfo": "1.0.229",
@@ -1222,6 +1389,29 @@
       ]
     },
     {
+      "SPDXID": "SPDXRef-crate-shlex-2_0_1",
+      "name": "shlex",
+      "versionInfo": "2.0.1",
+      "downloadLocation": "registry+https://github.com/rust-lang/crates.io-index",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT OR Apache-2.0",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:cargo/shlex@2.0.1"
+        }
+      ],
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
+        }
+      ]
+    },
+    {
       "SPDXID": "SPDXRef-crate-signal_hook-0_3_18",
       "name": "signal-hook",
       "versionInfo": "0.3.18",
@@ -1264,6 +1454,29 @@
         {
           "algorithm": "SHA256",
           "checksumValue": "c4db69cba1110affc0e9f7bcd48bbf87b3f4fc7c61fc9155afd4c469eb3d6c1b"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-crate-subtle-2_6_1",
+      "name": "subtle",
+      "versionInfo": "2.6.1",
+      "downloadLocation": "registry+https://github.com/rust-lang/crates.io-index",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "BSD-3-Clause",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:cargo/subtle@2.6.1"
+        }
+      ],
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
         }
       ]
     },
@@ -1521,6 +1734,29 @@
       ]
     },
     {
+      "SPDXID": "SPDXRef-crate-untrusted-0_9_0",
+      "name": "untrusted",
+      "versionInfo": "0.9.0",
+      "downloadLocation": "registry+https://github.com/rust-lang/crates.io-index",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "ISC",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:cargo/untrusted@0.9.0"
+        }
+      ],
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
+        }
+      ]
+    },
+    {
       "SPDXID": "SPDXRef-crate-utf8parse-0_2_2",
       "name": "utf8parse",
       "versionInfo": "0.2.2",
@@ -1567,6 +1803,29 @@
       ]
     },
     {
+      "SPDXID": "SPDXRef-crate-wasi-0_11_1_wasi_snapshot_preview1",
+      "name": "wasi",
+      "versionInfo": "0.11.1+wasi-snapshot-preview1",
+      "downloadLocation": "registry+https://github.com/rust-lang/crates.io-index",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:cargo/wasi@0.11.1%2Bwasi-snapshot-preview1"
+        }
+      ],
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "ccf3ec651a847eb01de73ccad15eb7d99f80485de043efb2f370cd654f4ea44b"
+        }
+      ]
+    },
+    {
       "SPDXID": "SPDXRef-crate-windows_link-0_2_1",
       "name": "windows-link",
       "versionInfo": "0.2.1",
@@ -1586,6 +1845,29 @@
         {
           "algorithm": "SHA256",
           "checksumValue": "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-crate-windows_sys-0_52_0",
+      "name": "windows-sys",
+      "versionInfo": "0.52.0",
+      "downloadLocation": "registry+https://github.com/rust-lang/crates.io-index",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT OR Apache-2.0",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:cargo/windows-sys@0.52.0"
+        }
+      ],
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "282be5f36a8ce781fad8c8ae18fa3f9beff57ec1b52cb3de0789201425d9a33d"
         }
       ]
     },
@@ -1613,6 +1895,213 @@
       ]
     },
     {
+      "SPDXID": "SPDXRef-crate-windows_targets-0_52_6",
+      "name": "windows-targets",
+      "versionInfo": "0.52.6",
+      "downloadLocation": "registry+https://github.com/rust-lang/crates.io-index",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT OR Apache-2.0",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:cargo/windows-targets@0.52.6"
+        }
+      ],
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "9b724f72796e036ab90c1021d4780d4d3d648aca59e491e6b98e725b84e99973"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-crate-windows_aarch64_gnullvm-0_52_6",
+      "name": "windows_aarch64_gnullvm",
+      "versionInfo": "0.52.6",
+      "downloadLocation": "registry+https://github.com/rust-lang/crates.io-index",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT OR Apache-2.0",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:cargo/windows_aarch64_gnullvm@0.52.6"
+        }
+      ],
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "32a4622180e7a0ec044bb555404c800bc9fd9ec262ec147edd5989ccd0c02cd3"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-crate-windows_aarch64_msvc-0_52_6",
+      "name": "windows_aarch64_msvc",
+      "versionInfo": "0.52.6",
+      "downloadLocation": "registry+https://github.com/rust-lang/crates.io-index",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT OR Apache-2.0",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:cargo/windows_aarch64_msvc@0.52.6"
+        }
+      ],
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "09ec2a7bb152e2252b53fa7803150007879548bc709c039df7627cabbd05d469"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-crate-windows_i686_gnu-0_52_6",
+      "name": "windows_i686_gnu",
+      "versionInfo": "0.52.6",
+      "downloadLocation": "registry+https://github.com/rust-lang/crates.io-index",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT OR Apache-2.0",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:cargo/windows_i686_gnu@0.52.6"
+        }
+      ],
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "8e9b5ad5ab802e97eb8e295ac6720e509ee4c243f69d781394014ebfe8bbfa0b"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-crate-windows_i686_gnullvm-0_52_6",
+      "name": "windows_i686_gnullvm",
+      "versionInfo": "0.52.6",
+      "downloadLocation": "registry+https://github.com/rust-lang/crates.io-index",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT OR Apache-2.0",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:cargo/windows_i686_gnullvm@0.52.6"
+        }
+      ],
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "0eee52d38c090b3caa76c563b86c3a4bd71ef1a819287c19d586d7334ae8ed66"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-crate-windows_i686_msvc-0_52_6",
+      "name": "windows_i686_msvc",
+      "versionInfo": "0.52.6",
+      "downloadLocation": "registry+https://github.com/rust-lang/crates.io-index",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT OR Apache-2.0",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:cargo/windows_i686_msvc@0.52.6"
+        }
+      ],
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "240948bc05c5e7c6dabba28bf89d89ffce3e303022809e73deaefe4f6ec56c66"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-crate-windows_x86_64_gnu-0_52_6",
+      "name": "windows_x86_64_gnu",
+      "versionInfo": "0.52.6",
+      "downloadLocation": "registry+https://github.com/rust-lang/crates.io-index",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT OR Apache-2.0",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:cargo/windows_x86_64_gnu@0.52.6"
+        }
+      ],
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "147a5c80aabfbf0c7d901cb5895d1de30ef2907eb21fbbab29ca94c5b08b1a78"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-crate-windows_x86_64_gnullvm-0_52_6",
+      "name": "windows_x86_64_gnullvm",
+      "versionInfo": "0.52.6",
+      "downloadLocation": "registry+https://github.com/rust-lang/crates.io-index",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT OR Apache-2.0",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:cargo/windows_x86_64_gnullvm@0.52.6"
+        }
+      ],
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "24d5b23dc417412679681396f2b49f3de8c1473deb516bd34410872eff51ed0d"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-crate-windows_x86_64_msvc-0_52_6",
+      "name": "windows_x86_64_msvc",
+      "versionInfo": "0.52.6",
+      "downloadLocation": "registry+https://github.com/rust-lang/crates.io-index",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT OR Apache-2.0",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:cargo/windows_x86_64_msvc@0.52.6"
+        }
+      ],
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
+        }
+      ]
+    },
+    {
       "SPDXID": "SPDXRef-crate-winnow-0_7_15",
       "name": "winnow",
       "versionInfo": "0.7.15",
@@ -1632,6 +2121,29 @@
         {
           "algorithm": "SHA256",
           "checksumValue": "df79d97927682d2fd8adb29682d1140b343be4ac0f08fd68b7765d9c059d3945"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-crate-zeroize-1_9_0",
+      "name": "zeroize",
+      "versionInfo": "1.9.0",
+      "downloadLocation": "registry+https://github.com/rust-lang/crates.io-index",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "Apache-2.0 OR MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:cargo/zeroize@1.9.0"
+        }
+      ],
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "e13c156562582aa81c60cb29407084cdb54c4164760106ab78e6c5b0858cf64e"
         }
       ]
     },
@@ -1659,102 +2171,6 @@
       ]
     },
     {
-      "SPDXID": "SPDXRef-native-libssl_so_3",
-      "name": "libssl.so.3",
-      "downloadLocation": "NOASSERTION",
-      "filesAnalyzed": false,
-      "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "NOASSERTION",
-      "copyrightText": "NOASSERTION",
-      "comment": "Native dynamically linked library detected via ldd; version/license not resolved locally.",
-      "checksums": [
-        {
-          "algorithm": "SHA256",
-          "checksumValue": "54623b6e74fb2349ce584c0becc90e490c8c4b14bee468b0bf45143d7f1441f0"
-        }
-      ]
-    },
-    {
-      "SPDXID": "SPDXRef-native-libcrypto_so_3",
-      "name": "libcrypto.so.3",
-      "downloadLocation": "NOASSERTION",
-      "filesAnalyzed": false,
-      "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "NOASSERTION",
-      "copyrightText": "NOASSERTION",
-      "comment": "Native dynamically linked library detected via ldd; version/license not resolved locally.",
-      "checksums": [
-        {
-          "algorithm": "SHA256",
-          "checksumValue": "d4e13113857c082b6b514a32e32e88eb160a4cfb654478f3fcb2078db8cc2622"
-        }
-      ]
-    },
-    {
-      "SPDXID": "SPDXRef-native-libgcc_s_so_1",
-      "name": "libgcc_s.so.1",
-      "downloadLocation": "NOASSERTION",
-      "filesAnalyzed": false,
-      "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "NOASSERTION",
-      "copyrightText": "NOASSERTION",
-      "comment": "Native dynamically linked library detected via ldd; version/license not resolved locally.",
-      "checksums": [
-        {
-          "algorithm": "SHA256",
-          "checksumValue": "e898b75d98406c52d1297317440c172d435f2f2d8edfe0cc067681a990923343"
-        }
-      ]
-    },
-    {
-      "SPDXID": "SPDXRef-native-libc_so_6",
-      "name": "libc.so.6",
-      "downloadLocation": "NOASSERTION",
-      "filesAnalyzed": false,
-      "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "NOASSERTION",
-      "copyrightText": "NOASSERTION",
-      "comment": "Native dynamically linked library detected via ldd; version/license not resolved locally.",
-      "checksums": [
-        {
-          "algorithm": "SHA256",
-          "checksumValue": "84039e504775f21108120293af37094656c586ae974c9b9b13aae26463e4a476"
-        }
-      ]
-    },
-    {
-      "SPDXID": "SPDXRef-native-libz_so_1",
-      "name": "libz.so.1",
-      "downloadLocation": "NOASSERTION",
-      "filesAnalyzed": false,
-      "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "NOASSERTION",
-      "copyrightText": "NOASSERTION",
-      "comment": "Native dynamically linked library detected via ldd; version/license not resolved locally.",
-      "checksums": [
-        {
-          "algorithm": "SHA256",
-          "checksumValue": "27fa6c6cb94fb5b099ead61758a300dbc392d1dbf307fff6c16a9b8e57fdc9de"
-        }
-      ]
-    },
-    {
-      "SPDXID": "SPDXRef-native-libzstd_so_1",
-      "name": "libzstd.so.1",
-      "downloadLocation": "NOASSERTION",
-      "filesAnalyzed": false,
-      "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "NOASSERTION",
-      "copyrightText": "NOASSERTION",
-      "comment": "Native dynamically linked library detected via ldd; version/license not resolved locally.",
-      "checksums": [
-        {
-          "algorithm": "SHA256",
-          "checksumValue": "c10ce8c1a4417fc10e1b7ac4fa1d6df16da13335f5d613d17a60253b106252a9"
-        }
-      ]
-    },
-    {
       "SPDXID": "SPDXRef-bpf-object",
       "name": "warden.bpf.o",
       "downloadLocation": "NOASSERTION",
@@ -1765,10 +2181,42 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "1885a842365abf2dbcbcd2d0ce63d628fdaa98a31ab68db6428a002c931d3bcf"
+          "checksumValue": "c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6"
         }
       ],
-      "comment": "Prebuilt 82-section / 88-symbol CO-RE eBPF object (73 logical programs, 6 cross-kernel ABI variants, 9 fentry fast-path trampolines; 28 BPF-LSM hooks) rebuilt with -fdebug-prefix-map for public release (builder paths removed). Source provenance in bpf/.built-from. No release binary is built for this rebuilt object."
+      "comment": "Prebuilt 84-section / 90-symbol CO-RE eBPF object (75 logical programs: 32 observational, 6 fexit, 30 BPF-LSM, 4 cgroup, 2 cgroup_skb, 1 XDP; plus 6 cross-kernel ABI variants and 9 fentry fast-path trampolines) rebuilt with -fdebug-prefix-map for public release (builder paths removed). Current rebuilt rc.9 BPF object: 2,249,120 bytes, SHA-256 c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6, FNV-1a c05189a4cf75ef6d; source provenance in bpf/.built-from (source digest 2b64f01cdfd2cd7fd4df3e569d9b9a827b455c0dd144a35455354819714f4be3). It is embedded in the Unpublished, unqualified portable candidate binary target/release/warden: 11,158,400 bytes, SHA-256 93456cbe186aa904cb8e4177ff5f2efae9b4fe73c9e1dc51ba9feeee27ed46b4, built from the rc.9 tree with Zig targeting glibc 2.34 (highest required symbol GLIBC_2.34; no libssl/libcrypto linkage), reporting warden 0.1.0-rc.9 \u2014 eBPF object 2249120 bytes (fnv-1a c05189a4cf75ef6d). This rc.9 object/artifact is unqualified as a whole. Executed from scratch on this rc.9 artifact/object: five guest-kernel rows PASS (253 PASS / 0 FAIL / 0 BLOCKED each; 1,265 PASS / 0 FAIL / 0 BLOCKED total) with all 30 BPF-LSM hooks attached on every kernel and one explicit NOT_RUN containment-armed lsm/socket_create check per guest not counted as PASS; standalone egress matrix PASS (96/96) and standalone kill-responder edge matrix PASS (49/49) on one Debian 12 guest; bare-host qualification row PASS (57 PASS / 0 FAIL / 0 BLOCKED / 0 SKIPPED, verdict=PASS, host config unchanged on host kernel 7.0.0-15-generic); clean-host installer/operator row FAIL pre-reboot (57 PASS / 4 FAIL / 0 BLOCKED / 0 SKIPPED, verdict=FAIL, post-reboot NOT_RUN) on four systemctl reload checks because the armed self-cgroup guard blocks systemd's reload helper cgroup attach (status=219/CGROUP; evidence/rc9-kernel-matrix-v3/clean-host-rc9/); evidence/rc9-kernel-matrix-v3/TOTALS.txt records pass=1524 fail=4 blocked=0; rebuilt object warden_egress_pkt kernel-7.0 verifier-load diagnostic LOAD OK (not a qualification row); every remaining privileged qualification row on this rc.9 artifact/object is NOT_RUN and production remains NOT QUALIFIED. Frozen rc.8 evidence (artifact 034c7517fdcad697bee6bed4d2c3f0c4bf3fce50fb7f3fed00c34eec9f46a10a / historical object de280808ef456edf68879add280b96d33849f78a151a89bfdc54ffde556d7932; five guest-kernel rows, 253 PASS / 0 FAIL / 0 BLOCKED each, 1,265 PASS total) applies only to that frozen historical artifact/object and must not be carried forward as qualification of the current Release Candidate 9 object."
+    },
+    {
+      "SPDXID": "SPDXRef-native-libc_so_6",
+      "name": "libc.so.6",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "comment": "Native dynamically linked library detected via ldd for the unpublished, unqualified rc.9 candidate binary; version/license not resolved locally.",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "84039e504775f21108120293af37094656c586ae974c9b9b13aae26463e4a476"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-native-libm_so_6",
+      "name": "libm.so.6",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "comment": "Native dynamically linked library detected via ldd for the unpublished, unqualified rc.9 candidate binary; version/license not resolved locally.",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "5b6e6e88a31ee02d3b4587bdfe7a116a4cb21b941b1b3af09d03ff59b2212cb0"
+        }
+      ]
     }
   ],
   "relationships": [
@@ -1845,6 +2293,11 @@
     {
       "spdxElementId": "SPDXRef-warden",
       "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-crate-cc-1_4_7"
+    },
+    {
+      "spdxElementId": "SPDXRef-warden",
+      "relationshipType": "DEPENDS_ON",
       "relatedSpdxElement": "SPDXRef-crate-cfg_if-1_0_5"
     },
     {
@@ -1900,7 +2353,17 @@
     {
       "spdxElementId": "SPDXRef-warden",
       "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-crate-find_msvc_tools-0_1_13"
+    },
+    {
+      "spdxElementId": "SPDXRef-warden",
+      "relationshipType": "DEPENDS_ON",
       "relatedSpdxElement": "SPDXRef-crate-foldhash-0_1_5"
+    },
+    {
+      "spdxElementId": "SPDXRef-warden",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-crate-getrandom-0_2_17"
     },
     {
       "spdxElementId": "SPDXRef-warden",
@@ -2010,6 +2473,26 @@
     {
       "spdxElementId": "SPDXRef-warden",
       "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-crate-ring-0_17_14"
+    },
+    {
+      "spdxElementId": "SPDXRef-warden",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-crate-rustls-0_23_46"
+    },
+    {
+      "spdxElementId": "SPDXRef-warden",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-crate-rustls_pki_types-1_15_1"
+    },
+    {
+      "spdxElementId": "SPDXRef-warden",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-crate-rustls_webpki-0_103_16"
+    },
+    {
+      "spdxElementId": "SPDXRef-warden",
+      "relationshipType": "DEPENDS_ON",
       "relatedSpdxElement": "SPDXRef-crate-serde-1_0_229"
     },
     {
@@ -2035,12 +2518,22 @@
     {
       "spdxElementId": "SPDXRef-warden",
       "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-crate-shlex-2_0_1"
+    },
+    {
+      "spdxElementId": "SPDXRef-warden",
+      "relationshipType": "DEPENDS_ON",
       "relatedSpdxElement": "SPDXRef-crate-signal_hook-0_3_18"
     },
     {
       "spdxElementId": "SPDXRef-warden",
       "relationshipType": "DEPENDS_ON",
       "relatedSpdxElement": "SPDXRef-crate-signal_hook_registry-1_4_8"
+    },
+    {
+      "spdxElementId": "SPDXRef-warden",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-crate-subtle-2_6_1"
     },
     {
       "spdxElementId": "SPDXRef-warden",
@@ -2100,6 +2593,11 @@
     {
       "spdxElementId": "SPDXRef-warden",
       "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-crate-untrusted-0_9_0"
+    },
+    {
+      "spdxElementId": "SPDXRef-warden",
+      "relationshipType": "DEPENDS_ON",
       "relatedSpdxElement": "SPDXRef-crate-utf8parse-0_2_2"
     },
     {
@@ -2110,7 +2608,17 @@
     {
       "spdxElementId": "SPDXRef-warden",
       "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-crate-wasi-0_11_1_wasi_snapshot_preview1"
+    },
+    {
+      "spdxElementId": "SPDXRef-warden",
+      "relationshipType": "DEPENDS_ON",
       "relatedSpdxElement": "SPDXRef-crate-windows_link-0_2_1"
+    },
+    {
+      "spdxElementId": "SPDXRef-warden",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-crate-windows_sys-0_52_0"
     },
     {
       "spdxElementId": "SPDXRef-warden",
@@ -2120,7 +2628,57 @@
     {
       "spdxElementId": "SPDXRef-warden",
       "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-crate-windows_targets-0_52_6"
+    },
+    {
+      "spdxElementId": "SPDXRef-warden",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-crate-windows_aarch64_gnullvm-0_52_6"
+    },
+    {
+      "spdxElementId": "SPDXRef-warden",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-crate-windows_aarch64_msvc-0_52_6"
+    },
+    {
+      "spdxElementId": "SPDXRef-warden",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-crate-windows_i686_gnu-0_52_6"
+    },
+    {
+      "spdxElementId": "SPDXRef-warden",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-crate-windows_i686_gnullvm-0_52_6"
+    },
+    {
+      "spdxElementId": "SPDXRef-warden",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-crate-windows_i686_msvc-0_52_6"
+    },
+    {
+      "spdxElementId": "SPDXRef-warden",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-crate-windows_x86_64_gnu-0_52_6"
+    },
+    {
+      "spdxElementId": "SPDXRef-warden",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-crate-windows_x86_64_gnullvm-0_52_6"
+    },
+    {
+      "spdxElementId": "SPDXRef-warden",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-crate-windows_x86_64_msvc-0_52_6"
+    },
+    {
+      "spdxElementId": "SPDXRef-warden",
+      "relationshipType": "DEPENDS_ON",
       "relatedSpdxElement": "SPDXRef-crate-winnow-0_7_15"
+    },
+    {
+      "spdxElementId": "SPDXRef-warden",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-crate-zeroize-1_9_0"
     },
     {
       "spdxElementId": "SPDXRef-warden",
@@ -2129,18 +2687,8 @@
     },
     {
       "spdxElementId": "SPDXRef-warden",
-      "relationshipType": "DEPENDS_ON",
-      "relatedSpdxElement": "SPDXRef-native-libssl_so_3"
-    },
-    {
-      "spdxElementId": "SPDXRef-warden",
-      "relationshipType": "DEPENDS_ON",
-      "relatedSpdxElement": "SPDXRef-native-libcrypto_so_3"
-    },
-    {
-      "spdxElementId": "SPDXRef-warden",
-      "relationshipType": "DEPENDS_ON",
-      "relatedSpdxElement": "SPDXRef-native-libgcc_s_so_1"
+      "relationshipType": "CONTAINS",
+      "relatedSpdxElement": "SPDXRef-bpf-object"
     },
     {
       "spdxElementId": "SPDXRef-warden",
@@ -2150,17 +2698,7 @@
     {
       "spdxElementId": "SPDXRef-warden",
       "relationshipType": "DEPENDS_ON",
-      "relatedSpdxElement": "SPDXRef-native-libz_so_1"
-    },
-    {
-      "spdxElementId": "SPDXRef-warden",
-      "relationshipType": "DEPENDS_ON",
-      "relatedSpdxElement": "SPDXRef-native-libzstd_so_1"
-    },
-    {
-      "spdxElementId": "SPDXRef-warden",
-      "relationshipType": "CONTAINS",
-      "relatedSpdxElement": "SPDXRef-bpf-object"
+      "relatedSpdxElement": "SPDXRef-native-libm_so_6"
     }
   ]
 }

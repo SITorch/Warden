@@ -1,0 +1,5 @@
+  image.description: Ubuntu jammy amd64 (20261218_07:42)
+  image.serial: "20261218_07:42"
+  limits.cpu: "2"
+  limits.memory: 2GiB
+  volatile.base_image: 373af0f28bb5ee437ec78ed2479723d630d0d59e2789a61cffdc9a061cfa4efa

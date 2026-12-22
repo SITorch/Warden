@@ -1,5 +1,8 @@
 //! Integration & regression tests covering Wave 2 (P1) RASA security fixes.
 
+#[path = "support/source_scan.rs"]
+mod source_scan;
+
 use std::collections::BTreeMap;
 use warden::audit_chain::{canonical_detail_hash, verify_chain, AuditSeal, VerifiableRecord};
 use warden::blind_spots::{
@@ -848,8 +851,8 @@ fn rasa_070_partial_integrity_snapshots_detect_additions_and_map_gap_to_self_deg
 fn rasa_035_039_040_067_090_091_source_and_binary_contracts() {
     let bpf_c = std::fs::read_to_string("bpf/warden.bpf.c").expect("bpf/warden.bpf.c");
     let bpf_h = std::fs::read_to_string("bpf/warden.h").expect("bpf/warden.h");
-    let loader_src = std::fs::read_to_string("src/loader.rs").expect("src/loader.rs");
-    let main_src = std::fs::read_to_string("src/main.rs").expect("src/main.rs");
+    let loader_src = source_scan::module_source("src/loader.rs");
+    let main_src = std::fs::read_to_string("src/daemon.rs").expect("src/daemon.rs");
 
     assert!(
         bpf_c.contains("BPF_CORE_READ(task, signal, live.counter)")

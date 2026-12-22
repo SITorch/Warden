@@ -34,7 +34,7 @@ artifacts do not transfer:
 
 | Item | Requirement |
 |---|---|
-| Host | A dedicated, disposable or easily rebuilt Linux server supplied by the operator; **not** a production host and **not** the 26.04.1 bare host that already ran the compatibility row (`7.0.0-15-generic`) |
+| Host | A dedicated, disposable or easily rebuilt Linux server supplied by the operator; **not** an active or shared host and **not** the 26.04.1 bare host that already ran the compatibility row (`7.0.0-15-generic`) |
 | Kernel | Linux `>= 5.14` (the project's supported floor). Record `uname -r` and `/etc/os-release` in the evidence |
 | Virtual hardware | At least 2 vCPU, 2 GiB RAM, 8 GiB free root disk; no other significant workload |
 | Privilege | Root; the driver creates transient `warden-soak.service`, `warden-soak-sink.service` and `soak-workload.service` units and a `soak.slice` cgroup |

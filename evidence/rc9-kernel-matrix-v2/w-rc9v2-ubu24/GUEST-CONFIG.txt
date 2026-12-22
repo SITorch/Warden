@@ -1,0 +1,5 @@
+  image.description: Ubuntu noble amd64 (20261218_07:42)
+  image.serial: "20261218_07:42"
+  limits.cpu: "2"
+  limits.memory: 2GiB
+  volatile.base_image: a28d44679ceec20ecd7b6adb2e03a8cb4c14842605713d771f68699411325c7f

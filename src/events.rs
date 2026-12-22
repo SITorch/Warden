@@ -1522,6 +1522,11 @@ pub enum ProcIdentity {
     /// The file was readable but field 22 was not parseable. Never treated as
     /// "gone": a truncated or racing read must not look like an exited process.
     Malformed,
+    /// The configured identity source (for example the optional `warden-priv`
+    /// broker) could not answer. Distinct from [`ProcIdentity::Gone`]: the
+    /// process may be alive and simply unreadable through this boundary, so no
+    /// caller may turn this into an exited-process verdict.
+    Unavailable,
 }
 
 impl ProcIdentity {
@@ -1546,6 +1551,11 @@ impl ProcIdentity {
             ),
             ProcIdentity::Malformed => {
                 "/proc/<pid>/stat was readable but field 22 did not parse".to_string()
+            }
+            ProcIdentity::Unavailable => {
+                "the configured identity source (the priv broker) could not answer; \
+                 the process may be live and unnamed"
+                    .to_string()
             }
         }
     }
@@ -1605,7 +1615,7 @@ pub fn starttime_of(pid: u32) -> Option<u64> {
 }
 
 /// Nanoseconds on one clock, or `None` if the host will not report it.
-fn clock_ns(clock: libc::clockid_t) -> Option<u64> {
+pub(crate) fn clock_ns(clock: libc::clockid_t) -> Option<u64> {
     let mut ts = libc::timespec {
         tv_sec: 0,
         tv_nsec: 0,

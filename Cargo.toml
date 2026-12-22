@@ -1,6 +1,6 @@
 [package]
 name = "warden"
-version = "0.1.0-rc.8"
+version = "0.1.0-rc.9"
 edition = "2021"
 rust-version = "1.88"
 description = "Host-level runtime security guardian (eBPF sensors + Rust agent)"
@@ -9,11 +9,10 @@ license = "GPL-2.0-only"
 # One auditable Rust executable with a deliberately small direct dependency tree:
 # a privileged long-running security daemon should have the least code it can.
 # aya is a pure-Rust BPF loader (no libbcc/libbpf linkage). The default bridge is
-# cleartext HTTP over std::net; the optional Phase 8 mTLS transport binds directly
-# to the system OpenSSL 3 API through `extern "C"` in src/tls.rs, so there is no
-# Rust TLS crate and no Cargo.lock change, but the shipped binary DOES link the
-# host's runtime libssl.so/libcrypto.so and is NOT fully static. TLS is otherwise
-# terminated at the deployment edge (reverse proxy/tunnel), as elsewhere here.
+# cleartext HTTP over std::net; the optional Phase 8 mTLS transport and Ed25519
+# signature verification use pinned rustls/ring crates (see src/tls.rs and
+# src/crypto.rs), so the daemon has no dynamic libssl/libcrypto linkage. TLS is
+# otherwise terminated at the deployment edge (reverse proxy/tunnel).
 [dependencies]
 aya = "0.13"
 # Direct use added for the read-only expected-map manifest in `src/loader.rs`.
@@ -27,6 +26,10 @@ toml = "0.8"
 signal-hook = "0.3"
 log = "0.4"
 env_logger = "0.11"
+# rc.9 crypto boundary: audited Rust TLS and Ed25519 verification replace the
+# daemon's dynamic libssl/libcrypto linkage. Ring is the only crypto provider.
+ring = "=0.17.14"
+rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 
 
 [features]

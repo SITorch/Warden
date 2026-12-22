@@ -1,0 +1,5 @@
+  image.description: Debian trixie amd64 (20261218_05:24)
+  image.serial: "20261218_05:24"
+  limits.cpu: "2"
+  limits.memory: 2GiB
+  volatile.base_image: f7ac8187f8c71466fc8d3830ad6b393a3a7d51e437c4df96c82ee6b7e8d10cce

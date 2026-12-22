@@ -1,6 +1,6 @@
 # WARDEN OS Hardening Profile — Secure Boot + lockdown=integrity
 
-This document is the deployment hardening profile for WARDEN `0.1.0-rc.8`.
+This document is the deployment hardening profile for WARDEN `0.1.0-rc.9`.
 Warden **monitors and attests** host hardening posture. It does not inject
 Secure Boot, kernel Lockdown, IMA, or dm-verity policy into the kernel, and it
 does not modify bootloaders, enroll or rotate platform keys, edit kernel command
@@ -315,9 +315,40 @@ daemon reports `Unknown`).
 - No automatic bootloader, kernel command line, Secure Boot key, IMA policy, or
   dm-verity table changes are performed or supported by Warden.
 - A posture tier or CIS score is not a security certification and does not
-  change the existing `0.1.0-rc.8` qualification boundary: privileged
-  compatibility, armed enforcement, containment, live delivery, and soak rows
-  remain `NOT_RUN` on the current built object.
+  change the existing `0.1.0-rc.9` qualification boundary. Five guest-kernel
+  rows passed on the frozen artifact `034c7517…` / historical object
+  `de280808…` only (253 PASS / 0 FAIL / 0 BLOCKED each; 1,265 PASS total);
+  that evidence does not transfer. The current rebuilt working-tree object is
+  2,249,120 bytes, SHA-256
+  `c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6`, FNV-1a
+  `c05189a4cf75ef6d` (84 program sections / 90 symbols / 75 logical programs /
+  thirty BPF-LSM hooks; `bpf/.built-from` source digest
+  `2b64f01cdfd2cd7fd4df3e569d9b9a827b455c0dd144a35455354819714f4be3`) and has
+  **not been requalified as a whole**: on the current Release Candidate 9
+  object the five guest-kernel rows were separately executed from scratch and all `PASS`
+  (253 PASS / 0 FAIL / 0 BLOCKED each; 1,265 PASS / 0 FAIL / 0 BLOCKED total)
+  with all 30 BPF-LSM hooks attached on every kernel (one explicit `NOT_RUN`
+  containment-armed `lsm/socket_create` check per guest is not counted as
+  PASS); the standalone exhaustive egress matrix `PASS` (96/96) and the
+  standalone kill-responder edge matrix `PASS` (49/49) on one Debian 12 guest
+  (`evidence/rc9-kernel-matrix-v3/`), bounded to their own surfaces; the
+  rebuilt object's `warden_egress_pkt` program passed a kernel-7.0
+  verifier-load diagnostic (`LOAD OK: warden_egress_pkt`, `processed 42774
+  insns`; not a qualification row); the bare-host qualification row `PASS`ed
+  57 PASS / 0 FAIL / 0 BLOCKED / 0 SKIPPED with host config unchanged on host
+  kernel `7.0.0-15-generic`; the clean-host installer/operator row `FAIL`ed its
+  pre-reboot phase 57 PASS / 4 FAIL / 0 BLOCKED / 0 SKIPPED on four
+  `systemctl reload` checks with post-reboot `NOT_RUN` because the armed
+  self-cgroup guard denies systemd's reload helper cgroup attach
+  (`status=219/CGROUP`); `evidence/rc9-kernel-matrix-v3/TOTALS.txt` records
+  `pass=1524 fail=4 blocked=0`; earlier rc.9 v2 bare-host attempts on the
+  superseded rc.9 artifact/object are historical only (see `PRQ_05` §0.5).
+  Real host containment, deep remote actions, Phase 2 posture upload, live
+  WardenCloud/SENTINEL delivery, E-09 forced insert refusal and 24 h soak
+  remain `NOT_RUN`; production remains `NOT QUALIFIED`. No rc.9 tag, package,
+  published artifact or qualification record is claimed. An unpublished, unqualified portable candidate binary
+  (`target/release/warden`, 11,158,400 bytes, SHA-256 `93456cbe186aa904cb8e4177ff5f2efae9b4fe73c9e1dc51ba9feeee27ed46b4`, max `GLIBC_2.34`)
+  embeds the rc.9 object and is not a qualification artifact.
 - IMA hash strength is reported and gated for the `Hardened` tier (`sha1`/`md5`
   warn and cannot reach `Hardened`), but Warden does not enforce IMA policy or
   validate the cryptographic implementation of the kernel's hash algorithms.

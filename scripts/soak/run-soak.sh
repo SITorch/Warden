@@ -4,9 +4,9 @@
 # outage, one SIGHUP and one graceful restart, then writes RESULT.txt.
 #
 # The plan and every acceptance criterion are fixed in a plan document under
-# docs/release/ before this script is started (RC6_SOAK_PLAN.md for the rc.6
-# 24 h run; RC2_SOAK_PLAN.md and RC3_SHORT_SOAK_DEVIATION.md are the historical
-# rc.2/rc.3 records).
+# docs/release/ before this script is started (RC9_SOAK_PLAN.md for the rc.9
+# 24 h run; RC8_SOAK_PLAN.md, RC6_SOAK_PLAN.md, RC2_SOAK_PLAN.md and
+# RC3_SHORT_SOAK_DEVIATION.md are the historical rc.8/rc.6/rc.2/rc.3 records).
 #
 # Usage (on the disposable guest, as root):
 #   nohup bash run-soak.sh --duration 86400 >out/nohup.log 2>&1 &
@@ -17,14 +17,15 @@ STATE=${STATE:-/var/lib/warden-soak}
 OUT=$STATE/out
 WARDEN=${WARDEN:-/usr/local/bin/warden-soak}
 CONFIG=${CONFIG:-/etc/warden-soak/soak.toml}
-# 0.1.0-rc.6 portable artifact built in an Ubuntu 22.04.5 container (glibc
-# 2.34+), embedding eBPF object 241dd44b... / FNV-1a 242f69259ab6f9b3. The
-# pre-registered 24 h plan for this artifact is docs/release/RC6_SOAK_PLAN.md
-# (criteria unchanged from RC2_SOAK_PLAN.md §4); it is still NOT_RUN. The rc.2
-# run failed `soak.cpu`, the rc.3 short run failed `soak.ring_drops`, and the
-# rc.5 70-minute smoke (RC5_SOAK_SMOKE_DEVIATION.md) was `PARTIAL` on a
-# superseded artifact; none of them transfers to this artifact.
-EXPECTED_SHA=80828fb077787ab90f0c238cdd838e3d94fe15059b95e7aa20724dcc7fb8bf4b
+# 0.1.0-rc.9 unpublished, unqualified portable candidate binary built from this
+# tree with Zig targeting glibc 2.34 (highest required symbol GLIBC_2.34),
+# embedding the rebuilt eBPF object c050b2e6... / FNV-1a c05189a4cf75ef6d
+# (2,249,120 bytes; source digest 2b64f01c...; 30 BPF-LSM hooks). The
+# pre-registered 24 h plan for this artifact is docs/release/RC9_SOAK_PLAN.md
+# (criteria unchanged from RC2_SOAK_PLAN.md §4); it is still NOT_RUN. The rc.8
+# 24 h soak was NOT_RUN on the frozen rc.8 artifact/object and is historical
+# only; no soak has run on rc.9.
+EXPECTED_SHA=93456cbe186aa904cb8e4177ff5f2efae9b4fe73c9e1dc51ba9feeee27ed46b4
 SINK_PORT=18080
 
 DURATION=86400

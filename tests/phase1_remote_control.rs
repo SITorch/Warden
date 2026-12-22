@@ -62,16 +62,32 @@ fn sign_cmd(
     key_pem: &std::path::Path,
     id: &str,
     node_id: &str,
+    tenant_id: &str,
     action: &str,
     payload: serde_json::Value,
     exp_rfc: &str,
     exp_unix: i64,
 ) -> serde_json::Value {
     let payload_sha = canonical_sha256_sorted(&payload);
-    let msg = format!("{id}|{node_id}|{action}|{payload_sha}|{exp_unix}");
+    let exp_str = exp_unix.to_string();
+    let mut msg = Vec::new();
+    let fields: [&[u8]; 6] = [
+        id.as_bytes(),
+        node_id.as_bytes(),
+        tenant_id.as_bytes(),
+        action.as_bytes(),
+        payload_sha.as_bytes(),
+        exp_str.as_bytes(),
+    ];
+    msg.extend_from_slice(&(b"warden-cmd-v2".len() as u64).to_be_bytes());
+    msg.extend_from_slice(b"warden-cmd-v2");
+    for field in fields {
+        msg.extend_from_slice(&(field.len() as u64).to_be_bytes());
+        msg.extend_from_slice(field);
+    }
     let msg_p = dir.join(format!("{id}.msg"));
     let sig_p = dir.join(format!("{id}.sig"));
-    std::fs::write(&msg_p, msg.as_bytes()).unwrap();
+    std::fs::write(&msg_p, msg).unwrap();
     assert!(std::process::Command::new("openssl")
         .args(["pkeyutl", "-sign", "-inkey"])
         .arg(key_pem)
@@ -86,11 +102,13 @@ fn sign_cmd(
     serde_json::json!({
         "id": id,
         "node_id": node_id,
+        "tenant_id": tenant_id,
         "action": action,
         "payload": payload,
         "payload_sha256": payload_sha,
         "expires_at": exp_rfc,
         "signature_ed25519": sig_hex,
+        "sig_version": "v2",
     })
 }
 
@@ -125,6 +143,7 @@ fn sse_stream_wakes_agent_under_two_seconds_and_executes_remote_controls() {
                 &key_pem,
                 "cmd-p1-quar",
                 "node-live-1",
+                "tenant-live-1",
                 "quarantine_file",
                 serde_json::json!({ "path": suspect_file.to_string_lossy() }),
                 &exp_rfc,
@@ -135,6 +154,7 @@ fn sse_stream_wakes_agent_under_two_seconds_and_executes_remote_controls() {
                 &key_pem,
                 "cmd-p1-forensics",
                 "node-live-1",
+                "tenant-live-1",
                 "fetch_forensics",
                 serde_json::json!({ "include_sockets": false }),
                 &exp_rfc,
@@ -253,6 +273,7 @@ spool_path = "{spool}"
         enabled: true,
         poll_interval_secs: 60, // deliberately huge so only SSE wake can deliver fast!
         node_id: Some("node-live-1".into()),
+        tenant_id: Some("tenant-live-1".into()),
         replay_state_path: Some(dir.join("replay.log")),
         apply_signed_bundles: false,
         apply_signed_shuns: false,

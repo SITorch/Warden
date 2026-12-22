@@ -1,5 +1,8 @@
 //! RC8 Wave 4 Post-Audit Regression Tests
 
+#[path = "support/source_scan.rs"]
+mod source_scan;
+
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -39,9 +42,11 @@ fn rc8_w4_bpf_anon_taint_xdp_shun_and_4096_buckets() {
         "W4-M01: xdp_rl_miss_window must have 4096 buckets"
     );
     assert!(
-        bpf_c.contains("const __u32 s4_lens[5] = { 31, 24, 16, 8, 0 };")
-            && bpf_c.contains("const __u32 s6_lens[5] = { 127, 64, 48, 32, 0 };"),
-        "W4-H04: XDP shun maps must walk canonical boundaries on expired miss"
+        bpf_c.contains("xdp_shun_v4_match(&lpm4, now_ns)")
+            && bpf_c.contains("xdp_shun_v6_match(&lpm6, now_ns)")
+            && !bpf_c.contains("const __u32 s4_lens[5]")
+            && !bpf_c.contains("const __u32 s6_lens[5]"),
+        "W4-H04 / H-03: XDP shun fallback must walk stored per-entry prefix lengths, not a fixed ladder"
     );
 }
 
@@ -148,7 +153,7 @@ fn rc8_w4_source_guards_priority_spool_and_fail_closed_host_root() {
         deliver.contains("priority_spool_tx") && deliver.contains("prio_need.min(self.max_bytes)"),
         "W4-H09/H10: deliver.rs must isolate priority_spool_tx and cap evict target"
     );
-    let detect = std::fs::read_to_string("src/detect.rs").unwrap();
+    let detect = source_scan::module_source("src/detect.rs");
     assert!(
         detect.contains("W4-H01: Fail closed when kernel exe (dev, ino) is unavailable"),
         "W4-H01: is_verified_host_root_binary must fail closed when kernel_inode is None"

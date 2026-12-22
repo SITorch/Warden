@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# WARDEN-PRQ-01 — rc.6 five-guest kernel/enforcement matrix orchestrator.
+# WARDEN-PRQ-01 — rc.9 five-guest kernel/enforcement matrix orchestrator.
 #
 # Runs, on each named guest, the five durable harnesses that together make one
 # row:
@@ -9,10 +9,13 @@
 #   2. phase6_privileged_validation.sh     — armed egress matrix (14 checks)
 #   3. inode_guard_live.sh                 — armed file/inode denial (16 checks)
 #   4. kill_responder_live.sh              — live kill responder (9 checks)
-#   5. eight_hook_matrix.py                — per-hook armed enforcement matrix,
-#                                            shadow/arm/disarm (74 checks)
+#   5. lsm_hook_matrix.py                  — thirty-hook BPF-LSM armed
+#                                            matrix, shadow/arm/disarm
 # and, when a WardenCloud binary is given, the three live cloud E2E tests
 # (including the signed freeze_cgroup/thaw_cgroup round-trip).
+#
+# The historical rc.6 eight_hook_matrix.py is not pushed: the rc.9 object has
+# thirty BPF-LSM hooks and the expanded matrix supersedes the eight-hook row.
 #
 # Every row is written to <evidence-root>/<guest>/ with one log per harness and
 # a RESULT.txt that counts PASS/FAIL/BLOCKED from the CLASSIFICATION lines. A
@@ -39,9 +42,27 @@ GUESTS=("$@")
 [ -x "$ARTIFACT" ] || { echo "artifact $ARTIFACT is not executable" >&2; exit 2; }
 [ -d "$TESTBINS" ] || { echo "test binary dir $TESTBINS is missing" >&2; exit 2; }
 
+EXPECTED_SHA="93456cbe186aa904cb8e4177ff5f2efae9b4fe73c9e1dc51ba9feeee27ed46b4"
+EXPECTED_OBJECT_SHA="c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6"
+EXPECTED_VERSION="warden 0.1.0-rc.9 — eBPF object 2249120 bytes (fnv-1a c05189a4cf75ef6d)"
 SHA="$(sha256sum "$ARTIFACT" | cut -d' ' -f1)"
+[ "$SHA" = "$EXPECTED_SHA" ] || {
+    echo "ERROR: artifact SHA-256 mismatch: expected $EXPECTED_SHA, got $SHA" >&2
+    exit 2
+}
+OBJ_SHA="$(sha256sum "$ROOT_DIR/bpf/warden.bpf.o" | cut -d' ' -f1)"
+[ "$OBJ_SHA" = "$EXPECTED_OBJECT_SHA" ] || {
+    echo "ERROR: bpf/warden.bpf.o SHA-256 mismatch: expected $EXPECTED_OBJECT_SHA, got $OBJ_SHA" >&2
+    exit 2
+}
+GOT_VERSION="$("$ARTIFACT" --version 2>&1 | head -1)"
+[ "$GOT_VERSION" = "$EXPECTED_VERSION" ] || {
+    echo "ERROR: artifact --version mismatch: expected $EXPECTED_VERSION, got $GOT_VERSION" >&2
+    exit 2
+}
 mkdir -p "$EVID"
-printf 'artifact=%s\nsha256=%s\n' "$ARTIFACT" "$SHA" > "$EVID/ARTIFACT.txt"
+printf 'artifact=%s\nsha256=%s\nexpected_version=%s\nexpected_object_sha256=%s\n' \
+    "$ARTIFACT" "$SHA" "$EXPECTED_VERSION" "$EXPECTED_OBJECT_SHA" > "$EVID/ARTIFACT.txt"
 
 push() { incus file push "$2" "$1/root/qual/$3" --mode "${4:-0644}" >/dev/null; }
 
@@ -59,7 +80,7 @@ for guest in "${GUESTS[@]}"; do
     push "$guest" "$ROOT_DIR/scripts/phase6_privileged_validation.sh" phase6.sh 0755
     push "$guest" "$ROOT_DIR/scripts/qualification/inode_guard_live.sh" inode_guard_live.sh 0755
     push "$guest" "$ROOT_DIR/scripts/qualification/kill_responder_live.sh" kill_responder_live.sh 0755
-    push "$guest" "$ROOT_DIR/scripts/qualification/eight_hook_matrix.py" eight_hook_matrix.py 0755
+    push "$guest" "$ROOT_DIR/scripts/qualification/lsm_hook_matrix.py" lsm_hook_matrix.py 0755
     for b in preopened_fd_guard xdp_cgroup_privileged rc2_network_and_lsm_matrix freeze_thaw_privileged; do
         src="$TESTBINS/$b"
         if [ -x "$src" ]; then push "$guest" "$src" "tb/$b" 0755; fi
@@ -75,11 +96,11 @@ for guest in "${GUESTS[@]}"; do
         grep -E '^CLASSIFICATION:' "$log" || true
     }
 
-    run_step row "WARDEN_BIN=/root/qual/warden WORK=/root/qual/work EXPECTED_SHA=$SHA TEST_BIN_DIR=/root/qual/tb /root/qual/guest_row.sh"
+    run_step row "WARDEN_BIN=/root/qual/warden WORK=/root/qual/work EXPECTED_SHA=$SHA EXPECTED_VERSION='$EXPECTED_VERSION' TEST_BIN_DIR=/root/qual/tb /root/qual/guest_row.sh"
     run_step egress "rm -rf /root/qual/work-egress; mkdir -p /root/qual/work-egress; chmod 700 /root/qual/work-egress; /root/qual/phase6.sh /root/qual/work-egress /root/qual/warden"
     run_step inode_guard "rm -rf /root/qual/guard-evidence; WARDEN_BIN=/root/qual/warden /root/qual/inode_guard_live.sh /root/qual/guard-evidence"
     run_step kill_responder "rm -rf /root/qual/kill-evidence; WARDEN_BIN=/root/qual/warden /root/qual/kill_responder_live.sh /root/qual/kill-evidence"
-    run_step eight_hook "rm -rf /root/qual/eight-evidence; WARDEN_BIN=/root/qual/warden python3 /root/qual/eight_hook_matrix.py /root/qual/eight-evidence"
+    run_step lsm_hook "rm -rf /root/qual/lsm-evidence; WARDEN_BIN=/root/qual/warden python3 /root/qual/lsm_hook_matrix.py /root/qual/lsm-evidence"
 
     if [ -n "${CLOUD_BIN:-}" ] && [ "$cloud_done" -eq 0 ] && [ -x "${CLOUD_BIN:-/nonexistent}" ]; then
         # `incus file push` cannot create a nested destination on its own.

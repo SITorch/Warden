@@ -1,0 +1,5 @@
+[2026-12-21T20:01:59.806Z ERROR warden::daemon] warden config load REFUSED (validation): /run/warden-bare-host-rc9.2SSJRn/work-egress/bad_root.toml; integrity evidence OBSERVED (mode 0644, refusal none); rejected configuration content was not read into the journal — run `warden --check --config /run/warden-bare-host-rc9.2SSJRn/work-egress/bad_root.toml` for the actionable diagnostic
+Error: loading config /run/warden-bare-host-rc9.2SSJRn/work-egress/bad_root.toml
+
+Caused by:
+    invalid config /run/warden-bare-host-rc9.2SSJRn/work-egress/bad_root.toml: egress.cgroup_path /sys/fs/cgroup is not usable: egress.cgroup_path /sys/fs/cgroup is the cgroup root (or an alias of it): attaching there would affect every process in this cgroup namespace. Name an isolated child cgroup.

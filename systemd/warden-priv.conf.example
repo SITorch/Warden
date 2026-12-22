@@ -1,0 +1,54 @@
+# Opt-in rc.9 drop-in that moves `warden.service`'s responder and
+# remote-control signal delivery onto the privileged `warden-priv.service`
+# broker. This file is NOT installed active by default.
+#
+# Prerequisites (all must be true before enabling):
+#   1. systemd/warden-priv.service is installed in /etc/systemd/system.
+#   2. /etc/warden/broker-ids.env exists with the numeric core (`warden`) and
+#      priv-broker (`warden-priv`) account IDs (the installer writes it when
+#      running as root). The broker and core are deliberately different
+#      accounts.
+#   3. The responder-broker path has passed live qualification on the target
+#      kernel; the shipped default `warden.service` still signals locally.
+#
+# Install:
+#   sudo mkdir -p /etc/systemd/system/warden.service.d
+#   sudo cp systemd/warden-priv.conf.example \
+#       /etc/systemd/system/warden.service.d/priv.conf
+#   sudo systemctl daemon-reload
+#   sudo systemctl restart warden.service
+#
+# If enabling this together with `systemd/warden-broker.conf.example`, put the
+# two flags in ONE drop-in (both examples clear ExecStart; loading two separate
+# drop-ins would let the alphabetically last one replace the other's flag).
+#
+# Roll back by removing the drop-in and running
+#   sudo systemctl daemon-reload && sudo systemctl restart warden.service
+[Unit]
+# Starting/restarting the core pulls in the broker; a broker failure stops the
+# core (BindsTo implies Requires + stop propagation) instead of leaving a core
+# that cannot enforce and might falsely claim it can.
+Wants=warden-priv.service
+BindsTo=warden-priv.service
+After=warden-priv.service
+
+[Service]
+# Keep the pre-start config check and tracefs grant check from the base unit;
+# only replace ExecStart to add the priv-broker socket. The broker peer is the
+# dedicated `warden-priv` account (H-01), not the core's own `warden` account,
+# so pass its numeric IDs from the same env file the broker unit uses.
+EnvironmentFile=/etc/warden/broker-ids.env
+ExecStart=
+ExecStart=/usr/local/sbin/warden --config /etc/warden/warden.toml --priv-socket /run/warden-priv/priv.sock --priv-uid ${WARDEN_PRIV_UID} --priv-gid ${WARDEN_PRIV_GID}
+
+# With a configured priv broker, the core drops `CAP_KILL` and `CAP_SYS_PTRACE`
+# immediately after sensor attach, refuses any local signal fallback, and reads
+# cross-user process metadata (exe/cgroup/comm/uid/cmdline/starttime) through
+# ReadProcIdentity. Paths the broker does not expose (fd tables, environ,
+# namespace links) degrade to the honest "unavailable" answer they already
+# report instead of using ptrace.
+#
+# Combined with `systemd/warden-broker.conf.example` in ONE drop-in, the core
+# also does not need setup capabilities at exec time, so the combined drop-in
+# may tighten `CapabilityBoundingSet=CAP_BPF` and `AmbientCapabilities=CAP_BPF`
+# (the core still retains CAP_BPF at runtime for already-open map handles).

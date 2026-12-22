@@ -11,7 +11,7 @@
 //!
 //! Why that byte must be pinned by a test rather than by review: the producer
 //! (`bpf/warden.bpf.c`), the ABI (`bpf/warden.h`), the decoder (`src/events.rs`),
-//! the gate (`src/loader.rs`) and the journal line (`src/main.rs`) each hold one
+//! the gate (`src/loader.rs`) and the journal line (`src/daemon.rs`) each hold one
 //! link, and if the C numbering and the Rust numbering disagree the records still
 //! decode — they just decode to a *different verdict*. An operator reading "refused"
 //! about a dial that succeeded has now been told something false by the security
@@ -31,6 +31,9 @@
 //!     below keeps somebody from "fixing" by inventing a state.
 //!
 //! Nothing in this file needs privileges, so it runs in the normal `cargo test`.
+
+#[path = "support/source_scan.rs"]
+mod source_scan;
 
 /// Read the numeric literal off a declaration line, anchored on the declaration
 /// text itself: the bare names also appear in prose and in the programs, and a
@@ -92,8 +95,7 @@ fn probe_body<'a>(source: &'a str, macro_name: &str, name: &str) -> &'a str {
 const HEADER: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/bpf/warden.h"));
 const BPF: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/bpf/warden.bpf.c"));
 const EVENTS: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/events.rs"));
-const LOADER: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/loader.rs"));
-const MAIN: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/main.rs"));
+const MAIN: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/daemon.rs"));
 
 /// The C variant name and the Rust variant it must decode to, in wire order.
 const OUTCOMES: &[(&str, &str)] = &[
@@ -295,6 +297,7 @@ fn the_attempt_and_the_verdict_agree_on_the_endpoint_and_the_task() {
 
 #[test]
 fn the_stash_is_drained_even_when_the_sensor_has_been_muted() {
+    let loader = source_scan::module_source("src/loader.rs");
     // The gate is a runtime flip. If the return probe checked the gate before
     // deleting, a mute in flight would leave the entry for the next task to be
     // given that pid_tgid — a verdict attached to someone else's dial.
@@ -336,7 +339,7 @@ fn the_stash_is_drained_even_when_the_sensor_has_been_muted() {
 
     // Both halves share ONE gate slot, and the slot number agrees with the header.
     let c_slot = decl_value(HEADER, "CFG_CONNECT_RESULT_EMIT", "bpf/warden.h");
-    let rust_slot = decl_value(LOADER, "const CFG_CONNECT_RESULT_EMIT", "src/loader.rs");
+    let rust_slot = decl_value(&loader, "const CFG_CONNECT_RESULT_EMIT", "src/loader.rs");
     assert_eq!(
         c_slot, rust_slot,
         "the kernel mutes the outcome sensor on slot {c_slot} and userspace writes slot \
@@ -426,6 +429,7 @@ fn the_conn_state_mapping_names_only_states_this_hook_can_prove() {
 
 #[test]
 fn a_verdict_record_is_read_by_someone() {
+    let loader = source_scan::module_source("src/loader.rs");
     // A sensor whose records no consumer touches is invisible loss with a counter
     // attached. In this build the verdict deliberately raises no finding — the
     // dial-time CONNECT record already owns the one egress finding, and a second
@@ -446,7 +450,7 @@ fn a_verdict_record_is_read_by_someone() {
     // symbol degrades that half honestly instead of preventing startup. Both
     // halves must still be declared on __inet_stream_connect and must go through
     // the per-hook attach seam; otherwise the sensor can be loaded and idle.
-    let loader_flat: String = LOADER.chars().filter(|c| !c.is_whitespace()).collect();
+    let loader_flat: String = loader.chars().filter(|c| !c.is_whitespace()).collect();
     for attempt in [
         // rustfmt keeps these two tuples multi-line, so each has a trailing
         // comma inside the tuple; normalising whitespace preserves that comma.
@@ -460,13 +464,13 @@ fn a_verdict_record_is_read_by_someone() {
         );
     }
     assert_eq!(
-        LOADER.matches("\"__inet_stream_connect\"").count(),
+        loader.matches("\"__inet_stream_connect\"").count(),
         2,
         "exactly two connect verdict halves must be declared; a missing half leaves the \
          outcome idle and an extra one would attach twice"
     );
     assert!(
-        LOADER.contains("Self::attach_one_kprobe(&mut ebpf, prog_name, target)"),
+        loader.contains("Self::attach_one_kprobe(&mut ebpf, prog_name, target)"),
         "optional connect probes must use the degrading attach seam so a missing symbol \
          is a recorded coverage gap, not a failed agent"
     );

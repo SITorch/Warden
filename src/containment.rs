@@ -95,9 +95,11 @@ pub struct ContainmentController {
     state_path: Option<PathBuf>,
     state: Option<ContainmentState>,
     handles: InstalledKernelHandles,
-    /// RASA-046: Monotonic in-process deadline so NTP/wall-clock jumps cannot
-    /// prematurely lift or indefinitely extend active containment.
-    auto_lift_deadline: Option<std::time::Instant>,
+    /// RASA-046 + MH-07: Monotonic in-process deadline on `CLOCK_BOOTTIME`
+    /// nanoseconds. `CLOCK_BOOTTIME` includes suspend time and is unaffected by
+    /// wall-clock/NTP jumps, so a paused or suspended host still auto-lifts on
+    /// schedule instead of stretching the interval indefinitely.
+    auto_lift_deadline: Option<u64>,
     /// RC7-118: Fail-closed flag set when persisted containment state on disk
     /// is corrupt/unreadable so callers refuse silent lift or posture downgrade.
     pub degraded_reason: Option<String>,
@@ -125,11 +127,9 @@ impl ContainmentController {
     /// deadline when present, falling back to `auto_lift_at_unix` only after restart.
     pub fn remaining_auto_lift_secs(&self, now_unix: i64) -> u64 {
         if let Some(deadline) = self.auto_lift_deadline {
-            let now = std::time::Instant::now();
-            return deadline
-                .saturating_duration_since(now)
-                .as_secs()
-                .max(if deadline > now { 1 } else { 0 });
+            if let Some(now) = crate::events::clock_ns(libc::CLOCK_BOOTTIME) {
+                return remaining_secs_from_deadline(now, deadline);
+            }
         }
         self.state
             .as_ref()
@@ -520,7 +520,8 @@ impl ContainmentController {
             }
         }
         self.auto_lift_deadline = if auto_lift_secs > 0 {
-            Some(std::time::Instant::now() + std::time::Duration::from_secs(auto_lift_secs))
+            crate::events::clock_ns(libc::CLOCK_BOOTTIME)
+                .map(|now| deadline_from_now(now, auto_lift_secs))
         } else {
             None
         };
@@ -790,9 +791,15 @@ impl ContainmentController {
     pub fn lift_loaded(&mut self, loaded: &mut Loaded, force_disarm: bool) -> bool {
         let had = self.is_contained();
         if let Err(e) = loaded.set_containment_arm(false) {
+            // MH-01: keep the containment state, lifeline and catch-all maps
+            // intact if the arm gate could not be cleared. Removing the
+            // lifelines while enforcement stays armed would lock the host out
+            // of its own management and cloud paths; the next tick or lift can
+            // retry once the gate write succeeds.
             log::error!(
-                "containment: endpoint:self_degraded: clearing CFG_CONTAINMENT_ARM during lift failed ({e})"
+                "containment: endpoint:self_degraded: clearing CFG_CONTAINMENT_ARM during lift failed ({e}); retaining lifeline and containment maps"
             );
+            return false;
         }
         self.degraded_reason = None;
         // NEW-1: Always clean up BPF containment maps (`u32::MAX` lifelines and `/0`
@@ -849,7 +856,10 @@ impl ContainmentController {
                 return false;
             }
             match self.auto_lift_deadline {
-                Some(deadline) => std::time::Instant::now() >= deadline,
+                Some(deadline) => match crate::events::clock_ns(libc::CLOCK_BOOTTIME) {
+                    Some(now) => now >= deadline,
+                    None => s.auto_lift_at_unix.is_some_and(|exp| now_unix >= exp),
+                },
                 None => s.auto_lift_at_unix.is_some_and(|exp| now_unix >= exp),
             }
         });
@@ -859,6 +869,20 @@ impl ContainmentController {
             false
         }
     }
+}
+
+fn deadline_from_now(now_ns: u64, secs: u64) -> u64 {
+    now_ns.saturating_add(secs.saturating_mul(1_000_000_000))
+}
+
+fn remaining_secs_from_deadline(now_ns: u64, deadline_ns: u64) -> u64 {
+    if deadline_ns <= now_ns {
+        return 0;
+    }
+    deadline_ns
+        .saturating_sub(now_ns)
+        .div_euclid(1_000_000_000)
+        .max(1)
 }
 
 fn build_exact_key(ip: IpAddr, protocol: u32, port: u16) -> EgressKey {
@@ -1282,5 +1306,35 @@ mod tests {
         assert_eq!(m4.map.len(), 1);
         assert_eq!(m4.map.get(&dns_lpm_k), Some(&existing_dns_deny));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mh01_lift_loaded_returns_before_cleanup_when_disarm_write_fails() {
+        let src = include_str!("containment.rs");
+        let fail_branch = src
+            .find("if let Err(e) = loaded.set_containment_arm(false)")
+            .expect("disarm failure branch");
+        let after = &src[fail_branch..];
+        let return_false = after.find("return false;").expect("early fail-closed return");
+        let cleanup = after
+            .find("self.lift_on_maps(")
+            .expect("map cleanup after successful disarm");
+        assert!(
+            return_false < cleanup,
+            "MH-01: lift_loaded must fail closed before touching containment maps"
+        );
+    }
+
+    #[test]
+    fn mh07_auto_lift_deadline_uses_boottime_nanoseconds() {
+        assert_eq!(deadline_from_now(5_000_000_000, 600), 605_000_000_000);
+        assert_eq!(remaining_secs_from_deadline(5_000_000_000, 605_000_000_000), 600);
+        assert_eq!(remaining_secs_from_deadline(605_000_000_000, 605_000_000_000), 0);
+        assert_eq!(remaining_secs_from_deadline(604_500_000_000, 605_000_000_000), 1);
+        assert_eq!(remaining_secs_from_deadline(700_000_000_000, 605_000_000_000), 0);
+        assert!(
+            crate::events::clock_ns(libc::CLOCK_BOOTTIME).is_some(),
+            "CLOCK_BOOTTIME must be readable on Linux"
+        );
     }
 }

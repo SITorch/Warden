@@ -21,7 +21,10 @@
 use crate::config::{Mode, RespondAction};
 use crate::detect::Finding;
 use crate::events::{identity_of, started_after_event, ProcIdentity};
+use crate::priv_broker::{self, PrivBrokerClient, PrivSignal, ProcessToken};
+use crate::proc_reader::ProcReader;
 use crate::procscan::Protected;
+use std::os::fd::{AsFd, FromRawFd, OwnedFd};
 
 /// Why a kill was or wasn't performed — surfaced in the log line and shipped to
 /// WardenCloud as the envelope's `action` key, so every enforcement decision is
@@ -91,6 +94,11 @@ pub struct Responder {
     require_anchored_identity: bool,
     /// Non-destructive `SIGSTOP` freeze or terminal `SIGKILL` (defaults to `Kill`).
     action: RespondAction,
+    /// Opt-in Phase 1c endpoint. When present, every anchored signal is routed
+    /// through the privileged broker and there is no local `kill(2)`/pidfd
+    /// fallback: an unreachable broker is an enforcement failure, not a reason
+    /// to use the core's retained `CAP_KILL`.
+    priv_broker: Option<PrivBrokerClient>,
 }
 
 impl Responder {
@@ -104,7 +112,18 @@ impl Responder {
             mode,
             require_anchored_identity,
             action,
+            priv_broker: None,
         }
+    }
+
+    /// Route anchored signals through an opt-in `warden-priv` broker.
+    pub fn with_priv_broker(mut self, client: PrivBrokerClient) -> Self {
+        self.priv_broker = Some(client);
+        self
+    }
+
+    pub fn priv_broker(&self) -> Option<&PrivBrokerClient> {
+        self.priv_broker.as_ref()
     }
 
     pub fn action(&self) -> RespondAction {
@@ -238,7 +257,8 @@ impl Responder {
         // protected worker within the PROTECT_REFRESH window, verify live /proc/<pid>
         // against `[protect]` before delivering SIGKILL.
         if let Some(cfg) = protect_cfg {
-            if crate::procscan::is_pid_protected_live(cfg, pid) {
+            let reader = ProcReader::from_broker(self.priv_broker.clone());
+            if crate::procscan::is_pid_protected_live_with(&reader, cfg, pid) {
                 log::warn!(
                     "refusing to kill pid {} ({}): protected (live on-demand check)",
                     pid,
@@ -398,7 +418,24 @@ impl Responder {
             RespondAction::Kill => (libc::SIGKILL, "SIGKILL", Action::Killed),
             RespondAction::Freeze => (libc::SIGSTOP, "SIGSTOP", Action::Frozen),
         };
-        let (result, mechanism) = signal_via(pidfd, pid, sig);
+        let token = match &self.priv_broker {
+            Some(_) => match priv_broker_token(pid, live) {
+                Ok(token) => Some(token),
+                Err(reason) => {
+                    log::error!(
+                        "ENFORCEMENT NOT APPLIED: kill(pid {pid}) ({}) was requested through the \
+                         priv broker, but the identity token could not be formed: {reason}. No \
+                         signal was sent.",
+                        f.process.comm
+                    );
+                    close_pidfd(pidfd);
+                    return Action::NotApplied;
+                }
+            },
+            None => None,
+        };
+        let (result, mechanism) =
+            signal_via_with_broker(self.priv_broker.as_ref(), pidfd, pid, sig, token);
         match result {
             Ok(()) => {
                 let audit = crate::safe_log::FindingLog::new(
@@ -422,7 +459,7 @@ impl Responder {
 /// Race-free pidfd-anchored signal delivery for remote control & host containment
 /// session severing. Never signals PID <= 1, self PID, kernel threads, protected
 /// PIDs, or PIDs whose live start time disagrees with `expected_start_time`.
-#[allow(clippy::too_many_arguments)]
+#[allow(dead_code)] // default no-broker wrapper; core wires the broker variant
 pub fn signal_pid_anchored(
     pid: u32,
     expected_start_time: Option<u64>,
@@ -431,6 +468,32 @@ pub fn signal_pid_anchored(
     protect_cfg: Option<&crate::config::Protect>,
     self_ancestors: &std::collections::HashSet<u32>,
     require_start_time: bool,
+) -> (Action, String) {
+    signal_pid_anchored_with_broker(
+        pid,
+        expected_start_time,
+        sig,
+        protected,
+        protect_cfg,
+        self_ancestors,
+        require_start_time,
+        None,
+    )
+}
+
+/// Variant used when the core has opted into a `warden-priv` responder broker.
+/// The identity/protection checks are unchanged; only the final delivery step
+/// moves into the privileged process, and no local fallback is attempted.
+#[allow(clippy::too_many_arguments)]
+pub fn signal_pid_anchored_with_broker(
+    pid: u32,
+    expected_start_time: Option<u64>,
+    sig: libc::c_int,
+    protected: &Protected,
+    protect_cfg: Option<&crate::config::Protect>,
+    self_ancestors: &std::collections::HashSet<u32>,
+    require_start_time: bool,
+    priv_broker: Option<&PrivBrokerClient>,
 ) -> (Action, String) {
     if pid <= 1 || pid == std::process::id() || self_ancestors.contains(&pid) {
         return (
@@ -452,7 +515,8 @@ pub fn signal_pid_anchored(
         return (Action::Refused, format!("refused pid {pid}: protected"));
     }
     if let Some(cfg) = protect_cfg {
-        if crate::procscan::is_pid_protected_live(cfg, pid) {
+        let reader = ProcReader::from_broker(priv_broker.cloned());
+        if crate::procscan::is_pid_protected_live_with(&reader, cfg, pid) {
             close_pidfd(pidfd);
             return (
                 Action::Refused,
@@ -546,7 +610,17 @@ pub fn signal_pid_anchored(
         );
     }
 
-    let (res, mech) = signal_via(pidfd, pid, sig);
+    let token = match priv_broker {
+        Some(_) => match priv_broker_token(pid, live) {
+            Ok(token) => Some(token),
+            Err(reason) => {
+                close_pidfd(pidfd);
+                return (Action::NotApplied, format!("refused pid {pid}: {reason}"));
+            }
+        },
+        None => None,
+    };
+    let (res, mech) = signal_via_with_broker(priv_broker, pidfd, pid, sig, token);
     let act = if sig == libc::SIGSTOP {
         Action::Frozen
     } else {
@@ -555,6 +629,77 @@ pub fn signal_pid_anchored(
     match res {
         Ok(()) => (act, format!("delivered sig={sig} to pid {pid} via {mech}")),
         Err(e) => (Action::Failed, format!("signal pid {pid} failed: {e}")),
+    }
+}
+
+/// Build the kernel-derived identity token the priv broker checks. Requires a
+/// live `/proc` start time; an unreadable or vanished process yields no token.
+fn priv_broker_token(pid: u32, live: ProcIdentity) -> Result<ProcessToken, String> {
+    let starttime = live
+        .as_starttime()
+        .ok_or_else(|| format!("pid {pid} has no live starttime anchor"))?;
+    let boot_id = priv_broker::current_boot_id()
+        .map_err(|e| format!("reading kernel boot id for identity token: {e:#}"))?;
+    Ok(ProcessToken {
+        pid,
+        starttime,
+        boot_id,
+    })
+}
+
+/// Final delivery step: local pidfd/kill(2) when no broker is configured, or a
+/// single `SignalTarget` request to the privileged broker. No fallback exists
+/// once a broker is configured.
+fn signal_via_with_broker(
+    priv_broker: Option<&PrivBrokerClient>,
+    pidfd: Result<libc::c_int, std::io::Error>,
+    pid: u32,
+    sig: libc::c_int,
+    token: Option<ProcessToken>,
+) -> (std::io::Result<()>, &'static str) {
+    let Some(client) = priv_broker else {
+        return signal_via(pidfd, pid, sig);
+    };
+    let fd = match pidfd {
+        Ok(fd) => {
+            // SAFETY: `fd` came from pidfd_open and ownership moves to the
+            // OwnedFd, which closes it on every return path.
+            unsafe { OwnedFd::from_raw_fd(fd) }
+        }
+        Err(err) => return (Err(err), "priv-broker"),
+    };
+    let Some(token) = token else {
+        return (
+            Err(std::io::Error::new(
+                std::io::ErrorKind::Other,
+                "missing identity token for priv broker",
+            )),
+            "priv-broker",
+        );
+    };
+    let signal = match sig {
+        libc::SIGKILL => PrivSignal::Kill,
+        libc::SIGSTOP => PrivSignal::Stop,
+        libc::SIGCONT => PrivSignal::Continue,
+        _ => {
+            return (
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "signal is not allowed by the priv broker protocol",
+                )),
+                "priv-broker",
+            );
+        }
+    };
+    match client.signal_target(fd.as_fd(), signal, token) {
+        Ok(()) => (Ok(()), "priv-broker"),
+        Err(e) => (
+            Err(std::io::Error::new(
+                std::io::ErrorKind::Other,
+                format!("{e:#}"),
+            )),
+            "priv-broker",
+        ),
     }
 }
 
@@ -684,9 +829,10 @@ fn identity_outcome(
         // `ENOENT` alone is not an exit: only a handle that says so, or the
         // absence of a handle to ask, turns it into `Exited` (W2K-39).
         (_, ProcIdentity::Gone) if corroborated => IdentityOutcome::Exited,
-        (_, ProcIdentity::Gone) | (_, ProcIdentity::Hidden(_)) | (_, ProcIdentity::Malformed) => {
-            IdentityOutcome::Unverifiable
-        }
+        (_, ProcIdentity::Gone)
+        | (_, ProcIdentity::Hidden(_))
+        | (_, ProcIdentity::Malformed)
+        | (_, ProcIdentity::Unavailable) => IdentityOutcome::Unverifiable,
     }
 }
 
@@ -726,6 +872,11 @@ fn unverifiable_reason(live: ProcIdentity, pin: PinLife, has_pidfd: bool) -> &'s
             "/proc answered ENOENT and no pidfd existed to corroborate it, so the exit is \
              assumed rather than proven."
         };
+    }
+    if live == ProcIdentity::Unavailable {
+        return "the configured identity source (the priv broker) could not answer, so the \
+                target may be live and cannot be named; this is an enforcement-boundary \
+                failure, not an exited process.";
     }
     "the identity could not be read from /proc."
 }
@@ -1127,6 +1278,97 @@ mod tests {
         );
     }
 
+    #[test]
+    fn priv_broker_routes_enforce_kill_and_missing_broker_fails_closed() {
+        use std::os::unix::process::ExitStatusExt;
+
+        let broker = crate::priv_broker::TestPrivBroker::start("respond");
+        let socket_path = broker.path().to_path_buf();
+        let broker_uid = broker.uid();
+        let broker_gid = broker.gid();
+        let client = broker.client();
+
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("spawn sleep");
+        let pid = child.id();
+        let recorded = starttime_of(pid).expect("starttime");
+        let r = Responder::new(Mode::Enforce, true).with_priv_broker(client);
+        assert_eq!(
+            r.act(
+                &finding_with_starttime(pid, true, Some(recorded)),
+                &Protected::default()
+            ),
+            Action::Killed,
+            "the broker-routed enforce path must report Killed"
+        );
+        let status = child.wait().expect("reap child");
+        assert_eq!(
+            status.signal(),
+            Some(libc::SIGKILL),
+            "the priv broker did not deliver SIGKILL: {status:?}"
+        );
+        broker.stop().expect("priv broker fixture stopped cleanly");
+
+        // The broker is gone. A configured broker is the only delivery path:
+        // the core must not fall back to its own pidfd/kill capability.
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("spawn sleep");
+        let pid = child.id();
+        let recorded = starttime_of(pid).expect("starttime");
+        let missing = PrivBrokerClient::new(socket_path, broker_uid, broker_gid);
+        let r = Responder::new(Mode::Enforce, true).with_priv_broker(missing);
+        assert_eq!(
+            r.act(
+                &finding_with_starttime(pid, true, Some(recorded)),
+                &Protected::default()
+            ),
+            Action::Failed,
+            "a missing broker must be an enforcement failure"
+        );
+        assert_eq!(
+            child.try_wait().expect("poll child"),
+            None,
+            "no local fallback may signal the child when the broker is missing"
+        );
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    #[test]
+    fn priv_broker_peer_mismatch_refuses_and_does_not_kill_locally() {
+        let broker = crate::priv_broker::TestPrivBroker::start("respond_refuse");
+        let wrong_uid = broker.uid().wrapping_add(1);
+        let client = PrivBrokerClient::new(broker.path().to_path_buf(), wrong_uid, broker.gid());
+
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("spawn sleep");
+        let pid = child.id();
+        let recorded = starttime_of(pid).expect("starttime");
+        let r = Responder::new(Mode::Enforce, true).with_priv_broker(client);
+        assert_eq!(
+            r.act(
+                &finding_with_starttime(pid, true, Some(recorded)),
+                &Protected::default()
+            ),
+            Action::Failed,
+            "a broker that does not match the expected peer identity must not be used"
+        );
+        assert_eq!(
+            child.try_wait().expect("poll child"),
+            None,
+            "peer authentication refusal must fail closed without a local kill"
+        );
+        let _ = child.kill();
+        let _ = child.wait();
+        broker.stop().expect("priv broker fixture stopped cleanly");
+    }
+
     /// The negative control: the same live child, the same `wants_kill`, but the
     /// responder in observe mode must leave it running. Without this, a responder
     /// that killed unconditionally would pass the test above.
@@ -1374,6 +1616,11 @@ mod tests {
         assert_eq!(
             identity_outcome(None, ProcIdentity::Hidden(libc::EPERM), false),
             Unverifiable
+        );
+        assert_eq!(
+            identity_outcome(Some(10), ProcIdentity::Unavailable, true),
+            Unverifiable,
+            "a priv-broker failure must never be read as an exited process"
         );
         assert_eq!(
             identity_outcome(Some(10), ProcIdentity::Malformed, false),

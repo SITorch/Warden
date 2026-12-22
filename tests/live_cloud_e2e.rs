@@ -396,6 +396,7 @@ tls_sni = "localhost"
                     signal,
                     &protected,
                     None,
+                    None,
                 );
                 assert!(ok, "kill_process failed: {outcome}");
                 let _ = target_proc.0.wait();

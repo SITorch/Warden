@@ -88,7 +88,7 @@ M16 authoritative gate (`evidence/m16/M16_13_final_gate.txt`):
 | privileged VM validation | completed on disposable Debian 13, kernel `6.12.107+deb13-amd64` |
 
 M16 final verdict `COMPLETED_WITH_LIMITATIONS`; readiness `LAB_VALIDATED`; **not
-production-ready**. These are historical claims; PRQ re-runs build/test gates on the
+qualified**. These are historical claims; PRQ re-runs build/test gates on the
 current checkout before making any current-state assertion.
 
 ## 5. Existing blockers (must remain visible)

@@ -1,0 +1,14 @@
+## guest identity
+uname=Linux w-rc9v3-ubu22 5.15.0-208-generic #218-Ubuntu SMP Wed Dec 2 18:48:38 UTC 2026 x86_64 x86_64 x86_64 GNU/Linux
+PRETTY_NAME=Ubuntu 22.04.5 LTS
+VERSION_ID=22.04
+lsm=lockdown,capability,landlock,yama,apparmor,bpf
+cmdline=BOOT_IMAGE=/boot/vmlinuz-5.15.0-208-generic root=UUID=9187201e-ecab-4a18-86fe-15b866524cf2 ro quiet splash lsm=lockdown,capability,landlock,yama,apparmor,bpf console=tty1 console=ttyS0 vt.handoff=7
+gcc=gcc (Ubuntu 11.4.0-1ubuntu1~22.04.5) 11.4.0
+libc=glibc 2.35
+python3=Python 3.10.12
+artifact_sha256=93456cbe186aa904cb8e4177ff5f2efae9b4fe73c9e1dc51ba9feeee27ed46b4  /root/qual/warden
+version=warden 0.1.0-rc.9 — eBPF object 2249120 bytes (fnv-1a c05189a4cf75ef6d)
+object_sha256=c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6
+guest_name=w-rc9v3-ubu22
+image_fingerprint=373af0f28bb5ee437ec78ed2479723d630d0d59e2789a61cffdc9a061cfa4efa

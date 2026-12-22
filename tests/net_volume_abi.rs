@@ -36,6 +36,9 @@
 //! these tests parse the ELF and the source, and cannot claim a verifier accept,
 //! an attach, or a bump on any kernel.
 
+#[path = "support/source_scan.rs"]
+mod source_scan;
+
 use aya::include_bytes_aligned;
 use aya_obj::generated::bpf_map_type;
 
@@ -210,7 +213,7 @@ fn the_embedded_object_carries_the_volume_map_at_the_size_both_sides_agree_on() 
         map.max_entries(),
         "the C bound and the object disagree"
     );
-    let loader = source("src/loader.rs");
+    let loader = source_scan::module_source("src/loader.rs");
     assert_eq!(
         declared_usize(&loader, "pub const NET_VOLUME_MAX", "src/loader.rs"),
         u64::from(map.max_entries()),
@@ -268,7 +271,7 @@ fn the_volume_map_is_accompanied_by_its_own_denominator() {
              index and a drift would label refusals as bumps or one hook's invocations as another's"
         );
     }
-    let loader = source("src/loader.rs");
+    let loader = source_scan::module_source("src/loader.rs");
     for slot in [
         "NET_VOLUME_STAT_FULL: u32 = 0",
         "NET_VOLUME_STAT_BUMP: u32 = 1",
@@ -433,7 +436,7 @@ fn the_volume_gate_slot_is_inside_the_config_array_the_kernel_reads() {
     );
 
     let header = source("bpf/warden.h");
-    let loader = source("src/loader.rs");
+    let loader = source_scan::module_source("src/loader.rs");
     let slot_count = declared_usize(&header, "CFG_SLOT_COUNT", "bpf/warden.h");
     let volume_slot = declared_usize(&loader, "const CFG_NET_VOLUME_EMIT", "src/loader.rs");
 
@@ -486,9 +489,9 @@ fn the_volume_sensor_adds_programs_without_touching_the_record_abi() {
     );
     assert_eq!(
         obj.programs.len(),
-        88,
-        "the program count includes all 73 logical hooks + 6 cross-kernel ABI variants + 9 fentry fast-paths \
-         (including 28 BPF-LSM hooks, egress cgroup/cgroup_skb hooks, io_uring guard, pivot_root/umount, and optional xdp)"
+        90,
+        "the program count includes all 75 logical hooks + 6 cross-kernel ABI variants + 9 fentry fast-paths \
+         (including 30 BPF-LSM hooks, egress cgroup/cgroup_skb hooks, io_uring guard, pivot_root/umount, and optional xdp)"
     );
 }
 
@@ -504,10 +507,10 @@ fn the_volume_gate_is_rewritten_on_reload_from_the_value_the_kernel_actually_hol
     // have moved. Both are the failure this file's header already names for the
     // slot index — a config value that silently means something else.
     //
-    // Anchored across files on purpose. Inside `src/main.rs` an assertion about
+    // Anchored across files on purpose. Inside `src/daemon.rs` an assertion about
     // this text would match the assertion itself (§70 measured that: the test
-    // stayed green with the term deleted); from here `src/main.rs` is data.
-    let main = source("src/main.rs");
+    // stayed green with the term deleted); from here `src/daemon.rs` is data.
+    let main = source("src/daemon.rs");
 
     // The boot seed is still there, and the reload write still is not it.
     assert!(

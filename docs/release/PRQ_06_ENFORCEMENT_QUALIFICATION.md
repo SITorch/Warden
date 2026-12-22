@@ -1,15 +1,84 @@
 # WARDEN-PRQ-01 — Phase 6 Enforcement Qualification Status
 
-> **Release Candidate 8 boundary (2026-12-19):** the current candidate is
-> `0.1.0-rc.8` (no release binary built for the rebuilt object; object
-> `1885a842…`, 2,469,968 bytes, FNV-1a `d12ae3a702f080f5`, 82 sections / 88
-> symbols / 73 logical programs / 28 BPF-LSM hooks, carrying Wave 1 through
-> Wave 8 source fixes). The prior Wave-4 local binary `99fcaf4e…` is superseded
-> and must not be paired with this rebuilt object. It has **not been
-> requalified**: every enforcement qualification row is
-> `NOT_RUN` on the current object. The executed rc.6 rows, status token and the
-> dated rc.7 boundary below are retained as historical record only and do not
-> transfer to Release Candidate 8.
+> **Release Candidate 8 boundary (2026-12-20):** the current candidate is
+> `0.1.0-rc.8` (unpublished, unqualified portable candidate binary built from
+> `main` at `bb90fb6` inside an Ubuntu 22.04.5 container (highest required
+> symbol `GLIBC_2.34`): `target/release/warden`, 9,897,368 bytes, SHA-256
+> `034c7517fdcad697bee6bed4d2c3f0c4bf3fce50fb7f3fed00c34eec9f46a10a`, reporting
+> `warden 0.1.0-rc.8 — eBPF object 2321824 bytes (fnv-1a a0bc87a7299d31ab)`;
+> final object `de280808ef456edf68879add280b96d33849f78a151a89bfdc54ffde556d7932`,
+> 2,321,824 bytes, FNV-1a `a0bc87a7299d31ab`, `bpf/.built-from` source digest
+> `709f8c8cf2067a60682a97e6017a26da33f20282bdd606b7316c44edcdbeb449`, 82
+> sections / 88 symbols / 73 logical programs / 28 BPF-LSM hooks, carrying Wave
+> 1 through Wave 8 source fixes). **Five guest-kernel rows were executed on this
+> exact final artifact/object and passed 253 PASS / 0 FAIL / 0 BLOCKED each
+> (1,265 PASS / 0 FAIL / 0 BLOCKED total)** on Debian 12, Debian 13, Rocky
+> Linux 9.9, Ubuntu 22.04 and Ubuntu 24.04; each row includes the 14/14 armed
+> egress matrix and the 196/196 twenty-eight-hook per-hook BPF-LSM matrix (one
+> explicit containment-armed `lsm/socket_create` check per guest is `NOT_RUN`
+> and not counted as PASS). Every other enforcement qualification row —
+> bare-host row, standalone exhaustive cgroup egress matrix, standalone
+> kill-responder edge matrix, real host containment, deep remote actions,
+> Phase 2 posture, live WardenCloud/SENTINEL delivery, E-09 forced insert
+> refusal, clean-host installer/operator row and 24 h soak — remains `NOT_RUN`
+> on this final object. All earlier rc.8 builds and objects, including the
+> Wave-4 local binary `99fcaf4e…` / object `9dab3b20…`, the host-built rc.8
+> candidate `a66ac5a5…` (10,050,080 bytes, `GLIBC_2.39`, never qualified), the
+> loader-rejected `86608833…`, the verifier-rejected `dcf413fb…` / object
+> `1885a842…` and the other intermediates listed in `PRQ_05` §1.2.1, are
+> superseded and must not be paired with the final object. The rc.8
+> `run_guest_matrix.sh` pushes the expanded
+> `scripts/qualification/lsm_hook_matrix.py` twenty-eight-hook matrix instead of
+> the historical rc.6 `eight_hook_matrix.py`. The executed rc.6 rows, status
+> token and the dated rc.7 boundary below are retained as historical record only
+> and do not transfer to Release Candidate 8. Production remains
+> `NOT QUALIFIED`.
+
+> **Release Candidate 9 rebuilt-object addendum (2026-12-22):** the `v0.1.0-rc.9`
+> working tree carries the final rebuilt, unqualified embedded eBPF object:
+> 2,249,120 bytes, SHA-256
+> `c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6`, FNV-1a
+> `c05189a4cf75ef6d`, `bpf/.built-from` source digest
+> `2b64f01cdfd2cd7fd4df3e569d9b9a827b455c0dd144a35455354819714f4be3`; 84 program
+> sections / 90 program symbols / 75 logical programs (32 observational sensors,
+> 6 `fexit` counters, thirty BPF-LSM hooks, 4 cgroup egress gates, 2
+> `cgroup_skb` wire taps, 1 optional XDP shield; plus 6 cross-kernel ABI
+> variants and 9 `fentry` trampolines). The tree also includes the P0/P1/P2
+> master-audit fixes, pinned `rustls`/`ring` TLS replacing OpenSSL linkage, the
+> Phase 1c fixed-verb broker boundary, and the phase-decomposed
+> `warden_egress_pkt` implementation that fixes the kernel-7.0 verifier failure.
+> **This rebuilt object has not been requalified** as a whole, and production
+> remains `NOT QUALIFIED`. The five rc.9 guest-kernel rows were separately
+> executed from scratch and all passed 253 PASS / 0 FAIL / 0 BLOCKED each
+> (1,265 PASS / 0 FAIL / 0 BLOCKED total) with all 30 BPF-LSM hooks attached on
+> every kernel; the standalone egress matrix `PASS` (96/96) and the standalone
+> kill-responder edge matrix `PASS` (49/49) ran on one Debian 12 guest; the
+> bare-host qualification row `PASS`ed 57 PASS / 0 FAIL / 0 BLOCKED / 0 SKIPPED
+> with host config unchanged on kernel `7.0.0-15-generic`; and the clean-host
+> installer/operator row `FAIL`ed its pre-reboot phase with
+> 57 PASS / 4 FAIL / 0 BLOCKED / 0 SKIPPED (`verdict=FAIL`, post-reboot
+> `NOT_RUN`) on four `systemctl reload` checks because the armed self-cgroup
+> guard blocks systemd's reload helper cgroup attach (`status=219/CGROUP`).
+> `evidence/rc9-kernel-matrix-v3/TOTALS.txt` records
+> `pass=1524 fail=4 blocked=0`. The rebuilt object's `warden_egress_pkt`
+> program passed a kernel-7.0 verifier-load diagnostic (`LOAD OK:
+> warden_egress_pkt`, `processed 42774 insns`; evidence under
+> `evidence/rc9-kernel-matrix-v3/verifier-load-kernel7/`; not a qualification
+> row). The remaining unexecuted enforcement qualification rows are `NOT_RUN`
+> on the current Release Candidate 9 object. Earlier rc.9 v2 bare-host attempts
+> on the superseded rc.9 artifact/object are historical only (`PRQ_05` §0.5). The
+> five guest-kernel rows described in the 2026-12-20 block above are frozen
+> runtime evidence for artifact `034c7517…` / historical object `de280808…`
+> only and must not be carried forward as qualification of the rebuilt object.
+> An unpublished, unqualified portable candidate binary was built from this tree
+> with Zig targeting glibc 2.34 (`target/release/warden`, 11,158,400 bytes,
+> SHA-256 `93456cbe186aa904cb8e4177ff5f2efae9b4fe73c9e1dc51ba9feeee27ed46b4`, highest
+> required symbol `GLIBC_2.34`, no `libssl`/`libcrypto` linkage); it embeds the
+> rebuilt object and is not a qualification artifact. The qualification
+> harnesses and 24 h soak plan were repinned to this final rc.9 artifact/object
+> (`PRQ_05` §0.3, `docs/release/RC9_SOAK_PLAN.md`); repinning is preparation
+> only. Executed rc.9 enforcement rows are recorded in §0.1 below. No rc.9 tag,
+> package, published artifact or qualification record is claimed.
 
 > **Release Candidate 7 boundary (2026-12-17):** the executed rows in this
 > report belong to the historical Release Candidate 6 artifact `80828fb0…` /
@@ -20,7 +89,56 @@
 > not transfer to Release Candidate 7.
 
 
-status=`EXECUTED on five guest kernels, the Ubuntu 26.04 bare host, and one Debian 13 disposable VM for Release Candidate 6 (guest rows 655 PASS / 0 FAIL / 0 BLOCKED, including eight-hook 74/74 each and exhaustive egress 96/96 each; bare-host row 57 PASS / 0 FAIL / 0 BLOCKED with host config isolated; real host containment 168 PASS / 0 FAIL / 0 BLOCKED on Debian 13 disposable VM); not a production qualification`
+## 0. Frozen Release Candidate 8 enforcement status (partial historical evidence)
+
+On the frozen Release Candidate 8 artifact `034c7517…` / historical object
+`de280808…`, the five guest-kernel rows executed on 2026-12-20 and passed. This
+is partial frozen-artifact enforcement evidence only; the candidate is not fully
+qualified. Every row below is `NOT_RUN` on the current rebuilt working-tree
+object `c050b2e6…` (2026-12-22 addendum), except as superseded by the executed
+rc.9 v3 rows in §0.1.
+
+| Enforcement axis / row | Status on frozen rc.8 artifact/object `034c7517…` / `de280808…` | Evidence boundary |
+|---|---|---|
+| Guarded-file / inode denial (`lsm/*` armed hooks) | `PASS` within the five guest rows: 16/16 inode-guard checks and 196/196 twenty-eight-hook LSM checks per guest (980 LSM checks total) | Debian 12 `6.1.0-58-amd64`, Debian 13 `6.12.121+deb13-amd64`, Rocky Linux 9.9 `5.14.0-741.34.1.el9_9.x86_64`, Ubuntu 22.04 `5.15.0-208-generic` and Ubuntu 24.04 `6.8.0-155-generic`; each has active `bpf` in the boot LSM list. One explicit `NOT_RUN` line per guest for `lsm.socket_create.containment_armed_denied` is not counted as PASS |
+| Armed egress denial (4 hooks) | `PASS` within the five guest rows: 14/14 per guest (70 checks total) | Live `ARMED` attach reporting `hooks 4/4`, armed TCP4 / UDP4 / TCP6 denial, armed denial counter, and allowed non-blocked port; each row's `egress.log` records 14 executed passes |
+| Baseline kill responder | `PASS` within the five guest rows: 9/9 per guest (45 checks total) | Baseline anchored-victim scenarios; the standalone edge matrix (`kill_responder_matrix_live.py`) is `NOT_RUN` on this final object |
+| Standalone exhaustive cgroup egress matrix (`egress_matrix_live.py`) | `NOT_RUN` | Not executed against the final rc.8 artifact; rc.6 96/96 per guest is historical only |
+| Standalone kill-responder edge matrix (`kill_responder_matrix_live.py`) | `NOT_RUN` | Not executed against the final rc.8 artifact; rc.6 49/49 per guest is historical only |
+| Real host containment (`contain_host` / `lift_containment`) | `NOT_RUN` | Not executed against the final rc.8 artifact; rc.6 168/168 on one Debian 13 VM is historical only |
+| Deep remote actions (`kill_process`, `freeze_cgroup`, `thaw_cgroup`, `quarantine_file`, `fetch_forensics`) | `NOT_RUN` | Not executed against the final rc.8 artifact |
+| Phase 2 posture (`set_posture` / `scan_posture`) | `NOT_RUN` | Not executed against the final rc.8 artifact |
+| Live WARDEN Cloud / SENTINEL delivery | `NOT_RUN` | No authorized endpoint, tenant, credential or permission; not executed against the final rc.8 artifact |
+| E-09 live forced `map_full` insert refusal | `NOT_RUN` | Capacity guards make a natural full-map insert unreachable on this object |
+| Bare-host row | `NOT_RUN` | Requires user interactive sudo; not executed on rc.8 |
+| Clean-host install/service/reload/deadman row | `NOT_RUN` | Not executed against the final rc.8 artifact |
+| 24 h soak | `NOT_RUN` | No soak has run on the final rc.8 artifact/object |
+
+`NOT_RUN`, `BLOCKED` and `SKIP` are never reported as `PASS`. The rows in the
+table above describe the frozen Release Candidate 8 object `de280808…` only and
+are `NOT_RUN` on the current rebuilt working-tree object `c050b2e6…` except as
+superseded by the rc.9 v3 table below. Production remains `NOT QUALIFIED`.
+
+### 0.1 Release Candidate 9 executed enforcement rows (2026-12-22)
+
+| Enforcement axis / row | Status on the current rc.9 artifact/object `93456cbe…` / `c050b2e6…` | Evidence |
+|---|---|---|
+| Five guest-kernel rows (Debian 12, Debian 13, Rocky Linux 9.9, Ubuntu 22.04, Ubuntu 24.04) | `PASS` — 253 PASS / 0 FAIL / 0 BLOCKED per guest (1,265 / 0 / 0 total); 18 guest-row + 14 armed egress + 16 inode guard + 9 baseline kill responder + 196 thirty-hook LSM checks per guest | Executed from scratch on the exact artifact with all 30 BPF-LSM hooks attached on every kernel (7 base guarded-file + 21 critical additive + optional `file_receive`/`inode_getattr`). Evidence under `evidence/rc9-kernel-matrix-v3/w-rc9v3-*`. One explicit `NOT_RUN` containment-armed `lsm/socket_create` line per guest is not counted as PASS |
+| Armed egress denial (4 hooks) | `PASS` within each guest row (14/14 per guest) and in the standalone egress matrix | `evidence/rc9-kernel-matrix-v3/w-rc9v3-*/egress.log`; standalone `evidence/rc9-kernel-matrix-v3/standalone-egress-deb12/` |
+| Guarded-file / inode denial (`lsm/*` armed hooks) | `PASS` within each guest row: 16/16 inode-guard checks and 196/196 executed thirty-hook LSM checks per guest | Armed read/write/unlink `-EPERM`, inode intact, authorized uid allowed, HIGH denial records, reload/disarm restore proven on all five kernels. Evidence under `evidence/rc9-kernel-matrix-v3/w-rc9v3-*/inode_guard.log` and `lsm_hook.log` |
+| Per-hook BPF-LSM armed matrix (`lsm_hook_matrix.py`) | `PASS` — 196 / 0 / 0 per guest, plus one explicit `NOT_RUN` containment-armed `socket_create` check per guest | All 7 base guarded-file hooks + 21 critical additive LSM hooks + optional `file_receive`/`inode_getattr` attached (30 hooks total); behavioral checks cover direct/taint/process/BPF/mount/socket hooks. Evidence under `evidence/rc9-kernel-matrix-v3/w-rc9v3-*/lsm_hook.log` |
+| Baseline kill responder | `PASS` within each guest row (9/9 per guest) | `evidence/rc9-kernel-matrix-v3/w-rc9v3-*/kill_responder.log` |
+| Standalone exhaustive cgroup egress matrix (`egress_matrix_live.py`) | `PASS` — 96 / 0 / 0 | Debian 12 `6.1.0-59-amd64`; `evidence/rc9-kernel-matrix-v3/standalone-egress-deb12/`; cgroup egress hooks only |
+| Standalone kill-responder edge matrix (`kill_responder_matrix_live.py`) | `PASS` — 49 / 0 / 0 | Debian 12 `6.1.0-59-amd64`; `evidence/rc9-kernel-matrix-v3/standalone-kill-responder-deb12/`; userspace responder only |
+| Kernel-7.0 `cgroup_skb/egress` verifier check | `RESOLVED` by diagnostic load on this rebuilt object; not a qualification row | Privileged disposable container sharing host kernel `7.0.0-15-generic`: `LOAD OK: warden_egress_pkt`; `processed 42774 insns (limit 1000000) max_states_per_insn 26 total_states 2118 peak_states 1247 mark_read 0`; `evidence/rc9-kernel-matrix-v3/verifier-load-kernel7/` |
+| Real host containment, deep remote actions, Phase 2 posture, live Cloud/SENTINEL, E-09 forced `map_full`, 24 h soak | `NOT_RUN` | Not executed on this final rc.9 artifact/object |
+| Bare-host row | `PASS` — 57 PASS / 0 FAIL / 0 BLOCKED / 0 SKIPPED; host config unchanged | Executed on this exact rc.9 artifact/object on host kernel `7.0.0-15-generic`; `evidence/rc9-kernel-matrix-v3/bare-host-rc9/`; `guest_row.sh` 18 + `phase6_privileged_validation.sh` 14 + `inode_guard_live.sh` 16 + `kill_responder_live.sh` 9; thirty-hook `lsm_hook_matrix.py` not part of this row |
+| Clean-host install/service/reload/deadman | `FAIL` — pre-reboot 57 PASS / 4 FAIL / 0 BLOCKED / 0 SKIPPED (`verdict=FAIL`); post-reboot `NOT_RUN` | Fresh disposable Debian 13 VM (`6.12.122+deb13-amd64`, systemd `257 (257.13-1~deb13u1)`); all four `systemctl reload` checks failed because the armed self-cgroup guard denies systemd's reload helper cgroup attach (`status=219/CGROUP`). Evidence under `evidence/rc9-kernel-matrix-v3/clean-host-rc9/`; see `PRQ_05` §0.4.2 and `PRQ_08` §12 |
+
+The rc.6 status token and evidence below are historical and apply only to
+artifact `80828fb0…` / object `241dd44b…`.
+
+status=`EXECUTED on five guest kernels, the Ubuntu 26.04 bare host, and one Debian 13 disposable VM for Release Candidate 6 (guest rows 655 PASS / 0 FAIL / 0 BLOCKED, including eight-hook 74/74 each and exhaustive egress 96/96 each; bare-host row 57 PASS / 0 FAIL / 0 BLOCKED with host config isolated; real host containment 168 PASS / 0 FAIL / 0 BLOCKED on Debian 13 disposable VM); not a qualification`
 
 The three enforcement axes now each have live, armed evidence on the rc.6
 artifact `80828fb077787ab90f0c238cdd838e3d94fe15059b95e7aa20724dcc7fb8bf4b`
@@ -215,7 +333,7 @@ deadline-driven lift; local kernel state and traffic are restored.
 
 ### 1.4 What this does not prove
 
-- Not a production qualification: the guest rows ran in disposable Incus VMs
+- Not a qualification: the guest rows ran in disposable Incus VMs
   and the bare-host row ran on one Ubuntu 26.04.1 host with host config
   isolated, with a single profile per axis.
 - The eight-hook per-hook matrix PASS is on the five disposable guest kernels
@@ -239,7 +357,7 @@ deadline-driven lift; local kernel state and traffic are restored.
   `scripts/qualification/containment_live.py`, using a real cgroup v2 leaf,
   native XDP on a throwaway veth pair and the real WardenCloud binary over
   loopback mTLS/SSE. It was not run on the bare host, and it is not a soak or a
-  production proof. After a local `auto_lift_secs` deadline the cloud node
+  qualification proof. After a local `auto_lift_secs` deadline the cloud node
   `contained` flag stays `true` until an operator sends `lift_containment`
   because the agent has no command to ACK for a deadline-driven lift.
 - The bare-host row proves one Ubuntu 26.04.1 host kernel (`7.0.0-15-generic`)

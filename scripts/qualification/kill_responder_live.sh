@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# WARDEN-PRQ-01 — live kill-responder qualification (rc.6).
+# WARDEN-PRQ-01 — live kill-responder qualification (rc.9).
 #
 # Proves, on a real kernel, that an outside signal aimed at an anchored
 # [protect.targets] process under `mode = "enforce"` with

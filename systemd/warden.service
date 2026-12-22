@@ -130,6 +130,20 @@ Group=warden
 AmbientCapabilities=CAP_BPF CAP_PERFMON CAP_SYS_PTRACE CAP_KILL CAP_SYS_ADMIN CAP_NET_ADMIN
 CapabilityBoundingSet=CAP_BPF CAP_PERFMON CAP_SYS_PTRACE CAP_KILL CAP_SYS_ADMIN CAP_NET_ADMIN
 
+# Capability lifetime: CAP_SYS_ADMIN, CAP_PERFMON and CAP_NET_ADMIN are
+# setup-only. Immediately after Loaded::attach_v4 returns, warden drops those
+# three and clears the ambient set (src/privilege.rs), retaining only CAP_BPF,
+# CAP_SYS_PTRACE and CAP_KILL, and verifies the kernel state before continuing.
+# All six are still required in this unit while local attach is the shipped
+# default. The opt-in Phase 1b broker split (`systemd/warden-broker.conf.example`)
+# moves load/attach and those setup-only capabilities out of the core; the opt-in
+# Phase 1c split (`systemd/warden-priv.conf.example`) moves signal delivery and
+# cross-user process metadata to `warden-priv`, so the core additionally drops
+# CAP_KILL and CAP_SYS_PTRACE after attach. See
+# docs/security/WARDEN_RC9_PRIVILEGE_AND_TRUST_BOUNDARY_ADR.md. Removing them
+# here while local attach is active makes attach fail under
+# perf_event_paranoid > 1 and for cgroup/XDP attachment.
+
 # On older kernels (< 5.8) without CAP_BPF/CAP_PERFMON, comment the two lines
 # above and uncomment the next one — BPF load then needs full CAP_SYS_ADMIN:
 # AmbientCapabilities=CAP_SYS_ADMIN CAP_SYS_PTRACE CAP_KILL

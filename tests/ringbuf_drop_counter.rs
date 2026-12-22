@@ -1,5 +1,5 @@
 //! W-02: the shipped `bpf/warden.bpf.o` must actually carry the ring-buffer drop
-//! counter that `src/loader.rs` reads and `src/main.rs` reports.
+//! counter that `src/loader.rs` reads and `src/daemon.rs` reports.
 //!
 //! The audit's finding was not that the ring loses events — it is lossy by
 //! contract, and blocking a syscall to avoid that would be worse. The finding was
@@ -62,7 +62,7 @@ fn the_embedded_object_carries_the_drop_counter() {
          path that runs when the ring is already overflowing"
     );
     // One slot per event kind (index = `enum warden_event_kind`, slot 0 unused), so
-    // the warning in `src/main.rs` can name the sensor that is bleeding — W2K-14.
+    // the warning in `src/daemon.rs` can name the sensor that is bleeding — W2K-14.
     // `Loaded::sensor_counters()` reads exactly this many slots, and
     // `src/loader.rs::KIND_SLOTS` is the Rust mirror of the bound.
     assert_eq!(
@@ -134,7 +134,7 @@ fn the_ring_the_counter_counts_for_is_still_the_ring() {
         ring.max_entries(),
         4 * 1024 * 1024,
         "the events ring baked into the object changed size; `config::DEFAULT_RING_KIB`, \
-         the operator-facing advice in src/main.rs, and the unprivileged assertion in \
+         the operator-facing advice in src/daemon.rs, and the unprivileged assertion in \
          tests/ring_size_override.rs were written against 4096 KiB"
     );
 }
@@ -218,7 +218,11 @@ fn warden_reserve_event_is_non_recursive_and_counts_all_reserve_failures() {
     );
 
     // 2. ELF64 bytecode check: scan every SHF_EXECINSTR section of bpf/warden.bpf.o
-    //    and reject ANY BPF-to-BPF backward/self call (opcode 0x85, src_reg == 1, imm <= 0).
+    //    and reject ANY recursive/self/cyclic BPF-to-BPF call. A negative
+    //    immediate is not by itself recursion: clang may place a non-inlined
+    //    callee before its caller in the same section (for example
+    //    guard_fd_inode calls guard_inode_decide). Resolve function symbols and
+    //    reject self-edges or call-graph cycles instead of any backward call.
     assert!(
         OBJ.len() > 64 && &OBJ[0..4] == b"\x7fELF",
         "invalid ELF header"
@@ -226,6 +230,74 @@ fn warden_reserve_event_is_non_recursive_and_counts_all_reserve_failures() {
     let e_shoff = u64::from_le_bytes(OBJ[40..48].try_into().unwrap()) as usize;
     let e_shentsize = u16::from_le_bytes(OBJ[58..60].try_into().unwrap()) as usize;
     let e_shnum = u16::from_le_bytes(OBJ[60..62].try_into().unwrap()) as usize;
+    // BPF-to-BPF calls to non-inlined helpers carry a placeholder imm=-1 in the
+    // ELF section and an R_BPF_64_32 relocation. aya links the callee at the end
+    // of the calling program, turning it into a forward call. Record those
+    // relocation sites so the raw-object scan below does not confuse them with
+    // an unresolved self/backward call.
+    let mut call_relocs = std::collections::HashSet::new();
+    for i in 0..e_shnum {
+        let base = e_shoff + i * e_shentsize;
+        let sh_type = u32::from_le_bytes(OBJ[base + 4..base + 8].try_into().unwrap());
+        if sh_type != 9 && sh_type != 4 {
+            continue; // SHT_REL / SHT_RELA only
+        }
+        let sh_offset = u64::from_le_bytes(OBJ[base + 24..base + 32].try_into().unwrap()) as usize;
+        let sh_size = u64::from_le_bytes(OBJ[base + 32..base + 40].try_into().unwrap()) as usize;
+        let sh_info = u32::from_le_bytes(OBJ[base + 44..base + 48].try_into().unwrap()) as usize;
+        let sh_entsize = u64::from_le_bytes(OBJ[base + 56..base + 64].try_into().unwrap()) as usize;
+        if sh_entsize < 16 || sh_size % sh_entsize != 0 {
+            continue;
+        }
+        for rel in OBJ[sh_offset..sh_offset + sh_size].chunks_exact(sh_entsize) {
+            let r_offset = u64::from_le_bytes(rel[0..8].try_into().unwrap()) as usize;
+            let r_info = u64::from_le_bytes(rel[8..16].try_into().unwrap());
+            let r_type = (r_info & 0xffff_ffff) as u32;
+            if r_type == 10 {
+                // R_BPF_64_32: call relocation
+                call_relocs.insert((sh_info, r_offset));
+            }
+        }
+    }
+    #[derive(Clone, Copy)]
+    struct BpfFunc {
+        section: usize,
+        start_insn: usize,
+        end_insn: usize,
+    }
+    let mut bpf_funcs: Vec<BpfFunc> = Vec::new();
+    for i in 0..e_shnum {
+        let base = e_shoff + i * e_shentsize;
+        let sh_type = u32::from_le_bytes(OBJ[base + 4..base + 8].try_into().unwrap());
+        if sh_type != 2 {
+            continue; // SHT_SYMTAB only
+        }
+        let sh_offset = u64::from_le_bytes(OBJ[base + 24..base + 32].try_into().unwrap()) as usize;
+        let sh_size = u64::from_le_bytes(OBJ[base + 32..base + 40].try_into().unwrap()) as usize;
+        let sh_entsize = u64::from_le_bytes(OBJ[base + 56..base + 64].try_into().unwrap()) as usize;
+        if sh_entsize < 24 || sh_size % sh_entsize != 0 {
+            continue;
+        }
+        for sym in OBJ[sh_offset..sh_offset + sh_size].chunks_exact(sh_entsize) {
+            let st_info = sym[4];
+            let st_shndx = u16::from_le_bytes(sym[6..8].try_into().unwrap()) as usize;
+            let st_value = u64::from_le_bytes(sym[8..16].try_into().unwrap()) as usize;
+            let st_size = u64::from_le_bytes(sym[16..24].try_into().unwrap()) as usize;
+            if (st_info & 0xf) == 2
+                && st_shndx < e_shnum
+                && st_size > 0
+                && st_value % 8 == 0
+                && st_size % 8 == 0
+            {
+                bpf_funcs.push(BpfFunc {
+                    section: st_shndx,
+                    start_insn: st_value / 8,
+                    end_insn: (st_value + st_size) / 8,
+                });
+            }
+        }
+    }
+    let mut call_edges: Vec<(usize, usize)> = Vec::new();
     let mut exec_sections = 0usize;
     let mut reserve_helper_calls = 0usize;
     for i in 0..e_shnum {
@@ -241,16 +313,72 @@ fn warden_reserve_event_is_non_recursive_and_counts_all_reserve_failures() {
                 let src_reg = (chunk[1] >> 4) & 0xF;
                 let imm = i32::from_le_bytes(chunk[4..8].try_into().unwrap());
                 if op == 0x85 {
-                    if src_reg == 1 && imm <= 0 {
-                        panic!(
-                            "recursive/backward BPF-to-BPF call found in section #{i} insn #{insn_idx}: imm={imm}"
-                        );
+                    if src_reg == 1 {
+                        if call_relocs.contains(&(i, insn_idx * 8)) {
+                            // Relocated call; the linker resolves the target
+                            // (program-section call to a shared .text helper).
+                            continue;
+                        }
+                        let caller = bpf_funcs.iter().position(|f| {
+                            f.section == i
+                                && insn_idx >= f.start_insn
+                                && insn_idx < f.end_insn
+                        });
+                        let target = insn_idx as i64 + 1 + i64::from(imm);
+                        let callee = if target >= 0 {
+                            let target = target as usize;
+                            bpf_funcs.iter().position(|f| {
+                                f.section == i
+                                    && target >= f.start_insn
+                                    && target < f.end_insn
+                            })
+                        } else {
+                            None
+                        };
+                        match (caller, callee) {
+                            (Some(caller), Some(callee)) if caller != callee => {
+                                call_edges.push((caller, callee));
+                            }
+                            (Some(caller), Some(callee)) => {
+                                panic!(
+                                    "self/recursive BPF-to-BPF call found in section #{i} insn #{insn_idx}: function #{caller} calls itself ({callee})"
+                                );
+                            }
+                            _ => {
+                                panic!(
+                                    "unresolved/backward BPF-to-BPF call found in section #{i} insn #{insn_idx}: imm={imm}"
+                                );
+                            }
+                        }
                     }
                     if src_reg == 0 && imm == 131 {
                         reserve_helper_calls += 1;
                     }
                 }
             }
+        }
+    }
+    let mut adjacency = vec![Vec::new(); bpf_funcs.len()];
+    for (from, to) in call_edges {
+        adjacency[from].push(to);
+    }
+    fn visit(node: usize, adjacency: &[Vec<usize>], state: &mut [u8]) -> bool {
+        state[node] = 1;
+        for &next in &adjacency[node] {
+            if state[next] == 1 {
+                return true;
+            }
+            if state[next] == 0 && visit(next, adjacency, state) {
+                return true;
+            }
+        }
+        state[node] = 2;
+        false
+    }
+    let mut state = vec![0u8; bpf_funcs.len()];
+    for func in 0..bpf_funcs.len() {
+        if state[func] == 0 && visit(func, &adjacency, &mut state) {
+            panic!("recursive/cyclic BPF-to-BPF call graph detected");
         }
     }
     assert!(

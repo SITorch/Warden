@@ -1,0 +1,47 @@
+# Optional rc.9 drop-in that moves `warden.service` onto the privileged
+# `warden-bpf.service` broker. This file is NOT installed active by default.
+#
+# Prerequisites (all must be true before enabling):
+#   1. systemd/warden-bpf.service is installed in /etc/systemd/system.
+#   2. /etc/warden/broker-ids.env exists with the numeric warden account IDs
+#      (the installer writes it when running as root).
+#   3. The broker path has passed live qualification on the target kernel; the
+#      shipped default `warden.service` still uses local attach.
+#
+# Install:
+#   sudo mkdir -p /etc/systemd/system/warden.service.d
+#   sudo cp systemd/warden-broker.conf.example \
+#       /etc/systemd/system/warden.service.d/broker.conf
+#   sudo systemctl daemon-reload
+#   sudo systemctl restart warden.service
+#
+# Roll back by removing the drop-in and running
+#   sudo systemctl daemon-reload && sudo systemctl restart warden.service
+[Unit]
+# Starting/restarting the core pulls in the broker; a broker failure stops the
+# core (BindsTo implies Requires + stop propagation) instead of leaving a core
+# that falsely claims coverage.
+Wants=warden-bpf.service
+BindsTo=warden-bpf.service
+After=warden-bpf.service
+
+[Service]
+# Keep the pre-start config check and tracefs grant check from the base unit;
+# only replace ExecStart to add the broker socket. The broker peer defaults to
+# 0:0 (root), which matches warden-bpf.service.
+ExecStart=
+ExecStart=/usr/local/sbin/warden --config /etc/warden/warden.toml --broker-socket /run/warden-bpf/bpf.sock
+
+# Once attach runs in the broker, the core no longer needs the setup-only
+# capabilities. It retains CAP_BPF (periodic kernel BPF reconciliation),
+# CAP_SYS_PTRACE (cross-user /proc enrichment) and CAP_KILL (local enforcement)
+# until the optional Phase 1c responder broker is enabled. In that case the
+# core drops `CAP_KILL` and `CAP_SYS_PTRACE` at runtime (src/privilege.rs) and
+# reads cross-user metadata through ReadProcIdentity; a combined drop-in can
+# also tighten CapabilityBoundingSet/AmbientCapabilities to CAP_BPF. To combine
+# both brokers use a single drop-in with both --broker-socket and --priv-socket
+# because each example clears ExecStart.
+AmbientCapabilities=
+AmbientCapabilities=CAP_BPF CAP_SYS_PTRACE CAP_KILL
+CapabilityBoundingSet=
+CapabilityBoundingSet=CAP_BPF CAP_SYS_PTRACE CAP_KILL

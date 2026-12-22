@@ -1,0 +1,16 @@
+{
+  "blocked": 0,
+  "cgroup": "/sys/fs/cgroup/warden-killmat-2374",
+  "cgroup_needle": "/warden-killmat-2374",
+  "fail": 0,
+  "kernel": "6.1.0-59-amd64",
+  "loopback_port": 33823,
+  "notes": [],
+  "pass": 49,
+  "unit_only_boundary": [
+    "pid-reuse identity-changed refusal",
+    "self and init refusal",
+    "unproven and unverifiable identity branches"
+  ],
+  "warden_sha256": "93456cbe186aa904cb8e4177ff5f2efae9b4fe73c9e1dc51ba9feeee27ed46b4"
+}

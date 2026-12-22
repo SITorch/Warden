@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""WARDEN-PRQ-01 - live host-containment qualification (rc.6).
+"""WARDEN-PRQ-01 - live host-containment qualification (rc.9).
 
 Runs inside a disposable guest as root against the shipped `warden` artifact and
 the real WardenCloud binary. It does not use the simulated maps in
@@ -60,7 +60,7 @@ import tempfile
 import time
 from pathlib import Path
 
-EXPECTED_WARDEN_SHA = "80828fb077787ab90f0c238cdd838e3d94fe15059b95e7aa20724dcc7fb8bf4b"
+EXPECTED_WARDEN_SHA = "93456cbe186aa904cb8e4177ff5f2efae9b4fe73c9e1dc51ba9feeee27ed46b4"
 
 PASS = "EXECUTED AND PASSED"
 FAIL = "EXECUTED AND FAILED"
@@ -143,7 +143,7 @@ class Harness:
 
         self.cloud_port: int | None = None
         self.base_url: str | None = None
-        self.admin_token = f"wca_rc6_containment_{os.getpid()}_admin"
+        self.admin_token = f"wca_rc8_containment_{os.getpid()}_admin"
         self.server_crt = self.work / "server.crt"
         self.server_key = self.work / "server.key"
         self.client_crt = self.work / "agent.crt"
@@ -304,7 +304,7 @@ class Harness:
                 f"warden sha256 {artifact_sha} != expected {self.expected_sha}",
             )
             return 1
-        self.pass_("env.artifact_sha", f"warden sha256 {artifact_sha} matches rc.6")
+        self.pass_("env.artifact_sha", f"warden sha256 {artifact_sha} matches rc.9")
 
         if not self.cloud_bin.is_file():
             self.blocked("env.cloud_bin", f"{self.cloud_bin} is missing")
@@ -517,7 +517,7 @@ class Harness:
                     "enrollment_token": token["token"],
                     "hostname": "contain-live-01",
                     "kernel_version": os.uname().release,
-                    "agent_version": "0.1.0-rc.6",
+                    "agent_version": "0.1.0-rc.9",
                     "hb_interval_secs": 15,
                 }
             ),
@@ -1440,7 +1440,7 @@ posture_enabled = false
         )
         return ack
 
-    def lift(self, name: str, reason: str = "rc6_live_lift") -> dict:
+    def lift(self, name: str, reason: str = "rc8_live_lift") -> dict:
         ack = self.run_command(name, "lift_containment", {"reason": reason})
         summary = ack.get("result_summary") or ""
         self.check(
@@ -1467,7 +1467,7 @@ posture_enabled = false
 
     def phase_contain_lifeline(self) -> None:
         self.say("=== phase: contain, lifeline, deny, ACK while contained ===")
-        self.contain("contain", "rc6_live_lifeline")
+        self.contain("contain", "rc8_live_lifeline")
         # Give the kernel a moment to publish the catch-all entries.
         time.sleep(0.5)
 
@@ -1642,7 +1642,7 @@ posture_enabled = false
         )
         ack = self.contain(
             "kill_sessions.contain",
-            "rc6_live_kill_sessions",
+            "rc8_live_kill_sessions",
             kill_sessions=True,
         )
         summary = ack.get("result_summary") or ""
@@ -1676,7 +1676,7 @@ posture_enabled = false
         self.expect_traffic(
             "kill_sessions.egress_blocked", str(self.cg), "4", "tcp", "198.51.100.3", self.port4, "EPERM"
         )
-        self.lift("kill_sessions.lift", "rc6_kill_sessions_lift")
+        self.lift("kill_sessions.lift", "rc8_kill_sessions_lift")
         self.expect_traffic(
             "kill_sessions.egress_restored", str(self.cg), "4", "tcp", "198.51.100.3", self.port4, "OK"
         )
@@ -1689,7 +1689,7 @@ posture_enabled = false
 
     def phase_restart(self) -> None:
         self.say("=== phase: daemon restart re-hydrates persisted containment ===")
-        self.contain("restart.contain", "rc6_live_restart", auto_lift_secs=180)
+        self.contain("restart.contain", "rc8_live_restart", auto_lift_secs=180)
         self.expect_traffic(
             "restart.before_egress_blocked", str(self.cg), "4", "tcp", "198.51.100.3", self.port4, "EPERM"
         )
@@ -1728,7 +1728,7 @@ posture_enabled = false
             ack.get("succeeded") is True and "containment=contained(" in summary,
             f"succeeded={ack.get('succeeded')} summary={summary!r}",
         )
-        self.lift("restart.lift", "rc6_restart_lift")
+        self.lift("restart.lift", "rc8_restart_lift")
         self.expect_traffic(
             "restart.lift_egress_restored", str(self.cg), "4", "tcp", "198.51.100.3", self.port4, "OK"
         )
@@ -1739,7 +1739,7 @@ posture_enabled = false
 
     def phase_sighup(self) -> None:
         self.say("=== phase: SIGHUP re-applies containment ===")
-        self.contain("sighup.contain", "rc6_live_sighup")
+        self.contain("sighup.contain", "rc8_live_sighup")
         assert self.daemon is not None
         before = len(self.daemon_text())
         os.kill(self.daemon.pid, signal.SIGHUP)
@@ -1761,7 +1761,7 @@ posture_enabled = false
             self.daemon.poll() is None,
             f"daemon pid={self.daemon.pid}",
         )
-        self.lift("sighup.lift", "rc6_sighup_lift")
+        self.lift("sighup.lift", "rc8_sighup_lift")
         self.expect_traffic(
             "sighup.lift_egress_restored", str(self.cg), "4", "tcp", "198.51.100.3", self.port4, "OK"
         )
@@ -1772,7 +1772,7 @@ posture_enabled = false
 
     def phase_autolift(self) -> None:
         self.say("=== phase: auto_lift_secs deadline ===")
-        self.contain("autolift.contain", "rc6_live_autolift", auto_lift_secs=60)
+        self.contain("autolift.contain", "rc8_live_autolift", auto_lift_secs=60)
         self.expect_traffic(
             "autolift.egress_blocked", str(self.cg), "4", "tcp", "198.51.100.3", self.port4, "EPERM"
         )
@@ -1806,7 +1806,7 @@ posture_enabled = false
 
     def phase_emergency(self) -> None:
         self.say("=== phase: emergency_disarm and lockout recovery ===")
-        self.contain("emergency.contain", "rc6_live_emergency")
+        self.contain("emergency.contain", "rc8_live_emergency")
         ack = self.run_command("emergency.disarm", "emergency_disarm", {})
         summary = ack.get("result_summary") or ""
         self.check(
@@ -1851,11 +1851,11 @@ posture_enabled = false
             "emergency.sighup_egress_still_allowed", str(self.cg), "4", "tcp", "198.51.100.3", self.port4, "OK"
         )
         # A later explicit contain_host clears the latch and works again.
-        self.contain("emergency.recontain", "rc6_live_after_emergency")
+        self.contain("emergency.recontain", "rc8_live_after_emergency")
         self.expect_traffic(
             "emergency.recontain_egress_blocked", str(self.cg), "4", "tcp", "198.51.100.3", self.port4, "EPERM"
         )
-        self.lift("emergency.lift", "rc6_emergency_recovery_lift")
+        self.lift("emergency.lift", "rc8_emergency_recovery_lift")
         self.expect_traffic(
             "emergency.lift_egress_restored", str(self.cg), "4", "tcp", "198.51.100.3", self.port4, "OK"
         )
@@ -1872,7 +1872,7 @@ posture_enabled = false
             "refusal.contain",
             "contain_host",
             {
-                "reason": "rc6_no_hooks_refusal",
+                "reason": "rc8_no_hooks_refusal",
                 "kill_sessions": False,
                 "auto_lift_secs": 0,
                 "lifeline_cidrs": ["198.51.100.2/32"],
@@ -1961,7 +1961,7 @@ posture_enabled = false
                 and self.node_id
             ):
                 cmd = self.issue_command(
-                    "lift_containment", {"reason": "rc6_harness_cleanup"}
+                    "lift_containment", {"reason": "rc8_harness_cleanup"}
                 )
                 self.wait_ack(cmd["id"], timeout=8)
                 self.say("cleanup: lift_containment ACKed")
@@ -2052,7 +2052,7 @@ posture_enabled = false
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="WARDEN rc.6 live host-containment harness")
+    parser = argparse.ArgumentParser(description="WARDEN rc.9 live host-containment harness")
     parser.add_argument("outdir", nargs="?", default="/root/qual/containment-evidence")
     parser.add_argument("--warden-bin", default="/root/qual/warden")
     parser.add_argument("--cloud-bin", default="/root/qual/warden-cloud")

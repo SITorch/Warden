@@ -29,7 +29,7 @@ active with `MainPID=19319` and `NRestarts=0` throughout.
 **Final verdict: `COMPLETED_WITH_LIMITATIONS`.**
 **Readiness classification: `LAB_VALIDATED`.**
 
-This is not a `PRODUCTION_READY` claim. Live SENTINEL platform delivery remains
+This is not a qualification claim. Live SENTINEL platform delivery remains
 `BLOCKED`, additional kernel environments remain `BLOCKED`, long-duration soak
 remains `UNKNOWN`, and armed kill/LSM/egress enforcement is `NOT_RUN` in M16 by
 design.
@@ -223,7 +223,7 @@ cgroup (`M16_11_vm_performance_measurement.txt`,
 - a co-resident installed agent was present and is stated as measurement
   interference.
 
-These numbers are one-VM observations, not throughput limits, production SLOs,
+These numbers are one-VM observations, not throughput limits, service-level guarantees,
 universal drop thresholds or a soak result. Long-duration soak remains
 `UNKNOWN`; no fabricated benchmark was added.
 
@@ -321,7 +321,7 @@ or deliberately out of scope, not hidden failures.
 
 - **Final verdict:** `COMPLETED_WITH_LIMITATIONS`
 - **Readiness classification:** `LAB_VALIDATED`
-- **Not a production-ready declaration:** live SENTINEL delivery, multi-kernel
+- **Not a qualification declaration:** live SENTINEL delivery, multi-kernel
   coverage, long-duration soak and armed enforcement remain bounded as in
   section 14.
 

@@ -1,15 +1,75 @@
 # WARDEN-PRQ-01 — Phase 8 Installer & Operator Experience Report
 
-> **Release Candidate 8 boundary (2026-12-19):** the current candidate is
-> `0.1.0-rc.8` (no release binary built for the rebuilt object; object
-> `1885a842…`, 2,469,968 bytes, FNV-1a `d12ae3a702f080f5`, 82 sections / 88
-> symbols / 73 logical programs / 28 BPF-LSM hooks, carrying Wave 1 through
-> Wave 8 source fixes). The prior Wave-4 local binary `99fcaf4e…` is superseded
-> and must not be paired with this rebuilt object. Its clean-host
-> install/service/reload/deadman row and all other qualification
-> rows are `NOT_RUN` on the current object. The rc.6 installer evidence and the
-> dated rc.7 boundary below apply only to their own historical artifacts and do
-> not transfer to Release Candidate 8.
+> **Release Candidate 8 boundary (2026-12-20):** the current candidate is
+> `0.1.0-rc.8` (unpublished, unqualified portable candidate binary built from
+> `main` at `bb90fb6` inside an Ubuntu 22.04.5 container (highest required
+> symbol `GLIBC_2.34`): `target/release/warden`, 9,897,368 bytes, SHA-256
+> `034c7517fdcad697bee6bed4d2c3f0c4bf3fce50fb7f3fed00c34eec9f46a10a`, reporting
+> `warden 0.1.0-rc.8 — eBPF object 2321824 bytes (fnv-1a a0bc87a7299d31ab)`;
+> final object `de280808ef456edf68879add280b96d33849f78a151a89bfdc54ffde556d7932`,
+> 2,321,824 bytes, FNV-1a `a0bc87a7299d31ab`, `bpf/.built-from` source digest
+> `709f8c8cf2067a60682a97e6017a26da33f20282bdd606b7316c44edcdbeb449`, 82
+> sections / 88 symbols / 73 logical programs / 28 BPF-LSM hooks, carrying Wave
+> 1 through Wave 8 source fixes). Five guest-kernel rows were executed on this
+> exact final artifact/object and passed 253 PASS / 0 FAIL / 0 BLOCKED each
+> (1,265 PASS total), but the clean-host
+> install/service/reload/deadman row, bare-host row and all other
+> qualification rows beyond those five guest rows are `NOT_RUN` on this final
+> object. All earlier rc.8 builds and objects — including the Wave-4 local
+> binary `99fcaf4e…` / object `9dab3b20…`, the host-built candidate `a66ac5a5…`
+> (10,050,080 bytes, `GLIBC_2.39`, never qualified), loader-rejected `86608833…`,
+> verifier-rejected `dcf413fb…` / object `1885a842…` and the other intermediates
+> in `PRQ_05` §1.2.1 — are superseded and must not be paired with the final
+> object. The rc.6 installer evidence and the dated rc.7 boundary below apply
+> only to their own historical artifacts and do not transfer to Release
+> Candidate 8. Production remains `NOT QUALIFIED`.
+
+> **Release Candidate 9 rebuilt-object addendum (2026-12-22):** the `v0.1.0-rc.9`
+> working tree carries the final rebuilt, unqualified embedded eBPF object:
+> 2,249,120 bytes, SHA-256
+> `c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6`, FNV-1a
+> `c05189a4cf75ef6d`, `bpf/.built-from` source digest
+> `2b64f01cdfd2cd7fd4df3e569d9b9a827b455c0dd144a35455354819714f4be3`; 84 program
+> sections / 90 program symbols / 75 logical programs (32 observational sensors,
+> 6 `fexit` counters, thirty BPF-LSM hooks, 4 cgroup egress gates, 2
+> `cgroup_skb` wire taps, 1 optional XDP shield; plus 6 cross-kernel ABI
+> variants and 9 `fentry` trampolines). The tree also includes the P0/P1/P2
+> master-audit fixes, pinned `rustls`/`ring` TLS replacing OpenSSL linkage, the
+> Phase 1c fixed-verb broker boundary, and the phase-decomposed
+> `warden_egress_pkt` implementation that fixes the kernel-7.0 verifier failure.
+> **This rebuilt object has not been requalified** as a whole, and production
+> remains `NOT QUALIFIED`. The five rc.9 guest-kernel rows were separately
+> executed from scratch and all passed 253 PASS / 0 FAIL / 0 BLOCKED each (1,265
+> PASS total) with all 30 BPF-LSM hooks attached on every kernel; the standalone
+> egress matrix `PASS` (96/96) and the standalone kill-responder edge matrix
+> `PASS` (49/49) ran on one Debian 12 guest; the bare-host row `PASS`ed
+> 57 PASS / 0 FAIL / 0 BLOCKED / 0 SKIPPED with host config unchanged on host
+> kernel `7.0.0-15-generic`; and the clean-host installer/operator row
+> `FAIL`ed its pre-reboot phase on a fresh disposable Debian 13 VM
+> (`6.12.122+deb13-amd64`, systemd `257 (257.13-1~deb13u1)`) with
+> 57 PASS / 4 FAIL / 0 BLOCKED / 0 SKIPPED (`verdict=FAIL`, post-reboot
+> `NOT_RUN`). `evidence/rc9-kernel-matrix-v3/TOTALS.txt` records
+> `pass=1524 fail=4 blocked=0` across the v3 rows. The rebuilt object's
+> `warden_egress_pkt` program passed a kernel-7.0 verifier-load diagnostic
+> (`LOAD OK: warden_egress_pkt`, `processed 42774 insns`; not a qualification
+> row). The remaining unexecuted privileged qualification rows are `NOT_RUN` on
+> the current Release Candidate 9 object. The five guest-kernel rows described
+> in the 2026-12-20 block above are frozen runtime evidence for artifact
+> `034c7517…` / historical object `de280808…` only and must not be carried
+> forward as qualification of the rebuilt object. An unpublished, unqualified
+> portable candidate binary was built from this tree with Zig targeting glibc
+> 2.34 (`target/release/warden`, 11,158,400 bytes, SHA-256
+> `93456cbe186aa904cb8e4177ff5f2efae9b4fe73c9e1dc51ba9feeee27ed46b4`, highest
+> required symbol `GLIBC_2.34`, no `libssl`/`libcrypto` linkage); it embeds the
+> rebuilt object and is not a qualification artifact. The qualification
+> harnesses and 24 h soak plan were repinned to this final rc.9 artifact/object
+> (`PRQ_05` §0.3, `docs/release/RC9_SOAK_PLAN.md`); repinning is preparation
+> only. The rc.9 clean-host row failed on all four `systemctl reload` checks
+> because the armed self-cgroup guard blocks systemd's reload helper cgroup
+> attach (`status=219/CGROUP`); see §12 and `PRQ_05` §0.4.2. No rc.9 tag,
+> package, published artifact or qualification record is claimed. Evidence for
+> the executed rc.9 rows is under `evidence/rc9-kernel-matrix-v3/` and
+> summarized in `PRQ_05` §0.4.
 
 > **Release Candidate 7 boundary (2026-12-17):** the current candidate is
 > `0.1.0-rc.7` (artifact `a5c297e8…`, object `5cec550c…`, 2,063,088 bytes). Its
@@ -104,8 +164,8 @@ grant separately.
 
 | Limitation | Status |
 |---|---|
-| Installation to a clean/staging system | `PASS` on the rc.6 object for a clean Debian 13.8 VM (`6.12.121+deb13-amd64`, systemd 257) that had never seen Warden before the shipped wizard ran (§10); earlier clean-VM smoke tests on Debian 12, Ubuntu 22.04 and Rocky Linux 9.9 were package-only (§8) |
-| Service enable/start, SIGHUP reload, and deadman restart behaviour were not exercised live | `PASS` on the rc.6 object with the shipped units, including the `warden-tracefs.service` group grant: start, armed denial, `SIGHUP` disarm and re-arm, rejected invalid reload with the old armed policy preserved, invalid restart `exit-code` plus four deadman alerts, recovery, and a real VM reboot (§10). The earlier `FAIL` on the pre-grant unit is preserved in §9 and is not a pass |
+| Installation to a clean/staging system | `PASS` on the rc.6 object for a clean Debian 13.8 VM (`6.12.121+deb13-amd64`, systemd 257) that had never seen Warden before the shipped wizard ran (§10); earlier clean-VM smoke tests on Debian 12, Ubuntu 22.04 and Rocky Linux 9.9 were package-only (§8). On the current rc.9 artifact/object the clean-host pre-reboot row reached install/service/armed-denial/restart recovery PASS (57 checks) but **`FAIL`ed** on four `systemctl reload` checks (`verdict=FAIL`, §12) |
+| Service enable/start, SIGHUP reload, and deadman restart behaviour were not exercised live | `PASS` on the rc.6 object with the shipped units, including the `warden-tracefs.service` group grant: start, armed denial, `SIGHUP` disarm and re-arm, rejected invalid reload with the old armed policy preserved, invalid restart `exit-code` plus four deadman alerts, recovery, and a real VM reboot (§10). The earlier `FAIL` on the pre-grant unit is preserved in §9 and is not a pass. On the current rc.9 artifact/object, start, armed denial, invalid-restart `Result=exit-code` with 8 deadman alerts, and valid restart recovery `PASS`ed, but `systemctl reload` **`FAIL`ed** with `status=219/CGROUP` because the armed self-cgroup guard denies the reload helper's `cgroup.procs` attach (§12); post-reboot is `NOT_RUN` |
 | Uninstall was exercised only in the script's own tests, not on a host | `PARTIAL` |
 | Privileged runtime qualification via the shipped runner | `SKIP` (exit 77) on this host |
 | `--self-test` cannot see attach state, ring counters, or in-memory policy | `PASS` (it says so explicitly) |
@@ -326,3 +386,62 @@ Keep group membership limited to the service account. This is recorded in
 **Scope.** One clean VM, one kernel, one vCPU, one armed guarded inode. It does
 not close the 24 h soak, SENTINEL, E-09, real-environment false-positive
 measurement, Rocky 10.3, or the bare-host rows. rc.6 remains **NOT QUALIFIED**.
+
+## 12. Addendum — 2026-12-22: rc.9 clean-host installer/operator row `FAIL`
+
+A fresh disposable Debian 13 VM (`w-clean-rc9`, `6.12.122+deb13-amd64`,
+systemd `257 (257.13-1~deb13u1)`, glibc 2.41,
+`lsm=lockdown,capability,landlock,yama,apparmor,tomoyo,bpf,ipe,ima,evm`) was
+used to run the rc.9 clean-host installer/operator row against the final
+artifact/object `93456cbe…` / `c050b2e6…` and the shipped tree. The artifact
+SHA-256/version/no-libssl checks, policy generation/check, installer preview
+and `--test-mode` guards, unattended install exit 0, all five installed units
+byte-identical to the shipped units, helper/config `0640 root:warden`,
+`broker-ids.env` `0640 root:warden` matching account ids, broker units
+installed-but-not-enabled, default `warden.service` local attach,
+`systemd-analyze verify`, service active/enabled/ARMED, tracefs grant
+`0 989 750`, grant state `0600`, warden tracefs read and `/etc/shadow` denial,
+`CapEff=0000008000080020`/`CapBnd=000000c000281020`/`CapAmb=0`, `--check` as
+root and `warden`, `--self-test`, armed root read/write/unlink `EPERM`,
+authorized uid 65534 read, unchanged guarded-file SHA-256
+`fae5f000ac7b66c76de192e4a2a5b76e3ae144fe4e30af9278dea43ce56c41ea`, HIGH
+denial record, invalid restart `Result=exit-code` with 8 deadman alerts, and
+valid restart recovery ARMED/denies all passed.
+
+**Row result — `FAIL`.** Pre-reboot classification was
+`57 PASS / 4 FAIL / 0 BLOCKED / 0 SKIPPED` (`verdict=FAIL`); post-reboot is
+`NOT_RUN` because the pre-reboot row failed. The failing checks were
+`cleanhost.reload.disarm_applied`,
+`cleanhost.reload.disarm_restores_access`,
+`cleanhost.reload.rearm_applied` and `cleanhost.reload.valid_restored`. Every
+`systemctl reload warden.service` failed in systemd before `/bin/kill` ran:
+
+```
+warden.service: Failed to attach to cgroup /system.slice/warden.service: Operation not permitted
+warden.service: Failed at step CGROUP spawning /bin/kill: Operation not permitted
+warden.service: Control process exited, code=exited, status=219/CGROUP
+warden.service: Reload failed for warden.service
+```
+
+Root cause is an rc.9 regression in the armed self-cgroup guard:
+`src/guard.rs enroll_self_cgroup_control_guards()` pins Warden's own
+`cgroup.kill`, `cgroup.freeze` and `cgroup.procs` with `deny_intents=WRITE` and
+`WARDEN_GUARD_ALLOW_INIT`; `bpf/warden.bpf.c guard_inode_decide()` honours
+`ALLOW_INIT` only when the writing task's tgid is host PID 1 or matches
+Warden's own tgid. `systemd/warden.service` uses
+`ExecReload=/bin/kill -HUP $MAINPID`, and systemd first attaches its reload
+helper child to `/system.slice/warden.service/cgroup.procs`; the helper's tgid
+is neither 1 nor Warden's, so the guard returns `-EPERM`. A direct root write
+of its own pid to that `cgroup.procs` while armed returned `EPERM` (`rc=2`),
+and the journal recorded `high endpoint:access_denied action=observed
+pid=1135`. SIGHUP was never delivered, so the adjacent nominal PASS checks
+(`rearm_denies`, `invalid_rejected`, `invalid_stays_active`,
+`invalid_keeps_guard`) do not prove reload handling.
+
+Evidence is under `evidence/rc9-kernel-matrix-v3/clean-host-rc9/`:
+`cleanhost.log`, `RESULT.txt`, `HOST.txt`, `ARTIFACT.txt`, `FAILURE.txt`,
+`raw/reload-*.out`, `raw/preboot-journal.txt`, `raw/preboot-systemctl.txt`,
+`raw/reload-rootcause.txt`, `raw/capabilities.txt`, and the driver scripts
+under `drivers/`. The VM was deleted after evidence capture. Fixing the
+regression requires a new object/artifact and full requalification. rc.9
+remains **NOT QUALIFIED**.

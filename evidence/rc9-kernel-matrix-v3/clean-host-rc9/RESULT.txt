@@ -1,0 +1,9 @@
+guest=clean-host-rc9
+phase=pre-reboot
+pass=57
+fail=4
+blocked=0
+skipped=0
+verdict=FAIL
+post_reboot=NOT_RUN
+failure=cleanhost.reload.disarm_applied,cleanhost.reload.disarm_restores_access,cleanhost.reload.rearm_applied,cleanhost.reload.valid_restored

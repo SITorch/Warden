@@ -1049,7 +1049,7 @@ _Static_assert(sizeof(struct warden_xdp_lpm_v6_key) == 20,
 struct warden_xdp_shun_val {
 	__u64 expires_ns; /* 0 = permanent until removed; else monotonic deadline */
 	__u32 reason;     /* 1 = manual/config, 2 = quarantine, 3 = fleet/auto */
-	__u32 flags;
+	__u32 prefixlen;  /* LPM trie prefix length of this key (0..=32 / 0..=128) */
 };
 
 _Static_assert(sizeof(struct warden_xdp_shun_val) == 16,

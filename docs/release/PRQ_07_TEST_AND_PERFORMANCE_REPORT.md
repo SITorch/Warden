@@ -1,16 +1,73 @@
 # WARDEN-PRQ-01 — Phase 7 Test Coverage & Performance / Soak Report
 
-> **Release Candidate 8 boundary (2026-12-19):** the current candidate is
-> `0.1.0-rc.8` (no release binary built for the rebuilt object; object
-> `1885a842…`, 2,469,968 bytes, FNV-1a `d12ae3a702f080f5`, 82 sections / 88
-> symbols / 73 logical programs / 28 BPF-LSM hooks, carrying Wave 1 through
-> Wave 8 source fixes). The prior Wave-4 local binary `99fcaf4e…` is superseded
-> and must not be paired with this rebuilt object. It has **not been
-> requalified**: every privileged and soak row is `NOT_RUN`
-> on the current object. Unprivileged source tests pass on this tree, but they
-> do not qualify a kernel, enforcement path or soak. The rc.3/rc.6 soak
-> evidence and the dated rc.7 boundary below apply only to their own historical
-> objects and do not transfer to Release Candidate 8.
+> **Release Candidate 8 boundary (2026-12-20):** the current candidate is
+> `0.1.0-rc.8` (unpublished, unqualified portable candidate binary built from
+> `main` at `bb90fb6` inside an Ubuntu 22.04.5 container (highest required
+> symbol `GLIBC_2.34`): `target/release/warden`, 9,897,368 bytes, SHA-256
+> `034c7517fdcad697bee6bed4d2c3f0c4bf3fce50fb7f3fed00c34eec9f46a10a`, reporting
+> `warden 0.1.0-rc.8 — eBPF object 2321824 bytes (fnv-1a a0bc87a7299d31ab)`;
+> final object `de280808ef456edf68879add280b96d33849f78a151a89bfdc54ffde556d7932`,
+> 2,321,824 bytes, FNV-1a `a0bc87a7299d31ab`, `bpf/.built-from` source digest
+> `709f8c8cf2067a60682a97e6017a26da33f20282bdd606b7316c44edcdbeb449`, 82
+> sections / 88 symbols / 73 logical programs / 28 BPF-LSM hooks, carrying Wave
+> 1 through Wave 8 source fixes). Five guest-kernel rows were executed on this
+> exact final artifact/object and passed 253 PASS / 0 FAIL / 0 BLOCKED each
+> (1,265 PASS total), but the standalone exhaustive egress matrix, standalone
+> kill-responder edge matrix, real host containment, deep remote actions,
+> Phase 2 posture, live WardenCloud/SENTINEL delivery, E-09 forced insert
+> refusal, clean-host installer/operator row, bare-host row and 24 h soak all
+> remain `NOT_RUN` on this final object. All earlier rc.8 builds and objects —
+> including the Wave-4 local binary `99fcaf4e…` / object `9dab3b20…`, the
+> host-built candidate `a66ac5a5…` (10,050,080 bytes, `GLIBC_2.39`, never
+> qualified), loader-rejected `86608833…`, verifier-rejected `dcf413fb…` /
+> object `1885a842…` and the other intermediates in `PRQ_05` §1.2.1 — are
+> superseded and must not be paired with the final object. Unprivileged source
+> tests pass on this tree, but they do not qualify a kernel, enforcement path or
+> soak. The rc.3/rc.6 soak evidence and the dated rc.7 boundary below apply only
+> to their own historical objects and do not transfer to Release Candidate 8.
+> Production remains `NOT QUALIFIED`.
+
+> **Release Candidate 9 rebuilt-object addendum (2026-12-22):** the `v0.1.0-rc.9`
+> working tree carries the final rebuilt, unqualified embedded eBPF object:
+> 2,249,120 bytes, SHA-256
+> `c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6`, FNV-1a
+> `c05189a4cf75ef6d`, `bpf/.built-from` source digest
+> `2b64f01cdfd2cd7fd4df3e569d9b9a827b455c0dd144a35455354819714f4be3`; 84 program
+> sections / 90 program symbols / 75 logical programs (32 observational sensors,
+> 6 `fexit` counters, thirty BPF-LSM hooks, 4 cgroup egress gates, 2
+> `cgroup_skb` wire taps, 1 optional XDP shield; plus 6 cross-kernel ABI
+> variants and 9 `fentry` trampolines). The tree also includes the P0/P1/P2
+> master-audit fixes, pinned `rustls`/`ring` TLS replacing OpenSSL linkage, the
+> Phase 1c fixed-verb broker boundary, and the phase-decomposed
+> `warden_egress_pkt` implementation that fixes the kernel-7.0 verifier failure.
+> **This rebuilt object has not been requalified** as a whole, and production
+> remains `NOT QUALIFIED`. The five rc.9 guest-kernel rows were separately
+> executed from scratch and all passed 253 PASS / 0 FAIL / 0 BLOCKED each
+> (1,265 PASS total) with all 30 BPF-LSM hooks attached on every kernel; the
+> standalone egress matrix `PASS` (96/96) and the standalone kill-responder edge
+> matrix `PASS` (49/49) ran on one Debian 12 guest; the bare-host row `PASS`ed
+> 57 PASS / 0 FAIL / 0 BLOCKED / 0 SKIPPED with host config unchanged on kernel
+> `7.0.0-15-generic`; and the clean-host installer/operator row `FAIL`ed its
+> pre-reboot phase with 57 PASS / 4 FAIL / 0 BLOCKED / 0 SKIPPED
+> (`verdict=FAIL`, post-reboot `NOT_RUN`) on four `systemctl reload` checks
+> because the armed self-cgroup guard blocks systemd's reload helper cgroup
+> attach (`status=219/CGROUP`). `evidence/rc9-kernel-matrix-v3/TOTALS.txt`
+> records `pass=1524 fail=4 blocked=0`. The rebuilt object's `warden_egress_pkt`
+> program passed a kernel-7.0 verifier-load diagnostic (`LOAD OK:
+> warden_egress_pkt`, `processed 42774 insns`; not a qualification row). Every
+> remaining unexecuted privileged qualification row and the 24 h soak are
+> `NOT_RUN` on the current Release Candidate 9 object. Earlier rc.9 v2
+> bare-host attempts on the superseded rc.9 artifact/object are historical only
+> (`PRQ_05` §0.5). The five guest-kernel
+> rows described in the 2026-12-20 block above are frozen runtime evidence for
+> artifact `034c7517…` / historical object `de280808…` only and must not be
+> carried forward as qualification of the rebuilt object. An unpublished,
+> unqualified portable candidate binary was built from this tree with Zig
+> targeting glibc 2.34 (`target/release/warden`, 11,158,400 bytes, SHA-256
+> `93456cbe186aa904cb8e4177ff5f2efae9b4fe73c9e1dc51ba9feeee27ed46b4`, highest
+> required symbol `GLIBC_2.34`, no `libssl`/`libcrypto` linkage); it embeds the
+> rebuilt object and is not a qualification artifact. No rc.9 tag, package,
+> published artifact or qualification record is claimed.
 
 > **Release Candidate 7 boundary (2026-12-17):** the current candidate is
 > `0.1.0-rc.7` (artifact `a5c297e8…`, object `5cec550c…`, 2,063,088 bytes). It
@@ -59,7 +116,7 @@ object equals shipped object, and the repository doc-mirror equality check.
 |---|---|---|
 | 60 s measured workload with 32,797 ring submissions and 0 reserve failures | M16 privileged VM evidence (historical) | Bounded-window observation; **not** a soak result and not a universal loss proof |
 | `[::1]` transfer 2800 B / 4 ops each way on v6 UDP hooks | M15 evidence (historical) | Functional counter delta, not throughput characterisation |
-| Explicit local Phase 1+2 harness (`tests/perf_full_bench.rs`, `--ignored`) | One host, one mock sink | 500 batches / 4,000 findings: keep-alive used 1 TCP handshake instead of 500 and 49 ms vs 113 ms wall (2.3x); 20,000 short-lived PID churn moved VmRSS by +9.3 MB. A local micro-measurement, not a soak, capacity claim, or production benchmark |
+| Explicit local Phase 1+2 harness (`tests/perf_full_bench.rs`, `--ignored`) | One host, one mock sink | 500 batches / 4,000 findings: keep-alive used 1 TCP handshake instead of 500 and 49 ms vs 113 ms wall (2.3x); 20,000 short-lived PID churn moved VmRSS by +9.3 MB. A local micro-measurement, not a soak, capacity claim, or qualification benchmark |
 | Explicit local hot-path harness (`tests/cpu_hotspot_bench.rs`, `--ignored`) | One host | Per-engine CPU micro-measurement only; no external validity claimed |
 
 ## 3. Soak status
@@ -237,12 +294,50 @@ to `RESULT.txt`), guest identity and tool hashes, and the ring-size probe.
 string in the shared analyzer, explained in `ENVIRONMENT.md` §4. The pinned
 artifact hash in `run.log`, `meta.txt` and every sample is `579f4436…` (rc.3).
 
-### 3.3 RC.6 24-hour soak plan (historical pre-registration; rc.7 24 h soak NOT_RUN)
+### 3.3 RC.6 24-hour soak plan (historical pre-registration; rc.7, rc.8 and rc.9 24 h soaks NOT_RUN)
+
+The frozen rc.8 final candidate binary `034c7517…` (historical object
+`de280808…`, 2,321,824 bytes, FNV-1a `a0bc87a7299d31ab`, superseded source
+digest `709f8c8c…`, 28 BPF-LSM hooks) has **not** run a soak. Its five executed
+guest-kernel rows passed 253/0/0 each (1,265 PASS total) on that frozen
+artifact/object only, but do not include or imply a soak result. The current
+rebuilt working-tree object is 2,249,120 bytes, SHA-256
+`c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6`, FNV-1a
+`c05189a4cf75ef6d`, source digest
+`2b64f01cdfd2cd7fd4df3e569d9b9a827b455c0dd144a35455354819714f4be3`, 84 program
+sections / 90 symbols / 75 logical programs / thirty BPF-LSM hooks; it has
+**not been requalified** as a whole: its 24 h soak and every privileged
+qualification row except the executed rc.9 rows detailed above are `NOT_RUN` on
+the current Release Candidate 9 object. The five rc.9 guest-kernel rows were
+separately executed from scratch and all `PASS` (253 PASS / 0 FAIL / 0 BLOCKED
+each; 1,265 total; all 30 BPF-LSM hooks attached on every kernel, with one
+explicit `NOT_RUN` containment-armed `socket_create` check per guest); the
+standalone egress matrix (`PASS` 96/96) and standalone kill-responder edge
+matrix (`PASS` 49/49) ran on one Debian 12 guest and are bounded to their own
+surfaces; the rebuilt object's `warden_egress_pkt` passed a kernel-7.0
+verifier-load diagnostic (`LOAD OK`, `processed 42774 insns`; not a
+qualification row); the bare-host qualification row `PASS`ed 57/0/0/0 with
+host config unchanged; and the clean-host installer/operator row `FAIL`ed its
+pre-reboot phase 57 PASS / 4 FAIL / 0 BLOCKED / 0 SKIPPED on four
+`systemctl reload` checks (post-reboot `NOT_RUN`; earlier v2 bare-host attempts
+on the superseded rc.9 artifact/object are historical only; see `PRQ_05`
+§0.4.2 and §0.5). No soak has run on this rc.9 object.
+`docs/release/RC9_SOAK_PLAN.md` pre-registers the rc.9 run before it starts: the
+exact rc.9 binary (`93456cbe…`, 11,158,400 bytes, reporting
+`warden 0.1.0-rc.9 — eBPF object 2249120 bytes (fnv-1a c05189a4cf75ef6d)`) and
+tool SHA-256 values, the 24 h schedule, the unchanged `RC2_SOAK_PLAN.md` §4
+criteria, the 4 MiB ring, the resource bounds, and the evidence export. Nothing
+in that plan relaxes the rc.2 CPU bound or the rc.3 ring-drop bound. The
+candidate is an unpublished, unqualified portable build from the rc.9 tree with
+Zig targeting glibc 2.34 (highest required symbol `GLIBC_2.34`); a `PASS` would
+qualify only this candidate's soak row, not any other qualification row or
+production. `docs/release/RC8_SOAK_PLAN.md` is retained as the frozen rc.8
+historical pre-registration only and does not transfer to rc.9.
 
 > **Release Candidate 7 boundary (2026-12-17):** the rc.7 object `5cec550c…`
 > (artifact `a5c297e8…`, 2,063,088 bytes) has **not been requalified**. No soak
 > has run on rc.7 and its 24 h soak is `NOT_RUN`; `RC6_SOAK_PLAN.md` remains the
-> historical rc.6 pre-registration only and does not transfer to rc.7.
+> historical rc.6 pre-registration only and does not transfer to rc.7 or rc.8.
 
 The rc.6 artifact `80828fb0…` (object `241dd44b…`) has **not** run a soak.
 `docs/release/RC6_SOAK_PLAN.md` pre-registers the run before it starts: the
@@ -278,8 +373,23 @@ pre-registration only; it is not a result, and production remains
 Unprivileged test execution: `PASS`. Long-duration performance/soak
 qualification for rc.2: `FAIL` — the 24 h run missed the pre-registered CPU mean
 bound (18.45 % > 15 %), and the raw analyzer's `OVERALL: PASS` is invalid
-because it included an impossible sample. For the current rc.3 object the soak
-is `NOT_RUN` (§3.2). The current Release Candidate 7 object `5cec550c…` has not
-been requalified and its 24 h soak is `NOT_RUN`. Production remains
-`NOT QUALIFIED`, a production qualification blocker. No performance superiority
-or capacity claim is made.
+because it included an impossible sample. For the historical rc.3 object the soak
+is `NOT_RUN` (§3.2). The frozen Release Candidate 8 artifact/object
+`034c7517…` / historical `de280808…` has five guest-kernel rows PASS
+(253/0/0 each; 1,265 PASS total) on that frozen artifact/object only, but full
+qualification remains `NOT_RUN` on that frozen artifact/object. The current
+rebuilt working-tree object
+`c050b2e6…` has not been requalified as a whole: the five rc.9 guest-kernel
+rows were separately executed from scratch and all passed 253/0/0 each (1,265
+total), the standalone egress (96/96) and kill-responder (49/49) matrices
+`PASS` on one Debian 12 guest only, the rebuilt object's `warden_egress_pkt`
+passed a kernel-7.0 verifier-load diagnostic (`LOAD OK`; not a qualification
+row), the bare-host qualification row `PASS`ed 57/0/0/0 with host config
+unchanged, the clean-host installer/operator row `FAIL`ed its pre-reboot phase
+57 PASS / 4 FAIL / 0 BLOCKED / 0 SKIPPED on four `systemctl reload` checks
+(post-reboot `NOT_RUN`; earlier v2 bare-host attempts on the superseded rc.9
+artifact/object are historical only; see `PRQ_05` §0.4.2 and §0.5), and every
+remaining unexecuted privileged qualification row and its 24 h soak are
+`NOT_RUN` on the current Release Candidate 9 object (§3.3).
+Production remains `NOT QUALIFIED`, a qualification blocker. No
+performance superiority or capacity claim is made.

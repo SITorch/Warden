@@ -5,8 +5,11 @@
 //!   `observe` mode while enforcing `-EPERM` only when `enforce_armed()`.
 //! - `W7-03`: Dual-arity `lsm/inode_setxattr` & `lsm/inode_removexattr` (6/5-arg & 3/2-arg)
 //!   compiled into `bpf/warden.bpf.o` with BTF arity preflight in `src/loader.rs`.
-//! - `W7-04`: Coalescing `SIGHUP` rate-limiter (`SIGHUP_MIN_INTERVAL`) in `src/main.rs`.
+//! - `W7-04`: Coalescing `SIGHUP` rate-limiter (`SIGHUP_MIN_INTERVAL`) in `src/daemon.rs`.
 //! - `W7-05`: `FS_IOC_ENABLE_VERITY` (`0x40806685U`) gated in `warden_guard_file_ioctl`.
+
+#[path = "support/source_scan.rs"]
+mod source_scan;
 
 use warden::btf_compat::{
     INODE_REMOVEXATTR_PROG_2ARG, INODE_REMOVEXATTR_PROG_3ARG, INODE_SETXATTR_PROG_5ARG,
@@ -43,7 +46,7 @@ fn w7_01_allow_init_flag_and_self_cgroup_control_guard() {
 
     let guard_rs = std::fs::read_to_string("src/guard.rs").unwrap();
     assert!(guard_rs.contains("pub fn enroll_self_cgroup_control_guards"));
-    let main_rs = std::fs::read_to_string("src/main.rs").unwrap();
+    let main_rs = std::fs::read_to_string("src/daemon.rs").unwrap();
     assert!(main_rs.contains("guard::enroll_self_cgroup_control_guards(&mut guarded)"));
     assert!(guard_rs.contains("cgroup.kill"));
     assert!(guard_rs.contains("cgroup.freeze"));
@@ -105,21 +108,21 @@ fn w7_03_dual_arity_xattr_programs_present_and_btf_preflight_wired() {
         );
     }
 
-    let loader = std::fs::read_to_string("src/loader.rs").unwrap();
+    let loader = source_scan::module_source("src/loader.rs");
     assert!(loader.contains("select_host_inode_setxattr_variant"));
     assert!(loader.contains("select_host_inode_removexattr_variant"));
 }
 
 #[test]
 fn w7_04_sighup_reload_has_coalescing_rate_limit() {
-    let main_rs = std::fs::read_to_string("src/main.rs").unwrap();
+    let main_rs = std::fs::read_to_string("src/daemon.rs").unwrap();
     assert!(
         main_rs.contains("SIGHUP_MIN_INTERVAL"),
-        "W7-04: src/main.rs must define SIGHUP_MIN_INTERVAL cooldown"
+        "W7-04: src/daemon.rs must define SIGHUP_MIN_INTERVAL cooldown"
     );
     assert!(
         main_rs.contains("deferred_sighup"),
-        "W7-04: src/main.rs must coalesce pending reloads during cooldown"
+        "W7-04: src/daemon.rs must coalesce pending reloads during cooldown"
     );
 }
 

@@ -26,7 +26,7 @@ endpoint. Nothing is sent anywhere by default.
 |---|---|---|
 | M16 final gate local collector bridge self-test (`SELFTEST PASS`) | WARDEN can sign and POST a synthetic event to a **local** collector and handle duplicate/replay/sequence cases | No real SENTINEL endpoint was contacted |
 | M16 backend clock-lineage stored-event tests (68 passed) | The SENTINEL-side ingest contract for signed host events exists and passes in the monorepo test suite | Not a live WARDEN→SENTINEL deployment test |
-| `scripts/live_bridge_check.py` and config-engine CLI regressions | CLI/transport plumbing is present and testable offline | Not a production integration |
+| `scripts/live_bridge_check.py` and config-engine CLI regressions | CLI/transport plumbing is present and testable offline | Not qualified as an integration |
 
 Those are contract/self-test results, not live integration proof.
 

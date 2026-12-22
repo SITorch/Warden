@@ -1,0 +1,89 @@
+[Unit]
+Description=Warden privileged responder broker (rc.9 opt-in boundary)
+Documentation=file:/usr/local/share/doc/warden/README.md
+# Opt-in rc.9 split: the scoped responder authority (`CAP_KILL` and
+# `CAP_SYS_PTRACE`) moves into this tiny process, while `warden.service` keeps
+# the unprivileged runtime (parsers, detection, cloud/event handling) and drops
+# both capabilities after attach when the priv-broker drop-in is active. The
+# default installation does NOT enable this unit or the core drop-in
+# (`systemd/warden-priv.conf.example`); local enforcement in `warden.service`
+# remains the qualified default until the responder-broker path passes live
+# qualification.
+#
+# This process reads no config file, has no network, and serves only two fixed
+# verbs over a `SOCK_SEQPACKET` Unix socket:
+#   * SignalTarget — pidfd + {SIGKILL, SIGSTOP, SIGCONT} + kernel-derived
+#     identity token; no raw-PID signal verb;
+#   * ReadProcIdentity — bounded comm/exe/cgroup/cmdline metadata.
+After=local-fs.target
+PartOf=warden.service
+
+# Failure must be terminal and loud, same reasoning as warden.service: a
+# crash-looping broker must reach `failed` and alert rather than appear to be
+# starting forever.
+StartLimitIntervalSec=300
+StartLimitBurst=8
+OnFailure=warden-deadman@%n.service
+
+[Service]
+Type=simple
+# H-01: a dedicated unprivileged account, distinct from the core `warden`
+# account. A compromised core that can only authenticate as `warden` cannot
+# signal its own broker, and the broker's /proc view is scoped by its own
+# capabilities rather than by sharing the core's identity.
+User=warden-priv
+Group=warden-priv
+# Numeric UID/GID of the core account and the priv-broker account are resolved
+# at install time into /etc/warden/broker-ids.env (shared with the attach
+# broker):
+#   WARDEN_BROKER_CORE_UID=<uid>   WARDEN_BROKER_CORE_GID=<gid>
+#   WARDEN_PRIV_UID=<uid>          WARDEN_PRIV_GID=<gid>
+# The file is required (no `-` prefix): a missing or empty value makes the
+# broker fail at CLI argument parsing instead of silently authenticating the
+# wrong peer. The socket is 0660, group-owned by the core's group, so only the
+# core can connect; the directory stays traversable (0755) but not writable.
+EnvironmentFile=/etc/warden/broker-ids.env
+ExecStart=/usr/local/sbin/warden --priv-broker --priv-socket /run/warden-priv/priv.sock --priv-core-uid ${WARDEN_BROKER_CORE_UID} --priv-core-gid ${WARDEN_BROKER_CORE_GID} --priv-socket-mode 0660 --priv-socket-gid ${WARDEN_BROKER_CORE_GID}
+
+# The broker serves independent short-lived core requests for the lifetime of
+# the service; Restart=always recovers it from a crash. BindsTo= in the core
+# drop-in makes broker failure stop the core (fail closed).
+Restart=always
+RestartSec=2
+RuntimeDirectory=warden-priv
+RuntimeDirectoryMode=0755
+
+# ── Least privilege ─────────────────────────────────────────────────────────
+# Only the scoped responder authority lives here:
+#   CAP_KILL       — pidfd_send_signal for verified targets
+#   CAP_SYS_PTRACE — read /proc/<pid>/{stat,exe,cgroup,cmdline} across users
+# No CAP_SYS_ADMIN, CAP_BPF, CAP_PERFMON, CAP_NET_ADMIN or CAP_DAC_OVERRIDE.
+CapabilityBoundingSet=CAP_KILL CAP_SYS_PTRACE
+AmbientCapabilities=CAP_KILL CAP_SYS_PTRACE
+
+# ── Hardening ───────────────────────────────────────────────────────────────
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+PrivateDevices=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+UMask=0077
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictNamespaces=true
+
+# ── Syscall and socket surface ──────────────────────────────────────────────
+SystemCallFilter=@system-service pidfd_open pidfd_send_signal
+SystemCallErrorNumber=EPERM
+# Unix socket only: no TCP/UDP, no raw sockets, no network stack.
+RestrictAddressFamilies=AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

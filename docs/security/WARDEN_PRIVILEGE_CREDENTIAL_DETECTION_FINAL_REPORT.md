@@ -40,7 +40,7 @@ The verdict words are deliberately separate:
 | Optional probe attachability | **UNKNOWN** | Six static-symbol `security_task_fix_set*` probes are compiled and best-effort; loader reports absence loudly, but no target kernel attachment was observed |
 | Production qualification | **NOT QUALIFIED** | Unit tests cannot establish live attach, verifier acceptance, workload cost, namespace behaviour or absence of sensitive leakage on a real host |
 
-**Bottom line:** this is a completed, locally validated source change, not a deployable guarantee. It is safe to review as detection-only code; it is not safe to describe as live-validated or production-ready.
+**Bottom line:** this is a completed, locally validated source change, not a deployable guarantee. It is safe to review as detection-only code; it is not safe to describe as live-validated or qualified.
 
 ---
 
@@ -495,4 +495,4 @@ FNV-1a is a build-identity digest, not a security hash.
 - **Kernel validation:** not performed; explicitly `UNKNOWN` / `NOT VALIDATED`.
 - **Production qualification:** **NOT GRANTED**.
 
-The work is ready for owner review and for a privileged validation gate. It is not ready to be called live-validated, production-ready, or safe to enforce. No push, merge, tag or release was performed.
+The work is ready for owner review and for a privileged validation gate. It is not ready to be called live-validated, qualified, or safe to enforce. No push, merge, tag or release was performed.

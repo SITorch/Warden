@@ -1,0 +1,92 @@
+[
+  {
+    "family": "4",
+    "kind": "tcp",
+    "addr": "10.99.0.1",
+    "port": 4444
+  },
+  {
+    "family": "4",
+    "kind": "tcp",
+    "addr": "10.99.0.1",
+    "port": 4445
+  },
+  {
+    "family": "4",
+    "kind": "tcp",
+    "addr": "10.99.0.1",
+    "port": 4446
+  },
+  {
+    "family": "4",
+    "kind": "tcp",
+    "addr": "10.99.0.1",
+    "port": 4447
+  },
+  {
+    "family": "4",
+    "kind": "tcp",
+    "addr": "10.99.0.2",
+    "port": 4444
+  },
+  {
+    "family": "4",
+    "kind": "udp",
+    "addr": "10.99.0.1",
+    "port": 4444
+  },
+  {
+    "family": "4",
+    "kind": "udp",
+    "addr": "10.99.0.1",
+    "port": 4445
+  },
+  {
+    "family": "4",
+    "kind": "udp",
+    "addr": "10.99.0.1",
+    "port": 4446
+  },
+  {
+    "family": "6",
+    "kind": "tcp",
+    "addr": "fd00:99::1",
+    "port": 4445
+  },
+  {
+    "family": "6",
+    "kind": "tcp",
+    "addr": "fd00:99::1",
+    "port": 4446
+  },
+  {
+    "family": "6",
+    "kind": "tcp",
+    "addr": "fd00:99::1",
+    "port": 4448
+  },
+  {
+    "family": "6",
+    "kind": "tcp",
+    "addr": "fd00:99::2",
+    "port": 4445
+  },
+  {
+    "family": "6",
+    "kind": "udp",
+    "addr": "fd00:99::1",
+    "port": 4445
+  },
+  {
+    "family": "6",
+    "kind": "udp",
+    "addr": "fd00:99::1",
+    "port": 4446
+  },
+  {
+    "family": "6",
+    "kind": "udp",
+    "addr": "fd00:99::1",
+    "port": 4448
+  }
+]

@@ -1,6 +1,9 @@
 //! Integration regression tests verifying remediation of the RASA security audit findings
 //! (`WRD-01` through `WRD-30`).
 
+#[path = "support/source_scan.rs"]
+mod source_scan;
+
 use std::path::Path;
 
 #[test]
@@ -163,11 +166,11 @@ fn wrd03_wrd04_wrd18_wrd20_bpf_object_rebuilt_and_present() {
 
 #[test]
 fn wrd_02_main_wires_quarantine_set_static_keys() {
-    let main_rs = std::fs::read_to_string("src/main.rs").expect("read src/main.rs");
+    let main_rs = std::fs::read_to_string("src/daemon.rs").expect("read src/daemon.rs");
     let count = main_rs.matches("quarantine_ctrl.set_static_keys(").count();
     assert!(
         count >= 2,
-        "WRD-02: src/main.rs must wire quarantine_ctrl.set_static_keys at startup and on SIGHUP reload (found {count})"
+        "WRD-02: src/daemon.rs must wire quarantine_ctrl.set_static_keys at startup and on SIGHUP reload (found {count})"
     );
 }
 
@@ -536,7 +539,7 @@ fn v6_defect_02_drain_stale_stash_maps_uses_exact_kernel_pod_sizes() {
     let fn_start = src
         .find("fn drain_stale_stash_maps(")
         .expect("drain_stale_stash_maps must exist");
-    let body = &src[fn_start..fn_start + 1200];
+    let body = &src[fn_start..src.len().min(fn_start + 1200)];
     assert!(
         body.contains("[u8; 28]"),
         "connect_pending value size must be 28B"
@@ -681,7 +684,7 @@ fn v6_01_and_02_active_authority_key_excludes_previous_key_and_tofu_revocation_b
     st.revoked_key_ids.insert("key-2".to_string());
     assert_eq!(st.active_authority_key(), None);
 
-    let cs_src = include_str!("../src/cloud_sync.rs");
+    let cs_src = source_scan::module_source("src/cloud_sync.rs");
     assert!(
         cs_src.contains("active_authority_key()"),
         "WARDEN-V6-02: cloud_sync must verify rotation/revocation strictly against active_authority_key()"
@@ -1409,7 +1412,7 @@ fn warden_v6_31_scripts_and_self_test_hardening() {
 
 #[test]
 fn defect_07_08_09_and_v6_12_25_29_source_guards() {
-    let cs = std::fs::read_to_string("src/cloud_sync.rs").expect("src/cloud_sync.rs");
+    let cs = source_scan::module_source("src/cloud_sync.rs");
     assert!(
         cs.contains("rollback_received") && cs.contains("WARDEN-V6-12"),
         "WARDEN-V6-12: rollback_received and crash-recovery dedup must exist in cloud_sync.rs"
@@ -1426,7 +1429,7 @@ fn defect_07_08_09_and_v6_12_25_29_source_guards() {
         !cs.contains("[..8]") && !cs.contains("[..7]"),
         "DEFECT-08: raw byte-index slicing [..8]/[..7] must be replaced with .get() in cloud_sync.rs"
     );
-    let main_rs = std::fs::read_to_string("src/main.rs").expect("src/main.rs");
+    let main_rs = std::fs::read_to_string("src/daemon.rs").expect("src/daemon.rs");
     assert!(
         !main_rs.contains("loaded.set_net_volume_emit(fresh.net_volume.enabled)?;"),
         "DEFECT-09: SIGHUP reload must not propagate set_net_volume_emit error via ?"
@@ -1467,7 +1470,7 @@ fn w8_h02_move_mount_sentinel_flag_and_bind_only_detection() {
         bpf.contains("WARDEN_MOUNT_MOVE_MOUNT") && bpf.contains("fill_dentry_ladder"),
         "W8-H02: warden_on_move_mount must stamp WARDEN_MOUNT_MOVE_MOUNT and fill_dentry_ladder"
     );
-    let det_src = std::fs::read_to_string("src/detect.rs").expect("read src/detect.rs");
+    let det_src = source_scan::module_source("src/detect.rs");
     assert!(
         det_src.contains("is_move_mount"),
         "W8-H02: judge_mount must honor is_move_mount under bind_only = true"
@@ -1539,7 +1542,7 @@ fn w8_h04_lpm_obscured_wildcard_restricted_to_deny_rules() {
 
 #[test]
 fn w8_h05_static_keys_exclude_non_enforcing_deny_2_hints() {
-    let main_src = std::fs::read_to_string("src/main.rs").expect("read src/main.rs");
+    let main_src = std::fs::read_to_string("src/daemon.rs").expect("read src/daemon.rs");
     assert!(
         main_src.contains(".filter(|(_, rule)| rule.deny == 1)"),
         "W8-H05: main.rs must filter static_keys to enforcing rule.deny == 1 entries only"
@@ -1651,7 +1654,7 @@ fn w8_h10_dpi_payload_cap_4096_and_dns_over_tcp_prefix_strip() {
         dpi_src.contains("MAX_PAYLOAD_BYTES: usize = 4096"),
         "W8-H10: dpi_meta MAX_PAYLOAD_BYTES must be raised to 4096 for PQC/ML-KEM TLS ClientHellos"
     );
-    let main_src = std::fs::read_to_string("src/main.rs").expect("read src/main.rs");
+    let main_src = std::fs::read_to_string("src/daemon.rs").expect("read src/daemon.rs");
     assert!(
         main_src.contains("effective_payload"),
         "W8-H10: main.rs must pass reassembled effective_payload to inspect_wire_payload"
@@ -1665,7 +1668,7 @@ fn w8_h11_systemd_cap_net_admin_and_egress_arm_fail_closed() {
         unit.contains("CAP_NET_ADMIN"),
         "W8-H11: systemd/warden.service must grant CAP_NET_ADMIN for cgroup egress & XDP"
     );
-    let loader_src = std::fs::read_to_string("src/loader.rs").expect("read src/loader.rs");
+    let loader_src = source_scan::module_source("src/loader.rs");
     assert!(
         loader_src.contains("W8-H11: Fail closed if arming egress when zero cgroup egress hooks"),
         "W8-H11: set_egress_arm(true) must fail closed when zero cgroup egress hooks are attached"
@@ -1779,7 +1782,7 @@ fn w8_h13_exception_engine_never_suppresses_wants_kill_or_self_tamper() {
 
 #[test]
 fn w8_h14_judge_file_early_returns_and_canary_dedup_preserve_kill_ransomware() {
-    let det_src = std::fs::read_to_string("src/detect.rs").expect("read src/detect.rs");
+    let det_src = source_scan::module_source("src/detect.rs");
     assert!(
         det_src.contains("existing.wants_kill = true;"),
         "W8-H14: canary deduplication in judge_and_drain must propagate wants_kill"
@@ -1793,7 +1796,7 @@ fn w8_h14_judge_file_early_returns_and_canary_dedup_preserve_kill_ransomware() {
 
 #[test]
 fn w8_h15_cloud_imds_connect_arms_kill_in_scope_and_keeps_out_of_scope_report_only() {
-    let det_src = std::fs::read_to_string("src/detect.rs").expect("read src/detect.rs");
+    let det_src = source_scan::module_source("src/detect.rs");
     assert!(
         det_src.contains(
             "let mut wants_kill = in_egress_scope && self.cfg.respond.kill_reverse_shell;"
@@ -1857,7 +1860,7 @@ fn w8_h18_spool_open_truncates_unterminated_torn_tail_and_compacts_corrupt_at_ze
 
 #[test]
 fn w8_h19_signed_cloud_bundle_and_shun_cache_hydrate_across_restart_and_sighup() {
-    let cs_src = std::fs::read_to_string("src/cloud_sync.rs").expect("read src/cloud_sync.rs");
+    let cs_src = source_scan::module_source("src/cloud_sync.rs");
     assert!(
         cs_src.contains("pub fn persist_verified_bundle_cache")
             && cs_src.contains("pub fn hydrate_cached_bundle")
@@ -1866,7 +1869,7 @@ fn w8_h19_signed_cloud_bundle_and_shun_cache_hydrate_across_restart_and_sighup()
             && cs_src.contains("pub fn hydrate_active_cloud_state_from_disk"),
         "W8-H19: cloud_sync must implement atomic 0600 bundle & shun cache persistence + verified hydration"
     );
-    let main_src = std::fs::read_to_string("src/main.rs").expect("read src/main.rs");
+    let main_src = std::fs::read_to_string("src/daemon.rs").expect("read src/daemon.rs");
     assert!(
         main_src
             .matches("hydrate_active_cloud_state_from_disk")
@@ -1910,12 +1913,12 @@ fn make_phase1_test_finding(
 
 #[test]
 fn w8_m37_wire_tap_extra_details_are_merged_before_audit_chain_seal() {
-    let detect_src = std::fs::read_to_string("src/detect.rs").expect("read src/detect.rs");
+    let detect_src = source_scan::module_source("src/detect.rs");
     assert!(
         detect_src.contains("pub fn inspect_wire_payload_with_extra"),
         "W8-M37: Detector must expose inspect_wire_payload_with_extra merging extra_detail before seal_and_attach_audit"
     );
-    let main_src = std::fs::read_to_string("src/main.rs").expect("read src/main.rs");
+    let main_src = std::fs::read_to_string("src/daemon.rs").expect("read src/daemon.rs");
     assert!(
         main_src.contains("inspect_wire_payload_with_extra(")
             || main_src.contains("inspect_wire_payload_typed("),
@@ -2014,7 +2017,7 @@ fn w8_m37_wire_tap_extra_details_are_merged_before_audit_chain_seal() {
 
 #[test]
 fn w8_m38_self_findings_are_audit_sealed_and_siem_exported() {
-    let main_src = std::fs::read_to_string("src/main.rs").expect("read src/main.rs");
+    let main_src = std::fs::read_to_string("src/daemon.rs").expect("read src/daemon.rs");
     assert!(
         main_src.contains("detector.seal_and_attach_audit(&mut f);")
             && main_src.contains("siem_exporter.emit_finding(&f, &hostname);"),
@@ -2024,7 +2027,7 @@ fn w8_m38_self_findings_are_audit_sealed_and_siem_exported() {
 
 #[test]
 fn w8_m39_ring_counter_read_failure_preserves_pipeline_and_sensor_health() {
-    let main_src = std::fs::read_to_string("src/main.rs").expect("read src/main.rs");
+    let main_src = std::fs::read_to_string("src/daemon.rs").expect("read src/daemon.rs");
     assert!(
         !main_src.contains("d.set_sensor_health_unknown()"),
         "W8-M39: main.rs must not wipe pipeline/delivery/sensor_claims with set_sensor_health_unknown() on ring counter Err"
@@ -2037,7 +2040,7 @@ fn w8_m39_ring_counter_read_failure_preserves_pipeline_and_sensor_health() {
 
 #[test]
 fn w8_m40_auxiliary_findings_route_through_safe_log_and_throttle() {
-    let main_src = std::fs::read_to_string("src/main.rs").expect("read src/main.rs");
+    let main_src = std::fs::read_to_string("src/daemon.rs").expect("read src/daemon.rs");
     assert!(
         main_src.contains("fn emit_auxiliary_finding("),
         "W8-M40: main.rs must define centralized emit_auxiliary_finding helper"
@@ -2159,7 +2162,7 @@ fn w8_m11_quarantine_armed_fails_closed_without_map_and_flushes_on_disarm() {
         dbg_str.contains("armed_map_unavailable"),
         "W8-M11: Armed quarantine without BPF map must fail closed with armed_map_unavailable, got {dbg_str}"
     );
-    let main_src = std::fs::read_to_string("src/main.rs").expect("read src/main.rs");
+    let main_src = std::fs::read_to_string("src/daemon.rs").expect("read src/daemon.rs");
     assert!(
         main_src.contains("lpm_maps_ungated()"),
         "W8-M11: main.rs must use lpm_maps_ungated() to flush dynamic LPM rules on Armed->Shadow, EmergencyDisarm, and SIGHUP disable"
@@ -2168,12 +2171,12 @@ fn w8_m11_quarantine_armed_fails_closed_without_map_and_flushes_on_disarm() {
 
 #[test]
 fn w8_m12_cloud_shun_delta_requires_effective_xdp_attachment() {
-    let loader_src = std::fs::read_to_string("src/loader.rs").expect("read src/loader.rs");
+    let loader_src = source_scan::module_source("src/loader.rs");
     assert!(
         loader_src.contains("pub fn xdp_effective(&self) -> bool"),
         "W8-M12: Loaded must expose xdp_effective() checking !self.xdp_attached.is_empty()"
     );
-    let main_src = std::fs::read_to_string("src/main.rs").expect("read src/main.rs");
+    let main_src = std::fs::read_to_string("src/daemon.rs").expect("read src/daemon.rs");
     assert!(
         main_src.contains("loaded.xdp_effective()"),
         "W8-M12: cloud ShunDelta must check loaded.xdp_effective() before returning Applied"
@@ -2182,12 +2185,12 @@ fn w8_m12_cloud_shun_delta_requires_effective_xdp_attachment() {
 
 #[test]
 fn w8_m13_dns_resolvers_are_protected_and_dns_findings_never_quarantine_resolvers() {
-    let detect_src = std::fs::read_to_string("src/detect.rs").expect("read src/detect.rs");
+    let detect_src = source_scan::module_source("src/detect.rs");
     assert!(
         detect_src.contains("W8-M13") && detect_src.contains("is_dns_layer"),
         "W8-M13: inspect_wire_payload_with_extra must suppress containment_proposal for DNS-layer findings"
     );
-    let main_src = std::fs::read_to_string("src/main.rs").expect("read src/main.rs");
+    let main_src = std::fs::read_to_string("src/daemon.rs").expect("read src/daemon.rs");
     assert!(
         main_src.contains("fn extract_dns_resolver_ips(")
             && main_src.contains("/etc/resolv.conf"),
@@ -2227,7 +2230,7 @@ fn w8_m26_state_degraded_persists_across_restart_and_blocks_tofu() {
     assert!(warden::cloud_sync::is_state_degraded_locked(&dir));
     let _ = std::fs::remove_dir_all(&dir);
 
-    let cs_src = std::fs::read_to_string("src/cloud_sync.rs").expect("read src/cloud_sync.rs");
+    let cs_src = source_scan::module_source("src/cloud_sync.rs");
     assert!(
         cs_src.contains("if !state_degraded && trusted_pub_hex.is_none() && !node_was_revoked"),
         "W8-M26: Step 2 TOFU public-key fetch must be gated behind !state_degraded"
@@ -2236,7 +2239,7 @@ fn w8_m26_state_degraded_persists_across_restart_and_blocks_tofu() {
 
 #[test]
 fn w8_m28_cloud_and_bridge_dns_resolution_are_bounded_and_fallible() {
-    let cs_src = std::fs::read_to_string("src/cloud_sync.rs").expect("read src/cloud_sync.rs");
+    let cs_src = source_scan::module_source("src/cloud_sync.rs");
     assert!(
         cs_src.contains("fn cloud_dns_pool()") && cs_src.contains("cloud_dns_pool().try_send("),
         "W8-M28: cloud_sync must resolve DNS via a bounded static worker pool instead of per-call thread::spawn"
@@ -2250,14 +2253,14 @@ fn w8_m28_cloud_and_bridge_dns_resolution_are_bounded_and_fallible() {
 
 #[test]
 fn w8_m32_cloud_control_handle_has_graceful_shutdown_and_join() {
-    let cs_src = std::fs::read_to_string("src/cloud_sync.rs").expect("read src/cloud_sync.rs");
+    let cs_src = source_scan::module_source("src/cloud_sync.rs");
     assert!(
         cs_src.contains("pub fn shutdown(&mut self)")
             && cs_src.contains("impl Drop for CloudControlHandle")
             && cs_src.contains("while running.load(Ordering::Relaxed)"),
         "W8-M32: CloudControlHandle must support cooperative shutdown + join and drain pending receipts/ACKs"
     );
-    let main_src = std::fs::read_to_string("src/main.rs").expect("read src/main.rs");
+    let main_src = std::fs::read_to_string("src/daemon.rs").expect("read src/daemon.rs");
     assert!(
         main_src.contains("cc.shutdown();"),
         "W8-M32: main.rs must call cc.shutdown() during graceful daemon exit"
@@ -2281,7 +2284,7 @@ fn w8_m35_heartbeat_couples_to_main_event_loop_liveness() {
         interval
     ));
 
-    let main_src = std::fs::read_to_string("src/main.rs").expect("read src/main.rs");
+    let main_src = std::fs::read_to_string("src/daemon.rs").expect("read src/daemon.rs");
     assert!(
         main_src.contains("heartbeat::spawn_with_liveness(")
             && main_src.contains(
@@ -2344,7 +2347,7 @@ fn w8_m01_fork_hook_uses_wake_up_new_task_and_excludes_clone_threads() {
         bpf.contains("child_pid != child_tgid"),
         "W8-M01: warden_on_fork must filter out CLONE_THREAD worker threads (child_pid != child_tgid)"
     );
-    let loader = std::fs::read_to_string("src/loader.rs").unwrap();
+    let loader = source_scan::module_source("src/loader.rs");
     assert!(loader.contains("wake_up_new_task"));
 }
 
@@ -2419,7 +2422,7 @@ fn w8_m04_shadow_guarded_access_routes_to_access_denied_not_sensitive_observed()
 fn w8_m05_service_persistence_hooks_cover_link_and_symlink() {
     let hdr = std::fs::read_to_string("bpf/warden.h").unwrap();
     let bpf = std::fs::read_to_string("bpf/warden.bpf.c").unwrap();
-    let loader = std::fs::read_to_string("src/loader.rs").unwrap();
+    let loader = source_scan::module_source("src/loader.rs");
     assert!(hdr.contains("WARDEN_SERVICE_LINK"));
     assert!(hdr.contains("WARDEN_SERVICE_SYMLINK"));
     assert!(bpf.contains("kprobe/security_inode_link"));
@@ -2570,7 +2573,7 @@ fn w8_m15_lpm_sync_rollback_journals_inserted_and_evicted_dynamic_entries() {
 
 #[test]
 fn w8_m16_infra_ip_protection_resolves_hostnames_and_unions_on_sighup() {
-    let src = std::fs::read_to_string("src/main.rs").unwrap();
+    let src = std::fs::read_to_string("src/daemon.rs").unwrap();
     assert!(
         src.contains("lookup_uplink_host"),
         "W8-M16: extract_infra_ips must resolve DNS hostname uplinks"
@@ -2731,7 +2734,7 @@ fn w8_m21_net_defense_refreshed_target_moves_to_back_for_monotonic_eviction() {
 
 #[test]
 fn w8_m22_listen_events_do_not_inherit_outbound_network_rules_allow_ports() {
-    let src = std::fs::read_to_string("src/detect.rs").unwrap();
+    let src = source_scan::module_source("src/detect.rs");
     let idx = src
         .find("fn observe_network_intel")
         .expect("observe_network_intel must exist");
@@ -2784,7 +2787,7 @@ fn w8_m24_net_snap_bounds_proc_net_lines_and_uses_background_worker() {
         rejected.contains(&Reject::Truncated),
         "W8-M24: parse_table must cap at MAX_PROC_NET_LINES and record Reject::Truncated"
     );
-    let main_src = std::fs::read_to_string("src/main.rs").unwrap();
+    let main_src = std::fs::read_to_string("src/daemon.rs").unwrap();
     assert!(
         main_src.contains("warden-net-snap"),
         "W8-M24: main.rs must offload periodic net_snap ticks to a background worker thread"
@@ -3025,7 +3028,7 @@ fn w8_m51_path_snapshots_keyed_by_mntns_and_tiered_eviction() {
 
 #[test]
 fn w8_m52_ptrace_taint_requires_attach_and_protected_target() {
-    let src = std::fs::read_to_string("src/detect.rs").expect("read src/detect.rs");
+    let src = source_scan::module_source("src/detect.rs");
     assert!(
         src.contains("e.target_pid > 1")
             && src.contains("(e.aux & 0x02) != 0")
@@ -3536,7 +3539,7 @@ fn w8_m69_pinned_exes_are_authoritative_and_reject_deleted_suffix() {
         "W8-M69: non-empty expected_privilege_exes must disable expected_privilege_comms fallback"
     );
 
-    let src = std::fs::read_to_string("src/detect.rs").expect("read src/detect.rs");
+    let src = source_scan::module_source("src/detect.rs");
     assert!(
         src.contains("if exe.ends_with(\" (deleted)\") {"),
         "W8-M69: name_agrees_with_exe must reject ' (deleted)' executables"
@@ -3630,7 +3633,7 @@ fn mk_p4_finding(
 
 #[test]
 fn w8_m27_bootstrap_rotation_and_revocation_chain_continuity() {
-    let src = std::fs::read_to_string("src/cloud_sync.rs").unwrap();
+    let src = source_scan::module_source("src/cloud_sync.rs");
     assert!(
         src.contains("let first_rot = update.rotations.first().or(update.rotation.as_ref());"),
         "W8-M27: bootstrap chain must select the first verified rotation envelope"
@@ -3977,7 +3980,7 @@ fn w8_m43_siem_export_config_gated_behind_enterprise_feature() {
 
 #[test]
 fn w8_m71_judge_exec_selects_highest_severity_and_records_secondary_reasons() {
-    let src = std::fs::read_to_string("src/detect.rs").unwrap();
+    let src = source_scan::module_source("src/detect.rs");
     assert!(
         src.contains("secondary_reasons") && src.contains("max_by_key"),
         "W8-M71: judge_exec_with must pick highest severity/specificity candidate and record secondary_reasons"
@@ -4011,7 +4014,7 @@ fn w8_m72_anomaly_requires_active_buckets_and_non_exec_anomalies_are_emitted() {
         "W8-M72: idle gap alone must not satisfy warmup without MIN_WARMUP_BUCKETS active buckets"
     );
 
-    let detect_src = std::fs::read_to_string("src/detect.rs").unwrap();
+    let detect_src = source_scan::module_source("src/detect.rs");
     assert!(
         detect_src.contains("let mut non_exec_anomaly: Option<(ProcessInfo, crate::anomaly::AnomalySignal)> = None;"),
         "W8-M72: Detector::judge must capture and emit non-Exec anomaly signals"
@@ -4329,7 +4332,7 @@ fn w8_m82_migrate_handles_explicit_schema_version_zero_and_rollback_validates_st
     assert_eq!(report.from_version, 0);
     assert_eq!(report.to_version, 1);
 
-    let main_src = std::fs::read_to_string("src/main.rs").unwrap();
+    let main_src = std::fs::read_to_string("src/daemon.rs").unwrap();
     assert!(
         main_src.contains("pre-rollback strict check failed for backup"),
         "W8-M82: --config-rollback must validate backup with --check --strict before overwriting target"
@@ -4339,7 +4342,7 @@ fn w8_m82_migrate_handles_explicit_schema_version_zero_and_rollback_validates_st
 
 #[test]
 fn w8_m83_sighup_diff_exhaustively_tracks_bridge_and_heartbeat_fields() {
-    let main_src = std::fs::read_to_string("src/main.rs").unwrap();
+    let main_src = std::fs::read_to_string("src/daemon.rs").unwrap();
     for field in [
         "quarantine_path",
         "signing_secret",
@@ -4418,7 +4421,7 @@ fn w8_l01_lsm_inode_rmdir_hook_wired_in_bpf_and_optional_loader() {
 
 #[test]
 fn w8_l02_stash_drain_checks_tgid_and_tid_under_proc_task() {
-    let loader_src = std::fs::read_to_string("src/loader.rs").unwrap();
+    let loader_src = source_scan::module_source("src/loader.rs");
     assert!(loader_src.contains("let tgid = (pid_tgid >> 32) as u32;"));
     assert!(loader_src.contains("let tid = (pid_tgid & 0xffff_ffff) as u32;"));
     assert!(loader_src.contains("/proc/{tgid}/task/{tid}"));
@@ -4440,7 +4443,7 @@ fn w8_l03_xdp_ipv4_mapped_ipv6_terminates_without_double_eval() {
 
 #[test]
 fn w8_l04_enforcing_inodes_prioritized_and_xdp_capacity_accounts_for_removals() {
-    let loader_src = std::fs::read_to_string("src/loader.rs").unwrap();
+    let loader_src = source_scan::module_source("src/loader.rs");
     assert!(
         loader_src.contains("p.deny_intents != 0"),
         "W8-L04: enforcing inodes must be prioritized"
@@ -4522,13 +4525,13 @@ fn w8_l08_taint_preserves_higher_priority_source_and_verifies_starttime_in_gc() 
 
 #[test]
 fn w8_l09_access_denied_matches_access_hook_enum_directly() {
-    let det_src = std::fs::read_to_string("src/detect.rs").unwrap();
+    let det_src = source_scan::module_source("src/detect.rs");
     assert!(det_src.contains("crate::events::AccessHook::Unlink => Some(FileOpStage::Unlink)"));
 }
 
 #[test]
 fn w8_l10_none_starttime_processes_not_conflated_under_zero_key() {
-    let det_src = std::fs::read_to_string("src/detect.rs").unwrap();
+    let det_src = source_scan::module_source("src/detect.rs");
     assert!(det_src.contains("(1u64 << 63) | (h & 0x7fff_ffff_ffff_ffff)"));
 }
 
@@ -4781,7 +4784,7 @@ fn w8_l20_k8s_env_metadata_marked_untrusted_and_preserved_across_upsert() {
     assert_eq!(ctx.k8s_container_name.as_deref(), Some("web"));
     assert_eq!(ctx.k8s_metadata_source, Some("proc_environ_untrusted"));
 
-    let det_src = std::fs::read_to_string("src/detect.rs").unwrap();
+    let det_src = source_scan::module_source("src/detect.rs");
     assert!(det_src.contains("\"k8s_container_name\""));
     assert!(det_src.contains("\"k8s_metadata_source\""));
 }
@@ -4798,7 +4801,7 @@ fn w8_l21_heartbeat_rejects_pipe_and_http_loops_tighten_rcvtimeo() {
     let bridge_src = std::fs::read_to_string("src/bridge.rs").unwrap();
     assert!(bridge_src.contains(".filter(|c| !c.is_control())"));
 
-    let cs_src = std::fs::read_to_string("src/cloud_sync.rs").unwrap();
+    let cs_src = source_scan::module_source("src/cloud_sync.rs");
     assert!(cs_src.contains("sock.set_read_timeout(Some(rem))"));
 }
 
@@ -4823,14 +4826,14 @@ fn w8_l22_active_authority_key_returns_none_when_node_revoked() {
 
 #[test]
 fn w8_l23_cloud_sync_poller_breaks_cleanly_on_disconnected_ack_channel() {
-    let cs_src = std::fs::read_to_string("src/cloud_sync.rs").unwrap();
+    let cs_src = source_scan::module_source("src/cloud_sync.rs");
     assert!(cs_src.contains("Err(mpsc::RecvTimeoutError::Disconnected) => {"));
     assert!(cs_src.contains("running.store(false, Ordering::Relaxed);"));
 }
 
 #[test]
 fn w8_l24_finding_log_throttle_is_capped_at_8192_and_shrinks_on_prune() {
-    let main_src = std::fs::read_to_string("src/main.rs").unwrap();
+    let main_src = std::fs::read_to_string("src/daemon.rs").unwrap();
     assert!(main_src.contains("const LOG_THROTTLE_MAX_ENTRIES: usize = 8192;"));
     assert!(main_src.contains("self.seen.shrink_to(LOG_THROTTLE_PRUNE_AT);"));
 }
@@ -4884,7 +4887,7 @@ fn w8_l28_secure_fs_uses_component_mkdirat_openat_and_cloud_sync_migrated() {
     assert!(sfs_src.contains("libc::mkdirat("));
     assert!(sfs_src.contains("verify_intermediate_ancestor("));
 
-    let cs_src = std::fs::read_to_string("src/cloud_sync.rs").unwrap();
+    let cs_src = source_scan::module_source("src/cloud_sync.rs");
     let non_test_cs = cs_src.split("#[cfg(test)]").next().unwrap_or(&cs_src);
     assert!(
         !non_test_cs.contains("std::fs::create_dir_all("),

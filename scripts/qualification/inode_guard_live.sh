@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# WARDEN-PRQ-01 — live armed inode-guard qualification (rc.6).
+# WARDEN-PRQ-01 — live armed inode-guard qualification (rc.9).
 #
 # Proves the file/inode denial axis end to end through the shipped agent, not
 # through a test-only attach: a guarded inode, an active `bpf` LSM, and
@@ -145,8 +145,9 @@ else
   exit 1
 fi
 start_agent shadow
-if wait_for 45 'enforce: guarding [1-9][0-9]* inode\(s\); arm=false'; then
-  pass guard.shadow_armed_state "startup reports guarding with arm=false"
+if wait_for 45 'enforce: staged [1-9][0-9]* guarded inode\(s\).*\(SHADOW' \
+   && wait_for 45 'warden(::[a-z_]+)*\] entering event loop'; then
+  pass guard.shadow_armed_state "startup reports staged guarding with arm=false"
 else
   fail guard.shadow_armed_state "startup never reported the shadow guarded-inode line"
 fi
@@ -180,8 +181,9 @@ else
   exit 1
 fi
 start_agent armed
-if wait_for 45 'enforce: guarding [1-9][0-9]* inode\(s\); arm=true'; then
-  pass guard.armed_state "startup reports guarding with arm=true"
+if wait_for 45 'enforce: staged [1-9][0-9]* guarded inode\(s\).*\(ARMED' \
+   && wait_for 45 'warden(::[a-z_]+)*\] entering event loop'; then
+  pass guard.armed_state "startup reports staged guarding with arm=true"
 else
   fail guard.armed_state "startup never reported an effective arm=true"
 fi
@@ -200,7 +202,9 @@ if unlink_as_root; then
 else
   pass guard.denies_unlink "an unauthorised unlink of the guarded inode returned -EPERM"
 fi
-if [ -f "$SECRET" ]; then
+# Root itself is a denied actor while armed (including the optional getattr
+# guard), so existence is checked as the authorised uid rather than as root.
+if setpriv --reuid=65534 --regid=65534 --clear-groups test -f "$SECRET" 2>/dev/null; then
   pass guard.inode_intact "the guarded file still exists after the refused unlink"
 else
   fail guard.inode_intact "the guarded file is gone"

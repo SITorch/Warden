@@ -1,0 +1,10 @@
+guest=clean-host-rc9
+vm=w-clean-rc9
+kernel=6.12.122+deb13-amd64
+distribution=Debian GNU/Linux 13 (trixie)
+lsm=lockdown,capability,landlock,yama,apparmor,tomoyo,bpf,ipe,ima,evm
+glibc=glibc 2.41
+systemd=257 (257.13-1~deb13u1)
+cgroup2=present
+boot_id=e9c42f22-1259-4ae1-9f3e-39865d9b1e3a
+preboot_boot_id=e9c42f22-1259-4ae1-9f3e-39865d9b1e3a

@@ -4,7 +4,7 @@ This document is the authoritative wire-level contract extracted directly from
 `src/bridge.rs`, `src/heartbeat.rs`, `src/deliver.rs`, `src/tls.rs`,
 `src/audit_chain.rs`, `src/cloud_sync.rs`, `src/containment.rs`,
 `src/remote_control.rs`, `src/inventory.rs`, `src/cis_audit.rs`, and
-`src/config.rs` (`warden v0.1.0-rc.8`).
+`src/config.rs` (`warden v0.1.0-rc.9`).
 
 ---
 
@@ -12,7 +12,7 @@ This document is the authoritative wire-level contract extracted directly from
 
 | Layer | Mechanism | Enforcement in Warden Agent |
 | :--- | :--- | :--- |
-| **Transport Confidentiality & Mutual Identity** | **mTLS (OpenSSL 3, TLS 1.2+ floor, `SSL_OP_NO_COMPRESSION`)** | All-or-nothing triple (`tls_ca_file`, `tls_cert_file`, `tls_key_file`, optional `tls_sni`) supported on **both** `[bridge]` and `[heartbeat]`. Symlinks rejected; private key must be `0600`. |
+| **Transport Confidentiality & Mutual Identity** | **mTLS (TLS 1.2+ floor; rustls/ring in the rc.9 working tree, OpenSSL 3 in the frozen rc.8 artifact)** | All-or-nothing triple (`tls_ca_file`, `tls_cert_file`, `tls_key_file`, optional `tls_sni`) supported on **both** `[bridge]` and `[heartbeat]`. Symlinks rejected; private key must be `0600`. |
 | **Public Cleartext Refusal (`W2K-19` / `W2K-28`)** | Startup + per-attempt IP classification | Refuses cleartext `http://` to any publicly routable IP or DNS answer unless `allow_public_plaintext = true` is explicitly attested. Bypassed when `https://` + mTLS is active. |
 | **Tenant / Node Key** | `X-API-Key: <key>` HTTP header | Sent on every `[bridge]` POST and optionally on `[heartbeat]` GET. Validated against CR/LF/control bytes and redacted by `safe_log::redact_secrets`. |
 | **Optional End-to-End Payload HMAC** | `X-Warden-Timestamp` + `X-Warden-Signature` | When `bridge.signing_secret` is set, computes `HMAC-SHA256(signing_secret, "{ts}." \|\| raw_body)` and sends `X-Warden-Signature: sha256=<hex>`. Survives TLS-terminating reverse proxies. |
@@ -27,7 +27,7 @@ This document is the authoritative wire-level contract extracted directly from
 ```http
 POST /api/v1/ingest/findings HTTP/1.1
 Host: ingest.wardencloud.io
-User-Agent: warden/0.1.0-rc.8
+User-Agent: warden/0.1.0-rc.9
 X-Warden-Schema: warden.host-finding.v1
 X-API-Key: <tenant-node-api-key>
 X-Warden-Timestamp: 1796227200
@@ -117,7 +117,7 @@ Connection: keep-alive
 ```http
 GET /api/v1/ingest/heartbeat?host=prod-web-01&seq=1042&ts=1796227200&mac=<64-hex-hmac-sha256> HTTP/1.1
 Host: ingest.wardencloud.io
-User-Agent: warden/0.1.0-rc.8
+User-Agent: warden/0.1.0-rc.9
 X-API-Key: <tenant-node-api-key>
 Connection: close
 ```
@@ -181,7 +181,7 @@ GET /api/v1/agent/stream HTTP/1.1
 Host: ingest.wardencloud.io
 X-API-Key: <tenant-node-api-key>
 Accept: text/event-stream
-User-Agent: warden/0.1.0-rc.8
+User-Agent: warden/0.1.0-rc.9
 Connection: keep-alive
 ```
 
@@ -277,7 +277,7 @@ Host: ingest.wardencloud.io
 X-API-Key: <tenant-node-api-key>
 X-Idempotency-Key: <derived from the canonical payload>
 Content-Type: application/json
-User-Agent: warden/0.1.0-rc.8
+User-Agent: warden/0.1.0-rc.9
 ```
 
 ```json

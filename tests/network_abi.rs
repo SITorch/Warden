@@ -29,6 +29,9 @@
 //! anchored on the helpers for that reason; `tests/connect_outcome_abi.rs` covers
 //! the outcome itself.
 
+#[path = "support/source_scan.rs"]
+mod source_scan;
+
 /// Read the numeric literal off a declaration line, anchored on the declaration
 /// text itself: the bare names also appear in prose and in the programs, and a
 /// plain `find` would read a sentence instead of a definition.
@@ -120,7 +123,6 @@ fn impl_method<'a>(source: &'a str, impl_head: &str, method: &str, file: &str) -
 const HEADER: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/bpf/warden.h"));
 const BPF: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/bpf/warden.bpf.c"));
 const EVENTS: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/events.rs"));
-const DETECT: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/detect.rs"));
 
 #[test]
 fn the_packing_is_the_same_numbers_on_both_sides_of_the_abi() {
@@ -508,11 +510,12 @@ fn the_transport_labels_are_the_platforms_existing_flow_vocabulary() {
 
 #[test]
 fn the_finding_reports_the_claim_and_the_absence_distinctly() {
+    let detect = source_scan::module_source("src/detect.rs");
     // Both halves matter: reporting the transport is the point of the stage, and
     // reporting null is the point of the append-only rule. A `unwrap_or("other")`
     // here would be the fabrication the decoder exists to prevent.
     assert_eq!(
-        DETECT
+        detect
             .matches("\"protocol\": e.protocol.map(Protocol::as_str)")
             .count(),
         3,
@@ -520,7 +523,7 @@ fn the_finding_reports_the_claim_and_the_absence_distinctly() {
          that reports one is inventing a field the record never had."
     );
     assert!(
-        !DETECT.contains("protocol.unwrap_or"),
+        !detect.contains("protocol.unwrap_or"),
         "judge_*/listen detail fills an absent transport with a guess"
     );
     // The header documents the packing where the ABI is read, so the next writer

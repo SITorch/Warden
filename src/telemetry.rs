@@ -952,6 +952,46 @@ pub fn ring_loss_finding(
     }
 }
 
+/// Build the self-degraded record emitted once when the privileged broker
+/// connection that owns the attached programs and links is found dead or out of
+/// protocol. The kernel sensors are gone at that point, so every protection
+/// claim from this process is void until an operator restarts warden and the
+/// broker. This is telemetry, not a kill request.
+pub fn broker_loss_finding() -> Finding {
+    let detail = serde_json::json!({
+        "kind": "self_observability",
+        "signal": "broker_link_lost",
+        "protection_claim": "void",
+        "enforcement_requested": false,
+        // The broker owns the loaded object and links; once its connection is
+        // gone the core cannot read or repair attach state.
+        "coverage": TelemetryState::PartiallyBlind.word(),
+    });
+    Finding {
+        source_ts_ns: 0,
+        event_type: FindingType::SelfDegraded,
+        severity: Severity::High,
+        summary: "warden protection claim VOID: privileged broker connection is closed or \
+                  out of protocol; attached kernel sensors and program links are gone"
+            .to_string(),
+        process: ProcessInfo {
+            pid: std::process::id(),
+            ppid: 0,
+            uid: unsafe { libc::geteuid() },
+            comm: "warden".to_string(),
+            exe: std::env::current_exe()
+                .ok()
+                .map(|p| p.to_string_lossy().into_owned()),
+            cmdline: None,
+            cgroup: None,
+            starttime: None,
+        },
+        target_pid: None,
+        wants_kill: false,
+        detail,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1189,6 +1229,18 @@ mod tests {
         let wire = serde_json::to_string(&f).unwrap();
         assert!(!wire.contains("api_key"));
         assert!(!wire.contains("X-API-Key"));
+    }
+
+    #[test]
+    fn broker_loss_finding_is_a_no_kill_void_claim() {
+        let f = broker_loss_finding();
+        assert_eq!(f.event_type.as_str(), "endpoint:self_degraded");
+        assert_eq!(f.severity, Severity::High);
+        assert!(!f.wants_kill);
+        assert_eq!(f.detail["signal"], "broker_link_lost");
+        assert_eq!(f.detail["protection_claim"], "void");
+        assert_eq!(f.detail["enforcement_requested"], false);
+        assert!(f.summary.contains("VOID"));
     }
 
     #[test]

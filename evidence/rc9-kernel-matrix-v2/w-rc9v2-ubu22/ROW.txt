@@ -1,0 +1,9 @@
+guest=w-rc9v2-ubu22
+kernel=5.15.0-208-generic
+lsm=lockdown,capability,landlock,yama,apparmor,bpf
+artifact_sha256=20e2c07197f7dce7bcbd64aa186863247830e125a6972eb6df966139455cb3d8
+row_rc=0
+egress_rc=0
+inode_guard_rc=0
+kill_responder_rc=0
+lsm_hook_rc=0

@@ -1,0 +1,41 @@
+=== clean-host rc.9 reload failure root cause ===
+date=2026-12-22T11:53:59+00:00 kernel=6.12.122+deb13-amd64 boot_id=e9c42f22-1259-4ae1-9f3e-39865d9b1e3a
+
+--- service properties ---
+MainPID=1650
+Result=success
+ExecReload={ path=/bin/kill ; argv[]=/bin/kill -HUP $MAINPID ; ignore_errors=no ; start_time=[Tue 2026-12-22 11:49:55 UTC] ; stop_time=[Tue 2026-12-22 11:49:55 UTC] ; pid=1734 ; code=exited ; status=219 }
+ActiveState=active
+CanReload=yes
+
+--- exact failed reload journal excerpt ---
+Dec 22 11:48:21 w-clean-rc9 warden[868]: [2026-12-22T11:48:21.365Z WARN  warden::daemon] [event_id=pending] high endpoint:access_denied action=observed pid=1131
+Dec 22 11:48:21 w-clean-rc9 systemd[1]: Reloading warden.service - Warden host-level runtime security guardian (eBPF)...
+Dec 22 11:48:21 w-clean-rc9 (kill)[1135]: warden.service: Failed to attach to cgroup /system.slice/warden.service: Operation not permitted
+Dec 22 11:48:21 w-clean-rc9 (kill)[1135]: warden.service: Failed at step CGROUP spawning /bin/kill: Operation not permitted
+Dec 22 11:48:21 w-clean-rc9 systemd[1]: warden.service: Control process exited, code=exited, status=219/CGROUP
+Dec 22 11:48:21 w-clean-rc9 systemd[1]: Reload failed for warden.service - Warden host-level runtime security guardian (eBPF).
+Dec 22 11:48:21 w-clean-rc9 warden[868]: [2026-12-22T11:48:21.403Z WARN  warden::daemon] [event_id=pending] high endpoint:access_denied action=observed pid=1135
+Dec 22 11:48:22 w-clean-rc9 warden[868]: [2026-12-22T11:48:22.462Z WARN  warden::daemon] [event_id=pending] high endpoint:access_denied action=observed pid=1142
+Dec 22 11:48:22 w-clean-rc9 systemd[1]: Reloading warden.service - Warden host-level runtime security guardian (eBPF)...
+Dec 22 11:48:22 w-clean-rc9 (kill)[1146]: warden.service: Failed to attach to cgroup /system.slice/warden.service: Operation not permitted
+Dec 22 11:48:22 w-clean-rc9 warden[868]: [2026-12-22T11:48:22.497Z WARN  warden::daemon] [event_id=pending] high endpoint:access_denied action=observed pid=1146
+Dec 22 11:48:22 w-clean-rc9 (kill)[1146]: warden.service: Failed at step CGROUP spawning /bin/kill: Operation not permitted
+Dec 22 11:48:22 w-clean-rc9 systemd[1]: warden.service: Control process exited, code=exited, status=219/CGROUP
+Dec 22 11:48:22 w-clean-rc9 systemd[1]: Reload failed for warden.service - Warden host-level runtime security guardian (eBPF).
+
+--- direct root write of own pid to warden.service/cgroup.procs while armed ---
+target_inode: 26 4369 mode=644 owner=root:root /sys/fs/cgroup/system.slice/warden.service/cgroup.procs
+sh: 1: cannot create /sys/fs/cgroup/system.slice/warden.service/cgroup.procs: Operation not permitted
+direct_write_rc=2
+
+--- installed policy arm flags ---
+335:[enforce]
+336:arm = true
+345:[egress]
+348:arm = false
+
+--- source cause reference ---
+src/guard.rs enroll_self_cgroup_control_guards(): deny_intents=WRITE, flags=WARDEN_GUARD_ALLOW_INIT for cgroup.kill/cgroup.freeze/cgroup.procs
+bpf/warden.bpf.c guard_inode_decide(): ALLOW_INIT authorizes only current tgid==1 or Warden agent tgid
+systemd ExecReload=/bin/kill -HUP $MAINPID attaches its helper child to /system.slice/warden.service/cgroup.procs; child tgid != 1 -> Warden returns -EPERM

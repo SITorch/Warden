@@ -1,0 +1,5 @@
+kernel=6.1.0-59-amd64
+warden_sha256=637b55a60e8a432024a67dc2abe436dbd2dfbaecbe346dbf0e8017f3c55b2227
+pass=96
+fail=0
+blocked=0

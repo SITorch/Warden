@@ -2,7 +2,7 @@
 
 **Status:** implemented in the tree; **disabled by default**; live verification is
 recorded in `warden_phase6_live_validation.md` and classified per test. This
-document is the contract for the *code*, not a claim that any production host is
+document is the contract for the *code*, not a claim that any live host is
 protected.
 
 ---
@@ -15,10 +15,10 @@ describe "deny":
 * `network_rules.deny_destinations` — a **policy decision** evaluated in
   `src/detect.rs`. It produced a Critical observe-only finding whose JSON said
   `traffic_blocked: false`. It could not alter a syscall.
-* `enforce.guarded_files` — twenty-eight BPF-LSM programs (including the
+* `enforce.guarded_files` — thirty BPF-LSM programs (including the
   optional `inode_rmdir`, `inode_link`, `inode_getattr`, `bpf_map`, `task_alloc`,
-  `sb_pivotroot`, `task_kill`, `bpf`, xattr, `file_ioctl` and mount/process
-  guards) that can genuinely return `-EPERM` for a file
+  `sb_pivotroot`, `task_kill`, `bpf`, xattr, `file_ioctl`, `socket_sendmsg`,
+  `netlink_send` and mount/process guards) that can genuinely return `-EPERM` for a file
   operation, but only on the **file** and guarded-process axes.
 
 Phase 7 adds a third mechanism: four cgroup socket-address programs that can

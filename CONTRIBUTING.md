@@ -14,7 +14,7 @@ Ordinary Rust work needs:
 
 - Rust toolchain (edition 2021; `rustc`/`cargo` — `Cargo.toml` does not declare a separate MSRV; recorded verification used `rustc`/`cargo` 1.95.0).
 - `clang` with the BPF target and `bpftool` only when rebuilding `bpf/warden.bpf.o` or regenerating `vmlinux.h`.
-- `libssl-dev` / OpenSSL 3 headers for the optional direct mTLS transport; the default bridge is cleartext HTTP and needs no Rust TLS crate.
+- OpenSSL CLI (test-only) for generating TLS/signature fixtures in the test suite; the rc.9 working tree uses pinned `rustls`/`ring` crates and no longer needs `libssl-dev` headers or dynamic OpenSSL linkage.
 - Linux with BTF (`/sys/kernel/btf/vmlinux`) only for runtime/loader work.
 
 ```sh

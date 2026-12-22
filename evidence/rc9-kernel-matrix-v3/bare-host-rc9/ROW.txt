@@ -1,0 +1,8 @@
+guest=bare-host
+kernel=7.0.0-15-generic
+lsm=lockdown,capability,landlock,yama,apparmor,bpf,ima,evm
+artifact_sha256=93456cbe186aa904cb8e4177ff5f2efae9b4fe73c9e1dc51ba9feeee27ed46b4
+row_rc=0
+egress_rc=0
+inode_guard_rc=0
+kill_responder_rc=0

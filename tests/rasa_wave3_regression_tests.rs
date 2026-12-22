@@ -1,5 +1,8 @@
 //! Integration & regression tests covering Wave 3 RASA security & operational fixes.
 
+#[path = "support/source_scan.rs"]
+mod source_scan;
+
 use std::os::unix::fs::PermissionsExt as _;
 use warden::blind_spots::{read_bounded_regular_nofollow, MAX_CONTENT_INSPECT_BYTES};
 use warden::cis_audit::{AgentRuntimeContext, CisAuditEngine, CisStatus};
@@ -208,8 +211,8 @@ fn rasa_056_rotation_grace_anchored_to_issued_at_and_old_revocations_accepted() 
 
 #[test]
 fn rasa_029_and_057_source_contracts() {
-    let main_src = std::fs::read_to_string("src/main.rs").expect("src/main.rs");
-    let cs_src = std::fs::read_to_string("src/cloud_sync.rs").expect("src/cloud_sync.rs");
+    let main_src = std::fs::read_to_string("src/daemon.rs").expect("src/daemon.rs");
+    let cs_src = source_scan::module_source("src/cloud_sync.rs");
     assert!(
         main_src.contains("quarantine_ctrl.set_mode(quarantine::QuarantineMode::Shadow);"),
         "RASA-029: EmergencyDisarm must immediately drop QuarantineController to Shadow"

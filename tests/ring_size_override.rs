@@ -53,6 +53,7 @@ fn the_shipped_object_still_bakes_the_default_ring() {
 #[test]
 fn the_ring_policy_asks_for_is_the_ring_the_kernel_creates() {
     let mut loader = EbpfLoader::new();
+    loader.allow_unsupported_maps();
     loader.set_max_entries("events", REQUEST);
     let ebpf = match loader.load(embedded_object()) {
         Ok(e) => e,

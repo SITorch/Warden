@@ -4,8 +4,8 @@
 //! Deliberately a hand-rolled HTTP/1.1 POST over a byte stream: this daemon must
 //! stay small and auditable (see Cargo.toml). The shipped transport is cleartext
 //! HTTP with TLS terminated at the deployment edge. Phase 8 adds an OPT-IN mTLS
-//! transport for per-agent certificates, implemented in `tls.rs` through direct
-//! system-OpenSSL FFI — no new crate and no `Cargo.lock` change.
+//! transport for per-agent certificates, implemented in `tls.rs` through
+//! rustls with the ring provider (no dynamic OpenSSL linkage).
 //!
 //! This module does one *attempt* and classifies it. It owns no queue, no retry
 //! and no disk — that is `src/deliver.rs`, because "the network is down" must
@@ -871,7 +871,7 @@ pub struct BridgeClient {
     /// slot until it answers; above the cap, attempts fail closed immediately.
     dns_inflight: Arc<AtomicUsize>,
     /// Persistent HTTP/1.1 keep-alive connection (plain TCP or mTLS) reused across
-    /// batches to avoid per-batch TCP 3-way and OpenSSL mTLS handshakes.
+    /// batches to avoid per-batch TCP 3-way and mTLS handshakes.
     pooled_conn: Mutex<Option<Stream>>,
 }
 

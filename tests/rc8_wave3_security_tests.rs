@@ -1,6 +1,9 @@
 //! Comprehensive security regression tests for Warden RC8 Wave-3 (30 Critical & High fixes).
 //! Covers all 19 W8-HI-01..19 findings + 11 Wave-3 / C16-B carryovers.
 
+#[path = "support/source_scan.rs"]
+mod source_scan;
+
 use std::collections::HashSet;
 use std::net::{IpAddr, Ipv4Addr};
 use std::os::linux::fs::MetadataExt as _;
@@ -84,6 +87,10 @@ fn bpf_object_contains_all_wave3_hooks_and_maps_and_matches_source_hash() {
         b"warden_guard_move_mount",
         b"warden_guard_sb_umount",
         b"warden_guard_socket_create",
+        b"warden_guard_socket_sendmsg",
+        b"warden_guard_netlink_send",
+        b"lsm/socket_sendmsg",
+        b"lsm/netlink_send",
         b"lsm/bpf_map",
         b"lsm/bprm_committing_creds",
         b"lsm/task_alloc",
@@ -622,8 +629,8 @@ fn w8_hi_13_tcp_dns_assembler_total_budget_evicts_oldest_partial_stream() {
 fn wave3_sendmsg_telemetry_runtime_cfg_and_lift_cleanup_are_fail_visible() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let bpf = std::fs::read_to_string(root.join("bpf/warden.bpf.c")).unwrap();
-    let loader = std::fs::read_to_string(root.join("src/loader.rs")).unwrap();
-    let main = std::fs::read_to_string(root.join("src/main.rs")).unwrap();
+    let loader = source_scan::module_source("src/loader.rs");
+    let main = std::fs::read_to_string(root.join("src/daemon.rs")).unwrap();
     let containment = std::fs::read_to_string(root.join("src/containment.rs")).unwrap();
 
     for sec in ["SEC(\"cgroup/sendmsg4\")", "SEC(\"cgroup/sendmsg6\")"] {

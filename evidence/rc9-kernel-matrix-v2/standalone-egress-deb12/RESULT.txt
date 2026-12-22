@@ -1,0 +1,12 @@
+row=standalone-egress-matrix
+guest=w-rc9v2-standalone
+kernel=6.1.0-59-amd64
+distribution=Debian GNU/Linux 12 (bookworm)
+harness=scripts/qualification/egress_matrix_live.py
+artifact_sha256=20e2c07197f7dce7bcbd64aa186863247830e125a6972eb6df966139455cb3d8
+object_sha256=95cbbe104b0cc11d0d7a89fc5c7d53e7edbf2aa103a684923d27033c977c68d9
+pass=96
+fail=0
+blocked=0
+verdict=PASS
+boundary=cgroup egress hooks only; this row does not exercise the BPF-LSM guarded-file hooks (covered by the guest rows)

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# WARDEN-PRQ-01 — one guest row for the rc.6 kernel matrix.
+# WARDEN-PRQ-01 — one guest row for the rc.9 kernel matrix.
 #
 # Runs inside the guest. Emits one `CLASSIFICATION:` line per check, the same
 # vocabulary as `scripts/phase6_privileged_validation.sh`, so a row can be read
@@ -8,7 +8,7 @@
 # A BLOCKED row is never a PASS.
 #
 # Inputs (environment):
-#   WARDEN_BIN      path to the rc.6 artifact under test (required)
+#   WARDEN_BIN      path to the rc.9 artifact under test (required)
 #   WORK            writable scratch directory (required, created if missing)
 #   EXPECTED_SHA    expected SHA-256 of WARDEN_BIN (required)
 #   TEST_BIN_DIR    directory holding the four privileged test binaries (optional)
@@ -141,18 +141,30 @@ PERS_LOG="$WORK/persistence.log"
 : > "$PERS_LOG"
 "$BIN" --config "$WORK/observe.toml" --debug >"$PERS_LOG" 2>&1 &
 PERS_PID=$!
+# Wait for the event loop, not merely the attached-sensors line: startup work
+# happens between the two, and a drop written before the loop reads the ring
+# buffer can be missed (the ring starts draining only in the event loop).
+PERS_READY=0
 for _ in $(seq 1 120); do
-    grep -q 'eBPF sensors attached' "$PERS_LOG" 2>/dev/null && break
+    if grep -q 'eBPF sensors attached' "$PERS_LOG" 2>/dev/null \
+       && grep -q 'entering event loop' "$PERS_LOG" 2>/dev/null; then
+        PERS_READY=1
+        break
+    fi
     kill -0 "$PERS_PID" 2>/dev/null || break
     sleep 0.5
 done
 CRON="/etc/cron.d/warden-qual-probe-$$"
-printf '* * * * * root true\n' > "$CRON" 2>/dev/null
 FOUND=0
-for _ in $(seq 1 24); do
-    if grep -q 'endpoint:persistence_chain' "$PERS_LOG" 2>/dev/null; then FOUND=1; break; fi
-    sleep 0.5
-done
+if [ "$PERS_READY" -eq 1 ]; then
+    printf '* * * * * root true\n' > "$CRON" 2>/dev/null || PERS_READY=2
+fi
+if [ "$PERS_READY" -eq 1 ]; then
+    for _ in $(seq 1 24); do
+        if grep -q 'endpoint:persistence_chain' "$PERS_LOG" 2>/dev/null; then FOUND=1; break; fi
+        sleep 0.5
+    done
+fi
 rm -f "$CRON"
 kill -TERM "$PERS_PID" 2>/dev/null
 for _ in $(seq 1 60); do kill -0 "$PERS_PID" 2>/dev/null || break; sleep 0.25; done
@@ -161,7 +173,7 @@ wait "$PERS_PID" 2>/dev/null
 if [ "$FOUND" -eq 1 ]; then
     pass sensor.persistence_live "a /etc/cron.d drop produced endpoint:persistence_chain"
 else
-    fail sensor.persistence_live "no persistence finding for the cron drop; see persistence.log"
+    fail sensor.persistence_live "no persistence finding for the cron drop (ready=$PERS_READY); see persistence.log"
 fi
 
 # ── privileged test binaries ────────────────────────────────────────────────

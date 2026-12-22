@@ -8,9 +8,9 @@
 //!   - Bounded live host forensic snapshot (`FetchForensics`)
 
 use std::collections::HashSet;
-use std::ffi::CString;
+use std::ffi::{CString, OsStr};
 use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
@@ -23,8 +23,9 @@ use serde::Serialize;
 use crate::config::Protect;
 use crate::events::{cgroup_of, exe_of, starttime_of};
 use crate::hmac::sha256;
+use crate::priv_broker::PrivBrokerClient;
 use crate::procscan::Protected;
-use crate::respond::{signal_pid_anchored, Action};
+use crate::respond::{signal_pid_anchored_with_broker, Action};
 use crate::secure_fs::{ensure_secure_parent_dir, rename_no_replace_in_dir, TrustPolicy};
 
 const PROTECTED_QUARANTINE_PREFIXES: &[&str] = &[
@@ -150,6 +151,7 @@ pub fn execute_kill_process(
     signal_name: &str,
     protected: &Protected,
     protect_cfg: Option<&Protect>,
+    priv_broker: Option<&PrivBrokerClient>,
 ) -> (bool, String) {
     if pid <= 1 || pid == std::process::id() {
         return (false, format!("refused pid {pid}: init or self"));
@@ -164,7 +166,7 @@ pub fn execute_kill_process(
         other => return (false, format!("unsupported signal {other:?}")),
     };
     let ancestors = self_ancestor_pids();
-    let (action, detail) = signal_pid_anchored(
+    let (action, detail) = signal_pid_anchored_with_broker(
         pid,
         start_time,
         sig,
@@ -172,6 +174,7 @@ pub fn execute_kill_process(
         protect_cfg,
         &ancestors,
         false,
+        priv_broker,
     );
     let ok = matches!(action, Action::Killed | Action::Frozen);
     (ok, format!("{}: {detail}", action.as_str()))
@@ -182,6 +185,7 @@ pub fn execute_kill_process(
 pub fn sever_interactive_sessions(
     protected: &Protected,
     protect_cfg: Option<&Protect>,
+    priv_broker: Option<&PrivBrokerClient>,
 ) -> (usize, usize) {
     let ancestors = self_ancestor_pids();
     let self_pid = std::process::id();
@@ -224,7 +228,7 @@ pub fn sever_interactive_sessions(
     let attempted = targets.len();
     let mut killed = 0usize;
     for (pid, st) in targets {
-        let (act, _) = signal_pid_anchored(
+        let (act, _) = signal_pid_anchored_with_broker(
             pid,
             st,
             libc::SIGKILL,
@@ -232,6 +236,7 @@ pub fn sever_interactive_sessions(
             protect_cfg,
             &ancestors,
             true,
+            priv_broker,
         );
         if act == Action::Killed {
             killed += 1;
@@ -286,7 +291,183 @@ pub fn validate_cgroup_target(raw: &str, self_cg: Option<&str>) -> Result<String
 
 /// W4-H07: Refuse freezing any cgroup that currently contains a `[protect]`-immune
 /// process, a live-protected process, or one of Warden's own supervisor ancestors.
+#[allow(dead_code)] // default local wrapper; daemon calls the `_with` variant
 pub fn verify_cgroup_has_no_protected_pids(
+    cgroup_rel: &str,
+    protected: &Protected,
+    protect_cfg: Option<&Protect>,
+    root_override: Option<&Path>,
+) -> Result<()> {
+    let reader = crate::proc_reader::ProcReader::local();
+    verify_cgroup_has_no_protected_pids_with(
+        &reader,
+        cgroup_rel,
+        protected,
+        protect_cfg,
+        root_override,
+    )
+}
+
+/// M-01: open the cgroup root itself without following a symlink. Every later
+/// component and control file is opened relative to this descriptor so a
+/// concurrent rename/symlink swap cannot redirect the freeze to another cgroup.
+fn open_cgroup_root(root: &Path) -> Result<File> {
+    let c = CString::new(root.as_os_str().as_bytes())
+        .map_err(|_| anyhow::anyhow!("NUL in cgroup root path"))?;
+    // SAFETY: `c` is a NUL-terminated path; the flags are scalar; `open` does
+    // not retain the pointer.
+    let fd = unsafe {
+        libc::open(
+            c.as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW,
+        )
+    };
+    if fd < 0 {
+        return Err(std::io::Error::last_os_error())
+            .with_context(|| format!("opening cgroup root {}", root.display()));
+    }
+    // SAFETY: `fd` is a fresh descriptor owned by this function.
+    Ok(unsafe { File::from_raw_fd(fd) })
+}
+
+/// M-01: open one cgroup subdirectory relative to its parent descriptor with
+/// `O_NOFOLLOW|O_DIRECTORY`. A symlink or non-directory component is refused
+/// with the historical "not a real directory" wording; a missing component is
+/// reported as "cgroup path not found".
+fn openat_cgroup_dir(dir: &File, name: &OsStr, display: &Path) -> Result<File> {
+    let c = CString::new(name.as_bytes())
+        .map_err(|_| anyhow::anyhow!("NUL in cgroup path component"))?;
+    // SAFETY: `dir` is a live directory descriptor, `c` is NUL-terminated, and
+    // `openat` does not retain the path pointer.
+    let fd = unsafe {
+        libc::openat(
+            dir.as_raw_fd(),
+            c.as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW,
+        )
+    };
+    if fd < 0 {
+        let err = std::io::Error::last_os_error();
+        match err.raw_os_error() {
+            Some(libc::ENOENT) => bail!("cgroup path not found: {}", display.display()),
+            Some(libc::ELOOP) | Some(libc::ENOTDIR) => {
+                bail!("cgroup component {} is not a real directory", display.display())
+            }
+            _ => {
+                return Err(err).with_context(|| {
+                    format!("opening cgroup directory {}", display.display())
+                })
+            }
+        }
+    }
+    // SAFETY: `fd` is a fresh descriptor owned by this function.
+    Ok(unsafe { File::from_raw_fd(fd) })
+}
+
+/// Open one cgroup control file relative to the already-anchored directory
+/// descriptor, refusing symlinks and non-regular files.
+fn openat_cgroup_control(
+    dir: &File,
+    name: &str,
+    flags: libc::c_int,
+    display: &Path,
+) -> Result<File> {
+    let c = CString::new(name).map_err(|_| anyhow::anyhow!("NUL in cgroup control name"))?;
+    // SAFETY: `dir` is a live directory descriptor, `c` is NUL-terminated, and
+    // `openat` does not retain the path pointer.
+    let fd = unsafe {
+        libc::openat(
+            dir.as_raw_fd(),
+            c.as_ptr(),
+            flags | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        )
+    };
+    if fd < 0 {
+        let err = std::io::Error::last_os_error();
+        if err.raw_os_error() == Some(libc::ENOENT) && name == "cgroup.freeze" {
+            bail!(
+                "{} not present (cgroup v2 freezer unavailable)",
+                display.display()
+            );
+        }
+        return Err(err).with_context(|| format!("opening {}", display.display()));
+    }
+    // SAFETY: `fd` is a fresh descriptor owned by this function.
+    let file = unsafe { File::from_raw_fd(fd) };
+    let meta = file
+        .metadata()
+        .with_context(|| format!("stat {}", display.display()))?;
+    if !meta.file_type().is_file() {
+        bail!("{} is not a regular cgroup control file", display.display());
+    }
+    Ok(file)
+}
+
+/// Resolve a validated relative cgroup path to an open directory descriptor.
+fn open_cgroup_dir_chain(root: &Path, rel: &str) -> Result<File> {
+    let mut dir = open_cgroup_root(root)?;
+    let mut display = root.to_path_buf();
+    for comp in Path::new(rel).components() {
+        match comp {
+            Component::Normal(name) => {
+                display.push(name);
+                dir = openat_cgroup_dir(&dir, name, &display)?;
+            }
+            _ => bail!("invalid component in cgroup path {rel:?}"),
+        }
+    }
+    Ok(dir)
+}
+
+fn read_cgroup_procs(dir: &File, rel: &str) -> Result<String> {
+    let display = Path::new(rel).join("cgroup.procs");
+    let mut file = openat_cgroup_control(dir, "cgroup.procs", libc::O_RDONLY, &display)?;
+    let mut raw = String::new();
+    file.read_to_string(&mut raw)
+        .with_context(|| format!("reading {}", display.display()))?;
+    Ok(raw)
+}
+
+/// Shared protected-pid check for a `cgroup.procs` payload. Any non-numeric
+/// line is treated as malformed and fails closed; cgroupfs only ever emits
+/// decimal pids here.
+fn check_procs_no_protected_pids(
+    reader: &crate::proc_reader::ProcReader,
+    raw: &str,
+    rel: &str,
+    protected: &Protected,
+    protect_cfg: Option<&Protect>,
+    ancestors: &HashSet<u32>,
+) -> Result<()> {
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let pid = trimmed
+            .parse::<u32>()
+            .with_context(|| format!("malformed cgroup.procs entry in {rel}: {trimmed:?}"))?;
+        if pid <= 1 || pid == std::process::id() || ancestors.contains(&pid) {
+            bail!("cgroup {rel} contains init/self/supervisor pid {pid}");
+        }
+        if protected.immune(pid, crate::events::starttime_of(pid)) {
+            bail!("cgroup {rel} contains protected pid {pid}");
+        }
+        if let Some(cfg) = protect_cfg {
+            if crate::procscan::is_pid_protected_live_with(reader, cfg, pid) {
+                bail!("cgroup {rel} contains live-protected pid {pid}");
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Broker-aware variant of [`verify_cgroup_has_no_protected_pids`]. The live
+/// protection check reads through `reader`, so a `warden-priv`-backed core with
+/// no `CAP_SYS_PTRACE` still refuses to freeze a cgroup holding a protected
+/// process (and fails closed while the broker cannot answer).
+pub fn verify_cgroup_has_no_protected_pids_with(
+    reader: &crate::proc_reader::ProcReader,
     cgroup_rel: &str,
     protected: &Protected,
     protect_cfg: Option<&Protect>,
@@ -297,27 +478,29 @@ pub fn verify_cgroup_has_no_protected_pids(
     let root = root_override
         .map(Path::to_path_buf)
         .unwrap_or_else(cgroup2_root);
-    let mut cur = root;
-    for seg in Path::new(&rel).components() {
-        if let Component::Normal(part) = seg {
-            cur.push(part);
-            let meta = fs::symlink_metadata(&cur)
-                .with_context(|| format!("cgroup path not found: {}", cur.display()))?;
-            if meta.file_type().is_symlink() || !meta.is_dir() {
-                bail!("cgroup component {} is not a real directory", cur.display());
-            }
-        }
-    }
+    // M-01: anchor the target cgroup by descriptor instead of re-walking a
+    // pathname, then walk the subtree relative to that descriptor.
+    let dir = open_cgroup_dir_chain(&root, &rel)?;
     let ancestors = self_ancestor_pids();
-    verify_cgroup_tree_no_protected_pids(&cur, rel.as_str(), protected, protect_cfg, &ancestors, 0)
+    verify_cgroup_tree_dir_no_protected_pids(
+        reader,
+        &dir,
+        rel.as_str(),
+        protected,
+        protect_cfg,
+        &ancestors,
+        0,
+    )
 }
 
-/// Walk `cur` and every descendant cgroup: freezing a parent cgroup freezes
-/// the entire subtree, so a protected, init, supervisor, or live-protected
-/// process in any child cgroup must block the freeze just as one in `cur`
-/// does. Symlinks are never followed; the tree walk is depth-bounded.
-fn verify_cgroup_tree_no_protected_pids(
-    cur: &Path,
+/// Walk `dir` and every descendant cgroup relative to the open directory
+/// descriptor. Freezing a parent cgroup freezes the entire subtree, so a
+/// protected, init, supervisor, or live-protected process in any child cgroup
+/// must block the freeze just as one in `dir` does. Symlinks are never
+/// followed; the tree walk is depth-bounded.
+fn verify_cgroup_tree_dir_no_protected_pids(
+    reader: &crate::proc_reader::ProcReader,
+    dir: &File,
     rel: &str,
     protected: &Protected,
     protect_cfg: Option<&Protect>,
@@ -327,32 +510,19 @@ fn verify_cgroup_tree_no_protected_pids(
     if depth > 64 {
         bail!("cgroup {rel} exceeds maximum nesting depth while verifying protected pids");
     }
-    let procs_path = cur.join("cgroup.procs");
-    let raw = fs::read_to_string(&procs_path)
-        .with_context(|| format!("reading {}", procs_path.display()))?;
-    for line in raw.lines() {
-        let Ok(pid) = line.trim().parse::<u32>() else {
-            continue;
-        };
-        if pid <= 1 || pid == std::process::id() || ancestors.contains(&pid) {
-            bail!("cgroup {rel} contains init/self/supervisor pid {pid}");
-        }
-        if protected.immune(pid, crate::events::starttime_of(pid)) {
-            bail!("cgroup {rel} contains protected pid {pid}");
-        }
-        if let Some(cfg) = protect_cfg {
-            if crate::procscan::is_pid_protected_live(cfg, pid) {
-                bail!("cgroup {rel} contains live-protected pid {pid}");
-            }
-        }
-    }
-    let entries =
-        fs::read_dir(cur).with_context(|| format!("reading cgroup directory {}", cur.display()))?;
+    let raw = read_cgroup_procs(dir, rel)?;
+    check_procs_no_protected_pids(reader, &raw, rel, protected, protect_cfg, ancestors)?;
+
+    // `read_dir` through /proc/self/fd/N follows only the magic fd link, not a
+    // pathname; child directories are opened relative to `dir` with O_NOFOLLOW.
+    let fd_path = format!("/proc/self/fd/{}", dir.as_raw_fd());
+    let entries = fs::read_dir(&fd_path)
+        .with_context(|| format!("reading cgroup directory {rel} via {fd_path}"))?;
     for entry in entries {
-        let entry = entry.with_context(|| format!("reading entry in {}", cur.display()))?;
+        let entry = entry.with_context(|| format!("reading entry in cgroup {rel}"))?;
         let file_type = entry
             .file_type()
-            .with_context(|| format!("stat {}", entry.path().display()))?;
+            .with_context(|| format!("stat entry in cgroup {rel}"))?;
         if file_type.is_symlink() || !file_type.is_dir() {
             continue;
         }
@@ -360,13 +530,12 @@ fn verify_cgroup_tree_no_protected_pids(
         let Some(name_str) = name.to_str() else {
             continue;
         };
-        // Skip cgroupfs internal/control directories that are not workload cgroups.
-        if matches!(name_str, "." | "..") {
-            continue;
-        }
         let child_rel = format!("{rel}/{name_str}");
-        verify_cgroup_tree_no_protected_pids(
-            &entry.path(),
+        let child_display = Path::new(rel).join(&name);
+        let child = openat_cgroup_dir(dir, &name, &child_display)?;
+        verify_cgroup_tree_dir_no_protected_pids(
+            reader,
+            &child,
             &child_rel,
             protected,
             protect_cfg,
@@ -377,11 +546,22 @@ fn verify_cgroup_tree_no_protected_pids(
     Ok(())
 }
 
-/// Freeze (`freeze = true`) or thaw (`freeze = false`) a cgroup v2 workload.
-pub fn set_cgroup_freeze(
+fn thaw_after_failed_post_check(freeze_file: &mut File, rel: &str) {
+    let _ = freeze_file.seek(SeekFrom::Start(0));
+    let _ = freeze_file.write_all(b"0");
+    let _ = freeze_file.flush();
+    log::warn!("M-01: thawed cgroup {rel} after a failed post-freeze verification");
+}
+
+fn set_cgroup_freeze_inner(
     cgroup_rel: &str,
     freeze: bool,
     root_override: Option<&Path>,
+    post_check: Option<(
+        &crate::proc_reader::ProcReader,
+        &Protected,
+        Option<&Protect>,
+    )>,
 ) -> Result<String> {
     let self_cg = self_cgroup_rel();
     if freeze && self_cg.is_none() {
@@ -392,54 +572,97 @@ pub fn set_cgroup_freeze(
         .map(Path::to_path_buf)
         .unwrap_or_else(cgroup2_root);
 
-    // Walk components rejecting symlinks to prevent escaping out of cgroupfs.
-    let mut cur = root.clone();
-    for seg in Path::new(&rel).components() {
-        if let Component::Normal(part) = seg {
-            cur.push(part);
-            let meta = fs::symlink_metadata(&cur)
-                .with_context(|| format!("cgroup path not found: {}", cur.display()))?;
-            if meta.file_type().is_symlink() || !meta.is_dir() {
-                bail!("cgroup component {} is not a real directory", cur.display());
+    // M-01: descriptor-anchored traversal. Each component is opened relative to
+    // its parent with O_NOFOLLOW|O_DIRECTORY, so a rename or symlink swap in any
+    // intermediate path component cannot redirect this operation.
+    let dir = open_cgroup_dir_chain(&root, &rel)?;
+    let freeze_display = Path::new(&rel).join("cgroup.freeze");
+    let mut freeze_file =
+        openat_cgroup_control(&dir, "cgroup.freeze", libc::O_RDWR, &freeze_display)?;
+
+    let desired = if freeze { "1" } else { "0" };
+    freeze_file.write_all(desired.as_bytes())?;
+    freeze_file.flush()?;
+
+    if freeze {
+        // M-01: close the migration race by re-reading cgroup.procs through the
+        // same anchored descriptor after writing "1". If a protected pid is now
+        // present (or the tree cannot be verified), thaw immediately and fail.
+        let check = || -> Result<()> {
+            match post_check {
+                Some((reader, protected, protect_cfg)) => {
+                    let ancestors = self_ancestor_pids();
+                    verify_cgroup_tree_dir_no_protected_pids(
+                        reader,
+                        &dir,
+                        &rel,
+                        protected,
+                        protect_cfg,
+                        &ancestors,
+                        0,
+                    )
+                }
+                None => {
+                    let raw = read_cgroup_procs(&dir, &rel)?;
+                    for line in raw.lines() {
+                        let trimmed = line.trim();
+                        if trimmed.is_empty() {
+                            continue;
+                        }
+                        trimmed.parse::<u32>().with_context(|| {
+                            format!("malformed cgroup.procs entry in {rel}: {trimmed:?}")
+                        })?;
+                    }
+                    Ok(())
+                }
             }
+        };
+        if let Err(e) = check() {
+            thaw_after_failed_post_check(&mut freeze_file, &rel);
+            return Err(e).with_context(|| {
+                format!("post-freeze verification failed for cgroup {rel}; cgroup was thawed")
+            });
         }
     }
 
-    let freeze_file = cur.join("cgroup.freeze");
-    let meta = fs::symlink_metadata(&freeze_file).with_context(|| {
-        format!(
-            "{} not present (cgroup v2 freezer unavailable)",
-            freeze_file.display()
-        )
-    })?;
-    if meta.file_type().is_symlink() || !meta.is_file() {
-        bail!(
-            "{} is not a regular cgroup control file",
-            freeze_file.display()
-        );
-    }
-
-    let desired = if freeze { "1" } else { "0" };
-    let mut f = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
-        .open(&freeze_file)
-        .with_context(|| format!("opening {}", freeze_file.display()))?;
-    f.write_all(desired.as_bytes())?;
-    f.flush()?;
-    drop(f);
-
-    let readback = fs::read_to_string(&freeze_file)
-        .unwrap_or_default()
-        .trim()
-        .to_string();
+    // Read back through the same descriptor; do not re-open the pathname.
+    freeze_file.seek(SeekFrom::Start(0))?;
+    let mut readback = String::new();
+    freeze_file.read_to_string(&mut readback)?;
     Ok(format!(
         "cgroup={} action={} cgroup.freeze={}",
         rel,
         if freeze { "freeze" } else { "thaw" },
-        readback
+        readback.trim()
     ))
+}
+
+/// Freeze (`freeze = true`) or thaw (`freeze = false`) a cgroup v2 workload.
+pub fn set_cgroup_freeze(
+    cgroup_rel: &str,
+    freeze: bool,
+    root_override: Option<&Path>,
+) -> Result<String> {
+    set_cgroup_freeze_inner(cgroup_rel, freeze, root_override, None)
+}
+
+/// M-01: freeze with a post-write protected-pid verification through the same
+/// anchored directory descriptor. On violation the cgroup is thawed before the
+/// error is returned, so a failed freeze never leaves protected work stopped.
+pub fn set_cgroup_freeze_checked(
+    cgroup_rel: &str,
+    freeze: bool,
+    root_override: Option<&Path>,
+    reader: &crate::proc_reader::ProcReader,
+    protected: &Protected,
+    protect_cfg: Option<&Protect>,
+) -> Result<String> {
+    set_cgroup_freeze_inner(
+        cgroup_rel,
+        freeze,
+        root_override,
+        Some((reader, protected, protect_cfg)),
+    )
 }
 
 #[derive(Debug, Serialize)]
@@ -1152,6 +1375,8 @@ mod tests {
         fs::create_dir_all(&target).unwrap();
         let freeze_ctl = target.join("cgroup.freeze");
         fs::write(&freeze_ctl, b"0\n").unwrap();
+        // M-01 reads cgroup.procs after the freeze; a real cgroup always has it.
+        fs::write(target.join("cgroup.procs"), b"").unwrap();
 
         let res_f = set_cgroup_freeze("system.slice/rogue.service", true, Some(&dir)).unwrap();
         assert!(res_f.contains("cgroup.freeze=1"));
@@ -1161,6 +1386,63 @@ mod tests {
         assert!(res_t.contains("cgroup.freeze=0"));
         assert_eq!(fs::read_to_string(&freeze_ctl).unwrap().trim(), "0");
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn freeze_post_check_thaws_when_a_protected_pid_is_present() {
+        let dir = std::env::temp_dir().join(format!(
+            "warden_cg_race_{}_{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let target = dir.join("system.slice/race.service");
+        fs::create_dir_all(&target).unwrap();
+        let freeze_ctl = target.join("cgroup.freeze");
+        fs::write(&freeze_ctl, b"0\n").unwrap();
+        // PID 1 is always refused by the post-freeze check; the cgroup must be
+        // thawed before the error is returned.
+        fs::write(target.join("cgroup.procs"), b"1\n").unwrap();
+
+        let reader = crate::proc_reader::ProcReader::local();
+        let err = set_cgroup_freeze_checked(
+            "system.slice/race.service",
+            true,
+            Some(&dir),
+            &reader,
+            &Protected::default(),
+            None,
+        )
+        .expect_err("post-freeze protected pid must fail");
+        assert!(err.to_string().contains("thawed"), "{err}");
+        assert_eq!(fs::read_to_string(&freeze_ctl).unwrap().trim(), "0");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn freeze_without_cgroup_procs_fails_closed_and_thaws() {
+        let dir = std::env::temp_dir().join(format!(
+            "warden_cg_noprocs_{}_{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let target = dir.join("system.slice/noprocs.service");
+        fs::create_dir_all(&target).unwrap();
+        let freeze_ctl = target.join("cgroup.freeze");
+        fs::write(&freeze_ctl, b"0\n").unwrap();
+
+        let err = set_cgroup_freeze("system.slice/noprocs.service", true, Some(&dir))
+            .expect_err("missing cgroup.procs must fail closed");
+        assert!(err.to_string().contains("thawed"), "{err}");
+        assert_eq!(fs::read_to_string(&freeze_ctl).unwrap().trim(), "0");
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1201,5 +1483,66 @@ mod tests {
         );
         assert!(real_file.exists(), "target file must remain untouched");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn remote_kill_uses_priv_broker_and_fails_closed_when_missing() {
+        use std::os::unix::process::ExitStatusExt;
+
+        let broker = crate::priv_broker::TestPrivBroker::start("remote");
+        let socket_path = broker.path().to_path_buf();
+        let broker_uid = broker.uid();
+        let broker_gid = broker.gid();
+        let client = broker.client();
+
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("spawn sleep");
+        let pid = child.id();
+        let start = crate::events::starttime_of(pid).expect("starttime");
+        let (ok, outcome) = execute_kill_process(
+            pid,
+            Some(start),
+            "kill",
+            &Protected::default(),
+            None,
+            Some(&client),
+        );
+        assert!(ok, "broker-routed remote kill failed: {outcome}");
+        let status = child.wait().expect("reap child");
+        assert_eq!(
+            status.signal(),
+            Some(libc::SIGKILL),
+            "priv broker did not deliver the remote SIGKILL: {status:?}"
+        );
+        broker.stop().expect("priv broker fixture stopped cleanly");
+
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("spawn sleep");
+        let pid = child.id();
+        let start = crate::events::starttime_of(pid).expect("starttime");
+        let missing = PrivBrokerClient::new(socket_path, broker_uid, broker_gid);
+        let (ok, outcome) = execute_kill_process(
+            pid,
+            Some(start),
+            "kill",
+            &Protected::default(),
+            None,
+            Some(&missing),
+        );
+        assert!(
+            !ok,
+            "missing priv broker must fail the remote action: {outcome}"
+        );
+        assert_eq!(
+            child.try_wait().expect("poll child"),
+            None,
+            "remote kill must not fall back to a local signal when the broker is missing"
+        );
+        let _ = child.kill();
+        let _ = child.wait();
     }
 }

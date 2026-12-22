@@ -1507,20 +1507,21 @@ pub struct DpiUnixSocketTap {
 impl DpiUnixSocketTap {
     /// Safely bind a non-blocking, owner-only (`0600`) Unix datagram socket.
     /// Refuses relative paths, `..` traversal, symlinked/unowned/group-or-world-writable
-    /// parents, and applies `umask(0o077)` around `bind()` to eliminate pre-chmod races (M-4).
+    /// parents. M-03: bind inside a private `0700` staging directory, chmod the
+    /// socket to `0600` there, then atomically rename it into the target path.
+    /// This closes the bind-to-chmod window without mutating the process umask.
     pub fn bind(path: &std::path::Path) -> std::io::Result<Self> {
         use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
-        static UMASK_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        static STAGE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-        struct UmaskGuard {
-            prev: libc::mode_t,
+        struct StageGuard {
+            dir: std::path::PathBuf,
+            sock: std::path::PathBuf,
         }
-        impl Drop for UmaskGuard {
+        impl Drop for StageGuard {
             fn drop(&mut self) {
-                // SAFETY: restoring process umask saved immediately before `bind()`.
-                unsafe {
-                    libc::umask(self.prev);
-                }
+                let _ = std::fs::remove_file(&self.sock);
+                let _ = std::fs::remove_dir(&self.dir);
             }
         }
 
@@ -1534,58 +1535,93 @@ impl DpiUnixSocketTap {
                 "dpi socket path must be absolute without parent traversal",
             ));
         }
+        let Some(parent) = path.parent() else {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "dpi socket path must have a parent directory",
+            ));
+        };
+        if path.file_name().is_none() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "dpi socket path must name a socket",
+            ));
+        }
         // RC7-079: Walk every ancestor directory from `/` down to `parent`,
         // refusing symlinks, untrusted ownership, or unsticky group/world write bits.
         // SAFETY: `geteuid()` has no memory invariants.
         let my_uid = unsafe { libc::geteuid() };
-        if let Some(parent) = path.parent() {
-            let mut cur = std::path::PathBuf::new();
-            for comp in parent.components() {
-                cur.push(comp);
-                let meta = std::fs::symlink_metadata(&cur)?;
-                if meta.file_type().is_symlink() || !meta.is_dir() {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::PermissionDenied,
-                        "dpi socket ancestor must be a real non-symlink directory",
-                    ));
-                }
-                let owner_uid = meta.uid();
-                if owner_uid != 0 && owner_uid != my_uid {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::PermissionDenied,
-                        "dpi socket ancestor directory is not owned by root or current user",
-                    ));
-                }
-                let mode = meta.mode();
-                let is_immediate_parent = cur == parent;
-                let sticky_root_dir = owner_uid == 0 && (mode & 0o1000) != 0;
-                if (mode & 0o022) != 0 && (is_immediate_parent || !sticky_root_dir) {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::PermissionDenied,
-                        "dpi socket parent directory must not be group- or world-writable",
-                    ));
-                }
-            }
-        }
-        if let Ok(meta) = std::fs::symlink_metadata(path) {
-            if !meta.file_type().is_socket() {
+        let mut cur = std::path::PathBuf::new();
+        for comp in parent.components() {
+            cur.push(comp);
+            let meta = std::fs::symlink_metadata(&cur)?;
+            if meta.file_type().is_symlink() || !meta.is_dir() {
                 return Err(std::io::Error::new(
-                    std::io::ErrorKind::AlreadyExists,
-                    "refusing to unlink non-socket path for dpi tap",
+                    std::io::ErrorKind::PermissionDenied,
+                    "dpi socket ancestor must be a real non-symlink directory",
                 ));
             }
-            std::fs::remove_file(path)?;
+            let owner_uid = meta.uid();
+            if owner_uid != 0 && owner_uid != my_uid {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "dpi socket ancestor directory is not owned by root or current user",
+                ));
+            }
+            let mode = meta.mode();
+            let is_immediate_parent = cur == parent;
+            let sticky_root_dir = owner_uid == 0 && (mode & 0o1000) != 0;
+            if (mode & 0o022) != 0 && (is_immediate_parent || !sticky_root_dir) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "dpi socket parent directory must not be group- or world-writable",
+                ));
+            }
         }
-        let sock = {
-            let _guard = UMASK_LOCK
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            // SAFETY: setting restrictive `0o077` umask while holding UMASK_LOCK.
-            let prev = unsafe { libc::umask(0o077) };
-            let _restore = UmaskGuard { prev };
-            std::os::unix::net::UnixDatagram::bind(path)?
+
+        // M-03: a private staging directory in the same (already validated)
+        // parent gives us an atomic rename into the final path. The directory is
+        // created with mode 0700 and explicitly re-chmodded so the process umask
+        // cannot widen it.
+        let mut staged = None;
+        for _ in 0..32 {
+            let seq = STAGE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let dir = parent.join(format!(".wd{}{:x}", std::process::id(), seq));
+            match std::fs::create_dir(&dir) {
+                Ok(()) => {
+                    if let Err(err) =
+                        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))
+                    {
+                        let _ = std::fs::remove_dir(&dir);
+                        return Err(err);
+                    }
+                    staged = Some(dir);
+                    break;
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(err) => return Err(err),
+            }
+        }
+        let Some(stage_dir) = staged else {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                "could not create a private dpi socket staging directory",
+            ));
         };
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+        let staged_sock = stage_dir.join("s");
+        let guard = StageGuard {
+            dir: stage_dir,
+            sock: staged_sock.clone(),
+        };
+        if staged_sock.as_os_str().as_encoded_bytes().len() >= 108 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "dpi socket staging path exceeds the Unix socket path limit",
+            ));
+        }
+
+        let sock = std::os::unix::net::UnixDatagram::bind(&staged_sock)?;
+        std::fs::set_permissions(&staged_sock, std::fs::Permissions::from_mode(0o600))?;
         sock.set_nonblocking(true)?;
         // RC7-079: Enable `SO_PASSCRED` so `recvmsg` authenticates kernel peer UIDs.
         {
@@ -1605,6 +1641,20 @@ impl DpiUnixSocketTap {
                 return Err(std::io::Error::last_os_error());
             }
         }
+
+        // Refuse to replace anything but a stale socket, then atomically move
+        // the already-0600 socket into place.
+        if let Ok(meta) = std::fs::symlink_metadata(path) {
+            if !meta.file_type().is_socket() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::AlreadyExists,
+                    "refusing to unlink non-socket path for dpi tap",
+                ));
+            }
+            std::fs::remove_file(path)?;
+        }
+        std::fs::rename(&staged_sock, path)?;
+        let _ = std::fs::remove_dir(&guard.dir);
         Ok(Self {
             sock,
             path: path.to_path_buf(),

@@ -101,6 +101,16 @@ fn the_documented_network_programs_are_the_ones_that_ship() {
             "coverage matrix promises {expected} but it is not in the embedded object"
         );
     }
+    for contained in ["lsm/socket_create", "lsm/socket_sendmsg", "lsm/netlink_send"] {
+        assert!(
+            sections.iter().any(|s| s == contained),
+            "containment anti-bypass hook {contained} is missing from the embedded object"
+        );
+    }
+    assert!(
+        COVERAGE_DOC.contains("lsm/socket_sendmsg") && COVERAGE_DOC.contains("lsm/netlink_send"),
+        "coverage matrix must document the containment-only sendmsg/netlink anti-bypass guards"
+    );
 }
 
 #[test]
@@ -167,7 +177,6 @@ fn no_packet_level_hook_sneaks_in() {
     // unsupported, exactly as the coverage matrix says.
     for forbidden in [
         "sockops",
-        "lsm/socket_sendmsg",
         "lsm/socket_recvmsg",
         "lsm/socket_sock_rcv_skb",
         "lsm/socket_setsockopt",

@@ -1,13 +1,14 @@
 # Support
 
-WARDEN is a community-maintained release candidate (`v0.1.0-rc.8`). This document describes the
+WARDEN is a community-maintained release candidate (`v0.1.0-rc.9`). This document describes the
 support boundary that actually exists; it does not promise a service level.
 
 ## Supported versions
 
 | Version | Security fixes | General help |
 |---|---|---|
-| `v0.1.0-rc.8` (current source candidate) | Best effort on the current candidate line | Current source only; unpublished and unqualified; privileged and soak qualification rows `NOT_RUN` |
+| `v0.1.0-rc.9` (current source candidate) | Best effort on the current candidate line | Current source only; unpublished and not fully qualified. The current rebuilt working-tree object `c050b2e6…` has not been requalified as a whole: on the current Release Candidate 9 object the five guest-kernel rows were separately executed from scratch and all passed 253 PASS / 0 FAIL / 0 BLOCKED each (1,265 PASS total; all 30 BPF-LSM hooks attached), the standalone egress (96/96) and kill-responder (49/49) matrices `PASS` on one Debian 12 guest, the rebuilt object's `warden_egress_pkt` passed a kernel-7.0 verifier-load diagnostic (`LOAD OK`, not a qualification row), the bare-host qualification row `PASS`ed 57/0/0/0 with host config unchanged, the clean-host installer/operator row `FAIL`ed its pre-reboot phase 57 PASS / 4 FAIL / 0 BLOCKED / 0 SKIPPED on four `systemctl reload` checks (post-reboot `NOT_RUN`), and every remaining unexecuted privileged qualification row is `NOT_RUN`; production `NOT QUALIFIED` |
+| `v0.1.0-rc.8` (previous source candidate) | Historical only | Historical only; unpublished and unqualified; superseded by `v0.1.0-rc.9`. Its frozen artifact `034c7517…` / object `de280808…` passed five guest-kernel rows (253 PASS / 0 FAIL / 0 BLOCKED each; 1,265 PASS total) that apply only to that frozen artifact/object; other rows remain `NOT_RUN` there and no evidence transfers |
 | `v0.1.0-rc.7` (previous source candidate) | Historical only | Historical only; unpublished and unqualified; superseded by `v0.1.0-rc.8`; its evidence belongs to artifact `a5c297e8…` / object `5cec550c…` and does not transfer |
 | `v0.1.0-rc.6` (previous source candidate) | Historical only | Historical only; superseded by `v0.1.0-rc.7`; its evidence belongs to artifact `80828fb0…` / object `241dd44b…` and does not transfer |
 | `v0.1.0-rc.5` (previous source candidate) | Historical only | Historical only; superseded by `v0.1.0-rc.6`; its armed egress attach failed on every tested kernel |

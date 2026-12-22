@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""WARDEN-PRQ-01 - live kill-responder edge matrix (rc.6).
+"""WARDEN-PRQ-01 - live kill-responder edge matrix (rc.9).
 
 Runs inside a disposable guest as root against the shipped `warden` artifact and
 drives the real detect -> responder -> pidfd_send_signal path. It extends the
-9-check Phase 6 kill row with the cases the rc.6 ledger still lists as open:
+9-check Phase 6 kill row with the cases the rc.9 ledger still lists as open:
 
   * safe defaults: mode=enforce with every `respond.kill_*` false reports the
     same four classes as `action=observed` and kills nobody;
@@ -50,7 +50,7 @@ import tempfile
 import time
 from pathlib import Path
 
-EXPECTED_SHA = "80828fb077787ab90f0c238cdd838e3d94fe15059b95e7aa20724dcc7fb8bf4b"
+EXPECTED_SHA = "93456cbe186aa904cb8e4177ff5f2efae9b4fe73c9e1dc51ba9feeee27ed46b4"
 
 PASS = "EXECUTED AND PASSED"
 FAIL = "EXECUTED AND FAILED"
@@ -1092,7 +1092,7 @@ class Harness:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="WARDEN rc.6 live kill-responder edge matrix")
+    parser = argparse.ArgumentParser(description="WARDEN rc.9 live kill-responder edge matrix")
     parser.add_argument("outdir", nargs="?", default="/root/qual/kill-evidence")
     parser.add_argument("--warden-bin", default="/root/qual/warden")
     parser.add_argument("--expected-sha", default=EXPECTED_SHA)

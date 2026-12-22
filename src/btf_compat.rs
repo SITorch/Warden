@@ -431,8 +431,17 @@ impl RawBtf {
     /// Resolve typedef/const/volatile/restrict wrappers to the underlying type.
     /// The fexit parameter's pointee is `struct sock`, for example, whether the
     /// prototype spells it `sock`, `const sock`, or a typedef to either.
+    ///
+    /// BTF type id 0 is `void`, not a missing type: `const void *` is a pointer
+    /// to a `CONST` record whose target is 0. Treating 0 as out-of-range made
+    /// every `bpf_lsm_inode_setxattr` prototype fail its arity preflight, which
+    /// in turn rolled back all confirmed BPF-LSM links and forced detection-only
+    /// mode. The resolver therefore stops at 0 and lets the caller spell it.
     fn resolve_id(&self, mut id: u32) -> Result<u32, BtfReadError> {
         for _ in 0..32 {
+            if id == 0 {
+                return Ok(0);
+            }
             let ty = self.type_by_id(id)?;
             if matches!(
                 ty.kind,
@@ -448,12 +457,24 @@ impl RawBtf {
 
     fn observed_arg(&self, id: u32) -> Result<ObservedArg, BtfReadError> {
         let id = self.resolve_id(id)?;
+        if id == 0 {
+            return Ok(ObservedArg {
+                kind: KIND_UNKNOWN,
+                type_name: "void".to_string(),
+                pointee: None,
+                size_bytes: 0,
+            });
+        }
         let ty = self.type_by_id(id)?;
         let type_name = self.string_at(ty.name_off)?.to_string();
         let pointee = if ty.kind == KIND_PTR {
             let target_id = self.resolve_id(ty.data)?;
-            let target = self.type_by_id(target_id)?;
-            Some(self.string_at(target.name_off)?.to_string())
+            if target_id == 0 {
+                Some("void".to_string())
+            } else {
+                let target = self.type_by_id(target_id)?;
+                Some(self.string_at(target.name_off)?.to_string())
+            }
         } else {
             None
         };
@@ -1056,6 +1077,35 @@ mod tests {
                     .join("; ")
             );
         }
+
+        // The dual-arity BPF-LSM selectors must tolerate `const void *` (BTF
+        // type id 0) in real prototypes. Only ask about functions this kernel
+        // actually exports; an absent hook is a loader decision, not a parse
+        // failure.
+        if btf.signature("bpf_lsm_inode_setxattr").is_ok() {
+            assert!(
+                select_inode_setxattr_variant(&btf).is_ok(),
+                "real bpf_lsm_inode_setxattr prototype must select an ABI variant"
+            );
+        }
+        if btf.signature("bpf_lsm_inode_setattr").is_ok() {
+            assert!(
+                select_inode_setattr_variant(&btf).is_ok(),
+                "real bpf_lsm_inode_setattr prototype must select an ABI variant"
+            );
+        }
+        if btf.signature("bpf_lsm_inode_removexattr").is_ok() {
+            assert!(
+                select_inode_removexattr_variant(&btf).is_ok(),
+                "real bpf_lsm_inode_removexattr prototype must select an ABI variant"
+            );
+        }
+        if btf.signature("bpf_lsm_bpf").is_ok() {
+            assert!(
+                select_bpf_variant(&btf).is_ok(),
+                "real bpf_lsm_bpf prototype must select an ABI variant"
+            );
+        }
     }
 
     #[test]
@@ -1173,6 +1223,65 @@ mod tests {
         );
         let err = select_inode_setattr_variant(&build(4)).unwrap_err();
         assert!(err.contains("refusing to attach"), "{err}");
+    }
+
+    #[test]
+    fn select_inode_setxattr_accepts_a_const_void_value_pointer() {
+        // Real kernels spell the `value` argument as `const void *`, and BTF
+        // represents that as PTR -> CONST -> type id 0 (`void`). Treating id 0
+        // as an out-of-range type id broke the arity preflight on every target
+        // kernel and rolled back all confirmed BPF-LSM links.
+        let mut strings = vec![0];
+        let int_s = add_string(&mut strings, "int");
+        let char_s = add_string(&mut strings, "char");
+        let idmap = add_string(&mut strings, "mnt_idmap");
+        let dentry = add_string(&mut strings, "dentry");
+        let func = add_string(&mut strings, "bpf_lsm_inode_setxattr");
+
+        let mut types = Vec::new();
+        types.extend(type_bytes(int_s, KIND_INT, 1, 4, &0u32.to_le_bytes())); // 1
+        types.extend(type_bytes(idmap, KIND_STRUCT, 0, 0, &[])); // 2
+        types.extend(type_bytes(0, KIND_PTR, 0, 2, &[])); // 3 -> mnt_idmap *
+        types.extend(type_bytes(dentry, KIND_STRUCT, 0, 0, &[])); // 4
+        types.extend(type_bytes(0, KIND_PTR, 0, 4, &[])); // 5 -> dentry *
+        types.extend(type_bytes(0, KIND_CONST, 0, 7, &[])); // 6 -> const char
+        types.extend(type_bytes(char_s, KIND_INT, 1, 1, &0u32.to_le_bytes())); // 7
+        types.extend(type_bytes(0, KIND_PTR, 0, 6, &[])); // 8 -> const char *
+        types.extend(type_bytes(0, KIND_CONST, 0, 0, &[])); // 9 -> const void
+        types.extend(type_bytes(0, KIND_PTR, 0, 9, &[])); // 10 -> const void *
+        types.extend(type_bytes(func, KIND_FUNC, 0, 12, &[])); // 11 -> proto 12
+
+        let param_ids: [u32; 6] = [3, 5, 8, 10, 1, 1];
+        let mut params = Vec::new();
+        for tid in param_ids {
+            params.extend_from_slice(&0u32.to_le_bytes());
+            params.extend_from_slice(&tid.to_le_bytes());
+        }
+        types.extend(type_bytes(
+            0,
+            KIND_FUNC_PROTO,
+            param_ids.len() as u32,
+            1,
+            &params,
+        )); // 12
+
+        let mut hdr = Vec::new();
+        hdr.extend_from_slice(&BTF_MAGIC.to_le_bytes());
+        hdr.push(1);
+        hdr.push(0);
+        hdr.extend_from_slice(&24u32.to_le_bytes());
+        hdr.extend_from_slice(&0u32.to_le_bytes());
+        hdr.extend_from_slice(&(types.len() as u32).to_le_bytes());
+        hdr.extend_from_slice(&(types.len() as u32).to_le_bytes());
+        hdr.extend_from_slice(&(strings.len() as u32).to_le_bytes());
+        hdr.extend_from_slice(&types);
+        hdr.extend_from_slice(&strings);
+
+        let btf = RawBtf::parse(&hdr).expect("parse synthetic inode_setxattr BTF");
+        assert_eq!(
+            select_inode_setxattr_variant(&btf).unwrap(),
+            InodeSetxattrVariant::SixArgIdmap
+        );
     }
 
     #[test]

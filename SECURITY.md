@@ -29,24 +29,83 @@ The repository administrator records all three checks here:
 
 | Version | Supported |
 |---|---|
-| `v0.1.0-rc.8` (current source candidate) | Unpublished and unqualified; security fixes on the current line on a best-effort basis, no stability guarantee |
+| `v0.1.0-rc.9` (current source candidate) | Unpublished and unqualified; security fixes on the current line on a best-effort basis, no stability guarantee. The current rebuilt working-tree object `c050b2e6…` has not been requalified as a whole: on the current Release Candidate 9 object the five guest-kernel rows were separately executed from scratch and all passed 253 PASS / 0 FAIL / 0 BLOCKED each (1,265 PASS total; all 30 BPF-LSM hooks attached), the standalone egress (96/96) and kill-responder (49/49) matrices `PASS` on one Debian 12 guest, the rebuilt object's `warden_egress_pkt` passed a kernel-7.0 verifier-load diagnostic (`LOAD OK`, not a qualification row), the bare-host qualification row `PASS`ed 57/0/0/0 with host config unchanged, the clean-host installer/operator row `FAIL`ed its pre-reboot phase 57 PASS / 4 FAIL / 0 BLOCKED / 0 SKIPPED on four `systemctl reload` checks (post-reboot `NOT_RUN`), and every remaining unexecuted privileged qualification row is `NOT_RUN`; frozen rc.8 evidence applies only to artifact `034c7517…` / historical object `de280808…` |
+| `v0.1.0-rc.8` (previous source candidate) | Historical only; unpublished and unqualified; superseded by `v0.1.0-rc.9`; its frozen artifact `034c7517…` / object `de280808…` five-guest-row evidence applies only to that frozen artifact/object and does not transfer |
 | `v0.1.0-rc.7` (previous source candidate) | Historical only; unpublished and unqualified; superseded by `v0.1.0-rc.8`; its evidence belongs to artifact `a5c297e8…` / object `5cec550c…` and does not transfer |
 | `v0.1.0-rc.6` (previous source candidate) | Historical only; unpublished and unqualified; superseded by `v0.1.0-rc.7`; its five-guest compatibility, containment and clean-host evidence belongs to artifact `80828fb0…` / object `241dd44b…` and does not transfer |
 | `v0.1.0-rc.5` (previous source candidate) | Historical only; superseded by `v0.1.0-rc.6`; its egress enforcement attach failed on every kernel (`bpf_link_create EINVAL`) and is not a supported build |
 | `v0.1.0-rc.4` (previous source candidate) | Historical only; superseded by `v0.1.0-rc.5` |
 | `v0.1.0-rc.3` (previous source candidate) | Historical only; superseded by `v0.1.0-rc.4` |
-| `v0.1.0-rc.2` (last published pre-release) | Security fixes on a best-effort basis; superseded by `v0.1.0-rc.8` |
+| `v0.1.0-rc.2` (last published pre-release) | Security fixes on a best-effort basis; superseded by `v0.1.0-rc.9` |
 | `v0.1.0-rc.1` (previous candidate) | Historical only; superseded by `v0.1.0-rc.2` |
 | development `main` | Yes — preferred target for reports against current code |
 
-The current Release Candidate 8 object (`1885a842…`, 2,469,968 bytes; 82 program sections / 88 program symbols: 73 logical programs, 6 cross-kernel ABI variants and 9 `fentry` fast-path trampolines) has **not
-been requalified**: privileged compatibility, armed-enforcement, containment,
-live-delivery and 24 h soak rows are `NOT_RUN`, and production remains
-`NOT QUALIFIED`. This object includes the Wave-4, Wave-5, Wave-6, Wave-7 and
-Wave-8 post-audit hardening fixes across BPF, containment, delivery, detection,
-self-defense and process enforcement; those source fixes do not change the
-qualification boundary, and no release binary is built for this rebuilt object
-(the prior Wave-4 local binary `99fcaf4e…` is superseded).
+The current rebuilt working-tree object is 2,249,120 bytes, SHA-256
+`c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6`, FNV-1a
+`c05189a4cf75ef6d` (`bpf/.built-from` source digest
+`2b64f01cdfd2cd7fd4df3e569d9b9a827b455c0dd144a35455354819714f4be3`; 84
+program sections / 90 program symbols: 75 logical programs including 32
+observational sensors, 6 `fexit` counters and thirty BPF-LSM hooks, 4 cgroup
+egress gates, 2 `cgroup_skb` wire taps and 1 optional XDP shield; plus 6
+cross-kernel ABI variants and 9 `fentry` trampolines). It includes the Wave-4
+through Wave-8 post-audit hardening fixes, the P0/P1/P2 master-audit fixes,
+pinned `rustls`/`ring` TLS replacing OpenSSL linkage (no custom crypto), the
+Phase 1c broker privilege boundary, and the phase-decomposed
+`warden_egress_pkt` implementation that fixes the kernel-7.0 verifier failure;
+those source changes do not change the qualification boundary. **This rebuilt
+object has not been requalified as a whole**: on the current Release Candidate
+9 object the five guest-kernel rows were separately executed from scratch and
+all passed 253 PASS / 0 FAIL / 0 BLOCKED each (1,265 PASS total; all 30 BPF-LSM
+hooks attached), the standalone egress (96/96) and kill-responder (49/49)
+matrices `PASS` on one Debian 12 guest; the bare-host qualification row
+`PASS`ed 57 PASS / 0 FAIL / 0 BLOCKED / 0 SKIPPED with host config unchanged
+on host kernel `7.0.0-15-generic`; the clean-host installer/operator row
+`FAIL`ed its pre-reboot phase 57 PASS / 4 FAIL / 0 BLOCKED / 0 SKIPPED
+(`verdict=FAIL`, post-reboot `NOT_RUN`) on four `systemctl reload` checks
+because the armed self-cgroup guard blocks systemd's reload helper cgroup
+attach (`status=219/CGROUP`); `evidence/rc9-kernel-matrix-v3/TOTALS.txt`
+records `pass=1524 fail=4 blocked=0`; the rebuilt object's `warden_egress_pkt`
+passed a kernel-7.0 verifier-load diagnostic (`LOAD OK: warden_egress_pkt`,
+`processed 42774 insns`; not a qualification row); earlier rc.9 v2 bare-host
+attempts on the superseded rc.9 artifact/object are historical only (see
+`PRQ_05` §0.5); and every remaining unexecuted privileged qualification row is
+`NOT_RUN`, and production remains `NOT QUALIFIED`.
+The frozen Release Candidate 8 artifact is an unpublished, unqualified
+portable candidate binary built from `main` at `bb90fb6` inside an Ubuntu
+22.04.5 container (highest required symbol `GLIBC_2.34`)
+(`target/release/warden`, 9,897,368 bytes, SHA-256
+`034c7517fdcad697bee6bed4d2c3f0c4bf3fce50fb7f3fed00c34eec9f46a10a`, reporting
+`warden 0.1.0-rc.8 — eBPF object 2321824 bytes (fnv-1a a0bc87a7299d31ab)`). It
+embeds the historical object
+`de280808ef456edf68879add280b96d33849f78a151a89bfdc54ffde556d7932`
+(2,321,824 bytes, FNV-1a `a0bc87a7299d31ab`; 82 program sections / 88 program
+symbols: 73 logical programs, 6 cross-kernel ABI variants and 9 `fentry`
+fast-path trampolines; superseded `bpf/.built-from` source digest
+`709f8c8c…`). Five guest-kernel rows passed on that frozen artifact/object
+only (253 PASS / 0 FAIL / 0 BLOCKED each; 1,265 PASS total), while the
+bare-host row, standalone exhaustive egress matrix, standalone kill-responder
+edge matrix, real host containment, deep remote actions, Phase 2 posture,
+live WardenCloud/SENTINEL delivery, E-09 forced insert refusal, clean-host
+installer/operator row and 24 h soak remain `NOT_RUN`. That evidence must not
+be carried forward as qualification of the current Release Candidate 9
+object, and on the current rebuilt working-tree object the five guest-kernel
+rows were separately executed from scratch and all passed 253 PASS / 0 FAIL / 0 BLOCKED each
+(1,265 PASS total), the standalone
+egress (96/96) and kill-responder (49/49) matrices `PASS` on one Debian 12
+guest, the rebuilt object's `warden_egress_pkt` passed a kernel-7.0
+verifier-load diagnostic (`LOAD OK`, not a qualification row), the bare-host
+qualification row `PASS`ed 57/0/0/0 with host config unchanged (see `PRQ_05`
+§0.4.1), the clean-host installer/operator row `FAIL`ed its pre-reboot phase
+57 PASS / 4 FAIL / 0 BLOCKED / 0 SKIPPED on four `systemctl reload` checks
+(post-reboot `NOT_RUN`; see `PRQ_05` §0.4.2), and every remaining unexecuted
+privileged row is `NOT_RUN`. The frozen artifact is
+not tagged, packaged, published or recorded as a qualification artifact. All
+earlier rc.8 builds and objects — including the Wave-4 local binary
+`99fcaf4e…` / object `9dab3b20…`, the earlier host-built candidate
+`a66ac5a5…` (10,050,080 bytes, `GLIBC_2.39`, never qualified),
+loader-rejected `86608833…`, verifier-rejected `dcf413fb…` / object
+`1885a842…`, and the other intermediates listed in `PRQ_05` §1.2.1 — are
+superseded and must not be paired with the frozen final artifact/object.
 
 Pre-Alpha internal builds are not supported. Because there are no prior public
 releases, there is no supported older line.

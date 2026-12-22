@@ -1,6 +1,9 @@
 //! Regression tests for all 17 `warden_v9.1` findings (`V9-H01`..`V9-H03`,
 //! `V9-M01`..`V9-M08`, `V9-L01`..`V9-L06`).
 
+#[path = "support/source_scan.rs"]
+mod source_scan;
+
 use std::collections::BTreeMap;
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
@@ -123,7 +126,7 @@ fn v9_h01_process_apply_receipt_persists_bundle_cache_on_fast_ack_and_shutdown()
     );
     let _ = std::fs::remove_dir_all(&state_dir);
 
-    let cs = read_src("src/cloud_sync.rs");
+    let cs = source_scan::module_source("src/cloud_sync.rs");
     assert!(
         cs.matches("process_apply_receipt(").count() >= 4,
         "V9-H01: definition + all 3 receipt-drain sites must call process_apply_receipt"
@@ -259,7 +262,7 @@ fn v9_m02_hydration_respects_degraded_lock_and_policy_flags() {
     );
     let _ = std::fs::remove_dir_all(&state_dir);
 
-    let main_src = read_src("src/main.rs");
+    let main_src = read_src("src/daemon.rs");
     assert!(
         main_src.matches("loaded.xdp_effective()").count() >= 2,
         "V9-M02: startup and SIGHUP shun hydration must check loaded.xdp_effective()"
@@ -315,7 +318,7 @@ fn v9_m07_exited_container_process_never_falls_back_to_host_binary() {
 
 #[test]
 fn v9_m08_startup_and_sighup_protect_resolved_infra_ips() {
-    let main_src = read_src("src/main.rs");
+    let main_src = read_src("src/daemon.rs");
     assert!(
         main_src
             .matches("for infra_ip in extract_infra_ips(")

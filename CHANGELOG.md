@@ -7,19 +7,87 @@ and the project follows Semantic Versioning.
 
 ## [Unreleased]
 
-No changes are queued after `0.1.0-rc.8`.
+No changes are queued after `0.1.0-rc.9`.
 
+## [0.1.0-rc.9] — 2026-12-21
+
+Unpublished, untagged, and unqualified `0.1.0-rc.9` source candidate; no
+rc.9 tag, package, published artifact or qualification record is claimed. An
+unpublished, unqualified portable candidate binary was built from this tree
+with Zig targeting glibc 2.34 (`target/release/warden`, 11,158,400 bytes,
+SHA-256 `93456cbe186aa904cb8e4177ff5f2efae9b4fe73c9e1dc51ba9feeee27ed46b4`, highest required symbol `GLIBC_2.34`, no
+`libssl`/`libcrypto` linkage); it is not a qualification artifact and has not
+been qualified. This
+candidate fixes the P0/P1/P2 issues from the WARDEN v3 master audit (kernel LSM
+attach/rollback and self-defense boundaries, containment and freezer safety,
+cloud/TLS validation, detection and installer hardening), replaces host
+OpenSSL linkage with pinned `rustls` = 0.23.46 and `ring` = 0.17.14 (no custom
+crypto), adds the Phase 1c fixed-verb responder and privileged-identity
+broker opted in via `--broker` / `--priv-broker`, and replaces the monolithic
+inline `warden_egress_pkt` egress CFG with a small orchestrator over four
+`noinline` BPF subprograms exchanging a fixed per-CPU scratch tuple
+(`egress_pkt_state_map`), fixing the kernel-7.0 verifier instruction-limit
+failure. The embedded eBPF object is
+84 program sections / 90 program symbols (75 logical CO-RE eBPF programs: 32
+observational sensors, 6 `fexit` counters, thirty BPF-LSM hooks, 4 cgroup
+egress gates, 2 `cgroup_skb` wire taps and 1 optional XDP shield; plus 6
+cross-kernel ABI variants and 9 `fentry` trampolines): 2,249,120 bytes, SHA-256
+`c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6`, FNV-1a
+`c05189a4cf75ef6d`, `bpf/.built-from` source digest
+`2b64f01cdfd2cd7fd4df3e569d9b9a827b455c0dd144a35455354819714f4be3`. This object
+is unqualified as a whole — on the current Release Candidate 9 object the five
+guest-kernel rows were separately executed from scratch and all passed 253 PASS / 0 FAIL /
+0 BLOCKED each (1,265 PASS total) with all 30 BPF-LSM hooks attached on every
+kernel, the standalone egress (96/96) and kill-responder (49/49) matrices
+`PASS` on one Debian 12 guest; the bare-host qualification row `PASS`ed 57 PASS
+/ 0 FAIL / 0 BLOCKED / 0 SKIPPED with host config unchanged on host kernel
+`7.0.0-15-generic`; the clean-host installer/operator row `FAIL`ed its
+pre-reboot phase on a fresh disposable Debian 13 VM with 57 PASS / 4 FAIL / 0
+BLOCKED / 0 SKIPPED (`verdict=FAIL`, post-reboot `NOT_RUN`) on four
+`systemctl reload` checks because the armed self-cgroup guard blocks systemd's
+reload helper cgroup attach (`status=219/CGROUP`); `TOTALS.txt` records
+`pass=1524 fail=4 blocked=0`; the rebuilt object's `warden_egress_pkt` passed a
+kernel-7.0 verifier-load diagnostic (`LOAD OK: warden_egress_pkt`, `processed
+42774 insns`; not a qualification row); earlier rc.9 v2 bare-host attempts on
+the superseded rc.9 artifact/object are historical only (see `PRQ_05` §0.5);
+and every remaining unexecuted privileged qualification row is `NOT_RUN`; the rc.8
+five-guest-row evidence belongs only to the frozen artifact `034c7517…` /
+historical object `de280808…` and must not be carried forward. Production
+remains `NOT QUALIFIED`.
 ## [0.1.0-rc.8] — 2026-12-19
 
-Unpublished, untagged, and not qualified. This candidate integrates the Wave-3
+Unpublished, untagged, and not fully qualified. This candidate integrates the Wave-3
 through Wave-8 hardening packages and rebuilds the embedded eBPF object to 82 program sections
 (88 program symbols): 73 logical programs, six cross-kernel ABI variants and
-nine `fentry` fast-path trampolines. No release binary is built for this
-rebuilt object; the prior Wave-4 local binary `99fcaf4e…` is superseded and
-must not be paired with it. No privileged qualification has been run
-against the rc.8 object: compatibility, armed-enforcement, containment,
-live-delivery and 24 h soak rows are `NOT_RUN`, and rc.6/rc.7 evidence belongs
-to its own artifacts and does not transfer. Production remains `NOT QUALIFIED`.
+nine `fentry` fast-path trampolines. The final unpublished, unqualified
+portable candidate binary was built from `main` at `bb90fb6` inside an Ubuntu 22.04.5 container (highest required symbol `GLIBC_2.34`) for this rebuilt object
+(`target/release/warden`, 9,897,368 bytes, SHA-256
+`034c7517fdcad697bee6bed4d2c3f0c4bf3fce50fb7f3fed00c34eec9f46a10a`, reporting
+`warden 0.1.0-rc.8 — eBPF object 2321824 bytes (fnv-1a a0bc87a7299d31ab)`); it is not
+tagged, packaged, published or recorded as a qualification artifact. Its
+`bpf/.built-from` source digest is
+`709f8c8cf2067a60682a97e6017a26da33f20282bdd606b7316c44edcdbeb449` for object
+`de280808ef456edf68879add280b96d33849f78a151a89bfdc54ffde556d7932`
+(2,321,824 bytes, FNV-1a `a0bc87a7299d31ab`). Five guest-kernel rows were
+executed on this exact final artifact/object and passed 253 PASS / 0 FAIL /
+0 BLOCKED each (1,265 PASS / 0 FAIL / 0 BLOCKED total) on Debian 12, Debian 13,
+Rocky Linux 9.9, Ubuntu 22.04 and Ubuntu 24.04, comprising 18 guest-row + 14
+armed egress + 16 inode-guard + 9 baseline kill-responder + 196
+twenty-eight-hook LSM checks per guest; one explicit containment-armed
+`lsm/socket_create` check per guest is `NOT_RUN` and not counted as PASS. All
+remaining rows — bare-host row, standalone exhaustive egress matrix, standalone
+kill-responder edge matrix, real host containment, deep remote actions, Phase 2
+posture, live WardenCloud/SENTINEL delivery, E-09 forced insert refusal,
+clean-host installer/operator row and 24 h soak — remain `NOT_RUN`, and
+rc.6/rc.7 evidence belongs to its own artifacts and does not transfer. All
+superseded rc.8 builds and objects — including the Wave-4 local binary
+`99fcaf4e…` / object `9dab3b20…`, host-built candidate `a66ac5a5…`
+(10,050,080 bytes, `GLIBC_2.39`, never qualified), loader-rejected `86608833…`,
+verifier-rejected `dcf413fb…` / object `1885a842…`, intermediate artifacts
+`b528f1b9…`, `4fb6df36…`, `4b6ecf7b…` / object `8a420213…`, `eecf464b…` /
+object `17624b5d…` and verifier-failed object `9a94a653…` — are superseded and
+must not be paired with this final artifact or object. Production remains
+`NOT QUALIFIED`.
 
 ### Added
 
@@ -837,8 +905,8 @@ line-rate XDP shield (`SEC("xdp")`). The capability boundary is pinned by
   compatibility is `UNKNOWN`.
 - Long-duration soak is `UNKNOWN`; full enforcement matrices are
   `PARTIAL`/`NOT_RUN`.
-- Not production-ready. Do not enable response or enforcement on a production
-  host.
+- Not qualified. Enable response or enforcement only in an isolated,
+  disposable evaluation environment.
 
 ## Historical pre-Beta preparation (not a release)
 
@@ -883,4 +951,4 @@ The following entries document work completed during pre-Beta public-repository 
 - Full armed kill, BPF-LSM and cgroup egress matrices: `NOT_RUN` / `PARTIAL`
   (representative disposable-VM cases passed on one kernel; see
   `docs/release/PRQ_FINAL_ENFORCEMENT_PROOF.md`).
-- Not production-ready.
+- Not qualified.

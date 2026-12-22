@@ -130,12 +130,17 @@ pub struct XdpPolicyCfg {
 unsafe impl Pod for XdpPolicyCfg {}
 
 /// ABI mirror of `struct warden_xdp_shun_val` in `bpf/warden.h` (16 bytes).
+///
+/// `prefixlen` records the LPM trie prefix length of the key that owns this
+/// value. The XDP shun fallback reads it to jump to the next less-specific
+/// prefix after an expired match instead of probing a fixed ladder that could
+/// skip active intermediate CIDRs (H-03).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct XdpShunVal {
     pub expires_ns: u64,
     pub reason: u32,
-    pub flags: u32,
+    pub prefixlen: u32,
 }
 
 // SAFETY: `XdpShunVal` is `#[repr(C)]` plain old data with no padding holes
@@ -929,10 +934,12 @@ impl XdpShunState {
             }
         }
 
-        let static_val = XdpShunVal {
+        // Each key's value embeds its own prefix length so the kernel fallback
+        // can walk every less-specific shun after an expired match (H-03).
+        let static_val_for = |prefixlen: u32| XdpShunVal {
             expires_ns: 0,
             reason: SHUN_REASON_CONFIG,
-            flags: 0,
+            prefixlen,
         };
 
         // W8-L04: Identify stale static entries first so post-removal capacity
@@ -971,6 +978,7 @@ impl XdpShunState {
         let mut overwritten_v4: Vec<(XdpAllowV4Key, XdpShunVal)> = Vec::new();
         let mut overwritten_v6: Vec<(XdpAllowV6Key, XdpShunVal)> = Vec::new();
         for k in &desired_v4 {
+            let static_val = static_val_for(k.1);
             if self.v4.get(k).is_some_and(|v| *v == static_val) {
                 continue;
             }
@@ -999,6 +1007,7 @@ impl XdpShunState {
             }
         }
         for k in &desired_v6 {
+            let static_val = static_val_for(k.1);
             if self.v6.get(k).is_some_and(|v| *v == static_val) {
                 continue;
             }
@@ -1048,10 +1057,10 @@ impl XdpShunState {
             self.v6.remove(&k);
         }
         for k in &desired_v4 {
-            self.v4.insert(*k, static_val);
+            self.v4.insert(*k, static_val_for(k.1));
         }
         for k in &desired_v6 {
-            self.v6.insert(*k, static_val);
+            self.v6.insert(*k, static_val_for(k.1));
         }
         // C-04: Prune any timed dynamic entries now shadowed by a permanent CIDR.
         let shadowed_v4: Vec<_> = self
@@ -1103,10 +1112,14 @@ impl XdpShunState {
         let val = XdpShunVal {
             expires_ns,
             reason,
-            flags: 0,
+            prefixlen: 0,
         };
         match ip {
             IpAddr::V4(v4) => {
+                let val = XdpShunVal {
+                    prefixlen: 32,
+                    ..val
+                };
                 if expires_ns != 0 && self.is_covered_by_permanent_v4(v4.octets(), 32) {
                     return Ok(());
                 }
@@ -1146,6 +1159,10 @@ impl XdpShunState {
                 self.v4.insert(k, merged);
             }
             IpAddr::V6(v6) => {
+                let val = XdpShunVal {
+                    prefixlen: 128,
+                    ..val
+                };
                 if expires_ns != 0 && self.is_covered_by_permanent_v6(v6.octets(), 128) {
                     return Ok(());
                 }
@@ -1198,10 +1215,14 @@ impl XdpShunState {
         let val = XdpShunVal {
             expires_ns,
             reason,
-            flags: 0,
+            prefixlen: 0,
         };
         match cidr {
             CidrNet::V4(net, pref) => {
+                let val = XdpShunVal {
+                    prefixlen: pref,
+                    ..val
+                };
                 if pref == 0 || ipv4_prefix_covers(net, pref, [127, 0, 0, 1], 32) {
                     bail!("refusing to shun /0 or loopback-covering IPv4 CIDR via XDP");
                 }
@@ -1262,6 +1283,10 @@ impl XdpShunState {
                 }
             }
             CidrNet::V6(net, pref) => {
+                let val = XdpShunVal {
+                    prefixlen: pref,
+                    ..val
+                };
                 if pref == 0 || ipv6_prefix_covers(net, pref, Ipv6Addr::LOCALHOST.octets(), 128) {
                     bail!("refusing to shun ::/0 or loopback-covering IPv6 CIDR via XDP");
                 }
@@ -1455,7 +1480,7 @@ impl XdpShunState {
         let val = XdpShunVal {
             expires_ns,
             reason: SHUN_REASON_CONTAINMENT,
-            flags: 0,
+            prefixlen: 0,
         };
         let k4 = ([0u8; 4], 0u32);
         let k6 = ([0u8; 16], 0u32);
@@ -1861,7 +1886,7 @@ mod tests {
             XdpShunVal {
                 expires_ns: 0,
                 reason: SHUN_REASON_CONFIG,
-                flags: 0,
+                prefixlen: 24,
             },
         );
         assert!(state.is_covered_by_permanent_v4([198, 51, 100, 42], 32));
@@ -1876,7 +1901,7 @@ mod tests {
             XdpShunVal {
                 expires_ns: 0,
                 reason: SHUN_REASON_CONFIG,
-                flags: 0,
+                prefixlen: 24,
             },
         );
         // Identical permanent CIDR and narrower CIDR must both be detected as covered.

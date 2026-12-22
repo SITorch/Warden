@@ -5,9 +5,11 @@
 //!   registered in `CRITICAL_ADDITIVE_LSM_PROGRAMS`, and preserves anti-lockout exemptions
 //!   (sig <= 0, kernel-generated info < 4096, SIGHUP/SIGCHLD/SIGCONT/SIGWINCH, host PID 1,
 //!   self-signals, and `enforce_armed()` gating).
-//! - `W6-02`: `lsm/bpf` (`warden_guard_bpf`) blocks foreign `BPF_LINK_DETACH`,
-//!   `BPF_LINK_UPDATE`, and `BPF_PROG_DETACH` while keeping read-only inspection and
-//!   host PID 1 / Warden itself exempt.
+//! - `W6-02` / `MH-03`: `lsm/bpf` (`warden_guard_bpf`) blocks foreign
+//!   `BPF_LINK_DETACH`, `BPF_LINK_UPDATE`, `BPF_PROG_DETACH`, and
+//!   `BPF_PROG_ATTACH` with `BPF_F_REPLACE` while keeping read-only inspection and
+//!   Warden itself exempt (host PID 1 is NOT exempt). `lsm/netlink_send` blocks
+//!   rtnetlink `RTM_NEWLINK`/`RTM_SETLINK` requests carrying `IFLA_XDP`.
 //! - `W6-03`: `lsm/sb_pivotroot` (`warden_guard_sb_pivotroot`) guards both `old_path` and
 //!   `new_path` via `guard_mount_dentry`.
 //! - `W6-04`: `lsm/inode_setxattr` & `lsm/inode_removexattr` guard security xattrs on
@@ -18,6 +20,9 @@
 //! - `W6-06`: `systemd/warden.service` keeps `PrivateDevices=true` and never grants a
 //!   DAC bypass for `/dev/mapper/control`; dm-verity status therefore fails closed to
 //!   `unknown` unless the operator deliberately supplies access outside the shipped unit.
+
+#[path = "support/source_scan.rs"]
+mod source_scan;
 
 use warden::loader::CRITICAL_ADDITIVE_LSM_PROGRAMS;
 
@@ -86,9 +91,16 @@ fn w6_01_task_kill_lsm_preserves_anti_lockout_exemptions() {
 #[test]
 fn w6_02_bpf_lsm_gates_only_detach_and_update_and_exempts_systemd() {
     let bpf_c = std::fs::read_to_string("bpf/warden.bpf.c").expect("read bpf/warden.bpf.c");
-    let start = bpf_c
-        .find("static __always_inline int guard_bpf_detach_or_freeze")
-        .expect("lsm/bpf guard helper must exist");
+    let replace_helper = bpf_c
+        .find("static __always_inline bool bpf_attach_is_replace")
+        .expect("lsm/bpf replace-attach helper must exist");
+    let start = bpf_c[..replace_helper]
+        .rfind("struct warden_bpf_attach_attr")
+        .expect("lsm/bpf attach attribute mirror must precede the replace helper");
+    assert!(
+        bpf_c[start..].contains("guard_bpf_detach_or_freeze"),
+        "lsm/bpf guard helper must follow the replace-attach helper"
+    );
     let end = bpf_c[start..]
         .find("static __always_inline int guard_mount_inode")
         .map(|off| start + off)
@@ -102,7 +114,7 @@ fn w6_02_bpf_lsm_gates_only_detach_and_update_and_exempts_systemd() {
             && body.contains("if (kernel)"),
         "W6-02: lsm/bpf must carry both the 3-arg and Linux 7.0 4-arg (kernel) variants"
     );
-    let loader = std::fs::read_to_string("src/loader.rs").expect("read src/loader.rs");
+    let loader = source_scan::module_source("src/loader.rs");
     assert!(
         loader.contains("select_host_bpf_variant"),
         "W6-02: loader must select the lsm/bpf variant from the host BTF prototype"
@@ -115,16 +127,30 @@ fn w6_02_bpf_lsm_gates_only_detach_and_update_and_exempts_systemd() {
         "W6-02: lsm/bpf must gate link/program detach and update commands"
     );
     assert!(
+        body.contains("BPF_PROG_ATTACH")
+            && body.contains("BPF_F_REPLACE")
+            && body.contains("attach_flags"),
+        "MH-03: lsm/bpf must gate BPF_PROG_ATTACH only when BPF_F_REPLACE is set"
+    );
+    assert!(
         !body.contains("BPF_PROG_GET_NEXT_ID") && !body.contains("BPF_OBJ_GET_INFO_BY_FD"),
         "W6-02: lsm/bpf must not block read-only bpftool inspection"
     );
     assert!(
-        body.contains("self_tgid == agent_tgid || self_tgid == 1"),
-        "W6-02: lsm/bpf must exempt Warden itself and host PID 1 (systemd)"
+        body.contains("self_tgid == agent_tgid")
+            && !body.contains("self_tgid == agent_tgid || self_tgid == 1"),
+        "MH-03: lsm/bpf must exempt Warden itself but never grant host PID 1 an unconditional bypass"
     );
     assert!(
         body.contains("enforce_armed()") && body.contains("return -EPERM;"),
         "W6-02: lsm/bpf must deny foreign detach/update with -EPERM when armed"
+    );
+    assert!(
+        body.contains("SEC(\"lsm/netlink_send\")")
+            && body.contains("IFLA_XDP")
+            && body.contains("RTM_NEWLINK")
+            && body.contains("RTM_SETLINK"),
+        "MH-03: lsm/netlink_send must block rtnetlink IFLA_XDP shield detachment"
     );
 }
 
@@ -141,6 +167,12 @@ fn w6_03_04_05_pivotroot_xattr_and_ioctl_guards_are_wired_to_existing_policy() {
         "0x40049409U",
         "0x4020940dU",
         "0xc0189436U",
+        "current_fd_inode_key",
+        "guard_fd_inode",
+        "WARDEN_FICLONE",
+        "WARDEN_FICLONERANGE",
+        "WARDEN_FIDEDUPERANGE",
+        "warden_dedupe_range_hdr",
     ] {
         assert!(
             bpf_c.contains(marker),
