@@ -154,31 +154,87 @@ fn live_freeze_cgroup_and_thaw_cgroup_command_round_trip() {
         std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700)).unwrap();
     }
 
-    // Generate a TLS server certificate for 127.0.0.1 / localhost.
+    // Generate a throwaway CA and a CA-signed leaf server certificate for
+    // 127.0.0.1 / localhost. rustls correctly refuses a certificate with
+    // basicConstraints=CA:TRUE as an end-entity server certificate.
+    let ca_key = dir.join("ca.key");
+    let ca_crt = dir.join("ca.crt");
     let srv_key = dir.join("server.key");
     let srv_crt = dir.join("server.crt");
-    let openssl_cfg = dir.join("openssl.cnf");
+    let srv_csr = dir.join("server.csr");
+    let ca_serial = dir.join("ca.srl");
+    let ca_cnf = dir.join("ca.cnf");
+    let srv_cnf = dir.join("server.cnf");
+    let ext_cnf = dir.join("server.ext");
     std::fs::write(
-        &openssl_cfg,
-        "[req]\ndistinguished_name=dn\nx509_extensions=ext\nprompt=no\n[dn]\nCN=localhost\n[ext]\nsubjectAltName=DNS:localhost,IP:127.0.0.1\nbasicConstraints=CA:TRUE\nkeyUsage=critical,digitalSignature,keyEncipherment,keyCertSign\nextendedKeyUsage=serverAuth\n",
+        &ca_cnf,
+        "[req]\ndistinguished_name=dn\nx509_extensions=v3_ca\nprompt=no\n[dn]\nCN=Warden Test CA\n[v3_ca]\nbasicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,cRLSign\n",
+    )
+    .unwrap();
+    std::fs::write(
+        &srv_cnf,
+        "[req]\ndistinguished_name=dn\nprompt=no\n[dn]\nCN=localhost\n",
+    )
+    .unwrap();
+    std::fs::write(
+        &ext_cnf,
+        "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:localhost,IP:127.0.0.1\n",
     )
     .unwrap();
     assert!(Command::new("openssl")
         .args(["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2"])
         .arg("-keyout")
-        .arg(&srv_key)
+        .arg(&ca_key)
         .arg("-out")
-        .arg(&srv_crt)
+        .arg(&ca_crt)
         .arg("-config")
-        .arg(&openssl_cfg)
+        .arg(&ca_cnf)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
         .unwrap()
         .success());
-    std::fs::set_permissions(&srv_key, std::fs::Permissions::from_mode(0o600)).unwrap();
-    // The TLS reader refuses a CA PEM that a group or the world could rewrite.
-    std::fs::set_permissions(&srv_crt, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(Command::new("openssl")
+        .args(["req", "-new", "-newkey", "rsa:2048", "-nodes"])
+        .arg("-keyout")
+        .arg(&srv_key)
+        .arg("-out")
+        .arg(&srv_csr)
+        .arg("-config")
+        .arg(&srv_cnf)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .unwrap()
+        .success());
+    assert!(Command::new("openssl")
+        .args(["x509", "-req", "-in"])
+        .arg(&srv_csr)
+        .arg("-CA")
+        .arg(&ca_crt)
+        .arg("-CAkey")
+        .arg(&ca_key)
+        .arg("-CAcreateserial")
+        .arg("-CAserial")
+        .arg(&ca_serial)
+        .args(["-days", "2"])
+        .arg("-out")
+        .arg(&srv_crt)
+        .arg("-extfile")
+        .arg(&ext_cnf)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .unwrap()
+        .success());
+    for (path, mode) in [
+        (&ca_key, 0o600),
+        (&srv_key, 0o600),
+        (&ca_crt, 0o644),
+        (&srv_crt, 0o644),
+    ] {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
 
     let port = free_loopback_port();
     let admin_token = "wca_live_freeze_thaw_admin_token_987654";
@@ -200,7 +256,7 @@ fn live_freeze_cgroup_and_thaw_cgroup_command_round_trip() {
     let curl_json = |method: &str, path: &str, body: Option<&str>| -> String {
         let mut cmd = Command::new("curl");
         cmd.args(["-fsS", "--cacert"])
-            .arg(&srv_crt)
+            .arg(&ca_crt)
             .args(["-X", method])
             .args(["-H", &format!("Authorization: Bearer {admin_token}")])
             .args(["-H", "Content-Type: application/json"]);
@@ -222,7 +278,7 @@ fn live_freeze_cgroup_and_thaw_cgroup_command_round_trip() {
     loop {
         let chk = Command::new("curl")
             .args(["-fsS", "--cacert"])
-            .arg(&srv_crt)
+            .arg(&ca_crt)
             .arg(format!("{base_url}/healthz"))
             .output();
         if matches!(chk, Ok(ref o) if o.status.success()) {
@@ -292,7 +348,7 @@ tls_key_file = "{key}"
 tls_sni = "localhost"
 "#,
         spool = state_dir.join("bridge_spool.jsonl").display(),
-        ca = srv_crt.display(),
+        ca = ca_crt.display(),
         cert = client_cert.display(),
         key = client_key.display(),
     ))
@@ -306,6 +362,7 @@ tls_sni = "localhost"
         replay_state_path: Some(state_dir.join("replay_ledger.txt")),
         apply_signed_bundles: false,
         apply_signed_shuns: false,
+        require_sig_v2: false, // A2 explicit legacy compatibility mode for v1-only local WardenCloud
         allow_remote_commands: true,
         pinned_public_key_hex: None, // Exercises live TLS TOFU key fetch + pin.
         stream_enabled: true,

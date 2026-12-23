@@ -144,6 +144,8 @@ class Harness:
         self.cloud_port: int | None = None
         self.base_url: str | None = None
         self.admin_token = f"wca_rc8_containment_{os.getpid()}_admin"
+        self.ca_crt = self.work / "ca.crt"
+        self.ca_key = self.work / "ca.key"
         self.server_crt = self.work / "server.crt"
         self.server_key = self.work / "server.key"
         self.client_crt = self.work / "agent.crt"
@@ -358,21 +360,41 @@ class Harness:
             self.cloud_port = s.getsockname()[1]
         self.base_url = f"https://127.0.0.1:{self.cloud_port}"
 
-        openssl_cfg = self.work / "openssl.cnf"
-        openssl_cfg.write_text(
+        # rustls (correctly) refuses a certificate with basicConstraints=CA:TRUE
+        # as an end-entity server certificate. Generate a throwaway CA and a
+        # CA-signed leaf server certificate for 127.0.0.1 / localhost.
+        ca_cnf = self.work / "ca.cnf"
+        ca_cnf.write_text(
             "[req]\n"
             "distinguished_name=dn\n"
-            "x509_extensions=ext\n"
+            "x509_extensions=v3_ca\n"
             "prompt=no\n"
             "[dn]\n"
-            "CN=localhost\n"
-            "[ext]\n"
-            "subjectAltName=DNS:localhost,IP:127.0.0.1\n"
-            "basicConstraints=CA:TRUE\n"
-            "keyUsage=critical,digitalSignature,keyEncipherment,keyCertSign\n"
-            "extendedKeyUsage=serverAuth\n",
+            "CN=Warden Test CA\n"
+            "[v3_ca]\n"
+            "basicConstraints=critical,CA:TRUE\n"
+            "keyUsage=critical,keyCertSign,cRLSign\n",
             encoding="utf-8",
         )
+        srv_cnf = self.work / "server.cnf"
+        srv_cnf.write_text(
+            "[req]\n"
+            "distinguished_name=dn\n"
+            "prompt=no\n"
+            "[dn]\n"
+            "CN=localhost\n",
+            encoding="utf-8",
+        )
+        ext_cnf = self.work / "server.ext"
+        ext_cnf.write_text(
+            "basicConstraints=critical,CA:FALSE\n"
+            "keyUsage=critical,digitalSignature,keyEncipherment\n"
+            "extendedKeyUsage=serverAuth\n"
+            "subjectAltName=DNS:localhost,IP:127.0.0.1\n",
+            encoding="utf-8",
+        )
+        srv_csr = self.work / "server.csr"
+        ca_serial = self.work / "ca.srl"
         cp = self.run_cmd(
             [
                 "openssl",
@@ -384,17 +406,63 @@ class Harness:
                 "-days",
                 "2",
                 "-keyout",
-                str(self.server_key),
+                str(self.ca_key),
                 "-out",
-                str(self.server_crt),
+                str(self.ca_crt),
                 "-config",
-                str(openssl_cfg),
+                str(ca_cnf),
             ],
             timeout=30,
         )
         if cp.returncode != 0:
-            raise HarnessBlocked(f"openssl certificate generation failed:\n{cp.stderr}")
+            raise HarnessBlocked(f"openssl CA generation failed:\n{cp.stderr}")
+        cp = self.run_cmd(
+            [
+                "openssl",
+                "req",
+                "-new",
+                "-newkey",
+                "rsa:2048",
+                "-nodes",
+                "-keyout",
+                str(self.server_key),
+                "-out",
+                str(srv_csr),
+                "-config",
+                str(srv_cnf),
+            ],
+            timeout=30,
+        )
+        if cp.returncode != 0:
+            raise HarnessBlocked(f"openssl CSR generation failed:\n{cp.stderr}")
+        cp = self.run_cmd(
+            [
+                "openssl",
+                "x509",
+                "-req",
+                "-in",
+                str(srv_csr),
+                "-CA",
+                str(self.ca_crt),
+                "-CAkey",
+                str(self.ca_key),
+                "-CAcreateserial",
+                "-CAserial",
+                str(ca_serial),
+                "-days",
+                "2",
+                "-out",
+                str(self.server_crt),
+                "-extfile",
+                str(ext_cnf),
+            ],
+            timeout=30,
+        )
+        if cp.returncode != 0:
+            raise HarnessBlocked(f"openssl leaf signing failed:\n{cp.stderr}")
+        os.chmod(self.ca_key, 0o600)
         os.chmod(self.server_key, 0o600)
+        os.chmod(self.ca_crt, 0o644)
         os.chmod(self.server_crt, 0o644)
 
         env = os.environ.copy()
@@ -419,7 +487,7 @@ class Harness:
                     "--max-time",
                     "2",
                     "--cacert",
-                    str(self.server_crt),
+                    str(self.ca_crt),
                     f"{self.base_url}/healthz",
                 ],
                 timeout=5,
@@ -452,7 +520,7 @@ class Harness:
             "--max-time",
             str(timeout),
             "--cacert",
-            str(self.server_crt),
+            str(self.ca_crt),
             "-X",
             method,
             "-H",
@@ -972,7 +1040,7 @@ os.execvp(cmd[0], cmd)
                 "--max-time",
                 "5",
                 "--cacert",
-                str(self.server_crt),
+                str(self.ca_crt),
                 url,
             ],
             timeout=12,
@@ -1028,7 +1096,7 @@ api_key = "{self.api_key}"
 signing_secret = "{self.signing_secret}"
 host = "contain-live-01"
 spool_path = "{self.state_dir / 'bridge_spool.jsonl'}"
-tls_ca_file = "{self.server_crt}"
+tls_ca_file = "{self.ca_crt}"
 tls_cert_file = "{self.client_crt}"
 tls_key_file = "{self.client_key}"
 tls_sni = "localhost"
@@ -1041,6 +1109,7 @@ tenant_id = "{self.tenant_id}"
 replay_state_path = "{self.state_dir / 'replay_ledger.txt'}"
 apply_signed_bundles = false
 apply_signed_shuns = false
+require_sig_v2 = false
 allow_remote_commands = true
 stream_enabled = true
 posture_enabled = false
