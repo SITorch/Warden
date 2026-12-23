@@ -1,0 +1,4 @@
+hardening-profile: secure_boot=unsupported
+hardening-profile: lockdown_status=observed lockdown_active_mode=integrity
+hardening-profile: requirement=secure_boot=enabled, lockdown>=integrity
+hardening-profile: result=PROFILE_NOT_MET

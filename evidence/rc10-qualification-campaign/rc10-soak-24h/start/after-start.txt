@@ -1,0 +1,29 @@
+Wed Dec 23 22:43:45 UTC 2026
+2026-12-23T22:43:37Z
+driver_pid=2383
+    PID    PPID STAT     ELAPSED CMD
+   2383       1 S          00:08 bash /usr/local/lib/warden-soak/run-soak.sh --duration 86400
+---units---
+inactive
+active
+active
+---out---
+total 36
+drwxr-xr-x 2 root root 4096 Dec 23 22:43 .
+drwx------ 5 root root 4096 Dec 23 22:43 ..
+-rw------- 1 root root    0 Dec 23 22:43 bridge_spool.jsonl
+-rw-r--r-- 1 root root 2895 Dec 23 22:43 check.log
+-rw-r--r-- 1 root root   31 Dec 23 22:43 events.log
+-rw-r--r-- 1 root root  767 Dec 23 22:43 meta.txt
+-rw-r--r-- 1 root root  300 Dec 23 22:43 run.log
+-rw-r--r-- 1 root root   96 Dec 23 22:43 sink-stats.json
+-rw-r--r-- 1 root root   67 Dec 23 22:43 sink.log
+-rw-r--r-- 1 root root   88 Dec 23 22:43 workload.log
+---run.log---
+2026-12-23T22:43:37Z soak start duration=86400s interval=60s warmup=600s
+2026-12-23T22:43:37Z outage_at=21600s outage_sec=300s hup_at=43200s restart_at=43320s
+2026-12-23T22:43:37Z artifact_sha256=9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596
+2026-12-23T22:43:37Z config_check_rc=0
+---events---
+1798065819	sink_start	pid=2441
+---nohup---

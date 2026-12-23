@@ -1,0 +1,7 @@
+cgroup_self=/sys/fs/cgroup/warden_p3_self_1512/sub
+cgroup_work=/sys/fs/cgroup/warden_p3_work_1512
+cgroup_prot=/sys/fs/cgroup/warden_p3_prot_1512
+cgroup_app=/sys/fs/cgroup/warden_p3_app_1512
+protected_exe=/root/warden-phase3-smyvujp2/protected_target
+guarded_file=/root/warden-phase3-smyvujp2/guarded.key
+work=/root/warden-phase3-smyvujp2

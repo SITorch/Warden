@@ -38,19 +38,32 @@
 > Preserved raw failed intermediate attempts are excluded from PASS totals and
 > documented in `evidence/rc10-kernel-matrix/EXCLUDED-ATTEMPTS.md` with
 > harness-only `AMENDMENT-001`/`AMENDMENT-002`. Qualification campaign Phase 1
-> live WardenCloud E2E 3/3 rc=0; Phase 2 containment `PARTIAL` (156 PASS / 0
-> FAIL / 4 BLOCKED); Phase 3 remote actions `PARTIAL` (50 PASS / 0 FAIL / 1
-> BLOCKED, cleanup PASS); Phase 4 FPFN 141/141 units, 0 blocked, 0 mismatch
-> (detection raw attack TP 90 / FN 0, enforcement raw attack TP 48 / FN 0,
-> benign raw 39 units / adjudicated 33, informational A13 12 units; harness
-> passes are not official Phase 4 TP/FN/TN/FP evidence), all under
-> `evidence/rc10-qualification-campaign/`. Standalone real host containment,
-> standalone deep remote actions, Phase 2 posture upload, live production
-> WardenCloud/SENTINEL delivery, E-09 forced insert refusal and the 24 h soak
-> (`docs/release/RC10_SOAK_PLAN.md`) remain `NOT_RUN` on current Release
-> Candidate 10 object. Frozen rc.9 and rc.8 evidence and all dated blocks below
-> are historical for their own artifacts/objects and must not be carried
-> forward as qualification of the current Release Candidate 10 object.
+> live WardenCloud E2E 3/3 rc=0; Phase 2 containment original `PARTIAL`
+> (156 PASS / 0 FAIL / 4 BLOCKED, retained), harness-only amendment 4
+> closeout `PASS` 163 PASS / 0 FAIL / 0 BLOCKED, cleanup PASS, 1 retained
+> note; Phase 3 remote actions original `PARTIAL` (50 PASS / 0 FAIL / 1
+> BLOCKED, retained), harness-only amendment 5 closeout `PASS` 51 PASS / 0
+> FAIL, cleanup PASS; focused posture/CIS amendment 6 attempt 1 preserved
+> (4 PASS / 1 FAIL timing) and final `PASS` 5/5 cleanup PASS; Wave-5 OS
+> hardening and tracefs amendment 7 final `PASS` 27/27 cleanup PASS on one
+> disposable UEFI Debian 13 VM; Phase 4 FPFN 141/141 units, 0 blocked, 0
+> mismatch (detection raw attack TP 90 / FN 0, enforcement raw attack TP 48
+> / FN 0, benign raw 39 units / adjudicated 33, informational A13 12 units;
+> bounded harness execution evidence only, not official Phase 4 TP/FN/TN/FP
+> evidence), all under `evidence/rc10-qualification-campaign/` with no
+> artifact/object change. The 24 h soak is `IN_PROGRESS` (started
+> 2026-12-23T22:43:37Z, sampling epoch 0 `2026-12-23T22:44:14Z`, planned end
+> `2026-12-24T22:44:14Z`; staged hashes match, config check rc 0, no
+> `RESULT.txt` yet and no criterion claimed). Live production
+> WardenCloud/SENTINEL delivery, E-09 forced insert refusal, official
+> Phase 4 TP/FN/TN/FP adjudication and 24 h real-environment
+> false-positive/availability measurement remain `NOT_RUN` on the current
+> Release Candidate 10 object. The closeout `PASS` rows are bounded to their
+> recorded disposable Debian 13 VM(s), local loopback fixture and one-kernel
+> conditions; they are not production qualification. Frozen rc.9 and rc.8
+> evidence and all dated blocks below are historical for their own
+> artifacts/objects and must not be carried forward as qualification of the
+> current Release Candidate 10 object.
 
 > **Release Candidate 8 boundary (2026-12-20):** the current candidate is
 > `0.1.0-rc.8` (unpublished, unqualified portable candidate binary built from

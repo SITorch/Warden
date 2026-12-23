@@ -28,22 +28,34 @@
 > Preserved raw failed intermediate attempts are excluded from PASS totals and
 > recorded in `evidence/rc10-kernel-matrix/EXCLUDED-ATTEMPTS.md` with
 > harness-only `AMENDMENT-001`/`AMENDMENT-002`. The rc.10 qualification campaign
-> recorded Phase 1 live WardenCloud E2E 3/3 rc=0, Phase 2 containment `PARTIAL`
-> (156 PASS / 0 FAIL / 4 BLOCKED), Phase 3 remote actions `PARTIAL` (50 PASS /
-> 0 FAIL / 1 BLOCKED, cleanup PASS) and Phase 4 FPFN 141/141 units with 0
-> blocked, 0 mismatch and cleanup OK (detection raw attack TP 90 / FN 0;
-> enforcement raw attack TP 48 / FN 0; benign raw 39 units / adjudicated 33;
-> informational A13 12 units; harness passes are not official Phase 4
-> TP/FN/TN/FP evidence), under `evidence/rc10-qualification-campaign/`.
-> **24 h soak remains `NOT_RUN` on the current Release Candidate 10 object**;
-> `docs/release/RC10_SOAK_PLAN.md` pre-registers the fixed tool hashes
-> (`run-soak.sh` `1dc3dc15…`, `analyze.py` `3a4475eb…`, `workload.sh`
-> `7a85d377…`, `sink.py` `a722d69e…`, `soak.toml` `349da53e…`) and criteria
-> before the run. The historical rc.2 24 h soak `FAIL` (mean CPU 18.45 % >
-> 15 %), rc.3 6 h `soak.ring_drops` `FAIL` (329 startup events lost) and rc.6,
-> rc.7, rc.8, rc.9 unrun soaks apply only to their own artifacts/objects; all
-> dated blocks below are historical and do not transfer to the current rc.10
-> object.
+> closed out on this exact artifact/object with harness-only amendments 4–7
+> and no byte change: Phase 1 live WardenCloud E2E 3/3 rc=0; Phase 2
+> containment original `PARTIAL` (156 PASS / 0 FAIL / 4 BLOCKED, retained)
+> and final closeout `PASS` 163 PASS / 0 FAIL / 0 BLOCKED, cleanup PASS, 1
+> retained note (`AMENDMENT_4`); Phase 3 remote actions original `PARTIAL`
+> (50 PASS / 0 FAIL / 1 BLOCKED, retained) and final closeout `PASS` 51/0,
+> cleanup PASS (`AMENDMENT_5`); focused posture/CIS attempt 1 preserved
+> (4 PASS / 1 FAIL timing) and final `PASS` 5/5 cleanup PASS
+> (`AMENDMENT_6`); Wave-5 OS hardening and tracefs `PASS` 27/27 cleanup PASS
+> on one disposable UEFI Debian 13 VM (`AMENDMENT_7`); Phase 4 FPFN 141/141
+> units with 0 blocked, 0 mismatch, cleanup OK (detection raw attack TP 90 /
+> FN 0; enforcement raw attack TP 48 / FN 0; benign raw 39 units /
+> adjudicated 33; informational A13 12 units; bounded harness execution
+> evidence only, not official Phase 4 TP/FN/TN/FP evidence). The 24 h soak is
+> `IN_PROGRESS` (started 2026-12-23T22:43:37Z, sampling epoch 0
+> `2026-12-23T22:44:14Z`, planned end `2026-12-24T22:44:14Z`; staged hashes
+> match, config check rc 0, no `RESULT.txt` yet and no criterion claimed).
+> Live production WardenCloud/SENTINEL delivery, E-09 forced insert refusal,
+> official Phase 4 TP/FN/TN/FP adjudication and 24 h real-environment
+> false-positive/availability measurement remain `NOT_RUN` on current Release
+> Candidate 10 object, under `evidence/rc10-qualification-campaign/`. The
+> closeout `PASS` rows are bounded to their recorded disposable Debian 13
+> VM(s), local loopback fixture and one-kernel conditions; they are not
+> production qualification. The historical rc.2 24 h soak `FAIL` (mean CPU
+> 18.45 % > 15 %), rc.3 6 h `soak.ring_drops` `FAIL` (329 startup events lost)
+> and rc.6, rc.7, rc.8, rc.9 unrun soaks apply only to their own
+> artifacts/objects; all dated blocks below are historical and do not transfer
+> to the current rc.10 object.
 
 > **Release Candidate 8 boundary (2026-12-20):** the current candidate is
 > `0.1.0-rc.8` (unpublished, unqualified portable candidate binary built from
@@ -339,9 +351,32 @@ to `RESULT.txt`), guest identity and tool hashes, and the ring-size probe.
 string in the shared analyzer, explained in `ENVIRONMENT.md` §4. The pinned
 artifact hash in `run.log`, `meta.txt` and every sample is `579f4436…` (rc.3).
 
-### 3.3 RC.6 24-hour soak plan (historical pre-registration; rc.7, rc.8 and rc.9 24 h soaks NOT_RUN)
+### 3.3 RC.6 24-hour soak plan (historical pre-registration; rc.7, rc.8 and rc.9 24 h soaks NOT_RUN; rc.10 24 h soak IN_PROGRESS)
 
-The frozen rc.8 final candidate binary `034c7517…` (historical object
+**Release Candidate 10 current soak status.** The rc.10 24 h synthetic soak is
+**`IN_PROGRESS`** on the exact rc.10 artifact/object, pre-registered unchanged
+in `docs/release/RC10_SOAK_PLAN.md` with fixed criteria and tool hashes
+(`run-soak.sh`, `analyze.py`, `workload.sh`, `sink.py`, `soak.toml`). It was
+started in disposable Debian 13 VM `w-rc10-closeout-deb13` at
+`2026-12-23T22:43:37Z` (sampling epoch 0 `2026-12-23T22:44:14Z`; planned end
+`2026-12-24T22:44:14Z`); all six staged tool/artifact SHA-256 values matched
+the plan byte for byte and `warden-soak --config /etc/warden-soak/soak.toml
+--check --strict` exited 0. Start evidence is archived under
+`evidence/rc10-qualification-campaign/rc10-soak-24h/start/`. No `RESULT.txt`
+exists yet, so **no soak criterion is claimed as `PASS`, `PARTIAL` or
+`FAIL`**; a result requires the completed pre-registered run and analysis.
+The rc.10 qualification campaign closeout (amendments 4–7: Phase 2 containment
+final 163/0/0 PASS cleanup PASS with 1 retained note; Phase 3 remote actions
+final 51/51 PASS cleanup PASS; focused posture/CIS 5/5 PASS; Wave-5 OS
+hardening and tracefs 27/27 PASS on one disposable UEFI Debian 13 VM; Phase 4
+FPFN 141/141 units bounded harness evidence only) changed no artifact/object
+byte and is bounded to those recorded disposable VM(s), local loopback fixture
+and one-kernel conditions. Live production WardenCloud/SENTINEL delivery,
+E-09 forced insert refusal, official Phase 4 TP/FN/TN/FP adjudication and
+24 h real-environment false-positive/availability measurement remain `NOT_RUN`
+on current Release Candidate 10 object.
+
+**Historical rc.9 record (does not transfer to rc.10).** The frozen rc.8 final candidate binary `034c7517…` (historical object
 `de280808…`, 2,321,824 bytes, FNV-1a `a0bc87a7299d31ab`, superseded source
 digest `709f8c8c…`, 28 BPF-LSM hooks) has **not** run a soak. Its five executed
 guest-kernel rows passed 253/0/0 each (1,265 PASS total) on that frozen
@@ -424,17 +459,24 @@ is `NOT_RUN` (§3.2). The frozen Release Candidate 8 artifact/object
 (253/0/0 each; 1,265 PASS total) on that frozen artifact/object only, but full
 qualification remains `NOT_RUN` on that frozen artifact/object. The current
 rebuilt working-tree object
-`c050b2e6…` has not been requalified as a whole: the five rc.9 guest-kernel
-rows were separately executed from scratch and all passed 253/0/0 each (1,265
-total), the standalone egress (96/96) and kill-responder (49/49) matrices
-`PASS` on one Debian 12 guest only, the rebuilt object's `warden_egress_pkt`
-passed a kernel-7.0 verifier-load diagnostic (`LOAD OK`; not a qualification
-row), the bare-host qualification row `PASS`ed 57/0/0/0 with host config
-unchanged, the clean-host installer/operator row `FAIL`ed its pre-reboot phase
-57 PASS / 4 FAIL / 0 BLOCKED / 0 SKIPPED on four `systemctl reload` checks
-(post-reboot `NOT_RUN`; earlier v2 bare-host attempts on the superseded rc.9
-artifact/object are historical only; see `PRQ_05` §0.4.2 and §0.5), and every
-remaining unexecuted privileged qualification row and its 24 h soak are
-`NOT_RUN` on the current Release Candidate 9 object (§3.3).
+`c050b2e6…` has not been requalified as a whole. On the rc.10 artifact/object,
+the five rc.10 guest-kernel rows passed 253/0/0 each (1,265 total) with all 30
+BPF-LSM hooks attached; the standalone egress (96/96) and kill-responder
+(49/49) matrices passed on one Debian 13 guest only; the bare-host row passed
+57/0/0/0 with host config unchanged on Debian 13 kernel
+`6.12.122+deb13-amd64`; the clean-host installer/operator row passed 84/0/0
+(preboot 61 + postboot 23 across reboot) on a fresh disposable Debian 13 VM;
+and the qualification-campaign closeout (amendments 4–7) recorded Phase 2
+containment final PASS 163/0/0 cleanup PASS with 1 retained note, Phase 3
+remote actions final PASS 51/51 cleanup PASS, focused posture/CIS PASS 5/5,
+Wave-5 OS hardening and tracefs PASS 27/27 on one disposable UEFI Debian 13
+VM, and Phase 4 FPFN 141/141 bounded-harness units only (not official
+TP/FN/TN/FP evidence). The 24 h soak is `IN_PROGRESS` (pre-registered
+`docs/release/RC10_SOAK_PLAN.md`; started 2026-12-23T22:43:37Z, sampling epoch
+0 `2026-12-23T22:44:14Z`, planned end `2026-12-24T22:44:14Z`; no `RESULT.txt`
+yet and no criterion claimed). Live production WardenCloud/SENTINEL delivery,
+E-09 forced insert refusal, official Phase 4 TP/FN/TN/FP adjudication and
+24 h real-environment false-positive/availability measurement remain `NOT_RUN`
+on current Release Candidate 10 object (§3.3).
 Production remains `NOT QUALIFIED`, a qualification blocker. No
 performance superiority or capacity claim is made.

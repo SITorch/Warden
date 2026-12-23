@@ -1,0 +1,27 @@
+{
+  "checks": [
+    {
+      "detail": "none",
+      "name": "no_warden_or_cloud_process",
+      "ok": true
+    },
+    {
+      "detail": "left=[]",
+      "name": "no_test_cgroups",
+      "ok": true
+    },
+    {
+      "detail": "exists=False",
+      "name": "workdir_removed",
+      "ok": true
+    },
+    {
+      "detail": "alive=[]",
+      "name": "no_test_processes",
+      "ok": true
+    }
+  ],
+  "label": "QUALIFICATION \u2014 rc.10 default-config (v2 signature)",
+  "timestamp": "2026-12-23T22:32:46Z",
+  "verdict": "PASS"
+}

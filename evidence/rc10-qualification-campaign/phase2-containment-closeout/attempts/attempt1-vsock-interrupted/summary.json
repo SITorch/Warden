@@ -1,0 +1,13 @@
+{
+  "blocked": 0,
+  "cgroup": "/sys/fs/cgroup/warden_contain_1227",
+  "cloud_node_id": "97d12ab6-6ce1-4fd8-93c8-5337856b81b4",
+  "cloud_sha256": "cc63412976aa85c5b631a8e2985fd79e08a220ef94787a0e98b7780476a1a516",
+  "fail": 1,
+  "kernel": "6.12.122+deb13-amd64",
+  "netns": "wcns1227",
+  "notes": [],
+  "pass": 40,
+  "veth": "wcv01227",
+  "warden_sha256": "9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596"
+}

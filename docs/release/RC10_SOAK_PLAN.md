@@ -1,6 +1,22 @@
 # RC.10 24-hour soak plan (pre-registration)
 
-status=`PLANNED — criteria fixed before the run; state is NOT_RUN; results appended only after the run`
+status=`IN_PROGRESS — pre-registration unchanged; soak started 2026-12-23T22:43:37Z (UTC sampling epoch 2026-12-23T22:44:14Z), planned end 2026-12-24T22:44:14Z; no result yet; results appended only after the run`
+
+> **Run status (UTC 2026-12-23):** the pre-registered run has started on the
+> staged artifact/tools below inside the disposable Debian 13 VM
+> `w-rc10-closeout-deb13`. All six SHA-256 values in §3 matched byte for byte and
+> `warden-soak --config /etc/warden-soak/soak.toml --check --strict` exited 0.
+> Driver launch was `2026-12-23T22:43:37Z`; sampling epoch 0 was
+> `2026-12-23T22:44:14Z`, so the planned 86,400 s end is
+> `2026-12-24T22:44:14Z`. Start evidence is archived under
+> `evidence/rc10-qualification-campaign/rc10-soak-24h/start/`. A progress-only
+> snapshot at `2026-12-23T22:53Z` (driver alive, all three units active, samples
+> advancing, bridge/spool zero loss, no `RESULT.txt`) is archived at
+> `evidence/rc10-qualification-campaign/rc10-soak-24h/status-at-2026-12-23T2253Z.txt`;
+> it is not a result. No `RESULT.txt`
+> exists yet and **no soak criterion is claimed as `PASS`, `PARTIAL` or `FAIL`**
+> until the run completes and is analyzed. The pre-registration criteria below
+> were not changed after the run started.
 
 This document fixes the workload, duration, acceptance criteria, tool hashes and
 resource bounds **before** the rc.10 soak starts, on the candidate artifact and
@@ -39,9 +55,10 @@ unpublished rc.10 portable candidate binary is the only artifact under this
 plan: the frozen rc.9 artifact `93456cbe…` / object `c050b2e6…`, the frozen rc.8
 artifact `034c7517…` / object `de280808…`, the rc.10 host build requiring
 `GLIBC_2.39` (not an acceptable portable artifact), and any other intermediate
-build or object are excluded and must not be paired with this plan. **The rc.10
-24 h soak is `NOT_RUN`.** No 24 h soak has run on the rc.10 artifact/object, and
-production remains `NOT QUALIFIED`.
+build or object are excluded and must not be paired with this plan. **At
+pre-registration the rc.10 24 h soak was `NOT_RUN`.** It started on
+2026-12-23T22:43:37Z and remains **`IN_PROGRESS`** with no result yet; production
+remains `NOT QUALIFIED`.
 
 ## 2. Environment
 

@@ -1,0 +1,5 @@
+cgroup=/sys/fs/cgroup/warden_contain_657
+veth=wcv0657
+netns=wcns657
+cloud=https://127.0.0.1:43301
+state_dir=/root/warden-containment-srpwmc52/state

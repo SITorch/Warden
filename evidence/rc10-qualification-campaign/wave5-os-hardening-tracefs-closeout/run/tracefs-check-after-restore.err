@@ -1,0 +1,1 @@
+warden-tracefs-grant: ERROR: tracefs grant is not active: root gid is 0, expected 989. A remount may have reset it; run 'systemctl restart warden-tracefs.service' (or restart warden) and retry

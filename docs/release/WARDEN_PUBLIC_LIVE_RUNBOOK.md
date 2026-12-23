@@ -218,19 +218,35 @@ not contain a raw host log, credential, hostname, account, PID, or private IP.
 >
 > The rc.10 qualification campaign recorded Phase 1 live WardenCloud E2E 3/3
 > rc=0 on Debian 13 against the real WardenCloud binary with default v2
-> signature mode, Phase 2 containment `PARTIAL` (156 PASS / 0 FAIL / 4
-> BLOCKED), Phase 3 remote actions `PARTIAL` (50 PASS / 0 FAIL / 1 BLOCKED,
-> cleanup PASS) and Phase 4 FPFN 141/141 units with 0 blocked, 0 mismatch
-> (harness passes are not official Phase 4 TP/FN/TN/FP evidence). Evidence is
-> under `evidence/rc10-qualification-campaign/`.
+> signature mode; Phase 2 containment original `PARTIAL` (156 PASS / 0 FAIL /
+> 4 BLOCKED, retained) and harness-only amendment 4 closeout `PASS` (163 PASS
+> / 0 FAIL / 0 BLOCKED, cleanup PASS, 1 retained note); Phase 3 remote actions
+> original `PARTIAL` (50 PASS / 0 FAIL / 1 BLOCKED, cleanup PASS, retained)
+> and harness-only amendment 5 closeout `PASS` (51/51, cleanup PASS); focused
+> posture/CIS amendment 6 (failed attempt 1 timing preserved, final `PASS` 5/5
+> cleanup PASS); Wave-5 OS hardening and tracefs amendment 7 (`PASS` 27/27
+> cleanup PASS on one disposable UEFI Debian 13 VM); and Phase 4 FPFN 141/141
+> units with 0 blocked, 0 mismatch (bounded harness execution evidence only,
+> not official Phase 4 TP/FN/TN/FP evidence), all with no artifact/object byte
+> changed. Evidence is under `evidence/rc10-qualification-campaign/`.
 >
-> **Every remaining unexecuted qualification row is `NOT_RUN` on the current
-> Release Candidate 10 object:** standalone real host containment, standalone
-> deep remote actions, Phase 2 posture upload, live production
-> WardenCloud/SENTINEL delivery, E-09 forced insert refusal and the 24 h soak
-> (`docs/release/RC10_SOAK_PLAN.md` pre-registers the soak). Any claim about
-> the current object requires fresh executed evidence on its exact
-> artifact/object; the frozen rc.9 artifact (`93456cbe…`)
+> The 24 h synthetic soak is `IN_PROGRESS` on the current Release Candidate 10
+> object (started 2026-12-23T22:43:37Z, sampling epoch 0
+> `2026-12-23T22:44:14Z`, planned end `2026-12-24T22:44:14Z`; staged hashes
+> match, config check rc 0, start evidence under
+> `evidence/rc10-qualification-campaign/rc10-soak-24h/start/`; no `RESULT.txt`
+> yet and no criterion claimed; `docs/release/RC10_SOAK_PLAN.md` pre-registers
+> the soak).
+>
+> **Still `NOT_RUN` on the current Release Candidate 10 object:** live
+> production WardenCloud/SENTINEL delivery, E-09 forced insert refusal,
+> official Phase 4 TP/FN/TN/FP adjudication and 24 h real-environment
+> false-positive/availability measurement. The closeout `PASS` rows above are
+> bounded to their recorded disposable Debian 13 VM(s), local WardenCloud
+> loopback fixture and one-kernel conditions; they are not bare-host,
+> physical-hardware or production qualification. Any claim about the current
+> object requires fresh executed evidence on its exact artifact/object; the
+> frozen rc.9 artifact (`93456cbe…`)
 > and rc.8 artifact (`034c7517…` / historical object `de280808…`) and all
 > earlier evidence apply only to those historical artifacts/objects and must
 > not be carried forward as qualification of current Release Candidate 10
@@ -363,14 +379,27 @@ truncated in place. A spool rewrite failure rolls back and preserves surviving
 findings. For installation, uninstall, configuration rollback, and health
 checks after rollback, use `WARDEN_FINAL_OPERATOR_HANDOFF.md`.
 
-## Remote control, containment and posture checks (historical rc.6 evidence only; rc.8, rc.9 and rc.10 standalone rows `NOT_RUN`)
+## Remote control, containment and posture checks (historical rc.6 evidence plus rc.10 bounded closeout; production/real endpoints `NOT_RUN`)
 
 The following is **historical Release Candidate 6 evidence only** for artifact
 `80828fb0…` / object `241dd44b…`; real host containment, deep remote actions
 and Phase 2 posture are `NOT_RUN` on the historical Release Candidate 8
-artifact/object `034c7517…` / historical object `de280808…`, on the historical
-rc.9 artifact/object and as standalone qualification rows on Release Candidate
-10 (the rc.10 campaign Phase 2/Phase 3 runs remain `PARTIAL`). On the historical rc.6 Debian 13 guest, signed
+artifact/object `034c7517…` / historical object `de280808…` and on the
+historical rc.9 artifact/object. On the current Release Candidate 10 object,
+bounded closeout rows passed on disposable Debian 13 VM(s) and the local
+WardenCloud loopback fixture with no artifact/object byte change: Phase 2
+containment final `PASS` 163 PASS / 0 FAIL / 0 BLOCKED, cleanup PASS, 1
+retained note (original `PARTIAL` 156/0/4 preserved under harness-only
+`AMENDMENT_4_PHASE2_CONTAINMENT_W8_HI_01.md`); Phase 3 remote actions final
+`PASS` 51/51, cleanup PASS (original `PARTIAL` 50/1 preserved under
+`AMENDMENT_5_PHASE3_SYMLINK_FIXTURE.md`); focused posture upload/CIS `PASS`
+5/5, cleanup PASS (failed attempt 1 timing preserved under
+`AMENDMENT_6_POSTURE_CIS_LIVE.md`); and Wave-5 OS hardening/tracefs `PASS`
+27/27 on one disposable UEFI Debian 13 VM (`AMENDMENT_7_WAVE5_OS_HARDENING_TRACEFS_LIVE.md`).
+Those rows are bounded to their recorded VMs, loopback fixture and one-kernel
+conditions; live production WardenCloud/SENTINEL delivery, real host
+containment, deep remote actions and Phase 2 posture as production rows remain
+`NOT_RUN` on the current Release Candidate 10 object. On the historical rc.6 Debian 13 guest, signed
 `kill_process`, `freeze_cgroup`/`thaw_cgroup`, `quarantine_file` and
 `fetch_forensics` commands completed WardenCloud round-trips in the automated
 live tests (`PRQ_05` §1.3). Historical rc.6 real host containment was exercised

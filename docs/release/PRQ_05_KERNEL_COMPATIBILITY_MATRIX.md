@@ -2,7 +2,7 @@
 
 # WARDEN-PRQ-01 — Phase 5 Kernel / Distribution Compatibility Matrix
 
-status=`NOT_QUALIFIED — Release Candidate 10 source candidate (unpublished, untagged, unqualified): five guest-kernel rows, the standalone egress and kill-responder matrices, the bare-host row and the clean-host installer/operator row were executed from scratch on the current Release Candidate 10 artifact/object and all PASS; the five guest rows PASS (253 PASS / 0 FAIL / 0 BLOCKED each; 1,265 PASS total), the standalone egress and kill-responder matrices PASS (96/96 and 49/49), the bare-host row PASS (57 PASS / 0 FAIL / 0 BLOCKED / 0 SKIPPED; host config unchanged), and the clean-host installer/operator row PASS (84 PASS / 0 FAIL / 0 BLOCKED / 0 SKIPPED; preboot 61 + postboot 23 across reboot); qualification campaign Phase 1–4 rows are recorded separately (Phase 2 PARTIAL 156 PASS / 4 BLOCKED, Phase 3 PARTIAL 50 PASS / 1 BLOCKED, Phase 4 141/141 units, 0 mismatch; harness passes are not official Phase 4 TP/FN/TN/FP evidence); remaining privileged qualification rows and the 24 h soak are NOT_RUN; frozen Release Candidate 9 and Release Candidate 8 evidence applies only to those historical artifacts/objects and does not transfer`
+status=`NOT_QUALIFIED — Release Candidate 10 source candidate (unpublished, untagged, unqualified): five guest-kernel rows, the standalone egress and kill-responder matrices, the bare-host row and the clean-host installer/operator row were executed from scratch on the current Release Candidate 10 artifact/object and all PASS; the five guest rows PASS (253 PASS / 0 FAIL / 0 BLOCKED each; 1,265 PASS total), the standalone egress and kill-responder matrices PASS (96/96 and 49/49), the bare-host row PASS (57 PASS / 0 FAIL / 0 BLOCKED / 0 SKIPPED; host config unchanged), and the clean-host installer/operator row PASS (84 PASS / 0 FAIL / 0 BLOCKED / 0 SKIPPED; preboot 61 + postboot 23 across reboot); qualification campaign Phase 1–4 rows closed out under harness-only amendments 4–7 with no artifact/object change: Phase 2 containment final PASS 163 PASS / 0 FAIL / 0 BLOCKED cleanup PASS 1 retained note (original 156/0/4 PARTIAL retained), Phase 3 remote actions final PASS 51/51 cleanup PASS (original 50/1 PARTIAL retained), focused Phase 2 posture/CIS final PASS 5/5 cleanup PASS (attempt 1 timing failure retained), Wave-5 OS hardening and tracefs lifecycle final PASS 27/27 cleanup PASS on one disposable UEFI Debian 13 VM, Phase 4 141/141 units, 0 mismatch (bounded harness execution evidence only; official Phase 4 TP/FN/TN/FP adjudication unresolved); 24 h soak is IN_PROGRESS (started 2026-12-23T22:43:37Z, sampling epoch 0 2026-12-23T22:44:14Z, planned end 2026-12-24T22:44:14Z; staged hashes match, config check rc 0, no RESULT.txt yet, no criterion claimed); live production WardenCloud/SENTINEL delivery, E-09 forced insert refusal, official Phase 4 TP/FN/TN/FP adjudication and 24 h real-environment false-positive/availability measurement are NOT_RUN; frozen Release Candidate 9 and Release Candidate 8 evidence applies only to those historical artifacts/objects and does not transfer`
 
 version warden 0.1.0-rc.10
 
@@ -33,19 +33,24 @@ It is not tagged, packaged, published or recorded as a qualification artifact.
 the bare-host row and the clean-host installer/operator row were executed from
 scratch on this exact rc.10 artifact/object. All five guest rows and the
 standalone/bare-host/clean-host rows `PASS`.** Qualification campaign Phase 1
-(live WardenCloud E2E), Phase 2 (containment), Phase 3 (remote actions) and
-Phase 4 (FPFN metrics) also ran on this exact artifact/object and are recorded
-under `evidence/rc10-qualification-campaign/` with their honest boundaries
-(Phase 2 and Phase 3 remain `PARTIAL` due to blocked environmental rows; Phase
-4 harness passes are not official Phase 4 TP/FN/TN/FP evidence). Every
-remaining unexecuted privileged row in §0.2 is `NOT_RUN`. Execution is not
-qualification: production remains `NOT QUALIFIED`. The frozen rc.9 artifact
+(live WardenCloud E2E), Phase 2 (containment), Phase 3 (remote actions), focused
+posture/CIS and Wave-5 OS hardening/tracefs were closed out on this exact
+artifact/object under harness-only amendments 4–7 (no artifact/object byte
+changed; raw earlier/failed attempts preserved), with honest boundaries: Phase 2
+containment, Phase 3 remote actions, focused posture/CIS and Wave-5/tracefs
+final rows are `PASS` on their recorded disposable Debian 13 VM(s) and local
+loopback fixture; Phase 4 harness passes are not official Phase 4
+TP/FN/TN/FP evidence and official Phase 4 TP/FN/TN/FP adjudication remains
+unresolved. The pre-registered 24 h soak is `IN_PROGRESS` (no result yet); live
+production WardenCloud/SENTINEL delivery, E-09 forced insert refusal and the
+24 h real-environment false-positive/availability measurement are `NOT_RUN`.
+Execution is not qualification: production remains `NOT QUALIFIED`. The frozen rc.9 artifact
 `93456cbe…` / historical object `c050b2e6…`, the frozen rc.8 artifact
 `034c7517…` / historical object `de280808…`, and all earlier evidence apply
 only to those historical artifacts/objects and must not be carried forward as
 qualification of the current Release Candidate 10 object.
 
-## 0. Release Candidate 10 current candidate (unpublished, unqualified; five guest rows, standalone egress/kill-responder, bare-host and clean-host PASS; campaign Phase 1–4 recorded with PARTIAL boundaries; remaining privileged rows NOT_RUN)
+## 0. Release Candidate 10 current candidate (unpublished, unqualified; five guest rows, standalone egress/kill-responder, bare-host and clean-host PASS; campaign closeout under amendments 4–7 with bounded PASS rows; soak IN_PROGRESS; production/Phase 4/real-env rows NOT_RUN)
 
 ### 0.1 Identity and build boundary
 
@@ -56,7 +61,7 @@ qualification of the current Release Candidate 10 object.
 | Embedded eBPF object | 2,249,120 bytes, SHA-256 `c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6`, FNV-1a `c05189a4cf75ef6d`; 84 program sections / 90 program symbols / 75 logical programs (32 observational sensors, 6 `fexit` counters, thirty BPF-LSM hooks, 4 cgroup egress gates, 2 `cgroup_skb` wire taps, 1 optional XDP shield; plus 6 cross-kernel ABI variants and 9 `fentry` trampolines) |
 | Provenance stamp | `bpf/.built-from` source digest `2b64f01cdfd2cd7fd4df3e569d9b9a827b455c0dd144a35455354819714f4be3`; object bytes unchanged from rc.9 |
 | Source changes | Product fixes at `9068737` (quarantine path, network verdict filtering, crypto boundary); legacy-signature overrides removed from rc.10 qualification drivers so default v2 enforcement is exercised; qualification-harness-only edits otherwise |
-| Qualification artifact | None recorded. This unpublished candidate binary/object has not been qualified. Executed on this exact artifact/object: five guest-kernel rows (`PASS` 253/0/0 each; 1,265 total); standalone egress matrix (`PASS` 96/96) and standalone kill-responder edge matrix (`PASS` 49/49) on Debian 13; bare-host row (`PASS` 57/0/0/0, host config unchanged); clean-host installer/operator row (`PASS` 84/0/0, preboot 61 + postboot 23); qualification campaign Phase 1 E2E (3/3 rc=0), Phase 2 (`PARTIAL`, 156/0/4), Phase 3 (`PARTIAL`, 50/1, cleanup PASS), Phase 4 (`141/141` units, 0 mismatch). Every remaining unexecuted privileged row below is `NOT_RUN`; the 24 h soak is `NOT_RUN` |
+| Qualification artifact | None recorded. This unpublished candidate binary/object has not been qualified. Executed on this exact artifact/object: five guest-kernel rows (`PASS` 253/0/0 each; 1,265 total); standalone egress matrix (`PASS` 96/96) and standalone kill-responder edge matrix (`PASS` 49/49) on Debian 13; bare-host row (`PASS` 57/0/0/0, host config unchanged); clean-host installer/operator row (`PASS` 84/0/0, preboot 61 + postboot 23); qualification campaign Phase 1 E2E (3/3 rc=0), Phase 2 containment final (`PASS` 163/0/0, cleanup PASS, 1 retained note; original 156/0/4 `PARTIAL` retained), Phase 3 remote actions final (`PASS` 51/0, cleanup PASS; original 50/1 `PARTIAL` retained), focused posture/CIS (`PASS` 5/5, cleanup PASS; failed attempt 1 timing preserved), Wave-5 OS hardening/tracefs (`PASS` 27/27, cleanup PASS on one UEFI VM), Phase 4 (`141/141` units, 0 mismatch; bounded harness evidence only). 24 h soak is `IN_PROGRESS` (no result yet); live production delivery, E-09 forced insert refusal, official Phase 4 adjudication and 24 h real-environment false-positive/availability measurement are `NOT_RUN` |
 
 The host default `cargo build --release --locked` build requires `GLIBC_2.39`
 because Rust std weakly references `pidfd_getpid` and `pidfd_spawnp`; that
@@ -80,15 +85,16 @@ the new pair.
 | Bare-host qualification row (Debian 13 host kernel `6.12.122+deb13-amd64`) | `PASS` — 57 PASS / 0 FAIL / 0 BLOCKED / 0 SKIPPED; host config unchanged | Executed on this exact rc.10 artifact/object in disposable VM `w-rc10v1-bare`; evidence under `evidence/rc10-kernel-matrix/bare-host-rc10/` (`RESULT.txt`, `HOST.txt`, `ROW.txt`, `TOTALS.txt`, raw logs). See §0.4 |
 | Clean-host installer/operator row (fresh Debian 13 VM, `6.12.122+deb13-amd64`) | `PASS` — 84 PASS / 0 FAIL / 0 BLOCKED / 0 SKIPPED (preboot 61 + postboot 23 across reboot) | Executed on this exact rc.10 artifact/object on fresh disposable VM `w-rc10v1-clean`; boot IDs `0dc68e70-7e1f-416e-9c09-45f1a9ece01a` → `2f773b37-1ff8-435b-b74f-51d449238642`; evidence under `evidence/rc10-kernel-matrix/clean-host-rc10/`. See §0.4 |
 | Qualification campaign Phase 1 — live WardenCloud E2E (`live_cloud_e2e`, `live_cloud_freeze_thaw`, `phase2_posture_e2e`) | `PASS` — 3/3 runtime tests rc=0 on Debian 13 `w-rc10v1-deb13` | `evidence/rc10-qualification-campaign/phase1-e2e/`; default-config v2 signature, real WardenCloud binary `cc634129…`; evidence class qualification; not production delivery |
-| Qualification campaign Phase 2 — containment live | `PARTIAL` — 156 PASS / 0 FAIL / 4 BLOCKED; cleanup PASS | `evidence/rc10-qualification-campaign/phase2-containment/`; four blocked rows are environmental `bpftool map show rc=255` / no Warden maps readable via `bpftool`; `PARTIAL` is not a pass and is not official qualification |
-| Qualification campaign Phase 3 — remote actions live | `PARTIAL` — 50 PASS / 0 FAIL / 1 BLOCKED; cleanup PASS | `evidence/rc10-qualification-campaign/phase3-remote-actions/`; sole blocked row is the environmental cgroupfs symlink fixture; `PARTIAL` is not a pass |
-| Qualification campaign Phase 4 — FPFN metrics | Executed 141/141 units; 0 blocked; 0 mismatch; cleanup OK; raw accounting: detection attack TP 90 / FN 0, enforcement attack TP 48 / FN 0, benign raw 39 units / adjudicated 33, informational A13 12 units | `evidence/rc10-qualification-campaign/phase4-fpfn/custom/metrics.json` (`schema=warden.rc10.phase4.metrics.v1`); 8 policies config-check rc=0, smoke 47/47 rc=0; existing harness passes are not official Phase 4 TP/FN/TN/FP evidence |
-| Real host containment (`containment_live.py`) standalone qualification row | `NOT_RUN` | Not executed as a standalone rc.10 qualification row on this artifact/object (Phase 2 containment campaign is `PARTIAL`; see above) |
-| Deep remote actions standalone qualification row | `NOT_RUN` | Not executed as a standalone rc.10 qualification row (Phase 3 campaign is `PARTIAL`; see above) |
-| Phase 2 posture upload / CIS audit standalone qualification row | `NOT_RUN` | Phase 1 `phase2_posture_e2e` runtime test passed; no standalone privileged qualification row on this object |
-| Live production WardenCloud/SENTINEL delivery | `NOT_RUN` | No authorized endpoint, tenant or credential; not executed |
+| Qualification campaign Phase 2 — containment live | Original `PARTIAL` retained (156 PASS / 0 FAIL / 4 BLOCKED; cleanup PASS); final closeout **`PASS` — 163 PASS / 0 FAIL / 0 BLOCKED, cleanup PASS, 1 retained note** | Original under `evidence/rc10-qualification-campaign/phase2-containment/` (four environmental `bpftool map show rc=255` rows). Harness-only `AMENDMENT_4_PHASE2_CONTAINMENT_W8_HI_01.md` (no artifact/object change; raw attempts 1–3 preserved) recognizes expected W8-HI-01 `warden_owned_maps` / `lsm/bpf_map` denial as PASS and adds live diagnostics/log assertions; final row under `phase2-containment-closeout/`. 1 retained note: cloud `contained` stays true after local deadline auto-lift until `lift_containment`. Bounded to one disposable Debian 13 VM and loopback fixture; not official Phase 4 TP/FN/TN/FP evidence |
+| Qualification campaign Phase 3 — remote actions live | Original `PARTIAL` retained (50 PASS / 0 FAIL / 1 BLOCKED; cleanup PASS); final closeout **`PASS` — 51 PASS / 0 FAIL, cleanup PASS** | Original under `evidence/rc10-qualification-campaign/phase3-remote-actions/` (sole blocked cgroupfs symlink fixture). Harness-only `AMENDMENT_5_PHASE3_SYMLINK_FIXTURE.md` (no artifact/object change) adds live symlink-component refusal in a private mount namespace without touching host `/sys/fs/cgroup`; final row under `phase3-remote-actions-closeout/`. Bounded to one VM and loopback fixture; not official Phase 4 TP/FN/TN/FP evidence |
+| Focused Phase 2 posture upload / CIS audit live | **`PASS` — 5/5, cleanup PASS** (attempt 1 4 PASS / 1 FAIL preserved) | `evidence/rc10-qualification-campaign/phase2-posture-cis-closeout/`, harness-only `AMENDMENT_6_POSTURE_CIS_LIVE.md`; attempt 1 scan raced the daemon's 10 s `PROTECT_REFRESH` tick (harness timing). Verifies 283 real dpkg packages with four versions cross-checked, CIS score 70 over 18 checks, real `os_hardening` baseline upload, full/delta scans, persisted `CIS-AGENT-1` drift (`warn` Observe → `pass` Enforce/egress armed), invalid-profile HTTP 400 refusal, restore Observe. One disposable Debian 13 VM and loopback fixture; no production endpoint or 24 h real-environment measurement.
+| Wave-5 OS hardening and tracefs grant lifecycle live | **`PASS` — 27/27, cleanup PASS** on one disposable UEFI Debian 13 VM | `evidence/rc10-qualification-campaign/wave5-os-hardening-tracefs-closeout/`, `AMENDMENT_7_WAVE5_OS_HARDENING_TRACEFS_LIVE.md`. Real Secure Boot enabled, lockdown observed/integrity, IMA active/complete count 81 violations 0 weak `sha1` (medium issue), dm-verity unsupported; live verifier `PROFILE_MET`, `--strict` rc 0, `--doctor` baseline and negative policy; 15 fixtures; tracefs pre-grant denial → scoped `0750 root:warden` grant → remount-reset detection → reapply → restore `0700 root:root` → idempotent restore → missing-group refusal; temporary user/group/helper removed and tracefs restored. One VM, report-only attestation; not a soak or Hardened-tier production claim |
+| Qualification campaign Phase 4 — FPFN metrics | Executed 141/141 units; 0 blocked; 0 mismatch; cleanup OK; raw accounting: detection attack TP 90 / FN 0, enforcement attack TP 48 / FN 0, benign raw 39 units / adjudicated 33, informational A13 12 units | `evidence/rc10-qualification-campaign/phase4-fpfn/custom/metrics.json` (`schema=warden.rc10.phase4.metrics.v1`); 8 policies config-check rc=0, smoke 47/47 rc=0; bounded harness execution evidence only — **not official Phase 4 TP/FN/TN/FP evidence**; official Phase 4 adjudication requirement/claims and independent workflow unresolved, no official TP/FN/TN/FP count claimed |
+| Live production WardenCloud/SENTINEL delivery | `NOT_RUN` | No authorized production endpoint, tenant, credentials, CA or egress permission; not executed. Local loopback fixture campaign runs are not production delivery |
 | E-09 forced `map_full` live insert refusal | `NOT_RUN` | Not executed on this rc.10 artifact/object; capacity guards make a natural full-map insert unreachable |
-| 24 h soak | `NOT_RUN` | `docs/release/RC10_SOAK_PLAN.md` pre-registers fixed criteria/tools; no soak has run on this rc.10 artifact/object |
+| Official Phase 4 TP/FN/TN/FP adjudication | `NOT_RUN` / unresolved | No independent adjudication workflow, rule, credentials or evidence class authorization exists; harness counts are not official TP/FN/TN/FP numbers |
+| 24 h real-environment false-positive/availability measurement | `NOT_RUN` | No real-environment target/credentials supplied; no real-environment false-positive or availability claim |
+| 24 h synthetic soak | `IN_PROGRESS` — no result yet | `docs/release/RC10_SOAK_PLAN.md` pre-registers fixed criteria/tools; started 2026-12-23T22:43:37Z (sampling epoch 0 `2026-12-23T22:44:14Z`, planned end `2026-12-24T22:44:14Z`) in `w-rc10-closeout-deb13`; staged hashes match and config check exited 0; start evidence under `evidence/rc10-qualification-campaign/rc10-soak-24h/start/`; no `RESULT.txt` yet and no criterion claimed |
 
 `NOT_RUN`, `BLOCKED`, `SKIP` and `PARTIAL` are never counted as `PASS`.
 Production remains **`NOT QUALIFIED`**.
@@ -106,12 +112,15 @@ rebuilt artifact/object requires repinning and a fresh run from scratch:
 | `scripts/qualification/lsm_hook_matrix.py` | Default `EXPECTED_SHA` repinned to `9a08ad49…`; thirty-hook matrix executed inside each guest row, `PASS` 196/0/0 with 30 hooks attached and one explicit `NOT_RUN` containment-armed `socket_create` check |
 | `scripts/qualification/egress_matrix_live.py` | Default `EXPECTED_SHA` repinned to `9a08ad49…`; executed standalone on Debian 13, `PASS` 96/96 |
 | `scripts/qualification/kill_responder_matrix_live.py` | Default `EXPECTED_SHA` repinned to `9a08ad49…`; executed standalone on Debian 13, `PASS` 49/49 |
-| `scripts/qualification/containment_live.py` | Default `EXPECTED_WARDEN_SHA` repinned to `9a08ad49…`; enrollment `agent_version` is `0.1.0-rc.10`; campaign Phase 2 `PARTIAL` (§0.4) |
+| `scripts/qualification/containment_live.py` | Default `EXPECTED_WARDEN_SHA` repinned to `9a08ad49…`; enrollment `agent_version` is `0.1.0-rc.10`; campaign Phase 2 original `PARTIAL` retained and harness-only amendment 4 closeout `PASS` 163/0/0 cleanup PASS 1 retained note (amended script SHA-256 `da95f090913a19fb9ac189538da5500370f7588c49b32aa8c333961cf53fe25b`; §0.4, §0.5) |
 | `scripts/qualification/inode_guard_live.sh` | rc.10 pins; amended bounded log waits (`AMENDMENT-001`; post-edit SHA-256 `49478fa66ee1ccf1aed913c94d673085cfba7cd67b9a4a04c773ae492928fada`) |
 | `scripts/phase6_privileged_validation.sh` | rc.10 pins; amended bounded log waits (`AMENDMENT-001`; post-edit SHA-256 `cd12606dfa7a1d0c4504fc5e2b8ebfd66c9f3110ef51df055774424bf85a53ea`) |
 | `scripts/qualification/run_bare_host_rc10.sh` | rc.10 bare-host wrapper pinned to `9a08ad49…` / object `c050b2e6…` / rc.10 version string and the four rc.10 test-binary hashes below; creates `/etc/warden` mountpoint when absent on a fresh VM; post-edit SHA-256 `e89e8767afc3905c7b05c622803439d5cdaeea3aea44a27e10a85744a507beda`. Executed on this final artifact/object: `PASS` 57/0/0/0 with host config unchanged (§0.4) |
 | `cleanhost-rc10-run.sh` / `cleanhost-rc10-postboot.sh` | rc.10 clean-host drivers; amended journal checks avoid `pipefail`/SIGPIPE false failures (`AMENDMENT-002`); post-edit SHA-256 `1af0526de07ee0cec941d032dd643ea7ec0632a80b2707d496d5d7612f8d57bc` / `fb920d77633b88c038554cff9bfa0f2ffc70d75baaecf02cc1ebb991f96fc080`; executed `PASS` 84/0/0 (§0.4) |
-| `docs/release/RC10_SOAK_PLAN.md` | Pre-registers the 24 h soak on this exact rc.10 artifact/object with fixed tool hashes (`run-soak.sh` `1dc3dc15…`, `analyze.py` `3a4475eb…`, `workload.sh` `7a85d377…`, `sink.py` `a722d69e…`, `soak.toml` `349da53e…`) and `RC2_SOAK_PLAN.md` §4 criteria unchanged; state is `NOT_RUN`. Earlier soak plans remain historical pre-registrations |
+| `docs/release/RC10_SOAK_PLAN.md` | Pre-registers the 24 h soak on this exact rc.10 artifact/object with fixed tool hashes (`run-soak.sh` `1dc3dc15…`, `analyze.py` `3a4475eb…`, `workload.sh` `7a85d377…`, `sink.py` `a722d69e…`, `soak.toml` `349da53e…`) and `RC2_SOAK_PLAN.md` §4 criteria unchanged; run is `IN_PROGRESS` (started 2026-12-23T22:43:37Z, sampling epoch 0 `2026-12-23T22:44:14Z`, planned end `2026-12-24T22:44:14Z`; staged hashes match, config check rc 0; no result yet). Earlier soak plans remain historical pre-registrations |
+| `evidence/rc10-qualification-campaign/drivers/phase3_remote_actions.py` | Amended per `AMENDMENT_5_PHASE3_SYMLINK_FIXTURE.md` (SHA-256 `280dce65e9bdc61c66ca467219a55b6d2e75bfb1f7d6ddc9590a4fe127e3b56e`); final closeout `PASS` 51/51 cleanup PASS; original 50/1 preserved |
+| `evidence/rc10-qualification-campaign/drivers/phase2_posture_live.py` | Focused posture/CIS driver (`AMENDMENT_6_POSTURE_CIS_LIVE.md`, SHA-256 `43e8d0b22ea8bb307c1e8002baaf38118ef099e55ea4c1ceffc812381bc9f483`); attempt 1 timing failure preserved; final `PASS` 5/5 cleanup PASS |
+| `evidence/rc10-qualification-campaign/drivers/wave5_hardening_live.py` | Wave-5 OS hardening + tracefs live driver (`AMENDMENT_7_WAVE5_OS_HARDENING_TRACEFS_LIVE.md`, SHA-256 `42993c443b2e45a186c56e67da56dc0acb5b015ff51798ebc931e6507bf5b00f`); live `PASS` 27/27 cleanup PASS on one disposable UEFI Debian 13 VM; no shipped script/product/artifact changed |
 
 The four privileged test binaries built from the same rc.10 tree with the same
 Zig glibc-2.34 linker and staged in `target/rc10-portable-testbin/` (not
@@ -205,21 +214,58 @@ under `evidence/rc10-kernel-matrix/clean-host-rc10/` (drivers, hashes,
 `cleanhost.log`, `postboot.log`, `RESULT.txt`, `HOST.txt`, `ARTIFACT.txt`,
 `raw/`).
 
-**Qualification campaign Phase 1–4.** Under
+**Qualification campaign Phase 1–4 and closeout (amendments 4–7; no
+artifact/object byte changed).** Under
 `evidence/rc10-qualification-campaign/`: Phase 1 live WardenCloud E2E ran
 `live_cloud_e2e` (1/1, 0.93 s), `live_cloud_freeze_thaw` (1/1, 2.01 s) and
 `phase2_posture_e2e` (1/1, 1.34 s), all rc=0, on `w-rc10v1-deb13` against the
 real WardenCloud binary `cc634129…` with default v2 signature mode. Phase 2
-containment logged `pass=156 fail=0 blocked=4`, cleanup PASS, overall
-`PARTIAL` (four environmental `bpftool map show rc=255` blocked rows). Phase 3
-remote actions logged `total=51` with 50 PASS / 1 BLOCKED, cleanup PASS,
-overall `PARTIAL` (sole blocked cgroupfs symlink fixture). Phase 4 FPFN ran 8
-policies config-check rc=0, smoke 47/47 rc=0 and full 141/141 units with 0
-blocked, 0 mismatch, cleanup OK; `metrics.json` records detection raw attack TP
-90 / FN 0, enforcement raw attack TP 48 / FN 0, benign raw 39 units /
-adjudicated 33, informational A13 12 units. These harness runs carry their own
-evidence classes and do not replace the standalone privileged qualification
-rows marked `NOT_RUN` in §0.2.
+containment original run logged `pass=156 fail=0 blocked=4`, cleanup PASS,
+overall `PARTIAL` (four environmental `bpftool map show rc=255` blocked rows),
+retained under `phase2-containment/`; harness-only
+`AMENDMENT_4_PHASE2_CONTAINMENT_W8_HI_01.md` and attempts 1–3 are preserved
+and the final closeout run (`phase2-containment-closeout/containment4/`)
+logged **163 PASS / 0 FAIL / 0 BLOCKED, cleanup PASS, 1 retained note**
+(cloud `contained` flag stays true after local deadline auto-lift until
+`lift_containment`). Phase 3 remote actions original run logged `total=51`
+with 50 PASS / 1 BLOCKED, cleanup PASS, overall `PARTIAL` (sole blocked
+cgroupfs symlink fixture), retained under `phase3-remote-actions/`;
+harness-only `AMENDMENT_5_PHASE3_SYMLINK_FIXTURE.md` adds the live
+symlink-component refusal in a private mount namespace (host `/sys/fs/cgroup`
+untouched) and the final closeout run (`phase3-remote-actions-closeout/`)
+logged **51 PASS / 51, cleanup PASS, overall PASS**. Focused posture/CIS
+(`phase2-posture-cis-closeout/`, `AMENDMENT_6_POSTURE_CIS_LIVE.md`) preserves
+attempt 1 (4 PASS / 1 FAIL; scan raced the daemon's 10 s `PROTECT_REFRESH`
+tick) and final run **5 PASS / 5, cleanup PASS** over 283 real dpkg packages
+(four versions cross-checked), CIS score 70 over 18 checks, real
+`os_hardening` baseline upload, full/delta scans, persisted `CIS-AGENT-1`
+drift, invalid-profile HTTP 400 refusal and restore to Observe. Wave-5 OS
+hardening and tracefs (`wave5-os-hardening-tracefs-closeout/`,
+`AMENDMENT_7_WAVE5_OS_HARDENING_TRACEFS_LIVE.md`) logged **27 PASS / 27,
+cleanup PASS** on one disposable UEFI Debian 13 VM: real Secure Boot enabled,
+lockdown observed/integrity, IMA active/complete count 81 violations 0 weak
+`sha1` (medium issue), dm-verity unsupported; live verifier `PROFILE_MET`,
+`--strict` rc 0, `--doctor` baseline and negative policy, 15 fixtures; tracefs
+pre-grant denial, scoped `0750 root:warden` grant, remount-reset detection,
+reapply, restore `0700 root:root`, idempotent restore and missing-group
+refusal; temporary user/group/helper removed and no shipped script/product/
+artifact changed. Phase 4 FPFN ran 8 policies config-check rc=0, smoke 47/47
+rc=0 and full 141/141 units with 0 blocked, 0 mismatch, cleanup OK;
+`metrics.json` records detection raw attack TP 90 / FN 0, enforcement raw
+attack TP 48 / FN 0, benign raw 39 units / adjudicated 33, informational A13
+12 units. These Phase 4 counts are bounded harness execution evidence only,
+not official Phase 4 TP/FN/TN/FP evidence; official Phase 4 adjudication
+remains unresolved and no official TP/FN/TN/FP claim is made. The 24 h soak
+pre-registered in `docs/release/RC10_SOAK_PLAN.md` is `IN_PROGRESS` (started
+2026-12-23T22:43:37Z, sampling epoch 0 `2026-12-23T22:44:14Z`, planned end
+`2026-12-24T22:44:14Z`; staged hashes matched and config check exited 0; start
+evidence under `rc10-soak-24h/start/`; no `RESULT.txt` yet and no criterion
+claimed). Live production WardenCloud/SENTINEL delivery, E-09 forced insert
+refusal, official Phase 4 TP/FN/TN/FP adjudication and the 24 h real-environment
+false-positive/availability measurement remain `NOT_RUN` in §0.2. The closeout
+`PASS` rows are bounded to their recorded disposable Debian 13 VM(s), local
+loopback fixture and one-kernel conditions; they are not bare-host,
+physical-hardware or production-endpoint qualification.
 
 ### 0.5 Preserved raw failed attempts and harness amendments (not counted as PASS)
 
@@ -251,6 +297,39 @@ totals (`EXCLUDED-ATTEMPTS.md`):
   0 BLOCKED; `tar ... .` copied staging-directory mode 0775 onto `/root/qual`
   and Warden correctly refused the group-writable config ancestor. Harness-only
   staging metadata correction; rerun passed 84/0/0.
+
+Qualification-campaign preservation and closeout amendments (all harness-only,
+no artifact/object byte changed; evidence under
+`evidence/rc10-qualification-campaign/`):
+
+- `phase2-containment/` original `PARTIAL` 156 PASS / 0 FAIL / 4 BLOCKED is
+  retained; `phase2-containment-closeout/attempts/attempt1-vsock-interrupted/`,
+  `attempt2-pre-amendment-156-0-4/` and
+  `attempt3-intermediate-163-0-0/` are preserved, and `containment4/` is the
+  final `PASS` 163/0/0, cleanup PASS, 1 retained note, documented in
+  `AMENDMENT_4_PHASE2_CONTAINMENT_W8_HI_01.md` (`containment_live.py` SHA-256
+  `da95f090913a19fb9ac189538da5500370f7588c49b32aa8c333961cf53fe25b`).
+- `phase3-remote-actions/` original `PARTIAL` 50 PASS / 1 BLOCKED is retained;
+  `phase3-remote-actions-closeout/run/` is the final `PASS` 51/51 cleanup
+  PASS, documented in `AMENDMENT_5_PHASE3_SYMLINK_FIXTURE.md`
+  (`phase3_remote_actions.py` SHA-256
+  `280dce65e9bdc61c66ca467219a55b6d2e75bfb1f7d6ddc9590a4fe127e3b56e`).
+- `phase2-posture-cis-closeout/attempts/attempt1-pre-timing-fix/` preserves
+  the 4 PASS / 1 FAIL timing failure; `phase2-posture-cis-closeout/run/` is
+  the final `PASS` 5/5 cleanup PASS, documented in
+  `AMENDMENT_6_POSTURE_CIS_LIVE.md` (`phase2_posture_live.py` SHA-256
+  `43e8d0b22ea8bb307c1e8002baaf38118ef099e55ea4c1ceffc812381bc9f483`).
+- `wave5-os-hardening-tracefs-closeout/` is the final `PASS` 27/27 cleanup
+  PASS on one disposable UEFI Debian 13 VM, documented in
+  `AMENDMENT_7_WAVE5_OS_HARDENING_TRACEFS_LIVE.md`
+  (`wave5_hardening_live.py` SHA-256
+  `42993c443b2e45a186c56e67da56dc0acb5b015ff51798ebc931e6507bf5b00f`);
+  temporary user/group/helper removed, tracefs restored, no shipped script,
+  product or artifact changed.
+- `rc10-soak-24h/start/` preserves soak staging/config/start evidence at
+  `2026-12-23T22:43:37Z` (sampling epoch 0 `2026-12-23T22:44:14Z`, planned
+  end `2026-12-24T22:44:14Z`); the run is `IN_PROGRESS`, no `RESULT.txt`
+  exists yet, and no soak criterion is claimed.
 
 No artifact or object byte changed during these amendments. Frozen rc.9
 evidence (`evidence/rc9-kernel-matrix-v3/`, `evidence/rc9-pre-fix-campaign/`)

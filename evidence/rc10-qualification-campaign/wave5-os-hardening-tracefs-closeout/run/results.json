@@ -1,0 +1,680 @@
+{
+  "cases": [
+    {
+      "checks": [
+        {
+          "detail": "rc=0",
+          "name": "exit_0",
+          "ok": true
+        },
+        {
+          "detail": "hardening-profile: secure_boot=enabled\nhardening-profile: lockdown_status=observed lockdown_active_mode=integrity\nhardening-profile: requirement=secure_boot=enabled, lockdown>=integrity\nhardening-profile: result=PROFILE_MET",
+          "name": "secure_boot_enabled",
+          "ok": true
+        },
+        {
+          "detail": "hardening-profile: secure_boot=enabled\nhardening-profile: lockdown_status=observed lockdown_active_mode=integrity\nhardening-profile: requirement=secure_boot=enabled, lockdown>=integrity\nhardening-profile: result=PROFILE_MET",
+          "name": "lockdown_integrity",
+          "ok": true
+        },
+        {
+          "detail": "hardening-profile: secure_boot=enabled\nhardening-profile: lockdown_status=observed lockdown_active_mode=integrity\nhardening-profile: requirement=secure_boot=enabled, lockdown>=integrity\nhardening-profile: result=PROFILE_MET",
+          "name": "profile_met",
+          "ok": true
+        }
+      ],
+      "name": "live.verify_os_hardening",
+      "notes": "real VM /sys: UEFI Secure Boot enabled, lockdown active integrity; read-only",
+      "verdict": "PASS"
+    },
+    {
+      "checks": [
+        {
+          "detail": "rc=0",
+          "name": "exit_0",
+          "ok": true
+        },
+        {
+          "detail": "warden: config OK (mode=Observe)",
+          "name": "config_ok",
+          "ok": true
+        }
+      ],
+      "name": "live.warden_check_strict",
+      "notes": "",
+      "verdict": "PASS"
+    },
+    {
+      "checks": [
+        {
+          "detail": "rc=0",
+          "name": "exit_0",
+          "ok": true
+        },
+        {
+          "detail": "tier=baseline with shipped profile",
+          "name": "tier_baseline",
+          "ok": true
+        },
+        {
+          "detail": "efivars /sys/firmware/efi/efivars",
+          "name": "secure_boot_observed_enabled",
+          "ok": true
+        },
+        {
+          "detail": "lockdown active integrity observed live",
+          "name": "lockdown_meets_minimum",
+          "ok": true
+        },
+        {
+          "detail": "count=81 violations=Some(0) hash=sha1 issue=ima_weak_hash_algorithm(medium)",
+          "name": "ima_complete_weak_sha1_reported",
+          "ok": true
+        },
+        {
+          "detail": "no dm-verity on this VM; reported unsupported, not active",
+          "name": "dm_verity_unsupported",
+          "ok": true
+        },
+        {
+          "detail": "doctor performed no load/attach/open",
+          "name": "report_only_statement",
+          "ok": true
+        }
+      ],
+      "name": "live.warden_doctor_profile",
+      "notes": "real VM kernel evidence, shipped profile, read-only --doctor",
+      "verdict": "PASS"
+    },
+    {
+      "checks": [
+        {
+          "detail": "rc=0",
+          "name": "exit_0",
+          "ok": true
+        },
+        {
+          "detail": "tier=standard under confidentiality threshold",
+          "name": "tier_standard",
+          "ok": true
+        },
+        {
+          "detail": "integrity observed vs confidentiality required -> high issue",
+          "name": "lockdown_below_minimum",
+          "ok": true
+        }
+      ],
+      "name": "live.warden_doctor_lockdown_below_minimum",
+      "notes": "live negative policy threshold against real kernel evidence",
+      "verdict": "PASS"
+    },
+    {
+      "checks": [
+        {
+          "detail": "rc=0 want=0",
+          "name": "exit",
+          "ok": true
+        },
+        {
+          "detail": "hardening-profile: result=PROFILE_MET",
+          "name": "result",
+          "ok": true
+        },
+        {
+          "detail": "stderr=''",
+          "name": "no_stderr",
+          "ok": true
+        }
+      ],
+      "name": "fixture.verify_os_hardening.met_integrity",
+      "notes": "fixture sysroot; expected PROFILE_MET rc=0",
+      "verdict": "PASS"
+    },
+    {
+      "checks": [
+        {
+          "detail": "rc=0 want=0",
+          "name": "exit",
+          "ok": true
+        },
+        {
+          "detail": "hardening-profile: result=PROFILE_MET",
+          "name": "result",
+          "ok": true
+        },
+        {
+          "detail": "stderr=''",
+          "name": "no_stderr",
+          "ok": true
+        }
+      ],
+      "name": "fixture.verify_os_hardening.met_confidentiality",
+      "notes": "fixture sysroot; expected PROFILE_MET rc=0",
+      "verdict": "PASS"
+    },
+    {
+      "checks": [
+        {
+          "detail": "rc=1 want=1",
+          "name": "exit",
+          "ok": true
+        },
+        {
+          "detail": "hardening-profile: result=PROFILE_NOT_MET",
+          "name": "result",
+          "ok": true
+        },
+        {
+          "detail": "stderr=''",
+          "name": "no_stderr",
+          "ok": true
+        }
+      ],
+      "name": "fixture.verify_os_hardening.sb_disabled",
+      "notes": "fixture sysroot; expected PROFILE_NOT_MET rc=1",
+      "verdict": "PASS"
+    },
+    {
+      "checks": [
+        {
+          "detail": "rc=1 want=1",
+          "name": "exit",
+          "ok": true
+        },
+        {
+          "detail": "hardening-profile: result=PROFILE_NOT_MET",
+          "name": "result",
+          "ok": true
+        },
+        {
+          "detail": "stderr=''",
+          "name": "no_stderr",
+          "ok": true
+        }
+      ],
+      "name": "fixture.verify_os_hardening.setup_mode",
+      "notes": "fixture sysroot; expected PROFILE_NOT_MET rc=1",
+      "verdict": "PASS"
+    },
+    {
+      "checks": [
+        {
+          "detail": "rc=1 want=1",
+          "name": "exit",
+          "ok": true
+        },
+        {
+          "detail": "hardening-profile: result=PROFILE_NOT_MET",
+          "name": "result",
+          "ok": true
+        },
+        {
+          "detail": "stderr=''",
+          "name": "no_stderr",
+          "ok": true
+        }
+      ],
+      "name": "fixture.verify_os_hardening.lockdown_none",
+      "notes": "fixture sysroot; expected PROFILE_NOT_MET rc=1",
+      "verdict": "PASS"
+    },
+    {
+      "checks": [
+        {
+          "detail": "rc=1 want=1",
+          "name": "exit",
+          "ok": true
+        },
+        {
+          "detail": "hardening-profile: result=PROFILE_NOT_MET",
+          "name": "result",
+          "ok": true
+        },
+        {
+          "detail": "stderr=''",
+          "name": "no_stderr",
+          "ok": true
+        }
+      ],
+      "name": "fixture.verify_os_hardening.no_efivars",
+      "notes": "fixture sysroot; expected PROFILE_NOT_MET rc=1",
+      "verdict": "PASS"
+    },
+    {
+      "checks": [
+        {
+          "detail": "rc=2 want=2",
+          "name": "exit",
+          "ok": true
+        },
+        {
+          "detail": "hardening-profile: result=UNKNOWN",
+          "name": "result",
+          "ok": true
+        },
+        {
+          "detail": "stderr=''",
+          "name": "no_stderr",
+          "ok": true
+        }
+      ],
+      "name": "fixture.verify_os_hardening.empty_efivars",
+      "notes": "fixture sysroot; expected UNKNOWN rc=2",
+      "verdict": "PASS"
+    },
+    {
+      "checks": [
+        {
+          "detail": "rc=2 want=2",
+          "name": "exit",
+          "ok": true
+        },
+        {
+          "detail": "hardening-profile: result=UNKNOWN",
+          "name": "result",
+          "ok": true
+        },
+        {
+          "detail": "stderr=''",
+          "name": "no_stderr",
+          "ok": true
+        }
+      ],
+      "name": "fixture.verify_os_hardening.malformed_sb_short",
+      "notes": "fixture sysroot; expected UNKNOWN rc=2",
+      "verdict": "PASS"
+    },
+    {
+      "checks": [
+        {
+          "detail": "rc=2 want=2",
+          "name": "exit",
+          "ok": true
+        },
+        {
+          "detail": "hardening-profile: result=UNKNOWN",
+          "name": "result",
+          "ok": true
+        },
+        {
+          "detail": "stderr=''",
+          "name": "no_stderr",
+          "ok": true
+        }
+      ],
+      "name": "fixture.verify_os_hardening.malformed_lockdown_two_brackets",
+      "notes": "fixture sysroot; expected UNKNOWN rc=2",
+      "verdict": "PASS"
+    },
+    {
+      "checks": [
+        {
+          "detail": "rc=2 want=2",
+          "name": "exit",
+          "ok": true
+        },
+        {
+          "detail": "hardening-profile: result=UNKNOWN",
+          "name": "result",
+          "ok": true
+        },
+        {
+          "detail": "stderr=''",
+          "name": "no_stderr",
+          "ok": true
+        }
+      ],
+      "name": "fixture.verify_os_hardening.lockdown_adjacent_text",
+      "notes": "fixture sysroot; expected UNKNOWN rc=2",
+      "verdict": "PASS"
+    },
+    {
+      "checks": [
+        {
+          "detail": "rc=2 want=2",
+          "name": "exit",
+          "ok": true
+        },
+        {
+          "detail": "hardening-profile: result=UNKNOWN",
+          "name": "result",
+          "ok": true
+        },
+        {
+          "detail": "stderr=''",
+          "name": "no_stderr",
+          "ok": true
+        }
+      ],
+      "name": "fixture.verify_os_hardening.lockdown_symlink",
+      "notes": "fixture sysroot; expected UNKNOWN rc=2",
+      "verdict": "PASS"
+    },
+    {
+      "checks": [
+        {
+          "detail": "rc=2 want=2",
+          "name": "exit",
+          "ok": true
+        },
+        {
+          "detail": "hardening-profile: result=UNKNOWN",
+          "name": "result",
+          "ok": true
+        },
+        {
+          "detail": "stderr=''",
+          "name": "no_stderr",
+          "ok": true
+        }
+      ],
+      "name": "fixture.verify_os_hardening.efivars_symlink",
+      "notes": "fixture sysroot; expected UNKNOWN rc=2",
+      "verdict": "PASS"
+    },
+    {
+      "checks": [
+        {
+          "detail": "rc=1 want=1",
+          "name": "exit",
+          "ok": true
+        },
+        {
+          "detail": "hardening-profile: result=PROFILE_NOT_MET",
+          "name": "result",
+          "ok": true
+        },
+        {
+          "detail": "stderr=''",
+          "name": "no_stderr",
+          "ok": true
+        }
+      ],
+      "name": "fixture.verify_os_hardening.lockdown_unsupported",
+      "notes": "fixture sysroot; expected PROFILE_NOT_MET rc=1",
+      "verdict": "PASS"
+    },
+    {
+      "checks": [
+        {
+          "detail": "rc=1 want=1",
+          "name": "exit",
+          "ok": true
+        },
+        {
+          "detail": "hardening-profile: result=PROFILE_NOT_MET",
+          "name": "result",
+          "ok": true
+        },
+        {
+          "detail": "stderr=''",
+          "name": "no_stderr",
+          "ok": true
+        }
+      ],
+      "name": "fixture.verify_os_hardening.security_dir_missing",
+      "notes": "fixture sysroot; expected PROFILE_NOT_MET rc=1",
+      "verdict": "PASS"
+    },
+    {
+      "checks": [
+        {
+          "detail": "rc=2 want=2",
+          "name": "exit",
+          "ok": true
+        },
+        {
+          "detail": "hardening-profile: result=UNKNOWN",
+          "name": "result",
+          "ok": true
+        },
+        {
+          "detail": "stderr=''",
+          "name": "no_stderr",
+          "ok": true
+        }
+      ],
+      "name": "fixture.verify_os_hardening.setup_var_missing",
+      "notes": "fixture sysroot; expected UNKNOWN rc=2",
+      "verdict": "PASS"
+    },
+    {
+      "checks": [
+        {
+          "detail": "leaf=/sys/kernel/tracing/events/sched/sched_switch/id value=310",
+          "name": "leaf_exists",
+          "ok": true
+        },
+        {
+          "detail": "rc=1 stderr=cat: /sys/kernel/tracing/events/sched/sched_switch/id: Permission denied",
+          "name": "service_user_denied_pre_grant",
+          "ok": true
+        }
+      ],
+      "name": "tracefs.pre_grant_denied",
+      "notes": "0700 root:root tracefs blocks service user",
+      "verdict": "PASS"
+    },
+    {
+      "checks": [
+        {
+          "detail": "rc=0",
+          "name": "apply_rc0",
+          "ok": true
+        },
+        {
+          "detail": "warden-tracefs-grant: recorded pre-grant tracefs root owner uid=0 gid=0 mode=700\nwarden-tracefs-grant: tracefs grant active: gid=989 mode=750",
+          "name": "publication",
+          "ok": true
+        },
+        {
+          "detail": "uid=0 gid=989 mode=750 want gid=989 mode=750",
+          "name": "root_gid_mode",
+          "ok": true
+        },
+        {
+          "detail": "state='uid=0\\ngid=0\\nmode=700\\n'",
+          "name": "state_file_recorded",
+          "ok": true
+        }
+      ],
+      "name": "tracefs.apply_grants_scoped_access",
+      "notes": "",
+      "verdict": "PASS"
+    },
+    {
+      "checks": [
+        {
+          "detail": "rc=0 out=warden-tracefs-grant: tracefs grant verified: gid=989 mode=750 (readable as root)",
+          "name": "root_check_ok",
+          "ok": true
+        },
+        {
+          "detail": "rc=0 out=warden-tracefs-grant: tracefs grant verified: gid=989 mode=750 (readable as wardentest) err=",
+          "name": "service_user_check_ok",
+          "ok": true
+        },
+        {
+          "detail": "rc=0 value='310'",
+          "name": "service_user_reads_leaf",
+          "ok": true
+        }
+      ],
+      "name": "tracefs.check_service_account",
+      "notes": "",
+      "verdict": "PASS"
+    },
+    {
+      "checks": [
+        {
+          "detail": "rc=0 uid=0 gid=0 mode=700",
+          "name": "external_reset_applied",
+          "ok": true
+        },
+        {
+          "detail": "rc=1 err=warden-tracefs-grant: ERROR: tracefs grant is not active: root gid is 0, expected 989. A remount may have reset it; run 'systemctl restart warden-tracefs.service' (or restart warden) and retry",
+          "name": "check_detects_reset",
+          "ok": true
+        }
+      ],
+      "name": "tracefs.reset_detected_by_check",
+      "notes": "",
+      "verdict": "PASS"
+    },
+    {
+      "checks": [
+        {
+          "detail": "rc=0",
+          "name": "reapply_rc0",
+          "ok": true
+        },
+        {
+          "detail": "uid=0 gid=989 mode=750",
+          "name": "grant_reapplied",
+          "ok": true
+        },
+        {
+          "detail": "before='uid=0\\ngid=0\\nmode=700\\n' after='uid=0\\ngid=0\\nmode=700\\n'",
+          "name": "state_not_overwritten",
+          "ok": true
+        },
+        {
+          "detail": "rc=0 out=warden-tracefs-grant: tracefs grant verified: gid=989 mode=750 (readable as wardentest) err=",
+          "name": "service_user_check_ok_again",
+          "ok": true
+        }
+      ],
+      "name": "tracefs.reapply_recovers",
+      "notes": "",
+      "verdict": "PASS"
+    },
+    {
+      "checks": [
+        {
+          "detail": "rc=0",
+          "name": "restore_rc0",
+          "ok": true
+        },
+        {
+          "detail": "warden-tracefs-grant: restored tracefs root owner uid=0 gid=0 mode=700",
+          "name": "restore_message",
+          "ok": true
+        },
+        {
+          "detail": "uid=0 gid=0 mode=700 want=(0, 0, 448)",
+          "name": "original_owner_mode",
+          "ok": true
+        },
+        {
+          "detail": "exists=False",
+          "name": "state_removed",
+          "ok": true
+        },
+        {
+          "detail": "check_rc=1 leaf_rc=1",
+          "name": "service_user_denied_after_restore",
+          "ok": true
+        }
+      ],
+      "name": "tracefs.restore_returns_pre_grant",
+      "notes": "",
+      "verdict": "PASS"
+    },
+    {
+      "checks": [
+        {
+          "detail": "rc=0",
+          "name": "rc0",
+          "ok": true
+        },
+        {
+          "detail": "warden-tracefs-grant: no recorded grant state; nothing to restore",
+          "name": "nothing_to_restore",
+          "ok": true
+        },
+        {
+          "detail": "stat=(0, 0, 448)",
+          "name": "unchanged",
+          "ok": true
+        }
+      ],
+      "name": "tracefs.restore_idempotent",
+      "notes": "",
+      "verdict": "PASS"
+    },
+    {
+      "checks": [
+        {
+          "detail": "rc=1",
+          "name": "rc_nonzero",
+          "ok": true
+        },
+        {
+          "detail": "warden-tracefs-grant: ERROR: group 'warden_missing_group' does not exist; run the installer or 'groupadd --system warden_missing_group' before starting Warden",
+          "name": "actionable_error",
+          "ok": true
+        },
+        {
+          "detail": "state_exists=False stat=(0, 0, 448)",
+          "name": "no_state_and_unchanged",
+          "ok": true
+        }
+      ],
+      "name": "tracefs.missing_group_refused",
+      "notes": "",
+      "verdict": "PASS"
+    }
+  ],
+  "summary": {
+    "artifact": {
+      "hostname": "w-rc10-closeout-deb13",
+      "kernel": "6.12.122+deb13-amd64",
+      "label": "QUALIFICATION \u2014 rc.10 Wave-5 OS hardening + tracefs live",
+      "profile_sha256": "76f2b08331e417c8406723a846c1acae38b47fa360eac293cefa55e514aff1bb",
+      "timestamp": "2026-12-23T22:39:44Z",
+      "tracefs_script_sha256": "a98ffdadff0870ee2b9cf7ebfb82c3986c41fb7cf6c054150d5fcdde44e4f140",
+      "verify_script_sha256": "45485279b9691525331a79e7332656d24fee0e533d2326d19873720a07409290",
+      "warden_sha256": "9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596",
+      "warden_version": "warden 0.1.0-rc.10 \u2014 eBPF object 2249120 bytes (fnv-1a c05189a4cf75ef6d)"
+    },
+    "cleanup": {
+      "checks": [
+        {
+          "detail": "uid=0 gid=0 mode=700",
+          "name": "tracefs_restored",
+          "ok": true
+        },
+        {
+          "detail": "exists=False",
+          "name": "grant_state_absent",
+          "ok": true
+        },
+        {
+          "detail": "exists=False",
+          "name": "helper_removed",
+          "ok": true
+        },
+        {
+          "detail": "user_left=False group_left=False",
+          "name": "temp_identities_removed",
+          "ok": true
+        },
+        {
+          "detail": "exists=False",
+          "name": "workdir_removed",
+          "ok": true
+        }
+      ],
+      "label": "QUALIFICATION \u2014 rc.10 Wave-5 OS hardening + tracefs live",
+      "timestamp": "2026-12-23T22:39:49Z",
+      "verdict": "PASS"
+    },
+    "label": "QUALIFICATION \u2014 rc.10 Wave-5 OS hardening + tracefs live",
+    "overall": "PASS",
+    "timestamp": "2026-12-23T22:39:49Z",
+    "total": 27,
+    "verdict_counts": {
+      "PASS": 27
+    }
+  }
+}

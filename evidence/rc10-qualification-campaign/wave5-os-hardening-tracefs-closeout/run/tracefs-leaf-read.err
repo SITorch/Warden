@@ -1,0 +1,1 @@
+cat: /sys/kernel/tracing/events/sched/sched_switch/id: Permission denied

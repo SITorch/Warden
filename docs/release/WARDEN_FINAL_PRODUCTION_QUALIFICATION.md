@@ -742,3 +742,71 @@ containment, standalone deep remote actions, Phase 2 posture upload, live
 production WardenCloud/SENTINEL delivery, E-09 forced `map_full` insert
 refusal, and the 24 h soak (pre-registered in `docs/release/RC10_SOAK_PLAN.md`).
 Production therefore remains **`NOT QUALIFIED`**.
+
+## RC.10 qualification closeout addendum — 2026-12-24
+
+**Decision remains `NOT QUALIFIED`.** No artifact or object byte changed during
+this closeout: `target/release/warden` remains 11,155,672 bytes, SHA-256
+`9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596`; embedded
+object `bpf/warden.bpf.o` remains 2,249,120 bytes, SHA-256
+`c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6`, FNV-1a
+`c05189a4cf75ef6d`; WardenCloud fixture binary remains
+`cc63412976aa85c5b631a8e2985fd79e08a220ef94787a0e98b7780476a1a516`. Every
+amendment below is qualification-harness-only and preserves its raw failed or
+earlier attempts.
+
+- **Phase 2 containment — final `PASS`.** `AMENDMENT_4_PHASE2_CONTAINMENT_W8_HI_01.md`
+  recognizes the expected `warden_owned_maps` / `lsm/bpf_map` `Operation not
+  permitted` denial as a W8-HI-01 PASS and adds live diagnostics/log
+  assertions; the original `PARTIAL` 156 PASS / 4 BLOCKED and attempts 1–3 are
+  retained. Final row: **163 PASS / 0 FAIL / 0 BLOCKED, cleanup PASS, 1
+  retained note** (cloud `contained` flag stays true after local deadline
+  auto-lift until `lift_containment`) under
+  `evidence/rc10-qualification-campaign/phase2-containment-closeout/`.
+- **Phase 3 remote actions — final `PASS`.** `AMENDMENT_5_PHASE3_SYMLINK_FIXTURE.md`
+  adds a live symlink-component refusal fixture in a private mount namespace
+  without touching host `/sys/fs/cgroup`; the original `PARTIAL` 50 PASS / 1
+  BLOCKED is retained. Final row: **51 PASS / 0 FAIL, cleanup PASS** under
+  `evidence/rc10-qualification-campaign/phase3-remote-actions-closeout/`.
+- **Phase 2 posture upload / CIS audit — focused live `PASS`.**
+  `AMENDMENT_6_POSTURE_CIS_LIVE.md` preserves failed attempt 1 (4 PASS / 1
+  FAIL; scan raced the daemon's 10 s `PROTECT_REFRESH` tick, harness timing)
+  and records final **5 PASS / 5, cleanup PASS**: 283 real dpkg packages with
+  four versions cross-checked, CIS score 70 across 18 checks, real
+  `os_hardening` baseline upload, full/delta posture scans, persisted
+  `CIS-AGENT-1` drift (`warn` Observe → `pass` Enforce/egress armed), invalid
+  profile HTTP 400 refusal, restore to Observe; evidence under
+  `evidence/rc10-qualification-campaign/phase2-posture-cis-closeout/`.
+- **Wave-5 OS hardening and tracefs live — `PASS`.** `AMENDMENT_7_WAVE5_OS_HARDENING_TRACEFS_LIVE.md`
+  records **27/27 PASS, cleanup PASS** on one disposable UEFI Debian 13 VM:
+  Secure Boot enabled, lockdown `observed(integrity)`, IMA active/complete
+  count 81 violations 0 with weak `sha1` hash (medium issue), dm-verity
+  `unsupported`; live `verify_os_hardening.sh` (`PROFILE_MET`), `warden
+  --strict` (rc 0), `--doctor` baseline and negative lockdown-minimum policy;
+  15 verifier fixtures; tracefs pre-grant denial → scoped `0750 root:warden`
+  grant → remount-reset detection → reapply → restore `0700 root:root` →
+  idempotent restore → missing-group refusal; temporary user/group/helper
+  removed and no shipped script/product/artifact changed; evidence under
+  `evidence/rc10-qualification-campaign/wave5-os-hardening-tracefs-closeout/`.
+- **24 h soak — `IN_PROGRESS`, no result yet.** Pre-registered unchanged in
+  `docs/release/RC10_SOAK_PLAN.md`; started in disposable VM
+  `w-rc10-closeout-deb13` at `2026-12-23T22:43:37Z` (sampling epoch 0
+  `2026-12-23T22:44:14Z`, planned end `2026-12-24T22:44:14Z`). Staged tool and
+  artifact hashes matched the plan byte for byte and
+  `warden-soak --config /etc/warden-soak/soak.toml --check --strict` exited 0.
+  Start evidence: `evidence/rc10-qualification-campaign/rc10-soak-24h/start/`.
+  No `RESULT.txt` exists yet; no soak criterion is claimed as `PASS`,
+  `PARTIAL` or `FAIL`.
+
+**Still `NOT_RUN` on the current Release Candidate 10 object:** live production
+WardenCloud/SENTINEL delivery (no authorized production endpoint, tenant,
+credentials, CA or egress permission), E-09 forced `map_full` insert refusal,
+official Phase 4 TP/FN/TN/FP adjudication (unresolved; the 141/141-unit
+Phase 4 run is bounded harness execution evidence only and no official
+TP/FN/TN/FP count is claimed), and the 24 h real-environment
+false-positive/availability measurement. The new `PASS` rows above are bounded
+to their recorded disposable Debian 13 VM(s), local WardenCloud loopback
+fixture and loopback/one-kernel conditions; they are not bare-host,
+physical-hardware or production-endpoint qualification. Production remains
+**`NOT QUALIFIED`**, and no rc.10 tag, package, published artifact or
+qualification record is claimed.

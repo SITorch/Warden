@@ -1,0 +1,2 @@
+warden-tracefs-grant: recorded pre-grant tracefs root owner uid=0 gid=0 mode=700
+warden-tracefs-grant: tracefs grant active: gid=989 mode=750

@@ -20,6 +20,11 @@ and delivered over the agent's real mTLS/SSE uplink:
     harness and an unrelated non-PTY control process survive;
   * `lift_containment` restores traffic and removes the containment map entries
     and state file;
+  * W8-HI-01: while the daemon is loaded, non-Warden tools such as `bpftool`
+    are denied read/write access to Warden-owned BPF maps with EPERM; the
+    harness treats that expected denial as a PASS and verifies the containment
+    and lift map state through kernel traffic probes, the persisted state file,
+    daemon logs and `collect_diagnostics` instead of reading map contents;
   * a daemon restart re-hydrates containment from the persisted state, and a
     SIGHUP re-applies it without losing the state;
   * `auto_lift_secs` restores traffic and removes state at the deadline (the
@@ -1267,13 +1272,48 @@ posture_enabled = false
                 pass
         return self.check(name, ok, detail)
 
-    def bpftool_maps(self, label: str) -> dict[str, list[dict]]:
+    @staticmethod
+    def _is_expected_w8_hi_01_denial(rc: int, stdout: str, stderr: str) -> bool:
+        """W8-HI-01 makes Warden-owned BPF map fds unreadable to bpftool (EPERM)."""
+        if rc == 0:
+            return False
+        text = f"{stdout}\n{stderr}"
+        return (
+            "Operation not permitted" in text
+            and ("can't get map by id" in text or "cannot get map" in text)
+        )
+
+    @staticmethod
+    def _bpftool_error_snippet(stdout: str, stderr: str) -> str:
+        m = re.search(r'"error"\s*:\s*"([^"]+)"', f"{stdout}\n{stderr}")
+        if m:
+            return m.group(1)[:240]
+        return " ".join(f"{stdout}\n{stderr}".split())[-240:]
+
+    def bpftool_maps(self, label: str) -> dict[str, list[dict]] | None:
+        """Read Warden map contents, or return None on the expected W8-HI-01 denial.
+
+        `None` means bpftool was denied map-fd access by `lsm/bpf_map` (expected
+        while Warden is loaded); `{}` means an unexpected environment block.
+        """
         maps_dir = self.out / "maps"
         maps_dir.mkdir(exist_ok=True)
         cp = self.run_cmd(["bpftool", "-j", "map", "show"], timeout=15)
         (maps_dir / f"{label}-map-show.json").write_text(cp.stdout, encoding="utf-8")
+        (maps_dir / f"{label}-map-show.stderr.txt").write_text(cp.stderr, encoding="utf-8")
         if cp.returncode != 0:
-            self.blocked(f"{label}.bpftool_map_show", f"bpftool map show rc={cp.returncode}")
+            if self._is_expected_w8_hi_01_denial(cp.returncode, cp.stdout, cp.stderr):
+                err = self._bpftool_error_snippet(cp.stdout, cp.stderr)
+                self.pass_(
+                    f"{label}.bpftool_map_show",
+                    f"expected W8-HI-01 EPERM denial (bpftool rc={cp.returncode}): {err}",
+                )
+                return None
+            err = self._bpftool_error_snippet(cp.stdout, cp.stderr)
+            self.blocked(
+                f"{label}.bpftool_map_show",
+                f"bpftool map show rc={cp.returncode} error={err!r}",
+            )
             return {}
         try:
             items = json.loads(cp.stdout)
@@ -1363,7 +1403,16 @@ posture_enabled = false
                 return True
         return False
 
-    def map_checks(self, tag: str, maps: dict[str, list[dict]], want_catchall: bool) -> None:
+    def map_checks(
+        self, tag: str, maps: dict[str, list[dict]] | None, want_catchall: bool
+    ) -> None:
+        if maps is None:
+            self.pass_(
+                f"{tag}.maps",
+                "Warden map contents unreadable by bpftool by design (W8-HI-01); "
+                "state verified through kernel traffic probes, state file and diagnostics",
+            )
+            return
         if not maps:
             self.blocked(f"{tag}.maps", "no Warden maps were readable through bpftool")
             return
@@ -1603,8 +1652,15 @@ posture_enabled = false
         summary = ack.get("result_summary") or ""
         self.check(
             "contain.diagnostics_ack",
-            ack.get("succeeded") is True and "containment=contained(" in summary,
+            ack.get("succeeded") is True
+            and "containment=contained(reason=rc8_live_lifeline, auto_lift=manual)" in summary,
             f"succeeded={ack.get('succeeded')} summary={summary!r}",
+        )
+        self.check_in(
+            "contain.daemon_contained_log",
+            "host contained (reason=rc8_live_lifeline, egress=true, xdp=true, lifelines=6",
+            self.daemon_text(),
+            "primary daemon log",
         )
 
         # The egress counters are sampled on the 10-second protected-set tick.
@@ -1660,6 +1716,19 @@ posture_enabled = false
         )
         maps = self.bpftool_maps("lifted")
         self.map_checks("lifted", maps, False)
+        ack = self.run_command("lift.diagnostics", "collect_diagnostics", {})
+        summary = ack.get("result_summary") or ""
+        self.check(
+            "lift.diagnostics_ack",
+            ack.get("succeeded") is True and "containment=normal" in summary,
+            f"succeeded={ack.get('succeeded')} summary={summary!r}",
+        )
+        self.check_in(
+            "lift.daemon_lifted_log",
+            "containment lifted (was_contained=true, reason=rc8_live_lift)",
+            self.daemon_text(),
+            "primary daemon log",
+        )
         self.check(
             "lift.egress_hooks_attached",
             "hooks 4/4 attached" in self.daemon_text(),

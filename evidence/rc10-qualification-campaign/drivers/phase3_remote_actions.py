@@ -340,7 +340,7 @@ class Phase3:
         if not Path("/sys/fs/cgroup/cgroup.controllers").is_file():
             self.say("BLOCKED: cgroup v2 unified hierarchy unavailable")
             return 2
-        for tool in ("openssl", "python3"):
+        for tool in ("openssl", "python3", "unshare", "mount"):
             if shutil.which(tool) is None:
                 self.say(f"BLOCKED: missing tool {tool}")
                 return 2
@@ -1049,17 +1049,11 @@ posture_enabled = true
             issue_status=status, issue_body=text[:800], command_id=cid, ack=ack,
         )
 
-        # symlink component refusal — cgroupfs cannot hold symlinks
-        self.finish_case(
-            "freeze.refusal.symlink_component", "refusal", "freeze_cgroup",
-            {"cgroup": f"warden_p3_symlink_{os.getpid()}"},
-            "cgroup path containing a symlink component is refused",
-            [
-                self.check("precondition", False,
-                           "BLOCKED: cgroupfs (sysfs) does not permit creating a symlink component; cannot construct live case"),
-            ],
-            force_verdict="BLOCKED", notes="cgroupfs cannot host a symlink component in this VM",
-        )
+        # Symlink-component refusal needs a symlink under the effective cgroup
+        # root, which cgroupfs cannot store. It is executed live in
+        # fixture_cases() against a tmpfs-backed /sys/fs/cgroup fixture inside
+        # a private mount namespace; see
+        # evidence/rc10-qualification-campaign/AMENDMENT_5_PHASE3_SYMLINK_FIXTURE.md.
 
     def quarantine_cases(self) -> None:
         self.say("=== quarantine_file cases ===")
@@ -1904,6 +1898,113 @@ pinned_public_key_hex = "{pubhex}"
 
         commands_json.write_text("[]\n", encoding="utf-8")
         self.stop_proc(proc2, "fixture-daemon-run2", timeout=6)
+
+        # --- 5. freeze_cgroup symlink-component refusal (mount-ns fixture) ---
+        # AMENDMENT 5: real cgroupfs cannot store symlinks, so run a dedicated
+        # fixture daemon in a private mount namespace with tmpfs mounted over
+        # /sys/fs/cgroup and a symlink component created there. The daemon
+        # still resolves its cgroup root from /proc/self/mountinfo (the cgroup2
+        # mount point is /sys/fs/cgroup); descriptor-anchored O_NOFOLLOW
+        # traversal must refuse the symlink before writing any control file.
+        self.say("=== freeze_cgroup symlink-component refusal (mount-ns fixture) ===")
+        link_name = f"warden_p3_symlink_{os.getpid()}"
+        ns_launcher = self.work / "fixture" / "symlink-ns-launcher.sh"
+        ns_log = self.work / "warden-fixture-symlink-ns.log"
+        ns_launcher.write_text(
+            "#!/bin/sh\nset -eu\n"
+            "mount -t tmpfs tmpfs /sys/fs/cgroup\n"
+            f"ln -s /tmp /sys/fs/cgroup/{link_name}\n"
+            f'exec "{self.warden_bin}" --debug --config "{fixture_cfg}"\n',
+            encoding="utf-8",
+        )
+        os.chmod(ns_launcher, 0o700)
+        ns_proc = self.spawn(
+            ["unshare", "-m", "--propagation", "private", "/bin/sh", str(ns_launcher)],
+            ns_log,
+        )
+
+        def ns_is_ready() -> bool:
+            if ns_proc.poll() is not None:
+                raise RuntimeError(
+                    f"symlink fixture daemon exited rc={ns_proc.returncode}: {tail(ns_log, 40)}"
+                )
+            t = ns_log.read_text(encoding="utf-8", errors="replace") if ns_log.exists() else ""
+            return "cloud_control: polling WardenCloud" in t and "entering event loop" in t
+
+        ns_ready = False
+        try:
+            ns_ready = bool(self.wait_until(ns_is_ready, 30, 0.2))
+        except Exception as exc:  # noqa: BLE001
+            self.say(f"symlink fixture daemon error: {exc}")
+        ns_link = Path(f"/proc/{ns_proc.pid}/root/sys/fs/cgroup/{link_name}")
+        host_link = CGROUP_ROOT / link_name
+        ns_view_ok = (
+            ns_proc.poll() is None
+            and ns_link.is_symlink()
+            and os.readlink(ns_link) == "/tmp"
+        )
+        host_ok = (
+            not host_link.exists()
+            and not host_link.is_symlink()
+            and (CGROUP_ROOT / "cgroup.controllers").is_file()
+        )
+        sym_id = "fixture-symlink-0005"
+        exp_sym = int(time.time()) + 300
+        cmd_sym = self.sign_v2(
+            key_path, sym_id, "fixture-node-1", "freeze_cgroup", {"cgroup": link_name}, exp_sym
+        )
+        commands_json.write_text(json.dumps([cmd_sym]) + "\n", encoding="utf-8")
+
+        def sym_ack() -> dict | None:
+            try:
+                lines = acks_jsonl.read_text(encoding="utf-8").splitlines()
+            except OSError:
+                return None
+            found = None
+            for ln in lines:
+                try:
+                    rec = json.loads(ln)
+                except Exception:
+                    continue
+                if f"/{sym_id}/ack" in rec.get("path", ""):
+                    try:
+                        found = json.loads(rec.get("body") or "{}")
+                    except Exception:
+                        found = {"raw": rec.get("body")}
+            return found
+
+        sym_ack_val = self.wait_until(sym_ack, 20, 0.1)
+        if not isinstance(sym_ack_val, dict):
+            sym_ack_val = None
+        time.sleep(0.3)
+        ns_text = ns_log.read_text(encoding="utf-8", errors="replace") if ns_log.exists() else ""
+        sym_summary = (sym_ack_val or {}).get("summary") or ""
+        self.finish_case(
+            "freeze.refusal.symlink_component", "refusal", "freeze_cgroup",
+            {"cgroup": link_name, "fixture_command_id": sym_id},
+            "cgroup path containing a symlink component is refused with FAILED ACK",
+            [
+                self.check("daemon_ready", ns_ready, "fixture daemon entered event loop in private mount namespace"),
+                self.check("namespace_symlink_fixture", ns_view_ok and host_ok,
+                           f"ns_symlink={ns_view_ok} host_cgroupfs_untouched={host_ok}"),
+                self.check("ack_failed", bool(sym_ack_val) and sym_ack_val.get("succeeded") is False,
+                           f"ack={sym_ack_val}"),
+                self.check("summary_refusal", "is not a real directory" in sym_summary,
+                           f"summary={sym_summary!r}"),
+                self.check("daemon_log", f"executed remote command {sym_id}" in ns_text,
+                           f"id={sym_id}"),
+                self.check("daemon_alive", ns_proc.poll() is None,
+                           f"poll={ns_proc.poll()}"),
+            ],
+            issue_status=200, issue_body="fixture served command", command_id=sym_id,
+            ack={
+                "status": "FAILED" if sym_ack_val and sym_ack_val.get("succeeded") is False else "ACKED",
+                "source": "fixture acks.jsonl",
+                "body": sym_ack_val,
+            },
+        )
+        self.stop_proc(ns_proc, "fixture-daemon-symlink-ns", timeout=8)
+        commands_json.write_text("[]\n", encoding="utf-8")
         # Save fixture logs into outdir.
         for src in self.work.glob("warden-fixture-*.log"):
             shutil.copy2(src, self.out / src.name)

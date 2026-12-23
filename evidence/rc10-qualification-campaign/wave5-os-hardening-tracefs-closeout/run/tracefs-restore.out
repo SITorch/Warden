@@ -1,0 +1,1 @@
+warden-tracefs-grant: restored tracefs root owner uid=0 gid=0 mode=700

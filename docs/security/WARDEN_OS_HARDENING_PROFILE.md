@@ -325,20 +325,35 @@ daemon reports `Unknown`).
   Debian 13 kernel `6.12.122+deb13-amd64`; the clean-host installer/operator
   row `PASS`ed 84/0/0 across reboot on a fresh disposable Debian 13 VM;
   `evidence/rc10-kernel-matrix/TOTALS.txt` records `pass=1551 fail=0
-  blocked=0`; and qualification campaign Phases 1–4 are recorded under
-  `evidence/rc10-qualification-campaign/` with their honest `PARTIAL`/bounded
-  evidence classes. Frozen rc.9 evidence (`93456cbe…` / `c050b2e6…`) applies
-  only to that historical artifact/object and does not transfer. The current
-  rebuilt working-tree object is 2,249,120 bytes, SHA-256
+  blocked=0`; and qualification campaign Phases 1–4 were closed out under
+  `evidence/rc10-qualification-campaign/` with harness-only amendments 4–7
+  and no artifact/object byte change: Phase 1 E2E 3/3 rc=0; Phase 2
+  containment original `PARTIAL` 156/0/4 retained and final `PASS` 163/0/0,
+  cleanup PASS, 1 retained note; Phase 3 remote actions original `PARTIAL`
+  50/1 retained and final `PASS` 51/51, cleanup PASS; focused posture/CIS
+  failed attempt 1 preserved and final `PASS` 5/5, cleanup PASS; Wave-5 OS
+  hardening and tracefs `PASS` 27/27, cleanup PASS on one disposable UEFI
+  Debian 13 VM; Phase 4 FPFN 141/141 units as bounded harness execution
+  evidence only, not official Phase 4 TP/FN/TN/FP evidence. The 24 h synthetic
+  soak is `IN_PROGRESS` (pre-registered in `docs/release/RC10_SOAK_PLAN.md`;
+  started 2026-12-23T22:43:37Z, sampling epoch 0 `2026-12-23T22:44:14Z`,
+  planned end `2026-12-24T22:44:14Z`; staged hashes match, config check rc 0,
+  no `RESULT.txt` yet and no criterion claimed). Frozen rc.9 evidence
+  (`93456cbe…` / `c050b2e6…`) applies only to that historical artifact/object
+  and does not transfer. The current rebuilt working-tree object is 2,249,120
+  bytes, SHA-256
   `c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6`, FNV-1a
   `c05189a4cf75ef6d` (84 program sections / 90 symbols / 75 logical programs /
   thirty BPF-LSM hooks; `bpf/.built-from` source digest
   `2b64f01cdfd2cd7fd4df3e569d9b9a827b455c0dd144a35455354819714f4be3`) and has
-  **not been requalified as a whole**: standalone real host containment, deep
-  remote actions, Phase 2 posture upload, live WardenCloud/SENTINEL delivery,
-  E-09 forced insert refusal and 24 h soak remain `NOT_RUN`; production remains
-  `NOT QUALIFIED`. No rc.10 tag, package, published artifact or qualification
-  record is claimed. An unpublished, unqualified portable candidate binary
+  **not been requalified as a whole**: live production WardenCloud/SENTINEL
+  delivery, E-09 forced insert refusal, official Phase 4 TP/FN/TN/FP
+  adjudication and 24 h real-environment false-positive/availability
+  measurement remain `NOT_RUN` on the current Release Candidate 10 object, and
+  the closeout `PASS` rows are bounded to their recorded disposable VM(s),
+  local WardenCloud loopback fixture and one-kernel conditions; production
+  remains `NOT QUALIFIED`. No rc.10 tag, package, published artifact or
+  qualification record is claimed. An unpublished, unqualified portable candidate binary
   (`target/release/warden`, 11,155,672 bytes, SHA-256
   `9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596`, max
   `GLIBC_2.34`) embeds the rc.10 object and is not a qualification artifact.

@@ -25,11 +25,28 @@
 > (1,265 + 96 + 49 + 57 + 84). Preserved raw failed
 > intermediate attempts are excluded from PASS totals and documented in
 > `evidence/rc10-kernel-matrix/EXCLUDED-ATTEMPTS.md` with harness-only
-> `AMENDMENT-001`/`AMENDMENT-002`. Remaining standalone privileged rows and the
-> 24 h soak (`docs/release/RC10_SOAK_PLAN.md`) are `NOT_RUN` on current Release
-> Candidate 10 object. Frozen rc.9 clean-host `FAIL` evidence and all dated
-> blocks below are historical for their own artifacts/objects and do not
-> transfer to rc.10.
+> `AMENDMENT-001`/`AMENDMENT-002`. The rc.10 qualification campaign closed out
+> on this exact artifact/object with harness-only amendments 4–7 and no byte
+> change: Phase 1 live WardenCloud E2E 3/3 rc=0; Phase 2 containment original
+> `PARTIAL` (156 PASS / 0 FAIL / 4 BLOCKED, retained) and final closeout
+> `PASS` 163 PASS / 0 FAIL / 0 BLOCKED, cleanup PASS, 1 retained note; Phase 3
+> remote actions original `PARTIAL` (50 PASS / 0 FAIL / 1 BLOCKED, retained)
+> and final closeout `PASS` 51/0, cleanup PASS; focused posture/CIS attempt 1
+> preserved and final `PASS` 5/5 cleanup PASS; Wave-5 OS hardening and tracefs
+> `PASS` 27/27 cleanup PASS on one disposable UEFI Debian 13 VM; Phase 4 FPFN
+> 141/141 units, 0 blocked, 0 mismatch (bounded harness execution evidence
+> only, not official Phase 4 TP/FN/TN/FP evidence). The 24 h soak is
+> `IN_PROGRESS` (started 2026-12-23T22:43:37Z, sampling epoch 0
+> `2026-12-23T22:44:14Z`, planned end `2026-12-24T22:44:14Z`; staged hashes
+> match, config check rc 0, no `RESULT.txt` yet and no criterion claimed).
+> Live production WardenCloud/SENTINEL delivery, E-09 forced insert refusal,
+> official Phase 4 TP/FN/TN/FP adjudication and 24 h real-environment
+> false-positive/availability measurement remain `NOT_RUN` on current Release
+> Candidate 10 object. The closeout `PASS` rows are bounded to their recorded
+> disposable Debian 13 VM(s), local loopback fixture and one-kernel
+> conditions; they are not production qualification. Frozen rc.9 clean-host
+> `FAIL` evidence and all dated blocks below are historical for their own
+> artifacts/objects and do not transfer to rc.10.
 
 > **Release Candidate 8 boundary (2026-12-20):** the current candidate is
 > `0.1.0-rc.8` (unpublished, unqualified portable candidate binary built from
