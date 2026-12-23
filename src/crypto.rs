@@ -1,17 +1,12 @@
-//! crypto.rs — the single cryptography boundary for the agent.
+//! crypto.rs — Ed25519 verification boundary for the agent.
 //!
-//! Every primitive Warden relies on for authentication lives behind this
-//! module so the implementation can be replaced without touching protocol,
-//! policy or transport code. The backend is `ring`, an audited Rust
-//! implementation pinned through `Cargo.lock`:
-//!
-//! * detached Ed25519 verification for cloud policy bundles, remote commands
-//!   and key rotations (`ring::signature::ED25519`).
-//!
-//! TLS is likewise confined to [`crate::tls`], which uses `rustls` with the same
-//! `ring` provider. No bespoke cryptographic primitive is implemented here:
-//! hand-written signature or record-layer code is not a hardening step, and the
-//! daemon no longer links the host's `libssl`/`libcrypto`.
+//! Warden's cryptographic primitives come from the pinned audited `ring`
+//! crate rather than hand-written implementations: this module owns detached
+//! Ed25519 verification (`ring::signature::ED25519`), [`crate::hmac`] preserves
+//! the SHA-256/HMAC-SHA256 compatibility surface over `ring::digest` and
+//! `ring::hmac`, and [`crate::tls`] uses `rustls` with the same `ring` provider.
+//! No bespoke cryptographic primitive remains in the daemon, and it does not
+//! link the host's `libssl`/`libcrypto`.
 //!
 //! Safety contract: private keys never enter this module (Ed25519 verification
 //! uses public keys only); every failure path returns `false`, never a partial

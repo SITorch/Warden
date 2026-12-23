@@ -1916,6 +1916,10 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
         );
     }
     log::info!("entering event loop");
+    // Startup is complete: tell systemd PID 1 we are ready. The shipped unit
+    // uses Type=notify-reload so reloads signal this process directly rather
+    // than spawning an ExecReload helper in the guarded service cgroup.
+    crate::systemd_notify::notify_ready();
     // W7-04: Coalescing SIGHUP cooldown (2s) prevents rapid SIGHUP floods from
     // starving the main ringbuf event loop while guaranteeing that any reload
     // arriving during cooldown executes once the window elapses.
@@ -1976,6 +1980,7 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
             false
         };
         if run_sighup_reload {
+            crate::systemd_notify::notify_reloading(monotonic_now_ns() / 1_000);
             if cloud_emergency_disarmed {
                 log::warn!(
                     "SIGHUP: emergency disarm latch is ACTIVE; reloading detection policy only                      while keeping ALL in-kernel enforcement gates disarmed"
@@ -2599,6 +2604,11 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                 }
                 None => log::warn!("SIGHUP: no config path to reload from"),
             }
+            // Every reload outcome (applied, rejected config, no path) completes
+            // the Type=notify-reload handshake. The daemon keeps its previous
+            // policy on rejection; systemctl reload must not hang waiting for a
+            // second READY=1.
+            crate::systemd_notify::notify_ready();
         }
 
         // Periodic protected-set, containment auto-lift, & quarantine TTL reconciliation.

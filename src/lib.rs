@@ -80,6 +80,7 @@ pub mod siem_export;
 #[cfg(feature = "network")]
 pub mod socket_coverage;
 pub mod stage3_hardening;
+mod systemd_notify;
 pub mod taint;
 pub mod telemetry;
 pub mod threat_intel;

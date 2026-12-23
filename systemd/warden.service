@@ -55,7 +55,12 @@ StartLimitBurst=8
 OnFailure=warden-deadman@%n.service
 
 [Service]
-Type=simple
+# rc.10: notify-reload lets PID 1 send SIGHUP directly to the main process and
+# wait for READY=1. The old ExecReload=/bin/kill helper had to be spawned into
+# this service's cgroup, which the armed self-cgroup guard correctly refuses
+# with EPERM, so every systemctl reload failed before the signal was sent.
+Type=notify-reload
+ReloadSignal=SIGHUP
 # Fail before touching the kernel, and fail with the config file's own error.
 # `--check` reads only /etc/warden/warden.toml — no bpf(), no map, no attach —
 # so a contradictory policy is rejected in the pre-start step, where the failure
@@ -67,7 +72,6 @@ Type=simple
 ExecStartPre=/usr/local/libexec/warden/warden-tracefs-grant check
 ExecStartPre=/usr/local/sbin/warden --check --config /etc/warden/warden.toml
 ExecStart=/usr/local/sbin/warden --config /etc/warden/warden.toml
-ExecReload=/bin/kill -HUP $MAINPID
 
 # Restart while the start is *possible*: a crash or a takedown comes back in 2s,
 # and the restarts stop being silent the moment they stop being unbounded.

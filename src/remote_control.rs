@@ -809,6 +809,16 @@ fn execute_quarantine_file_inner(
     if trimmed.contains("//") {
         bail!("quarantine_file refuses non-canonical duplicate slashes in path {trimmed}");
     }
+    // Reject raw `.`/`..` segments before `Path::components()` can silently
+    // normalize interior `/./` away or collapse a traversal component. The
+    // policy check and the O_NOFOLLOW walk must see the same path the operator
+    // supplied, not a normalized interpretation of it.
+    if trimmed
+        .split('/')
+        .any(|segment| segment == "." || segment == "..")
+    {
+        bail!("quarantine_file refuses '.' or '..' path traversal");
+    }
     let mut normalized = PathBuf::from("/");
     for comp in path.components() {
         match comp {
@@ -1253,6 +1263,10 @@ mod tests {
         // Protected OS path must fail cleanly before touching disk.
         assert!(execute_quarantine_file("/etc/warden/warden.toml", &qdir).is_err());
         assert!(execute_quarantine_file("/tmp/../etc/passwd", &qdir).is_err());
+        // Raw interior `/./` must be rejected too: Path::components() would
+        // otherwise drop it and let a non-canonical path look canonical.
+        assert!(execute_quarantine_file("/tmp/./etc/passwd", &qdir).is_err());
+        assert!(execute_quarantine_file("/tmp/../../etc/passwd", &qdir).is_err());
 
         let sample = work.join("payload.elf");
         fs::write(&sample, b"MALWARE_TEST_PAYLOAD").unwrap();

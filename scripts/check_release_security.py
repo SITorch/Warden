@@ -39,7 +39,6 @@ UNSAFE_ALLOWLIST = frozenset(
         "src/secure_fs.rs",
         "src/health.rs",
         "src/heartbeat.rs",
-        "src/hmac.rs",
         "src/loader.rs",
         "src/loader/broker_fds.rs",
         "src/loader/cgroup.rs",

@@ -898,6 +898,17 @@ impl NetworkIntelTracker {
         if obs.dest.is_none() {
             self.loss.undecodable_endpoints = self.loss.undecodable_endpoints.saturating_add(1);
         }
+        // Mirror `on_connect`: allowlisted ports/destinations and allowlisted
+        // loopback never produce a dial finding, so their verdicts must not be
+        // reported as orphaned attempts (that would manufacture a finding for
+        // traffic the operator explicitly allowed).
+        if obs.port_allowlisted || obs.dest_allowlisted {
+            return;
+        }
+        let (ip, _port) = endpoint_of(obs.dest);
+        if obs.loopback_allowed && ip.as_deref().is_some_and(is_loopback) {
+            return;
+        }
         let Some(_key) = join_key(obs.pid, obs.starttime) else {
             self.loss.unresolved_identity_events =
                 self.loss.unresolved_identity_events.saturating_add(1);
@@ -1334,6 +1345,41 @@ mod tests {
             e.actor.identity_key.as_deref(),
             Some("pid=11@starttime=100")
         );
+    }
+
+    #[test]
+    fn allowlisted_verdicts_do_not_manufacture_orphan_findings() {
+        let mut port = NetworkIntelTracker::new();
+        let mut allowed_port = verdict(21, Some(101), 2_000, "203.0.113.9:443", "refused");
+        allowed_port.port_allowlisted = true;
+        port.observe(&allowed_port);
+        assert!(port.drain().is_empty());
+        assert_eq!(port.loss().orphan_verdicts, 0);
+
+        let mut dest = NetworkIntelTracker::new();
+        let mut allowed_dest = verdict(22, Some(102), 2_000, "203.0.113.10:4444", "timeout");
+        allowed_dest.dest_allowlisted = true;
+        dest.observe(&allowed_dest);
+        assert!(dest.drain().is_empty());
+        assert_eq!(dest.loss().orphan_verdicts, 0);
+
+        let mut loopback = NetworkIntelTracker::new();
+        loopback.observe(&verdict(23, Some(103), 2_000, "127.0.0.1:8080", "refused"));
+        assert!(loopback.drain().is_empty());
+        assert_eq!(loopback.loss().orphan_verdicts, 0);
+    }
+
+    #[test]
+    fn non_allowlisted_verdict_without_identity_is_still_reported() {
+        let mut t = NetworkIntelTracker::new();
+        t.observe(&verdict(24, None, 2_000, "203.0.113.11:4444", "refused"));
+        let events = t.drain();
+        let e = events
+            .iter()
+            .find(|e| e.signal == Signal::ConnectLifecycle)
+            .expect("non-allowlisted orphan verdict is reported");
+        assert_eq!(e.detail["reason"], "orphan_connect_result");
+        assert_eq!(t.loss().unresolved_identity_events, 1);
     }
 
     #[test]
