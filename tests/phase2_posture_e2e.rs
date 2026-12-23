@@ -337,7 +337,6 @@ tls_sni = "localhost"
         replay_state_path: Some(state_dir.join("replay_ledger.txt")),
         apply_signed_bundles: false,
         apply_signed_shuns: false,
-        require_sig_v2: false, // A2 explicit legacy compatibility mode for v1-only local WardenCloud
         allow_remote_commands: true,
         pinned_public_key_hex: None,
         stream_enabled: true,

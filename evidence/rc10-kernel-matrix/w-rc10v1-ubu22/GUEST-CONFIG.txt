@@ -1,0 +1,29 @@
+architecture: x86_64
+config:
+  image.architecture: amd64
+  image.description: Ubuntu jammy amd64 (20261220_02:13)
+  image.os: Ubuntu
+  image.release: jammy
+  image.serial: "20261220_02:13"
+  image.type: disk-kvm.img
+  image.variant: default
+  limits.cpu: "2"
+  limits.memory: 2GiB
+  volatile.base_image: ec48986f85a2e1b8e62fa402bf22f4b7b464891b111e928e123d7f0dc1531565
+  volatile.cloud-init.instance-id: 93ca07b5-7dcc-45aa-b7ba-9a3ce0216fa2
+  volatile.eth0.host_name: tap4f0bf5f2
+  volatile.eth0.hwaddr: 10:66:6a:66:39:00
+  volatile.last_state.power: RUNNING
+  volatile.last_state.ready: "false"
+  volatile.uuid: 0964badc-106b-4760-812c-69af52b0c7bf
+  volatile.uuid.generation: 0964badc-106b-4760-812c-69af52b0c7bf
+  volatile.vm.definition: pc-q35-10.2
+  volatile.vm.rtc_adjustment: "-1"
+  volatile.vm.rtc_offset: "1"
+  volatile.vsock_id: "800467606"
+devices: {}
+ephemeral: false
+profiles:
+- wprof
+stateful: false
+description: ""

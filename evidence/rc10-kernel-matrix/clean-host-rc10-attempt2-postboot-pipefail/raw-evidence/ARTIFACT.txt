@@ -1,0 +1,4 @@
+artifact=/root/qual/warden
+artifact_sha256=9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596
+artifact_version=warden 0.1.0-rc.10 — eBPF object 2249120 bytes (fnv-1a c05189a4cf75ef6d)
+object_sha256=c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6

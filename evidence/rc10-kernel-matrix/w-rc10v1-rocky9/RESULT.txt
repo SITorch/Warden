@@ -1,0 +1,5 @@
+guest=w-rc10v1-rocky9
+pass=253
+fail=0
+blocked=0
+verdict=PASS

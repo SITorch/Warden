@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# WARDEN-PRQ-01 — rc.9 five-guest kernel/enforcement matrix orchestrator.
+# WARDEN-PRQ-01 — rc.10 five-guest kernel/enforcement matrix orchestrator.
 #
 # Runs, on each named guest, the five durable harnesses that together make one
 # row:
@@ -14,7 +14,7 @@
 # and, when a WardenCloud binary is given, the three live cloud E2E tests
 # (including the signed freeze_cgroup/thaw_cgroup round-trip).
 #
-# The historical rc.6 eight_hook_matrix.py is not pushed: the rc.9 object has
+# The historical rc.6 eight_hook_matrix.py is not pushed: the rc.10 object has
 # thirty BPF-LSM hooks and the expanded matrix supersedes the eight-hook row.
 #
 # Every row is written to <evidence-root>/<guest>/ with one log per harness and
@@ -42,9 +42,9 @@ GUESTS=("$@")
 [ -x "$ARTIFACT" ] || { echo "artifact $ARTIFACT is not executable" >&2; exit 2; }
 [ -d "$TESTBINS" ] || { echo "test binary dir $TESTBINS is missing" >&2; exit 2; }
 
-EXPECTED_SHA="93456cbe186aa904cb8e4177ff5f2efae9b4fe73c9e1dc51ba9feeee27ed46b4"
+EXPECTED_SHA="9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596"
 EXPECTED_OBJECT_SHA="c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6"
-EXPECTED_VERSION="warden 0.1.0-rc.9 — eBPF object 2249120 bytes (fnv-1a c05189a4cf75ef6d)"
+EXPECTED_VERSION="warden 0.1.0-rc.10 — eBPF object 2249120 bytes (fnv-1a c05189a4cf75ef6d)"
 SHA="$(sha256sum "$ARTIFACT" | cut -d' ' -f1)"
 [ "$SHA" = "$EXPECTED_SHA" ] || {
     echo "ERROR: artifact SHA-256 mismatch: expected $EXPECTED_SHA, got $SHA" >&2
@@ -109,7 +109,7 @@ for guest in "${GUESTS[@]}"; do
         incus exec "$guest" -- sh -c 'mkdir -p /root/qual/bin && cp /root/qual/warden-cloud /root/qual/bin/warden-cloud && chmod 0755 /root/qual/bin/warden-cloud'
         for t in live_cloud_e2e phase2_posture_e2e live_cloud_freeze_thaw; do
             src=""
-            for cand in "$TESTBINS/$t"-*; do
+            for cand in "$TESTBINS/$t" "$TESTBINS/$t"-*; do
                 if [ -x "$cand" ]; then src="$cand"; break; fi
             done
             if [ -n "$src" ]; then

@@ -1,0 +1,8 @@
+guest=clean-host-rc10
+kernel=6.12.122+deb13-amd64
+distribution=Debian GNU/Linux 13 (trixie)
+lsm=lockdown,capability,landlock,yama,apparmor,tomoyo,bpf,ipe,ima,evm
+glibc=glibc 2.41
+boot_id=2f773b37-1ff8-435f-b74f-51d449238642
+previous_boot_id=0dc68e70-7e1f-416e-9c09-45f1a9ece01a
+artifact_sha256=9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596

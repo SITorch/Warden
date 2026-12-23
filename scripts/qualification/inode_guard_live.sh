@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# WARDEN-PRQ-01 — live armed inode-guard qualification (rc.9).
+# WARDEN-PRQ-01 — live armed inode-guard qualification (rc.10).
 #
 # Proves the file/inode denial axis end to end through the shipped agent, not
 # through a test-only attach: a guarded inode, an active `bpf` LSM, and
@@ -160,7 +160,13 @@ fi
 # <type> action=<action> pid=<pid>`; the reason code is not on the line. A
 # shadow would-deny is a MEDIUM finding and an armed denial is HIGH, which is
 # the only severity difference the shipped log can show, so assert exactly that.
-if wait_for 10 'medium endpoint:access_denied'; then
+# The bounded wait must cover the daemon's event-loop tick (10s base interval
+# plus any slow per-tick inventory work on a small guest), not just the journal
+# flush. rc.10 harness amendment: a fixed 10s bound read the log before the
+# first tick on a slow 1-vCPU Ubuntu 22.04 guest and misreported a missing
+# finding that the raw daemon log showed was emitted seconds later. The asserted
+# property is unchanged.
+if wait_for 60 'medium endpoint:access_denied'; then
   pass guard.shadow_record "the allowed access is recorded as a medium (would-deny) finding"
 else
   fail guard.shadow_record "no medium access_denied record for the allowed shadow read"
@@ -214,7 +220,8 @@ if setpriv --reuid=65534 --regid=65534 --clear-groups cat "$SECRET" >/dev/null 2
 else
   fail guard.authorized_uid_allowed "the authorised uid was refused; the guard is not uid-selective"
 fi
-if wait_for 10 'high endpoint:access_denied'; then
+# Same bounded wait as the shadow-record check above (rc.10 harness amendment).
+if wait_for 60 'high endpoint:access_denied'; then
   pass guard.denied_record "the armed refusals are recorded as HIGH denial findings"
 else
   fail guard.denied_record "no HIGH access_denied record for the refused operations"

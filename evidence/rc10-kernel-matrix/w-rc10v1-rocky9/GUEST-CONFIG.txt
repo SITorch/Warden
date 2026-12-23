@@ -1,0 +1,32 @@
+architecture: x86_64
+config:
+  image.architecture: amd64
+  image.description: Rockylinux 9 amd64 (20261219_02:06)
+  image.os: Rockylinux
+  image.release: "9"
+  image.requirements.cdrom_agent: "true"
+  image.serial: "20261219_02:06"
+  image.type: disk-kvm.img
+  image.variant: default
+  limits.cpu: "2"
+  limits.memory: 2GiB
+  volatile.base_image: 15716ab41247f382e3ff89b9a617e3aa7df28f859c71d06c603448f3ae10e9de
+  volatile.cloud-init.instance-id: 98399a9a-f881-4ad9-9920-a4e1d71a5962
+  volatile.eth0.host_name: tape7a9fd9d
+  volatile.eth0.hwaddr: 10:66:6a:3a:34:a0
+  volatile.last_state.power: RUNNING
+  volatile.uuid: 4a043458-b200-4c19-b7bd-6008a8e1c664
+  volatile.uuid.generation: 4a043458-b200-4c19-b7bd-6008a8e1c664
+  volatile.vm.definition: pc-q35-10.2
+  volatile.vm.rtc_adjustment: "0"
+  volatile.vm.rtc_offset: "-1"
+  volatile.vsock_id: "2752971687"
+devices:
+  agent:
+    source: agent:config
+    type: disk
+ephemeral: false
+profiles:
+- wprof
+stateful: false
+description: ""

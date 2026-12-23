@@ -1,0 +1,9 @@
+BOOT_IMAGE=/boot/vmlinuz-5.15.0-208-generic root=UUID=a119e2cb-0970-4416-8bf6-fea70a44e150 ro quiet splash lsm=lockdown,capability,landlock,yama,apparmor,bpf console=tty1 console=ttyS0 vt.handoff=7
+lockdown,capability,landlock,yama,apparmor,bpf
+nproc=1
+online=0
+processors=1
+CPU(s):                                  2
+On-line CPU(s) list:                     0
+Off-line CPU(s) list:                    1
+[   10.266175] smpboot: do_boot_cpu failed(-1) to wakeup CPU#1

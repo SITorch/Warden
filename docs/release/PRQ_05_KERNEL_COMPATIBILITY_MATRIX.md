@@ -2,55 +2,264 @@
 
 # WARDEN-PRQ-01 — Phase 5 Kernel / Distribution Compatibility Matrix
 
-status=`NOT_QUALIFIED — Release Candidate 9 source candidate (unpublished, untagged, unqualified): five guest-kernel rows, the standalone egress and kill-responder matrices, the bare-host row and the clean-host installer/operator row were executed on the current Release Candidate 9 artifact/object; the five guest rows PASS (253 PASS / 0 FAIL / 0 BLOCKED each; 1,265 PASS total), the standalone egress and kill-responder matrices PASS (96/96 and 49/49), the bare-host row PASS (57 PASS / 0 FAIL / 0 BLOCKED / 0 SKIPPED; host config unchanged), the rebuilt object's warden_egress_pkt loaded on kernel 7.0 in a privileged-container diagnostic (not a qualification row), the clean-host installer/operator row FAILed the pre-reboot phase (57 PASS / 4 FAIL / 0 BLOCKED / 0 SKIPPED; verdict=FAIL) on four systemctl reload checks because the armed self-cgroup guard blocks systemd's reload helper cgroup attach (status=219/CGROUP); post-reboot is NOT_RUN and every remaining privileged qualification row is NOT_RUN; frozen Release Candidate 8 artifact 034c7517… / historical object de280808… five-guest-row evidence applies only to that frozen artifact/object and does not transfer`
+status=`NOT_QUALIFIED — Release Candidate 10 source candidate (unpublished, untagged, unqualified): five guest-kernel rows, the standalone egress and kill-responder matrices, the bare-host row and the clean-host installer/operator row were executed from scratch on the current Release Candidate 10 artifact/object and all PASS; the five guest rows PASS (253 PASS / 0 FAIL / 0 BLOCKED each; 1,265 PASS total), the standalone egress and kill-responder matrices PASS (96/96 and 49/49), the bare-host row PASS (57 PASS / 0 FAIL / 0 BLOCKED / 0 SKIPPED; host config unchanged), and the clean-host installer/operator row PASS (84 PASS / 0 FAIL / 0 BLOCKED / 0 SKIPPED; preboot 61 + postboot 23 across reboot); qualification campaign Phase 1–4 rows are recorded separately (Phase 2 PARTIAL 156 PASS / 4 BLOCKED, Phase 3 PARTIAL 50 PASS / 1 BLOCKED, Phase 4 141/141 units, 0 mismatch; harness passes are not official Phase 4 TP/FN/TN/FP evidence); remaining privileged qualification rows and the 24 h soak are NOT_RUN; frozen Release Candidate 9 and Release Candidate 8 evidence applies only to those historical artifacts/objects and does not transfer`
 
-version warden 0.1.0-rc.9
+version warden 0.1.0-rc.10
 
-artifact 93456cbe186aa904cb8e4177ff5f2efae9b4fe73c9e1dc51ba9feeee27ed46b4
+artifact 9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596
 
-The current candidate is `warden 0.1.0-rc.9`, an **unpublished, untagged and
-unqualified** source candidate. Its rebuilt embedded eBPF object is 2,249,120
-bytes, object SHA-256
+The current candidate is `warden 0.1.0-rc.10`, an **unpublished, untagged and
+unqualified** source candidate built once from the `0.1.0-rc.10` tree
+(`9068737` plus the qualification-harness-only changes). Its embedded rebuilt
+eBPF object is unchanged from rc.9: 2,249,120 bytes, object SHA-256
 `c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6`,
 FNV-1a `c05189a4cf75ef6d` (84 program sections / 90 program symbols: 75
 logical programs, 6 cross-kernel ABI variants, 9 `fentry` trampolines; 32
 observational sensors, 6 `fexit` volume counters, thirty BPF-LSM
 guarded-file/process-hardening hooks, 4 cgroup egress gates, 2 `cgroup_skb`
 wire taps and 1 optional XDP shield). Its `bpf/.built-from` source digest is
-`2b64f01cdfd2cd7fd4df3e569d9b9a827b455c0dd144a35455354819714f4be3`. The tree
-carries the P0/P1/P2 master-audit fixes, pinned `rustls`/`ring` TLS replacing
-OpenSSL linkage (no custom crypto), the Phase 1c fixed-verb responder and
-privileged-identity broker boundary, and the phase-decomposed
-`warden_egress_pkt` implementation that fixes the kernel-7.0 verifier failure.
-An unpublished, unqualified portable candidate binary was built from this tree
-with Zig targeting glibc 2.34 (highest required symbol `GLIBC_2.34`):
-`target/release/warden`, 11,158,400 bytes, SHA-256
-`93456cbe186aa904cb8e4177ff5f2efae9b4fe73c9e1dc51ba9feeee27ed46b4`, reporting
-`warden 0.1.0-rc.9 — eBPF object 2249120 bytes (fnv-1a c05189a4cf75ef6d)`.
+`2b64f01cdfd2cd7fd4df3e569d9b9a827b455c0dd144a35455354819714f4be3`. The rc.10
+tree carries the product fixes at `9068737` (quarantine path, network verdict
+filtering, crypto boundary), pinned `rustls`/`ring` TLS with no OpenSSL
+linkage, the Phase 1c fixed-verb broker boundary, and the phase-decomposed
+`warden_egress_pkt` implementation. An unpublished, unqualified portable
+candidate binary was built once from this tree with Zig targeting glibc 2.34
+(highest required symbol `GLIBC_2.34`): `target/release/warden`, 11,155,672
+bytes, SHA-256
+`9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596`, reporting
+`warden 0.1.0-rc.10 — eBPF object 2249120 bytes (fnv-1a c05189a4cf75ef6d)`.
 It is not tagged, packaged, published or recorded as a qualification artifact.
 **Five guest-kernel rows, the standalone egress and kill-responder matrices,
 the bare-host row and the clean-host installer/operator row were executed from
-scratch on this exact rc.9 artifact/object. All five guest rows `PASS` (253 PASS
-/ 0 FAIL / 0 BLOCKED each; 1,265 PASS / 0 FAIL / 0 BLOCKED total) with all 30
-BPF-LSM hooks attached on each kernel; the standalone egress matrix `PASS`
-(96/96) and the standalone kill-responder edge matrix `PASS` (49/49) on one
-Debian 12 guest; the rebuilt object's `warden_egress_pkt` program also passed a
-kernel-7.0 verifier-load diagnostic (`LOAD OK`, 42,774 instructions; not a
-qualification row); the bare-host qualification row `PASS`ed (57 PASS / 0 FAIL /
-0 BLOCKED / 0 SKIPPED with host config unchanged) on kernel `7.0.0-15-generic`;
-and the clean-host installer/operator row `FAIL`ed its pre-reboot phase (57 PASS
-/ 4 FAIL / 0 BLOCKED / 0 SKIPPED, `verdict=FAIL`) on four `systemctl reload`
-checks, with post-reboot `NOT_RUN`.** Every remaining unexecuted privileged row
-in §0.2 is `NOT_RUN`. Execution is not qualification: production remains
-`NOT QUALIFIED`. The superseded rc.9 artifact `20e2c071…` / object
-`95cbbe10…` and its v2 evidence are historical only (see §0.5) and must not be
-cited as current. The frozen Release Candidate 8 artifact `034c7517…` /
-historical object `de280808…` five-guest-row evidence applies only to that
-frozen artifact/object and must not be carried forward as qualification of the
-current Release Candidate 9 object. Historical Release Candidate 7, 6, 5, 4,
-3, 2 and 1 evidence is retained for those prior objects only.
+scratch on this exact rc.10 artifact/object. All five guest rows and the
+standalone/bare-host/clean-host rows `PASS`.** Qualification campaign Phase 1
+(live WardenCloud E2E), Phase 2 (containment), Phase 3 (remote actions) and
+Phase 4 (FPFN metrics) also ran on this exact artifact/object and are recorded
+under `evidence/rc10-qualification-campaign/` with their honest boundaries
+(Phase 2 and Phase 3 remain `PARTIAL` due to blocked environmental rows; Phase
+4 harness passes are not official Phase 4 TP/FN/TN/FP evidence). Every
+remaining unexecuted privileged row in §0.2 is `NOT_RUN`. Execution is not
+qualification: production remains `NOT QUALIFIED`. The frozen rc.9 artifact
+`93456cbe…` / historical object `c050b2e6…`, the frozen rc.8 artifact
+`034c7517…` / historical object `de280808…`, and all earlier evidence apply
+only to those historical artifacts/objects and must not be carried forward as
+qualification of the current Release Candidate 10 object.
 
-## 0. Release Candidate 9 current candidate (unpublished, unqualified; five guest rows, standalone egress/kill-responder and bare-host PASS, clean-host FAIL, remaining rows NOT_RUN)
+## 0. Release Candidate 10 current candidate (unpublished, unqualified; five guest rows, standalone egress/kill-responder, bare-host and clean-host PASS; campaign Phase 1–4 recorded with PARTIAL boundaries; remaining privileged rows NOT_RUN)
+
+### 0.1 Identity and build boundary
+
+| Item | State |
+| :--- | :--- |
+| Version | `0.1.0-rc.10` (unpublished, untagged source candidate; not a qualification artifact) |
+| Portable candidate binary | Unpublished, unqualified build once from this tree with Zig targeting glibc 2.34 (highest required symbol `GLIBC_2.34`): `target/release/warden`, 11,155,672 bytes, SHA-256 `9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596`, reporting `warden 0.1.0-rc.10 — eBPF object 2249120 bytes (fnv-1a c05189a4cf75ef6d)`; no `libssl`/`libcrypto` linkage; not tagged, packaged or published |
+| Embedded eBPF object | 2,249,120 bytes, SHA-256 `c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6`, FNV-1a `c05189a4cf75ef6d`; 84 program sections / 90 program symbols / 75 logical programs (32 observational sensors, 6 `fexit` counters, thirty BPF-LSM hooks, 4 cgroup egress gates, 2 `cgroup_skb` wire taps, 1 optional XDP shield; plus 6 cross-kernel ABI variants and 9 `fentry` trampolines) |
+| Provenance stamp | `bpf/.built-from` source digest `2b64f01cdfd2cd7fd4df3e569d9b9a827b455c0dd144a35455354819714f4be3`; object bytes unchanged from rc.9 |
+| Source changes | Product fixes at `9068737` (quarantine path, network verdict filtering, crypto boundary); legacy-signature overrides removed from rc.10 qualification drivers so default v2 enforcement is exercised; qualification-harness-only edits otherwise |
+| Qualification artifact | None recorded. This unpublished candidate binary/object has not been qualified. Executed on this exact artifact/object: five guest-kernel rows (`PASS` 253/0/0 each; 1,265 total); standalone egress matrix (`PASS` 96/96) and standalone kill-responder edge matrix (`PASS` 49/49) on Debian 13; bare-host row (`PASS` 57/0/0/0, host config unchanged); clean-host installer/operator row (`PASS` 84/0/0, preboot 61 + postboot 23); qualification campaign Phase 1 E2E (3/3 rc=0), Phase 2 (`PARTIAL`, 156/0/4), Phase 3 (`PARTIAL`, 50/1, cleanup PASS), Phase 4 (`141/141` units, 0 mismatch). Every remaining unexecuted privileged row below is `NOT_RUN`; the 24 h soak is `NOT_RUN` |
+
+The host default `cargo build --release --locked` build requires `GLIBC_2.39`
+because Rust std weakly references `pidfd_getpid` and `pidfd_spawnp`; that
+host build is not the recorded portable candidate. The recorded candidate
+binary was built once from the same tree with Zig `cc -target
+x86_64-linux-gnu.2.34` as the target linker and reports the embedded object
+size and FNV-1a digest above. This is a build-provenance statement only, not
+qualification. Any artifact or object change invalidates this artifact's
+rc.10 identity and requires all qualification evidence rerun from scratch on
+the new pair.
+
+### 0.2 Qualification rows on the current Release Candidate 10 object
+
+| Row | Status | Evidence |
+| :--- | :--- | :--- |
+| Five guest-kernel rows (Debian 12, Debian 13, Rocky Linux 9.9, Ubuntu 22.04, Ubuntu 24.04) | `PASS` — 253 PASS / 0 FAIL / 0 BLOCKED per guest (1,265 PASS / 0 FAIL / 0 BLOCKED total) | Executed from scratch on this exact rc.10 artifact/object; evidence under `evidence/rc10-kernel-matrix/w-rc10v1-deb12`, `…-deb13`, `…-rocky9`, `…-ubu22`, `…-ubu24`. All 30 BPF-LSM hooks attached on each kernel; 18 guest-row + 14 armed egress + 16 inode guard + 9 baseline kill responder + 196 thirty-hook LSM checks per guest, plus one explicit `NOT_RUN` containment-armed `lsm/socket_create` line per guest not counted as PASS |
+| Armed egress attach | `PASS` within each guest row (14/14 per guest) and within the standalone egress matrix | Executed on this exact rc.10 artifact/object; see §0.4 |
+| Standalone exhaustive egress matrix (`egress_matrix_live.py`) | `PASS` — 96 PASS / 0 FAIL / 0 BLOCKED | Executed on this exact rc.10 artifact/object on Debian 13 `6.12.122+deb13-amd64`; bounded to cgroup egress hooks only; evidence under `evidence/rc10-kernel-matrix/standalone-egress-deb13/` |
+| Per-hook BPF-LSM armed matrix (`lsm_hook_matrix.py`, thirty hooks) | `PASS` — 196 PASS / 0 FAIL / 0 BLOCKED per guest, plus one explicit `NOT_RUN` containment-armed `lsm/socket_create` check per guest | Executed within each guest row on this exact rc.10 artifact/object; all 7 base guarded-file hooks and all 21 critical additive LSM hooks plus optional `file_receive`/`inode_getattr` attached (30 hooks total) |
+| Standalone kill-responder edge matrix (`kill_responder_matrix_live.py`) | `PASS` — 49 PASS / 0 FAIL / 0 BLOCKED | Executed on this exact rc.10 artifact/object on Debian 13 `6.12.122+deb13-amd64`; bounded to userspace responder; evidence under `evidence/rc10-kernel-matrix/standalone-kill-responder-deb13/` |
+| Bare-host qualification row (Debian 13 host kernel `6.12.122+deb13-amd64`) | `PASS` — 57 PASS / 0 FAIL / 0 BLOCKED / 0 SKIPPED; host config unchanged | Executed on this exact rc.10 artifact/object in disposable VM `w-rc10v1-bare`; evidence under `evidence/rc10-kernel-matrix/bare-host-rc10/` (`RESULT.txt`, `HOST.txt`, `ROW.txt`, `TOTALS.txt`, raw logs). See §0.4 |
+| Clean-host installer/operator row (fresh Debian 13 VM, `6.12.122+deb13-amd64`) | `PASS` — 84 PASS / 0 FAIL / 0 BLOCKED / 0 SKIPPED (preboot 61 + postboot 23 across reboot) | Executed on this exact rc.10 artifact/object on fresh disposable VM `w-rc10v1-clean`; boot IDs `0dc68e70-7e1f-416e-9c09-45f1a9ece01a` → `2f773b37-1ff8-435b-b74f-51d449238642`; evidence under `evidence/rc10-kernel-matrix/clean-host-rc10/`. See §0.4 |
+| Qualification campaign Phase 1 — live WardenCloud E2E (`live_cloud_e2e`, `live_cloud_freeze_thaw`, `phase2_posture_e2e`) | `PASS` — 3/3 runtime tests rc=0 on Debian 13 `w-rc10v1-deb13` | `evidence/rc10-qualification-campaign/phase1-e2e/`; default-config v2 signature, real WardenCloud binary `cc634129…`; evidence class qualification; not production delivery |
+| Qualification campaign Phase 2 — containment live | `PARTIAL` — 156 PASS / 0 FAIL / 4 BLOCKED; cleanup PASS | `evidence/rc10-qualification-campaign/phase2-containment/`; four blocked rows are environmental `bpftool map show rc=255` / no Warden maps readable via `bpftool`; `PARTIAL` is not a pass and is not official qualification |
+| Qualification campaign Phase 3 — remote actions live | `PARTIAL` — 50 PASS / 0 FAIL / 1 BLOCKED; cleanup PASS | `evidence/rc10-qualification-campaign/phase3-remote-actions/`; sole blocked row is the environmental cgroupfs symlink fixture; `PARTIAL` is not a pass |
+| Qualification campaign Phase 4 — FPFN metrics | Executed 141/141 units; 0 blocked; 0 mismatch; cleanup OK; raw accounting: detection attack TP 90 / FN 0, enforcement attack TP 48 / FN 0, benign raw 39 units / adjudicated 33, informational A13 12 units | `evidence/rc10-qualification-campaign/phase4-fpfn/custom/metrics.json` (`schema=warden.rc10.phase4.metrics.v1`); 8 policies config-check rc=0, smoke 47/47 rc=0; existing harness passes are not official Phase 4 TP/FN/TN/FP evidence |
+| Real host containment (`containment_live.py`) standalone qualification row | `NOT_RUN` | Not executed as a standalone rc.10 qualification row on this artifact/object (Phase 2 containment campaign is `PARTIAL`; see above) |
+| Deep remote actions standalone qualification row | `NOT_RUN` | Not executed as a standalone rc.10 qualification row (Phase 3 campaign is `PARTIAL`; see above) |
+| Phase 2 posture upload / CIS audit standalone qualification row | `NOT_RUN` | Phase 1 `phase2_posture_e2e` runtime test passed; no standalone privileged qualification row on this object |
+| Live production WardenCloud/SENTINEL delivery | `NOT_RUN` | No authorized endpoint, tenant or credential; not executed |
+| E-09 forced `map_full` live insert refusal | `NOT_RUN` | Not executed on this rc.10 artifact/object; capacity guards make a natural full-map insert unreachable |
+| 24 h soak | `NOT_RUN` | `docs/release/RC10_SOAK_PLAN.md` pre-registers fixed criteria/tools; no soak has run on this rc.10 artifact/object |
+
+`NOT_RUN`, `BLOCKED`, `SKIP` and `PARTIAL` are never counted as `PASS`.
+Production remains **`NOT QUALIFIED`**.
+
+### 0.3 Qualification harness and soak preregistration for Release Candidate 10
+
+The rc.10 qualification drivers were updated for this artifact/object (and
+legacy-signature overrides removed so default v2 enforcement is exercised); a
+rebuilt artifact/object requires repinning and a fresh run from scratch:
+
+| Harness / document | Release Candidate 10 pin / state |
+| :--- | :--- |
+| `scripts/qualification/run_guest_matrix.sh` | Requires artifact SHA-256 `9a08ad49…`, object SHA-256 `c050b2e6…` and version `warden 0.1.0-rc.10 — eBPF object 2249120 bytes (fnv-1a c05189a4cf75ef6d)` before pushing any harness; executed on five guests, each `PASS` 253/0/0 (§0.4) |
+| `scripts/qualification/guest_row.sh` | Generic version regex with rc.10 pins; executed inside each of the five guest rows; amended log-wait bounds per `AMENDMENT-001` |
+| `scripts/qualification/lsm_hook_matrix.py` | Default `EXPECTED_SHA` repinned to `9a08ad49…`; thirty-hook matrix executed inside each guest row, `PASS` 196/0/0 with 30 hooks attached and one explicit `NOT_RUN` containment-armed `socket_create` check |
+| `scripts/qualification/egress_matrix_live.py` | Default `EXPECTED_SHA` repinned to `9a08ad49…`; executed standalone on Debian 13, `PASS` 96/96 |
+| `scripts/qualification/kill_responder_matrix_live.py` | Default `EXPECTED_SHA` repinned to `9a08ad49…`; executed standalone on Debian 13, `PASS` 49/49 |
+| `scripts/qualification/containment_live.py` | Default `EXPECTED_WARDEN_SHA` repinned to `9a08ad49…`; enrollment `agent_version` is `0.1.0-rc.10`; campaign Phase 2 `PARTIAL` (§0.4) |
+| `scripts/qualification/inode_guard_live.sh` | rc.10 pins; amended bounded log waits (`AMENDMENT-001`; post-edit SHA-256 `49478fa66ee1ccf1aed913c94d673085cfba7cd67b9a4a04c773ae492928fada`) |
+| `scripts/phase6_privileged_validation.sh` | rc.10 pins; amended bounded log waits (`AMENDMENT-001`; post-edit SHA-256 `cd12606dfa7a1d0c4504fc5e2b8ebfd66c9f3110ef51df055774424bf85a53ea`) |
+| `scripts/qualification/run_bare_host_rc10.sh` | rc.10 bare-host wrapper pinned to `9a08ad49…` / object `c050b2e6…` / rc.10 version string and the four rc.10 test-binary hashes below; creates `/etc/warden` mountpoint when absent on a fresh VM; post-edit SHA-256 `e89e8767afc3905c7b05c622803439d5cdaeea3aea44a27e10a85744a507beda`. Executed on this final artifact/object: `PASS` 57/0/0/0 with host config unchanged (§0.4) |
+| `cleanhost-rc10-run.sh` / `cleanhost-rc10-postboot.sh` | rc.10 clean-host drivers; amended journal checks avoid `pipefail`/SIGPIPE false failures (`AMENDMENT-002`); post-edit SHA-256 `1af0526de07ee0cec941d032dd643ea7ec0632a80b2707d496d5d7612f8d57bc` / `fb920d77633b88c038554cff9bfa0f2ffc70d75baaecf02cc1ebb991f96fc080`; executed `PASS` 84/0/0 (§0.4) |
+| `docs/release/RC10_SOAK_PLAN.md` | Pre-registers the 24 h soak on this exact rc.10 artifact/object with fixed tool hashes (`run-soak.sh` `1dc3dc15…`, `analyze.py` `3a4475eb…`, `workload.sh` `7a85d377…`, `sink.py` `a722d69e…`, `soak.toml` `349da53e…`) and `RC2_SOAK_PLAN.md` §4 criteria unchanged; state is `NOT_RUN`. Earlier soak plans remain historical pre-registrations |
+
+The four privileged test binaries built from the same rc.10 tree with the same
+Zig glibc-2.34 linker and staged in `target/rc10-portable-testbin/` (not
+committed) are pinned as follows; each requires no symbol newer than
+`GLIBC_2.34`:
+
+| Test binary | Bytes | SHA-256 |
+| :--- | ---: | :--- |
+| `preopened_fd_guard` | 3,928,456 | `cd22dc8eb420461aa0175f85a097a96302fd4db7b62b109c1e9398cc1cbe20ad` |
+| `xdp_cgroup_privileged` | 3,572,968 | `0458516e5df5790f1fcc9bfb8942b0f0a5202fe006d46c19b27aa3e5d6ebd0bc` |
+| `rc2_network_and_lsm_matrix` | 2,283,680 | `a99a79c2275c57d1aca6acd6d3e770a403da2bed15967008b2b79838c9b7dc4f` |
+| `freeze_thaw_privileged` | 908,280 | `1caaac6be61e5b119ba7b941744f58bd77fec1b4c450532f5322936d7c4c1771` |
+
+The three rc.10 qualification campaign E2E test binaries are pinned in
+`evidence/rc10-qualification-campaign/phase1-e2e/ARTIFACT.txt`:
+`live_cloud_e2e` `21061d64e9eb753d4e89b5b397f16dbcef81e21714e077d19a56f20203b1a720`,
+`live_cloud_freeze_thaw` `73467d34c48f81b4428fa018610283e5730b2943e1c58b5ffa04c6ea3b08dafb`,
+`phase2_posture_e2e` `1154d61d3af00906785360e1b7f676693365b954bfddecf3a0ce67b579fb40e8`.
+
+Repinning a harness is preparation only: it creates no qualification row and
+no evidence. Rows executed on this exact artifact/object are recorded in §0.4
+with their raw evidence; every remaining unexecuted privileged row in §0.2 is
+`NOT_RUN` until an operator executes it on a privileged disposable guest/VM or
+bare host and records the raw output against this exact artifact/object. Any
+rebuild invalidates these pins and requires repinning and a fresh run from
+scratch.
+
+### 0.4 Executed evidence on the current Release Candidate 10 object
+
+All five guest rows ran `scripts/qualification/run_guest_matrix.sh` against
+`target/release/warden` after the orchestrator verified artifact SHA-256
+`9a08ad49…`, object SHA-256 `c050b2e6…` and the rc.10 version string. Each
+guest had `bpf` active in its boot LSM list; `/proc/cmdline` and the full guest
+identity are recorded in each evidence directory's `ENVIRONMENT.txt` and
+`GUEST-CONFIG.txt`. The guest rows were executed on fresh disposable VMs
+(attempt 1 for Ubuntu 22.04 was preserved as a harness-timing failure and rerun
+from scratch; see §0.5).
+
+| Guest | Kernel | Image fingerprint (SHA-256) | Row verdict | Pass / Fail / Blocked |
+| :--- | :--- | :--- | :--- | ---: |
+| Debian 12 (`w-rc10v1-deb12`) | `6.1.0-59-amd64` | `dba56c7cf13708af94791ada1998fcb117c83996f2828f8e70d8269eacc4f98f` | `PASS` | 253 / 0 / 0 |
+| Debian 13 (`w-rc10v1-deb13`) | `6.12.122+deb13-amd64` | `66057419f2a4ca7c7a36e1c01e2f9010b7a0dcf6ac169b4901547f581ee15aff` | `PASS` | 253 / 0 / 0 |
+| Rocky Linux 9.9 (`w-rc10v1-rocky9`) | `5.14.0-741.37.1.el9_9.x86_64` | `15716ab41247f382e3ff89b9a617e3aa7df28f859c71d06c603448f3ae10e9de` | `PASS` | 253 / 0 / 0 |
+| Ubuntu 22.04 (`w-rc10v1-ubu22`) | `5.15.0-208-generic` | `ec48986f85a2e1b8e62fa402bf22f4b7b464891b111e928e123d7f0dc1531565` | `PASS` | 253 / 0 / 0 |
+| Ubuntu 24.04 (`w-rc10v1-ubu24`) | `6.8.0-155-generic` | `de9ce364e8589e7e95b9c276a6420bb80e019f1ffd939ac2477b9827bfbc42d4` | `PASS` | 253 / 0 / 0 |
+| **Total** | — | — | **`PASS`** | **1,265 / 0 / 0** |
+
+Within every guest the harness passes 18/18 `row.log` (four real privileged
+test binaries), 14/14 `egress.log`, 16/16 `inode_guard.log`, 9/9
+`kill_responder.log` and 196/196 executed lines in `lsm_hook.log`, with
+`row_rc=0 egress_rc=0 inode_guard_rc=0 kill_responder_rc=0 lsm_hook_rc=0`.
+Each `lsm_hook.log` confirms all 7 base guarded-file hooks, all 21 critical
+additive LSM hooks and optional `file_receive`/`inode_getattr` attached (30
+hooks total), and carries one explicit `NOT_RUN |
+lsm.socket_create.containment_armed_denied` line not counted as `PASS`.
+`evidence/rc10-kernel-matrix/TOTALS.txt` records the reconciled
+`pass=1551 fail=0 blocked=0` (1,265 guest + 96 egress + 49 kill responder + 57
+bare-host + 84 clean-host).
+
+The standalone matrices ran on the fresh Debian 13 guest (`w-rc10v1-deb13`,
+`6.12.122+deb13-amd64`, glibc 2.41) and are bounded to their own surfaces:
+the egress matrix exercises only cgroup egress hooks (covered by the guest rows
+for LSM guarded-file hooks) and passed 96/0/0; the kill-responder matrix
+exercises the userspace responder only and passed 49/0/0.
+
+**Bare-host row — `PASS`.** The rc.10 bare-host wrapper
+`scripts/qualification/run_bare_host_rc10.sh` was executed on the disposable
+Debian 13 VM `w-rc10v1-bare` (`6.12.122+deb13-amd64`, glibc 2.41,
+`lsm=lockdown,capability,landlock,yama,apparmor,tomoyo,bpf,ipe,ima,evm`,
+cgroup2 present, `unprivileged_bpf_disabled=2`). It recorded 57 PASS / 0 FAIL /
+0 BLOCKED / 0 SKIPPED with `host_config_unchanged=YES` (`host_config`
+absent before and after; evidence under
+`evidence/rc10-kernel-matrix/bare-host-rc10/` with `HOST.txt`, `ROW.txt`,
+`RESULT.txt`, `TOTALS.txt`, `ARTIFACT.txt`, raw logs). The row comprises
+`guest_row.sh` 18 + `phase6_privileged_validation.sh` 14 + `inode_guard_live.sh`
+16 + `kill_responder_live.sh` 9; the thirty-hook `lsm_hook_matrix.py` is not
+part of this 57-check row.
+
+**Clean-host installer/operator row — `PASS`.** On a fresh disposable Debian 13
+VM (`w-rc10v1-clean`, `6.12.122+deb13-amd64`, glibc 2.41, systemd, image
+`66057419…`) the shipped wizard installed the exact rc.10 artifact and all
+shipped units; preboot recorded 61 PASS / 0 FAIL / 0 BLOCKED and postboot
+recorded 23 PASS / 0 FAIL / 0 BLOCKED (`verdict=PASS`, total 84/0/0). The
+reboot changed boot ID `0dc68e70-7e1f-416e-9c09-45f1a9ece01a` →
+`2f773b37-1ff8-435b-b74f-51d449238642`; the service was enabled/active, tracefs
+grant re-applied `0 989 750`, current boot journal reported `ARMED`, root read
+denied, authorized uid 65534 allowed, guarded file SHA-256 unchanged, no
+deadman alert, `Result=success`, and uninstall restored tracefs `700
+root:root`, removed units/binary/helper, kept policy and accounts. Evidence is
+under `evidence/rc10-kernel-matrix/clean-host-rc10/` (drivers, hashes,
+`cleanhost.log`, `postboot.log`, `RESULT.txt`, `HOST.txt`, `ARTIFACT.txt`,
+`raw/`).
+
+**Qualification campaign Phase 1–4.** Under
+`evidence/rc10-qualification-campaign/`: Phase 1 live WardenCloud E2E ran
+`live_cloud_e2e` (1/1, 0.93 s), `live_cloud_freeze_thaw` (1/1, 2.01 s) and
+`phase2_posture_e2e` (1/1, 1.34 s), all rc=0, on `w-rc10v1-deb13` against the
+real WardenCloud binary `cc634129…` with default v2 signature mode. Phase 2
+containment logged `pass=156 fail=0 blocked=4`, cleanup PASS, overall
+`PARTIAL` (four environmental `bpftool map show rc=255` blocked rows). Phase 3
+remote actions logged `total=51` with 50 PASS / 1 BLOCKED, cleanup PASS,
+overall `PARTIAL` (sole blocked cgroupfs symlink fixture). Phase 4 FPFN ran 8
+policies config-check rc=0, smoke 47/47 rc=0 and full 141/141 units with 0
+blocked, 0 mismatch, cleanup OK; `metrics.json` records detection raw attack TP
+90 / FN 0, enforcement raw attack TP 48 / FN 0, benign raw 39 units /
+adjudicated 33, informational A13 12 units. These harness runs carry their own
+evidence classes and do not replace the standalone privileged qualification
+rows marked `NOT_RUN` in §0.2.
+
+### 0.5 Preserved raw failed attempts and harness amendments (not counted as PASS)
+
+The following raw failed intermediate attempts are preserved byte-for-byte
+under `evidence/rc10-kernel-matrix/` and excluded from the reconciled PASS
+totals (`EXCLUDED-ATTEMPTS.md`):
+
+- `w-rc10v1-ubu22-attempt1-harness-timeout/`: 250 PASS / 3 FAIL / 0 BLOCKED.
+  Fresh Ubuntu 22.04 guest booted with only CPU0 online (`nproc=1`), so the
+  daemon event-loop tick took ~16 s and fixed 10–12 s harness waits expired
+  before counters/findings flushed. Harness-only bounded polling amendment
+  recorded in `AMENDMENT-001-harness-log-waits.md` (`inode_guard_live.sh`,
+  `phase6_privileged_validation.sh`, `guest_row.sh`, `run_guest_matrix.sh`
+  post-edit hashes recorded there); rerun on a fresh 2-vCPU guest passed
+  253/0/0.
+- `bare-host-rc10-attempt1-missing-mountpoint/`: 39 PASS / 0 FAIL / 0 BLOCKED,
+  `row_rc=32`, `verdict=FAIL`; fresh VM lacked `/etc/warden`, so the wrapper's
+  private tmpfs mount failed before `guest_row.sh`. Harness-only wrapper fix
+  (create empty mountpoint when absent; fix `PRETTY_NAME` extraction; wrapper
+  post-edit SHA-256 `e89e8767…`); rerun passed 57/0/0/0.
+- `clean-host-rc10-attempt1-staging-path/`: BLOCKED pre-install on a harness
+  staging-path precondition; corrected and rerun on a fresh VM.
+- `clean-host-rc10-attempt2-postboot-pipefail/`: preboot 61/0/0, postboot
+  22 PASS / 1 FAIL / 0 BLOCKED; `journalctl ... | grep -q` under `pipefail`
+  produced a SIGPIPE false failure even though the snapshot journal recorded
+  `ARMED`. Harness-only fix recorded in
+  `AMENDMENT-002-cleanhost-journal-pipefail.md`; rerun passed 84/0/0.
+- `clean-host-rc10-attempt3-staging-dir-perms/`: preboot 59 PASS / 2 FAIL /
+  0 BLOCKED; `tar ... .` copied staging-directory mode 0775 onto `/root/qual`
+  and Warden correctly refused the group-writable config ancestor. Harness-only
+  staging metadata correction; rerun passed 84/0/0.
+
+No artifact or object byte changed during these amendments. Frozen rc.9
+evidence (`evidence/rc9-kernel-matrix-v3/`, `evidence/rc9-pre-fix-campaign/`)
+and frozen rc.8 evidence (`evidence/rc8-kernel-matrix/`) remain untouched and
+historical for their own artifacts/objects; the rc.9 matrix below is retained
+only as historical record and must not be carried forward as qualification of
+the current Release Candidate 10 object.
+
+## 0H. Historical Release Candidate 9 matrix (2026-12-22 record; superseded by Release Candidate 10; not current qualification) — unpublished, unqualified; five guest rows, standalone egress/kill-responder and bare-host PASS, clean-host FAIL, remaining rows NOT_RUN
 
 ### 0.1 Identity and build boundary
 

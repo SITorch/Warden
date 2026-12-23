@@ -1,5 +1,57 @@
 # WARDEN-PRQ-01 — Phase 6 Enforcement Qualification Status
 
+> **Release Candidate 10 current addendum (2026-12-23):** the current
+> unpublished, untagged, unqualified candidate is `warden 0.1.0-rc.10`
+> (`target/release/warden`, 11,155,672 bytes, SHA-256
+> `9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596`, built once
+> from the tree at `9068737` plus qualification-harness-only changes with Zig
+> targeting glibc 2.34; highest required symbol `GLIBC_2.34`; no
+> `libssl`/`libcrypto` linkage; reporting `warden 0.1.0-rc.10 — eBPF object
+> 2249120 bytes (fnv-1a c05189a4cf75ef6d)`). Its embedded object is unchanged
+> from rc.9: 2,249,120 bytes, SHA-256
+> `c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6`, FNV-1a
+> `c05189a4cf75ef6d`, `bpf/.built-from` source digest
+> `2b64f01cdfd2cd7fd4df3e569d9b9a827b455c0dd144a35455354819714f4be3`; 84 program
+> sections / 90 program symbols / 75 logical programs (32 observational sensors,
+> 6 `fexit` counters, thirty BPF-LSM hooks, 4 cgroup egress gates, 2
+> `cgroup_skb` wire taps, 1 optional XDP shield; plus 6 cross-kernel ABI
+> variants and 9 `fentry` trampolines). The tree carries the product fixes at
+> `9068737`; rc.10 qualification drivers removed legacy-signature overrides so
+> default v2 enforcement is exercised. **This rc.10 object has not been
+> requalified as a whole**, and production remains `NOT QUALIFIED`. Executed
+> from scratch on this exact rc.10 artifact/object: the five guest-kernel rows
+> `PASS` (253 PASS / 0 FAIL / 0 BLOCKED each; 1,265 PASS total; 18 guest-row +
+> 14 armed egress + 16 inode guard + 9 baseline kill responder + 196 thirty-hook
+> LSM checks per guest) on Debian 12 `6.1.0-59-amd64`, Debian 13
+> `6.12.122+deb13-amd64`, Rocky Linux 9.9 `5.14.0-741.37.1.el9_9.x86_64`,
+> Ubuntu 22.04 `5.15.0-208-generic` and Ubuntu 24.04 `6.8.0-155-generic`, with
+> all 30 BPF-LSM hooks attached (one explicit `NOT_RUN` containment-armed
+> `lsm/socket_create` check per guest is not counted as PASS); standalone
+> exhaustive cgroup egress matrix `PASS` 96/96 and standalone kill-responder
+> edge matrix `PASS` 49/49 on one Debian 13 guest; bare-host row `PASS`
+> 57 PASS / 0 FAIL / 0 BLOCKED / 0 SKIPPED with host config unchanged on
+> Debian 13 host kernel `6.12.122+deb13-amd64`; clean-host installer/operator
+> row `PASS` 84 PASS / 0 FAIL / 0 BLOCKED / 0 SKIPPED (preboot 61 + postboot 23
+> across reboot boot IDs `0dc68e70-7e1f-416e-9c09-45f1a9ece01a` →
+> `2f773b37-1ff8-435b-b74f-51d449238642`) on a fresh disposable Debian 13 VM;
+> `evidence/rc10-kernel-matrix/TOTALS.txt` records `pass=1551 fail=0 blocked=0`.
+> Preserved raw failed intermediate attempts are excluded from PASS totals and
+> documented in `evidence/rc10-kernel-matrix/EXCLUDED-ATTEMPTS.md` with
+> harness-only `AMENDMENT-001`/`AMENDMENT-002`. Qualification campaign Phase 1
+> live WardenCloud E2E 3/3 rc=0; Phase 2 containment `PARTIAL` (156 PASS / 0
+> FAIL / 4 BLOCKED); Phase 3 remote actions `PARTIAL` (50 PASS / 0 FAIL / 1
+> BLOCKED, cleanup PASS); Phase 4 FPFN 141/141 units, 0 blocked, 0 mismatch
+> (detection raw attack TP 90 / FN 0, enforcement raw attack TP 48 / FN 0,
+> benign raw 39 units / adjudicated 33, informational A13 12 units; harness
+> passes are not official Phase 4 TP/FN/TN/FP evidence), all under
+> `evidence/rc10-qualification-campaign/`. Standalone real host containment,
+> standalone deep remote actions, Phase 2 posture upload, live production
+> WardenCloud/SENTINEL delivery, E-09 forced insert refusal and the 24 h soak
+> (`docs/release/RC10_SOAK_PLAN.md`) remain `NOT_RUN` on current Release
+> Candidate 10 object. Frozen rc.9 and rc.8 evidence and all dated blocks below
+> are historical for their own artifacts/objects and must not be carried
+> forward as qualification of the current Release Candidate 10 object.
+
 > **Release Candidate 8 boundary (2026-12-20):** the current candidate is
 > `0.1.0-rc.8` (unpublished, unqualified portable candidate binary built from
 > `main` at `bb90fb6` inside an Ubuntu 22.04.5 container (highest required

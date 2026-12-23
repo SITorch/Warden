@@ -1,5 +1,50 @@
 # WARDEN-PRQ-01 — Phase 7 Test Coverage & Performance / Soak Report
 
+> **Release Candidate 10 current addendum (2026-12-23):** the current
+> unpublished, untagged, unqualified candidate is `0.1.0-rc.10` (`warden
+> 0.1.0-rc.10 — eBPF object 2249120 bytes (fnv-1a c05189a4cf75ef6d)`); its
+> embedded object is unchanged at 2,249,120 bytes, SHA-256
+> `c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6`, FNV-1a
+> `c05189a4cf75ef6d`, source digest
+> `2b64f01cdfd2cd7fd4df3e569d9b9a827b455c0dd144a35455354819714f4be3`; 84 program
+> sections / 90 symbols / 75 logical programs. An unpublished, unqualified
+> portable candidate binary was built once from the tree at `9068737` plus
+> harness-only changes with Zig targeting glibc 2.34 (`target/release/warden`,
+> 11,155,672 bytes, SHA-256
+> `9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596`, highest
+> required symbol `GLIBC_2.34`, no `libssl`/`libcrypto` linkage); it is not a
+> qualification artifact. **The current rc.10 object has not been requalified
+> as a whole**, and production remains `NOT QUALIFIED`. Executed on this exact
+> rc.10 artifact/object: the five guest-kernel rows `PASS` (253 PASS / 0 FAIL /
+> 0 BLOCKED each; 1,265 PASS total) on Debian 12, Debian 13, Rocky Linux 9.9,
+> Ubuntu 22.04 and Ubuntu 24.04 with all 30 BPF-LSM hooks attached (one explicit
+> `NOT_RUN` containment-armed `lsm/socket_create` check per guest is not
+> counted as PASS); standalone egress matrix `PASS` 96/96 and standalone
+> kill-responder edge matrix `PASS` 49/49 on one Debian 13 guest; bare-host row
+> `PASS` 57/0/0/0 with host config unchanged on Debian 13 kernel
+> `6.12.122+deb13-amd64`; clean-host installer/operator row `PASS` 84/0/0
+> (preboot 61 + postboot 23 across reboot) on a fresh disposable Debian 13 VM;
+> `evidence/rc10-kernel-matrix/TOTALS.txt` records `pass=1551 fail=0 blocked=0`.
+> Preserved raw failed intermediate attempts are excluded from PASS totals and
+> recorded in `evidence/rc10-kernel-matrix/EXCLUDED-ATTEMPTS.md` with
+> harness-only `AMENDMENT-001`/`AMENDMENT-002`. The rc.10 qualification campaign
+> recorded Phase 1 live WardenCloud E2E 3/3 rc=0, Phase 2 containment `PARTIAL`
+> (156 PASS / 0 FAIL / 4 BLOCKED), Phase 3 remote actions `PARTIAL` (50 PASS /
+> 0 FAIL / 1 BLOCKED, cleanup PASS) and Phase 4 FPFN 141/141 units with 0
+> blocked, 0 mismatch and cleanup OK (detection raw attack TP 90 / FN 0;
+> enforcement raw attack TP 48 / FN 0; benign raw 39 units / adjudicated 33;
+> informational A13 12 units; harness passes are not official Phase 4
+> TP/FN/TN/FP evidence), under `evidence/rc10-qualification-campaign/`.
+> **24 h soak remains `NOT_RUN` on the current Release Candidate 10 object**;
+> `docs/release/RC10_SOAK_PLAN.md` pre-registers the fixed tool hashes
+> (`run-soak.sh` `1dc3dc15…`, `analyze.py` `3a4475eb…`, `workload.sh`
+> `7a85d377…`, `sink.py` `a722d69e…`, `soak.toml` `349da53e…`) and criteria
+> before the run. The historical rc.2 24 h soak `FAIL` (mean CPU 18.45 % >
+> 15 %), rc.3 6 h `soak.ring_drops` `FAIL` (329 startup events lost) and rc.6,
+> rc.7, rc.8, rc.9 unrun soaks apply only to their own artifacts/objects; all
+> dated blocks below are historical and do not transfer to the current rc.10
+> object.
+
 > **Release Candidate 8 boundary (2026-12-20):** the current candidate is
 > `0.1.0-rc.8` (unpublished, unqualified portable candidate binary built from
 > `main` at `bb90fb6` inside an Ubuntu 22.04.5 container (highest required

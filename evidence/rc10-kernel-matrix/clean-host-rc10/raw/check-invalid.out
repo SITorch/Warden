@@ -1,0 +1,5 @@
+[2026-12-23T17:42:08.518Z ERROR warden::daemon] warden config load REFUSED (validation): /root/qual/invalid.toml; integrity evidence OBSERVED (mode 0600, refusal none); rejected configuration content was not read into the journal — run `warden --check --config /root/qual/invalid.toml` for the actionable diagnostic
+Error: loading config /root/qual/invalid.toml
+
+Caused by:
+    invalid config /root/qual/invalid.toml: enforce.arm = true requires at least one valid [[enforce.guarded_files]] entry

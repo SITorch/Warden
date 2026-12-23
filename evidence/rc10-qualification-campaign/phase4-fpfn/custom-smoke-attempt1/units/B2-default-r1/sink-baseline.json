@@ -1,0 +1,247 @@
+[
+ {
+  "seq": 81,
+  "method": "POST",
+  "path": "/api/v1/ingest/findings",
+  "headers": {
+   "host": "127.0.0.1",
+   "user-agent": "warden/0.1.0-rc.10",
+   "x-warden-schema": "warden.host-finding.v1",
+   "x-api-key": "warden-p4-local-sink-key",
+   "content-type": "application/json",
+   "content-length": "1742",
+   "connection": "keep-alive"
+  },
+  "valid_path": true,
+  "valid_auth": true,
+  "valid_schema": true,
+  "shape_ok": true,
+  "parse_error": null,
+  "valid": true,
+  "raw_body": "{\"action\":\"observed\",\"agent_id\":\"warden-p4-detect\",\"detail\":{\"reason\":\"optional_hook_degraded\",\"warnings\":[\"default egress telemetry: /sys/fs/cgroup unavailable (egress.cgroup_path /sys/fs/cgroup is the cgroup root (or an alias of it): attaching there would affect every process in this cgroup namespace. Name an isolated child cgroup.); unconnected UDP sendmsg()/sendto() telemetry unmonitored\"]},\"enforcement_requested\":false,\"event_id\":\"warden-p4-detect:1454:6b2bd23c.1159638e.0\",\"event_time_clock\":\"realtime_unix_ms\",\"event_time_source\":\"kernel_monotonic\",\"event_time_unix_ms\":1798033980291,\"event_type\":\"endpoint:self_degraded\",\"host\":\"warden-p4-detect\",\"identity_consistency\":\"not_applicable\",\"kernel_event_clock\":\"CLOCK_MONOTONIC\",\"kernel_event_conversion\":\"converted\",\"kernel_event_conversion_reason\":null,\"kernel_event_ts_ns\":1525537106269,\"kernel_event_unix_ms\":1798033980291,\"observed_at_unix_ms\":1798033980291,\"process\":{\"comm\":\"warden\",\"exe\":\"/root/qual/bin/warden\",\"pid\":1454,\"ppid\":0,\"starttime\":152289,\"uid\":0},\"schema_version\":\"warden.host-finding.v1\",\"sensor_health\":{\"dimensions\":{\"coverage_completeness\":\"UNKNOWN\",\"maintenance_state\":\"INACTIVE\",\"measurement_confidence\":\"UNVERIFIED\",\"operational_health\":\"UNKNOWN\"},\"loss_rate\":null,\"ring_loss\":\"UNKNOWN\",\"source\":\"no live measurement in this process\",\"state\":\"UNKNOWN\"},\"severity\":\"medium\",\"source\":\"warden\",\"summary\":\"optional BPF hooks unavailable at startup (1): default egress telemetry: /sys/fs/cgroup unavailable (egress.cgroup_path /sys/fs/cgroup is the cgroup root (or an alias of it): attaching there would affect every process in this cgroup namespace. Name an isolated child cgroup.); unconnected UDP sendmsg()/sendto() telemetry unmonitored\",\"target_pid\":null}",
+  "envelopes": [
+   {
+    "action": "observed",
+    "agent_id": "warden-p4-detect",
+    "detail": {
+     "reason": "optional_hook_degraded",
+     "warnings": [
+      "default egress telemetry: /sys/fs/cgroup unavailable (egress.cgroup_path /sys/fs/cgroup is the cgroup root (or an alias of it): attaching there would affect every process in this cgroup namespace. Name an isolated child cgroup.); unconnected UDP sendmsg()/sendto() telemetry unmonitored"
+     ]
+    },
+    "enforcement_requested": false,
+    "event_id": "warden-p4-detect:1454:6b2bd23c.1159638e.0",
+    "event_time_clock": "realtime_unix_ms",
+    "event_time_source": "kernel_monotonic",
+    "event_time_unix_ms": 1798033980291,
+    "event_type": "endpoint:self_degraded",
+    "host": "warden-p4-detect",
+    "identity_consistency": "not_applicable",
+    "kernel_event_clock": "CLOCK_MONOTONIC",
+    "kernel_event_conversion": "converted",
+    "kernel_event_conversion_reason": null,
+    "kernel_event_ts_ns": 1525537106269,
+    "kernel_event_unix_ms": 1798033980291,
+    "observed_at_unix_ms": 1798033980291,
+    "process": {
+     "comm": "warden",
+     "exe": "/root/qual/bin/warden",
+     "pid": 1454,
+     "ppid": 0,
+     "starttime": 152289,
+     "uid": 0
+    },
+    "schema_version": "warden.host-finding.v1",
+    "sensor_health": {
+     "dimensions": {
+      "coverage_completeness": "UNKNOWN",
+      "maintenance_state": "INACTIVE",
+      "measurement_confidence": "UNVERIFIED",
+      "operational_health": "UNKNOWN"
+     },
+     "loss_rate": null,
+     "ring_loss": "UNKNOWN",
+     "source": "no live measurement in this process",
+     "state": "UNKNOWN"
+    },
+    "severity": "medium",
+    "source": "warden",
+    "summary": "optional BPF hooks unavailable at startup (1): default egress telemetry: /sys/fs/cgroup unavailable (egress.cgroup_path /sys/fs/cgroup is the cgroup root (or an alias of it): attaching there would affect every process in this cgroup namespace. Name an isolated child cgroup.); unconnected UDP sendmsg()/sendto() telemetry unmonitored",
+    "target_pid": null
+   }
+  ],
+  "received_unix_ms": 1798033980492,
+  "received_monotonic": 1525.738312746,
+  "http_status": 200
+ },
+ {
+  "seq": 82,
+  "method": "POST",
+  "path": "/api/v1/ingest/findings",
+  "headers": {
+   "host": "127.0.0.1",
+   "user-agent": "warden/0.1.0-rc.10",
+   "x-warden-schema": "warden.host-finding.v1",
+   "x-api-key": "warden-p4-local-sink-key",
+   "content-type": "application/json",
+   "content-length": "4893",
+   "connection": "keep-alive"
+  },
+  "valid_path": true,
+  "valid_auth": true,
+  "valid_schema": true,
+  "shape_ok": true,
+  "parse_error": null,
+  "valid": true,
+  "raw_body": "{\"findings\":[{\"action\":\"observed\",\"agent_id\":\"warden-p4-detect\",\"detail\":{\"audit_chain\":{\"detail_hash\":\"67aea3e3272027926bb1bab1bf18c5047ceb98fba1987c94a626aaf51bf162db\",\"hmac_tag\":\"cbb54a7facf9a96ec8d1c27491d69c0d8310615b200fb269f4e6e75586f4dbba\",\"preimage_version\":2,\"prev_hash\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"record_hash\":\"9e78b1fc766b59cc2ee38f7bd96b76366c7c92658d73f9f01efe605ff1b8f36b\",\"seq\":1},\"audit_detail_hash\":\"67aea3e3272027926bb1bab1bf18c5047ceb98fba1987c94a626aaf51bf162db\",\"audit_hmac_tag\":\"cbb54a7facf9a96ec8d1c27491d69c0d8310615b200fb269f4e6e75586f4dbba\",\"audit_preimage_version\":2,\"audit_prev_hash\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"audit_record_hash\":\"9e78b1fc766b59cc2ee38f7bd96b76366c7c92658d73f9f01efe605ff1b8f36b\",\"audit_seq\":1,\"authorization\":\"the reader's executable and cgroup both resolved, and it is not inside the application's own cgroup; actor pid 1462 is not the victim's real parent \u2014 the hook settled that at send time: ps running /usr/bin/ps\",\"incident_finding_count\":1,\"incident_id\":\"INC-000001\",\"is_attach\":false,\"pid_ns\":4026531836,\"playbook_code\":\"PB-STANDARD-TRIAGE\",\"ptrace_mode\":13,\"reason\":\"verified_external_reader\",\"target_comm\":\"warden-deliver\",\"target_exe\":\"/root/qual/bin/warden\",\"target_pid\":1454},\"enforcement_requested\":false,\"event_id\":\"warden-p4-detect:1454:6b2bd23c.27effc7d.1\",\"event_time_clock\":\"realtime_unix_ms\",\"event_time_source\":\"kernel_monotonic\",\"event_time_unix_ms\":1798033980669,\"event_type\":\"endpoint:self_tamper\",\"host\":\"warden-p4-detect\",\"identity_consistency\":\"not_applicable\",\"kernel_event_clock\":\"CLOCK_MONOTONIC\",\"kernel_event_conversion\":\"converted\",\"kernel_event_conversion_reason\":null,\"kernel_event_ts_ns\":1525915563797,\"kernel_event_unix_ms\":1798033980669,\"observed_at_unix_ms\":1798033980670,\"process\":{\"cgroup\":\"/system.slice/incus-agent.service\",\"cmdline\":\"ps -ef\",\"comm\":\"ps\",\"exe\":\"/usr/bin/ps\",\"pid\":1462,\"ppid\":1460,\"starttime\":152589,\"uid\":0},\"schema_version\":\"warden.host-finding.v1\",\"sensor_health\":{\"dimensions\":{\"coverage_completeness\":\"UNKNOWN\",\"maintenance_state\":\"INACTIVE\",\"measurement_confidence\":\"UNVERIFIED\",\"operational_health\":\"UNKNOWN\"},\"loss_rate\":null,\"ring_loss\":\"UNKNOWN\",\"source\":\"no live measurement in this process\",\"state\":\"UNKNOWN\"},\"severity\":\"info\",\"source\":\"warden\",\"summary\":\"routine observation: pid 1462 (ps) read protected pid 1454 through /proc\",\"target_pid\":1454},{\"action\":\"observed\",\"agent_id\":\"warden-p4-detect\",\"detail\":{\"audit_chain\":{\"detail_hash\":\"4ca1a824422d6acdc53d537b81c81378c4f8d20629c30df0663051f82878a574\",\"hmac_tag\":\"33d43fdf7c24b8a5080431e90482b0b682bccffd5073ce7f52081ed07f2d4e1c\",\"preimage_version\":2,\"prev_hash\":\"9e78b1fc766b59cc2ee38f7bd96b76366c7c92658d73f9f01efe605ff1b8f36b\",\"record_hash\":\"48db42c9578ec950ebfbc4d11ef1b2df4a8a18ac46e5c6374a9cae90a46d09c5\",\"seq\":2},\"audit_detail_hash\":\"4ca1a824422d6acdc53d537b81c81378c4f8d20629c30df0663051f82878a574\",\"audit_hmac_tag\":\"33d43fdf7c24b8a5080431e90482b0b682bccffd5073ce7f52081ed07f2d4e1c\",\"audit_preimage_version\":2,\"audit_prev_hash\":\"9e78b1fc766b59cc2ee38f7bd96b76366c7c92658d73f9f01efe605ff1b8f36b\",\"audit_record_hash\":\"48db42c9578ec950ebfbc4d11ef1b2df4a8a18ac46e5c6374a9cae90a46d09c5\",\"audit_seq\":2,\"authorization\":\"the reader's executable and cgroup both resolved, and it is not inside the application's own cgroup; actor pid 1462 is not the victim's real parent \u2014 the hook settled that at send time: ps running /usr/bin/ps\",\"incident_finding_count\":2,\"incident_id\":\"INC-000001\",\"is_attach\":false,\"pid_ns\":4026531836,\"playbook_code\":\"PB-STANDARD-TRIAGE\",\"ptrace_mode\":9,\"reason\":\"verified_external_reader\",\"target_comm\":\"warden-deliver\",\"target_exe\":\"/root/qual/bin/warden\",\"target_pid\":1454},\"enforcement_requested\":false,\"event_id\":\"warden-p4-detect:1454:6b2bd23c.27f6dbcc.2\",\"event_time_clock\":\"realtime_unix_ms\",\"event_time_source\":\"kernel_monotonic\",\"event_time_unix_ms\":1798033980669,\"event_type\":\"endpoint:self_tamper\",\"host\":\"warden-p4-detect\",\"identity_consistency\":\"not_applicable\",\"kernel_event_clock\":\"CLOCK_MONOTONIC\",\"kernel_event_conversion\":\"converted\",\"kernel_event_conversion_reason\":null,\"kernel_event_ts_ns\":1525915624835,\"kernel_event_unix_ms\":1798033980669,\"observed_at_unix_ms\":1798033980670,\"process\":{\"cgroup\":\"/system.slice/incus-agent.service\",\"cmdline\":\"ps -ef\",\"comm\":\"ps\",\"exe\":\"/usr/bin/ps\",\"pid\":1462,\"ppid\":1460,\"starttime\":152589,\"uid\":0},\"schema_version\":\"warden.host-finding.v1\",\"sensor_health\":{\"dimensions\":{\"coverage_completeness\":\"UNKNOWN\",\"maintenance_state\":\"INACTIVE\",\"measurement_confidence\":\"UNVERIFIED\",\"operational_health\":\"UNKNOWN\"},\"loss_rate\":null,\"ring_loss\":\"UNKNOWN\",\"source\":\"no live measurement in this process\",\"state\":\"UNKNOWN\"},\"severity\":\"info\",\"source\":\"warden\",\"summary\":\"routine observation: pid 1462 (ps) read protected pid 1454 through /proc\",\"target_pid\":1454}]}",
+  "envelopes": [
+   {
+    "action": "observed",
+    "agent_id": "warden-p4-detect",
+    "detail": {
+     "audit_chain": {
+      "detail_hash": "67aea3e3272027926bb1bab1bf18c5047ceb98fba1987c94a626aaf51bf162db",
+      "hmac_tag": "cbb54a7facf9a96ec8d1c27491d69c0d8310615b200fb269f4e6e75586f4dbba",
+      "preimage_version": 2,
+      "prev_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+      "record_hash": "9e78b1fc766b59cc2ee38f7bd96b76366c7c92658d73f9f01efe605ff1b8f36b",
+      "seq": 1
+     },
+     "audit_detail_hash": "67aea3e3272027926bb1bab1bf18c5047ceb98fba1987c94a626aaf51bf162db",
+     "audit_hmac_tag": "cbb54a7facf9a96ec8d1c27491d69c0d8310615b200fb269f4e6e75586f4dbba",
+     "audit_preimage_version": 2,
+     "audit_prev_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+     "audit_record_hash": "9e78b1fc766b59cc2ee38f7bd96b76366c7c92658d73f9f01efe605ff1b8f36b",
+     "audit_seq": 1,
+     "authorization": "the reader's executable and cgroup both resolved, and it is not inside the application's own cgroup; actor pid 1462 is not the victim's real parent \u2014 the hook settled that at send time: ps running /usr/bin/ps",
+     "incident_finding_count": 1,
+     "incident_id": "INC-000001",
+     "is_attach": false,
+     "pid_ns": 4026531836,
+     "playbook_code": "PB-STANDARD-TRIAGE",
+     "ptrace_mode": 13,
+     "reason": "verified_external_reader",
+     "target_comm": "warden-deliver",
+     "target_exe": "/root/qual/bin/warden",
+     "target_pid": 1454
+    },
+    "enforcement_requested": false,
+    "event_id": "warden-p4-detect:1454:6b2bd23c.27effc7d.1",
+    "event_time_clock": "realtime_unix_ms",
+    "event_time_source": "kernel_monotonic",
+    "event_time_unix_ms": 1798033980669,
+    "event_type": "endpoint:self_tamper",
+    "host": "warden-p4-detect",
+    "identity_consistency": "not_applicable",
+    "kernel_event_clock": "CLOCK_MONOTONIC",
+    "kernel_event_conversion": "converted",
+    "kernel_event_conversion_reason": null,
+    "kernel_event_ts_ns": 1525915563797,
+    "kernel_event_unix_ms": 1798033980669,
+    "observed_at_unix_ms": 1798033980670,
+    "process": {
+     "cgroup": "/system.slice/incus-agent.service",
+     "cmdline": "ps -ef",
+     "comm": "ps",
+     "exe": "/usr/bin/ps",
+     "pid": 1462,
+     "ppid": 1460,
+     "starttime": 152589,
+     "uid": 0
+    },
+    "schema_version": "warden.host-finding.v1",
+    "sensor_health": {
+     "dimensions": {
+      "coverage_completeness": "UNKNOWN",
+      "maintenance_state": "INACTIVE",
+      "measurement_confidence": "UNVERIFIED",
+      "operational_health": "UNKNOWN"
+     },
+     "loss_rate": null,
+     "ring_loss": "UNKNOWN",
+     "source": "no live measurement in this process",
+     "state": "UNKNOWN"
+    },
+    "severity": "info",
+    "source": "warden",
+    "summary": "routine observation: pid 1462 (ps) read protected pid 1454 through /proc",
+    "target_pid": 1454
+   },
+   {
+    "action": "observed",
+    "agent_id": "warden-p4-detect",
+    "detail": {
+     "audit_chain": {
+      "detail_hash": "4ca1a824422d6acdc53d537b81c81378c4f8d20629c30df0663051f82878a574",
+      "hmac_tag": "33d43fdf7c24b8a5080431e90482b0b682bccffd5073ce7f52081ed07f2d4e1c",
+      "preimage_version": 2,
+      "prev_hash": "9e78b1fc766b59cc2ee38f7bd96b76366c7c92658d73f9f01efe605ff1b8f36b",
+      "record_hash": "48db42c9578ec950ebfbc4d11ef1b2df4a8a18ac46e5c6374a9cae90a46d09c5",
+      "seq": 2
+     },
+     "audit_detail_hash": "4ca1a824422d6acdc53d537b81c81378c4f8d20629c30df0663051f82878a574",
+     "audit_hmac_tag": "33d43fdf7c24b8a5080431e90482b0b682bccffd5073ce7f52081ed07f2d4e1c",
+     "audit_preimage_version": 2,
+     "audit_prev_hash": "9e78b1fc766b59cc2ee38f7bd96b76366c7c92658d73f9f01efe605ff1b8f36b",
+     "audit_record_hash": "48db42c9578ec950ebfbc4d11ef1b2df4a8a18ac46e5c6374a9cae90a46d09c5",
+     "audit_seq": 2,
+     "authorization": "the reader's executable and cgroup both resolved, and it is not inside the application's own cgroup; actor pid 1462 is not the victim's real parent \u2014 the hook settled that at send time: ps running /usr/bin/ps",
+     "incident_finding_count": 2,
+     "incident_id": "INC-000001",
+     "is_attach": false,
+     "pid_ns": 4026531836,
+     "playbook_code": "PB-STANDARD-TRIAGE",
+     "ptrace_mode": 9,
+     "reason": "verified_external_reader",
+     "target_comm": "warden-deliver",
+     "target_exe": "/root/qual/bin/warden",
+     "target_pid": 1454
+    },
+    "enforcement_requested": false,
+    "event_id": "warden-p4-detect:1454:6b2bd23c.27f6dbcc.2",
+    "event_time_clock": "realtime_unix_ms",
+    "event_time_source": "kernel_monotonic",
+    "event_time_unix_ms": 1798033980669,
+    "event_type": "endpoint:self_tamper",
+    "host": "warden-p4-detect",
+    "identity_consistency": "not_applicable",
+    "kernel_event_clock": "CLOCK_MONOTONIC",
+    "kernel_event_conversion": "converted",
+    "kernel_event_conversion_reason": null,
+    "kernel_event_ts_ns": 1525915624835,
+    "kernel_event_unix_ms": 1798033980669,
+    "observed_at_unix_ms": 1798033980670,
+    "process": {
+     "cgroup": "/system.slice/incus-agent.service",
+     "cmdline": "ps -ef",
+     "comm": "ps",
+     "exe": "/usr/bin/ps",
+     "pid": 1462,
+     "ppid": 1460,
+     "starttime": 152589,
+     "uid": 0
+    },
+    "schema_version": "warden.host-finding.v1",
+    "sensor_health": {
+     "dimensions": {
+      "coverage_completeness": "UNKNOWN",
+      "maintenance_state": "INACTIVE",
+      "measurement_confidence": "UNVERIFIED",
+      "operational_health": "UNKNOWN"
+     },
+     "loss_rate": null,
+     "ring_loss": "UNKNOWN",
+     "source": "no live measurement in this process",
+     "state": "UNKNOWN"
+    },
+    "severity": "info",
+    "source": "warden",
+    "summary": "routine observation: pid 1462 (ps) read protected pid 1454 through /proc",
+    "target_pid": 1454
+   }
+  ],
+  "received_unix_ms": 1798033980693,
+  "received_monotonic": 1525.939307438,
+  "http_status": 200
+ }
+]

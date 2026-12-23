@@ -29,14 +29,15 @@ The repository administrator records all three checks here:
 
 | Version | Supported |
 |---|---|
-| `v0.1.0-rc.9` (current source candidate) | Unpublished and unqualified; security fixes on the current line on a best-effort basis, no stability guarantee. The current rebuilt working-tree object `c050b2e6…` has not been requalified as a whole: on the current Release Candidate 9 object the five guest-kernel rows were separately executed from scratch and all passed 253 PASS / 0 FAIL / 0 BLOCKED each (1,265 PASS total; all 30 BPF-LSM hooks attached), the standalone egress (96/96) and kill-responder (49/49) matrices `PASS` on one Debian 12 guest, the rebuilt object's `warden_egress_pkt` passed a kernel-7.0 verifier-load diagnostic (`LOAD OK`, not a qualification row), the bare-host qualification row `PASS`ed 57/0/0/0 with host config unchanged, the clean-host installer/operator row `FAIL`ed its pre-reboot phase 57 PASS / 4 FAIL / 0 BLOCKED / 0 SKIPPED on four `systemctl reload` checks (post-reboot `NOT_RUN`), and every remaining unexecuted privileged qualification row is `NOT_RUN`; frozen rc.8 evidence applies only to artifact `034c7517…` / historical object `de280808…` |
-| `v0.1.0-rc.8` (previous source candidate) | Historical only; unpublished and unqualified; superseded by `v0.1.0-rc.9`; its frozen artifact `034c7517…` / object `de280808…` five-guest-row evidence applies only to that frozen artifact/object and does not transfer |
+| `v0.1.0-rc.10` (current source candidate) | Unpublished and unqualified; security fixes on the current line on a best-effort basis, no stability guarantee. The current rebuilt working-tree object `c050b2e6…` has not been requalified as a whole: on the current Release Candidate 10 object the five guest-kernel rows were separately executed from scratch and all passed 253 PASS / 0 FAIL / 0 BLOCKED each (1,265 PASS total; all 30 BPF-LSM hooks attached), the standalone egress (96/96) and kill-responder (49/49) matrices `PASS` on one Debian 13 guest, the bare-host qualification row `PASS`ed 57/0/0/0 with host config unchanged, the clean-host installer/operator row `PASS`ed 84/0/0 across reboot, the qualification campaign Phases 1–4 were recorded with honest `PARTIAL`/`NOT_RUN` boundaries, and every remaining unexecuted privileged qualification row and the 24 h soak are `NOT_RUN`; frozen rc.9 (`93456cbe…` / `c050b2e6…`) and rc.8 (`034c7517…` / `de280808…`) evidence applies only to those historical artifacts/objects |
+| `v0.1.0-rc.9` (previous source candidate) | Historical only; unpublished and unqualified; superseded by `v0.1.0-rc.10`; its evidence belongs to artifact `93456cbe…` / object `c050b2e6…` (rc.9) and does not transfer |
+| `v0.1.0-rc.8` (previous source candidate) | Historical only; unpublished and unqualified; superseded by `v0.1.0-rc.10`; its frozen artifact `034c7517…` / object `de280808…` five-guest-row evidence applies only to that frozen artifact/object and does not transfer |
 | `v0.1.0-rc.7` (previous source candidate) | Historical only; unpublished and unqualified; superseded by `v0.1.0-rc.8`; its evidence belongs to artifact `a5c297e8…` / object `5cec550c…` and does not transfer |
 | `v0.1.0-rc.6` (previous source candidate) | Historical only; unpublished and unqualified; superseded by `v0.1.0-rc.7`; its five-guest compatibility, containment and clean-host evidence belongs to artifact `80828fb0…` / object `241dd44b…` and does not transfer |
 | `v0.1.0-rc.5` (previous source candidate) | Historical only; superseded by `v0.1.0-rc.6`; its egress enforcement attach failed on every kernel (`bpf_link_create EINVAL`) and is not a supported build |
 | `v0.1.0-rc.4` (previous source candidate) | Historical only; superseded by `v0.1.0-rc.5` |
 | `v0.1.0-rc.3` (previous source candidate) | Historical only; superseded by `v0.1.0-rc.4` |
-| `v0.1.0-rc.2` (last published pre-release) | Security fixes on a best-effort basis; superseded by `v0.1.0-rc.9` |
+| `v0.1.0-rc.2` (last published pre-release) | Security fixes on a best-effort basis; superseded by `v0.1.0-rc.10` |
 | `v0.1.0-rc.1` (previous candidate) | Historical only; superseded by `v0.1.0-rc.2` |
 | development `main` | Yes — preferred target for reports against current code |
 
@@ -52,24 +53,37 @@ through Wave-8 post-audit hardening fixes, the P0/P1/P2 master-audit fixes,
 pinned `rustls`/`ring` TLS replacing OpenSSL linkage (no custom crypto), the
 Phase 1c broker privilege boundary, and the phase-decomposed
 `warden_egress_pkt` implementation that fixes the kernel-7.0 verifier failure;
-those source changes do not change the qualification boundary. **This rebuilt
-object has not been requalified as a whole**: on the current Release Candidate
-9 object the five guest-kernel rows were separately executed from scratch and
-all passed 253 PASS / 0 FAIL / 0 BLOCKED each (1,265 PASS total; all 30 BPF-LSM
-hooks attached), the standalone egress (96/96) and kill-responder (49/49)
-matrices `PASS` on one Debian 12 guest; the bare-host qualification row
-`PASS`ed 57 PASS / 0 FAIL / 0 BLOCKED / 0 SKIPPED with host config unchanged
-on host kernel `7.0.0-15-generic`; the clean-host installer/operator row
-`FAIL`ed its pre-reboot phase 57 PASS / 4 FAIL / 0 BLOCKED / 0 SKIPPED
-(`verdict=FAIL`, post-reboot `NOT_RUN`) on four `systemctl reload` checks
-because the armed self-cgroup guard blocks systemd's reload helper cgroup
-attach (`status=219/CGROUP`); `evidence/rc9-kernel-matrix-v3/TOTALS.txt`
-records `pass=1524 fail=4 blocked=0`; the rebuilt object's `warden_egress_pkt`
-passed a kernel-7.0 verifier-load diagnostic (`LOAD OK: warden_egress_pkt`,
-`processed 42774 insns`; not a qualification row); earlier rc.9 v2 bare-host
-attempts on the superseded rc.9 artifact/object are historical only (see
-`PRQ_05` §0.5); and every remaining unexecuted privileged qualification row is
-`NOT_RUN`, and production remains `NOT QUALIFIED`.
+those source changes do not change the qualification boundary. **This rebuilt object has not been requalified as a whole**: on the current
+Release Candidate 10 object the five guest-kernel rows were separately executed
+from scratch and all passed 253 PASS / 0 FAIL / 0 BLOCKED each (1,265 PASS
+total; all 30 BPF-LSM hooks attached) on Debian 12, Debian 13, Rocky Linux
+9.9, Ubuntu 22.04 and Ubuntu 24.04; the standalone egress (96/96) and
+kill-responder (49/49) matrices `PASS` on one Debian 13 guest; the bare-host
+qualification row `PASS`ed 57 PASS / 0 FAIL / 0 BLOCKED / 0 SKIPPED with host
+config unchanged on Debian 13 kernel `6.12.122+deb13-amd64`; the clean-host
+installer/operator row `PASS`ed 84 PASS / 0 FAIL / 0 BLOCKED / 0 SKIPPED
+(preboot 61 + postboot 23 across reboot boot IDs
+`0dc68e70-7e1f-416e-9c09-45f1a9ece01a` → `2f773b37-1ff8-435b-b74f-51d449238642`)
+on a fresh disposable Debian 13 VM; the qualification campaign Phases 1–4 ran
+on this exact artifact/object and recorded Phase 1 E2E 3/3 rc=0, Phase 2
+(`PARTIAL`, 156 PASS / 0 FAIL / 4 BLOCKED), Phase 3 (`PARTIAL`, 50 PASS / 1
+BLOCKED, cleanup PASS) and Phase 4 (141/141 units, 0 blocked, 0 mismatch;
+harness passes are not official Phase 4 TP/FN/TN/FP evidence);
+`evidence/rc10-kernel-matrix/TOTALS.txt` records `pass=1551 fail=0 blocked=0`;
+preserved raw failed intermediate attempts are excluded from PASS totals and
+documented in `evidence/rc10-kernel-matrix/EXCLUDED-ATTEMPTS.md` with
+harness-only `AMENDMENT-001`/`AMENDMENT-002`; every remaining unexecuted
+privileged qualification row and the 24 h soak are `NOT_RUN`, and production
+remains `NOT QUALIFIED`.
+The frozen Release Candidate 9 artifact is an unpublished, unqualified portable
+candidate binary built from the rc.9 tree (`target/release/warden`, 11,158,400
+bytes, SHA-256
+`93456cbe186aa904cb8e4177ff5f2efae9b4fe73c9e1dc51ba9feeee27ed46b4`, reporting
+`warden 0.1.0-rc.9 — eBPF object 2249120 bytes (fnv-1a c05189a4cf75ef6d)`),
+carrying the same rebuilt object `c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6`.
+That rc.9 evidence applies only to the historical rc.9 artifact/object and
+must not be carried forward as qualification of the current Release Candidate
+10 object.
 The frozen Release Candidate 8 artifact is an unpublished, unqualified
 portable candidate binary built from `main` at `bb90fb6` inside an Ubuntu
 22.04.5 container (highest required symbol `GLIBC_2.34`)
@@ -87,18 +101,16 @@ bare-host row, standalone exhaustive egress matrix, standalone kill-responder
 edge matrix, real host containment, deep remote actions, Phase 2 posture,
 live WardenCloud/SENTINEL delivery, E-09 forced insert refusal, clean-host
 installer/operator row and 24 h soak remain `NOT_RUN`. That evidence must not
-be carried forward as qualification of the current Release Candidate 9
-object, and on the current rebuilt working-tree object the five guest-kernel
+be carried forward as qualification of the current Release Candidate 10
+object. Executed rc.10 evidence is recorded above; earlier rc.9 results on the historical
+rc.9 artifact/object are not rc.10 qualification, and on the current rc.10 object the five guest-kernel
 rows were separately executed from scratch and all passed 253 PASS / 0 FAIL / 0 BLOCKED each
 (1,265 PASS total), the standalone
-egress (96/96) and kill-responder (49/49) matrices `PASS` on one Debian 12
-guest, the rebuilt object's `warden_egress_pkt` passed a kernel-7.0
-verifier-load diagnostic (`LOAD OK`, not a qualification row), the bare-host
-qualification row `PASS`ed 57/0/0/0 with host config unchanged (see `PRQ_05`
-§0.4.1), the clean-host installer/operator row `FAIL`ed its pre-reboot phase
-57 PASS / 4 FAIL / 0 BLOCKED / 0 SKIPPED on four `systemctl reload` checks
-(post-reboot `NOT_RUN`; see `PRQ_05` §0.4.2), and every remaining unexecuted
-privileged row is `NOT_RUN`. The frozen artifact is
+egress (96/96) and kill-responder (49/49) matrices `PASS` on one Debian 13
+guest, the bare-host qualification row `PASS`ed 57/0/0/0 with host config
+unchanged, the clean-host installer/operator row `PASS`ed 84/0/0 across
+reboot, and every remaining unexecuted privileged row and the 24 h soak are
+`NOT_RUN`. The rc.10 artifact is
 not tagged, packaged, published or recorded as a qualification artifact. All
 earlier rc.8 builds and objects — including the Wave-4 local binary
 `99fcaf4e…` / object `9dab3b20…`, the earlier host-built candidate

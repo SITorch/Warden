@@ -1,0 +1,14 @@
+## guest identity
+uname=Linux w-rc10v1-deb12 6.1.0-59-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.1.195-1 (2026-12-16) x86_64 GNU/Linux
+PRETTY_NAME=Debian GNU/Linux 12 (bookworm)
+VERSION_ID=12
+lsm=lockdown,capability,landlock,yama,apparmor,tomoyo,bpf
+cmdline=BOOT_IMAGE=/boot/vmlinuz-6.1.0-59-amd64 root=UUID=72b92516-686a-455b-aee3-40dfd4e31ce9 ro quiet console=tty1 console=ttyS0
+gcc=gcc (Debian 12.2.0-14+deb12u1) 12.2.0
+libc=glibc 2.36
+python3=Python 3.11.2
+artifact_sha256=9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596  /root/qual/warden
+version=warden 0.1.0-rc.10 — eBPF object 2249120 bytes (fnv-1a c05189a4cf75ef6d)
+object_sha256=c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6
+guest_name=w-rc10v1-deb12
+image_fingerprint=dba56c7cf13708af94791ada1998fcb117c83996f2828f8e70d8269eacc4f98f

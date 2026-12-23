@@ -686,3 +686,59 @@ historical object
 five guest-kernel rows, applies only to those prior artifacts/objects and must
 not be carried forward as qualification of the current Release Candidate 9
 object.
+
+## RC.10 qualification-campaign and kernel-matrix addendum — 2026-12-23
+
+**Decision remains `NOT QUALIFIED`.** The current candidate is the unpublished,
+untagged `0.1.0-rc.10` source candidate built once from the tree at `9068737`
+plus qualification-harness-only changes. Its unpublished, unqualified portable
+candidate binary is `target/release/warden`, 11,155,672 bytes, SHA-256
+`9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596`, highest
+required symbol `GLIBC_2.34`, reporting `warden 0.1.0-rc.10 — eBPF object
+2249120 bytes (fnv-1a c05189a4cf75ef6d)`. It embeds the current Release
+Candidate 10 BPF object `c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6`
+(2,249,120 bytes, FNV-1a `c05189a4cf75ef6d`, source digest
+`2b64f01cdfd2cd7fd4df3e569d9b9a827b455c0dd144a35455354819714f4be3`), which is
+byte-identical to the rc.9 embedded object. No rc.10 tag, package, published
+artifact or qualification record exists. Every earlier dated addendum and
+matrix above is preserved as historical record for its own artifact/object and
+**must not be carried forward as qualification of the current Release Candidate 10 object**.
+
+**Executed from scratch on this exact rc.10 artifact/object.** Five guest-kernel
+rows `PASS`: 253 PASS / 0 FAIL / 0 BLOCKED each (1,265 PASS total) on Debian 12
+`6.1.0-59-amd64`, Debian 13 `6.12.122+deb13-amd64`, Rocky Linux 9.9
+`5.14.0-741.37.1.el9_9.x86_64`, Ubuntu 22.04 `5.15.0-208-generic` and Ubuntu
+24.04 `6.8.0-155-generic`, with all 30 BPF-LSM hooks attached (one explicit
+containment-armed `lsm/socket_create` check per guest is `NOT_RUN` and not
+counted as PASS). Standalone egress matrix `PASS` 96/96 and standalone
+kill-responder edge matrix `PASS` 49/49 on one Debian 13 guest; bare-host row
+`PASS` 57 PASS / 0 FAIL / 0 BLOCKED / 0 SKIPPED with host config unchanged on
+Debian 13 kernel `6.12.122+deb13-amd64`; clean-host installer/operator row
+`PASS` 84 PASS / 0 FAIL / 0 BLOCKED / 0 SKIPPED (preboot 61 + postboot 23
+across reboot boot IDs `0dc68e70-7e1f-416e-9c09-45f1a9ece01a` →
+`2f773b37-1ff8-435b-b74f-51d449238642`) on a fresh disposable Debian 13 VM.
+`evidence/rc10-kernel-matrix/TOTALS.txt` records `pass=1551 fail=0 blocked=0`
+(1,265 + 96 + 49 + 57 + 84). Preserved raw failed intermediate attempts are
+excluded from PASS totals and documented in
+`evidence/rc10-kernel-matrix/EXCLUDED-ATTEMPTS.md` with harness-only
+`AMENDMENT-001`/`AMENDMENT-002`; no artifact/object byte changed.
+
+**Qualification campaign Phase 1–4.** Under
+`evidence/rc10-qualification-campaign/`: Phase 1 live WardenCloud E2E ran three
+runtime tests (1/1 each, rc=0) on Debian 13 against the real WardenCloud binary
+with default v2 signature mode. Phase 2 containment recorded 156 PASS / 0 FAIL
+/ 4 BLOCKED, cleanup PASS, overall `PARTIAL` (four environmental `bpftool map
+show rc=255` blocked rows). Phase 3 remote actions recorded 50 PASS / 0 FAIL /
+1 BLOCKED, cleanup PASS, overall `PARTIAL` (sole environmental cgroupfs symlink
+fixture). Phase 4 FPFN ran 8 policies config-check rc=0, smoke 47/47 rc=0 and
+full 141/141 units with 0 blocked, 0 mismatch, cleanup OK; `metrics.json`
+records detection raw attack TP 90 / FN 0, enforcement raw attack TP 48 / FN 0,
+benign raw 39 units / adjudicated 33, informational A13 12 units. Harness
+passes are not official Phase 4 TP/FN/TN/FP evidence, and `PARTIAL` is not a
+pass.
+
+**Still `NOT_RUN` on this rc.10 artifact/object:** standalone real host
+containment, standalone deep remote actions, Phase 2 posture upload, live
+production WardenCloud/SENTINEL delivery, E-09 forced `map_full` insert
+refusal, and the 24 h soak (pre-registered in `docs/release/RC10_SOAK_PLAN.md`).
+Production therefore remains **`NOT QUALIFIED`**.

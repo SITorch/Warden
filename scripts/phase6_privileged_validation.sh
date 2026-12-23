@@ -297,11 +297,21 @@ else
     else
         fail "report.shadow_statement" "startup log did not state SHADOW"
     fi
-    # Counters are sampled on the agent's 10-second protected-set tick, not on
-    # each event. Wait past one full tick before reading the log, or a real
-    # counter increment would be misreported as absent.
-    sleep 12
-    if grep -q 'shadow_deny=[1-9]' "$WORK/shadow.log"; then
+    # Counters are sampled on the agent's event-loop tick, not on each event.
+    # Poll beyond one full tick before reading the log, or a real counter
+    # increment would be misreported as absent. rc.10 harness amendment: a fixed
+    # 12s sleep read the log before the first tick on a slow 1-vCPU Ubuntu 22.04
+    # guest (the raw log showed shadow_deny=1 seconds later). The asserted
+    # property is unchanged; only the bounded wait is longer.
+    SHADOW_TICK=0
+    for _ in $(seq 1 60); do
+        if grep -q 'shadow_deny=[1-9]' "$WORK/shadow.log"; then
+            SHADOW_TICK=1
+            break
+        fi
+        sleep 1
+    done
+    if [ "$SHADOW_TICK" -eq 1 ]; then
         pass "counter.shadow_hit" "kernel egress_stats recorded a shadow DENY match"
     else
         fail "counter.shadow_hit" "no shadow DENY counter increment in $WORK/shadow.log"
@@ -328,10 +338,16 @@ case "$ARMED" in
     CONNECT_ERR:1:*) pass "traffic.armed_denies_tcp4" "$ARMED" ;;
     *) fail "traffic.armed_denies_tcp4" "$ARMED (expected EPERM/errno 1)" ;;
 esac
-# Same 10-second tick as above: give the agent a full window to sample the
-# armed-denial counter before asserting on the log.
-sleep 12
-if grep -q 'armed_denied=[1-9]' "$WORK/armed.log" "$WORK/shadow.log" 2>/dev/null; then
+# Same bounded tick wait as the shadow counter above (rc.10 harness amendment).
+ARMED_TICK=0
+for _ in $(seq 1 60); do
+    if grep -q 'armed_denied=[1-9]' "$WORK/armed.log" "$WORK/shadow.log" 2>/dev/null; then
+        ARMED_TICK=1
+        break
+    fi
+    sleep 1
+done
+if [ "$ARMED_TICK" -eq 1 ]; then
     pass "counter.armed_denial" "kernel egress_stats recorded an armed denial"
 else
     fail "counter.armed_denial" "no armed-denial counter increment in agent logs"

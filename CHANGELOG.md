@@ -7,7 +7,60 @@ and the project follows Semantic Versioning.
 
 ## [Unreleased]
 
-No changes are queued after `0.1.0-rc.9`.
+No changes are queued after `0.1.0-rc.10`.
+
+## [0.1.0-rc.10] — 2026-12-23
+
+Unpublished, untagged, and unqualified `0.1.0-rc.10` source candidate; no
+rc.10 tag, package, published artifact or qualification record is claimed. The
+tree carries the product fixes committed at `9068737` (quarantine path,
+network verdict filtering and crypto boundary), pinned `rustls`/`ring` with no
+`libssl`/`libcrypto` linkage, the Phase 1c fixed-verb broker boundary, and the
+phase-decomposed `warden_egress_pkt`. Qualification drivers in this tree
+removed legacy-signature overrides so default v2 enforcement is exercised.
+An unpublished, unqualified portable candidate binary was built once from this
+tree with Zig targeting glibc 2.34 (`target/release/warden`, 11,155,672 bytes,
+SHA-256 `9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596`,
+highest required symbol `GLIBC_2.34`, reporting `warden 0.1.0-rc.10 — eBPF
+object 2249120 bytes (fnv-1a c05189a4cf75ef6d)`); it is not a qualification
+artifact and has not been qualified. The embedded object is unchanged from
+rc.9: 84 program sections / 90 program symbols (75 logical CO-RE eBPF programs:
+32 observational sensors, 6 `fexit` counters, thirty BPF-LSM hooks, 4 cgroup
+egress gates, 2 `cgroup_skb` wire taps and 1 optional XDP shield; plus 6
+cross-kernel ABI variants and 9 `fentry` trampolines), 2,249,120 bytes, SHA-256
+`c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6`, FNV-1a
+`c05189a4cf75ef6d`, `bpf/.built-from` source digest
+`2b64f01cdfd2cd7fd4df3e569d9b9a827b455c0dd144a35455354819714f4be3`.
+
+This rc.10 object has **not been requalified as a whole**. Executed from
+scratch on this exact artifact/object: five guest-kernel rows `PASS` (253 PASS
+/ 0 FAIL / 0 BLOCKED each; 1,265 PASS total) on Debian 12 `6.1.0-59-amd64`,
+Debian 13 `6.12.122+deb13-amd64`, Rocky Linux 9.9
+`5.14.0-741.37.1.el9_9.x86_64`, Ubuntu 22.04 `5.15.0-208-generic` and Ubuntu
+24.04 `6.8.0-155-generic`, with all 30 BPF-LSM hooks attached; standalone
+egress matrix `PASS` 96/96 and standalone kill-responder edge matrix `PASS`
+49/49 on one Debian 13 guest; bare-host row `PASS` 57 PASS / 0 FAIL / 0
+BLOCKED / 0 SKIPPED with host config unchanged on Debian 13 host kernel
+`6.12.122+deb13-amd64`; clean-host installer/operator row `PASS` 84 PASS / 0
+FAIL / 0 BLOCKED / 0 SKIPPED (preboot 61 + postboot 23 across boot IDs
+`0dc68e70-7e1f-416e-9c09-45f1a9ece01a` → `2f773b37-1ff8-435b-b74f-51d449238642`)
+on a fresh disposable Debian 13 VM;
+`evidence/rc10-kernel-matrix/TOTALS.txt` records `pass=1551 fail=0 blocked=0`.
+Preserved raw failed intermediate attempts (Ubuntu 22.04 attempt 1 250/3/0,
+bare-host attempt 1 39/0/0 `row_rc=32`, clean-host attempts 1–3) are excluded
+from PASS totals and documented in `evidence/rc10-kernel-matrix/EXCLUDED-ATTEMPTS.md`
+with harness-only `AMENDMENT-001`/`AMENDMENT-002`; no artifact/object byte
+changed. The rc.10 qualification campaign executed Phase 1 live WardenCloud E2E
+(3/3 rc=0), Phase 2 containment (`PARTIAL`, 156 PASS / 0 FAIL / 4 BLOCKED),
+Phase 3 remote actions (`PARTIAL`, 50 PASS / 1 BLOCKED, cleanup PASS) and
+Phase 4 FPFN (141/141 units, 0 blocked, 0 mismatch; detection raw attack TP 90
+/ FN 0, enforcement raw attack TP 48 / FN 0, benign raw 39 units / adjudicated
+33, informational A13 12 units; harness passes are not official Phase 4
+TP/FN/TN/FP evidence). Remaining standalone privileged qualification rows and
+the 24 h soak (`docs/release/RC10_SOAK_PLAN.md`, `NOT_RUN`) are `NOT_RUN` on
+this rc.10 artifact/object; production remains `NOT QUALIFIED`. Frozen rc.9
+(`93456cbe…` / `c050b2e6…`) and rc.8 (`034c7517…` / `de280808…`) evidence
+applies only to those historical artifacts/objects and does not transfer.
 
 ## [0.1.0-rc.9] — 2026-12-21
 

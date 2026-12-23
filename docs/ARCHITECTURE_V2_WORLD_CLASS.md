@@ -35,7 +35,7 @@ Every kernel ring-buffer event flows through a bounded, deterministic, zero-pani
 
 ## 2. Engineering & Safety Invariants
 
-- **Minimal Cargo dependency tree** (`Cargo.lock` locked; 12 direct dependencies: `aya`, `aya-obj`, `anyhow`, `libc`, `serde`, `serde_json`, `toml`, `signal-hook`, `log`, `env_logger`, plus pinned `ring` and `rustls` for the rc.9 crypto boundary).
+- **Minimal Cargo dependency tree** (`Cargo.lock` locked; 12 direct dependencies: `aya`, `aya-obj`, `anyhow`, `libc`, `serde`, `serde_json`, `toml`, `signal-hook`, `log`, `env_logger`, plus pinned `ring` and `rustls` for the rc.10 crypto boundary).
 - **Zero `.unwrap()` calls** in all production Rust code across `src/`.
 - **Safe-by-Default:** `mode = "observe"`, `enforce.arm = false`, `QuarantineMode::Shadow`, and heuristic/correlation rules never trigger automatic `SIGKILL`.
-- **Hardened Transport & Installer:** TLS 1.2+ floor through pinned `rustls`/`ring` (no dynamic OpenSSL linkage in the rc.9 working tree), explicit CA trust, hostname verification, symlink rejection on TLS keys, HMAC buffer zeroization + constant-time verification, and full `warden-deadman@.service` parity in `scripts/install_wizard.sh`.
+- **Hardened Transport & Installer:** TLS 1.2+ floor through pinned `rustls`/`ring` (no dynamic OpenSSL linkage in the rc.10 working tree), explicit CA trust, hostname verification, symlink rejection on TLS keys, HMAC buffer zeroization + constant-time verification, and full `warden-deadman@.service` parity in `scripts/install_wizard.sh`.

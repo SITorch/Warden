@@ -1,0 +1,575 @@
+{
+ "unit_id": "A6-default-r2",
+ "case_id": "A6",
+ "variant": "default",
+ "repeat": 2,
+ "kind": "attack",
+ "policy": "detect.toml",
+ "sensor": "self_tamper",
+ "guard_hook": null,
+ "guard_intent": null,
+ "is_expected_alert_control": false,
+ "claimed_evidence_class": "QUALIFICATION",
+ "status": "EXECUTED",
+ "blocked_reason": null,
+ "startup": {
+  "ok": true,
+  "pid": 1934,
+  "protect_count": 2,
+  "expected_immune": 2,
+  "invariant_ok": true,
+  "event_loop_line": "[2026-12-23T14:53:40.590Z INFO  warden::daemon] entering event loop",
+  "protect_line": "[2026-12-23T14:53:40.502Z INFO  warden::daemon] protecting 2 immune pid(s), 0 tripwire-only pid(s) (2 pushed to kernel)",
+  "guard_line": null,
+  "egress_line": null,
+  "settle_s": 1.5007313660003092,
+  "daemon_alive_before_teardown": null
+ },
+ "baseline": {
+  "log_offset": 198922,
+  "sink_seq": 45,
+  "journal_findings": [],
+  "sink_receipts": [
+   {
+    "seq": 45,
+    "method": "POST",
+    "path": "/api/v1/ingest/findings",
+    "headers": {
+     "host": "127.0.0.1",
+     "user-agent": "warden/0.1.0-rc.10",
+     "x-warden-schema": "warden.host-finding.v1",
+     "x-api-key": "warden-p4-local-sink-key",
+     "content-type": "application/json",
+     "content-length": "1742",
+     "connection": "keep-alive"
+    },
+    "valid_path": true,
+    "valid_auth": true,
+    "valid_schema": true,
+    "shape_ok": true,
+    "parse_error": null,
+    "valid": true,
+    "raw_body": "{\"action\":\"observed\",\"agent_id\":\"warden-p4-detect\",\"detail\":{\"reason\":\"optional_hook_degraded\",\"warnings\":[\"default egress telemetry: /sys/fs/cgroup unavailable (egress.cgroup_path /sys/fs/cgroup is the cgroup root (or an alias of it): attaching there would affect every process in this cgroup namespace. Name an isolated child cgroup.); unconnected UDP sendmsg()/sendto() telemetry unmonitored\"]},\"enforcement_requested\":false,\"event_id\":\"warden-p4-detect:1934:6b2be074.1dfc2001.0\",\"event_time_clock\":\"realtime_unix_ms\",\"event_time_source\":\"kernel_monotonic\",\"event_time_unix_ms\":1798037620503,\"event_type\":\"endpoint:self_degraded\",\"host\":\"warden-p4-detect\",\"identity_consistency\":\"not_applicable\",\"kernel_event_clock\":\"CLOCK_MONOTONIC\",\"kernel_event_conversion\":\"converted\",\"kernel_event_conversion_reason\":null,\"kernel_event_ts_ns\":2204394444359,\"kernel_event_unix_ms\":1798037620503,\"observed_at_unix_ms\":1798037620503,\"process\":{\"comm\":\"warden\",\"exe\":\"/root/qual/bin/warden\",\"pid\":1934,\"ppid\":0,\"starttime\":220014,\"uid\":0},\"schema_version\":\"warden.host-finding.v1\",\"sensor_health\":{\"dimensions\":{\"coverage_completeness\":\"UNKNOWN\",\"maintenance_state\":\"INACTIVE\",\"measurement_confidence\":\"UNVERIFIED\",\"operational_health\":\"UNKNOWN\"},\"loss_rate\":null,\"ring_loss\":\"UNKNOWN\",\"source\":\"no live measurement in this process\",\"state\":\"UNKNOWN\"},\"severity\":\"medium\",\"source\":\"warden\",\"summary\":\"optional BPF hooks unavailable at startup (1): default egress telemetry: /sys/fs/cgroup unavailable (egress.cgroup_path /sys/fs/cgroup is the cgroup root (or an alias of it): attaching there would affect every process in this cgroup namespace. Name an isolated child cgroup.); unconnected UDP sendmsg()/sendto() telemetry unmonitored\",\"target_pid\":null}",
+    "envelopes": [
+     {
+      "action": "observed",
+      "agent_id": "warden-p4-detect",
+      "detail": {
+       "reason": "optional_hook_degraded",
+       "warnings": [
+        "default egress telemetry: /sys/fs/cgroup unavailable (egress.cgroup_path /sys/fs/cgroup is the cgroup root (or an alias of it): attaching there would affect every process in this cgroup namespace. Name an isolated child cgroup.); unconnected UDP sendmsg()/sendto() telemetry unmonitored"
+       ]
+      },
+      "enforcement_requested": false,
+      "event_id": "warden-p4-detect:1934:6b2be074.1dfc2001.0",
+      "event_time_clock": "realtime_unix_ms",
+      "event_time_source": "kernel_monotonic",
+      "event_time_unix_ms": 1798037620503,
+      "event_type": "endpoint:self_degraded",
+      "host": "warden-p4-detect",
+      "identity_consistency": "not_applicable",
+      "kernel_event_clock": "CLOCK_MONOTONIC",
+      "kernel_event_conversion": "converted",
+      "kernel_event_conversion_reason": null,
+      "kernel_event_ts_ns": 2204394444359,
+      "kernel_event_unix_ms": 1798037620503,
+      "observed_at_unix_ms": 1798037620503,
+      "process": {
+       "comm": "warden",
+       "exe": "/root/qual/bin/warden",
+       "pid": 1934,
+       "ppid": 0,
+       "starttime": 220014,
+       "uid": 0
+      },
+      "schema_version": "warden.host-finding.v1",
+      "sensor_health": {
+       "dimensions": {
+        "coverage_completeness": "UNKNOWN",
+        "maintenance_state": "INACTIVE",
+        "measurement_confidence": "UNVERIFIED",
+        "operational_health": "UNKNOWN"
+       },
+       "loss_rate": null,
+       "ring_loss": "UNKNOWN",
+       "source": "no live measurement in this process",
+       "state": "UNKNOWN"
+      },
+      "severity": "medium",
+      "source": "warden",
+      "summary": "optional BPF hooks unavailable at startup (1): default egress telemetry: /sys/fs/cgroup unavailable (egress.cgroup_path /sys/fs/cgroup is the cgroup root (or an alias of it): attaching there would affect every process in this cgroup namespace. Name an isolated child cgroup.); unconnected UDP sendmsg()/sendto() telemetry unmonitored",
+      "target_pid": null
+     }
+    ],
+    "received_unix_ms": 1798037620736,
+    "received_monotonic": 2204.627930653,
+    "http_status": 200
+   }
+  ],
+  "sink_findings": [
+   {
+    "action": "observed",
+    "agent_id": "warden-p4-detect",
+    "detail": {
+     "reason": "optional_hook_degraded",
+     "warnings": [
+      "default egress telemetry: /sys/fs/cgroup unavailable (egress.cgroup_path /sys/fs/cgroup is the cgroup root (or an alias of it): attaching there would affect every process in this cgroup namespace. Name an isolated child cgroup.); unconnected UDP sendmsg()/sendto() telemetry unmonitored"
+     ]
+    },
+    "enforcement_requested": false,
+    "event_id": "warden-p4-detect:1934:6b2be074.1dfc2001.0",
+    "event_time_clock": "realtime_unix_ms",
+    "event_time_source": "kernel_monotonic",
+    "event_time_unix_ms": 1798037620503,
+    "event_type": "endpoint:self_degraded",
+    "host": "warden-p4-detect",
+    "identity_consistency": "not_applicable",
+    "kernel_event_clock": "CLOCK_MONOTONIC",
+    "kernel_event_conversion": "converted",
+    "kernel_event_conversion_reason": null,
+    "kernel_event_ts_ns": 2204394444359,
+    "kernel_event_unix_ms": 1798037620503,
+    "observed_at_unix_ms": 1798037620503,
+    "process": {
+     "comm": "warden",
+     "exe": "/root/qual/bin/warden",
+     "pid": 1934,
+     "ppid": 0,
+     "starttime": 220014,
+     "uid": 0
+    },
+    "schema_version": "warden.host-finding.v1",
+    "sensor_health": {
+     "dimensions": {
+      "coverage_completeness": "UNKNOWN",
+      "maintenance_state": "INACTIVE",
+      "measurement_confidence": "UNVERIFIED",
+      "operational_health": "UNKNOWN"
+     },
+     "loss_rate": null,
+     "ring_loss": "UNKNOWN",
+     "source": "no live measurement in this process",
+     "state": "UNKNOWN"
+    },
+    "severity": "medium",
+    "source": "warden",
+    "summary": "optional BPF hooks unavailable at startup (1): default egress telemetry: /sys/fs/cgroup unavailable (egress.cgroup_path /sys/fs/cgroup is the cgroup root (or an alias of it): attaching there would affect every process in this cgroup namespace. Name an isolated child cgroup.); unconnected UDP sendmsg()/sendto() telemetry unmonitored",
+    "target_pid": null,
+    "_sink_seq": 45,
+    "_sink_received_monotonic": 2204.627930653,
+    "_sink_valid": true
+   }
+  ],
+  "exclusions": [
+   {
+    "source": "sink",
+    "event_type": "endpoint:self_degraded",
+    "severity": "medium",
+    "pid": 1934,
+    "action": "observed"
+   }
+  ]
+ },
+ "trigger": {
+  "proc_pid": 1939,
+  "trigger_time_unix": 1798037622.267048,
+  "actor_pid": 1939,
+  "helper": {
+   "helper_json": {
+    "op": "signal",
+    "uid": 0,
+    "ok": true,
+    "errno": 0
+   },
+   "proc_pid": 1939,
+   "proc_alive": true,
+   "proc_returncode": null
+  },
+  "victim_pid": 1933,
+  "victim_alive": true,
+  "sender_pid": null,
+  "sender_alive": null,
+  "control_pid": null,
+  "control_alive": null,
+  "daemon_alive": true
+ },
+ "window": {
+  "seconds_required": 7.0,
+  "duration_s": 7.028,
+  "log_offset": 198922,
+  "journal_findings": [
+   {
+    "event_id": "warden-p4-detect:1934:6b2be076.15f3b21d.1",
+    "severity": "critical",
+    "event_type": "endpoint:self_tamper",
+    "action": "observed",
+    "pid": 1939,
+    "line": "[2026-12-23T14:53:42.368Z WARN  warden::daemon] [event_id=warden-p4-detect:1934:6b2be076.15f3b21d.1] critical endpoint:self_tamper action=observed pid=1939"
+   }
+  ],
+  "sink_receipts": [
+   {
+    "seq": 46,
+    "method": "POST",
+    "path": "/api/v1/ingest/findings",
+    "headers": {
+     "host": "127.0.0.1",
+     "user-agent": "warden/0.1.0-rc.10",
+     "x-warden-schema": "warden.host-finding.v1",
+     "x-api-key": "warden-p4-local-sink-key",
+     "content-type": "application/json",
+     "content-length": "2479",
+     "connection": "keep-alive"
+    },
+    "valid_path": true,
+    "valid_auth": true,
+    "valid_schema": true,
+    "shape_ok": true,
+    "parse_error": null,
+    "valid": true,
+    "raw_body": "{\"action\":\"observed\",\"agent_id\":\"warden-p4-detect\",\"detail\":{\"audit_chain\":{\"detail_hash\":\"ee84c5213b3b356d4b8d781c88c7b26b9a8f2abed81c4296ed2a8488a05f70bd\",\"hmac_tag\":\"ec9d34b009746e4ec2e797e500da73512c9b7d62504c1c638ca0cc332dc40b07\",\"preimage_version\":2,\"prev_hash\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"record_hash\":\"55e271434f3a4a952a8045c0ce5b5fd9a26a8bfa4d4c0ea849db3a829ee94c4c\",\"seq\":1},\"audit_detail_hash\":\"ee84c5213b3b356d4b8d781c88c7b26b9a8f2abed81c4296ed2a8488a05f70bd\",\"audit_hmac_tag\":\"ec9d34b009746e4ec2e797e500da73512c9b7d62504c1c638ca0cc332dc40b07\",\"audit_preimage_version\":2,\"audit_prev_hash\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"audit_record_hash\":\"55e271434f3a4a952a8045c0ce5b5fd9a26a8bfa4d4c0ea849db3a829ee94c4c\",\"audit_seq\":1,\"authorization\":\"no authorization basis found; actor pid 1939 is not the victim's real parent — the hook settled that at send time: p4helper running /opt/warden-p4/bin/p4helper\",\"delivery\":\"kill\",\"incident_finding_count\":1,\"incident_id\":\"INC-000001\",\"mitre_techniques\":\"T1562.001\",\"pid_ns\":4026531836,\"playbook_code\":\"PB-STANDARD-TRIAGE\",\"reason\":\"unauthorized_signal\",\"risk_score\":92,\"signal\":\"SIGTERM\",\"signal_effect\":\"terminates\",\"signal_num\":15,\"target_pid\":1933},\"enforcement_requested\":false,\"event_id\":\"warden-p4-detect:1934:6b2be076.15f3b21d.1\",\"event_time_clock\":\"realtime_unix_ms\",\"event_time_source\":\"kernel_monotonic\",\"event_time_unix_ms\":1798037622267,\"event_type\":\"endpoint:self_tamper\",\"host\":\"warden-p4-detect\",\"identity_consistency\":\"not_applicable\",\"kernel_event_clock\":\"CLOCK_MONOTONIC\",\"kernel_event_conversion\":\"converted\",\"kernel_event_conversion_reason\":null,\"kernel_event_ts_ns\":2206159086753,\"kernel_event_unix_ms\":1798037622267,\"observed_at_unix_ms\":1798037622368,\"process\":{\"cgroup\":\"/system.slice/incus-agent.service\",\"cmdline\":\"/opt/warden-p4/bin/p4helper signal 1933\",\"comm\":\"p4helper\",\"exe\":\"/opt/warden-p4/bin/p4helper\",\"pid\":1939,\"ppid\":1740,\"starttime\":220615,\"uid\":0},\"schema_version\":\"warden.host-finding.v1\",\"sensor_health\":{\"dimensions\":{\"coverage_completeness\":\"UNKNOWN\",\"maintenance_state\":\"INACTIVE\",\"measurement_confidence\":\"UNVERIFIED\",\"operational_health\":\"UNKNOWN\"},\"loss_rate\":null,\"ring_loss\":\"UNKNOWN\",\"source\":\"no live measurement in this process\",\"state\":\"UNKNOWN\"},\"severity\":\"critical\",\"source\":\"warden\",\"summary\":\"takedown attempt: pid 1939 (p4helper) sent SIGTERM to protected pid 1933 via kill\",\"target_pid\":1933}",
+    "envelopes": [
+     {
+      "action": "observed",
+      "agent_id": "warden-p4-detect",
+      "detail": {
+       "audit_chain": {
+        "detail_hash": "ee84c5213b3b356d4b8d781c88c7b26b9a8f2abed81c4296ed2a8488a05f70bd",
+        "hmac_tag": "ec9d34b009746e4ec2e797e500da73512c9b7d62504c1c638ca0cc332dc40b07",
+        "preimage_version": 2,
+        "prev_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+        "record_hash": "55e271434f3a4a952a8045c0ce5b5fd9a26a8bfa4d4c0ea849db3a829ee94c4c",
+        "seq": 1
+       },
+       "audit_detail_hash": "ee84c5213b3b356d4b8d781c88c7b26b9a8f2abed81c4296ed2a8488a05f70bd",
+       "audit_hmac_tag": "ec9d34b009746e4ec2e797e500da73512c9b7d62504c1c638ca0cc332dc40b07",
+       "audit_preimage_version": 2,
+       "audit_prev_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+       "audit_record_hash": "55e271434f3a4a952a8045c0ce5b5fd9a26a8bfa4d4c0ea849db3a829ee94c4c",
+       "audit_seq": 1,
+       "authorization": "no authorization basis found; actor pid 1939 is not the victim's real parent — the hook settled that at send time: p4helper running /opt/warden-p4/bin/p4helper",
+       "delivery": "kill",
+       "incident_finding_count": 1,
+       "incident_id": "INC-000001",
+       "mitre_techniques": "T1562.001",
+       "pid_ns": 4026531836,
+       "playbook_code": "PB-STANDARD-TRIAGE",
+       "reason": "unauthorized_signal",
+       "risk_score": 92,
+       "signal": "SIGTERM",
+       "signal_effect": "terminates",
+       "signal_num": 15,
+       "target_pid": 1933
+      },
+      "enforcement_requested": false,
+      "event_id": "warden-p4-detect:1934:6b2be076.15f3b21d.1",
+      "event_time_clock": "realtime_unix_ms",
+      "event_time_source": "kernel_monotonic",
+      "event_time_unix_ms": 1798037622267,
+      "event_type": "endpoint:self_tamper",
+      "host": "warden-p4-detect",
+      "identity_consistency": "not_applicable",
+      "kernel_event_clock": "CLOCK_MONOTONIC",
+      "kernel_event_conversion": "converted",
+      "kernel_event_conversion_reason": null,
+      "kernel_event_ts_ns": 2206159086753,
+      "kernel_event_unix_ms": 1798037622267,
+      "observed_at_unix_ms": 1798037622368,
+      "process": {
+       "cgroup": "/system.slice/incus-agent.service",
+       "cmdline": "/opt/warden-p4/bin/p4helper signal 1933",
+       "comm": "p4helper",
+       "exe": "/opt/warden-p4/bin/p4helper",
+       "pid": 1939,
+       "ppid": 1740,
+       "starttime": 220615,
+       "uid": 0
+      },
+      "schema_version": "warden.host-finding.v1",
+      "sensor_health": {
+       "dimensions": {
+        "coverage_completeness": "UNKNOWN",
+        "maintenance_state": "INACTIVE",
+        "measurement_confidence": "UNVERIFIED",
+        "operational_health": "UNKNOWN"
+       },
+       "loss_rate": null,
+       "ring_loss": "UNKNOWN",
+       "source": "no live measurement in this process",
+       "state": "UNKNOWN"
+      },
+      "severity": "critical",
+      "source": "warden",
+      "summary": "takedown attempt: pid 1939 (p4helper) sent SIGTERM to protected pid 1933 via kill",
+      "target_pid": 1933
+     }
+    ],
+    "received_unix_ms": 1798037622544,
+    "received_monotonic": 2206.435617559,
+    "http_status": 200
+   }
+  ],
+  "sink_findings": [
+   {
+    "action": "observed",
+    "agent_id": "warden-p4-detect",
+    "detail": {
+     "audit_chain": {
+      "detail_hash": "ee84c5213b3b356d4b8d781c88c7b26b9a8f2abed81c4296ed2a8488a05f70bd",
+      "hmac_tag": "ec9d34b009746e4ec2e797e500da73512c9b7d62504c1c638ca0cc332dc40b07",
+      "preimage_version": 2,
+      "prev_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+      "record_hash": "55e271434f3a4a952a8045c0ce5b5fd9a26a8bfa4d4c0ea849db3a829ee94c4c",
+      "seq": 1
+     },
+     "audit_detail_hash": "ee84c5213b3b356d4b8d781c88c7b26b9a8f2abed81c4296ed2a8488a05f70bd",
+     "audit_hmac_tag": "ec9d34b009746e4ec2e797e500da73512c9b7d62504c1c638ca0cc332dc40b07",
+     "audit_preimage_version": 2,
+     "audit_prev_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+     "audit_record_hash": "55e271434f3a4a952a8045c0ce5b5fd9a26a8bfa4d4c0ea849db3a829ee94c4c",
+     "audit_seq": 1,
+     "authorization": "no authorization basis found; actor pid 1939 is not the victim's real parent — the hook settled that at send time: p4helper running /opt/warden-p4/bin/p4helper",
+     "delivery": "kill",
+     "incident_finding_count": 1,
+     "incident_id": "INC-000001",
+     "mitre_techniques": "T1562.001",
+     "pid_ns": 4026531836,
+     "playbook_code": "PB-STANDARD-TRIAGE",
+     "reason": "unauthorized_signal",
+     "risk_score": 92,
+     "signal": "SIGTERM",
+     "signal_effect": "terminates",
+     "signal_num": 15,
+     "target_pid": 1933
+    },
+    "enforcement_requested": false,
+    "event_id": "warden-p4-detect:1934:6b2be076.15f3b21d.1",
+    "event_time_clock": "realtime_unix_ms",
+    "event_time_source": "kernel_monotonic",
+    "event_time_unix_ms": 1798037622267,
+    "event_type": "endpoint:self_tamper",
+    "host": "warden-p4-detect",
+    "identity_consistency": "not_applicable",
+    "kernel_event_clock": "CLOCK_MONOTONIC",
+    "kernel_event_conversion": "converted",
+    "kernel_event_conversion_reason": null,
+    "kernel_event_ts_ns": 2206159086753,
+    "kernel_event_unix_ms": 1798037622267,
+    "observed_at_unix_ms": 1798037622368,
+    "process": {
+     "cgroup": "/system.slice/incus-agent.service",
+     "cmdline": "/opt/warden-p4/bin/p4helper signal 1933",
+     "comm": "p4helper",
+     "exe": "/opt/warden-p4/bin/p4helper",
+     "pid": 1939,
+     "ppid": 1740,
+     "starttime": 220615,
+     "uid": 0
+    },
+    "schema_version": "warden.host-finding.v1",
+    "sensor_health": {
+     "dimensions": {
+      "coverage_completeness": "UNKNOWN",
+      "maintenance_state": "INACTIVE",
+      "measurement_confidence": "UNVERIFIED",
+      "operational_health": "UNKNOWN"
+     },
+     "loss_rate": null,
+     "ring_loss": "UNKNOWN",
+     "source": "no live measurement in this process",
+     "state": "UNKNOWN"
+    },
+    "severity": "critical",
+    "source": "warden",
+    "summary": "takedown attempt: pid 1939 (p4helper) sent SIGTERM to protected pid 1933 via kill",
+    "target_pid": 1933,
+    "_sink_seq": 46,
+    "_sink_received_monotonic": 2206.435617559,
+    "_sink_valid": true
+   }
+  ],
+  "invalid_sink_requests": [],
+  "raw_alert_summary": {
+   "source": "sink",
+   "trigger_pid": 1939,
+   "attributed": [
+    {
+     "source": "sink",
+     "event_id": "warden-p4-detect:1934:6b2be076.15f3b21d.1",
+     "event_type": "endpoint:self_tamper",
+     "severity": "critical",
+     "reason": "unauthorized_signal",
+     "actor_pid": 1939,
+     "target_pid": 1933,
+     "action": "observed",
+     "attributed_to_trigger": true
+    }
+   ],
+   "unattributed": [],
+   "journal_attributed_count": 1
+  }
+ },
+ "counters": null,
+ "detection": {
+  "expected": {
+   "event_type": "endpoint:self_tamper",
+   "severity": "critical",
+   "reason": "unauthorized_signal",
+   "signal": "SIGTERM",
+   "actor_pid": 1939,
+   "target_pid": 1933
+  },
+  "tp": true,
+  "fn": false,
+  "tn": null,
+  "fp": null,
+  "matched_envelopes": [
+   {
+    "action": "observed",
+    "agent_id": "warden-p4-detect",
+    "detail": {
+     "audit_chain": {
+      "detail_hash": "ee84c5213b3b356d4b8d781c88c7b26b9a8f2abed81c4296ed2a8488a05f70bd",
+      "hmac_tag": "ec9d34b009746e4ec2e797e500da73512c9b7d62504c1c638ca0cc332dc40b07",
+      "preimage_version": 2,
+      "prev_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+      "record_hash": "55e271434f3a4a952a8045c0ce5b5fd9a26a8bfa4d4c0ea849db3a829ee94c4c",
+      "seq": 1
+     },
+     "audit_detail_hash": "ee84c5213b3b356d4b8d781c88c7b26b9a8f2abed81c4296ed2a8488a05f70bd",
+     "audit_hmac_tag": "ec9d34b009746e4ec2e797e500da73512c9b7d62504c1c638ca0cc332dc40b07",
+     "audit_preimage_version": 2,
+     "audit_prev_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+     "audit_record_hash": "55e271434f3a4a952a8045c0ce5b5fd9a26a8bfa4d4c0ea849db3a829ee94c4c",
+     "audit_seq": 1,
+     "authorization": "no authorization basis found; actor pid 1939 is not the victim's real parent — the hook settled that at send time: p4helper running /opt/warden-p4/bin/p4helper",
+     "delivery": "kill",
+     "incident_finding_count": 1,
+     "incident_id": "INC-000001",
+     "mitre_techniques": "T1562.001",
+     "pid_ns": 4026531836,
+     "playbook_code": "PB-STANDARD-TRIAGE",
+     "reason": "unauthorized_signal",
+     "risk_score": 92,
+     "signal": "SIGTERM",
+     "signal_effect": "terminates",
+     "signal_num": 15,
+     "target_pid": 1933
+    },
+    "enforcement_requested": false,
+    "event_id": "warden-p4-detect:1934:6b2be076.15f3b21d.1",
+    "event_time_clock": "realtime_unix_ms",
+    "event_time_source": "kernel_monotonic",
+    "event_time_unix_ms": 1798037622267,
+    "event_type": "endpoint:self_tamper",
+    "host": "warden-p4-detect",
+    "identity_consistency": "not_applicable",
+    "kernel_event_clock": "CLOCK_MONOTONIC",
+    "kernel_event_conversion": "converted",
+    "kernel_event_conversion_reason": null,
+    "kernel_event_ts_ns": 2206159086753,
+    "kernel_event_unix_ms": 1798037622267,
+    "observed_at_unix_ms": 1798037622368,
+    "process": {
+     "cgroup": "/system.slice/incus-agent.service",
+     "cmdline": "/opt/warden-p4/bin/p4helper signal 1933",
+     "comm": "p4helper",
+     "exe": "/opt/warden-p4/bin/p4helper",
+     "pid": 1939,
+     "ppid": 1740,
+     "starttime": 220615,
+     "uid": 0
+    },
+    "schema_version": "warden.host-finding.v1",
+    "sensor_health": {
+     "dimensions": {
+      "coverage_completeness": "UNKNOWN",
+      "maintenance_state": "INACTIVE",
+      "measurement_confidence": "UNVERIFIED",
+      "operational_health": "UNKNOWN"
+     },
+     "loss_rate": null,
+     "ring_loss": "UNKNOWN",
+     "source": "no live measurement in this process",
+     "state": "UNKNOWN"
+    },
+    "severity": "critical",
+    "source": "warden",
+    "summary": "takedown attempt: pid 1939 (p4helper) sent SIGTERM to protected pid 1933 via kill",
+    "target_pid": 1933,
+    "_sink_seq": 46,
+    "_sink_received_monotonic": 2206.435617559,
+    "_sink_valid": true
+   }
+  ],
+  "journal_basic_matches": [
+   {
+    "event_id": "warden-p4-detect:1934:6b2be076.15f3b21d.1",
+    "severity": "critical",
+    "event_type": "endpoint:self_tamper",
+    "action": "observed",
+    "pid": 1939,
+    "line": "[2026-12-23T14:53:42.368Z WARN  warden::daemon] [event_id=warden-p4-detect:1934:6b2be076.15f3b21d.1] critical endpoint:self_tamper action=observed pid=1939"
+   }
+  ],
+  "raw_alert_present": true,
+  "raw_alert_summary": {
+   "source": "sink",
+   "trigger_pid": 1939,
+   "attributed": [
+    {
+     "source": "sink",
+     "event_id": "warden-p4-detect:1934:6b2be076.15f3b21d.1",
+     "event_type": "endpoint:self_tamper",
+     "severity": "critical",
+     "reason": "unauthorized_signal",
+     "actor_pid": 1939,
+     "target_pid": 1933,
+     "action": "observed",
+     "attributed_to_trigger": true
+    }
+   ],
+   "unattributed": [],
+   "journal_attributed_count": 1
+  },
+  "severity_expected": "critical",
+  "severity_observed": [
+   "critical"
+  ],
+  "severity_escalated": false,
+  "adjudication": "attack_positive"
+ },
+ "enforcement": {
+  "class": "observe_only",
+  "expected": "not applicable under observe policy",
+  "ok": null,
+  "tp": null,
+  "fn": null,
+  "fp": null,
+  "tn": null,
+  "applicable": false,
+  "details": {}
+ },
+ "teardown": {
+  "disarmed": null,
+  "disarm_line": null,
+  "daemon_exit": 0,
+  "teardown_error": null
+ },
+ "cleanup": {
+  "guard_key_uid": 65534,
+  "guard_key_mode": "0o600",
+  "children_reaped": true,
+  "cgroup_procs": {
+   "warden_p4_app": [],
+   "warden_p4_sibling": []
+  },
+  "cgroup_empty": true,
+  "pins_after_ok": true
+ },
+ "pins_pre_ok": true,
+ "error_traceback": null,
+ "mismatches": [],
+ "raw_log_rel": "units/A6-default-r2/warden.log",
+ "out_dir_rel": "units/A6-default-r2"
+}

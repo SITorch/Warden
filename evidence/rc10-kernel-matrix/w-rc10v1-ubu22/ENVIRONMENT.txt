@@ -1,0 +1,17 @@
+## guest identity
+uname=Linux w-rc10v1-ubu22 5.15.0-208-generic #218-Ubuntu SMP Wed Dec 2 18:48:38 UTC 2026 x86_64 x86_64 x86_64 GNU/Linux
+PRETTY_NAME=Ubuntu 22.04.5 LTS
+VERSION_ID=22.04
+lsm=lockdown,capability,landlock,yama,apparmor,bpf
+cmdline=BOOT_IMAGE=/boot/vmlinuz-5.15.0-208-generic root=UUID=a119e2cb-0970-4416-8bf6-fea70a44e150 ro quiet splash lsm=lockdown,capability,landlock,yama,apparmor,bpf console=tty1 console=ttyS0 vt.handoff=7
+gcc=gcc (Ubuntu 11.4.0-1ubuntu1~22.04.5) 11.4.0
+libc=glibc 2.35
+python3=Python 3.10.12
+artifact_sha256=9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596  /root/qual/warden
+version=warden 0.1.0-rc.10 — eBPF object 2249120 bytes (fnv-1a c05189a4cf75ef6d)
+object_sha256=c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6
+guest_name=w-rc10v1-ubu22
+image_fingerprint=ec48986f85a2e1b8e62fa402bf22f4b7b464891b111e928e123d7f0dc1531565
+vmlinux_cpus_online=0-1
+vmlinux_nproc=2
+rerun=attempt 2 after raw attempt 1 preserved under w-rc10v1-ubu22-attempt1-harness-timeout

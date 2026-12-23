@@ -1,0 +1,6 @@
+guest=clean-host-rc10
+pass=84
+fail=0
+blocked=0
+skipped=0
+verdict=PASS

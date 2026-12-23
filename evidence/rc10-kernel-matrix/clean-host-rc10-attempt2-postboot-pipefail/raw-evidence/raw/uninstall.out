@@ -1,0 +1,3 @@
+warden-tracefs-grant: no recorded grant state; nothing to restore
+warden-install: uninstall: removed WARDEN binary, helper, units and docs; policy under /etc/warden was kept
+warden-install: uninstall: run 'systemctl daemon-reload' if the removed units were registered

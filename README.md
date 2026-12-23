@@ -8,7 +8,7 @@
   </a>
 </p>
 
-[![Release](https://img.shields.io/badge/Release-v0.1.0--rc.9-orange)](https://github.com/SITorch/Warden/releases)
+[![Release](https://img.shields.io/badge/Release-v0.1.0--rc.10-orange)](https://github.com/SITorch/Warden/releases)
 [![Stack](https://img.shields.io/badge/Rust-CO--RE%20eBPF-181717?logo=rust)](https://github.com/SITorch/Warden)
 [![Kernel](https://img.shields.io/badge/Linux-5.14%2B%20(7%20distros%20tested)-informational)](#kernel-compatibility-evidence)
 [![License](https://img.shields.io/badge/License-GPL--2.0--only-blue)](LICENSE)
@@ -18,9 +18,9 @@
 **WARDEN** is an open-source, observe-first Linux host security agent written in **Rust** and **CO-RE eBPF**. Its current rebuilt embedded ELF object (`2,249,120` bytes) contains **90 program entries** across 84 program sections—75 logical programs, 6 cross-kernel ABI compatibility variants, and 9 `fentry` fast-path trampolines that run the same hook bodies as their kprobe counterparts on kernels with BTF trampoline support and fall back to kprobes—covering process lineage, privilege transitions, persistence, file integrity, kernel/eBPF tampering, container mount boundaries, and network telemetry. Sensor attachment depends on host kernel support and runtime configuration; all optional **BPF-LSM**, **egress**, and **XDP** enforcement hooks are **disabled by default**.
 
 > [!IMPORTANT]
-> **EXPERIMENTAL RELEASE CANDIDATE 9 (`v0.1.0-rc.9`) — NOT PUBLISHED, NOT QUALIFIED**
+> **EXPERIMENTAL RELEASE CANDIDATE 10 (`v0.1.0-rc.10`) — NOT PUBLISHED, NOT QUALIFIED**
 >
-> `v0.1.0-rc.9` is an **unpublished, unqualified** candidate; no rc.9 tag, package, published artifact, or qualification record is claimed. Its rebuilt embedded eBPF object (`2,249,120` bytes) has **not been requalified as a whole**. The five rc.9 guest-kernel rows, standalone egress matrix, kill-responder matrix, and bare-host row passed on the exact rc.9 artifact/object; the clean-host installer/operator row failed its pre-reboot phase on four `systemctl reload` checks, while real host containment, deep remote actions, live WardenCloud/SENTINEL delivery, E-09, and 24 h soak remain `NOT_RUN`. **Production remains `NOT QUALIFIED`.** See [Known Limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) and [PRQ_05](docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md) for the exact evidence boundary. Earlier rc.8 and rc.6 results apply only to their own artifacts and objects and do not transfer.
+> `v0.1.0-rc.10` is an **unpublished, unqualified** candidate; no rc.10 tag, package, published artifact, or qualification record is claimed. Its embedded eBPF object (`2,249,120` bytes) has **not been requalified as a whole**. The five rc.10 guest-kernel rows, standalone egress matrix, kill-responder matrix, bare-host row, and clean-host installer/operator row passed on the exact rc.10 artifact/object. The rc.10 qualification campaign recorded Phase 1 E2E (3/3 rc=0), Phase 2 containment (`PARTIAL`, 156 PASS / 4 BLOCKED), Phase 3 remote actions (`PARTIAL`, 50 PASS / 1 BLOCKED), and Phase 4 FPFN metrics (141/141 units; harness passes are not official Phase 4 TP/FN/TN/FP evidence). Real host containment as a standalone qualification row, deep remote actions, live production WardenCloud/SENTINEL delivery, E-09 forced insert refusal, and the 24 h soak remain `NOT_RUN`. **Production remains `NOT QUALIFIED`.** See [Known Limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) and [PRQ_05](docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md) for the exact evidence boundary. Frozen rc.9 (`93456cbe…` / `c050b2e6…`) and rc.8 (`034c7517…` / `de280808…`) evidence applies only to those historical artifacts and objects and does not transfer.
 
 <p align="center">
   <img src="docs/assets/warden-architecture.jpg" alt="WARDEN architecture diagram showing Linux CO-RE eBPF kernel sensors feeding the Rust agent, host and container-related telemetry, and optional Cloud, SIEM, and metrics integration paths." width="100%" />
@@ -35,13 +35,13 @@
 - **[Example finding](#example-finding)** — real JSON schema emitted by the Rust detection engine.
 - **[Quick start](#quick-start)** — verify prebuilt packages or build from source for read-only preflight checks.
 - **[What WARDEN focuses on](#what-warden-focuses-on)** — detection domains and full 75-program kernel sensor inventory.
-- **[Kernel compatibility evidence](#kernel-compatibility-evidence)** — rc.9 results and qualification boundary, with historical rows for earlier objects.
+- **[Kernel compatibility evidence](#kernel-compatibility-evidence)** — rc.10 results and qualification boundary, with historical rows for earlier objects.
 - **[Architecture & ecosystem](#architecture--ecosystem)** — standalone GPL-2.0 Agent vs. optional `WardenCloud` boundary.
 - **[Security & contributing](#get-involved)** — reporting vulnerabilities, evaluation, and contributing.
 
 ## Why WARDEN
 
-- **Portable CO-RE eBPF, zero kernel modules:** Compiles a single Rust agent (the unpublished, unqualified rc.9 candidate is `11,158,400` bytes, max `GLIBC_2.34`, pinned `rustls`/`ring`, and no `libssl`/`libcrypto` linkage) with an embedded CO-RE eBPF object. No DKMS, kernel modules, or per-host header compilation required.
+- **Portable CO-RE eBPF, zero kernel modules:** Compiles a single Rust agent (the unpublished, unqualified rc.10 candidate is `11,155,672` bytes, max `GLIBC_2.34`, pinned `rustls`/`ring`, and no `libssl`/`libcrypto` linkage) with an embedded CO-RE eBPF object. No DKMS, kernel modules, or per-host header compilation required.
 - **Inode-keyed BPF-LSM & metadata-only ransomware defense:** Guards configured sensitive files by resolved `(dev, ino)` so protections survive symlinks, hardlinks, renames, and bind mounts, while correlating ransomware patterns and sensitive-file observations strictly via kernel metadata (zero file-content reads).
 - **Kernel, rootkit & container-boundary visibility:** Instruments `sched_process_exec` / `wake_up_new_task` lineage, `commit_creds` / `set*id` LSM checks, `module_load`, `security_bpf`, `io_uring_create`, anonymous `W^X` (`mmap`/`mprotect`), `ptrace`/`kill` self-tamper signals, and `security_sb_mount` / `move_mount` boundaries.
 - **Opt-in network controls & tamper-evident telemetry:** Includes off-by-default XDP ingress controls (anti-lockout allowlist, CIDR shun, per-IP rate limiter, stateless IPv4 SYNPROXY) and cgroup egress gates, plus a versioned `v2` hash-chained `audit_chain` log and exports for Prometheus and SIEMs (Splunk, Elastic, Syslog/JSON).
@@ -94,7 +94,7 @@ Package installation creates the `warden` system user/group and installs `/etc/w
 
 This path builds the agent and runs read-only checks. It does **not** install a system service, start the agent, load or attach eBPF programs, or enable enforcement.
 
-**Prerequisites:** Rust/Cargo 1.88+, GNU Make, and Clang with a BPF target (`bpftool` is needed only when regenerating `bpf/vmlinux.h`; the OpenSSL CLI is needed only for TLS/signature test fixtures). The unqualified rc.9 working tree no longer links host OpenSSL 3, though the binary is still not fully static. See the [build reference](README_TECHNICAL_REFERENCE.md#build) for platform details.
+**Prerequisites:** Rust/Cargo 1.88+, GNU Make, and Clang with a BPF target (`bpftool` is needed only when regenerating `bpf/vmlinux.h`; the OpenSSL CLI is needed only for TLS/signature test fixtures). The unqualified rc.10 working tree no longer links host OpenSSL 3, though the binary is still not fully static. See the [build reference](README_TECHNICAL_REFERENCE.md#build) for platform details.
 
 ```sh
 git clone https://github.com/SITorch/Warden.git
@@ -210,22 +210,21 @@ Not every sensor emits an `endpoint:*` finding: some feed paired sensors, and ot
 
 ## Kernel compatibility evidence
 
-The unpublished, unqualified rc.9 portable candidate binary is `target/release/warden` (11,158,400 bytes, SHA-256 `93456cbe186aa904cb8e4177ff5f2efae9b4fe73c9e1dc51ba9feeee27ed46b4`, built with Zig targeting glibc 2.34, no `libssl`/`libcrypto` linkage). It embeds the current rebuilt working-tree object: 2,249,120 bytes, SHA-256 `c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6`, FNV-1a `c05189a4cf75ef6d`, source digest `2b64f01cdfd2cd7fd4df3e569d9b9a827b455c0dd144a35455354819714f4be3`.
+The unpublished, unqualified rc.10 portable candidate binary is `target/release/warden` (11,155,672 bytes, SHA-256 `9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596`, built with Zig targeting glibc 2.34, no `libssl`/`libcrypto` linkage, reporting `warden 0.1.0-rc.10 — eBPF object 2249120 bytes (fnv-1a c05189a4cf75ef6d)`). It embeds the current rebuilt working-tree object: 2,249,120 bytes, SHA-256 `c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6`, FNV-1a `c05189a4cf75ef6d`, source digest `2b64f01cdfd2cd7fd4df3e569d9b9a827b455c0dd144a35455354819714f4be3`.
 
-The current object is **not requalified as a whole**. Executed rc.9 rows on this exact artifact/object are:
+The current object is **not requalified as a whole**. Executed rc.10 rows on this exact artifact/object are:
 
 | Row | Result |
 | --- | --- |
-| Five guest-kernel rows (Debian 12/13, Rocky Linux 9.9, Ubuntu 22.04/24.04) | **PASS** — 253 PASS / 0 FAIL / 0 BLOCKED each (1,265 PASS total), 30 BPF-LSM hooks attached |
-| Standalone exhaustive egress matrix (one Debian 12 guest) | **PASS** — 96/96 |
-| Standalone kill-responder edge matrix (one Debian 12 guest) | **PASS** — 49/49 |
-| Bare-host qualification row (Ubuntu 26.04.1, kernel `7.0.0-15-generic`) | **PASS** — 57 PASS / 0 FAIL / 0 BLOCKED / 0 SKIPPED, host config unchanged |
-| Clean-host installer/operator row | **FAIL** pre-reboot — 57 PASS / 4 FAIL / 0 BLOCKED / 0 SKIPPED; post-reboot `NOT_RUN`; four `systemctl reload` checks blocked by the armed self-cgroup guard (`status=219/CGROUP`) |
-| Kernel-7.0 `warden_egress_pkt` verifier-load diagnostic | `LOAD OK` — not a qualification row |
+| Five guest-kernel rows (Debian 12, Debian 13, Rocky Linux 9.9, Ubuntu 22.04, Ubuntu 24.04) | **PASS** — 253 PASS / 0 FAIL / 0 BLOCKED each (1,265 PASS total), 30 BPF-LSM hooks attached |
+| Standalone exhaustive egress matrix (one Debian 13 guest) | **PASS** — 96/96 |
+| Standalone kill-responder edge matrix (one Debian 13 guest) | **PASS** — 49/49 |
+| Bare-host qualification row (Debian 13 VM, kernel `6.12.122+deb13-amd64`) | **PASS** — 57 PASS / 0 FAIL / 0 BLOCKED / 0 SKIPPED, host config unchanged |
+| Clean-host installer/operator row (fresh Debian 13 VM) | **PASS** — 84 PASS / 0 FAIL / 0 BLOCKED / 0 SKIPPED (preboot 61 + postboot 23 across reboot boot IDs `0dc68e70-7e1f-416e-9c09-45f1a9ece01a` → `2f773b37-1ff8-435b-b74f-51d449238642`) |
 
-One explicit containment-armed `lsm/socket_create` check per guest is `NOT_RUN` and not counted as PASS. Real host containment, deep remote actions, Phase 2 posture, live WardenCloud/SENTINEL delivery, E-09 forced insert refusal, and the 24 h soak remain `NOT_RUN` on the rc.9 object, so production remains **`NOT QUALIFIED`**. Exact kernel versions, evidence paths, and historical rows are in [PRQ_05](docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md) and [Known Limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md).
+One explicit containment-armed `lsm/socket_create` check per guest is `NOT_RUN` and not counted as PASS. Real host containment as a standalone qualification row, deep remote actions, live production WardenCloud/SENTINEL delivery, E-09 forced insert refusal, and the 24 h soak remain `NOT_RUN` on the rc.10 object, so production remains **`NOT QUALIFIED`**. Preserved raw failed intermediate attempts are excluded from PASS totals and documented in `evidence/rc10-kernel-matrix/EXCLUDED-ATTEMPTS.md` with qualification-harness-only `AMENDMENT-001`/`AMENDMENT-002`; no artifact/object byte changed. Exact kernel versions, evidence paths, and historical rows are in [PRQ_05](docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md) and [Known Limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md).
 
-Historical rc.8 (`034c7517…` / `de280808…`) and rc.6 (`80828fb0…` / `241dd44b…`) results are preserved in `PRQ_05` and apply only to those artifacts and objects; they do not transfer to rc.9.
+Historical rc.9 (`93456cbe…` / `c050b2e6…`), rc.8 (`034c7517…` / `de280808…`), and rc.6 (`80828fb0…` / `241dd44b…`) results are preserved in `PRQ_05` and apply only to those historical artifacts and objects; they do not transfer to rc.10.
 
 ## Architecture & ecosystem
 
@@ -244,8 +243,8 @@ Contributions are welcome across Rust/eBPF engineering, kernel compatibility tes
 
 ## Project status & security
 
-- **Release stage:** Experimental Release Candidate 9 (`v0.1.0-rc.9`), an unpublished source candidate—not tagged, packaged, published, or qualified. The unpublished portable candidate binary and embedded object are recorded in [Kernel compatibility evidence](#kernel-compatibility-evidence); canonical published artifact hashes live in [`docs/release/RELEASE_LEDGER.md`](docs/release/RELEASE_LEDGER.md). The last published pre-release is `v0.1.0-rc.2`.
-- **Production qualification:** Not achieved (`NOT QUALIFIED`). On rc.9, the five guest-kernel rows, standalone egress (96/96), kill-responder (49/49), and bare-host (57/0/0/0) rows passed on one exact artifact/object; the clean-host installer/operator row failed pre-reboot (57 PASS / 4 FAIL / 0 BLOCKED / 0 SKIPPED, post-reboot `NOT_RUN`), and the remaining privileged rows and 24 h soak are `NOT_RUN`. This is not a production-ready EDR/XDR replacement. See [Known Limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) and [PRQ_05](docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md).
+- **Release stage:** Experimental Release Candidate 10 (`v0.1.0-rc.10`), an unpublished source candidate—not tagged, packaged, published, or qualified. The unpublished portable candidate binary and embedded object are recorded in [Kernel compatibility evidence](#kernel-compatibility-evidence); canonical published artifact hashes live in [`docs/release/RELEASE_LEDGER.md`](docs/release/RELEASE_LEDGER.md). The last published pre-release is `v0.1.0-rc.2`.
+- **Production qualification:** Not achieved (`NOT QUALIFIED`). On rc.10, the five guest-kernel rows, standalone egress (96/96), kill-responder (49/49), bare-host (57/0/0/0), and clean-host installer/operator (84/0/0 across reboot) rows passed on one exact artifact/object; qualification campaign Phases 1–4 are recorded with honest `PARTIAL` boundaries, while remaining standalone privileged rows and the 24 h soak are `NOT_RUN`. This is not a production-ready EDR/XDR replacement. See [Known Limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) and [PRQ_05](docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md).
 - **Security & limitations:** Report vulnerabilities via [**SECURITY.md**](SECURITY.md) (GitHub Private Vulnerability Reporting is enabled) and review [**Known Limitations**](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) before live testing.
 - **License:** `GPL-2.0-only` ([`LICENSE`](LICENSE)).
 

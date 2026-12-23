@@ -1,0 +1,2 @@
+READY
+{"op":"guard-mprotect-pre","uid":0,"ok":true,"errno":0}

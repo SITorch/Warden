@@ -162,7 +162,90 @@ not contain a raw host log, credential, hostname, account, PID, or private IP.
 > rc.9 they are `NOT_RUN`. Do not enable `allow_remote_commands` on a host you
 > cannot recover through an out-of-band console.
 
-## 15. Preflight and kernel compatibility
+# WARDEN Public Release Candidate 10 — sanitized live-validation runbook
+
+This runbook is the public-facing replacement for excluded raw validation logs
+(`scripts/LIVE_VALIDATION.md`) and superseded operator guides. It describes how
+to reproduce only the read-only checks and the narrowly scoped, disposable-VM
+checks whose sanitized results are summarized in the PRQ reports below. It does
+not contain a raw host log, credential, hostname, account, PID, or private IP.
+
+> **Status boundary:** WARDEN `v0.1.0-rc.10` (Public Release Candidate 10) is
+> an unpublished, untagged, unqualified experimental source candidate and not
+> a qualified EDR/XDR replacement; no rc.10 tag, package, published artifact or
+> qualification record is claimed. It carries the product fixes committed at
+> `9068737`, pinned `rustls`/`ring` TLS with no OpenSSL linkage, the opt-in
+> Phase 1c broker boundary, and phase-decomposed `warden_egress_pkt`.
+> Qualification drivers removed legacy-signature overrides so default v2
+> enforcement is exercised.
+>
+> The current rebuilt embedded eBPF object is 2,249,120 bytes, SHA-256
+> `c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6`, FNV-1a
+> `c05189a4cf75ef6d` (`bpf/.built-from` source digest
+> `2b64f01cdfd2cd7fd4df3e569d9b9a827b455c0dd144a35455354819714f4be3`; 84
+> program sections / 90 program symbols: 75 logical CO-RE eBPF programs
+> including 32 observational sensors, 6 `fexit` counters and thirty BPF-LSM
+> hooks, 4 cgroup egress gates, 2 `cgroup_skb` wire taps and 1 optional XDP
+> shield; plus 6 cross-kernel ABI variants and 9 `fentry` trampolines). An
+> unpublished, unqualified portable candidate binary was built once from this
+> tree with Zig targeting glibc 2.34 (`target/release/warden`, 11,155,672
+> bytes, SHA-256
+> `9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596`, highest
+> required symbol `GLIBC_2.34`, reporting `warden 0.1.0-rc.10 — eBPF object
+> 2249120 bytes (fnv-1a c05189a4cf75ef6d)`); it is not a qualification artifact.
+> **This object/artifact has not been requalified as a whole**, and production
+> remains `NOT QUALIFIED`.
+>
+> Executed from scratch on this exact rc.10 artifact/object: the five
+> guest-kernel rows all `PASS` **253 PASS / 0 FAIL / 0 BLOCKED each (1,265 PASS
+> total)** on Debian 12 `6.1.0-59-amd64`, Debian 13 `6.12.122+deb13-amd64`,
+> Rocky Linux 9.9 `5.14.0-741.37.1.el9_9.x86_64`, Ubuntu 22.04
+> `5.15.0-208-generic` and Ubuntu 24.04 `6.8.0-155-generic`, with all 30
+> BPF-LSM hooks attached on each kernel and one explicit `NOT_RUN`
+> containment-armed `lsm/socket_create` check per guest not counted as PASS.
+> The standalone exhaustive egress matrix `PASS`ed 96/96 and the standalone
+> kill-responder edge matrix `PASS`ed 49/49 on one Debian 13 guest, bounded to
+> their own surfaces. The bare-host qualification row `PASS`ed 57 PASS / 0
+> FAIL / 0 BLOCKED / 0 SKIPPED with host config unchanged on Debian 13 kernel
+> `6.12.122+deb13-amd64`; the clean-host installer/operator row `PASS`ed 84
+> PASS / 0 FAIL / 0 BLOCKED / 0 SKIPPED (preboot 61 + postboot 23 across boot
+> IDs `0dc68e70-7e1f-416e-9c09-45f1a9ece01a` → `2f773b37-1ff8-435b-b74f-51d449238642`)
+> on a fresh disposable Debian 13 VM. `evidence/rc10-kernel-matrix/TOTALS.txt`
+> records `pass=1551 fail=0 blocked=0`; preserved raw failed intermediate
+> attempts are excluded from PASS totals and documented in
+> `evidence/rc10-kernel-matrix/EXCLUDED-ATTEMPTS.md` with harness-only
+> `AMENDMENT-001`/`AMENDMENT-002`.
+>
+> The rc.10 qualification campaign recorded Phase 1 live WardenCloud E2E 3/3
+> rc=0 on Debian 13 against the real WardenCloud binary with default v2
+> signature mode, Phase 2 containment `PARTIAL` (156 PASS / 0 FAIL / 4
+> BLOCKED), Phase 3 remote actions `PARTIAL` (50 PASS / 0 FAIL / 1 BLOCKED,
+> cleanup PASS) and Phase 4 FPFN 141/141 units with 0 blocked, 0 mismatch
+> (harness passes are not official Phase 4 TP/FN/TN/FP evidence). Evidence is
+> under `evidence/rc10-qualification-campaign/`.
+>
+> **Every remaining unexecuted qualification row is `NOT_RUN` on the current
+> Release Candidate 10 object:** standalone real host containment, standalone
+> deep remote actions, Phase 2 posture upload, live production
+> WardenCloud/SENTINEL delivery, E-09 forced insert refusal and the 24 h soak
+> (`docs/release/RC10_SOAK_PLAN.md` pre-registers the soak). Any claim about
+> the current object requires fresh executed evidence on its exact
+> artifact/object; the frozen rc.9 artifact (`93456cbe…`)
+> and rc.8 artifact (`034c7517…` / historical object `de280808…`) and all
+> earlier evidence apply only to those historical artifacts/objects and must
+> not be carried forward as qualification of current Release Candidate 10
+> object. `NOT_RUN`, `SKIP`, `PARTIAL`, `FAIL` and `BLOCKED` are never reported
+> as `PASS`; production remains `NOT QUALIFIED`.
+>
+> **Historical record:** the superseded rc.9 notes, rc.8 and rc.6 evidence,
+> rc.2 soak `soak.cpu` failure (mean 18.45 % vs 15 % bound), rc.3
+> `soak.ring_drops` failure (329 startup events lost) and rc.5 armed-egress
+> attach failure are retained in `PRQ_05`, `PRQ_06`, `PRQ_07`, `PRQ_08` and
+> `WARDEN_FINAL_KNOWN_LIMITATIONS.md` for their own artifacts/objects only.
+> Do not enable `allow_remote_commands` on a host you cannot recover through
+> an out-of-band console.
+
+
 
 1. Record the exact commit, distribution, kernel release (`uname -r`),
    architecture, and whether `/sys/kernel/btf/vmlinux` and a `bpf` entry in
@@ -196,12 +279,12 @@ by default. See `PRQ_06_ENFORCEMENT_QUALIFICATION.md` and
 `docs/security/warden_phase7_egress_enforcement.md`.
 
 The standalone exhaustive matrix `scripts/qualification/egress_matrix_live.py`
-was executed on the current rc.9 artifact/object `93456cbe…` / `c050b2e6…` on
-one Debian 12 guest (`6.1.0-59-amd64`; evidence
-`evidence/rc9-kernel-matrix-v3/standalone-egress-deb12/`) and **`PASS`ed 96 PASS /
+was executed on the rc.10 artifact/object on one Debian 13 guest
+(`6.12.122+deb13-amd64`; evidence
+`evidence/rc10-kernel-matrix/standalone-egress-deb13/`) and **`PASS`ed 96 PASS /
 0 FAIL / 0 BLOCKED**, bounded to the cgroup egress hooks (it does not exercise
-the BPF-LSM guarded-file hooks, which are covered by the guest rows). It is `NOT_RUN` on the frozen rc.8 artifact/object
-`034c7517…` / `de280808…`. Historical Release
+the BPF-LSM guarded-file hooks, which are covered by the guest rows). It is `NOT_RUN` on the historical rc.9 and frozen rc.8 artifacts/objects.
+Historical Release
 Candidate 6 evidence: on artifact `80828fb0…` / object `241dd44b…` it passed
 96 PASS / 0 FAIL / 0 BLOCKED on each of the five guest kernels (480 PASS
 total). To reproduce that historical rc.6 matrix as root on a disposable guest
@@ -216,14 +299,14 @@ insert is still `NOT_RUN`.
 
 ### 17.1 Optional live kill-responder edge matrix
 
-On the current rc.9 artifact/object `93456cbe…` / `c050b2e6…`, the standalone
+On the rc.10 artifact/object, the standalone
 kill-responder edge matrix `scripts/qualification/kill_responder_matrix_live.py`
-was executed on one Debian 12 guest (`6.1.0-59-amd64`; evidence
-`evidence/rc9-kernel-matrix-v3/standalone-kill-responder-deb12/`) and **`PASS`ed
+was executed on one Debian 13 guest (`6.12.122+deb13-amd64`; evidence
+`evidence/rc10-kernel-matrix/standalone-kill-responder-deb13/`) and **`PASS`ed
 49 PASS / 0 FAIL / 0 BLOCKED**, bounded to the userspace responder. It is
-`NOT_RUN` on the frozen rc.8 artifact/object `034c7517…` / `de280808…`. In
+`NOT_RUN` on the historical rc.9 and frozen rc.8 artifacts/objects. In
 addition, the 9/9 baseline kill-responder checks ran within each of the five
-rc.9 guest rows and passed with all 30 BPF-LSM hooks attached. Historical Release Candidate 6 evidence: on artifact `80828fb0…` /
+rc.10 guest rows and passed with all 30 BPF-LSM hooks attached. Historical Release Candidate 6 evidence: on artifact `80828fb0…` /
 object `241dd44b…`, `scripts/qualification/kill_responder_matrix_live.py`
 passed 49 PASS / 0 FAIL / 0 BLOCKED on each of the five guest kernels (245 PASS
 total). To reproduce that historical rc.6 matrix as root on a disposable guest
@@ -280,13 +363,14 @@ truncated in place. A spool rewrite failure rolls back and preserves surviving
 findings. For installation, uninstall, configuration rollback, and health
 checks after rollback, use `WARDEN_FINAL_OPERATOR_HANDOFF.md`.
 
-## Remote control, containment and posture checks (historical rc.6 evidence only; rc.8 and rc.9 `NOT_RUN`)
+## Remote control, containment and posture checks (historical rc.6 evidence only; rc.8, rc.9 and rc.10 standalone rows `NOT_RUN`)
 
 The following is **historical Release Candidate 6 evidence only** for artifact
 `80828fb0…` / object `241dd44b…`; real host containment, deep remote actions
-and Phase 2 posture are `NOT_RUN` on the frozen Release Candidate 8
-artifact/object `034c7517…` / historical object `de280808…` and `NOT_RUN` on the
-current rebuilt working-tree object `c050b2e6…`. On the historical rc.6 Debian 13 guest, signed
+and Phase 2 posture are `NOT_RUN` on the historical Release Candidate 8
+artifact/object `034c7517…` / historical object `de280808…`, on the historical
+rc.9 artifact/object and as standalone qualification rows on Release Candidate
+10 (the rc.10 campaign Phase 2/Phase 3 runs remain `PARTIAL`). On the historical rc.6 Debian 13 guest, signed
 `kill_process`, `freeze_cgroup`/`thaw_cgroup`, `quarantine_file` and
 `fetch_forensics` commands completed WardenCloud round-trips in the automated
 live tests (`PRQ_05` §1.3). Historical rc.6 real host containment was exercised

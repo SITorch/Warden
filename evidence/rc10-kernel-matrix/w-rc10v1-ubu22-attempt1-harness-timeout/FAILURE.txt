@@ -1,0 +1,30 @@
+status=FAIL_RAW_PRESERVED — attempt 1 (environment anomaly + harness timing bound)
+guest=w-rc10v1-ubu22
+kernel=5.15.0-208-generic
+result=250 PASS / 3 FAIL / 0 BLOCKED
+failed_checks:
+  - guard.shadow_record: no medium access_denied record for the allowed shadow read
+  - counter.shadow_hit: no shadow DENY counter increment in /root/qual/work-egress/shadow.log
+  - counter.armed_denial: no armed-denial counter increment in agent logs
+
+root_cause=environment + harness timing:
+The fresh Ubuntu 22.04 VM booted with only CPU0 online:
+  smpboot: do_boot_cpu failed(-1) to wakeup CPU#1
+  nproc=1, /sys/devices/system/cpu/online=0
+although limits.cpu="2". With one vCPU, the rc.10 daemon event-loop tick (which
+includes the 10-second protected-set/provenance/egress-stats work) took ~16 s
+per iteration. The enforcement checks all passed; the raw daemon logs preserved
+under raw/ show the expected records were eventually emitted:
+  raw/egress-shadow.log:
+    egress: allow_hit=0 shadow_deny=1 armed_denied=0 map_full=0 ... (SHADOW would-deny ...)
+    egress: allow_hit=0 shadow_deny=1 armed_denied=3 map_full=0 (VERIFIED DENIAL(S) ...)
+  raw/warden-final.log:
+    high endpoint:access_denied ... (armed refusals recorded)
+    medium endpoint:access_denied ... (shadow read recorded)
+The harness asserted with fixed bounds (wait_for 10 / sleep 12) that are shorter
+than that tick on this slow 1-vCPU guest, so it read the logs before the agent
+had flushed the expected counter/finding lines.
+
+disposition=preserved raw failed attempt; no artifact/object change. A fresh
+Ubuntu 22.04 VM will be used and the harness-only log waits amended (bounded
+polling) with an explicit amendment record before the rerun.

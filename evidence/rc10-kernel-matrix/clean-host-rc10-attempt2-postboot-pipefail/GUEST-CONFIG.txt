@@ -1,0 +1,29 @@
+architecture: x86_64
+config:
+  image.architecture: amd64
+  image.description: Debian trixie amd64 (20261220_02:03)
+  image.os: Debian
+  image.release: trixie
+  image.serial: "20261220_02:03"
+  image.type: disk-kvm.img
+  image.variant: default
+  limits.cpu: "2"
+  limits.memory: 2GiB
+  volatile.base_image: 66057419f2a4ca7c7a36e1c01e2f9010b7a0dcf6ac169b4901547f581ee15aff
+  volatile.cloud-init.instance-id: 380b8717-4155-445d-91d3-ba91637f6e3f
+  volatile.eth0.host_name: tap3206c3ae
+  volatile.eth0.hwaddr: 10:66:6a:9e:30:5f
+  volatile.last_state.power: RUNNING
+  volatile.last_state.ready: "false"
+  volatile.uuid: 0d2b6cac-5911-4978-9c59-b996f4d1e928
+  volatile.uuid.generation: 0d2b6cac-5911-4978-9c59-b996f4d1e928
+  volatile.vm.definition: pc-q35-10.2
+  volatile.vm.rtc_adjustment: "0"
+  volatile.vm.rtc_offset: "0"
+  volatile.vsock_id: "1016341533"
+devices: {}
+ephemeral: false
+profiles:
+- wprof
+stateful: false
+description: ""

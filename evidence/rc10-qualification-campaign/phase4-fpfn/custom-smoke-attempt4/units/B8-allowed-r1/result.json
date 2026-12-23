@@ -1,0 +1,143 @@
+{
+ "unit_id": "B8-allowed-r1",
+ "case_id": "B8",
+ "variant": "allowed",
+ "repeat": 1,
+ "kind": "benign",
+ "policy": "egress.toml",
+ "sensor": "benign_egress",
+ "guard_hook": null,
+ "guard_intent": null,
+ "is_expected_alert_control": false,
+ "claimed_evidence_class": "QUALIFICATION",
+ "status": "EXECUTED",
+ "blocked_reason": null,
+ "startup": {
+  "ok": true,
+  "pid": 1567,
+  "protect_count": 1,
+  "expected_immune": 1,
+  "invariant_ok": true,
+  "event_loop_line": "[2026-12-23T14:39:08.313Z INFO  warden::daemon] entering event loop",
+  "protect_line": "[2026-12-23T14:39:08.230Z INFO  warden::daemon] protecting 1 immune pid(s), 0 tripwire-only pid(s) (1 pushed to kernel)",
+  "guard_line": null,
+  "egress_line": "[2026-12-23T14:39:08.313Z INFO  warden::daemon] egress enforcement: ARMED (pkt_cutoff=SHADOW, cgroups=1), hooks 4/4 attached (cgroup/connect4, cgroup/connect6, cgroup/sendmsg4, cgroup/sendmsg6), policy generation 1 (8 exact + 0/0 LPM(v4/v6) rule(s), ready=true)",
+  "settle_s": 1.501134403000151,
+  "daemon_alive_before_teardown": null
+ },
+ "baseline": {
+  "log_offset": 198317,
+  "sink_seq": 80,
+  "journal_findings": [],
+  "sink_receipts": [],
+  "sink_findings": [],
+  "exclusions": []
+ },
+ "trigger": {
+  "proc_pid": 1573,
+  "trigger_time_unix": 1798036749.8319058,
+  "actor_pid": 1573,
+  "helper": {
+   "helper_json": {
+    "op": "net",
+    "uid": 0,
+    "ok": true,
+    "errno": 0
+   },
+   "proc_pid": 1573,
+   "proc_alive": false,
+   "proc_returncode": 0
+  },
+  "victim_pid": null,
+  "victim_alive": null,
+  "sender_pid": null,
+  "sender_alive": null,
+  "control_pid": null,
+  "control_alive": null,
+  "daemon_alive": true
+ },
+ "window": {
+  "seconds_required": 7.0,
+  "duration_s": 7.004,
+  "log_offset": 198317,
+  "journal_findings": [],
+  "sink_receipts": [],
+  "sink_findings": [],
+  "invalid_sink_requests": [],
+  "raw_alert_summary": {
+   "source": "journal",
+   "trigger_pid": 1573,
+   "attributed": [],
+   "unattributed": [],
+   "journal_attributed_count": 0
+  }
+ },
+ "counters": {
+  "found": true,
+  "line": "[2026-12-23T14:39:18.773Z DEBUG warden::daemon] egress: allow_hit=0 shadow_deny=0 armed_denied=0 map_full=0 (no DENY match in this window)",
+  "allow_hit": 0,
+  "shadow_deny": 0,
+  "armed_denied": 0,
+  "map_full": 0,
+  "wait_s": 2.004
+ },
+ "detection": {
+  "expected": null,
+  "tp": null,
+  "fn": null,
+  "tn": true,
+  "fp": false,
+  "raw_alert_present": false,
+  "raw_alert_summary": {
+   "source": "journal",
+   "trigger_pid": 1573,
+   "attributed": [],
+   "unattributed": [],
+   "journal_attributed_count": 0
+  },
+  "journal_findings": [],
+  "sink_findings": [],
+  "adjudication": "benign_control"
+ },
+ "enforcement": {
+  "class": "benign_control",
+  "expected": "operation succeeds; no unexpected enforcement",
+  "ok": true,
+  "tp": null,
+  "fn": null,
+  "fp": false,
+  "tn": true,
+  "applicable": true,
+  "details": {
+   "helper": {
+    "op": "net",
+    "uid": 0,
+    "ok": true,
+    "errno": 0
+   },
+   "counters_ok": true
+  }
+ },
+ "teardown": {
+  "disarmed": null,
+  "disarm_line": null,
+  "daemon_exit": 0,
+  "teardown_error": null
+ },
+ "cleanup": {
+  "guard_key_uid": 65534,
+  "guard_key_mode": "0o600",
+  "children_reaped": true,
+  "cgroup_procs": {
+   "warden_p4_app": [],
+   "warden_p4_sibling": []
+  },
+  "cgroup_empty": true,
+  "pins_after_ok": true
+ },
+ "pins_pre_ok": true,
+ "error_traceback": null,
+ "mismatches": [],
+ "raw_log_rel": "units/B8-allowed-r1/warden.log",
+ "out_dir_rel": "units/B8-allowed-r1"
+}

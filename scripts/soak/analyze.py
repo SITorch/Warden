@@ -4,7 +4,7 @@
 Reads only raw artefacts (samples.csv, the unit journal, events.log, dmesg) and
 prints one CLASSIFICATION line per criterion. Missing data is UNKNOWN, never a
 pass. The criteria are those fixed in docs/release/RC2_SOAK_PLAN.md §4 and
-re-registered unchanged for this artifact in docs/release/RC9_SOAK_PLAN.md.
+re-registered unchanged for this artifact in docs/release/RC10_SOAK_PLAN.md.
 """
 
 from __future__ import annotations

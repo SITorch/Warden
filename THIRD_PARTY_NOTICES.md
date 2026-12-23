@@ -17,14 +17,19 @@ this document does not infer `or-later` terms from that spelling.
 The locked dependency set is recorded in `Cargo.lock` and the generated
 `docs/release/warden_beta2.spdx.json` SBOM (SPDX 2.3, 97 packages, 96
 relationships). The SBOM was refreshed on 2026-12-21 to include the pinned
-`rustls`/`ring` Cargo.lock dependency graph present in the `0.1.0-rc.9` tree,
-record the unpublished, unqualified rc.9 candidate binary and its embedded
-eBPF object, and list only the native libraries actually needed by that
-candidate binary (`libm.so.6`, `libc.so.6`). This is a lock-aligned metadata
-refresh for the unpublished `0.1.0-rc.9` source candidate: it claims no tag,
-published package or qualification, and any publication still requires fresh
-qualification from scratch. The observed license distribution in
-the SBOM is:
+`rustls`/`ring` Cargo.lock dependency graph present in the `0.1.0-rc.9` tree;
+its document identity was updated on 2026-12-23 for the unpublished,
+unqualified `0.1.0-rc.10` source candidate, recording the rc.10 candidate
+binary (11,155,672 bytes, SHA-256
+`9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596`) and its
+embedded eBPF object (2,249,120 bytes, SHA-256
+`c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6`), and
+lists only the native libraries actually needed by that candidate binary
+(`libm.so.6`, `libc.so.6`). This is a lock-aligned metadata update for the
+unpublished `0.1.0-rc.10` source candidate: it claims no tag, published
+package or qualification, and any publication still requires fresh
+qualification from scratch; the rc.9 SBOM prose is historical for that prior
+candidate only. The observed license distribution in the SBOM is:
 
 - 66 packages under `MIT OR Apache-2.0`.
 - 7 under `Apache-2.0 OR MIT`.
@@ -62,10 +67,12 @@ candidate.
   `rustls-pki-types`/`getrandom` (MIT OR Apache-2.0), `zeroize`
   (Apache-2.0 OR MIT) and `subtle` (BSD-3-Clause). Their exact resolved
   versions and checksums are in `Cargo.lock` and the SBOM. Those crates are
-  dependencies of the unpublished, unqualified rc.9 candidate binary; that
-  binary (`target/release/warden`, 11,158,400 bytes, SHA-256 `93456cbe186aa904cb8e4177ff5f2efae9b4fe73c9e1dc51ba9feeee27ed46b4`, max
-  `GLIBC_2.34`) is recorded in PRQ_05 and the release ledger but no rc.9
-  qualification is claimed.
+  dependencies of the unpublished, unqualified rc.10 candidate binary; that
+  binary (`target/release/warden`, 11,155,672 bytes, SHA-256 `9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596`, max
+  `GLIBC_2.34`) is recorded in PRQ_05 and the release ledger but no rc.10
+  qualification is claimed. These crates were already present in the rc.9
+  tree and remain dependencies of the rc.10 tree; the rc.9 artifact
+  (`93456cbe…`, 11,158,400 bytes) is historical only.
 - The default bridge uses cleartext HTTP over `std::net`; TLS is expected to be
   terminated at a trusted edge where applicable.
 - `clang`, `llvm`, and `libbpf-dev` are build-time tools. They are not vendored

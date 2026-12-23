@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# WARDEN-PRQ-01 — one guest row for the rc.9 kernel matrix.
+# WARDEN-PRQ-01 — one guest row for the rc.10 kernel matrix.
 #
 # Runs inside the guest. Emits one `CLASSIFICATION:` line per check, the same
 # vocabulary as `scripts/phase6_privileged_validation.sh`, so a row can be read
@@ -8,7 +8,7 @@
 # A BLOCKED row is never a PASS.
 #
 # Inputs (environment):
-#   WARDEN_BIN      path to the rc.9 artifact under test (required)
+#   WARDEN_BIN      path to the rc.10 artifact under test (required)
 #   WORK            writable scratch directory (required, created if missing)
 #   EXPECTED_SHA    expected SHA-256 of WARDEN_BIN (required)
 #   TEST_BIN_DIR    directory holding the four privileged test binaries (optional)

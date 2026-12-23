@@ -1,5 +1,36 @@
 # WARDEN-PRQ-01 — Phase 8 Installer & Operator Experience Report
 
+> **Release Candidate 10 current addendum (2026-12-23):** the current
+> unpublished, untagged, unqualified candidate is `0.1.0-rc.10`; its embedded
+> object is unchanged at 2,249,120 bytes, SHA-256
+> `c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6`, FNV-1a
+> `c05189a4cf75ef6d`, source digest
+> `2b64f01cdfd2cd7fd4df3e569d9b9a827b455c0dd144a35455354819714f4be3`. An
+> unpublished, unqualified portable candidate binary was built once from the
+> tree at `9068737` plus harness-only changes with Zig targeting glibc 2.34
+> (`target/release/warden`, 11,155,672 bytes, SHA-256
+> `9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596`, reporting
+> `warden 0.1.0-rc.10 — eBPF object 2249120 bytes (fnv-1a c05189a4cf75ef6d)`);
+> it is not a qualification artifact. **The current rc.10 object has not been
+> requalified as a whole**, and production remains `NOT QUALIFIED`. Executed
+> on this exact rc.10 artifact/object, the clean-host installer/operator row
+> `PASS`ed **84 PASS / 0 FAIL / 0 BLOCKED / 0 SKIPPED** (preboot 61 + postboot
+> 23 across reboot boot IDs `0dc68e70-7e1f-416e-9c09-45f1a9ece01a` →
+> `2f773b37-1ff8-435b-b74f-51d449238642`) on a fresh disposable Debian 13 VM
+> (`6.12.122+deb13-amd64`, systemd 257); see §13 below and `PRQ_05` §0.4. The
+> five guest-kernel rows also `PASS`ed 253/0/0 each (1,265 PASS total), as did
+> the standalone egress (96/96) and kill-responder (49/49) matrices on one
+> Debian 13 guest, and the bare-host row (57/0/0/0, host config unchanged);
+> `evidence/rc10-kernel-matrix/TOTALS.txt` records `pass=1551 fail=0 blocked=0`
+> (1,265 + 96 + 49 + 57 + 84). Preserved raw failed
+> intermediate attempts are excluded from PASS totals and documented in
+> `evidence/rc10-kernel-matrix/EXCLUDED-ATTEMPTS.md` with harness-only
+> `AMENDMENT-001`/`AMENDMENT-002`. Remaining standalone privileged rows and the
+> 24 h soak (`docs/release/RC10_SOAK_PLAN.md`) are `NOT_RUN` on current Release
+> Candidate 10 object. Frozen rc.9 clean-host `FAIL` evidence and all dated
+> blocks below are historical for their own artifacts/objects and do not
+> transfer to rc.10.
+
 > **Release Candidate 8 boundary (2026-12-20):** the current candidate is
 > `0.1.0-rc.8` (unpublished, unqualified portable candidate binary built from
 > `main` at `bb90fb6` inside an Ubuntu 22.04.5 container (highest required
@@ -445,3 +476,31 @@ Evidence is under `evidence/rc9-kernel-matrix-v3/clean-host-rc9/`:
 under `drivers/`. The VM was deleted after evidence capture. Fixing the
 regression requires a new object/artifact and full requalification. rc.9
 remains **NOT QUALIFIED**.
+
+
+## 13. Addendum — 2026-12-23: rc.10 clean-host installer/operator row `PASS`
+
+The rc.10 clean-host installer/operator row was executed from scratch on a
+fresh disposable Debian 13 VM (`w-rc10v1-clean`, kernel
+`6.12.122+deb13-amd64`, systemd 257) using the exact rc.10 artifact/object
+(`9a08ad49…` / `c050b2e6…`). Result: **84 PASS / 0 FAIL / 0 BLOCKED /
+0 SKIPPED**, `verdict=PASS`; preboot 61 PASS / 0 FAIL / 0 BLOCKED and postboot
+23 PASS / 0 FAIL / 0 BLOCKED. Reboot changed boot ID
+`0dc68e70-7e1f-416e-9c09-45f1a9ece01a` → `2f773b37-1ff8-435b-b74f-51d449238642`.
+The shipped wizard installed the exact artifact and all shipped units; the
+service was enabled/active, tracefs grant re-applied `0 989 750`, current-boot
+journal reported `ARMED`, root read denied, authorized uid 65534 allowed,
+guarded file SHA-256 unchanged, no deadman alert, `Result=success`, and
+uninstall restored tracefs `700 root:root`, removed units/binary/helper and
+kept policy and accounts. Evidence: `evidence/rc10-kernel-matrix/clean-host-rc10/`
+(drivers, hashes, `cleanhost.log`, `postboot.log`, `RESULT.txt`, `HOST.txt`,
+`ARTIFACT.txt`, `raw/`). The historical rc.9 pre-reboot `FAIL` in §12 remains
+preserved for rc.9 only and does not transfer. Preserved raw rc.10 failed
+attempts (attempt 1 BLOCKED pre-install on staging path; attempt 2 postboot
+22 PASS / 1 FAIL on a `journalctl | grep -q` `pipefail` false failure, fixed by
+harness-only `AMENDMENT-002`; attempt 3 preboot 59 PASS / 2 FAIL from staging
+directory mode `0775`, fixed by harness-only staging metadata correction) are
+excluded from PASS totals and documented in
+`evidence/rc10-kernel-matrix/EXCLUDED-ATTEMPTS.md`; no artifact/object byte
+changed. Boundary: one fresh VM, one kernel and the rc.10 manifest; this is
+not production qualification, and production remains `NOT QUALIFIED`.

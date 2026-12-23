@@ -1,0 +1,7 @@
+cgroup_self=/sys/fs/cgroup/warden_p3_self_907/sub
+cgroup_work=/sys/fs/cgroup/warden_p3_work_907
+cgroup_prot=/sys/fs/cgroup/warden_p3_prot_907
+cgroup_app=/sys/fs/cgroup/warden_p3_app_907
+protected_exe=/root/warden-phase3-dpqs5r4d/protected_target
+guarded_file=/root/warden-phase3-dpqs5r4d/guarded.key
+work=/root/warden-phase3-dpqs5r4d
