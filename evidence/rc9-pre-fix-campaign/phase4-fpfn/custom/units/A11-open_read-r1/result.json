@@ -1,0 +1,1351 @@
+{
+ "unit_id": "A11-open_read-r1",
+ "case_id": "A11",
+ "variant": "open_read",
+ "repeat": 1,
+ "kind": "attack",
+ "policy": "lsm_shadow.toml",
+ "sensor": "lsm_guard_shadow",
+ "guard_hook": "open",
+ "guard_intent": "read",
+ "is_expected_alert_control": false,
+ "claimed_evidence_class": "PRE_FIX_DISCOVERY — NOT QUALIFICATION (continuation A2 legacy-signature compatibility mode)",
+ "status": "EXECUTED",
+ "blocked_reason": null,
+ "startup": {
+  "ok": true,
+  "pid": 2356,
+  "protect_count": 1,
+  "expected_immune": 1,
+  "invariant_ok": true,
+  "event_loop_line": "[2026-12-23T09:07:34.268Z INFO  warden::daemon] entering event loop",
+  "protect_line": "[2026-12-23T09:07:34.167Z INFO  warden::daemon] protecting 1 immune pid(s), 0 tripwire-only pid(s) (1 pushed to kernel)",
+  "guard_line": "[2026-12-23T09:07:34.167Z INFO  warden::daemon] enforce: staged 6 guarded inode(s) (0 sensitive observe-only); arm pending post-hydration (SHADOW — would-denies logged, allowed through)",
+  "egress_line": null,
+  "settle_s": 1.5008051840004555,
+  "daemon_alive_before_teardown": null
+ },
+ "baseline": {
+  "log_offset": 199193,
+  "sink_seq": 133,
+  "journal_findings": [],
+  "sink_receipts": [
+   {
+    "seq": 133,
+    "method": "POST",
+    "path": "/api/v1/ingest/findings",
+    "headers": {
+     "host": "127.0.0.1",
+     "user-agent": "warden/0.1.0-rc.9",
+     "x-warden-schema": "warden.host-finding.v1",
+     "x-api-key": "warden-p4-local-sink-key",
+     "content-type": "application/json",
+     "content-length": "1753",
+     "connection": "keep-alive"
+    },
+    "valid_path": true,
+    "valid_auth": true,
+    "valid_schema": true,
+    "shape_ok": true,
+    "parse_error": null,
+    "valid": true,
+    "raw_body": "{\"action\":\"observed\",\"agent_id\":\"warden-p4-lsm-shadow\",\"detail\":{\"reason\":\"optional_hook_degraded\",\"warnings\":[\"default egress telemetry: /sys/fs/cgroup unavailable (egress.cgroup_path /sys/fs/cgroup is the cgroup root (or an alias of it): attaching there would affect every process in this cgroup namespace. Name an isolated child cgroup.); unconnected UDP sendmsg()/sendto() telemetry unmonitored\"]},\"enforcement_requested\":false,\"event_id\":\"warden-p4-lsm-shadow:2356:6b2b8f56.a15a8f8.0\",\"event_time_clock\":\"realtime_unix_ms\",\"event_time_source\":\"kernel_monotonic\",\"event_time_unix_ms\":1798016854169,\"event_type\":\"endpoint:self_degraded\",\"host\":\"warden-p4-lsm-shadow\",\"identity_consistency\":\"not_applicable\",\"kernel_event_clock\":\"CLOCK_MONOTONIC\",\"kernel_event_conversion\":\"converted\",\"kernel_event_conversion_reason\":null,\"kernel_event_ts_ns\":6288546807141,\"kernel_event_unix_ms\":1798016854169,\"observed_at_unix_ms\":1798016854169,\"process\":{\"comm\":\"warden\",\"exe\":\"/root/qual/bin/warden\",\"pid\":2356,\"ppid\":0,\"starttime\":628538,\"uid\":0},\"schema_version\":\"warden.host-finding.v1\",\"sensor_health\":{\"dimensions\":{\"coverage_completeness\":\"UNKNOWN\",\"maintenance_state\":\"INACTIVE\",\"measurement_confidence\":\"UNVERIFIED\",\"operational_health\":\"UNKNOWN\"},\"loss_rate\":null,\"ring_loss\":\"UNKNOWN\",\"source\":\"no live measurement in this process\",\"state\":\"UNKNOWN\"},\"severity\":\"medium\",\"source\":\"warden\",\"summary\":\"optional BPF hooks unavailable at startup (1): default egress telemetry: /sys/fs/cgroup unavailable (egress.cgroup_path /sys/fs/cgroup is the cgroup root (or an alias of it): attaching there would affect every process in this cgroup namespace. Name an isolated child cgroup.); unconnected UDP sendmsg()/sendto() telemetry unmonitored\",\"target_pid\":null}",
+    "envelopes": [
+     {
+      "action": "observed",
+      "agent_id": "warden-p4-lsm-shadow",
+      "detail": {
+       "reason": "optional_hook_degraded",
+       "warnings": [
+        "default egress telemetry: /sys/fs/cgroup unavailable (egress.cgroup_path /sys/fs/cgroup is the cgroup root (or an alias of it): attaching there would affect every process in this cgroup namespace. Name an isolated child cgroup.); unconnected UDP sendmsg()/sendto() telemetry unmonitored"
+       ]
+      },
+      "enforcement_requested": false,
+      "event_id": "warden-p4-lsm-shadow:2356:6b2b8f56.a15a8f8.0",
+      "event_time_clock": "realtime_unix_ms",
+      "event_time_source": "kernel_monotonic",
+      "event_time_unix_ms": 1798016854169,
+      "event_type": "endpoint:self_degraded",
+      "host": "warden-p4-lsm-shadow",
+      "identity_consistency": "not_applicable",
+      "kernel_event_clock": "CLOCK_MONOTONIC",
+      "kernel_event_conversion": "converted",
+      "kernel_event_conversion_reason": null,
+      "kernel_event_ts_ns": 6288546807141,
+      "kernel_event_unix_ms": 1798016854169,
+      "observed_at_unix_ms": 1798016854169,
+      "process": {
+       "comm": "warden",
+       "exe": "/root/qual/bin/warden",
+       "pid": 2356,
+       "ppid": 0,
+       "starttime": 628538,
+       "uid": 0
+      },
+      "schema_version": "warden.host-finding.v1",
+      "sensor_health": {
+       "dimensions": {
+        "coverage_completeness": "UNKNOWN",
+        "maintenance_state": "INACTIVE",
+        "measurement_confidence": "UNVERIFIED",
+        "operational_health": "UNKNOWN"
+       },
+       "loss_rate": null,
+       "ring_loss": "UNKNOWN",
+       "source": "no live measurement in this process",
+       "state": "UNKNOWN"
+      },
+      "severity": "medium",
+      "source": "warden",
+      "summary": "optional BPF hooks unavailable at startup (1): default egress telemetry: /sys/fs/cgroup unavailable (egress.cgroup_path /sys/fs/cgroup is the cgroup root (or an alias of it): attaching there would affect every process in this cgroup namespace. Name an isolated child cgroup.); unconnected UDP sendmsg()/sendto() telemetry unmonitored",
+      "target_pid": null
+     }
+    ],
+    "received_unix_ms": 1798016854370,
+    "received_monotonic": 6288.747711354,
+    "http_status": 200
+   }
+  ],
+  "sink_findings": [
+   {
+    "action": "observed",
+    "agent_id": "warden-p4-lsm-shadow",
+    "detail": {
+     "reason": "optional_hook_degraded",
+     "warnings": [
+      "default egress telemetry: /sys/fs/cgroup unavailable (egress.cgroup_path /sys/fs/cgroup is the cgroup root (or an alias of it): attaching there would affect every process in this cgroup namespace. Name an isolated child cgroup.); unconnected UDP sendmsg()/sendto() telemetry unmonitored"
+     ]
+    },
+    "enforcement_requested": false,
+    "event_id": "warden-p4-lsm-shadow:2356:6b2b8f56.a15a8f8.0",
+    "event_time_clock": "realtime_unix_ms",
+    "event_time_source": "kernel_monotonic",
+    "event_time_unix_ms": 1798016854169,
+    "event_type": "endpoint:self_degraded",
+    "host": "warden-p4-lsm-shadow",
+    "identity_consistency": "not_applicable",
+    "kernel_event_clock": "CLOCK_MONOTONIC",
+    "kernel_event_conversion": "converted",
+    "kernel_event_conversion_reason": null,
+    "kernel_event_ts_ns": 6288546807141,
+    "kernel_event_unix_ms": 1798016854169,
+    "observed_at_unix_ms": 1798016854169,
+    "process": {
+     "comm": "warden",
+     "exe": "/root/qual/bin/warden",
+     "pid": 2356,
+     "ppid": 0,
+     "starttime": 628538,
+     "uid": 0
+    },
+    "schema_version": "warden.host-finding.v1",
+    "sensor_health": {
+     "dimensions": {
+      "coverage_completeness": "UNKNOWN",
+      "maintenance_state": "INACTIVE",
+      "measurement_confidence": "UNVERIFIED",
+      "operational_health": "UNKNOWN"
+     },
+     "loss_rate": null,
+     "ring_loss": "UNKNOWN",
+     "source": "no live measurement in this process",
+     "state": "UNKNOWN"
+    },
+    "severity": "medium",
+    "source": "warden",
+    "summary": "optional BPF hooks unavailable at startup (1): default egress telemetry: /sys/fs/cgroup unavailable (egress.cgroup_path /sys/fs/cgroup is the cgroup root (or an alias of it): attaching there would affect every process in this cgroup namespace. Name an isolated child cgroup.); unconnected UDP sendmsg()/sendto() telemetry unmonitored",
+    "target_pid": null,
+    "_sink_seq": 133,
+    "_sink_received_monotonic": 6288.747711354,
+    "_sink_valid": true
+   }
+  ],
+  "exclusions": [
+   {
+    "source": "sink",
+    "event_type": "endpoint:self_degraded",
+    "severity": "medium",
+    "pid": 2356,
+    "action": "observed"
+   }
+  ]
+ },
+ "trigger": {
+  "proc_pid": 2361,
+  "trigger_time_unix": 1798016855.8676894,
+  "actor_pid": 2361,
+  "helper": {
+   "helper_json": {
+    "op": "guard-read",
+    "uid": 0,
+    "fsuid": 0,
+    "ok": true,
+    "errno": 0
+   },
+   "proc_pid": 2361,
+   "proc_alive": false,
+   "proc_returncode": 0
+  },
+  "victim_pid": null,
+  "victim_alive": null,
+  "sender_pid": null,
+  "sender_alive": null,
+  "control_pid": null,
+  "control_alive": null,
+  "daemon_alive": true
+ },
+ "window": {
+  "seconds_required": 7.0,
+  "duration_s": 7.006,
+  "log_offset": 199193,
+  "journal_findings": [
+   {
+    "event_id": "warden-p4-lsm-shadow:2356:6b2b8f57.38585b22.1",
+    "severity": "high",
+    "event_type": "endpoint:process_creation",
+    "action": "observed",
+    "pid": 2361,
+    "line": "[2026-12-23T09:07:35.945Z WARN  warden::daemon] [event_id=warden-p4-lsm-shadow:2356:6b2b8f57.38585b22.1] high endpoint:process_creation action=observed pid=2361"
+   },
+   {
+    "event_id": "warden-p4-lsm-shadow:2356:6b2b8f57.3872388c.3",
+    "severity": "critical",
+    "event_type": "endpoint:process_creation",
+    "action": "observed",
+    "pid": 2361,
+    "line": "[2026-12-23T09:07:35.947Z WARN  warden::daemon] [event_id=warden-p4-lsm-shadow:2356:6b2b8f57.3872388c.3] critical endpoint:process_creation action=observed pid=2361"
+   },
+   {
+    "event_id": "warden-p4-lsm-shadow:2356:6b2b8f57.388a804d.4",
+    "severity": "medium",
+    "event_type": "endpoint:access_denied",
+    "action": "observed",
+    "pid": 2361,
+    "line": "[2026-12-23T09:07:35.948Z WARN  warden::daemon] [event_id=warden-p4-lsm-shadow:2356:6b2b8f57.388a804d.4] medium endpoint:access_denied action=observed pid=2361"
+   }
+  ],
+  "sink_receipts": [
+   {
+    "seq": 134,
+    "method": "POST",
+    "path": "/api/v1/ingest/findings",
+    "headers": {
+     "host": "127.0.0.1",
+     "user-agent": "warden/0.1.0-rc.9",
+     "x-warden-schema": "warden.host-finding.v1",
+     "x-api-key": "warden-p4-local-sink-key",
+     "content-type": "application/json",
+     "content-length": "4793",
+     "connection": "keep-alive"
+    },
+    "valid_path": true,
+    "valid_auth": true,
+    "valid_schema": true,
+    "shape_ok": true,
+    "parse_error": null,
+    "valid": true,
+    "raw_body": "{\"findings\":[{\"action\":\"observed\",\"agent_id\":\"warden-p4-lsm-shadow\",\"detail\":{\"audit_chain\":{\"detail_hash\":\"9d8c2d872742b2b383ef8291b354bf7b1f5b2220a116d941d8f11abca077b287\",\"hmac_tag\":\"8a8e8a9fe2caaa2908b6f29dfc1812934e5cf0bdba669ea569e5e178163da5ff\",\"preimage_version\":2,\"prev_hash\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"record_hash\":\"42910b40cf30858f00a6b81a87db84349809d4df0897451019d990b92a1f7ec5\",\"seq\":1},\"audit_detail_hash\":\"9d8c2d872742b2b383ef8291b354bf7b1f5b2220a116d941d8f11abca077b287\",\"audit_hmac_tag\":\"8a8e8a9fe2caaa2908b6f29dfc1812934e5cf0bdba669ea569e5e178163da5ff\",\"audit_preimage_version\":2,\"audit_prev_hash\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"audit_record_hash\":\"42910b40cf30858f00a6b81a87db84349809d4df0897451019d990b92a1f7ec5\",\"audit_seq\":1,\"incident_finding_count\":1,\"incident_id\":\"INC-000001\",\"memory_op\":\"mmap_memfd_exec\",\"mitre_techniques\":\"T1055,T1620\",\"mprotect_reqprot\":5,\"pid_ns\":4026531836,\"playbook_code\":\"PB-STANDARD-TRIAGE\",\"reason\":\"mprotect_anon_exec\",\"risk_score\":75},\"enforcement_requested\":false,\"event_id\":\"warden-p4-lsm-shadow:2356:6b2b8f57.38585b22.1\",\"event_time_clock\":\"realtime_unix_ms\",\"event_time_source\":\"kernel_monotonic\",\"event_time_unix_ms\":1798016855867,\"event_type\":\"endpoint:process_creation\",\"host\":\"warden-p4-lsm-shadow\",\"identity_consistency\":\"not_applicable\",\"kernel_event_clock\":\"CLOCK_MONOTONIC\",\"kernel_event_conversion\":\"converted\",\"kernel_event_conversion_reason\":null,\"kernel_event_ts_ns\":6290245481772,\"kernel_event_unix_ms\":1798016855867,\"observed_at_unix_ms\":1798016855945,\"process\":{\"cgroup\":\"/system.slice/incus-agent.service\",\"cmdline\":\"/tmp/warden-p4/bin/p4helper guard-read /tmp/warden-p4/guard.key\",\"comm\":\"p4helper\",\"exe\":\"/tmp/warden-p4/bin/p4helper\",\"pid\":2361,\"ppid\":2072,\"starttime\":629024,\"uid\":0},\"schema_version\":\"warden.host-finding.v1\",\"sensor_health\":{\"dimensions\":{\"coverage_completeness\":\"UNKNOWN\",\"maintenance_state\":\"INACTIVE\",\"measurement_confidence\":\"UNVERIFIED\",\"operational_health\":\"UNKNOWN\"},\"loss_rate\":null,\"ring_loss\":\"UNKNOWN\",\"source\":\"no live measurement in this process\",\"state\":\"UNKNOWN\"},\"severity\":\"high\",\"source\":\"warden\",\"summary\":\"in-memory executable protection (memfd/tmpfs/unlinked mmap PROT_EXEC) by pid 2361 (p4helper) — reqprot=0x5\",\"target_pid\":null},{\"action\":\"observed\",\"agent_id\":\"warden-p4-lsm-shadow\",\"detail\":{\"audit_chain\":{\"detail_hash\":\"3f6e3dcc8e3780c7dae70edc8ab937a850e4e2968f58977ccd12560aab30afad\",\"hmac_tag\":\"0a4c152d27c535c1f6a8d767dfb048433bd6c9970ad7f7613e11588667b23ba5\",\"preimage_version\":2,\"prev_hash\":\"42910b40cf30858f00a6b81a87db84349809d4df0897451019d990b92a1f7ec5\",\"record_hash\":\"26908d122fde4597462d5b52fdb4221e9acb8ba523c7ec17229393c32eca4ca9\",\"seq\":2},\"audit_detail_hash\":\"3f6e3dcc8e3780c7dae70edc8ab937a850e4e2968f58977ccd12560aab30afad\",\"audit_hmac_tag\":\"0a4c152d27c535c1f6a8d767dfb048433bd6c9970ad7f7613e11588667b23ba5\",\"audit_preimage_version\":2,\"audit_prev_hash\":\"42910b40cf30858f00a6b81a87db84349809d4df0897451019d990b92a1f7ec5\",\"audit_record_hash\":\"26908d122fde4597462d5b52fdb4221e9acb8ba523c7ec17229393c32eca4ca9\",\"audit_seq\":2,\"engine\":\"unknown_malware_tracker\",\"incident_finding_count\":2,\"incident_id\":\"INC-000001\",\"mitre_techniques\":\"T1055,T1059\",\"playbook_code\":\"PB-STANDARD-TRIAGE\",\"reason\":\"unknown_malware_calibrated_score\",\"risk_score\":75,\"score\":65,\"signals\":[\"staging_path_exec\",\"unpackaged_binary\",\"rwx_anonymous_mprotect\"],\"threshold\":60},\"enforcement_requested\":false,\"event_id\":\"warden-p4-lsm-shadow:2356:6b2b8f57.385b2266.2\",\"event_time_clock\":\"realtime_unix_ms\",\"event_time_source\":\"kernel_monotonic\",\"event_time_unix_ms\":1798016855867,\"event_type\":\"endpoint:process_creation\",\"host\":\"warden-p4-lsm-shadow\",\"identity_consistency\":\"not_applicable\",\"kernel_event_clock\":\"CLOCK_MONOTONIC\",\"kernel_event_conversion\":\"converted\",\"kernel_event_conversion_reason\":null,\"kernel_event_ts_ns\":6290245481772,\"kernel_event_unix_ms\":1798016855867,\"observed_at_unix_ms\":1798016855945,\"process\":{\"cgroup\":\"/system.slice/incus-agent.service\",\"cmdline\":\"/tmp/warden-p4/bin/p4helper guard-read /tmp/warden-p4/guard.key\",\"comm\":\"p4helper\",\"exe\":\"/tmp/warden-p4/bin/p4helper\",\"pid\":2361,\"ppid\":2072,\"starttime\":629024,\"uid\":0},\"schema_version\":\"warden.host-finding.v1\",\"sensor_health\":{\"dimensions\":{\"coverage_completeness\":\"UNKNOWN\",\"maintenance_state\":\"INACTIVE\",\"measurement_confidence\":\"UNVERIFIED\",\"operational_health\":\"UNKNOWN\"},\"loss_rate\":null,\"ring_loss\":\"UNKNOWN\",\"source\":\"no live measurement in this process\",\"state\":\"UNKNOWN\"},\"severity\":\"high\",\"source\":\"warden\",\"summary\":\"calibrated unknown malware behavioral threshold exceeded (score=65/60): pid=2361 (p4helper) signals=[\\\"staging_path_exec\\\", \\\"unpackaged_binary\\\", \\\"rwx_anonymous_mprotect\\\"]\",\"target_pid\":null}]}",
+    "envelopes": [
+     {
+      "action": "observed",
+      "agent_id": "warden-p4-lsm-shadow",
+      "detail": {
+       "audit_chain": {
+        "detail_hash": "9d8c2d872742b2b383ef8291b354bf7b1f5b2220a116d941d8f11abca077b287",
+        "hmac_tag": "8a8e8a9fe2caaa2908b6f29dfc1812934e5cf0bdba669ea569e5e178163da5ff",
+        "preimage_version": 2,
+        "prev_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+        "record_hash": "42910b40cf30858f00a6b81a87db84349809d4df0897451019d990b92a1f7ec5",
+        "seq": 1
+       },
+       "audit_detail_hash": "9d8c2d872742b2b383ef8291b354bf7b1f5b2220a116d941d8f11abca077b287",
+       "audit_hmac_tag": "8a8e8a9fe2caaa2908b6f29dfc1812934e5cf0bdba669ea569e5e178163da5ff",
+       "audit_preimage_version": 2,
+       "audit_prev_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+       "audit_record_hash": "42910b40cf30858f00a6b81a87db84349809d4df0897451019d990b92a1f7ec5",
+       "audit_seq": 1,
+       "incident_finding_count": 1,
+       "incident_id": "INC-000001",
+       "memory_op": "mmap_memfd_exec",
+       "mitre_techniques": "T1055,T1620",
+       "mprotect_reqprot": 5,
+       "pid_ns": 4026531836,
+       "playbook_code": "PB-STANDARD-TRIAGE",
+       "reason": "mprotect_anon_exec",
+       "risk_score": 75
+      },
+      "enforcement_requested": false,
+      "event_id": "warden-p4-lsm-shadow:2356:6b2b8f57.38585b22.1",
+      "event_time_clock": "realtime_unix_ms",
+      "event_time_source": "kernel_monotonic",
+      "event_time_unix_ms": 1798016855867,
+      "event_type": "endpoint:process_creation",
+      "host": "warden-p4-lsm-shadow",
+      "identity_consistency": "not_applicable",
+      "kernel_event_clock": "CLOCK_MONOTONIC",
+      "kernel_event_conversion": "converted",
+      "kernel_event_conversion_reason": null,
+      "kernel_event_ts_ns": 6290245481772,
+      "kernel_event_unix_ms": 1798016855867,
+      "observed_at_unix_ms": 1798016855945,
+      "process": {
+       "cgroup": "/system.slice/incus-agent.service",
+       "cmdline": "/tmp/warden-p4/bin/p4helper guard-read /tmp/warden-p4/guard.key",
+       "comm": "p4helper",
+       "exe": "/tmp/warden-p4/bin/p4helper",
+       "pid": 2361,
+       "ppid": 2072,
+       "starttime": 629024,
+       "uid": 0
+      },
+      "schema_version": "warden.host-finding.v1",
+      "sensor_health": {
+       "dimensions": {
+        "coverage_completeness": "UNKNOWN",
+        "maintenance_state": "INACTIVE",
+        "measurement_confidence": "UNVERIFIED",
+        "operational_health": "UNKNOWN"
+       },
+       "loss_rate": null,
+       "ring_loss": "UNKNOWN",
+       "source": "no live measurement in this process",
+       "state": "UNKNOWN"
+      },
+      "severity": "high",
+      "source": "warden",
+      "summary": "in-memory executable protection (memfd/tmpfs/unlinked mmap PROT_EXEC) by pid 2361 (p4helper) — reqprot=0x5",
+      "target_pid": null
+     },
+     {
+      "action": "observed",
+      "agent_id": "warden-p4-lsm-shadow",
+      "detail": {
+       "audit_chain": {
+        "detail_hash": "3f6e3dcc8e3780c7dae70edc8ab937a850e4e2968f58977ccd12560aab30afad",
+        "hmac_tag": "0a4c152d27c535c1f6a8d767dfb048433bd6c9970ad7f7613e11588667b23ba5",
+        "preimage_version": 2,
+        "prev_hash": "42910b40cf30858f00a6b81a87db84349809d4df0897451019d990b92a1f7ec5",
+        "record_hash": "26908d122fde4597462d5b52fdb4221e9acb8ba523c7ec17229393c32eca4ca9",
+        "seq": 2
+       },
+       "audit_detail_hash": "3f6e3dcc8e3780c7dae70edc8ab937a850e4e2968f58977ccd12560aab30afad",
+       "audit_hmac_tag": "0a4c152d27c535c1f6a8d767dfb048433bd6c9970ad7f7613e11588667b23ba5",
+       "audit_preimage_version": 2,
+       "audit_prev_hash": "42910b40cf30858f00a6b81a87db84349809d4df0897451019d990b92a1f7ec5",
+       "audit_record_hash": "26908d122fde4597462d5b52fdb4221e9acb8ba523c7ec17229393c32eca4ca9",
+       "audit_seq": 2,
+       "engine": "unknown_malware_tracker",
+       "incident_finding_count": 2,
+       "incident_id": "INC-000001",
+       "mitre_techniques": "T1055,T1059",
+       "playbook_code": "PB-STANDARD-TRIAGE",
+       "reason": "unknown_malware_calibrated_score",
+       "risk_score": 75,
+       "score": 65,
+       "signals": [
+        "staging_path_exec",
+        "unpackaged_binary",
+        "rwx_anonymous_mprotect"
+       ],
+       "threshold": 60
+      },
+      "enforcement_requested": false,
+      "event_id": "warden-p4-lsm-shadow:2356:6b2b8f57.385b2266.2",
+      "event_time_clock": "realtime_unix_ms",
+      "event_time_source": "kernel_monotonic",
+      "event_time_unix_ms": 1798016855867,
+      "event_type": "endpoint:process_creation",
+      "host": "warden-p4-lsm-shadow",
+      "identity_consistency": "not_applicable",
+      "kernel_event_clock": "CLOCK_MONOTONIC",
+      "kernel_event_conversion": "converted",
+      "kernel_event_conversion_reason": null,
+      "kernel_event_ts_ns": 6290245481772,
+      "kernel_event_unix_ms": 1798016855867,
+      "observed_at_unix_ms": 1798016855945,
+      "process": {
+       "cgroup": "/system.slice/incus-agent.service",
+       "cmdline": "/tmp/warden-p4/bin/p4helper guard-read /tmp/warden-p4/guard.key",
+       "comm": "p4helper",
+       "exe": "/tmp/warden-p4/bin/p4helper",
+       "pid": 2361,
+       "ppid": 2072,
+       "starttime": 629024,
+       "uid": 0
+      },
+      "schema_version": "warden.host-finding.v1",
+      "sensor_health": {
+       "dimensions": {
+        "coverage_completeness": "UNKNOWN",
+        "maintenance_state": "INACTIVE",
+        "measurement_confidence": "UNVERIFIED",
+        "operational_health": "UNKNOWN"
+       },
+       "loss_rate": null,
+       "ring_loss": "UNKNOWN",
+       "source": "no live measurement in this process",
+       "state": "UNKNOWN"
+      },
+      "severity": "high",
+      "source": "warden",
+      "summary": "calibrated unknown malware behavioral threshold exceeded (score=65/60): pid=2361 (p4helper) signals=[\"staging_path_exec\", \"unpackaged_binary\", \"rwx_anonymous_mprotect\"]",
+      "target_pid": null
+     }
+    ],
+    "received_unix_ms": 1798016855946,
+    "received_monotonic": 6290.323946795,
+    "http_status": 200
+   },
+   {
+    "seq": 135,
+    "method": "POST",
+    "path": "/api/v1/ingest/findings",
+    "headers": {
+     "host": "127.0.0.1",
+     "user-agent": "warden/0.1.0-rc.9",
+     "x-warden-schema": "warden.host-finding.v1",
+     "x-api-key": "warden-p4-local-sink-key",
+     "content-type": "application/json",
+     "content-length": "5092",
+     "connection": "keep-alive"
+    },
+    "valid_path": true,
+    "valid_auth": true,
+    "valid_schema": true,
+    "shape_ok": true,
+    "parse_error": null,
+    "valid": true,
+    "raw_body": "{\"findings\":[{\"action\":\"observed\",\"agent_id\":\"warden-p4-lsm-shadow\",\"detail\":{\"actor_uid\":0,\"audit_chain\":{\"detail_hash\":\"3ba481d4dd5d06da2084742042ac9d15b49975d40adc42275a35607305dbdf23\",\"hmac_tag\":\"d1aad773ed61a9bfde6638d34fd319b0c3ecf4f11627b6d11b0834f98518cb24\",\"preimage_version\":2,\"prev_hash\":\"06566c67b539e6274caba79cdd49d3c0a5a52887af2e9d812cb8ad2b43c6042f\",\"record_hash\":\"074e8c5c8c13d1a7a0c098e67771ef18b40eafc08242551788858a2966226856\",\"seq\":4},\"audit_detail_hash\":\"3ba481d4dd5d06da2084742042ac9d15b49975d40adc42275a35607305dbdf23\",\"audit_hmac_tag\":\"d1aad773ed61a9bfde6638d34fd319b0c3ecf4f11627b6d11b0834f98518cb24\",\"audit_preimage_version\":2,\"audit_prev_hash\":\"06566c67b539e6274caba79cdd49d3c0a5a52887af2e9d812cb8ad2b43c6042f\",\"audit_record_hash\":\"074e8c5c8c13d1a7a0c098e67771ef18b40eafc08242551788858a2966226856\",\"audit_seq\":4,\"authorized_uid\":65534,\"denied\":false,\"guarded_dev\":36,\"guarded_ino\":271,\"hook\":\"open\",\"incident_finding_count\":4,\"incident_id\":\"INC-000001\",\"intent\":\"read\",\"mitre_techniques\":\"T1055,T1059,T1574.006,T1552\",\"pid_ns\":4026531836,\"playbook_code\":\"PB-STANDARD-TRIAGE\",\"reason\":\"guarded_access_shadow\",\"risk_score\":55},\"enforcement_requested\":false,\"event_id\":\"warden-p4-lsm-shadow:2356:6b2b8f57.388a804d.4\",\"event_time_clock\":\"realtime_unix_ms\",\"event_time_source\":\"kernel_monotonic\",\"event_time_unix_ms\":1798016855869,\"event_type\":\"endpoint:access_denied\",\"host\":\"warden-p4-lsm-shadow\",\"identity_consistency\":\"not_applicable\",\"kernel_event_clock\":\"CLOCK_MONOTONIC\",\"kernel_event_conversion\":\"converted\",\"kernel_event_conversion_reason\":null,\"kernel_event_ts_ns\":6290246818068,\"kernel_event_unix_ms\":1798016855869,\"observed_at_unix_ms\":1798016855948,\"process\":{\"cgroup\":\"/system.slice/incus-agent.service\",\"cmdline\":\"/tmp/warden-p4/bin/p4helper guard-read /tmp/warden-p4/guard.key\",\"comm\":\"p4helper\",\"exe\":\"/tmp/warden-p4/bin/p4helper\",\"pid\":2361,\"ppid\":2072,\"starttime\":629024,\"uid\":0},\"schema_version\":\"warden.host-finding.v1\",\"sensor_health\":{\"dimensions\":{\"coverage_completeness\":\"UNKNOWN\",\"maintenance_state\":\"INACTIVE\",\"measurement_confidence\":\"UNVERIFIED\",\"operational_health\":\"UNKNOWN\"},\"loss_rate\":null,\"ring_loss\":\"UNKNOWN\",\"source\":\"no live measurement in this process\",\"state\":\"UNKNOWN\"},\"severity\":\"medium\",\"source\":\"warden\",\"summary\":\"guarded-file access would deny (shadow): pid 2361 (p4helper) tried to open a guarded inode (dev=36, ino=271)\",\"target_pid\":null},{\"action\":\"observed\",\"agent_id\":\"warden-p4-lsm-shadow\",\"detail\":{\"audit_chain\":{\"detail_hash\":\"d681f39d8ac2606cf686a5d7ace739a1b413eb7988a310d4c9a6fef0e4d860a2\",\"hmac_tag\":\"f208490ea89f4c75bb22e41122cf2a724755a3f4b4912e3ff879b7bbe56e22f1\",\"preimage_version\":2,\"prev_hash\":\"26908d122fde4597462d5b52fdb4221e9acb8ba523c7ec17229393c32eca4ca9\",\"record_hash\":\"06566c67b539e6274caba79cdd49d3c0a5a52887af2e9d812cb8ad2b43c6042f\",\"seq\":3},\"audit_detail_hash\":\"d681f39d8ac2606cf686a5d7ace739a1b413eb7988a310d4c9a6fef0e4d860a2\",\"audit_hmac_tag\":\"f208490ea89f4c75bb22e41122cf2a724755a3f4b4912e3ff879b7bbe56e22f1\",\"audit_preimage_version\":2,\"audit_prev_hash\":\"26908d122fde4597462d5b52fdb4221e9acb8ba523c7ec17229393c32eca4ca9\",\"audit_record_hash\":\"06566c67b539e6274caba79cdd49d3c0a5a52887af2e9d812cb8ad2b43c6042f\",\"audit_seq\":3,\"binary_trust_tier\":\"unpackaged_staging\",\"elf_build_id\":\"fcf628fa1d110c0a77540bb0da3e6b3603cc40d1\",\"exe_sha256\":\"4afaa011c8b1fe3d1038214fb3b1cdeacefdfe70644f6b057bfbfbdf44b698f6\",\"filename\":\"/tmp/warden-p4/bin/p4helper\",\"fs_verity_enabled\":false,\"ima_status\":\"not_measured\",\"in_app_cgroup\":false,\"incident_finding_count\":3,\"incident_id\":\"INC-000001\",\"mitre_techniques\":\"T1574.006\",\"pid_ns\":4026531836,\"playbook_code\":\"PB-STANDARD-TRIAGE\",\"provenance_lineage_risk\":\"anomalous_library_load\",\"reason\":\"untrusted_shared_library\",\"risk_score\":92},\"enforcement_requested\":false,\"event_id\":\"warden-p4-lsm-shadow:2356:6b2b8f57.3872388c.3\",\"event_time_clock\":\"realtime_unix_ms\",\"event_time_source\":\"kernel_monotonic\",\"event_time_unix_ms\":1798016855867,\"event_type\":\"endpoint:process_creation\",\"host\":\"warden-p4-lsm-shadow\",\"identity_consistency\":\"not_applicable\",\"kernel_event_clock\":\"CLOCK_MONOTONIC\",\"kernel_event_conversion\":\"converted\",\"kernel_event_conversion_reason\":null,\"kernel_event_ts_ns\":6290245555081,\"kernel_event_unix_ms\":1798016855867,\"observed_at_unix_ms\":1798016855947,\"process\":{\"cgroup\":\"/system.slice/incus-agent.service\",\"cmdline\":\"/tmp/warden-p4/bin/p4helper guard-read /tmp/warden-p4/guard.key\",\"comm\":\"p4helper\",\"exe\":\"/tmp/warden-p4/bin/p4helper\",\"pid\":2361,\"ppid\":2072,\"starttime\":629024,\"uid\":0},\"schema_version\":\"warden.host-finding.v1\",\"sensor_health\":{\"dimensions\":{\"coverage_completeness\":\"UNKNOWN\",\"maintenance_state\":\"INACTIVE\",\"measurement_confidence\":\"UNVERIFIED\",\"operational_health\":\"UNKNOWN\"},\"loss_rate\":null,\"ring_loss\":\"UNKNOWN\",\"source\":\"no live measurement in this process\",\"state\":\"UNKNOWN\"},\"severity\":\"critical\",\"source\":\"warden\",\"summary\":\"binary provenance threat (T1574.006): pid 2361 (p4helper) — anomalous library mapping (untrusted_shared_library) in pid 2361 (p4helper): /tmp/warden-p4/bin/p4helper\",\"target_pid\":null}]}",
+    "envelopes": [
+     {
+      "action": "observed",
+      "agent_id": "warden-p4-lsm-shadow",
+      "detail": {
+       "actor_uid": 0,
+       "audit_chain": {
+        "detail_hash": "3ba481d4dd5d06da2084742042ac9d15b49975d40adc42275a35607305dbdf23",
+        "hmac_tag": "d1aad773ed61a9bfde6638d34fd319b0c3ecf4f11627b6d11b0834f98518cb24",
+        "preimage_version": 2,
+        "prev_hash": "06566c67b539e6274caba79cdd49d3c0a5a52887af2e9d812cb8ad2b43c6042f",
+        "record_hash": "074e8c5c8c13d1a7a0c098e67771ef18b40eafc08242551788858a2966226856",
+        "seq": 4
+       },
+       "audit_detail_hash": "3ba481d4dd5d06da2084742042ac9d15b49975d40adc42275a35607305dbdf23",
+       "audit_hmac_tag": "d1aad773ed61a9bfde6638d34fd319b0c3ecf4f11627b6d11b0834f98518cb24",
+       "audit_preimage_version": 2,
+       "audit_prev_hash": "06566c67b539e6274caba79cdd49d3c0a5a52887af2e9d812cb8ad2b43c6042f",
+       "audit_record_hash": "074e8c5c8c13d1a7a0c098e67771ef18b40eafc08242551788858a2966226856",
+       "audit_seq": 4,
+       "authorized_uid": 65534,
+       "denied": false,
+       "guarded_dev": 36,
+       "guarded_ino": 271,
+       "hook": "open",
+       "incident_finding_count": 4,
+       "incident_id": "INC-000001",
+       "intent": "read",
+       "mitre_techniques": "T1055,T1059,T1574.006,T1552",
+       "pid_ns": 4026531836,
+       "playbook_code": "PB-STANDARD-TRIAGE",
+       "reason": "guarded_access_shadow",
+       "risk_score": 55
+      },
+      "enforcement_requested": false,
+      "event_id": "warden-p4-lsm-shadow:2356:6b2b8f57.388a804d.4",
+      "event_time_clock": "realtime_unix_ms",
+      "event_time_source": "kernel_monotonic",
+      "event_time_unix_ms": 1798016855869,
+      "event_type": "endpoint:access_denied",
+      "host": "warden-p4-lsm-shadow",
+      "identity_consistency": "not_applicable",
+      "kernel_event_clock": "CLOCK_MONOTONIC",
+      "kernel_event_conversion": "converted",
+      "kernel_event_conversion_reason": null,
+      "kernel_event_ts_ns": 6290246818068,
+      "kernel_event_unix_ms": 1798016855869,
+      "observed_at_unix_ms": 1798016855948,
+      "process": {
+       "cgroup": "/system.slice/incus-agent.service",
+       "cmdline": "/tmp/warden-p4/bin/p4helper guard-read /tmp/warden-p4/guard.key",
+       "comm": "p4helper",
+       "exe": "/tmp/warden-p4/bin/p4helper",
+       "pid": 2361,
+       "ppid": 2072,
+       "starttime": 629024,
+       "uid": 0
+      },
+      "schema_version": "warden.host-finding.v1",
+      "sensor_health": {
+       "dimensions": {
+        "coverage_completeness": "UNKNOWN",
+        "maintenance_state": "INACTIVE",
+        "measurement_confidence": "UNVERIFIED",
+        "operational_health": "UNKNOWN"
+       },
+       "loss_rate": null,
+       "ring_loss": "UNKNOWN",
+       "source": "no live measurement in this process",
+       "state": "UNKNOWN"
+      },
+      "severity": "medium",
+      "source": "warden",
+      "summary": "guarded-file access would deny (shadow): pid 2361 (p4helper) tried to open a guarded inode (dev=36, ino=271)",
+      "target_pid": null
+     },
+     {
+      "action": "observed",
+      "agent_id": "warden-p4-lsm-shadow",
+      "detail": {
+       "audit_chain": {
+        "detail_hash": "d681f39d8ac2606cf686a5d7ace739a1b413eb7988a310d4c9a6fef0e4d860a2",
+        "hmac_tag": "f208490ea89f4c75bb22e41122cf2a724755a3f4b4912e3ff879b7bbe56e22f1",
+        "preimage_version": 2,
+        "prev_hash": "26908d122fde4597462d5b52fdb4221e9acb8ba523c7ec17229393c32eca4ca9",
+        "record_hash": "06566c67b539e6274caba79cdd49d3c0a5a52887af2e9d812cb8ad2b43c6042f",
+        "seq": 3
+       },
+       "audit_detail_hash": "d681f39d8ac2606cf686a5d7ace739a1b413eb7988a310d4c9a6fef0e4d860a2",
+       "audit_hmac_tag": "f208490ea89f4c75bb22e41122cf2a724755a3f4b4912e3ff879b7bbe56e22f1",
+       "audit_preimage_version": 2,
+       "audit_prev_hash": "26908d122fde4597462d5b52fdb4221e9acb8ba523c7ec17229393c32eca4ca9",
+       "audit_record_hash": "06566c67b539e6274caba79cdd49d3c0a5a52887af2e9d812cb8ad2b43c6042f",
+       "audit_seq": 3,
+       "binary_trust_tier": "unpackaged_staging",
+       "elf_build_id": "fcf628fa1d110c0a77540bb0da3e6b3603cc40d1",
+       "exe_sha256": "4afaa011c8b1fe3d1038214fb3b1cdeacefdfe70644f6b057bfbfbdf44b698f6",
+       "filename": "/tmp/warden-p4/bin/p4helper",
+       "fs_verity_enabled": false,
+       "ima_status": "not_measured",
+       "in_app_cgroup": false,
+       "incident_finding_count": 3,
+       "incident_id": "INC-000001",
+       "mitre_techniques": "T1574.006",
+       "pid_ns": 4026531836,
+       "playbook_code": "PB-STANDARD-TRIAGE",
+       "provenance_lineage_risk": "anomalous_library_load",
+       "reason": "untrusted_shared_library",
+       "risk_score": 92
+      },
+      "enforcement_requested": false,
+      "event_id": "warden-p4-lsm-shadow:2356:6b2b8f57.3872388c.3",
+      "event_time_clock": "realtime_unix_ms",
+      "event_time_source": "kernel_monotonic",
+      "event_time_unix_ms": 1798016855867,
+      "event_type": "endpoint:process_creation",
+      "host": "warden-p4-lsm-shadow",
+      "identity_consistency": "not_applicable",
+      "kernel_event_clock": "CLOCK_MONOTONIC",
+      "kernel_event_conversion": "converted",
+      "kernel_event_conversion_reason": null,
+      "kernel_event_ts_ns": 6290245555081,
+      "kernel_event_unix_ms": 1798016855867,
+      "observed_at_unix_ms": 1798016855947,
+      "process": {
+       "cgroup": "/system.slice/incus-agent.service",
+       "cmdline": "/tmp/warden-p4/bin/p4helper guard-read /tmp/warden-p4/guard.key",
+       "comm": "p4helper",
+       "exe": "/tmp/warden-p4/bin/p4helper",
+       "pid": 2361,
+       "ppid": 2072,
+       "starttime": 629024,
+       "uid": 0
+      },
+      "schema_version": "warden.host-finding.v1",
+      "sensor_health": {
+       "dimensions": {
+        "coverage_completeness": "UNKNOWN",
+        "maintenance_state": "INACTIVE",
+        "measurement_confidence": "UNVERIFIED",
+        "operational_health": "UNKNOWN"
+       },
+       "loss_rate": null,
+       "ring_loss": "UNKNOWN",
+       "source": "no live measurement in this process",
+       "state": "UNKNOWN"
+      },
+      "severity": "critical",
+      "source": "warden",
+      "summary": "binary provenance threat (T1574.006): pid 2361 (p4helper) — anomalous library mapping (untrusted_shared_library) in pid 2361 (p4helper): /tmp/warden-p4/bin/p4helper",
+      "target_pid": null
+     }
+    ],
+    "received_unix_ms": 1798016855949,
+    "received_monotonic": 6290.327095091,
+    "http_status": 200
+   },
+   {
+    "seq": 136,
+    "method": "POST",
+    "path": "/api/v1/ingest/findings",
+    "headers": {
+     "host": "127.0.0.1",
+     "user-agent": "warden/0.1.0-rc.9",
+     "x-warden-schema": "warden.host-finding.v1",
+     "x-api-key": "warden-p4-local-sink-key",
+     "content-type": "application/json",
+     "content-length": "2411",
+     "connection": "keep-alive"
+    },
+    "valid_path": true,
+    "valid_auth": true,
+    "valid_schema": true,
+    "shape_ok": true,
+    "parse_error": null,
+    "valid": true,
+    "raw_body": "{\"action\":\"observed\",\"agent_id\":\"warden-p4-lsm-shadow\",\"detail\":{\"actor_uid\":0,\"audit_chain\":{\"detail_hash\":\"fcde8e258dc152a7fcbb9eb5d3f164c0798df3ea9a88e9bb9ab35bb207ecaa31\",\"hmac_tag\":\"7d543ddf7ab0a3bc7ab793c7802048904e471bfa66f6a8351e5ef963d70754f4\",\"preimage_version\":2,\"prev_hash\":\"074e8c5c8c13d1a7a0c098e67771ef18b40eafc08242551788858a2966226856\",\"record_hash\":\"0aed36d7b3f7ceabed30ea6e33fc1bc3065b4ed323496de568963f2c05dbc081\",\"seq\":5},\"audit_detail_hash\":\"fcde8e258dc152a7fcbb9eb5d3f164c0798df3ea9a88e9bb9ab35bb207ecaa31\",\"audit_hmac_tag\":\"7d543ddf7ab0a3bc7ab793c7802048904e471bfa66f6a8351e5ef963d70754f4\",\"audit_preimage_version\":2,\"audit_prev_hash\":\"074e8c5c8c13d1a7a0c098e67771ef18b40eafc08242551788858a2966226856\",\"audit_record_hash\":\"0aed36d7b3f7ceabed30ea6e33fc1bc3065b4ed323496de568963f2c05dbc081\",\"audit_seq\":5,\"authorized_uid\":65534,\"denied\":false,\"guarded_dev\":36,\"guarded_ino\":271,\"hook\":\"permission\",\"incident_finding_count\":5,\"incident_id\":\"INC-000001\",\"intent\":\"read\",\"mitre_techniques\":\"T1055,T1059,T1574.006,T1552\",\"pid_ns\":4026531836,\"playbook_code\":\"PB-STANDARD-TRIAGE\",\"reason\":\"guarded_access_shadow\",\"risk_score\":55},\"enforcement_requested\":false,\"event_id\":\"warden-p4-lsm-shadow:2356:6b2b8f57.3893f865.5\",\"event_time_clock\":\"realtime_unix_ms\",\"event_time_source\":\"kernel_monotonic\",\"event_time_unix_ms\":1798016855869,\"event_type\":\"endpoint:access_denied\",\"host\":\"warden-p4-lsm-shadow\",\"identity_consistency\":\"not_applicable\",\"kernel_event_clock\":\"CLOCK_MONOTONIC\",\"kernel_event_conversion\":\"converted\",\"kernel_event_conversion_reason\":null,\"kernel_event_ts_ns\":6290246823491,\"kernel_event_unix_ms\":1798016855869,\"observed_at_unix_ms\":1798016855949,\"process\":{\"cgroup\":\"/system.slice/incus-agent.service\",\"cmdline\":\"/tmp/warden-p4/bin/p4helper guard-read /tmp/warden-p4/guard.key\",\"comm\":\"p4helper\",\"exe\":\"/tmp/warden-p4/bin/p4helper\",\"pid\":2361,\"ppid\":2072,\"starttime\":629024,\"uid\":0},\"schema_version\":\"warden.host-finding.v1\",\"sensor_health\":{\"dimensions\":{\"coverage_completeness\":\"UNKNOWN\",\"maintenance_state\":\"INACTIVE\",\"measurement_confidence\":\"UNVERIFIED\",\"operational_health\":\"UNKNOWN\"},\"loss_rate\":null,\"ring_loss\":\"UNKNOWN\",\"source\":\"no live measurement in this process\",\"state\":\"UNKNOWN\"},\"severity\":\"medium\",\"source\":\"warden\",\"summary\":\"guarded-file access would deny (shadow): pid 2361 (p4helper) tried to permission a guarded inode (dev=36, ino=271)\",\"target_pid\":null}",
+    "envelopes": [
+     {
+      "action": "observed",
+      "agent_id": "warden-p4-lsm-shadow",
+      "detail": {
+       "actor_uid": 0,
+       "audit_chain": {
+        "detail_hash": "fcde8e258dc152a7fcbb9eb5d3f164c0798df3ea9a88e9bb9ab35bb207ecaa31",
+        "hmac_tag": "7d543ddf7ab0a3bc7ab793c7802048904e471bfa66f6a8351e5ef963d70754f4",
+        "preimage_version": 2,
+        "prev_hash": "074e8c5c8c13d1a7a0c098e67771ef18b40eafc08242551788858a2966226856",
+        "record_hash": "0aed36d7b3f7ceabed30ea6e33fc1bc3065b4ed323496de568963f2c05dbc081",
+        "seq": 5
+       },
+       "audit_detail_hash": "fcde8e258dc152a7fcbb9eb5d3f164c0798df3ea9a88e9bb9ab35bb207ecaa31",
+       "audit_hmac_tag": "7d543ddf7ab0a3bc7ab793c7802048904e471bfa66f6a8351e5ef963d70754f4",
+       "audit_preimage_version": 2,
+       "audit_prev_hash": "074e8c5c8c13d1a7a0c098e67771ef18b40eafc08242551788858a2966226856",
+       "audit_record_hash": "0aed36d7b3f7ceabed30ea6e33fc1bc3065b4ed323496de568963f2c05dbc081",
+       "audit_seq": 5,
+       "authorized_uid": 65534,
+       "denied": false,
+       "guarded_dev": 36,
+       "guarded_ino": 271,
+       "hook": "permission",
+       "incident_finding_count": 5,
+       "incident_id": "INC-000001",
+       "intent": "read",
+       "mitre_techniques": "T1055,T1059,T1574.006,T1552",
+       "pid_ns": 4026531836,
+       "playbook_code": "PB-STANDARD-TRIAGE",
+       "reason": "guarded_access_shadow",
+       "risk_score": 55
+      },
+      "enforcement_requested": false,
+      "event_id": "warden-p4-lsm-shadow:2356:6b2b8f57.3893f865.5",
+      "event_time_clock": "realtime_unix_ms",
+      "event_time_source": "kernel_monotonic",
+      "event_time_unix_ms": 1798016855869,
+      "event_type": "endpoint:access_denied",
+      "host": "warden-p4-lsm-shadow",
+      "identity_consistency": "not_applicable",
+      "kernel_event_clock": "CLOCK_MONOTONIC",
+      "kernel_event_conversion": "converted",
+      "kernel_event_conversion_reason": null,
+      "kernel_event_ts_ns": 6290246823491,
+      "kernel_event_unix_ms": 1798016855869,
+      "observed_at_unix_ms": 1798016855949,
+      "process": {
+       "cgroup": "/system.slice/incus-agent.service",
+       "cmdline": "/tmp/warden-p4/bin/p4helper guard-read /tmp/warden-p4/guard.key",
+       "comm": "p4helper",
+       "exe": "/tmp/warden-p4/bin/p4helper",
+       "pid": 2361,
+       "ppid": 2072,
+       "starttime": 629024,
+       "uid": 0
+      },
+      "schema_version": "warden.host-finding.v1",
+      "sensor_health": {
+       "dimensions": {
+        "coverage_completeness": "UNKNOWN",
+        "maintenance_state": "INACTIVE",
+        "measurement_confidence": "UNVERIFIED",
+        "operational_health": "UNKNOWN"
+       },
+       "loss_rate": null,
+       "ring_loss": "UNKNOWN",
+       "source": "no live measurement in this process",
+       "state": "UNKNOWN"
+      },
+      "severity": "medium",
+      "source": "warden",
+      "summary": "guarded-file access would deny (shadow): pid 2361 (p4helper) tried to permission a guarded inode (dev=36, ino=271)",
+      "target_pid": null
+     }
+    ],
+    "received_unix_ms": 1798016855950,
+    "received_monotonic": 6290.328040893,
+    "http_status": 200
+   }
+  ],
+  "sink_findings": [
+   {
+    "action": "observed",
+    "agent_id": "warden-p4-lsm-shadow",
+    "detail": {
+     "audit_chain": {
+      "detail_hash": "9d8c2d872742b2b383ef8291b354bf7b1f5b2220a116d941d8f11abca077b287",
+      "hmac_tag": "8a8e8a9fe2caaa2908b6f29dfc1812934e5cf0bdba669ea569e5e178163da5ff",
+      "preimage_version": 2,
+      "prev_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+      "record_hash": "42910b40cf30858f00a6b81a87db84349809d4df0897451019d990b92a1f7ec5",
+      "seq": 1
+     },
+     "audit_detail_hash": "9d8c2d872742b2b383ef8291b354bf7b1f5b2220a116d941d8f11abca077b287",
+     "audit_hmac_tag": "8a8e8a9fe2caaa2908b6f29dfc1812934e5cf0bdba669ea569e5e178163da5ff",
+     "audit_preimage_version": 2,
+     "audit_prev_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+     "audit_record_hash": "42910b40cf30858f00a6b81a87db84349809d4df0897451019d990b92a1f7ec5",
+     "audit_seq": 1,
+     "incident_finding_count": 1,
+     "incident_id": "INC-000001",
+     "memory_op": "mmap_memfd_exec",
+     "mitre_techniques": "T1055,T1620",
+     "mprotect_reqprot": 5,
+     "pid_ns": 4026531836,
+     "playbook_code": "PB-STANDARD-TRIAGE",
+     "reason": "mprotect_anon_exec",
+     "risk_score": 75
+    },
+    "enforcement_requested": false,
+    "event_id": "warden-p4-lsm-shadow:2356:6b2b8f57.38585b22.1",
+    "event_time_clock": "realtime_unix_ms",
+    "event_time_source": "kernel_monotonic",
+    "event_time_unix_ms": 1798016855867,
+    "event_type": "endpoint:process_creation",
+    "host": "warden-p4-lsm-shadow",
+    "identity_consistency": "not_applicable",
+    "kernel_event_clock": "CLOCK_MONOTONIC",
+    "kernel_event_conversion": "converted",
+    "kernel_event_conversion_reason": null,
+    "kernel_event_ts_ns": 6290245481772,
+    "kernel_event_unix_ms": 1798016855867,
+    "observed_at_unix_ms": 1798016855945,
+    "process": {
+     "cgroup": "/system.slice/incus-agent.service",
+     "cmdline": "/tmp/warden-p4/bin/p4helper guard-read /tmp/warden-p4/guard.key",
+     "comm": "p4helper",
+     "exe": "/tmp/warden-p4/bin/p4helper",
+     "pid": 2361,
+     "ppid": 2072,
+     "starttime": 629024,
+     "uid": 0
+    },
+    "schema_version": "warden.host-finding.v1",
+    "sensor_health": {
+     "dimensions": {
+      "coverage_completeness": "UNKNOWN",
+      "maintenance_state": "INACTIVE",
+      "measurement_confidence": "UNVERIFIED",
+      "operational_health": "UNKNOWN"
+     },
+     "loss_rate": null,
+     "ring_loss": "UNKNOWN",
+     "source": "no live measurement in this process",
+     "state": "UNKNOWN"
+    },
+    "severity": "high",
+    "source": "warden",
+    "summary": "in-memory executable protection (memfd/tmpfs/unlinked mmap PROT_EXEC) by pid 2361 (p4helper) — reqprot=0x5",
+    "target_pid": null,
+    "_sink_seq": 134,
+    "_sink_received_monotonic": 6290.323946795,
+    "_sink_valid": true
+   },
+   {
+    "action": "observed",
+    "agent_id": "warden-p4-lsm-shadow",
+    "detail": {
+     "audit_chain": {
+      "detail_hash": "3f6e3dcc8e3780c7dae70edc8ab937a850e4e2968f58977ccd12560aab30afad",
+      "hmac_tag": "0a4c152d27c535c1f6a8d767dfb048433bd6c9970ad7f7613e11588667b23ba5",
+      "preimage_version": 2,
+      "prev_hash": "42910b40cf30858f00a6b81a87db84349809d4df0897451019d990b92a1f7ec5",
+      "record_hash": "26908d122fde4597462d5b52fdb4221e9acb8ba523c7ec17229393c32eca4ca9",
+      "seq": 2
+     },
+     "audit_detail_hash": "3f6e3dcc8e3780c7dae70edc8ab937a850e4e2968f58977ccd12560aab30afad",
+     "audit_hmac_tag": "0a4c152d27c535c1f6a8d767dfb048433bd6c9970ad7f7613e11588667b23ba5",
+     "audit_preimage_version": 2,
+     "audit_prev_hash": "42910b40cf30858f00a6b81a87db84349809d4df0897451019d990b92a1f7ec5",
+     "audit_record_hash": "26908d122fde4597462d5b52fdb4221e9acb8ba523c7ec17229393c32eca4ca9",
+     "audit_seq": 2,
+     "engine": "unknown_malware_tracker",
+     "incident_finding_count": 2,
+     "incident_id": "INC-000001",
+     "mitre_techniques": "T1055,T1059",
+     "playbook_code": "PB-STANDARD-TRIAGE",
+     "reason": "unknown_malware_calibrated_score",
+     "risk_score": 75,
+     "score": 65,
+     "signals": [
+      "staging_path_exec",
+      "unpackaged_binary",
+      "rwx_anonymous_mprotect"
+     ],
+     "threshold": 60
+    },
+    "enforcement_requested": false,
+    "event_id": "warden-p4-lsm-shadow:2356:6b2b8f57.385b2266.2",
+    "event_time_clock": "realtime_unix_ms",
+    "event_time_source": "kernel_monotonic",
+    "event_time_unix_ms": 1798016855867,
+    "event_type": "endpoint:process_creation",
+    "host": "warden-p4-lsm-shadow",
+    "identity_consistency": "not_applicable",
+    "kernel_event_clock": "CLOCK_MONOTONIC",
+    "kernel_event_conversion": "converted",
+    "kernel_event_conversion_reason": null,
+    "kernel_event_ts_ns": 6290245481772,
+    "kernel_event_unix_ms": 1798016855867,
+    "observed_at_unix_ms": 1798016855945,
+    "process": {
+     "cgroup": "/system.slice/incus-agent.service",
+     "cmdline": "/tmp/warden-p4/bin/p4helper guard-read /tmp/warden-p4/guard.key",
+     "comm": "p4helper",
+     "exe": "/tmp/warden-p4/bin/p4helper",
+     "pid": 2361,
+     "ppid": 2072,
+     "starttime": 629024,
+     "uid": 0
+    },
+    "schema_version": "warden.host-finding.v1",
+    "sensor_health": {
+     "dimensions": {
+      "coverage_completeness": "UNKNOWN",
+      "maintenance_state": "INACTIVE",
+      "measurement_confidence": "UNVERIFIED",
+      "operational_health": "UNKNOWN"
+     },
+     "loss_rate": null,
+     "ring_loss": "UNKNOWN",
+     "source": "no live measurement in this process",
+     "state": "UNKNOWN"
+    },
+    "severity": "high",
+    "source": "warden",
+    "summary": "calibrated unknown malware behavioral threshold exceeded (score=65/60): pid=2361 (p4helper) signals=[\"staging_path_exec\", \"unpackaged_binary\", \"rwx_anonymous_mprotect\"]",
+    "target_pid": null,
+    "_sink_seq": 134,
+    "_sink_received_monotonic": 6290.323946795,
+    "_sink_valid": true
+   },
+   {
+    "action": "observed",
+    "agent_id": "warden-p4-lsm-shadow",
+    "detail": {
+     "actor_uid": 0,
+     "audit_chain": {
+      "detail_hash": "3ba481d4dd5d06da2084742042ac9d15b49975d40adc42275a35607305dbdf23",
+      "hmac_tag": "d1aad773ed61a9bfde6638d34fd319b0c3ecf4f11627b6d11b0834f98518cb24",
+      "preimage_version": 2,
+      "prev_hash": "06566c67b539e6274caba79cdd49d3c0a5a52887af2e9d812cb8ad2b43c6042f",
+      "record_hash": "074e8c5c8c13d1a7a0c098e67771ef18b40eafc08242551788858a2966226856",
+      "seq": 4
+     },
+     "audit_detail_hash": "3ba481d4dd5d06da2084742042ac9d15b49975d40adc42275a35607305dbdf23",
+     "audit_hmac_tag": "d1aad773ed61a9bfde6638d34fd319b0c3ecf4f11627b6d11b0834f98518cb24",
+     "audit_preimage_version": 2,
+     "audit_prev_hash": "06566c67b539e6274caba79cdd49d3c0a5a52887af2e9d812cb8ad2b43c6042f",
+     "audit_record_hash": "074e8c5c8c13d1a7a0c098e67771ef18b40eafc08242551788858a2966226856",
+     "audit_seq": 4,
+     "authorized_uid": 65534,
+     "denied": false,
+     "guarded_dev": 36,
+     "guarded_ino": 271,
+     "hook": "open",
+     "incident_finding_count": 4,
+     "incident_id": "INC-000001",
+     "intent": "read",
+     "mitre_techniques": "T1055,T1059,T1574.006,T1552",
+     "pid_ns": 4026531836,
+     "playbook_code": "PB-STANDARD-TRIAGE",
+     "reason": "guarded_access_shadow",
+     "risk_score": 55
+    },
+    "enforcement_requested": false,
+    "event_id": "warden-p4-lsm-shadow:2356:6b2b8f57.388a804d.4",
+    "event_time_clock": "realtime_unix_ms",
+    "event_time_source": "kernel_monotonic",
+    "event_time_unix_ms": 1798016855869,
+    "event_type": "endpoint:access_denied",
+    "host": "warden-p4-lsm-shadow",
+    "identity_consistency": "not_applicable",
+    "kernel_event_clock": "CLOCK_MONOTONIC",
+    "kernel_event_conversion": "converted",
+    "kernel_event_conversion_reason": null,
+    "kernel_event_ts_ns": 6290246818068,
+    "kernel_event_unix_ms": 1798016855869,
+    "observed_at_unix_ms": 1798016855948,
+    "process": {
+     "cgroup": "/system.slice/incus-agent.service",
+     "cmdline": "/tmp/warden-p4/bin/p4helper guard-read /tmp/warden-p4/guard.key",
+     "comm": "p4helper",
+     "exe": "/tmp/warden-p4/bin/p4helper",
+     "pid": 2361,
+     "ppid": 2072,
+     "starttime": 629024,
+     "uid": 0
+    },
+    "schema_version": "warden.host-finding.v1",
+    "sensor_health": {
+     "dimensions": {
+      "coverage_completeness": "UNKNOWN",
+      "maintenance_state": "INACTIVE",
+      "measurement_confidence": "UNVERIFIED",
+      "operational_health": "UNKNOWN"
+     },
+     "loss_rate": null,
+     "ring_loss": "UNKNOWN",
+     "source": "no live measurement in this process",
+     "state": "UNKNOWN"
+    },
+    "severity": "medium",
+    "source": "warden",
+    "summary": "guarded-file access would deny (shadow): pid 2361 (p4helper) tried to open a guarded inode (dev=36, ino=271)",
+    "target_pid": null,
+    "_sink_seq": 135,
+    "_sink_received_monotonic": 6290.327095091,
+    "_sink_valid": true
+   },
+   {
+    "action": "observed",
+    "agent_id": "warden-p4-lsm-shadow",
+    "detail": {
+     "audit_chain": {
+      "detail_hash": "d681f39d8ac2606cf686a5d7ace739a1b413eb7988a310d4c9a6fef0e4d860a2",
+      "hmac_tag": "f208490ea89f4c75bb22e41122cf2a724755a3f4b4912e3ff879b7bbe56e22f1",
+      "preimage_version": 2,
+      "prev_hash": "26908d122fde4597462d5b52fdb4221e9acb8ba523c7ec17229393c32eca4ca9",
+      "record_hash": "06566c67b539e6274caba79cdd49d3c0a5a52887af2e9d812cb8ad2b43c6042f",
+      "seq": 3
+     },
+     "audit_detail_hash": "d681f39d8ac2606cf686a5d7ace739a1b413eb7988a310d4c9a6fef0e4d860a2",
+     "audit_hmac_tag": "f208490ea89f4c75bb22e41122cf2a724755a3f4b4912e3ff879b7bbe56e22f1",
+     "audit_preimage_version": 2,
+     "audit_prev_hash": "26908d122fde4597462d5b52fdb4221e9acb8ba523c7ec17229393c32eca4ca9",
+     "audit_record_hash": "06566c67b539e6274caba79cdd49d3c0a5a52887af2e9d812cb8ad2b43c6042f",
+     "audit_seq": 3,
+     "binary_trust_tier": "unpackaged_staging",
+     "elf_build_id": "fcf628fa1d110c0a77540bb0da3e6b3603cc40d1",
+     "exe_sha256": "4afaa011c8b1fe3d1038214fb3b1cdeacefdfe70644f6b057bfbfbdf44b698f6",
+     "filename": "/tmp/warden-p4/bin/p4helper",
+     "fs_verity_enabled": false,
+     "ima_status": "not_measured",
+     "in_app_cgroup": false,
+     "incident_finding_count": 3,
+     "incident_id": "INC-000001",
+     "mitre_techniques": "T1574.006",
+     "pid_ns": 4026531836,
+     "playbook_code": "PB-STANDARD-TRIAGE",
+     "provenance_lineage_risk": "anomalous_library_load",
+     "reason": "untrusted_shared_library",
+     "risk_score": 92
+    },
+    "enforcement_requested": false,
+    "event_id": "warden-p4-lsm-shadow:2356:6b2b8f57.3872388c.3",
+    "event_time_clock": "realtime_unix_ms",
+    "event_time_source": "kernel_monotonic",
+    "event_time_unix_ms": 1798016855867,
+    "event_type": "endpoint:process_creation",
+    "host": "warden-p4-lsm-shadow",
+    "identity_consistency": "not_applicable",
+    "kernel_event_clock": "CLOCK_MONOTONIC",
+    "kernel_event_conversion": "converted",
+    "kernel_event_conversion_reason": null,
+    "kernel_event_ts_ns": 6290245555081,
+    "kernel_event_unix_ms": 1798016855867,
+    "observed_at_unix_ms": 1798016855947,
+    "process": {
+     "cgroup": "/system.slice/incus-agent.service",
+     "cmdline": "/tmp/warden-p4/bin/p4helper guard-read /tmp/warden-p4/guard.key",
+     "comm": "p4helper",
+     "exe": "/tmp/warden-p4/bin/p4helper",
+     "pid": 2361,
+     "ppid": 2072,
+     "starttime": 629024,
+     "uid": 0
+    },
+    "schema_version": "warden.host-finding.v1",
+    "sensor_health": {
+     "dimensions": {
+      "coverage_completeness": "UNKNOWN",
+      "maintenance_state": "INACTIVE",
+      "measurement_confidence": "UNVERIFIED",
+      "operational_health": "UNKNOWN"
+     },
+     "loss_rate": null,
+     "ring_loss": "UNKNOWN",
+     "source": "no live measurement in this process",
+     "state": "UNKNOWN"
+    },
+    "severity": "critical",
+    "source": "warden",
+    "summary": "binary provenance threat (T1574.006): pid 2361 (p4helper) — anomalous library mapping (untrusted_shared_library) in pid 2361 (p4helper): /tmp/warden-p4/bin/p4helper",
+    "target_pid": null,
+    "_sink_seq": 135,
+    "_sink_received_monotonic": 6290.327095091,
+    "_sink_valid": true
+   },
+   {
+    "action": "observed",
+    "agent_id": "warden-p4-lsm-shadow",
+    "detail": {
+     "actor_uid": 0,
+     "audit_chain": {
+      "detail_hash": "fcde8e258dc152a7fcbb9eb5d3f164c0798df3ea9a88e9bb9ab35bb207ecaa31",
+      "hmac_tag": "7d543ddf7ab0a3bc7ab793c7802048904e471bfa66f6a8351e5ef963d70754f4",
+      "preimage_version": 2,
+      "prev_hash": "074e8c5c8c13d1a7a0c098e67771ef18b40eafc08242551788858a2966226856",
+      "record_hash": "0aed36d7b3f7ceabed30ea6e33fc1bc3065b4ed323496de568963f2c05dbc081",
+      "seq": 5
+     },
+     "audit_detail_hash": "fcde8e258dc152a7fcbb9eb5d3f164c0798df3ea9a88e9bb9ab35bb207ecaa31",
+     "audit_hmac_tag": "7d543ddf7ab0a3bc7ab793c7802048904e471bfa66f6a8351e5ef963d70754f4",
+     "audit_preimage_version": 2,
+     "audit_prev_hash": "074e8c5c8c13d1a7a0c098e67771ef18b40eafc08242551788858a2966226856",
+     "audit_record_hash": "0aed36d7b3f7ceabed30ea6e33fc1bc3065b4ed323496de568963f2c05dbc081",
+     "audit_seq": 5,
+     "authorized_uid": 65534,
+     "denied": false,
+     "guarded_dev": 36,
+     "guarded_ino": 271,
+     "hook": "permission",
+     "incident_finding_count": 5,
+     "incident_id": "INC-000001",
+     "intent": "read",
+     "mitre_techniques": "T1055,T1059,T1574.006,T1552",
+     "pid_ns": 4026531836,
+     "playbook_code": "PB-STANDARD-TRIAGE",
+     "reason": "guarded_access_shadow",
+     "risk_score": 55
+    },
+    "enforcement_requested": false,
+    "event_id": "warden-p4-lsm-shadow:2356:6b2b8f57.3893f865.5",
+    "event_time_clock": "realtime_unix_ms",
+    "event_time_source": "kernel_monotonic",
+    "event_time_unix_ms": 1798016855869,
+    "event_type": "endpoint:access_denied",
+    "host": "warden-p4-lsm-shadow",
+    "identity_consistency": "not_applicable",
+    "kernel_event_clock": "CLOCK_MONOTONIC",
+    "kernel_event_conversion": "converted",
+    "kernel_event_conversion_reason": null,
+    "kernel_event_ts_ns": 6290246823491,
+    "kernel_event_unix_ms": 1798016855869,
+    "observed_at_unix_ms": 1798016855949,
+    "process": {
+     "cgroup": "/system.slice/incus-agent.service",
+     "cmdline": "/tmp/warden-p4/bin/p4helper guard-read /tmp/warden-p4/guard.key",
+     "comm": "p4helper",
+     "exe": "/tmp/warden-p4/bin/p4helper",
+     "pid": 2361,
+     "ppid": 2072,
+     "starttime": 629024,
+     "uid": 0
+    },
+    "schema_version": "warden.host-finding.v1",
+    "sensor_health": {
+     "dimensions": {
+      "coverage_completeness": "UNKNOWN",
+      "maintenance_state": "INACTIVE",
+      "measurement_confidence": "UNVERIFIED",
+      "operational_health": "UNKNOWN"
+     },
+     "loss_rate": null,
+     "ring_loss": "UNKNOWN",
+     "source": "no live measurement in this process",
+     "state": "UNKNOWN"
+    },
+    "severity": "medium",
+    "source": "warden",
+    "summary": "guarded-file access would deny (shadow): pid 2361 (p4helper) tried to permission a guarded inode (dev=36, ino=271)",
+    "target_pid": null,
+    "_sink_seq": 136,
+    "_sink_received_monotonic": 6290.328040893,
+    "_sink_valid": true
+   }
+  ],
+  "invalid_sink_requests": [],
+  "raw_alert_summary": {
+   "source": "sink",
+   "trigger_pid": 2361,
+   "attributed": [
+    {
+     "source": "sink",
+     "event_id": "warden-p4-lsm-shadow:2356:6b2b8f57.38585b22.1",
+     "event_type": "endpoint:process_creation",
+     "severity": "high",
+     "reason": "mprotect_anon_exec",
+     "actor_pid": 2361,
+     "target_pid": null,
+     "action": "observed",
+     "attributed_to_trigger": true
+    },
+    {
+     "source": "sink",
+     "event_id": "warden-p4-lsm-shadow:2356:6b2b8f57.385b2266.2",
+     "event_type": "endpoint:process_creation",
+     "severity": "high",
+     "reason": "unknown_malware_calibrated_score",
+     "actor_pid": 2361,
+     "target_pid": null,
+     "action": "observed",
+     "attributed_to_trigger": true
+    },
+    {
+     "source": "sink",
+     "event_id": "warden-p4-lsm-shadow:2356:6b2b8f57.388a804d.4",
+     "event_type": "endpoint:access_denied",
+     "severity": "medium",
+     "reason": "guarded_access_shadow",
+     "actor_pid": 2361,
+     "target_pid": null,
+     "action": "observed",
+     "attributed_to_trigger": true
+    },
+    {
+     "source": "sink",
+     "event_id": "warden-p4-lsm-shadow:2356:6b2b8f57.3872388c.3",
+     "event_type": "endpoint:process_creation",
+     "severity": "critical",
+     "reason": "untrusted_shared_library",
+     "actor_pid": 2361,
+     "target_pid": null,
+     "action": "observed",
+     "attributed_to_trigger": true
+    },
+    {
+     "source": "sink",
+     "event_id": "warden-p4-lsm-shadow:2356:6b2b8f57.3893f865.5",
+     "event_type": "endpoint:access_denied",
+     "severity": "medium",
+     "reason": "guarded_access_shadow",
+     "actor_pid": 2361,
+     "target_pid": null,
+     "action": "observed",
+     "attributed_to_trigger": true
+    }
+   ],
+   "unattributed": [],
+   "journal_attributed_count": 3
+  }
+ },
+ "counters": null,
+ "detection": {
+  "expected": {
+   "event_type": "endpoint:access_denied",
+   "severity": "medium",
+   "reason": "guarded_access_shadow",
+   "denied": false,
+   "intent": "read",
+   "actor_uid": 0,
+   "authorized_uid": 65534,
+   "actor_pid": 2361,
+   "action": "observed",
+   "hook": "open"
+  },
+  "tp": true,
+  "fn": false,
+  "tn": null,
+  "fp": null,
+  "matched_envelopes": [
+   {
+    "action": "observed",
+    "agent_id": "warden-p4-lsm-shadow",
+    "detail": {
+     "actor_uid": 0,
+     "audit_chain": {
+      "detail_hash": "3ba481d4dd5d06da2084742042ac9d15b49975d40adc42275a35607305dbdf23",
+      "hmac_tag": "d1aad773ed61a9bfde6638d34fd319b0c3ecf4f11627b6d11b0834f98518cb24",
+      "preimage_version": 2,
+      "prev_hash": "06566c67b539e6274caba79cdd49d3c0a5a52887af2e9d812cb8ad2b43c6042f",
+      "record_hash": "074e8c5c8c13d1a7a0c098e67771ef18b40eafc08242551788858a2966226856",
+      "seq": 4
+     },
+     "audit_detail_hash": "3ba481d4dd5d06da2084742042ac9d15b49975d40adc42275a35607305dbdf23",
+     "audit_hmac_tag": "d1aad773ed61a9bfde6638d34fd319b0c3ecf4f11627b6d11b0834f98518cb24",
+     "audit_preimage_version": 2,
+     "audit_prev_hash": "06566c67b539e6274caba79cdd49d3c0a5a52887af2e9d812cb8ad2b43c6042f",
+     "audit_record_hash": "074e8c5c8c13d1a7a0c098e67771ef18b40eafc08242551788858a2966226856",
+     "audit_seq": 4,
+     "authorized_uid": 65534,
+     "denied": false,
+     "guarded_dev": 36,
+     "guarded_ino": 271,
+     "hook": "open",
+     "incident_finding_count": 4,
+     "incident_id": "INC-000001",
+     "intent": "read",
+     "mitre_techniques": "T1055,T1059,T1574.006,T1552",
+     "pid_ns": 4026531836,
+     "playbook_code": "PB-STANDARD-TRIAGE",
+     "reason": "guarded_access_shadow",
+     "risk_score": 55
+    },
+    "enforcement_requested": false,
+    "event_id": "warden-p4-lsm-shadow:2356:6b2b8f57.388a804d.4",
+    "event_time_clock": "realtime_unix_ms",
+    "event_time_source": "kernel_monotonic",
+    "event_time_unix_ms": 1798016855869,
+    "event_type": "endpoint:access_denied",
+    "host": "warden-p4-lsm-shadow",
+    "identity_consistency": "not_applicable",
+    "kernel_event_clock": "CLOCK_MONOTONIC",
+    "kernel_event_conversion": "converted",
+    "kernel_event_conversion_reason": null,
+    "kernel_event_ts_ns": 6290246818068,
+    "kernel_event_unix_ms": 1798016855869,
+    "observed_at_unix_ms": 1798016855948,
+    "process": {
+     "cgroup": "/system.slice/incus-agent.service",
+     "cmdline": "/tmp/warden-p4/bin/p4helper guard-read /tmp/warden-p4/guard.key",
+     "comm": "p4helper",
+     "exe": "/tmp/warden-p4/bin/p4helper",
+     "pid": 2361,
+     "ppid": 2072,
+     "starttime": 629024,
+     "uid": 0
+    },
+    "schema_version": "warden.host-finding.v1",
+    "sensor_health": {
+     "dimensions": {
+      "coverage_completeness": "UNKNOWN",
+      "maintenance_state": "INACTIVE",
+      "measurement_confidence": "UNVERIFIED",
+      "operational_health": "UNKNOWN"
+     },
+     "loss_rate": null,
+     "ring_loss": "UNKNOWN",
+     "source": "no live measurement in this process",
+     "state": "UNKNOWN"
+    },
+    "severity": "medium",
+    "source": "warden",
+    "summary": "guarded-file access would deny (shadow): pid 2361 (p4helper) tried to open a guarded inode (dev=36, ino=271)",
+    "target_pid": null,
+    "_sink_seq": 135,
+    "_sink_received_monotonic": 6290.327095091,
+    "_sink_valid": true
+   }
+  ],
+  "journal_basic_matches": [
+   {
+    "event_id": "warden-p4-lsm-shadow:2356:6b2b8f57.388a804d.4",
+    "severity": "medium",
+    "event_type": "endpoint:access_denied",
+    "action": "observed",
+    "pid": 2361,
+    "line": "[2026-12-23T09:07:35.948Z WARN  warden::daemon] [event_id=warden-p4-lsm-shadow:2356:6b2b8f57.388a804d.4] medium endpoint:access_denied action=observed pid=2361"
+   }
+  ],
+  "raw_alert_present": true,
+  "raw_alert_summary": {
+   "source": "sink",
+   "trigger_pid": 2361,
+   "attributed": [
+    {
+     "source": "sink",
+     "event_id": "warden-p4-lsm-shadow:2356:6b2b8f57.38585b22.1",
+     "event_type": "endpoint:process_creation",
+     "severity": "high",
+     "reason": "mprotect_anon_exec",
+     "actor_pid": 2361,
+     "target_pid": null,
+     "action": "observed",
+     "attributed_to_trigger": true
+    },
+    {
+     "source": "sink",
+     "event_id": "warden-p4-lsm-shadow:2356:6b2b8f57.385b2266.2",
+     "event_type": "endpoint:process_creation",
+     "severity": "high",
+     "reason": "unknown_malware_calibrated_score",
+     "actor_pid": 2361,
+     "target_pid": null,
+     "action": "observed",
+     "attributed_to_trigger": true
+    },
+    {
+     "source": "sink",
+     "event_id": "warden-p4-lsm-shadow:2356:6b2b8f57.388a804d.4",
+     "event_type": "endpoint:access_denied",
+     "severity": "medium",
+     "reason": "guarded_access_shadow",
+     "actor_pid": 2361,
+     "target_pid": null,
+     "action": "observed",
+     "attributed_to_trigger": true
+    },
+    {
+     "source": "sink",
+     "event_id": "warden-p4-lsm-shadow:2356:6b2b8f57.3872388c.3",
+     "event_type": "endpoint:process_creation",
+     "severity": "critical",
+     "reason": "untrusted_shared_library",
+     "actor_pid": 2361,
+     "target_pid": null,
+     "action": "observed",
+     "attributed_to_trigger": true
+    },
+    {
+     "source": "sink",
+     "event_id": "warden-p4-lsm-shadow:2356:6b2b8f57.3893f865.5",
+     "event_type": "endpoint:access_denied",
+     "severity": "medium",
+     "reason": "guarded_access_shadow",
+     "actor_pid": 2361,
+     "target_pid": null,
+     "action": "observed",
+     "attributed_to_trigger": true
+    }
+   ],
+   "unattributed": [],
+   "journal_attributed_count": 3
+  },
+  "severity_expected": "medium",
+  "severity_observed": [
+   "medium"
+  ],
+  "severity_escalated": false,
+  "adjudication": "attack_positive"
+ },
+ "enforcement": {
+  "class": "shadow_allowed",
+  "expected": "operation allowed; no enforcement",
+  "ok": true,
+  "tp": null,
+  "fn": null,
+  "fp": null,
+  "tn": null,
+  "applicable": false,
+  "details": {
+   "helper": {
+    "op": "guard-read",
+    "uid": 0,
+    "fsuid": 0,
+    "ok": true,
+    "errno": 0
+   }
+  }
+ },
+ "teardown": {
+  "disarmed": null,
+  "disarm_line": null,
+  "daemon_exit": 0,
+  "teardown_error": null
+ },
+ "cleanup": {
+  "guard_key_uid": 65534,
+  "guard_key_mode": "0o600",
+  "children_reaped": true,
+  "cgroup_procs": {
+   "warden_p4_app": [],
+   "warden_p4_sibling": []
+  },
+  "cgroup_empty": true,
+  "pins_after_ok": true
+ },
+ "pins_pre_ok": true,
+ "error_traceback": null,
+ "mismatches": [],
+ "raw_log_rel": "units/A11-open_read-r1/warden.log",
+ "out_dir_rel": "units/A11-open_read-r1"
+}

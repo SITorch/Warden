@@ -1,0 +1,8 @@
+label=PRE_FIX_DISCOVERY — NOT QUALIFICATION (continuation A2 legacy-signature compatibility mode)
+phase=3
+total=46
+blocked=1
+fail=3
+pass=42
+cleanup=PASS
+overall=FAIL

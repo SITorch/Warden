@@ -1,0 +1,22 @@
+{
+  "nodes": null,
+  "summary": {
+    "accepted_risk_cves": 0,
+    "advisory_count": 8,
+    "avg_cis_score": 0,
+    "by_severity": {
+      "critical": 0,
+      "high": 0,
+      "low": 0,
+      "medium": 0
+    },
+    "kev_active_cves": 0,
+    "kev_feed_size": 6,
+    "network_exposed_cves": 0,
+    "nodes_scanned": 0,
+    "open_cves": 0,
+    "packages_tracked": 0,
+    "recent_drifts": 0,
+    "runtime_active_cves": 0
+  }
+}

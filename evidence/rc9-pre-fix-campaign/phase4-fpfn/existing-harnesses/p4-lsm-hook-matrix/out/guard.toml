@@ -1,0 +1,127 @@
+schema_version = 1
+mode = "enforce"
+
+[enforce]
+arm = false
+
+[protect]
+protect_self = true
+
+[[protect.targets]]
+uid = 65534
+
+[[protect.targets]]
+exe = "/root/warden-lsm-rc8-kxckn39q/prot-python"
+
+[[enforce.guarded_files]]
+path = "/tmp/warden-lsm-rc8-7wp9ies4/file_open.key"
+authorized_uid = 65534
+deny = ["read", "write", "exec"]
+
+[[enforce.guarded_files]]
+path = "/tmp/warden-lsm-rc8-7wp9ies4/mmap_file.key"
+authorized_uid = 65534
+deny = ["read", "write", "exec"]
+
+[[enforce.guarded_files]]
+path = "/tmp/warden-lsm-rc8-7wp9ies4/inode_unlink.key"
+authorized_uid = 65534
+deny = ["read", "write", "exec"]
+
+[[enforce.guarded_files]]
+path = "/tmp/warden-lsm-rc8-7wp9ies4/inode_rename.key"
+authorized_uid = 65534
+deny = ["read", "write", "exec"]
+
+[[enforce.guarded_files]]
+path = "/tmp/warden-lsm-rc8-7wp9ies4/inode_link.key"
+authorized_uid = 65534
+deny = ["read", "write", "exec"]
+
+[[enforce.guarded_files]]
+path = "/tmp/warden-lsm-rc8-7wp9ies4/inode_setattr.key"
+authorized_uid = 65534
+deny = ["read", "write", "exec"]
+
+[[enforce.guarded_files]]
+path = "/tmp/warden-lsm-rc8-7wp9ies4/file_permission.key"
+authorized_uid = 65534
+deny = ["read", "write", "exec"]
+
+[[enforce.guarded_files]]
+path = "/tmp/warden-lsm-rc8-7wp9ies4/file_mprotect.key"
+authorized_uid = 65534
+deny = ["read", "write", "exec"]
+
+[[enforce.guarded_files]]
+path = "/tmp/warden-lsm-rc8-7wp9ies4/rmdir_ancestor/inside.key"
+authorized_uid = 65534
+deny = ["read", "write", "exec"]
+
+[[enforce.guarded_files]]
+path = "/tmp/warden-lsm-rc8-7wp9ies4/inode_setxattr.key"
+authorized_uid = 65534
+deny = ["read", "write", "exec"]
+
+[[enforce.guarded_files]]
+path = "/tmp/warden-lsm-rc8-7wp9ies4/inode_removexattr.key"
+authorized_uid = 65534
+deny = ["read", "write", "exec"]
+
+[[enforce.guarded_files]]
+path = "/tmp/warden-lsm-rc8-7wp9ies4/file_ioctl.key"
+authorized_uid = 65534
+deny = ["read", "write", "exec"]
+
+[[enforce.guarded_files]]
+path = "/tmp/warden-lsm-rc8-7wp9ies4/inode_getattr.key"
+authorized_uid = 65534
+deny = ["read", "write", "exec"]
+
+[[enforce.guarded_files]]
+path = "/tmp/warden-lsm-rc8-7wp9ies4/file_receive.key"
+authorized_uid = 65534
+deny = ["read", "write", "exec"]
+
+[[enforce.guarded_files]]
+path = "/tmp/warden-lsm-rc8-7wp9ies4/taint.key"
+authorized_uid = 65534
+deny = ["read", "write", "exec"]
+authorized_exe = "/usr/bin/python3.13"
+
+[[enforce.guarded_files]]
+path = "/tmp/warden-lsm-rc8-7wp9ies4/taint_clear.key"
+authorized_uid = 0
+deny = ["read", "write", "exec"]
+allow_root = true
+authorized_exe = "/usr/bin/python3.13"
+
+[[enforce.guarded_files]]
+path = "/tmp/warden-lsm-rc8-7wp9ies4/mount_target/payload.key"
+authorized_uid = 65534
+deny = ["read", "write", "exec"]
+
+[[enforce.guarded_files]]
+path = "/tmp/warden-lsm-rc8-7wp9ies4/allowroot_target/payload.key"
+authorized_uid = 0
+deny = ["read", "write", "exec"]
+allow_root = true
+
+[[enforce.guarded_files]]
+path = "/tmp/warden-lsm-rc8-7wp9ies4/umount_src/payload.key"
+authorized_uid = 65534
+deny = ["read", "write", "exec"]
+
+[[enforce.guarded_files]]
+path = "/dev/shm/warden-rc8-pivot/pivot.key"
+authorized_uid = 0
+deny = ["read", "write", "exec"]
+allow_root = true
+
+[bridge]
+url = "http://127.0.0.1:40819/api/v1/ingest/findings"
+api_key = "warden-rc8-lsm-qualification-local-sink"
+host = "warden-rc8-lsm-matrix"
+spool_path = "/root/warden-lsm-rc8-kxckn39q/bridge_spool.jsonl"
+spool_max_bytes = 16777216
+timeout_ms = 2000

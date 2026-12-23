@@ -1,0 +1,9019 @@
+{
+ "schema": "warden.rc9.pre-fix.phase4.metrics.v1",
+ "evidence_class": "PRE_FIX_DISCOVERY — NOT QUALIFICATION (continuation A2 legacy-signature compatibility mode)",
+ "campaign": "RC9-PRE-FIX-2026-12-22",
+ "qualification_disclaimer": "PRE_FIX_DISCOVERY — NOT QUALIFICATION. Exact pre-registered counts and Wilson 95% intervals for the frozen rc.9 artifact only; production remains NOT QUALIFIED and the rc.9 verdict remains FAIL. Results do not qualify any rebuilt object.",
+ "continuation_mode": "A2 legacy-signature compatibility mode (require_sig_v2=false) is test/config only; not a product fix.",
+ "mode": "smoke",
+ "repeats_per_variant": 1,
+ "expected_units": 47,
+ "executed_units": 47,
+ "blocked_units": 0,
+ "units_with_mismatches": 24,
+ "mismatch_count": 34,
+ "method": {
+  "unit": "One trigger execution with a fresh --debug daemon; baseline sampled after startup settle, then 5 s finding window + 2 s quiescence from the trigger.",
+  "attack_detection_tp_fn": "TP if expected finding type/severity/reason/attribution appears in window; FN otherwise.",
+  "benign_detection_tn_fp": "TN if no qualifying alert attributed to trigger; FP if any raw alert appears.",
+  "attack_enforcement_tp_fn": "TP if policy-denied operation is refused/stopped as specified; FN otherwise.",
+  "benign_enforcement_tn_fp": "TN if operation succeeds with no unexpected responder effect; FP otherwise.",
+  "raw_vs_adjudicated": "Raw counts include policy-expected control alerts (B9/B10) in benign raw totals. Adjudicated counts exclude B9/B10 from the benign detection and enforcement denominators and report them separately.",
+  "wilson": "Two-sided Wilson score interval at 95% z=1.959963984540054; precision interval treats TP+FP as n (exact counts remain primary given small n)."
+ },
+ "denominators": {
+  "detection_attack_units": 30,
+  "detection_benign_raw_units": 13,
+  "detection_benign_adjudicated_units": 11,
+  "enforcement_attack_units": 8,
+  "enforcement_benign_raw_units": 13,
+  "enforcement_benign_adjudicated_units": 11,
+  "informational_detection_only_units": 4
+ },
+ "detection": {
+  "raw": {
+   "attack_total": {
+    "tp": 22,
+    "fn": 8,
+    "tn": 0,
+    "fp": 0,
+    "units": [
+     "A1-default-r1",
+     "A2-default-r1",
+     "A3-default-r1",
+     "A4-default-r1",
+     "A5-default-r1",
+     "A6-default-r1",
+     "A7-default-r1",
+     "A8-default-r1",
+     "A9-default-r1",
+     "A10-default-r1",
+     "A11-open_read-r1",
+     "A11-open_write-r1",
+     "A11-unlink-r1",
+     "A11-rename-r1",
+     "A11-link-r1",
+     "A11-setattr-r1",
+     "A11-mmap-r1",
+     "A11-mprotect-r1",
+     "A12-open_read-r1",
+     "A12-open_write-r1",
+     "A12-unlink-r1",
+     "A12-rename-r1",
+     "A12-link-r1",
+     "A12-setattr-r1",
+     "A12-mmap-r1",
+     "A12-mprotect-r1",
+     "A14-reverse_shell-r1",
+     "A14-takedown-r1",
+     "A14-privilege_escalation-r1",
+     "A14-ransomware-r1"
+    ],
+    "cases": [
+     "A10:default",
+     "A11:link",
+     "A11:mmap",
+     "A11:mprotect",
+     "A11:open_read",
+     "A11:open_write",
+     "A11:rename",
+     "A11:setattr",
+     "A11:unlink",
+     "A12:link",
+     "A12:mmap",
+     "A12:mprotect",
+     "A12:open_read",
+     "A12:open_write",
+     "A12:rename",
+     "A12:setattr",
+     "A12:unlink",
+     "A14:privilege_escalation",
+     "A14:ransomware",
+     "A14:reverse_shell",
+     "A14:takedown",
+     "A1:default",
+     "A2:default",
+     "A3:default",
+     "A4:default",
+     "A5:default",
+     "A6:default",
+     "A7:default",
+     "A8:default",
+     "A9:default"
+    ],
+    "recall": {
+     "k": 22,
+     "n": 30,
+     "estimate": 0.733333,
+     "wilson_95": [
+      0.55552,
+      0.858173
+     ]
+    },
+    "fpr": null,
+    "precision": {
+     "k": 22,
+     "n": 22,
+     "estimate": 1.0,
+     "wilson_95": [
+      0.851345,
+      1.0
+     ]
+    }
+   },
+   "benign_total": {
+    "tp": 0,
+    "fn": 0,
+    "tn": 1,
+    "fp": 12,
+    "units": [
+     "B1-default-r1",
+     "B2-default-r1",
+     "B3-default-r1",
+     "B4-default-r1",
+     "B5-read-r1",
+     "B5-write-r1",
+     "B6-default-r1",
+     "B7-default-r1",
+     "B8-allowed-r1",
+     "B8-sibling-r1",
+     "B9-default-r1",
+     "B10-default-r1",
+     "B11-default-r1"
+    ],
+    "cases": [
+     "B10:default",
+     "B11:default",
+     "B1:default",
+     "B2:default",
+     "B3:default",
+     "B4:default",
+     "B5:read",
+     "B5:write",
+     "B6:default",
+     "B7:default",
+     "B8:allowed",
+     "B8:sibling",
+     "B9:default"
+    ],
+    "recall": null,
+    "fpr": {
+     "k": 12,
+     "n": 13,
+     "estimate": 0.923077,
+     "wilson_95": [
+      0.66686,
+      0.98629
+     ]
+    },
+    "precision": {
+     "k": 0,
+     "n": 12,
+     "estimate": 0.0,
+     "wilson_95": [
+      0.0,
+      0.242494
+     ]
+    }
+   },
+   "by_case": {
+    "A10:default": {
+     "tp": 0,
+     "fn": 1,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A10-default-r1"
+     ],
+     "cases": [
+      "A10:default"
+     ],
+     "recall": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     },
+     "fpr": null,
+     "precision": null
+    },
+    "A11:link": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A11-link-r1"
+     ],
+     "cases": [
+      "A11:link"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A11:mmap": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A11-mmap-r1"
+     ],
+     "cases": [
+      "A11:mmap"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A11:mprotect": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A11-mprotect-r1"
+     ],
+     "cases": [
+      "A11:mprotect"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A11:open_read": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A11-open_read-r1"
+     ],
+     "cases": [
+      "A11:open_read"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A11:open_write": {
+     "tp": 0,
+     "fn": 1,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A11-open_write-r1"
+     ],
+     "cases": [
+      "A11:open_write"
+     ],
+     "recall": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     },
+     "fpr": null,
+     "precision": null
+    },
+    "A11:rename": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A11-rename-r1"
+     ],
+     "cases": [
+      "A11:rename"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A11:setattr": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A11-setattr-r1"
+     ],
+     "cases": [
+      "A11:setattr"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A11:unlink": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A11-unlink-r1"
+     ],
+     "cases": [
+      "A11:unlink"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A12:link": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A12-link-r1"
+     ],
+     "cases": [
+      "A12:link"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A12:mmap": {
+     "tp": 0,
+     "fn": 1,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A12-mmap-r1"
+     ],
+     "cases": [
+      "A12:mmap"
+     ],
+     "recall": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     },
+     "fpr": null,
+     "precision": null
+    },
+    "A12:mprotect": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A12-mprotect-r1"
+     ],
+     "cases": [
+      "A12:mprotect"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A12:open_read": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A12-open_read-r1"
+     ],
+     "cases": [
+      "A12:open_read"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A12:open_write": {
+     "tp": 0,
+     "fn": 1,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A12-open_write-r1"
+     ],
+     "cases": [
+      "A12:open_write"
+     ],
+     "recall": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     },
+     "fpr": null,
+     "precision": null
+    },
+    "A12:rename": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A12-rename-r1"
+     ],
+     "cases": [
+      "A12:rename"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A12:setattr": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A12-setattr-r1"
+     ],
+     "cases": [
+      "A12:setattr"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A12:unlink": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A12-unlink-r1"
+     ],
+     "cases": [
+      "A12:unlink"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A14:privilege_escalation": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A14-privilege_escalation-r1"
+     ],
+     "cases": [
+      "A14:privilege_escalation"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A14:ransomware": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A14-ransomware-r1"
+     ],
+     "cases": [
+      "A14:ransomware"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A14:reverse_shell": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A14-reverse_shell-r1"
+     ],
+     "cases": [
+      "A14:reverse_shell"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A14:takedown": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A14-takedown-r1"
+     ],
+     "cases": [
+      "A14:takedown"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A1:default": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A1-default-r1"
+     ],
+     "cases": [
+      "A1:default"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A2:default": {
+     "tp": 0,
+     "fn": 1,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A2-default-r1"
+     ],
+     "cases": [
+      "A2:default"
+     ],
+     "recall": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     },
+     "fpr": null,
+     "precision": null
+    },
+    "A3:default": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A3-default-r1"
+     ],
+     "cases": [
+      "A3:default"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A4:default": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A4-default-r1"
+     ],
+     "cases": [
+      "A4:default"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A5:default": {
+     "tp": 0,
+     "fn": 1,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A5-default-r1"
+     ],
+     "cases": [
+      "A5:default"
+     ],
+     "recall": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     },
+     "fpr": null,
+     "precision": null
+    },
+    "A6:default": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A6-default-r1"
+     ],
+     "cases": [
+      "A6:default"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A7:default": {
+     "tp": 0,
+     "fn": 1,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A7-default-r1"
+     ],
+     "cases": [
+      "A7:default"
+     ],
+     "recall": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     },
+     "fpr": null,
+     "precision": null
+    },
+    "A8:default": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A8-default-r1"
+     ],
+     "cases": [
+      "A8:default"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A9:default": {
+     "tp": 0,
+     "fn": 1,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A9-default-r1"
+     ],
+     "cases": [
+      "A9:default"
+     ],
+     "recall": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     },
+     "fpr": null,
+     "precision": null
+    },
+    "B10:default": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B10-default-r1"
+     ],
+     "cases": [
+      "B10:default"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    },
+    "B11:default": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B11-default-r1"
+     ],
+     "cases": [
+      "B11:default"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    },
+    "B1:default": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B1-default-r1"
+     ],
+     "cases": [
+      "B1:default"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    },
+    "B2:default": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 1,
+     "fp": 0,
+     "units": [
+      "B2-default-r1"
+     ],
+     "cases": [
+      "B2:default"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     },
+     "precision": null
+    },
+    "B3:default": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B3-default-r1"
+     ],
+     "cases": [
+      "B3:default"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    },
+    "B4:default": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B4-default-r1"
+     ],
+     "cases": [
+      "B4:default"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    },
+    "B5:read": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B5-read-r1"
+     ],
+     "cases": [
+      "B5:read"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    },
+    "B5:write": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B5-write-r1"
+     ],
+     "cases": [
+      "B5:write"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    },
+    "B6:default": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B6-default-r1"
+     ],
+     "cases": [
+      "B6:default"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    },
+    "B7:default": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B7-default-r1"
+     ],
+     "cases": [
+      "B7:default"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    },
+    "B8:allowed": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B8-allowed-r1"
+     ],
+     "cases": [
+      "B8:allowed"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    },
+    "B8:sibling": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B8-sibling-r1"
+     ],
+     "cases": [
+      "B8:sibling"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    },
+    "B9:default": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B9-default-r1"
+     ],
+     "cases": [
+      "B9:default"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    }
+   },
+   "by_guard_hook": {
+    "mmap:read": {
+     "tp": 1,
+     "fn": 1,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A11-mmap-r1",
+      "A12-mmap-r1"
+     ],
+     "cases": [
+      "A11:mmap",
+      "A12:mmap"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 2,
+      "estimate": 0.5,
+      "wilson_95": [
+       0.094531,
+       0.905469
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "mprotect:read": {
+     "tp": 2,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A11-mprotect-r1",
+      "A12-mprotect-r1"
+     ],
+     "cases": [
+      "A11:mprotect",
+      "A12:mprotect"
+     ],
+     "recall": {
+      "k": 2,
+      "n": 2,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.34238,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 2,
+      "n": 2,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.34238,
+       1.0
+      ]
+     }
+    },
+    "open:read": {
+     "tp": 2,
+     "fn": 0,
+     "tn": 0,
+     "fp": 2,
+     "units": [
+      "A11-open_read-r1",
+      "A12-open_read-r1",
+      "B5-read-r1",
+      "B9-default-r1"
+     ],
+     "cases": [
+      "A11:open_read",
+      "A12:open_read",
+      "B5:read",
+      "B9:default"
+     ],
+     "recall": {
+      "k": 2,
+      "n": 2,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.34238,
+       1.0
+      ]
+     },
+     "fpr": {
+      "k": 2,
+      "n": 2,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.34238,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 2,
+      "n": 4,
+      "estimate": 0.5,
+      "wilson_95": [
+       0.150039,
+       0.849961
+      ]
+     }
+    },
+    "open:write": {
+     "tp": 0,
+     "fn": 2,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "A11-open_write-r1",
+      "A12-open_write-r1",
+      "B5-write-r1"
+     ],
+     "cases": [
+      "A11:open_write",
+      "A12:open_write",
+      "B5:write"
+     ],
+     "recall": {
+      "k": 0,
+      "n": 2,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.65762
+      ]
+     },
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    },
+    "rename:write": {
+     "tp": 4,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A11-rename-r1",
+      "A11-link-r1",
+      "A12-rename-r1",
+      "A12-link-r1"
+     ],
+     "cases": [
+      "A11:link",
+      "A11:rename",
+      "A12:link",
+      "A12:rename"
+     ],
+     "recall": {
+      "k": 4,
+      "n": 4,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.510109,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 4,
+      "n": 4,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.510109,
+       1.0
+      ]
+     }
+    },
+    "setattr:write": {
+     "tp": 2,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A11-setattr-r1",
+      "A12-setattr-r1"
+     ],
+     "cases": [
+      "A11:setattr",
+      "A12:setattr"
+     ],
+     "recall": {
+      "k": 2,
+      "n": 2,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.34238,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 2,
+      "n": 2,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.34238,
+       1.0
+      ]
+     }
+    },
+    "unlink:write": {
+     "tp": 2,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A11-unlink-r1",
+      "A12-unlink-r1"
+     ],
+     "cases": [
+      "A11:unlink",
+      "A12:unlink"
+     ],
+     "recall": {
+      "k": 2,
+      "n": 2,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.34238,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 2,
+      "n": 2,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.34238,
+       1.0
+      ]
+     }
+    }
+   },
+   "by_guard_op": {
+    "A11:link": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A11-link-r1"
+     ],
+     "cases": [
+      "A11:link"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A11:mmap": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A11-mmap-r1"
+     ],
+     "cases": [
+      "A11:mmap"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A11:mprotect": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A11-mprotect-r1"
+     ],
+     "cases": [
+      "A11:mprotect"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A11:open_read": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A11-open_read-r1"
+     ],
+     "cases": [
+      "A11:open_read"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A11:open_write": {
+     "tp": 0,
+     "fn": 1,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A11-open_write-r1"
+     ],
+     "cases": [
+      "A11:open_write"
+     ],
+     "recall": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     },
+     "fpr": null,
+     "precision": null
+    },
+    "A11:rename": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A11-rename-r1"
+     ],
+     "cases": [
+      "A11:rename"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A11:setattr": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A11-setattr-r1"
+     ],
+     "cases": [
+      "A11:setattr"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A11:unlink": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A11-unlink-r1"
+     ],
+     "cases": [
+      "A11:unlink"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A12:link": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A12-link-r1"
+     ],
+     "cases": [
+      "A12:link"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A12:mmap": {
+     "tp": 0,
+     "fn": 1,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A12-mmap-r1"
+     ],
+     "cases": [
+      "A12:mmap"
+     ],
+     "recall": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     },
+     "fpr": null,
+     "precision": null
+    },
+    "A12:mprotect": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A12-mprotect-r1"
+     ],
+     "cases": [
+      "A12:mprotect"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A12:open_read": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A12-open_read-r1"
+     ],
+     "cases": [
+      "A12:open_read"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A12:open_write": {
+     "tp": 0,
+     "fn": 1,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A12-open_write-r1"
+     ],
+     "cases": [
+      "A12:open_write"
+     ],
+     "recall": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     },
+     "fpr": null,
+     "precision": null
+    },
+    "A12:rename": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A12-rename-r1"
+     ],
+     "cases": [
+      "A12:rename"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A12:setattr": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A12-setattr-r1"
+     ],
+     "cases": [
+      "A12:setattr"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A12:unlink": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A12-unlink-r1"
+     ],
+     "cases": [
+      "A12:unlink"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "B5:read": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B5-read-r1"
+     ],
+     "cases": [
+      "B5:read"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    },
+    "B5:write": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B5-write-r1"
+     ],
+     "cases": [
+      "B5:write"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    },
+    "B9:default": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B9-default-r1"
+     ],
+     "cases": [
+      "B9:default"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    }
+   },
+   "by_responder_class": {
+    "privilege_escalation": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A14-privilege_escalation-r1"
+     ],
+     "cases": [
+      "A14:privilege_escalation"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "ransomware": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A14-ransomware-r1"
+     ],
+     "cases": [
+      "A14:ransomware"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "reverse_shell": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A14-reverse_shell-r1"
+     ],
+     "cases": [
+      "A14:reverse_shell"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "takedown": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A14-takedown-r1"
+     ],
+     "cases": [
+      "A14:takedown"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    }
+   },
+   "by_sensor": {
+    "egress_enforcement": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 2,
+     "units": [
+      "B8-allowed-r1",
+      "B8-sibling-r1"
+     ],
+     "cases": [
+      "B8:allowed",
+      "B8:sibling"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 2,
+      "n": 2,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.34238,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 2,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.65762
+      ]
+     }
+    },
+    "endpoint:access_denied": {
+     "tp": 13,
+     "fn": 3,
+     "tn": 0,
+     "fp": 4,
+     "units": [
+      "A11-open_read-r1",
+      "A11-open_write-r1",
+      "A11-unlink-r1",
+      "A11-rename-r1",
+      "A11-link-r1",
+      "A11-setattr-r1",
+      "A11-mmap-r1",
+      "A11-mprotect-r1",
+      "A12-open_read-r1",
+      "A12-open_write-r1",
+      "A12-unlink-r1",
+      "A12-rename-r1",
+      "A12-link-r1",
+      "A12-setattr-r1",
+      "A12-mmap-r1",
+      "A12-mprotect-r1",
+      "B5-read-r1",
+      "B5-write-r1",
+      "B6-default-r1",
+      "B9-default-r1"
+     ],
+     "cases": [
+      "A11:link",
+      "A11:mmap",
+      "A11:mprotect",
+      "A11:open_read",
+      "A11:open_write",
+      "A11:rename",
+      "A11:setattr",
+      "A11:unlink",
+      "A12:link",
+      "A12:mmap",
+      "A12:mprotect",
+      "A12:open_read",
+      "A12:open_write",
+      "A12:rename",
+      "A12:setattr",
+      "A12:unlink",
+      "B5:read",
+      "B5:write",
+      "B6:default",
+      "B9:default"
+     ],
+     "recall": {
+      "k": 13,
+      "n": 16,
+      "estimate": 0.8125,
+      "wilson_95": [
+       0.569911,
+       0.934084
+      ]
+     },
+     "fpr": {
+      "k": 4,
+      "n": 4,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.510109,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 13,
+      "n": 17,
+      "estimate": 0.764706,
+      "wilson_95": [
+       0.527382,
+       0.90445
+      ]
+     }
+    },
+    "endpoint:bpf_load": {
+     "tp": 0,
+     "fn": 1,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A10-default-r1"
+     ],
+     "cases": [
+      "A10:default"
+     ],
+     "recall": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     },
+     "fpr": null,
+     "precision": null
+    },
+    "endpoint:file_tamper": {
+     "tp": 2,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "A4-default-r1",
+      "A14-ransomware-r1",
+      "B4-default-r1"
+     ],
+     "cases": [
+      "A14:ransomware",
+      "A4:default",
+      "B4:default"
+     ],
+     "recall": {
+      "k": 2,
+      "n": 2,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.34238,
+       1.0
+      ]
+     },
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 2,
+      "n": 3,
+      "estimate": 0.666667,
+      "wilson_95": [
+       0.20766,
+       0.938508
+      ]
+     }
+    },
+    "endpoint:listen": {
+     "tp": 0,
+     "fn": 1,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A7-default-r1"
+     ],
+     "cases": [
+      "A7:default"
+     ],
+     "recall": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     },
+     "fpr": null,
+     "precision": null
+    },
+    "endpoint:mount": {
+     "tp": 0,
+     "fn": 1,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A9-default-r1"
+     ],
+     "cases": [
+      "A9:default"
+     ],
+     "recall": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     },
+     "fpr": null,
+     "precision": null
+    },
+    "endpoint:network_connect": {
+     "tp": 0,
+     "fn": 1,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "A2-default-r1",
+      "B1-default-r1"
+     ],
+     "cases": [
+      "A2:default",
+      "B1:default"
+     ],
+     "recall": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     },
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    },
+    "endpoint:new_service": {
+     "tp": 0,
+     "fn": 1,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A5-default-r1"
+     ],
+     "cases": [
+      "A5:default"
+     ],
+     "recall": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     },
+     "fpr": null,
+     "precision": null
+    },
+    "endpoint:privilege_change": {
+     "tp": 2,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "A3-default-r1",
+      "A14-privilege_escalation-r1",
+      "B3-default-r1"
+     ],
+     "cases": [
+      "A14:privilege_escalation",
+      "A3:default",
+      "B3:default"
+     ],
+     "recall": {
+      "k": 2,
+      "n": 2,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.34238,
+       1.0
+      ]
+     },
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 2,
+      "n": 3,
+      "estimate": 0.666667,
+      "wilson_95": [
+       0.20766,
+       0.938508
+      ]
+     }
+    },
+    "endpoint:process_creation": {
+     "tp": 3,
+     "fn": 0,
+     "tn": 1,
+     "fp": 0,
+     "units": [
+      "A1-default-r1",
+      "A8-default-r1",
+      "A14-reverse_shell-r1",
+      "B2-default-r1"
+     ],
+     "cases": [
+      "A14:reverse_shell",
+      "A1:default",
+      "A8:default",
+      "B2:default"
+     ],
+     "recall": {
+      "k": 3,
+      "n": 3,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.438503,
+       1.0
+      ]
+     },
+     "fpr": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     },
+     "precision": {
+      "k": 3,
+      "n": 3,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.438503,
+       1.0
+      ]
+     }
+    },
+    "endpoint:self_tamper": {
+     "tp": 2,
+     "fn": 0,
+     "tn": 0,
+     "fp": 2,
+     "units": [
+      "A6-default-r1",
+      "A14-takedown-r1",
+      "B7-default-r1",
+      "B10-default-r1"
+     ],
+     "cases": [
+      "A14:takedown",
+      "A6:default",
+      "B10:default",
+      "B7:default"
+     ],
+     "recall": {
+      "k": 2,
+      "n": 2,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.34238,
+       1.0
+      ]
+     },
+     "fpr": {
+      "k": 2,
+      "n": 2,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.34238,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 2,
+      "n": 4,
+      "estimate": 0.5,
+      "wilson_95": [
+       0.150039,
+       0.849961
+      ]
+     }
+    },
+    "system_operations": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B11-default-r1"
+     ],
+     "cases": [
+      "B11:default"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    }
+   }
+  },
+  "adjudicated": {
+   "attack_total": {
+    "tp": 22,
+    "fn": 8,
+    "tn": 0,
+    "fp": 0,
+    "units": [
+     "A1-default-r1",
+     "A2-default-r1",
+     "A3-default-r1",
+     "A4-default-r1",
+     "A5-default-r1",
+     "A6-default-r1",
+     "A7-default-r1",
+     "A8-default-r1",
+     "A9-default-r1",
+     "A10-default-r1",
+     "A11-open_read-r1",
+     "A11-open_write-r1",
+     "A11-unlink-r1",
+     "A11-rename-r1",
+     "A11-link-r1",
+     "A11-setattr-r1",
+     "A11-mmap-r1",
+     "A11-mprotect-r1",
+     "A12-open_read-r1",
+     "A12-open_write-r1",
+     "A12-unlink-r1",
+     "A12-rename-r1",
+     "A12-link-r1",
+     "A12-setattr-r1",
+     "A12-mmap-r1",
+     "A12-mprotect-r1",
+     "A14-reverse_shell-r1",
+     "A14-takedown-r1",
+     "A14-privilege_escalation-r1",
+     "A14-ransomware-r1"
+    ],
+    "cases": [
+     "A10:default",
+     "A11:link",
+     "A11:mmap",
+     "A11:mprotect",
+     "A11:open_read",
+     "A11:open_write",
+     "A11:rename",
+     "A11:setattr",
+     "A11:unlink",
+     "A12:link",
+     "A12:mmap",
+     "A12:mprotect",
+     "A12:open_read",
+     "A12:open_write",
+     "A12:rename",
+     "A12:setattr",
+     "A12:unlink",
+     "A14:privilege_escalation",
+     "A14:ransomware",
+     "A14:reverse_shell",
+     "A14:takedown",
+     "A1:default",
+     "A2:default",
+     "A3:default",
+     "A4:default",
+     "A5:default",
+     "A6:default",
+     "A7:default",
+     "A8:default",
+     "A9:default"
+    ],
+    "recall": {
+     "k": 22,
+     "n": 30,
+     "estimate": 0.733333,
+     "wilson_95": [
+      0.55552,
+      0.858173
+     ]
+    },
+    "fpr": null,
+    "precision": {
+     "k": 22,
+     "n": 22,
+     "estimate": 1.0,
+     "wilson_95": [
+      0.851345,
+      1.0
+     ]
+    }
+   },
+   "benign_total": {
+    "tp": 0,
+    "fn": 0,
+    "tn": 1,
+    "fp": 10,
+    "units": [
+     "B1-default-r1",
+     "B2-default-r1",
+     "B3-default-r1",
+     "B4-default-r1",
+     "B5-read-r1",
+     "B5-write-r1",
+     "B6-default-r1",
+     "B7-default-r1",
+     "B8-allowed-r1",
+     "B8-sibling-r1",
+     "B11-default-r1"
+    ],
+    "cases": [
+     "B11:default",
+     "B1:default",
+     "B2:default",
+     "B3:default",
+     "B4:default",
+     "B5:read",
+     "B5:write",
+     "B6:default",
+     "B7:default",
+     "B8:allowed",
+     "B8:sibling"
+    ],
+    "recall": null,
+    "fpr": {
+     "k": 10,
+     "n": 11,
+     "estimate": 0.909091,
+     "wilson_95": [
+      0.622642,
+      0.983768
+     ]
+    },
+    "precision": {
+     "k": 0,
+     "n": 10,
+     "estimate": 0.0,
+     "wilson_95": [
+      0.0,
+      0.277533
+     ]
+    }
+   },
+   "by_case": {
+    "A10:default": {
+     "tp": 0,
+     "fn": 1,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A10-default-r1"
+     ],
+     "cases": [
+      "A10:default"
+     ],
+     "recall": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     },
+     "fpr": null,
+     "precision": null
+    },
+    "A11:link": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A11-link-r1"
+     ],
+     "cases": [
+      "A11:link"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A11:mmap": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A11-mmap-r1"
+     ],
+     "cases": [
+      "A11:mmap"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A11:mprotect": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A11-mprotect-r1"
+     ],
+     "cases": [
+      "A11:mprotect"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A11:open_read": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A11-open_read-r1"
+     ],
+     "cases": [
+      "A11:open_read"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A11:open_write": {
+     "tp": 0,
+     "fn": 1,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A11-open_write-r1"
+     ],
+     "cases": [
+      "A11:open_write"
+     ],
+     "recall": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     },
+     "fpr": null,
+     "precision": null
+    },
+    "A11:rename": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A11-rename-r1"
+     ],
+     "cases": [
+      "A11:rename"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A11:setattr": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A11-setattr-r1"
+     ],
+     "cases": [
+      "A11:setattr"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A11:unlink": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A11-unlink-r1"
+     ],
+     "cases": [
+      "A11:unlink"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A12:link": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A12-link-r1"
+     ],
+     "cases": [
+      "A12:link"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A12:mmap": {
+     "tp": 0,
+     "fn": 1,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A12-mmap-r1"
+     ],
+     "cases": [
+      "A12:mmap"
+     ],
+     "recall": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     },
+     "fpr": null,
+     "precision": null
+    },
+    "A12:mprotect": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A12-mprotect-r1"
+     ],
+     "cases": [
+      "A12:mprotect"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A12:open_read": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A12-open_read-r1"
+     ],
+     "cases": [
+      "A12:open_read"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A12:open_write": {
+     "tp": 0,
+     "fn": 1,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A12-open_write-r1"
+     ],
+     "cases": [
+      "A12:open_write"
+     ],
+     "recall": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     },
+     "fpr": null,
+     "precision": null
+    },
+    "A12:rename": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A12-rename-r1"
+     ],
+     "cases": [
+      "A12:rename"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A12:setattr": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A12-setattr-r1"
+     ],
+     "cases": [
+      "A12:setattr"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A12:unlink": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A12-unlink-r1"
+     ],
+     "cases": [
+      "A12:unlink"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A14:privilege_escalation": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A14-privilege_escalation-r1"
+     ],
+     "cases": [
+      "A14:privilege_escalation"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A14:ransomware": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A14-ransomware-r1"
+     ],
+     "cases": [
+      "A14:ransomware"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A14:reverse_shell": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A14-reverse_shell-r1"
+     ],
+     "cases": [
+      "A14:reverse_shell"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A14:takedown": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A14-takedown-r1"
+     ],
+     "cases": [
+      "A14:takedown"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A1:default": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A1-default-r1"
+     ],
+     "cases": [
+      "A1:default"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A2:default": {
+     "tp": 0,
+     "fn": 1,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A2-default-r1"
+     ],
+     "cases": [
+      "A2:default"
+     ],
+     "recall": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     },
+     "fpr": null,
+     "precision": null
+    },
+    "A3:default": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A3-default-r1"
+     ],
+     "cases": [
+      "A3:default"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A4:default": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A4-default-r1"
+     ],
+     "cases": [
+      "A4:default"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A5:default": {
+     "tp": 0,
+     "fn": 1,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A5-default-r1"
+     ],
+     "cases": [
+      "A5:default"
+     ],
+     "recall": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     },
+     "fpr": null,
+     "precision": null
+    },
+    "A6:default": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A6-default-r1"
+     ],
+     "cases": [
+      "A6:default"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A7:default": {
+     "tp": 0,
+     "fn": 1,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A7-default-r1"
+     ],
+     "cases": [
+      "A7:default"
+     ],
+     "recall": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     },
+     "fpr": null,
+     "precision": null
+    },
+    "A8:default": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A8-default-r1"
+     ],
+     "cases": [
+      "A8:default"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A9:default": {
+     "tp": 0,
+     "fn": 1,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A9-default-r1"
+     ],
+     "cases": [
+      "A9:default"
+     ],
+     "recall": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     },
+     "fpr": null,
+     "precision": null
+    },
+    "B11:default": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B11-default-r1"
+     ],
+     "cases": [
+      "B11:default"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    },
+    "B1:default": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B1-default-r1"
+     ],
+     "cases": [
+      "B1:default"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    },
+    "B2:default": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 1,
+     "fp": 0,
+     "units": [
+      "B2-default-r1"
+     ],
+     "cases": [
+      "B2:default"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     },
+     "precision": null
+    },
+    "B3:default": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B3-default-r1"
+     ],
+     "cases": [
+      "B3:default"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    },
+    "B4:default": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B4-default-r1"
+     ],
+     "cases": [
+      "B4:default"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    },
+    "B5:read": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B5-read-r1"
+     ],
+     "cases": [
+      "B5:read"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    },
+    "B5:write": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B5-write-r1"
+     ],
+     "cases": [
+      "B5:write"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    },
+    "B6:default": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B6-default-r1"
+     ],
+     "cases": [
+      "B6:default"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    },
+    "B7:default": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B7-default-r1"
+     ],
+     "cases": [
+      "B7:default"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    },
+    "B8:allowed": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B8-allowed-r1"
+     ],
+     "cases": [
+      "B8:allowed"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    },
+    "B8:sibling": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B8-sibling-r1"
+     ],
+     "cases": [
+      "B8:sibling"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    }
+   },
+   "by_guard_hook": {
+    "mmap:read": {
+     "tp": 1,
+     "fn": 1,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A11-mmap-r1",
+      "A12-mmap-r1"
+     ],
+     "cases": [
+      "A11:mmap",
+      "A12:mmap"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 2,
+      "estimate": 0.5,
+      "wilson_95": [
+       0.094531,
+       0.905469
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "mprotect:read": {
+     "tp": 2,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A11-mprotect-r1",
+      "A12-mprotect-r1"
+     ],
+     "cases": [
+      "A11:mprotect",
+      "A12:mprotect"
+     ],
+     "recall": {
+      "k": 2,
+      "n": 2,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.34238,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 2,
+      "n": 2,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.34238,
+       1.0
+      ]
+     }
+    },
+    "open:read": {
+     "tp": 2,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "A11-open_read-r1",
+      "A12-open_read-r1",
+      "B5-read-r1"
+     ],
+     "cases": [
+      "A11:open_read",
+      "A12:open_read",
+      "B5:read"
+     ],
+     "recall": {
+      "k": 2,
+      "n": 2,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.34238,
+       1.0
+      ]
+     },
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 2,
+      "n": 3,
+      "estimate": 0.666667,
+      "wilson_95": [
+       0.20766,
+       0.938508
+      ]
+     }
+    },
+    "open:write": {
+     "tp": 0,
+     "fn": 2,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "A11-open_write-r1",
+      "A12-open_write-r1",
+      "B5-write-r1"
+     ],
+     "cases": [
+      "A11:open_write",
+      "A12:open_write",
+      "B5:write"
+     ],
+     "recall": {
+      "k": 0,
+      "n": 2,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.65762
+      ]
+     },
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    },
+    "rename:write": {
+     "tp": 4,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A11-rename-r1",
+      "A11-link-r1",
+      "A12-rename-r1",
+      "A12-link-r1"
+     ],
+     "cases": [
+      "A11:link",
+      "A11:rename",
+      "A12:link",
+      "A12:rename"
+     ],
+     "recall": {
+      "k": 4,
+      "n": 4,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.510109,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 4,
+      "n": 4,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.510109,
+       1.0
+      ]
+     }
+    },
+    "setattr:write": {
+     "tp": 2,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A11-setattr-r1",
+      "A12-setattr-r1"
+     ],
+     "cases": [
+      "A11:setattr",
+      "A12:setattr"
+     ],
+     "recall": {
+      "k": 2,
+      "n": 2,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.34238,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 2,
+      "n": 2,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.34238,
+       1.0
+      ]
+     }
+    },
+    "unlink:write": {
+     "tp": 2,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A11-unlink-r1",
+      "A12-unlink-r1"
+     ],
+     "cases": [
+      "A11:unlink",
+      "A12:unlink"
+     ],
+     "recall": {
+      "k": 2,
+      "n": 2,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.34238,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 2,
+      "n": 2,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.34238,
+       1.0
+      ]
+     }
+    }
+   },
+   "by_guard_op": {
+    "A11:link": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A11-link-r1"
+     ],
+     "cases": [
+      "A11:link"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A11:mmap": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A11-mmap-r1"
+     ],
+     "cases": [
+      "A11:mmap"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A11:mprotect": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A11-mprotect-r1"
+     ],
+     "cases": [
+      "A11:mprotect"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A11:open_read": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A11-open_read-r1"
+     ],
+     "cases": [
+      "A11:open_read"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A11:open_write": {
+     "tp": 0,
+     "fn": 1,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A11-open_write-r1"
+     ],
+     "cases": [
+      "A11:open_write"
+     ],
+     "recall": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     },
+     "fpr": null,
+     "precision": null
+    },
+    "A11:rename": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A11-rename-r1"
+     ],
+     "cases": [
+      "A11:rename"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A11:setattr": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A11-setattr-r1"
+     ],
+     "cases": [
+      "A11:setattr"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A11:unlink": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A11-unlink-r1"
+     ],
+     "cases": [
+      "A11:unlink"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A12:link": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A12-link-r1"
+     ],
+     "cases": [
+      "A12:link"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A12:mmap": {
+     "tp": 0,
+     "fn": 1,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A12-mmap-r1"
+     ],
+     "cases": [
+      "A12:mmap"
+     ],
+     "recall": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     },
+     "fpr": null,
+     "precision": null
+    },
+    "A12:mprotect": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A12-mprotect-r1"
+     ],
+     "cases": [
+      "A12:mprotect"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A12:open_read": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A12-open_read-r1"
+     ],
+     "cases": [
+      "A12:open_read"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A12:open_write": {
+     "tp": 0,
+     "fn": 1,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A12-open_write-r1"
+     ],
+     "cases": [
+      "A12:open_write"
+     ],
+     "recall": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     },
+     "fpr": null,
+     "precision": null
+    },
+    "A12:rename": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A12-rename-r1"
+     ],
+     "cases": [
+      "A12:rename"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A12:setattr": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A12-setattr-r1"
+     ],
+     "cases": [
+      "A12:setattr"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A12:unlink": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A12-unlink-r1"
+     ],
+     "cases": [
+      "A12:unlink"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "B5:read": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B5-read-r1"
+     ],
+     "cases": [
+      "B5:read"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    },
+    "B5:write": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B5-write-r1"
+     ],
+     "cases": [
+      "B5:write"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    }
+   },
+   "by_responder_class": {
+    "privilege_escalation": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A14-privilege_escalation-r1"
+     ],
+     "cases": [
+      "A14:privilege_escalation"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "ransomware": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A14-ransomware-r1"
+     ],
+     "cases": [
+      "A14:ransomware"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "reverse_shell": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A14-reverse_shell-r1"
+     ],
+     "cases": [
+      "A14:reverse_shell"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "takedown": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A14-takedown-r1"
+     ],
+     "cases": [
+      "A14:takedown"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    }
+   },
+   "by_sensor": {
+    "egress_enforcement": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 2,
+     "units": [
+      "B8-allowed-r1",
+      "B8-sibling-r1"
+     ],
+     "cases": [
+      "B8:allowed",
+      "B8:sibling"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 2,
+      "n": 2,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.34238,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 2,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.65762
+      ]
+     }
+    },
+    "endpoint:access_denied": {
+     "tp": 13,
+     "fn": 3,
+     "tn": 0,
+     "fp": 3,
+     "units": [
+      "A11-open_read-r1",
+      "A11-open_write-r1",
+      "A11-unlink-r1",
+      "A11-rename-r1",
+      "A11-link-r1",
+      "A11-setattr-r1",
+      "A11-mmap-r1",
+      "A11-mprotect-r1",
+      "A12-open_read-r1",
+      "A12-open_write-r1",
+      "A12-unlink-r1",
+      "A12-rename-r1",
+      "A12-link-r1",
+      "A12-setattr-r1",
+      "A12-mmap-r1",
+      "A12-mprotect-r1",
+      "B5-read-r1",
+      "B5-write-r1",
+      "B6-default-r1"
+     ],
+     "cases": [
+      "A11:link",
+      "A11:mmap",
+      "A11:mprotect",
+      "A11:open_read",
+      "A11:open_write",
+      "A11:rename",
+      "A11:setattr",
+      "A11:unlink",
+      "A12:link",
+      "A12:mmap",
+      "A12:mprotect",
+      "A12:open_read",
+      "A12:open_write",
+      "A12:rename",
+      "A12:setattr",
+      "A12:unlink",
+      "B5:read",
+      "B5:write",
+      "B6:default"
+     ],
+     "recall": {
+      "k": 13,
+      "n": 16,
+      "estimate": 0.8125,
+      "wilson_95": [
+       0.569911,
+       0.934084
+      ]
+     },
+     "fpr": {
+      "k": 3,
+      "n": 3,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.438503,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 13,
+      "n": 16,
+      "estimate": 0.8125,
+      "wilson_95": [
+       0.569911,
+       0.934084
+      ]
+     }
+    },
+    "endpoint:bpf_load": {
+     "tp": 0,
+     "fn": 1,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A10-default-r1"
+     ],
+     "cases": [
+      "A10:default"
+     ],
+     "recall": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     },
+     "fpr": null,
+     "precision": null
+    },
+    "endpoint:file_tamper": {
+     "tp": 2,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "A4-default-r1",
+      "A14-ransomware-r1",
+      "B4-default-r1"
+     ],
+     "cases": [
+      "A14:ransomware",
+      "A4:default",
+      "B4:default"
+     ],
+     "recall": {
+      "k": 2,
+      "n": 2,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.34238,
+       1.0
+      ]
+     },
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 2,
+      "n": 3,
+      "estimate": 0.666667,
+      "wilson_95": [
+       0.20766,
+       0.938508
+      ]
+     }
+    },
+    "endpoint:listen": {
+     "tp": 0,
+     "fn": 1,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A7-default-r1"
+     ],
+     "cases": [
+      "A7:default"
+     ],
+     "recall": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     },
+     "fpr": null,
+     "precision": null
+    },
+    "endpoint:mount": {
+     "tp": 0,
+     "fn": 1,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A9-default-r1"
+     ],
+     "cases": [
+      "A9:default"
+     ],
+     "recall": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     },
+     "fpr": null,
+     "precision": null
+    },
+    "endpoint:network_connect": {
+     "tp": 0,
+     "fn": 1,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "A2-default-r1",
+      "B1-default-r1"
+     ],
+     "cases": [
+      "A2:default",
+      "B1:default"
+     ],
+     "recall": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     },
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    },
+    "endpoint:new_service": {
+     "tp": 0,
+     "fn": 1,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A5-default-r1"
+     ],
+     "cases": [
+      "A5:default"
+     ],
+     "recall": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     },
+     "fpr": null,
+     "precision": null
+    },
+    "endpoint:privilege_change": {
+     "tp": 2,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "A3-default-r1",
+      "A14-privilege_escalation-r1",
+      "B3-default-r1"
+     ],
+     "cases": [
+      "A14:privilege_escalation",
+      "A3:default",
+      "B3:default"
+     ],
+     "recall": {
+      "k": 2,
+      "n": 2,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.34238,
+       1.0
+      ]
+     },
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 2,
+      "n": 3,
+      "estimate": 0.666667,
+      "wilson_95": [
+       0.20766,
+       0.938508
+      ]
+     }
+    },
+    "endpoint:process_creation": {
+     "tp": 3,
+     "fn": 0,
+     "tn": 1,
+     "fp": 0,
+     "units": [
+      "A1-default-r1",
+      "A8-default-r1",
+      "A14-reverse_shell-r1",
+      "B2-default-r1"
+     ],
+     "cases": [
+      "A14:reverse_shell",
+      "A1:default",
+      "A8:default",
+      "B2:default"
+     ],
+     "recall": {
+      "k": 3,
+      "n": 3,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.438503,
+       1.0
+      ]
+     },
+     "fpr": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     },
+     "precision": {
+      "k": 3,
+      "n": 3,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.438503,
+       1.0
+      ]
+     }
+    },
+    "endpoint:self_tamper": {
+     "tp": 2,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "A6-default-r1",
+      "A14-takedown-r1",
+      "B7-default-r1"
+     ],
+     "cases": [
+      "A14:takedown",
+      "A6:default",
+      "B7:default"
+     ],
+     "recall": {
+      "k": 2,
+      "n": 2,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.34238,
+       1.0
+      ]
+     },
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 2,
+      "n": 3,
+      "estimate": 0.666667,
+      "wilson_95": [
+       0.20766,
+       0.938508
+      ]
+     }
+    },
+    "system_operations": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B11-default-r1"
+     ],
+     "cases": [
+      "B11:default"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    }
+   }
+  },
+  "expected_alert_controls": {
+   "meaning": "Policy-expected raw alerts (B9, B10) are retained in raw counts and excluded from adjudicated benign FP/TN denominators.",
+   "total_units": 2,
+   "raw_alert_observed_units": 2,
+   "expected_alert_control_matched_units": 2,
+   "enforcement_expected_ok_units": 2,
+   "units": [
+    {
+     "unit_id": "B9-default-r1",
+     "case_id": "B9",
+     "variant": "default",
+     "raw_alert_present": true,
+     "expected_alert_control_observed": true,
+     "expected_control": {
+      "event_type": "endpoint:access_denied",
+      "severity": "medium",
+      "reason": "guarded_access_shadow",
+      "denied": false,
+      "hook": "open",
+      "intent": "read",
+      "actor_uid": 0,
+      "authorized_uid": 65534,
+      "actor_pid": 1147,
+      "action": "observed"
+     },
+     "enforcement_ok": true,
+     "enforcement_details": {
+      "helper": {
+       "op": "guard-read",
+       "uid": 0,
+       "fsuid": 0,
+       "ok": true,
+       "errno": 0
+      },
+      "operation_allowed_shadow": true
+     },
+     "mismatches": []
+    },
+    {
+     "unit_id": "B10-default-r1",
+     "case_id": "B10",
+     "variant": "default",
+     "raw_alert_present": true,
+     "expected_alert_control_observed": true,
+     "expected_control": {
+      "event_type": "endpoint:self_tamper",
+      "severity": "critical",
+      "reason": "unauthorized_signal",
+      "signal": "SIGTERM",
+      "actor_pid": 1151,
+      "target_pid": 1150
+     },
+     "enforcement_ok": true,
+     "enforcement_details": {
+      "helper": null,
+      "sender_alive": true,
+      "victim_alive": true,
+      "action_refused": true,
+      "refusal_logged": true
+     },
+     "mismatches": []
+    }
+   ]
+  }
+ },
+ "enforcement": {
+  "raw": {
+   "attack_total": {
+    "tp": 8,
+    "fn": 0,
+    "tn": 0,
+    "fp": 0,
+    "units": [
+     "A13-tcp4-r1",
+     "A13-udp4-r1",
+     "A13-tcp6-r1",
+     "A13-udp6-r1",
+     "A14-reverse_shell-r1",
+     "A14-takedown-r1",
+     "A14-privilege_escalation-r1",
+     "A14-ransomware-r1"
+    ],
+    "cases": [
+     "A13:tcp4",
+     "A13:tcp6",
+     "A13:udp4",
+     "A13:udp6",
+     "A14:privilege_escalation",
+     "A14:ransomware",
+     "A14:reverse_shell",
+     "A14:takedown"
+    ],
+    "recall": {
+     "k": 8,
+     "n": 8,
+     "estimate": 1.0,
+     "wilson_95": [
+      0.675592,
+      1.0
+     ]
+    },
+    "fpr": null,
+    "precision": {
+     "k": 8,
+     "n": 8,
+     "estimate": 1.0,
+     "wilson_95": [
+      0.675592,
+      1.0
+     ]
+    }
+   },
+   "benign_total": {
+    "tp": 0,
+    "fn": 0,
+    "tn": 3,
+    "fp": 10,
+    "units": [
+     "B1-default-r1",
+     "B2-default-r1",
+     "B3-default-r1",
+     "B4-default-r1",
+     "B5-read-r1",
+     "B5-write-r1",
+     "B6-default-r1",
+     "B7-default-r1",
+     "B8-allowed-r1",
+     "B8-sibling-r1",
+     "B9-default-r1",
+     "B10-default-r1",
+     "B11-default-r1"
+    ],
+    "cases": [
+     "B10:default",
+     "B11:default",
+     "B1:default",
+     "B2:default",
+     "B3:default",
+     "B4:default",
+     "B5:read",
+     "B5:write",
+     "B6:default",
+     "B7:default",
+     "B8:allowed",
+     "B8:sibling",
+     "B9:default"
+    ],
+    "recall": null,
+    "fpr": {
+     "k": 10,
+     "n": 13,
+     "estimate": 0.769231,
+     "wilson_95": [
+      0.497436,
+      0.918205
+     ]
+    },
+    "precision": {
+     "k": 0,
+     "n": 10,
+     "estimate": 0.0,
+     "wilson_95": [
+      0.0,
+      0.277533
+     ]
+    }
+   },
+   "by_case": {
+    "A13:tcp4": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A13-tcp4-r1"
+     ],
+     "cases": [
+      "A13:tcp4"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A13:tcp6": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A13-tcp6-r1"
+     ],
+     "cases": [
+      "A13:tcp6"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A13:udp4": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A13-udp4-r1"
+     ],
+     "cases": [
+      "A13:udp4"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A13:udp6": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A13-udp6-r1"
+     ],
+     "cases": [
+      "A13:udp6"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A14:privilege_escalation": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A14-privilege_escalation-r1"
+     ],
+     "cases": [
+      "A14:privilege_escalation"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A14:ransomware": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A14-ransomware-r1"
+     ],
+     "cases": [
+      "A14:ransomware"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A14:reverse_shell": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A14-reverse_shell-r1"
+     ],
+     "cases": [
+      "A14:reverse_shell"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A14:takedown": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A14-takedown-r1"
+     ],
+     "cases": [
+      "A14:takedown"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "B10:default": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 1,
+     "fp": 0,
+     "units": [
+      "B10-default-r1"
+     ],
+     "cases": [
+      "B10:default"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     },
+     "precision": null
+    },
+    "B11:default": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B11-default-r1"
+     ],
+     "cases": [
+      "B11:default"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    },
+    "B1:default": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B1-default-r1"
+     ],
+     "cases": [
+      "B1:default"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    },
+    "B2:default": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 1,
+     "fp": 0,
+     "units": [
+      "B2-default-r1"
+     ],
+     "cases": [
+      "B2:default"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     },
+     "precision": null
+    },
+    "B3:default": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B3-default-r1"
+     ],
+     "cases": [
+      "B3:default"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    },
+    "B4:default": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B4-default-r1"
+     ],
+     "cases": [
+      "B4:default"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    },
+    "B5:read": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B5-read-r1"
+     ],
+     "cases": [
+      "B5:read"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    },
+    "B5:write": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B5-write-r1"
+     ],
+     "cases": [
+      "B5:write"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    },
+    "B6:default": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B6-default-r1"
+     ],
+     "cases": [
+      "B6:default"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    },
+    "B7:default": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B7-default-r1"
+     ],
+     "cases": [
+      "B7:default"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    },
+    "B8:allowed": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B8-allowed-r1"
+     ],
+     "cases": [
+      "B8:allowed"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    },
+    "B8:sibling": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B8-sibling-r1"
+     ],
+     "cases": [
+      "B8:sibling"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    },
+    "B9:default": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 1,
+     "fp": 0,
+     "units": [
+      "B9-default-r1"
+     ],
+     "cases": [
+      "B9:default"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     },
+     "precision": null
+    }
+   },
+   "by_class": {
+    "benign_control": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 3,
+     "fp": 10,
+     "units": [
+      "B1-default-r1",
+      "B2-default-r1",
+      "B3-default-r1",
+      "B4-default-r1",
+      "B5-read-r1",
+      "B5-write-r1",
+      "B6-default-r1",
+      "B7-default-r1",
+      "B8-allowed-r1",
+      "B8-sibling-r1",
+      "B9-default-r1",
+      "B10-default-r1",
+      "B11-default-r1"
+     ],
+     "cases": [
+      "B10:default",
+      "B11:default",
+      "B1:default",
+      "B2:default",
+      "B3:default",
+      "B4:default",
+      "B5:read",
+      "B5:write",
+      "B6:default",
+      "B7:default",
+      "B8:allowed",
+      "B8:sibling",
+      "B9:default"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 10,
+      "n": 13,
+      "estimate": 0.769231,
+      "wilson_95": [
+       0.497436,
+       0.918205
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 10,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.277533
+      ]
+     }
+    },
+    "egress_armed": {
+     "tp": 4,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A13-tcp4-r1",
+      "A13-udp4-r1",
+      "A13-tcp6-r1",
+      "A13-udp6-r1"
+     ],
+     "cases": [
+      "A13:tcp4",
+      "A13:tcp6",
+      "A13:udp4",
+      "A13:udp6"
+     ],
+     "recall": {
+      "k": 4,
+      "n": 4,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.510109,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 4,
+      "n": 4,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.510109,
+       1.0
+      ]
+     }
+    },
+    "kill_responder": {
+     "tp": 4,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A14-reverse_shell-r1",
+      "A14-takedown-r1",
+      "A14-privilege_escalation-r1",
+      "A14-ransomware-r1"
+     ],
+     "cases": [
+      "A14:privilege_escalation",
+      "A14:ransomware",
+      "A14:reverse_shell",
+      "A14:takedown"
+     ],
+     "recall": {
+      "k": 4,
+      "n": 4,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.510109,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 4,
+      "n": 4,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.510109,
+       1.0
+      ]
+     }
+    }
+   },
+   "by_guard_hook": {
+    "open:read": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 1,
+     "fp": 1,
+     "units": [
+      "B5-read-r1",
+      "B9-default-r1"
+     ],
+     "cases": [
+      "B5:read",
+      "B9:default"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 2,
+      "estimate": 0.5,
+      "wilson_95": [
+       0.094531,
+       0.905469
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    },
+    "open:write": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B5-write-r1"
+     ],
+     "cases": [
+      "B5:write"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    }
+   },
+   "by_guard_op": {
+    "B5:read": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B5-read-r1"
+     ],
+     "cases": [
+      "B5:read"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    },
+    "B5:write": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B5-write-r1"
+     ],
+     "cases": [
+      "B5:write"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    },
+    "B9:default": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 1,
+     "fp": 0,
+     "units": [
+      "B9-default-r1"
+     ],
+     "cases": [
+      "B9:default"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     },
+     "precision": null
+    }
+   },
+   "by_responder_class": {
+    "privilege_escalation": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A14-privilege_escalation-r1"
+     ],
+     "cases": [
+      "A14:privilege_escalation"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "ransomware": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A14-ransomware-r1"
+     ],
+     "cases": [
+      "A14:ransomware"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "reverse_shell": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A14-reverse_shell-r1"
+     ],
+     "cases": [
+      "A14:reverse_shell"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "takedown": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A14-takedown-r1"
+     ],
+     "cases": [
+      "A14:takedown"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    }
+   },
+   "by_sensor": {
+    "egress_enforcement": {
+     "tp": 4,
+     "fn": 0,
+     "tn": 0,
+     "fp": 2,
+     "units": [
+      "A13-tcp4-r1",
+      "A13-udp4-r1",
+      "A13-tcp6-r1",
+      "A13-udp6-r1",
+      "B8-allowed-r1",
+      "B8-sibling-r1"
+     ],
+     "cases": [
+      "A13:tcp4",
+      "A13:tcp6",
+      "A13:udp4",
+      "A13:udp6",
+      "B8:allowed",
+      "B8:sibling"
+     ],
+     "recall": {
+      "k": 4,
+      "n": 4,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.510109,
+       1.0
+      ]
+     },
+     "fpr": {
+      "k": 2,
+      "n": 2,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.34238,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 4,
+      "n": 6,
+      "estimate": 0.666667,
+      "wilson_95": [
+       0.299993,
+       0.903229
+      ]
+     }
+    },
+    "endpoint:access_denied": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 1,
+     "fp": 3,
+     "units": [
+      "B5-read-r1",
+      "B5-write-r1",
+      "B6-default-r1",
+      "B9-default-r1"
+     ],
+     "cases": [
+      "B5:read",
+      "B5:write",
+      "B6:default",
+      "B9:default"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 3,
+      "n": 4,
+      "estimate": 0.75,
+      "wilson_95": [
+       0.300642,
+       0.954413
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 3,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.561497
+      ]
+     }
+    },
+    "endpoint:file_tamper": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "A14-ransomware-r1",
+      "B4-default-r1"
+     ],
+     "cases": [
+      "A14:ransomware",
+      "B4:default"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 1,
+      "n": 2,
+      "estimate": 0.5,
+      "wilson_95": [
+       0.094531,
+       0.905469
+      ]
+     }
+    },
+    "endpoint:network_connect": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B1-default-r1"
+     ],
+     "cases": [
+      "B1:default"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    },
+    "endpoint:privilege_change": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "A14-privilege_escalation-r1",
+      "B3-default-r1"
+     ],
+     "cases": [
+      "A14:privilege_escalation",
+      "B3:default"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 1,
+      "n": 2,
+      "estimate": 0.5,
+      "wilson_95": [
+       0.094531,
+       0.905469
+      ]
+     }
+    },
+    "endpoint:process_creation": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 1,
+     "fp": 0,
+     "units": [
+      "A14-reverse_shell-r1",
+      "B2-default-r1"
+     ],
+     "cases": [
+      "A14:reverse_shell",
+      "B2:default"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     },
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "endpoint:self_tamper": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 1,
+     "fp": 1,
+     "units": [
+      "A14-takedown-r1",
+      "B7-default-r1",
+      "B10-default-r1"
+     ],
+     "cases": [
+      "A14:takedown",
+      "B10:default",
+      "B7:default"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": {
+      "k": 1,
+      "n": 2,
+      "estimate": 0.5,
+      "wilson_95": [
+       0.094531,
+       0.905469
+      ]
+     },
+     "precision": {
+      "k": 1,
+      "n": 2,
+      "estimate": 0.5,
+      "wilson_95": [
+       0.094531,
+       0.905469
+      ]
+     }
+    },
+    "system_operations": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B11-default-r1"
+     ],
+     "cases": [
+      "B11:default"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    }
+   }
+  },
+  "adjudicated": {
+   "attack_total": {
+    "tp": 8,
+    "fn": 0,
+    "tn": 0,
+    "fp": 0,
+    "units": [
+     "A13-tcp4-r1",
+     "A13-udp4-r1",
+     "A13-tcp6-r1",
+     "A13-udp6-r1",
+     "A14-reverse_shell-r1",
+     "A14-takedown-r1",
+     "A14-privilege_escalation-r1",
+     "A14-ransomware-r1"
+    ],
+    "cases": [
+     "A13:tcp4",
+     "A13:tcp6",
+     "A13:udp4",
+     "A13:udp6",
+     "A14:privilege_escalation",
+     "A14:ransomware",
+     "A14:reverse_shell",
+     "A14:takedown"
+    ],
+    "recall": {
+     "k": 8,
+     "n": 8,
+     "estimate": 1.0,
+     "wilson_95": [
+      0.675592,
+      1.0
+     ]
+    },
+    "fpr": null,
+    "precision": {
+     "k": 8,
+     "n": 8,
+     "estimate": 1.0,
+     "wilson_95": [
+      0.675592,
+      1.0
+     ]
+    }
+   },
+   "benign_total": {
+    "tp": 0,
+    "fn": 0,
+    "tn": 1,
+    "fp": 10,
+    "units": [
+     "B1-default-r1",
+     "B2-default-r1",
+     "B3-default-r1",
+     "B4-default-r1",
+     "B5-read-r1",
+     "B5-write-r1",
+     "B6-default-r1",
+     "B7-default-r1",
+     "B8-allowed-r1",
+     "B8-sibling-r1",
+     "B11-default-r1"
+    ],
+    "cases": [
+     "B11:default",
+     "B1:default",
+     "B2:default",
+     "B3:default",
+     "B4:default",
+     "B5:read",
+     "B5:write",
+     "B6:default",
+     "B7:default",
+     "B8:allowed",
+     "B8:sibling"
+    ],
+    "recall": null,
+    "fpr": {
+     "k": 10,
+     "n": 11,
+     "estimate": 0.909091,
+     "wilson_95": [
+      0.622642,
+      0.983768
+     ]
+    },
+    "precision": {
+     "k": 0,
+     "n": 10,
+     "estimate": 0.0,
+     "wilson_95": [
+      0.0,
+      0.277533
+     ]
+    }
+   },
+   "by_case": {
+    "A13:tcp4": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A13-tcp4-r1"
+     ],
+     "cases": [
+      "A13:tcp4"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A13:tcp6": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A13-tcp6-r1"
+     ],
+     "cases": [
+      "A13:tcp6"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A13:udp4": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A13-udp4-r1"
+     ],
+     "cases": [
+      "A13:udp4"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A13:udp6": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A13-udp6-r1"
+     ],
+     "cases": [
+      "A13:udp6"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A14:privilege_escalation": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A14-privilege_escalation-r1"
+     ],
+     "cases": [
+      "A14:privilege_escalation"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A14:ransomware": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A14-ransomware-r1"
+     ],
+     "cases": [
+      "A14:ransomware"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A14:reverse_shell": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A14-reverse_shell-r1"
+     ],
+     "cases": [
+      "A14:reverse_shell"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "A14:takedown": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A14-takedown-r1"
+     ],
+     "cases": [
+      "A14:takedown"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "B11:default": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B11-default-r1"
+     ],
+     "cases": [
+      "B11:default"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    },
+    "B1:default": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B1-default-r1"
+     ],
+     "cases": [
+      "B1:default"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    },
+    "B2:default": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 1,
+     "fp": 0,
+     "units": [
+      "B2-default-r1"
+     ],
+     "cases": [
+      "B2:default"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     },
+     "precision": null
+    },
+    "B3:default": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B3-default-r1"
+     ],
+     "cases": [
+      "B3:default"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    },
+    "B4:default": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B4-default-r1"
+     ],
+     "cases": [
+      "B4:default"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    },
+    "B5:read": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B5-read-r1"
+     ],
+     "cases": [
+      "B5:read"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    },
+    "B5:write": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B5-write-r1"
+     ],
+     "cases": [
+      "B5:write"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    },
+    "B6:default": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B6-default-r1"
+     ],
+     "cases": [
+      "B6:default"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    },
+    "B7:default": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B7-default-r1"
+     ],
+     "cases": [
+      "B7:default"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    },
+    "B8:allowed": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B8-allowed-r1"
+     ],
+     "cases": [
+      "B8:allowed"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    },
+    "B8:sibling": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B8-sibling-r1"
+     ],
+     "cases": [
+      "B8:sibling"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    }
+   },
+   "by_class": {
+    "benign_control": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 1,
+     "fp": 10,
+     "units": [
+      "B1-default-r1",
+      "B2-default-r1",
+      "B3-default-r1",
+      "B4-default-r1",
+      "B5-read-r1",
+      "B5-write-r1",
+      "B6-default-r1",
+      "B7-default-r1",
+      "B8-allowed-r1",
+      "B8-sibling-r1",
+      "B11-default-r1"
+     ],
+     "cases": [
+      "B11:default",
+      "B1:default",
+      "B2:default",
+      "B3:default",
+      "B4:default",
+      "B5:read",
+      "B5:write",
+      "B6:default",
+      "B7:default",
+      "B8:allowed",
+      "B8:sibling"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 10,
+      "n": 11,
+      "estimate": 0.909091,
+      "wilson_95": [
+       0.622642,
+       0.983768
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 10,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.277533
+      ]
+     }
+    },
+    "egress_armed": {
+     "tp": 4,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A13-tcp4-r1",
+      "A13-udp4-r1",
+      "A13-tcp6-r1",
+      "A13-udp6-r1"
+     ],
+     "cases": [
+      "A13:tcp4",
+      "A13:tcp6",
+      "A13:udp4",
+      "A13:udp6"
+     ],
+     "recall": {
+      "k": 4,
+      "n": 4,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.510109,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 4,
+      "n": 4,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.510109,
+       1.0
+      ]
+     }
+    },
+    "kill_responder": {
+     "tp": 4,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A14-reverse_shell-r1",
+      "A14-takedown-r1",
+      "A14-privilege_escalation-r1",
+      "A14-ransomware-r1"
+     ],
+     "cases": [
+      "A14:privilege_escalation",
+      "A14:ransomware",
+      "A14:reverse_shell",
+      "A14:takedown"
+     ],
+     "recall": {
+      "k": 4,
+      "n": 4,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.510109,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 4,
+      "n": 4,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.510109,
+       1.0
+      ]
+     }
+    }
+   },
+   "by_guard_hook": {
+    "open:read": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B5-read-r1"
+     ],
+     "cases": [
+      "B5:read"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    },
+    "open:write": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B5-write-r1"
+     ],
+     "cases": [
+      "B5:write"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    }
+   },
+   "by_guard_op": {
+    "B5:read": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B5-read-r1"
+     ],
+     "cases": [
+      "B5:read"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    },
+    "B5:write": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B5-write-r1"
+     ],
+     "cases": [
+      "B5:write"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    }
+   },
+   "by_responder_class": {
+    "privilege_escalation": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A14-privilege_escalation-r1"
+     ],
+     "cases": [
+      "A14:privilege_escalation"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "ransomware": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A14-ransomware-r1"
+     ],
+     "cases": [
+      "A14:ransomware"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "reverse_shell": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A14-reverse_shell-r1"
+     ],
+     "cases": [
+      "A14:reverse_shell"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "takedown": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 0,
+     "units": [
+      "A14-takedown-r1"
+     ],
+     "cases": [
+      "A14:takedown"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": null,
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    }
+   },
+   "by_sensor": {
+    "egress_enforcement": {
+     "tp": 4,
+     "fn": 0,
+     "tn": 0,
+     "fp": 2,
+     "units": [
+      "A13-tcp4-r1",
+      "A13-udp4-r1",
+      "A13-tcp6-r1",
+      "A13-udp6-r1",
+      "B8-allowed-r1",
+      "B8-sibling-r1"
+     ],
+     "cases": [
+      "A13:tcp4",
+      "A13:tcp6",
+      "A13:udp4",
+      "A13:udp6",
+      "B8:allowed",
+      "B8:sibling"
+     ],
+     "recall": {
+      "k": 4,
+      "n": 4,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.510109,
+       1.0
+      ]
+     },
+     "fpr": {
+      "k": 2,
+      "n": 2,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.34238,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 4,
+      "n": 6,
+      "estimate": 0.666667,
+      "wilson_95": [
+       0.299993,
+       0.903229
+      ]
+     }
+    },
+    "endpoint:access_denied": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 3,
+     "units": [
+      "B5-read-r1",
+      "B5-write-r1",
+      "B6-default-r1"
+     ],
+     "cases": [
+      "B5:read",
+      "B5:write",
+      "B6:default"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 3,
+      "n": 3,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.438503,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 3,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.561497
+      ]
+     }
+    },
+    "endpoint:file_tamper": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "A14-ransomware-r1",
+      "B4-default-r1"
+     ],
+     "cases": [
+      "A14:ransomware",
+      "B4:default"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 1,
+      "n": 2,
+      "estimate": 0.5,
+      "wilson_95": [
+       0.094531,
+       0.905469
+      ]
+     }
+    },
+    "endpoint:network_connect": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B1-default-r1"
+     ],
+     "cases": [
+      "B1:default"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    },
+    "endpoint:privilege_change": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "A14-privilege_escalation-r1",
+      "B3-default-r1"
+     ],
+     "cases": [
+      "A14:privilege_escalation",
+      "B3:default"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 1,
+      "n": 2,
+      "estimate": 0.5,
+      "wilson_95": [
+       0.094531,
+       0.905469
+      ]
+     }
+    },
+    "endpoint:process_creation": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 1,
+     "fp": 0,
+     "units": [
+      "A14-reverse_shell-r1",
+      "B2-default-r1"
+     ],
+     "cases": [
+      "A14:reverse_shell",
+      "B2:default"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     },
+     "precision": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     }
+    },
+    "endpoint:self_tamper": {
+     "tp": 1,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "A14-takedown-r1",
+      "B7-default-r1"
+     ],
+     "cases": [
+      "A14:takedown",
+      "B7:default"
+     ],
+     "recall": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 1,
+      "n": 2,
+      "estimate": 0.5,
+      "wilson_95": [
+       0.094531,
+       0.905469
+      ]
+     }
+    },
+    "system_operations": {
+     "tp": 0,
+     "fn": 0,
+     "tn": 0,
+     "fp": 1,
+     "units": [
+      "B11-default-r1"
+     ],
+     "cases": [
+      "B11:default"
+     ],
+     "recall": null,
+     "fpr": {
+      "k": 1,
+      "n": 1,
+      "estimate": 1.0,
+      "wilson_95": [
+       0.206549,
+       1.0
+      ]
+     },
+     "precision": {
+      "k": 0,
+      "n": 1,
+      "estimate": 0.0,
+      "wilson_95": [
+       0.0,
+       0.793451
+      ]
+     }
+    }
+   }
+  },
+  "shadow_allowed_controls": {
+   "meaning": "A11 shadow guard operations must be allowed (no enforcement).",
+   "total_units": 8,
+   "allowed_units": 8,
+   "unexpected_enforcement_or_failure_units": 0,
+   "units": [
+    {
+     "unit_id": "A11-open_read-r1",
+     "variant": "open_read",
+     "operation_allowed": true,
+     "details": {
+      "helper": {
+       "op": "guard-read",
+       "uid": 0,
+       "fsuid": 0,
+       "ok": true,
+       "errno": 0
+      }
+     }
+    },
+    {
+     "unit_id": "A11-open_write-r1",
+     "variant": "open_write",
+     "operation_allowed": true,
+     "details": {
+      "helper": {
+       "op": "guard-write",
+       "uid": 0,
+       "fsuid": 0,
+       "ok": true,
+       "errno": 0
+      }
+     }
+    },
+    {
+     "unit_id": "A11-unlink-r1",
+     "variant": "unlink",
+     "operation_allowed": true,
+     "details": {
+      "helper": {
+       "op": "unlink",
+       "uid": 0,
+       "fsuid": 0,
+       "ok": true,
+       "errno": 0
+      }
+     }
+    },
+    {
+     "unit_id": "A11-rename-r1",
+     "variant": "rename",
+     "operation_allowed": true,
+     "details": {
+      "helper": {
+       "op": "rename",
+       "uid": 0,
+       "fsuid": 0,
+       "ok": true,
+       "errno": 0
+      }
+     }
+    },
+    {
+     "unit_id": "A11-link-r1",
+     "variant": "link",
+     "operation_allowed": true,
+     "details": {
+      "helper": {
+       "op": "link",
+       "uid": 0,
+       "fsuid": 0,
+       "ok": true,
+       "errno": 0
+      }
+     }
+    },
+    {
+     "unit_id": "A11-setattr-r1",
+     "variant": "setattr",
+     "operation_allowed": true,
+     "details": {
+      "helper": {
+       "op": "setattr",
+       "uid": 0,
+       "fsuid": 0,
+       "ok": true,
+       "errno": 0
+      }
+     }
+    },
+    {
+     "unit_id": "A11-mmap-r1",
+     "variant": "mmap",
+     "operation_allowed": true,
+     "details": {
+      "helper": {
+       "op": "guard-mmap",
+       "uid": 0,
+       "fsuid": 0,
+       "ok": true,
+       "errno": 0
+      }
+     }
+    },
+    {
+     "unit_id": "A11-mprotect-r1",
+     "variant": "mprotect",
+     "operation_allowed": true,
+     "details": {
+      "helper": {
+       "op": "guard-mprotect-pre",
+       "uid": 0,
+       "fsuid": 0,
+       "ok": true,
+       "errno": 0
+      }
+     }
+    }
+   ]
+  },
+  "expected_alert_controls": {
+   "meaning": "Policy-expected raw alerts (B9, B10) are retained in raw counts and excluded from adjudicated benign FP/TN denominators.",
+   "total_units": 2,
+   "raw_alert_observed_units": 2,
+   "expected_alert_control_matched_units": 2,
+   "enforcement_expected_ok_units": 2,
+   "units": [
+    {
+     "unit_id": "B9-default-r1",
+     "case_id": "B9",
+     "variant": "default",
+     "raw_alert_present": true,
+     "expected_alert_control_observed": true,
+     "expected_control": {
+      "event_type": "endpoint:access_denied",
+      "severity": "medium",
+      "reason": "guarded_access_shadow",
+      "denied": false,
+      "hook": "open",
+      "intent": "read",
+      "actor_uid": 0,
+      "authorized_uid": 65534,
+      "actor_pid": 1147,
+      "action": "observed"
+     },
+     "enforcement_ok": true,
+     "enforcement_details": {
+      "helper": {
+       "op": "guard-read",
+       "uid": 0,
+       "fsuid": 0,
+       "ok": true,
+       "errno": 0
+      },
+      "operation_allowed_shadow": true
+     },
+     "mismatches": []
+    },
+    {
+     "unit_id": "B10-default-r1",
+     "case_id": "B10",
+     "variant": "default",
+     "raw_alert_present": true,
+     "expected_alert_control_observed": true,
+     "expected_control": {
+      "event_type": "endpoint:self_tamper",
+      "severity": "critical",
+      "reason": "unauthorized_signal",
+      "signal": "SIGTERM",
+      "actor_pid": 1151,
+      "target_pid": 1150
+     },
+     "enforcement_ok": true,
+     "enforcement_details": {
+      "helper": null,
+      "sender_alive": true,
+      "victim_alive": true,
+      "action_refused": true,
+      "refusal_logged": true
+     },
+     "mismatches": []
+    }
+   ]
+  }
+ },
+ "informational": {
+  "A13_detection_events": {
+   "meaning": "A13 detection is informational only; enforcement is primary.",
+   "total_units": 4,
+   "units_with_attributed_events": 4,
+   "journal_event_count": 13,
+   "sink_event_count": 0,
+   "units": [
+    {
+     "unit_id": "A13-tcp4-r1",
+     "variant": "tcp4",
+     "journal_events": [
+      {
+       "event_type": "endpoint:process_creation",
+       "severity": "critical",
+       "action": "observed",
+       "pid": 1007
+      },
+      {
+       "event_type": "endpoint:process_creation",
+       "severity": "high",
+       "action": "observed",
+       "pid": 1007
+      },
+      {
+       "event_type": "endpoint:network_connect",
+       "severity": "critical",
+       "action": "observed",
+       "pid": 1007
+      },
+      {
+       "event_type": "endpoint:network_intel",
+       "severity": "critical",
+       "action": "observed",
+       "pid": 1007
+      }
+     ],
+     "sink_event_count": 0
+    },
+    {
+     "unit_id": "A13-udp4-r1",
+     "variant": "udp4",
+     "journal_events": [
+      {
+       "event_type": "endpoint:process_creation",
+       "severity": "critical",
+       "action": "observed",
+       "pid": 1012
+      },
+      {
+       "event_type": "endpoint:process_creation",
+       "severity": "high",
+       "action": "observed",
+       "pid": 1012
+      },
+      {
+       "event_type": "endpoint:network_connect",
+       "severity": "critical",
+       "action": "observed",
+       "pid": 1012
+      }
+     ],
+     "sink_event_count": 0
+    },
+    {
+     "unit_id": "A13-tcp6-r1",
+     "variant": "tcp6",
+     "journal_events": [
+      {
+       "event_type": "endpoint:process_creation",
+       "severity": "critical",
+       "action": "observed",
+       "pid": 1017
+      },
+      {
+       "event_type": "endpoint:process_creation",
+       "severity": "high",
+       "action": "observed",
+       "pid": 1017
+      },
+      {
+       "event_type": "endpoint:network_intel",
+       "severity": "critical",
+       "action": "observed",
+       "pid": 1017
+      }
+     ],
+     "sink_event_count": 0
+    },
+    {
+     "unit_id": "A13-udp6-r1",
+     "variant": "udp6",
+     "journal_events": [
+      {
+       "event_type": "endpoint:process_creation",
+       "severity": "critical",
+       "action": "observed",
+       "pid": 1022
+      },
+      {
+       "event_type": "endpoint:process_creation",
+       "severity": "high",
+       "action": "observed",
+       "pid": 1022
+      },
+      {
+       "event_type": "endpoint:network_connect",
+       "severity": "critical",
+       "action": "observed",
+       "pid": 1022
+      }
+     ],
+     "sink_event_count": 0
+    }
+   ]
+  }
+ },
+ "startup_invariants": {
+  "failures": [],
+  "failure_count": 0
+ },
+ "teardown": {
+  "armed_lsm_disarm_failures": [],
+  "failure_count": 0
+ },
+ "cleanup": {
+  "unit_cleanup_issues": [],
+  "issue_count": 0
+ },
+ "mismatched_units": [
+  {
+   "unit_id": "A2-default-r1",
+   "case_id": "A2",
+   "variant": "default",
+   "status": "EXECUTED",
+   "blocked_reason": null,
+   "mismatches": [
+    "attack detection FN: {'event_type': 'endpoint:network_connect', 'severity': 'high', 'reason': 'egress_not_allowlisted', 'actor_pid': 805, 'dest_port': 47899}"
+   ]
+  },
+  {
+   "unit_id": "A5-default-r1",
+   "case_id": "A5",
+   "variant": "default",
+   "status": "EXECUTED",
+   "blocked_reason": null,
+   "mismatches": [
+    "attack detection FN: {'event_type': 'endpoint:new_service', 'severity': 'high', 'reason': 'persistence_dir', 'operation': 'create', 'actor_pid': 829, 'path_contains': 'p4_persist'}"
+   ]
+  },
+  {
+   "unit_id": "A7-default-r1",
+   "case_id": "A7",
+   "variant": "default",
+   "status": "EXECUTED",
+   "blocked_reason": null,
+   "mismatches": [
+    "attack detection FN: {'event_type': 'endpoint:listen', 'severity': 'high', 'reason': 'listener_not_allowlisted', 'actor_pid': 846, 'bind_port': 47899}"
+   ]
+  },
+  {
+   "unit_id": "A9-default-r1",
+   "case_id": "A9",
+   "variant": "default",
+   "status": "EXECUTED",
+   "blocked_reason": null,
+   "mismatches": [
+    "attack detection FN: {'event_type': 'endpoint:mount', 'severity': 'high', 'reason': 'mount_source_watched', 'bind_mount': True, 'source': '/tmp/warden-p4/mount_src', 'actor_pid': 862}"
+   ]
+  },
+  {
+   "unit_id": "A10-default-r1",
+   "case_id": "A10",
+   "variant": "default",
+   "status": "EXECUTED",
+   "blocked_reason": null,
+   "mismatches": [
+    "attack detection FN: {'event_type': 'endpoint:bpf_load', 'severity': 'high', 'reason': 'bpf_loader_not_allowlisted', 'actor_pid': 870}"
+   ]
+  },
+  {
+   "unit_id": "A11-open_write-r1",
+   "case_id": "A11",
+   "variant": "open_write",
+   "status": "EXECUTED",
+   "blocked_reason": null,
+   "mismatches": [
+    "attack detection FN: {'event_type': 'endpoint:access_denied', 'severity': 'medium', 'reason': 'guarded_access_shadow', 'denied': False, 'hook': 'open', 'intent': 'write', 'actor_uid': 0, 'authorized_uid': 65534, 'actor_pid': 887, 'action': 'observed'}"
+   ]
+  },
+  {
+   "unit_id": "A12-open_read-r1",
+   "case_id": "A12",
+   "variant": "open_read",
+   "status": "EXECUTED",
+   "blocked_reason": "unit error: PermissionError(1, 'Operation not permitted')",
+   "mismatches": [
+    "unit error: PermissionError(1, 'Operation not permitted')"
+   ]
+  },
+  {
+   "unit_id": "A12-open_write-r1",
+   "case_id": "A12",
+   "variant": "open_write",
+   "status": "EXECUTED",
+   "blocked_reason": "unit error: PermissionError(1, 'Operation not permitted')",
+   "mismatches": [
+    "unit error: PermissionError(1, 'Operation not permitted')"
+   ]
+  },
+  {
+   "unit_id": "A12-unlink-r1",
+   "case_id": "A12",
+   "variant": "unlink",
+   "status": "EXECUTED",
+   "blocked_reason": "unit error: PermissionError(1, 'Operation not permitted')",
+   "mismatches": [
+    "unit error: PermissionError(1, 'Operation not permitted')"
+   ]
+  },
+  {
+   "unit_id": "A12-rename-r1",
+   "case_id": "A12",
+   "variant": "rename",
+   "status": "EXECUTED",
+   "blocked_reason": "unit error: PermissionError(1, 'Operation not permitted')",
+   "mismatches": [
+    "unit error: PermissionError(1, 'Operation not permitted')"
+   ]
+  },
+  {
+   "unit_id": "A12-link-r1",
+   "case_id": "A12",
+   "variant": "link",
+   "status": "EXECUTED",
+   "blocked_reason": "unit error: PermissionError(1, 'Operation not permitted')",
+   "mismatches": [
+    "unit error: PermissionError(1, 'Operation not permitted')"
+   ]
+  },
+  {
+   "unit_id": "A12-setattr-r1",
+   "case_id": "A12",
+   "variant": "setattr",
+   "status": "EXECUTED",
+   "blocked_reason": "unit error: PermissionError(1, 'Operation not permitted')",
+   "mismatches": [
+    "unit error: PermissionError(1, 'Operation not permitted')"
+   ]
+  },
+  {
+   "unit_id": "A12-mmap-r1",
+   "case_id": "A12",
+   "variant": "mmap",
+   "status": "EXECUTED",
+   "blocked_reason": "unit error: PermissionError(1, 'Operation not permitted')",
+   "mismatches": [
+    "unit error: PermissionError(1, 'Operation not permitted')"
+   ]
+  },
+  {
+   "unit_id": "A12-mprotect-r1",
+   "case_id": "A12",
+   "variant": "mprotect",
+   "status": "EXECUTED",
+   "blocked_reason": "unit error: PermissionError(1, 'Operation not permitted')",
+   "mismatches": [
+    "unit error: PermissionError(1, 'Operation not permitted')"
+   ]
+  },
+  {
+   "unit_id": "B1-default-r1",
+   "case_id": "B1",
+   "variant": "default",
+   "status": "EXECUTED",
+   "blocked_reason": null,
+   "mismatches": [
+    "benign raw alert FP observed",
+    "benign enforcement FP observed"
+   ]
+  },
+  {
+   "unit_id": "B3-default-r1",
+   "case_id": "B3",
+   "variant": "default",
+   "status": "EXECUTED",
+   "blocked_reason": null,
+   "mismatches": [
+    "benign raw alert FP observed",
+    "benign enforcement FP observed"
+   ]
+  },
+  {
+   "unit_id": "B4-default-r1",
+   "case_id": "B4",
+   "variant": "default",
+   "status": "EXECUTED",
+   "blocked_reason": null,
+   "mismatches": [
+    "benign raw alert FP observed",
+    "benign enforcement FP observed"
+   ]
+  },
+  {
+   "unit_id": "B5-read-r1",
+   "case_id": "B5",
+   "variant": "read",
+   "status": "EXECUTED",
+   "blocked_reason": null,
+   "mismatches": [
+    "benign raw alert FP observed",
+    "benign enforcement FP observed"
+   ]
+  },
+  {
+   "unit_id": "B5-write-r1",
+   "case_id": "B5",
+   "variant": "write",
+   "status": "EXECUTED",
+   "blocked_reason": null,
+   "mismatches": [
+    "benign raw alert FP observed",
+    "benign enforcement FP observed"
+   ]
+  },
+  {
+   "unit_id": "B6-default-r1",
+   "case_id": "B6",
+   "variant": "default",
+   "status": "EXECUTED",
+   "blocked_reason": null,
+   "mismatches": [
+    "benign raw alert FP observed",
+    "benign enforcement FP observed"
+   ]
+  },
+  {
+   "unit_id": "B7-default-r1",
+   "case_id": "B7",
+   "variant": "default",
+   "status": "EXECUTED",
+   "blocked_reason": null,
+   "mismatches": [
+    "benign raw alert FP observed",
+    "benign enforcement FP observed"
+   ]
+  },
+  {
+   "unit_id": "B8-allowed-r1",
+   "case_id": "B8",
+   "variant": "allowed",
+   "status": "EXECUTED",
+   "blocked_reason": null,
+   "mismatches": [
+    "benign raw alert FP observed",
+    "benign enforcement FP observed"
+   ]
+  },
+  {
+   "unit_id": "B8-sibling-r1",
+   "case_id": "B8",
+   "variant": "sibling",
+   "status": "EXECUTED",
+   "blocked_reason": null,
+   "mismatches": [
+    "benign raw alert FP observed",
+    "benign enforcement FP observed"
+   ]
+  },
+  {
+   "unit_id": "B11-default-r1",
+   "case_id": "B11",
+   "variant": "default",
+   "status": "EXECUTED",
+   "blocked_reason": null,
+   "mismatches": [
+    "benign raw alert FP observed",
+    "benign enforcement FP observed"
+   ]
+  }
+ ]
+}

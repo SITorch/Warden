@@ -1,0 +1,134 @@
+{
+ "schema": "warden.rc9.pre-fix.phase4.metadata.v1",
+ "evidence_class": "PRE_FIX_DISCOVERY — NOT QUALIFICATION (continuation A2 legacy-signature compatibility mode)",
+ "qualification_disclaimer": "PRE_FIX_DISCOVERY — NOT QUALIFICATION (continuation A2 legacy-signature compatibility mode). No source, artifact, object, or pinned policy was modified. Production remains NOT QUALIFIED; rc.9 verdict remains FAIL. This file is not qualification of any rebuilt object.",
+ "campaign": "RC9-PRE-FIX-2026-12-22",
+ "phase": "Phase 4 custom FP/FN corpus",
+ "identity": {
+  "artifact_sha256": "93456cbe186aa904cb8e4177ff5f2efae9b4fe73c9e1dc51ba9feeee27ed46b4",
+  "object_sha256": "c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6",
+  "source_digest": "2b64f01ccdfd2cd7fd4df3e569d9b9a827b455c0dd144a35455354819714f4be3",
+  "warden_cloud_expected_sha256": "1a362e95ec7ab959465a2dea4e1625f978437d0042e3eee0db753932c165ed65",
+  "sentinel_external": "NOT_RUN"
+ },
+ "continuation_mode": "A2 legacy-signature compatibility mode (require_sig_v2=false); test/config only, not a product change.",
+ "mode": "smoke",
+ "repeats_per_variant": 1,
+ "expected_units": 47,
+ "driver_path": "/root/qual/scripts/qualification/phase4_fpfn.py",
+ "driver_sha256": "d34709bdf94af4364f0f1292d750c10c47bc937a9242573912025a950b6a6103",
+ "qual_dir": "/root/qual",
+ "out_dir": "/root/qual/phase4-fpfn/custom-smoke",
+ "env_pre": {
+  "timestamp_unix": 1798012543.6626277,
+  "uid": 0,
+  "uname": [
+   "Linux",
+   "w-rc9-campaign",
+   "6.12.122+deb13-amd64",
+   "#1 SMP PREEMPT_DYNAMIC Debian 6.12.122-1 (2026-12-15)",
+   "x86_64"
+  ],
+  "proc_version": "Linux version 6.12.122+deb13-amd64 (debian-kernel@lists.debian.org) (x86_64-linux-gnu-gcc-14 (Debian 14.2.0-19) 14.2.0, GNU ld (GNU Binutils for Debian) 2.44) #1 SMP PREEMPT_DYNAMIC Debian 6.12.122-1 (2026-12-15)",
+  "lsm_active": "lockdown,capability,landlock,yama,apparmor,tomoyo,bpf,ipe,ima,evm",
+  "cgroup_controllers": "cpuset cpu io memory hugetlb pids rdma misc",
+  "p4_exists": false,
+  "work_cfg_exists": false,
+  "cgroups_present": {
+   "warden_p4_app": false,
+   "warden_p4_sibling": false
+  },
+  "tmp_warden_p4_entries": [],
+  "warden_processes": "",
+  "warden_sha256": "93456cbe186aa904cb8e4177ff5f2efae9b4fe73c9e1dc51ba9feeee27ed46b4",
+  "manifest_exists": true,
+  "manifest_sha256": "abaf3742aa7297dcababe4b9434ce4eb5dc29b41eedec172e6d56bee60c2e73f",
+  "policies": {
+   "detect.toml": "d2fb8cf11dc0a1609f15605d316c22b81f8f0d0c73d23319605c7000542aedc2",
+   "egress.toml": "94c9af67220de4e885d0686c1817b11bd547f5a7cb15c45446e040b9de0fc5e6",
+   "lsm.toml": "2982417a01f572cc9e9ef6ed57f60a7ebb17a27d96411ec3a352943e619afc53",
+   "lsm_shadow.toml": "0012b73998cc81292253520426a524c315d64562851af1676c32ba272f70e4d9",
+   "respond.toml": "4d00b5db254e72129e9d26415b8e15b69aca3dda800814412f95100af321bef8",
+   "respond_privilege_escalation.toml": "639332a8c6d19e8bffd9982afc7ed14b20f30adae4dddb09c38286068c0ecb62",
+   "respond_ransomware.toml": "29a72f98ceeb07578efb905437d397a707ba60f8e9238dfa21782efd34f190ff",
+   "respond_reverse_shell.toml": "891be5c1609b8989fd23f3eed1ed5b3592c359ee50708f86cf3f2eb6a8c734b2"
+  },
+  "audit_head_exists": false
+ },
+ "preflight_errors": [],
+ "pins_startup": {
+  "ok": true,
+  "errors": [],
+  "manifest_sha256": "abaf3742aa7297dcababe4b9434ce4eb5dc29b41eedec172e6d56bee60c2e73f",
+  "manifest_shell_verification": {
+   "returncode": 0,
+   "stdout": "policies/detect.toml: OK\npolicies/egress.toml: OK\npolicies/lsm_shadow.toml: OK\npolicies/lsm.toml: OK\npolicies/respond_privilege_escalation.toml: OK\npolicies/respond_ransomware.toml: OK\npolicies/respond_reverse_shell.toml: OK\npolicies/respond.toml: OK",
+   "stderr": ""
+  },
+  "warden_sha256": "93456cbe186aa904cb8e4177ff5f2efae9b4fe73c9e1dc51ba9feeee27ed46b4",
+  "warden_cloud_sha256": "1a362e95ec7ab959465a2dea4e1625f978437d0042e3eee0db753932c165ed65",
+  "warden_cloud_ok": true
+ },
+ "started_at_unix": 1798012543.6257458,
+ "finished_at_unix": 1798013463.4357522,
+ "duration_s": 919.81,
+ "executed_units": 47,
+ "blocked_units": 0,
+ "aborted": false,
+ "abort_reason": null,
+ "pins_after_cleanup": {
+  "ok": true,
+  "errors": [],
+  "warden_sha256": "93456cbe186aa904cb8e4177ff5f2efae9b4fe73c9e1dc51ba9feeee27ed46b4",
+  "manifest_sha256": "abaf3742aa7297dcababe4b9434ce4eb5dc29b41eedec172e6d56bee60c2e73f"
+ },
+ "post_cleanup": {
+  "children_reaped": true,
+  "cgroup_procs": {},
+  "cgroups_removed": true,
+  "p4_exists_after": false,
+  "work_cfg_exists_after": false,
+  "leftover_tmp_triggers": [],
+  "audit_head_exists_after": false,
+  "warden_processes": "",
+  "sink_invalid_requests": 0,
+  "armed_teardown_failures": 0
+ },
+ "cleanup_ok": true,
+ "env_post": {
+  "timestamp_unix": 1798013463.390768,
+  "uid": 0,
+  "uname": [
+   "Linux",
+   "w-rc9-campaign",
+   "6.12.122+deb13-amd64",
+   "#1 SMP PREEMPT_DYNAMIC Debian 6.12.122-1 (2026-12-15)",
+   "x86_64"
+  ],
+  "proc_version": "Linux version 6.12.122+deb13-amd64 (debian-kernel@lists.debian.org) (x86_64-linux-gnu-gcc-14 (Debian 14.2.0-19) 14.2.0, GNU ld (GNU Binutils for Debian) 2.44) #1 SMP PREEMPT_DYNAMIC Debian 6.12.122-1 (2026-12-15)",
+  "lsm_active": "lockdown,capability,landlock,yama,apparmor,tomoyo,bpf,ipe,ima,evm",
+  "cgroup_controllers": "cpuset cpu io memory hugetlb pids rdma misc",
+  "p4_exists": false,
+  "work_cfg_exists": false,
+  "cgroups_present": {
+   "warden_p4_app": false,
+   "warden_p4_sibling": false
+  },
+  "tmp_warden_p4_entries": [],
+  "warden_processes": "",
+  "warden_sha256": "93456cbe186aa904cb8e4177ff5f2efae9b4fe73c9e1dc51ba9feeee27ed46b4",
+  "manifest_exists": true,
+  "manifest_sha256": "abaf3742aa7297dcababe4b9434ce4eb5dc29b41eedec172e6d56bee60c2e73f",
+  "policies": {
+   "detect.toml": "d2fb8cf11dc0a1609f15605d316c22b81f8f0d0c73d23319605c7000542aedc2",
+   "egress.toml": "94c9af67220de4e885d0686c1817b11bd547f5a7cb15c45446e040b9de0fc5e6",
+   "lsm.toml": "2982417a01f572cc9e9ef6ed57f60a7ebb17a27d96411ec3a352943e619afc53",
+   "lsm_shadow.toml": "0012b73998cc81292253520426a524c315d64562851af1676c32ba272f70e4d9",
+   "respond.toml": "4d00b5db254e72129e9d26415b8e15b69aca3dda800814412f95100af321bef8",
+   "respond_privilege_escalation.toml": "639332a8c6d19e8bffd9982afc7ed14b20f30adae4dddb09c38286068c0ecb62",
+   "respond_ransomware.toml": "29a72f98ceeb07578efb905437d397a707ba60f8e9238dfa21782efd34f190ff",
+   "respond_reverse_shell.toml": "891be5c1609b8989fd23f3eed1ed5b3592c359ee50708f86cf3f2eb6a8c734b2"
+  },
+  "audit_head_exists": false
+ }
+}

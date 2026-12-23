@@ -1,0 +1,6 @@
+2026-12-22T14:17:10Z
+warden_procs=
+warden_cgroups=
+devshm=
+root_warden_dirs=/root/warden-guard-NJnp98 
+tmp_warden_dirs=

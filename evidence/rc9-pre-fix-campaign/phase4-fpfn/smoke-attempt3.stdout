@@ -1,0 +1,161 @@
+EVIDENCE_CLASS: PRE_FIX_DISCOVERY — NOT QUALIFICATION (continuation A2 legacy-signature compatibility mode)
+PRE_FIX_DISCOVERY — NOT QUALIFICATION; production NOT QUALIFIED; rc.9 FAIL
+mode=smoke repeats=1 qual_dir=/root/qual out_dir=/root/qual/phase4-fpfn/custom-smoke-attempt3 started_unix=1798014172.541
+[08:22:52] EVIDENCE_CLASS: PRE_FIX_DISCOVERY — NOT QUALIFICATION (continuation A2 legacy-signature compatibility mode)
+[08:22:52] mode=smoke repeats=1 expected_units=47
+[08:22:53] fixtures built; starting units
+[08:22:53] [1/47] plan A1-default-r1
+[08:22:53] === unit 1 A1-default-r1 policy=detect.toml ===
+[08:23:11] unit A1-default-r1 EXECUTED det_tp=True det_fn=False det_tn=None det_fp=None enf_ok=None journal=1 sink_env=2 mismatches=0
+[08:23:11] [2/47] plan A2-default-r1
+[08:23:11] === unit 2 A2-default-r1 policy=detect.toml ===
+[08:23:31] unit A2-default-r1 EXECUTED det_tp=True det_fn=False det_tn=None det_fp=None enf_ok=None journal=4 sink_env=6 mismatches=0
+[08:23:31] [3/47] plan A3-default-r1
+[08:23:31] === unit 3 A3-default-r1 policy=detect.toml ===
+[08:23:50] unit A3-default-r1 EXECUTED det_tp=True det_fn=False det_tn=None det_fp=None enf_ok=None journal=4 sink_env=9 mismatches=0
+[08:23:50] [4/47] plan A4-default-r1
+[08:23:50] === unit 4 A4-default-r1 policy=detect.toml ===
+[08:24:08] unit A4-default-r1 EXECUTED det_tp=True det_fn=False det_tn=None det_fp=None enf_ok=None journal=3 sink_env=5 mismatches=0
+[08:24:08] [5/47] plan A5-default-r1
+[08:24:08] === unit 5 A5-default-r1 policy=detect.toml ===
+[08:24:27] unit A5-default-r1 EXECUTED det_tp=True det_fn=False det_tn=None det_fp=None enf_ok=None journal=3 sink_env=5 mismatches=0
+[08:24:27] [6/47] plan A6-default-r1
+[08:24:27] === unit 6 A6-default-r1 policy=detect.toml ===
+[08:24:46] unit A6-default-r1 EXECUTED det_tp=True det_fn=False det_tn=None det_fp=None enf_ok=None journal=3 sink_env=4 mismatches=0
+[08:24:46] [7/47] plan A7-default-r1
+[08:24:46] === unit 7 A7-default-r1 policy=detect.toml ===
+[08:25:05] unit A7-default-r1 EXECUTED det_tp=True det_fn=False det_tn=None det_fp=None enf_ok=None journal=4 sink_env=6 mismatches=0
+[08:25:05] [8/47] plan A8-default-r1
+[08:25:05] === unit 8 A8-default-r1 policy=detect.toml ===
+[08:25:24] unit A8-default-r1 EXECUTED det_tp=True det_fn=False det_tn=None det_fp=None enf_ok=None journal=2 sink_env=5 mismatches=0
+[08:25:24] [9/47] plan A9-default-r1
+[08:25:24] === unit 9 A9-default-r1 policy=detect.toml ===
+[08:25:43] unit A9-default-r1 EXECUTED det_tp=True det_fn=False det_tn=None det_fp=None enf_ok=None journal=3 sink_env=4 mismatches=0
+[08:25:43] [10/47] plan A10-default-r1
+[08:25:43] === unit 10 A10-default-r1 policy=detect.toml ===
+[08:26:02] unit A10-default-r1 EXECUTED det_tp=True det_fn=False det_tn=None det_fp=None enf_ok=None journal=3 sink_env=4 mismatches=0
+[08:26:02] [11/47] plan A11-open_read-r1
+[08:26:02] === unit 11 A11-open_read-r1 policy=lsm_shadow.toml ===
+[08:26:21] unit A11-open_read-r1 EXECUTED det_tp=True det_fn=False det_tn=None det_fp=None enf_ok=True journal=3 sink_env=5 mismatches=0
+[08:26:21] [12/47] plan A11-open_write-r1
+[08:26:21] === unit 12 A11-open_write-r1 policy=lsm_shadow.toml ===
+[08:26:40] unit A11-open_write-r1 EXECUTED det_tp=True det_fn=False det_tn=None det_fp=None enf_ok=True journal=3 sink_env=5 mismatches=0
+[08:26:40] [13/47] plan A11-unlink-r1
+[08:26:40] === unit 13 A11-unlink-r1 policy=lsm_shadow.toml ===
+[08:26:59] unit A11-unlink-r1 EXECUTED det_tp=True det_fn=False det_tn=None det_fp=None enf_ok=True journal=3 sink_env=4 mismatches=0
+[08:26:59] [14/47] plan A11-rename-r1
+[08:26:59] === unit 14 A11-rename-r1 policy=lsm_shadow.toml ===
+[08:27:18] unit A11-rename-r1 EXECUTED det_tp=True det_fn=False det_tn=None det_fp=None enf_ok=True journal=3 sink_env=4 mismatches=0
+[08:27:18] [15/47] plan A11-link-r1
+[08:27:18] === unit 15 A11-link-r1 policy=lsm_shadow.toml ===
+[08:27:37] unit A11-link-r1 EXECUTED det_tp=True det_fn=False det_tn=None det_fp=None enf_ok=True journal=3 sink_env=4 mismatches=0
+[08:27:37] [16/47] plan A11-setattr-r1
+[08:27:37] === unit 16 A11-setattr-r1 policy=lsm_shadow.toml ===
+[08:27:56] unit A11-setattr-r1 EXECUTED det_tp=True det_fn=False det_tn=None det_fp=None enf_ok=True journal=3 sink_env=4 mismatches=0
+[08:27:56] [17/47] plan A11-mmap-r1
+[08:27:56] === unit 17 A11-mmap-r1 policy=lsm_shadow.toml ===
+[08:28:14] unit A11-mmap-r1 EXECUTED det_tp=True det_fn=False det_tn=None det_fp=None enf_ok=True journal=3 sink_env=5 mismatches=0
+[08:28:14] [18/47] plan A11-mprotect-r1
+[08:28:14] === unit 18 A11-mprotect-r1 policy=lsm_shadow.toml ===
+[08:28:33] unit A11-mprotect-r1 EXECUTED det_tp=True det_fn=False det_tn=None det_fp=None enf_ok=True journal=1 sink_env=1 mismatches=0
+[08:28:33] [19/47] plan A12-open_read-r1
+[08:28:33] === unit 19 A12-open_read-r1 policy=lsm.toml ===
+[08:28:52] unit A12-open_read-r1 EXECUTED det_tp=True det_fn=False det_tn=None det_fp=None enf_ok=True journal=3 sink_env=4 mismatches=0
+[08:28:52] [20/47] plan A12-open_write-r1
+[08:28:52] === unit 20 A12-open_write-r1 policy=lsm.toml ===
+[08:29:12] unit A12-open_write-r1 EXECUTED det_tp=True det_fn=False det_tn=None det_fp=None enf_ok=True journal=3 sink_env=4 mismatches=0
+[08:29:12] [21/47] plan A12-unlink-r1
+[08:29:12] === unit 21 A12-unlink-r1 policy=lsm.toml ===
+[08:29:31] unit A12-unlink-r1 EXECUTED det_tp=True det_fn=False det_tn=None det_fp=None enf_ok=True journal=3 sink_env=4 mismatches=0
+[08:29:31] [22/47] plan A12-rename-r1
+[08:29:31] === unit 22 A12-rename-r1 policy=lsm.toml ===
+[08:29:50] unit A12-rename-r1 EXECUTED det_tp=True det_fn=False det_tn=None det_fp=None enf_ok=True journal=3 sink_env=4 mismatches=0
+[08:29:50] [23/47] plan A12-link-r1
+[08:29:50] === unit 23 A12-link-r1 policy=lsm.toml ===
+[08:30:09] unit A12-link-r1 EXECUTED det_tp=True det_fn=False det_tn=None det_fp=None enf_ok=True journal=3 sink_env=4 mismatches=0
+[08:30:09] [24/47] plan A12-setattr-r1
+[08:30:09] === unit 24 A12-setattr-r1 policy=lsm.toml ===
+[08:30:28] unit A12-setattr-r1 EXECUTED det_tp=True det_fn=False det_tn=None det_fp=None enf_ok=True journal=3 sink_env=4 mismatches=0
+[08:30:28] [25/47] plan A12-mmap-r1
+[08:30:28] === unit 25 A12-mmap-r1 policy=lsm.toml ===
+[08:30:47] unit A12-mmap-r1 EXECUTED det_tp=False det_fn=True det_tn=None det_fp=None enf_ok=True journal=3 sink_env=4 mismatches=1
+[08:30:47]   MISMATCH A12-mmap-r1: attack detection FN: {'event_type': 'endpoint:access_denied', 'severity': 'high', 'reason': 'guarded_access_denied', 'denied': True, 'hook': 'mmap', 'intent': 'read', 'actor_uid': 0, 'authorized_uid': 65534, 'actor_pid': 1437, 'action': 'observed'}
+[08:30:47] [26/47] plan A12-mprotect-r1
+[08:30:47] === unit 26 A12-mprotect-r1 policy=lsm.toml ===
+[08:31:06] unit A12-mprotect-r1 EXECUTED det_tp=True det_fn=False det_tn=None det_fp=None enf_ok=True journal=1 sink_env=1 mismatches=0
+[08:31:06] [27/47] plan A13-tcp4-r1
+[08:31:06] === unit 27 A13-tcp4-r1 policy=egress.toml ===
+[08:31:27] unit A13-tcp4-r1 EXECUTED det_tp=None det_fn=None det_tn=None det_fp=None enf_ok=True journal=4 sink_env=0 mismatches=0
+[08:31:27] [28/47] plan A13-udp4-r1
+[08:31:27] === unit 28 A13-udp4-r1 policy=egress.toml ===
+[08:31:47] unit A13-udp4-r1 EXECUTED det_tp=None det_fn=None det_tn=None det_fp=None enf_ok=True journal=3 sink_env=0 mismatches=0
+[08:31:47] [29/47] plan A13-tcp6-r1
+[08:31:47] === unit 29 A13-tcp6-r1 policy=egress.toml ===
+[08:32:07] unit A13-tcp6-r1 EXECUTED det_tp=None det_fn=None det_tn=None det_fp=None enf_ok=True journal=3 sink_env=0 mismatches=0
+[08:32:07] [30/47] plan A13-udp6-r1
+[08:32:07] === unit 30 A13-udp6-r1 policy=egress.toml ===
+[08:32:28] unit A13-udp6-r1 EXECUTED det_tp=None det_fn=None det_tn=None det_fp=None enf_ok=True journal=3 sink_env=0 mismatches=0
+[08:32:28] [31/47] plan A14-reverse_shell-r1
+[08:32:28] === unit 31 A14-reverse_shell-r1 policy=respond_reverse_shell.toml ===
+[08:32:47] unit A14-reverse_shell-r1 EXECUTED det_tp=True det_fn=False det_tn=None det_fp=None enf_ok=True journal=1 sink_env=2 mismatches=0
+[08:32:47] [32/47] plan A14-takedown-r1
+[08:32:47] === unit 32 A14-takedown-r1 policy=respond.toml ===
+[08:33:06] unit A14-takedown-r1 EXECUTED det_tp=True det_fn=False det_tn=None det_fp=None enf_ok=True journal=3 sink_env=4 mismatches=0
+[08:33:06] [33/47] plan A14-privilege_escalation-r1
+[08:33:06] === unit 33 A14-privilege_escalation-r1 policy=respond_privilege_escalation.toml ===
+[08:33:25] unit A14-privilege_escalation-r1 EXECUTED det_tp=True det_fn=False det_tn=None det_fp=None enf_ok=True journal=4 sink_env=9 mismatches=0
+[08:33:25] [34/47] plan A14-ransomware-r1
+[08:33:25] === unit 34 A14-ransomware-r1 policy=respond_ransomware.toml ===
+[08:33:45] unit A14-ransomware-r1 EXECUTED det_tp=True det_fn=False det_tn=None det_fp=None enf_ok=True journal=3 sink_env=5 mismatches=0
+[08:33:45] [35/47] plan B1-default-r1
+[08:33:45] === unit 35 B1-default-r1 policy=detect.toml ===
+[08:34:04] unit B1-default-r1 EXECUTED det_tp=None det_fn=None det_tn=False det_fp=True enf_ok=True journal=4 sink_env=6 mismatches=1
+[08:34:04]   MISMATCH B1-default-r1: benign raw alert FP observed
+[08:34:04] [36/47] plan B2-default-r1
+[08:34:04] === unit 36 B2-default-r1 policy=detect.toml ===
+[08:34:22] unit B2-default-r1 EXECUTED det_tp=None det_fn=None det_tn=True det_fp=False enf_ok=True journal=0 sink_env=0 mismatches=0
+[08:34:22] [37/47] plan B3-default-r1
+[08:34:22] === unit 37 B3-default-r1 policy=detect.toml ===
+[08:34:41] unit B3-default-r1 EXECUTED det_tp=None det_fn=None det_tn=False det_fp=True enf_ok=True journal=2 sink_env=12 mismatches=1
+[08:34:41]   MISMATCH B3-default-r1: benign raw alert FP observed
+[08:34:41] [38/47] plan B4-default-r1
+[08:34:41] === unit 38 B4-default-r1 policy=detect.toml ===
+[08:35:00] unit B4-default-r1 EXECUTED det_tp=None det_fn=None det_tn=False det_fp=True enf_ok=True journal=2 sink_env=4 mismatches=1
+[08:35:00]   MISMATCH B4-default-r1: benign raw alert FP observed
+[08:35:00] [39/47] plan B5-read-r1
+[08:35:00] === unit 39 B5-read-r1 policy=lsm.toml ===
+[08:35:19] unit B5-read-r1 EXECUTED det_tp=None det_fn=None det_tn=False det_fp=True enf_ok=True journal=2 sink_env=4 mismatches=1
+[08:35:19]   MISMATCH B5-read-r1: benign raw alert FP observed
+[08:35:19] [40/47] plan B5-write-r1
+[08:35:19] === unit 40 B5-write-r1 policy=lsm.toml ===
+[08:35:38] unit B5-write-r1 EXECUTED det_tp=None det_fn=None det_tn=False det_fp=True enf_ok=True journal=2 sink_env=4 mismatches=1
+[08:35:38]   MISMATCH B5-write-r1: benign raw alert FP observed
+[08:35:38] [41/47] plan B6-default-r1
+[08:35:38] === unit 41 B6-default-r1 policy=lsm.toml ===
+[08:35:57] unit B6-default-r1 EXECUTED det_tp=None det_fn=None det_tn=False det_fp=True enf_ok=True journal=2 sink_env=3 mismatches=1
+[08:35:57]   MISMATCH B6-default-r1: benign raw alert FP observed
+[08:35:57] [42/47] plan B7-default-r1
+[08:35:57] === unit 42 B7-default-r1 policy=respond.toml ===
+[08:36:16] unit B7-default-r1 EXECUTED det_tp=None det_fn=None det_tn=False det_fp=True enf_ok=True journal=2 sink_env=3 mismatches=1
+[08:36:16]   MISMATCH B7-default-r1: benign raw alert FP observed
+[08:36:16] [43/47] plan B8-allowed-r1
+[08:36:16] === unit 43 B8-allowed-r1 policy=egress.toml ===
+[08:36:37] unit B8-allowed-r1 EXECUTED det_tp=None det_fn=None det_tn=False det_fp=True enf_ok=True journal=4 sink_env=0 mismatches=1
+[08:36:37]   MISMATCH B8-allowed-r1: benign raw alert FP observed
+[08:36:37] [44/47] plan B8-sibling-r1
+[08:36:37] === unit 44 B8-sibling-r1 policy=egress.toml ===
+[08:36:58] unit B8-sibling-r1 EXECUTED det_tp=None det_fn=None det_tn=False det_fp=True enf_ok=True journal=2 sink_env=0 mismatches=1
+[08:36:58]   MISMATCH B8-sibling-r1: benign raw alert FP observed
+[08:36:58] [45/47] plan B9-default-r1
+[08:36:58] === unit 45 B9-default-r1 policy=lsm_shadow.toml ===
+[08:37:16] unit B9-default-r1 EXECUTED det_tp=None det_fn=None det_tn=None det_fp=None enf_ok=True journal=3 sink_env=5 mismatches=0
+[08:37:16] [46/47] plan B10-default-r1
+[08:37:16] === unit 46 B10-default-r1 policy=respond.toml ===
+[08:37:36] unit B10-default-r1 EXECUTED det_tp=None det_fn=None det_tn=None det_fp=None enf_ok=True journal=1 sink_env=1 mismatches=0
+[08:37:36] [47/47] plan B11-default-r1
+[08:37:36] === unit 47 B11-default-r1 policy=lsm.toml ===
+[08:37:55] unit B11-default-r1 EXECUTED det_tp=None det_fn=None det_tn=False det_fp=True enf_ok=True journal=2 sink_env=3 mismatches=1
+[08:37:55]   MISMATCH B11-default-r1: benign raw alert FP observed
+mode=smoke expected=47 executed=47 blocked=0 mismatched_units=11 mismatch_count=11
+abort_reason=None cleanup_ok=True pins_after_ok=True
+EVIDENCE_CLASS: PRE_FIX_DISCOVERY — NOT QUALIFICATION (continuation A2 legacy-signature compatibility mode)

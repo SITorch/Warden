@@ -1,0 +1,21 @@
+EVIDENCE_CLASS: PRE_FIX_DISCOVERY — NOT QUALIFICATION (continuation A2 legacy-signature compatibility mode)
+PRE_FIX_DISCOVERY — NOT QUALIFICATION; production NOT QUALIFIED; rc.9 FAIL
+mode=smoke repeats=1 qual_dir=/root/qual out_dir=/root/qual/phase4-fpfn/custom-smoke started_unix=1798012493.936
+Traceback (most recent call last):
+  File "/root/qual/scripts/qualification/phase4_fpfn.py", line 2807, in <module>
+    sys.exit(main())
+             ~~~~^^
+  File "/root/qual/scripts/qualification/phase4_fpfn.py", line 2602, in main
+    plan = build_units_plan(repeats)
+  File "/root/qual/scripts/qualification/phase4_fpfn.py", line 2560, in build_units_plan
+    plan.append((unit_spec(case_id, variant), rep))
+                 ~~~~~~~~~^^^^^^^^^^^^^^^^^^
+  File "/root/qual/scripts/qualification/phase4_fpfn.py", line 1088, in unit_spec
+    sensor = {
+             ~
+    ...<11 lines>...
+        "B11": "benign_system_operations",
+        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    }[case_id]
+    ~^^^^^^^^^
+KeyError: 'A14'

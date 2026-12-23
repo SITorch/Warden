@@ -1,0 +1,7 @@
+cgroup_self=/sys/fs/cgroup/warden_p3_self_2295/sub
+cgroup_work=/sys/fs/cgroup/warden_p3_work_2295
+cgroup_prot=/sys/fs/cgroup/warden_p3_prot_2295
+cgroup_app=/sys/fs/cgroup/warden_p3_app_2295
+protected_exe=/root/warden-phase3-m69r3pha/protected_target
+guarded_file=/root/warden-phase3-m69r3pha/guarded.key
+work=/root/warden-phase3-m69r3pha
