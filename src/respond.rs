@@ -670,8 +670,7 @@ fn signal_via_with_broker(
     };
     let Some(token) = token else {
         return (
-            Err(std::io::Error::new(
-                std::io::ErrorKind::Other,
+            Err(std::io::Error::other(
                 "missing identity token for priv broker",
             )),
             "priv-broker",
@@ -693,13 +692,7 @@ fn signal_via_with_broker(
     };
     match client.signal_target(fd.as_fd(), signal, token) {
         Ok(()) => (Ok(()), "priv-broker"),
-        Err(e) => (
-            Err(std::io::Error::new(
-                std::io::ErrorKind::Other,
-                format!("{e:#}"),
-            )),
-            "priv-broker",
-        ),
+        Err(e) => (Err(std::io::Error::other(format!("{e:#}"))), "priv-broker"),
     }
 }
 

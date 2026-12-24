@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Export a clean, sanitized public release archive from a Warden checkout.
 #
-# Excludes internal working-tree clutter (scratch/, evidence/, .git/, target/,
+# Excludes internal working-tree clutter (scratch/, .claude/, evidence/, .git/, target/,
 # __pycache__/, stray duplicate directories, and empty directories), verifies
 # bpf/.built-from SHA-256 freshness, validates shell syntax, and scans for
 # leaked local paths or private key material before emitting a .tar.gz + SHA256SUMS.
@@ -71,6 +71,7 @@ tar -C "$REPO_DIR" \
   --exclude='target' \
   --exclude='dist' \
   --exclude='scratch' \
+  --exclude='.claude' \
   --exclude='evidence' \
   --exclude='Warden' \
   --exclude='__pycache__' \

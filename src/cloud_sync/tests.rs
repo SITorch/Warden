@@ -906,16 +906,8 @@ fn multi_hop_rotation_chain_and_grace_key_verification_work() {
     let verify_keys = trusted_verification_keys(&fleet_id, &trusted_pub, 1_700_000_350);
     assert!(verify_keys.contains(&pub3) && verify_keys.contains(&pub2));
 
-    let digest = compute_bundle_digest_v2(
-        "b-grace-1",
-        "tenant-1",
-        5,
-        "group",
-        "prod",
-        "",
-        "",
-        "[]",
-    );
+    let digest =
+        compute_bundle_digest_v2("b-grace-1", "tenant-1", 5, "group", "prod", "", "", "[]");
     let sig_by_k2 = sign_msg_hex(&key2_pem, digest.as_bytes());
     let bundle_json = serde_json::json!({
         "id": "b-grace-1",
@@ -1084,16 +1076,7 @@ fn sec_01_revoked_or_rotated_bootstrap_key_is_never_resurrected_after_restart() 
     assert!(!keys.contains(&pub1));
 
     // Bundle signed by revoked k1 must be rejected.
-    let digest = compute_bundle_digest_v2(
-        "b-revoked",
-        "tenant-1",
-        10,
-        "tenant",
-        "",
-        "",
-        "",
-        "[]",
-    );
+    let digest = compute_bundle_digest_v2("b-revoked", "tenant-1", 10, "tenant", "", "", "", "[]");
     let sig_k1 = sign_msg_hex(&k1_pem, digest.as_bytes());
     let bundle_json = serde_json::json!({
         "id": "b-revoked",
@@ -1932,7 +1915,10 @@ fn mh02_bundle_shun_and_commands_require_v2_by_default() {
         true,
     )
     .expect("list parses but command rejected");
-    assert!(missing.is_empty(), "MH-02: v2 command without tenant_id must be rejected");
+    assert!(
+        missing.is_empty(),
+        "MH-02: v2 command without tenant_id must be rejected"
+    );
 
     // v2 command for another tenant rejected even with a valid signature.
     let body_other = wrap(sign_cmd("cmd-other-tenant", Some("t2"), Some("v2")));
@@ -1945,7 +1931,10 @@ fn mh02_bundle_shun_and_commands_require_v2_by_default() {
         true,
     )
     .expect("list parses but command rejected");
-    assert!(other.is_empty(), "MH-02: v2 command tenant mismatch must be rejected");
+    assert!(
+        other.is_empty(),
+        "MH-02: v2 command tenant mismatch must be rejected"
+    );
 
     // Legacy v1/absent sig_version rejected by default, accepted only with explicit opt-in.
     let body_legacy = wrap(sign_cmd("cmd-legacy", None, None));
@@ -1958,7 +1947,10 @@ fn mh02_bundle_shun_and_commands_require_v2_by_default() {
         true,
     )
     .expect("list parses but legacy command rejected");
-    assert!(legacy_rejected.is_empty(), "MH-02: legacy command must be rejected by default");
+    assert!(
+        legacy_rejected.is_empty(),
+        "MH-02: legacy command must be rejected by default"
+    );
     let legacy_ok = verify_and_parse_commands_with_keys(
         std::slice::from_ref(&pub_hex),
         Some("node-mh02"),

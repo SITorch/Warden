@@ -244,7 +244,7 @@ fn main() {
             exe: Some("/usr/local/bin/mcp-server".into()),
             synthetic: false,
         }];
-        let f_hit = analyze_cloud_ai_file_access("/home/app/.aws/credentials", &p, &anc);
+        let f_hit = analyze_cloud_ai_file_access("/home/user/.aws/credentials", &p, &anc);
         let v6_hit = analyze_cloud_imds_connect("[fd00:ec2::254]:80", &p, &anc);
         let ok = f_hit.is_some() && v6_hit.is_some();
         record(

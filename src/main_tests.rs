@@ -1014,4 +1014,3 @@ fn bounded_remote_op_slots_are_capped_and_released() {
         "M-05: all slots must be returned"
     );
 }
-

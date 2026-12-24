@@ -1007,7 +1007,7 @@ fn session_rejects_requests_that_carry_descriptors() {
     let calls = std::sync::Arc::new(AtomicU64::new(0));
     let meta = sample_meta(required_mask());
     let backend = fake_backend(&dir, calls.clone(), meta, false);
-    let template = File::from(backend.template.try_clone().expect("clone template"));
+    let template = backend.template.try_clone().expect("clone template");
     let (client, server) = socketpair();
     let handle = std::thread::spawn(move || {
         let mut backend = backend;

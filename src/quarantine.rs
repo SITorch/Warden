@@ -1484,7 +1484,10 @@ mod tests {
         armed_entry(&mut ctrl, &mut map, "198.51.100.71");
 
         let targets = ctrl.prune_and_collect_shun_targets(120_000_000_000);
-        assert!(targets.is_empty(), "expired entry must not be pushed to XDP");
+        assert!(
+            targets.is_empty(),
+            "expired entry must not be pushed to XDP"
+        );
         assert_eq!(
             ctrl.active_count(),
             1,

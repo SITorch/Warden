@@ -461,7 +461,7 @@ counted as `PASS`.
 - **Attempt 1** (preserved at
   `evidence/rc9-kernel-matrix-v2-attempt1-bare-host-fail/`, not counted):
   40 PASS / 13 FAIL / 2 BLOCKED / 0 SKIPPED, `row_rc=1`. The wrapper placed
-  scratch configs under `/home/anonymous`, whose uid-1000 ancestor Warden's
+  scratch configs under `/home/<operator>`, whose uid-1000 ancestor Warden's
   `secure_fs` correctly rejects, so config/profile checks, `runtime.observe_attach`,
   `sensor.persistence_live` and most phase6 egress checks failed before
   exercising the artifact, and the two negative config checks

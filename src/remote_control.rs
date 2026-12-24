@@ -351,12 +351,14 @@ fn openat_cgroup_dir(dir: &File, name: &OsStr, display: &Path) -> Result<File> {
         match err.raw_os_error() {
             Some(libc::ENOENT) => bail!("cgroup path not found: {}", display.display()),
             Some(libc::ELOOP) | Some(libc::ENOTDIR) => {
-                bail!("cgroup component {} is not a real directory", display.display())
+                bail!(
+                    "cgroup component {} is not a real directory",
+                    display.display()
+                )
             }
             _ => {
-                return Err(err).with_context(|| {
-                    format!("opening cgroup directory {}", display.display())
-                })
+                return Err(err)
+                    .with_context(|| format!("opening cgroup directory {}", display.display()))
             }
         }
     }

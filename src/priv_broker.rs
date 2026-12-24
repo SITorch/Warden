@@ -1248,7 +1248,7 @@ pub fn recv_priv_message(
             if level != libc::SOL_SOCKET || kind != libc::SCM_RIGHTS {
                 bail!("unexpected ancillary data level={level} type={kind}");
             }
-            if data_len % std::mem::size_of::<RawFd>() != 0 {
+            if !data_len.is_multiple_of(std::mem::size_of::<RawFd>()) {
                 bail!("SCM_RIGHTS payload length {data_len} is not descriptor-aligned");
             }
             let count = data_len / std::mem::size_of::<RawFd>();

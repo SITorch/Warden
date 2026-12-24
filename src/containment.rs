@@ -1315,7 +1315,9 @@ mod tests {
             .find("if let Err(e) = loaded.set_containment_arm(false)")
             .expect("disarm failure branch");
         let after = &src[fail_branch..];
-        let return_false = after.find("return false;").expect("early fail-closed return");
+        let return_false = after
+            .find("return false;")
+            .expect("early fail-closed return");
         let cleanup = after
             .find("self.lift_on_maps(")
             .expect("map cleanup after successful disarm");
@@ -1328,10 +1330,22 @@ mod tests {
     #[test]
     fn mh07_auto_lift_deadline_uses_boottime_nanoseconds() {
         assert_eq!(deadline_from_now(5_000_000_000, 600), 605_000_000_000);
-        assert_eq!(remaining_secs_from_deadline(5_000_000_000, 605_000_000_000), 600);
-        assert_eq!(remaining_secs_from_deadline(605_000_000_000, 605_000_000_000), 0);
-        assert_eq!(remaining_secs_from_deadline(604_500_000_000, 605_000_000_000), 1);
-        assert_eq!(remaining_secs_from_deadline(700_000_000_000, 605_000_000_000), 0);
+        assert_eq!(
+            remaining_secs_from_deadline(5_000_000_000, 605_000_000_000),
+            600
+        );
+        assert_eq!(
+            remaining_secs_from_deadline(605_000_000_000, 605_000_000_000),
+            0
+        );
+        assert_eq!(
+            remaining_secs_from_deadline(604_500_000_000, 605_000_000_000),
+            1
+        );
+        assert_eq!(
+            remaining_secs_from_deadline(700_000_000_000, 605_000_000_000),
+            0
+        );
         assert!(
             crate::events::clock_ns(libc::CLOCK_BOOTTIME).is_some(),
             "CLOCK_BOOTTIME must be readable on Linux"

@@ -30,3 +30,12 @@ b7d636c6aa142d9818032a9adcade96d0b76aed3:tests/rasa_wrd_regression_tests.rs:curl
 # asserted to be redacted; they are not live credentials.
 41da2c8cee1d4fd335244e8ba9d8fb9b170b7857:tests/rasa_wave2_p1_regression_tests.rs:generic-api-key:662
 41da2c8cee1d4fd335244e8ba9d8fb9b170b7857:tests/rasa_wave2_p1_regression_tests.rs:curl-auth-header:670
+# False positive: rc.10 clean-host ENVIRONMENT.txt records the SHA-256 digest
+# of the fake fixture secret used by the containment qualification harness, not
+# the secret value itself. The raw evidence is frozen.
+4e7ddbac163ed2145a746a8b6a1c55329bded964:evidence/rc10-kernel-matrix/clean-host-rc10/ENVIRONMENT.txt:generic-api-key:16
+# False positives: the same fake RASA-093 redaction fixtures after subsequent
+# source reformatting/line shifts. The API key and Authorization header are
+# test inputs asserted to be redacted, not live credentials.
+5efe7625b2e813cfdb58d4c0adc6f96ffd479381:tests/rasa_wave2_p1_regression_tests.rs:generic-api-key:667
+5efe7625b2e813cfdb58d4c0adc6f96ffd479381:tests/rasa_wave2_p1_regression_tests.rs:curl-auth-header:675

@@ -511,7 +511,7 @@ artifact `20e2c071…` / object `95cbbe10…`, are preserved as historical recor
 under `evidence/rc9-kernel-matrix-v2-attempt1-bare-host-fail/` and
 `evidence/rc9-kernel-matrix-v2/bare-host-rc9/`, and are not evidence for the
 current artifact/object (see §0.5). On that superseded object, attempt 1 was
-40 PASS / 13 FAIL / 2 BLOCKED because scratch configs under `/home/anonymous`
+40 PASS / 13 FAIL / 2 BLOCKED because scratch configs under `/home/<operator>`
 were correctly rejected by `secure_fs`, and attempt 2 was 55 PASS / 2 FAIL /
 0 BLOCKED / 0 SKIPPED with `sensor.persistence_live` failing from the tmpfs
 `/etc/cron.d` mask and `privileged.xdp_cgroup` failing the kernel-7.0 verifier

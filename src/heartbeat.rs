@@ -27,6 +27,7 @@ use crate::config::Heartbeat;
 use crate::hmac::{hex, hmac_sha256};
 use crate::tls::{TlsContext, TlsStream};
 
+#[allow(clippy::large_enum_variant)]
 enum HbStream {
     Plain(TcpStream),
     Tls(TlsStream),

@@ -61,10 +61,8 @@ const PAGE_BYTES: u32 = 4096;
 pub const PINNED_OBJECT_LEN: usize = 2_249_120;
 pub const PINNED_OBJECT_FNV1A64: u64 = 0xc051_89a4_cf75_ef6d;
 pub const PINNED_OBJECT_SHA256: [u8; 32] = [
-    0xc0, 0x50, 0xb2, 0xe6, 0x1c, 0xe9, 0xb6, 0x6f,
-    0x0e, 0x55, 0x45, 0x95, 0x63, 0x98, 0xe2, 0xcd,
-    0x04, 0xd8, 0xf2, 0x45, 0xce, 0xe4, 0xfb, 0x4d,
-    0xf3, 0xad, 0xb1, 0xda, 0x84, 0x2d, 0x4d, 0xb6,
+    0xc0, 0x50, 0xb2, 0xe6, 0x1c, 0xe9, 0xb6, 0x6f, 0x0e, 0x55, 0x45, 0x95, 0x63, 0x98, 0xe2, 0xcd,
+    0x04, 0xd8, 0xf2, 0x45, 0xce, 0xe4, 0xfb, 0x4d, 0xf3, 0xad, 0xb1, 0xda, 0x84, 0x2d, 0x4d, 0xb6,
 ];
 
 /// Identity of an eBPF object, computed locally. The broker never accepts this
@@ -330,7 +328,7 @@ impl AttachSpec {
     pub fn validate(&self) -> Result<(), ProtocolError> {
         if self.ring_bytes < RING_BYTES_MIN
             || self.ring_bytes > RING_BYTES_MAX
-            || self.ring_bytes % PAGE_BYTES != 0
+            || !self.ring_bytes.is_multiple_of(PAGE_BYTES)
         {
             return Err(ProtocolError::InvalidPayload(
                 "ring_bytes must be a page-aligned value in [4 KiB, 1 GiB]",
@@ -950,7 +948,7 @@ pub fn recv_message(fd: BorrowedFd<'_>) -> anyhow::Result<Option<(Message, Vec<O
             if level != libc::SOL_SOCKET || kind != libc::SCM_RIGHTS {
                 bail!("unexpected ancillary data level={level} type={kind}");
             }
-            if data_len % std::mem::size_of::<RawFd>() != 0 {
+            if !data_len.is_multiple_of(std::mem::size_of::<RawFd>()) {
                 bail!("SCM_RIGHTS payload length {data_len} is not descriptor-aligned");
             }
             let count = data_len / std::mem::size_of::<RawFd>();
@@ -1041,10 +1039,7 @@ pub fn peer_connection_alive(fd: BorrowedFd<'_>) -> bool {
 /// M-04: set `SO_RCVTIMEO` on a connected broker/priv-broker session. A peer
 /// that completes authentication and then stops sending can otherwise pin a
 /// broker worker in `recvmsg` indefinitely (head-of-line denial of service).
-pub fn set_receive_timeout(
-    fd: BorrowedFd<'_>,
-    timeout: std::time::Duration,
-) -> io::Result<()> {
+pub fn set_receive_timeout(fd: BorrowedFd<'_>, timeout: std::time::Duration) -> io::Result<()> {
     let tv = libc::timeval {
         tv_sec: timeout.as_secs().min(libc::time_t::MAX as u64) as libc::time_t,
         tv_usec: timeout.subsec_micros() as libc::suseconds_t,
@@ -1119,10 +1114,10 @@ fn stale_listener_at(path: &Path) -> bool {
     if rc == 0 {
         return false;
     }
-    match io::Error::last_os_error().raw_os_error() {
-        Some(libc::ECONNREFUSED) | Some(libc::ENOENT) => true,
-        _ => false,
-    }
+    matches!(
+        io::Error::last_os_error().raw_os_error(),
+        Some(libc::ECONNREFUSED) | Some(libc::ENOENT)
+    )
 }
 
 /// Bind a listening `AF_UNIX`/`SOCK_SEQPACKET` socket at `path` with mode 0600

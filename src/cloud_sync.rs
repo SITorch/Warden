@@ -3087,46 +3087,51 @@ fn run_poller(
                         hdrs.push(("If-None-Match", etag.as_str()));
                     }
                     match client.request("GET", "/api/v1/agent/bundle", &hdrs, None) {
-                        Ok((200, body)) => match verify_and_parse_bundle_scoped_with_keys_with_policy(
-                            &verify_keys,
-                            cfg.tenant_id.as_deref(),
-                            cfg.scope_id.as_deref(),
-                            last_bundle_version,
-                            &body,
-                            cfg.require_sig_v2,
-                        ) {
-                            Ok(vb) => {
-                                let next_etag = format!("\"{}\"", vb.sha256_hex);
-                                let next_ver = vb.version;
-                                // Persist PENDING state BEFORE handoff; do NOT advance high-water version yet!
-                                let mut next_pending = pending_apply.clone();
-                                next_pending.pending_bundle_version = Some(next_ver);
-                                next_pending.pending_bundle_etag = Some(next_etag);
-                                if let Err(e) =
-                                    persist_pending_apply_state(&pending_apply_path, &next_pending)
-                                {
-                                    log::error!("cloud_control: failed to persist pending bundle v{next_ver}: {e}; deferring");
-                                } else {
-                                    match updates_tx.try_send(ControlPlaneUpdate::Bundle(vb)) {
-                                        Ok(()) => {
-                                            pending_apply = next_pending;
-                                            pending_bundle_raw = Some((next_ver, body));
+                        Ok((200, body)) => {
+                            match verify_and_parse_bundle_scoped_with_keys_with_policy(
+                                &verify_keys,
+                                cfg.tenant_id.as_deref(),
+                                cfg.scope_id.as_deref(),
+                                last_bundle_version,
+                                &body,
+                                cfg.require_sig_v2,
+                            ) {
+                                Ok(vb) => {
+                                    let next_etag = format!("\"{}\"", vb.sha256_hex);
+                                    let next_ver = vb.version;
+                                    // Persist PENDING state BEFORE handoff; do NOT advance high-water version yet!
+                                    let mut next_pending = pending_apply.clone();
+                                    next_pending.pending_bundle_version = Some(next_ver);
+                                    next_pending.pending_bundle_etag = Some(next_etag);
+                                    if let Err(e) = persist_pending_apply_state(
+                                        &pending_apply_path,
+                                        &next_pending,
+                                    ) {
+                                        log::error!("cloud_control: failed to persist pending bundle v{next_ver}: {e}; deferring");
+                                    } else {
+                                        match updates_tx.try_send(ControlPlaneUpdate::Bundle(vb)) {
+                                            Ok(()) => {
+                                                pending_apply = next_pending;
+                                                pending_bundle_raw = Some((next_ver, body));
+                                            }
+                                            Err(mpsc::TrySendError::Full(_)) => {
+                                                let _ = persist_pending_apply_state(
+                                                    &pending_apply_path,
+                                                    &pending_apply,
+                                                );
+                                                log::warn!("cloud_control: update channel full; bundle v{next_ver} retry next tick");
+                                            }
+                                            Err(mpsc::TrySendError::Disconnected(_)) => return,
                                         }
-                                        Err(mpsc::TrySendError::Full(_)) => {
-                                            let _ = persist_pending_apply_state(
-                                                &pending_apply_path,
-                                                &pending_apply,
-                                            );
-                                            log::warn!("cloud_control: update channel full; bundle v{next_ver} retry next tick");
-                                        }
-                                        Err(mpsc::TrySendError::Disconnected(_)) => return,
                                     }
                                 }
+                                Err(e) => {
+                                    log::error!(
+                                        "cloud_control: REJECTED untrusted policy bundle: {e}"
+                                    );
+                                }
                             }
-                            Err(e) => {
-                                log::error!("cloud_control: REJECTED untrusted policy bundle: {e}");
-                            }
-                        },
+                        }
                         Ok((204 | 304, _)) => {}
                         Ok((code, _)) => {
                             log::warn!("cloud_control: bundle fetch returned HTTP {code}");
@@ -3388,46 +3393,49 @@ fn run_poller(
                     hdrs.push(("If-None-Match", etag.as_str()));
                 }
                 match client.request("GET", "/api/v1/agent/shun-deltas", &hdrs, None) {
-                    Ok((200, body)) => match verify_and_parse_shun_delta_scoped_with_keys_with_policy(
-                        &verify_keys,
-                        cfg.tenant_id.as_deref(),
-                        last_shun_version,
-                        &body,
-                        cfg.require_sig_v2,
-                    ) {
-                        Ok(delta) => {
-                            let next_etag = format!("\"shun-v{}\"", delta.version);
-                            let next_ver = delta.version;
-                            let mut next_pending = pending_apply.clone();
-                            next_pending.pending_shun_version = Some(next_ver);
-                            next_pending.pending_shun_etag = Some(next_etag);
-                            if let Err(e) =
-                                persist_pending_apply_state(&pending_apply_path, &next_pending)
-                            {
-                                log::error!("cloud_control: failed to persist pending shun-delta v{next_ver}: {e}; deferring");
-                            } else {
-                                match updates_tx.try_send(ControlPlaneUpdate::ShunDelta(delta)) {
-                                    Ok(()) => {
-                                        pending_apply = next_pending;
-                                        pending_shun_raw = Some((next_ver, body));
-                                    }
-                                    Err(mpsc::TrySendError::Full(_)) => {
-                                        let _ = persist_pending_apply_state(
-                                            &pending_apply_path,
-                                            &pending_apply,
-                                        );
-                                        log::warn!(
+                    Ok((200, body)) => {
+                        match verify_and_parse_shun_delta_scoped_with_keys_with_policy(
+                            &verify_keys,
+                            cfg.tenant_id.as_deref(),
+                            last_shun_version,
+                            &body,
+                            cfg.require_sig_v2,
+                        ) {
+                            Ok(delta) => {
+                                let next_etag = format!("\"shun-v{}\"", delta.version);
+                                let next_ver = delta.version;
+                                let mut next_pending = pending_apply.clone();
+                                next_pending.pending_shun_version = Some(next_ver);
+                                next_pending.pending_shun_etag = Some(next_etag);
+                                if let Err(e) =
+                                    persist_pending_apply_state(&pending_apply_path, &next_pending)
+                                {
+                                    log::error!("cloud_control: failed to persist pending shun-delta v{next_ver}: {e}; deferring");
+                                } else {
+                                    match updates_tx.try_send(ControlPlaneUpdate::ShunDelta(delta))
+                                    {
+                                        Ok(()) => {
+                                            pending_apply = next_pending;
+                                            pending_shun_raw = Some((next_ver, body));
+                                        }
+                                        Err(mpsc::TrySendError::Full(_)) => {
+                                            let _ = persist_pending_apply_state(
+                                                &pending_apply_path,
+                                                &pending_apply,
+                                            );
+                                            log::warn!(
                                             "cloud_control: updates queue full; deferring shun-delta v{next_ver} (ETag unchanged)"
                                         );
+                                        }
+                                        Err(mpsc::TrySendError::Disconnected(_)) => return,
                                     }
-                                    Err(mpsc::TrySendError::Disconnected(_)) => return,
                                 }
                             }
+                            Err(e) => {
+                                log::error!("cloud_control: REJECTED untrusted shun-delta: {e}");
+                            }
                         }
-                        Err(e) => {
-                            log::error!("cloud_control: REJECTED untrusted shun-delta: {e}");
-                        }
-                    },
+                    }
                     Ok((204 | 304 | 404, _)) => {}
                     Ok((code, _)) => {
                         log::debug!("cloud_control: shun-delta poll returned HTTP {code}");
@@ -4312,10 +4320,7 @@ fn verify_and_parse_commands_with_keys(
         }
         let sign_bytes: Vec<u8> = match cmd.sig_version.as_deref() {
             Some("v2") => {
-                let cmd_tenant = cmd
-                    .tenant_id
-                    .as_deref()
-                    .filter(|s| !s.trim().is_empty());
+                let cmd_tenant = cmd.tenant_id.as_deref().filter(|s| !s.trim().is_empty());
                 let Some(cmd_tenant) = cmd_tenant else {
                     log::error!(
                         "cloud_control: REJECTED command {} (v2 command missing signed tenant_id; MH-02)",

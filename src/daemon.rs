@@ -6436,7 +6436,8 @@ impl Args {
                     "--priv-uid/--priv-gid are core-side peer checks; broker mode uses \
                      --priv-core-uid/--priv-core-gid for the core it accepts"
                 );
-            }            if check
+            }
+            if check
                 || doctor
                 || health
                 || socket_snapshot

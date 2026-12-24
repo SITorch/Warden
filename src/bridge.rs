@@ -433,6 +433,7 @@ impl Target {
 /// The byte stream under the HTTP/1.1 request. Both variants expose exactly the
 /// same `Read`/`Write` surface, so the request/response parser does not need to
 /// know which transport carried it.
+#[allow(clippy::large_enum_variant)]
 enum Stream {
     Plain(TcpStream),
     Tls(TlsStream),

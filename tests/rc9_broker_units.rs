@@ -251,7 +251,8 @@ fn installer_installs_opt_in_priv_broker_without_enabling_it() {
     assert!(installer.contains("systemd/warden-priv.service"));
     assert!(installer.contains("TARGET_PRIV_UNIT"));
     assert!(
-        installer.contains("Warden_BROKER_CORE_UID") || installer.contains("WARDEN_BROKER_CORE_UID=%s"),
+        installer.contains("Warden_BROKER_CORE_UID")
+            || installer.contains("WARDEN_BROKER_CORE_UID=%s"),
         "installer writes the core account ids"
     );
     assert!(

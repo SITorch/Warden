@@ -163,7 +163,6 @@ mod tests {
         let mut original = Sha256Hasher::new();
         original.update(b"shared prefix");
         let clone = original.clone();
-        let mut original = original;
         original.update(b"-one");
         let mut clone = clone;
         clone.update(b"-two");

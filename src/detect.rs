@@ -25,15 +25,16 @@ use crate::enterprise_guard::{
 };
 use crate::events::{
     cap_bit, cap_names, current_user_ns_inum, pidfd_liveness, signal_name, CredAttempt,
-    CredSnapshot, Event, ExeIdentity, FileOp, Kind,
-    Liveness, Protocol, ServiceOp, SignalDelivery, CAP_SET_AMBIENT, CAP_SET_BOUNDING,
-    CAP_SET_EFFECTIVE, CAP_SET_INHERITABLE, CAP_SET_PERMITTED, TASK_COMM_LEN,
-    WARDEN_CRED_ATTEMPT_ENTRY, WARDEN_CRED_ATTEMPT_RESULT, WARDEN_CRED_CHANGE_CAPS,
+    CredSnapshot, Event, ExeIdentity, FileOp, Kind, Liveness, Protocol, ServiceOp, SignalDelivery,
+    CAP_SET_AMBIENT, CAP_SET_BOUNDING, CAP_SET_EFFECTIVE, CAP_SET_INHERITABLE, CAP_SET_PERMITTED,
+    TASK_COMM_LEN, WARDEN_CRED_ATTEMPT_ENTRY, WARDEN_CRED_ATTEMPT_RESULT, WARDEN_CRED_CHANGE_CAPS,
     WARDEN_CRED_CHANGE_EGID, WARDEN_CRED_CHANGE_EUID, WARDEN_CRED_CHANGE_FSGID,
     WARDEN_CRED_CHANGE_FSUID, WARDEN_CRED_CHANGE_GID, WARDEN_CRED_CHANGE_NS,
     WARDEN_CRED_CHANGE_NSUPP, WARDEN_CRED_CHANGE_SECUREBITS, WARDEN_CRED_CHANGE_SGID,
     WARDEN_CRED_CHANGE_SUID, WARDEN_CRED_CHANGE_UID, WARDEN_INTENT_WRITE,
 };
+#[cfg(test)]
+use crate::events::{cgroup_of, exe_of, starttime_of};
 use crate::fleet_context::parse_container_context;
 use crate::incident::IncidentCorrelator;
 use crate::ioc_engine::IocEngine;
@@ -48,10 +49,8 @@ use crate::network_intel::{
 use crate::persistence::{
     package_write_is_low_risk, Observation, PersistenceEvent, PersistenceTracker,
 };
-#[cfg(test)]
-use crate::events::{cgroup_of, exe_of, starttime_of};
-use crate::process_identity::{ExeInode, LifecycleTransition, ProcessIdentityEngine};
 use crate::proc_reader::ProcReader;
+use crate::process_identity::{ExeInode, LifecycleTransition, ProcessIdentityEngine};
 use crate::procscan::{ProcIdentity, Protected};
 use crate::quarantine::{QuarantineController, QuarantineMode};
 use crate::ransomware_defense::{
