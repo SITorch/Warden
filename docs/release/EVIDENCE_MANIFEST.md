@@ -1,7 +1,7 @@
 # Warden Build & Integrity Evidence Manifest (v18)
 
-- **Generated (UTC)**: `2026-12-24T07:21:15Z`
-- **Source Revision**: `4e713c8ab2978a040ed5c34491eae1f3b4845be8`
+- **Generated (UTC)**: `2026-12-24T08:01:42Z`
+- **Source Revision**: `e8889a74880b17ea9c01f5daf665f6ec800188a1`
 - **Rust modules (`src/**/*.rs`)**: `100`
 - **Qualification Notice**: Current artifact digest `9a08ad491601…` (`warden`) (full SHA-256: `9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596`). Multi-kernel qualification records live in `docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md` and apply only to matching digests.
 
@@ -62,7 +62,7 @@
 | `src/crypto.rs` | 2098 | `1c38e8f5b124dc78dbaa0efad9f20f212a1320c2ab3472b68ec372fd125cd266` |
 | `src/daemon.rs` | 326771 | `802e92ccf6936f236c9f77db48679a4f4f4edecc901028c7c3d231a0e11232d5` |
 | `src/deliver.rs` | 209507 | `d444aa117b69819abbfa6b0ed2f38c1e8539170e8bb2559fe4eb07b512186a45` |
-| `src/detect.rs` | 179173 | `2ef90d962491defed63d68cb6685ef9247c4431f6ef4d04de7cf424fc7e8255c` |
+| `src/detect.rs` | 179131 | `d89028fbfe8a94130c115b1653c1afefd1e71dc190d76a67246ddf0ba834c33a` |
 | `src/detect/access.rs` | 11720 | `02249599630aad2bf779daf912694185fedd914fcac85273fa4b0d2dfe6bcc43` |
 | `src/detect/bpf.rs` | 21785 | `9b85b3c22926dc10e93dfbb83048ff9ccd4e4995f3d3c8cb5c78008c31e7b889` |
 | `src/detect/connect.rs` | 27553 | `de5d755ebb8106a1ba2ed4764da8f2a7b3022344fbee30f7ea549dff43fcb182` |
