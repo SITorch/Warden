@@ -903,10 +903,7 @@ fn is_verified_host_root_binary(
         // unverified or foreign-namespace actor cannot claim a host root path.
         return false;
     };
-    if ExeIdentity::of_path(path) != Some(kid) {
-        return false;
-    }
-    true
+    ExeIdentity::of_path(path) == Some(kid)
 }
 
 /// Can the name the process chose for itself be the reason a finding is dropped?
