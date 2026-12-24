@@ -22,6 +22,13 @@
 >
 > Unqualified, unpublished candidate; no rc.10 tag, package, or qualification record is claimed. The embedded object has **not been requalified as a whole**. The 24 h synthetic soak is `IN_PROGRESS` (no result yet), and production qualification remains **`NOT QUALIFIED`**—see [Kernel compatibility evidence](#kernel-compatibility-evidence) for bounded results and `NOT_RUN` items.
 
+<p align="center">
+  <img src="docs/assets/warden-architecture.jpg" alt="WARDEN architecture diagram showing Linux CO-RE eBPF kernel sensors feeding the Rust agent, host and container-related telemetry, and optional Cloud, SIEM, and metrics integration paths." width="100%" />
+</p>
+<p align="center">
+  <sub>Conceptual architecture: this diagram is not a claim that every sensor is attached or every external integration is qualified. See the capability reference and known limitations for exact boundaries.</sub>
+</p>
+
 ## Explore WARDEN
 
 - **[Why WARDEN](#why-warden)** — core engineering design and defensive boundaries.
@@ -29,7 +36,7 @@
 - **[What WARDEN focuses on](#what-warden-focuses-on)** — detection domains and the full sensor inventory.
 - **[Example finding](#example-finding)** — sanitized JSON schema emitted by the Rust detection engine.
 - **[Kernel compatibility evidence](#kernel-compatibility-evidence)** — rc.10 results and qualification boundary.
-- **[Architecture & ecosystem](#architecture--ecosystem)** — standalone Agent vs. optional `WardenCloud`, with architecture diagram.
+- **[Architecture & ecosystem](#architecture--ecosystem)** — standalone Agent vs. optional `WardenCloud`.
 - **[Security & contributing](#get-involved)** — reporting vulnerabilities, evaluation, and contributing.
 
 ## Why WARDEN
@@ -194,13 +201,6 @@ Historical rc.9 (`93456cbe…` / `c050b2e6…`), rc.8 (`034c7517…` / `de280808
 
 - **Standalone GPL-2.0 Agent (this repository):** Rust userspace engine + embedded CO-RE eBPF sensors, runnable standalone with local JSON/SIEM/Prometheus outputs and observe-first defaults.
 - **WARDEN Cloud is a separate proprietary product** (`WardenCloud`), not included in this source tree. The Agent includes an integrated client for finding ingestion, dead-man's-switch heartbeats, signed policy/IoC synchronization, and narrowly allowlisted defensive commands over the configured bridge transport. **Live WARDEN Cloud delivery is not qualified in this release candidate**—keep external integrations disabled unless conducting an explicitly authorized, isolated integration test.
-
-<p align="center">
-  <img src="docs/assets/warden-architecture.jpg" alt="WARDEN architecture diagram showing Linux CO-RE eBPF kernel sensors feeding the Rust agent, host and container-related telemetry, and optional Cloud, SIEM, and metrics integration paths." width="100%" />
-</p>
-<p align="center">
-  <sub>Conceptual architecture: this diagram is not a claim that every sensor is attached or every external integration is qualified. See the capability reference and known limitations for exact boundaries.</sub>
-</p>
 
 For component internals, see [`README_TECHNICAL_REFERENCE.md`](README_TECHNICAL_REFERENCE.md#layout) and [`DESIGN.md`](DESIGN.md).
 
