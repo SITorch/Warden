@@ -107,7 +107,7 @@ Whenever a gate above changes, update `WARDEN_FINAL_PRODUCTION_QUALIFICATION.md`
 
 ## TLS Server Certificate Inspection (`Detector::inspect_cert_metadata`, W8-L17)
 
-`Detector::inspect_cert_metadata` and `dpi_meta::parse_cert_metadata` remain library-level primitives only; the live wire tap does not reassemble inbound server-side TLS `Certificate` handshake records. Treat server-side certificate anomaly detection as planned/library-only until inbound reassembly is enabled.
+`Detector::inspect_cert_metadata` and `dpi_meta::parse_cert_metadata` remain library-level primitives only and are **Unwired** in the live `wire_tap` capture path: the live wire tap does not reassemble inbound server-side TLS `Certificate` handshake records. Treat server-side certificate anomaly detection as planned/library-only until inbound reassembly is enabled.
 
 ## `lsm/inode_rmdir` Guard (`warden_guard_inode_rmdir`, W8-L01 / V9-M04)
 
