@@ -1,0 +1,42 @@
+Clean-host rc.9 pre-reboot row: FAIL
+Pass=57 Fail=4 Blocked=0 Skipped=0 (61 classified checks)
+Post-reboot phase: NOT_RUN (the pre-reboot row already failed)
+
+Failing checks:
+- cleanhost.reload.disarm_applied
+- cleanhost.reload.disarm_restores_access
+- cleanhost.reload.rearm_applied
+- cleanhost.reload.valid_restored
+
+Root cause (rc.9 regression in the armed self-cgroup guard):
+- src/guard.rs enroll_self_cgroup_control_guards() pins Warden's own
+  cgroup.kill, cgroup.freeze and cgroup.procs with deny_intents=WRITE and
+  flags=WARDEN_GUARD_ALLOW_INIT.
+- bpf/warden.bpf.c guard_inode_decide() honours ALLOW_INIT only when the
+  writing task's tgid is 1 or matches Warden's agent tgid.
+- systemd/warden.service uses ExecReload=/bin/kill -HUP $MAINPID. Before
+  execing /bin/kill, systemd attaches its helper child to
+  /system.slice/warden.service by writing cgroup.procs. The helper's tgid is
+  neither 1 nor Warden's, so the armed BPF-LSM guard returns -EPERM.
+
+Exact observed failure:
+  (kill)[1135]: warden.service: Failed to attach to cgroup /system.slice/warden.service: Operation not permitted
+  (kill)[1135]: warden.service: Failed at step CGROUP spawning /bin/kill: Operation not permitted
+  systemd[1]: warden.service: Control process exited, code=exited, status=219/CGROUP
+  systemd[1]: Reload failed for warden.service - Warden host-level runtime security guardian (eBPF).
+  warden[868]: high endpoint:access_denied action=observed pid=1135
+
+Corroborating direct probe while armed:
+  # sh -c 'echo $$ > /sys/fs/cgroup/system.slice/warden.service/cgroup.procs'
+  sh: 1: cannot create /sys/fs/cgroup/system.slice/warden.service/cgroup.procs: Operation not permitted
+  direct_write_rc=2
+
+Notes:
+- All four systemctl reload invocations failed at the same cgroup attach step;
+  SIGHUP was never delivered, so the invalid-reload and re-arm PASS lines in
+  cleanhost.log are nominal classifications, not proof of reload handling.
+- Restart-based recovery (invalid restart Result=exit-code, deadman alerts,
+  valid start restored ARMED and denial) passed because the old daemon exits
+  and unloads the guard before systemd starts the replacement.
+- Evidence: cleanhost.log, raw/reload-*.out, raw/preboot-journal.txt,
+  raw/preboot-systemctl.txt, raw/reload-rootcause.txt, raw/capabilities.txt.

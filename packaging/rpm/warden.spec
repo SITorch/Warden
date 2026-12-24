@@ -78,6 +78,10 @@ echo "warden:   systemctl enable --now warden"
 %preun
 if [ "$1" -eq 0 ] && [ -d /run/systemd/system ]; then
     systemctl stop warden.service >/dev/null 2>&1 || :
+    systemctl stop warden-tracefs.service >/dev/null 2>&1 || :
+fi
+if [ "$1" -eq 0 ] && [ -x /usr/libexec/warden/warden-tracefs-grant ]; then
+    /usr/libexec/warden/warden-tracefs-grant restore >/dev/null 2>&1 || :
 fi
 exit 0
 
@@ -89,9 +93,11 @@ exit 0
 
 %files
 %attr(0755,root,root) /usr/sbin/warden
+%attr(0755,root,root) /usr/libexec/warden/warden-tracefs-grant
 %dir %attr(0750,root,warden) /etc/warden
 %config(noreplace) %attr(0640,root,warden) /etc/warden/warden.toml
 %attr(0644,root,root) /usr/lib/systemd/system/warden.service
+%attr(0644,root,root) /usr/lib/systemd/system/warden-tracefs.service
 %attr(0644,root,root) /usr/lib/systemd/system/warden-deadman@.service
 %attr(0644,root,root) /usr/lib/sysusers.d/warden.conf
 %dir %attr(0755,root,root) /usr/share/doc/warden

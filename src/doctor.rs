@@ -241,6 +241,20 @@ fn targets() -> Vec<&'static str> {
     v
 }
 
+/// Optional/additive kernel hook targets checked independently by `--doctor` so
+/// operators know before boot whether fork/mprotect/mmap/getattr/io_uring symbols
+/// exist on this kernel.
+fn optional_hook_targets() -> Vec<&'static str> {
+    let mut v = vec![
+        "security_file_mprotect",
+        "security_inode_getattr",
+        "security_mmap_file",
+        "wake_up_new_task",
+    ];
+    v.sort_unstable();
+    v
+}
+
 fn kernel_release() -> String {
     std::fs::read_to_string(OS_RELEASE)
         .map(|s| s.trim().to_string())
@@ -473,7 +487,12 @@ fn doctor_peer_line(peers: &[crate::procscan::PeerInstance]) -> String {
 
 /// The report: one line per thing an operator would otherwise have to remember
 /// to check by hand, and one last line about what the lines above are not.
+#[allow(dead_code)]
 pub fn report() -> Vec<String> {
+    report_with_config(&crate::config::Config::safe_default())
+}
+
+pub fn report_with_config(cfg: &crate::config::Config) -> Vec<String> {
     let targets = targets();
     let src = symbol_source(&targets);
     let page = page_size();
@@ -513,6 +532,35 @@ pub fn report() -> Vec<String> {
                  re-run as root before treating any load failure below as a missing BTF.",
         }
     ));
+
+    let opt_targets = optional_hook_targets();
+    let opt_src = symbol_source(&opt_targets);
+    if opt_src.authoritative_for_attach {
+        let missing_opt: Vec<&str> = opt_targets
+            .iter()
+            .copied()
+            .filter(|sym| !opt_src.found.contains(*sym))
+            .collect();
+        if missing_opt.is_empty() {
+            lines.push(format!(
+                "warden: doctor: optional-hooks ({}): all {} probed symbols present.",
+                opt_src.name,
+                opt_targets.len()
+            ));
+        } else {
+            lines.push(format!(
+                "warden: doctor: optional-hooks ({}): missing [{}]; optional sensors for these \
+                 hooks will degrade.",
+                opt_src.name,
+                missing_opt.join(", ")
+            ));
+        }
+    } else {
+        lines.push(format!(
+            "warden: doctor: optional-hooks ({}): symbol table unreadable; optional hook availability UNVERIFIED.",
+            opt_src.name
+        ));
+    }
 
     // M15: a symbol name in the ftrace list is only half of the fexit contract.
     // The other half is the kernel's own FUNC prototype: an fexit program whose
@@ -770,6 +818,92 @@ pub fn report() -> Vec<String> {
             ));
         }
     }
+
+    // Wave-5: read-only OS hardening posture (Secure Boot, lockdown, IMA,
+    // dm-verity). This is an attestation of what the host reports; Warden never
+    // changes bootloaders, keys, kernel command line, IMA policy, or dm tables.
+    let os_hardening = crate::os_hardening::assess(
+        &crate::os_hardening::ProbePaths::default(),
+        &cfg.os_hardening,
+    );
+    let issues_text = if os_hardening.issues.is_empty() {
+        "none".to_string()
+    } else {
+        os_hardening
+            .issues
+            .iter()
+            .map(|i| format!("{}({})", i.key, i.severity.as_str()))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    lines.push(format!(
+        "warden: doctor: os-hardening: tier={} (enabled={}, require_secure_boot={}, \
+         minimum_lockdown={}, require_ima={}, require_dm_verity={}). Report-only attestation: \
+         Warden does not modify Secure Boot, lockdown, IMA, or dm-verity state.",
+        os_hardening.tier.as_str(),
+        cfg.os_hardening.enabled,
+        cfg.os_hardening.require_secure_boot,
+        cfg.os_hardening.minimum_lockdown.as_str(),
+        cfg.os_hardening.require_ima,
+        cfg.os_hardening.require_dm_verity,
+    ));
+    lines.push(format!(
+        "warden: doctor: os-hardening secure-boot: status={} (efivars {}/firmware/efi/efivars). \
+         enabled requires SecureBoot=1 and SetupMode=0; missing efivars is unsupported, \
+         missing/unreadable/malformed variables are unknown.",
+        os_hardening.secure_boot.as_str(),
+        "/sys",
+    ));
+    lines.push(format!(
+        "warden: doctor: os-hardening lockdown: status={}, active_mode={}, minimum_required={}, \
+         meets_minimum={:?} (/sys/kernel/security/lockdown).",
+        os_hardening.lockdown.status.as_str(),
+        os_hardening.lockdown.active_mode_display(),
+        os_hardening.lockdown.minimum_required.as_str(),
+        os_hardening.lockdown.meets_minimum,
+    ));
+    lines.push(format!(
+        "warden: doctor: os-hardening ima: status={}, evidence_complete={}, \
+         ascii_measurements={}, binary_measurements={}, count_file={}, count={:?}, \
+         violations_file={}, violations={:?}, policy_file={}, hash_algorithm={}, \
+         boot_cmdline_ima_policy={:?}, boot_cmdline_ima_appraise={:?} \
+         (boot cmdline args are boot-time inputs, not runtime proof).",
+        os_hardening.ima.status.as_str(),
+        os_hardening.ima.evidence_complete,
+        os_hardening.ima.ascii_runtime_measurements.as_str(),
+        os_hardening.ima.binary_runtime_measurements.as_str(),
+        os_hardening.ima.runtime_measurements_count.as_str(),
+        os_hardening.ima.measurement_count,
+        os_hardening.ima.violations.as_str(),
+        os_hardening.ima.violation_count,
+        os_hardening.ima.policy.as_str(),
+        os_hardening
+            .ima
+            .hash_algorithm
+            .as_deref()
+            .unwrap_or("unknown"),
+        os_hardening.ima.boot_cmdline_ima_policy,
+        os_hardening.ima.boot_cmdline_ima_appraise,
+    ));
+    lines.push(format!(
+        "warden: doctor: os-hardening dm-verity: status={}, dm_devices_examined={}, \
+         verity_devices=[{}], verity_mounts=[{}], corrupted_devices=[{}], \
+         module_present={}, table_status_verified={}, system_mount_verified={}. \
+         Missing/unreadable dm metadata or an inaccessible /dev/mapper/control with no \
+         verified target is unknown, never active.",
+        os_hardening.dm_verity.status.as_str(),
+        os_hardening.dm_verity.dm_devices_examined,
+        os_hardening.dm_verity.verity_devices.join(", "),
+        os_hardening.dm_verity.verity_mounts.join(", "),
+        os_hardening.dm_verity.corrupted_devices.join(", "),
+        os_hardening.dm_verity.module_present,
+        os_hardening.dm_verity.table_status_verified,
+        os_hardening.dm_verity.system_mount_verified,
+    ));
+    lines.push(format!(
+        "warden: doctor: os-hardening issues: {}.",
+        issues_text
+    ));
 
     lines.push(
         "warden: doctor: what this did NOT do: it loaded nothing, attached nothing, opened no \

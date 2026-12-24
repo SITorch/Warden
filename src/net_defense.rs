@@ -316,7 +316,7 @@ pub struct ContainmentProposal {
 }
 
 fn check_ip_safety(ip: IpAddr) -> Option<&'static str> {
-    match ip {
+    match crate::net_canon::canonicalize_ip(ip) {
         IpAddr::V4(v4) => {
             let octets = v4.octets();
             let is_cgnat = octets[0] == 100 && (octets[1] & 0xc0) == 64;
@@ -336,9 +336,6 @@ fn check_ip_safety(ip: IpAddr) -> Option<&'static str> {
             }
         }
         IpAddr::V6(v6) => {
-            if let Some(v4) = v6.to_ipv4_mapped() {
-                return check_ip_safety(IpAddr::V4(v4));
-            }
             let seg0 = v6.segments()[0];
             let is_ula = (seg0 & 0xfe00) == 0xfc00;
             let is_link_local = (seg0 & 0xffc0) == 0xfe80;

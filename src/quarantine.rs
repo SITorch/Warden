@@ -38,14 +38,9 @@ const MAX_TTL_SECS: u64 = 86_400;
 /// Canonicalize an `IpAddr`: unwrap IPv4-mapped IPv6 (`::ffff:a.b.c.d`) into
 /// `IpAddr::V4` so userspace keys and allowlists match the kernel's
 /// `egress_decide_v6` canonicalization byte-for-byte.
+#[inline]
 fn canonical_ip(ip: IpAddr) -> IpAddr {
-    match ip {
-        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
-            Some(v4) => IpAddr::V4(v4),
-            None => IpAddr::V6(v6),
-        },
-        other => other,
-    }
+    crate::net_canon::canonicalize_ip(ip)
 }
 
 /// Operating mode of the closed-loop quarantine controller.
@@ -193,6 +188,26 @@ impl QuarantineController {
         self.mode = mode;
     }
 
+    /// RC7-258: Prune expired entries in memory and return active `(ip, expires_at_ns)`
+    /// targets for XDP synchronization on `Shadow -> Armed` or `SIGHUP`.
+    pub fn prune_and_collect_shun_targets(&mut self, now_ns: u64) -> Vec<(IpAddr, u64)> {
+        // H-04: Do not drop an entry that may still live in the kernel maps
+        // until reconcile_expired/remove_ip/emergency_disarm_all has actually
+        // removed it with a live map handle.
+        self.active
+            .retain(|_, e| e.kernel_synced || e.expires_at_ns > now_ns);
+        let mut out = Vec::new();
+        for entry in self.active.values() {
+            if entry.expires_at_ns <= now_ns || self.is_protected_dest(&entry.dest_ip) {
+                continue;
+            }
+            if let Ok(ip) = entry.dest_ip.trim().parse::<IpAddr>() {
+                out.push((canonical_ip(ip), entry.expires_at_ns));
+            }
+        }
+        out
+    }
+
     /// Re-push all active non-expired quarantine entries into `egress_policy`
     /// when `Armed` (e.g. after a `Shadow -> Armed` transition or `SIGHUP` static
     /// egress reload that cleared dynamic keys).
@@ -203,12 +218,36 @@ impl QuarantineController {
         let Some(ref mut policy_map) = map else {
             return 0;
         };
+        let live_entries = policy_map.entries().unwrap_or_default();
         let rule = EgressRule {
             deny: 1,
             generation: self.generation,
         };
         let mut pushed = 0usize;
+        let protected_ips = &self.protected_ips;
+        let protected_raw = &self.protected_raw;
+        let static_keys = &self.static_keys;
         for (key, entry) in self.active.iter_mut() {
+            if static_keys.contains(key)
+                || live_entries
+                    .get(key)
+                    .is_some_and(|lv| lv.generation == u32::MAX)
+            {
+                continue;
+            }
+            let trimmed = entry
+                .dest_ip
+                .trim()
+                .trim_start_matches('[')
+                .trim_end_matches(']');
+            let is_prot = if let Ok(p) = trimmed.parse::<IpAddr>() {
+                protected_ips.contains(&canonical_ip(p))
+            } else {
+                protected_raw.contains(&trimmed.to_ascii_lowercase())
+            };
+            if is_prot {
+                continue;
+            }
             if policy_map.insert(key, &rule).is_ok() {
                 entry.kernel_synced = true;
                 pushed += 1;
@@ -486,18 +525,25 @@ impl QuarantineController {
         for key in &expired {
             let synced = self.active.get(key).is_some_and(|e| e.kernel_synced);
             if synced && !self.static_keys.contains(key) {
-                if let Some(ref mut policy_map) = map {
-                    if let Err(e) = policy_map.remove(key) {
-                        let msg = e.to_string().to_ascii_lowercase();
-                        if !msg.contains("no such file")
-                            && !msg.contains("not found")
-                            && !msg.contains("enoent")
-                        {
-                            log::warn!(
-                                "quarantine: failed to remove expired kernel rule ({e}); will retry"
-                            );
-                            continue;
-                        }
+                // H-04: A kernel-synced rule can only be dropped from memory
+                // after the kernel map confirms removal. With no map handle we
+                // must retain it so a later tick cannot orphan a live deny.
+                let Some(policy_map) = map.as_deref_mut() else {
+                    log::warn!(
+                        "quarantine: no map handle to remove expired kernel rule; retaining for retry"
+                    );
+                    continue;
+                };
+                if let Err(e) = policy_map.remove(key) {
+                    let msg = e.to_string().to_ascii_lowercase();
+                    if !msg.contains("no such file")
+                        && !msg.contains("not found")
+                        && !msg.contains("enoent")
+                    {
+                        log::warn!(
+                            "quarantine: failed to remove expired kernel rule ({e}); will retry"
+                        );
+                        continue;
                     }
                 }
             }
@@ -516,16 +562,20 @@ impl QuarantineController {
         for key in &keys {
             let synced = self.active.get(key).is_some_and(|e| e.kernel_synced);
             if synced && !self.static_keys.contains(key) {
-                if let Some(ref mut policy_map) = map {
-                    if let Err(e) = policy_map.remove(key) {
-                        let msg = e.to_string().to_ascii_lowercase();
-                        if !msg.contains("no such file")
-                            && !msg.contains("not found")
-                            && !msg.contains("enoent")
-                        {
-                            log::warn!("quarantine: emergency disarm failed to remove rule ({e})");
-                            continue;
-                        }
+                let Some(policy_map) = map.as_deref_mut() else {
+                    log::warn!(
+                        "quarantine: emergency disarm has no map handle; retaining kernel-synced rule"
+                    );
+                    continue;
+                };
+                if let Err(e) = policy_map.remove(key) {
+                    let msg = e.to_string().to_ascii_lowercase();
+                    if !msg.contains("no such file")
+                        && !msg.contains("not found")
+                        && !msg.contains("enoent")
+                    {
+                        log::warn!("quarantine: emergency disarm failed to remove rule ({e})");
+                        continue;
                     }
                 }
             }
@@ -533,7 +583,14 @@ impl QuarantineController {
             flushed += 1;
         }
         self.mode = QuarantineMode::Shadow;
-        self.generation = self.generation.saturating_add(1);
+        // Keep QuarantineController generation strictly below DNS_PIN_GENERATION_BASE
+        // so emergency_disarm_lpm can distinguish quarantine vs DNS-pin vs containment rules.
+        let next_gen = self.generation.saturating_add(1);
+        self.generation = if next_gen >= crate::wire_tap::DNS_PIN_GENERATION_BASE {
+            1
+        } else {
+            next_gen.max(1)
+        };
         flushed
     }
 
@@ -556,16 +613,20 @@ impl QuarantineController {
         for key in &keys {
             let synced = self.active.get(key).is_some_and(|e| e.kernel_synced);
             if synced && !self.static_keys.contains(key) {
-                if let Some(ref mut policy_map) = map {
-                    if let Err(e) = policy_map.remove(key) {
-                        let msg = e.to_string().to_ascii_lowercase();
-                        if !msg.contains("no such file")
-                            && !msg.contains("not found")
-                            && !msg.contains("enoent")
-                        {
-                            log::warn!("quarantine: unquarantine {target_ip} failed ({e})");
-                            continue;
-                        }
+                let Some(policy_map) = map.as_deref_mut() else {
+                    log::warn!(
+                        "quarantine: unquarantine {target_ip} has no map handle; retaining kernel-synced rule"
+                    );
+                    continue;
+                };
+                if let Err(e) = policy_map.remove(key) {
+                    let msg = e.to_string().to_ascii_lowercase();
+                    if !msg.contains("no such file")
+                        && !msg.contains("not found")
+                        && !msg.contains("enoent")
+                    {
+                        log::warn!("quarantine: unquarantine {target_ip} failed ({e})");
+                        continue;
                     }
                 }
             }
@@ -643,10 +704,15 @@ impl QuarantineController {
                                 );
                                 return;
                             }
-                            // WRD-16 / V9-L04: Merge overlapping DENY rules — preserve max TTL
-                            // and widen differing port/proto to wildcard (0) so a /32 quarantine
-                            // never shadows a covering port-scoped permanent CIDR DENY.
-                            merged.expires_ns = merged.expires_ns.max(ev.expires_ns);
+                            // WRD-16 / V9-L04 / RASA-003: Merge overlapping DENY rules —
+                            // preserve max TTL (only inheriting permanence on exact-prefix static
+                            // rules so covering-CIDR v9_l04 keeps its timed /32) and widen
+                            // differing port/proto to wildcard (0).
+                            if ev.expires_ns == 0 && ek.prefix_len == k.prefix_len {
+                                merged.expires_ns = 0;
+                            } else if merged.expires_ns != 0 && ev.expires_ns != 0 {
+                                merged.expires_ns = merged.expires_ns.max(ev.expires_ns);
+                            }
                             if ev.port == 0 || merged.port == 0 || ev.port != merged.port {
                                 merged.port = 0;
                             }
@@ -683,10 +749,18 @@ impl QuarantineController {
                                 );
                                 return;
                             }
-                            // WRD-16: Merge overlapping timed DENY rules — preserve max TTL and broadest port.
-                            merged.expires_ns = merged.expires_ns.max(ev.expires_ns);
+                            // WRD-16 / V9-L04 / RASA-003: Merge overlapping IPv6 DENY rules —
+                            // preserve max TTL and widen differing port AND proto to wildcard (0).
+                            if ev.expires_ns == 0 && ek.prefix_len == k.prefix_len {
+                                merged.expires_ns = 0;
+                            } else if merged.expires_ns != 0 && ev.expires_ns != 0 {
+                                merged.expires_ns = merged.expires_ns.max(ev.expires_ns);
+                            }
                             if ev.port == 0 || merged.port == 0 || ev.port != merged.port {
                                 merged.port = 0;
+                            }
+                            if ev.proto == 0 || merged.proto == 0 || ev.proto != merged.proto {
+                                merged.proto = 0;
                             }
                         }
                     }
@@ -718,6 +792,9 @@ impl QuarantineController {
         let mut agg_v4: Vec<(crate::egress::LpmV4KeySpec, LpmRule)> = Vec::new();
         let mut agg_v6: Vec<(crate::egress::LpmV6KeySpec, LpmRule)> = Vec::new();
         for entry in self.active.values() {
+            if self.is_protected_dest(&entry.dest_ip) {
+                continue;
+            }
             if let Ok(compiled) = compile_cidr_key(&entry.dest_ip, 0) {
                 let cand = LpmRule {
                     deny: 1,
@@ -769,15 +846,19 @@ impl QuarantineController {
             if covered {
                 continue;
             }
-            if let Some((_, prev)) = existing_v4.iter().find(|(ek, ev)| {
-                ev.deny == 1
-                    && ev.expires_ns > 0
-                    && ek.prefix_len == k.prefix_len
-                    && ek.data.addr == k.data.addr
-            }) {
-                rule.expires_ns = rule.expires_ns.max(prev.expires_ns);
-                if prev.port != rule.port {
-                    rule.port = 0;
+            for (ek, ev) in &existing_v4 {
+                if ev.deny == 1 && lpm_v4_key_covers(ek, &k, false) {
+                    if ev.expires_ns == 0 && ek.prefix_len == k.prefix_len {
+                        rule.expires_ns = 0;
+                    } else if rule.expires_ns != 0 && ev.expires_ns != 0 {
+                        rule.expires_ns = rule.expires_ns.max(ev.expires_ns);
+                    }
+                    if ev.port == 0 || rule.port == 0 || ev.port != rule.port {
+                        rule.port = 0;
+                    }
+                    if ev.proto == 0 || rule.proto == 0 || ev.proto != rule.proto {
+                        rule.proto = 0;
+                    }
                 }
             }
             if map4.insert(&k, &rule).is_ok() {
@@ -796,15 +877,19 @@ impl QuarantineController {
             if covered {
                 continue;
             }
-            if let Some((_, prev)) = existing_v6.iter().find(|(ek, ev)| {
-                ev.deny == 1
-                    && ev.expires_ns > 0
-                    && ek.prefix_len == k.prefix_len
-                    && ek.data.addr == k.data.addr
-            }) {
-                rule.expires_ns = rule.expires_ns.max(prev.expires_ns);
-                if prev.port != rule.port {
-                    rule.port = 0;
+            for (ek, ev) in &existing_v6 {
+                if ev.deny == 1 && lpm_v6_key_covers(ek, &k, false) {
+                    if ev.expires_ns == 0 && ek.prefix_len == k.prefix_len {
+                        rule.expires_ns = 0;
+                    } else if rule.expires_ns != 0 && ev.expires_ns != 0 {
+                        rule.expires_ns = rule.expires_ns.max(ev.expires_ns);
+                    }
+                    if ev.port == 0 || rule.port == 0 || ev.port != rule.port {
+                        rule.port = 0;
+                    }
+                    if ev.proto == 0 || rule.proto == 0 || ev.proto != rule.proto {
+                        rule.proto = 0;
+                    }
                 }
             }
             if map6.insert(&k, &rule).is_ok() {
@@ -897,25 +982,51 @@ impl QuarantineController {
         }
     }
 
-    /// Flush all dynamic TTL quarantine rules (`expires_ns > 0`) from `egress_lpm_v4|v6`.
+    /// Flush dynamic TTL quarantine rules (`1 <= generation < DNS_PIN_GENERATION_BASE`)
+    /// from `egress_lpm_v4|v6`, preserving host-containment rules (`u32::MAX`) and
+    /// DNS-pinned rules (`>= DNS_PIN_GENERATION_BASE`) across `Armed -> Shadow` (RASA-104).
     pub fn emergency_disarm_lpm(
         &self,
         maps: Option<(&mut dyn EgressLpmV4Map, &mut dyn EgressLpmV6Map)>,
     ) -> usize {
+        self.flush_lpm_matching(maps, |v| {
+            v.expires_ns > 0
+                && v.generation > 0
+                && v.generation < crate::wire_tap::DNS_PIN_GENERATION_BASE
+        })
+    }
+
+    /// Flush ALL timed dynamic LPM rules (`expires_ns > 0`, including DNS pins and
+    /// timed containment catch-alls) on `EmergencyDisarm` or egress shutdown.
+    pub fn emergency_disarm_lpm_all(
+        &self,
+        maps: Option<(&mut dyn EgressLpmV4Map, &mut dyn EgressLpmV6Map)>,
+    ) -> usize {
+        self.flush_lpm_matching(maps, |v| v.expires_ns > 0)
+    }
+
+    fn flush_lpm_matching<F>(
+        &self,
+        maps: Option<(&mut dyn EgressLpmV4Map, &mut dyn EgressLpmV6Map)>,
+        pred: F,
+    ) -> usize
+    where
+        F: Fn(&LpmRule) -> bool,
+    {
         let Some((map4, map6)) = maps else {
             return 0;
         };
         let mut flushed = 0usize;
         if let Ok(entries4) = map4.entries() {
             for (k, v) in entries4 {
-                if v.expires_ns > 0 && map4.remove(&k).is_ok() {
+                if pred(&v) && map4.remove(&k).is_ok() {
                     flushed += 1;
                 }
             }
         }
         if let Ok(entries6) = map6.entries() {
             for (k, v) in entries6 {
-                if v.expires_ns > 0 && map6.remove(&k).is_ok() {
+                if pred(&v) && map6.remove(&k).is_ok() {
                     flushed += 1;
                 }
             }
@@ -1232,5 +1343,157 @@ mod tests {
             1
         );
         assert_eq!(map4.0.len(), 3);
+    }
+
+    #[test]
+    fn rasa_104_003_armed_to_shadow_preserves_containment_and_dns_pins() {
+        let ctrl = QuarantineController::new(QuarantineMode::Armed);
+        let mut map4 = MockLpm4::default();
+        let mut map6 = MockLpm6::default();
+
+        // 1. Dynamic quarantine rule (generation < DNS_PIN_GENERATION_BASE)
+        ctrl.insert_quarantine_lpm(
+            "203.0.113.5",
+            Some(4444),
+            99_999,
+            Some((&mut map4, &mut map6)),
+        );
+        // 2. DNS pin rule (generation >= DNS_PIN_GENERATION_BASE)
+        let dns_k = match compile_cidr_key("203.0.113.6/32", 7).unwrap() {
+            CompiledLpmKey::V4(k) => k,
+            _ => unreachable!(),
+        };
+        map4.0.insert(
+            dns_k,
+            LpmRule {
+                deny: 1,
+                generation: crate::wire_tap::DNS_PIN_GENERATION_BASE,
+                expires_ns: 99_999,
+                port: 0,
+                proto: 0,
+                pkt_enforce: 1,
+                _pad: 0,
+            },
+        );
+        // 3. Containment catch-all (generation == u32::MAX)
+        let contain_k = match compile_cidr_key("0.0.0.0/0", 0).unwrap() {
+            CompiledLpmKey::V4(k) => k,
+            _ => unreachable!(),
+        };
+        map4.0.insert(
+            contain_k,
+            LpmRule {
+                deny: 1,
+                generation: u32::MAX,
+                expires_ns: 99_999,
+                port: 0,
+                proto: 0,
+                pkt_enforce: 1,
+                _pad: 0,
+            },
+        );
+
+        let flushed = ctrl.emergency_disarm_lpm(Some((&mut map4, &mut map6)));
+        assert_eq!(
+            flushed, 1,
+            "only the quarantine rule must be flushed on Armed->Shadow"
+        );
+        assert!(
+            map4.0.contains_key(&dns_k),
+            "DNS pin must survive Armed->Shadow"
+        );
+        assert!(
+            map4.0.contains_key(&contain_k),
+            "containment must survive Armed->Shadow"
+        );
+
+        let flushed_all = ctrl.emergency_disarm_lpm_all(Some((&mut map4, &mut map6)));
+        assert_eq!(
+            flushed_all, 2,
+            "EmergencyDisarm flushes all timed LPM rules"
+        );
+        assert!(map4.0.is_empty());
+
+        // RASA-003 IPv6 proto widening: overlapping IPv6 DENY with different proto must widen proto to 0.
+        let v6_k = match compile_cidr_key("2001:db8::/64", 0).unwrap() {
+            CompiledLpmKey::V6(k) => k,
+            _ => unreachable!(),
+        };
+        map6.0.insert(
+            v6_k,
+            LpmRule {
+                deny: 1,
+                generation: 1,
+                expires_ns: 50_000,
+                port: 0,
+                proto: libc::IPPROTO_UDP as u8,
+                pkt_enforce: 1,
+                _pad: 0,
+            },
+        );
+        ctrl.insert_quarantine_lpm(
+            "2001:db8::1",
+            Some(443),
+            90_000,
+            Some((&mut map4, &mut map6)),
+        );
+        let inserted_v6 = map6
+            .0
+            .iter()
+            .find(|(k, _)| k.prefix_len == 192)
+            .map(|(_, v)| *v)
+            .expect("inserted v6 /128");
+        assert_eq!(inserted_v6.proto, 0, "differing IPv6 proto must widen to 0");
+        assert_eq!(inserted_v6.port, 0);
+        assert_eq!(inserted_v6.expires_ns, 90_000);
+    }
+
+    fn armed_entry(ctrl: &mut QuarantineController, map: &mut MockPolicyMap, ip: &str) {
+        let p = propose_egress_containment(ip, Some(443), "c2_beacon", 60);
+        let d = ctrl.evaluate_proposal(&p, 1_000_000_000, Some(map));
+        assert_eq!(d.status, "armed_enforced");
+        assert_eq!(map.entries.len(), 1);
+    }
+
+    #[test]
+    fn h04_armed_expired_entry_is_retained_when_map_handle_is_missing() {
+        let mut ctrl = QuarantineController::new(QuarantineMode::Armed);
+        let mut map = MockPolicyMap::default();
+        armed_entry(&mut ctrl, &mut map, "198.51.100.70");
+
+        // Missing map handle: neither expiry nor disarm may drop the kernel-synced
+        // entry, because the live kernel rule has not been removed.
+        assert_eq!(ctrl.reconcile_expired(120_000_000_000, None), 0);
+        assert_eq!(ctrl.active_count(), 1);
+        assert_eq!(ctrl.emergency_disarm_all(None), 0);
+        assert_eq!(ctrl.active_count(), 1);
+        assert_eq!(ctrl.remove_ip("198.51.100.70", None), 0);
+        assert_eq!(ctrl.active_count(), 1);
+
+        // With a live handle the removal succeeds and memory converges.
+        let removed = ctrl.reconcile_expired(120_000_000_000, Some(&mut map));
+        assert_eq!(removed, 1);
+        assert_eq!(ctrl.active_count(), 0);
+        assert!(map.entries.is_empty());
+    }
+
+    #[test]
+    fn h04_prune_and_collect_retains_kernel_synced_expired_entry() {
+        let mut ctrl = QuarantineController::new(QuarantineMode::Armed);
+        let mut map = MockPolicyMap::default();
+        armed_entry(&mut ctrl, &mut map, "198.51.100.71");
+
+        let targets = ctrl.prune_and_collect_shun_targets(120_000_000_000);
+        assert!(
+            targets.is_empty(),
+            "expired entry must not be pushed to XDP"
+        );
+        assert_eq!(
+            ctrl.active_count(),
+            1,
+            "kernel-synced entry must survive in-memory pruning until map removal"
+        );
+        assert_eq!(ctrl.reconcile_expired(120_000_000_000, Some(&mut map)), 1);
+        assert_eq!(ctrl.active_count(), 0);
     }
 }

@@ -18,8 +18,36 @@ pub const WARDEN_ADDR_LEN: usize = 16;
 pub const WARDEN_SVC_SLOT: usize = 64;
 pub const WARDEN_SVC_DEPTH: usize = MAX_FILENAME / WARDEN_SVC_SLOT;
 
-/// W8-H02: Synthetic flag stamped into `Event::aux` by `warden_on_move_mount`.
+/// W8-H02 / RC7-254: Synthetic flags stamped into `Event::aux` by mount hooks.
 pub const WARDEN_MOUNT_MOVE_MOUNT: u32 = 0x8000_0000;
+pub const WARDEN_MOUNT_PIVOT_ROOT: u32 = 0x4000_0000;
+pub const WARDEN_MOUNT_UMOUNT: u32 = 0x2000_0000;
+
+/// RASA-032 / RASA-051 / RC7-269: Fileless/unlinked execution flags stamped into
+/// `Event::aux` on `Kind::Exec` when the image is unlinked, volatile-fs, or memfd.
+pub const WARDEN_EXEC_F_UNLINKED: u32 = 0x1;
+#[allow(dead_code)]
+pub const WARDEN_EXEC_F_TMPFS: u32 = 0x2;
+pub const WARDEN_EXEC_F_MEMFD: u32 = 0x4;
+pub const WARDEN_EXEC_F_RAMFS: u32 = 0x8;
+pub const WARDEN_EXEC_F_HUGETLB: u32 = 0x10;
+
+/// RASA-066 / RASA-069: Mount fstype & root-target bits packed into `raw.aux2`.
+pub const WARDEN_MOUNT_FS_MASK: u32 = 0xFF;
+pub const WARDEN_MOUNT_FS_CGROUP: u32 = 1;
+pub const WARDEN_MOUNT_FS_CGROUP2: u32 = 2;
+pub const WARDEN_MOUNT_FS_DEBUGFS: u32 = 3;
+pub const WARDEN_MOUNT_FS_TRACEFS: u32 = 4;
+pub const WARDEN_MOUNT_FS_SECURITYFS: u32 = 5;
+pub const WARDEN_MOUNT_TARGET_ROOT: u32 = 0x100;
+
+/// RASA-066 / RASA-069: Kernel-captured mountpoint identity & fstype on `Kind::Mount`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MountInfo {
+    pub target: String,
+    pub target_root: bool,
+    pub fstype: &'static str,
+}
 
 /// Event kinds — must match `enum warden_event_kind` in warden.h.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -196,12 +224,15 @@ pub enum AccessHook {
     Permission = 6,
     /// `lsm/file_mprotect`: mprotect() escalation on an already-mapped guarded file (H-2).
     Mprotect = 7,
+    /// `lsm/inode_getattr`: metadata/stat inspection (including `O_PATH` + `fstat`/`statx`).
+    Getattr = 8,
+    Mount = 9,
 }
 
 impl AccessHook {
-    /// The seven file-access chokepoints the enforcing layer can deny at, in wire
+    /// The file-access chokepoints the enforcing layer can deny at, in wire
     /// order. See [`SignalDelivery::ALL`] for why the list is public.
-    pub const ALL: [AccessHook; 7] = [
+    pub const ALL: [AccessHook; 9] = [
         AccessHook::Open,
         AccessHook::Mmap,
         AccessHook::Unlink,
@@ -209,6 +240,8 @@ impl AccessHook {
         AccessHook::Setattr,
         AccessHook::Permission,
         AccessHook::Mprotect,
+        AccessHook::Getattr,
+        AccessHook::Mount,
     ];
 
     pub fn from_u32(v: u32) -> Option<Self> {
@@ -220,6 +253,8 @@ impl AccessHook {
             5 => Some(AccessHook::Setattr),
             6 => Some(AccessHook::Permission),
             7 => Some(AccessHook::Mprotect),
+            8 => Some(AccessHook::Getattr),
+            9 => Some(AccessHook::Mount),
             _ => None,
         }
     }
@@ -232,6 +267,8 @@ impl AccessHook {
             AccessHook::Setattr => "setattr",
             AccessHook::Permission => "permission",
             AccessHook::Mprotect => "mprotect",
+            AccessHook::Getattr => "getattr",
+            AccessHook::Mount => "mount",
         }
     }
 }
@@ -554,6 +591,8 @@ pub struct RawEvent {
     pub daddr: [u8; WARDEN_ADDR_LEN],
     pub comm: [u8; TASK_COMM_LEN],
     pub filename: [u8; MAX_FILENAME],
+    pub exe_dev: u64,
+    pub exe_ino: u64,
 }
 
 /// CREDS only: the privilege transition `commit_creds` just applied. Folded out
@@ -1016,6 +1055,8 @@ pub struct Event {
     /// judge_signal` pairs it with `actor_pid == target_pid` to tell a process
     /// killing itself (a crash) from an outside takedown.
     pub signal_delivery: Option<SignalDelivery>,
+    /// MOUNT only: destination mountpoint tail & kernel-captured filesystem type.
+    pub mount_info: Option<MountInfo>,
 }
 
 fn cstr(bytes: &[u8]) -> String {
@@ -1210,7 +1251,18 @@ impl RawEvent {
         // file: it is what an object built before the kernel stamped these leaves
         // behind, and what a task with no address space gives, and the caller must
         // fall back to its weaker evidence rather than match against inode 0.
-        let actor_exe_file = if (kind == Kind::BpfLoad || kind == Kind::Exec) && raw.cap_new != 0 {
+        // W8-HI-18 / W8-HI-19: Prefer dedicated non-aliased raw.exe_dev/raw.exe_ino
+        // across all event kinds (Creds, CredState, Mprotect, Ptrace, Mount, Access, etc.).
+        // Fall back to legacy cap_old/cap_new ONLY for BpfLoad/Exec/Module (never Mount,
+        // where cap_old/cap_new carries the mount target's parent directory name).
+        let actor_exe_file = if raw.exe_ino != 0 {
+            Some(ExeIdentity {
+                dev: raw.exe_dev,
+                ino: raw.exe_ino,
+            })
+        } else if (kind == Kind::BpfLoad || kind == Kind::Exec || kind == Kind::Module)
+            && raw.cap_new != 0
+        {
             Some(ExeIdentity {
                 dev: raw.cap_old,
                 ino: raw.cap_new,
@@ -1272,14 +1324,58 @@ impl RawEvent {
             service_path(&raw.filename)
         } else if kind == Kind::File {
             file_path(&raw.filename)
-        } else if kind == Kind::Mount && (raw.aux & WARDEN_MOUNT_MOVE_MOUNT != 0) {
+        } else if kind == Kind::Mount
+            && (raw.aux & (WARDEN_MOUNT_MOVE_MOUNT | WARDEN_MOUNT_PIVOT_ROOT | WARDEN_MOUNT_UMOUNT)
+                != 0)
+        {
             move_mount_path(&raw.filename)
         } else if kind == Kind::Mprotect && raw.aux2 == 2 {
             "mmap_anon_rwx".to_string()
         } else if kind == Kind::Mprotect && raw.aux2 == 3 {
             "mmap_file_rwx".to_string()
+        } else if kind == Kind::Mprotect && raw.aux2 == 4 {
+            "mmap_memfd_exec".to_string()
         } else {
             cstr(&raw.filename)
+        };
+        let mount_info = if kind == Kind::Mount {
+            let leaf = cstr(&raw.daddr);
+            let mut p1_buf = [0u8; 16];
+            p1_buf[..8].copy_from_slice(&raw.cap_old.to_ne_bytes());
+            p1_buf[8..].copy_from_slice(&raw.cap_new.to_ne_bytes());
+            let parent = cstr(&p1_buf);
+            let target_root = (raw.aux2 & WARDEN_MOUNT_TARGET_ROOT) != 0;
+            let fstype = match raw.aux2 & WARDEN_MOUNT_FS_MASK {
+                WARDEN_MOUNT_FS_CGROUP => "cgroup",
+                WARDEN_MOUNT_FS_CGROUP2 => "cgroup2",
+                WARDEN_MOUNT_FS_DEBUGFS => "debugfs",
+                WARDEN_MOUNT_FS_TRACEFS => "tracefs",
+                WARDEN_MOUNT_FS_SECURITYFS => "securityfs",
+                _ => "",
+            };
+            let target = match (parent.as_str(), leaf.as_str()) {
+                ("", "") => String::new(),
+                ("", "/") | ("/", "/") => "/".to_string(),
+                ("", l) | ("/", l) => format!("/{l}"),
+                (p, l) => {
+                    if target_root {
+                        format!("/{p}/{l}")
+                    } else {
+                        format!("{p}/{l}")
+                    }
+                }
+            };
+            if target.is_empty() && fstype.is_empty() {
+                None
+            } else {
+                Some(MountInfo {
+                    target,
+                    target_root,
+                    fstype,
+                })
+            }
+        } else {
+            None
         };
         // The rename/unlink hooks stamp the *victim* inode into cap_old/cap_new
         // before the path becomes unreadable. Surface it for FILE only: the
@@ -1316,6 +1412,7 @@ impl RawEvent {
             access,
             signal_from_parent,
             signal_delivery,
+            mount_info,
         })
     }
 }
@@ -1425,6 +1522,11 @@ pub enum ProcIdentity {
     /// The file was readable but field 22 was not parseable. Never treated as
     /// "gone": a truncated or racing read must not look like an exited process.
     Malformed,
+    /// The configured identity source (for example the optional `warden-priv`
+    /// broker) could not answer. Distinct from [`ProcIdentity::Gone`]: the
+    /// process may be alive and simply unreadable through this boundary, so no
+    /// caller may turn this into an exited-process verdict.
+    Unavailable,
 }
 
 impl ProcIdentity {
@@ -1449,6 +1551,11 @@ impl ProcIdentity {
             ),
             ProcIdentity::Malformed => {
                 "/proc/<pid>/stat was readable but field 22 did not parse".to_string()
+            }
+            ProcIdentity::Unavailable => {
+                "the configured identity source (the priv broker) could not answer; \
+                 the process may be live and unnamed"
+                    .to_string()
             }
         }
     }
@@ -1505,6 +1612,93 @@ fn identity_from_read(read: Result<String, std::io::Error>) -> ProcIdentity {
 /// `)` is the pid and comm; the fields we want start after it.
 pub fn starttime_of(pid: u32) -> Option<u64> {
     identity_of(pid).as_starttime()
+}
+
+/// Nanoseconds on one clock, or `None` if the host will not report it.
+pub(crate) fn clock_ns(clock: libc::clockid_t) -> Option<u64> {
+    let mut ts = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: clock_gettime writes the provided timespec and reads the clock id.
+    let rc = unsafe { libc::clock_gettime(clock, &mut ts) };
+    if rc != 0 || ts.tv_sec < 0 {
+        return None;
+    }
+    let sec = u64::try_from(ts.tv_sec).ok()?;
+    let nsec = u64::try_from(ts.tv_nsec).ok()?;
+    sec.checked_mul(1_000_000_000)?.checked_add(nsec)
+}
+
+/// Total time the system has spent suspended, in nanoseconds — the offset between
+/// `CLOCK_BOOTTIME` (which keeps counting through suspend and is the base of
+/// `/proc/<pid>/stat` field 22) and `CLOCK_MONOTONIC` (which `bpf_ktime_get_ns`,
+/// and therefore every event's `ts_ns`, is based on). `None` if either clock is
+/// unavailable.
+fn boottime_offset_ns() -> Option<u64> {
+    let boot = clock_ns(libc::CLOCK_BOOTTIME)?;
+    let mono = clock_ns(libc::CLOCK_MONOTONIC)?;
+    Some(boot.saturating_sub(mono))
+}
+
+/// The pure half of [`started_after_event`]: did the process whose `/proc` start
+/// time is `start_ticks` (field 22, clock ticks since BOOTTIME start) come into
+/// existence *after* the kernel event timestamped `event_ts_ns` (nanoseconds on
+/// MONOTONIC)? `tick_ns` is the clock-tick period and `boottime_offset_ns` the
+/// suspend offset sampled now.
+///
+/// The comparison is one-sided on purpose. `event_ts_ns + boottime_offset_ns`
+/// (offset sampled now, which only grows as the box suspends) is *at or after*
+/// the true boot-clock instant of the event, and `start_ticks * tick_ns` is *at
+/// or before* the true start instant (the kernel floors the tick count). So
+/// `start_ns > event_boot_ns + 2 ticks` proves the process started strictly after
+/// the event even after allowing one tick of flooring and one tick of
+/// clock-sampling drift. It never calls a process "early" on a near-tie, which
+/// keeps the check from refusing a legitimate kill — the direction that matters.
+pub fn started_after_event_with(
+    start_ticks: u64,
+    event_ts_ns: u64,
+    tick_ns: u64,
+    boottime_offset_ns: u64,
+) -> bool {
+    if event_ts_ns == 0 || tick_ns == 0 {
+        return false;
+    }
+    let Some(start_ns) = start_ticks.checked_mul(tick_ns) else {
+        // A start tick count large enough to overflow nanoseconds is not a
+        // process this host could have started; refuse rather than assume.
+        return true;
+    };
+    let event_boot_ns = event_ts_ns.saturating_add(boottime_offset_ns);
+    let slack = tick_ns.saturating_mul(2);
+    start_ns > event_boot_ns.saturating_add(slack)
+}
+
+/// Did the process now holding `pid` start *after* the event it is being judged
+/// for? This is the responder's last identity anchor, and the one that still
+/// works when the recorded and live start times compare equal because the pid
+/// was recycled *before* enrichment read it: a start time that postdates the
+/// event cannot belong to the process the event named.
+///
+/// Returns `false` — never refuses — when there is nothing to compare: a finding
+/// with no kernel event (`event_ts_ns == 0`), or a host that will not report the
+/// clock tick rate or the two clocks. The responder treats `false` as "no
+/// evidence of recycling", which is its behavior before this check existed.
+pub fn started_after_event(start_ticks: u64, event_ts_ns: u64) -> bool {
+    if event_ts_ns == 0 {
+        return false;
+    }
+    // SAFETY: sysconf(_SC_CLK_TCK) has no output parameters and returns the
+    // configured clock tick rate (typically 100) or -1.
+    let hz = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+    let Some(hz) = u64::try_from(hz).ok().filter(|hz| *hz > 0) else {
+        return false;
+    };
+    let tick_ns = 1_000_000_000u64 / hz;
+    let Some(offset) = boottime_offset_ns() else {
+        return false;
+    };
+    started_after_event_with(start_ticks, event_ts_ns, tick_ns, offset)
 }
 
 /// Is a pid number still occupied, asked of the kernel's pid table instead of
@@ -1615,7 +1809,10 @@ pub fn cmdline_of_checked(pid: u32) -> (Option<String>, bool) {
 pub fn cmdline_of(pid: u32) -> Option<String> {
     let (cmd, truncated) = cmdline_of_checked(pid);
     if truncated {
-        cmd.map(|c| format!("{c} [cmdline_truncated]"))
+        Some(match cmd {
+            Some(c) => format!("{c} [cmdline_truncated]"),
+            None => "[cmdline_truncated]".to_string(),
+        })
     } else {
         cmd
     }
@@ -1804,14 +2001,95 @@ mod tests {
         assert_eq!(starttime_of(std::process::id()), Some(first));
     }
 
+    // ── starttime vs. event time (anti-recycle anchor) ──────────────────────
+
+    /// The ordinary case: a process whose start tick precedes the event is not
+    /// flagged. The tick here is 10 ms (HZ=100) and the event is 5 s in, so a
+    /// process that started at 1 s is plainly older than the event.
+    #[test]
+    fn a_process_started_before_the_event_is_not_flagged() {
+        let tick = 10_000_000u64; // 10 ms
+        let event = 5_000_000_000u64; // 5 s, no suspend
+        let start_ticks = 100; // 1 s
+        assert!(!started_after_event_with(start_ticks, event, tick, 0));
+    }
+
+    /// A process whose start tick is well after the event *is* flagged: this is
+    /// the pid-recycle case the responder must refuse to signal.
+    #[test]
+    fn a_process_started_after_the_event_is_flagged() {
+        let tick = 10_000_000u64;
+        let event = 1_000_000_000u64; // 1 s
+        let start_ticks = 200; // 2 s — a full second past the event
+        assert!(started_after_event_with(start_ticks, event, tick, 0));
+    }
+
+    /// The boundary is deliberate: a start time within two ticks of the event is
+    /// a near-tie and must NOT be flagged, so tick flooring or clock-sampling
+    /// jitter can never turn a legitimate kill into a refusal. At exactly two
+    /// ticks past it is still a tie (the comparison is strict `>`); one nanosecond
+    /// beyond two ticks it separates.
+    #[test]
+    fn the_two_tick_slack_protects_a_near_tie() {
+        let tick = 10_000_000u64;
+        let event = 1_000_000_000u64;
+        let at_two_ticks = (event + 2 * tick) / tick; // 102 ticks == event + 2 ticks
+        assert!(!started_after_event_with(at_two_ticks, event, tick, 0));
+        assert!(started_after_event_with(at_two_ticks + 1, event, tick, 0));
+    }
+
+    /// A suspend between the event and the check inflates the BOOTTIME offset.
+    /// The event's true boot instant is `event + offset`, so a process started
+    /// before the event but after the raw (monotonic) event value must not be
+    /// flagged once the offset is applied.
+    #[test]
+    fn the_suspend_offset_is_applied_to_the_event_time() {
+        let tick = 10_000_000u64;
+        let event = 1_000_000_000u64; // 1 s after boot, monotonic
+        let offset = 60_000_000_000u64; // 60 s spent suspended since boot
+                                        // Process started at 30 s — before the event's true 61 s boot instant.
+        assert!(!started_after_event_with(3_000, event, tick, offset));
+        // Process started at 62 s — after it.
+        assert!(started_after_event_with(6_200, event, tick, offset));
+    }
+
+    /// No event timestamp means nothing to compare: never refuse a finding that
+    /// did not come from a kernel event (e.g. a `comm`-only synthetic finding).
+    #[test]
+    fn a_finding_without_an_event_time_is_never_flagged() {
+        assert!(!started_after_event_with(999_999, 0, 10_000_000, 0));
+        assert!(!started_after_event(999_999, 0));
+    }
+
+    /// A start tick count that overflows nanoseconds cannot describe a real
+    /// process on this host; treat it as recycling evidence rather than letting
+    /// the multiplication wrap to a small value and pass.
+    #[test]
+    fn an_overflowing_start_time_is_treated_as_recycling() {
+        assert!(started_after_event_with(u64::MAX, 1, 10_000_000, 0));
+    }
+
+    /// The clock-backed wrapper against our own process: we are running now, so
+    /// our start time must not be after "now". This also proves the wrapper can
+    /// read `_SC_CLK_TCK`, both clocks, and `/proc/self/stat` on this host.
+    #[test]
+    fn our_own_process_is_not_started_after_now() {
+        let start = starttime_of(std::process::id()).expect("/proc/self/stat is readable");
+        let now_mono = clock_ns(libc::CLOCK_MONOTONIC).expect("CLOCK_MONOTONIC is readable");
+        assert!(
+            !started_after_event(start, now_mono),
+            "a live process cannot have started after the current instant"
+        );
+    }
+
     #[test]
     fn assert_abi_size() {
         // 8 * u32 = 32, + ts_ns u64 = 40, + cap_old u64 = 48, + cap_new u64 = 56,
-        // + 16 daddr = 72, + 16 comm = 88, + 256 filename = 344. Every u64 sits at
-        // an 8-aligned offset (32/40/48) and 344 is a multiple of 8, so there is no
-        // hidden padding on either side. If this fails, the C struct and the Rust
-        // mirror have drifted.
-        assert_eq!(std::mem::size_of::<RawEvent>(), 344);
+        // + 16 daddr = 72, + 16 comm = 88, + 256 filename = 344, + exe_dev u64 = 352,
+        // + exe_ino u64 = 360. Every u64 sits at an 8-aligned offset (32/40/48/344/352)
+        // and 360 is a multiple of 8, so there is no hidden padding on either side.
+        // If this fails, the C struct and the Rust mirror have drifted.
+        assert_eq!(std::mem::size_of::<RawEvent>(), 360);
 
         // The two append-only credential records live in `filename`, so their
         // packed widths are part of the decoder's ABI even though Rust does not
@@ -1895,6 +2173,8 @@ mod tests {
             daddr: [203, 0, 113, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
             comm: [0u8; TASK_COMM_LEN],
             filename: [0u8; MAX_FILENAME],
+            exe_dev: 0,
+            exe_ino: 0,
         };
         let bytes = unsafe {
             std::slice::from_raw_parts(
@@ -1926,6 +2206,8 @@ mod tests {
             daddr,
             comm: [0u8; TASK_COMM_LEN],
             filename: [0u8; MAX_FILENAME],
+            exe_dev: 0,
+            exe_ino: 0,
         };
         let bytes = unsafe {
             std::slice::from_raw_parts(
@@ -1956,6 +2238,8 @@ mod tests {
             daddr,
             comm: [0u8; TASK_COMM_LEN],
             filename: [0u8; MAX_FILENAME],
+            exe_dev: 0,
+            exe_ino: 0,
         };
         let bytes = unsafe {
             std::slice::from_raw_parts(
@@ -1993,6 +2277,8 @@ mod tests {
             daddr,
             comm: [0u8; TASK_COMM_LEN],
             filename: [0u8; MAX_FILENAME],
+            exe_dev: 0,
+            exe_ino: 0,
         };
         let bytes = unsafe {
             std::slice::from_raw_parts(
@@ -2340,6 +2626,8 @@ mod tests {
             daddr: [1u8; WARDEN_ADDR_LEN],
             comm: [0u8; TASK_COMM_LEN],
             filename: [0u8; MAX_FILENAME],
+            exe_dev: 0,
+            exe_ino: 0,
         };
         let bytes = unsafe {
             std::slice::from_raw_parts(
@@ -2371,6 +2659,8 @@ mod tests {
             daddr: [0u8; WARDEN_ADDR_LEN],
             comm: [0u8; TASK_COMM_LEN],
             filename: [0u8; MAX_FILENAME],
+            exe_dev: 0,
+            exe_ino: 0,
         };
         let bytes = unsafe {
             std::slice::from_raw_parts(
@@ -2426,6 +2716,8 @@ mod tests {
             daddr: [0u8; WARDEN_ADDR_LEN],
             comm: [0u8; TASK_COMM_LEN],
             filename,
+            exe_dev: 0,
+            exe_ino: 0,
         };
         let bytes = unsafe {
             std::slice::from_raw_parts(
@@ -2451,6 +2743,8 @@ mod tests {
             filename
         };
         let make_raw = |op: FileOp, filename: [u8; MAX_FILENAME]| RawEvent {
+            exe_dev: 0,
+            exe_ino: 0,
             kind: Kind::File as u32,
             actor_pid: 8888,
             actor_tid: 8888,
@@ -2533,6 +2827,8 @@ mod tests {
             daddr: [0u8; WARDEN_ADDR_LEN],
             comm: [0u8; TASK_COMM_LEN],
             filename,
+            exe_dev: 0,
+            exe_ino: 0,
         }
     }
 
@@ -2599,6 +2895,8 @@ mod tests {
             daddr: [0u8; WARDEN_ADDR_LEN], // 0.0.0.0 — listen on all interfaces
             comm: [0u8; TASK_COMM_LEN],
             filename: [0u8; MAX_FILENAME],
+            exe_dev: 0,
+            exe_ino: 0,
         };
         let ev = decode_raw(&raw);
         assert_eq!(ev.kind, Kind::Listen);
@@ -2625,6 +2923,8 @@ mod tests {
             daddr,
             comm: [0u8; TASK_COMM_LEN],
             filename: [0u8; MAX_FILENAME],
+            exe_dev: 0,
+            exe_ino: 0,
         };
         assert_eq!(decode_raw(&raw).dest.as_deref(), Some("[::1]:31337"));
     }
@@ -2648,6 +2948,8 @@ mod tests {
             daddr: [0u8; WARDEN_ADDR_LEN],
             comm: [0u8; TASK_COMM_LEN],
             filename: [0u8; MAX_FILENAME],
+            exe_dev: 0,
+            exe_ino: 0,
         };
         let ev = decode_raw(&raw);
         assert_eq!(ev.kind, Kind::BpfLoad);
@@ -2885,6 +3187,8 @@ mod tests {
             daddr: [0u8; WARDEN_ADDR_LEN],
             comm: [0u8; TASK_COMM_LEN],
             filename,
+            exe_dev: 0,
+            exe_ino: 0,
         };
         let ev = decode_raw(&raw);
         assert_eq!(ev.kind, Kind::Mount);
@@ -2912,6 +3216,8 @@ mod tests {
             daddr: [0u8; WARDEN_ADDR_LEN],
             comm: [0u8; TASK_COMM_LEN],
             filename: [0u8; MAX_FILENAME],
+            exe_dev: 0,
+            exe_ino: 0,
         }
     }
 
@@ -2984,6 +3290,8 @@ mod tests {
         assert_eq!(AccessHook::Permission.as_str(), "permission");
         assert_eq!(AccessHook::from_u32(7), Some(AccessHook::Mprotect));
         assert_eq!(AccessHook::Mprotect.as_str(), "mprotect");
+        assert_eq!(AccessHook::from_u32(8), Some(AccessHook::Getattr));
+        assert_eq!(AccessHook::Getattr.as_str(), "getattr");
         assert_eq!(AccessHook::from_u32(0), None);
         assert_eq!(AccessHook::Rename.as_str(), "rename");
         assert_eq!(
@@ -3136,7 +3444,7 @@ mod tests {
     #[test]
     fn every_short_buffer_is_rejected_before_the_struct_read() {
         // Exhaustive, not random: the guard is a single `len <` comparison and a
-        // one-byte error in it means reading past the ring slice for 344 records
+        // one-byte error in it means reading past the ring slice for 360 records
         // out of every flood.
         let size = std::mem::size_of::<RawEvent>();
         let mut a = crate::arb::Arb::new(ARB_SEED);
@@ -3295,19 +3603,31 @@ mod tests {
             if kind == Kind::BpfLoad as u32 {
                 assert_eq!(e.bpf_prog_type, Some(raw.aux2), "iteration {i}");
             }
-            if kind == Kind::BpfLoad as u32 || kind == Kind::Exec as u32 {
+            if raw.exe_ino != 0 {
+                assert_eq!(
+                    e.actor_exe_file,
+                    Some(ExeIdentity {
+                        dev: raw.exe_dev,
+                        ino: raw.exe_ino,
+                    }),
+                    "iteration {i}: dedicated exe_dev/exe_ino slots"
+                );
+            } else if kind == Kind::BpfLoad as u32
+                || kind == Kind::Exec as u32
+                || kind == Kind::Module as u32
+            {
                 assert_eq!(
                     e.actor_exe_file,
                     (raw.cap_new != 0).then_some(ExeIdentity {
                         dev: raw.cap_old,
                         ino: raw.cap_new,
                     }),
-                    "iteration {i}: bpfload/exec record folds its two free slots"
+                    "iteration {i}: bpfload/exec/module record folds its legacy free slots"
                 );
             } else {
                 assert_eq!(
                     e.actor_exe_file, None,
-                    "iteration {i}: kind {kind} has no kernel-stamped executable"
+                    "iteration {i}: kind {kind} has no kernel-stamped executable when exe_ino == 0"
                 );
             }
             if kind == Kind::Flow as u32 {

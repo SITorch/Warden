@@ -383,8 +383,20 @@ fn the_unit_still_restarts_forever_within_the_limiter() {
             .find(|(k, _)| k == "Type")
             .map(|(_, v)| v.clone())
             .as_deref(),
-        Some("simple"),
-        "with ExecStartPre in the start path, Type=simple is what makes a pre-start refusal count \
-         toward the limiter instead of hanging a unit that never reports ready."
+        Some("notify-reload"),
+        "notify-reload makes reload signal the main process directly instead of spawning an \
+         ExecReload helper in the guarded cgroup; ExecStartPre failures still happen before \
+         ExecStart and count toward the limiter rather than waiting for READY=1."
+    );
+    assert!(
+        svc.iter().all(|(k, _)| k != "ExecReload"),
+        "ExecReload would reintroduce a helper process that the armed self-cgroup guard denies"
+    );
+    assert_eq!(
+        svc.iter()
+            .find(|(k, _)| k == "ReloadSignal")
+            .map(|(_, v)| v.as_str()),
+        Some("SIGHUP"),
+        "reload must still use the SIGHUP policy-reload path"
     );
 }

@@ -73,18 +73,22 @@ skip()     { classify "SKIPPED" "$1" "$2"; }
 blocked()  { classify "BLOCKED BY ENVIRONMENT" "$1" "$2"; }
 
 cleanup() {
-    [ -n "$AGENT_PID" ] && kill -TERM "$AGENT_PID" 2>/dev/null || true
+    if [ -n "$AGENT_PID" ]; then
+        kill -TERM "$AGENT_PID" 2>/dev/null || true
+    fi
     for p in $LISTENERS; do kill -TERM "$p" 2>/dev/null || true; done
-    [ -n "$AGENT_PID" ] && wait "$AGENT_PID" 2>/dev/null || true
+    if [ -n "$AGENT_PID" ]; then
+        wait "$AGENT_PID" 2>/dev/null || true
+    fi
     ip netns del "$NS" 2>/dev/null || true
     rmdir "$CG" 2>/dev/null || true
 }
 trap cleanup EXIT
 
 # ── environment preflight ───────────────────────────────────────────────────
-[ -d /sys/fs/cgroup ] && [ -w /sys/fs/cgroup/cgroup.procs ] || {
+if [ ! -d /sys/fs/cgroup ] || [ ! -w /sys/fs/cgroup/cgroup.procs ]; then
     blocked "environment.cgroup2" "cgroup2 not writable"; exit 2;
-}
+fi
 command -v ip >/dev/null 2>&1 || { blocked "environment.ip" "iproute2 missing"; exit 2; }
 command -v python3 >/dev/null 2>&1 || { blocked "environment.python" "python3 missing"; exit 2; }
 
@@ -248,6 +252,21 @@ else
 fi
 
 # ── T1 baseline: no agent, nothing can deny ─────────────────────────────────
+# Python startup can outrun the fixed `sleep 1` above; a dial before the
+# namespace listener is bound returns ECONNREFUSED and would be misread as an
+# enforcement result. Wait for the listener to accept, not for the clock.
+LISTENER_READY=0
+for _ in $(seq 1 20); do
+    if [ "$(tcp_connect 10.99.0.1 4444)" = "CONNECT_OK" ]; then
+        LISTENER_READY=1
+        break
+    fi
+    sleep 0.5
+done
+if [ "$LISTENER_READY" -ne 1 ]; then
+    blocked "environment.listener4444" "IPv4 listener did not accept within 10s"
+    exit 2
+fi
 BASE="$(tcp_connect 10.99.0.1 4444)"
 case "$BASE" in
     CONNECT_OK) pass "traffic.baseline_no_agent" "$BASE" ;;
@@ -278,11 +297,21 @@ else
     else
         fail "report.shadow_statement" "startup log did not state SHADOW"
     fi
-    # Counters are sampled on the agent's 10-second protected-set tick, not on
-    # each event. Wait past one full tick before reading the log, or a real
-    # counter increment would be misreported as absent.
-    sleep 12
-    if grep -q 'shadow_deny=[1-9]' "$WORK/shadow.log"; then
+    # Counters are sampled on the agent's event-loop tick, not on each event.
+    # Poll beyond one full tick before reading the log, or a real counter
+    # increment would be misreported as absent. rc.10 harness amendment: a fixed
+    # 12s sleep read the log before the first tick on a slow 1-vCPU Ubuntu 22.04
+    # guest (the raw log showed shadow_deny=1 seconds later). The asserted
+    # property is unchanged; only the bounded wait is longer.
+    SHADOW_TICK=0
+    for _ in $(seq 1 60); do
+        if grep -q 'shadow_deny=[1-9]' "$WORK/shadow.log"; then
+            SHADOW_TICK=1
+            break
+        fi
+        sleep 1
+    done
+    if [ "$SHADOW_TICK" -eq 1 ]; then
         pass "counter.shadow_hit" "kernel egress_stats recorded a shadow DENY match"
     else
         fail "counter.shadow_hit" "no shadow DENY counter increment in $WORK/shadow.log"
@@ -295,7 +324,13 @@ fi
 # harness bug that makes a correct agent look broken.
 write_config shadow true
 reload_agent
-if ! wait_for_log "$WORK/shadow.log" 'SIGHUP: egress arm=true' 30; then
+if wait_for_log "$WORK/shadow.log" 'egress enforcement: ARMED' 30; then
+    if grep -q 'hooks 4/4 attached' "$WORK/shadow.log"; then
+        pass "traffic.armed_attach" "kernel attach reported ARMED with hooks 4/4"
+    else
+        fail "traffic.armed_attach" "ARMED reported without hooks 4/4; see $WORK/shadow.log"
+    fi
+else
     blocked "traffic.armed_attach" "agent never reported ARMED readiness; see $WORK/shadow.log"
 fi
 ARMED="$(tcp_connect 10.99.0.1 4444)"
@@ -303,10 +338,16 @@ case "$ARMED" in
     CONNECT_ERR:1:*) pass "traffic.armed_denies_tcp4" "$ARMED" ;;
     *) fail "traffic.armed_denies_tcp4" "$ARMED (expected EPERM/errno 1)" ;;
 esac
-# Same 10-second tick as above: give the agent a full window to sample the
-# armed-denial counter before asserting on the log.
-sleep 12
-if grep -q 'armed_denied=[1-9]' "$WORK/armed.log" "$WORK/shadow.log" 2>/dev/null; then
+# Same bounded tick wait as the shadow counter above (rc.10 harness amendment).
+ARMED_TICK=0
+for _ in $(seq 1 60); do
+    if grep -q 'armed_denied=[1-9]' "$WORK/armed.log" "$WORK/shadow.log" 2>/dev/null; then
+        ARMED_TICK=1
+        break
+    fi
+    sleep 1
+done
+if [ "$ARMED_TICK" -eq 1 ]; then
     pass "counter.armed_denial" "kernel egress_stats recorded an armed denial"
 else
     fail "counter.armed_denial" "no armed-denial counter increment in agent logs"

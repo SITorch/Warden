@@ -8,6 +8,7 @@
 //! Pure `std` + `serde_json` — zero new Cargo dependencies, zero `unsafe`.
 
 use crate::detect::{Finding, Severity};
+use std::sync::{Arc, Mutex};
 
 /// Map Warden's [`Severity`] to OCSF v1.1 `severity_id` (1=Info .. 5=Critical).
 #[allow(dead_code)]
@@ -336,6 +337,18 @@ pub const DEFAULT_SIEM_MAX_BYTES: u64 = 64 * 1024 * 1024;
 /// lines through `secure_fs`-validated parents (`O_NOFOLLOW | O_APPEND | O_CREAT | O_CLOEXEC`,
 /// mode 0600), with `max_bytes` rotation, rate-limited I/O error telemetry, and
 /// atomic Prometheus OpenMetrics textfile snapshots.
+#[derive(Debug, Clone)]
+struct AsyncSiemHandle {
+    tx: std::sync::mpsc::SyncSender<AsyncSiemMsg>,
+    latest_prom: Arc<Mutex<Option<FleetMetricsSnapshot>>>,
+}
+
+#[derive(Debug)]
+enum AsyncSiemMsg {
+    Finding(Box<(Finding, String)>),
+    PromWake,
+}
+
 #[derive(Debug)]
 pub struct SiemFileExporter {
     pub enabled: bool,
@@ -343,7 +356,8 @@ pub struct SiemFileExporter {
     pub output_path: Option<String>,
     pub prometheus_path: Option<String>,
     pub max_bytes: u64,
-    write_errors: std::sync::atomic::AtomicU64,
+    write_errors: Arc<std::sync::atomic::AtomicU64>,
+    async_worker: Option<AsyncSiemHandle>,
 }
 
 impl Clone for SiemFileExporter {
@@ -354,9 +368,8 @@ impl Clone for SiemFileExporter {
             output_path: self.output_path.clone(),
             prometheus_path: self.prometheus_path.clone(),
             max_bytes: self.max_bytes,
-            write_errors: std::sync::atomic::AtomicU64::new(
-                self.write_errors.load(std::sync::atomic::Ordering::Relaxed),
-            ),
+            write_errors: Arc::clone(&self.write_errors),
+            async_worker: self.async_worker.clone(),
         }
     }
 }
@@ -391,8 +404,51 @@ impl SiemFileExporter {
             output_path,
             prometheus_path,
             max_bytes: max_bytes.max(4096),
-            write_errors: std::sync::atomic::AtomicU64::new(0),
+            write_errors: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            async_worker: None,
         }
+    }
+
+    /// Spawn a bounded non-blocking background writer (`warden-siem`, queue 512)
+    /// so slow SIEM disk rotation or Prometheus atomic writes never stall the
+    /// daemon's single-threaded ring-buffer drain loop.
+    pub fn enable_async_worker(&mut self) {
+        if !self.enabled || self.async_worker.is_some() {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::sync_channel::<AsyncSiemMsg>(512);
+        let latest_prom: Arc<Mutex<Option<FleetMetricsSnapshot>>> = Arc::new(Mutex::new(None));
+        let mut sync_self = self.clone();
+        sync_self.async_worker = None;
+        let prom_slot = Arc::clone(&latest_prom);
+        if let Err(e) = std::thread::Builder::new()
+            .name("warden-siem".into())
+            .spawn(move || {
+                while let Ok(msg) = rx.recv() {
+                    match msg {
+                        AsyncSiemMsg::Finding(boxed) => {
+                            let (f, host) = *boxed;
+                            sync_self.emit_finding_sync(&f, &host);
+                        }
+                        AsyncSiemMsg::PromWake => {
+                            if let Some(snap) =
+                                prom_slot.lock().unwrap_or_else(|e| e.into_inner()).take()
+                            {
+                                sync_self.write_prometheus_snapshot_sync(&snap);
+                            }
+                        }
+                    }
+                    // Coalesce any pending Prometheus update between bursts.
+                    if let Some(snap) = prom_slot.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                        sync_self.write_prometheus_snapshot_sync(&snap);
+                    }
+                }
+            })
+        {
+            log::warn!("siem_export: failed to spawn background worker ({e}); staying synchronous");
+            return;
+        }
+        self.async_worker = Some(AsyncSiemHandle { tx, latest_prom });
     }
 
     /// Total SIEM/Prometheus write or validation errors observed so far (W8-M42).
@@ -415,6 +471,26 @@ impl SiemFileExporter {
     /// Validates parent via `secure_fs`, enforces `max_bytes` rotation, and
     /// surfaces write/flush errors via rate-limited logging and `write_error_count()`.
     pub fn emit_finding(&self, finding: &Finding, hostname: &str) {
+        if !self.enabled || self.output_path.is_none() {
+            return;
+        }
+        if let Some(ref worker) = self.async_worker {
+            if let Err(std::sync::mpsc::TrySendError::Full(_)) = worker.tx.try_send(
+                AsyncSiemMsg::Finding(Box::new((finding.clone(), hostname.to_string()))),
+            ) {
+                let path = self.output_path.as_deref().unwrap_or("");
+                self.record_error(
+                    "async_queue_full",
+                    path,
+                    "dropped finding due to SIEM disk backpressure",
+                );
+            }
+            return;
+        }
+        self.emit_finding_sync(finding, hostname);
+    }
+
+    fn emit_finding_sync(&self, finding: &Finding, hostname: &str) {
         use std::io::Write;
 
         if !self.enabled {
@@ -520,9 +596,18 @@ impl SiemFileExporter {
 
     /// Atomically publish Prometheus OpenMetrics snapshot to `prometheus_path`.
     pub fn write_prometheus_snapshot(&self, snap: &FleetMetricsSnapshot) {
-        use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
+        if !self.enabled || self.prometheus_path.is_none() {
+            return;
+        }
+        if let Some(ref worker) = self.async_worker {
+            *worker.latest_prom.lock().unwrap_or_else(|e| e.into_inner()) = Some(snap.clone());
+            let _ = worker.tx.try_send(AsyncSiemMsg::PromWake);
+            return;
+        }
+        self.write_prometheus_snapshot_sync(snap);
+    }
 
+    fn write_prometheus_snapshot_sync(&self, snap: &FleetMetricsSnapshot) {
         if !self.enabled {
             return;
         }
@@ -530,35 +615,14 @@ impl SiemFileExporter {
             return;
         };
         let p = std::path::Path::new(path);
-        if let Err(e) =
-            crate::secure_fs::open_secure_parent(p, crate::secure_fs::TrustPolicy::config())
-        {
-            self.record_error("prometheus_parent_validation", path, &e.to_string());
-            return;
-        }
-        static PROM_NONCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let body = render_prometheus_metrics(snap);
-        let nonce = PROM_NONCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let tmp = format!("{path}.tmp.{}.{nonce}", std::process::id());
-        match std::fs::OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .mode(0o644)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
-            .open(&tmp)
-        {
-            Ok(mut f) => {
-                if let Err(e) = f.write_all(body.as_bytes()).and_then(|()| f.sync_all()) {
-                    let _ = std::fs::remove_file(&tmp);
-                    self.record_error("prometheus_write", path, &e.to_string());
-                } else if let Err(e) = std::fs::rename(&tmp, path) {
-                    let _ = std::fs::remove_file(&tmp);
-                    self.record_error("prometheus_rename", path, &e.to_string());
-                }
-            }
-            Err(e) => {
-                self.record_error("prometheus_open_tmp", path, &e.to_string());
-            }
+        if let Err(e) = crate::secure_fs::atomic_write_nosync(
+            p,
+            body.as_bytes(),
+            0o644,
+            crate::secure_fs::TrustPolicy::config(),
+        ) {
+            self.record_error("prometheus_write", path, &format!("{e:#}"));
         }
     }
 }

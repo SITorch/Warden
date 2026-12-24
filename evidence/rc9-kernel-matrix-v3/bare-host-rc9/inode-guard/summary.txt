@@ -1,0 +1,4 @@
+kernel=7.0.0-15-generic
+lsm=lockdown,capability,landlock,yama,apparmor,bpf,ima,evm
+warden_sha256=93456cbe186aa904cb8e4177ff5f2efae9b4fe73c9e1dc51ba9feeee27ed46b4
+guarded_path=/tmp/warden-guard-UlkgX1/secret.key

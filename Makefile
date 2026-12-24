@@ -22,6 +22,7 @@ ARCH         := $(shell uname -m | sed 's/x86_64/x86/;s/aarch64/arm64/;s/armv7l/
 
 PREFIX       ?= /usr/local
 SBINDIR      := $(PREFIX)/sbin
+LIBEXECDIR   := $(PREFIX)/libexec/warden
 CONFDIR      := /etc/warden
 UNITDIR      := /etc/systemd/system
 # W-R8: the installed unit's Documentation= directive points here, so this is
@@ -32,7 +33,7 @@ DOCDIR       := $(PREFIX)/share/doc/warden
 # out of DWARF and BTF line info. The object is otherwise byte-for-byte the
 # eBPF program and BTF type data that M15/M16 validated; only debug path
 # strings are relativised, so a public checkout cannot leak a builder's path.
-CLANG_FLAGS  := -g -O2 -target bpf -D__TARGET_ARCH_$(ARCH) \
+CLANG_FLAGS  := -g -O2 -target bpf -mcpu=v3 -D__TARGET_ARCH_$(ARCH) \
                 -I$(BPF_DIR) -Wall -Wno-unused-function \
                 -fdebug-prefix-map='$(CURDIR)=.'
 
@@ -153,9 +154,10 @@ install:
 	}
 	@getent group warden >/dev/null 2>&1 || groupadd --system warden
 	@id -u warden >/dev/null 2>&1 || useradd --system --gid warden --home-dir /var/lib/warden --no-create-home --shell /usr/sbin/nologin warden
-	install -d $(SBINDIR) $(DOCDIR)
+	install -d $(SBINDIR) $(LIBEXECDIR) $(DOCDIR)
 	install -d -m 0750 -o root -g warden $(CONFDIR)
 	install -m 0755 $(BIN) $(SBINDIR)/warden
+	install -m 0755 scripts/warden-tracefs-grant.sh $(LIBEXECDIR)/warden-tracefs-grant
 	@if [ -f $(CONFDIR)/warden.toml ]; then \
 		echo "keeping existing $(CONFDIR)/warden.toml (new sample at $(CONFDIR)/warden.toml.sample)"; \
 		install -m 0640 -o root -g warden config/warden.toml $(CONFDIR)/warden.toml.sample; \
@@ -163,6 +165,7 @@ install:
 		install -m 0640 -o root -g warden config/warden.toml $(CONFDIR)/warden.toml; \
 	fi
 	install -m 0644 systemd/warden.service $(UNITDIR)/warden.service
+	install -m 0644 systemd/warden-tracefs.service $(UNITDIR)/warden-tracefs.service
 	install -m 0644 systemd/warden-deadman@.service $(UNITDIR)/warden-deadman@.service
 	@if [ -d /usr/lib/sysusers.d ] && [ -r systemd/warden.sysusers ]; then \
 		install -m 0644 systemd/warden.sysusers /usr/lib/sysusers.d/warden.conf; \
@@ -183,7 +186,15 @@ install:
 
 uninstall:
 	-systemctl disable --now warden 2>/dev/null || true
-	rm -f $(SBINDIR)/warden $(UNITDIR)/warden.service $(UNITDIR)/warden-deadman@.service
+	-systemctl stop warden-tracefs.service 2>/dev/null || true
+	@# ExecStop restores the recorded tracefs owner/mode; this direct fallback
+	@# covers a host where the unit was already unloaded but the grant remains.
+	@if [ -x $(LIBEXECDIR)/warden-tracefs-grant ]; then \
+		$(LIBEXECDIR)/warden-tracefs-grant restore 2>/dev/null || \
+		echo "warning: tracefs grant restore reported an error; inspect manually"; \
+	fi
+	rm -f $(SBINDIR)/warden $(LIBEXECDIR)/warden-tracefs-grant $(UNITDIR)/warden.service $(UNITDIR)/warden-tracefs.service $(UNITDIR)/warden-deadman@.service
+	-rmdir $(LIBEXECDIR) 2>/dev/null || true
 	@# W-R8: remove the installed docs too, so an upgrade+uninstall of a newer
 	@# build cannot leave a guide describing a binary that is no longer here.
 	rm -f $(DOCDIR)/README.md \

@@ -5,7 +5,7 @@
 This pass implements bounded, metadata-only, detection-only network
 intelligence inside the existing WARDEN userspace detector. The source work is
 complete and unprivileged verification is complete. It is **not** live-validated,
-not soak-qualified and not production-qualified. The change adds focused
+not soak-qualified and not qualified. The change adds focused
 `endpoint:network_intel` findings to the existing event pipeline without a new
 BPF program, map, event kind, runtime, config engine, socket reader, payload
 reader, active probe or enforcement path.

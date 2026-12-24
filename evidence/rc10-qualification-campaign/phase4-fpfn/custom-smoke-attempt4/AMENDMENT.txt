@@ -1,0 +1,32 @@
+WARDEN rc.10 Phase 4 custom FP/FN harness amendment record (2026-12-23).
+
+This directory is the preserved, counted smoke run (attempt 4) after a
+harness-only amendment. The artifact and embedded object under test are
+unchanged from the rc.10 candidate recorded in metadata.json.
+
+History of bench iterations on the same candidate:
+- Attempt 1 (preserved at ../custom-smoke-attempt1/): 47/47 units executed,
+  rc=0, cleanup/pins OK, but 3 benign raw-alert mismatches on units
+  B1-default-r1, B3-default-r1 and B4-default-r1 caused by the bash wrapper
+  used for cgroup placement emitting endpoint:process_creation /
+  shell_in_app_cgroup raw alerts. Raw observations were not removed.
+- Harness amendment: added the compiled CGEXEC helper
+  (/opt/warden-p4/bin/cgexec, writes its own PID to cgroup.procs then execvp's
+  the target) and changed spawn_cmd to exec through it instead of a bash
+  wrapper. Policies under ../policies/ and their MANIFEST.sha256 were not
+  modified. The old driver is preserved in custom-smoke-attempt1/driver.py.
+- Attempt 2: interrupted by a host reboot around 14:20 UTC after unit 35/47;
+  no complete output retained; the VM was cleaned.
+- Attempt 3: stopped at unit 11 because the driver metadata embedded a mistyped
+  source digest (an extra 'c'); partial unit output was not preserved. The
+  pre-fix driver copy is preserved at
+  ../custom-smoke-attempt3-not-counted-driver-metadata/ with NOT_COUNTED.txt.
+  The constant was corrected to
+  2b64f01cdfd2cd7fd4df3e569d9b9a827b455c0dd144a35455354819714f4be3.
+- Attempt 4 (this directory): fresh VM state, corrected driver SHA-256
+  7c2c2c2d0b3de5d4f633bc80cbfd77a81dc5e86c1250823f6dc25c9179649402,
+  mode=smoke, 47/47 planned units executed, rc=0, blocked_units=0,
+  units_with_mismatches=0, mismatch_count=0, cleanup_ok=true,
+  pins_after_ok=true, all 96 pin checks true, and metadata identity
+  source_digest equals the corrected digest above. B1/B3/B4 each ran with
+  mismatches=[].

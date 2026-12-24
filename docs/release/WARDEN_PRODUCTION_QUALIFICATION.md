@@ -70,6 +70,5 @@ production qualification; several remain.
 ## 5. Statement for public documentation
 
 > WARDEN is an experimental public Alpha. It ships as an observe-first eBPF
-> sensor with optional, off-by-default enforcement. It is **not production
-> qualified**. Live enforcement denial, multi-kernel compatibility, soak
+> sensor with optional, off-by-default enforcement. It is **not qualified**. Live enforcement denial, multi-kernel compatibility, soak
 > stability, and real SENTINEL integration remain unverified in this release.

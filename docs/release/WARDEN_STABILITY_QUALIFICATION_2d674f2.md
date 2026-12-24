@@ -5,7 +5,7 @@
 **Publication: `RELEASE_BLOCKED` (unchanged).**
 
 Prepared 2026-12-02. This report qualifies one exact commit, not the dirty
-working tree. It is a lab-stability record, not a production authorization and
+working tree. It is a lab-stability record, not an authorization and
 not a publication notice.
 
 ## 1. Qualified artifact
@@ -275,7 +275,7 @@ Conditions attached to that designation:
 2. Keep the shipped safe defaults: `mode = "observe"`, `enforce.arm = false`,
    all kill responders off, egress disabled/unarmed, and no bridge in the
    public example.
-3. Treat enforcement as lab-validated, not production-authorized. Do not enable
+3. Treat enforcement as lab-validated, not qualified. Do not enable
    kill or armed file/egress enforcement on a host whose false-positive profile
    has not been observed first.
 4. Publication remains `RELEASE_BLOCKED` under the existing
@@ -283,7 +283,7 @@ Conditions attached to that designation:
    hosted-CI and publication actions are completed by a maintainer.
 
 In short: **the tested binary is stable in its lab scope and is a reasonable
-Alpha lab candidate at `2d674f2`; it is not production-qualified, and the
+Alpha lab candidate at `2d674f2`; it is not qualified, and the
 source tree needs a formatting-only pass before any hosted-CI release gate can
 go green.**
 

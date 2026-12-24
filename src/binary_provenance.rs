@@ -140,6 +140,9 @@ pub struct FileSecuritySnapshot {
     pub path: String,
     pub dev: u64,
     pub ino: u64,
+    pub size: u64,
+    pub mtime_sec: i64,
+    pub mtime_nsec: i64,
     pub uid: u32,
     pub gid: u32,
     pub mode: u32,
@@ -205,6 +208,8 @@ pub struct BinaryProvenanceRecord {
     pub dev: u64,
     pub ino: u64,
     pub size: u64,
+    pub mtime_sec: i64,
+    pub mtime_nsec: i64,
     pub uid: u32,
     pub gid: u32,
     pub mode: u32,
@@ -1094,6 +1099,41 @@ impl PackageIndex {
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
+
+    /// Look up owning OS package name for a canonical executable or shared library path,
+    /// transparently handling Debian/Ubuntu usrmerge `/usr/...` <-> `/...` aliasing
+    /// and stripping any trailing dpkg `:arch` qualifier.
+    pub fn lookup_package(&self, path: &str) -> Option<&str> {
+        let lookup = |candidate: &str| {
+            self.entries
+                .get(candidate)
+                .map(|e| e.package.split(':').next().unwrap_or(e.package.as_str()))
+        };
+        if let Some(pkg) = lookup(path) {
+            return Some(pkg);
+        }
+        if let Some(rest) = path.strip_prefix("/usr") {
+            if rest.starts_with("/lib/")
+                || rest.starts_with("/lib64/")
+                || rest.starts_with("/bin/")
+                || rest.starts_with("/sbin/")
+            {
+                if let Some(pkg) = lookup(rest) {
+                    return Some(pkg);
+                }
+            }
+        } else if path.starts_with("/lib/")
+            || path.starts_with("/lib64/")
+            || path.starts_with("/bin/")
+            || path.starts_with("/sbin/")
+        {
+            let prefixed = format!("/usr{path}");
+            if let Some(pkg) = lookup(&prefixed) {
+                return Some(pkg);
+            }
+        }
+        None
+    }
 }
 
 fn is_tracked_executable_prefix(path: &str) -> bool {
@@ -1345,19 +1385,19 @@ pub fn detect_file_security_drift(
         });
     }
 
-    // 2. Binary replaced at tracked path (different SHA-256, Build-ID, or
-    // WRD-05: transition from hashed to oversized/unhashed binary even if an
-    // attacker copied the original NT_GNU_BUILD_ID note).
-    let hash_changed = match (prev.sha256.as_deref(), curr.sha256.as_deref()) {
-        (Some(a), Some(b)) => a != b,
-        (Some(_), None) => true,
-        _ => false,
-    };
-    let build_id_changed = match (prev.build_id.as_deref(), curr.build_id.as_deref()) {
-        (Some(a), Some(b)) => a != b,
-        _ => false,
-    };
-    if hash_changed || build_id_changed {
+    // 2. Binary replaced at tracked path (different SHA-256, Build-ID,
+    // WRD-05 / RC8-W2: any SHA-256 or Build-ID presence/value transition, OR
+    // dev/ino/size/mtime replacement on oversized >64 MiB binaries where sha256 is None).
+    let hash_changed = prev.sha256 != curr.sha256;
+    let build_id_changed = prev.build_id != curr.build_id;
+    let oversized_replaced = prev.sha256.is_none()
+        && curr.sha256.is_none()
+        && (prev.dev != curr.dev
+            || prev.ino != curr.ino
+            || prev.size != curr.size
+            || prev.mtime_sec != curr.mtime_sec
+            || prev.mtime_nsec != curr.mtime_nsec);
+    if hash_changed || build_id_changed || oversized_replaced {
         return Some(ProvenanceAlert {
             kind: "binary_replaced_at_path",
             mitre_technique: "T1554",
@@ -1742,6 +1782,8 @@ impl BinaryProvenanceEngine {
             dev: meta.dev(),
             ino: meta.ino(),
             size: meta.size(),
+            mtime_sec: meta.mtime(),
+            mtime_nsec: meta.mtime_nsec(),
             uid: meta.uid(),
             gid: meta.gid(),
             mode,
@@ -1794,8 +1836,14 @@ impl BinaryProvenanceEngine {
         };
 
         // 1. Check LD_PRELOAD / LD_AUDIT / GCONV_PATH abuse in `/proc/<pid>/environ`
-        //    (skipping pid <= 1 and Warden's own PID) plus zero-I/O cmdline fallback.
-        let mut ld_hits = if proc.pid > 1 && proc.pid != self_pid {
+        //    (skipping pid <= 1, Warden's own PID, and PIDs recycled since `proc.starttime`)
+        //    plus zero-I/O cmdline fallback.
+        let proc_live_same = proc.pid > 1
+            && proc.pid != self_pid
+            && proc
+                .starttime
+                .is_none_or(|st| crate::events::starttime_of(proc.pid) == Some(st));
+        let mut ld_hits = if proc_live_same {
             inspect_proc_ld_env(proc.pid)
         } else {
             Vec::new()
@@ -1859,7 +1907,7 @@ impl BinaryProvenanceEngine {
         }
 
         // 2. Check `/proc/<pid>/maps` for untrusted/deleted `.so` or `memfd:` exec mappings
-        let map_anoms = if proc.pid > 1 && proc.pid != self_pid {
+        let map_anoms = if proc_live_same {
             inspect_proc_maps(proc.pid)
         } else {
             Vec::new()
@@ -1895,6 +1943,9 @@ impl BinaryProvenanceEngine {
             path: r.path.clone(),
             dev: r.dev,
             ino: r.ino,
+            size: r.size,
+            mtime_sec: r.mtime_sec,
+            mtime_nsec: r.mtime_nsec,
             uid: r.uid,
             gid: r.gid,
             mode: r.mode,
@@ -1983,10 +2034,16 @@ impl BinaryProvenanceEngine {
             // Dedup against the most recent observed state, while always measuring
             // privilege escalation / content tampering against the immutable boot baseline.
             let changed_since_last = self.suid_cap_baseline.get(path).is_none_or(|prev| {
-                prev.mode != curr_snap.mode
+                prev.dev != curr_snap.dev
+                    || prev.ino != curr_snap.ino
+                    || prev.size != curr_snap.size
+                    || prev.mtime_sec != curr_snap.mtime_sec
+                    || prev.mtime_nsec != curr_snap.mtime_nsec
+                    || prev.mode != curr_snap.mode
                     || prev.uid != curr_snap.uid
                     || prev.gid != curr_snap.gid
                     || prev.sha256 != curr_snap.sha256
+                    || prev.build_id != curr_snap.build_id
                     || prev.file_caps != curr_snap.file_caps
                     || prev.fs_verity_enabled != curr_snap.fs_verity_enabled
             });
@@ -2315,10 +2372,10 @@ fn scan_system_suid_and_caps(
     HashMap<String, SuidScanMemo>,
 ) {
     const DIRS: &[&str] = &[
-        "/bin",
-        "/sbin",
         "/usr/bin",
         "/usr/sbin",
+        "/bin",
+        "/sbin",
         "/usr/local/bin",
         "/usr/libexec",
     ];
@@ -2343,7 +2400,16 @@ fn scan_dirs_for_suid_and_caps(
 ) {
     let mut out = HashMap::new();
     let mut next: HashMap<String, SuidScanMemo> = HashMap::with_capacity(memo.len());
+    let mut seen_dirs: std::collections::HashSet<(u64, u64)> =
+        std::collections::HashSet::with_capacity(dirs.len());
     for dir in dirs {
+        // Deduplicate merged-usr directory symlinks (/bin -> /usr/bin, /sbin -> /usr/sbin)
+        // by resolved (dev, ino) so the same directory is never walked twice.
+        if let Ok(dmeta) = fs::metadata(dir) {
+            if !seen_dirs.insert((dmeta.dev(), dmeta.ino())) {
+                continue;
+            }
+        }
         let Ok(rd) = fs::read_dir(dir) else {
             continue;
         };
@@ -2397,6 +2463,9 @@ fn scan_dirs_for_suid_and_caps(
                     path: path_str.clone(),
                     dev: meta.dev(),
                     ino: meta.ino(),
+                    size: meta.size(),
+                    mtime_sec: meta.mtime(),
+                    mtime_nsec: meta.mtime_nsec(),
                     uid: meta.uid(),
                     gid: meta.gid(),
                     mode,
@@ -2611,6 +2680,8 @@ mod tests {
             dev: 1,
             ino: 99,
             size: 4096,
+            mtime_sec: 1_700_000_000,
+            mtime_nsec: 0,
             uid: 33,
             gid: 33,
             mode: 0o100755,
@@ -2651,6 +2722,9 @@ mod tests {
             path: "/usr/bin/helper".to_string(),
             dev: 1,
             ino: 500,
+            size: 1024,
+            mtime_sec: 1_700_000_000,
+            mtime_nsec: 0,
             uid: 0,
             gid: 0,
             mode: 0o100755,

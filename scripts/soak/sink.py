@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Local WardenCloud ingest sink for the RC.2 soak.
+"""Local WardenCloud ingest sink for the soak driver (rc.2 onward).
 
 Accepts every POST with 200 (the delivery code treats any 2xx as accepted),
 counts requests/bytes, and writes a stats file the sampler can read. It is a

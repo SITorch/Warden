@@ -1,0 +1,10 @@
+{
+  "cloud_sha256": "cc63412976aa85c5b631a8e2985fd79e08a220ef94787a0e98b7780476a1a516",
+  "hostname": "w-rc10-closeout-deb13",
+  "kernel": "6.12.122+deb13-amd64",
+  "label": "QUALIFICATION \u2014 rc.10 default-config (v2 signature)",
+  "phase": "2-posture-cis",
+  "timestamp": "2026-12-23T22:34:28Z",
+  "warden_sha256": "9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596",
+  "warden_version": "warden 0.1.0-rc.10 \u2014 eBPF object 2249120 bytes (fnv-1a c05189a4cf75ef6d)"
+}

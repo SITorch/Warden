@@ -1,0 +1,8 @@
+NOT qualification evidence and NOT counted. Local preserved pre-fix driver copy only.
+Reason: the rc.10 Phase 4 driver wrote an incorrect embedded source digest
+(2b64f01ccdfd2cd... with an extra 'c') into its metadata. The artifact and
+object under test were unchanged. The operator stopped the run at unit 11.
+The partial unit output was deleted during VM cleanup and is not preserved;
+the driver constant was then corrected to
+2b64f01cdfd2cd7fd4df3e569d9b9a827b455c0dd144a35455354819714f4be3 and a fresh
+smoke run was launched from a clean VM state.

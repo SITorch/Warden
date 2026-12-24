@@ -1,0 +1,84 @@
+# RC9-PRE-FIX-2026-12-22 Phase 4 responder policy (ransomware only).
+# Evidence class: PRE_FIX_DISCOVERY - NOT QUALIFICATION.
+schema_version = 1
+mode = "enforce"
+
+[runtime]
+ring_size_kib = 4096
+enrich_cache_ms = 0
+
+[app]
+cgroup_contains = ["warden_p4_app"]
+exe_allowlist = []
+
+[exec_rules]
+shell_comms = ["sh", "bash", "dash", "nc", "ncat", "socat"]
+flag_deleted_exe = false
+untrusted_exe_prefixes = []
+
+[network_rules]
+app_egress_only = true
+allow_ports = [47898]
+allow_loopback = false
+
+[cred_rules]
+app_privesc_only = true
+expected_privilege_comms = []
+expected_privilege_exes = []
+flag_capability_gain = false
+
+[file_rules]
+app_files_only = true
+watch_names = ["p4_canary.txt"]
+ransom_extensions = []
+burst_threshold = 0
+
+[service_rules]
+persistence_dirs = []
+severity = "high"
+
+[listen_rules]
+app_listen_only = true
+allow_ports = [47898]
+allow_loopback = false
+
+[network_snapshot]
+enabled = false
+
+[net_volume]
+enabled = false
+
+[protect]
+protect_self = true
+
+[[protect.targets]]
+exe = "/tmp/warden-p4/victim"
+uid = 65534
+
+[enforce]
+arm = false
+guarded_files = []
+
+[egress]
+enabled = false
+arm = false
+deny = []
+
+[respond]
+action = "kill"
+kill_reverse_shell = false
+kill_takedown_attacker = false
+kill_privilege_escalation = false
+kill_ransomware = true
+require_anchored_identity = true
+
+[os_hardening]
+enabled = false
+
+[bridge]
+url = "http://127.0.0.1:47811/api/v1/ingest/findings"
+api_key = "warden-p4-local-sink-key"
+host = "warden-p4-ransomware"
+timeout_ms = 1000
+spool_path = "/tmp/warden-p4/state/respond-ransomware.spool.jsonl"
+spool_max_bytes = 1048576

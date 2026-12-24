@@ -1,0 +1,68 @@
+[Unit]
+Description=Scoped tracefs read grant for the Warden service group
+Documentation=file:/usr/local/share/doc/warden/README.md
+# Warden runs as the unprivileged `warden` account, and aya (its BPF loader)
+# discovers tracefs with `read_dir()` on the tracefs root and then reads
+# `events/<category>/<name>/id` for every tracepoint sensor it attaches. A stock
+# kernel mounts tracefs `0700 root:root`, so both reads are denied by DAC before
+# the first sensor exists. Measured on Debian 13.8 (6.12.121+deb13-amd64),
+# Debian 12 (6.1.0-58-amd64) and Ubuntu 22.04 (5.15.0-208-generic): the root
+# directory is `0700 root:root`, every subdirectory is `0755`, and every `id`
+# file is `0440 root:root`.
+#
+# The fix is a scoped, group-based read grant, not a DAC capability:
+# `gid=warden` makes the service group the owner of every tracefs inode —
+# including tracepoints that appear later — so the existing `0440`/`0640` leaf
+# modes become group-readable without becoming world-readable. `mode=0750` is
+# what makes the root directory traversable and listable for that group; it does
+# not relax the leaf modes.
+#
+# Why a oneshot unit instead of `Options=` on `sys-kernel-tracing.mount`:
+# that mount unit runs `Before=sysinit.target` with no ordering against
+# `systemd-sysusers.service`, and the kernel rejects `gid=<name>` for a group
+# that does not exist yet (`EINVAL`, measured in the lab VM). A mount-unit
+# drop-in could therefore fail the mount itself and take tracefs down for the
+# whole host. Running after the default dependencies guarantees the group exists
+# and keeps any failure contained to this unit.
+#
+# This is not CAP_DAC_READ_SEARCH: nothing outside tracefs changes. A `warden`
+# process still cannot read `/etc/shadow`, another user's `0600` file, or
+# `/proc/<pid>/mem`, which is the DAC boundary WARDEN-V6-23 relies on.
+#
+# Residual risk, accepted and documented: while the grant is active, the
+# `warden` account and every other member of the `warden` group can read kernel
+# trace data. That data can expose kernel internals (including addresses useful
+# for a KASLR bypass), so group membership must stay limited to the service
+# account. The grant is removed on stop/uninstall and resets at reboot; it is a
+# deliberately soft permission, not a persistent host-wide one.
+ConditionVirtualization=!lxc
+ConditionPathIsDirectory=/sys/kernel/tracing
+After=sys-kernel-tracing.mount systemd-sysusers.service
+Wants=sys-kernel-tracing.mount
+# A remount resets the options, and `RemainAfterExit=yes` means a plain
+# `systemctl restart warden` would not re-run this unit. `PartOf=` propagates
+# stop/restart from both the tracefs mount and the guardian, so a restart
+# restores the recorded pre-grant owner/mode and applies the grant again.
+PartOf=sys-kernel-tracing.mount
+PartOf=warden.service
+Before=warden.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/libexec/warden/warden-tracefs-grant apply
+# Put the recorded pre-grant owner/mode back when the grant is stopped. Without
+# this the mount keeps `gid=warden` until reboot, and a deleted/recycled gid
+# would leave an unrelated group with read access to kernel trace data.
+ExecStop=/usr/local/libexec/warden/warden-tracefs-grant restore
+
+# The helper only remounts tracefs and writes one numeric state file under
+# /run. Keep the capability set and syscall surface to exactly that.
+CapabilityBoundingSet=CAP_SYS_ADMIN
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+PrivateTmp=yes
+RestrictAddressFamilies=none

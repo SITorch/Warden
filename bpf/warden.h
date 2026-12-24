@@ -30,6 +30,53 @@
 /* W8-H02: Synthetic flag stamped into e->aux by warden_on_move_mount(2) so
  * userspace judge_mount never discards detached open_tree+move_mount under bind_only=true. */
 #define WARDEN_MOUNT_MOVE_MOUNT 0x80000000U
+#define WARDEN_MOUNT_PIVOT_ROOT 0x40000000U
+#define WARDEN_MOUNT_UMOUNT     0x20000000U
+
+/* RASA-032 / RASA-051 / RC7-269: Kernel file-backing flags stamped into e->aux on
+ * WARDEN_EXEC and evaluated on mmap/mprotect for unlinked/tmpfs/ramfs/hugetlb/memfd code. */
+#define WARDEN_EXEC_F_UNLINKED  0x1u
+#define WARDEN_EXEC_F_TMPFS     0x2u
+#define WARDEN_EXEC_F_MEMFD     0x4u
+#define WARDEN_EXEC_F_RAMFS     0x8u
+#define WARDEN_EXEC_F_HUGETLB   0x10u
+#define WARDEN_TMPFS_MAGIC      0x01021994u
+#define WARDEN_RAMFS_MAGIC      0x858458f6u
+#define WARDEN_HUGETLBFS_MAGIC  0x958458f6u
+
+/* RASA-031: Per-TGID exec/mmap/prctl taint bits for WARDEN_GUARD_REQUIRE_EXE. */
+#define WARDEN_TASK_TAINT_UNSAFE_EXEC         0x1u
+#define WARDEN_TASK_TAINT_PR_MM_EXE           0x2u
+#define WARDEN_TASK_TAINT_UNTRUSTED_EXEC_MMAP 0x4u
+#define WARDEN_TASK_TAINT_PTRACE_ATTACH       0x8u
+
+/* W8-HI-05: Role bitmask stored in xdp_allow_v4/v6 values so ContainHost
+ * passes ONLY containment lifelines and never baseline allow_cidrs/infra_ips. */
+#define WARDEN_XDP_ALLOW_NORMAL               0x1u
+#define WARDEN_XDP_ALLOW_CONTAINMENT_LIFELINE 0x2u
+
+/* C16B-01: Linux personality READ_IMPLIES_EXEC bit (include/uapi/linux/personality.h). */
+#define WARDEN_READ_IMPLIES_EXEC              0x0400000u
+#ifndef AF_PACKET
+#define AF_PACKET 17
+#endif
+#ifndef ETH_P_ARP
+#define ETH_P_ARP 0x0806
+#endif
+
+/* RC7-185: Initial user namespace inode constant on Linux (PROC_USER_INIT_INO). */
+#define WARDEN_PROC_INIT_USER_NS_INO 0xEFFFFFFDu
+
+/* RASA-066 / RASA-069: Mount fstype & destination root indicator packed into e->aux2
+ * on WARDEN_MOUNT records alongside destination parent/leaf in cap_old, cap_new & daddr. */
+#define WARDEN_MOUNT_FS_MASK       0xFFu
+#define WARDEN_MOUNT_FS_NONE       0u
+#define WARDEN_MOUNT_FS_CGROUP     1u
+#define WARDEN_MOUNT_FS_CGROUP2    2u
+#define WARDEN_MOUNT_FS_DEBUGFS    3u
+#define WARDEN_MOUNT_FS_TRACEFS    4u
+#define WARDEN_MOUNT_FS_SECURITYFS 5u
+#define WARDEN_MOUNT_TARGET_ROOT   0x100u
 
 /* What kind of host event this record describes. Numbered, never reordered:
  * new kinds only ever append, so an old userspace decoding a new record simply
@@ -111,6 +158,8 @@ enum warden_access_hook {
 				       * one opened BEFORE the guard was armed (W-R2) */
 	WARDEN_ACCESS_MPROTECT = 7,   /* lsm/file_mprotect   — a process mprotect()ed a guarded
 				       * file-backed mapping (H-2) */
+	WARDEN_ACCESS_GETATTR = 8,    /* lsm/inode_getattr   — metadata/stat inspection (incl. O_PATH) */
+	WARDEN_ACCESS_MOUNT = 9,      /* lsm/sb_mount|move_mount|sb_umount — guarded path overmount */
 };
 
 struct warden_dns_req_key {
@@ -301,6 +350,7 @@ struct warden_guard_policy {
 #define WARDEN_GUARD_ALLOW_ROOT  0x1u /* uid 0 is also allowed (for files the app runs as root must touch) */
 #define WARDEN_GUARD_REQUIRE_EXE 0x2u /* require task->mm->exe_file (dev, ino) to match authorized_exe_* (fail-closed) */
 #define WARDEN_GUARD_DIR_NO_RENAME 0x4u /* WARDEN-V6-03: ancestor dir inode — deny unauthorized rename/unlink only */
+#define WARDEN_GUARD_ALLOW_INIT    0x8u /* W7-01: allow host PID 1 (systemd/init) + Warden itself (e.g. own cgroup.kill/freeze) */
 
 /* ── the CONNECT/LISTEN `aux2` packing (append-only; the numbers are ABI) ────
  * The two network kinds used the whole of `aux2` for the address family, which
@@ -522,6 +572,11 @@ struct warden_event {
 	__u8  daddr[WARDEN_ADDR_LEN];   /* CONNECT/LISTEN/FLOW: address (network order) */
 	__u8  comm[TASK_COMM_LEN];      /* actor comm */
 	__u8  filename[MAX_FILENAME];   /* EXEC: executed path (best-effort) */
+	/* W8-HI-18 / W8-HI-19: Dedicated non-overlapping kernel executable identity
+	 * (s_dev, i_ino) so fill_mount_target/Creds/CredState/Mprotect/Ptrace never
+	 * alias or clobber cap_old/cap_new. */
+	__u64 exe_dev;
+	__u64 exe_ino;
 };
 
 /* runtime_cfg array slots — a single-flip per-sensor emit gate userspace toggles
@@ -574,7 +629,11 @@ enum warden_cfg_slot {
 				     * Default 0 = DISABLED. */
 	CFG_XDP_SYNPROXY_ARM  = 19, /* Phase 3 (V3): 1 = XDP_TX stateless IPv4 TCP SYN-cookie
 				     * responder active when CFG_XDP_MODE == 2. Default 0 = OFF. */
-	CFG_SLOT_COUNT        = 20, /* array capacity; slots 0..19 assigned */
+	CFG_AGENT_TGID        = 20, /* Warden's own tgid; drops self-procscan ptrace noise
+				     * before bpf_ringbuf_reserve without blinding external actors. */
+	CFG_CONTAINMENT_ARM   = 21, /* RASA-098 / RASA-011 / RASA-104: 1 = fail-closed host containment
+				     * active (drops non-exact-lifeline egress and non-allowlisted XDP). */
+	CFG_SLOT_COUNT        = 22, /* array capacity; slots 0..21 assigned */
 };
 
 /* ── Phase 7 + Phase 1 V3 cgroup egress enforcement ABI ───────────────────────
@@ -593,7 +652,7 @@ enum warden_cfg_slot {
  *
  * Exact `egress_policy` retains highest precedence (exact port then port=0),
  * followed by `egress_lpm_*` for current `cgroup_id`, then wildcard `cgroup_id=0`. */
-#define WARDEN_EGRESS_POLICY_MAX 256
+#define WARDEN_EGRESS_POLICY_MAX 1024
 #define WARDEN_EGRESS_LPM_MAX    4096
 #define WARDEN_EGRESS_STATS      6
 
@@ -664,7 +723,7 @@ _Static_assert(sizeof(struct warden_lpm_rule) == 24,
  *   - DNS queries/responses (port 53),
  *   - First TLS ClientHello per socket cookie (SNI/ALPN/JA4),
  *   - First QUIC Initial header per socket cookie (DCID/version). */
-#define WARDEN_SOCK_CTX_MAX      32768
+#define WARDEN_SOCK_CTX_MAX      65536
 /* V9-H02: 1024B payload cap preserves full 512B DNS and standard EDNS0 answers
  * without truncating trailing A/AAAA records (32 x 32B verifier-unrolled chunks). */
 #define WARDEN_WIRE_MAX_PAYLOAD  1024
@@ -674,12 +733,15 @@ _Static_assert(sizeof(struct warden_lpm_rule) == 24,
 #define WARDEN_SOCK_TLS_SENT     0x1u
 #define WARDEN_SOCK_QUIC_SENT    0x2u
 #define WARDEN_SOCK_TLS_SPLIT    0x4u
-/* WARDEN-V6-09: 3-bit TLS ClientHello segment counter packed in sock_ctx.flags
- * (bits 8..10) so 2-segment (>=6B), 3+ segment, and PQ-TLS ClientHellos are
- * captured up to WARDEN_SOCK_TLS_MAX_SEGS segments for FlowReassembler. */
+/* RASA-013 / RASA-076: 5-bit TLS ClientHello segment counter (bits 8..12) +
+ * 16-bit remaining handshake byte countdown (bits 16..31) in sock_ctx.flags so
+ * both 1-byte TCP splits (up to 16 segments) and multi-record TLS ClientHellos
+ * capture complete SNI/ALPN/JA4 before locking WARDEN_SOCK_TLS_SENT. */
 #define WARDEN_SOCK_TLS_SEG_SHIFT 8u
-#define WARDEN_SOCK_TLS_SEG_MASK  0x7u
-#define WARDEN_SOCK_TLS_MAX_SEGS  4u
+#define WARDEN_SOCK_TLS_SEG_MASK  0x1Fu
+#define WARDEN_SOCK_TLS_MAX_SEGS  16u
+#define WARDEN_SOCK_TLS_REM_SHIFT 16u
+#define WARDEN_SOCK_TLS_REM_MASK  0xFFFFu
 /* WRD-04: Sentinel stored at port=0 in egress_policy when a port-specific DENY
  * exists for (family, protocol, addr) so ext_overflow/fragmented packets fail closed
  * without blocking non-denied ports on normal packets. */
@@ -766,7 +828,7 @@ _Static_assert(sizeof(struct warden_wire_meta) == 1088,
  *     cgroup, so this is per-service granularity without containers too.
  *
  * WHAT `ops` MEANS, AND WHAT IT DELIBERATELY DOES NOT. The roadmap word for
- * this sensor was "بایت/پکت" (bytes/packets). Packets are not what these hooks
+ * this sensor was "bytes/packets". Packets are not what these hooks
  * can count: one tcp_sendmsg() can produce zero segments (queued, coalesced,
  * delayed by the congestion window) or hundreds (a large write GSO'd at a much
  * lower layer), and one tcp_cleanup_rbuf() follows a recvmsg() that drained
@@ -987,7 +1049,7 @@ _Static_assert(sizeof(struct warden_xdp_lpm_v6_key) == 20,
 struct warden_xdp_shun_val {
 	__u64 expires_ns; /* 0 = permanent until removed; else monotonic deadline */
 	__u32 reason;     /* 1 = manual/config, 2 = quarantine, 3 = fleet/auto */
-	__u32 flags;
+	__u32 prefixlen;  /* LPM trie prefix length of this key (0..=32 / 0..=128) */
 };
 
 _Static_assert(sizeof(struct warden_xdp_shun_val) == 16,

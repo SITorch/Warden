@@ -1,0 +1,87 @@
+# RC10-QUALIFICATION-2026-12-23 Phase 4 cgroup egress policy: armed.
+# Evidence class: QUALIFICATION.
+schema_version = 1
+mode = "observe"
+
+[runtime]
+ring_size_kib = 4096
+enrich_cache_ms = 0
+
+[app]
+cgroup_contains = ["warden_p4_app"]
+exe_allowlist = []
+
+[exec_rules]
+shell_comms = []
+flag_deleted_exe = false
+untrusted_exe_prefixes = []
+
+[network_rules]
+app_egress_only = true
+allow_ports = [47898]
+allow_loopback = false
+
+[file_rules]
+app_files_only = true
+watch_names = []
+burst_threshold = 0
+
+[service_rules]
+persistence_dirs = []
+severity = "high"
+
+[listen_rules]
+app_listen_only = true
+allow_ports = [47898]
+allow_loopback = false
+
+[network_snapshot]
+enabled = false
+
+[net_volume]
+enabled = false
+
+[protect]
+protect_self = true
+
+[enforce]
+arm = false
+guarded_files = []
+
+[egress]
+enabled = true
+cgroup_path = "/sys/fs/cgroup/warden_p4_app"
+extra_cgroups = []
+arm = true
+pkt_arm = false
+
+[[egress.deny]]
+address = "127.0.0.1"
+port = 47899
+protocol = "tcp"
+
+[[egress.deny]]
+address = "127.0.0.1"
+port = 47899
+protocol = "udp"
+
+[[egress.deny]]
+address = "::1"
+port = 47899
+protocol = "tcp"
+
+[[egress.deny]]
+address = "::1"
+port = 47899
+protocol = "udp"
+
+[respond]
+action = "kill"
+kill_reverse_shell = false
+kill_takedown_attacker = false
+kill_privilege_escalation = false
+kill_ransomware = false
+require_anchored_identity = true
+
+[os_hardening]
+enabled = false

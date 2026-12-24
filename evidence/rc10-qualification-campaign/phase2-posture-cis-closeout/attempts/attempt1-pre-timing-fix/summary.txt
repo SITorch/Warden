@@ -1,0 +1,7 @@
+label=QUALIFICATION — rc.10 default-config (v2 signature)
+phase=2-posture-cis
+total=5
+fail=1
+pass=4
+cleanup=PASS
+overall=FAIL

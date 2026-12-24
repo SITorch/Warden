@@ -21,9 +21,12 @@ WORK=$(make_workdir)
 trap 'rm -rf "$WORK"' EXIT
 STAGE="$WORK/$NAME"
 
-install -d -m 0755 "$STAGE"/{systemd,config,docs/security}
+install -d -m 0755 "$STAGE"/{libexec,systemd,config,docs/security}
 install -m 0755 "$BIN" "$STAGE/warden"
+install -m 0755 "$REPO_ROOT/scripts/warden-tracefs-grant.sh" "$STAGE/libexec/warden-tracefs-grant"
 install -m 0644 "$REPO_ROOT/systemd/warden.service" "$STAGE/systemd/warden.service"
+install -m 0644 "$REPO_ROOT/systemd/warden-tracefs.service" \
+    "$STAGE/systemd/warden-tracefs.service"
 install -m 0644 "$REPO_ROOT/systemd/warden-deadman@.service" \
     "$STAGE/systemd/warden-deadman@.service"
 install -m 0644 "$REPO_ROOT/systemd/warden.sysusers" "$STAGE/systemd/warden.sysusers"
@@ -47,7 +50,7 @@ fi
 # Normalise modes: `install -d` creates parents with 0777 & ~umask.
 find "$STAGE" -type d -exec chmod 0755 {} +
 find "$STAGE" -type f -exec chmod 0644 {} +
-chmod 0755 "$STAGE/warden" "$STAGE/install.sh"
+chmod 0755 "$STAGE/warden" "$STAGE/install.sh" "$STAGE/libexec/warden-tracefs-grant"
 
 (
     cd "$STAGE"

@@ -1,0 +1,7 @@
+label=QUALIFICATION — rc.10 default-config (v2 signature)
+phase=3
+total=51
+blocked=1
+pass=50
+cleanup=PASS
+overall=PARTIAL

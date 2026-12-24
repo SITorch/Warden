@@ -37,7 +37,7 @@ use crate::policy::Preflight;
 
 /// Capacity of `egress_policy` — must match `WARDEN_EGRESS_POLICY_MAX` in
 /// `bpf/warden.h`, checked against the shipped object by a structural test.
-pub const EGRESS_POLICY_MAX: usize = 256;
+pub const EGRESS_POLICY_MAX: usize = 1024;
 
 /// Capacity of each LPM_TRIE egress map (`egress_lpm_v4`, `egress_lpm_v6`).
 /// Must match `WARDEN_EGRESS_LPM_MAX` in `bpf/warden.h`.
@@ -61,6 +61,10 @@ pub const CFG_EGRESS_ARM: u32 = 13;
 /// `CFG_EGRESS_PKT_ARM` — must match warden.h. Controls packet-level drop on
 /// already-established connections in `cgroup_skb/egress` (SHADOW by default).
 pub const CFG_EGRESS_PKT_ARM: u32 = 16;
+
+/// `CFG_CONTAINMENT_ARM` — must match warden.h. When 1, kernel egress and XDP
+/// fail closed for all traffic except explicit exact lifelines and loopback.
+pub const CFG_CONTAINMENT_ARM: u32 = 21;
 
 /// Wire-identical to `struct warden_egress_key` in `bpf/warden.h`.
 ///
@@ -806,17 +810,28 @@ impl EgressPolicy {
                 return Err(e);
             }
         };
-        let actually_present: Vec<EgressKey> = present.keys().copied().collect();
+        let actually_present: Vec<EgressKey> = present
+            .iter()
+            .filter(|(_, v)| v.generation != u32::MAX)
+            .map(|(k, _)| *k)
+            .collect();
 
         let mut touched: Vec<EgressKey> = actually_present.clone();
         for k in desired.keys() {
+            if present.get(k).is_some_and(|v| v.generation == u32::MAX) {
+                continue;
+            }
             if !touched.contains(k) {
                 touched.push(*k);
             }
         }
 
         let mut failed: Option<anyhow::Error> = None;
-        for k in &actually_present {
+        for (k, v) in &present {
+            // Preserve live containment allow rules (`generation == u32::MAX`) across SIGHUP.
+            if v.generation == u32::MAX {
+                continue;
+            }
             if !desired.contains_key(k) && map.remove(k).is_err() {
                 failed = Some(anyhow::anyhow!("could not remove stale egress rule {k:?}"));
                 break;
@@ -825,6 +840,10 @@ impl EgressPolicy {
         let mut stats_note: Option<anyhow::Error> = None;
         if failed.is_none() {
             for (k, v) in &desired {
+                // RC7-069: Never overwrite an active host-containment lifeline (`u32::MAX`).
+                if present.get(k).is_some_and(|pv| pv.generation == u32::MAX) {
+                    continue;
+                }
                 if map.insert(k, v).is_err() {
                     // Exactly once, at the refusal itself: no later rollback
                     // step may inflate this count with its own bookkeeping.
@@ -841,12 +860,27 @@ impl EgressPolicy {
             // Best-effort rollback to the pre-call snapshot. Every key we might
             // have changed is in `touched`; restore old rules, remove new ones.
             let mut rollback_ok = true;
+            // RC7-069: Never remove or overwrite active host-containment lifelines
+            // (`generation == u32::MAX`) during policy apply rollback.
+            let live_lifelines: std::collections::BTreeSet<EgressKey> = map
+                .entries()
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|(_, v)| v.generation == u32::MAX)
+                .map(|(k, _)| k)
+                .collect();
             for k in &touched {
+                if live_lifelines.contains(k) {
+                    continue;
+                }
                 if map.remove(k).is_err() {
                     rollback_ok = false;
                 }
             }
             for (k, v) in &snapshot {
+                if live_lifelines.contains(k) {
+                    continue;
+                }
                 if map.insert(k, v).is_err() {
                     rollback_ok = false;
                 }
@@ -901,15 +935,42 @@ impl EgressPolicy {
         map: &M,
         expected: &BTreeMap<EgressKey, EgressRule>,
     ) -> anyhow::Result<()> {
-        let actual = map.entries()?;
-        if actual != *expected {
+        // RC7-069: Ignore active host-containment lifelines (`generation == u32::MAX`)
+        // preserved across SIGHUP so verify_map never triggers spurious containment rollback.
+        let all_entries = map.entries()?;
+        let lifeline_keys: std::collections::BTreeSet<EgressKey> = all_entries
+            .iter()
+            .filter(|(_, v)| v.generation == u32::MAX)
+            .map(|(k, _)| *k)
+            .collect();
+        let actual: BTreeMap<EgressKey, EgressRule> = all_entries
+            .into_iter()
+            .filter(|(_, v)| v.generation != u32::MAX)
+            .collect();
+        let expected_filtered: BTreeMap<EgressKey, EgressRule> = expected
+            .iter()
+            .filter(|(k, _)| !lifeline_keys.contains(k))
+            .map(|(k, v)| (*k, *v))
+            .collect();
+        if actual.len() != expected_filtered.len() {
             anyhow::bail!(
-                "egress policy verification failed: kernel map has {} entr(y/ies), expected {}",
+                "egress policy verification failed: kernel map has {} non-containment entr(y/ies), expected {}",
                 actual.len(),
-                expected.len()
+                expected_filtered.len()
             );
         }
         for (key, rule) in expected {
+            // If containment inserted a lifeline (`u32::MAX`) on the same key, skip overwrite comparison.
+            if !actual.contains_key(key) {
+                let all_entries = map.entries()?;
+                if all_entries
+                    .get(key)
+                    .is_some_and(|live| live.generation == u32::MAX)
+                {
+                    continue;
+                }
+                anyhow::bail!("egress verification key disappeared");
+            }
             let live = actual
                 .get(key)
                 .ok_or_else(|| anyhow::anyhow!("egress verification key disappeared"))?;
@@ -1133,6 +1194,9 @@ impl LpmPolicyState {
         // shadowed by a broader permanent wildcard DENY rule (SEC-03, mirroring
         // XDP C-04), while reconciling static generation rules (`expires_ns == 0`).
         for (k, v) in &live_v4 {
+            if v.generation == u32::MAX {
+                continue;
+            }
             let shadowed_by_perm_deny = v.expires_ns != 0
                 && desired_v4.iter().any(|(dk, dv)| {
                     dv.deny == 1 && dv.expires_ns == 0 && lpm_v4_key_covers(dk, k, false)
@@ -1149,6 +1213,9 @@ impl LpmPolicyState {
         }
         if fail.is_none() {
             for (k, v) in &live_v6 {
+                if v.generation == u32::MAX {
+                    continue;
+                }
                 let shadowed_by_perm_deny = v.expires_ns != 0
                     && desired_v6.iter().any(|(dk, dv)| {
                         dv.deny == 1 && dv.expires_ns == 0 && lpm_v6_key_covers(dk, k, false)
@@ -1176,7 +1243,11 @@ impl LpmPolicyState {
                     let overflow = cur_v4.len().saturating_add(new_needed) - EGRESS_LPM_MAX;
                     let mut dyn_v4: Vec<(LpmV4KeySpec, LpmRule)> = cur_v4
                         .iter()
-                        .filter(|(ck, cv)| cv.expires_ns != 0 && !desired_v4.contains_key(ck))
+                        .filter(|(ck, cv)| {
+                            cv.expires_ns != 0
+                                && cv.generation != u32::MAX
+                                && !desired_v4.contains_key(ck)
+                        })
                         .map(|(ck, cv)| (*ck, *cv))
                         .collect();
                     dyn_v4.sort_by_key(|(_, rule)| rule.expires_ns);
@@ -1196,7 +1267,11 @@ impl LpmPolicyState {
                     let overflow = cur_v6.len().saturating_add(new_needed) - EGRESS_LPM_MAX;
                     let mut dyn_v6: Vec<(LpmV6KeySpec, LpmRule)> = cur_v6
                         .iter()
-                        .filter(|(ck, cv)| cv.expires_ns != 0 && !desired_v6.contains_key(ck))
+                        .filter(|(ck, cv)| {
+                            cv.expires_ns != 0
+                                && cv.generation != u32::MAX
+                                && !desired_v6.contains_key(ck)
+                        })
                         .map(|(ck, cv)| (*ck, *cv))
                         .collect();
                     dyn_v6.sort_by_key(|(_, rule)| rule.expires_ns);
@@ -1289,6 +1364,9 @@ pub struct EgressRuntime {
     pub hooks: EgressHooks,
     pub armed: bool,
     pub enabled: bool,
+    /// RC7-070: True when `CgroupPathChanged` SIGHUP invalidated startup hooks so
+    /// ContainHost / SetPosture refuse to treat orphaned links as usable.
+    pub cgroup_orphaned: bool,
     /// True only when `cgroup_skb/egress` attached to all target cgroups.
     pub pkt_attached: bool,
     /// Kernel-confirmed `CFG_EGRESS_PKT_ARM` state (established packet cutoff).
@@ -1312,6 +1390,7 @@ impl EgressRuntime {
             hooks: EgressHooks::default(),
             armed,
             enabled,
+            cgroup_orphaned: false,
             pkt_attached: false,
             pkt_armed: false,
             attached_cgroups: 0,
@@ -1344,7 +1423,7 @@ impl EgressRuntime {
     /// can confirm it back from `runtime_cfg`; see `Loader::egress_armed`.
     pub fn preflight(&self) -> Preflight {
         Preflight::from_facts(
-            self.enabled && self.hooks.all(),
+            self.enabled && self.armed && self.hooks.all(),
             self.hooks.all(),
             !self.enabled || (self.policy.preflight_part() && self.lpm_policy.ready),
         )
@@ -1487,14 +1566,24 @@ impl EgressReloadReport {
 }
 
 fn clear_policy_raw<M: EgressPolicyMap>(map: &mut M) -> anyhow::Result<()> {
-    let keys: Vec<EgressKey> = map.entries()?.into_keys().collect();
+    let entries = map.entries()?;
+    let keys: Vec<EgressKey> = entries
+        .into_iter()
+        .filter(|(_, v)| v.generation != u32::MAX)
+        .map(|(k, _)| k)
+        .collect();
     for key in &keys {
         map.remove(key)?;
     }
-    let after = map.entries()?;
+    let after: Vec<EgressKey> = map
+        .entries()?
+        .into_iter()
+        .filter(|(_, v)| v.generation != u32::MAX)
+        .map(|(k, _)| k)
+        .collect();
     if !after.is_empty() {
         anyhow::bail!(
-            "egress policy map still has {} entr(y/ies) after clear",
+            "egress policy map still has {} non-containment entr(y/ies) after clear",
             after.len()
         );
     }
@@ -1522,7 +1611,18 @@ fn restore_exact<M: EgressPolicyMap, A: EgressArmSlot>(
     old_runtime: &EgressRuntime,
 ) -> anyhow::Result<()> {
     clear_policy_raw(map)?;
+    // RC7-069: Collect live containment lifelines (generation == u32::MAX) still
+    // preserved in `map` after clear_policy_raw so rollback never overwrites them.
+    let live_lifelines: std::collections::BTreeSet<EgressKey> = map
+        .entries()?
+        .into_iter()
+        .filter(|(_, r)| r.generation == u32::MAX)
+        .map(|(k, _)| k)
+        .collect();
     for (key, rule) in old_map {
+        if live_lifelines.contains(key) {
+            continue;
+        }
         map.insert(key, rule)?;
     }
     EgressPolicy::verify(map, old_map)?;
@@ -1654,6 +1754,9 @@ pub fn apply_egress_reload_with_stats<
             *runtime.policy_mut() = EgressPolicy::default();
             runtime.enabled = false;
             runtime.armed = false;
+            if transition == EgressReloadTransition::CgroupPathChanged {
+                runtime.cgroup_orphaned = true;
+            }
             report.map_cleared = true;
 
             let reason = if transition == EgressReloadTransition::CgroupPathChanged {

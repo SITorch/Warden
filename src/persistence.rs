@@ -327,7 +327,7 @@ struct ArtifactState {
 /// Normalize a kernel-supplied path for classification only. No filesystem
 /// access, no symlink resolution: this is metadata hygiene, not canonicalization
 /// of the host namespace.
-fn normalize_path(path: &str) -> String {
+pub(crate) fn normalize_path(path: &str) -> String {
     let cut = path.find('\0').unwrap_or(path.len());
     let mut out = String::with_capacity(cut);
     for ch in path[..cut].chars() {
@@ -410,8 +410,13 @@ pub(crate) fn classify_artifact(path: &str) -> Option<ArtifactClass> {
             rationale: "a file under systemd's .wants/.requires directory wires a unit into boot",
         });
     }
-    // systemd drop-in: extends or overrides an existing unit.
-    if p.contains("/systemd/") && p.contains(".service.d/") {
+    // systemd drop-in: extends or overrides an existing unit (service/timer/socket/path).
+    if p.contains("/systemd/")
+        && (p.contains(".service.d/")
+            || p.contains(".timer.d/")
+            || p.contains(".socket.d/")
+            || p.contains(".path.d/"))
+    {
         return Some(ArtifactClass {
             mechanism: Mechanism::SystemdUnit,
             role: ArtifactRole::DropIn,
@@ -431,7 +436,10 @@ pub(crate) fn classify_artifact(path: &str) -> Option<ArtifactClass> {
             rationale: "a unit file in a systemd load path is an artifact; enablement is separate",
         });
     }
-    if p.contains("/systemd/generator") {
+    if p.contains("/systemd/generator")
+        || p.contains("/systemd/system-generators/")
+        || p.contains("/systemd/user-generators/")
+    {
         return Some(ArtifactClass {
             mechanism: Mechanism::SystemdGenerator,
             role: ArtifactRole::StartupScript,
@@ -447,6 +455,8 @@ pub(crate) fn classify_artifact(path: &str) -> Option<ArtifactClass> {
         || p.contains("/cron.weekly/")
         || p.contains("/cron.daily/")
         || p.contains("/cron.hourly/")
+        || p.contains("/var/spool/at/")
+        || p.contains("/var/spool/cron/atjobs/")
     {
         return Some(ArtifactClass {
             mechanism: Mechanism::Cron,
@@ -487,7 +497,16 @@ pub(crate) fn classify_artifact(path: &str) -> Option<ArtifactClass> {
             rationale: "an XDG autostart desktop entry is consulted at session start",
         });
     }
-    if persistence_match(&p, "profile.d") || p.ends_with("/profile") || p.ends_with("/bashrc") {
+    if persistence_match(&p, "profile.d")
+        || p.ends_with("/profile")
+        || p.ends_with("/bashrc")
+        || p.ends_with("/.profile")
+        || p.ends_with("/.bashrc")
+        || p.ends_with("/.bash_profile")
+        || p.ends_with("/.zshrc")
+        || p.ends_with("/.zprofile")
+        || p.ends_with("/.zshenv")
+    {
         return Some(ArtifactClass {
             mechanism: Mechanism::ShellProfile,
             role: ArtifactRole::Config,
@@ -495,6 +514,16 @@ pub(crate) fn classify_artifact(path: &str) -> Option<ArtifactClass> {
             registered_on_create: true,
             matched_rule: "shell_profile",
             rationale: "a shell profile is sourced by later login shells",
+        });
+    }
+    if p.contains("/udev/rules.d/") || p.contains("/modprobe.d/") {
+        return Some(ArtifactClass {
+            mechanism: Mechanism::InitScript,
+            role: ArtifactRole::StartupScript,
+            sensitivity: Sensitivity::Medium,
+            registered_on_create: true,
+            matched_rule: "udev_or_modprobe_rule",
+            rationale: "udev/modprobe rules trigger commands or kernel modules at hotplug/boot",
         });
     }
     if persistence_match(&p, "sudoers.d") || p.ends_with("/sudoers") {
@@ -750,11 +779,12 @@ impl PersistenceTracker {
         if self.artifacts.len() < MAX_ARTIFACTS {
             return;
         }
-        let Some((key, _)) = self
+        // W4-M05: Evict lowest-stage, oldest artifact first without cloning paths in sort key.
+        let Some(key) = self
             .artifacts
             .iter()
-            .min_by_key(|(_, a)| (a.last_update_ns, a.path.clone()))
-            .map(|(k, a)| (k.clone(), a.last_update_ns))
+            .min_by_key(|(k, a)| (a.stage, a.last_update_ns, k.as_str()))
+            .map(|(k, _)| k.clone())
         else {
             return;
         };
@@ -764,8 +794,25 @@ impl PersistenceTracker {
 
     fn push_event(&mut self, mut event: PersistenceEvent) {
         if self.pending.len() >= MAX_PENDING {
-            self.pending.pop_front();
-            self.dropped_findings += 1;
+            // W4-M05: Prefer dropping the lowest-severity queued event over popping a high alert.
+            if let Some((drop_idx, min_sev)) = self
+                .pending
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, e)| e.severity_level)
+                .map(|(i, e)| (i, e.severity_level))
+            {
+                if min_sev <= event.severity_level {
+                    self.pending.remove(drop_idx);
+                    self.dropped_findings += 1;
+                } else {
+                    self.dropped_findings += 1;
+                    return;
+                }
+            } else {
+                self.pending.pop_front();
+                self.dropped_findings += 1;
+            }
         }
         // Stamp the counters *after* the drop, so the newest finding reports
         // the exact loss state of the queue that carries it.
@@ -893,6 +940,14 @@ impl PersistenceTracker {
         let Some(state) = self.artifacts.get_mut(key) else {
             return;
         };
+        if stage == LifecycleStage::Modified && state.stage < LifecycleStage::Disabled {
+            if state.stage < LifecycleStage::Modified {
+                state.stage = LifecycleStage::Modified;
+            }
+            Self::record_evidence(state, obs, detail, now);
+            self.emit(key, LifecycleStage::Modified, confidence);
+            return;
+        }
         if stage <= state.stage {
             // Still record the observation: repeat activations are evidence,
             // even though they do not advance the chain or emit again.
@@ -1014,6 +1069,22 @@ impl PersistenceTracker {
                 .collect()
         };
         if candidates.len() != 1 {
+            // RC7-160: An atomic write-then-rename (`rename` into `/etc/cron.d/`
+            // or `/etc/systemd/system/`) creates the persistence artifact without a
+            // preceding in-place `create` in that directory. Register and advance it
+            // when the canonical full destination path classifies as persistence.
+            if candidates.is_empty() && is_full_path && obs.operation == "rename" {
+                if let Some(class) = classify_artifact(&clean) {
+                    let new_key = self.upsert(obs, class);
+                    self.advance(
+                        &new_key,
+                        LifecycleStage::Modified,
+                        obs,
+                        "high",
+                        "rename_installed",
+                    );
+                }
+            }
             return;
         }
         let key = candidates[0].clone();
@@ -1037,12 +1108,15 @@ impl PersistenceTracker {
         } else {
             "leaf_only"
         };
-        let already_interesting = self
-            .artifacts
-            .get(&key)
-            .is_some_and(|a| a.stage >= LifecycleStage::Registered);
-        if already_interesting {
-            self.advance(&key, stage, obs, "medium", detail);
+        let can_advance = stage == LifecycleStage::Disabled
+            || stage == LifecycleStage::Modified
+            || self
+                .artifacts
+                .get(&key)
+                .is_some_and(|a| a.stage >= LifecycleStage::Registered);
+        if can_advance {
+            let conf = if is_full_path { "high" } else { "medium" };
+            self.advance(&key, stage, obs, conf, detail);
         } else {
             let now = self.clock_ns;
             if let Some(state) = self.artifacts.get_mut(&key) {
@@ -1613,5 +1687,35 @@ mod tests {
             "/usr/bin/dpkg",
             "/usr/lib/systemd/system/foo.service"
         ));
+    }
+
+    #[test]
+    fn rasa_072_persistence_classifies_generators_dropins_dotfiles_udev_modprobe_at() {
+        assert_eq!(
+            classify_artifact("/etc/systemd/system-generators/evil-gen").map(|a| a.mechanism),
+            Some(Mechanism::SystemdGenerator)
+        );
+        assert_eq!(
+            classify_artifact("/etc/systemd/system/ssh.service.d/override.conf")
+                .map(|a| a.mechanism),
+            Some(Mechanism::SystemdUnit)
+        );
+        assert_eq!(
+            classify_artifact("/home/alice/.zshrc").map(|a| a.mechanism),
+            Some(Mechanism::ShellProfile)
+        );
+        assert_eq!(
+            classify_artifact("/etc/udev/rules.d/99-backdoor.rules")
+                .map(|a| (a.mechanism, a.matched_rule)),
+            Some((Mechanism::InitScript, "udev_or_modprobe_rule"))
+        );
+        assert_eq!(
+            classify_artifact("/etc/modprobe.d/evil.conf").map(|a| (a.mechanism, a.matched_rule)),
+            Some((Mechanism::InitScript, "udev_or_modprobe_rule"))
+        );
+        assert_eq!(
+            classify_artifact("/var/spool/cron/atjobs/a00001").map(|a| a.mechanism),
+            Some(Mechanism::Cron)
+        );
     }
 }

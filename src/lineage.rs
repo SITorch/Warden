@@ -40,6 +40,31 @@ pub struct AncestorHop {
     pub comm: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exe: Option<String>,
+    /// True only for the explicit capped-walk placeholder injected by
+    /// `ProcessIdentityEngine::ancestry()` from a verified sticky-origin tag.
+    /// Natural hops must derive their security identity from the executable
+    /// basename and never from the spoofable `comm`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub synthetic: bool,
+}
+
+impl AncestorHop {
+    /// Identity name used for security classification.
+    ///
+    /// Natural hops are keyed on the executable basename only (with the kernel
+    /// `" (deleted)"` suffix stripped); `comm` is user-controllable via
+    /// `prctl(PR_SET_NAME)` and cannot grant origin tags. Synthetic hops are
+    /// injected by the identity engine itself and carry their representative
+    /// name in `comm`.
+    pub fn verified_name(&self) -> Option<&str> {
+        if self.synthetic {
+            let name = self.comm.trim();
+            return (!name.is_empty()).then_some(name);
+        }
+        let raw = self.exe.as_deref()?;
+        let path = raw.strip_suffix(" (deleted)").unwrap_or(raw);
+        path.rsplit('/').next().filter(|name| !name.is_empty())
+    }
 }
 
 /// High-risk multi-hop exploitation lineage classification.
@@ -127,6 +152,7 @@ impl ProcessLineageTree {
                 pid: parent.pid,
                 comm: parent.comm.clone(),
                 exe: parent.exe.clone(),
+                synthetic: false,
             });
             cur_ppid = parent.ppid;
             cur_child_st = parent.starttime;
@@ -215,8 +241,9 @@ fn is_database_server(comm: &str) -> bool {
 }
 
 fn exe_basename(exe: Option<&str>) -> Option<&str> {
-    exe.and_then(|p| p.rsplit('/').next())
-        .filter(|s| !s.is_empty())
+    let raw = exe?;
+    let path = raw.strip_suffix(" (deleted)").unwrap_or(raw);
+    path.rsplit('/').next().filter(|s| !s.is_empty())
 }
 
 fn classify_lineage(ancestors: &[AncestorHop], child: &ProcessInfo) -> Option<LineageAlert> {
@@ -229,21 +256,23 @@ fn classify_lineage(ancestors: &[AncestorHop], child: &ProcessInfo) -> Option<Li
     }
     for (idx, hop) in ancestors.iter().enumerate() {
         let depth = ancestors.len() - idx;
-        let hop_exe_name = exe_basename(hop.exe.as_deref());
-        if is_web_or_app_server(&hop.comm) || hop_exe_name.is_some_and(is_web_or_app_server) {
+        let Some(hop_name) = hop.verified_name() else {
+            continue;
+        };
+        if is_web_or_app_server(hop_name) {
             return Some(LineageAlert {
                 pattern: "web_server_to_shell_or_lolbin",
                 mitre_technique: "T1190",
-                root_service: hop.comm.clone(),
+                root_service: hop_name.to_string(),
                 depth,
                 summary: "web/application server lineage spawned an interactive shell or network/scripting LOLBin",
             });
         }
-        if is_database_server(&hop.comm) || hop_exe_name.is_some_and(is_database_server) {
+        if is_database_server(hop_name) {
             return Some(LineageAlert {
                 pattern: "database_to_shell_or_lolbin",
                 mitre_technique: "T1059",
-                root_service: hop.comm.clone(),
+                root_service: hop_name.to_string(),
                 depth,
                 summary: "database server lineage spawned an interactive shell or network/scripting LOLBin",
             });

@@ -1,0 +1,20 @@
+ts,elapsed_s,pid,up,rss_kb,fds,threads,cpu_pct,spool_bytes,sink_requests,sink_accepted,sink_errors,bridge_produced,bridge_delivered,bridge_lost,bridge_pending_disk,ring_total_dropped,loss_events
+2026-12-23T22:44:14Z,0,3204,1,54492,180,4,,0,0,0,0,,,,,,0
+2026-12-23T22:45:13Z,60,3204,1,56348,181,4,6.65,0,272,272,0,232,232,0,0,0,0
+
+--- snapshot 2026-12-23T22:45:29Z ---
+start_epoch=2026-12-23T22:43:37Z
+driver_pid=2383
+    PID    PPID STAT     ELAPSED CMD
+   2383       1 S          01:52 bash /usr/local/lib/warden-soak/run-soak.sh --duration 86400
+units:
+active
+active
+active
+warden_main_pid=3204
+1dc3dc150216e738b3c666eac47ac7b0a4608697f2043f53c734ac2ff029cf9e  /usr/local/lib/warden-soak/run-soak.sh
+3a4475ebab894b9f4211dcf5eef722ff966a743be975e5084be8ad14417747e4  /usr/local/lib/warden-soak/analyze.py
+7a85d377a122207b00f0c5b40b3ca74e5e1416c6b9074b5fe7f5efca888e0f2a  /usr/local/lib/warden-soak/workload.sh
+a722d69efd7bba4863cc2f8dceb1d12c4d81cfd1b74e45dbe0c2f021b94ddc82  /usr/local/lib/warden-soak/sink.py
+349da53ef8232f2d27f8a8bcb8d2b8d916480266491385d74efdd1cdfbdd15de  /etc/warden-soak/soak.toml
+9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596  /usr/local/bin/warden-soak

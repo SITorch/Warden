@@ -1,0 +1,119 @@
+# RC10-QUALIFICATION-2026-12-23 Phase 4 detect/enforce FP-FN policy: observation phase.
+# Evidence class: QUALIFICATION.
+# Fixed paths/port are throwaway fixtures inside disposable VM w-rc10v1-deb13.
+schema_version = 1
+mode = "observe"
+
+[runtime]
+ring_size_kib = 4096
+enrich_cache_ms = 0
+
+[app]
+cgroup_contains = ["warden_p4_app"]
+exe_allowlist = []
+
+[exec_rules]
+shell_comms = ["sh", "bash", "dash", "nc", "ncat", "socat"]
+flag_deleted_exe = false
+untrusted_exe_prefixes = []
+
+[network_rules]
+app_egress_only = true
+egress_allow = []
+allow_ports = [47898]
+allow_loopback = false
+deny_destinations = []
+
+[c2_rules]
+enabled = false
+min_dials = 6
+window_secs = 60
+min_interval_secs = 1
+max_interval_secs = 60
+max_jitter = 0.0
+cooldown_secs = 0
+max_actors = 64
+max_history = 32
+max_destinations = 32
+
+[cred_rules]
+app_privesc_only = true
+expected_privilege_comms = ["sudo", "su", "sshd", "login"]
+expected_privilege_exes = []
+flag_capability_gain = false
+
+[ptrace_rules]
+benign_reader_comms = []
+benign_reader_exes = []
+
+[file_rules]
+app_files_only = true
+watch_names = ["p4_canary.txt"]
+ransom_extensions = [".p4locked"]
+burst_threshold = 0
+burst_window_secs = 5
+
+[service_rules]
+persistence_dirs = ["p4_persist"]
+allow_paths = []
+inspect_content_safe = false
+severity = "high"
+
+[listen_rules]
+app_listen_only = true
+allow_ports = [47898]
+allow_loopback = false
+
+[network_snapshot]
+enabled = false
+
+[net_volume]
+enabled = false
+
+[bpf_rules]
+allow_loaders = ["warden"]
+allow_loader_exes = []
+severity = "high"
+watch_prog_types = [2, 3, 4, 5, 6, 7, 14, 16, 17, 18, 24, 26, 27, 28, 29, 30, 31, 32]
+
+[mount_rules]
+bind_only = true
+watch_sources = ["/opt/warden-p4/mount_src"]
+allow_sources = []
+ignore_source_prefixes = []
+severity = "high"
+
+[protect]
+protect_self = true
+
+[[protect.targets]]
+exe = "/opt/warden-p4/victim"
+uid = 65534
+
+[enforce]
+arm = false
+guarded_files = []
+
+[egress]
+enabled = false
+arm = false
+deny = []
+
+[respond]
+action = "kill"
+kill_reverse_shell = false
+kill_takedown_attacker = false
+kill_privilege_escalation = false
+kill_ransomware = false
+require_anchored_identity = true
+
+[os_hardening]
+enabled = false
+
+[bridge]
+url = "http://127.0.0.1:47811/api/v1/ingest/findings"
+api_key = "warden-p4-local-sink-key"
+host = "warden-p4-detect"
+timeout_ms = 1000
+spool_path = "/opt/warden-p4/state/detect.spool.jsonl"
+spool_max_bytes = 1048576

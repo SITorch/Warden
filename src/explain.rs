@@ -550,6 +550,7 @@ fn scenario(cfg: &Config, req: &Request) -> Result<Scenario> {
             Some(v) => Some(parse_delivery(&v)?),
             None => None,
         },
+        mount_info: None,
     };
 
     let evidence = FabricatedEvidence {
@@ -1740,6 +1741,9 @@ fn kill_reason(f: &Finding) -> String {
         F::NetworkIntel => {
             "report-only: bounded network correlation; no payload, DNS, TLS, or kill claim"
         }
+        F::OsPosture => {
+            "report-only: OS hardening posture attestation; Warden never alters boot, kernel, or key state"
+        }
     };
     format!("the class's own gate is {toggle}")
 }
@@ -2502,8 +2506,11 @@ mod tests {
         }
 
         let silent: [(&str, &[&str]); 5] = [
-            // a routine /proc reader doing a read, not an attach.
-            ("ptrace", &["target=99", "mode=read", "comm=fuser"][..]),
+            // a routine /proc reader doing a read with verified exe, not an attach.
+            (
+                "ptrace",
+                &["target=99", "mode=read", "comm=fuser", "exe=/usr/bin/fuser"][..],
+            ),
             // allowlisted name AND clean taints — the pair, not either half.
             ("module", &["path=nf_conntrack"][..]),
             ("service", &["path=/etc/passwd"][..]),
@@ -2518,6 +2525,14 @@ mod tests {
                 "{kind} with {fields:?} must stay silent"
             );
         }
+        assert!(
+            fires(
+                "ptrace",
+                &["target=99", "mode=read", "comm=fuser"][..],
+                &cfg
+            ),
+            "RASA-005: ptrace READ with unresolved exe must fail closed"
+        );
 
         // The name-collision spoof stays a finding: an allowlisted name carrying the
         // out-of-tree bit. This is the half of the module rule that the pair above
@@ -2621,6 +2636,7 @@ mod tests {
             access: None,
             signal_from_parent: false,
             signal_delivery: None,
+            mount_info: None,
             actor_exe_file: None,
         };
         ev.ts_ns = 0;
@@ -2675,18 +2691,18 @@ mod tests {
         );
         let _ = authorised;
 
-        // (1) An allowlisted comm and no kernel claim — the weak name-only pass,
-        //     untouched by this stage, and nothing in it quoting a file.
-        let quiet = ask(
+        // (1) RASA-006: An allowlisted comm="warden" with no kernel inode claim
+        //     is no longer silently suppressed (prevents prctl("warden") + exit bypass).
+        let unverified = ask(
             &cfg,
             "bpfload",
             &["pid=4294967295", "comm=warden", "prog_type=2", "exe_ino=0"],
         )
         .join("\n");
-        assert!(quiet.contains("NO FINDING"), "{quiet}");
+        assert!(unverified.contains("FINDING"), "{unverified}");
         assert!(
-            !quiet.contains("the kernel named"),
-            "a record that claims no inode must not be read as a file: {quiet}"
+            !unverified.contains("the kernel named"),
+            "a record that claims no inode must not be read as a file: {unverified}"
         );
 
         // (2) The same comm, and now the hook named a file that is not the
@@ -2710,8 +2726,9 @@ mod tests {
         // With a claim in the record, taking it away must move the answer back to
         // the name-only pass — otherwise this command would be showing an operator
         // a knob that is not there.
+        // RASA-006: Stripping the kernel inode no longer suppresses comm=warden.
         assert!(
-            loud.contains("let the kernel name no file at all"),
+            !loud.contains("let the kernel name no file at all"),
             "{loud}"
         );
 

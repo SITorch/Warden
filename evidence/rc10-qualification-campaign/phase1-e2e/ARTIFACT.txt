@@ -1,0 +1,12 @@
+label=QUALIFICATION — rc.10 default-config (v2 signature) live WardenCloud E2E
+timestamp=2026-12-23T13:24:22Z
+hostname=w-rc10v1-deb13
+Linux w-rc10v1-deb13 6.12.122+deb13-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.12.122-1 (2026-12-15) x86_64 GNU/Linux
+9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596  /root/qual/warden
+cc63412976aa85c5b631a8e2985fd79e08a220ef94787a0e98b7780476a1a516  /root/qual/bin/warden-cloud
+21061d64e9eb753d4e89b5b397f16dbcef81e21714e077d19a56f20203b1a720  /root/qual/rc10tests/live_cloud_e2e
+73467d34c48f81b4428fa018610283e5730b2943e1c58b5ffa04c6ea3b08dafb  /root/qual/rc10tests/live_cloud_freeze_thaw
+1154d61d3af00906785360e1b7f676693365b954bfddecf3a0ce67b579fb40e8  /root/qual/rc10tests/phase2_posture_e2e
+warden 0.1.0-rc.10 — eBPF object 2249120 bytes (fnv-1a c05189a4cf75ef6d)
+warden=11155672
+warden-cloud=18571426

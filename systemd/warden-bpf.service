@@ -1,0 +1,92 @@
+[Unit]
+Description=Warden privileged eBPF broker (rc.9 opt-in boundary)
+Documentation=file:/usr/local/share/doc/warden/README.md
+# Opt-in rc.9 split: the privileged eBPF load/attach path moves into this
+# process, while `warden.service` keeps the unprivileged runtime (parsers,
+# detection, cloud/event handling). The default installation does NOT enable
+# this unit or the core drop-in (`systemd/warden-broker.conf.example`); the
+# local-attach `warden.service` remains the qualified default until the broker
+# path passes the full live kernel matrix.
+#
+# This unit runs as root with a four-capability bounding set. The broker reads
+# no config file, parses no untrusted input and accepts only the fixed
+# manifest verbs over a `SOCK_SEQPACKET` Unix socket. `CAP_DAC_OVERRIDE` is
+# deliberately absent: root owns the tracefs tree (`0700 root:root`), so the
+# uid-0 broker can read it without a DAC bypass.
+After=local-fs.target
+PartOf=warden.service
+
+# Failure must be terminal and loud, same reasoning as warden.service: a
+# crash-looping broker must reach `failed` and alert rather than appear to be
+# starting forever.
+StartLimitIntervalSec=300
+StartLimitBurst=8
+OnFailure=warden-deadman@%n.service
+
+[Service]
+Type=simple
+# Numeric UID/GID of the unprivileged core account (`warden`) are resolved at
+# install time into /etc/warden/broker-ids.env:
+#   WARDEN_BROKER_CORE_UID=<uid>
+#   WARDEN_BROKER_CORE_GID=<gid>
+# The file is required (no `-` prefix): a missing or empty value makes the
+# broker fail at CLI argument parsing instead of silently authenticating the
+# wrong peer. The socket is group-readable/writable for the core's group.
+EnvironmentFile=/etc/warden/broker-ids.env
+ExecStart=/usr/local/sbin/warden --broker --broker-socket /run/warden-bpf/bpf.sock --broker-core-uid ${WARDEN_BROKER_CORE_UID} --broker-core-gid ${WARDEN_BROKER_CORE_GID} --broker-socket-mode 0660 --broker-socket-gid ${WARDEN_BROKER_CORE_GID}
+
+# The broker owns the loaded object for the lifetime of one core session and
+# exits when that session ends (core restart/disconnect). Restarting it lets a
+# restarted core attach cleanly; BindsTo= in the core drop-in makes broker
+# failure stop the core (fail closed).
+Restart=always
+RestartSec=2
+RuntimeDirectory=warden-bpf
+# The directory itself is traversable by the core; the socket's 0660 mode plus
+# group ownership is the access control boundary (world-accessible socket
+# modes are refused by the broker CLI before bind).
+RuntimeDirectoryMode=0755
+
+# ── Least privilege ─────────────────────────────────────────────────────────
+# Setup-only capabilities live here and are dropped by the broker immediately
+# after a successful attach (src/privilege.rs via src/broker/session.rs).
+#   CAP_BPF        — load programs, create maps, kernel BPF inventory
+#   CAP_PERFMON    — perf/BPF profiling class
+#   CAP_SYS_ADMIN  — perf_event_open(2) for tracepoints/kprobes when
+#                    kernel.perf_event_paranoid > 1, and legacy attach paths
+#   CAP_NET_ADMIN  — CgroupSockAddr/CgroupSkb/XDP BPF_PROG_ATTACH
+# CAP_SYS_PTRACE and CAP_KILL are NOT granted to this broker; the optional
+# Phase 1c `warden-priv.service` (systemd/warden-priv.service) owns responder
+# signal delivery and cross-user process metadata through `ReadProcIdentity`.
+CapabilityBoundingSet=CAP_BPF CAP_PERFMON CAP_SYS_ADMIN CAP_NET_ADMIN
+AmbientCapabilities=CAP_BPF CAP_PERFMON CAP_SYS_ADMIN CAP_NET_ADMIN
+
+# ── Hardening ───────────────────────────────────────────────────────────────
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+PrivateDevices=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+UMask=0077
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictNamespaces=true
+
+# ── Syscall and socket surface ──────────────────────────────────────────────
+SystemCallFilter=@system-service bpf perf_event_open
+SystemCallErrorNumber=EPERM
+# Unix socket only: no TCP/UDP, no raw sockets, no network stack. If `[xdp]`
+# is enabled on a kernel/driver that requires aya's netlink XDP attach path,
+# extend this in a drop-in to `AF_UNIX AF_NETLINK` (local kernel netlink, not
+# network transport); see systemd/warden-xdp.conf.example for the core note.
+RestrictAddressFamilies=AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

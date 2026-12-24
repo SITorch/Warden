@@ -20,8 +20,11 @@
 
 use crate::config::{Mode, RespondAction};
 use crate::detect::Finding;
-use crate::events::{identity_of, ProcIdentity};
+use crate::events::{identity_of, started_after_event, ProcIdentity};
+use crate::priv_broker::{self, PrivBrokerClient, PrivSignal, ProcessToken};
+use crate::proc_reader::ProcReader;
 use crate::procscan::Protected;
+use std::os::fd::{AsFd, FromRawFd, OwnedFd};
 
 /// Why a kill was or wasn't performed — surfaced in the log line and shipped to
 /// WardenCloud as the envelope's `action` key, so every enforcement decision is
@@ -91,6 +94,11 @@ pub struct Responder {
     require_anchored_identity: bool,
     /// Non-destructive `SIGSTOP` freeze or terminal `SIGKILL` (defaults to `Kill`).
     action: RespondAction,
+    /// Opt-in Phase 1c endpoint. When present, every anchored signal is routed
+    /// through the privileged broker and there is no local `kill(2)`/pidfd
+    /// fallback: an unreachable broker is an enforcement failure, not a reason
+    /// to use the core's retained `CAP_KILL`.
+    priv_broker: Option<PrivBrokerClient>,
 }
 
 impl Responder {
@@ -104,7 +112,18 @@ impl Responder {
             mode,
             require_anchored_identity,
             action,
+            priv_broker: None,
         }
+    }
+
+    /// Route anchored signals through an opt-in `warden-priv` broker.
+    pub fn with_priv_broker(mut self, client: PrivBrokerClient) -> Self {
+        self.priv_broker = Some(client);
+        self
+    }
+
+    pub fn priv_broker(&self) -> Option<&PrivBrokerClient> {
+        self.priv_broker.as_ref()
     }
 
     pub fn action(&self) -> RespondAction {
@@ -150,10 +169,11 @@ impl Responder {
 
         let pid = f.process.pid;
 
-        // Never kill init, never kill ourselves.
-        if pid <= 1 || pid == std::process::id() {
+        // Never kill init, never kill ourselves, and never kill any warden ancestor supervisor.
+        let self_ancestors = crate::remote_control::self_ancestor_pids();
+        if pid <= 1 || pid == std::process::id() || self_ancestors.contains(&pid) {
             log::warn!(
-                "refusing to kill pid {} ({}): self/init",
+                "refusing to kill pid {} ({}): self/init/ancestor",
                 pid,
                 f.process.comm
             );
@@ -185,6 +205,34 @@ impl Responder {
         // process we protect, and whether it is still the process the event named.
         let live = identity_of(pid);
 
+        // The last identity anchor, and the one that holds even when the recorded
+        // and live start times compare equal. `identity_outcome` below compares the
+        // start time recorded at enrichment against the live one; if the pid was
+        // recycled *before* enrichment read it, both reads see the impostor and
+        // match. A process that came into existence *after* the kernel event it is
+        // being judged for cannot be that event's actor, so this refuses it using
+        // the event's own timestamp (`source_ts_ns`, MONOTONIC) rather than any
+        // /proc snapshot. F-01.
+        //
+        // Shaped as a guarded match so the log line can name the tick the refusal
+        // was based on, and so a recycled-pid refusal has exactly one spelling.
+        let started_after = match live {
+            ProcIdentity::Known(start) if started_after_event(start, f.source_ts_ns) => Some(start),
+            _ => None,
+        };
+        if let Some(start) = started_after {
+            log::error!(
+                "refusing to kill pid {pid} ({}): the process holding the number started at \
+                 tick {start}, after the kernel event it is accused of (ts_ns {}). A pid \
+                 recycled between the event and enforcement cannot be its actor; no signal \
+                 was sent.",
+                f.process.comm,
+                f.source_ts_ns
+            );
+            close_pidfd(pidfd);
+            return Action::IdentityChanged;
+        }
+
         // W-R4: membership in the protected set is not a bare pid match. The set
         // records the start time each protected process had when the policy was
         // resolved, so a number the kernel has since handed to a different
@@ -209,7 +257,8 @@ impl Responder {
         // protected worker within the PROTECT_REFRESH window, verify live /proc/<pid>
         // against `[protect]` before delivering SIGKILL.
         if let Some(cfg) = protect_cfg {
-            if crate::procscan::is_pid_protected_live(cfg, pid) {
+            let reader = ProcReader::from_broker(self.priv_broker.clone());
+            if crate::procscan::is_pid_protected_live_with(&reader, cfg, pid) {
                 log::warn!(
                     "refusing to kill pid {} ({}): protected (live on-demand check)",
                     pid,
@@ -369,7 +418,24 @@ impl Responder {
             RespondAction::Kill => (libc::SIGKILL, "SIGKILL", Action::Killed),
             RespondAction::Freeze => (libc::SIGSTOP, "SIGSTOP", Action::Frozen),
         };
-        let (result, mechanism) = signal_via(pidfd, pid, sig);
+        let token = match &self.priv_broker {
+            Some(_) => match priv_broker_token(pid, live) {
+                Ok(token) => Some(token),
+                Err(reason) => {
+                    log::error!(
+                        "ENFORCEMENT NOT APPLIED: kill(pid {pid}) ({}) was requested through the \
+                         priv broker, but the identity token could not be formed: {reason}. No \
+                         signal was sent.",
+                        f.process.comm
+                    );
+                    close_pidfd(pidfd);
+                    return Action::NotApplied;
+                }
+            },
+            None => None,
+        };
+        let (result, mechanism) =
+            signal_via_with_broker(self.priv_broker.as_ref(), pidfd, pid, sig, token);
         match result {
             Ok(()) => {
                 let audit = crate::safe_log::FindingLog::new(
@@ -387,6 +453,246 @@ impl Responder {
                 Action::Failed
             }
         }
+    }
+}
+
+/// Race-free pidfd-anchored signal delivery for remote control & host containment
+/// session severing. Never signals PID <= 1, self PID, kernel threads, protected
+/// PIDs, or PIDs whose live start time disagrees with `expected_start_time`.
+#[allow(dead_code)] // default no-broker wrapper; core wires the broker variant
+pub fn signal_pid_anchored(
+    pid: u32,
+    expected_start_time: Option<u64>,
+    sig: libc::c_int,
+    protected: &Protected,
+    protect_cfg: Option<&crate::config::Protect>,
+    self_ancestors: &std::collections::HashSet<u32>,
+    require_start_time: bool,
+) -> (Action, String) {
+    signal_pid_anchored_with_broker(
+        pid,
+        expected_start_time,
+        sig,
+        protected,
+        protect_cfg,
+        self_ancestors,
+        require_start_time,
+        None,
+    )
+}
+
+/// Variant used when the core has opted into a `warden-priv` responder broker.
+/// The identity/protection checks are unchanged; only the final delivery step
+/// moves into the privileged process, and no local fallback is attempted.
+#[allow(clippy::too_many_arguments)]
+pub fn signal_pid_anchored_with_broker(
+    pid: u32,
+    expected_start_time: Option<u64>,
+    sig: libc::c_int,
+    protected: &Protected,
+    protect_cfg: Option<&crate::config::Protect>,
+    self_ancestors: &std::collections::HashSet<u32>,
+    require_start_time: bool,
+    priv_broker: Option<&PrivBrokerClient>,
+) -> (Action, String) {
+    if pid <= 1 || pid == std::process::id() || self_ancestors.contains(&pid) {
+        return (
+            Action::Refused,
+            format!("refused pid {pid}: init, self, or warden ancestor"),
+        );
+    }
+
+    let pidfd = open_pidfd(pid);
+    let fallback_reason = match &pidfd {
+        Ok(_) => None,
+        Err(err) if err.raw_os_error() == Some(libc::ESRCH) => None,
+        Err(err) => Some(err.raw_os_error().unwrap_or(0)),
+    };
+
+    let live = identity_of(pid);
+    if protected.immune(pid, live.as_starttime()) {
+        close_pidfd(pidfd);
+        return (Action::Refused, format!("refused pid {pid}: protected"));
+    }
+    if let Some(cfg) = protect_cfg {
+        let reader = ProcReader::from_broker(priv_broker.cloned());
+        if crate::procscan::is_pid_protected_live_with(&reader, cfg, pid) {
+            close_pidfd(pidfd);
+            return (
+                Action::Refused,
+                format!("refused pid {pid}: protected (live check)"),
+            );
+        }
+    }
+    if let Err(err) = &pidfd {
+        if err.raw_os_error() == Some(libc::ESRCH) {
+            return (Action::Failed, format!("pid {pid} not running (ESRCH)"));
+        }
+    }
+    // W4-M03: Re-verify kernel-thread identity after pidfd pinning so a recycled
+    // PID can never target a kthreadd worker.
+    if pid == 2 {
+        close_pidfd(pidfd);
+        return (Action::Refused, format!("refused pid {pid}: kernel thread"));
+    }
+    if let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+        if let Some(rest) = stat.rfind(')').and_then(|rp| stat.get(rp + 2..)) {
+            let ppid = rest
+                .split_whitespace()
+                .nth(1)
+                .and_then(|s| s.parse::<u32>().ok());
+            if ppid == Some(2) {
+                close_pidfd(pidfd);
+                return (Action::Refused, format!("refused pid {pid}: kernel thread"));
+            }
+        }
+    } else if require_start_time {
+        close_pidfd(pidfd);
+        return (
+            Action::Unproven,
+            format!("refused pid {pid}: unreadable /proc/{pid}/stat"),
+        );
+    }
+    if require_start_time && expected_start_time.is_none() {
+        close_pidfd(pidfd);
+        return (
+            Action::Unproven,
+            format!("refused pid {pid}: missing expected start_time anchor"),
+        );
+    }
+
+    let pin = match &pidfd {
+        Ok(fd) if live == ProcIdentity::Gone => probe_pin(*fd),
+        _ => PinLife::NotAsked,
+    };
+    let exit_corroborated = pin_corroborates_exit(live, pin)
+        && !matches!(fallback_reason, Some(libc::EPERM) | Some(libc::EACCES));
+
+    match identity_outcome(expected_start_time, live, exit_corroborated) {
+        IdentityOutcome::Match => {}
+        IdentityOutcome::Unproven => {
+            if require_start_time {
+                close_pidfd(pidfd);
+                return (
+                    Action::Unproven,
+                    format!("refused pid {pid}: unproven identity"),
+                );
+            }
+        }
+        IdentityOutcome::Recycled => {
+            close_pidfd(pidfd);
+            return (
+                Action::IdentityChanged,
+                format!("refused pid {pid}: PID recycled ({})", live.explain()),
+            );
+        }
+        IdentityOutcome::Exited => {
+            close_pidfd(pidfd);
+            return (Action::Failed, format!("pid {pid} already exited"));
+        }
+        IdentityOutcome::Unverifiable => {
+            close_pidfd(pidfd);
+            return (
+                Action::Unverifiable,
+                format!("refused pid {pid}: /proc identity unreadable"),
+            );
+        }
+    }
+
+    if let Some(errno) = fallback_reason {
+        close_pidfd(pidfd);
+        return (
+            Action::NotApplied,
+            format!(
+                "refused pid {pid}: pidfd_open failed ({})",
+                std::io::Error::from_raw_os_error(errno)
+            ),
+        );
+    }
+
+    let token = match priv_broker {
+        Some(_) => match priv_broker_token(pid, live) {
+            Ok(token) => Some(token),
+            Err(reason) => {
+                close_pidfd(pidfd);
+                return (Action::NotApplied, format!("refused pid {pid}: {reason}"));
+            }
+        },
+        None => None,
+    };
+    let (res, mech) = signal_via_with_broker(priv_broker, pidfd, pid, sig, token);
+    let act = if sig == libc::SIGSTOP {
+        Action::Frozen
+    } else {
+        Action::Killed
+    };
+    match res {
+        Ok(()) => (act, format!("delivered sig={sig} to pid {pid} via {mech}")),
+        Err(e) => (Action::Failed, format!("signal pid {pid} failed: {e}")),
+    }
+}
+
+/// Build the kernel-derived identity token the priv broker checks. Requires a
+/// live `/proc` start time; an unreadable or vanished process yields no token.
+fn priv_broker_token(pid: u32, live: ProcIdentity) -> Result<ProcessToken, String> {
+    let starttime = live
+        .as_starttime()
+        .ok_or_else(|| format!("pid {pid} has no live starttime anchor"))?;
+    let boot_id = priv_broker::current_boot_id()
+        .map_err(|e| format!("reading kernel boot id for identity token: {e:#}"))?;
+    Ok(ProcessToken {
+        pid,
+        starttime,
+        boot_id,
+    })
+}
+
+/// Final delivery step: local pidfd/kill(2) when no broker is configured, or a
+/// single `SignalTarget` request to the privileged broker. No fallback exists
+/// once a broker is configured.
+fn signal_via_with_broker(
+    priv_broker: Option<&PrivBrokerClient>,
+    pidfd: Result<libc::c_int, std::io::Error>,
+    pid: u32,
+    sig: libc::c_int,
+    token: Option<ProcessToken>,
+) -> (std::io::Result<()>, &'static str) {
+    let Some(client) = priv_broker else {
+        return signal_via(pidfd, pid, sig);
+    };
+    let fd = match pidfd {
+        Ok(fd) => {
+            // SAFETY: `fd` came from pidfd_open and ownership moves to the
+            // OwnedFd, which closes it on every return path.
+            unsafe { OwnedFd::from_raw_fd(fd) }
+        }
+        Err(err) => return (Err(err), "priv-broker"),
+    };
+    let Some(token) = token else {
+        return (
+            Err(std::io::Error::other(
+                "missing identity token for priv broker",
+            )),
+            "priv-broker",
+        );
+    };
+    let signal = match sig {
+        libc::SIGKILL => PrivSignal::Kill,
+        libc::SIGSTOP => PrivSignal::Stop,
+        libc::SIGCONT => PrivSignal::Continue,
+        _ => {
+            return (
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "signal is not allowed by the priv broker protocol",
+                )),
+                "priv-broker",
+            );
+        }
+    };
+    match client.signal_target(fd.as_fd(), signal, token) {
+        Ok(()) => (Ok(()), "priv-broker"),
+        Err(e) => (Err(std::io::Error::other(format!("{e:#}"))), "priv-broker"),
     }
 }
 
@@ -516,9 +822,10 @@ fn identity_outcome(
         // `ENOENT` alone is not an exit: only a handle that says so, or the
         // absence of a handle to ask, turns it into `Exited` (W2K-39).
         (_, ProcIdentity::Gone) if corroborated => IdentityOutcome::Exited,
-        (_, ProcIdentity::Gone) | (_, ProcIdentity::Hidden(_)) | (_, ProcIdentity::Malformed) => {
-            IdentityOutcome::Unverifiable
-        }
+        (_, ProcIdentity::Gone)
+        | (_, ProcIdentity::Hidden(_))
+        | (_, ProcIdentity::Malformed)
+        | (_, ProcIdentity::Unavailable) => IdentityOutcome::Unverifiable,
     }
 }
 
@@ -558,6 +865,11 @@ fn unverifiable_reason(live: ProcIdentity, pin: PinLife, has_pidfd: bool) -> &'s
             "/proc answered ENOENT and no pidfd existed to corroborate it, so the exit is \
              assumed rather than proven."
         };
+    }
+    if live == ProcIdentity::Unavailable {
+        return "the configured identity source (the priv broker) could not answer, so the \
+                target may be live and cannot be named; this is an enforcement-boundary \
+                failure, not an exited process.";
     }
     "the identity could not be read from /proc."
 }
@@ -787,6 +1099,85 @@ mod tests {
         let _ = child.wait();
     }
 
+    fn monotonic_now_ns() -> u64 {
+        let mut ts = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        // SAFETY: clock_gettime fills the provided timespec; CLOCK_MONOTONIC is
+        // always present on Linux.
+        let rc = unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) };
+        assert_eq!(rc, 0, "CLOCK_MONOTONIC is readable");
+        ts.tv_sec as u64 * 1_000_000_000 + ts.tv_nsec as u64
+    }
+
+    /// F-01 acceptance: the pid-recycle case that the recorded-vs-live comparison
+    /// cannot see because the recycle happened *before* enrichment read /proc.
+    /// The event is stamped at the very start of monotonic time while the host
+    /// has been up for more than two seconds; the child starts well after that;
+    /// a start time that postdates the event cannot be its actor. The responder
+    /// must return `IdentityChanged` and — the part that matters — leave the
+    /// process alive, because a returned enum with a delivered SIGKILL would be
+    /// the bug.
+    #[test]
+    fn f01_a_process_started_after_the_event_is_not_signalled() {
+        use std::time::{Duration, Instant};
+
+        // The event is stamped at monotonic nanosecond 1 (below) — an event that
+        // happened at boot — while the host has been up for over two seconds, so
+        // the child starts at ≥ 2 s of monotonic time. `started_after_event`
+        // converts the event into the boot clock by adding the current suspend
+        // offset; `/proc/<pid>/stat` field 22 is already on that same boot clock,
+        // so the offset cancels and the ~2 s gap survives any amount of prior
+        // suspend. It is far beyond the two-tick slack either way. A retired
+        // `now - 1 s` stamp was rejected: the exec-wait loop below could exceed
+        // one second and make the event land after the child's start.
+        if monotonic_now_ns() < 2_000_000_000 {
+            return;
+        }
+
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("spawn a sacrificial `sleep 30`");
+        let pid = child.id();
+
+        // `spawn()` returns after fork but before exec; wait until the child has
+        // become `sleep` so the start time it reports is its own.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default();
+            if comm.trim_end() == "sleep" {
+                break;
+            }
+            assert!(Instant::now() < deadline, "child never exec'd as `sleep`");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        let recorded = starttime_of(pid).expect("child start time is readable");
+        let r = Responder::new(Mode::Enforce, true);
+        let mut f = finding_with_starttime(pid, true, Some(recorded));
+        f.process.comm = "sleep".into();
+        // See the guard above: monotonic instant 1 is ~2 s before the child's
+        // start, leaving a margin the two-tick slack cannot consume.
+        f.source_ts_ns = 1;
+
+        assert_eq!(
+            r.act(&f, &Protected::default()),
+            Action::IdentityChanged,
+            "an event older than the live process must withhold the signal"
+        );
+        // The refusal must be real: the child is still alive and unsignalled.
+        let alive = unsafe { libc::kill(pid as libc::pid_t, 0) };
+        assert_eq!(
+            alive, 0,
+            "the responder returned IdentityChanged but still signalled the child"
+        );
+
+        let _ = unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+        let _ = child.wait();
+    }
+
     #[test]
     fn observe_mode_never_kills() {
         let r = Responder::new(Mode::Observe, true);
@@ -878,6 +1269,97 @@ mod tests {
             !status.success(),
             "a SIGKILLed process cannot report a successful exit: {status:?}"
         );
+    }
+
+    #[test]
+    fn priv_broker_routes_enforce_kill_and_missing_broker_fails_closed() {
+        use std::os::unix::process::ExitStatusExt;
+
+        let broker = crate::priv_broker::TestPrivBroker::start("respond");
+        let socket_path = broker.path().to_path_buf();
+        let broker_uid = broker.uid();
+        let broker_gid = broker.gid();
+        let client = broker.client();
+
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("spawn sleep");
+        let pid = child.id();
+        let recorded = starttime_of(pid).expect("starttime");
+        let r = Responder::new(Mode::Enforce, true).with_priv_broker(client);
+        assert_eq!(
+            r.act(
+                &finding_with_starttime(pid, true, Some(recorded)),
+                &Protected::default()
+            ),
+            Action::Killed,
+            "the broker-routed enforce path must report Killed"
+        );
+        let status = child.wait().expect("reap child");
+        assert_eq!(
+            status.signal(),
+            Some(libc::SIGKILL),
+            "the priv broker did not deliver SIGKILL: {status:?}"
+        );
+        broker.stop().expect("priv broker fixture stopped cleanly");
+
+        // The broker is gone. A configured broker is the only delivery path:
+        // the core must not fall back to its own pidfd/kill capability.
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("spawn sleep");
+        let pid = child.id();
+        let recorded = starttime_of(pid).expect("starttime");
+        let missing = PrivBrokerClient::new(socket_path, broker_uid, broker_gid);
+        let r = Responder::new(Mode::Enforce, true).with_priv_broker(missing);
+        assert_eq!(
+            r.act(
+                &finding_with_starttime(pid, true, Some(recorded)),
+                &Protected::default()
+            ),
+            Action::Failed,
+            "a missing broker must be an enforcement failure"
+        );
+        assert_eq!(
+            child.try_wait().expect("poll child"),
+            None,
+            "no local fallback may signal the child when the broker is missing"
+        );
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    #[test]
+    fn priv_broker_peer_mismatch_refuses_and_does_not_kill_locally() {
+        let broker = crate::priv_broker::TestPrivBroker::start("respond_refuse");
+        let wrong_uid = broker.uid().wrapping_add(1);
+        let client = PrivBrokerClient::new(broker.path().to_path_buf(), wrong_uid, broker.gid());
+
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("spawn sleep");
+        let pid = child.id();
+        let recorded = starttime_of(pid).expect("starttime");
+        let r = Responder::new(Mode::Enforce, true).with_priv_broker(client);
+        assert_eq!(
+            r.act(
+                &finding_with_starttime(pid, true, Some(recorded)),
+                &Protected::default()
+            ),
+            Action::Failed,
+            "a broker that does not match the expected peer identity must not be used"
+        );
+        assert_eq!(
+            child.try_wait().expect("poll child"),
+            None,
+            "peer authentication refusal must fail closed without a local kill"
+        );
+        let _ = child.kill();
+        let _ = child.wait();
+        broker.stop().expect("priv broker fixture stopped cleanly");
     }
 
     /// The negative control: the same live child, the same `wants_kill`, but the
@@ -1127,6 +1609,11 @@ mod tests {
         assert_eq!(
             identity_outcome(None, ProcIdentity::Hidden(libc::EPERM), false),
             Unverifiable
+        );
+        assert_eq!(
+            identity_outcome(Some(10), ProcIdentity::Unavailable, true),
+            Unverifiable,
+            "a priv-broker failure must never be read as an exited process"
         );
         assert_eq!(
             identity_outcome(Some(10), ProcIdentity::Malformed, false),

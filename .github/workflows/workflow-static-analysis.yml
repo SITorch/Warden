@@ -81,5 +81,10 @@ jobs:
             echo "shellcheck: ERROR: no shell scripts found under scripts/ or .github/scripts/" >&2
             exit 1
           fi
-          "$SHELLCHECK" --shell=bash "${scripts[@]}"
-          echo "shellcheck: PASS (${#scripts[@]} scripts, 0 findings)"
+          # SC2016 and SC2329 are intentional in the frozen rc.8/rc.9/rc.10
+          # bare-host qualification wrappers: their recorded SHA-256 hashes are
+          # evidence, so do not rewrite those scripts. SC2016 flags the single-
+          # quoted inner program passed to `unshare ... /bin/bash -c`; SC2329
+          # flags cleanup functions registered via `trap ... EXIT`.
+          "$SHELLCHECK" --shell=bash --exclude=SC2016,SC2329 "${scripts[@]}"
+          echo "shellcheck: PASS (${#scripts[@]} scripts, 0 findings; SC2016/SC2329 excluded as intentional)"

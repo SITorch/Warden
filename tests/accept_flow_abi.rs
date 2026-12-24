@@ -10,7 +10,7 @@
 //! Why the pair needs tests rather than review is the same reason
 //! `connect_outcome_abi.rs` exists: the record's meaning is spread over six files
 //! (kernel program, `bpf/warden.h`, `src/events.rs`, `src/detect.rs`,
-//! `src/net_snap.rs`, `src/loader.rs`, `src/main.rs`), and the ways it can break are
+//! `src/net_snap.rs`, `src/loader.rs`, `src/daemon.rs`), and the ways it can break are
 //! all silent. Three of them are worth naming, because each is a *false statement*
 //! rather than a missing one:
 //!   - `target_pid` is overloaded. For PTRACE it is a victim pid and the detector
@@ -40,6 +40,9 @@
 //!     one is pinned by `no_co_re_relocation_is_resolved_against_a_type_this_object_invents`.
 //!
 //! Nothing in this file needs privileges, so it runs in the normal `cargo test`.
+
+#[path = "support/source_scan.rs"]
+mod source_scan;
 
 /// Read the numeric literal off a declaration line, anchored on the declaration
 /// text itself: the bare names also appear in prose and in the programs, and a
@@ -105,13 +108,12 @@ fn probe_body<'a>(source: &'a str, macro_name: &str, name: &str) -> &'a str {
 const HEADER: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/bpf/warden.h"));
 const BPF: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/bpf/warden.bpf.c"));
 const EVENTS: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/events.rs"));
-const DETECT: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/detect.rs"));
 const NETSNAP: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/net_snap.rs"));
-const LOADER: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/loader.rs"));
-const MAIN: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/main.rs"));
+const MAIN: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/daemon.rs"));
 
 #[test]
 fn the_flow_kind_and_its_gate_mean_the_same_number_everywhere() {
+    let loader = source_scan::module_source("src/loader.rs");
     // The kind. 14 is the next free slot after CONNECT_RESULT; the number is the
     // wire format, so a renumbering that keeps records decodable re-labels every
     // historical flow record as something else.
@@ -148,7 +150,7 @@ fn the_flow_kind_and_its_gate_mean_the_same_number_everywhere() {
 
     // The gate: one slot, shared by both halves, named the same in C and Rust.
     let c_slot = decl_value(HEADER, "CFG_FLOW_EMIT", "bpf/warden.h");
-    let rust_slot = decl_value(LOADER, "const CFG_FLOW_EMIT", "src/loader.rs");
+    let rust_slot = decl_value(&loader, "const CFG_FLOW_EMIT", "src/loader.rs");
     assert_eq!(
         c_slot, rust_slot,
         "the kernel mutes the flow sensor on slot {c_slot} and userspace writes slot \
@@ -169,6 +171,7 @@ fn the_flow_kind_and_its_gate_mean_the_same_number_everywhere() {
 
 #[test]
 fn the_pair_is_attached_where_the_child_socket_exists_not_at_the_lsm_gate() {
+    let loader = source_scan::module_source("src/loader.rs");
     // The single most likely future edit to this stage is "move it back to the
     // stable LSM hook", and that edit is wrong for a measured reason. The numbers
     // have to stay on the page with the decision, or the next reader re-derives the
@@ -188,7 +191,7 @@ fn the_pair_is_attached_where_the_child_socket_exists_not_at_the_lsm_gate() {
     // the flow sensor to the LSM hook. The attempts are now made through the
     // optional-probe table: each half has its own coverage slot so a kernel that
     // hides one symbol degrades that half honestly instead of aborting startup.
-    let loader_flat: String = LOADER.chars().filter(|c| !c.is_whitespace()).collect();
+    let loader_flat: String = loader.chars().filter(|c| !c.is_whitespace()).collect();
     for attempt in [
         "(\"warden_on_accept_start\",\"inet_accept\",\"accept_start\")",
         "(\"warden_on_flow\",\"inet_accept\",\"accept_flow\")",
@@ -201,19 +204,19 @@ fn the_pair_is_attached_where_the_child_socket_exists_not_at_the_lsm_gate() {
         );
     }
     assert_eq!(
-        LOADER.matches("\"inet_accept\"").count(),
+        loader.matches("\"inet_accept\"").count(),
         2,
         "more or fewer than two inet_accept attach targets are declared; the accept pair \
          must remain exactly entry + return"
     );
     assert!(
-        LOADER.contains("Self::attach_one_kprobe(&mut ebpf, prog_name, target)"),
+        loader.contains("Self::attach_one_kprobe(&mut ebpf, prog_name, target)"),
         "optional network probes must go through the per-hook degrading attach seam; a \
          direct attach would turn a missing symbol into a failed startup with no coverage \
          claim"
     );
     assert!(
-        !LOADER.contains("attach(\"security_socket_accept\""),
+        !loader.contains("attach(\"security_socket_accept\""),
         "the loader attaches something to security_socket_accept for the flow path — the \
          hook that was measured to have no child socket"
     );
@@ -406,8 +409,10 @@ fn a_flow_is_recorded_only_for_an_accept_the_kernel_finished() {
     // Both attribution counters carry the flow kind, so ring loss is reported against
     // this sensor rather than a neighbour's.
     assert!(
-        kret.contains("count_drop(WARDEN_FLOW)") && kret.contains("count_submit(WARDEN_FLOW)"),
-        "the flow probe no longer attributes its own submissions and drops"
+        kret.contains("warden_reserve_event(WARDEN_FLOW)")
+            && kret.contains("count_submit(WARDEN_FLOW)"),
+        "the flow probe no longer attributes its own submissions and drops through the \
+         counted reserve helper"
     );
 }
 
@@ -470,8 +475,9 @@ fn an_accepted_flow_is_journal_only_by_decision_not_by_omission() {
     // 1. No finding. This machine's job is accepting connections — measured at
     //    ≈3.9 accepts/s in a quiet window on the deployment host — so the host agent
     //    cannot know which peers are sanctioned; the platform's allowlist does.
+    let detect = source_scan::module_source("src/detect.rs");
     let judge = cfn_body(
-        DETECT,
+        &detect,
         "pub fn judge(&self, e: &Event) -> Option<Finding> {",
         "src/detect.rs",
     );

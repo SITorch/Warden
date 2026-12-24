@@ -4,8 +4,8 @@
 //! using the same origin and Phase 8 mTLS credentials configured in `[bridge]`:
 //!
 //! 1. **Ed25519 Key Verification** (`/api/v1/policies/public-key` or pinned hex):
-//!    Verifies policy bundle and remote-command signatures via system OpenSSL 3
-//!    `libcrypto` (`EVP_PKEY_ED25519` + `EVP_DigestVerify`) — zero new crates.
+//!    Verifies policy bundle and remote-command signatures through
+//!    `crate::crypto::verify_ed25519_hex` (ring Ed25519, no OpenSSL FFI).
 //! 2. **Signed Policy/IoC Bundle Sync** (`GET /api/v1/agent/bundle` with `ETag`):
 //!    Verifies SHA-256 `bundleDigest` and Ed25519 signature before delivering
 //!    `rules_toml`, `ioc_csv`, and `exceptions_json` for hot reload in `Detector`.
@@ -16,13 +16,10 @@
 //!    `collect_diagnostics`). Arbitrary command execution is structurally absent.
 
 use std::collections::{BTreeMap, HashSet, VecDeque};
-use std::ffi::c_int;
-use std::ffi::c_void;
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::path::Path;
 use std::path::PathBuf;
-use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -32,146 +29,12 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use crate::config::{Bridge, CloudControl};
+use crate::crypto::verify_ed25519_hex;
 use crate::hmac::{ct_eq, hex, sha256};
 use crate::tls::TlsContext;
 
-const NID_ED25519: c_int = 1087;
 const MAX_CONTROL_BODY_BYTES: usize = 20 * 1024 * 1024;
 const CONTROL_CHANNEL_CAP: usize = 32;
-
-#[allow(clippy::upper_case_acronyms)]
-#[repr(C)]
-struct EVP_PKEY {
-    _private: [u8; 0],
-}
-
-#[allow(clippy::upper_case_acronyms)]
-#[repr(C)]
-struct EVP_MD_CTX {
-    _private: [u8; 0],
-}
-
-#[link(name = "crypto")]
-extern "C" {
-    fn EVP_PKEY_new_raw_public_key(
-        key_type: c_int,
-        e: *mut c_void,
-        key: *const u8,
-        keylen: usize,
-    ) -> *mut EVP_PKEY;
-    fn EVP_PKEY_free(pkey: *mut EVP_PKEY);
-    fn EVP_MD_CTX_new() -> *mut EVP_MD_CTX;
-    fn EVP_MD_CTX_free(ctx: *mut EVP_MD_CTX);
-    fn EVP_DigestVerifyInit(
-        ctx: *mut EVP_MD_CTX,
-        pctx: *mut *mut c_void,
-        md_type: *const c_void,
-        e: *mut c_void,
-        pkey: *mut EVP_PKEY,
-    ) -> c_int;
-    fn EVP_DigestVerify(
-        ctx: *mut EVP_MD_CTX,
-        sigret: *const u8,
-        siglen: usize,
-        tbs: *const u8,
-        tbslen: usize,
-    ) -> c_int;
-    fn ERR_clear_error();
-}
-
-struct OwnedPkey(*mut EVP_PKEY);
-impl Drop for OwnedPkey {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            // SAFETY: pointer created by `EVP_PKEY_new_raw_public_key` and owned exclusively.
-            unsafe { EVP_PKEY_free(self.0) };
-        }
-    }
-}
-
-struct OwnedMdCtx(*mut EVP_MD_CTX);
-impl Drop for OwnedMdCtx {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            // SAFETY: pointer created by `EVP_MD_CTX_new` and owned exclusively.
-            unsafe { EVP_MD_CTX_free(self.0) };
-        }
-    }
-}
-
-/// Decode a hexadecimal string into raw bytes, rejecting odd lengths or non-hex digits.
-pub fn decode_hex(s: &str) -> Option<Vec<u8>> {
-    let bytes = s.trim().as_bytes();
-    if bytes.is_empty() || !bytes.len().is_multiple_of(2) {
-        return None;
-    }
-    let mut out = Vec::with_capacity(bytes.len() / 2);
-    for pair in bytes.as_chunks::<2>().0 {
-        let hi = hex_nibble(pair[0])?;
-        let lo = hex_nibble(pair[1])?;
-        out.push((hi << 4) | lo);
-    }
-    Some(out)
-}
-
-fn hex_nibble(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
-}
-
-/// Verify a detached Ed25519 signature (64-byte hex) over `msg` against a 32-byte
-/// Ed25519 public key (hex) using OpenSSL 3 `libcrypto`.
-pub fn verify_ed25519_hex(pub_hex: &str, msg: &[u8], sig_hex: &str) -> bool {
-    let Some(pub_bytes) = decode_hex(pub_hex) else {
-        return false;
-    };
-    let Some(sig_bytes) = decode_hex(sig_hex) else {
-        return false;
-    };
-    if pub_bytes.len() != 32 || sig_bytes.len() != 64 {
-        return false;
-    }
-    // SAFETY: valid non-null slices with verified lengths (32 and 64 bytes).
-    unsafe {
-        ERR_clear_error();
-        let pkey = EVP_PKEY_new_raw_public_key(
-            NID_ED25519,
-            ptr::null_mut(),
-            pub_bytes.as_ptr(),
-            pub_bytes.len(),
-        );
-        if pkey.is_null() {
-            ERR_clear_error();
-            return false;
-        }
-        let _pkey_guard = OwnedPkey(pkey);
-
-        let ctx = EVP_MD_CTX_new();
-        if ctx.is_null() {
-            ERR_clear_error();
-            return false;
-        }
-        let _ctx_guard = OwnedMdCtx(ctx);
-
-        if EVP_DigestVerifyInit(ctx, ptr::null_mut(), ptr::null(), ptr::null_mut(), pkey) != 1 {
-            ERR_clear_error();
-            return false;
-        }
-        let ok = EVP_DigestVerify(
-            ctx,
-            sig_bytes.as_ptr(),
-            sig_bytes.len(),
-            msg.as_ptr(),
-            msg.len(),
-        ) == 1;
-        ERR_clear_error();
-        ok
-    }
-}
 
 /// Verified policy/IoC/exception bundle delivered to the main loop.
 #[derive(Debug, Clone)]
@@ -191,10 +54,74 @@ pub struct VerifiedBundle {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RemoteAction {
     ReloadPolicy,
-    QuarantineIp { ip: String, ttl_secs: u64 },
-    UnquarantineIp { ip: String },
+    QuarantineIp {
+        ip: String,
+        ttl_secs: u64,
+    },
+    UnquarantineIp {
+        ip: String,
+    },
     EmergencyDisarm,
     CollectDiagnostics,
+    ContainHost {
+        reason: String,
+        kill_sessions: bool,
+        auto_lift_secs: u64,
+        lifeline_cidrs: Vec<String>,
+    },
+    LiftContainment {
+        reason: String,
+    },
+    KillProcess {
+        pid: u32,
+        start_time: Option<u64>,
+        signal: String,
+    },
+    FreezeCgroup {
+        cgroup: String,
+    },
+    ThawCgroup {
+        cgroup: String,
+    },
+    QuarantineFile {
+        path: String,
+    },
+    FetchForensics {
+        pid: Option<u32>,
+        include_sockets: bool,
+    },
+    SetPosture {
+        profile: String,
+    },
+    ScanPosture {
+        full_inventory: bool,
+    },
+}
+
+/// Phase 2 OS + Delta Inventory + CIS Hardening posture payload uploaded to
+/// `POST /api/v1/agent/posture`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PostureUploadPayload {
+    pub node_id: String,
+    pub hostname: String,
+    pub collected_at_unix: i64,
+    pub os: crate::inventory::OsIdentity,
+    pub inventory_mode: String,
+    pub inventory_hash: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prev_hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub packages: Vec<crate::inventory::PackageRecord>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removed_packages: Vec<String>,
+    pub cis_score: u32,
+    pub cis_checks: Vec<crate::cis_audit::CisCheckResult>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cis_drifts: Vec<crate::cis_audit::CisDriftEvent>,
+    /// Wave-5 read-only OS hardening attestation (Secure Boot, kernel lockdown,
+    /// IMA, dm-verity). Optional so older agents and peers remain compatible.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub os_hardening: Option<crate::os_hardening::OsHardeningPosture>,
 }
 
 /// Maximum allowed lifetime for any signed remote command (P0 #7).
@@ -274,6 +201,8 @@ pub struct CloudControlHandle {
     pub ack_tx: Sender<CommandAck>,
     pub receipt_tx: Sender<ApplyReceipt>,
     pub digest_tx: SyncSender<crate::net_sketch::NetworkTelemetryDigest>,
+    pub posture_tx: SyncSender<PostureUploadPayload>,
+    pub posture_resync_requested: Arc<AtomicBool>,
     running: Arc<AtomicBool>,
     join: Option<thread::JoinHandle<()>>,
 }
@@ -315,6 +244,8 @@ struct WireShunDelta {
     signature_ed25519: String,
     #[serde(default)]
     public_key_ed25519: String,
+    #[serde(default)]
+    sig_version: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -335,6 +266,8 @@ struct WireBundle {
     signature_ed25519: String,
     public_key_ed25519: String,
     active: bool,
+    #[serde(default)]
+    sig_version: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -347,12 +280,16 @@ struct WireCommandList {
 struct WireCommand {
     id: String,
     node_id: String,
+    #[serde(default)]
+    tenant_id: Option<String>,
     action: String,
     #[serde(default)]
     payload: serde_json::Value,
     payload_sha256: String,
     signature_ed25519: String,
     expires_at: String,
+    #[serde(default)]
+    sig_version: Option<String>,
 }
 
 /// Extract a raw JSON value token for `field_name` from a UTF-8 JSON object
@@ -485,6 +422,50 @@ fn extract_raw_json_field(body: &str, field_name: &str) -> anyhow::Result<Option
     Ok(matched)
 }
 
+/// RC7-078: Encode a length-prefixed, domain-separated canonical byte preimage
+/// so arbitrary field delimiters can never collide across message types.
+fn build_len_prefixed_preimage(domain_tag: &str, fields: &[&[u8]]) -> Vec<u8> {
+    let cap: usize = 8 + domain_tag.len() + fields.iter().map(|f| 8 + f.len()).sum::<usize>();
+    let mut out = Vec::with_capacity(cap);
+    out.extend_from_slice(&(domain_tag.len() as u64).to_be_bytes());
+    out.extend_from_slice(domain_tag.as_bytes());
+    for field in fields {
+        out.extend_from_slice(&(field.len() as u64).to_be_bytes());
+        out.extend_from_slice(field);
+    }
+    out
+}
+
+/// RC7-078: Domain-separated v2 bundle digest binding `wire.id`, `tenant_id`,
+/// `version`, scope, and raw payload sections with unambiguous length prefixes.
+#[allow(clippy::too_many_arguments)]
+pub fn compute_bundle_digest_v2(
+    bundle_id: &str,
+    tenant_id: &str,
+    version: i64,
+    scope_type: &str,
+    scope_id: &str,
+    rules_toml: &str,
+    ioc_csv: &str,
+    raw_exceptions_json: &str,
+) -> String {
+    let ver_str = version.to_string();
+    let preimage = build_len_prefixed_preimage(
+        "warden-bundle-v2",
+        &[
+            bundle_id.as_bytes(),
+            tenant_id.as_bytes(),
+            ver_str.as_bytes(),
+            scope_type.as_bytes(),
+            scope_id.as_bytes(),
+            rules_toml.as_bytes(),
+            ioc_csv.as_bytes(),
+            raw_exceptions_json.as_bytes(),
+        ],
+    );
+    hex(&sha256(&preimage))
+}
+
 /// Compute `bundleDigest` matching `WardenCloud/internal/policy/manager.go`.
 pub fn compute_bundle_digest(
     tenant_id: &str,
@@ -582,6 +563,7 @@ struct OriginTarget {
     port: u16,
     use_tls: bool,
     host_header: String,
+    base_path: String,
 }
 
 impl OriginTarget {
@@ -600,7 +582,10 @@ impl OriginTarget {
         } else {
             anyhow::bail!("cloud_control: bridge.url must use http:// or https://");
         };
-        let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+        let (authority, raw_after_auth) = match rest.find(['/', '?', '#']) {
+            Some(i) => (&rest[..i], &rest[i..]),
+            None => (rest, ""),
+        };
         let authority = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
         let default_port = if use_tls { 443 } else { 80 };
         let (host, port) = if let Some(b) = authority.strip_prefix('[') {
@@ -627,26 +612,43 @@ impl OriginTarget {
             anyhow::bail!("cloud_control: invalid origin host");
         }
         let host_header = if host.contains(':') {
-            format!("[{host}]:{port}")
+            if port == default_port {
+                format!("[{host}]")
+            } else {
+                format!("[{host}]:{port}")
+            }
         } else if port == default_port {
             host.clone()
         } else {
             format!("{host}:{port}")
         };
+        // Preserve an optional reverse-proxy prefix when bridge.url is e.g.
+        // https://proxy.example.com/warden/api/v1/ingest/findings -> base_path="/warden".
+        let raw_path = raw_after_auth.split(['?', '#']).next().unwrap_or("");
+        let stripped = raw_path
+            .strip_suffix("/api/v1/ingest/findings")
+            .or_else(|| raw_path.strip_suffix("/api/v1/ingest"))
+            .unwrap_or("");
+        let base_path = stripped.trim_end_matches('/').to_string();
+        if base_path.bytes().any(|b| b <= 0x20 || b == 0x7f) {
+            anyhow::bail!("cloud_control: invalid origin base path");
+        }
         Ok(Self {
             host,
             port,
             use_tls,
             host_header,
+            base_path,
         })
     }
 }
 
+#[derive(Clone)]
 struct ControlHttpClient {
     origin: OriginTarget,
     api_key: String,
     timeout: Duration,
-    tls: Option<TlsContext>,
+    tls: Option<Arc<TlsContext>>,
     tls_sni: Option<String>,
     allow_public_plaintext: bool,
 }
@@ -665,7 +667,7 @@ fn tls_identity_for_origin<'a>(host: &'a str, configured_sni: Option<&'a str>) -
     }
 }
 
-type CloudDnsJob = (String, u16, mpsc::SyncSender<io::Result<SocketAddr>>);
+type CloudDnsJob = (String, u16, mpsc::SyncSender<io::Result<Vec<SocketAddr>>>);
 
 /// W8-M28: Bounded persistent DNS worker pool for `cloud_sync` so stalled OS
 /// resolvers cannot cause unbounded `warden-cloud-dns` thread accumulation.
@@ -686,10 +688,16 @@ fn cloud_dns_pool() -> &'static mpsc::SyncSender<CloudDnsJob> {
                         guard.recv()
                     };
                     let Ok((host, port, reply)) = job else { break };
-                    let res = (host.as_str(), port).to_socket_addrs().and_then(|mut it| {
-                        it.next().ok_or_else(|| {
-                            io::Error::new(io::ErrorKind::NotFound, "no address resolved")
-                        })
+                    let res = (host.as_str(), port).to_socket_addrs().and_then(|it| {
+                        let addrs: Vec<SocketAddr> = it.take(8).collect();
+                        if addrs.is_empty() {
+                            Err(io::Error::new(
+                                io::ErrorKind::NotFound,
+                                "no address resolved",
+                            ))
+                        } else {
+                            Ok(addrs)
+                        }
                     });
                     let _ = reply.send(res);
                 })
@@ -702,11 +710,12 @@ fn cloud_dns_pool() -> &'static mpsc::SyncSender<CloudDnsJob> {
 }
 
 impl ControlHttpClient {
-    fn connect_addr(&self) -> io::Result<SocketAddr> {
+    fn connect_addrs(&self) -> io::Result<Vec<SocketAddr>> {
         // DEFECT-07 + W8-M28: Bound DNS resolution to 5s on a fixed-size worker
-        // pool so unresponsive resolvers cannot stall the poller or leak threads.
-        let addr = if let Ok(ip) = self.origin.host.parse::<std::net::IpAddr>() {
-            SocketAddr::new(ip, self.origin.port)
+        // pool so unresponsive resolvers cannot stall the poller or leak threads,
+        // and retain up to 8 addresses for multi-IP/IPv4-IPv6 failover.
+        let addrs = if let Ok(ip) = self.origin.host.parse::<std::net::IpAddr>() {
+            vec![SocketAddr::new(ip, self.origin.port)]
         } else {
             let host = self.origin.host.clone();
             let port = self.origin.port;
@@ -740,18 +749,44 @@ impl ControlHttpClient {
                 }
             }
         };
-        if !self.origin.use_tls
-            && !self.allow_public_plaintext
-            && crate::config::classify_ip(addr.ip()) == crate::config::UplinkTarget::Public
-        {
+        let mut allowed = Vec::with_capacity(addrs.len());
+        let mut refused_addr = None;
+        for addr in addrs {
+            if !self.origin.use_tls
+                && !self.allow_public_plaintext
+                && crate::config::classify_ip(addr.ip()) == crate::config::UplinkTarget::Public
+            {
+                refused_addr.get_or_insert(addr);
+                continue;
+            }
+            allowed.push(addr);
+        }
+        if allowed.is_empty() {
+            let bad = refused_addr
+                .map(|a| a.to_string())
+                .unwrap_or_else(|| self.origin.host.clone());
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 format!(
-                    "cloud_control: refusing cleartext HTTP to PUBLICLY ROUTABLE address {addr}                      without bridge.allow_public_plaintext = true"
+                    "cloud_control: refusing cleartext HTTP to PUBLICLY ROUTABLE address {bad} without bridge.allow_public_plaintext = true"
                 ),
             ));
         }
-        Ok(addr)
+        Ok(allowed)
+    }
+
+    fn connect_stream(&self) -> io::Result<TcpStream> {
+        let addrs = self.connect_addrs()?;
+        let n = addrs.len().max(1) as u32;
+        let per_timeout = (self.timeout / n).max(Duration::from_millis(500));
+        let mut last_err = None;
+        for addr in addrs {
+            match TcpStream::connect_timeout(&addr, per_timeout) {
+                Ok(s) => return Ok(s),
+                Err(e) => last_err = Some(e),
+            }
+        }
+        Err(last_err.unwrap_or_else(|| io::Error::other("no connectable address")))
     }
 
     fn request(
@@ -764,13 +799,17 @@ impl ControlHttpClient {
         if path.bytes().any(|b| b <= 0x20 || b == 0x7f) || self.api_key.bytes().any(|b| b < 0x20) {
             anyhow::bail!("control header/path contains illegal control bytes");
         }
-        let addr = self.connect_addr()?;
-        let stream = TcpStream::connect_timeout(&addr, self.timeout)?;
+        let stream = self.connect_stream()?;
         stream.set_read_timeout(Some(self.timeout))?;
         stream.set_write_timeout(Some(self.timeout))?;
 
+        let full_path = if self.origin.base_path.is_empty() {
+            path.to_string()
+        } else {
+            format!("{}{path}", self.origin.base_path)
+        };
         let mut head = format!(
-            "{method} {path} HTTP/1.1\r\nHost: {}\r\nX-API-Key: {}\r\nUser-Agent: warden/{}\r\nConnection: close\r\n",
+            "{method} {full_path} HTTP/1.1\r\nHost: {}\r\nX-API-Key: {}\r\nUser-Agent: warden/{}\r\nConnection: close\r\n",
             self.origin.host_header,
             self.api_key,
             env!("CARGO_PKG_VERSION"),
@@ -828,6 +867,225 @@ impl ControlHttpClient {
         }
         parse_http_response(&resp_bytes)
     }
+
+    fn build_full_path(&self, path: &str) -> anyhow::Result<String> {
+        if path.bytes().any(|b| b <= 0x20 || b == 0x7f) || self.api_key.bytes().any(|b| b < 0x20) {
+            anyhow::bail!("control header/path contains illegal control bytes");
+        }
+        Ok(if self.origin.base_path.is_empty() {
+            path.to_string()
+        } else {
+            format!("{}{path}", self.origin.base_path)
+        })
+    }
+
+    /// Open a persistent SSE stream (`GET /api/v1/agent/stream`) and trigger
+    /// `wake` whenever the control plane emits `sync_wake` / `ready` / `revoked`.
+    fn stream_sse_until_closed(
+        &self,
+        path: &str,
+        running: &AtomicBool,
+        wake: &AtomicBool,
+    ) -> anyhow::Result<u16> {
+        let full_path = self.build_full_path(path)?;
+        let stream = self.connect_stream()?;
+        let sse_read_timeout = Duration::from_secs(25);
+        stream.set_read_timeout(Some(sse_read_timeout))?;
+        stream.set_write_timeout(Some(self.timeout))?;
+        let raw_sock = stream.try_clone().ok();
+
+        let req_head = format!(
+            "GET {full_path} HTTP/1.1\r\nHost: {}\r\nX-API-Key: {}\r\nAccept: text/event-stream\r\nUser-Agent: warden/{}\r\nConnection: keep-alive\r\n\r\n",
+            self.origin.host_header,
+            self.api_key,
+            env!("CARGO_PKG_VERSION"),
+        );
+
+        let mut reader: Box<dyn Read + Send> = if let Some(ref tls) = self.tls {
+            let sni_host = tls_identity_for_origin(&self.origin.host, self.tls_sni.as_deref());
+            let mut tls_stream = tls.connect(stream, sni_host)?;
+            tls_stream.write_all(req_head.as_bytes())?;
+            tls_stream.flush()?;
+            Box::new(tls_stream)
+        } else {
+            let mut tcp = stream;
+            tcp.write_all(req_head.as_bytes())?;
+            tcp.flush()?;
+            Box::new(tcp)
+        };
+
+        consume_sse_http_stream(&mut reader, raw_sock.as_ref(), running, wake)
+    }
+}
+
+fn consume_sse_http_stream<R: Read>(
+    reader: &mut R,
+    _sock: Option<&TcpStream>,
+    running: &AtomicBool,
+    wake: &AtomicBool,
+) -> anyhow::Result<u16> {
+    // 1. Read HTTP response headers up to 16 KiB.
+    let mut buf = Vec::with_capacity(2048);
+    let mut byte_buf = [0u8; 1024];
+    let (hdr_end, sep_len) = loop {
+        if !running.load(Ordering::Relaxed) {
+            return Ok(200);
+        }
+        match reader.read(&mut byte_buf) {
+            Ok(0) => anyhow::bail!("stream closed before HTTP headers"),
+            Ok(n) => {
+                if buf.len() + n > 16 * 1024 {
+                    anyhow::bail!("stream HTTP response headers exceeded 16 KiB");
+                }
+                buf.extend_from_slice(&byte_buf[..n]);
+                if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                    break (pos, 4usize);
+                }
+                if let Some(pos) = buf.windows(2).position(|w| w == b"\n\n") {
+                    break (pos, 2usize);
+                }
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e.into()),
+        }
+    };
+
+    let hdr_str = std::str::from_utf8(&buf[..hdr_end])?;
+    let mut lines = hdr_str.lines();
+    let status_line = lines
+        .next()
+        .ok_or_else(|| anyhow::anyhow!("missing stream HTTP status line"))?;
+    let status: u16 = status_line
+        .split_whitespace()
+        .nth(1)
+        .ok_or_else(|| anyhow::anyhow!("missing stream HTTP status code"))?
+        .parse()?;
+    let mut is_chunked = false;
+    for l in lines {
+        if let Some((k, v)) = l.split_once(':') {
+            if k.trim().eq_ignore_ascii_case("transfer-encoding")
+                && v.to_ascii_lowercase().contains("chunked")
+            {
+                is_chunked = true;
+            }
+        }
+    }
+    if status != 200 {
+        return Ok(status);
+    }
+
+    let mut raw_rem = buf[hdr_end + sep_len..].to_vec();
+    let mut sse_buf = Vec::with_capacity(2048);
+    let mut cur_event = String::new();
+    // RASA-008: Track only whether `data:` lines were seen for the current SSE
+    // frame instead of accumulating unbounded `cur_data` bytes in RAM.
+    let mut has_data = false;
+    let mut chunk_rem: usize = 0;
+    let mut need_chunk_eol = false;
+    let mut eof_chunk = false;
+
+    while running.load(Ordering::Relaxed) {
+        if is_chunked {
+            // Decode as much chunked payload from raw_rem into sse_buf as possible.
+            loop {
+                if need_chunk_eol {
+                    if raw_rem.starts_with(b"\r\n") {
+                        raw_rem.drain(..2);
+                        need_chunk_eol = false;
+                    } else if raw_rem.starts_with(b"\n") {
+                        raw_rem.drain(..1);
+                        need_chunk_eol = false;
+                    } else {
+                        break;
+                    }
+                }
+                if chunk_rem > 0 {
+                    let take = chunk_rem.min(raw_rem.len());
+                    if take == 0 {
+                        break;
+                    }
+                    sse_buf.extend_from_slice(&raw_rem[..take]);
+                    raw_rem.drain(..take);
+                    chunk_rem -= take;
+                    if chunk_rem == 0 {
+                        need_chunk_eol = true;
+                    }
+                    continue;
+                }
+                let eol = raw_rem
+                    .windows(2)
+                    .position(|w| w == b"\r\n")
+                    .map(|p| (p, 2usize))
+                    .or_else(|| {
+                        raw_rem
+                            .iter()
+                            .position(|&b| b == b'\n')
+                            .map(|p| (p, 1usize))
+                    });
+                let Some((line_end, elen)) = eol else {
+                    break;
+                };
+                let line_str = std::str::from_utf8(&raw_rem[..line_end])?;
+                let hex_part = line_str.split(';').next().unwrap_or("").trim();
+                let sz = usize::from_str_radix(hex_part, 16)
+                    .map_err(|_| anyhow::anyhow!("malformed chunk size {hex_part:?}"))?;
+                raw_rem.drain(..line_end + elen);
+                if sz == 0 {
+                    eof_chunk = true;
+                    break;
+                }
+                chunk_rem = sz;
+            }
+        } else if !raw_rem.is_empty() {
+            sse_buf.append(&mut raw_rem);
+        }
+
+        // Process complete lines in sse_buf.
+        while let Some(pos) = sse_buf.iter().position(|&b| b == b'\n') {
+            let mut line_bytes = sse_buf.drain(..=pos).collect::<Vec<u8>>();
+            while matches!(line_bytes.last(), Some(b'\n' | b'\r')) {
+                line_bytes.pop();
+            }
+            let line = String::from_utf8_lossy(&line_bytes);
+            if line.is_empty() {
+                if !cur_event.is_empty() || has_data {
+                    if cur_event == "sync_wake" || cur_event == "revoked" {
+                        wake.store(true, Ordering::Release);
+                        if cur_event == "revoked" {
+                            return Ok(200);
+                        }
+                    }
+                    cur_event.clear();
+                    has_data = false;
+                }
+            } else if let Some(ev) = line.strip_prefix("event:") {
+                if cur_event.len() <= 256 {
+                    cur_event = ev.trim().chars().take(128).collect();
+                }
+            } else if line.starts_with("data:") {
+                has_data = true;
+            }
+        }
+
+        if eof_chunk {
+            return Ok(200);
+        }
+
+        if sse_buf.len() > 256 * 1024 || raw_rem.len() > 256 * 1024 {
+            anyhow::bail!("SSE stream buffer exceeded 256 KiB line limit");
+        }
+
+        match reader.read(&mut byte_buf) {
+            Ok(0) => break,
+            Ok(n) => raw_rem.extend_from_slice(&byte_buf[..n]),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof && e.to_string() == "TLS closed" => {
+                break
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(200)
 }
 
 fn read_http_limited<R: Read>(
@@ -983,7 +1241,7 @@ pub fn spawn(cfg: &CloudControl, bridge: &Bridge) -> anyhow::Result<CloudControl
             .tls_key_file
             .as_deref()
             .unwrap_or_else(|| Path::new(""));
-        Some(TlsContext::new(ca, cert, key)?)
+        Some(Arc::new(TlsContext::new(ca, cert, key)?))
     } else {
         None
     };
@@ -1001,6 +1259,9 @@ pub fn spawn(cfg: &CloudControl, bridge: &Bridge) -> anyhow::Result<CloudControl
     let (ack_tx, ack_rx) = mpsc::channel::<CommandAck>();
     let (receipt_tx, receipt_rx) = mpsc::channel::<ApplyReceipt>();
     let (digest_tx, digest_rx) = mpsc::sync_channel::<crate::net_sketch::NetworkTelemetryDigest>(8);
+    let (posture_tx, posture_rx) = mpsc::sync_channel::<PostureUploadPayload>(4);
+    let posture_resync_requested = Arc::new(AtomicBool::new(false));
+    let posture_resync_c = Arc::clone(&posture_resync_requested);
     let cfg_clone = cfg.clone();
 
     let running = Arc::new(AtomicBool::new(true));
@@ -1009,7 +1270,15 @@ pub fn spawn(cfg: &CloudControl, bridge: &Bridge) -> anyhow::Result<CloudControl
         .name("warden-cloud".into())
         .spawn(move || {
             run_poller(
-                client, cfg_clone, updates_tx, ack_rx, receipt_rx, digest_rx, running_c,
+                client,
+                cfg_clone,
+                updates_tx,
+                ack_rx,
+                receipt_rx,
+                digest_rx,
+                posture_rx,
+                posture_resync_c,
+                running_c,
             );
         })?;
 
@@ -1018,6 +1287,8 @@ pub fn spawn(cfg: &CloudControl, bridge: &Bridge) -> anyhow::Result<CloudControl
         ack_tx,
         receipt_tx,
         digest_tx,
+        posture_tx,
+        posture_resync_requested,
         running,
         join: Some(join),
     })
@@ -1105,10 +1376,26 @@ impl AckJournal {
 
     fn commit_candidate(
         &mut self,
-        candidate: AckJournalDisk,
+        mut candidate: AckJournalDisk,
     ) -> Result<(), crate::blind_spots::SpoolError> {
-        let bytes = serde_json::to_vec(&candidate)
+        // RASA-092: Keep serialized journal strictly below DEFAULT_STATE_FILE_MAX_BYTES
+        // so restart recovery (`open_strict`) can never refuse our own committed file.
+        const ACK_JOURNAL_MAX_BYTES: usize =
+            crate::blind_spots::DEFAULT_STATE_FILE_MAX_BYTES - 64 * 1024;
+        let mut bytes = serde_json::to_vec(&candidate)
             .map_err(|e| crate::blind_spots::SpoolError::Serialization(e.to_string()))?;
+        while bytes.len() > ACK_JOURNAL_MAX_BYTES && !candidate.dead_letter.is_empty() {
+            let _ = candidate.dead_letter.pop_front();
+            bytes = serde_json::to_vec(&candidate)
+                .map_err(|e| crate::blind_spots::SpoolError::Serialization(e.to_string()))?;
+        }
+        if bytes.len() > ACK_JOURNAL_MAX_BYTES {
+            return Err(crate::blind_spots::SpoolError::Serialization(format!(
+                "ack journal size {} exceeds {} byte safety ceiling",
+                bytes.len(),
+                ACK_JOURNAL_MAX_BYTES
+            )));
+        }
         if self
             .path
             .parent()
@@ -1562,18 +1849,13 @@ pub fn apply_signed_fleet_security_update(
     }
 
     let first_rot = update.rotations.first().or(update.rotation.as_ref());
-    // FINDING-001 / W8-M27: On a fresh bootstrap node (no persisted FleetIdentityState
-    // yet), prefer the rotation chain's `old_key_id` when present so an unrelated
-    // superseded-key revocation never bricks an active authority key. Only fall back
-    // to `rev.revoke_key_id` when a standalone revocation arrives with no rotation chain.
-    let bootstrap_rev_kid = if first_rot.is_none() {
-        update
-            .revocation
-            .as_ref()
-            .and_then(|rev| rev.revoke_key_id.clone())
-    } else {
-        None
-    };
+    // FINDING-001 / W8-M27 / RC7-077: On a fresh bootstrap node (no persisted
+    // FleetIdentityState yet), ONLY bind `active_key_id` from a cryptographically
+    // chained rotation's `old_key_id` (which proves `old_key_id` corresponds to
+    // our pinned `active_pub_hex`). NEVER bind `"initial"` to a standalone
+    // `RevocationEnvelope`'s `revoke_key_id` — an unrelated revocation for another
+    // key ID would otherwise falsely match and revoke our own active key, bricking
+    // the node.
     let mut cand = match fleet_identity.clone() {
         Some(fi) => fi,
         None => crate::stage3_hardening::FleetIdentityState {
@@ -1583,7 +1865,6 @@ pub fn apply_signed_fleet_security_update(
             enrolled_at_unix: now_unix,
             active_key_id: first_rot
                 .map(|r| r.old_key_id.clone())
-                .or(bootstrap_rev_kid)
                 .unwrap_or_else(|| "initial".to_string()),
             active_pub_hex: verify_keys[0].clone(),
             ..Default::default()
@@ -1628,17 +1909,9 @@ pub fn apply_signed_fleet_security_update(
         if !sig_ok {
             return Err("invalid_revocation_ed25519_signature".to_string());
         }
-        // WARDEN-V6-01 / W8-M27: On TOFU-enrolled nodes where `active_key_id` is still
-        // the unbound sentinel `"initial"` (i.e. no verified rotation chain identified a
-        // distinct active key ID), bind it to `rev.revoke_key_id` so standalone
-        // bootstrap key revocation fails closed immediately.
-        if cand.active_key_id == "initial" && first_rot.is_none() {
-            if let Some(ref rkid) = rev.revoke_key_id {
-                if !rkid.is_empty() {
-                    cand.active_key_id = rkid.clone();
-                }
-            }
-        }
+        // RC7-077: Never overwrite sentinel `"initial"` with an unrelated standalone
+        // `RevocationEnvelope`'s `revoke_key_id`; only a verified rotation chain
+        // cryptographically binds `"initial"` to `first_rot.old_key_id`.
         let before = cand.clone();
         cand.apply_verified_revocation(rev);
         if cand != before {
@@ -1719,9 +1992,34 @@ pub fn apply_signed_fleet_security_update(
             }
         } else if let Some(applied_rot) = chain.iter().rfind(|r| r.new_key_id == cand.active_key_id)
         {
-            // At-least-once delivery: the agent already sits on `new_key_id`
-            // (either the single rotation or the tip/suffix of a rotation chain).
-            let step_keys = cand.trusted_public_keys(now_unix);
+            // RC7-265: At-least-once delivery for an already-applied rotation chain.
+            // Require the delivered envelope's `new_pub_hex` to match our persisted
+            // `active_pub_hex` AND accept either a currently trusted key or the
+            // recorded `previous_pub_hex` (provided it is not revoked) so expired
+            // grace windows never wedge idempotent re-delivery.
+            let same_new_pub = ct_eq(
+                applied_rot
+                    .new_pub_hex
+                    .trim()
+                    .to_ascii_lowercase()
+                    .as_bytes(),
+                cand.active_pub_hex.trim().to_ascii_lowercase().as_bytes(),
+            );
+            if !same_new_pub {
+                return Err("rotation_rejected:already_applied_new_pub_mismatch".to_string());
+            }
+            let mut step_keys = cand.trusted_public_keys(now_unix);
+            if let Some(prev_pk) = cand.previous_pub_hex.as_ref() {
+                let prev_id_revoked = cand
+                    .previous_key_id
+                    .as_ref()
+                    .is_some_and(|id| cand.revoked_key_ids.contains(id));
+                let prev_pk_lower = prev_pk.trim().to_ascii_lowercase();
+                let prev_pk_revoked = cand.revoked_pub_keys_hex.contains(&prev_pk_lower);
+                if !prev_id_revoked && !prev_pk_revoked && !step_keys.contains(&prev_pk_lower) {
+                    step_keys.push(prev_pk_lower);
+                }
+            }
             let msg = applied_rot.canonical_sign_payload();
             let sig_ok = step_keys
                 .iter()
@@ -2014,12 +2312,21 @@ pub fn process_apply_receipt(
             succeeded: true,
             ..
         } => {
-            if let Some((pv, raw)) = pending_bundle_raw.take() {
-                if pv == *version {
-                    if let Err(e) = persist_verified_bundle_cache(state_dir, &raw) {
-                        log::warn!(
-                            "cloud_control: failed to persist active signed bundle cache v{version}: {e}"
-                        );
+            // RC7-257: Persist the verified cache BEFORE advancing `cloud_anti_rollback.json`
+            // and keep `pending_bundle_raw` on failure so an ephemeral disk error never
+            // permanently strands the node at a higher watermark without a cached bundle.
+            if let Some((pv, raw)) = pending_bundle_raw.as_ref() {
+                if pv == version {
+                    match persist_verified_bundle_cache(state_dir, raw) {
+                        Ok(()) => {
+                            *pending_bundle_raw = None;
+                        }
+                        Err(e) => {
+                            log::error!(
+                                "cloud_control: failed to persist active signed bundle cache v{version} ({e}); deferring anti-rollback commit"
+                            );
+                            return;
+                        }
                     }
                 }
             }
@@ -2041,16 +2348,22 @@ pub fn process_apply_receipt(
             status: ShunApplyStatus::Applied,
             ..
         } => {
-            if let Some((pv, raw)) = pending_shun_raw.take() {
-                if pv == *version {
+            if let Some((pv, raw)) = pending_shun_raw.as_ref() {
+                if pv == version {
                     let now_unix = SystemTime::now()
                         .duration_since(UNIX_EPOCH)
                         .map(|d| d.as_secs() as i64)
                         .unwrap_or(0);
-                    if let Err(e) = persist_verified_shun_cache(state_dir, &raw, now_unix) {
-                        log::warn!(
-                            "cloud_control: failed to persist active signed shun cache v{version}: {e}"
-                        );
+                    match persist_verified_shun_cache(state_dir, raw, now_unix) {
+                        Ok(()) => {
+                            *pending_shun_raw = None;
+                        }
+                        Err(e) => {
+                            log::error!(
+                                "cloud_control: failed to persist active signed shun cache v{version} ({e}); deferring anti-rollback commit"
+                            );
+                            return;
+                        }
                     }
                 }
             }
@@ -2168,6 +2481,7 @@ pub fn is_state_degraded_locked(state_dir: &Path) -> bool {
     state_dir.join(STATE_DEGRADED_LOCK_FILE).exists()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_poller(
     client: ControlHttpClient,
     cfg: CloudControl,
@@ -2175,6 +2489,8 @@ fn run_poller(
     ack_rx: Receiver<CommandAck>,
     receipt_rx: Receiver<ApplyReceipt>,
     digest_rx: Receiver<crate::net_sketch::NetworkTelemetryDigest>,
+    posture_rx: Receiver<PostureUploadPayload>,
+    posture_resync_requested: Arc<AtomicBool>,
     running: Arc<AtomicBool>,
 ) {
     let poll_interval = Duration::from_secs(cfg.poll_interval_secs.max(5));
@@ -2224,6 +2540,20 @@ fn run_poller(
     let mut anti_rollback = match load_anti_rollback_state_strict(&anti_rollback_path) {
         Ok(st) => st,
         Err(e) => {
+            // RC7-243: Lock BEFORE quarantining so a concurrent reader/restart can
+            // never observe quarantined absence without `state_degraded.lock`.
+            if !is_state_degraded_locked(&state_dir) {
+                if let Err(le) = write_state_degraded_lock(
+                    &state_dir,
+                    "corrupted anti-rollback state detected on startup",
+                ) {
+                    log::error!(
+                        "cloud_control: aborting poller FAIL-CLOSED: cannot persist {} before quarantining anti-rollback state ({le})",
+                        STATE_DEGRADED_LOCK_FILE
+                    );
+                    return;
+                }
+            }
             let q = crate::blind_spots::quarantine_corrupted_state(&anti_rollback_path);
             log::error!(
                 "cloud_control: CRITICAL anti-rollback state load failed ({e}); quarantined={q:?}; entering FAIL-CLOSED state_degraded mode"
@@ -2254,6 +2584,18 @@ fn run_poller(
     ) {
         Ok(pair) => pair,
         Err(e) => {
+            if !is_state_degraded_locked(&state_dir) {
+                if let Err(le) = write_state_degraded_lock(
+                    &state_dir,
+                    "corrupted replay ledger detected on startup",
+                ) {
+                    log::error!(
+                        "cloud_control: aborting poller FAIL-CLOSED: cannot persist {} before quarantining replay ledger ({le})",
+                        STATE_DEGRADED_LOCK_FILE
+                    );
+                    return;
+                }
+            }
             let q = crate::blind_spots::quarantine_corrupted_state(&effective_replay_path);
             log::error!(
                     "cloud_control: CRITICAL replay ledger load failed ({e}); quarantined={q:?}; entering FAIL-CLOSED state_degraded mode"
@@ -2270,6 +2612,18 @@ fn run_poller(
     ) {
         Ok(j) => j,
         Err(e) => {
+            if !is_state_degraded_locked(&state_dir) {
+                if let Err(le) = write_state_degraded_lock(
+                    &state_dir,
+                    "corrupted ACK journal detected on startup",
+                ) {
+                    log::error!(
+                        "cloud_control: aborting poller FAIL-CLOSED: cannot persist {} before quarantining ACK journal ({le})",
+                        STATE_DEGRADED_LOCK_FILE
+                    );
+                    return;
+                }
+            }
             let q = crate::blind_spots::quarantine_corrupted_state(&ack_journal_path);
             log::error!(
                 "cloud_control: CRITICAL ACK journal load failed ({e}); quarantined={q:?}; entering FAIL-CLOSED state_degraded mode"
@@ -2305,6 +2659,18 @@ fn run_poller(
     {
         Ok(inbox) => inbox,
         Err(e) => {
+            if !is_state_degraded_locked(&state_dir) {
+                if let Err(le) = write_state_degraded_lock(
+                    &state_dir,
+                    "corrupted command inbox detected on startup",
+                ) {
+                    log::error!(
+                        "cloud_control: aborting poller FAIL-CLOSED: cannot persist {} before quarantining command inbox ({le})",
+                        STATE_DEGRADED_LOCK_FILE
+                    );
+                    return;
+                }
+            }
             let q = crate::blind_spots::quarantine_corrupted_state(&command_inbox_path);
             log::error!(
                 "cloud_control: CRITICAL command inbox load failed ({e}); quarantined={q:?}; entering FAIL-CLOSED state_degraded mode"
@@ -2331,6 +2697,18 @@ fn run_poller(
         Ok(fi) => Some(fi),
         Err(crate::blind_spots::StateLoadError::NotFoundFirstRun) => None,
         Err(e) => {
+            if !is_state_degraded_locked(&state_dir) {
+                if let Err(le) = write_state_degraded_lock(
+                    &state_dir,
+                    "corrupted fleet identity state detected on startup",
+                ) {
+                    log::error!(
+                        "cloud_control: aborting poller FAIL-CLOSED: cannot persist {} before quarantining fleet identity ({le})",
+                        STATE_DEGRADED_LOCK_FILE
+                    );
+                    return;
+                }
+            }
             let q = crate::blind_spots::quarantine_corrupted_state(&fleet_id_path);
             log::error!(
                 "cloud_control: CRITICAL fleet identity state load failed ({e}); quarantined={q:?}; entering FAIL-CLOSED state_degraded mode"
@@ -2361,6 +2739,9 @@ fn run_poller(
     let mut digest_backoff_ticks: u32 = 0;
     let mut digest_consecutive_failures: u32 = 0;
     let mut dropped_digests: u64 = 0;
+    let mut pending_posture: Option<PostureUploadPayload> = None;
+    let mut posture_backoff_ticks: u32 = 0;
+    let mut posture_failures: u32 = 0;
     let mut warned_http_key_refusal = false;
     if state_degraded && !is_state_degraded_locked(&state_dir) {
         if let Err(e) = write_state_degraded_lock(
@@ -2378,6 +2759,54 @@ fn run_poller(
     // re-hydrate them across daemon restarts and SIGHUP reloads.
     let mut pending_bundle_raw: Option<(i64, Vec<u8>)> = None;
     let mut pending_shun_raw: Option<(u64, Vec<u8>)> = None;
+    let stream_wake = Arc::new(AtomicBool::new(false));
+
+    if cfg.stream_enabled && !state_degraded {
+        let stream_client = client.clone();
+        let stream_running = Arc::clone(&running);
+        let stream_wake_c = Arc::clone(&stream_wake);
+        if let Err(e) = thread::Builder::new()
+            .name("warden-cloud-stream".into())
+            .spawn(move || {
+                let mut backoff = Duration::from_secs(1);
+                while stream_running.load(Ordering::Relaxed) {
+                    match stream_client.stream_sse_until_closed(
+                        "/api/v1/agent/stream",
+                        &stream_running,
+                        &stream_wake_c,
+                    ) {
+                        Ok(200) => {
+                            backoff = Duration::from_secs(1);
+                        }
+                        Ok(404 | 405 | 501) => {
+                            log::info!(
+                                "cloud_stream: server does not expose /api/v1/agent/stream; polling fallback active"
+                            );
+                            backoff = Duration::from_secs(60);
+                        }
+                        Ok(code @ (401 | 403)) => {
+                            log::warn!("cloud_stream: HTTP {code} from /api/v1/agent/stream");
+                            backoff = Duration::from_secs(30);
+                        }
+                        Ok(code) => {
+                            log::debug!("cloud_stream: HTTP {code}; retrying in {}s", backoff.as_secs());
+                        }
+                        Err(e) => {
+                            log::debug!("cloud_stream: disconnected ({e}); retrying in {}s", backoff.as_secs());
+                        }
+                    }
+                    let mut slept = Duration::ZERO;
+                    while slept < backoff && stream_running.load(Ordering::Relaxed) {
+                        thread::sleep(Duration::from_millis(250));
+                        slept += Duration::from_millis(250);
+                    }
+                    backoff = (backoff * 2).min(Duration::from_secs(30));
+                }
+            })
+        {
+            log::warn!("cloud_control: failed to spawn stream listener thread: {e}");
+        }
+    }
 
     while running.load(Ordering::Relaxed) {
         // W8-M30 / W8-M31: Retry any deferred durable commits before polling or crash-recovery dispatch.
@@ -2508,24 +2937,30 @@ fn run_poller(
                                             previous_pub_hex: None,
                                             grace_until_unix: 0,
                                             revoked_key_ids: std::collections::BTreeSet::new(),
+                                            revoked_pub_keys_hex: std::collections::BTreeSet::new(),
                                             node_revoked: false,
                                         };
                                         match pinned.save(&fleet_id_path) {
                                             Ok(()) => {
                                                 fleet_identity = Some(pinned);
+                                                trusted_pub_hex = Some(clean);
+                                                log::info!(
+                                                    "cloud_control: pinned WardenCloud Ed25519 signing key"
+                                                );
                                             }
                                             Err(e) => {
-                                                log::warn!(
-                                                    "cloud_control: failed to persist TOFU key to {}: {e}",
+                                                log::error!(
+                                                    "cloud_control: failed to persist TOFU key to {} ({e}); refusing in-memory trust",
                                                     fleet_id_path.display()
                                                 );
                                             }
                                         }
+                                    } else {
+                                        trusted_pub_hex = Some(clean);
+                                        log::info!(
+                                            "cloud_control: pinned WardenCloud Ed25519 signing key"
+                                        );
                                     }
-                                    trusted_pub_hex = Some(clean);
-                                    log::info!(
-                                        "cloud_control: pinned WardenCloud Ed25519 signing key"
-                                    );
                                 }
                             }
                         }
@@ -2652,45 +3087,51 @@ fn run_poller(
                         hdrs.push(("If-None-Match", etag.as_str()));
                     }
                     match client.request("GET", "/api/v1/agent/bundle", &hdrs, None) {
-                        Ok((200, body)) => match verify_and_parse_bundle_scoped_with_keys(
-                            &verify_keys,
-                            cfg.tenant_id.as_deref(),
-                            cfg.scope_id.as_deref(),
-                            last_bundle_version,
-                            &body,
-                        ) {
-                            Ok(vb) => {
-                                let next_etag = format!("\"{}\"", vb.sha256_hex);
-                                let next_ver = vb.version;
-                                // Persist PENDING state BEFORE handoff; do NOT advance high-water version yet!
-                                let mut next_pending = pending_apply.clone();
-                                next_pending.pending_bundle_version = Some(next_ver);
-                                next_pending.pending_bundle_etag = Some(next_etag);
-                                if let Err(e) =
-                                    persist_pending_apply_state(&pending_apply_path, &next_pending)
-                                {
-                                    log::error!("cloud_control: failed to persist pending bundle v{next_ver}: {e}; deferring");
-                                } else {
-                                    match updates_tx.try_send(ControlPlaneUpdate::Bundle(vb)) {
-                                        Ok(()) => {
-                                            pending_apply = next_pending;
-                                            pending_bundle_raw = Some((next_ver, body));
+                        Ok((200, body)) => {
+                            match verify_and_parse_bundle_scoped_with_keys_with_policy(
+                                &verify_keys,
+                                cfg.tenant_id.as_deref(),
+                                cfg.scope_id.as_deref(),
+                                last_bundle_version,
+                                &body,
+                                cfg.require_sig_v2,
+                            ) {
+                                Ok(vb) => {
+                                    let next_etag = format!("\"{}\"", vb.sha256_hex);
+                                    let next_ver = vb.version;
+                                    // Persist PENDING state BEFORE handoff; do NOT advance high-water version yet!
+                                    let mut next_pending = pending_apply.clone();
+                                    next_pending.pending_bundle_version = Some(next_ver);
+                                    next_pending.pending_bundle_etag = Some(next_etag);
+                                    if let Err(e) = persist_pending_apply_state(
+                                        &pending_apply_path,
+                                        &next_pending,
+                                    ) {
+                                        log::error!("cloud_control: failed to persist pending bundle v{next_ver}: {e}; deferring");
+                                    } else {
+                                        match updates_tx.try_send(ControlPlaneUpdate::Bundle(vb)) {
+                                            Ok(()) => {
+                                                pending_apply = next_pending;
+                                                pending_bundle_raw = Some((next_ver, body));
+                                            }
+                                            Err(mpsc::TrySendError::Full(_)) => {
+                                                let _ = persist_pending_apply_state(
+                                                    &pending_apply_path,
+                                                    &pending_apply,
+                                                );
+                                                log::warn!("cloud_control: update channel full; bundle v{next_ver} retry next tick");
+                                            }
+                                            Err(mpsc::TrySendError::Disconnected(_)) => return,
                                         }
-                                        Err(mpsc::TrySendError::Full(_)) => {
-                                            let _ = persist_pending_apply_state(
-                                                &pending_apply_path,
-                                                &pending_apply,
-                                            );
-                                            log::warn!("cloud_control: update channel full; bundle v{next_ver} retry next tick");
-                                        }
-                                        Err(mpsc::TrySendError::Disconnected(_)) => return,
                                     }
                                 }
+                                Err(e) => {
+                                    log::error!(
+                                        "cloud_control: REJECTED untrusted policy bundle: {e}"
+                                    );
+                                }
                             }
-                            Err(e) => {
-                                log::error!("cloud_control: REJECTED untrusted policy bundle: {e}");
-                            }
-                        },
+                        }
                         Ok((204 | 304, _)) => {}
                         Ok((code, _)) => {
                             log::warn!("cloud_control: bundle fetch returned HTTP {code}");
@@ -2717,8 +3158,10 @@ fn run_poller(
                             match verify_and_parse_commands_with_keys(
                                 &verify_keys,
                                 cfg.node_id.as_deref(),
+                                cfg.tenant_id.as_deref(),
                                 now_unix,
                                 &body,
+                                cfg.require_sig_v2,
                             ) {
                                 Ok(cmds) => {
                                     for cmd in cmds {
@@ -2920,6 +3363,16 @@ fn run_poller(
             }
         }
 
+        // 5b. Upload latest Phase 2 OS/Delta Inventory + CIS Posture report.
+        flush_posture_queue(
+            &client,
+            &posture_rx,
+            &mut pending_posture,
+            &mut posture_backoff_ticks,
+            &mut posture_failures,
+            &posture_resync_requested,
+        );
+
         // 6. Poll Ed25519-verified Ephemeral Shun Deltas (P0 #2: PENDING until Applied receipt!).
         // W8-M33: Gate ShunDelta ingestion on explicit bundle/shun opt-in.
         let node_revoked_for_shun = fleet_identity.as_ref().is_some_and(|fi| fi.node_revoked);
@@ -2940,45 +3393,49 @@ fn run_poller(
                     hdrs.push(("If-None-Match", etag.as_str()));
                 }
                 match client.request("GET", "/api/v1/agent/shun-deltas", &hdrs, None) {
-                    Ok((200, body)) => match verify_and_parse_shun_delta_scoped_with_keys(
-                        &verify_keys,
-                        cfg.tenant_id.as_deref(),
-                        last_shun_version,
-                        &body,
-                    ) {
-                        Ok(delta) => {
-                            let next_etag = format!("\"shun-v{}\"", delta.version);
-                            let next_ver = delta.version;
-                            let mut next_pending = pending_apply.clone();
-                            next_pending.pending_shun_version = Some(next_ver);
-                            next_pending.pending_shun_etag = Some(next_etag);
-                            if let Err(e) =
-                                persist_pending_apply_state(&pending_apply_path, &next_pending)
-                            {
-                                log::error!("cloud_control: failed to persist pending shun-delta v{next_ver}: {e}; deferring");
-                            } else {
-                                match updates_tx.try_send(ControlPlaneUpdate::ShunDelta(delta)) {
-                                    Ok(()) => {
-                                        pending_apply = next_pending;
-                                        pending_shun_raw = Some((next_ver, body));
-                                    }
-                                    Err(mpsc::TrySendError::Full(_)) => {
-                                        let _ = persist_pending_apply_state(
-                                            &pending_apply_path,
-                                            &pending_apply,
-                                        );
-                                        log::warn!(
+                    Ok((200, body)) => {
+                        match verify_and_parse_shun_delta_scoped_with_keys_with_policy(
+                            &verify_keys,
+                            cfg.tenant_id.as_deref(),
+                            last_shun_version,
+                            &body,
+                            cfg.require_sig_v2,
+                        ) {
+                            Ok(delta) => {
+                                let next_etag = format!("\"shun-v{}\"", delta.version);
+                                let next_ver = delta.version;
+                                let mut next_pending = pending_apply.clone();
+                                next_pending.pending_shun_version = Some(next_ver);
+                                next_pending.pending_shun_etag = Some(next_etag);
+                                if let Err(e) =
+                                    persist_pending_apply_state(&pending_apply_path, &next_pending)
+                                {
+                                    log::error!("cloud_control: failed to persist pending shun-delta v{next_ver}: {e}; deferring");
+                                } else {
+                                    match updates_tx.try_send(ControlPlaneUpdate::ShunDelta(delta))
+                                    {
+                                        Ok(()) => {
+                                            pending_apply = next_pending;
+                                            pending_shun_raw = Some((next_ver, body));
+                                        }
+                                        Err(mpsc::TrySendError::Full(_)) => {
+                                            let _ = persist_pending_apply_state(
+                                                &pending_apply_path,
+                                                &pending_apply,
+                                            );
+                                            log::warn!(
                                             "cloud_control: updates queue full; deferring shun-delta v{next_ver} (ETag unchanged)"
                                         );
+                                        }
+                                        Err(mpsc::TrySendError::Disconnected(_)) => return,
                                     }
-                                    Err(mpsc::TrySendError::Disconnected(_)) => return,
                                 }
                             }
+                            Err(e) => {
+                                log::error!("cloud_control: REJECTED untrusted shun-delta: {e}");
+                            }
                         }
-                        Err(e) => {
-                            log::error!("cloud_control: REJECTED untrusted shun-delta: {e}");
-                        }
-                    },
+                    }
                     Ok((204 | 304 | 404, _)) => {}
                     Ok((code, _)) => {
                         log::debug!("cloud_control: shun-delta poll returned HTTP {code}");
@@ -2990,7 +3447,8 @@ fn run_poller(
             }
         }
 
-        // Sleep in small slices so ACKs, apply receipts, and shutdown are processed immediately.
+        // Sleep in small slices so ACKs, apply receipts, real-time stream wakeups,
+        // and shutdown are processed immediately.
         let mut waited = Duration::ZERO;
         while waited < poll_interval && running.load(Ordering::Relaxed) {
             while let Ok(rcpt) = receipt_rx.try_recv() {
@@ -3010,7 +3468,22 @@ fn run_poller(
                     &mut deferred_ar_commits,
                 );
             }
-            match ack_rx.recv_timeout(Duration::from_millis(250)) {
+            if stream_wake.swap(false, Ordering::AcqRel) {
+                break;
+            }
+            if let Ok(p) = posture_rx.try_recv() {
+                pending_posture = Some(p);
+                posture_backoff_ticks = 0;
+                flush_posture_queue(
+                    &client,
+                    &posture_rx,
+                    &mut pending_posture,
+                    &mut posture_backoff_ticks,
+                    &mut posture_failures,
+                    &posture_resync_requested,
+                );
+            }
+            match ack_rx.recv_timeout(Duration::from_millis(50)) {
                 Ok(ack) => {
                     if ack
                         .command_id
@@ -3048,7 +3521,22 @@ fn run_poller(
                     break;
                 }
             }
-            waited += Duration::from_millis(250);
+            if stream_wake.swap(false, Ordering::AcqRel) {
+                break;
+            }
+            if let Ok(p) = posture_rx.try_recv() {
+                pending_posture = Some(p);
+                posture_backoff_ticks = 0;
+                flush_posture_queue(
+                    &client,
+                    &posture_rx,
+                    &mut pending_posture,
+                    &mut posture_backoff_ticks,
+                    &mut posture_failures,
+                    &posture_resync_requested,
+                );
+            }
+            waited += Duration::from_millis(50);
         }
     }
 
@@ -3203,6 +3691,69 @@ fn compute_backoff_ticks(consecutive_failures: u32, jitter_seed: u64) -> u32 {
     let exp = 1u32 << consecutive_failures.saturating_sub(1).min(3); // 1, 2, 4, 8
     let jitter = (jitter_seed % 3) as u32;
     (exp + jitter).min(16)
+}
+
+fn flush_posture_queue(
+    client: &ControlHttpClient,
+    posture_rx: &Receiver<PostureUploadPayload>,
+    pending_posture: &mut Option<PostureUploadPayload>,
+    backoff_ticks: &mut u32,
+    failures: &mut u32,
+    resync_requested: &Arc<AtomicBool>,
+) {
+    while let Ok(p) = posture_rx.try_recv() {
+        *pending_posture = Some(p);
+        *backoff_ticks = 0;
+    }
+    if *backoff_ticks > 0 {
+        *backoff_ticks -= 1;
+        return;
+    }
+    let Some(ref p) = pending_posture else {
+        return;
+    };
+    let Ok(json_bytes) = serde_json::to_vec(p) else {
+        *pending_posture = None;
+        return;
+    };
+    let idem = crate::stage3_hardening::compute_idempotency_key("posture", &json_bytes);
+    let hdr = [("X-Idempotency-Key", idem.as_str())];
+    match client.request("POST", "/api/v1/agent/posture", &hdr, Some(&json_bytes)) {
+        Ok((code, resp_body)) if (200..300).contains(&code) => {
+            *failures = 0;
+            if serde_json::from_slice::<serde_json::Value>(&resp_body)
+                .ok()
+                .and_then(|v| v.get("resync_required").and_then(|b| b.as_bool()))
+                == Some(true)
+            {
+                resync_requested.store(true, Ordering::Release);
+            }
+            *pending_posture = None;
+        }
+        Ok((code, _)) if is_permanent_http_error(code) => {
+            log::warn!(
+                "cloud_control: posture report rejected with permanent HTTP {code}; dropping stale report"
+            );
+            *pending_posture = None;
+            *failures = 0;
+        }
+        Ok((code, _)) => {
+            *failures = failures.saturating_add(1);
+            *backoff_ticks = compute_backoff_ticks(*failures, json_bytes.len() as u64);
+            log::warn!(
+                "cloud_control: posture push HTTP {code}; backing off {} tick(s)",
+                *backoff_ticks
+            );
+        }
+        Err(e) => {
+            *failures = failures.saturating_add(1);
+            *backoff_ticks = compute_backoff_ticks(*failures, json_bytes.len() as u64);
+            log::warn!(
+                "cloud_control: posture push failed ({e}); backing off {} tick(s)",
+                *backoff_ticks
+            );
+        }
+    }
 }
 
 /// Transactional ACK delivery loop operating on the single-file [`AckJournal`] (P0 #8).
@@ -3459,12 +4010,31 @@ fn verify_and_parse_bundle_scoped_with_keys(
     last_applied_version: Option<i64>,
     body: &[u8],
 ) -> anyhow::Result<VerifiedBundle> {
+    verify_and_parse_bundle_scoped_with_keys_with_policy(
+        trusted_keys,
+        expected_tenant_id,
+        expected_scope_id,
+        last_applied_version,
+        body,
+        true,
+    )
+}
+
+fn verify_and_parse_bundle_scoped_with_keys_with_policy(
+    trusted_keys: &[String],
+    expected_tenant_id: Option<&str>,
+    expected_scope_id: Option<&str>,
+    last_applied_version: Option<i64>,
+    body: &[u8],
+    require_sig_v2: bool,
+) -> anyhow::Result<VerifiedBundle> {
     verify_and_parse_bundle_scoped_with_keys_inner(
         trusted_keys,
         expected_tenant_id,
         expected_scope_id,
         last_applied_version,
         false,
+        require_sig_v2,
         body,
     )
 }
@@ -3475,6 +4045,7 @@ fn verify_and_parse_bundle_scoped_with_keys_inner(
     expected_scope_id: Option<&str>,
     last_applied_version: Option<i64>,
     allow_exact_version: bool,
+    require_sig_v2: bool,
     body: &[u8],
 ) -> anyhow::Result<VerifiedBundle> {
     if trusted_keys.is_empty() {
@@ -3568,15 +4139,44 @@ fn verify_and_parse_bundle_scoped_with_keys_inner(
             wire.id
         );
     }
-    let computed = compute_bundle_digest(
-        &wire.tenant_id,
-        wire.version,
-        &wire.scope_type,
-        &wire.scope_id,
-        &wire.rules_toml,
-        &wire.ioc_csv,
-        &raw_exc,
-    );
+    let computed = match wire.sig_version.as_deref() {
+        Some("v2") => compute_bundle_digest_v2(
+            &wire.id,
+            &wire.tenant_id,
+            wire.version,
+            &wire.scope_type,
+            &wire.scope_id,
+            &wire.rules_toml,
+            &wire.ioc_csv,
+            &raw_exc,
+        ),
+        Some("v1") | Some("") | None if !require_sig_v2 => {
+            // MH-02: only explicit legacy mode accepts v1/absent sig_version.
+            // Default policy rejects the downgrade surface where bundle id and
+            // tenant id were outside the signed preimage.
+            compute_bundle_digest(
+                &wire.tenant_id,
+                wire.version,
+                &wire.scope_type,
+                &wire.scope_id,
+                &wire.rules_toml,
+                &wire.ioc_csv,
+                &raw_exc,
+            )
+        }
+        Some("v1") | Some("") => {
+            anyhow::bail!(
+                "bundle {} uses legacy sig_version {:?}; v2 is required (MH-02)",
+                wire.id,
+                wire.sig_version
+            )
+        }
+        None => anyhow::bail!(
+            "bundle {} has no sig_version; v2 is required (MH-02)",
+            wire.id
+        ),
+        Some(other) => anyhow::bail!("unsupported bundle sig_version {:?}", other),
+    };
     if !ct_eq(
         computed.as_bytes(),
         wire.sha256_hex.to_ascii_lowercase().as_bytes(),
@@ -3625,14 +4225,23 @@ fn verify_and_parse_commands(
     now_unix: i64,
     body: &[u8],
 ) -> anyhow::Result<Vec<VerifiedCommand>> {
-    verify_and_parse_commands_with_keys(&[pub_hex.to_string()], expected_node_id, now_unix, body)
+    verify_and_parse_commands_with_keys(
+        &[pub_hex.to_string()],
+        expected_node_id,
+        None,
+        now_unix,
+        body,
+        true,
+    )
 }
 
 fn verify_and_parse_commands_with_keys(
     trusted_keys: &[String],
     expected_node_id: Option<&str>,
+    expected_tenant_id: Option<&str>,
     now_unix: i64,
     body: &[u8],
+    require_sig_v2: bool,
 ) -> anyhow::Result<Vec<VerifiedCommand>> {
     if trusted_keys.is_empty() {
         anyhow::bail!("no trusted Ed25519 verification keys available for commands");
@@ -3645,6 +4254,17 @@ fn verify_and_parse_commands_with_keys(
         .ok_or_else(|| {
             anyhow::anyhow!("refusing remote commands without a configured [cloud_control].node_id")
         })?;
+    // MH-02: bind command signatures to the configured local tenant. In the
+    // default v2-only policy a missing local tenant is a hard failure, and each
+    // v2 command must carry a matching non-empty `tenant_id` inside its signed
+    // preimage. Explicit legacy mode (`require_sig_v2 = false`) preserves the
+    // old v1 preimage for compatibility.
+    let expected_tenant = expected_tenant_id.map(str::trim).filter(|s| !s.is_empty());
+    if require_sig_v2 && expected_tenant.is_none() {
+        anyhow::bail!(
+            "refusing remote commands without a configured [cloud_control].tenant_id (MH-02)"
+        );
+    }
     let list: WireCommandList = serde_json::from_slice(body)?;
     let mut out = Vec::new();
     for cmd in list.commands {
@@ -3698,17 +4318,70 @@ fn verify_and_parse_commands_with_keys(
             );
             continue;
         }
-        let sign_msg = format!(
-            "{}|{}|{}|{}|{}",
-            cmd.id,
-            cmd.node_id,
-            cmd.action,
-            cmd.payload_sha256.to_ascii_lowercase(),
-            exp_unix
-        );
+        let sign_bytes: Vec<u8> = match cmd.sig_version.as_deref() {
+            Some("v2") => {
+                let cmd_tenant = cmd.tenant_id.as_deref().filter(|s| !s.trim().is_empty());
+                let Some(cmd_tenant) = cmd_tenant else {
+                    log::error!(
+                        "cloud_control: REJECTED command {} (v2 command missing signed tenant_id; MH-02)",
+                        cmd.id
+                    );
+                    continue;
+                };
+                if let Some(want_tenant) = expected_tenant {
+                    if cmd_tenant != want_tenant {
+                        log::error!(
+                            "cloud_control: REJECTED command {} (tenant_id mismatch: got '{}', expected '{}'; MH-02)",
+                            cmd.id,
+                            cmd_tenant,
+                            want_tenant
+                        );
+                        continue;
+                    }
+                }
+                let exp_str = exp_unix.to_string();
+                let payload_sha_lower = cmd.payload_sha256.to_ascii_lowercase();
+                build_len_prefixed_preimage(
+                    "warden-cmd-v2",
+                    &[
+                        cmd.id.as_bytes(),
+                        cmd.node_id.as_bytes(),
+                        cmd_tenant.as_bytes(),
+                        cmd.action.as_bytes(),
+                        payload_sha_lower.as_bytes(),
+                        exp_str.as_bytes(),
+                    ],
+                )
+            }
+            None | Some("v1") | Some("") if !require_sig_v2 => format!(
+                "{}|{}|{}|{}|{}",
+                cmd.id,
+                cmd.node_id,
+                cmd.action,
+                cmd.payload_sha256.to_ascii_lowercase(),
+                exp_unix
+            )
+            .into_bytes(),
+            None | Some("v1") | Some("") => {
+                log::error!(
+                    "cloud_control: REJECTED command {} (legacy sig_version {:?} refused; v2 required by MH-02)",
+                    cmd.id,
+                    cmd.sig_version
+                );
+                continue;
+            }
+            Some(other) => {
+                log::error!(
+                    "cloud_control: REJECTED command {} (unsupported sig_version {:?})",
+                    cmd.id,
+                    other
+                );
+                continue;
+            }
+        };
         if !trusted_keys
             .iter()
-            .any(|pk| verify_ed25519_hex(pk, sign_msg.as_bytes(), &cmd.signature_ed25519))
+            .any(|pk| verify_ed25519_hex(pk, &sign_bytes, &cmd.signature_ed25519))
         {
             log::error!(
                 "cloud_control: REJECTED command {} (invalid Ed25519 signature)",
@@ -3752,6 +4425,168 @@ fn verify_and_parse_commands_with_keys(
                 }
                 RemoteAction::UnquarantineIp { ip }
             }
+            "contain_host" => {
+                let reason = cmd
+                    .payload
+                    .get("reason")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                if reason.is_empty() || reason.len() > 256 || reason.as_bytes().contains(&0) {
+                    continue;
+                }
+                let kill_sessions = cmd
+                    .payload
+                    .get("kill_sessions")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let auto_lift_secs = cmd
+                    .payload
+                    .get("auto_lift_secs")
+                    .and_then(|v| v.as_u64())
+                    .map(|n| if n == 0 { 0 } else { n.clamp(60, 86_400) })
+                    .unwrap_or(0);
+                let lifeline_cidrs = cmd
+                    .payload
+                    .get("lifeline_cidrs")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|x| x.as_str().map(|s| s.trim().to_string()))
+                            .filter(|s| !s.is_empty())
+                            .take(16)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                RemoteAction::ContainHost {
+                    reason,
+                    kill_sessions,
+                    auto_lift_secs,
+                    lifeline_cidrs,
+                }
+            }
+            "lift_containment" => {
+                let reason = cmd
+                    .payload
+                    .get("reason")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("operator_lifted")
+                    .trim()
+                    .to_string();
+                RemoteAction::LiftContainment { reason }
+            }
+            "kill_process" => {
+                let Some(pid_u64) = cmd.payload.get("pid").and_then(|v| v.as_u64()) else {
+                    continue;
+                };
+                let Ok(pid) = u32::try_from(pid_u64) else {
+                    continue;
+                };
+                if pid <= 1 {
+                    continue;
+                }
+                let start_time = cmd.payload.get("start_time").and_then(|v| v.as_u64());
+                let signal = cmd
+                    .payload
+                    .get("signal")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("kill")
+                    .trim()
+                    .to_ascii_lowercase();
+                if !matches!(
+                    signal.as_str(),
+                    "kill" | "sigkill" | "term" | "sigterm" | "stop" | "sigstop"
+                ) {
+                    continue;
+                }
+                RemoteAction::KillProcess {
+                    pid,
+                    start_time,
+                    signal,
+                }
+            }
+            "freeze_cgroup" => {
+                let cgroup = cmd
+                    .payload
+                    .get("cgroup")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                if cgroup.is_empty() || cgroup.as_bytes().contains(&0) {
+                    continue;
+                }
+                RemoteAction::FreezeCgroup { cgroup }
+            }
+            "thaw_cgroup" => {
+                let cgroup = cmd
+                    .payload
+                    .get("cgroup")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                if cgroup.is_empty() || cgroup.as_bytes().contains(&0) {
+                    continue;
+                }
+                RemoteAction::ThawCgroup { cgroup }
+            }
+            "quarantine_file" => {
+                let path = cmd
+                    .payload
+                    .get("path")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                if path.is_empty()
+                    || !path.starts_with('/')
+                    || path.as_bytes().contains(&0)
+                    || path.len() > 4096
+                {
+                    continue;
+                }
+                RemoteAction::QuarantineFile { path }
+            }
+            "fetch_forensics" => {
+                let pid = cmd
+                    .payload
+                    .get("pid")
+                    .and_then(|v| v.as_u64())
+                    .and_then(|p| u32::try_from(p).ok())
+                    .filter(|&p| p > 0);
+                let include_sockets = cmd
+                    .payload
+                    .get("include_sockets")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true);
+                RemoteAction::FetchForensics {
+                    pid,
+                    include_sockets,
+                }
+            }
+            "set_posture" => {
+                let profile = cmd
+                    .payload
+                    .get("profile")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_ascii_lowercase();
+                if !matches!(profile.as_str(), "observe" | "balanced" | "lockdown") {
+                    continue;
+                }
+                RemoteAction::SetPosture { profile }
+            }
+            "scan_posture" => {
+                let full_inventory = cmd
+                    .payload
+                    .get("full_inventory")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true);
+                RemoteAction::ScanPosture { full_inventory }
+            }
             other => {
                 log::warn!("cloud_control: rejected non-allowlisted action {other:?}");
                 continue;
@@ -3765,6 +4600,29 @@ fn verify_and_parse_commands_with_keys(
         });
     }
     Ok(out)
+}
+
+fn compute_shun_delta_digest_v2(
+    delta_id: &str,
+    tenant_id: &str,
+    version: u64,
+    entries: &[WireShunEntry],
+) -> String {
+    let ver_str = version.to_string();
+    let mut fields_owned: Vec<Vec<u8>> = Vec::with_capacity(3 + entries.len() * 3);
+    fields_owned.push(delta_id.as_bytes().to_vec());
+    fields_owned.push(tenant_id.as_bytes().to_vec());
+    fields_owned.push(ver_str.as_bytes().to_vec());
+    for e in entries {
+        fields_owned.push(e.cidr.trim().as_bytes().to_vec());
+        fields_owned.push(e.ttl_secs.to_string().into_bytes());
+        fields_owned.push(e.reason.trim().as_bytes().to_vec());
+    }
+    let refs: Vec<&[u8]> = fields_owned.iter().map(Vec::as_slice).collect();
+    hex(&sha256(&build_len_prefixed_preimage(
+        "warden-shun-delta-v2",
+        &refs,
+    )))
 }
 
 fn compute_shun_delta_digest(tenant_id: &str, version: u64, entries: &[WireShunEntry]) -> String {
@@ -3805,11 +4663,28 @@ fn verify_and_parse_shun_delta_scoped_with_keys(
     last_applied_version: Option<u64>,
     body: &[u8],
 ) -> anyhow::Result<VerifiedShunDelta> {
+    verify_and_parse_shun_delta_scoped_with_keys_with_policy(
+        trusted_keys,
+        expected_tenant_id,
+        last_applied_version,
+        body,
+        true,
+    )
+}
+
+fn verify_and_parse_shun_delta_scoped_with_keys_with_policy(
+    trusted_keys: &[String],
+    expected_tenant_id: Option<&str>,
+    last_applied_version: Option<u64>,
+    body: &[u8],
+    require_sig_v2: bool,
+) -> anyhow::Result<VerifiedShunDelta> {
     verify_and_parse_shun_delta_scoped_with_keys_inner(
         trusted_keys,
         expected_tenant_id,
         last_applied_version,
         false,
+        require_sig_v2,
         body,
     )
 }
@@ -3819,6 +4694,7 @@ fn verify_and_parse_shun_delta_scoped_with_keys_inner(
     expected_tenant_id: Option<&str>,
     last_applied_version: Option<u64>,
     allow_exact_version: bool,
+    require_sig_v2: bool,
     body: &[u8],
 ) -> anyhow::Result<VerifiedShunDelta> {
     if trusted_keys.is_empty() {
@@ -3889,7 +4765,22 @@ fn verify_and_parse_shun_delta_scoped_with_keys_inner(
             wire.id
         );
     }
-    let expected_digest = compute_shun_delta_digest(&wire.tenant_id, wire.version, &wire.entries);
+    let expected_digest = match wire.sig_version.as_deref() {
+        Some("v2") => {
+            compute_shun_delta_digest_v2(&wire.id, &wire.tenant_id, wire.version, &wire.entries)
+        }
+        None | Some("v1") | Some("") if !require_sig_v2 => {
+            compute_shun_delta_digest(&wire.tenant_id, wire.version, &wire.entries)
+        }
+        None | Some("v1") | Some("") => {
+            anyhow::bail!(
+                "shun-delta {} uses legacy sig_version {:?}; v2 is required (MH-02)",
+                wire.id,
+                wire.sig_version
+            )
+        }
+        Some(other) => anyhow::bail!("unsupported shun-delta sig_version {:?}", other),
+    };
     if !ct_eq(
         wire.sha256_hex.to_ascii_lowercase().as_bytes(),
         expected_digest.as_bytes(),
@@ -3902,8 +4793,17 @@ fn verify_and_parse_shun_delta_scoped_with_keys_inner(
     {
         anyhow::bail!("shun-delta Ed25519 signature verification failed");
     }
+    // RASA-057: Reject oversized shun deltas instead of silently truncating
+    // entries past 256 while advancing anti-rollback version/etag state.
+    if wire.entries.len() > 256 {
+        anyhow::bail!(
+            "shun-delta {} has {} entries (max 256 supported); refusing partial apply",
+            wire.id,
+            wire.entries.len()
+        );
+    }
     let mut out = Vec::with_capacity(wire.entries.len());
-    for e in wire.entries.into_iter().take(256) {
+    for e in wire.entries {
         let parsed = crate::xdp::parse_cidr(&e.cidr)?;
         let ttl = e.ttl_secs.clamp(60, 3600);
         out.push((parsed, ttl, e.reason));
@@ -3949,11 +4849,32 @@ pub fn hydrate_cached_bundle(
     expected_scope_id: Option<&str>,
     anti_rollback_version: Option<i64>,
 ) -> anyhow::Result<Option<VerifiedBundle>> {
+    hydrate_cached_bundle_with_policy(
+        state_dir,
+        trusted_keys,
+        expected_tenant_id,
+        expected_scope_id,
+        anti_rollback_version,
+        true,
+    )
+}
+
+fn hydrate_cached_bundle_with_policy(
+    state_dir: &std::path::Path,
+    trusted_keys: &[String],
+    expected_tenant_id: Option<&str>,
+    expected_scope_id: Option<&str>,
+    anti_rollback_version: Option<i64>,
+    require_sig_v2: bool,
+) -> anyhow::Result<Option<VerifiedBundle>> {
     let path = state_dir.join(CLOUD_ACTIVE_BUNDLE_FILE);
-    let raw = match std::fs::read(&path) {
+    let raw = match crate::blind_spots::read_state_file_strict(
+        &path,
+        crate::blind_spots::DEFAULT_STATE_FILE_MAX_BYTES,
+    ) {
         Ok(b) => b,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e.into()),
+        Err(crate::blind_spots::StateLoadError::NotFoundFirstRun) => return Ok(None),
+        Err(e) => return Err(anyhow::anyhow!("reading {}: {e}", path.display())),
     };
     let vb = verify_and_parse_bundle_scoped_with_keys_inner(
         trusted_keys,
@@ -3961,6 +4882,7 @@ pub fn hydrate_cached_bundle(
         expected_scope_id,
         anti_rollback_version,
         true,
+        require_sig_v2,
         &raw,
     )?;
     Ok(Some(vb))
@@ -3993,11 +4915,32 @@ pub fn hydrate_cached_shun_delta(
     anti_rollback_version: Option<u64>,
     now_unix: i64,
 ) -> anyhow::Result<Option<VerifiedShunDelta>> {
+    hydrate_cached_shun_delta_with_policy(
+        state_dir,
+        trusted_keys,
+        expected_tenant_id,
+        anti_rollback_version,
+        now_unix,
+        true,
+    )
+}
+
+fn hydrate_cached_shun_delta_with_policy(
+    state_dir: &std::path::Path,
+    trusted_keys: &[String],
+    expected_tenant_id: Option<&str>,
+    anti_rollback_version: Option<u64>,
+    now_unix: i64,
+    require_sig_v2: bool,
+) -> anyhow::Result<Option<VerifiedShunDelta>> {
     let path = state_dir.join(CLOUD_ACTIVE_SHUN_FILE);
-    let raw = match std::fs::read(&path) {
+    let raw = match crate::blind_spots::read_state_file_strict(
+        &path,
+        crate::blind_spots::DEFAULT_STATE_FILE_MAX_BYTES,
+    ) {
         Ok(b) => b,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e.into()),
+        Err(crate::blind_spots::StateLoadError::NotFoundFirstRun) => return Ok(None),
+        Err(e) => return Err(anyhow::anyhow!("reading {}: {e}", path.display())),
     };
     let cache: PersistedShunCache = serde_json::from_slice(&raw)?;
     let mut delta = verify_and_parse_shun_delta_scoped_with_keys_inner(
@@ -4005,6 +4948,7 @@ pub fn hydrate_cached_shun_delta(
         expected_tenant_id,
         anti_rollback_version,
         true,
+        require_sig_v2,
         &cache.raw_envelope,
     )?;
     let elapsed = now_unix.saturating_sub(cache.applied_at_unix).max(0) as u64;
@@ -4061,7 +5005,18 @@ pub fn hydrate_active_cloud_state_from_disk(
     let fleet_id_path =
         crate::stage3_hardening::FleetIdentityState::derive_path(Some(&effective_replay_path))
             .unwrap_or_else(|| state_dir.join("cloud_fleet_identity.json"));
-    let fleet_identity = crate::stage3_hardening::FleetIdentityState::load(&fleet_id_path);
+    let fleet_identity = match crate::stage3_hardening::FleetIdentityState::load_strict(
+        &fleet_id_path,
+    ) {
+        Ok(fi) => Some(fi),
+        Err(crate::blind_spots::StateLoadError::NotFoundFirstRun) => None,
+        Err(e) => {
+            log::error!(
+                "cloud_control: refusing cached cloud-state hydration because fleet identity state is corrupted/unreadable ({e})"
+            );
+            return (None, None);
+        }
+    };
     if fleet_identity.as_ref().is_some_and(|fi| fi.node_revoked) {
         log::warn!("cloud_control: node is revoked; skipping cached cloud-state hydration");
         return (None, None);
@@ -4076,12 +5031,13 @@ pub fn hydrate_active_cloud_state_from_disk(
     }
 
     let bundle = if cfg.apply_signed_bundles {
-        match hydrate_cached_bundle(
+        match hydrate_cached_bundle_with_policy(
             &state_dir,
             &verify_keys,
             cfg.tenant_id.as_deref(),
             cfg.scope_id.as_deref(),
             anti_rollback.last_bundle_version,
+            cfg.require_sig_v2,
         ) {
             Ok(b) => b,
             Err(e) => {
@@ -4093,14 +5049,17 @@ pub fn hydrate_active_cloud_state_from_disk(
         None
     };
 
-    // V9-M02: Gate cached shun-delta hydration on explicit policy opt-in (`apply_signed_shuns`).
-    let shun = if cfg.apply_signed_shuns {
-        match hydrate_cached_shun_delta(
+    // Keep cached ShunDelta hydration aligned with live Step 6 polling gate
+    // (`apply_signed_bundles || apply_signed_shuns`) so committed versions never
+    // strand active fleet XDP shuns across restarts or SIGHUP reloads.
+    let shun = if cfg.apply_signed_bundles || cfg.apply_signed_shuns {
+        match hydrate_cached_shun_delta_with_policy(
             &state_dir,
             &verify_keys,
             cfg.tenant_id.as_deref(),
             anti_rollback.last_shun_version,
             now_unix,
+            cfg.require_sig_v2,
         ) {
             Ok(sd) => sd,
             Err(e) => {
@@ -4116,1324 +5075,4 @@ pub fn hydrate_active_cloud_state_from_disk(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parse_rfc3339_timestamps_accurately() {
-        assert_eq!(parse_rfc3339_unix("1970-01-01T00:00:00Z"), Some(0));
-        assert_eq!(
-            parse_rfc3339_unix("2026-12-04T12:30:45.123456Z"),
-            Some(1796387445)
-        );
-        assert_eq!(
-            parse_rfc3339_unix("2026-12-04T16:00:45+03:30"),
-            Some(1796387445)
-        );
-        assert!(parse_rfc3339_unix("not-a-timestamp").is_none());
-    }
-
-    #[test]
-    fn ed25519_verification_matches_rfc8032_test_vector() {
-        // RFC 8032 §7.1 Test Vector 1
-        let pub_hex = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a";
-        let sig_hex = "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e06522490155\
-5fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b";
-        assert!(verify_ed25519_hex(pub_hex, b"", sig_hex));
-        assert!(!verify_ed25519_hex(pub_hex, b"tampered", sig_hex));
-    }
-
-    #[test]
-    fn extracts_raw_exceptions_json_and_verifies_bundle_digest() {
-        let raw_json = r#"{"id":"b1","tenant_id":"t1","version":2,"scope_type":"tenant","scope_id":"","rules_toml":"[[rules]]\nid=\"R1\"","ioc_csv":"ip,198.51.100.9,apt,T1071","exceptions_json":[{"id":"EX1"}],"sha256_hex":"x","signature_ed25519":"y","public_key_ed25519":"z","active":true}"#;
-        let exc = extract_raw_json_field(raw_json, "exceptions_json")
-            .expect("scan")
-            .expect("extract");
-        assert_eq!(exc, r#"[{"id":"EX1"}]"#);
-        let d1 = compute_bundle_digest(
-            "t1",
-            2,
-            "tenant",
-            "",
-            "[[rules]]\nid=\"R1\"",
-            "ip,198.51.100.9,apt,T1071",
-            &exc,
-        );
-        assert_eq!(d1.len(), 64);
-    }
-
-    #[test]
-    fn chunked_http_response_decodes_cleanly() {
-        let resp = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n";
-        let (code, body) = parse_http_response(resp).expect("parse chunked");
-        assert_eq!(code, 200);
-        assert_eq!(body, b"hello world");
-    }
-
-    #[test]
-    fn tls_identity_suppresses_sni_for_ip_literals() {
-        assert_eq!(
-            tls_identity_for_origin("10.0.0.5", Some("ctrl.example.com")),
-            "10.0.0.5"
-        );
-        assert_eq!(
-            tls_identity_for_origin("fe80::1%eth0", Some("ctrl.example.com")),
-            "fe80::1%eth0"
-        );
-        assert_eq!(
-            tls_identity_for_origin("cloud.example.com", Some("override.example.com")),
-            "override.example.com"
-        );
-    }
-
-    #[test]
-    fn shun_delta_digest_is_deterministic_and_rejects_tamper() {
-        let entries = vec![WireShunEntry {
-            cidr: "203.0.113.10".into(),
-            ttl_secs: 300,
-            reason: "swarm_correlator_nodes=2".into(),
-        }];
-        let d1 = compute_shun_delta_digest("t1", 1, &entries);
-        assert_eq!(d1.len(), 64);
-
-        let body = serde_json::json!({
-            "id": "shun-1",
-            "tenant_id": "t1",
-            "version": 1,
-            "entries": [{"cidr": "203.0.113.10", "ttl_secs": 300, "reason": "swarm_correlator_nodes=2"}],
-            "sha256_hex": "0000000000000000000000000000000000000000000000000000000000000000",
-            "signature_ed25519": "00",
-            "public_key_ed25519": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
-        })
-        .to_string();
-        assert!(verify_and_parse_shun_delta(
-            "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
-            body.as_bytes()
-        )
-        .is_err());
-    }
-
-    #[test]
-    fn replay_ledger_persists_and_reloads_atomically() {
-        use std::os::unix::fs::PermissionsExt as _;
-        let dir = std::env::temp_dir().join(format!("warden-replay-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("create test dir");
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))
-            .expect("restrict test dir");
-        let path = dir.join("replay.log");
-        let mut q = VecDeque::new();
-        q.push_back(("cmd-1".to_string(), 1_700_000_000));
-        q.push_back(("cmd-2".to_string(), 1_700_000_001));
-        persist_replay_ledger(Some(&path), &q);
-        let (loaded_q, loaded_set) = load_replay_ledger(Some(&path), 16);
-        let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(loaded_q.len(), 2);
-        assert!(loaded_set.contains("cmd-1"));
-        assert!(loaded_set.contains("cmd-2"));
-    }
-
-    #[test]
-    fn verify_and_parse_commands_fails_closed_without_node_id() {
-        let err = verify_and_parse_commands("00".repeat(32).as_str(), None, 1_700_000_000, b"{}")
-            .unwrap_err();
-        assert!(err.to_string().contains("node_id"), "{err}");
-        let err2 =
-            verify_and_parse_commands("00".repeat(32).as_str(), Some("  "), 1_700_000_000, b"{}")
-                .unwrap_err();
-        assert!(err2.to_string().contains("node_id"), "{err2}");
-    }
-
-    #[test]
-    fn anti_rollback_and_replay_ledger_persist_and_refuse_symlink() {
-        let dir = std::env::temp_dir().join(format!("warden_wz06_test_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-
-        // WZ-06: Anti-rollback persistence
-        let ar_path = dir.join("cloud_anti_rollback.json");
-        let st = AntiRollbackState {
-            last_bundle_version: Some(42),
-            last_shun_version: Some(99),
-        };
-        persist_anti_rollback_state(Some(&ar_path), &st);
-        let loaded = load_anti_rollback_state(Some(&ar_path));
-        assert_eq!(loaded, st);
-
-        // WZ-08: symlinked anti-rollback state refused
-        let sym_ar = dir.join("sym_ar.json");
-        std::os::unix::fs::symlink(&ar_path, &sym_ar).unwrap();
-        assert_eq!(
-            load_anti_rollback_state(Some(&sym_ar)),
-            AntiRollbackState::default()
-        );
-
-        // WZ-05 + WZ-08: timestamped replay ledger round-trip & symlink refusal
-        let rl_path = dir.join("replay.txt");
-        let mut q = VecDeque::new();
-        q.push_back(("cmd-alpha".to_string(), 1_700_000_001));
-        q.push_back(("cmd-beta".to_string(), 1_700_000_002));
-        persist_replay_ledger(Some(&rl_path), &q);
-        let (lq, lset) = load_replay_ledger(Some(&rl_path), 100);
-        assert_eq!(lq.len(), 2);
-        assert!(lset.contains("cmd-alpha"));
-        assert!(lset.contains("cmd-beta"));
-        assert_eq!(lq[0], ("cmd-alpha".to_string(), 1_700_000_001));
-
-        let sym_rl = dir.join("sym_replay.txt");
-        std::os::unix::fs::symlink(&rl_path, &sym_rl).unwrap();
-        let (sq, sset) = load_replay_ledger(Some(&sym_rl), 100);
-        assert!(sq.is_empty() && sset.is_empty());
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn p0_1_2_bundle_and_shun_advance_only_after_successful_apply_receipt() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let dir = std::env::temp_dir().join(format!("warden_p0_12_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
-
-        let ar_path = dir.join("cloud_anti_rollback.json");
-        let pa_path = dir.join("cloud_pending_apply.json");
-        let mut last_etag = None;
-        let mut last_bver = None;
-        let mut last_setag = None;
-        let mut last_sver = None;
-        let mut ar = AntiRollbackState::default();
-        let mut pa = PendingApplyState::default();
-
-        // 1. Failed bundle apply must NOT advance version or ETag
-        apply_receipt(
-            ApplyReceipt::Bundle {
-                bundle_id: "b1".into(),
-                version: 10,
-                etag: "\"hash10\"".into(),
-                succeeded: false,
-                error: Some("invalid toml".into()),
-            },
-            &mut last_etag,
-            &mut last_bver,
-            &mut last_setag,
-            &mut last_sver,
-            &mut ar,
-            &ar_path,
-            &mut pa,
-            &pa_path,
-        );
-        assert_eq!(last_bver, None);
-        assert_eq!(last_etag, None);
-        assert_eq!(ar.last_bundle_version, None);
-
-        // 2. Successful bundle apply commits version, ETag, and disk anti-rollback
-        apply_receipt(
-            ApplyReceipt::Bundle {
-                bundle_id: "b1".into(),
-                version: 10,
-                etag: "\"hash10\"".into(),
-                succeeded: true,
-                error: None,
-            },
-            &mut last_etag,
-            &mut last_bver,
-            &mut last_setag,
-            &mut last_sver,
-            &mut ar,
-            &ar_path,
-            &mut pa,
-            &pa_path,
-        );
-        assert_eq!(last_bver, Some(10));
-        assert_eq!(last_etag.as_deref(), Some("\"hash10\""));
-        assert_eq!(
-            load_anti_rollback_state_strict(&ar_path)
-                .unwrap()
-                .last_bundle_version,
-            Some(10)
-        );
-
-        // 3. Deferred & PartialFailed ShunDelta must NOT advance version or ETag
-        for st in [ShunApplyStatus::Deferred, ShunApplyStatus::PartialFailed] {
-            apply_receipt(
-                ApplyReceipt::ShunDelta {
-                    delta_id: "s1".into(),
-                    version: 7,
-                    etag: "\"shun-v7\"".into(),
-                    status: st,
-                    applied_entries: 1,
-                    total_entries: 2,
-                },
-                &mut last_etag,
-                &mut last_bver,
-                &mut last_setag,
-                &mut last_sver,
-                &mut ar,
-                &ar_path,
-                &mut pa,
-                &pa_path,
-            );
-            assert_eq!(last_sver, None);
-            assert_eq!(last_setag, None);
-        }
-
-        // 4. Applied ShunDelta commits version & ETag durably
-        apply_receipt(
-            ApplyReceipt::ShunDelta {
-                delta_id: "s1".into(),
-                version: 7,
-                etag: "\"shun-v7\"".into(),
-                status: ShunApplyStatus::Applied,
-                applied_entries: 2,
-                total_entries: 2,
-            },
-            &mut last_etag,
-            &mut last_bver,
-            &mut last_setag,
-            &mut last_sver,
-            &mut ar,
-            &ar_path,
-            &mut pa,
-            &pa_path,
-        );
-        assert_eq!(last_sver, Some(7));
-        assert_eq!(last_setag.as_deref(), Some("\"shun-v7\""));
-        assert_eq!(
-            load_anti_rollback_state_strict(&ar_path)
-                .unwrap()
-                .last_shun_version,
-            Some(7)
-        );
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn p0_5_6_7_8_corrupted_state_ttl_pruning_and_transactional_ack_journal() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let dir = std::env::temp_dir().join(format!("warden_p0_5678_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
-
-        // P0 #5: Zero-byte & broken JSON anti-rollback must fail closed (not empty first-run)
-        let zero_ar = dir.join("zero_ar.json");
-        std::fs::write(&zero_ar, b"").unwrap();
-        assert!(matches!(
-            load_anti_rollback_state_strict(&zero_ar),
-            Err(crate::blind_spots::StateLoadError::CorruptedFormat(_))
-        ));
-        let bad_ar = dir.join("bad_ar.json");
-        std::fs::write(&bad_ar, b"{broken").unwrap();
-        assert!(matches!(
-            load_anti_rollback_state_strict(&bad_ar),
-            Err(crate::blind_spots::StateLoadError::CorruptedFormat(_))
-        ));
-
-        // P0 #7: Replay pruning NEVER evicts unexpired entries
-        let mut q = VecDeque::new();
-        let mut set = HashSet::new();
-        q.push_back(("expired-cmd".to_string(), 1000));
-        set.insert("expired-cmd".to_string());
-        q.push_back(("active-cmd".to_string(), 5000));
-        set.insert("active-cmd".to_string());
-        prune_expired_replay_entries(&mut q, &mut set, 2000);
-        assert!(!set.contains("expired-cmd"));
-        assert!(set.contains("active-cmd"));
-        assert_eq!(q.len(), 1);
-
-        // P0 #8: Single-file transactional AckJournal Outbox <-> Dead-Letter with bounded replay
-        let j_path = dir.join("cloud_ack_journal.json");
-        let mut j = AckJournal::open_strict(j_path.clone(), 4, 16).unwrap();
-        j.enqueue(CommandAck {
-            command_id: "cmd-1".into(),
-            succeeded: true,
-            summary: "ok".into(),
-        })
-        .unwrap();
-        j.move_front_to_deadletter().unwrap();
-        assert_eq!(j.active_len(), 0);
-        assert_eq!(j.dead_letter_len(), 1);
-
-        // Reload from disk -> dead-letter preserved atomically
-        let mut j2 = AckJournal::open_strict(j_path.clone(), 4, 16).unwrap();
-        assert_eq!(j2.active_len(), 0);
-        assert_eq!(j2.dead_letter_len(), 1);
-
-        // Promote dead-letter with max_replay_cycles = 2 -> stops after 2 cycles (no infinite loop)
-        for _ in 0..2 {
-            assert_eq!(j2.promote_deadletter_bounded(4, 2).unwrap(), 1);
-            assert_eq!(j2.active_len(), 1);
-            j2.move_front_to_deadletter().unwrap();
-        }
-        assert_eq!(j2.promote_deadletter_bounded(4, 2).unwrap(), 0);
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn p1_9_poison_400_classified_permanent_and_backoff_scales_with_jitter() {
-        assert!(is_permanent_http_error(400));
-        assert!(is_permanent_http_error(422));
-        assert!(!is_permanent_http_error(429));
-        assert!(!is_permanent_http_error(500));
-        assert!(!is_permanent_http_error(503));
-
-        let b1 = compute_backoff_ticks(1, 0);
-        let b2 = compute_backoff_ticks(2, 1);
-        let b4 = compute_backoff_ticks(4, 2);
-        assert!(b1 >= 1 && b2 > b1 && b4 <= 16);
-    }
-
-    #[test]
-    fn finding_1_digest_stays_in_primary_queue_when_deadletter_persist_fails() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let dir = std::env::temp_dir().join(format!("warden_f1_dl_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let primary_dir = dir.join("primary");
-        let ro_dl_dir = dir.join("readonly_dl");
-        std::fs::create_dir_all(&primary_dir).unwrap();
-        std::fs::create_dir_all(&ro_dl_dir).unwrap();
-        std::fs::set_permissions(&primary_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
-        std::fs::set_permissions(&ro_dl_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
-
-        let mut primary = crate::blind_spots::DurableSpool::<
-            crate::net_sketch::NetworkTelemetryDigest,
-        >::open_strict(primary_dir.join("digests.jsonl"), 16)
-        .unwrap();
-        let mut deadletter = crate::blind_spots::DurableSpool::<
-            crate::net_sketch::NetworkTelemetryDigest,
-        >::open_strict(ro_dl_dir.join("deadletter.jsonl"), 16)
-        .unwrap();
-
-        let digest = crate::net_sketch::NetworkTelemetryDigest {
-            node_id: "node-1".into(),
-            hostname: "host-1".into(),
-            collected_at_unix: 1_700_000_000,
-            interval_secs: 60,
-            xdp: crate::net_sketch::XdpDigestStats::default(),
-            top_talkers: Vec::new(),
-            flow_edges: Vec::new(),
-            flood_suspect_ips: Vec::new(),
-        };
-        primary.try_push_back(digest.clone()).unwrap();
-        assert_eq!(primary.len(), 1);
-
-        // Lock dead-letter directory read-only to simulate disk/permission failure.
-        std::fs::set_permissions(&ro_dl_dir, std::fs::Permissions::from_mode(0o500)).unwrap();
-        let res = archive_poison_digest(&mut primary, &mut deadletter, digest.clone());
-        assert!(
-            res.is_err(),
-            "dead-letter write into read-only dir must fail"
-        );
-        assert_eq!(
-            primary.len(),
-            1,
-            "digest MUST remain in primary queue when dead-letter persistence fails"
-        );
-        assert_eq!(deadletter.len(), 0);
-
-        // Restore write permission -> archive succeeds and removes from primary queue.
-        std::fs::set_permissions(&ro_dl_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
-        archive_poison_digest(&mut primary, &mut deadletter, digest).unwrap();
-        assert_eq!(primary.len(), 0);
-        assert_eq!(deadletter.len(), 1);
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn d1_revoked_identity_stops_fleet_security_polling() {
-        use crate::stage3_hardening::FleetIdentityState;
-
-        let mut fi = FleetIdentityState {
-            active_key_id: "key-1".to_string(),
-            active_pub_hex: "a".repeat(64),
-            previous_key_id: Some("initial".to_string()),
-            previous_pub_hex: Some("b".repeat(64)),
-            grace_until_unix: 10_000,
-            ..Default::default()
-        };
-        let pinned = Some("c".repeat(64));
-
-        // A healthy identity with a pinned key keeps polling for rotation.
-        assert!(should_poll_fleet_security(
-            &Some(fi.clone()),
-            &pinned,
-            1_000
-        ));
-
-        // Once revoked the identity trusts no key; polling must stop even though
-        // the loop may have re-pinned a server key in the same tick. Before the
-        // fix this tick logged `no_trusted_verification_key_available` every
-        // interval, forever.
-        fi.node_revoked = true;
-        assert!(fi.trusted_public_keys(1_000).is_empty());
-        assert!(!should_poll_fleet_security(&Some(fi), &pinned, 1_000));
-
-        // First run (no identity yet) with a pinned key still polls; with
-        // neither, there is nothing to poll for.
-        assert!(should_poll_fleet_security(&None, &pinned, 1_000));
-        assert!(!should_poll_fleet_security(&None, &None, 1_000));
-    }
-
-    #[test]
-    fn finding_3_fleet_identity_fail_closed_and_live_signed_rotation_revocation() {
-        use std::os::unix::fs::PermissionsExt;
-        use std::process::Command;
-
-        let dir = std::env::temp_dir().join(format!("warden_f3_fleet_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
-
-        // Part A: Corrupted FleetIdentityState MUST fail-closed (never silently None).
-        let corrupt_path = dir.join("corrupt_fleet.json");
-        std::fs::write(&corrupt_path, b"{not-valid-json").unwrap();
-        assert!(matches!(
-            crate::stage3_hardening::FleetIdentityState::load_strict(&corrupt_path),
-            Err(crate::blind_spots::StateLoadError::CorruptedFormat(_))
-        ));
-
-        // Part B: Generate a real Ed25519 keypair via openssl and test live signed rotation + revocation.
-        let key1_pem = dir.join("k1.pem");
-        let key2_pem = dir.join("k2.pem");
-        assert!(Command::new("openssl")
-            .args(["genpkey", "-algorithm", "ED25519", "-out"])
-            .arg(&key1_pem)
-            .status()
-            .unwrap()
-            .success());
-        assert!(Command::new("openssl")
-            .args(["genpkey", "-algorithm", "ED25519", "-out"])
-            .arg(&key2_pem)
-            .status()
-            .unwrap()
-            .success());
-
-        let extract_pub_hex = |pem: &std::path::Path| -> String {
-            let out = Command::new("openssl")
-                .args(["pkey", "-in"])
-                .arg(pem)
-                .args(["-pubout", "-outform", "DER"])
-                .output()
-                .unwrap();
-            assert!(out.status.success());
-            // SubjectPublicKeyInfo DER for Ed25519 is 44 bytes; last 32 bytes are raw public key.
-            let raw = &out.stdout[out.stdout.len() - 32..];
-            hex(raw)
-        };
-        let sign_msg_hex = |pem: &std::path::Path, msg: &str| -> String {
-            let msg_path = dir.join("msg.bin");
-            let sig_path = dir.join("sig.bin");
-            std::fs::write(&msg_path, msg.as_bytes()).unwrap();
-            assert!(Command::new("openssl")
-                .args(["pkeyutl", "-sign", "-inkey"])
-                .arg(pem)
-                .args(["-rawin", "-in"])
-                .arg(&msg_path)
-                .arg("-out")
-                .arg(&sig_path)
-                .status()
-                .unwrap()
-                .success());
-            let sig_bytes = std::fs::read(&sig_path).unwrap();
-            hex(&sig_bytes)
-        };
-
-        let pub1 = extract_pub_hex(&key1_pem);
-        let pub2 = extract_pub_hex(&key2_pem);
-        let fleet_path = dir.join("cloud_fleet_identity.json");
-        let mut fleet_id = Some(crate::stage3_hardening::FleetIdentityState {
-            node_id: "node-alpha".into(),
-            tenant_id: "tenant-1".into(),
-            scope_id: Some("prod".into()),
-            enrolled_at_unix: 1_700_000_000,
-            active_key_id: "key-1".into(),
-            active_pub_hex: pub1.clone(),
-            ..Default::default()
-        });
-        let mut trusted_pub = Some(pub1.clone());
-
-        // Unsigned/forged rotation MUST be rejected without mutating state.
-        let forged_rot = crate::stage3_hardening::KeyRotationEnvelope {
-            old_key_id: "key-1".into(),
-            new_key_id: "key-2".into(),
-            new_pub_hex: pub2.clone(),
-            grace_secs: 3600,
-            issued_at_unix: 1_700_000_100,
-            signature_hex: "00".repeat(64),
-        };
-        assert!(apply_signed_fleet_security_update(
-            &mut fleet_id,
-            &fleet_path,
-            &mut trusted_pub,
-            Some("node-alpha"),
-            Some("tenant-1"),
-            Some("prod"),
-            1_700_000_100,
-            &FleetSecurityUpdate {
-                rotation: Some(forged_rot),
-                revocation: None,
-                ..Default::default()
-            },
-        )
-        .is_err());
-        assert_eq!(trusted_pub.as_deref(), Some(pub1.as_str()));
-
-        // Validly signed rotation succeeds and persists to disk.
-        let mut valid_rot = crate::stage3_hardening::KeyRotationEnvelope {
-            old_key_id: "key-1".into(),
-            new_key_id: "key-2".into(),
-            new_pub_hex: pub2.clone(),
-            grace_secs: 3600,
-            issued_at_unix: 1_700_000_100,
-            signature_hex: String::new(),
-        };
-        valid_rot.signature_hex = sign_msg_hex(&key1_pem, &valid_rot.canonical_sign_payload());
-        assert!(apply_signed_fleet_security_update(
-            &mut fleet_id,
-            &fleet_path,
-            &mut trusted_pub,
-            Some("node-alpha"),
-            Some("tenant-1"),
-            Some("prod"),
-            1_700_000_100,
-            &FleetSecurityUpdate {
-                rotation: Some(valid_rot.clone()),
-                revocation: None,
-                ..Default::default()
-            },
-        )
-        .unwrap());
-        assert_eq!(trusted_pub.as_deref(), Some(pub2.as_str()));
-        let reloaded =
-            crate::stage3_hardening::FleetIdentityState::load_strict(&fleet_path).unwrap();
-        assert_eq!(reloaded.active_key_id, "key-2");
-        assert_eq!(reloaded.active_pub_hex, pub2);
-
-        // D2: the server re-serves the same rotation on every poll. Once the
-        // agent is already on key-2 (and key-1 is still inside its grace
-        // window so the signature verifies), the repeat is a benign no-op —
-        // not an error, not a state change.
-        assert!(!apply_signed_fleet_security_update(
-            &mut fleet_id,
-            &fleet_path,
-            &mut trusted_pub,
-            Some("node-alpha"),
-            Some("tenant-1"),
-            Some("prod"),
-            1_700_000_101,
-            &FleetSecurityUpdate {
-                rotation: Some(crate::stage3_hardening::KeyRotationEnvelope {
-                    old_key_id: "key-1".into(),
-                    new_key_id: "key-2".into(),
-                    new_pub_hex: pub2.clone(),
-                    grace_secs: 3600,
-                    issued_at_unix: 1_700_000_100,
-                    signature_hex: sign_msg_hex(&key1_pem, &valid_rot.canonical_sign_payload()),
-                }),
-                revocation: None,
-                ..Default::default()
-            },
-        )
-        .expect("a repeat of an already-applied rotation is benign"));
-        assert_eq!(fleet_id.as_ref().unwrap().active_key_id, "key-2");
-
-        // D1: a verified revocation must survive a rotation that is rejected in
-        // the same response. Before the fix the rotation error returned first
-        // and the revocation was never persisted.
-        let d1_path = dir.join("cloud_fleet_identity_d1.json");
-        let mut d1_id = Some(crate::stage3_hardening::FleetIdentityState {
-            node_id: "node-beta".into(),
-            tenant_id: "tenant-1".into(),
-            scope_id: Some("prod".into()),
-            enrolled_at_unix: 1_700_000_000,
-            active_key_id: "key-1".into(),
-            active_pub_hex: pub1.clone(),
-            ..Default::default()
-        });
-        let mut d1_trusted = Some(pub1.clone());
-        let mut revoke_key = crate::stage3_hardening::RevocationEnvelope {
-            revoke_key_id: Some("key-1".into()),
-            revoke_node_id: None,
-            reason: "key_compromise".into(),
-            issued_at_unix: 1_700_000_300,
-            signature_hex: String::new(),
-        };
-        revoke_key.signature_hex = sign_msg_hex(&key1_pem, &revoke_key.canonical_sign_payload());
-        let mut bogus_rot = crate::stage3_hardening::KeyRotationEnvelope {
-            old_key_id: "not-the-active-key".into(),
-            new_key_id: "key-9".into(),
-            new_pub_hex: pub2.clone(),
-            grace_secs: 60,
-            issued_at_unix: 1_700_000_300,
-            signature_hex: String::new(),
-        };
-        bogus_rot.signature_hex = sign_msg_hex(&key1_pem, &bogus_rot.canonical_sign_payload());
-        let d1_res = apply_signed_fleet_security_update(
-            &mut d1_id,
-            &d1_path,
-            &mut d1_trusted,
-            Some("node-beta"),
-            Some("tenant-1"),
-            Some("prod"),
-            1_700_000_300,
-            &FleetSecurityUpdate {
-                rotation: Some(bogus_rot),
-                revocation: Some(revoke_key),
-                ..Default::default()
-            },
-        );
-        assert!(d1_res.is_err(), "the rejected rotation is still an error");
-        let d1_reloaded = crate::stage3_hardening::FleetIdentityState::load_strict(&d1_path)
-            .expect("the verified revocation was persisted before the rotation failed");
-        assert!(d1_reloaded.revoked_key_ids.contains("key-1"));
-        assert!(d1_trusted.is_none(), "a revoked active key yields no trust");
-
-        // Validly signed node revocation (signed by rotated key-2) persists node_revoked=true & clears trusted_pub.
-        let mut valid_rev = crate::stage3_hardening::RevocationEnvelope {
-            revoke_key_id: None,
-            revoke_node_id: Some("node-alpha".into()),
-            reason: "compromised_host".into(),
-            issued_at_unix: 1_700_000_200,
-            signature_hex: String::new(),
-        };
-        valid_rev.signature_hex = sign_msg_hex(&key2_pem, &valid_rev.canonical_sign_payload());
-        assert!(apply_signed_fleet_security_update(
-            &mut fleet_id,
-            &fleet_path,
-            &mut trusted_pub,
-            Some("node-alpha"),
-            Some("tenant-1"),
-            Some("prod"),
-            1_700_000_200,
-            &FleetSecurityUpdate {
-                rotation: None,
-                revocation: Some(valid_rev),
-                ..Default::default()
-            },
-        )
-        .unwrap());
-        assert!(fleet_id.as_ref().unwrap().node_revoked);
-        assert!(trusted_pub.is_none());
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn finding_4_durable_command_inbox_crash_recovery_lifecycle() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let dir = std::env::temp_dir().join(format!("warden_f4_inbox_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
-
-        let inbox_path = dir.join("cloud_command_inbox.json");
-        let cmd1 = VerifiedCommand {
-            id: "cmd-crash-1".into(),
-            node_id: "node-1".into(),
-            expires_at_unix: 2_000_000_000,
-            action: RemoteAction::QuarantineIp {
-                ip: "203.0.113.42".into(),
-                ttl_secs: 600,
-            },
-        };
-        let cmd_expired = VerifiedCommand {
-            id: "cmd-expired-2".into(),
-            node_id: "node-1".into(),
-            expires_at_unix: 1_500_000_000,
-            action: RemoteAction::ReloadPolicy,
-        };
-
-        // 1. Record commands as RECEIVED before crash (simulating crash right after replay ledger commit).
-        {
-            let mut inbox = DurableCommandInbox::open_strict(inbox_path.clone(), 64).unwrap();
-            assert!(inbox.record_received(cmd1.clone(), 1_400_000_000).unwrap());
-            assert!(!inbox.record_received(cmd1.clone(), 1_400_000_001).unwrap()); // idempotent
-            assert!(inbox
-                .record_received(cmd_expired.clone(), 1_400_000_000)
-                .unwrap());
-            assert_eq!(
-                inbox.status_of("cmd-crash-1"),
-                Some(CommandInboxStatus::Received)
-            );
-        }
-
-        // 2. Restart after crash at t=1_600_000_000: cmd_expired emits failure ACK, cmd1 is recovered.
-        let mut inbox_restarted = DurableCommandInbox::open_strict(inbox_path.clone(), 64).unwrap();
-        let stale_acks = inbox_restarted.expire_stale_pending(1_600_000_000).unwrap();
-        assert_eq!(stale_acks.len(), 1);
-        assert_eq!(stale_acks[0].command_id, "cmd-expired-2");
-        assert!(!stale_acks[0].succeeded);
-        assert_eq!(
-            inbox_restarted.status_of("cmd-expired-2"),
-            Some(CommandInboxStatus::Failed)
-        );
-
-        let recovered = inbox_restarted.recoverable_commands(1_600_000_000);
-        assert_eq!(recovered.len(), 1);
-        assert_eq!(recovered[0], cmd1);
-
-        // 3. Mark EXECUTING -> simulate second crash -> still recoverable until ACK completes.
-        assert!(inbox_restarted
-            .mark_executing("cmd-crash-1", 1_600_000_005)
-            .unwrap());
-        let mut inbox_restarted_2 =
-            DurableCommandInbox::open_strict(inbox_path.clone(), 64).unwrap();
-        assert_eq!(
-            inbox_restarted_2.status_of("cmd-crash-1"),
-            Some(CommandInboxStatus::Executing)
-        );
-        assert_eq!(
-            inbox_restarted_2.recoverable_commands(1_600_000_010).len(),
-            1
-        );
-
-        // 4. Mark SUCCEEDED on ACK -> no longer re-dispatched.
-        assert!(inbox_restarted_2
-            .mark_completed(
-                &CommandAck {
-                    command_id: "cmd-crash-1".into(),
-                    succeeded: true,
-                    summary: "quarantined".into(),
-                },
-                1_600_000_020,
-            )
-            .unwrap());
-        assert_eq!(
-            inbox_restarted_2.status_of("cmd-crash-1"),
-            Some(CommandInboxStatus::Succeeded)
-        );
-        assert!(inbox_restarted_2
-            .recoverable_commands(1_600_000_025)
-            .is_empty());
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn multi_hop_rotation_chain_and_grace_key_verification_work() {
-        use std::os::unix::fs::PermissionsExt;
-        use std::process::Command;
-
-        let dir = std::env::temp_dir().join(format!("warden_multirot_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
-
-        let key1_pem = dir.join("k1.pem");
-        let key2_pem = dir.join("k2.pem");
-        let key3_pem = dir.join("k3.pem");
-        for kp in [&key1_pem, &key2_pem, &key3_pem] {
-            assert!(Command::new("openssl")
-                .args(["genpkey", "-algorithm", "ED25519", "-out"])
-                .arg(kp)
-                .status()
-                .unwrap()
-                .success());
-        }
-        let extract_pub_hex = |pem: &std::path::Path| -> String {
-            let out = Command::new("openssl")
-                .args(["pkey", "-in"])
-                .arg(pem)
-                .args(["-pubout", "-outform", "DER"])
-                .output()
-                .unwrap();
-            assert!(out.status.success());
-            hex(&out.stdout[out.stdout.len() - 32..])
-        };
-        let sign_msg_hex = |pem: &std::path::Path, msg: &[u8]| -> String {
-            let msg_path = dir.join("msg.bin");
-            let sig_path = dir.join("sig.bin");
-            std::fs::write(&msg_path, msg).unwrap();
-            assert!(Command::new("openssl")
-                .args(["pkeyutl", "-sign", "-inkey"])
-                .arg(pem)
-                .args(["-rawin", "-in"])
-                .arg(&msg_path)
-                .arg("-out")
-                .arg(&sig_path)
-                .status()
-                .unwrap()
-                .success());
-            hex(&std::fs::read(&sig_path).unwrap())
-        };
-
-        let pub1 = extract_pub_hex(&key1_pem);
-        let pub2 = extract_pub_hex(&key2_pem);
-        let pub3 = extract_pub_hex(&key3_pem);
-        let fleet_path = dir.join("cloud_fleet_identity.json");
-        let mut fleet_id = Some(crate::stage3_hardening::FleetIdentityState {
-            node_id: "node-offline".into(),
-            tenant_id: "tenant-1".into(),
-            scope_id: Some("prod".into()),
-            enrolled_at_unix: 1_700_000_000,
-            active_key_id: "key-1".into(),
-            active_pub_hex: pub1.clone(),
-            ..Default::default()
-        });
-        let mut trusted_pub = Some(pub1.clone());
-
-        let mut rot12 = crate::stage3_hardening::KeyRotationEnvelope {
-            old_key_id: "key-1".into(),
-            new_key_id: "key-2".into(),
-            new_pub_hex: pub2.clone(),
-            grace_secs: 3600,
-            issued_at_unix: 1_700_000_100,
-            signature_hex: String::new(),
-        };
-        rot12.signature_hex = sign_msg_hex(&key1_pem, rot12.canonical_sign_payload().as_bytes());
-        let mut rot23 = crate::stage3_hardening::KeyRotationEnvelope {
-            old_key_id: "key-2".into(),
-            new_key_id: "key-3".into(),
-            new_pub_hex: pub3.clone(),
-            grace_secs: 3600,
-            issued_at_unix: 1_700_000_200,
-            signature_hex: String::new(),
-        };
-        rot23.signature_hex = sign_msg_hex(&key2_pem, rot23.canonical_sign_payload().as_bytes());
-
-        // Offline node caught up across key-1 -> key-2 -> key-3 in a single poll.
-        assert!(apply_signed_fleet_security_update(
-            &mut fleet_id,
-            &fleet_path,
-            &mut trusted_pub,
-            Some("node-offline"),
-            Some("tenant-1"),
-            Some("prod"),
-            1_700_000_300,
-            &FleetSecurityUpdate {
-                rotation: Some(rot23.clone()),
-                rotations: vec![rot12.clone(), rot23.clone()],
-                revocation: None,
-            },
-        )
-        .unwrap());
-        assert_eq!(fleet_id.as_ref().unwrap().active_key_id, "key-3");
-        assert_eq!(trusted_pub.as_deref(), Some(pub3.as_str()));
-
-        // Trusted keys now contain both key-3 (active) AND key-2 (in-grace), so
-        // a bundle signed by key-2 verifies cleanly via _with_keys.
-        let verify_keys = trusted_verification_keys(&fleet_id, &trusted_pub, 1_700_000_350);
-        assert!(verify_keys.contains(&pub3) && verify_keys.contains(&pub2));
-
-        let digest = compute_bundle_digest("tenant-1", 5, "group", "prod", "", "", "[]");
-        let sig_by_k2 = sign_msg_hex(&key2_pem, digest.as_bytes());
-        let bundle_json = serde_json::json!({
-            "id": "b-grace-1",
-            "tenant_id": "tenant-1",
-            "version": 5,
-            "scope_type": "group",
-            "scope_id": "prod",
-            "rules_toml": "",
-            "ioc_csv": "",
-            "exceptions_json": [],
-            "sha256_hex": digest,
-            "signature_ed25519": sig_by_k2,
-            "public_key_ed25519": pub2,
-            "active": true
-        })
-        .to_string();
-        let parsed = verify_and_parse_bundle_scoped_with_keys(
-            &verify_keys,
-            Some("tenant-1"),
-            Some("prod"),
-            Some(4),
-            bundle_json.as_bytes(),
-        )
-        .expect("bundle signed by in-grace key-2 must verify");
-        assert_eq!(parsed.version, 5);
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn sec_c01_duplicate_top_level_json_key_is_rejected() {
-        let dup = r#"{"id":"b1","exceptions_json":[],"exceptions_json":[{"id":"EVIL"}]}"#;
-        let err = extract_raw_json_field(dup, "exceptions_json")
-            .expect_err("duplicate top-level key must fail closed");
-        assert!(err.to_string().contains("duplicate top-level JSON key"));
-    }
-
-    #[test]
-    fn sec_c01_decoy_exceptions_inside_string_value_is_ignored() {
-        let body = r#"{"rules_toml":"\"exceptions_json\":[]","exceptions_json":[{"id":"REAL"}]}"#;
-        let got = extract_raw_json_field(body, "exceptions_json")
-            .expect("scan")
-            .expect("field present");
-        assert_eq!(got, r#"[{"id":"REAL"}]"#);
-    }
-
-    #[test]
-    fn sec_h02_empty_tls_sni_falls_back_to_origin_host() {
-        assert_eq!(
-            tls_identity_for_origin("cloud.example.com", Some("   ")),
-            "cloud.example.com"
-        );
-        assert_eq!(
-            tls_identity_for_origin("cloud.example.com", Some("")),
-            "cloud.example.com"
-        );
-        assert_eq!(
-            tls_identity_for_origin("cloud.example.com", Some("sni.internal")),
-            "sni.internal"
-        );
-    }
-
-    #[test]
-    fn sec_m03_parse_http_response_rejects_te_and_cl_smuggling_or_truncation() {
-        let both =
-            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 5\r\n\r\n0\r\n\r\n";
-        assert!(parse_http_response(both).is_err());
-
-        let trunc = b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nshort";
-        assert!(parse_http_response(trunc).is_err());
-
-        let exact = b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhelloEXTRA";
-        let (status, body) = parse_http_response(exact).expect("valid CL");
-        assert_eq!(status, 200);
-        assert_eq!(body, b"hello");
-    }
-
-    #[test]
-    fn sec_m03_command_id_with_path_traversal_is_rejected() {
-        let body = br#"{"commands":[{"id":"../../etc/passwd","node_id":"n1","action":"reload_policy","payload":{},"payload_sha256":"44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a","expires_at":"2099-01-01T00:00:00Z","signature_ed25519":"00"}]}"#;
-        let cmds = verify_and_parse_commands_with_keys(
-            &["00".repeat(32)],
-            Some("n1"),
-            1_700_000_000,
-            body,
-        )
-        .expect("list parses");
-        assert!(cmds.is_empty(), "malicious cmd.id must be rejected");
-    }
-
-    fn gen_ed25519_keypair(dir: &std::path::Path, name: &str) -> (std::path::PathBuf, String) {
-        let pem = dir.join(format!("{name}.pem"));
-        assert!(std::process::Command::new("openssl")
-            .args(["genpkey", "-algorithm", "ED25519", "-out"])
-            .arg(&pem)
-            .status()
-            .unwrap()
-            .success());
-        let out = std::process::Command::new("openssl")
-            .args(["pkey", "-in"])
-            .arg(&pem)
-            .args(["-pubout", "-outform", "DER"])
-            .output()
-            .unwrap();
-        assert!(out.status.success());
-        let pub_hex = crate::hmac::hex(&out.stdout[out.stdout.len() - 32..]);
-        (pem, pub_hex)
-    }
-
-    fn sign_msg_hex(pem: &std::path::Path, msg: &[u8]) -> String {
-        let dir = pem.parent().unwrap();
-        let msg_path = dir.join("sec_msg.bin");
-        let sig_path = dir.join("sec_sig.bin");
-        std::fs::write(&msg_path, msg).unwrap();
-        assert!(std::process::Command::new("openssl")
-            .args(["pkeyutl", "-sign", "-inkey"])
-            .arg(pem)
-            .args(["-rawin", "-in"])
-            .arg(&msg_path)
-            .arg("-out")
-            .arg(&sig_path)
-            .status()
-            .unwrap()
-            .success());
-        crate::hmac::hex(&std::fs::read(&sig_path).unwrap())
-    }
-
-    #[test]
-    fn sec_01_revoked_or_rotated_bootstrap_key_is_never_resurrected_after_restart() {
-        let dir = std::env::temp_dir().join(format!("warden_sec01_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-
-        let (k1_pem, pub1) = gen_ed25519_keypair(&dir, "k1");
-        let (_k2_pem, pub2) = gen_ed25519_keypair(&dir, "k2");
-        let fleet_path = dir.join("cloud_fleet_identity.json");
-
-        // Fleet rotated k1 -> k2 and grace expired (or k1 revoked).
-        let fleet_id = Some(crate::stage3_hardening::FleetIdentityState {
-            node_id: "node-sec01".into(),
-            tenant_id: "tenant-1".into(),
-            scope_id: Some("prod".into()),
-            enrolled_at_unix: 1_700_000_000,
-            active_key_id: "key-2".into(),
-            active_pub_hex: pub2.clone(),
-            previous_key_id: Some("key-1".into()),
-            previous_pub_hex: Some(pub1.clone()),
-            grace_until_unix: 1_700_000_100,
-            revoked_key_ids: ["key-1".to_string()].into_iter().collect(),
-            node_revoked: false,
-        });
-        fleet_id.as_ref().unwrap().save(&fleet_path).unwrap();
-
-        // Simulate daemon restart where warden.toml still holds old bootstrap `pinned_public_key_hex = pub1`.
-        let stale_bootstrap_pub = Some(pub1.clone());
-        let keys = trusted_verification_keys(&fleet_id, &stale_bootstrap_pub, 1_700_000_050);
-        assert_eq!(
-            keys,
-            vec![pub2.clone()],
-            "revoked bootstrap key must NEVER be resurrected"
-        );
-        assert!(!keys.contains(&pub1));
-
-        // Bundle signed by revoked k1 must be rejected.
-        let digest = compute_bundle_digest("tenant-1", 10, "tenant", "", "", "", "[]");
-        let sig_k1 = sign_msg_hex(&k1_pem, digest.as_bytes());
-        let bundle_json = serde_json::json!({
-            "id": "b-revoked",
-            "tenant_id": "tenant-1",
-            "version": 10,
-            "scope_type": "tenant",
-            "scope_id": "",
-            "rules_toml": "",
-            "ioc_csv": "",
-            "exceptions_json": [],
-            "sha256_hex": digest,
-            "signature_ed25519": sig_k1,
-            "public_key_ed25519": pub1,
-            "active": true
-        })
-        .to_string();
-        assert!(
-            verify_and_parse_bundle_scoped_with_keys(
-                &keys,
-                Some("tenant-1"),
-                Some("prod"),
-                Some(9),
-                bundle_json.as_bytes()
-            )
-            .is_err(),
-            "bundle signed by revoked bootstrap key must fail verification"
-        );
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn sec_02_same_envelope_revoked_key_cannot_sign_rotation() {
-        let dir = std::env::temp_dir().join(format!("warden_sec02_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-
-        let (k1_pem, pub1) = gen_ed25519_keypair(&dir, "k1");
-        let (k2_pem, pub2) = gen_ed25519_keypair(&dir, "k2");
-        let (_k_evil_pem, pub_evil) = gen_ed25519_keypair(&dir, "kevil");
-        let fleet_path = dir.join("cloud_fleet_identity.json");
-
-        // Active is key-2, previous in-grace is key-1.
-        let mut fleet_id = Some(crate::stage3_hardening::FleetIdentityState {
-            node_id: "node-sec02".into(),
-            tenant_id: "tenant-1".into(),
-            scope_id: Some("prod".into()),
-            enrolled_at_unix: 1_700_000_000,
-            active_key_id: "key-2".into(),
-            active_pub_hex: pub2.clone(),
-            previous_key_id: Some("key-1".into()),
-            previous_pub_hex: Some(pub1.clone()),
-            grace_until_unix: 1_700_010_000,
-            revoked_key_ids: Default::default(),
-            node_revoked: false,
-        });
-        let mut trusted_pub = Some(pub2.clone());
-
-        // Legitimate revocation of key-1 signed by active key-2.
-        let mut rev = crate::stage3_hardening::RevocationEnvelope {
-            revoke_key_id: Some("key-1".into()),
-            revoke_node_id: None,
-            reason: "compromised_previous_key".into(),
-            issued_at_unix: 1_700_000_500,
-            signature_hex: String::new(),
-        };
-        rev.signature_hex = sign_msg_hex(&k2_pem, rev.canonical_sign_payload().as_bytes());
-
-        // Attacker bundles a rotation key-2 -> key-evil signed by the JUST-REVOKED key-1.
-        let mut evil_rot = crate::stage3_hardening::KeyRotationEnvelope {
-            old_key_id: "key-2".into(),
-            new_key_id: "key-evil".into(),
-            new_pub_hex: pub_evil.clone(),
-            grace_secs: 3600,
-            issued_at_unix: 1_700_000_501,
-            signature_hex: String::new(),
-        };
-        evil_rot.signature_hex =
-            sign_msg_hex(&k1_pem, evil_rot.canonical_sign_payload().as_bytes());
-
-        let res = apply_signed_fleet_security_update(
-            &mut fleet_id,
-            &fleet_path,
-            &mut trusted_pub,
-            Some("node-sec02"),
-            Some("tenant-1"),
-            Some("prod"),
-            1_700_000_600,
-            &FleetSecurityUpdate {
-                rotation: Some(evil_rot),
-                rotations: vec![],
-                revocation: Some(rev),
-            },
-        );
-        assert!(
-            res.is_err(),
-            "rotation signed by key revoked in same envelope must be rejected"
-        );
-        let fi = fleet_id.as_ref().unwrap();
-        assert!(
-            fi.revoked_key_ids.contains("key-1"),
-            "revocation must remain persisted"
-        );
-        assert_eq!(
-            fi.active_key_id, "key-2",
-            "active key must NOT rotate to key-evil"
-        );
-        assert_eq!(trusted_pub.as_deref(), Some(pub2.as_str()));
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn finding_001_bootstrap_revocation_fails_closed_and_sentinel_does_not_wedge_rotation() {
-        use std::process::Command;
-        let dir = std::env::temp_dir().join(format!(
-            "warden_finding_001_{}_{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        let key1_pem = dir.join("k1.pem");
-        let key2_pem = dir.join("k2.pem");
-        let pub_der = dir.join("k.der");
-        let gen_key = |pem: &Path| -> String {
-            assert!(Command::new("openssl")
-                .args(["genpkey", "-algorithm", "ED25519", "-out"])
-                .arg(pem)
-                .status()
-                .unwrap()
-                .success());
-            assert!(Command::new("openssl")
-                .args(["pkey", "-in"])
-                .arg(pem)
-                .args(["-pubout", "-outform", "DER", "-out"])
-                .arg(&pub_der)
-                .status()
-                .unwrap()
-                .success());
-            let der = std::fs::read(&pub_der).unwrap();
-            hex(&der[der.len() - 32..])
-        };
-        let sign_msg_hex = |pem: &Path, msg: &str| -> String {
-            let msg_path = dir.join("msg.bin");
-            let sig_path = dir.join("sig.bin");
-            std::fs::write(&msg_path, msg.as_bytes()).unwrap();
-            assert!(Command::new("openssl")
-                .args(["pkeyutl", "-sign", "-inkey"])
-                .arg(pem)
-                .args(["-rawin", "-in"])
-                .arg(&msg_path)
-                .arg("-out")
-                .arg(&sig_path)
-                .status()
-                .unwrap()
-                .success());
-            hex(&std::fs::read(&sig_path).unwrap())
-        };
-        let pub1 = gen_key(&key1_pem);
-        let pub2 = gen_key(&key2_pem);
-
-        // Part A: Standalone revocation of bootstrap key BEFORE first rotation must fail closed.
-        let id_path_a = dir.join("fleet_id_a.json");
-        let mut fleet_a: Option<crate::stage3_hardening::FleetIdentityState> = None;
-        let mut trusted_a = Some(pub1.clone());
-        let mut boot_rev = crate::stage3_hardening::RevocationEnvelope {
-            revoke_key_id: Some("k-boot-1".into()),
-            revoke_node_id: None,
-            reason: "bootstrap_compromised".into(),
-            issued_at_unix: 1_700_000_100,
-            signature_hex: String::new(),
-        };
-        boot_rev.signature_hex = sign_msg_hex(&key1_pem, &boot_rev.canonical_sign_payload());
-        let changed = apply_signed_fleet_security_update(
-            &mut fleet_a,
-            &id_path_a,
-            &mut trusted_a,
-            Some("node-1"),
-            Some("tenant-1"),
-            None,
-            1_700_000_100,
-            &FleetSecurityUpdate {
-                revocation: Some(boot_rev),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        assert!(changed);
-        assert!(
-            trusted_a.is_none(),
-            "revoked bootstrap key must immediately lose trust"
-        );
-        assert!(
-            fleet_a
-                .as_ref()
-                .unwrap()
-                .trusted_public_keys(1_700_000_100)
-                .is_empty(),
-            "persisted identity must expose zero trusted keys after bootstrap revocation"
-        );
-
-        // Part B: If a prior sentinel "initial" state exists (e.g. from unrelated node revocation),
-        // a subsequent legitimate rotation signed by the bootstrap key must NOT wedge.
-        let id_path_b = dir.join("fleet_id_b.json");
-        let mut fleet_b: Option<crate::stage3_hardening::FleetIdentityState> =
-            Some(crate::stage3_hardening::FleetIdentityState {
-                node_id: "node-2".into(),
-                tenant_id: "tenant-1".into(),
-                scope_id: None,
-                enrolled_at_unix: 1_700_000_000,
-                active_key_id: "initial".into(),
-                active_pub_hex: pub1.clone(),
-                ..Default::default()
-            });
-        let mut trusted_b = Some(pub1.clone());
-        let mut rot = crate::stage3_hardening::KeyRotationEnvelope {
-            old_key_id: "k-boot-1".into(),
-            new_key_id: "k-2".into(),
-            new_pub_hex: pub2.clone(),
-            grace_secs: 600,
-            issued_at_unix: 1_700_000_200,
-            signature_hex: String::new(),
-        };
-        rot.signature_hex = sign_msg_hex(&key1_pem, &rot.canonical_sign_payload());
-        let rotated = apply_signed_fleet_security_update(
-            &mut fleet_b,
-            &id_path_b,
-            &mut trusted_b,
-            Some("node-2"),
-            Some("tenant-1"),
-            None,
-            1_700_000_200,
-            &FleetSecurityUpdate {
-                rotation: Some(rot),
-                ..Default::default()
-            },
-        )
-        .expect("legitimate rotation after sentinel 'initial' must succeed");
-        assert!(rotated);
-        assert_eq!(fleet_b.as_ref().unwrap().active_key_id, "k-2");
-        assert_eq!(trusted_b.as_deref(), Some(pub2.as_str()));
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}
+mod tests;

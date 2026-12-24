@@ -1,0 +1,15 @@
+status=FAIL_RAW_PRESERVED — harness mountpoint precondition
+guest=w-rc10v1-bare
+result=39 PASS / 0 FAIL / 0 BLOCKED (guest_row.sh did not execute: row_rc=32)
+
+root_cause=harness-only mountpoint bug on a fresh VM:
+run_bare_host_rc10.sh masks /etc/warden with a private tmpfs mount before
+guest_row.sh, but a fresh Debian 13 VM has no /etc/warden directory, so
+`mount -t tmpfs ... /etc/warden` failed with "mount point does not exist".
+The egress, inode_guard and kill_responder steps all passed on the unchanged
+artifact/object (39/0/0), and no product code or artifact/object changed.
+
+disposition=preserved raw failed attempt; fix the rc.10 bare-host wrapper to
+create the empty /etc/warden mountpoint when absent (and fix PRETTY_NAME
+extraction for HOST.txt), then rerun the complete 57-check bare-host row from
+scratch on a fresh EVIDENCE_DIR.

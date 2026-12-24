@@ -1,0 +1,29 @@
+schema_version = 1
+mode = "observe"
+
+[egress]
+enabled = true
+cgroup_path = "/sys/fs/cgroup/warden-egr-s-2282"
+extra_cgroups = []
+arm = true
+pkt_arm = false
+
+[[egress.deny]]
+address = "fd00:99::1"
+port = 4445
+protocol = "tcp"
+
+[[egress.deny]]
+address = "10.99.0.1"
+port = 4446
+protocol = "udp"
+
+[[egress.deny]]
+address = "fd00:99::1"
+port = 4446
+protocol = "udp"
+
+[[egress.deny]]
+address = "10.99.0.1"
+port = 4447
+protocol = "tcp"

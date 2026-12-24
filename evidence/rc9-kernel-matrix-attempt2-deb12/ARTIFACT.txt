@@ -1,0 +1,4 @@
+artifact=target/release/warden
+sha256=637b55a60e8a432024a67dc2abe436dbd2dfbaecbe346dbf0e8017f3c55b2227
+expected_version=warden 0.1.0-rc.9 — eBPF object 2398328 bytes (fnv-1a 696d745eedf04ddf)
+expected_object_sha256=932a655fdf83623ad508a2a75c174912266c9a60cdd92501443c0de62bc83797

@@ -1,0 +1,12 @@
+{
+  "blocked": 0,
+  "cgroup_extra": "/sys/fs/cgroup/warden-egr-b-3107",
+  "cgroup_primary": "/sys/fs/cgroup/warden-egr-a-3107",
+  "cgroup_sibling": "/sys/fs/cgroup/warden-egr-s-3107",
+  "fail": 0,
+  "kernel": "6.12.122+deb13-amd64",
+  "netns": "warden-egr-3107",
+  "notes": [],
+  "pass": 96,
+  "warden_sha256": "9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596"
+}

@@ -1,0 +1,5 @@
+guest=w-rc9v2-deb12
+pass=251
+fail=2
+blocked=0
+verdict=FAIL

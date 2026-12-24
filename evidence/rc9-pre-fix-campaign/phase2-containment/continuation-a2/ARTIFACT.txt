@@ -1,0 +1,5 @@
+label=PRE_FIX_DISCOVERY — NOT QUALIFICATION (continuation A2 legacy-signature compatibility mode)
+timestamp=2026-12-22T13:27:49Z
+93456cbe186aa904cb8e4177ff5f2efae9b4fe73c9e1dc51ba9feeee27ed46b4  /root/qual/bin/warden
+1a362e95ec7ab959465a2dea4e1625f978437d0042e3eee0db753932c165ed65  /root/qual/bin/warden-cloud
+00d8098764ac6524fb4ff2b9476a90b1368cfc2e1c98bfd3d050151aad1be5cf  /root/qual/scripts/qualification/containment_live.py

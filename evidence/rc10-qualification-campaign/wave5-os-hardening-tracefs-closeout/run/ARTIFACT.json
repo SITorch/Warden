@@ -1,0 +1,11 @@
+{
+  "hostname": "w-rc10-closeout-deb13",
+  "kernel": "6.12.122+deb13-amd64",
+  "label": "QUALIFICATION \u2014 rc.10 Wave-5 OS hardening + tracefs live",
+  "profile_sha256": "76f2b08331e417c8406723a846c1acae38b47fa360eac293cefa55e514aff1bb",
+  "timestamp": "2026-12-23T22:39:44Z",
+  "tracefs_script_sha256": "a98ffdadff0870ee2b9cf7ebfb82c3986c41fb7cf6c054150d5fcdde44e4f140",
+  "verify_script_sha256": "45485279b9691525331a79e7332656d24fee0e533d2326d19873720a07409290",
+  "warden_sha256": "9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596",
+  "warden_version": "warden 0.1.0-rc.10 \u2014 eBPF object 2249120 bytes (fnv-1a c05189a4cf75ef6d)"
+}

@@ -119,10 +119,7 @@ impl WireMetaRecord {
             libc::AF_INET6 => {
                 let raw6: [u8; 16] = peer_slice.try_into().ok()?;
                 let v6 = Ipv6Addr::from(raw6);
-                match v6.to_ipv4_mapped() {
-                    Some(v4) => IpAddr::V4(v4),
-                    None => IpAddr::V6(v6),
-                }
+                crate::net_canon::canonicalize_ip(IpAddr::V6(v6))
             }
             _ => return None,
         };
@@ -251,6 +248,219 @@ fn read_dns_name(pkt: &[u8], start: usize) -> Option<(String, usize)> {
 
 /// Extract DNS query domain, response code, and `A`/`AAAA` answers with TTLs.
 /// Handles raw UDP DNS and TCP DNS (with 2-byte length prefix when `proto == IPPROTO_TCP`).
+/// W8-HI-13: Stateful per-flow TCP DNS stream reassembler (RFC 1035 §4.2.2 + RFC 7766).
+/// Buffers arbitrarily split 2-byte length prefixes and payloads across TCP segments
+/// and extracts all complete pipelined DNS messages from a single segment or stream.
+///
+/// Direction is part of the stream key explicitly (rather than folded into the
+/// opaque socket cookie), so egress queries and ingress responses with the same
+/// cookie never share or corrupt each other's reassembly buffer.
+#[derive(Debug, Default)]
+pub struct TcpDnsStreamAssembler {
+    streams: HashMap<(u64, IpAddr, u64, bool), TcpDnsStreamBuf>,
+}
+
+#[derive(Debug)]
+struct TcpDnsStreamBuf {
+    buf: Vec<u8>,
+    last_ts_ns: u64,
+}
+
+impl TcpDnsStreamAssembler {
+    const MAX_STREAMS: usize = 512;
+    /// RFC 1035 §4.2.2 maximum TCP DNS frame: 2-byte length prefix (65,535
+    /// max payload) + 65,535 payload bytes. Anything smaller truncates valid
+    /// large DNS messages and desynchronizes the stream.
+    const MAX_STREAM_BYTES: usize = u16::MAX as usize + 2;
+    /// Aggregate retained reassembly budget across all streams (4 MiB).
+    /// When exceeded, the oldest stream buffer is evicted first; a stream may
+    /// still hold at most one maximum-size partial frame. Per-stream buffers
+    /// are bounded by `MAX_STREAM_BYTES` (65,537 bytes) and stream count by
+    /// `MAX_STREAMS` (512); this total cap keeps worst-case memory bounded well
+    /// below `512 * 65,537` (~32 MiB).
+    const MAX_TOTAL_STREAM_BYTES: usize = 4 * 1024 * 1024;
+    const IDLE_TTL_NS: u64 = 30_000_000_000;
+
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn evict_for_budget(&mut self, incoming: usize) {
+        let mut total: usize = self.streams.values().map(|s| s.buf.len()).sum();
+        while total.saturating_add(incoming) > Self::MAX_TOTAL_STREAM_BYTES {
+            let Some(oldest_k) = self
+                .streams
+                .iter()
+                .min_by_key(|(_, v)| v.last_ts_ns)
+                .map(|(k, _)| *k)
+            else {
+                break;
+            };
+            if let Some(removed) = self.streams.remove(&oldest_k) {
+                total = total.saturating_sub(removed.buf.len());
+            }
+        }
+    }
+
+    fn make_room_for_stream(&mut self, key: (u64, IpAddr, u64, bool), ts_ns: u64) {
+        if self.streams.contains_key(&key) || self.streams.len() < Self::MAX_STREAMS {
+            return;
+        }
+        self.streams
+            .retain(|_, s| ts_ns.saturating_sub(s.last_ts_ns) <= Self::IDLE_TTL_NS);
+        while self.streams.len() >= Self::MAX_STREAMS {
+            let Some(oldest_k) = self
+                .streams
+                .iter()
+                .min_by_key(|(_, v)| v.last_ts_ns)
+                .map(|(k, _)| *k)
+            else {
+                break;
+            };
+            self.streams.remove(&oldest_k);
+        }
+    }
+
+    /// Drain every complete frame currently in `buf`. A declared length below
+    /// the 12-byte DNS header minimum is invalid framing: consume that declared
+    /// frame (or wait for its bounded <=13 bytes) and continue, so a malformed
+    /// prefix cannot leave later pipelined frames silently misaligned.
+    fn drain_complete_frames(buf: &mut Vec<u8>, out: &mut Vec<Vec<u8>>) {
+        loop {
+            if buf.len() < 2 {
+                break;
+            }
+            let msg_len = u16::from_be_bytes([buf[0], buf[1]]) as usize;
+            let frame_total = 2 + msg_len;
+            if msg_len < 12 {
+                if buf.len() < frame_total {
+                    break;
+                }
+                buf.drain(..frame_total);
+                continue;
+            }
+            if buf.len() < frame_total {
+                break;
+            }
+            out.push(buf[2..frame_total].to_vec());
+            buf.drain(..frame_total);
+        }
+        // Defense-in-depth: with u16 framing a pending partial frame can never
+        // exceed MAX_STREAM_BYTES; if internal state ever did, fail closed by
+        // clearing rather than growing without bound.
+        if buf.len() > Self::MAX_STREAM_BYTES {
+            buf.clear();
+        }
+    }
+
+    fn push_frames_for_dir(
+        &mut self,
+        ingress: bool,
+        socket_cookie: u64,
+        peer_ip: IpAddr,
+        cgroup_id: u64,
+        chunk: &[u8],
+        ts_ns: u64,
+    ) -> Vec<Vec<u8>> {
+        if chunk.is_empty() {
+            return Vec::new();
+        }
+        let key = (socket_cookie, peer_ip, cgroup_id, ingress);
+        let mut out = Vec::new();
+        let mut offset = 0usize;
+        while offset < chunk.len() {
+            let remaining = chunk.len() - offset;
+            self.evict_for_budget(remaining.min(Self::MAX_STREAM_BYTES));
+            self.make_room_for_stream(key, ts_ns);
+            let entry = self.streams.entry(key).or_insert_with(|| TcpDnsStreamBuf {
+                buf: Vec::with_capacity(512),
+                last_ts_ns: ts_ns,
+            });
+            if ts_ns.saturating_sub(entry.last_ts_ns) > Self::IDLE_TTL_NS {
+                entry.buf.clear();
+            }
+            entry.last_ts_ns = ts_ns;
+            let room = Self::MAX_STREAM_BYTES
+                .saturating_sub(entry.buf.len())
+                .max(1);
+            let take = room.min(chunk.len() - offset);
+            entry.buf.extend_from_slice(&chunk[offset..offset + take]);
+            offset += take;
+            Self::drain_complete_frames(&mut entry.buf, &mut out);
+            if entry.buf.is_empty() {
+                self.streams.remove(&key);
+            }
+        }
+        out
+    }
+
+    /// Feed a TCP DNS chunk for `(socket_cookie, peer_ip, cgroup_id)` and return
+    /// all complete `DnsAnswerSet` frames decoded from the reassembled stream.
+    ///
+    /// Compatibility wrapper retained for crate-level callers/tests; the daemon
+    /// routes through the direction-aware `push_tcp_chunk_for_dir`.
+    #[allow(dead_code)]
+    pub fn push_tcp_chunk(
+        &mut self,
+        socket_cookie: u64,
+        peer_ip: IpAddr,
+        cgroup_id: u64,
+        chunk: &[u8],
+        ts_ns: u64,
+    ) -> Vec<DnsAnswerSet> {
+        self.push_tcp_chunk_for_dir(false, socket_cookie, peer_ip, cgroup_id, chunk, ts_ns)
+    }
+
+    /// Direction-aware TCP DNS answer reassembly. `ingress == true` keys
+    /// DNS responses separately from egress queries sharing a socket cookie.
+    pub fn push_tcp_chunk_for_dir(
+        &mut self,
+        ingress: bool,
+        socket_cookie: u64,
+        peer_ip: IpAddr,
+        cgroup_id: u64,
+        chunk: &[u8],
+        ts_ns: u64,
+    ) -> Vec<DnsAnswerSet> {
+        self.push_frames_for_dir(ingress, socket_cookie, peer_ip, cgroup_id, chunk, ts_ns)
+            .into_iter()
+            .filter_map(|frame| parse_dns_answers(&frame, 17))
+            .collect()
+    }
+
+    /// W8-HI-13: Reassemble raw TCP/53 DNS frames (queries OR responses) across
+    /// arbitrary split 2-byte length prefixes and RFC 7766 pipelined segments so
+    /// userspace DPI / DGA / tunneling / domain IoC matching inspects every frame.
+    ///
+    /// Compatibility wrapper retained for crate-level callers/tests; the daemon
+    /// routes through the direction-aware `push_tcp_raw_frames_for_dir`.
+    #[allow(dead_code)]
+    pub fn push_tcp_raw_frames(
+        &mut self,
+        socket_cookie: u64,
+        peer_ip: IpAddr,
+        cgroup_id: u64,
+        chunk: &[u8],
+        ts_ns: u64,
+    ) -> Vec<Vec<u8>> {
+        self.push_tcp_raw_frames_for_dir(false, socket_cookie, peer_ip, cgroup_id, chunk, ts_ns)
+    }
+
+    /// Direction-aware raw TCP DNS frame reassembly; direction is part of the
+    /// reassembly key so ingress and egress stream state never collides.
+    pub fn push_tcp_raw_frames_for_dir(
+        &mut self,
+        ingress: bool,
+        socket_cookie: u64,
+        peer_ip: IpAddr,
+        cgroup_id: u64,
+        chunk: &[u8],
+        ts_ns: u64,
+    ) -> Vec<Vec<u8>> {
+        self.push_frames_for_dir(ingress, socket_cookie, peer_ip, cgroup_id, chunk, ts_ns)
+    }
+}
+
 pub fn parse_dns_answers(raw: &[u8], proto: u8) -> Option<DnsAnswerSet> {
     let pkt = if proto == libc::IPPROTO_TCP as u8 && raw.len() >= 14 {
         let tcp_len = usize::from(u16::from_be_bytes([raw[0], raw[1]]));
@@ -290,7 +500,9 @@ pub fn parse_dns_answers(raw: &[u8], proto: u8) -> Option<DnsAnswerSet> {
     if is_response {
         let mut cnames: Vec<(String, String)> = Vec::new();
         let mut addr_rrs: Vec<(String, DnsResolvedIp)> = Vec::new();
-        let rr_limit = ancount.min(64);
+        // RASA-045: Scan up to 256 Answer RRs while capping address RRs separately
+        // at 64, so CNAME/TXT/RRSIG padding cannot push trailing A/AAAA out of sight.
+        let rr_limit = ancount.min(256);
         for _ in 0..rr_limit {
             let Some((rr_owner, after_name)) = read_dns_name(pkt, cursor) else {
                 break;
@@ -328,17 +540,15 @@ pub fn parse_dns_answers(raw: &[u8], proto: u8) -> Option<DnsAnswerSet> {
                             cnames.push((owner_lc, cname_target.to_ascii_lowercase()));
                         }
                     }
-                    (1, 4) => {
+                    (1, 4) if addr_rrs.len() < 64 => {
                         let ip = IpAddr::V4(Ipv4Addr::new(rdata[0], rdata[1], rdata[2], rdata[3]));
                         addr_rrs.push((owner_lc, DnsResolvedIp { ip, ttl_secs: ttl }));
                     }
-                    (28, 16) => {
+                    (28, 16) if addr_rrs.len() < 64 => {
                         if let Ok(octets) = <[u8; 16]>::try_from(rdata) {
-                            let v6 = Ipv6Addr::from(octets);
-                            let ip = match v6.to_ipv4_mapped() {
-                                Some(v4) => IpAddr::V4(v4),
-                                None => IpAddr::V6(v6),
-                            };
+                            let ip = crate::net_canon::canonicalize_ip(IpAddr::V6(Ipv6Addr::from(
+                                octets,
+                            )));
                             addr_rrs.push((owner_lc, DnsResolvedIp { ip, ttl_secs: ttl }));
                         }
                     }
@@ -395,12 +605,23 @@ pub fn parse_quic_initial(pkt: &[u8]) -> Option<QuicInitialMeta> {
         return None;
     }
     let first = pkt[0];
-    // Long header bit (0x80) and Initial packet type bits (0b00 in 0x30)
-    if (first & 0x80) == 0 || ((first & 0x30) >> 4) != 0 {
+    // Long header bit (0x80).
+    if (first & 0x80) == 0 {
         return None;
     }
     let version = u32::from_be_bytes([pkt[1], pkt[2], pkt[3], pkt[4]]);
     if version == 0 {
+        return None;
+    }
+    // W8-HI-14: QUIC v1 (RFC 9000) uses packet type 0b00 for Initial,
+    // whereas QUIC v2 (RFC 9369, version 0x6b3343cf) uses packet type 0b01.
+    let pkt_type = (first & 0x30) >> 4;
+    let is_initial = if version == 0x6b33_43cf {
+        pkt_type == 1
+    } else {
+        pkt_type == 0
+    };
+    if !is_initial {
         return None;
     }
     let dcid_len = usize::from(*pkt.get(5)?);
@@ -433,6 +654,11 @@ pub fn domain_matches_pattern(fqdn: &str, pattern: &str) -> bool {
         host == pat
     }
 }
+
+/// Distinct generation band for DNS-pinned rules so quarantine `emergency_disarm_lpm`
+/// (which uses `1..DNS_PIN_GENERATION_BASE`) and containment (`u32::MAX`) never
+/// collide with or accidentally flush DNS pins.
+pub const DNS_PIN_GENERATION_BASE: u32 = 0x8000_0000;
 
 /// Result of evaluating a resolved FQDN against `[dpi].dns_pin_*` policy.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -474,7 +700,7 @@ impl DnsPinnedPolicyEngine {
             protected_ips: HashSet::new(),
             trusted_resolvers: HashSet::new(),
             active_pins: HashMap::new(),
-            generation: 1,
+            generation: DNS_PIN_GENERATION_BASE,
             truncated_dns_responses: 0,
         }
     }
@@ -495,14 +721,9 @@ impl DnsPinnedPolicyEngine {
         self.truncated_dns_responses
     }
 
+    #[inline]
     fn canonicalize_ip(ip: IpAddr) -> IpAddr {
-        match ip {
-            IpAddr::V6(v6) => v6
-                .to_ipv4_mapped()
-                .map(IpAddr::V4)
-                .unwrap_or(IpAddr::V6(v6)),
-            v4 => v4,
-        }
+        crate::net_canon::canonicalize_ip(ip)
     }
 
     /// Populate `trusted_resolvers` from explicit config entries or `/etc/resolv.conf`.
@@ -534,6 +755,10 @@ impl DnsPinnedPolicyEngine {
         }
     }
 
+    pub fn clear_protected_ips(&mut self) {
+        self.protected_ips.clear();
+    }
+
     pub fn protect_ip(&mut self, raw: &str) {
         let trimmed = raw.trim().trim_start_matches('[').trim_end_matches(']');
         if let Ok(ip) = trimmed.parse::<IpAddr>() {
@@ -545,7 +770,15 @@ impl DnsPinnedPolicyEngine {
         self.pin_deny = pin_deny;
         self.pin_allow = pin_allow;
         self.enforce = enforce;
-        self.generation = self.generation.wrapping_add(1).max(1);
+        if !enforce {
+            self.active_pins.clear();
+        }
+        self.generation =
+            if self.generation >= u32::MAX - 1 || self.generation < DNS_PIN_GENERATION_BASE {
+                DNS_PIN_GENERATION_BASE
+            } else {
+                self.generation + 1
+            };
     }
 
     fn is_protected_or_local(ip: IpAddr, protected: &HashSet<IpAddr>) -> bool {
@@ -578,6 +811,19 @@ impl DnsPinnedPolicyEngine {
         }
     }
 
+    /// True when `domain` matches `pin_deny` without matching `pin_allow`.
+    pub fn is_denied_domain(&self, domain: &str) -> bool {
+        !self.pin_deny.is_empty()
+            && !self
+                .pin_allow
+                .iter()
+                .any(|pat| domain_matches_pattern(domain, pat))
+            && self
+                .pin_deny
+                .iter()
+                .any(|pat| domain_matches_pattern(domain, pat))
+    }
+
     /// Evaluate resolved DNS answers against FQDN pin rules, scoped strictly to
     /// the requesting `cgroup_id` and verified resolver `src_ip` (H-1).
     pub fn apply_dns_answers_scoped(
@@ -588,13 +834,28 @@ impl DnsPinnedPolicyEngine {
         now_ns: u64,
         mut maps: Option<(&mut dyn EgressLpmV4Map, &mut dyn EgressLpmV6Map)>,
     ) -> Option<DnsPinOutcome> {
-        if !answers.is_response
-            || answers.rcode != 0
-            || answers.answers.is_empty()
-            || self.pin_deny.is_empty()
-            || cgroup_id == 0
+        if !answers.is_response || answers.rcode != 0 || self.pin_deny.is_empty() || cgroup_id == 0
         {
             return None;
+        }
+        if !self.is_denied_domain(&answers.qname) {
+            return None;
+        }
+        if answers.answers.is_empty() {
+            // RASA-045: Surface empty-answer outcomes on pin_deny responses (e.g. truncated
+            // >1024B / >256-RR padding evasion attempts) rather than silently returning None.
+            log::warn!(
+                "wire_tap [dns_pin_evasion_suspect enforce={}]: zero pin-able addresses extracted for denied domain {}",
+                self.enforce,
+                answers.qname
+            );
+            return Some(DnsPinOutcome {
+                domain: answers.qname.clone(),
+                pinned_ips: Vec::new(),
+                skipped_protected: 0,
+                enforced: false,
+                ttl_secs: 0,
+            });
         }
         let canon_src = Self::canonicalize_ip(src_ip);
         if self.enforce && !self.trusted_resolvers.contains(&canon_src) {
@@ -647,60 +908,42 @@ impl DnsPinnedPolicyEngine {
                 continue;
             }
             let pin_key = (cgroup_id, ans.ip);
-            // W8-H08: Enforce per-cgroup quota (512) and global MAX_PINNED_IPS via
-            // soonest-expiring eviction rather than silently halting all DNS pinning.
-            const MAX_PINNED_IPS_PER_CGROUP: usize = 512;
-            if !self.active_pins.contains_key(&pin_key) {
+            let ttl_secs = u64::from(ans.ttl_secs).clamp(30, MAX_DNS_PIN_TTL_SECS);
+            let expires_ns = eff_now.saturating_add(ttl_secs.saturating_mul(1_000_000_000));
+            max_ttl_secs = max_ttl_secs.max(ttl_secs);
+
+            // Evict soonest-expiring pin whenever per-cgroup (512) or global
+            // `MAX_PINNED_IPS` cap is reached — in BOTH Shadow and Enforce modes
+            // so `active_pins` can never grow without bound.
+            let evict_victim = || -> Option<(u64, IpAddr, usize)> {
+                const MAX_PINNED_IPS_PER_CGROUP: usize = 512;
+                if self.active_pins.contains_key(&pin_key) {
+                    return None;
+                }
                 let cg_count = self
                     .active_pins
                     .keys()
                     .filter(|(cg, _)| *cg == cgroup_id)
                     .count();
-                let victim: Option<(u64, IpAddr)> = if cg_count >= MAX_PINNED_IPS_PER_CGROUP {
+                if cg_count >= MAX_PINNED_IPS_PER_CGROUP {
                     self.active_pins
                         .iter()
                         .filter(|((cg, _), _)| *cg == cgroup_id)
                         .min_by_key(|(_, exp)| **exp)
-                        .map(|(k, _)| *k)
+                        .map(|(k, _)| (k.0, k.1, cg_count))
                 } else if self.active_pins.len() >= MAX_PINNED_IPS {
                     self.active_pins
                         .iter()
                         .min_by_key(|(_, exp)| **exp)
-                        .map(|(k, _)| *k)
+                        .map(|(k, _)| (k.0, k.1, cg_count))
                 } else {
                     None
-                };
-                if let Some((ev_cg, ev_ip)) = victim {
-                    self.active_pins.remove(&(ev_cg, ev_ip));
-                    if self.enforce {
-                        if let Some((ref mut map4, ref mut map6)) = maps {
-                            let ev_cidr = match ev_ip {
-                                IpAddr::V4(v4) => format!("{v4}/32"),
-                                IpAddr::V6(v6) => format!("{v6}/128"),
-                            };
-                            if let Ok(compiled_ev) = compile_cidr_key(&ev_cidr, ev_cg) {
-                                match compiled_ev {
-                                    CompiledLpmKey::V4(k) => {
-                                        let _ = map4.remove(&k);
-                                    }
-                                    CompiledLpmKey::V6(k) => {
-                                        let _ = map6.remove(&k);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    log::warn!(
-                        "wire_tap: DNS pin capacity pressure (total={}, cg={}); evicted soonest-expiring pin ({ev_ip})",
-                        self.active_pins.len(),
-                        cg_count
-                    );
                 }
-            }
-            let ttl_secs = u64::from(ans.ttl_secs).clamp(30, MAX_DNS_PIN_TTL_SECS);
-            let expires_ns = eff_now.saturating_add(ttl_secs.saturating_mul(1_000_000_000));
-            max_ttl_secs = max_ttl_secs.max(ttl_secs);
+            };
 
+            // RASA-068: Check static ALLOW/DENY preservation BEFORE evicting any
+            // existing active pin, and only remove victim BPF entries that still
+            // belong to the DNS-pin generation band (`DNS_PIN_GENERATION_BASE..u32::MAX`).
             if self.enforce {
                 if let Some((ref mut map4, ref mut map6)) = maps {
                     let cidr = match ans.ip {
@@ -728,6 +971,47 @@ impl DnsPinnedPolicyEngine {
                             skipped_protected += 1;
                             continue;
                         }
+
+                        // W8-H08: Enforce per-cgroup quota (512) and global MAX_PINNED_IPS via
+                        // soonest-expiring eviction only after static-preservation check passes.
+                        if let Some((ev_cg, ev_ip, cg_count)) = evict_victim() {
+                            self.active_pins.remove(&(ev_cg, ev_ip));
+                            let ev_cidr = match ev_ip {
+                                IpAddr::V4(v4) => format!("{v4}/32"),
+                                IpAddr::V6(v6) => format!("{v6}/128"),
+                            };
+                            if let Ok(compiled_ev) = compile_cidr_key(&ev_cidr, ev_cg) {
+                                let is_dns_pin = |r: &LpmRule| {
+                                    r.expires_ns > 0
+                                        && r.generation >= DNS_PIN_GENERATION_BASE
+                                        && r.generation < u32::MAX
+                                };
+                                match compiled_ev {
+                                    CompiledLpmKey::V4(k) => {
+                                        if existing_v4
+                                            .iter()
+                                            .any(|(ek, r)| *ek == k && is_dns_pin(r))
+                                        {
+                                            let _ = map4.remove(&k);
+                                        }
+                                    }
+                                    CompiledLpmKey::V6(k) => {
+                                        if existing_v6
+                                            .iter()
+                                            .any(|(ek, r)| *ek == k && is_dns_pin(r))
+                                        {
+                                            let _ = map6.remove(&k);
+                                        }
+                                    }
+                                }
+                            }
+                            log::warn!(
+                                "wire_tap: DNS pin capacity pressure (total={}, cg={}); evicted soonest-expiring pin ({ev_ip})",
+                                self.active_pins.len(),
+                                cg_count
+                            );
+                        }
+
                         let rule = LpmRule {
                             deny: 1,
                             generation: self.generation,
@@ -748,6 +1032,9 @@ impl DnsPinnedPolicyEngine {
                     }
                 }
             } else {
+                if let Some((ev_cg, ev_ip, _)) = evict_victim() {
+                    self.active_pins.remove(&(ev_cg, ev_ip));
+                }
                 self.active_pins.insert(pin_key, expires_ns);
                 pinned_ips.push(ans.ip);
             }
@@ -1096,5 +1383,109 @@ mod tests {
             "RFC1918, CGNAT, ULA, and static-ALLOW-covered IP must all be skipped"
         );
         assert!(m6.0.is_empty(), "IPv6 ULA must never be inserted");
+    }
+
+    #[test]
+    fn rasa_068_dns_pin_eviction_skips_static_preserves_and_non_dns_entries() {
+        let mut engine = DnsPinnedPolicyEngine::new(vec!["*.evil.example".into()], vec![], true);
+        let resolver: IpAddr = "9.9.9.9".parse().unwrap();
+        engine.load_trusted_resolvers(&["9.9.9.9".into()]);
+
+        let mut m4 = MockLpm4::default();
+        let mut m6 = MockLpm6::default();
+
+        // Fill per-cgroup quota (512) with genuine DNS pins (`generation >= DNS_PIN_GENERATION_BASE`),
+        // except replace index 0's BPF map value with a `generation = 5` Quarantine rule to
+        // prove victim eviction won't delete non-DNS-pin BPF entries.
+        let non_dns_k = match compile_cidr_key("198.51.100.1/32", 42).unwrap() {
+            CompiledLpmKey::V4(k) => k,
+            _ => unreachable!(),
+        };
+        for idx in 1..=512u32 {
+            let b3 = 100 + ((idx - 1) / 250) as u8;
+            let b4 = 1 + ((idx - 1) % 250) as u8;
+            let ip: IpAddr = format!("198.51.{b3}.{b4}").parse().unwrap();
+            engine.active_pins.insert((42, ip), 1_000 + u64::from(idx));
+            if let CompiledLpmKey::V4(k) = compile_cidr_key(&format!("{ip}/32"), 42).unwrap() {
+                m4.0.insert(
+                    k,
+                    LpmRule {
+                        deny: 1,
+                        generation: if idx == 1 { 5 } else { DNS_PIN_GENERATION_BASE },
+                        expires_ns: 1_000 + u64::from(idx),
+                        port: 0,
+                        proto: 0,
+                        pkt_enforce: 1,
+                        _pad: 0,
+                    },
+                );
+            }
+        }
+        // Protect 203.0.113.0/24 with a static ALLOW so an incoming answer inside it
+        // does NOT trigger eviction at index 1 or index 2.
+        if let CompiledLpmKey::V4(allow_k) = compile_cidr_key("203.0.113.0/24", 0).unwrap() {
+            m4.0.insert(
+                allow_k,
+                LpmRule {
+                    deny: 0,
+                    generation: 1,
+                    expires_ns: 0,
+                    port: 0,
+                    proto: 0,
+                    pkt_enforce: 0,
+                    _pad: 0,
+                },
+            );
+        }
+
+        let protected_ans = DnsAnswerSet {
+            txid: 0x2222,
+            qname: "cdn.evil.example".into(),
+            rcode: 0,
+            is_response: true,
+            answers: vec![DnsResolvedIp {
+                ip: "203.0.113.55".parse().unwrap(),
+                ttl_secs: 60,
+            }],
+        };
+        let _ = engine.apply_dns_answers_scoped(
+            resolver,
+            42,
+            &protected_ans,
+            5_000_000_000,
+            Some((&mut m4, &mut m6)),
+        );
+        assert!(
+            m4.0.contains_key(&non_dns_k),
+            "static-preserved IP must not trigger eviction of unrelated pins"
+        );
+
+        // Now resolve a non-allowlisted public IP under quota pressure: eviction triggers for
+        // soonest-expiring (idx=1), but idx=1 in BPF map has generation=5 (quarantine), so BPF map
+        // preserves `non_dns_k`.
+        let new_ans = DnsAnswerSet {
+            txid: 0x2223,
+            qname: "c2.evil.example".into(),
+            rcode: 0,
+            is_response: true,
+            answers: vec![DnsResolvedIp {
+                ip: "203.0.114.99".parse().unwrap(),
+                ttl_secs: 60,
+            }],
+        };
+        let out = engine
+            .apply_dns_answers_scoped(
+                resolver,
+                42,
+                &new_ans,
+                5_000_000_000,
+                Some((&mut m4, &mut m6)),
+            )
+            .expect("new pin admitted");
+        assert_eq!(out.pinned_ips.len(), 1);
+        assert!(
+            m4.0.contains_key(&non_dns_k),
+            "eviction must never delete a non-DNS-pin rule (generation=5)"
+        );
     }
 }

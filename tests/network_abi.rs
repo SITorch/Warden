@@ -29,6 +29,9 @@
 //! anchored on the helpers for that reason; `tests/connect_outcome_abi.rs` covers
 //! the outcome itself.
 
+#[path = "support/source_scan.rs"]
+mod source_scan;
+
 /// Read the numeric literal off a declaration line, anchored on the declaration
 /// text itself: the bare names also appear in prose and in the programs, and a
 /// plain `find` would read a sentence instead of a definition.
@@ -120,7 +123,6 @@ fn impl_method<'a>(source: &'a str, impl_head: &str, method: &str, file: &str) -
 const HEADER: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/bpf/warden.h"));
 const BPF: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/bpf/warden.bpf.c"));
 const EVENTS: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/events.rs"));
-const DETECT: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/detect.rs"));
 
 #[test]
 fn the_packing_is_the_same_numbers_on_both_sides_of_the_abi() {
@@ -345,7 +347,16 @@ fn every_network_program_stamps_the_same_layout_from_the_socket() {
             "e->aux2 = warden_net_aux2(family, proto);",
         ),
     ] {
-        let body = kprobe_body(BPF, name);
+        let raw_body = kprobe_body(BPF, name);
+        let body = if name == "warden_on_connect" && raw_body.contains("do_warden_on_connect(") {
+            cfn_body(
+                BPF,
+                "static __always_inline int do_warden_on_connect(",
+                "bpf/warden.bpf.c",
+            )
+        } else {
+            raw_body
+        };
         assert!(
             body.contains(stamp),
             "{name} no longer packs aux2 through the shared helper, so the decoder's \
@@ -385,7 +396,16 @@ fn an_unreadable_socket_costs_the_claim_not_the_record() {
     // observation with no transport. Dropping it to keep the record "clean" would
     // trade a null field for a missing event — the classify-never-silence rule the
     // signal sensor follows too.
-    let connect = kprobe_body(BPF, "warden_on_connect");
+    let connect_raw = kprobe_body(BPF, "warden_on_connect");
+    let connect = if connect_raw.contains("do_warden_on_connect(") {
+        cfn_body(
+            BPF,
+            "static __always_inline int do_warden_on_connect(",
+            "bpf/warden.bpf.c",
+        )
+    } else {
+        connect_raw
+    };
     assert!(
         connect.contains("warden_sock_proto(sock)"),
         "the connect path no longer gets its transport from the helper that returns the \
@@ -490,11 +510,12 @@ fn the_transport_labels_are_the_platforms_existing_flow_vocabulary() {
 
 #[test]
 fn the_finding_reports_the_claim_and_the_absence_distinctly() {
+    let detect = source_scan::module_source("src/detect.rs");
     // Both halves matter: reporting the transport is the point of the stage, and
     // reporting null is the point of the append-only rule. A `unwrap_or("other")`
     // here would be the fabrication the decoder exists to prevent.
     assert_eq!(
-        DETECT
+        detect
             .matches("\"protocol\": e.protocol.map(Protocol::as_str)")
             .count(),
         3,
@@ -502,7 +523,7 @@ fn the_finding_reports_the_claim_and_the_absence_distinctly() {
          that reports one is inventing a field the record never had."
     );
     assert!(
-        !DETECT.contains("protocol.unwrap_or"),
+        !detect.contains("protocol.unwrap_or"),
         "judge_*/listen detail fills an absent transport with a guess"
     );
     // The header documents the packing where the ABI is read, so the next writer

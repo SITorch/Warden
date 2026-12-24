@@ -1,0 +1,6 @@
+label=QUALIFICATION — rc.10 Wave-5 OS hardening + tracefs live
+phase=wave5-os-hardening-tracefs
+total=27
+pass=27
+cleanup=PASS
+overall=PASS

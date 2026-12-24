@@ -1,0 +1,20 @@
+status=FAIL_RAW_PRESERVED — staging directory ownership/mode polluted by tar '.' entry
+guest=w-rc10v1-clean
+result=preboot 59 PASS / 2 FAIL / 0 BLOCKED; run stopped before reboot
+failed_checks:
+  - cleanhost.policy.armed_check: --check --strict refused custom-armed.toml
+  - cleanhost.policy.shadow_check: --check --strict refused custom-shadow.toml
+
+root_cause=harness staging metadata error:
+The host staging directory was copied into /root/qual with `tar -C stage -cf - .`,
+which applied the staging directory's own metadata to /root/qual (uid 1000,
+gid 1000, mode 0775). Warden correctly refused a config path under a
+group-writable intermediate ancestor:
+  opening trusted directory /root/qual: intermediate ancestor directory mode 0775 is group writable
+The artifact correctly enforced its trusted-config-directory rule. Artifact/object
+unchanged; no product defect. Other preboot checks (including service start,
+live denial, SIGHUP reload/re-arm, invalid reload/restart deadman, and recovery)
+passed 59/61.
+disposition=preserved raw attempt; stage files without the tar '.' entry so
+/root/qual is root:root 0755, then rerun the complete clean-host row on a fresh
+disposable Debian 13 VM.

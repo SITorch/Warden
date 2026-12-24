@@ -267,6 +267,6 @@ soak remains `UNKNOWN`.
 | Armed kill / LSM denial / egress denial in M16 | `NOT_RUN` | no unsafe enforcement on an active host; historical evidence retained |
 
 Final verdict: `COMPLETED_WITH_LIMITATIONS`. Readiness classification:
-`LAB_VALIDATED`. This is not a production-ready claim; consult
+`LAB_VALIDATED`. This is not a qualification claim; consult
 `docs/security/WARDEN_MISSION_16_FINAL_REPORT.md` for the complete evidence
 ledger and final gate.

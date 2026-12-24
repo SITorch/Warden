@@ -22,20 +22,27 @@ UNSAFE_ALLOWLIST = frozenset(
     {
         "src/binary_provenance.rs",
         "src/bridge.rs",
-        "src/cloud_sync.rs",
+        "src/broker.rs",
+        "src/broker/session.rs",
         "src/config.rs",
         "src/config_engine.rs",
         "src/detect.rs",
+        "src/daemon.rs",
         "src/doctor.rs",
         "src/dpi_meta.rs",
         "src/egress.rs",
         "src/events.rs",
         "src/guard.rs",
-    "src/secure_fs.rs",
+        "src/privilege.rs",
+        "src/priv_broker.rs",
+        "src/remote_control.rs",
+        "src/secure_fs.rs",
         "src/health.rs",
         "src/heartbeat.rs",
-        "src/hmac.rs",
         "src/loader.rs",
+        "src/loader/broker_fds.rs",
+        "src/loader/cgroup.rs",
+        "src/loader/inspection.rs",
         "src/main.rs",
         "src/net_vol.rs",
         "src/respond.rs",
@@ -145,6 +152,11 @@ def production_lines(path: pathlib.Path) -> list[tuple[int, str, str]]:
     and return `(lineno, stripped_code, raw_line)` so comments/string literals
     cannot trigger false-positive `unsafe`/`.unwrap()` matches."""
     lines = path.read_text(encoding="utf-8").splitlines()
+    if lines and lines[0].strip() == "#![cfg(test)]":
+        # Test-only module file split out of a large source file. The parent
+        # declares it under `#[cfg(test)] mod tests;`, so none of it is compiled
+        # into the production binary.
+        return []
     out: list[tuple[int, str, str]] = []
     skip_cfg_test = False
     brace_depth = 0
@@ -225,38 +237,64 @@ def check_rust_safety() -> list[str]:
 def check_systemd_hardening() -> list[str]:
     """W8-M85: Validate exact systemd key=value hardening directives."""
     errors: list[str] = []
-    unit_path = ROOT / "systemd" / "warden.service"
-    directives: dict[str, list[str]] = {}
-    for raw in unit_path.read_text(encoding="utf-8").splitlines():
-        line = raw.strip()
-        if not line or line.startswith(("#", ";", "[")):
+    units = [
+        ROOT / "systemd" / "warden.service",
+        ROOT / "systemd" / "warden-bpf.service",
+    ]
+    for unit_path in units:
+        rel = unit_path.relative_to(ROOT)
+        if not unit_path.is_file():
+            errors.append(f"{rel}: missing systemd unit")
             continue
-        if "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        directives.setdefault(key.strip(), []).append(value.strip())
+        directives: dict[str, list[str]] = {}
+        for raw in unit_path.read_text(encoding="utf-8").splitlines():
+            line = raw.strip()
+            if not line or line.startswith(("#", ";", "[")):
+                continue
+            if "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            directives.setdefault(key.strip(), []).append(value.strip())
 
-    for key, allowed in REQUIRED_SYSTEMD_VALUES.items():
-        vals = directives.get(key)
-        if not vals:
-            errors.append(f"systemd/warden.service: missing active hardening directive '{key}'")
-            continue
-        effective = vals[-1]
-        if effective not in allowed:
-            errors.append(
-                f"systemd/warden.service: '{key}={effective}' is not in allowed hardened values {sorted(allowed)}"
-            )
+        for key, allowed in REQUIRED_SYSTEMD_VALUES.items():
+            vals = directives.get(key)
+            if not vals:
+                errors.append(f"{rel}: missing active hardening directive '{key}'")
+                continue
+            effective = vals[-1]
+            if effective not in allowed:
+                errors.append(
+                    f"{rel}: '{key}={effective}' is not in allowed hardened values {sorted(allowed)}"
+                )
 
-    cap_vals = directives.get("CapabilityBoundingSet")
-    if not cap_vals or not cap_vals[-1]:
-        errors.append("systemd/warden.service: missing non-empty 'CapabilityBoundingSet='")
-    else:
-        caps = set(cap_vals[-1].split())
-        bad_caps = sorted(caps & FORBIDDEN_SYSTEMD_CAPS)
-        if bad_caps:
-            errors.append(
-                f"systemd/warden.service: CapabilityBoundingSet contains forbidden capabilities {bad_caps}"
-            )
+        cap_vals = directives.get("CapabilityBoundingSet")
+        if not cap_vals or not cap_vals[-1]:
+            errors.append(f"{rel}: missing non-empty 'CapabilityBoundingSet='")
+        else:
+            caps = set(cap_vals[-1].split())
+            bad_caps = sorted(caps & FORBIDDEN_SYSTEMD_CAPS)
+            if bad_caps:
+                errors.append(
+                    f"{rel}: CapabilityBoundingSet contains forbidden capabilities {bad_caps}"
+                )
+            if rel.name == "warden-bpf.service":
+                allowed_broker_caps = {
+                    "CAP_BPF",
+                    "CAP_PERFMON",
+                    "CAP_SYS_ADMIN",
+                    "CAP_NET_ADMIN",
+                }
+                extra = sorted(caps - allowed_broker_caps)
+                if extra:
+                    errors.append(
+                        f"{rel}: broker CapabilityBoundingSet has non-attach capabilities {extra}"
+                    )
+                if directives.get("RestrictAddressFamilies", [""])[-1] != "AF_UNIX":
+                    errors.append(f"{rel}: broker must restrict address families to AF_UNIX")
+                if "User" in directives:
+                    errors.append(
+                        f"{rel}: broker must run as root with bounded caps to match default peer 0:0"
+                    )
     return errors
 
 
