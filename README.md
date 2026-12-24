@@ -20,9 +20,7 @@
 > [!IMPORTANT]
 > **EXPERIMENTAL RELEASE CANDIDATE 10 (`v0.1.0-rc.10`) — NOT QUALIFIED**
 >
-> `v0.1.0-rc.10` is an **unqualified** candidate; no rc.10 tag, package, or qualification record is claimed, and the embedded object has **not been requalified as a whole**. Recorded rc.10 rows passed on this exact artifact/object, bounded to their disposable VMs, fixtures, and kernels; Phase 4 FPFN is bounded harness evidence only, not official Phase 4 TP/FN/TN/FP evidence. Live production WardenCloud/SENTINEL delivery, E-09 forced insert refusal, official Phase 4 adjudication, and 24 h real-environment false-positive/availability measurement remain `NOT_RUN`.
->
-> The 24 h synthetic soak remains `IN_PROGRESS` (started `2026-12-23T22:43:37Z`, planned end `2026-12-24T22:44:14Z`; no `RESULT.txt` yet and no criterion claimed). **Production remains `NOT QUALIFIED`.** See [Kernel compatibility evidence](#kernel-compatibility-evidence), [Known Limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md), and [PRQ_05](docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md) for the exact evidence boundary. Historical rc.9/rc.8 evidence does not transfer.
+> Unqualified, unpublished candidate; no rc.10 tag, package, or qualification record is claimed. The embedded object has **not been requalified as a whole**. The 24 h synthetic soak is `IN_PROGRESS` (no result yet), and production qualification remains **`NOT QUALIFIED`**—see [Kernel compatibility evidence](#kernel-compatibility-evidence) for bounded results and `NOT_RUN` items.
 
 ## Explore WARDEN
 
