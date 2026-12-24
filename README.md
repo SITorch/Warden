@@ -187,8 +187,13 @@ The embedded ELF object contains **90 program entries** across 84 program sectio
 | `lsm/inode_setattr` | `endpoint:access_denied` |
 | `lsm/inode_rmdir` | `endpoint:access_denied` (optional LSM guard protecting guarded directories from removal) |
 | `lsm/inode_link` | `endpoint:access_denied` (optional LSM guard blocking hardlink pinning of guarded inodes) |
+| `lsm/inode_getattr` | `endpoint:access_denied` (optional metadata/stat guard covering `O_PATH` + `fstat`/`statx` inspection of guarded non-directory inodes; directories bypass) |
+| `lsm/inode_setxattr` | `endpoint:access_denied` (armed guard on extended-attribute writes to guarded inodes; 6-arg/5-arg program selected from host BTF) |
+| `lsm/inode_removexattr` | `endpoint:access_denied` (armed guard on extended-attribute removal from guarded inodes; 3-arg/2-arg program selected from host BTF) |
+| `lsm/file_ioctl` | `endpoint:access_denied` (armed guard on attribute-mutating, reflink and verity ioctls targeting guarded inodes, including `FS_IOC_SETFLAGS`, `FS_IOC_FSSETXATTR`, `FICLONE`/`FICLONERANGE`/`FIDEDUPERANGE` and `FS_IOC_ENABLE_VERITY`) |
 | `lsm/bprm_check_security` | `endpoint:access_denied` (tracks/taints unsafe exec against `WARDEN_GUARD_REQUIRE_EXE` pinning) |
 | `lsm/task_prctl` | `endpoint:access_denied` (taints/denies `PR_SET_MM_EXE_FILE` spoofing against guarded binaries) |
+| `lsm/task_kill` | `endpoint:access_denied` (armed guard denying non-exempt fatal/stop signals to Warden and protected PIDs; allows `SIGHUP`/`SIGCHLD`/`SIGCONT`/`SIGWINCH`, self/agent/PID-1 signals, and liveness/kernel-generated signals) |
 | `lsm/ptrace_access_check` | `endpoint:ptrace` (optional armed `-EPERM` denial for `PTRACE_MODE_ATTACH` against protected PIDs) |
 | `lsm/ptrace_traceme` | `endpoint:ptrace` (optional armed `-EPERM` denial for `PTRACE_TRACEME` on protected PIDs) |
 | `lsm/file_receive` | `endpoint:bpf_load` (detects cross-process `SCM_RIGHTS` `io_uring` FD transfers) |
@@ -198,6 +203,7 @@ The embedded ELF object contains **90 program entries** across 84 program sectio
 | `lsm/sb_mount` | `endpoint:access_denied` (denies mounting over a guarded inode or an ancestor directory by non-Warden actors when armed) |
 | `lsm/move_mount` | `endpoint:access_denied` (denies `move_mount` onto a guarded inode or ancestor path by non-Warden actors when armed) |
 | `lsm/sb_umount` | `endpoint:access_denied` (denies unmounting a mount rooted at a guarded inode or ancestor path by non-Warden actors when armed) |
+| `lsm/sb_pivotroot` | `endpoint:access_denied` (denies `pivot_root(2)` when either the old or new root resolves to a guarded inode or ancestor path by non-Warden actors when armed) |
 | `lsm/socket_create` | `endpoint:access_denied` (denies non-Warden `AF_PACKET`, `AF_XDP`, `AF_VSOCK` and `SOCK_RAW` socket creation while containment is armed) |
 | `lsm/socket_sendmsg` | `endpoint:access_denied` (containment-only guard that re-checks pre-armed `AF_PACKET`/`AF_XDP`/`AF_VSOCK`/`SOCK_RAW` sockets on sendmsg) |
 | `lsm/netlink_send` | `endpoint:access_denied` (containment-only guard blocking route-netlink `RTM_NEWLINK`/`RTM_SETLINK` requests carrying `IFLA_XDP` while armed) |
