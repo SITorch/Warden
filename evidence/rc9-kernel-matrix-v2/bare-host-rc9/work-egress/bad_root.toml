@@ -1,0 +1,6 @@
+[egress]
+enabled = true
+cgroup_path = "/sys/fs/cgroup"
+[[egress.deny]]
+address = "10.99.0.1"
+port = 4444

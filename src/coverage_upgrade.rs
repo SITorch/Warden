@@ -284,6 +284,57 @@ impl IoUringBehavioralGuard {
         })
     }
 
+    /// RC7-253: Propagate `io_uring` holder watch across `fork` / `clone` so
+    /// child processes inheriting an open ring FD (`io_uring_fd` inherited across
+    /// fork) keep post-ring RWX/C2 kill-chain correlation.
+    pub fn on_fork(
+        &mut self,
+        parent_pid: u32,
+        parent_starttime: u64,
+        child_pid: u32,
+        child_starttime: u64,
+        child_exe: Option<&str>,
+        ts_ns: u64,
+    ) {
+        if !self.is_ring_holder(parent_pid, parent_starttime) {
+            return;
+        }
+        let _ = self.record_ring_create(child_pid, child_starttime, child_exe, ts_ns);
+    }
+
+    /// RC7-253: Record an `lsm/file_receive` FD transfer carrying an `io_uring`
+    /// file descriptor into `(pid, starttime)` so SCM_RIGHTS smuggling of a ring
+    /// FD across processes preserves holder tracking and escalates.
+    pub fn record_fd_receive(
+        &mut self,
+        pid: u32,
+        starttime: u64,
+        exe: Option<&str>,
+        ts_ns: u64,
+    ) -> Option<IoUringEscalation> {
+        let base_esc = self.record_ring_create(pid, starttime, exe, ts_ns);
+        let total_rings = self
+            .holders
+            .get(&(pid, starttime))
+            .map(|s| s.total_rings)
+            .unwrap_or(1);
+        if let Some(esc) = base_esc {
+            if esc.severity >= Severity::High {
+                return Some(esc);
+            }
+        }
+        Some(IoUringEscalation {
+            mitre: "T1014,T1106",
+            severity: Severity::High,
+            reason: "io_uring_fd_scm_rights_received",
+            total_rings,
+            summary: format!(
+                "process pid={pid} exe={:?} received an io_uring file descriptor via SCM_RIGHTS",
+                exe.unwrap_or("unknown")
+            ),
+        })
+    }
+
     pub fn is_ring_holder(&self, pid: u32, starttime: u64) -> bool {
         self.holders.contains_key(&(pid, starttime))
     }
@@ -396,13 +447,34 @@ impl RansomwareBehaviorEngine {
         }
     }
 
+    /// Reclaim per-PID ransomware window state when a process exits so dead
+    /// short-lived PIDs neither consume RAM nor evict live actors.
+    pub fn on_exit(&mut self, pid: u32, starttime: Option<u64>) {
+        match starttime {
+            Some(st) => {
+                self.actors.remove(&(pid, st));
+                self.actors.remove(&(pid, 0));
+            }
+            None => {
+                self.actors.retain(|(p, _), _| *p != pid);
+            }
+        }
+    }
+
     pub fn is_benign_high_io_exe(exe: Option<&str>) -> bool {
         let Some(p) = exe else {
             return false;
         };
-        BENIGN_HIGH_IO_EXES
-            .iter()
-            .any(|&b| p == b || p.starts_with(b))
+        if p.ends_with(" (deleted)") {
+            return false;
+        }
+        BENIGN_HIGH_IO_EXES.iter().any(|&b| {
+            if b.ends_with('/') {
+                p.starts_with(b)
+            } else {
+                p == b
+            }
+        })
     }
 
     /// Observe a file mutation (`rename`, `unlink`, or `write`) with optional

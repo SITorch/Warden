@@ -251,6 +251,76 @@ fn redact_line(line: &str) -> String {
     out
 }
 
+/// RASA-093: Return true when a JSON key name represents credential/secret material
+/// (distinct from cryptographic audit/binary digests such as `sha256` or `audit_*`).
+fn is_secret_json_key(key: &str) -> bool {
+    let lower = key.to_ascii_lowercase();
+    if lower.starts_with("audit_") {
+        return false;
+    }
+    SECRET_KEYS.iter().any(|&sk| {
+        if sk == "mac" {
+            lower == "mac"
+        } else {
+            lower == sk || lower.ends_with(&format!("_{sk}")) || lower.ends_with(&format!("-{sk}"))
+        }
+    }) || matches!(
+        lower.as_str(),
+        "proxy_authorization" | "cookie" | "set_cookie" | "bearer_token"
+    )
+}
+
+/// RASA-093: Recursively scrub credentials in JSON finding detail payloads while
+/// keeping `audit_*` and cryptographic hash fields untouched.
+pub(crate) fn redact_json_value(val: &mut serde_json::Value) {
+    match val {
+        serde_json::Value::String(s) => {
+            let red = redact_secrets(s);
+            if red != *s {
+                *s = red;
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                redact_json_value(item);
+            }
+        }
+        serde_json::Value::Object(map) => {
+            for (k, v) in map.iter_mut() {
+                if k.starts_with("audit_") {
+                    continue;
+                }
+                if is_secret_json_key(k) {
+                    if let serde_json::Value::String(s) = v {
+                        if !s.is_empty() && s != REDACTED {
+                            *s = REDACTED.to_string();
+                        }
+                        continue;
+                    }
+                }
+                redact_json_value(v);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// RASA-093: Redact secrets in `Finding.summary`, `Finding.process.cmdline`, and
+/// non-audit string leaves of `Finding.detail` BEFORE sealing the audit chain.
+pub(crate) fn redact_finding_in_place(f: &mut crate::detect::Finding) {
+    let red_summary = redact_secrets(&f.summary);
+    if red_summary != f.summary {
+        f.summary = red_summary;
+    }
+    if let Some(ref mut cmd) = f.process.cmdline {
+        let red_cmd = redact_secrets(cmd);
+        if red_cmd != *cmd {
+            *cmd = red_cmd;
+        }
+    }
+    redact_json_value(&mut f.detail);
+}
+
 /// Render an error chain without using `Debug` and without carrying a secret
 /// quoted by one of its causes.
 #[cfg(test)]

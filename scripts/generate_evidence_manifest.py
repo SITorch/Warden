@@ -52,9 +52,17 @@ def main() -> None:
         "Makefile",
         "config/warden.toml",
         "scripts/install_wizard.sh",
+        "scripts/warden-tracefs-grant.sh",
+        "scripts/hardening/warden-os-hardening-profile.toml",
+        "scripts/hardening/verify_os_hardening.sh",
         "systemd/warden.service",
+        "systemd/warden-tracefs.service",
         "systemd/warden-deadman@.service",
+        "systemd/warden-bpf.service",
+        "systemd/warden-priv.service",
         "systemd/warden.sysusers",
+        "systemd/warden-broker.conf.example",
+        "systemd/warden-priv.conf.example",
         "systemd/warden-xdp.conf.example",
         "systemd/warden-observe-minimal.conf.example",
         "bpf/warden.h",
@@ -84,14 +92,14 @@ def main() -> None:
         sys.exit(1)
 
     src_files = sorted(
-        str(p.relative_to(ROOT)) for p in (ROOT / "src").glob("*.rs")
+        str(p.relative_to(ROOT)) for p in (ROOT / "src").rglob("*.rs")
     )
     lines = [
         "# Warden Build & Integrity Evidence Manifest (v18)",
         "",
         f"- **Generated (UTC)**: `{now}`",
         f"- **Source Revision**: `{git_head()}`",
-        f"- **Rust modules (`src/*.rs`)**: `{len(src_files)}`",
+        f"- **Rust modules (`src/**/*.rs`)**: `{len(src_files)}`",
         f"- **Qualification Notice**: Current artifact digest {artifact_label} (full SHA-256: `{artifact_digest}`). Multi-kernel qualification records live in `docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md` and apply only to matching digests.",
         "",
         "## Core Build, Deployment, SBOM & eBPF Artifacts",
@@ -109,7 +117,7 @@ def main() -> None:
         )
     lines += [
         "",
-        "## Userspace Source Modules (`src/*.rs`)",
+        "## Userspace Source Modules (`src/**/*.rs`)",
         "",
         "| File | Size (bytes) | SHA-256 |",
         "| :--- | ---: | :--- |",

@@ -5,7 +5,7 @@ status=`PLANNED — criteria fixed before the run; results appended only after t
 This document fixes the workload, duration, acceptance criteria and resource
 bounds **before** the soak starts. It exists because `PRQ_07` says a soak that
 does not define those four things cannot produce a `PASS`. The run described
-here is one data point on one kernel, not production qualification; the
+here is one data point on one kernel, not qualification; the
 project's `NOT_QUALIFIED` production decision is unchanged by it.
 
 ## 1. Environment

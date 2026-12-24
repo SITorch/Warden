@@ -1,0 +1,12 @@
+{
+  "blocked": 0,
+  "cgroup_extra": "/sys/fs/cgroup/warden-egr-b-408",
+  "cgroup_primary": "/sys/fs/cgroup/warden-egr-a-408",
+  "cgroup_sibling": "/sys/fs/cgroup/warden-egr-s-408",
+  "fail": 0,
+  "kernel": "6.1.0-59-amd64",
+  "netns": "warden-egr-408",
+  "notes": [],
+  "pass": 96,
+  "warden_sha256": "637b55a60e8a432024a67dc2abe436dbd2dfbaecbe346dbf0e8017f3c55b2227"
+}

@@ -7,8 +7,10 @@
 #
 # FHS layout used by every package:
 #   /usr/sbin/warden
+#   /usr/libexec/warden/warden-tracefs-grant
 #   /etc/warden/warden.toml              (preserved policy)
 #   /usr/lib/systemd/system/warden.service
+#   /usr/lib/systemd/system/warden-tracefs.service
 #   /usr/lib/systemd/system/warden-deadman@.service
 #   /usr/lib/sysusers.d/warden.conf
 #   /usr/share/doc/warden/
@@ -81,6 +83,7 @@ patch_unit() {
     install -d -m 0755 "$(dirname "$dst")"
     sed \
         -e 's#/usr/local/sbin/warden#/usr/sbin/warden#g' \
+        -e 's#/usr/local/libexec/warden/warden-tracefs-grant#/usr/libexec/warden/warden-tracefs-grant#g' \
         -e 's#/usr/local/share/doc/warden#/usr/share/doc/warden#g' \
         "$src" >"$dst"
     chmod 0644 "$dst"
@@ -94,10 +97,14 @@ stage_tree() {
     install -d -m 0755 "$dest"
 
     install -D -m 0755 "$bin" "$dest/usr/sbin/warden"
+    install -D -m 0755 "$REPO_ROOT/scripts/warden-tracefs-grant.sh" \
+        "$dest/usr/libexec/warden/warden-tracefs-grant"
     install -D -m 0640 "$REPO_ROOT/config/warden.toml" "$dest/etc/warden/warden.toml"
 
     patch_unit "$REPO_ROOT/systemd/warden.service" \
         "$dest/usr/lib/systemd/system/warden.service"
+    patch_unit "$REPO_ROOT/systemd/warden-tracefs.service" \
+        "$dest/usr/lib/systemd/system/warden-tracefs.service"
     patch_unit "$REPO_ROOT/systemd/warden-deadman@.service" \
         "$dest/usr/lib/systemd/system/warden-deadman@.service"
     install -D -m 0644 "$REPO_ROOT/systemd/warden.sysusers" \

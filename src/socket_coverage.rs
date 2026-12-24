@@ -36,6 +36,9 @@ const MAX_FDS_PER_PROC: usize = 4096;
 const MAX_TABLE_LINES: usize = 16384;
 const MAX_NETNS_REP_CANDIDATES: usize = 4;
 const MAX_REPORTED_KEYS: usize = 4096;
+const MAX_TRACKED_SOCKET_INODES: usize = 32768;
+const MAX_SOCKET_HOLDERS_TOTAL: usize = 65536;
+const MAX_PROC_NET_BYTES: usize = 8 * 1024 * 1024;
 
 /// W8-M25: Rotating PID cursor so hosts with >MAX_PROCS_SCANNED processes sweep
 /// all PIDs across consecutive ticks rather than starving low-PID daemons.
@@ -732,6 +735,9 @@ pub fn collect_live_socket_coverage() -> SocketCoverageSnapshot {
     }
     let mut fd_cap_hits = 0usize;
     let mut netns_capped = false;
+    let mut inodes_capped = false;
+    let mut holders_capped = false;
+    let mut total_holders = 0usize;
     for pid in pids_to_scan {
         let ns = read_ns_tuple(pid);
         if let Some(netns) = ns.netns_ino {
@@ -744,6 +750,11 @@ pub fn collect_live_socket_coverage() -> SocketCoverageSnapshot {
             } else {
                 netns_capped = true;
             }
+        }
+        // RC7-REG-08: Always continue discovering `netns_rep_pids` across all PIDs
+        // even after per-socket holder tracking reaches `MAX_SOCKET_HOLDERS_TOTAL`.
+        if holders_capped {
+            continue;
         }
 
         let fd_dir = format!("/proc/{pid}/fd");
@@ -769,8 +780,19 @@ pub fn collect_live_socket_coverage() -> SocketCoverageSnapshot {
             continue;
         }
 
+        let bound_str = |s: String, max_len: usize| -> String {
+            if s.len() <= max_len {
+                s
+            } else {
+                let mut end = max_len;
+                while end > 0 && !s.is_char_boundary(end) {
+                    end -= 1;
+                }
+                s[..end].to_string()
+            }
+        };
         let comm = std::fs::read_to_string(format!("/proc/{pid}/comm"))
-            .map(|s| s.trim().to_string())
+            .map(|s| bound_str(s.trim().to_string(), 64))
             .unwrap_or_else(|_| "unknown".to_string());
         let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap_or_default();
         let (uid, ppid) = parse_status_uid_ppid(&status);
@@ -779,12 +801,26 @@ pub fn collect_live_socket_coverage() -> SocketCoverageSnapshot {
             .and_then(|s| parse_starttime(&s));
         let exe = std::fs::read_link(format!("/proc/{pid}/exe"))
             .ok()
-            .and_then(|p| p.to_str().map(str::to_string));
+            .and_then(|p| p.to_str().map(|s| bound_str(s.to_string(), 512)));
         let cgroup = std::fs::read_to_string(format!("/proc/{pid}/cgroup"))
             .ok()
-            .and_then(|s| s.lines().next().map(|l| l.trim().to_string()));
+            .and_then(|s| {
+                s.lines()
+                    .next()
+                    .map(|l| bound_str(l.trim().to_string(), 512))
+            });
 
         for (ino, fd_count) in sock_counts {
+            if !inode_holders.contains_key(&ino) && inode_holders.len() >= MAX_TRACKED_SOCKET_INODES
+            {
+                inodes_capped = true;
+                continue;
+            }
+            if total_holders >= MAX_SOCKET_HOLDERS_TOTAL {
+                holders_capped = true;
+                break;
+            }
+            total_holders += 1;
             inode_holders.entry(ino).or_default().push(SocketHolder {
                 pid,
                 ppid,
@@ -810,46 +846,69 @@ pub fn collect_live_socket_coverage() -> SocketCoverageSnapshot {
         snap.truncated_reasons
             .push(format!("netns_capped_at_{MAX_NETNS_SCANNED}"));
     }
+    if inodes_capped {
+        snap.coverage_truncated = true;
+        snap.truncated_reasons.push(format!(
+            "socket_inodes_capped_at_{MAX_TRACKED_SOCKET_INODES}"
+        ));
+    }
+    if holders_capped {
+        snap.coverage_truncated = true;
+        snap.truncated_reasons.push(format!(
+            "socket_holders_capped_at_{MAX_SOCKET_HOLDERS_TOTAL}"
+        ));
+    }
 
     // W8-M25: Scan each distinct network namespace via candidate PIDs with ENOENT fallback.
     snap.netns_scanned = netns_rep_pids.len();
     let mut table_truncated = false;
     for (netns_ino, cand_pids) in netns_rep_pids {
-        let read_net = |file: &str| -> Option<String> {
+        let read_net = |file: &str| -> Option<(String, bool)> {
+            use std::io::Read as _;
             for &rep_pid in &cand_pids {
                 let p = Path::new(&format!("/proc/{rep_pid}/net")).join(file);
-                if let Ok(txt) = std::fs::read_to_string(p) {
-                    return Some(txt);
+                if let Ok(f) = std::fs::File::open(p) {
+                    let mut buf = Vec::new();
+                    if f.take((MAX_PROC_NET_BYTES + 1) as u64)
+                        .read_to_end(&mut buf)
+                        .is_ok()
+                    {
+                        let capped = buf.len() > MAX_PROC_NET_BYTES;
+                        if capped {
+                            buf.truncate(MAX_PROC_NET_BYTES);
+                        }
+                        return Some((String::from_utf8_lossy(&buf).into_owned(), capped));
+                    }
                 }
             }
             None
         };
-        let mut check_trunc = |txt: &str| {
-            if txt.lines().skip(1).nth(MAX_TABLE_LINES).is_some() {
-                table_truncated = true;
+        let tables = [
+            ("raw", 0u8),
+            ("raw6", 1u8),
+            ("packet", 2u8),
+            ("unix", 3u8),
+            ("netlink", 4u8),
+        ];
+        for (fname, kind) in tables {
+            if let Some((txt, capped)) = read_net(fname) {
+                if capped || txt.lines().skip(1).nth(MAX_TABLE_LINES).is_some() {
+                    table_truncated = true;
+                }
+                match kind {
+                    0 => {
+                        snap.sockets
+                            .extend(parse_proc_net_raw(&txt, SocketFamily::Raw4, netns_ino))
+                    }
+                    1 => {
+                        snap.sockets
+                            .extend(parse_proc_net_raw(&txt, SocketFamily::Raw6, netns_ino))
+                    }
+                    2 => snap.sockets.extend(parse_proc_net_packet(&txt, netns_ino)),
+                    3 => snap.sockets.extend(parse_proc_net_unix(&txt, netns_ino)),
+                    _ => snap.sockets.extend(parse_proc_net_netlink(&txt, netns_ino)),
+                }
             }
-        };
-        if let Some(txt) = read_net("raw") {
-            check_trunc(&txt);
-            snap.sockets
-                .extend(parse_proc_net_raw(&txt, SocketFamily::Raw4, netns_ino));
-        }
-        if let Some(txt) = read_net("raw6") {
-            check_trunc(&txt);
-            snap.sockets
-                .extend(parse_proc_net_raw(&txt, SocketFamily::Raw6, netns_ino));
-        }
-        if let Some(txt) = read_net("packet") {
-            check_trunc(&txt);
-            snap.sockets.extend(parse_proc_net_packet(&txt, netns_ino));
-        }
-        if let Some(txt) = read_net("unix") {
-            check_trunc(&txt);
-            snap.sockets.extend(parse_proc_net_unix(&txt, netns_ino));
-        }
-        if let Some(txt) = read_net("netlink") {
-            check_trunc(&txt);
-            snap.sockets.extend(parse_proc_net_netlink(&txt, netns_ino));
         }
     }
     if table_truncated {

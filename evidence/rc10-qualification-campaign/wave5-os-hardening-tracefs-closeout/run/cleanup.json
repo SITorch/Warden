@@ -1,0 +1,32 @@
+{
+  "checks": [
+    {
+      "detail": "uid=0 gid=0 mode=700",
+      "name": "tracefs_restored",
+      "ok": true
+    },
+    {
+      "detail": "exists=False",
+      "name": "grant_state_absent",
+      "ok": true
+    },
+    {
+      "detail": "exists=False",
+      "name": "helper_removed",
+      "ok": true
+    },
+    {
+      "detail": "user_left=False group_left=False",
+      "name": "temp_identities_removed",
+      "ok": true
+    },
+    {
+      "detail": "exists=False",
+      "name": "workdir_removed",
+      "ok": true
+    }
+  ],
+  "label": "QUALIFICATION \u2014 rc.10 Wave-5 OS hardening + tracefs live",
+  "timestamp": "2026-12-23T22:39:49Z",
+  "verdict": "PASS"
+}

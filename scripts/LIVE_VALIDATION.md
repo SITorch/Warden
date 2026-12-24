@@ -1383,7 +1383,7 @@ the service never restarted or reloaded, everything deleted at the end.
    block they edited.
 6. Journal path (the part §21 cannot reach from `--check`): the startup and SIGHUP
    warnings come from the same `log_unread_keys` call, so a live confirmation needs a
-   throwaway agent run on the policy copy, not the production service —
+   throwaway agent run on the policy copy, not the installed service —
    `sudo -n -u root /tmp/warden-w2k21 --config /tmp/w2k21/orphan.toml` for a few seconds
    in a shell you control, then `journalctl -u warden` must NOT show it (it is the
    throwaway process's own stderr/log, not the unit's). **Not run in this round**: the

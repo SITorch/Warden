@@ -1,0 +1,4 @@
+kernel=6.12.122+deb13-amd64
+lsm=lockdown,capability,landlock,yama,apparmor,tomoyo,bpf,ipe,ima,evm
+warden_sha256=9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596
+guarded_path=/tmp/warden-guard-yCrOA5/secret.key

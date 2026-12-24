@@ -1,6 +1,6 @@
 # WARDEN — RC.2 candidate packages
 
-status=`CANDIDATE — built and smoke-tested; published only as the v0.1.0-rc.2 GitHub pre-release; NOT signed, NOT a production qualification`
+status=`CANDIDATE — built and smoke-tested; published only as the v0.1.0-rc.2 GitHub pre-release; NOT signed, NOT a qualification`
 
 The `0.1.0-rc.2` portable artifact was wrapped into three candidate installable
 formats. They exist to exercise the packaging path and to give operators
@@ -9,7 +9,7 @@ stays `PARTIAL` (7 of 7 kernel rows executed; Rocky Linux 10.3 ran on a rented
 AVX2 host), production stays **NOT QUALIFIED**, and the 24 h soak started on
 2026-12-12 has no result yet. The release is a pre-release
 (`--prerelease --latest=false`); it is never GitHub's "latest" and never a
-production release.
+qualified release.
 
 ## 1. Built artifacts
 

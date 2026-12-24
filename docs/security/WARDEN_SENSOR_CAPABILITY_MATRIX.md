@@ -1,7 +1,7 @@
 # WARDEN Sensor Capability Matrix
 
 This matrix records what the current source can **observe or declare**. It is
-not a kernel qualification, live test result, or production capability claim.
+not a kernel qualification, live test result, or qualification claim.
 
 ## 1. Core sensors reused without change
 
@@ -19,7 +19,7 @@ not a kernel qualification, live test result, or production capability claim.
 | Mount | `sb_mount` path | `Mount` event | Source/test verified; not live-qualified |
 | Process lifecycle (`fork`/`exit`) | `tp/sched/sched_process_fork`, `tp/sched/sched_process_exit` | `Fork` / `Exit` lifecycle edges | Source/test verified; not live-qualified |
 | In-memory `mprotect` / anon `mmap(RWX)` | `kprobe/security_file_mprotect`, `kprobe/security_mmap_file` | `Mprotect` (`W^X` / anonymous `PROT_EXEC`) event | Source/test verified; observe-only; not live-qualified |
-| Guarded-file access | eight BPF-LSM programs (seven required + optional `inode_rmdir`) | `Access` event and verdict | Attachment state reported; enforcement unchanged |
+| Guarded-file access | thirty BPF-LSM programs (including optional `inode_rmdir`, `inode_link`, `inode_getattr`, `bpf_map`, `task_alloc`, `sb_pivotroot`, `task_kill`, `bpf`, xattr, `file_ioctl`, `socket_sendmsg`, `netlink_send` and mount/process guards) | `Access` event and verdict | Attachment state reported; enforcement unchanged |
 
 ## 2. Per-hook attachment state
 

@@ -1,13 +1,21 @@
 # Support
 
-WARDEN is a community-maintained release candidate (`v0.1.0-rc.2`). This document describes the
+WARDEN is a community-maintained release candidate (`v0.1.0-rc.10`). This document describes the
 support boundary that actually exists; it does not promise a service level.
 
 ## Supported versions
 
 | Version | Security fixes | General help |
 |---|---|---|
-| `v0.1.0-rc.2` (current candidate) | Best effort on the current candidate line | Current candidate only |
+| `v0.1.0-rc.10` (current source candidate) | Best effort on the current candidate line | Current source only; unpublished and not fully qualified. The current rebuilt working-tree object `c050b2e6…` has not been requalified as a whole: on the current Release Candidate 10 object the five guest-kernel rows were separately executed from scratch on Debian 12, Debian 13, Rocky Linux 9.9, Ubuntu 22.04 and Ubuntu 24.04 and all passed 253 PASS / 0 FAIL / 0 BLOCKED each (1,265 PASS total; all 30 BPF-LSM hooks attached), the standalone egress (96/96) and kill-responder (49/49) matrices `PASS` on one Debian 13 guest, the bare-host qualification row `PASS`ed 57/0/0/0 with host config unchanged, the clean-host installer/operator row `PASS`ed 84/0/0 across reboot, qualification campaign Phases 1–4 were recorded with their honest `PARTIAL`/`NOT_RUN` boundaries, and every remaining unexecuted privileged qualification row and the 24 h soak are `NOT_RUN`; production `NOT QUALIFIED` |
+| `v0.1.0-rc.9` (previous source candidate) | Historical only | Historical only; unpublished and unqualified; superseded by `v0.1.0-rc.10`. Its evidence belongs to artifact `93456cbe…` / object `c050b2e6…` (rc.9) and does not transfer |
+| `v0.1.0-rc.8` (previous source candidate) | Historical only | Historical only; unpublished and unqualified; superseded by `v0.1.0-rc.10`. Its frozen artifact `034c7517…` / object `de280808…` passed five guest-kernel rows (253 PASS / 0 FAIL / 0 BLOCKED each; 1,265 PASS total) that apply only to that frozen artifact/object; other rows remain `NOT_RUN` there and no evidence transfers |
+| `v0.1.0-rc.7` (previous source candidate) | Historical only | Historical only; unpublished and unqualified; superseded by `v0.1.0-rc.8`; its evidence belongs to artifact `a5c297e8…` / object `5cec550c…` and does not transfer |
+| `v0.1.0-rc.6` (previous source candidate) | Historical only | Historical only; superseded by `v0.1.0-rc.7`; its evidence belongs to artifact `80828fb0…` / object `241dd44b…` and does not transfer |
+| `v0.1.0-rc.5` (previous source candidate) | Historical only | Historical only; superseded by `v0.1.0-rc.6`; its armed egress attach failed on every tested kernel |
+| `v0.1.0-rc.4` (previous source candidate) | Historical only | Historical only; superseded by `v0.1.0-rc.5` |
+| `v0.1.0-rc.3` (previous source candidate) | Historical only | Historical only; superseded by `v0.1.0-rc.4` |
+| `v0.1.0-rc.2` (last published pre-release) | Best effort on the previous candidate line | Current published pre-release only |
 | `v0.1.0-rc.1` (previous candidate) | Historical only | Historical only |
 | development `main` | Preferred target for current-code reports | Current source only |
 | pre-Beta / Alpha internal builds | Not supported | Not supported |
@@ -36,14 +44,14 @@ response-time commitment is claimed by this candidate.
 
 - Building the shipped source and running the documented local checks.
 - Configuration validation and the read-only self-test.
-- Unprivileged test behaviour and documented Beta limitations.
+- Unprivileged test behaviour and documented release-candidate limitations.
 - Clarifying the difference between compile-time support, runtime detection,
   successful BPF verification/attachment, observed events, and enforcement.
 
 ## What is not in scope
 
 - Production deployment design, tuning, or incident response.
-- Live WardenCloud integration; it is `BLOCKED / NOT_RUN` in this Beta candidate.
+- Live WardenCloud integration; it is `BLOCKED / NOT_RUN` in this release candidate.
 - Multi-kernel compatibility certification or long-duration soak qualification.
 - Privileged testing on a shared, production, or sole SSH-accessible host.
 - Third-party kernel, OpenSSL, systemd, or distribution issues.

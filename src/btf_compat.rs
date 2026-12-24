@@ -85,6 +85,18 @@ pub const UDP6_RECVMSG_PROG_LEGACY: &str = "warden_vol_udp6_in_legacy";
 pub const INODE_SETATTR_PROG_3ARG: &str = "warden_guard_inode_setattr";
 pub const INODE_SETATTR_PROG_2ARG: &str = "warden_guard_inode_setattr_legacy";
 
+/// W7-03: Embedded BPF program names for dual-arity `lsm/inode_setxattr` hooks.
+pub const INODE_SETXATTR_PROG_6ARG: &str = "warden_guard_inode_setxattr";
+pub const INODE_SETXATTR_PROG_5ARG: &str = "warden_guard_inode_setxattr_legacy";
+
+/// W7-03: Embedded BPF program names for dual-arity `lsm/inode_removexattr` hooks.
+pub const INODE_REMOVEXATTR_PROG_3ARG: &str = "warden_guard_inode_removexattr";
+pub const INODE_REMOVEXATTR_PROG_2ARG: &str = "warden_guard_inode_removexattr_legacy";
+
+/// Embedded BPF program names for dual-arity `lsm/bpf` hooks.
+pub const BPF_PROG_3ARG: &str = "warden_guard_bpf";
+pub const BPF_PROG_4ARG: &str = "warden_guard_bpf_kernel";
+
 /// Kernel ABI variant for `bpf_lsm_inode_setattr`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InodeSetattrVariant {
@@ -106,6 +118,83 @@ impl InodeSetattrVariant {
         match self {
             Self::ThreeArgIdmap => "3-arg (mnt_idmap, dentry, iattr) [Linux >= 6.9]",
             Self::TwoArgLegacy => "2-arg (dentry, iattr) [Linux < 6.9]",
+        }
+    }
+}
+
+/// W7-03: Kernel ABI variant for `bpf_lsm_inode_setxattr`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InodeSetxattrVariant {
+    /// Linux >= 5.12: `(user_namespace * | mnt_idmap *, struct dentry *, const char *, const void *, size_t, int)`.
+    SixArgIdmap,
+    /// Linux < 5.12: `(struct dentry *, const char *, const void *, size_t, int)`.
+    FiveArgLegacy,
+}
+
+impl InodeSetxattrVariant {
+    pub fn prog_name(self) -> &'static str {
+        match self {
+            Self::SixArgIdmap => INODE_SETXATTR_PROG_6ARG,
+            Self::FiveArgLegacy => INODE_SETXATTR_PROG_5ARG,
+        }
+    }
+
+    pub fn describe(self) -> &'static str {
+        match self {
+            Self::SixArgIdmap => {
+                "6-arg (idmap/user_ns, dentry, name, value, size, flags) [Linux >= 5.12]"
+            }
+            Self::FiveArgLegacy => "5-arg (dentry, name, value, size, flags) [Linux < 5.12]",
+        }
+    }
+}
+
+/// Kernel ABI variant for `bpf_lsm_bpf`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BpfVariant {
+    /// Linux < 7.0: `(int cmd, union bpf_attr *attr, unsigned int size)`.
+    ThreeArg,
+    /// Linux >= 7.0: adds `bool kernel` after `size`.
+    FourArgKernel,
+}
+
+impl BpfVariant {
+    pub fn prog_name(self) -> &'static str {
+        match self {
+            Self::ThreeArg => BPF_PROG_3ARG,
+            Self::FourArgKernel => BPF_PROG_4ARG,
+        }
+    }
+
+    pub fn describe(self) -> &'static str {
+        match self {
+            Self::ThreeArg => "3-arg (cmd, attr, size) [Linux < 7.0]",
+            Self::FourArgKernel => "4-arg (cmd, attr, size, kernel) [Linux >= 7.0]",
+        }
+    }
+}
+
+/// W7-03: Kernel ABI variant for `bpf_lsm_inode_removexattr`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InodeRemovexattrVariant {
+    /// Linux >= 5.12: `(user_namespace * | mnt_idmap *, struct dentry *, const char *)`.
+    ThreeArgIdmap,
+    /// Linux < 5.12: `(struct dentry *, const char *)`.
+    TwoArgLegacy,
+}
+
+impl InodeRemovexattrVariant {
+    pub fn prog_name(self) -> &'static str {
+        match self {
+            Self::ThreeArgIdmap => INODE_REMOVEXATTR_PROG_3ARG,
+            Self::TwoArgLegacy => INODE_REMOVEXATTR_PROG_2ARG,
+        }
+    }
+
+    pub fn describe(self) -> &'static str {
+        match self {
+            Self::ThreeArgIdmap => "3-arg (idmap/user_ns, dentry, name) [Linux >= 5.12]",
+            Self::TwoArgLegacy => "2-arg (dentry, name) [Linux < 5.12]",
         }
     }
 }
@@ -342,8 +431,17 @@ impl RawBtf {
     /// Resolve typedef/const/volatile/restrict wrappers to the underlying type.
     /// The fexit parameter's pointee is `struct sock`, for example, whether the
     /// prototype spells it `sock`, `const sock`, or a typedef to either.
+    ///
+    /// BTF type id 0 is `void`, not a missing type: `const void *` is a pointer
+    /// to a `CONST` record whose target is 0. Treating 0 as out-of-range made
+    /// every `bpf_lsm_inode_setxattr` prototype fail its arity preflight, which
+    /// in turn rolled back all confirmed BPF-LSM links and forced detection-only
+    /// mode. The resolver therefore stops at 0 and lets the caller spell it.
     fn resolve_id(&self, mut id: u32) -> Result<u32, BtfReadError> {
         for _ in 0..32 {
+            if id == 0 {
+                return Ok(0);
+            }
             let ty = self.type_by_id(id)?;
             if matches!(
                 ty.kind,
@@ -359,12 +457,24 @@ impl RawBtf {
 
     fn observed_arg(&self, id: u32) -> Result<ObservedArg, BtfReadError> {
         let id = self.resolve_id(id)?;
+        if id == 0 {
+            return Ok(ObservedArg {
+                kind: KIND_UNKNOWN,
+                type_name: "void".to_string(),
+                pointee: None,
+                size_bytes: 0,
+            });
+        }
         let ty = self.type_by_id(id)?;
         let type_name = self.string_at(ty.name_off)?.to_string();
         let pointee = if ty.kind == KIND_PTR {
             let target_id = self.resolve_id(ty.data)?;
-            let target = self.type_by_id(target_id)?;
-            Some(self.string_at(target.name_off)?.to_string())
+            if target_id == 0 {
+                Some("void".to_string())
+            } else {
+                let target = self.type_by_id(target_id)?;
+                Some(self.string_at(target.name_off)?.to_string())
+            }
         } else {
             None
         };
@@ -585,6 +695,126 @@ pub fn select_host_inode_setattr_variant(path: &str) -> Result<InodeSetattrVaria
     let btf = RawBtf::parse(&bytes)
         .map_err(|e| format!("cannot parse kernel BTF {path} for inode_setattr selection: {e}"))?;
     select_inode_setattr_variant(&btf)
+}
+
+/// W7-03: Select the exact `lsm/inode_setxattr` BPF program variant for this kernel's
+/// `bpf_lsm_inode_setxattr` BTF prototype.
+pub fn select_inode_setxattr_variant(btf: &RawBtf) -> Result<InodeSetxattrVariant, String> {
+    let sig = btf
+        .signature("bpf_lsm_inode_setxattr")
+        .map_err(|e| format!("cannot inspect bpf_lsm_inode_setxattr in kernel BTF: {e}"))?;
+    let observed = &sig.args;
+    let desc = observed
+        .iter()
+        .map(ObservedArg::describe)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let is_ptr_to = |arg: &ObservedArg, name: &str| {
+        arg.kind == KIND_PTR && arg.pointee.as_deref() == Some(name)
+    };
+    if observed.len() == 6 && observed[0].kind == KIND_PTR && is_ptr_to(&observed[1], "dentry") {
+        return Ok(InodeSetxattrVariant::SixArgIdmap);
+    }
+    if observed.len() == 5 && is_ptr_to(&observed[0], "dentry") {
+        return Ok(InodeSetxattrVariant::FiveArgLegacy);
+    }
+    Err(format!(
+        "unsupported bpf_lsm_inode_setxattr BTF prototype (proto {}, {} args: {desc}); refusing to attach with mismatched arity",
+        sig.proto_id,
+        observed.len()
+    ))
+}
+
+pub fn select_host_inode_setxattr_variant(path: &str) -> Result<InodeSetxattrVariant, String> {
+    let bytes = std::fs::read(path)
+        .map_err(|e| format!("cannot read kernel BTF {path} for inode_setxattr selection: {e}"))?;
+    let btf = RawBtf::parse(&bytes)
+        .map_err(|e| format!("cannot parse kernel BTF {path} for inode_setxattr selection: {e}"))?;
+    select_inode_setxattr_variant(&btf)
+}
+
+/// W7-03: Select the exact `lsm/inode_removexattr` BPF program variant for this kernel's
+/// `bpf_lsm_inode_removexattr` BTF prototype.
+pub fn select_inode_removexattr_variant(btf: &RawBtf) -> Result<InodeRemovexattrVariant, String> {
+    let sig = btf
+        .signature("bpf_lsm_inode_removexattr")
+        .map_err(|e| format!("cannot inspect bpf_lsm_inode_removexattr in kernel BTF: {e}"))?;
+    let observed = &sig.args;
+    let desc = observed
+        .iter()
+        .map(ObservedArg::describe)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let is_ptr_to = |arg: &ObservedArg, name: &str| {
+        arg.kind == KIND_PTR && arg.pointee.as_deref() == Some(name)
+    };
+    if observed.len() == 3 && observed[0].kind == KIND_PTR && is_ptr_to(&observed[1], "dentry") {
+        return Ok(InodeRemovexattrVariant::ThreeArgIdmap);
+    }
+    if observed.len() == 2 && is_ptr_to(&observed[0], "dentry") {
+        return Ok(InodeRemovexattrVariant::TwoArgLegacy);
+    }
+    Err(format!(
+        "unsupported bpf_lsm_inode_removexattr BTF prototype (proto {}, {} args: {desc}); refusing to attach with mismatched arity",
+        sig.proto_id,
+        observed.len()
+    ))
+}
+
+pub fn select_host_inode_removexattr_variant(
+    path: &str,
+) -> Result<InodeRemovexattrVariant, String> {
+    let bytes = std::fs::read(path).map_err(|e| {
+        format!("cannot read kernel BTF {path} for inode_removexattr selection: {e}")
+    })?;
+    let btf = RawBtf::parse(&bytes).map_err(|e| {
+        format!("cannot parse kernel BTF {path} for inode_removexattr selection: {e}")
+    })?;
+    select_inode_removexattr_variant(&btf)
+}
+
+/// Select the exact `lsm/bpf` BPF program variant for this kernel's
+/// `bpf_lsm_bpf` BTF prototype. Linux 7.0 added the 4th `bool kernel`
+/// argument; selecting the matching program keeps kernel-originated calls
+/// from being denied while preserving the 3-argument program for older kernels.
+pub fn select_bpf_variant(btf: &RawBtf) -> Result<BpfVariant, String> {
+    let sig = btf
+        .signature("bpf_lsm_bpf")
+        .map_err(|e| format!("cannot inspect bpf_lsm_bpf in kernel BTF: {e}"))?;
+    let observed = &sig.args;
+    let desc = observed
+        .iter()
+        .map(ObservedArg::describe)
+        .collect::<Vec<_>>()
+        .join(", ");
+    if observed.len() == 3
+        && observed[0].kind == KIND_INT
+        && observed[1].kind == KIND_PTR
+        && observed[2].kind == KIND_INT
+    {
+        return Ok(BpfVariant::ThreeArg);
+    }
+    if observed.len() == 4
+        && observed[0].kind == KIND_INT
+        && observed[1].kind == KIND_PTR
+        && observed[2].kind == KIND_INT
+        && observed[3].kind == KIND_INT
+    {
+        return Ok(BpfVariant::FourArgKernel);
+    }
+    Err(format!(
+        "unsupported bpf_lsm_bpf BTF prototype (proto {}, {} args: {desc}); refusing to attach with mismatched arity",
+        sig.proto_id,
+        observed.len()
+    ))
+}
+
+pub fn select_host_bpf_variant(path: &str) -> Result<BpfVariant, String> {
+    let bytes = std::fs::read(path)
+        .map_err(|e| format!("cannot read kernel BTF {path} for bpf selection: {e}"))?;
+    let btf = RawBtf::parse(&bytes)
+        .map_err(|e| format!("cannot parse kernel BTF {path} for bpf selection: {e}"))?;
+    select_bpf_variant(&btf)
 }
 
 /// Check one hook against an already-parsed raw BTF image.
@@ -847,6 +1077,35 @@ mod tests {
                     .join("; ")
             );
         }
+
+        // The dual-arity BPF-LSM selectors must tolerate `const void *` (BTF
+        // type id 0) in real prototypes. Only ask about functions this kernel
+        // actually exports; an absent hook is a loader decision, not a parse
+        // failure.
+        if btf.signature("bpf_lsm_inode_setxattr").is_ok() {
+            assert!(
+                select_inode_setxattr_variant(&btf).is_ok(),
+                "real bpf_lsm_inode_setxattr prototype must select an ABI variant"
+            );
+        }
+        if btf.signature("bpf_lsm_inode_setattr").is_ok() {
+            assert!(
+                select_inode_setattr_variant(&btf).is_ok(),
+                "real bpf_lsm_inode_setattr prototype must select an ABI variant"
+            );
+        }
+        if btf.signature("bpf_lsm_inode_removexattr").is_ok() {
+            assert!(
+                select_inode_removexattr_variant(&btf).is_ok(),
+                "real bpf_lsm_inode_removexattr prototype must select an ABI variant"
+            );
+        }
+        if btf.signature("bpf_lsm_bpf").is_ok() {
+            assert!(
+                select_bpf_variant(&btf).is_ok(),
+                "real bpf_lsm_bpf prototype must select an ABI variant"
+            );
+        }
     }
 
     #[test]
@@ -963,6 +1222,120 @@ mod tests {
             InodeSetattrVariant::TwoArgLegacy
         );
         let err = select_inode_setattr_variant(&build(4)).unwrap_err();
+        assert!(err.contains("refusing to attach"), "{err}");
+    }
+
+    #[test]
+    fn select_inode_setxattr_accepts_a_const_void_value_pointer() {
+        // Real kernels spell the `value` argument as `const void *`, and BTF
+        // represents that as PTR -> CONST -> type id 0 (`void`). Treating id 0
+        // as an out-of-range type id broke the arity preflight on every target
+        // kernel and rolled back all confirmed BPF-LSM links.
+        let mut strings = vec![0];
+        let int_s = add_string(&mut strings, "int");
+        let char_s = add_string(&mut strings, "char");
+        let idmap = add_string(&mut strings, "mnt_idmap");
+        let dentry = add_string(&mut strings, "dentry");
+        let func = add_string(&mut strings, "bpf_lsm_inode_setxattr");
+
+        let mut types = Vec::new();
+        types.extend(type_bytes(int_s, KIND_INT, 1, 4, &0u32.to_le_bytes())); // 1
+        types.extend(type_bytes(idmap, KIND_STRUCT, 0, 0, &[])); // 2
+        types.extend(type_bytes(0, KIND_PTR, 0, 2, &[])); // 3 -> mnt_idmap *
+        types.extend(type_bytes(dentry, KIND_STRUCT, 0, 0, &[])); // 4
+        types.extend(type_bytes(0, KIND_PTR, 0, 4, &[])); // 5 -> dentry *
+        types.extend(type_bytes(0, KIND_CONST, 0, 7, &[])); // 6 -> const char
+        types.extend(type_bytes(char_s, KIND_INT, 1, 1, &0u32.to_le_bytes())); // 7
+        types.extend(type_bytes(0, KIND_PTR, 0, 6, &[])); // 8 -> const char *
+        types.extend(type_bytes(0, KIND_CONST, 0, 0, &[])); // 9 -> const void
+        types.extend(type_bytes(0, KIND_PTR, 0, 9, &[])); // 10 -> const void *
+        types.extend(type_bytes(func, KIND_FUNC, 0, 12, &[])); // 11 -> proto 12
+
+        let param_ids: [u32; 6] = [3, 5, 8, 10, 1, 1];
+        let mut params = Vec::new();
+        for tid in param_ids {
+            params.extend_from_slice(&0u32.to_le_bytes());
+            params.extend_from_slice(&tid.to_le_bytes());
+        }
+        types.extend(type_bytes(
+            0,
+            KIND_FUNC_PROTO,
+            param_ids.len() as u32,
+            1,
+            &params,
+        )); // 12
+
+        let mut hdr = Vec::new();
+        hdr.extend_from_slice(&BTF_MAGIC.to_le_bytes());
+        hdr.push(1);
+        hdr.push(0);
+        hdr.extend_from_slice(&24u32.to_le_bytes());
+        hdr.extend_from_slice(&0u32.to_le_bytes());
+        hdr.extend_from_slice(&(types.len() as u32).to_le_bytes());
+        hdr.extend_from_slice(&(types.len() as u32).to_le_bytes());
+        hdr.extend_from_slice(&(strings.len() as u32).to_le_bytes());
+        hdr.extend_from_slice(&types);
+        hdr.extend_from_slice(&strings);
+
+        let btf = RawBtf::parse(&hdr).expect("parse synthetic inode_setxattr BTF");
+        assert_eq!(
+            select_inode_setxattr_variant(&btf).unwrap(),
+            InodeSetxattrVariant::SixArgIdmap
+        );
+    }
+
+    #[test]
+    fn select_bpf_distinguishes_3arg_and_4arg_and_fails_loudly_on_unknown() {
+        let build = |n_args: u32| -> RawBtf {
+            let mut strings = vec![0];
+            let int_s = add_string(&mut strings, "int");
+            let attr = add_string(&mut strings, "bpf_attr");
+            let func = add_string(&mut strings, "bpf_lsm_bpf");
+
+            let mut types = Vec::new();
+            types.extend(type_bytes(int_s, KIND_INT, 1, 4, &0u32.to_le_bytes())); // 1
+            types.extend(type_bytes(attr, KIND_STRUCT, 0, 0, &[])); // 2
+            types.extend(type_bytes(0, KIND_PTR, 0, 2, &[])); // 3 -> bpf_attr *
+            types.extend(type_bytes(func, KIND_FUNC, 0, 5, &[])); // 4 -> proto 5
+
+            let param_ids: Vec<u32> = match n_args {
+                3 => vec![1, 3, 1],
+                4 => vec![1, 3, 1, 1],
+                _ => vec![1, 3],
+            };
+            let mut params = Vec::new();
+            for tid in &param_ids {
+                params.extend_from_slice(&0u32.to_le_bytes());
+                params.extend_from_slice(&tid.to_le_bytes());
+            }
+            types.extend(type_bytes(
+                0,
+                KIND_FUNC_PROTO,
+                param_ids.len() as u32,
+                1,
+                &params,
+            )); // 5
+
+            let mut hdr = Vec::new();
+            hdr.extend_from_slice(&BTF_MAGIC.to_le_bytes());
+            hdr.push(1);
+            hdr.push(0);
+            hdr.extend_from_slice(&24u32.to_le_bytes());
+            hdr.extend_from_slice(&0u32.to_le_bytes());
+            hdr.extend_from_slice(&(types.len() as u32).to_le_bytes());
+            hdr.extend_from_slice(&(types.len() as u32).to_le_bytes());
+            hdr.extend_from_slice(&(strings.len() as u32).to_le_bytes());
+            hdr.extend_from_slice(&types);
+            hdr.extend_from_slice(&strings);
+            RawBtf::parse(&hdr).expect("parse synthetic bpf BTF")
+        };
+
+        assert_eq!(select_bpf_variant(&build(3)).unwrap(), BpfVariant::ThreeArg);
+        assert_eq!(
+            select_bpf_variant(&build(4)).unwrap(),
+            BpfVariant::FourArgKernel
+        );
+        let err = select_bpf_variant(&build(2)).unwrap_err();
         assert!(err.contains("refusing to attach"), "{err}");
     }
 

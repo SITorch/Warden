@@ -1,0 +1,23 @@
+status=FAIL_RAW_PRESERVED — postboot journal check tripped by pipefail/SIGPIPE
+guest=w-rc10v1-clean
+result=preboot 61 PASS / 0 FAIL / 0 BLOCKED; postboot 22 PASS / 1 FAIL / 0 BLOCKED
+failed_check:
+  - cleanhost.postboot.armed: "the current boot journal never reported ARMED"
+
+root_cause=harness-only shell pipeline bug:
+cleanhost-rc10-postboot.sh runs under `set -uo pipefail` and tested the boot
+journal with `journalctl ... | grep -q 'ARMED'`. On the post-reboot journal the
+output is larger than a pipe buffer; grep -q exits at the first match, journalctl
+receives SIGPIPE (141), and pipefail turns the pipeline into a false failure.
+The journal snapshot captured later in the same run (raw/postboot-journal.txt)
+contains the real line at 17:32:53.274:
+  enforce: staged 6 guarded inode(s) ... (ARMED — denials return -EPERM)
+The guard was active (denies_read PASS, authorized_uid_allowed PASS, content
+unchanged PASS, deadman 0, Result=success), and the preboot 61-check row and
+all uninstall checks passed. Artifact/object unchanged; no product defect.
+
+The same journalctl|grep -q pattern in cleanhost-rc10-run.sh's journal_has()
+was latent (preboot passed because its journal was smaller) and is fixed at the
+same time by reading the full grep stream instead of using -q.
+disposition=preserved raw attempt; harness-only fix; rerun the entire clean-host
+row from a fresh disposable Debian 13 VM.

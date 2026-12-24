@@ -1,0 +1,7 @@
+guest=bare-host
+pass=57
+fail=0
+blocked=0
+skipped=0
+host_config_unchanged=YES
+verdict=PASS

@@ -116,18 +116,40 @@ impl IocEngine {
         let Ok(prefix) = prefix_str.parse::<u32>() else {
             return false;
         };
-        let Ok(ip) = ip_str.parse::<IpAddr>() else {
+        let Some(ip) = crate::net_canon::parse_canonical_ip(ip_str) else {
             return false;
         };
         match ip {
             // WRD-27: Reject `/0` CIDRs (`0.0.0.0/0`) so a malformed or poisoned
             // feed can never match every IPv4 destination and trigger alert/quarantine DoS.
             IpAddr::V4(v4) => {
-                if !(1..=32).contains(&prefix) || self.cidrs_v4.len() >= MAX_CIDRS {
+                // If original string was IPv4-mapped IPv6 (`::ffff:a.b.c.d/N` with N >= 96),
+                // map prefix into IPv4 space (`/32`..`/128` -> `/0`..`/32`).
+                let eff_prefix = if ip_str.contains(':') {
+                    if prefix < 96 {
+                        return false;
+                    }
+                    prefix - 96
+                } else {
+                    prefix
+                };
+                if !(1..=32).contains(&eff_prefix) {
                     return false;
                 }
-                let mask = u32::MAX << (32 - prefix);
+                let mask = u32::MAX << (32 - eff_prefix);
                 let net = u32::from(v4) & mask;
+                if let Some(existing) = self
+                    .cidrs_v4
+                    .iter_mut()
+                    .find(|c| c.network == net && c.mask == mask)
+                {
+                    existing.label = cidr.to_string();
+                    existing.meta = meta;
+                    return true;
+                }
+                if self.cidrs_v4.len() >= MAX_CIDRS {
+                    return false;
+                }
                 self.cidrs_v4.push(CidrV4 {
                     network: net,
                     mask,
@@ -142,31 +164,20 @@ impl IocEngine {
                 if !(1..=128).contains(&prefix) {
                     return false;
                 }
-                // WARDEN-V6-27: Canonicalize IPv4-mapped IPv6 CIDRs (`::ffff:a.b.c.d/N`
-                // with N >= 96) into `cidrs_v4` so `match_ip()` (which canonicalizes
-                // mapped IPv6 addresses to `IpAddr::V4`) actually matches them.
-                if let Some(v4) = v6.to_ipv4_mapped() {
-                    if prefix >= 96 {
-                        let v4_prefix = prefix - 96;
-                        if !(1..=32).contains(&v4_prefix) || self.cidrs_v4.len() >= MAX_CIDRS {
-                            return false;
-                        }
-                        let mask = u32::MAX << (32 - v4_prefix);
-                        let net = u32::from(v4) & mask;
-                        self.cidrs_v4.push(CidrV4 {
-                            network: net,
-                            mask,
-                            label: cidr.to_string(),
-                            meta,
-                        });
-                        return true;
-                    }
+                let mask = u128::MAX << (128 - prefix);
+                let net = u128::from(v6) & mask;
+                if let Some(existing) = self
+                    .cidrs_v6
+                    .iter_mut()
+                    .find(|c| c.network == net && c.mask == mask)
+                {
+                    existing.label = cidr.to_string();
+                    existing.meta = meta;
+                    return true;
                 }
                 if self.cidrs_v6.len() >= MAX_CIDRS {
                     return false;
                 }
-                let mask = u128::MAX << (128 - prefix);
-                let net = u128::from(v6) & mask;
                 self.cidrs_v6.push(CidrV6 {
                     network: net,
                     mask,
@@ -178,10 +189,29 @@ impl IocEngine {
         }
     }
 
+    /// W8-HI-16: Canonicalize domain IOC entries from feeds and API callers:
+    /// trim whitespace, strip leading wildcard (`*.`) or leading dot (`.`),
+    /// strip trailing dot (`.`), and lowercase so wildcard entries like
+    /// `*.evil.com` or `.evil.com` match both `evil.com` and all subdomains
+    /// via `match_domain`'s parent-suffix walk.
+    pub fn normalize_domain_entry(domain: &str) -> String {
+        let mut d = domain.trim().to_ascii_lowercase();
+        loop {
+            if let Some(rest) = d.strip_prefix("*.") {
+                d = rest.to_string();
+            } else if let Some(rest) = d.strip_prefix('.') {
+                d = rest.to_string();
+            } else {
+                break;
+            }
+        }
+        d.trim_end_matches('.').to_string()
+    }
+
     /// Add a malicious domain (matches exact domain and any subdomain).
     #[allow(dead_code)]
     pub fn add_domain(&mut self, domain: &str, meta: IocMeta) {
-        let clean = domain.trim().trim_end_matches('.').to_ascii_lowercase();
+        let clean = Self::normalize_domain_entry(domain);
         if !clean.is_empty() && self.domains.len() < MAX_EXACT_IOCS {
             self.domains.insert(clean, meta);
         }
@@ -277,8 +307,8 @@ impl IocEngine {
                     }
                 }
                 "domain" => {
-                    let clean = val.trim().trim_end_matches('.').to_ascii_lowercase();
-                    if clean.is_empty() {
+                    let clean = Self::normalize_domain_entry(val);
+                    if clean.is_empty() || !clean.contains('.') {
                         skipped_malformed += 1;
                     } else if self.domains.contains_key(&clean)
                         || self.domains.len() < MAX_EXACT_IOCS
@@ -349,7 +379,11 @@ impl IocEngine {
             });
         }
         match ip {
-            IpAddr::V4(v4) => self.match_cidr_v4(v4),
+            IpAddr::V4(v4) => self.match_cidr_v4(v4).or_else(|| {
+                // RC7-261: Also match IPv4-mapped IPv6 CIDRs with prefix < 96
+                // (e.g. `::ffff:0:0/80`) stored in `cidrs_v6`.
+                self.match_cidr_v6(v4.to_ipv6_mapped())
+            }),
             IpAddr::V6(v6) => self.match_cidr_v6(v6),
         }
     }
@@ -517,9 +551,8 @@ impl IocEngine {
                 expires_at_epoch: expires,
             };
             match kind.as_str() {
-                "ip" => match val.parse::<IpAddr>() {
-                    Ok(ip) => {
-                        let canon = canonical_ip(ip);
+                "ip" => match crate::net_canon::parse_canonical_ip(val) {
+                    Some(canon) => {
                         if self.ips.contains_key(&canon) || self.ips.len() < MAX_EXACT_IOCS {
                             self.ips.insert(canon, imeta);
                             loaded += 1;
@@ -527,7 +560,7 @@ impl IocEngine {
                             skipped_capacity += 1;
                         }
                     }
-                    Err(_) => skipped_malformed += 1,
+                    None => skipped_malformed += 1,
                 },
                 "cidr" => {
                     if self.add_cidr(val, imeta) {
@@ -539,8 +572,8 @@ impl IocEngine {
                     }
                 }
                 "domain" => {
-                    let clean = val.trim().trim_end_matches('.').to_ascii_lowercase();
-                    if clean.is_empty() {
+                    let clean = Self::normalize_domain_entry(val);
+                    if clean.is_empty() || !clean.contains('.') {
                         skipped_malformed += 1;
                     } else if self.domains.contains_key(&clean)
                         || self.domains.len() < MAX_EXACT_IOCS
@@ -640,27 +673,105 @@ impl IocEngine {
     }
 
     /// Load dynamic JSON IoC indicators (`{"ips": [...], "cidrs": [...], "domains": [...], "ja4s": [...], "sha256s": [...]}`
-    /// or structured indicator objects) from a signed WardenCloud policy bundle.
+    /// supporting both string entries and structured indicator objects) from a signed WardenCloud policy bundle.
     #[allow(dead_code)]
     pub fn load_json_iocs(&mut self, feed_name: &str, json_val: &serde_json::Value) -> usize {
-        let mut loaded = 0usize;
-        let default_meta = |mitre: &str| IocMeta {
-            feed: feed_name.to_string(),
-            threat_actor: "wardencloud_policy".to_string(),
-            mitre_technique: mitre.to_string(),
-            severity: Severity::Critical,
-            source_path: None,
-            feed_sha256: None,
-            loaded_at_epoch: 0,
-            expires_at_epoch: None,
+        let now_epoch = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let parse_item = |item: &serde_json::Value,
+                          default_mitre: &str,
+                          key_aliases: &[&str]|
+         -> Option<(String, IocMeta)> {
+            let clean_tag = |s: &str, fallback: &str| -> String {
+                let t: String = s
+                    .trim()
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(128)
+                    .collect();
+                if t.is_empty() {
+                    fallback.to_string()
+                } else {
+                    t
+                }
+            };
+            if let Some(s) = item.as_str() {
+                let val = s.trim();
+                if val.is_empty() {
+                    return None;
+                }
+                return Some((
+                    val.to_string(),
+                    IocMeta {
+                        feed: clean_tag(feed_name, "wardencloud_policy"),
+                        threat_actor: "wardencloud_policy".to_string(),
+                        mitre_technique: default_mitre.to_string(),
+                        severity: Severity::Critical,
+                        source_path: None,
+                        feed_sha256: None,
+                        loaded_at_epoch: now_epoch,
+                        expires_at_epoch: None,
+                    },
+                ));
+            }
+            let obj = item.as_object()?;
+            let raw_val = key_aliases
+                .iter()
+                .find_map(|k| obj.get(*k).and_then(|v| v.as_str()))
+                .or_else(|| obj.get("value").and_then(|v| v.as_str()))
+                .or_else(|| obj.get("indicator").and_then(|v| v.as_str()))?
+                .trim();
+            if raw_val.is_empty() {
+                return None;
+            }
+            let exp = obj
+                .get("expires_at_epoch")
+                .and_then(|v| v.as_u64())
+                .filter(|&ts| ts > 0);
+            if let Some(ts) = exp {
+                if now_epoch > 0 && ts <= now_epoch {
+                    return None;
+                }
+            }
+            let sev = obj
+                .get("severity")
+                .and_then(|v| v.as_str())
+                .and_then(crate::detect::parse_severity)
+                .unwrap_or(Severity::Critical);
+            let actor = obj
+                .get("threat_actor")
+                .and_then(|v| v.as_str())
+                .map(|s| clean_tag(s, "wardencloud_policy"))
+                .unwrap_or_else(|| "wardencloud_policy".to_string());
+            let mitre = obj
+                .get("mitre_technique")
+                .and_then(|v| v.as_str())
+                .map(|s| clean_tag(s, default_mitre))
+                .unwrap_or_else(|| default_mitre.to_string());
+            Some((
+                raw_val.to_string(),
+                IocMeta {
+                    feed: clean_tag(feed_name, "wardencloud_policy"),
+                    threat_actor: actor,
+                    mitre_technique: mitre,
+                    severity: sev,
+                    source_path: None,
+                    feed_sha256: None,
+                    loaded_at_epoch: now_epoch,
+                    expires_at_epoch: exp,
+                },
+            ))
         };
+
+        let mut loaded = 0usize;
         if let Some(arr) = json_val.get("ips").and_then(|v| v.as_array()) {
             for item in arr {
-                if let Some(s) = item.as_str() {
-                    if let Ok(ip) = s.trim().parse::<IpAddr>() {
-                        let canon = canonical_ip(ip);
+                if let Some((val, meta)) = parse_item(item, "T1071", &["ip"]) {
+                    if let Some(canon) = crate::net_canon::parse_canonical_ip(&val) {
                         if self.ips.contains_key(&canon) || self.ips.len() < MAX_EXACT_IOCS {
-                            self.ips.insert(canon, default_meta("T1071"));
+                            self.ips.insert(canon, meta);
                             loaded += 1;
                         }
                     }
@@ -669,8 +780,8 @@ impl IocEngine {
         }
         if let Some(arr) = json_val.get("cidrs").and_then(|v| v.as_array()) {
             for item in arr {
-                if let Some(s) = item.as_str() {
-                    if self.add_cidr(s.trim(), default_meta("T1071")) {
+                if let Some((val, meta)) = parse_item(item, "T1071", &["cidr"]) {
+                    if self.add_cidr(&val, meta) {
                         loaded += 1;
                     }
                 }
@@ -678,13 +789,14 @@ impl IocEngine {
         }
         if let Some(arr) = json_val.get("domains").and_then(|v| v.as_array()) {
             for item in arr {
-                if let Some(s) = item.as_str() {
-                    let clean = s.trim().trim_end_matches('.').to_ascii_lowercase();
+                if let Some((val, meta)) = parse_item(item, "T1071.001", &["domain"]) {
+                    let clean = Self::normalize_domain_entry(&val);
                     if !clean.is_empty()
+                        && clean.contains('.')
                         && (self.domains.contains_key(&clean)
                             || self.domains.len() < MAX_EXACT_IOCS)
                     {
-                        self.domains.insert(clean, default_meta("T1071.001"));
+                        self.domains.insert(clean, meta);
                         loaded += 1;
                     }
                 }
@@ -692,12 +804,12 @@ impl IocEngine {
         }
         if let Some(arr) = json_val.get("ja4s").and_then(|v| v.as_array()) {
             for item in arr {
-                if let Some(s) = item.as_str() {
-                    let clean = s.trim().to_ascii_lowercase();
+                if let Some((val, meta)) = parse_item(item, "T1071.001", &["ja4"]) {
+                    let clean = val.to_ascii_lowercase();
                     if !clean.is_empty()
                         && (self.ja4s.contains_key(&clean) || self.ja4s.len() < MAX_EXACT_IOCS)
                     {
-                        self.ja4s.insert(clean, default_meta("T1071.001"));
+                        self.ja4s.insert(clean, meta);
                         loaded += 1;
                     }
                 }
@@ -705,14 +817,14 @@ impl IocEngine {
         }
         if let Some(arr) = json_val.get("sha256s").and_then(|v| v.as_array()) {
             for item in arr {
-                if let Some(s) = item.as_str() {
-                    let clean = s.trim().to_ascii_lowercase();
+                if let Some((val, meta)) = parse_item(item, "T1204.002", &["sha256"]) {
+                    let clean = val.to_ascii_lowercase();
                     if clean.len() == 64
                         && clean.bytes().all(|b| b.is_ascii_hexdigit())
                         && (self.sha256s.contains_key(&clean)
                             || self.sha256s.len() < MAX_EXACT_IOCS)
                     {
-                        self.sha256s.insert(clean, default_meta("T1204.002"));
+                        self.sha256s.insert(clean, meta);
                         loaded += 1;
                     }
                 }
@@ -722,14 +834,9 @@ impl IocEngine {
     }
 }
 
+#[inline]
 fn canonical_ip(ip: IpAddr) -> IpAddr {
-    match ip {
-        IpAddr::V6(v6) => v6
-            .to_ipv4_mapped()
-            .map(IpAddr::V4)
-            .unwrap_or(IpAddr::V6(v6)),
-        IpAddr::V4(v4) => IpAddr::V4(v4),
-    }
+    crate::net_canon::canonicalize_ip(ip)
 }
 
 #[cfg(test)]

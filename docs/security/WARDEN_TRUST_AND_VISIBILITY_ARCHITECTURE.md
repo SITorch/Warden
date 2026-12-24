@@ -1,7 +1,7 @@
 # WARDEN Trust and Visibility Architecture
 
 Status: campaign supporting document. It describes source-level behavior only and
-does not grant kernel, live, production, or enforcement qualification.
+does not grant kernel, live, or enforcement qualification.
 
 ## 1. Trust zones
 

@@ -93,6 +93,26 @@ impl ExfiltrationEvidenceCorrelator {
         Self::default()
     }
 
+    /// Reclaim per-PID exfiltration state on process exit.
+    pub fn on_exit(&mut self, pid: u32, starttime: Option<u64>) {
+        let before = self.actors.len();
+        match starttime {
+            Some(st) => {
+                self.actors.remove(&(pid, st));
+                self.actors.remove(&(pid, 0));
+                if self.actors.len() != before {
+                    self.order.retain(|k| *k != (pid, st) && *k != (pid, 0));
+                }
+            }
+            None => {
+                self.actors.retain(|(p, _), _| *p != pid);
+                if self.actors.len() != before {
+                    self.order.retain(|(p, _)| *p != pid);
+                }
+            }
+        }
+    }
+
     fn touch_actor(&mut self, pid: u32, starttime: u64, ts_ns: u64) -> &mut ExfilActorState {
         let key = (pid, starttime);
         if !self.actors.contains_key(&key) {
@@ -497,6 +517,29 @@ impl UnknownMalwareTracker {
         Self::default()
     }
 
+    /// Reclaim per-PID behavioral malware state on process exit.
+    pub fn on_exit(&mut self, pid: u32, starttime: Option<u64>) {
+        let before = self.states.len();
+        match starttime {
+            Some(st) => {
+                self.states.remove(&(pid, st));
+                self.states.remove(&(pid, 0));
+                if self.states.len() != before {
+                    self.order.retain(|k| *k != (pid, st) && *k != (pid, 0));
+                    self.alerted.remove(&(pid, st));
+                    self.alerted.remove(&(pid, 0));
+                }
+            }
+            None => {
+                self.states.retain(|(p, _), _| *p != pid);
+                if self.states.len() != before {
+                    self.order.retain(|(p, _)| *p != pid);
+                    self.alerted.retain(|(p, _)| *p != pid);
+                }
+            }
+        }
+    }
+
     pub fn update_and_score(
         &mut self,
         pid: u32,
@@ -581,6 +624,10 @@ pub struct FleetIdentityState {
     pub grace_until_unix: i64,
     #[serde(default)]
     pub revoked_key_ids: BTreeSet<String>,
+    /// RC7-264: Track revoked Ed25519 public-key hex bytes so a compromised key
+    /// cannot be re-introduced under a fresh `key_id`.
+    #[serde(default)]
+    pub revoked_pub_keys_hex: BTreeSet<String>,
     #[serde(default)]
     pub node_revoked: bool,
 }
@@ -650,6 +697,14 @@ impl RevocationEnvelope {
     /// WARDEN-V6-13: Reject pipe/newline/NUL delimiter smuggling in all envelope
     /// fields and enforce bounded `issued_at_unix` freshness.
     pub fn validate_fields(&self, now_unix: i64) -> Result<(), &'static str> {
+        // RC7-090: Require at least one non-empty target and reject Some("") to
+        // eliminate ambiguous `None` vs `Some("")` preimage/node-ID matching.
+        if self.revoke_key_id.as_deref().is_some_and(str::is_empty)
+            || self.revoke_node_id.as_deref().is_some_and(str::is_empty)
+            || (self.revoke_key_id.is_none() && self.revoke_node_id.is_none())
+        {
+            return Err("invalid_revocation_empty_target");
+        }
         if self
             .revoke_key_id
             .as_deref()
@@ -662,10 +717,11 @@ impl RevocationEnvelope {
         {
             return Err("invalid_revocation_envelope_field_delimiter");
         }
+        // RASA-056: Do not expire legitimate revocations after 7 days; offline or
+        // snapshot-restored nodes must still accept older signed revocations,
+        // while rejecting future-dated (>5m) or non-positive timestamps.
         if now_unix > 0
-            && (self.issued_at_unix <= 0
-                || self.issued_at_unix > now_unix.saturating_add(300)
-                || now_unix.saturating_sub(self.issued_at_unix) > 7 * 86_400)
+            && (self.issued_at_unix <= 0 || self.issued_at_unix > now_unix.saturating_add(300))
         {
             return Err("revocation_envelope_timestamp_out_of_window");
         }
@@ -709,10 +765,12 @@ impl FleetIdentityState {
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        if let Some(parent) = path.parent() {
-            if !parent.as_os_str().is_empty() {
-                std::fs::create_dir_all(parent)?;
-            }
+        if path.parent().is_some_and(|p| !p.as_os_str().is_empty()) {
+            crate::secure_fs::ensure_secure_parent_dir(
+                path,
+                crate::secure_fs::TrustPolicy::spool(),
+            )
+            .map_err(|e| std::io::Error::other(format!("{e:#}")))?;
         }
         let data = serde_json::to_vec_pretty(self)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
@@ -742,13 +800,21 @@ impl FleetIdentityState {
             return Vec::new();
         }
         let mut keys = Vec::new();
-        if !self.active_pub_hex.is_empty() && !self.revoked_key_ids.contains(&self.active_key_id) {
+        let active_clean = self.active_pub_hex.trim().to_ascii_lowercase();
+        if !active_clean.is_empty()
+            && !self.revoked_key_ids.contains(&self.active_key_id)
+            && !self.revoked_pub_keys_hex.contains(&active_clean)
+        {
             keys.push(self.active_pub_hex.clone());
         }
         if now_unix <= self.grace_until_unix {
             if let (Some(prev_id), Some(prev_pub)) = (&self.previous_key_id, &self.previous_pub_hex)
             {
-                if !self.revoked_key_ids.contains(prev_id) && !keys.contains(prev_pub) {
+                let prev_clean = prev_pub.trim().to_ascii_lowercase();
+                if !self.revoked_key_ids.contains(prev_id)
+                    && !self.revoked_pub_keys_hex.contains(&prev_clean)
+                    && !keys.contains(prev_pub)
+                {
                     keys.push(prev_pub.clone());
                 }
             }
@@ -760,7 +826,7 @@ impl FleetIdentityState {
     pub fn apply_verified_rotation(
         &mut self,
         env: &KeyRotationEnvelope,
-        now_unix: i64,
+        _now_unix: i64,
     ) -> Result<(), &'static str> {
         if self.node_revoked {
             return Err("node_is_revoked");
@@ -772,14 +838,26 @@ impl FleetIdentityState {
         if clean.len() != 64 || !clean.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err("invalid_new_ed25519_key");
         }
-        if self.revoked_key_ids.contains(&env.new_key_id) {
+        // RC7-264: Forbid self-rotation / key-ID aliasing and reject revoked public-key bytes.
+        if env.new_key_id == self.active_key_id
+            || clean == self.active_pub_hex.trim().to_ascii_lowercase()
+        {
+            return Err("self_rotation_rejected");
+        }
+        if self.revoked_key_ids.contains(&env.new_key_id)
+            || self.revoked_pub_keys_hex.contains(&clean)
+        {
             return Err("new_key_id_already_revoked");
         }
         self.previous_key_id = Some(self.active_key_id.clone());
         self.previous_pub_hex = Some(self.active_pub_hex.clone());
         self.active_key_id = env.new_key_id.clone();
         self.active_pub_hex = clean;
-        self.grace_until_unix = now_unix.saturating_add(env.grace_secs.clamp(0, 7 * 86_400));
+        // RASA-056: Anchor retiring-key grace window to `env.issued_at_unix` (not
+        // local `now_unix`) so delayed delivery cannot stretch trust past 7 days.
+        self.grace_until_unix = env
+            .issued_at_unix
+            .saturating_add(env.grace_secs.clamp(0, 7 * 86_400));
         Ok(())
     }
 
@@ -787,9 +865,27 @@ impl FleetIdentityState {
     pub fn apply_verified_revocation(&mut self, env: &RevocationEnvelope) {
         if let Some(ref kid) = env.revoke_key_id {
             self.revoked_key_ids.insert(kid.clone());
+            // RC7-077: Never treat the bootstrap sentinel `"initial"` as a
+            // revocable concrete key ID; only revoke `active_pub_hex` when the
+            // node has a bound key ID matching `kid`.
+            if self.active_key_id != "initial"
+                && kid == &self.active_key_id
+                && !self.active_pub_hex.is_empty()
+            {
+                self.revoked_pub_keys_hex
+                    .insert(self.active_pub_hex.trim().to_ascii_lowercase());
+            }
+            if self.previous_key_id.as_deref() == Some(kid.as_str()) {
+                if let Some(ref pp) = self.previous_pub_hex {
+                    if !pp.is_empty() {
+                        self.revoked_pub_keys_hex
+                            .insert(pp.trim().to_ascii_lowercase());
+                    }
+                }
+            }
         }
         if let Some(ref nid) = env.revoke_node_id {
-            if nid == &self.node_id {
+            if !self.node_id.is_empty() && !nid.is_empty() && nid == &self.node_id {
                 self.node_revoked = true;
             }
         }

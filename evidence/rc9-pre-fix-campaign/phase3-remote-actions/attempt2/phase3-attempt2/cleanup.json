@@ -1,0 +1,27 @@
+{
+  "checks": [
+    {
+      "detail": "none",
+      "name": "no_warden_or_cloud_process",
+      "ok": true
+    },
+    {
+      "detail": "left=[]",
+      "name": "no_test_cgroups",
+      "ok": true
+    },
+    {
+      "detail": "exists=False",
+      "name": "workdir_removed",
+      "ok": true
+    },
+    {
+      "detail": "alive=[]",
+      "name": "no_test_processes",
+      "ok": true
+    }
+  ],
+  "label": "PRE_FIX_DISCOVERY \u2014 NOT QUALIFICATION (continuation A2 legacy-signature compatibility mode)",
+  "timestamp": "2026-12-22T13:52:42Z",
+  "verdict": "PASS"
+}

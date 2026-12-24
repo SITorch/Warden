@@ -181,11 +181,20 @@ impl IncidentCorrelator {
         }
         for &anc in ancestor_pids {
             if anc > 1 {
-                let anc_key = self
-                    .latest_pid_key
-                    .get(&anc)
-                    .copied()
-                    .unwrap_or((anc, None));
+                let anc_key = match self.latest_pid_key.get(&anc).copied() {
+                    Some((p, Some(anc_st))) => {
+                        if let Some(child_st) = finding.process.starttime {
+                            if anc_st > child_st {
+                                // Recycled PID in cache is strictly newer than child; do not
+                                // alias this incident onto an unrelated successor process.
+                                continue;
+                            }
+                        }
+                        (p, Some(anc_st))
+                    }
+                    Some(k) => k,
+                    None => (anc, None),
+                };
                 self.pid_to_incident.insert(anc_key, inc_id.clone());
                 self.latest_pid_key.entry(anc).or_insert(anc_key);
             }
@@ -195,7 +204,8 @@ impl IncidentCorrelator {
         let finding_count = if let Some(inc) = self.incidents.get_mut(&inc_id) {
             inc.finding_count = inc.finding_count.saturating_add(1);
             inc.last_seen_ns = inc.last_seen_ns.max(ts_ns);
-            if finding.severity > inc.peak_severity {
+            let promotes_severity = finding.severity > inc.peak_severity;
+            if promotes_severity {
                 inc.peak_severity = finding.severity;
             }
             for tech in mitre.split(',').map(str::trim).filter(|s| !s.is_empty()) {
@@ -213,7 +223,9 @@ impl IncidentCorrelator {
                     reason,
                 });
             }
-            inc.recommended_playbook = playbook_steps(playbook_code);
+            if promotes_severity || inc.recommended_playbook.is_empty() {
+                inc.recommended_playbook = playbook_steps(playbook_code);
+            }
             inc.finding_count
         } else {
             1
@@ -237,8 +249,19 @@ impl IncidentCorrelator {
         let max_pid_entries = MAX_ACTIVE_INCIDENTS * 4;
         if self.pid_to_incident.len() > max_pid_entries {
             let excess = self.pid_to_incident.len() - max_pid_entries;
-            let drop_keys: Vec<_> = self.pid_to_incident.keys().take(excess).copied().collect();
-            for k in drop_keys {
+            // Prune entries belonging to the oldest/stalest incidents first (falling
+            // back deterministically to `(pid, starttime)`) instead of evicting low
+            // long-lived PIDs blindly.
+            let mut keys: Vec<(u64, (u32, Option<u64>))> = self
+                .pid_to_incident
+                .iter()
+                .map(|(k, id)| {
+                    let last_seen = self.incidents.get(id).map_or(0, |inc| inc.last_seen_ns);
+                    (last_seen, *k)
+                })
+                .collect();
+            keys.sort_unstable();
+            for (_, k) in keys.into_iter().take(excess) {
                 self.pid_to_incident.remove(&k);
             }
         }
@@ -255,10 +278,11 @@ impl IncidentCorrelator {
             });
         }
         if self.incidents.len() >= MAX_ACTIVE_INCIDENTS {
+            // RASA-081: Evict lowest peak_severity first, breaking ties by oldest last_seen_ns.
             if let Some(oldest) = self
                 .incidents
                 .iter()
-                .min_by_key(|(_, inc)| inc.last_seen_ns)
+                .min_by_key(|(_, inc)| (inc.peak_severity, inc.last_seen_ns))
                 .map(|(k, _)| k.clone())
             {
                 self.incidents.remove(&oldest);

@@ -116,17 +116,17 @@ jobs:
           path = Path("docs/release/warden_beta2.spdx.json")
           raw = path.read_bytes()
           digest = hashlib.sha256(raw).hexdigest()
-          expected = "1bfe5210aa68301cff384964a0a6c9156b8ecaba49d9d8b8f3a27cbb8978b177"
+          expected = "dbdea939e37899cebb16cca7c1093d6e2114e01fa2ac475d4eae7610df3d5b1b"
           if digest != expected:
               raise SystemExit(f"SBOM digest mismatch: {digest}")
           doc = json.loads(raw)
           if doc.get("spdxVersion") != "SPDX-2.3":
               raise SystemExit("unexpected SPDX version")
-          if len(doc.get("packages", [])) != 79:
+          if len(doc.get("packages", [])) != 97:
               raise SystemExit("unexpected SBOM package count")
-          if len(doc.get("relationships", [])) != 78:
+          if len(doc.get("relationships", [])) != 96:
               raise SystemExit("unexpected SBOM relationship count")
-          print("SBOM verified: SPDX-2.3, 79 packages, 78 relationships")
+          print("SBOM verified: SPDX-2.3, 97 packages, 96 relationships")
           PY
           python3 scripts/check_sbom_identity.py \
             --sbom docs/release/warden_beta2.spdx.json \

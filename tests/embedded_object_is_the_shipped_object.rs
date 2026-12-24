@@ -57,20 +57,28 @@ fn the_embedded_object_is_byte_for_byte_the_object_on_disk() {
     }
 
     // The disk object is the one that ships, so the program set is counted from it
-    // rather than only from the embedded copy. The object carries 54 entries: 51
-    // logical programs — 30 observational sensors (including fork/exit, the two
-    // in-memory exec guards, `security_move_mount`, `io_uring_create` and six
-    // `set*id` entry/return probes), six fexit volume counters, eight BPF-LSM
-    // guards, four optional cgroup egress programs, two cgroup_skb wire taps, and
-    // the optional XDP shield — plus 3 cross-kernel ABI variants. The cgroup/XDP
+    // rather than only from the embedded copy. The object carries 90 programs
+    // across 84 program sections: 75 logical programs — 32 observational sensors
+    // (including fork/exit, the two in-memory exec guards, `security_move_mount`,
+    // `pivot_root`/`umount`, `inode_link`/`symlink`, `wake_up_new_task`,
+    // `io_uring_create` and six `set*id` entry/return probes), six fexit volume
+    // counters, thirty BPF-LSM guards (including `lsm/inode_getattr`,
+    // `lsm/bpf_map`, `lsm/bprm_committing_creds`, `lsm/task_alloc`,
+    // `lsm/sb_mount`, `lsm/move_mount`, `lsm/sb_umount`, `lsm/socket_create`,
+    // `lsm/task_kill`, `lsm/bpf`, `lsm/sb_pivotroot`, `lsm/inode_setxattr`,
+    // `lsm/inode_removexattr`, `lsm/file_ioctl`, `lsm/socket_sendmsg` and `lsm/netlink_send`), four optional cgroup egress
+    // programs, two cgroup_skb wire taps, and the optional XDP shield — plus 6
+    // cross-kernel ABI variants and 9 fentry fast-path trampolines. The cgroup/XDP
     // programs are compiled in but not attached by default.
     let obj = aya_obj::Object::parse(&disk).expect("parse the on-disk eBPF object");
-    // 51 logical hooks + 3 cross-kernel ABI variants
+    // 75 logical hooks + 6 cross-kernel ABI variants
     // (`warden_guard_inode_setattr_legacy`, `warden_vol_udp_in_legacy`,
-    // `warden_vol_udp6_in_legacy`) = 54 embedded programs.
+    // `warden_vol_udp6_in_legacy`, `warden_guard_inode_setxattr_legacy`,
+    // `warden_guard_inode_removexattr_legacy`, `warden_guard_bpf_kernel`) +
+    // 9 fentry fast-path trampolines = 90 embedded programs.
     assert_eq!(
         obj.programs.len(),
-        54,
-        "the object on disk does not carry the 54 programs (51 logical + 3 cross-kernel ABI variants, including lsm/inode_rmdir and kprobe link/symlink/wake_up_new_task)"
+        90,
+        "the object on disk does not carry the 90 programs across 84 sections (75 logical + 6 cross-kernel ABI variants + 9 fentry fast-paths, including pivot_root/umount, inode_getattr/ptrace/prctl/bprm/file_receive/bpf_map/task_alloc/sb_mount/move_mount/sb_umount/socket_create/socket_sendmsg/netlink_send/task_kill/bpf/inode_setxattr/inode_removexattr/file_ioctl LSM hooks, and kprobe link/symlink/wake_up_new_task)"
     );
 }

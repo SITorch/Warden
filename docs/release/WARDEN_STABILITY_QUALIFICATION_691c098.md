@@ -6,7 +6,7 @@
 **Public publication: `RELEASE_BLOCKED` (unchanged).**
 
 Prepared 2026-12-02. This report qualifies one exact commit and one exact
-artifact, not the dirty working tree. It is a lab record, not a production
+artifact, not the dirty working tree. It is a lab record, not an
 authorization and not a public release notice.
 
 ## 1. Qualified artifact
@@ -329,10 +329,10 @@ Conditions attached to the beta:
 1. Keep the safe defaults: `mode = "observe"`, `enforce.arm = false`, all kill
    responders off, egress disabled/unarmed, and no bridge in the public
    example.
-2. Treat enforcement as lab-validated, not production-authorized. Do not arm
+2. Treat enforcement as lab-validated, not qualified. Do not arm
    kill or file/egress denial on a host whose false-positive profile has not
    been observed first.
-3. Do not describe this beta as production-qualified, fully matrix-tested,
+3. Do not describe this beta as qualified, fully matrix-tested,
    multi-kernel, 24-hour-soak-tested or real-Sentinel-delivery-tested.
 4. Public publication remains `RELEASE_BLOCKED` under
    `WARDEN_FINAL_RELEASE_DECISION.md` until a maintainer enables and tests a
@@ -342,7 +342,7 @@ Conditions attached to the beta:
    fresh build, fresh live evidence and a new manifest.
 
 In short: **the tested binary is stable in its lab scope and is a reasonable
-private Beta lab candidate at `691c098`; it is not production-qualified, and
+private Beta lab candidate at `691c098`; it is not qualified, and
 public release remains blocked.**
 
 ## 14. Evidence

@@ -40,7 +40,7 @@ than silently patched.
 **Mission verdict: `COMPLETED_WITH_LIMITATIONS`.**
 **Release classification: `OWNER_REVIEW_REQUIRED` / `NOT_RELEASED`.**
 **Coverage classification: `PARTIALLY_BLIND` by declared design, not
-`PRODUCTION_READY` and not `FULL_LINUX_PERSISTENCE_COVERAGE`.**
+`QUALIFIED` and not `FULL_LINUX_PERSISTENCE_COVERAGE`.**
 
 ## 2. Mission scope and non-goals
 

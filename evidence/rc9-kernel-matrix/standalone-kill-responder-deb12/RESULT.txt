@@ -1,0 +1,12 @@
+row=standalone-kill-responder-edge-matrix
+guest=w-rc9-standalone
+kernel=6.1.0-59-amd64
+distribution=Debian GNU/Linux 12 (bookworm)
+harness=scripts/qualification/kill_responder_matrix_live.py
+artifact_sha256=637b55a60e8a432024a67dc2abe436dbd2dfbaecbe346dbf0e8017f3c55b2227
+object_sha256=932a655fdf83623ad508a2a75c174912266c9a60cdd92501443c0de62bc83797
+pass=49
+fail=0
+blocked=0
+verdict=PASS
+boundary=userspace kill responder only; PID-reuse/self/init/unproven identity branches remain unit-test-only

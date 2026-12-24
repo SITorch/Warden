@@ -6,6 +6,19 @@ Documentation=file:/usr/local/share/doc/warden/README.md
 After=network-online.target
 Wants=network-online.target
 
+# The tracefs read grant must exist before the first attach: aya discovers
+# tracefs with `read_dir()` and reads tracepoint IDs from it, and a stock kernel
+# mounts tracefs `0700 root:root`, which the `warden` account cannot enter.
+# `warden-tracefs.service` supplies that read as a scoped group grant (remount
+# with `gid=warden,mode=0750`) rather than by handing this daemon a DAC bypass.
+# `Wants=` rather than `Requires=` is deliberate: if the grant fails, Warden must
+# still attempt the start so the operator sees its own error and the OnFailure
+# alert fires, instead of the host silently having no guardian unit at all.
+# The `check` below turns a missing/reset grant into one clear pre-start error
+# rather than a confusing aya attach failure.
+Wants=warden-tracefs.service
+After=warden-tracefs.service
+
 # Failure must be TERMINAL and LOUD, not merely persistent.
 #
 # The previous shape here was `StartLimitIntervalSec=0` — "never rate-limit,
@@ -42,15 +55,23 @@ StartLimitBurst=8
 OnFailure=warden-deadman@%n.service
 
 [Service]
-Type=simple
+# rc.10: notify-reload lets PID 1 send SIGHUP directly to the main process and
+# wait for READY=1. The old ExecReload=/bin/kill helper had to be spawned into
+# this service's cgroup, which the armed self-cgroup guard correctly refuses
+# with EPERM, so every systemctl reload failed before the signal was sent.
+Type=notify-reload
+ReloadSignal=SIGHUP
 # Fail before touching the kernel, and fail with the config file's own error.
 # `--check` reads only /etc/warden/warden.toml — no bpf(), no map, no attach —
 # so a contradictory policy is rejected in the pre-start step, where the failure
 # counts toward the limiter above and reaches `failed`, instead of as a crash
 # after BPF programs have been loaded and half the guard is live.
+# Runs as `warden` (no `+`), so it exercises the same read access as the
+# loader. A remount by an operator or another tool resets the tracefs options;
+# this fails with an actionable message instead of an opaque attach error.
+ExecStartPre=/usr/local/libexec/warden/warden-tracefs-grant check
 ExecStartPre=/usr/local/sbin/warden --check --config /etc/warden/warden.toml
 ExecStart=/usr/local/sbin/warden --config /etc/warden/warden.toml
-ExecReload=/bin/kill -HUP $MAINPID
 
 # Restart while the start is *possible*: a crash or a takedown comes back in 2s,
 # and the restarts stop being silent the moment they stop being unbounded.
@@ -92,7 +113,17 @@ RestartSec=2
 # on the deployment host also added, and it is genuinely needed to read files
 # that are not world-readable as a uid-0 process with a reduced set (a guarded
 # file at 0600, an application's 0700 binary — see the loader-authorization
-# findings). That read is a claim Warden should make explicitly, not inherit.
+# findings). That read is a claim Warden should make explicitly, not inherit,
+# and a DAC bypass is too broad to be that claim: it applies to every path on the
+# host for the process lifetime, and paired with CAP_SYS_PTRACE below it turns
+# `/proc/<pid>/mem` from denied into readable.
+#
+# The tracefs read is supplied by warden-tracefs.service instead: a group grant
+# on one kernel filesystem (remount with gid=warden,mode=0750), so the existing
+# 0440/0640 leaf modes become group-readable without becoming world-readable and
+# nothing outside tracefs changes. The separate claim to read guarded 0600
+# application files is still open and tracked in
+# docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md; it is not satisfied here.
 # WARDEN-V6-23: Run as a dedicated unprivileged account (`warden:warden`) without
 # CAP_DAC_OVERRIDE so even with CAP_SYS_PTRACE (needed for /proc/<pid>/exe),
 # openat/pwrite64 on root-owned /proc/<pid>/mem is denied by DAC. For defense in
@@ -102,6 +133,20 @@ Group=warden
 # W8-H11: Include CAP_NET_ADMIN for CgroupSockAddr/CgroupSkb/XDP BPF_PROG_ATTACH.
 AmbientCapabilities=CAP_BPF CAP_PERFMON CAP_SYS_PTRACE CAP_KILL CAP_SYS_ADMIN CAP_NET_ADMIN
 CapabilityBoundingSet=CAP_BPF CAP_PERFMON CAP_SYS_PTRACE CAP_KILL CAP_SYS_ADMIN CAP_NET_ADMIN
+
+# Capability lifetime: CAP_SYS_ADMIN, CAP_PERFMON and CAP_NET_ADMIN are
+# setup-only. Immediately after Loaded::attach_v4 returns, warden drops those
+# three and clears the ambient set (src/privilege.rs), retaining only CAP_BPF,
+# CAP_SYS_PTRACE and CAP_KILL, and verifies the kernel state before continuing.
+# All six are still required in this unit while local attach is the shipped
+# default. The opt-in Phase 1b broker split (`systemd/warden-broker.conf.example`)
+# moves load/attach and those setup-only capabilities out of the core; the opt-in
+# Phase 1c split (`systemd/warden-priv.conf.example`) moves signal delivery and
+# cross-user process metadata to `warden-priv`, so the core additionally drops
+# CAP_KILL and CAP_SYS_PTRACE after attach. See
+# docs/security/WARDEN_RC9_PRIVILEGE_AND_TRUST_BOUNDARY_ADR.md. Removing them
+# here while local attach is active makes attach fail under
+# perf_event_paranoid > 1 and for cgroup/XDP attachment.
 
 # On older kernels (< 5.8) without CAP_BPF/CAP_PERFMON, comment the two lines
 # above and uncomment the next one — BPF load then needs full CAP_SYS_ADMIN:
@@ -129,8 +174,18 @@ PrivateTmp=true
 ProtectKernelTunables=true
 ProtectKernelModules=true
 PrivateDevices=true
+# /dev/mapper/control is mode 0600 root:root. `User=warden` has no DAC bypass,
+# so PrivateDevices=true leaves it inaccessible and dm-verity status fails
+# closed to `unknown`; do not add a device node or capability just in case.
 ProtectKernelLogs=true
 ProtectControlGroups=true
+# Note (NSD-012): Base least-privilege sandboxing keeps `User=warden` without
+# CAP_DAC_OVERRIDE and sets `ProtectControlGroups=true`, `ProtectSystem=strict`,
+# `ProtectHome=true`, and `PrivateTmp=true`. Remote `freeze_cgroup` /
+# `thaw_cgroup` or host-wide `quarantine_file` commands targeting files outside
+# `/var/lib/warden` will fail closed with EROFS/EACCES unless an explicit
+# drop-in relaxes those scopes (for example `ProtectControlGroups=false`,
+# `ReadWritePaths=/sys/fs/cgroup ...`, and `ProtectHome=false` / `PrivateTmp=false`).
 ProtectClock=true
 RestrictRealtime=true
 RestrictSUIDSGID=true

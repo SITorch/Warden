@@ -60,8 +60,11 @@ available. A BTF preflight result alone is never a live bump.
 | `cgroup_skb/ingress` | Inbound DNS answer records for `wire_meta_ring` + FQDN->IP TTL pinning | Optional DNS-pinned LPM (gated by `dns_pin_enforce` + `egress.arm`) | IPv4/IPv6 port 53 |
 | `xdp` | Line-rate L2/VLAN/L3/TCP wire headers (`warden_xdp_shield`) | Optional, disabled by default (`CFG_XDP_MODE`, shadow/armed, anti-lockout LPM, TTL shun, LRU flood RL, IPv4 SYNPROXY) | IPv4/IPv6 + Ethernet/VLAN |
 | 8 × `lsm/*` file/inode guards (incl. `lsm/file_mprotect` and `lsm/file_permission`) | File/inode access & mprotect escalation | Yes (`-EPERM`), only when `enforce.arm` is true and the inode is in the configured guard set | Not network |
+| `lsm/socket_create` | Socket creation family/type | Yes (`-EPERM`), containment-armed only | `AF_PACKET`, `AF_XDP`, `AF_VSOCK`, IPv4/IPv6 `SOCK_RAW` |
+| `lsm/socket_sendmsg` | Already-open socket sendmsg family/type | Yes (`-EPERM`), containment-armed only | Same raw/packet/XDP/VSOCK families opened before arming |
+| `lsm/netlink_send` | Route-netlink `RTM_NEWLINK`/`RTM_SETLINK` message attributes | Yes (`-EPERM`), enforcement-armed only | `IFLA_XDP` shield-detach attempts |
 
-The four `cgroup/` programs, `cgroup_skb/*`, and `xdp` are **optional and disabled by default**. No TC, `sock_ops`, or `lsm/socket` program ships. The structural test pins both the presence of these documented hooks and the absence of every forbidden family.
+The four `cgroup/` programs, `cgroup_skb/*`, and `xdp` are **optional and disabled by default**. No TC, `sock_ops`, or packet/payload-level `lsm/socket_*` filter ships. Three containment-only anti-bypass guards ship beside them: `lsm/socket_create` denies non-Warden `AF_PACKET`, `AF_XDP`, `AF_VSOCK`, and IPv4/IPv6 `SOCK_RAW` socket creation while `egress_containment_armed()` is true; `lsm/socket_sendmsg` re-checks already-open sockets of those families on sendmsg so a socket created before arming cannot keep bypassing cgroup egress enforcement; and `lsm/netlink_send` blocks route-netlink `RTM_NEWLINK`/`RTM_SETLINK` requests carrying `IFLA_XDP` while enforcement is armed, preventing shield detachment through rtnetlink. These guards inspect socket metadata and netlink attributes only — they do not inspect, filter, or modify packet payloads. The structural test pins both the presence of these documented hooks and the absence of every forbidden family.
 
 ## 3. Egress enforcement
 
@@ -154,7 +157,7 @@ F-009 clock lineage (`observed_at_unix_ms`, `kernel_event_ts_ns`,
 `kernel_event_unix_ms`, `kernel_event_clock`, `event_time_clock`); the backend
 stores it in the sealed record and refuses a `kernel_monotonic` label that
 contradicts it. FLOW does not carry bytes, duration or listener socket inode.
-The fixed 344-byte `RawEvent` is ABI-pinned by
+The fixed 360-byte `RawEvent` is ABI-pinned by
 `tests/network_abi.rs`, `connect_outcome_abi.rs`, `accept_flow_abi.rs` and
 `net_volume_abi.rs`.
 
@@ -246,7 +249,7 @@ verdict is in `docs/security/WARDEN_PERSISTENCE_FINAL_REPORT.md`.
 
 ## 12. Credential and sensitive-file observation delta (source complete, not live-qualified)
 
-This pass adds two append-only event kinds without changing the fixed 344-byte
+This pass adds two append-only event kinds without changing the fixed 360-byte
 `RawEvent` ABI: `WARDEN_CRED_STATE` (15) carries a 192-byte full credential
 snapshot in `filename`, and `WARDEN_CRED_ATTEMPT` (16) carries a 64-byte
 before/commit LSM attempt record. The legacy `WARDEN_CREDS` tripwire and its
@@ -261,8 +264,12 @@ report-only (`wants_kill=false`, `process.cmdline=None`).
 | Sensitive-file observation | Implemented, NOT validated live | Operator-named exact paths with `observe_intents`, flags `WARDEN_ACCESS_OBSERVED`/`WARDEN_ACCESS_ALLOW_ROOT`, and finding `endpoint:sensitive_file_observed` | Metadata only: no file contents, hashes, protected values, sudo I/O, environment secrets or xattr values; sensitive entries use `deny_intents=0` |
 | Coverage honesty | Implemented, Verified | Telemetry publishes `no_new_privs_observation`, `setid_probe_coverage` and `standalone_mode_change_observation` as `unsupported` | `no_new_privs` has no field in the available BTF; SUID/SGID and file-capability xattr presence are context on a committed transition, not a standalone chmod/setattr sensor |
 
-The embedded object now ships 54 entries (51 logical programs plus 3 cross-kernel
-ABI variants) and the per-sensor counters have 20 slots. Neither number is
+The embedded object now ships 84 program sections / 90 program symbols (75
+logical programs plus 6 cross-kernel ABI variants and 9 `fentry` fast-path
+trampolines, including the optional `lsm/inode_link`, `lsm/sb_pivotroot`,
+`lsm/task_kill`, dual-arity `lsm/bpf`, xattr, `lsm/file_ioctl`,
+`lsm/socket_sendmsg` and `lsm/netlink_send` hooks) and the
+per-sensor counters have 20 slots. Neither number is
 live-attached evidence on this host; structural checks validate the object and
 ABI only. No privileged verifier/attach, controlled
 transition, sensitive-access or soak evidence was collected for this delta.

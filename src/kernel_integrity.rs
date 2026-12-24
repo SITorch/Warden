@@ -244,8 +244,11 @@ impl KernelIntegrityMonitor {
 
         let mut drifts = Vec::new();
 
-        // 1. Kernel Modules: Added / Removed / Replaced
-        if base.completeness.modules_complete && current.completeness.modules_complete {
+        // 1. Kernel Modules: Added / Removed / Replaced (RASA-070: Added/Replaced
+        // still run on partial snapshots; only Removed requires full completeness).
+        if base.completeness.modules_complete
+            && (current.completeness.modules_complete || !current.modules.is_empty())
+        {
             for (name, cur_mod) in &current.modules {
                 match base.modules.get(name) {
                     None => {
@@ -289,16 +292,18 @@ impl KernelIntegrityMonitor {
                     }
                 }
             }
-            for name in base.modules.keys() {
-                if !current.modules.contains_key(name) {
-                    drifts.push(KernelDriftEvent {
-                        domain: "kernel_module",
-                        change: DriftChange::Removed,
-                        object_key: name.clone(),
-                        mitre_technique: "T1562.001",
-                        severity: Severity::Medium,
-                        summary: format!("baseline kernel module '{}' was unloaded", name),
-                    });
+            if current.completeness.modules_complete {
+                for name in base.modules.keys() {
+                    if !current.modules.contains_key(name) {
+                        drifts.push(KernelDriftEvent {
+                            domain: "kernel_module",
+                            change: DriftChange::Removed,
+                            object_key: name.clone(),
+                            mitre_technique: "T1562.001",
+                            severity: Severity::Medium,
+                            summary: format!("baseline kernel module '{}' was unloaded", name),
+                        });
+                    }
                 }
             }
         }
@@ -393,8 +398,11 @@ impl KernelIntegrityMonitor {
                 }
             }
         }
-        // 3. BPF Maps: Added / Removed / Replaced (shape or id swap on named map)
-        if base.completeness.bpf_maps_complete && current.completeness.bpf_maps_complete {
+        // 3. BPF Maps: Added / Removed / Replaced (RASA-070: Added/Replaced run
+        // on partial snapshots; only Removed requires full completeness).
+        if base.completeness.bpf_maps_complete
+            && (current.completeness.bpf_maps_complete || !current.bpf_maps.is_empty())
+        {
             // WRD-12: Group by map name into vectors so two distinct maps sharing
             // a 15-byte truncated kernel name never overwrite each other in a map.
             let mut base_maps_by_name: BTreeMap<&str, Vec<&BpfMapRecord>> = BTreeMap::new();
@@ -448,25 +456,30 @@ impl KernelIntegrityMonitor {
                     });
                 }
             }
-            for (id, base_m) in &base.bpf_maps {
-                if !current.bpf_maps.contains_key(id) && !replaced_map_ids.contains(id) {
-                    drifts.push(KernelDriftEvent {
-                        domain: "bpf_map",
-                        change: DriftChange::Removed,
-                        object_key: format!("map:{}:{}", id, base_m.name),
-                        mitre_technique: "T1562.001",
-                        severity: Severity::High,
-                        summary: format!(
-                            "baseline BPF map removed: id={} name='{}'",
-                            id, base_m.name
-                        ),
-                    });
+            if current.completeness.bpf_maps_complete {
+                for (id, base_m) in &base.bpf_maps {
+                    if !current.bpf_maps.contains_key(id) && !replaced_map_ids.contains(id) {
+                        drifts.push(KernelDriftEvent {
+                            domain: "bpf_map",
+                            change: DriftChange::Removed,
+                            object_key: format!("map:{}:{}", id, base_m.name),
+                            mitre_technique: "T1562.001",
+                            severity: Severity::High,
+                            summary: format!(
+                                "baseline BPF map removed: id={} name='{}'",
+                                id, base_m.name
+                            ),
+                        });
+                    }
                 }
             }
         }
 
-        // 4. BPF Links: Unexpected Attach / Detach / Retarget
-        if base.completeness.bpf_links_complete && current.completeness.bpf_links_complete {
+        // 4. BPF Links: Unexpected Attach / Detach / Retarget (RASA-070:
+        // Attached/Replaced run on partial snapshots; only Detached requires completeness).
+        if base.completeness.bpf_links_complete
+            && (current.completeness.bpf_links_complete || !current.bpf_links.is_empty())
+        {
             for (id, cur_l) in &current.bpf_links {
                 match base.bpf_links.get(id) {
                     None => drifts.push(KernelDriftEvent {
@@ -496,19 +509,21 @@ impl KernelIntegrityMonitor {
                     _ => {}
                 }
             }
-            for (id, base_l) in &base.bpf_links {
-                if !current.bpf_links.contains_key(id) {
-                    drifts.push(KernelDriftEvent {
-                        domain: "bpf_link",
-                        change: DriftChange::Detached,
-                        object_key: format!("link:{}:prog:{}", id, base_l.prog_id),
-                        mitre_technique: "T1562.001",
-                        severity: Severity::Critical,
-                        summary: format!(
-                            "baseline BPF link unexpectedly detached: link_id={} prog_id={}",
-                            id, base_l.prog_id
-                        ),
-                    });
+            if current.completeness.bpf_links_complete {
+                for (id, base_l) in &base.bpf_links {
+                    if !current.bpf_links.contains_key(id) {
+                        drifts.push(KernelDriftEvent {
+                            domain: "bpf_link",
+                            change: DriftChange::Detached,
+                            object_key: format!("link:{}:prog:{}", id, base_l.prog_id),
+                            mitre_technique: "T1562.001",
+                            severity: Severity::Critical,
+                            summary: format!(
+                                "baseline BPF link unexpectedly detached: link_id={} prog_id={}",
+                                id, base_l.prog_id
+                            ),
+                        });
+                    }
                 }
             }
         }
@@ -529,21 +544,37 @@ impl KernelIntegrityMonitor {
                     ),
                 });
             }
-            if base.completeness.bpf_programs_complete
-                && current.completeness.bpf_programs_complete
-                && base.lsm_bpf_prog_ids != current.lsm_bpf_prog_ids
-            {
-                drifts.push(KernelDriftEvent {
-                    domain: "lsm_hooks",
-                    change: DriftChange::Changed,
-                    object_key: "bpf_lsm_program_set".to_string(),
-                    mitre_technique: "T1014",
-                    severity: Severity::Critical,
-                    summary: format!(
-                        "attached BPF-LSM hook program set changed ({:?} -> {:?})",
-                        base.lsm_bpf_prog_ids, current.lsm_bpf_prog_ids
-                    ),
-                });
+            if base.completeness.bpf_programs_complete {
+                if current.completeness.bpf_programs_complete {
+                    if base.lsm_bpf_prog_ids != current.lsm_bpf_prog_ids {
+                        drifts.push(KernelDriftEvent {
+                            domain: "lsm_hooks",
+                            change: DriftChange::Changed,
+                            object_key: "bpf_lsm_program_set".to_string(),
+                            mitre_technique: "T1014",
+                            severity: Severity::Critical,
+                            summary: format!(
+                                "attached BPF-LSM hook program set changed ({:?} -> {:?})",
+                                base.lsm_bpf_prog_ids, current.lsm_bpf_prog_ids
+                            ),
+                        });
+                    }
+                } else {
+                    for &id in &current.lsm_bpf_prog_ids {
+                        if !base.lsm_bpf_prog_ids.contains(&id) {
+                            drifts.push(KernelDriftEvent {
+                                domain: "lsm_hooks",
+                                change: DriftChange::Attached,
+                                object_key: format!("bpf_lsm_prog:{id}"),
+                                mitre_technique: "T1014",
+                                severity: Severity::Critical,
+                                summary: format!(
+                                    "unexpected BPF-LSM hook program attached (id={id}) during partial scan"
+                                ),
+                            });
+                        }
+                    }
+                }
             }
         }
         if let (Some(bt), Some(ct)) = (base.kernel_tainted, current.kernel_tainted) {
@@ -572,7 +603,10 @@ impl KernelIntegrityMonitor {
 
         // 7. Cross-view DKOM hidden LKM detection: `/sys/module/<name>/refcnt` vs `/proc/modules`.
         let mut hidden_lkm_count = 0usize;
-        if current.completeness.modules_complete && current.completeness.sysfs_modules_complete {
+        if current.completeness.modules_complete
+            && (current.completeness.sysfs_modules_complete
+                || !current.sysfs_loadable_modules.is_empty())
+        {
             for mod_name in &current.sysfs_loadable_modules {
                 if !current.modules.contains_key(mod_name) {
                     hidden_lkm_count += 1;
@@ -591,7 +625,9 @@ impl KernelIntegrityMonitor {
         }
 
         // 8. Live ftrace syscall/security-hook hijacking detection (catches non-BPF ftrace rootkits).
-        if current.completeness.ftrace_complete {
+        if base.completeness.ftrace_complete
+            && (current.completeness.ftrace_complete || !current.ftrace_sensitive_hooks.is_empty())
+        {
             for sym in &current.ftrace_sensitive_hooks {
                 if !base.ftrace_sensitive_hooks.contains(sym) {
                     drifts.push(KernelDriftEvent {
@@ -608,9 +644,22 @@ impl KernelIntegrityMonitor {
             }
         }
 
-        // 9. Kernel lockdown & security sysctl weakening detection.
-        if let (Some(base_ld), Some(cur_ld)) = (&base.lockdown_mode, &current.lockdown_mode) {
-            if base_ld != cur_ld && cur_ld == "none" {
+        // 9. Kernel lockdown & security sysctl weakening detection (RC7-273).
+        let lockdown_rank = |mode: Option<&str>| -> Option<u8> {
+            match mode {
+                Some("confidentiality") => Some(2),
+                Some("integrity") => Some(1),
+                Some("none") => Some(0),
+                _ => None,
+            }
+        };
+        match (
+            &base.lockdown_mode,
+            &current.lockdown_mode,
+            lockdown_rank(base.lockdown_mode.as_deref()),
+            lockdown_rank(current.lockdown_mode.as_deref()),
+        ) {
+            (Some(base_ld), Some(cur_ld), Some(br), Some(cr)) if cr < br => {
                 drifts.push(KernelDriftEvent {
                     domain: "kernel_lockdown",
                     change: DriftChange::Changed,
@@ -622,6 +671,19 @@ impl KernelIntegrityMonitor {
                     ),
                 });
             }
+            (Some(base_ld), None, _, _) => {
+                drifts.push(KernelDriftEvent {
+                    domain: "kernel_lockdown",
+                    change: DriftChange::Changed,
+                    object_key: format!("lockdown:{base_ld}->unreadable"),
+                    mitre_technique: "T1562.001",
+                    severity: Severity::High,
+                    summary: format!(
+                        "kernel lockdown mode became unreadable at runtime (was {base_ld})"
+                    ),
+                });
+            }
+            _ => {}
         }
         for (k, base_v) in &base.hardening_sysctls {
             if let Some(cur_v) = current.hardening_sysctls.get(k) {
@@ -742,16 +804,60 @@ impl KernelIntegrityMonitor {
         };
         let mut payload = String::with_capacity(512);
         payload.push_str(&format!(
-            "seq={}|prev={}|taint={:?}|lockdown={:?}|hidden={}|",
-            self.attestation_seq, prev, snap.kernel_tainted, snap.lockdown_mode, hidden_lkm_count
+            "seq={}|prev={}|taint={:?}|lockdown={:?}|hidden={}|complete={},{},{},{},{},{},{}|counts={},{},{},{}|",
+            self.attestation_seq,
+            prev,
+            snap.kernel_tainted,
+            snap.lockdown_mode,
+            hidden_lkm_count,
+            snap.completeness.modules_complete,
+            snap.completeness.sysfs_modules_complete,
+            snap.completeness.bpf_programs_complete,
+            snap.completeness.bpf_maps_complete,
+            snap.completeness.bpf_links_complete,
+            snap.completeness.ftrace_complete,
+            snap.completeness.lsm_complete,
+            snap.modules.len(),
+            snap.bpf_programs.len(),
+            snap.bpf_maps.len(),
+            snap.bpf_links.len(),
         ));
-        for name in snap.modules.keys() {
-            payload.push_str("m:");
+        for (name, m) in &snap.modules {
+            payload.push_str(&format!("m:{}:{}:{};", name, m.size_bytes, m.taint_markers));
+        }
+        for name in &snap.sysfs_loadable_modules {
+            payload.push_str("sm:");
             payload.push_str(name);
             payload.push(';');
         }
-        for id in snap.bpf_programs.keys() {
-            payload.push_str(&format!("p:{id};"));
+        for (id, p) in &snap.bpf_programs {
+            payload.push_str(&format!(
+                "p:{id}:{}:{}:{};",
+                p.prog_type.map_or(-1, |v| v as i64),
+                p.name,
+                p.tag_hex
+            ));
+        }
+        for (id, bm) in &snap.bpf_maps {
+            payload.push_str(&format!(
+                "bm:{id}:{}:{};",
+                bm.map_type.map_or(-1, |v| v as i64),
+                bm.name
+            ));
+        }
+        for (id, bl) in &snap.bpf_links {
+            payload.push_str(&format!("bl:{id}:{};", bl.prog_id));
+        }
+        for lsm in &snap.lsm_stack {
+            payload.push_str("lsm:");
+            payload.push_str(lsm);
+            payload.push(';');
+        }
+        for id in &snap.lsm_bpf_prog_ids {
+            payload.push_str(&format!("lpid:{id};"));
+        }
+        for (k, v) in &snap.hardening_sysctls {
+            payload.push_str(&format!("sys:{k}={v};"));
         }
         for sym in &snap.ftrace_sensitive_hooks {
             payload.push_str("f:");
@@ -808,15 +914,29 @@ pub fn decode_taint_bits(mask: u64) -> Vec<&'static str> {
 
 /// Parse active lockdown mode from `/sys/kernel/security/lockdown`, e.g.
 /// `"[none] integrity confidentiality"` -> `Some("none")`.
+///
+/// Exactly one bracketed token must be present. Malformed multi-bracket input
+/// such as `"[integrity] [none]"` is rejected rather than silently picking the
+/// first bracketed token.
 pub fn parse_lockdown_mode(content: &str) -> Option<String> {
+    let mut found: Option<String> = None;
     for tok in content.split_whitespace() {
-        if let Some(inner) = tok.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-            if !inner.is_empty() {
-                return Some(inner.to_string());
-            }
+        let Some(inner) = tok.strip_prefix('[').and_then(|s| s.strip_suffix(']')) else {
+            continue;
+        };
+        if inner.is_empty()
+            || !inner
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+        {
+            return None;
         }
+        if found.is_some() {
+            return None;
+        }
+        found = Some(inner.to_string());
     }
-    None
+    found
 }
 
 /// Sensitive kernel symbols commonly targeted by ftrace-based LKM rootkits.
@@ -861,6 +981,7 @@ pub fn drift_to_finding(drift: &KernelDriftEvent, ts_ns: u64) -> Finding {
     let event_type = match drift.domain {
         "kernel_module" => FindingType::ModuleLoad,
         "bpf_program" | "bpf_map" | "bpf_link" => FindingType::BpfLoad,
+        "integrity_coverage_gap" => FindingType::SelfDegraded,
         _ => FindingType::SelfTamper,
     };
     Finding {
@@ -944,45 +1065,75 @@ pub fn parse_lsm_stack(content: &str) -> Vec<String> {
 pub fn collect_live_kernel_snapshot() -> KernelStateSnapshot {
     let mut snap = KernelStateSnapshot::default();
 
+    // Magic-verified, O_NOFOLLOW reads for kernel pseudo-files so a root
+    // bind-mount over `/sys/kernel/security/lockdown` or a hardening sysctl
+    // cannot spoof the baseline and suppress tamper drift events.
+    const SECURITYFS_MAGIC: i64 = 0x7363_6673;
+    const PROC_SUPER_MAGIC: i64 = 0x9fa0;
+    const SYSFS_MAGIC: i64 = 0x6265_6572;
+    const TRACEFS_MAGIC: i64 = 0x7472_6163;
+    const DEBUGFS_MAGIC: i64 = 0x6462_6720;
+    const MAX_MODULES_BYTES: usize = 4 * 1024 * 1024;
+
     // 1. /proc/modules
-    if let Ok(text) = std::fs::read_to_string("/proc/modules") {
+    if let Some(text) = crate::os_hardening::read_verified_kernel_text(
+        std::path::Path::new("/proc/modules"),
+        MAX_MODULES_BYTES,
+        PROC_SUPER_MAGIC,
+    ) {
         snap.modules = parse_proc_modules(&text);
         snap.completeness.modules_complete = text.lines().count() <= MAX_SCAN_ITEMS;
     }
 
     // 2. /sys/kernel/security/lsm & /proc/sys/kernel/tainted
-    if let Ok(text) = std::fs::read_to_string("/sys/kernel/security/lsm") {
+    if let Some(text) = crate::os_hardening::read_verified_kernel_text(
+        std::path::Path::new("/sys/kernel/security/lsm"),
+        64 * 1024,
+        SECURITYFS_MAGIC,
+    ) {
         snap.lsm_stack = parse_lsm_stack(&text);
         snap.completeness.lsm_complete = true;
     }
-    if let Ok(text) = std::fs::read_to_string("/proc/sys/kernel/tainted") {
+    if let Some(text) = crate::os_hardening::read_verified_kernel_text(
+        std::path::Path::new("/proc/sys/kernel/tainted"),
+        64,
+        PROC_SUPER_MAGIC,
+    ) {
         snap.kernel_tainted = text.trim().parse::<u64>().ok();
     }
 
     // 2b. /sys/module/<name>/refcnt cross-view for DKOM hidden-LKM detection.
-    if let Ok(entries) = std::fs::read_dir("/sys/module") {
-        let mut ok = true;
-        let mut count = 0usize;
-        for entry in entries {
-            count += 1;
-            if count > MAX_SCAN_ITEMS {
-                ok = false;
-                break;
-            }
-            if let Ok(ent) = entry {
-                let path = ent.path();
-                if path.join("refcnt").exists() {
-                    if let Some(name) = ent.file_name().to_str() {
-                        snap.sysfs_loadable_modules.insert(name.to_string());
+    // Verify /sys/module is a real sysfs directory before traversing it so a
+    // bind-mounted substitute cannot hide modules from this cross-view.
+    if crate::os_hardening::dir_is_verified_fs(std::path::Path::new("/sys/module"), SYSFS_MAGIC) {
+        if let Ok(entries) = std::fs::read_dir("/sys/module") {
+            let mut ok = true;
+            let mut count = 0usize;
+            for entry in entries {
+                count += 1;
+                if count > MAX_SCAN_ITEMS {
+                    ok = false;
+                    break;
+                }
+                if let Ok(ent) = entry {
+                    let path = ent.path();
+                    if path.join("refcnt").exists() {
+                        if let Some(name) = ent.file_name().to_str() {
+                            snap.sysfs_loadable_modules.insert(name.to_string());
+                        }
                     }
                 }
             }
+            snap.completeness.sysfs_modules_complete = ok;
         }
-        snap.completeness.sysfs_modules_complete = ok;
     }
 
-    // 2c. Kernel lockdown mode & hardening sysctls.
-    if let Ok(text) = std::fs::read_to_string("/sys/kernel/security/lockdown") {
+    // 2c. Kernel lockdown mode & hardening sysctls (verified no-follow reads).
+    if let Some(text) = crate::os_hardening::read_verified_kernel_text(
+        std::path::Path::new("/sys/kernel/security/lockdown"),
+        256,
+        SECURITYFS_MAGIC,
+    ) {
         snap.lockdown_mode = parse_lockdown_mode(&text);
     }
     for (name, path) in [
@@ -997,16 +1148,23 @@ pub fn collect_live_kernel_snapshot() -> KernelStateSnapshot {
         ),
         ("ftrace_enabled", "/proc/sys/kernel/ftrace_enabled"),
     ] {
-        if let Ok(text) = std::fs::read_to_string(path) {
+        if let Some(text) = crate::os_hardening::read_verified_kernel_text(
+            std::path::Path::new(path),
+            64,
+            PROC_SUPER_MAGIC,
+        ) {
             snap.hardening_sysctls
                 .insert(name.to_string(), text.trim().to_string());
         }
     }
 
-    // 2d. /sys/kernel/tracing/enabled_functions (bounded no-follow read).
-    if let Some(bytes) = crate::blind_spots::read_bounded_regular_nofollow(
-        "/sys/kernel/tracing/enabled_functions",
+    // 2d. /sys/kernel/tracing/enabled_functions (bounded no-follow read with
+    // fstatfs verification against tracefs/debugfs, so a bind-mounted regular
+    // file cannot hide ftrace hooks from tamper drift).
+    if let Some(bytes) = crate::os_hardening::read_verified_kernel_prefix_any(
+        std::path::Path::new("/sys/kernel/tracing/enabled_functions"),
         512 * 1024,
+        &[TRACEFS_MAGIC, DEBUGFS_MAGIC],
     ) {
         if let Ok(text) = std::str::from_utf8(&bytes) {
             snap.ftrace_sensitive_hooks = parse_ftrace_sensitive_hooks(text);

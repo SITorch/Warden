@@ -1,2 +1,6 @@
 # W8-L29: Dedicated system account for Warden runtime security daemon
 u warden - "Warden eBPF Runtime Security Agent" /var/lib/warden /usr/sbin/nologin
+# H-01: Dedicated account for the optional responder broker. It is distinct
+# from `warden` so a compromised core cannot authenticate as the broker or
+# signal it, and the broker holds only CAP_KILL/CAP_SYS_PTRACE.
+u warden-priv - "Warden privileged responder broker" /var/lib/warden-priv /usr/sbin/nologin

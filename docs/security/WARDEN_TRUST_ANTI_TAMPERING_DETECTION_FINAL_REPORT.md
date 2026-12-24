@@ -450,7 +450,7 @@ The following remain open by design or test boundary:
 - Parent refusal classification uses an explicit symlink pre-check plus errno; remaining string-based classes are less diagnostic. An unmapped error is still reported as `UNKNOWN` degradation rather than treated as clean.
 - Config integrity observation cannot attribute who changed the file.
 - A clean tracker is not a clean host; expiry, eviction and identity gaps are reported.
-- The release build and structural tests are not production qualification.
+- The release build and structural tests are not qualification.
 
 Full limitations: `evidence/.../limitations/limitations.md`.
 
@@ -494,6 +494,6 @@ Associated documentation:
 - `docs/security/WARDEN_PERSISTENCE_MODIFICATION_INTELLIGENCE.md`
 - `docs/security/WARDEN_CROSS_DOMAIN_ATTACK_CHAIN_INTELLIGENCE.md`
 
-Final owner stop condition: review the uncommitted source and evidence, do not treat this report as an enforcement or production qualification, and authorize any kernel/live, rollout or Sentinel work separately.
+Final owner stop condition: review the uncommitted source and evidence, do not treat this report as an enforcement or qualification claim, and authorize any kernel/live, rollout or Sentinel work separately.
 
 COMPLETED_WITH_LIMITATIONS

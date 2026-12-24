@@ -43,7 +43,7 @@ mode = "observe"
 # allocates: 200 would silently become 256, and Warden refuses such a config
 # instead of measuring drops against a capacity nobody asked for. Range
 # 64..16384 KiB.
-ring_size_kib = 256
+ring_size_kib = 4096
 # Reuse a process's /proc evidence (exe, cmdline, cgroup) across events for this
 # many milliseconds. Without it every event costs four /proc reads; with it a
 # busy actor costs one (the start-time read, which is what proves the pid still
@@ -401,7 +401,7 @@ allow_loopback = true        # a 127.0.0.0/8 or ::1 listener is local-only, neve
 # Every sensor above is a transition: CONNECT fires on a dial, LISTEN on a bind,
 # the verdict pair on a completed connect. None of them can tell you what was
 # already true before Warden attached. A listener that predates the daemon, a
-# connection opened while the 256 KiB ring was full, a socket whose sensor is
+# connection opened while the 4 MiB ring was full, a socket whose sensor is
 # muted — each is invisible for the whole life of the process, and the journal
 # cannot tell "nothing is listening" from "nothing listened while I was watching".
 #
@@ -445,7 +445,7 @@ attribute_max_pids = 4096    # cap on the /proc/<pid>/fd scans per tick. Hitting
 # The third shape of network visibility, and the only one that answers "HOW MUCH".
 # The push sensors see a transition; the snapshot above sees which sockets exist
 # right now; neither can total bytes, because a 344-byte record carrying ~12 bytes
-# of network fact on a 256 KiB LOSSY ring (≈760 records in flight) loses exactly
+# of network fact on a 4 MiB LOSSY ring (≈12,000 records in flight) loses exactly
 # the records that would have summed to the answer, exactly when the load makes the
 # question matter.
 #
@@ -881,6 +881,29 @@ kill_ransomware = false             # kills a process mid-burst — highest bene
 # mode = "observe", and nothing in the `/proc`-hidden case (that is already
 # refused as `unverifiable`).
 require_anchored_identity = true
+
+# ── Wave-5 OS hardening posture (monitor/attest only) ────────────────────────
+# Warden reads Secure Boot efivars, kernel lockdown, IMA securityfs state, and
+# dm-verity metadata; it never edits bootloaders, signs keys, or changes boot
+# arguments. The tier is reported in --doctor, CIS, and posture payloads.
+# `enabled` gates runtime endpoint:os_posture findings only; probes still run.
+# minimum_lockdown = "none" | "integrity" | "confidentiality"
+# minimum_lockdown also sets the configured CIS-BOOT-2 threshold (CIS always
+# enforces at least "integrity").
+# require_dm_verity gates Hardened/Baseline when true: active requires the
+# dm_verity module, a non-empty table whose every target is literal "verity"
+# with status V (any C is corrupted), and an effective (last mountinfo) read-only
+# / or /usr mount backed by the device. Unknown evidence cannot pass. require_ima
+# requires active complete IMA evidence with runtime measurement count > 1;
+# boot_aggregate-only logs and weak sha1/md5 hashes never reach Hardened.
+# Skeleton hardening profile: Secure Boot + lockdown=integrity (see
+# scripts/hardening/ and docs/security/WARDEN_OS_HARDENING_PROFILE.md).
+[os_hardening]
+enabled = true
+minimum_lockdown = "integrity"
+require_secure_boot = true
+require_ima = false
+require_dm_verity = false
 
 # ── WardenCloud bridge (optional) ───────────────────────────────────────────
 # Ships every finding to WardenCloud's ingest endpoint. Cleartext HTTP is

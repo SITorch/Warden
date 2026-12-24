@@ -244,6 +244,25 @@ const KNOWN_DOH_SNI_SUFFIXES: &[&str] = &[
 
 /// Detect encrypted DNS channels (DoT, DoQ, DoH) so DNS blind spots are
 /// explicitly surfaced instead of silently missed.
+fn canonicalize_dns_ip(dst_ip: &str) -> String {
+    let trimmed = dst_ip.trim().trim_start_matches('[').trim_end_matches(']');
+    if let Ok(ip) = trimmed.parse::<std::net::IpAddr>() {
+        match ip {
+            std::net::IpAddr::V4(v4) => v4.to_string(),
+            std::net::IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+                Some(v4) => v4.to_string(),
+                None => v6.to_string(),
+            },
+        }
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn canonicalize_dns_sni(sni: &str) -> String {
+    sni.trim().trim_end_matches('.').to_ascii_lowercase()
+}
+
 pub fn classify_encrypted_dns(
     proto: &str,
     dst_ip: &str,
@@ -260,11 +279,11 @@ pub fn classify_encrypted_dns(
         }
     }
     if dst_port == 443 && (p == "tcp" || p == "udp") {
-        let ip_clean = dst_ip.trim();
-        if KNOWN_DOH_IPS.contains(&ip_clean) {
+        let ip_clean = canonicalize_dns_ip(dst_ip);
+        if KNOWN_DOH_IPS.contains(&ip_clean.as_str()) {
             return Some(EncryptedDnsKind::DnsOverHttps);
         }
-        if let Some(host) = sni.map(|s| s.trim().to_ascii_lowercase()) {
+        if let Some(host) = sni.map(canonicalize_dns_sni).filter(|h| !h.is_empty()) {
             if KNOWN_DOH_SNI_SUFFIXES
                 .iter()
                 .any(|&sfx| host == sfx || host.ends_with(&format!(".{sfx}")))
@@ -295,7 +314,7 @@ pub fn classify_encrypted_dns_deep(
     payload: Option<&[u8]>,
 ) -> Option<EncryptedDnsKind> {
     let p = proto.to_ascii_lowercase();
-    if let Some(host) = sni.map(|s| s.trim().to_ascii_lowercase()) {
+    if let Some(host) = sni.map(canonicalize_dns_sni).filter(|h| !h.is_empty()) {
         if KNOWN_ODOH_SNIS.iter().any(|&pat| host.contains(pat)) {
             return Some(EncryptedDnsKind::ObliviousDoH);
         }
@@ -616,11 +635,16 @@ impl FlowReassembler {
 /// Behavioral detector for custom/unlisted DoH/DoQ/DoT servers (e.g. private
 /// HTTPS resolvers on arbitrary domains/IPs) that bypass system port-53 DNS.
 /// Explicitly labeled as a behavioral heuristic (`SuspectedCustomDoHBypass`).
+///
+/// RASA-076: Port-53 exemption records `(starttime, last_seen_ts)` with 1-hour
+/// expiry and `on_exit` cleanup so PID reuse cannot inherit permanent exemption.
 #[derive(Debug, Default)]
 pub struct BehavioralEncryptedDnsDetector {
-    saw_port53_pids: HashMap<u32, u64>,
+    saw_port53_pids: HashMap<u32, (Option<u64>, u64)>,
     small_443_bursts: HashMap<(u32, String), u32>,
 }
+
+const PORT53_EXEMPT_TTL_NS: u64 = 3_600 * 1_000_000_000;
 
 impl BehavioralEncryptedDnsDetector {
     pub fn new() -> Self {
@@ -628,10 +652,23 @@ impl BehavioralEncryptedDnsDetector {
     }
 
     pub fn record_port53(&mut self, pid: u32, ts_ns: u64) {
+        self.record_port53_anchored(pid, None, ts_ns);
+    }
+
+    pub fn record_port53_anchored(&mut self, pid: u32, starttime: Option<u64>, ts_ns: u64) {
+        if ts_ns > 0 {
+            self.saw_port53_pids
+                .retain(|_, (_, last)| ts_ns.saturating_sub(*last) <= PORT53_EXEMPT_TTL_NS);
+        }
         if self.saw_port53_pids.len() >= 1024 {
             self.saw_port53_pids.clear();
         }
-        self.saw_port53_pids.insert(pid, ts_ns);
+        self.saw_port53_pids.insert(pid, (starttime, ts_ns));
+    }
+
+    pub fn on_exit(&mut self, pid: u32) {
+        self.saw_port53_pids.remove(&pid);
+        self.small_443_bursts.retain(|(p, _), _| *p != pid);
     }
 
     /// Observe a small TLS/QUIC exchange on port 443. If this PID has NOT used
@@ -644,11 +681,29 @@ impl BehavioralEncryptedDnsDetector {
         dport: u16,
         payload_len: usize,
     ) -> Option<EncryptedDnsKind> {
+        self.observe_small_443_exchange_anchored(pid, None, peer_ip, dport, payload_len, 0)
+    }
+
+    pub fn observe_small_443_exchange_anchored(
+        &mut self,
+        pid: u32,
+        starttime: Option<u64>,
+        peer_ip: &str,
+        dport: u16,
+        payload_len: usize,
+        now_ns: u64,
+    ) -> Option<EncryptedDnsKind> {
         if pid == 0 || dport != 443 || payload_len == 0 || payload_len > 1400 {
             return None;
         }
-        if self.saw_port53_pids.contains_key(&pid) {
-            return None;
+        if let Some(&(rec_st, rec_ts)) = self.saw_port53_pids.get(&pid) {
+            let not_expired =
+                now_ns == 0 || rec_ts == 0 || now_ns.saturating_sub(rec_ts) <= PORT53_EXEMPT_TTL_NS;
+            let same_proc = rec_st.is_none() || starttime.is_none() || rec_st == starttime;
+            if not_expired && same_proc {
+                return None;
+            }
+            self.saw_port53_pids.remove(&pid);
         }
         if self.small_443_bursts.len() >= 1024 {
             self.small_443_bursts.clear();
@@ -788,14 +843,22 @@ fn rename_targets_persistence(path: &str) -> bool {
         "/usr/lib/systemd/system/",
         "/lib/systemd/system/",
         "/systemd/system/",
+        "/etc/systemd/system-generators/",
+        "/usr/lib/systemd/system-generators/",
+        "/etc/systemd/user-generators/",
+        "/usr/lib/systemd/user-generators/",
         "/etc/cron",
         "/var/spool/cron",
+        "/var/spool/at",
         "/etc/init.d/",
         "/etc/rc",
         "/etc/profile",
         "/etc/sudoers",
         "/etc/ld.so.preload",
         "/etc/pam.d/",
+        "/etc/udev/rules.d/",
+        "/etc/modprobe.d/",
+        "/lib/modprobe.d/",
     ];
     const SUFFIXES: &[&str] = &[
         "/autostart/",
@@ -803,6 +866,15 @@ fn rename_targets_persistence(path: &str) -> bool {
         "/.ssh/authorized_keys",
         "/.git/hooks/",
         "/cron/crontabs/",
+        ".timer.d/",
+        ".socket.d/",
+        ".path.d/",
+        "/.bashrc",
+        "/.profile",
+        "/.bash_profile",
+        "/.zshrc",
+        "/.zprofile",
+        "/.zshenv",
     ];
     PREFIXES.iter().any(|p| path.starts_with(p)) || SUFFIXES.iter().any(|p| path.contains(p))
 }
@@ -876,8 +948,8 @@ pub fn classify_symlink_enablement(
     })
 }
 
-/// Hard byte cap for opt-in privacy-safe persistence content inspection.
-pub const MAX_CONTENT_INSPECT_BYTES: usize = 4096;
+/// Hard byte cap for opt-in privacy-safe persistence content inspection (aligned with 64 KiB caller cap, RASA-028).
+pub const MAX_CONTENT_INSPECT_BYTES: usize = 65_536;
 
 /// Paths that may contain credentials/secrets and are ALWAYS refused by the
 /// privacy-safe content inspector.
@@ -1250,12 +1322,15 @@ pub fn read_state_file_strict(path: &Path, max_bytes: usize) -> Result<Vec<u8>, 
 /// `<filename>.corrupt.<unix_secs>` so forensic evidence is preserved and
 /// subsequent runs do not silently re-parse garbage (P0 #5).
 pub fn quarantine_corrupted_state(path: &Path) -> Option<PathBuf> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
     let ts = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
     let fname = path.file_name()?.to_str()?;
-    let dest = path.with_file_name(format!("{fname}.corrupt.{ts}"));
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+    let dest = path.with_file_name(format!("{fname}.corrupt.{ts}.{seq}"));
     if dest.exists() {
         return None;
     }
@@ -1814,10 +1889,10 @@ mod tests {
         let big = dir.join("big.unit");
         let link = dir.join("link.unit");
         let _ = std::fs::remove_file(&link);
-        std::fs::write(&big, vec![b'A'; 16_384]).expect("write 16KB file");
+        std::fs::write(&big, vec![b'A'; 80_000]).expect("write 80KB file");
         symlink(&big, &link).expect("create symlink");
 
-        // Must cap read to MAX_CONTENT_INSPECT_BYTES (4096)
+        // Must cap read to MAX_CONTENT_INSPECT_BYTES (65536)
         let got = read_bounded_regular_nofollow(big.to_str().unwrap(), MAX_CONTENT_INSPECT_BYTES)
             .expect("read regular file");
         assert_eq!(got.len(), MAX_CONTENT_INSPECT_BYTES);

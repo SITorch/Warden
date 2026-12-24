@@ -1,0 +1,12 @@
+{
+  "blocked": 0,
+  "cgroup_extra": "/sys/fs/cgroup/warden-egr-b-2282",
+  "cgroup_primary": "/sys/fs/cgroup/warden-egr-a-2282",
+  "cgroup_sibling": "/sys/fs/cgroup/warden-egr-s-2282",
+  "fail": 0,
+  "kernel": "6.1.0-59-amd64",
+  "netns": "warden-egr-2282",
+  "notes": [],
+  "pass": 96,
+  "warden_sha256": "93456cbe186aa904cb8e4177ff5f2efae9b4fe73c9e1dc51ba9feeee27ed46b4"
+}

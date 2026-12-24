@@ -37,7 +37,7 @@
 use aya::include_bytes_aligned;
 use aya::maps::Array;
 use aya::programs::Lsm;
-use aya::{Btf, Ebpf};
+use aya::{Btf, EbpfLoader};
 use std::os::unix::fs::MetadataExt;
 
 /// The exact bytes the `warden` binary embeds. Same macro and same path as
@@ -202,14 +202,17 @@ fn a_preopened_fd_loses_write_access_when_the_guard_is_armed() {
     assert!(fd >= 0, "open the probe file before arming");
 
     // ── 2. Load and attach the two hooks under test. ────────────────────────
-    let mut ebpf = Ebpf::load(embedded_object()).unwrap_or_else(|e| {
-        unsafe { libc::close(fd) };
-        let _ = std::fs::remove_file(&path);
-        panic!(
-            "privileged runtime test could not load the eBPF object ({e}); needs \
+    let mut ebpf = EbpfLoader::new()
+        .allow_unsupported_maps()
+        .load(embedded_object())
+        .unwrap_or_else(|e| {
+            unsafe { libc::close(fd) };
+            let _ = std::fs::remove_file(&path);
+            panic!(
+                "privileged runtime test could not load the eBPF object ({e}); needs \
              CAP_BPF and a rebuilt bpf/warden.bpf.o (`make bpf`). Qualification FAIL."
-        );
-    });
+            );
+        });
 
     let btf = Btf::from_sys_fs().unwrap_or_else(|e| {
         unsafe { libc::close(fd) };

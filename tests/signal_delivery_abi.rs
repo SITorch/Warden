@@ -18,6 +18,9 @@
 //!
 //! Nothing in this file needs privileges, so it runs in the normal `cargo test`.
 
+#[path = "support/source_scan.rs"]
+mod source_scan;
+
 /// Read the numeric literal from a declaration line, given the declaration text
 /// to anchor on. Keyed on the declaration rather than the bare name because the
 /// name also appears in prose, and `find` would read the sentence instead.
@@ -45,7 +48,6 @@ fn decl_value(source: &str, declaration: &str, file: &str) -> u32 {
 const HEADER: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/bpf/warden.h"));
 const EVENTS: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/events.rs"));
 const BPF: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/bpf/warden.bpf.c"));
-const DETECT: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/detect.rs"));
 
 #[test]
 fn the_field_layout_is_the_same_on_both_sides_of_the_abi() {
@@ -171,7 +173,8 @@ fn the_kernel_maps_si_code_to_the_class_without_silencing_anything() {
         .find("si_code = BPF_CORE_READ")
         .expect("the kill hook reads si_code");
     let reserve = BPF[read..]
-        .find("bpf_ringbuf_reserve(&events")
+        .find("warden_reserve_event(WARDEN_SIGNAL")
+        .or_else(|| BPF[read..].find("bpf_ringbuf_reserve(&events"))
         .map(|off| read + off)
         .expect("the kill hook reserves its ring record after reading si_code");
     let between = &BPF[read..reserve];
@@ -184,21 +187,22 @@ fn the_kernel_maps_si_code_to_the_class_without_silencing_anything() {
 
 #[test]
 fn the_self_directed_rule_is_corroborated_and_the_attack_path_is_unchanged() {
+    let detect = source_scan::module_source("src/detect.rs");
     // The judgement W2K-04 actually supports: actor == target means the victim aimed
     // the blow at itself, which is the only shape that can come from inside a
     // `raise()`/`abort()` — and `actor_pid` is the sender's tgid, so no outside
     // process can produce it.
     assert!(
-        DETECT.contains("e.actor_pid == e.target_pid && delivery.actor_names_the_sender()"),
+        detect.contains("e.actor_pid == e.target_pid && delivery.actor_names_the_sender()"),
         "judge_signal no longer decides self-termination from the pids plus the class that \
          proves the actor IS the sender. Nothing else in the record can tell a crash from a \
          takedown."
     );
     assert!(
-        DETECT.contains("wants_kill: !self_directed")
-            && DETECT.contains("&& !own_reload")
-            && DETECT.contains("&& !init_controlled")
-            && DETECT.contains("&& arming"),
+        detect.contains("wants_kill: !self_directed")
+            && detect.contains("&& !own_reload")
+            && detect.contains("&& !init_controlled")
+            && detect.contains("&& arming"),
         "the responder is armed for a protected process that is already dying — which is \
          how a pid-recycled kill lands on an innocent process. W2K-36 added the two \
          conjuncts beside this one: a reload request and a teardown from pid 1 are the \
@@ -206,17 +210,17 @@ fn the_self_directed_rule_is_corroborated_and_the_attack_path_is_unchanged() {
          test the gate below still has to find."
     );
     assert!(
-        DETECT.contains("\"self_termination\""),
+        detect.contains("\"self_termination\""),
         "the verdict no longer travels in the finding detail, so a self-termination is \
          indistinguishable from an outside takedown downstream"
     );
     assert!(
-        DETECT.contains("delivery: delivery.as_str()")
-            || DETECT.contains("\"delivery\": delivery.as_str()"),
+        detect.contains("delivery: delivery.as_str()")
+            || detect.contains("\"delivery\": delivery.as_str()"),
         "the delivery class is decoded but never reported — the wire cost with no evidence"
     );
     assert!(
-        !DETECT.contains("signal_delivery.map"),
+        !detect.contains("signal_delivery.map"),
         "judge_signal is branching on the raw class again. The class may only ever make a \
          judgement stricter: an attacker picks -1..-5 freely with rt_sigqueueinfo, so \
          nothing but the pids and the sender-proveness of the class may soften a takedown"

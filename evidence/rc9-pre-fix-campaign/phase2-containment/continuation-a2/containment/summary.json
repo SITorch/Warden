@@ -1,0 +1,15 @@
+{
+  "blocked": 4,
+  "cgroup": "/sys/fs/cgroup/warden_contain_1755",
+  "cloud_node_id": "48871ab3-479e-4ccc-b9d7-8a8399934258",
+  "cloud_sha256": "1a362e95ec7ab959465a2dea4e1625f978437d0042e3eee0db753932c165ed65",
+  "fail": 1,
+  "kernel": "6.12.122+deb13-amd64",
+  "netns": "wcns1755",
+  "notes": [
+    "WardenCloud still reports contained=true after a local auto-lift: the agent has no command to ACK for a deadline-driven lift. Local kernel state and traffic are restored, but the cloud node flag stays stale until an operator sends lift_containment."
+  ],
+  "pass": 155,
+  "veth": "wcv01755",
+  "warden_sha256": "93456cbe186aa904cb8e4177ff5f2efae9b4fe73c9e1dc51ba9feeee27ed46b4"
+}

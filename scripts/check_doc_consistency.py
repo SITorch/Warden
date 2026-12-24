@@ -225,7 +225,10 @@ def iter_markdown() -> list[Path]:
     paths: list[Path] = []
     for path in ROOT.rglob("*.md"):
         parts = set(path.parts)
-        if ".git" in parts or "target" in parts or "node_modules" in parts:
+        # `.claude/worktrees` holds independent checkouts with their own
+        # current-object prose; scanning them would compare another tree's
+        # documentation against this tree's object.
+        if ".git" in parts or ".claude" in parts or "target" in parts or "node_modules" in parts:
             continue
         paths.append(path)
     return sorted(paths)

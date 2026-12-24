@@ -341,10 +341,10 @@ fn is_sha256_hex(s: &str) -> bool {
 /// without any `fsync`. Atomic against process crashes; not against power loss
 /// (see [`AuditChain::persist`] for why that trade is deliberate).
 fn write_head_atomic_fast(path: &Path, data: &[u8]) -> io::Result<()> {
-    // W8-L27: Route audit-chain head persistence through `secure_fs::atomic_write`
+    // RC7-117 / W8-L27: Route audit-chain head persistence through `secure_fs::atomic_write_nosync`
     // so parent directory verification, O_NOFOLLOW, 0600 mode, and atomic renameat
-    // are enforced consistently across all Warden state files.
-    crate::secure_fs::atomic_write(path, data, 0o600, crate::secure_fs::TrustPolicy::audit())
+    // are enforced without blocking the main eBPF drain loop on disk `fsync()`.
+    crate::secure_fs::atomic_write_nosync(path, data, 0o600, crate::secure_fs::TrustPolicy::audit())
         .map(|_| ())
         .map_err(|e| io::Error::other(format!("{e:#}")))
 }
@@ -431,8 +431,16 @@ pub fn verify_chain(
 ) -> Result<(), String> {
     let mut expected_prev = GENESIS_HASH.to_string();
     let mut expected_seq = 1u64;
+    let mut max_seen_version = 1u32;
 
     for rec in records {
+        if rec.seal.preimage_version < max_seen_version {
+            return Err(format!(
+                "audit chain preimage_version downgrade at seq {}: {} < {}",
+                rec.seal.seq, rec.seal.preimage_version, max_seen_version
+            ));
+        }
+        max_seen_version = rec.seal.preimage_version;
         if rec.seal.seq != expected_seq {
             return Err(format!(
                 "audit chain sequence gap: expected {expected_seq}, got {}",

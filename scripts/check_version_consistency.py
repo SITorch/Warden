@@ -105,46 +105,54 @@ def main() -> int:
         errors.append(f"README.md missing current version v{version}")
     if re.search(r"EXPERIMENTAL ALPHA|Release stage:\*\* Experimental Alpha|\[Alpha release notes\]", readme, re.IGNORECASE):
         errors.append("README.md contains stale Alpha-era release wording")
-    if "54 program entries" not in readme or "51 programs" not in readme:
+    if (
+        "90 program entries" not in readme
+        or "75 logical programs" not in readme
+        or "9 fentry" not in readme
+    ):
         errors.append(
-            "README.md must identify the 54-entry / 51-logical-program embedded eBPF inventory"
+            "README.md must identify the 90-entry / 75-logical-program embedded eBPF "
+            "inventory, including the 9 fentry fast-path trampolines"
         )
 
     technical = read_text("README_TECHNICAL_REFERENCE.md")
     if re.search(r"PUBLIC ALPHA|EXPERIMENTAL_ALPHA|Thirty-six programs|36 programs|Alpha release notes", technical, re.IGNORECASE):
         errors.append("README_TECHNICAL_REFERENCE.md contains stale Alpha/36-program wording")
     if (
-        "54 program entries" not in technical
-        or "51 logical programs" not in technical
-        or "thirty observational" not in technical
+        "90 program entries" not in technical
+        or "75 logical programs" not in technical
+        or "thirty-two observational" not in technical
     ):
         errors.append(
-            "README_TECHNICAL_REFERENCE.md must document 54 entries / 51 logical programs "
-            "(30 observational, 6 fexit, 8 LSM)"
+            "README_TECHNICAL_REFERENCE.md must document 90 entries / 75 logical programs, "
+            "of which 9 are fentry fast-path trampolines (32 observational, 6 fexit, 30 LSM)"
         )
     if "## Warden Cloud control plane" not in technical or "docs/CLOUD_INGEST_CONTRACT.md" not in technical:
         errors.append("technical reference must document the optional WARDEN Cloud Agent client and contract")
 
     capability_test = read_text("tests/capability_matrix.rs")
-    if "thirty observational" not in capability_test or "eight BPF-LSM" not in capability_test:
+    if "thirty-two observational" not in capability_test or "thirty BPF-LSM" not in capability_test:
         errors.append(
-            "tests/capability_matrix.rs inventory comments must match the 54-entry object "
-            "(51 logical: 30 observational, 6 fexit, 8 LSM, 4 cgroup, 2 cgroup_skb, 1 XDP)"
+            "tests/capability_matrix.rs inventory comments must match the 90-symbol object "
+            "(75 logical: 32 observational, 6 fexit, 30 LSM, 4 cgroup, 2 cgroup_skb, 1 XDP; "
+            "plus 6 ABI variants and 9 fentry trampolines)"
         )
     embedded_test = read_text("tests/embedded_object_is_the_shipped_object.rs")
-    if "obj.programs.len()" not in embedded_test or "        54," not in embedded_test:
-        errors.append("embedded-object test must assert the shipped 54-entry count")
+    if "obj.programs.len()" not in embedded_test or "        90," not in embedded_test:
+        errors.append("embedded-object test must assert the shipped 90-symbol count")
 
     release_notes = read_text("docs/release/WARDEN_ALPHA_RELEASE_NOTES.md")
     notes_heading = f"Public {label} Release Notes"
     if f"v{version}" not in release_notes or notes_heading not in release_notes:
         errors.append(f"legacy release-notes path must clearly describe the current {label} candidate")
     if (
-        "30 observational sensors" not in release_notes
-        or "51 logical CO-RE eBPF programs" not in release_notes
+        "32 observational sensors" not in release_notes
+        or "75 logical CO-RE eBPF programs" not in release_notes
+        or "84 program sections" not in release_notes
+        or "thirty BPF-LSM" not in release_notes
     ):
         errors.append(
-            f"{label} release notes must match the tested 54-entry / 51-logical-program inventory"
+            f"{label} release notes must match the tested 84-section / 75-logical-program inventory"
         )
 
     # Bind the public evidence boundary to the exact object shipped by this tree.
