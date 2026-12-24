@@ -39,3 +39,7 @@ b7d636c6aa142d9818032a9adcade96d0b76aed3:tests/rasa_wrd_regression_tests.rs:curl
 # test inputs asserted to be redacted, not live credentials.
 5efe7625b2e813cfdb58d4c0adc6f96ffd479381:tests/rasa_wave2_p1_regression_tests.rs:generic-api-key:667
 5efe7625b2e813cfdb58d4c0adc6f96ffd479381:tests/rasa_wave2_p1_regression_tests.rs:curl-auth-header:675
+# False positives: the same RASA-093 redaction fixtures in the squashed clean
+# rc.10 commit. Fake test inputs asserted to be redacted; not live credentials.
+c5efb5bc2b841b618047a292cd61cca08ff7a120:tests/rasa_wave2_p1_regression_tests.rs:generic-api-key:670
+c5efb5bc2b841b618047a292cd61cca08ff7a120:tests/rasa_wave2_p1_regression_tests.rs:curl-auth-header:678
