@@ -41,10 +41,14 @@
 > units with 0 blocked, 0 mismatch, cleanup OK (detection raw attack TP 90 /
 > FN 0; enforcement raw attack TP 48 / FN 0; benign raw 39 units /
 > adjudicated 33; informational A13 12 units; bounded harness execution
-> evidence only, not official Phase 4 TP/FN/TN/FP evidence). The 24 h soak is
-> `IN_PROGRESS` (started 2026-12-23T22:43:37Z, sampling epoch 0
-> `2026-12-23T22:44:14Z`, planned end `2026-12-24T22:44:14Z`; staged hashes
-> match, config check rc 0, no `RESULT.txt` yet and no criterion claimed).
+> evidence only, not official Phase 4 TP/FN/TN/FP evidence). The 24 h soak
+> completed **`FAIL`** on this exact rc.10 artifact/object, solely on
+> `soak.memory` (**+27.4%** against the unchanged ≤25% bound: baseline
+> 56,484 KB → final 71,964 KB, max 73,184 KB, tail slope 478.28 KB/h; other 14
+> criteria `PASS`, 1,441 samples, actual 86,499 s; raw evidence under
+> `evidence/rc10-qualification-campaign/rc10-soak-24h/result/`; raw `RESULT.txt`
+> retains the shared analyzer's stale legacy `=== RC.2 SOAK RESULT ===` header;
+> no threshold changed; rc.10 frozen/unqualified).
 > Live production WardenCloud/SENTINEL delivery, E-09 forced insert refusal,
 > official Phase 4 TP/FN/TN/FP adjudication and 24 h real-environment
 > false-positive/availability measurement remain `NOT_RUN` on current Release
@@ -351,20 +355,30 @@ to `RESULT.txt`), guest identity and tool hashes, and the ring-size probe.
 string in the shared analyzer, explained in `ENVIRONMENT.md` §4. The pinned
 artifact hash in `run.log`, `meta.txt` and every sample is `579f4436…` (rc.3).
 
-### 3.3 RC.6 24-hour soak plan (historical pre-registration; rc.7, rc.8 and rc.9 24 h soaks NOT_RUN; rc.10 24 h soak IN_PROGRESS)
+### 3.3 RC.6 24-hour soak plan (historical pre-registration; rc.7, rc.8 and rc.9 24 h soaks NOT_RUN; rc.10 24 h soak FAIL on soak.memory only)
 
-**Release Candidate 10 current soak status.** The rc.10 24 h synthetic soak is
-**`IN_PROGRESS`** on the exact rc.10 artifact/object, pre-registered unchanged
-in `docs/release/RC10_SOAK_PLAN.md` with fixed criteria and tool hashes
-(`run-soak.sh`, `analyze.py`, `workload.sh`, `sink.py`, `soak.toml`). It was
-started in disposable Debian 13 VM `w-rc10-closeout-deb13` at
-`2026-12-23T22:43:37Z` (sampling epoch 0 `2026-12-23T22:44:14Z`; planned end
-`2026-12-24T22:44:14Z`); all six staged tool/artifact SHA-256 values matched
-the plan byte for byte and `warden-soak --config /etc/warden-soak/soak.toml
---check --strict` exited 0. Start evidence is archived under
-`evidence/rc10-qualification-campaign/rc10-soak-24h/start/`. No `RESULT.txt`
-exists yet, so **no soak criterion is claimed as `PASS`, `PARTIAL` or
-`FAIL`**; a result requires the completed pre-registered run and analysis.
+**Release Candidate 10 current soak status — `FAIL`, solely on `soak.memory`.**
+The rc.10 24 h synthetic soak ran on the exact rc.10 artifact/object,
+pre-registered unchanged in `docs/release/RC10_SOAK_PLAN.md` with fixed criteria
+and tool hashes (`run-soak.sh`, `analyze.py`, `workload.sh`, `sink.py`,
+`soak.toml`). It ran in disposable Debian 13 VM `w-rc10-closeout-deb13` from
+`2026-12-23T22:43:37Z` (sampling epoch 0 `2026-12-23T22:44:14Z`) to the planned
+`2026-12-24T22:44:14Z` end (actual 86,499 s, 1,441 samples); all six staged
+tool/artifact SHA-256 values matched the plan byte for byte and `warden-soak
+--config /etc/warden-soak/soak.toml --check --strict` exited 0. Analyzer
+`OVERALL: FAIL`: `soak.memory` baseline 56,484 KB → final 71,964 KB
+(**+27.4%** against the unchanged ≤25% bound; max 73,184 KB; tail slope
+478.28 KB/h), while the other 14 pre-registered criteria `PASS` (samples,
+availability, fds, threads, CPU mean 10.53% / p95 14.48%, zero ring drops and
+bridge loss, delivery 375,160/375,160, 59 s outage recovery, restart
+21.96 s/10.08 s, `SIGHUP` stable, disk, kernel, liveness). Raw evidence
+(16 files, `SHA256SUMS.txt` verified) is exported under
+`evidence/rc10-qualification-campaign/rc10-soak-24h/result/`; raw `RESULT.txt`
+retains the shared analyzer's cosmetic legacy `=== RC.2 SOAK RESULT ===`
+header and was not edited. The full 398,470,157-byte journal is not committed
+(SHA-256 `a7e4f089…` in `export-environment.txt`). No threshold, criterion,
+analyzer or tool byte changed, and rc.10 is frozen/unqualified. Start evidence
+remains under `evidence/rc10-qualification-campaign/rc10-soak-24h/start/`.
 The rc.10 qualification campaign closeout (amendments 4–7: Phase 2 containment
 final 163/0/0 PASS cleanup PASS with 1 retained note; Phase 3 remote actions
 final 51/51 PASS cleanup PASS; focused posture/CIS 5/5 PASS; Wave-5 OS
@@ -471,10 +485,13 @@ containment final PASS 163/0/0 cleanup PASS with 1 retained note, Phase 3
 remote actions final PASS 51/51 cleanup PASS, focused posture/CIS PASS 5/5,
 Wave-5 OS hardening and tracefs PASS 27/27 on one disposable UEFI Debian 13
 VM, and Phase 4 FPFN 141/141 bounded-harness units only (not official
-TP/FN/TN/FP evidence). The 24 h soak is `IN_PROGRESS` (pre-registered
-`docs/release/RC10_SOAK_PLAN.md`; started 2026-12-23T22:43:37Z, sampling epoch
-0 `2026-12-23T22:44:14Z`, planned end `2026-12-24T22:44:14Z`; no `RESULT.txt`
-yet and no criterion claimed). Live production WardenCloud/SENTINEL delivery,
+TP/FN/TN/FP evidence). The 24 h soak **completed `FAIL`** on the rc.10
+artifact/object solely on `soak.memory` (+27.4% vs the unchanged ≤25% bound:
+baseline 56,484 KB → final 71,964 KB, max 73,184 KB, tail slope 478.28 KB/h;
+the other 14 criteria `PASS`, 1,441 samples, actual 86,499 s; pre-registered
+in `docs/release/RC10_SOAK_PLAN.md`; raw evidence under
+`evidence/rc10-qualification-campaign/rc10-soak-24h/result/`; no threshold
+changed; rc.10 frozen/unqualified). Live production WardenCloud/SENTINEL delivery,
 E-09 forced insert refusal, official Phase 4 TP/FN/TN/FP adjudication and
 24 h real-environment false-positive/availability measurement remain `NOT_RUN`
 on current Release Candidate 10 object (§3.3).

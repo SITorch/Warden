@@ -230,13 +230,18 @@ not contain a raw host log, credential, hostname, account, PID, or private IP.
 > not official Phase 4 TP/FN/TN/FP evidence), all with no artifact/object byte
 > changed. Evidence is under `evidence/rc10-qualification-campaign/`.
 >
-> The 24 h synthetic soak is `IN_PROGRESS` on the current Release Candidate 10
-> object (started 2026-12-23T22:43:37Z, sampling epoch 0
-> `2026-12-23T22:44:14Z`, planned end `2026-12-24T22:44:14Z`; staged hashes
-> match, config check rc 0, start evidence under
-> `evidence/rc10-qualification-campaign/rc10-soak-24h/start/`; no `RESULT.txt`
-> yet and no criterion claimed; `docs/release/RC10_SOAK_PLAN.md` pre-registers
-> the soak).
+> The 24 h synthetic soak completed **`FAIL`** on the current Release
+> Candidate 10 object, solely on `soak.memory` (**+27.4%** against the
+> unchanged ≤25% bound: baseline 56,484 KB → final 71,964 KB, max 73,184 KB,
+> tail slope 478.28 KB/h; other 14 of 15 criteria `PASS`, 1,441 samples,
+> actual 86,499 s; run 2026-12-23T22:43:37Z to planned end
+> 2026-12-24T22:44:14Z; `docs/release/RC10_SOAK_PLAN.md` pre-registered the
+> unchanged criteria). Raw evidence is under
+> `evidence/rc10-qualification-campaign/rc10-soak-24h/result/`
+> (`SHA256SUMS.txt` verified; raw `RESULT.txt` retains the cosmetic legacy
+> `=== RC.2 SOAK RESULT ===` header; full journal not committed, SHA-256
+> `a7e4f089…` in `export-environment.txt`; no threshold changed; rc.10
+> frozen/unqualified).
 >
 > **Still `NOT_RUN` on the current Release Candidate 10 object:** live
 > production WardenCloud/SENTINEL delivery, E-09 forced insert refusal,

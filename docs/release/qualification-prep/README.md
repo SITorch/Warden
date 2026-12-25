@@ -6,8 +6,10 @@ This directory contains **docs-only, status-neutral preparation** for the four
 remaining `NOT_RUN` qualification items of the Release Candidate 10 candidate.
 It does not execute any test, change any status, promote any harness result, or
 modify the frozen candidate artifact, eBPF object, SBOM, or soak VM. The
-24 h synthetic soak remains `IN_PROGRESS` with no `RESULT.txt` and no criterion
-claimed; the four items below remain `NOT_RUN`.
+24 h synthetic soak completed `FAIL` (solely on `soak.memory`) and rc.10 is
+frozen; raw evidence is under
+`evidence/rc10-qualification-campaign/rc10-soak-24h/result/`. The four items
+below remain `NOT_RUN`.
 
 > Nothing in this package authorizes a run. Each document has an explicit
 > authorization gate; a run may start only when every required input in that
@@ -23,7 +25,7 @@ claimed; the four items below remain `NOT_RUN`.
 | eBPF object | 2,249,120 bytes, SHA-256 `c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6`, FNV-1a `c05189a4cf75ef6d` |
 | Source digest | `2b64f01cdfd2cd7fd4df3e569d9b9a827b455c0dd144a35455354819714f4be3` |
 | SBOM | SHA-256 `dbdea939e37899cebb16cca7c1093d6e2114e01fa2ac475d4eae7610df3d5b1b` |
-| Synthetic 24 h soak | `IN_PROGRESS` (started 2026-12-23T22:43:37Z; sampling epoch 0 2026-12-23T22:44:14Z; planned end 2026-12-24T22:44:14Z; no result yet) |
+| Synthetic 24 h soak | **`FAIL`** on frozen rc.10 — solely `soak.memory` (+27.4% vs unchanged ≤25% bound: baseline 56,484 KB → final 71,964 KB, max 73,184 KB, tail slope 478.28 KB/h; other 14 of 15 criteria `PASS`, 1,441 samples, actual 86,499 s; run 2026-12-23T22:43:37Z to planned end 2026-12-24T22:44:14Z; raw evidence under `evidence/rc10-qualification-campaign/rc10-soak-24h/result/`) |
 | Production decision | `NOT QUALIFIED` |
 
 These values must match `bpf/.built-from`, the staged files, and the recorded
@@ -47,10 +49,11 @@ All four runs remain `NOT_RUN` as of this preparation snapshot.
   object, SBOM and qualification evidence bytes must not change. A diagnostic
   build (item 2) is allowed only under separate, explicit authorization and
   must never overwrite the frozen files.
-- **Do not touch the running soak.** The synthetic soak VM
-  `w-rc10-closeout-deb13` is reserved for the 24 h soak until its result is
-  exported and analyzed. Do not reconfigure, restart, or delete it, and do not
-  read results that do not exist yet.
+- **Do not touch the soak VM.** The synthetic soak VM
+  `w-rc10-closeout-deb13` is preserved with `/var/lib/warden-soak/out` intact
+  after the 24 h soak result was exported and analyzed. Do not reconfigure,
+  restart, or delete it; the remaining four items do not authorize a soak
+  rerun or any change to that VM.
 - **No invented access.** Never invent endpoints, tenant identifiers, keys,
   certificates, test data, or credentials. If an input is absent, the item
   stays `NOT_RUN`/blocked. Production WardenCloud/SENTINEL, live customer hosts
@@ -81,7 +84,7 @@ All four runs remain `NOT_RUN` as of this preparation snapshot.
 - [Production qualification decision](../WARDEN_FINAL_PRODUCTION_QUALIFICATION.md)
 - [SENTINEL integration report](../PRQ_05_SENTINEL_INTEGRATION_REPORT.md)
 - [Public live-validation runbook](../WARDEN_PUBLIC_LIVE_RUNBOOK.md)
-- [RC.10 24 h soak pre-registration](../RC10_SOAK_PLAN.md)
+- [RC.10 24 h soak pre-registration and result](../RC10_SOAK_PLAN.md)
 - [Final security verification (E-09 code status)](../../security/PRQ_FINAL_SECURITY_VERIFICATION.md)
 - [Cloud ingest contract](../../CLOUD_INGEST_CONTRACT.md)
 - [Example configuration](../../../config/warden.toml)
