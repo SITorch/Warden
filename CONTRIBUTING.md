@@ -1,6 +1,6 @@
 # Contributing to WARDEN
 
-WARDEN is experimental Release Candidate software (`v0.1.0-rc.3`). Contributions are welcome, but this is a host-security agent that runs with elevated privileges: changes are reviewed for security impact, not just correctness.
+WARDEN is experimental Release Candidate software (`v0.1.0-rc.10`, unpublished and unqualified). Contributions are welcome, but this is a host-security agent that runs with elevated privileges: changes are reviewed for security impact, not just correctness.
 
 ## Development setup
 
@@ -12,9 +12,9 @@ Do not copy private parent repositories, private history, internal evidence, unp
 
 Ordinary Rust work needs:
 
-- Rust toolchain (edition 2021; `rustc`/`cargo` — `Cargo.toml` does not declare a separate MSRV; recorded verification used `rustc`/`cargo` 1.95.0).
+- Rust toolchain (edition 2021; `rust-version = "1.88"` in `Cargo.toml`; recorded verification used `rustc`/`cargo` 1.95.0).
 - `clang` with the BPF target and `bpftool` only when rebuilding `bpf/warden.bpf.o` or regenerating `vmlinux.h`.
-- OpenSSL CLI (test-only) for generating TLS/signature fixtures in the test suite; the rc.9 working tree uses pinned `rustls`/`ring` crates and no longer needs `libssl-dev` headers or dynamic OpenSSL linkage.
+- OpenSSL CLI (test-only) for generating TLS/signature fixtures in the test suite; the current rc.10 tree uses pinned `rustls`/`ring` crates and does not need `libssl-dev` headers or dynamic OpenSSL linkage.
 - Linux with BTF (`/sys/kernel/btf/vmlinux`) only for runtime/loader work.
 
 ```sh
@@ -196,7 +196,7 @@ record stays truthful.
 ## BPF-specific requirements
 
 - Keep ABI structs in `bpf/warden.h` and their Rust mirrors in `src/events.rs` / tests in sync. ABI drift is guarded by `tests/*abi*.rs`.
-- The nine `lsm/*` programs (seven required plus the optional `inode_rmdir` and `inode_link` hooks) are deny-capable only when the `bpf` LSM is active, the program is attached, `guarded_inodes` is populated, and `CFG_ENFORCE_ARM` is set. The four `cgroup/sock_addr` programs are a separate denial axis. Neither may be described as "always on" or as full-host protection.
+- The thirty `lsm/*` programs (including guarded-file, process, mount, socket, BPF-map, netlink, xattr, ioctl, and kill-defense hooks) are deny-capable only when the `bpf` LSM is active, the program is attached, the relevant guarded state is populated, and `CFG_ENFORCE_ARM` is set. The four `cgroup/sock_addr` programs are a separate denial axis. Neither may be described as "always on" or as full-host protection.
 
 ## Privileged test requirements
 
