@@ -15,7 +15,7 @@
 
 **Linux Host Security, Built for Deeper Visibility.**
 
-**WARDEN** is an open-source, observe-first Linux host security agent written in **Rust** and **CO-RE eBPF**. Its embedded object (`2,249,120` bytes) contains **90 program entries** across 84 sections—**75 logical programs**, 6 cross-kernel ABI variants, and 9 fentry fast-path trampolines—covering process lineage, privilege transitions, persistence, file integrity, kernel/eBPF tampering, container boundaries, and network telemetry. Optional **BPF-LSM**, **egress**, and **XDP** enforcement hooks are **disabled by default**; sensor attachment depends on host kernel support and runtime configuration.
+**WARDEN** is an open-source Linux host security agent written in **Rust** and **CO-RE eBPF**. It monitors processes, privileges, files, network activity, and container boundaries from the kernel, and reports suspicious activity. It observes by default; enforcement is optional and disabled by default.
 
 > [!WARNING]
 > **Experimental, unpublished rc.10 source candidate — NOT QUALIFIED.** See [test evidence](docs/release/RC10_TEST_EVIDENCE.md) for qualification and soak results.
