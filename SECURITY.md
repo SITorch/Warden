@@ -29,7 +29,7 @@ The repository administrator records all three checks here:
 
 | Version | Supported |
 |---|---|
-| `v0.1.0-rc.10` (current source candidate) | Unpublished and unqualified; security fixes on the current line on a best-effort basis, no stability guarantee. The current rebuilt working-tree object `c050b2e6…` has not been requalified as a whole: on the current Release Candidate 10 object the five guest-kernel rows were separately executed from scratch and all passed 253 PASS / 0 FAIL / 0 BLOCKED each (1,265 PASS total; all 30 BPF-LSM hooks attached), the standalone egress (96/96) and kill-responder (49/49) matrices `PASS` on one Debian 13 guest, the bare-host qualification row `PASS`ed 57/0/0/0 with host config unchanged, the clean-host installer/operator row `PASS`ed 84/0/0 across reboot, the qualification campaign Phases 1–4 were recorded with honest `PARTIAL`/`NOT_RUN` boundaries, and every remaining unexecuted privileged qualification row and the 24 h soak are `NOT_RUN`; frozen rc.9 (`93456cbe…` / `c050b2e6…`) and rc.8 (`034c7517…` / `de280808…`) evidence applies only to those historical artifacts/objects |
+| `v0.1.0-rc.10` (current source candidate) | Unpublished and unqualified; security fixes on the current line on a best-effort basis, no stability guarantee. The current rebuilt working-tree object `c050b2e6…` has not been requalified as a whole: on the current Release Candidate 10 object the five guest-kernel rows were separately executed from scratch and all passed 253 PASS / 0 FAIL / 0 BLOCKED each (1,265 PASS total; all 30 BPF-LSM hooks attached), the standalone egress (96/96) and kill-responder (49/49) matrices `PASS` on one Debian 13 guest, the bare-host qualification row `PASS`ed 57/0/0/0 with host config unchanged, the clean-host installer/operator row `PASS`ed 84/0/0 across reboot, the qualification campaign Phases 1–4 were recorded with honest `PARTIAL`/`NOT_RUN` boundaries, the 24 h soak completed `FAIL` solely on `soak.memory` (+27.4% vs the unchanged ≤25% bound), and every remaining unexecuted privileged qualification row is `NOT_RUN`; frozen rc.9 (`93456cbe…` / `c050b2e6…`) and rc.8 (`034c7517…` / `de280808…`) evidence applies only to those historical artifacts/objects |
 | `v0.1.0-rc.9` (previous source candidate) | Historical only; unpublished and unqualified; superseded by `v0.1.0-rc.10`; its evidence belongs to artifact `93456cbe…` / object `c050b2e6…` (rc.9) and does not transfer |
 | `v0.1.0-rc.8` (previous source candidate) | Historical only; unpublished and unqualified; superseded by `v0.1.0-rc.10`; its frozen artifact `034c7517…` / object `de280808…` five-guest-row evidence applies only to that frozen artifact/object and does not transfer |
 | `v0.1.0-rc.7` (previous source candidate) | Historical only; unpublished and unqualified; superseded by `v0.1.0-rc.8`; its evidence belongs to artifact `a5c297e8…` / object `5cec550c…` and does not transfer |
@@ -72,9 +72,10 @@ harness passes are not official Phase 4 TP/FN/TN/FP evidence);
 `evidence/rc10-kernel-matrix/TOTALS.txt` records `pass=1551 fail=0 blocked=0`;
 preserved raw failed intermediate attempts are excluded from PASS totals and
 documented in `evidence/rc10-kernel-matrix/EXCLUDED-ATTEMPTS.md` with
-harness-only `AMENDMENT-001`/`AMENDMENT-002`; every remaining unexecuted
-privileged qualification row and the 24 h soak are `NOT_RUN`, and production
-remains `NOT QUALIFIED`.
+harness-only `AMENDMENT-001`/`AMENDMENT-002`; the 24 h soak completed `FAIL`
+solely on `soak.memory` (+27.4% vs the unchanged ≤25% bound), every remaining
+unexecuted privileged qualification row is `NOT_RUN`, and production remains
+`NOT QUALIFIED`.
 The frozen Release Candidate 9 artifact is an unpublished, unqualified portable
 candidate binary built from the rc.9 tree (`target/release/warden`, 11,158,400
 bytes, SHA-256
@@ -109,7 +110,8 @@ rows were separately executed from scratch and all passed 253 PASS / 0 FAIL / 0 
 egress (96/96) and kill-responder (49/49) matrices `PASS` on one Debian 13
 guest, the bare-host qualification row `PASS`ed 57/0/0/0 with host config
 unchanged, the clean-host installer/operator row `PASS`ed 84/0/0 across
-reboot, and every remaining unexecuted privileged row and the 24 h soak are
+reboot, the 24 h soak completed `FAIL` solely on `soak.memory` (+27.4% vs the
+unchanged ≤25% bound), and every remaining unexecuted privileged row is
 `NOT_RUN`. The rc.10 artifact is
 not tagged, packaged, published or recorded as a qualification artifact. All
 earlier rc.8 builds and objects — including the Wave-4 local binary

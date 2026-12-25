@@ -17,10 +17,8 @@
 
 **WARDEN** is an open-source, observe-first Linux host security agent written in **Rust** and **CO-RE eBPF**. Its embedded object (`2,249,120` bytes) contains **90 program entries** across 84 sections—**75 logical programs**, 6 cross-kernel ABI variants, and 9 fentry fast-path trampolines—covering process lineage, privilege transitions, persistence, file integrity, kernel/eBPF tampering, container boundaries, and network telemetry. Optional **BPF-LSM**, **egress**, and **XDP** enforcement hooks are **disabled by default**; sensor attachment depends on host kernel support and runtime configuration.
 
-> [!IMPORTANT]
-> **EXPERIMENTAL RELEASE CANDIDATE 10 (`v0.1.0-rc.10`) — NOT QUALIFIED**
->
-> Unqualified, unpublished, untagged source candidate; no rc.10 tag, package, or qualification record is claimed. The embedded object has **not been requalified as a whole**. The pre-registered 24 h synthetic soak completed **`FAIL`** solely on `soak.memory` (+27.4% vs the unchanged ≤25% bound), `v0.1.0-rc.10` is frozen, and production qualification remains **`NOT QUALIFIED`**. See [Qualification evidence](#qualification-evidence) and [`docs/release/RC10_TEST_EVIDENCE.md`](docs/release/RC10_TEST_EVIDENCE.md).
+> [!WARNING]
+> **Experimental, unpublished rc.10 source candidate — NOT QUALIFIED.** See [test evidence](docs/release/RC10_TEST_EVIDENCE.md) for qualification and soak results.
 
 <p align="center">
   <img src="docs/assets/warden-architecture.jpg" alt="WARDEN architecture diagram showing Linux CO-RE eBPF kernel sensors feeding the Rust agent, host and container-related telemetry, and optional Cloud, SIEM, and metrics integration paths." width="100%" />
@@ -38,9 +36,9 @@
 
 ## Quick start
 
-### Option 1 — Prebuilt packages (isolated evaluation VM)
+### Option 1 — Prebuilt packages (latest published: `v0.1.0-rc.2`, not rc.10)
 
-Unsigned `.deb`, `.rpm`, and portable `.tar.gz` candidate packages—with `SHA256SUMS` and `PROVENANCE.txt`—are published on [GitHub Releases](https://github.com/SITorch/Warden/releases).
+**The latest published pre-release packages are `v0.1.0-rc.2`, not rc.10.** rc.10 has no published package. Unsigned `.deb`, `.rpm`, and portable `.tar.gz` packages for that published release—with `SHA256SUMS` and `PROVENANCE.txt`—are available on [GitHub Releases](https://github.com/SITorch/Warden/releases).
 
 ```sh
 # After downloading the release assets and SHA256SUMS into the same directory:
@@ -110,17 +108,7 @@ See the sanitized `endpoint:access_denied` finding emitted by `src/detect.rs` wh
 
 ## Qualification evidence
 
-The rc.10 portable candidate binary (`11,155,672` bytes, SHA-256 `9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596`) embeds the rebuilt eBPF object (`2,249,120` bytes, SHA-256 `c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6`, FNV-1a `c05189a4cf75ef6d`; `bpf/.built-from` source digest `2b64f01cdfd2cd7fd4df3e569d9b9a827b455c0dd144a35455354819714f4be3`). The embedded object has **not been requalified as a whole**; production remains **`NOT QUALIFIED`**.
-
-Executed on this exact artifact/object:
-
-- **Kernel compatibility:** five guest-kernel rows `PASS` (253 PASS / 0 FAIL / 0 BLOCKED each; 1,265 total; 30 BPF-LSM hooks attached); standalone egress matrix 96/96 `PASS`; standalone kill-responder edge matrix 49/49 `PASS`; bare-host row 57/0/0/0 `PASS`; clean-host installer/operator row 84/0/0 `PASS` (preboot 61 + postboot 23). One explicit containment-armed `lsm/socket_create` check per guest is `NOT_RUN` and not counted as `PASS`.
-- **Qualification campaign:** Phase 1 live WardenCloud E2E 3/3 rc=0 (harness evidence, not production delivery); Phase 2 containment final `PASS` 163/0/0, cleanup `PASS`, 1 retained note (original 156/0/4 `PARTIAL` preserved); Phase 3 remote actions final `PASS` 51/0, cleanup `PASS` (original 50/1 `PARTIAL` preserved); focused posture/CIS `PASS` 5/5, cleanup `PASS`; Wave-5 OS hardening/tracefs `PASS` 27/27, cleanup `PASS`; Phase 4 FPFN executed 141/141 units, 0 blocked, 0 mismatch (bounded harness evidence only).
-- **24 h synthetic soak:** completed **`FAIL`** solely on `soak.memory` (+27.4% vs the unchanged ≤25% bound: baseline 56,484 KB → final 71,964 KB, max 73,184 KB, tail slope 478.28 KB/h; 1,441 samples, 86,499 s). The other 14 pre-registered criteria `PASS`; no threshold changed; rc.10 is frozen. Raw evidence: `evidence/rc10-qualification-campaign/rc10-soak-24h/result/` (16 files, `SHA256SUMS.txt` verified).
-
-**`NOT_RUN` on rc.10:** live production WardenCloud/SENTINEL delivery, E-09 forced `map_full` insert refusal, official Phase 4 TP/FN/TN/FP adjudication, and 24 h real-environment false-positive/availability measurement. Bounded rows apply only to their recorded disposable VM(s), loopback fixtures, and kernel(s); preserved failed attempts are excluded from `PASS` totals.
-
-Full tables, soak details, evidence links, exclusions, and historical boundaries are in **[`docs/release/RC10_TEST_EVIDENCE.md`](docs/release/RC10_TEST_EVIDENCE.md)** and [PRQ_05](docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md).
+rc.10: kernel tests passed on 5 guest VMs. 24 h soak FAILED (memory +27.4%, limit 25%). Not production-qualified. [Full evidence](docs/release/RC10_TEST_EVIDENCE.md)
 
 ## Documentation
 
@@ -136,14 +124,13 @@ Full tables, soak details, evidence links, exclusions, and historical boundaries
 ## Architecture & ecosystem
 
 - **Standalone GPL-2.0 Agent (this repository):** Rust userspace engine + embedded CO-RE eBPF sensors, runnable standalone with local JSON/SIEM/Prometheus outputs and observe-first defaults.
-- **WARDEN Cloud is a separate proprietary product** (`WardenCloud`), not included in this source tree. The Agent includes an integrated client for finding ingestion, dead-man's-switch heartbeats, signed policy/IoC synchronization, and narrowly allowlisted defensive commands over the configured bridge transport. **Live WARDEN Cloud delivery is not qualified in this release candidate**—keep external integrations disabled unless conducting an explicitly authorized, isolated integration test.
+- **WARDEN Cloud is a separate proprietary product** (`WardenCloud`), not included in this source tree. The Agent includes an integrated client for finding ingestion, dead-man's-switch heartbeats, signed policy/IoC synchronization, and narrowly allowlisted defensive commands over the configured bridge transport. Keep external integrations disabled unless conducting an explicitly authorized, isolated integration test.
 
 For component internals, see [`README_TECHNICAL_REFERENCE.md`](README_TECHNICAL_REFERENCE.md#layout) and [`DESIGN.md`](DESIGN.md).
 
 ## Project status & security
 
-- **Release stage:** Experimental Release Candidate 10 (`v0.1.0-rc.10`), an unqualified source candidate. Canonical published artifact hashes live in [`docs/release/RELEASE_LEDGER.md`](docs/release/RELEASE_LEDGER.md); the last published pre-release is `v0.1.0-rc.2`.
-- **Production qualification:** **`NOT QUALIFIED`**. See [Qualification evidence](#qualification-evidence), [Known Limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md), and [PRQ_05](docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md). This is not a production-ready EDR/XDR replacement.
+- **Release stage:** Experimental Release Candidate 10 (`v0.1.0-rc.10`), an unpublished source candidate; the last published pre-release is `v0.1.0-rc.2`. Canonical published artifact hashes live in [`docs/release/RELEASE_LEDGER.md`](docs/release/RELEASE_LEDGER.md). See [Qualification evidence](#qualification-evidence) and [Known Limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) for current boundaries.
 - **Security & contributions:** Report vulnerabilities via [**SECURITY.md**](SECURITY.md) (GitHub Private Vulnerability Reporting is enabled). Contributions are welcome—start with [**CONTRIBUTING.md**](CONTRIBUTING.md), and open a [GitHub Issue](https://github.com/SITorch/Warden/issues) for bug reports or kernel compatibility feedback (include kernel version, environment, reproduction steps, and sanitized logs).
 - **License:** `GPL-2.0-only` ([`LICENSE`](LICENSE)).
 
