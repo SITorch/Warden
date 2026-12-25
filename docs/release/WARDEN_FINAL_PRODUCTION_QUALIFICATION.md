@@ -737,11 +737,17 @@ benign raw 39 units / adjudicated 33, informational A13 12 units. Harness
 passes are not official Phase 4 TP/FN/TN/FP evidence, and `PARTIAL` is not a
 pass.
 
-**Still `NOT_RUN` on this rc.10 artifact/object:** standalone real host
-containment, standalone deep remote actions, Phase 2 posture upload, live
-production WardenCloud/SENTINEL delivery, E-09 forced `map_full` insert
+**`NOT_RUN` at the 2026-12-23 closeout on this rc.10 artifact/object:** standalone
+real host containment, standalone deep remote actions, Phase 2 posture upload,
+live production WardenCloud/SENTINEL delivery, E-09 forced `map_full` insert
 refusal, and the 24 h soak (pre-registered in `docs/release/RC10_SOAK_PLAN.md`).
-Production therefore remains **`NOT QUALIFIED`**.
+The synthetic 24 h soak subsequently completed **`FAIL`** solely on
+`soak.memory` (+27.4% against the unchanged ≤25% bound: baseline 56,484 KB →
+final 71,964 KB, max 73,184 KB, tail slope 478.28 KB/h; the other 14 criteria
+`PASS`; raw evidence under
+`evidence/rc10-qualification-campaign/rc10-soak-24h/result/`), and the
+containment/remote-actions/posture rows were closed out under amendments 4–6
+below. Production remains **`NOT QUALIFIED`**.
 
 ## RC.10 qualification closeout addendum — 2026-12-24
 
@@ -788,15 +794,26 @@ earlier attempts.
   idempotent restore → missing-group refusal; temporary user/group/helper
   removed and no shipped script/product/artifact changed; evidence under
   `evidence/rc10-qualification-campaign/wave5-os-hardening-tracefs-closeout/`.
-- **24 h soak — `IN_PROGRESS`, no result yet.** Pre-registered unchanged in
-  `docs/release/RC10_SOAK_PLAN.md`; started in disposable VM
-  `w-rc10-closeout-deb13` at `2026-12-23T22:43:37Z` (sampling epoch 0
-  `2026-12-23T22:44:14Z`, planned end `2026-12-24T22:44:14Z`). Staged tool and
-  artifact hashes matched the plan byte for byte and
-  `warden-soak --config /etc/warden-soak/soak.toml --check --strict` exited 0.
-  Start evidence: `evidence/rc10-qualification-campaign/rc10-soak-24h/start/`.
-  No `RESULT.txt` exists yet; no soak criterion is claimed as `PASS`,
-  `PARTIAL` or `FAIL`.
+- **24 h soak — `FAIL`, solely on `soak.memory`; rc.10 frozen.** Pre-registered
+  unchanged in `docs/release/RC10_SOAK_PLAN.md`; ran in disposable VM
+  `w-rc10-closeout-deb13` from `2026-12-23T22:43:37Z` (sampling epoch 0
+  `2026-12-23T22:44:14Z`) to planned end `2026-12-24T22:44:14Z` (actual
+  86,499 s, 1,441 samples). Staged tool and artifact hashes matched the plan
+  byte for byte and `warden-soak --config /etc/warden-soak/soak.toml --check
+  --strict` exited 0. Analyzer `OVERALL: FAIL`: `soak.memory` baseline
+  56,484 KB → final 71,964 KB (**+27.4%** against the unchanged ≤25% bound;
+  max 73,184 KB; tail slope 478.28 KB/h), while the other 14 criteria `PASS`
+  (availability; fds 181/182/180; threads 4/4; CPU mean 10.53% / p95 14.48%;
+  zero ring drops and bridge loss; delivery 375,160/375,160; 59 s outage
+  recovery; restart 21.96 s/10.08 s; `SIGHUP` stable; disk free 7,332 MiB;
+  kernel clean; liveness accepted 357,718 → 373,554). Raw evidence exported
+  read-only to `evidence/rc10-qualification-campaign/rc10-soak-24h/result/`
+  (16 files, `SHA256SUMS.txt` verified; `RESULT.txt` SHA-256 `972df9b4…`
+  retains the shared analyzer's stale legacy `=== RC.2 SOAK RESULT ===` header,
+  unedited; the 398,470,157-byte journal is not committed, SHA-256 `a7e4f089…`
+  recorded in `export-environment.txt`). No threshold, criterion, analyzer,
+  tool, artifact/object or SBOM byte changed; `v0.1.0-rc.10` is frozen,
+  unpublished, untagged and `NOT QUALIFIED`.
 
 **Still `NOT_RUN` on the current Release Candidate 10 object:** live production
 WardenCloud/SENTINEL delivery (no authorized production endpoint, tenant,
@@ -807,6 +824,7 @@ TP/FN/TN/FP count is claimed), and the 24 h real-environment
 false-positive/availability measurement. The new `PASS` rows above are bounded
 to their recorded disposable Debian 13 VM(s), local WardenCloud loopback
 fixture and loopback/one-kernel conditions; they are not bare-host,
-physical-hardware or production-endpoint qualification. Production remains
-**`NOT QUALIFIED`**, and no rc.10 tag, package, published artifact or
-qualification record is claimed.
+physical-hardware or production-endpoint qualification. The synthetic 24 h
+soak is **`FAIL`** solely on `soak.memory`; `v0.1.0-rc.10` is frozen, and
+production remains **`NOT QUALIFIED`**. No rc.10 tag, package, published
+artifact or qualification record is claimed.

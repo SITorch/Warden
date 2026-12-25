@@ -335,10 +335,14 @@ daemon reports `Unknown`).
   hardening and tracefs `PASS` 27/27, cleanup PASS on one disposable UEFI
   Debian 13 VM; Phase 4 FPFN 141/141 units as bounded harness execution
   evidence only, not official Phase 4 TP/FN/TN/FP evidence. The 24 h synthetic
-  soak is `IN_PROGRESS` (pre-registered in `docs/release/RC10_SOAK_PLAN.md`;
-  started 2026-12-23T22:43:37Z, sampling epoch 0 `2026-12-23T22:44:14Z`,
-  planned end `2026-12-24T22:44:14Z`; staged hashes match, config check rc 0,
-  no `RESULT.txt` yet and no criterion claimed). Frozen rc.9 evidence
+  soak completed **`FAIL`** on this exact rc.10 artifact/object, solely on
+  `soak.memory` (+27.4% vs the unchanged ≤25% bound: baseline 56,484 KB →
+  final 71,964 KB, max 73,184 KB, tail slope 478.28 KB/h; other 14 criteria
+  `PASS`, 1,441 samples, actual 86,499 s; pre-registered unchanged in
+  `docs/release/RC10_SOAK_PLAN.md`; raw evidence under
+  `evidence/rc10-qualification-campaign/rc10-soak-24h/result/`; raw
+  `RESULT.txt` retains the shared analyzer's stale legacy `=== RC.2 SOAK RESULT
+  ===` header; no threshold changed; rc.10 frozen/unqualified). Frozen rc.9 evidence
   (`93456cbe…` / `c050b2e6…`) applies only to that historical artifact/object
   and does not transfer. The current rebuilt working-tree object is 2,249,120
   bytes, SHA-256

@@ -1,0 +1,2 @@
+Filesystem     1K-blocks    Used Available Use% Mounted on
+/dev/sda2        9987208 2461920   7508904  25% /

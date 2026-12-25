@@ -1,0 +1,11 @@
+1798065819	sink_start	pid=2441
+1798065849	workload_start	cgroup=2448 3198 
+1798065853	warden_start	pid=3204
+1798087455	outage_start	stopping sink
+1798087755	outage_end	sink back pid=625247
+1798109058	sighup	pid_before=3204 pid_after=3204
+1798109196	restart_stop	seconds=21.956 status=0
+1798109208	restart_start	seconds=10.079 pid=1220561
+1798152253	end_begin	stopping agent
+1798152264	end_stop	seconds=10.778 status=0
+1798152352	end	actual_seconds=86499 disk_free_kb=7508896

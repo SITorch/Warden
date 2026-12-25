@@ -1,0 +1,13 @@
+Wed Dec 23 22:43:37 UTC 2026
+Linux w-rc10-closeout-deb13 6.12.122+deb13-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.12.122-1 (2026-12-15) x86_64 GNU/Linux
+PRETTY_NAME="Debian GNU/Linux 13 (trixie)"
+VERSION_ID="13"
+2
+               total        used        free      shared  buff/cache   available
+Mem:            1841         278        1526          21         194        1563
+Swap:              0           0           0
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/sda2       9.6G  1.2G  8.5G  12% /
+warden 0.1.0-rc.10 — eBPF object 2249120 bytes (fnv-1a c05189a4cf75ef6d)
+9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596  /usr/local/bin/warden-soak
+349da53ef8232f2d27f8a8bcb8d2b8d916480266491385d74efdd1cdfbdd15de  /etc/warden-soak/soak.toml

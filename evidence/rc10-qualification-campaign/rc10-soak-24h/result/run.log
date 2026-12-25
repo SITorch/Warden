@@ -1,0 +1,6 @@
+2026-12-23T22:43:37Z soak start duration=86400s interval=60s warmup=600s
+2026-12-23T22:43:37Z outage_at=21600s outage_sec=300s hup_at=43200s restart_at=43320s
+2026-12-23T22:43:37Z artifact_sha256=9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596
+2026-12-23T22:43:37Z config_check_rc=0
+2026-12-24T22:45:52Z dmesg capture was empty; kernel log captured via journalctl -k (297 bytes)
+2026-12-24T22:46:39Z soak finished; result in /var/lib/warden-soak/out/RESULT.txt
