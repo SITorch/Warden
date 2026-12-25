@@ -171,6 +171,41 @@ in Rust** — the shell/egress/ransom allowlists, the app-cgroup attribution, an
 the burst window are all userspace policy. A policy change never touches kernel
 code, and the kernel programs stay well inside the verifier's complexity budget.
 
+## Finding example
+
+Below is a sanitized sample matching the exact `Finding` JSON schema serialized by
+`src/detect.rs` when an armed BPF-LSM guard denies a write (`-EPERM` returned
+in-kernel). In default shadow/observe mode, nothing is blocked and the event
+instead records `"severity": "medium"`, `"reason": "guarded_access_shadow"`,
+and `"denied": false`.
+
+```json
+{
+  "event_type": "endpoint:access_denied",
+  "severity": "high",
+  "summary": "guarded-file access DENIED: pid 4821 (sh) tried to open a guarded inode (dev=2049, ino=393218)",
+  "process": {
+    "pid": 4821,
+    "ppid": 4790,
+    "uid": 33,
+    "comm": "sh",
+    "exe": "/usr/bin/dash",
+    "cgroup": "/system.slice/nginx.service",
+    "starttime": 918442
+  },
+  "detail": {
+    "reason": "guarded_access_denied",
+    "hook": "open",
+    "intent": "write",
+    "denied": true,
+    "guarded_dev": 2049,
+    "guarded_ino": 393218,
+    "authorized_uid": 0,
+    "actor_uid": 33
+  }
+}
+```
+
 ## Capability status
 
 Warden is a **detection-and-limited-response** system, not an egress firewall and
