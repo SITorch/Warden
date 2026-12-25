@@ -56,9 +56,10 @@ Phase 3 remote actions (`PARTIAL`, 50 PASS / 1 BLOCKED, cleanup PASS) and
 Phase 4 FPFN (141/141 units, 0 blocked, 0 mismatch; detection raw attack TP 90
 / FN 0, enforcement raw attack TP 48 / FN 0, benign raw 39 units / adjudicated
 33, informational A13 12 units; harness passes are not official Phase 4
-TP/FN/TN/FP evidence). Remaining standalone privileged qualification rows and
-the 24 h soak (`docs/release/RC10_SOAK_PLAN.md`, `NOT_RUN`) are `NOT_RUN` on
-this rc.10 artifact/object; production remains `NOT QUALIFIED`. Frozen rc.9
+TP/FN/TN/FP evidence). The 24 h soak (`docs/release/RC10_SOAK_PLAN.md`)
+completed `FAIL` on this rc.10 artifact/object solely on `soak.memory` (+27.4%
+vs the unchanged ≤25% bound); remaining standalone privileged qualification
+rows are `NOT_RUN`; production remains `NOT QUALIFIED`. Frozen rc.9
 (`93456cbe…` / `c050b2e6…`) and rc.8 (`034c7517…` / `de280808…`) evidence
 applies only to those historical artifacts/objects and does not transfer.
 
