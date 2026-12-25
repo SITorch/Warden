@@ -10,12 +10,12 @@
 
 [![Release](https://img.shields.io/badge/Release-v0.1.0--rc.10-orange)](https://github.com/SITorch/Warden/releases)
 [![Stack](https://img.shields.io/badge/Rust-CO--RE%20eBPF-181717?logo=rust)](https://github.com/SITorch/Warden)
-[![Kernel](https://img.shields.io/badge/Linux-5.14%2B%20(7%20distros%20tested)-informational)](#qualification-evidence)
+[![Kernel](https://img.shields.io/badge/Linux-5.14%2B%20(5%20guest%20kernels%20tested)-informational)](#qualification-evidence)
 [![License](https://img.shields.io/badge/License-GPL--2.0--only-blue)](LICENSE)
 
 **Linux Host Security, Built for Deeper Visibility.**
 
-**WARDEN** is an open-source, observe-first Linux host security agent written in **Rust** and **CO-RE eBPF**. Its embedded object (`2,249,120` bytes) contains **90 program entries** across 84 sections—**75 logical programs**, 6 cross-kernel ABI variants, and 9 fentry fast-path trampolines—covering process lineage, privilege transitions, persistence, file integrity, kernel/eBPF tampering, container boundaries, and network telemetry. Optional **BPF-LSM**, **egress**, and **XDP** enforcement hooks are **disabled by default**; sensor attachment depends on host kernel support and runtime configuration.
+**WARDEN** is an open-source Linux host security agent written in **Rust** and **CO-RE eBPF**. It monitors processes, privileges, files, network activity, and container boundaries from the kernel, and reports suspicious activity. It observes by default; enforcement is optional and disabled by default.
 
 > [!WARNING]
 > **Experimental, unpublished rc.10 source candidate — NOT QUALIFIED.** See [test evidence](docs/release/RC10_TEST_EVIDENCE.md) for qualification and soak results.
@@ -119,7 +119,7 @@ rc.10: kernel tests passed on 5 guest VMs. 24 h soak FAILED (memory +27.4%, limi
 | [`README_TECHNICAL_REFERENCE.md`](README_TECHNICAL_REFERENCE.md) | Architecture, sensors, configuration, and operations |
 | [`docs/release/WARDEN_PUBLIC_LIVE_RUNBOOK.md`](docs/release/WARDEN_PUBLIC_LIVE_RUNBOOK.md) | Live evaluation runbook and safety boundaries |
 | [`docs/release/RELEASE_LEDGER.md`](docs/release/RELEASE_LEDGER.md) | Build, artifact, and evidence ledger |
-| [`SECURITY.md`](SECURITY.md) · [`CONTRIBUTING.md`](CONTRIBUTING.md) · [`SUPPORT.md`](SUPPORT.md) | Security reporting, contribution, and support |
+| [`SECURITY.md`](SECURITY.md) · [`CONTRIBUTING.md`](CONTRIBUTING.md) · [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) · [`SUPPORT.md`](SUPPORT.md) | Security reporting, contribution, conduct, and support |
 
 ## Architecture & ecosystem
 
