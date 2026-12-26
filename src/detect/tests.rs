@@ -99,6 +99,8 @@ fn creds_event(comm: &str, old_uid: u32, new_uid: u32, cap_old: u64, cap_new: u6
             cap_old,
             cap_new,
             user_ns_changed: false,
+            any_id_to_root: false,
+            non_eff_cap_gain: false,
         }),
         cred_state: None,
         cred_attempt: None,
@@ -519,7 +521,14 @@ fn the_exe_allowlist_suppresses_only_the_path_it_names() {
         cgroup_contains: vec!["kubepods".into()],
         exe_allowlist: vec!["/tmp/svc-agent".into()],
     };
-    let det = Detector::new(cfg);
+    let det = Detector::for_explain(
+        cfg,
+        FabricatedEvidence {
+            exe: Some("/tmp/svc-agent".into()),
+            cmdline: None,
+            cgroup: Some("/kubepods/x".into()),
+        },
+    );
     let e = exec_event_at("svc-agent", "/tmp/svc-agent");
     let proc = proc_evidence("svc-agent", Some("/tmp/svc-agent"), Some("/kubepods/x"));
     assert!(det.judge_exec_with(&e, &proc).is_none());
@@ -4611,13 +4620,16 @@ fn a_full_cache_is_bounded_rather_than_growing() {
                 },
             );
         }
-        assert!(cache.len() > ENRICH_CACHE_MAX);
+        assert!(
+            cache.len() <= ENRICH_CACHE_MAX,
+            "BoundedLruMap must evict on insert rather than exceed its capacity"
+        );
     }
     let proc = det.enrich(&actor_event(Kind::Connect));
     assert_eq!(
         det.enrich_fetches.get(),
         1,
-        "the insert path ran the eviction"
+        "a full bounded cache still misses for an evicted/unseen process"
     );
     assert!(
         det.proc_evidence.borrow().len() <= ENRICH_CACHE_MAX,
@@ -5554,4 +5566,109 @@ fn brokered_enrichment_uses_the_broker_and_never_falls_back_to_proc() {
     assert_eq!(via_missing.cgroup, None);
     assert_eq!(via_missing.cmdline, None);
     assert_eq!(via_missing.starttime, None);
+}
+
+#[test]
+fn wave1_split_ip_port_unbracketed_ipv6_and_canon_consistency() {
+    assert_eq!(
+        split_ip_port("2001:db8::1"),
+        (Some("2001:db8::1".to_string()), None)
+    );
+    assert_eq!(
+        split_ip_port("::ffff:192.0.2.1"),
+        (Some("192.0.2.1".to_string()), None)
+    );
+    assert_eq!(
+        split_ip_port("[::ffff:192.0.2.1]:443"),
+        (Some("192.0.2.1".to_string()), Some(443))
+    );
+    assert_eq!(
+        split_ip_port("fe80::1%eth0"),
+        (Some("fe80::1".to_string()), None)
+    );
+    assert_eq!(
+        split_ip_port("192.0.2.1:8443"),
+        (Some("192.0.2.1".to_string()), Some(8443))
+    );
+    assert!(is_loopback("[::ffff:127.0.0.1]"));
+    assert!(is_loopback("::ffff:127.0.0.1"));
+}
+
+#[test]
+fn wave5_benign_reader_jit_and_path_traversal_tests() {
+    let mut cfg = Config::safe_default();
+    cfg.ptrace_rules.benign_reader_comms = vec!["fuser".to_string()];
+    cfg.service_rules.allow_paths = vec!["/etc/systemd/system/allowed".to_string()];
+    let det = Detector::new(cfg);
+
+    // R16-H-01: /tmp/fuser must never pass benign_reader even with allowlisted comm.
+    assert!(!det.benign_reader("fuser", Some("/tmp/fuser")));
+    assert!(!det.benign_reader("fuser", Some("/usr/bin/../tmp/fuser")));
+
+    // R15-M-01 / R16-M-01: Non-root/unverified /opt/node fails verify_trusted_host_actor
+    // in live (non-fabricated) mode, blocking both judge_mprotect and observe_taint_lineage.
+    assert!(!det.verify_trusted_host_actor("/opt/node", 4242, None, None));
+    assert!(!det.verify_trusted_host_actor("/usr/bin/../tmp/node", 4242, None, None));
+
+    // R16-M-02 / R8-M-02: lexical traversal must never match service_rules.allow_paths.
+    assert_eq!(
+        canonicalize_lexical_path("/etc/systemd/system/allowed/../evil.service"),
+        "/etc/systemd/system/evil.service"
+    );
+    assert!(!has_path_prefix(
+        "/etc/systemd/system/allowed/../evil.service",
+        "/etc/systemd/system/allowed"
+    ));
+    assert!(has_path_prefix(
+        "/etc/systemd/system/allowed/./ok.service",
+        "/etc/systemd/system/allowed"
+    ));
+}
+
+
+#[test]
+fn reg01_cred_attempts_order_compacts_under_repeated_same_thread_updates() {
+    let mut cfg = Config::safe_default();
+    cfg.credential_detection.attempt_max_threads = 16;
+    cfg.credential_detection.attempt_correlation_window_secs = 60;
+    let det = Detector::new(cfg);
+
+    let a = attempt(WARDEN_CRED_ATTEMPT_RESULT, 0, 777);
+    let base_ns = 1_000_000_000_000u64;
+    for i in 0..5_000u64 {
+        let mut e = cred_state_event(root_snapshot(), 4242);
+        e.ts_ns = base_ns + i * 1_000;
+        det.remember_credential_attempt(&e, &a);
+    }
+    let order_len = det.cred_attempts_order.borrow().len();
+    assert!(
+        order_len <= 64,
+        "REG-01: cred_attempts_order must stay bounded under repeated same-thread updates, got {order_len}"
+    );
+    assert_eq!(det.cred_attempts.borrow().len(), 1);
+
+    let mut commit_ev = cred_state_event(root_snapshot(), 4242);
+    commit_ev.ts_ns = base_ns + 5_000 * 1_000;
+    let matched = det.correlated_credential_attempts(&commit_ev, 777);
+    assert_eq!(matched.len(), 1, "latest attempt must still correlate after compaction");
+}
+
+#[test]
+fn r17_t3_01_same_timestamp_attempts_do_not_grow_order_queue() {
+    let mut cfg = Config::safe_default();
+    cfg.credential_detection.attempt_max_threads = 16;
+    cfg.credential_detection.attempt_correlation_window_secs = 60;
+    let det = Detector::new(cfg);
+
+    let a = attempt(WARDEN_CRED_ATTEMPT_RESULT, 0, 777);
+    let mut e = cred_state_event(root_snapshot(), 4242);
+    e.ts_ns = 1_000_000_000_000u64;
+    for _ in 0..5_000 {
+        det.remember_credential_attempt(&e, &a);
+    }
+    assert_eq!(
+        det.cred_attempts_order.borrow().len(),
+        1,
+        "R17-T3-01: identical-timestamp attempts for same (pid, tid) must not duplicate order queue entries"
+    );
 }

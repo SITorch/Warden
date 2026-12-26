@@ -1,0 +1,19 @@
+[Unit]
+Description=Warden privileged responder broker socket (rc.11 H-01)
+Documentation=file:/usr/local/share/doc/warden/README.md
+# H-01: the listener is created here while systemd still runs as root, with
+# SocketGroup=warden and SocketMode=0660. The unprivileged `warden-priv`
+# service receives the already-bound listener through LISTEN_FDS (fd 3) and
+# therefore never needs CAP_CHOWN or membership in the core `warden` group.
+PartOf=warden.service
+
+[Socket]
+ListenSequentialPacket=/run/warden-priv/priv.sock
+SocketUser=root
+SocketGroup=warden
+SocketMode=0660
+DirectoryMode=0755
+RemoveOnStop=true
+
+[Install]
+WantedBy=sockets.target

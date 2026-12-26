@@ -1,0 +1,38 @@
+export_utc=2026-12-25T08:07:01Z
+--- uname ---
+Linux w-rc10-closeout-deb13 6.12.122+deb13-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.12.122-1 (2026-12-15) x86_64 GNU/Linux
+--- os-release ---
+PRETTY_NAME="Debian GNU/Linux 13 (trixie)"
+NAME="Debian GNU/Linux"
+VERSION_ID="13"
+VERSION="13 (trixie)"
+VERSION_CODENAME=trixie
+DEBIAN_VERSION_FULL=13.8
+ID=debian
+HOME_URL="https://www.debian.org/"
+SUPPORT_URL="https://www.debian.org/support"
+BUG_REPORT_URL="https://bugs.debian.org/"
+--- version ---
+warden 0.1.0-rc.10 — eBPF object 2249120 bytes (fnv-1a c05189a4cf75ef6d)
+--- tool sha256 ---
+1dc3dc150216e738b3c666eac47ac7b0a4608697f2043f53c734ac2ff029cf9e  /usr/local/lib/warden-soak/run-soak.sh
+3a4475ebab894b9f4211dcf5eef722ff966a743be975e5084be8ad14417747e4  /usr/local/lib/warden-soak/analyze.py
+7a85d377a122207b00f0c5b40b3ca74e5e1416c6b9074b5fe7f5efca888e0f2a  /usr/local/lib/warden-soak/workload.sh
+a722d69efd7bba4863cc2f8dceb1d12c4d81cfd1b74e45dbe0c2f021b94ddc82  /usr/local/lib/warden-soak/sink.py
+349da53ef8232f2d27f8a8bcb8d2b8d916480266491385d74efdd1cdfbdd15de  /etc/warden-soak/soak.toml
+--- out sha256 ---
+972df9b48a65a25e3c1266a108cbb13f31e36f76145dc2f1076c999902a67f3a  /var/lib/warden-soak/out/RESULT.txt
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  /var/lib/warden-soak/out/bridge_spool.jsonl
+c834fc76d50bf12ecb152ba805ec07a3abbeaf1e6627ebe119d1f6f1a41dfcfd  /var/lib/warden-soak/out/check.log
+14a4f9d2a2470d99bdeea67119844c3288ad053b39b754eabb8ad49460e49fc3  /var/lib/warden-soak/out/df.txt
+fc4f36281b4dc7eaa9d4366bfe20333ab26bd2b577e59065a93c5fa5f9b2d90b  /var/lib/warden-soak/out/dmesg.log
+2d424c0df5e5379671705dca0b8546c50eba2b648286ac16938de891251ea58d  /var/lib/warden-soak/out/events.log
+292f8052f57b4c1e11b40cfd2b8ce3961f519fde974ca47348c828f31dc28cce  /var/lib/warden-soak/out/free.txt
+6ff025ec65040f547c4a2f83438d8a82e26c116368e577d82334dade63cffaa2  /var/lib/warden-soak/out/meta.txt
+f944f00911ececa07f8862b76bf69f56defdf1da295c14af453824871487a904  /var/lib/warden-soak/out/run.log
+270e6ebc1b8c1411952746a07db52c39c264eaa927566249a839158713fd9f29  /var/lib/warden-soak/out/samples.csv
+8ec51d52c31f0d116748982668194a90a4fd00b8e60b38fb3427acb9970ddcbc  /var/lib/warden-soak/out/sink-stats.json
+744bacfa125281946908578580930f56ee6ac5a0ed836065c769fa6393582576  /var/lib/warden-soak/out/sink.log
+bf2200b3962b5e303353ad7298b628b07dc86b2fcf7748f179b852ab7dd2fff4  /var/lib/warden-soak/out/tick.log
+a7e4f089f5017fc7733986900ccdf16248e9ef9dc33f419447b6f441bec1dac7  /var/lib/warden-soak/out/warden-journal.log
+86dbde32d485a71e92d921245da34c330653df437705da755f69aa88cc3859ff  /var/lib/warden-soak/out/workload.log

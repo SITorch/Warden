@@ -174,8 +174,85 @@ struct FileOpEvent {
 struct ActorFileState {
     ops: VecDeque<FileOpEvent>,
     files: HashMap<TrackedFileKey, FileLifecycle>,
+    // R22-T2-02: O(1) incremental window counters eliminate O(N) per-event
+    // HashSet/HashMap allocations and scans on the global (0, None) bucket.
+    file_op_counts: HashMap<TrackedFileKey, usize>,
+    dir_op_counts: HashMap<String, usize>,
+    rename_suffix_counts: HashMap<String, usize>,
+    truncate_ops: usize,
+    ransom_ext_hits: usize,
+    backup_wipe_hits: usize,
+    lifecycle_chains: usize,
     last_seen_ns: u64,
     alert_cooldowns: HashMap<&'static str, u64>,
+}
+
+impl ActorFileState {
+    fn push_op(&mut self, ev: FileOpEvent) {
+        *self.file_op_counts.entry(ev.file_key.clone()).or_insert(0) += 1;
+        *self.dir_op_counts.entry(ev.dir.clone()).or_insert(0) += 1;
+        if let Some(ref suf) = ev.rename_suffix {
+            *self.rename_suffix_counts.entry(suf.clone()).or_insert(0) += 1;
+        }
+        if matches!(ev.stage, FileOpStage::Truncate) {
+            self.truncate_ops += 1;
+        }
+        if ev.is_ransom_ext {
+            self.ransom_ext_hits += 1;
+        }
+        if ev.is_backup_target {
+            self.backup_wipe_hits += 1;
+        }
+        self.ops.push_back(ev);
+    }
+
+    fn pop_front_op(&mut self) {
+        if let Some(ev) = self.ops.pop_front() {
+            if let Some(c) = self.file_op_counts.get_mut(&ev.file_key) {
+                *c = c.saturating_sub(1);
+                if *c == 0 {
+                    self.file_op_counts.remove(&ev.file_key);
+                }
+            }
+            if let Some(c) = self.dir_op_counts.get_mut(&ev.dir) {
+                *c = c.saturating_sub(1);
+                if *c == 0 {
+                    self.dir_op_counts.remove(&ev.dir);
+                }
+            }
+            if let Some(ref suf) = ev.rename_suffix {
+                if let Some(c) = self.rename_suffix_counts.get_mut(suf) {
+                    *c = c.saturating_sub(1);
+                    if *c == 0 {
+                        self.rename_suffix_counts.remove(suf);
+                    }
+                }
+            }
+            if matches!(ev.stage, FileOpStage::Truncate) {
+                self.truncate_ops = self.truncate_ops.saturating_sub(1);
+            }
+            if ev.is_ransom_ext {
+                self.ransom_ext_hits = self.ransom_ext_hits.saturating_sub(1);
+            }
+            if ev.is_backup_target {
+                self.backup_wipe_hits = self.backup_wipe_hits.saturating_sub(1);
+            }
+        }
+    }
+
+    fn dominant_rename_suffix(&self, has_corroboration: bool) -> Option<String> {
+        self.rename_suffix_counts
+            .iter()
+            .filter(|(s, c)| {
+                if matches!(s.as_str(), ".tmp" | ".part") {
+                    has_corroboration && **c >= 12
+                } else {
+                    **c >= 5
+                }
+            })
+            .max_by_key(|(_, c)| **c)
+            .map(|(s, _)| s.clone())
+    }
 }
 
 const ALERT_COOLDOWN_NS: u64 = 30_000_000_000;
@@ -194,10 +271,10 @@ impl RansomwareGuard {
 
     /// Reclaim per-PID file-activity state on process exit.
     pub fn on_exit(&mut self, pid: u32, starttime: Option<u64>) {
+        // R22-T2-07: Do not unconditionally wipe unanchored (pid, None) on an anchored exit.
         match starttime {
             Some(st) => {
                 self.actors.remove(&(pid, Some(st)));
-                self.actors.remove(&(pid, None));
             }
             None => {
                 self.actors.retain(|(p, _), _| *p != pid);
@@ -218,9 +295,10 @@ impl RansomwareGuard {
             dev: crate::guard::to_kernel_dev(m.dev()),
             ino: m.ino(),
         });
+        let canon = crate::detect::canonicalize_lexical_path(path);
         self.canaries.push(CanaryEntry {
             label: label.into(),
-            path_lower: Some(path.to_ascii_lowercase()),
+            path_lower: Some(canon.to_ascii_lowercase()),
             file_id,
         });
     }
@@ -244,7 +322,9 @@ impl RansomwareGuard {
         if self.canaries.is_empty() {
             return None;
         }
-        let path_l = path.map(str::to_ascii_lowercase);
+        let path_l = path.map(|p| {
+            crate::detect::canonicalize_lexical_path(p).to_ascii_lowercase()
+        });
         for c in &self.canaries {
             if let (Some(fid), Some(cfid)) = (file_id, c.file_id) {
                 if fid == cfid {
@@ -315,7 +395,7 @@ impl RansomwareGuard {
             return None;
         }
 
-        let path_l = path.to_ascii_lowercase();
+        let path_l = crate::detect::canonicalize_lexical_path(path).to_ascii_lowercase();
         let leaf = path_l.rsplit('/').next().unwrap_or(path_l.as_str());
         let dir = path_l
             .rsplit_once('/')
@@ -350,14 +430,20 @@ impl RansomwareGuard {
         if ts_ns > 0 {
             while let Some(front) = state.ops.front() {
                 if front.ts_ns > 0 && ts_ns.saturating_sub(front.ts_ns) > WINDOW_NS {
-                    state.ops.pop_front();
+                    state.pop_front_op();
                 } else {
                     break;
                 }
             }
+            let mut expired_chains = 0usize;
             state.files.retain(|_, lc| {
-                lc.last_ts_ns == 0 || ts_ns.saturating_sub(lc.last_ts_ns) <= WINDOW_NS
+                let keep = lc.last_ts_ns == 0 || ts_ns.saturating_sub(lc.last_ts_ns) <= WINDOW_NS;
+                if !keep && lc.is_encryption_or_wipe_chain() {
+                    expired_chains += 1;
+                }
+                keep
             });
+            state.lifecycle_chains = state.lifecycle_chains.saturating_sub(expired_chains);
         }
 
         let ops_cap = if pid == 0 {
@@ -366,9 +452,9 @@ impl RansomwareGuard {
             MAX_OPS_PER_ACTOR
         };
         if state.ops.len() >= ops_cap {
-            state.ops.pop_front();
+            state.pop_front_op();
         }
-        state.ops.push_back(FileOpEvent {
+        state.push_op(FileOpEvent {
             ts_ns,
             stage,
             file_key: file_key.clone(),
@@ -385,51 +471,41 @@ impl RansomwareGuard {
         } else {
             MAX_FILES_PER_ACTOR
         };
+        // R20-T1-04: Protect high-signal encryption/wipe lifecycles from being
+        // evicted by benign file churn in the same actor or `(0, None)` bucket.
         if state.files.len() >= files_cap && !state.files.contains_key(&file_key) {
             if let Some(oldest_k) = state
                 .files
                 .iter()
-                .min_by_key(|(_, lc)| lc.last_ts_ns)
+                .min_by_key(|(_, lc)| (lc.is_encryption_or_wipe_chain(), lc.last_ts_ns))
                 .map(|(k, _)| k.clone())
             {
-                state.files.remove(&oldest_k);
+                if let Some(removed) = state.files.remove(&oldest_k) {
+                    if removed.is_encryption_or_wipe_chain() {
+                        state.lifecycle_chains = state.lifecycle_chains.saturating_sub(1);
+                    }
+                }
             }
         }
-        state
-            .files
-            .entry(file_key)
-            .or_insert_with(|| FileLifecycle {
-                stages: Vec::new(),
-                last_ts_ns: ts_ns,
-            })
-            .record(stage, ts_ns);
+        let lc = state.files.entry(file_key).or_insert_with(|| FileLifecycle {
+            stages: Vec::new(),
+            last_ts_ns: ts_ns,
+        });
+        let was_chain = lc.is_encryption_or_wipe_chain();
+        lc.record(stage, ts_ns);
+        if !was_chain && lc.is_encryption_or_wipe_chain() {
+            state.lifecycle_chains += 1;
+        }
 
         let ops_in_window = state.ops.len();
-        let distinct_files = state
-            .ops
-            .iter()
-            .map(|o| &o.file_key)
-            .collect::<HashSet<&TrackedFileKey>>()
-            .len();
-        let distinct_dirs = state
-            .ops
-            .iter()
-            .map(|o| o.dir.as_str())
-            .collect::<HashSet<&str>>()
-            .len();
-        let lifecycle_chains = state
-            .files
-            .values()
-            .filter(|lc| lc.is_encryption_or_wipe_chain())
-            .count();
-        let truncate_ops = state
-            .ops
-            .iter()
-            .filter(|o| matches!(o.stage, FileOpStage::Truncate))
-            .count();
-        let ransom_ext_hits = state.ops.iter().filter(|o| o.is_ransom_ext).count();
-        let backup_wipe_hits = state.ops.iter().filter(|o| o.is_backup_target).count();
-        let uniform_suffix = dominant_rename_suffix(&state.ops);
+        let distinct_files = state.file_op_counts.len();
+        let distinct_dirs = state.dir_op_counts.len();
+        let lifecycle_chains = state.lifecycle_chains;
+        let truncate_ops = state.truncate_ops;
+        let ransom_ext_hits = state.ransom_ext_hits;
+        let backup_wipe_hits = state.backup_wipe_hits;
+        let has_corroboration = lifecycle_chains >= 1 || truncate_ops >= 3 || distinct_dirs >= 3;
+        let uniform_suffix = state.dominant_rename_suffix(has_corroboration);
 
         // WARDEN-V6-20: Skip indicators currently in cooldown before selecting a
         // winner so an already-alerted upper indicator cannot shadow a distinct
@@ -695,37 +771,82 @@ fn extract_trailing_extension(leaf: &str) -> Option<String> {
     if ext.is_empty() || ext.len() > 32 {
         return None;
     }
-    if matches!(ext, "tmp" | "swp" | "part" | "o" | "d") {
+    if matches!(ext, "swp" | "o" | "d") {
         return None;
     }
     Some(format!(".{ext}"))
 }
 
-fn dominant_rename_suffix(ops: &VecDeque<FileOpEvent>) -> Option<String> {
-    let mut counts: HashMap<&str, usize> = HashMap::new();
-    for o in ops {
-        if let Some(ref s) = o.rename_suffix {
-            *counts.entry(s.as_str()).or_insert(0) += 1;
-        }
-    }
-    counts
-        .into_iter()
-        .filter(|(_, c)| *c >= 5)
-        .max_by_key(|(_, c)| *c)
-        .map(|(s, _)| s.to_string())
-}
+
 
 /// Detect backup / snapshot / recovery inhibition commands (MITRE `T1490`)
 /// frequently executed right before ransomware encryption starts.
 pub fn analyze_recovery_inhibition(proc: &ProcessInfo) -> Option<RansomwareAssessment> {
-    let cmd_l = proc.cmdline.as_deref()?.to_ascii_lowercase();
+    // R20-T1-07: Normalize whitespace (tabs/repeated spaces) and cover reordered
+    // recursive-force `rm` flag variants (`rm -fr`, `rm -r -f`, `rm --recursive --force`).
+    let cmd_l = proc
+        .cmdline
+        .as_deref()?
+        .to_ascii_lowercase()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    // R33-T2-04: Parse rm short-flag clusters (e.g. `-rfv`, `-frv`) and cover
+    // snapshot backup paths (`/.snapshots`, `/var/lib/snapshots`) in T1490 detection.
+    let is_rm_wipe = {
+        // R35-T2-02: Strip shell quotes/separators so `sh -c "rm -rf /var/backups"` is matched.
+        let toks: Vec<&str> = cmd_l
+            .split_whitespace()
+            .map(|t| t.trim_matches(|c: char| matches!(c, '\'' | '"' | ';' | '(' | ')' | '&' | '|')))
+            .filter(|t| !t.is_empty())
+            .collect();
+        let has_rm = toks.iter().any(|t| *t == "rm" || t.ends_with("/rm"));
+        if has_rm {
+            let mut has_r = false;
+            let mut has_f = false;
+            for t in &toks {
+                if *t == "--recursive" {
+                    has_r = true;
+                } else if *t == "--force" {
+                    has_f = true;
+                } else if t.starts_with('-') && !t.starts_with("--") && t.len() > 1 {
+                    let flags = &t[1..];
+                    if flags.contains('r') {
+                        has_r = true;
+                    }
+                    if flags.contains('f') {
+                        has_f = true;
+                    }
+                }
+            }
+            has_r && has_f
+        } else {
+            false
+        }
+    };
+    // R41-T2-06: Canonicalize path-like command-line tokens so non-canonical paths
+    // like `/var//backups` or `/var/lib/../backups` cannot evade backup-wipe detection.
+    let targets_backup = cmd_l.contains("/var/backups")
+        || cmd_l.contains("/backup")
+        || cmd_l.contains("/.snapshots")
+        || cmd_l.contains("/var/lib/snapshots")
+        || cmd_l.split_whitespace().any(|tok| {
+            let clean = tok.trim_matches(|c| matches!(c, '"' | '\'' | ';' | ','));
+            if !clean.contains('/') {
+                return false;
+            }
+            let canon = crate::detect::canonicalize_lexical_path(clean);
+            canon.contains("/var/backups")
+                || canon.contains("/backup")
+                || canon.contains("/.snapshots")
+                || canon.contains("/var/lib/snapshots")
+        });
     let hit = (cmd_l.contains("zfs ") && cmd_l.contains("destroy"))
         || (cmd_l.contains("btrfs ") && cmd_l.contains("subvolume") && cmd_l.contains("delete"))
         || cmd_l.contains("lvremove ")
         || (cmd_l.contains("restic ") && cmd_l.contains("forget") && cmd_l.contains("--prune"))
         || (cmd_l.contains("borg ") && cmd_l.contains("delete"))
-        || ((cmd_l.contains("rm -rf ") || cmd_l.contains("shred "))
-            && (cmd_l.contains("/var/backups") || cmd_l.contains("/backup")));
+        || ((is_rm_wipe || cmd_l.contains("shred ")) && targets_backup);
 
     if !hit {
         return None;

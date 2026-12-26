@@ -69,6 +69,23 @@ use crate::telemetry::{SensorHealth, TelemetryReport};
 
 /// How long the sender is willing to sleep before re-checking the stop flag.
 /// Also the shutdown latency bound, together with one delivery attempt.
+/// R38-T1-10: Apply bounded jitter (75%..=100% of `base`) to exponential backoff
+/// intervals to break fleet-wide retry synchronization without exceeding `base`.
+fn jittered_backoff(base: Duration) -> Duration {
+    let base_ms = base.as_millis() as u64;
+    if base_ms <= 4 {
+        return base;
+    }
+    let quarter = (base_ms / 4).max(1);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.subsec_nanos() as u64)
+        .unwrap_or(0);
+    let pid_mix = (std::process::id() as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    let offset = (nanos ^ pid_mix) % (quarter + 1);
+    Duration::from_millis(base_ms.saturating_sub(quarter).saturating_add(offset))
+}
+
 const TICK: Duration = Duration::from_millis(200);
 
 /// Findings sent in one HTTP request. WardenCloud's ingest validates and
@@ -296,10 +313,30 @@ impl std::fmt::Debug for SpoolError {
 /// compaction rewrites it, which is what makes a crash mid-drain lose nothing —
 /// at worst a delivered record is delivered again, and the event id makes that
 /// harmless.
+/// R38-T1-01: Acquire a non-blocking exclusive advisory lock (`flock(LOCK_EX | LOCK_NB)`)
+/// on `<spool_path>.lock` so `--replay-quarantine` and a live `Spool` instance can never
+/// mutate the same spool concurrently (even outside systemd).
+fn acquire_spool_lock(spool_path: &Path) -> anyhow::Result<File> {
+    let mut lock_os = spool_path.as_os_str().to_os_string();
+    lock_os.push(".lock");
+    let lock_path = PathBuf::from(lock_os);
+    crate::secure_fs::acquire_exclusive_lock(&lock_path, crate::secure_fs::TrustPolicy::spool())
+        .with_context(|| {
+            format!(
+                "spool lock {} is held by another warden process (stop warden before running replay)",
+                lock_path.display()
+            )
+        })
+}
+
 struct Spool {
     path: PathBuf,
     file: File,
+    /// R38-T1-01: Held for the lifetime of `Spool` to prevent concurrent external spool mutation.
+    _lock_file: Option<File>,
     queued: VecDeque<Record>,
+    /// R38-T1-03: Cached `record_is_priority` flags parallel to `queued` (zero JSON re-parsing under lock).
+    queued_priority: VecDeque<bool>,
     /// Records popped from `queued` but still present in the file.
     delivered: usize,
     /// Physical size of the file. The cap applies to this, not to `queued`: the
@@ -309,6 +346,12 @@ struct Spool {
     /// W8-H18: True when `Spool::open` encountered unparseable/corrupt lines on
     /// disk so `compact()` rewrites the file even when `delivered == 0`.
     corrupt_on_disk: bool,
+    /// R19-T2-05: Non-priority records intentionally evicted to make room for
+    /// priority (critical / self_tamper / self_degraded) findings.
+    evicted_non_priority: u64,
+    /// R19-T2-05: Valid records skipped during `Spool::open` because the file
+    /// exceeded `spool_max_bytes` (tracked separately from corrupt torn writes).
+    cap_truncated_on_open: u64,
 }
 
 /// A deterministic failure injected into one pre-publication rewrite step.
@@ -351,11 +394,17 @@ fn record_is_priority(rec: &Record) -> bool {
 
 impl Spool {
     fn open(path: &Path, max_bytes: u64) -> anyhow::Result<Self> {
+        let lock_file = acquire_spool_lock(path)?;
+        Self::open_with_lock(path, max_bytes, lock_file)
+    }
+
+    fn open_with_lock(path: &Path, max_bytes: u64, lock_file: File) -> anyhow::Result<Self> {
         // Phase 2 trust hardening: create/validate the parent once, hold its
         // descriptor, and open the final component relative to it. A symlink
         // swapped into any parent component after this point cannot redirect
         // the spool. The same descriptor is used by `rewrite` when a delivery
         // or a rejection forces the durable file to be republished.
+        let _lock_file = Some(lock_file);
         let dir = crate::secure_fs::ensure_secure_parent_dir(
             path,
             crate::secure_fs::TrustPolicy::spool(),
@@ -368,9 +417,11 @@ impl Spool {
 
         const MAX_SPOOL_LINE_BYTES: usize = 512 * 1024;
         let mut queued = VecDeque::new();
+        let mut queued_priority = VecDeque::new();
         let mut hydrated_bytes: u64 = 0;
         let mut cap_reached = false;
         let mut skipped = 0usize;
+        let mut cap_truncated_on_open = 0u64;
         let mut last_newline_end: u64 = 0;
         let mut last_line_valid_unterminated = false;
         let mut pos: u64 = 0;
@@ -429,7 +480,11 @@ impl Spool {
                         let next_bytes = hydrated_bytes.saturating_add(line.len() as u64 + 1);
                         if !cap_reached && (queued.is_empty() || next_bytes <= max_bytes) {
                             hydrated_bytes = next_bytes;
-                            queued.push_back(rec);
+                            let prio = record_is_priority(&rec);
+                queued.push_back(rec);
+                queued_priority.push_back(prio);
+                            // R33-T3-04: Only repair an unterminated tail if it was actually hydrated.
+                            last_line_valid_unterminated = !terminated;
                         } else {
                             if !cap_reached {
                                 cap_reached = true;
@@ -439,9 +494,9 @@ impl Spool {
                                     max_bytes
                                 );
                             }
-                            skipped += 1;
+                            cap_truncated_on_open = cap_truncated_on_open.saturating_add(1);
+                            last_line_valid_unterminated = false;
                         }
-                        last_line_valid_unterminated = !terminated;
                     }
                     // A torn last line from a crash mid-append. It is dropped rather
                     // than delivered because it has no readable event id — and an
@@ -483,6 +538,13 @@ impl Spool {
             }
         }
 
+        if cap_truncated_on_open > 0 {
+            log::warn!(
+                "bridge: {cap_truncated_on_open} valid record(s) in {} exceeded spool_max_bytes={} and were truncated during hydration.",
+                path.display(),
+                max_bytes
+            );
+        }
         if skipped > 0 {
             log::error!(
                 "bridge: {skipped} unparseable line(s) in {} were discarded — a torn write from an \
@@ -494,12 +556,27 @@ impl Spool {
         Ok(Self {
             path: path.to_path_buf(),
             file,
+            _lock_file,
             queued,
+            queued_priority,
             delivered: 0,
             file_bytes,
             max_bytes,
             corrupt_on_disk: skipped > 0,
+            evicted_non_priority: 0,
+            cap_truncated_on_open,
         })
+    }
+
+    /// R38-T1-01: Release the advisory spool lock explicitly once worker threads have joined.
+    fn release_lock(&mut self) {
+        self._lock_file.take();
+    }
+
+    /// R38-T1-01: Consume `Spool` and return the held advisory lock file so callers can keep
+    /// the lock active across subsequent post-spool operations (e.g. quarantine archiving).
+    fn into_lock(mut self) -> Option<File> {
+        self._lock_file.take()
     }
 
     fn len(&self) -> usize {
@@ -510,6 +587,14 @@ impl Spool {
     }
     fn max_bytes(&self) -> u64 {
         self.max_bytes
+    }
+    #[allow(dead_code)]
+    fn evicted_non_priority_count(&self) -> u64 {
+        self.evicted_non_priority
+    }
+    #[allow(dead_code)]
+    fn cap_truncated_on_open_count(&self) -> u64 {
+        self.cap_truncated_on_open
     }
     #[cfg(test)]
     fn delivered_count(&self) -> usize {
@@ -535,6 +620,7 @@ impl Spool {
     fn should_compact(&self) -> bool {
         self.queued.is_empty()
             || self.corrupt_on_disk
+            || self.cap_truncated_on_open > 0
             || (self.delivered > 0 && self.delivered >= self.queued.len())
     }
 
@@ -548,6 +634,8 @@ impl Spool {
     fn pop_delivered_n(&mut self, n: usize) {
         let n = n.min(self.queued.len());
         self.queued.drain(..n);
+        let pn = n.min(self.queued_priority.len());
+        self.queued_priority.drain(..pn);
         self.delivered += n;
     }
 
@@ -567,7 +655,7 @@ impl Spool {
         let mut drop_indices = Vec::new();
         let mut reclaimed = 0u64;
         for (i, rec) in self.queued.iter().enumerate() {
-            if record_is_priority(rec) {
+            if self.queued_priority.get(i).copied().unwrap_or(false) {
                 continue;
             }
             drop_indices.push(i);
@@ -576,18 +664,34 @@ impl Spool {
                 break;
             }
         }
-        if drop_indices.is_empty() {
+        // R23-T1-02: Never rewrite and permanently delete non-priority records
+        // if evicting them still cannot satisfy `deficit` (prevents double loss).
+        if drop_indices.is_empty() || reclaimed < deficit {
             return false;
         }
         if self.rewrite_excluding(&drop_indices).is_err() {
             return false;
         }
+        let evicted_now = drop_indices.len() as u64;
+        // R38-T1-08: drop_indices is strictly ascending; use O(log M) binary_search under Mutex<Spool>.
         let mut idx = 0usize;
         self.queued.retain(|_| {
-            let keep = !drop_indices.contains(&idx);
+            let keep = drop_indices.binary_search(&idx).is_err();
             idx += 1;
             keep
         });
+        let mut pidx = 0usize;
+        self.queued_priority.retain(|_| {
+            let keep = drop_indices.binary_search(&pidx).is_err();
+            pidx += 1;
+            keep
+        });
+        self.evicted_non_priority = self.evicted_non_priority.saturating_add(evicted_now);
+        log::warn!(
+            "bridge: evicted {evicted_now} non-priority record(s) from {} to make room for priority event (total_evicted={})",
+            self.path.display(),
+            self.evicted_non_priority
+        );
         deficit <= reclaimed
     }
 
@@ -634,6 +738,7 @@ impl Spool {
             event_id: rec.event_id,
             body: line,
         });
+        self.queued_priority.push_back(is_prio);
         Ok(())
     }
 
@@ -701,7 +806,9 @@ impl Spool {
         self.file_bytes = planned_bytes;
         let committed = fit.len();
         for rec in fit {
+            let is_prio = record_is_priority(&rec);
             self.queued.push_back(rec);
+            self.queued_priority.push_back(is_prio);
         }
         (committed, full_refused, None)
     }
@@ -740,9 +847,13 @@ impl Spool {
     /// duplicating the entire queue into a monolithic temporary `Vec<u8>` buffer or
     /// cloning `self.queued` on `drop_front_indices` failure recovery.
     fn rewrite_excluding(&mut self, drop_indices: &[usize]) -> std::io::Result<()> {
+        // R38-T1-08: Ensure sorted slice and use O(log M) binary_search under Mutex<Spool>.
+        let mut sorted_drop: Vec<usize> = drop_indices.to_vec();
+        sorted_drop.sort_unstable();
+        sorted_drop.dedup();
         let mut bytes = 0u64;
         for (i, rec) in self.queued.iter().enumerate() {
-            if !drop_indices.contains(&i) {
+            if sorted_drop.binary_search(&i).is_err() {
                 bytes += rec.body.len() as u64 + 1;
             }
         }
@@ -750,7 +861,7 @@ impl Spool {
             .queued
             .iter()
             .enumerate()
-            .filter(|(i, _)| !drop_indices.contains(i))
+            .filter(|(i, _)| sorted_drop.binary_search(i).is_err())
             .flat_map(|(_, rec)| [rec.body.as_slice(), b"\n".as_slice()]);
         let outcome = crate::secure_fs::atomic_write_slices(
             &self.path,
@@ -777,6 +888,7 @@ impl Spool {
         self.file_bytes = bytes;
         self.delivered = 0;
         self.corrupt_on_disk = false;
+        self.cap_truncated_on_open = 0;
         Ok(())
     }
 
@@ -784,7 +896,7 @@ impl Spool {
     fn compact(&mut self) -> std::io::Result<()> {
         // W8-H18: Also compact when corrupt/unparseable lines were seen on disk
         // even if `delivered == 0`.
-        if self.delivered == 0 && !self.corrupt_on_disk {
+        if self.delivered == 0 && !self.corrupt_on_disk && self.cap_truncated_on_open == 0 {
             return Ok(());
         }
         self.rewrite()
@@ -799,20 +911,28 @@ impl Spool {
         if indices.is_empty() {
             return Ok(0);
         }
-        let removed = self
-            .queued
+        let mut sorted_drop: Vec<usize> = indices.to_vec();
+        sorted_drop.sort_unstable();
+        sorted_drop.dedup();
+        let removed = sorted_drop
             .iter()
-            .enumerate()
-            .filter(|(i, _)| indices.contains(i))
+            .filter(|&&i| i < self.queued.len())
             .count();
         if removed == 0 {
             return Ok(0);
         }
-        self.rewrite_excluding(indices)?;
+        self.rewrite_excluding(&sorted_drop)?;
         let mut idx = 0usize;
         self.queued.retain(|_| {
-            let keep = !indices.contains(&idx);
+            let keep = sorted_drop.binary_search(&idx).is_err();
             idx += 1;
+            keep
+        });
+        // R39-T3-01: Keep queued_priority synchronized with queued on front-index pruning.
+        let mut p_idx = 0usize;
+        self.queued_priority.retain(|_| {
+            let keep = sorted_drop.binary_search(&p_idx).is_err();
+            p_idx += 1;
             keep
         });
         Ok(removed)
@@ -868,10 +988,20 @@ impl Quarantine {
     /// Append one refused finding. Returns false when the cap is reached —
     /// the caller counts that as LOST and says so loudly, never silently.
     fn write(&mut self, rejected: &RejectedRecord, now: u64) -> std::io::Result<bool> {
-        let finding =
-            serde_json::from_slice::<serde_json::Value>(&rejected.body).unwrap_or_else(|_| {
-                serde_json::Value::String(String::from_utf8_lossy(&rejected.body).into_owned())
-            });
+        // R33-T3-03: Always store a JSON object in `finding` so non-object or
+        // unparseable rejected payloads never permanently wedge `quarantine_event_ids`
+        // or `replay_records`.
+        let finding = match serde_json::from_slice::<serde_json::Value>(&rejected.body) {
+            Ok(v) if v.is_object() => v,
+            Ok(other) => serde_json::json!({
+                "raw_value": other,
+                "non_object_payload": true,
+            }),
+            Err(_) => serde_json::json!({
+                "raw_body": String::from_utf8_lossy(&rejected.body).into_owned(),
+                "parse_error": true,
+            }),
+        };
         let line = serde_json::json!({
             "quarantined_at": now,
             "event_id": rejected.event_id,
@@ -952,10 +1082,21 @@ fn quarantine_event_ids(text: &str) -> anyhow::Result<std::collections::HashSet<
             .and_then(|id| id.as_str())
             .filter(|id| !id.is_empty())
             .ok_or_else(|| anyhow!("quarantine line {} has no usable event_id", index + 1))?;
-        if value.get("finding").is_none() {
-            anyhow::bail!("quarantine line {} has no finding payload", index + 1);
+        let finding = value
+            .get("finding")
+            .ok_or_else(|| anyhow!("quarantine line {} has no finding payload", index + 1))?;
+        if !finding.is_object() {
+            anyhow::bail!(
+                "quarantine line {} finding is not a JSON object",
+                index + 1
+            );
         }
-        seen.insert(event_id.to_string());
+        if !seen.insert(event_id.to_string()) {
+            anyhow::bail!(
+                "quarantine line {} repeats event_id {event_id}",
+                index + 1
+            );
+        }
     }
     Ok(seen)
 }
@@ -991,13 +1132,13 @@ fn quarantine_records(
     // failed: persist the first row per event ID only. An ID is marked seen
     // ONLY after a successful write; a full file or an I/O error leaves it
     // eligible for the next attempt, so dedupe can never turn into silent loss.
-    let seen_text = match crate::secure_fs::read_bounded_text_in(
+    let (seen_text, read_meta) = match crate::secure_fs::read_bounded_text_in(
         &q.dir,
         &path,
         crate::secure_fs::TrustPolicy::quarantine(),
         QUARANTINE_MAX_BYTES,
     ) {
-        Ok((text, _)) => text,
+        Ok(pair) => pair,
         Err(e) => {
             log::error!(
                 "bridge: cannot read the existing dead-letter file {} ({e:#}); deduplication \
@@ -1012,6 +1153,39 @@ fn quarantine_records(
             };
         }
     };
+    // R23-T1-03: Verify the opened append descriptor and the dedupe-read
+    // descriptor refer to the exact same inode (dev, ino) so a concurrent swap
+    // between open and read cannot cause duplicate or split-file appends.
+    {
+        use std::os::unix::fs::MetadataExt;
+        match q.file.metadata() {
+            Ok(append_meta)
+                if append_meta.dev() == read_meta.dev()
+                    && append_meta.ino() == read_meta.ino() => {}
+            Ok(_) => {
+                log::error!(
+                    "bridge: dead-letter file {} changed inode between open and dedupe read;                      {} refused finding(s) are retained in the spool and were not counted LOST",
+                    path.display(),
+                    rejected.len()
+                );
+                return QuarantineOutcome {
+                    dedupe_unavailable: true,
+                    ..QuarantineOutcome::default()
+                };
+            }
+            Err(e) => {
+                log::error!(
+                    "bridge: cannot stat opened dead-letter descriptor {} ({e});                      {} refused finding(s) are retained in the spool and were not counted LOST",
+                    path.display(),
+                    rejected.len()
+                );
+                return QuarantineOutcome {
+                    dedupe_unavailable: true,
+                    ..QuarantineOutcome::default()
+                };
+            }
+        }
+    }
     let mut seen = match quarantine_event_ids(&seen_text) {
         Ok(seen) => seen,
         Err(e) => {
@@ -1154,6 +1328,19 @@ pub fn replay_quarantine(
     spool_path: &Path,
     quarantine_path: &Path,
 ) -> anyhow::Result<ReplayOutcome> {
+    replay_quarantine_with_cap(spool_path, quarantine_path, REPLAY_SPOOL_CAP)
+}
+
+/// R23-T1-01: Replay dead-letter records using the operator's configured
+/// `spool_max_bytes` so replayed records are never silently truncated on next boot.
+pub fn replay_quarantine_with_cap(
+    spool_path: &Path,
+    quarantine_path: &Path,
+    spool_max_bytes: u64,
+) -> anyhow::Result<ReplayOutcome> {
+    // R38-T1-01: Acquire exclusive advisory lock on `<spool_path>.lock` before
+    // replaying dead-letter records into the spool.
+    let mut _spool_lock = Some(acquire_spool_lock(spool_path)?);
     // Open the replay source once through a held directory descriptor. The
     // same descriptor performs the archive rename, so a symlink swapped into
     // the parent between read and archive cannot redirect either operation.
@@ -1180,7 +1367,10 @@ pub fn replay_quarantine(
     let total = records.len();
     let mut replayed = 0usize;
     if total > 0 {
-        let mut spool = Spool::open(spool_path, REPLAY_SPOOL_CAP)?;
+        let lock = _spool_lock
+            .take()
+            .ok_or_else(|| anyhow!("internal error: spool lock missing"))?;
+        let mut spool = Spool::open_with_lock(spool_path, spool_max_bytes.max(1), lock)?;
         for record in records {
             if let Err(e) = spool.append(record) {
                 anyhow::bail!(
@@ -1199,6 +1389,7 @@ pub fn replay_quarantine(
                  dead-letter source was NOT archived and spool durability is UNCONFIRMED"
             );
         }
+        _spool_lock = spool.into_lock();
     }
 
     let source_name = quarantine_path
@@ -1319,6 +1510,12 @@ impl Deliverer {
             .pending_on_disk
             .store(recovered as u64, Ordering::Relaxed);
         counters.spool_bytes.store(spool.bytes(), Ordering::Relaxed);
+        // R23-T1-01: Surface valid records truncated on open due to spool_max_bytes
+        // in `dropped` so DeliveryStats and SelfDegraded alerts never hide silent loss.
+        let cap_truncated = spool.cap_truncated_on_open_count();
+        if cap_truncated > 0 {
+            counters.dropped.fetch_add(cap_truncated, Ordering::Relaxed);
+        }
 
         let spool = Arc::new(Mutex::new(spool));
         let (tx, rx) = sync_channel(cfg.queue_max.max(1));
@@ -1464,14 +1661,14 @@ impl Deliverer {
                     "bridge: queue full; {} goes to the spool instead of waiting in memory",
                     rec.event_id
                 );
-                self.spool_one(rec);
+                self.spool_one(rec, is_priority);
             }
             Err(TrySendError::Disconnected(rec)) => {
                 log::error!(
                     "bridge: the sender thread is gone; findings can only be spooled now, and \
                      nothing will reach WardenCloud until Warden is restarted"
                 );
-                self.spool_one(rec);
+                self.spool_one(rec, is_priority);
             }
         }
         event_id_for_log
@@ -1479,9 +1676,9 @@ impl Deliverer {
 
     /// Non-blocking handoff to the dedicated `warden-spool` group-commit
     /// thread so the ring-buffer drain loop never stalls on disk `fsync`.
-    fn spool_one(&self, rec: Record) {
+    fn spool_one(&self, rec: Record, is_priority: bool) {
         let event_id = rec.event_id.clone();
-        let tx_opt = if record_is_priority(&rec) {
+        let tx_opt = if is_priority {
             self.priority_spool_tx.as_ref()
         } else {
             self.spool_tx.as_ref()
@@ -1564,6 +1761,10 @@ impl Deliverer {
                     self.spool_path.display()
                 );
             }
+        }
+        // R38-T1-01: Both worker threads have exited; release the advisory spool lock.
+        if let Ok(mut s) = self.spool.lock() {
+            s.release_lock();
         }
     }
 }
@@ -1983,15 +2184,6 @@ fn worker(
                             }
                         }
                         while batch.len() < batch_cap {
-                            match priority_rx.try_recv() {
-                                Ok(rec) => {
-                                    c.taken.fetch_add(1, Ordering::Relaxed);
-                                    batch.push(rec);
-                                }
-                                Err(_) => break,
-                            }
-                        }
-                        while batch.len() < batch_cap {
                             match rx.try_recv() {
                                 Ok(rec) => {
                                     c.taken.fetch_add(1, Ordering::Relaxed);
@@ -2041,7 +2233,7 @@ fn worker(
                                 );
                                     spool_batch(&spool, &c, batch);
                                     c.transient.fetch_add(1, Ordering::Relaxed);
-                                    retry_at = Instant::now() + backoff;
+                                    retry_at = Instant::now() + jittered_backoff(backoff);
                                     backoff = (backoff * 2).min(max);
                                     state = State::Backoff;
                                 } else {
@@ -2069,7 +2261,7 @@ fn worker(
                                 c.transient.fetch_add(1, Ordering::Relaxed);
                                 spool_batch(&spool, &c, survivors);
                                 absorb(&rx, &priority_rx, &spool, &c);
-                                retry_at = Instant::now() + backoff;
+                                retry_at = Instant::now() + jittered_backoff(backoff);
                                 backoff = (backoff * 2).min(max);
                                 state = State::Backoff;
                             }
@@ -2098,7 +2290,7 @@ fn worker(
                                 // directly, keeps the on-disk order closest to the
                                 // order the findings were produced in.
                                 absorb(&rx, &priority_rx, &spool, &c);
-                                retry_at = Instant::now() + backoff;
+                                retry_at = Instant::now() + jittered_backoff(backoff);
                                 backoff = (backoff * 2).min(max);
                                 state = State::Backoff;
                             }
@@ -2210,7 +2402,7 @@ fn worker(
                                     );
                                     spool_batch(&spool, &c, batch.drain(spooled_n..).collect());
                                     refresh_gauges(&c, &lock(&spool));
-                                    retry_at = Instant::now() + backoff;
+                                    retry_at = Instant::now() + jittered_backoff(backoff);
                                     backoff = (backoff * 2).min(max);
                                     state = State::Backoff;
                                     continue;
@@ -2257,7 +2449,7 @@ fn worker(
                                     survivors.into_iter().skip(remaining_spooled).collect();
                                 spool_batch(&spool, &c, channel_survivors);
                                 absorb(&rx, &priority_rx, &spool, &c);
-                                retry_at = Instant::now() + backoff;
+                                retry_at = Instant::now() + jittered_backoff(backoff);
                                 backoff = (backoff * 2).min(max);
                                 state = State::Backoff;
                             }
@@ -2285,7 +2477,7 @@ fn worker(
                                      disk, next attempt in {:.1}s",
                                     backoff.as_secs_f64()
                                 );
-                                retry_at = Instant::now() + backoff;
+                                retry_at = Instant::now() + jittered_backoff(backoff);
                                 backoff = (backoff * 2).min(max);
                                 state = State::Backoff;
                             }
@@ -3032,6 +3224,7 @@ mod tests {
 
         // Re-open from disk: the survivors are `b` and `c`, in order, and the
         // delivered `a` is gone for good.
+        drop(spool);
         let reopened = Spool::open(&path, 1 << 20).unwrap();
         let ids: Vec<String> = reopened.queued.iter().map(|r| r.event_id.clone()).collect();
         assert_eq!(ids, vec!["b".to_string(), "c".to_string()]);
@@ -3478,9 +3671,9 @@ mod tests {
         // used to make WardenCloud answer 400, Warden classify the batch Permanent
         // and drop all three. Now the server names index 1, that one goes to
         // the dead-letter file and the other two go through on retry.
-        const BAD0: &str = "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n\
+        const BAD0: &str = "HTTP/1.1 400 Bad Request\r\nContent-Length: 37\r\nConnection: close\r\n\r\n\
                            {\"errors\":[{\"index\":0,\"reason\":\"x\"}]}";
-        const BAD1: &str = "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n\
+        const BAD1: &str = "HTTP/1.1 400 Bad Request\r\nContent-Length: 37\r\nConnection: close\r\n\r\n\
                            {\"errors\":[{\"index\":1,\"reason\":\"x\"}]}";
         const GOOD: &str = "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{\"accepted\":true}";
         // Tie the refusal to the *row*, not to connection order: the worker may
@@ -4226,6 +4419,7 @@ mod tests {
         let (survivors, remaining, _) =
             isolate_batch(&cfg, &c, &spool, &batch, &rejected, "t10", 5);
         f04_retry(&spool, &c, survivors, remaining);
+        drop(spool);
 
         let reopened = Spool::open(&cfg.spool_path, cfg.spool_max_bytes).unwrap();
         let recovered: Vec<String> = reopened.queued.iter().map(|r| r.event_id.clone()).collect();
@@ -4887,6 +5081,59 @@ mod tests {
 
         let reopened = Spool::open(&spool_path, 1 << 20).unwrap();
         assert_eq!(reopened.len(), 20);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn wave2_quarantine_dedup_rejects_dup_id_and_non_object_finding() {
+        let dup = "{\"event_id\":\"e1\",\"finding\":{}}\n{\"event_id\":\"e1\",\"finding\":{}}\n";
+        assert!(quarantine_event_ids(dup).is_err());
+        let non_obj = "{\"event_id\":\"e1\",\"finding\":\"bad\"}\n";
+        assert!(quarantine_event_ids(non_obj).is_err());
+        let ok = "{\"event_id\":\"e1\",\"finding\":{\"a\":1}}\n{\"event_id\":\"e2\",\"finding\":{}}\n";
+        assert_eq!(quarantine_event_ids(ok).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn wave17_r39_t3_01_drop_front_indices_syncs_queued_priority() {
+        let dir = std::env::temp_dir().join(format!(
+            "warden_w17_drop_front_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("spool.jsonl");
+        let mut spool = Spool::open(&path, 1 << 20).unwrap();
+
+        spool.append(Record {
+            event_id: "e0".into(),
+            body: br#"{"event_id":"e0","finding":{"severity":"low"}}"#.to_vec(),
+        }).unwrap();
+        spool.append(Record {
+            event_id: "e1".into(),
+            body: br#"{"event_id":"e1","finding":{"severity":"critical"}}"#.to_vec(),
+        }).unwrap();
+        spool.append(Record {
+            event_id: "e2".into(),
+            body: br#"{"event_id":"e2","finding":{"severity":"low"}}"#.to_vec(),
+        }).unwrap();
+        spool.append(Record {
+            event_id: "e3".into(),
+            body: br#"{"event_id":"e3","finding":{"severity":"high"}}"#.to_vec(),
+        }).unwrap();
+        assert_eq!(spool.queued.len(), 4);
+        assert_eq!(spool.queued_priority.len(), 4);
+        let expected_after = vec![spool.queued_priority[1], spool.queued_priority[3]];
+
+        let removed = spool.drop_front_indices(&[0, 2, 2]).unwrap();
+        assert_eq!(removed, 2);
+        assert_eq!(spool.queued.len(), 2);
+        assert_eq!(spool.queued_priority.len(), 2);
+        assert_eq!(
+            spool.queued_priority.iter().copied().collect::<Vec<_>>(),
+            expected_after,
+            "queued_priority must drop the exact same indices as queued"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

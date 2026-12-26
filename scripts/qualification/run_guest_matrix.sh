@@ -128,9 +128,9 @@ for guest in "${GUESTS[@]}"; do
         cat "$out/rc.txt"
     } > "$out/ROW.txt"
 
-    pass_n=$(cat "$out"/*.log | grep -c 'EXECUTED AND PASSED')
-    fail_n=$(cat "$out"/*.log | grep -c 'EXECUTED AND FAILED')
-    blocked_n=$(cat "$out"/*.log | grep -c 'BLOCKED BY ENVIRONMENT')
+    pass_n=$(cat "$out"/*.log 2>/dev/null | grep -c 'EXECUTED AND PASSED' || true)
+    fail_n=$(cat "$out"/*.log 2>/dev/null | grep -c 'EXECUTED AND FAILED' || true)
+    blocked_n=$(cat "$out"/*.log 2>/dev/null | grep -c 'BLOCKED BY ENVIRONMENT' || true)
     {
         echo "guest=$guest"
         echo "pass=$pass_n"
@@ -141,7 +141,7 @@ for guest in "${GUESTS[@]}"; do
             rc_nonzero=1
         fi
         guest_ok=0
-        [ "$fail_n" -eq 0 ] && [ "$rc_nonzero" -eq 0 ] && guest_ok=1
+        [ "$fail_n" -eq 0 ] && [ "$blocked_n" -eq 0 ] && [ "$rc_nonzero" -eq 0 ] && guest_ok=1
         echo "verdict=$([ "$guest_ok" -eq 1 ] && echo PASS || echo FAIL)"
     } > "$out/RESULT.txt"
     echo "--- $guest: $pass_n PASS / $fail_n FAIL / $blocked_n BLOCKED"

@@ -552,6 +552,7 @@ fn finding_3_fleet_identity_fail_closed_and_live_signed_rotation_revocation() {
         grace_secs: 3600,
         issued_at_unix: 1_700_000_100,
         signature_hex: "00".repeat(64),
+        tenant_id: Some("tenant-1".into()),
     };
     assert!(apply_signed_fleet_security_update(
         &mut fleet_id,
@@ -578,6 +579,7 @@ fn finding_3_fleet_identity_fail_closed_and_live_signed_rotation_revocation() {
         grace_secs: 3600,
         issued_at_unix: 1_700_000_100,
         signature_hex: String::new(),
+        tenant_id: Some("tenant-1".into()),
     };
     valid_rot.signature_hex = sign_msg_hex(&key1_pem, &valid_rot.canonical_sign_payload());
     assert!(apply_signed_fleet_security_update(
@@ -620,6 +622,7 @@ fn finding_3_fleet_identity_fail_closed_and_live_signed_rotation_revocation() {
                 grace_secs: 3600,
                 issued_at_unix: 1_700_000_100,
                 signature_hex: sign_msg_hex(&key1_pem, &valid_rot.canonical_sign_payload()),
+                tenant_id: Some("tenant-1".into()),
             }),
             revocation: None,
             ..Default::default()
@@ -648,6 +651,7 @@ fn finding_3_fleet_identity_fail_closed_and_live_signed_rotation_revocation() {
         reason: "key_compromise".into(),
         issued_at_unix: 1_700_000_300,
         signature_hex: String::new(),
+        tenant_id: Some("tenant-1".into()),
     };
     revoke_key.signature_hex = sign_msg_hex(&key1_pem, &revoke_key.canonical_sign_payload());
     let mut bogus_rot = crate::stage3_hardening::KeyRotationEnvelope {
@@ -657,6 +661,7 @@ fn finding_3_fleet_identity_fail_closed_and_live_signed_rotation_revocation() {
         grace_secs: 60,
         issued_at_unix: 1_700_000_300,
         signature_hex: String::new(),
+        tenant_id: Some("tenant-1".into()),
     };
     bogus_rot.signature_hex = sign_msg_hex(&key1_pem, &bogus_rot.canonical_sign_payload());
     let d1_res = apply_signed_fleet_security_update(
@@ -686,6 +691,7 @@ fn finding_3_fleet_identity_fail_closed_and_live_signed_rotation_revocation() {
         reason: "compromised_host".into(),
         issued_at_unix: 1_700_000_200,
         signature_hex: String::new(),
+        tenant_id: Some("tenant-1".into()),
     };
     valid_rev.signature_hex = sign_msg_hex(&key2_pem, &valid_rev.canonical_sign_payload());
     assert!(apply_signed_fleet_security_update(
@@ -870,6 +876,7 @@ fn multi_hop_rotation_chain_and_grace_key_verification_work() {
         grace_secs: 3600,
         issued_at_unix: 1_700_000_100,
         signature_hex: String::new(),
+        tenant_id: Some("tenant-1".into()),
     };
     rot12.signature_hex = sign_msg_hex(&key1_pem, rot12.canonical_sign_payload().as_bytes());
     let mut rot23 = crate::stage3_hardening::KeyRotationEnvelope {
@@ -879,6 +886,7 @@ fn multi_hop_rotation_chain_and_grace_key_verification_work() {
         grace_secs: 3600,
         issued_at_unix: 1_700_000_200,
         signature_hex: String::new(),
+        tenant_id: Some("tenant-1".into()),
     };
     rot23.signature_hex = sign_msg_hex(&key2_pem, rot23.canonical_sign_payload().as_bytes());
 
@@ -906,16 +914,8 @@ fn multi_hop_rotation_chain_and_grace_key_verification_work() {
     let verify_keys = trusted_verification_keys(&fleet_id, &trusted_pub, 1_700_000_350);
     assert!(verify_keys.contains(&pub3) && verify_keys.contains(&pub2));
 
-    let digest = compute_bundle_digest_v2(
-        "b-grace-1",
-        "tenant-1",
-        5,
-        "group",
-        "prod",
-        "",
-        "",
-        "[]",
-    );
+    let digest =
+        compute_bundle_digest_v2("b-grace-1", "tenant-1", 5, "group", "prod", "", "", "[]");
     let sig_by_k2 = sign_msg_hex(&key2_pem, digest.as_bytes());
     let bundle_json = serde_json::json!({
         "id": "b-grace-1",
@@ -1084,16 +1084,7 @@ fn sec_01_revoked_or_rotated_bootstrap_key_is_never_resurrected_after_restart() 
     assert!(!keys.contains(&pub1));
 
     // Bundle signed by revoked k1 must be rejected.
-    let digest = compute_bundle_digest_v2(
-        "b-revoked",
-        "tenant-1",
-        10,
-        "tenant",
-        "",
-        "",
-        "",
-        "[]",
-    );
+    let digest = compute_bundle_digest_v2("b-revoked", "tenant-1", 10, "tenant", "", "", "", "[]");
     let sig_k1 = sign_msg_hex(&k1_pem, digest.as_bytes());
     let bundle_json = serde_json::json!({
         "id": "b-revoked",
@@ -1161,6 +1152,7 @@ fn sec_02_same_envelope_revoked_key_cannot_sign_rotation() {
         reason: "compromised_previous_key".into(),
         issued_at_unix: 1_700_000_500,
         signature_hex: String::new(),
+        tenant_id: Some("tenant-1".into()),
     };
     rev.signature_hex = sign_msg_hex(&k2_pem, rev.canonical_sign_payload().as_bytes());
 
@@ -1172,6 +1164,7 @@ fn sec_02_same_envelope_revoked_key_cannot_sign_rotation() {
         grace_secs: 3600,
         issued_at_unix: 1_700_000_501,
         signature_hex: String::new(),
+        tenant_id: Some("tenant-1".into()),
     };
     evil_rot.signature_hex = sign_msg_hex(&k1_pem, evil_rot.canonical_sign_payload().as_bytes());
 
@@ -1270,6 +1263,7 @@ fn finding_001_bootstrap_revocation_fails_closed_and_sentinel_does_not_wedge_rot
         reason: "unrelated_key_revocation".into(),
         issued_at_unix: 1_700_000_100,
         signature_hex: String::new(),
+        tenant_id: Some("tenant-1".into()),
     };
     boot_rev.signature_hex = sign_msg_hex(&key1_pem, &boot_rev.canonical_sign_payload());
     let changed = apply_signed_fleet_security_update(
@@ -1327,6 +1321,7 @@ fn finding_001_bootstrap_revocation_fails_closed_and_sentinel_does_not_wedge_rot
         grace_secs: 600,
         issued_at_unix: 1_700_000_200,
         signature_hex: String::new(),
+        tenant_id: Some("tenant-1".into()),
     };
     rot.signature_hex = sign_msg_hex(&key1_pem, &rot.canonical_sign_payload());
     let rotated = apply_signed_fleet_security_update(
@@ -1932,7 +1927,10 @@ fn mh02_bundle_shun_and_commands_require_v2_by_default() {
         true,
     )
     .expect("list parses but command rejected");
-    assert!(missing.is_empty(), "MH-02: v2 command without tenant_id must be rejected");
+    assert!(
+        missing.is_empty(),
+        "MH-02: v2 command without tenant_id must be rejected"
+    );
 
     // v2 command for another tenant rejected even with a valid signature.
     let body_other = wrap(sign_cmd("cmd-other-tenant", Some("t2"), Some("v2")));
@@ -1945,7 +1943,10 @@ fn mh02_bundle_shun_and_commands_require_v2_by_default() {
         true,
     )
     .expect("list parses but command rejected");
-    assert!(other.is_empty(), "MH-02: v2 command tenant mismatch must be rejected");
+    assert!(
+        other.is_empty(),
+        "MH-02: v2 command tenant mismatch must be rejected"
+    );
 
     // Legacy v1/absent sig_version rejected by default, accepted only with explicit opt-in.
     let body_legacy = wrap(sign_cmd("cmd-legacy", None, None));
@@ -1958,7 +1959,10 @@ fn mh02_bundle_shun_and_commands_require_v2_by_default() {
         true,
     )
     .expect("list parses but legacy command rejected");
-    assert!(legacy_rejected.is_empty(), "MH-02: legacy command must be rejected by default");
+    assert!(
+        legacy_rejected.is_empty(),
+        "MH-02: legacy command must be rejected by default"
+    );
     let legacy_ok = verify_and_parse_commands_with_keys(
         std::slice::from_ref(&pub_hex),
         Some("node-mh02"),
@@ -1971,4 +1975,170 @@ fn mh02_bundle_shun_and_commands_require_v2_by_default() {
     assert_eq!(legacy_ok.len(), 1);
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn wave2_replay_ledger_strict_fails_closed_at_unexpired_capacity() {
+    let dir = std::env::temp_dir().join(format!(
+        "warden-wave2-replay-cap-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let ledger = dir.join("replay.txt");
+    let now_unix = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    // 3 live unexpired entries with capacity 2 MUST fail closed rather than evict.
+    let body = format!(
+        "cmd-1\t{}\ncmd-2\t{}\ncmd-3\t{}\n",
+        now_unix + 3600,
+        now_unix + 3600,
+        now_unix + 3600
+    );
+    std::fs::write(&ledger, &body).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&ledger, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let err = load_replay_ledger_strict(&ledger, 2)
+        .expect_err("unexpired replay ledger over capacity must fail closed");
+    let msg = format!("{err:?}");
+    assert!(
+        msg.contains("capacity") || msg.contains("unexpired"),
+        "unexpected error: {msg}"
+    );
+
+    // R17-T2-01: An entry expired only 10s ago is still inside MAX_CLOCK_SKEW_SECS
+    // and MUST be retained (failing closed at capacity 2).
+    let body_within_skew = format!(
+        "cmd-skew\t{}\ncmd-a\t{}\ncmd-b\t{}\n",
+        now_unix - 10,
+        now_unix + 3600,
+        now_unix + 3600
+    );
+    std::fs::write(&ledger, &body_within_skew).unwrap();
+    assert!(
+        load_replay_ledger_strict(&ledger, 2).is_err(),
+        "entry within MAX_CLOCK_SKEW_SECS must be retained across restart"
+    );
+
+    // 1 genuinely expired (beyond MAX_CLOCK_SKEW_SECS) + 2 unexpired with capacity 2
+    // MUST prune ONLY the expired entry and succeed.
+    let body_mixed = format!(
+        "cmd-old\t{}\ncmd-a\t{}\ncmd-b\t{}\n",
+        now_unix - MAX_CLOCK_SKEW_SECS - 10,
+        now_unix + 3600,
+        now_unix + 3600
+    );
+    std::fs::write(&ledger, &body_mixed).unwrap();
+    let (_q, set) = load_replay_ledger_strict(&ledger, 2)
+        .expect("expired entry must be pruned to admit unexpired entries within capacity");
+    assert_eq!(set.len(), 2);
+    assert!(set.contains("cmd-a"));
+    assert!(set.contains("cmd-b"));
+    assert!(!set.contains("cmd-old"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn wave2_bootstrap_requires_active_authority_key_and_rejects_self_revocation() {
+    let dir = std::env::temp_dir().join(format!(
+        "warden-wave2-r7h01-bootstrap-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let fleet_path = dir.join("cloud_fleet_identity.json");
+
+    let mut fleet_id = None;
+    let mut trusted_pub = Some("11".repeat(32));
+
+    let forged_rot = crate::stage3_hardening::KeyRotationEnvelope {
+        old_key_id: "attacker-chosen-id".into(),
+        new_key_id: "key-2".into(),
+        new_pub_hex: "22".repeat(32),
+        grace_secs: 3600,
+        issued_at_unix: 1_700_000_100,
+        signature_hex: "00".repeat(64),
+        tenant_id: None,
+    };
+    let err = apply_signed_fleet_security_update(
+        &mut fleet_id,
+        &fleet_path,
+        &mut trusted_pub,
+        Some("node-bootstrap"),
+        Some("tenant-1"),
+        Some("prod"),
+        1_700_000_100,
+        &FleetSecurityUpdate {
+            rotation: Some(forged_rot),
+            revocation: None,
+            ..Default::default()
+        },
+    )
+    .expect_err("R7-H-01: unverified bootstrap old_key_id rotation must fail closed");
+    assert!(
+        err.contains("unverified_bootstrap_old_key_id"),
+        "expected unverified_bootstrap_old_key_id error, got: {err}"
+    );
+    assert!(fleet_id.is_none(), "failed bootstrap must not persist fleet_identity");
+    assert_eq!(trusted_pub.as_deref(), Some("11".repeat(32).as_str()));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn wave17_r39_t3_02_and_t3_03_strict_rfc9112_http_and_sse_framing() {
+    use std::io::Cursor;
+    use std::sync::atomic::AtomicBool;
+    use std::sync::Arc;
+
+    // R39-T3-03: parse_http_response rejects bare LF or bare CR inside headers.
+    let bare_lf_hdr = b"HTTP/1.1 200 OK\r\nX-Foo: a\nContent-Length: 2\r\n\r\nok";
+    assert!(
+        parse_http_response(bare_lf_hdr).is_err(),
+        "bare LF inside HTTP header block must be rejected"
+    );
+    let bare_cr_hdr = b"HTTP/1.1 200 OK\r\nX-Foo: a\rContent-Length: 2\r\n\r\nok";
+    assert!(
+        parse_http_response(bare_cr_hdr).is_err(),
+        "bare CR inside HTTP header block must be rejected"
+    );
+
+    // R39-T3-03: decode_chunked_bytes rejects bare LF/CR inside trailer block.
+    let bare_lf_trailer = b"2\r\nhi\r\n0\r\nX-Tr: 1\nX-Tr2: 2\r\n\r\n";
+    assert!(
+        decode_chunked_bytes(bare_lf_trailer).is_none(),
+        "bare LF inside chunked trailer block must be rejected"
+    );
+    let valid_trailer = b"2\r\nhi\r\n0\r\nX-Tr: 1\r\n\r\n";
+    assert_eq!(decode_chunked_bytes(valid_trailer).as_deref(), Some(&b"hi"[..]));
+
+    // R39-T3-02: SSE rejects bare LF in headers, CL+TE ambiguity, and truncated 0-chunk.
+    let running = Arc::new(AtomicBool::new(true));
+    let wake = Arc::new(AtomicBool::new(false));
+    let sse_bare_lf = b"HTTP/1.1 200 OK\r\nX-A: 1\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n";
+    assert!(
+        consume_sse_http_stream(&mut Cursor::new(&sse_bare_lf[..]), None, &running, &wake).is_err(),
+        "SSE must reject bare LF in response headers"
+    );
+    let sse_cl_te = b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n";
+    assert!(
+        consume_sse_http_stream(&mut Cursor::new(&sse_cl_te[..]), None, &running, &wake).is_err(),
+        "SSE must reject combined Content-Length and Transfer-Encoding: chunked"
+    );
+    let sse_trunc_zero = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n";
+    assert!(
+        consume_sse_http_stream(&mut Cursor::new(&sse_trunc_zero[..]), None, &running, &wake).is_err(),
+        "SSE must reject truncated 0-chunk missing terminating CRLF"
+    );
+    let sse_valid = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n10\r\nevent:sync_wake\n\r\n0\r\n\r\n";
+    assert_eq!(
+        consume_sse_http_stream(&mut Cursor::new(&sse_valid[..]), None, &running, &wake).unwrap(),
+        200
+    );
 }

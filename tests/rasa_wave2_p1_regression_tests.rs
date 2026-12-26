@@ -351,6 +351,7 @@ fn rasa_045_dns_parser_scans_past_32_rrs_and_reports_empty_denied_domain() {
 
     let empty_ans = parse_dns_answers(&empty_pkt, 17).expect("empty answer qname parses");
     let mut engine = DnsPinnedPolicyEngine::new(vec!["evil.example".to_string()], vec![], true);
+    engine.load_trusted_resolvers(&["8.8.8.8".to_string()]);
     let outcome = engine
         .apply_dns_answers_scoped("8.8.8.8".parse().unwrap(), 42, &empty_ans, 10_000, None)
         .expect("RASA-045: denied domain with 0 public IPs must return non-silent outcome");

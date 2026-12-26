@@ -221,15 +221,17 @@ impl CisAuditEngine {
                 .into(),
         });
 
-        // 4. CIS-SSH-4: sshd_config permissions
+        // 4. CIS-SSH-4: sshd_config permissions (R18-T2-04: require regular file + root owner on live host)
         let sshd_cfg_path = sys_root.join("etc/ssh/sshd_config");
+        let is_live_root = sys_root == Path::new("/");
         let ssh4 = match fs::symlink_metadata(&sshd_cfg_path) {
             Ok(m) => {
                 let mode = m.mode() & 0o777;
-                let ok = !m.file_type().is_symlink() && (mode & 0o077 == 0);
+                let owner_ok = !is_live_root || m.uid() == 0;
+                let ok = m.file_type().is_file() && owner_ok && (mode & 0o077 == 0);
                 (
                     if ok { CisStatus::Pass } else { CisStatus::Fail },
-                    format!("mode={mode:04o}"),
+                    format!("mode={mode:04o}, uid={}", m.uid()),
                 )
             }
             Err(_) => (CisStatus::Warn, "sshd_config absent".into()),
@@ -324,26 +326,30 @@ impl CisAuditEngine {
         let passwd_path = sys_root.join("etc/passwd");
         let shadow_meta = fs::symlink_metadata(&shadow_path);
         let shadow_unreadable = shadow_meta.is_err();
-        let passwd_unreadable = fs::OpenOptions::new()
-            .read(true)
-            .open(&passwd_path)
-            .is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied);
-        let shadow_bad = shadow_meta.ok().is_some_and(|m| (m.mode() & 0o037) != 0);
+        // R18-T2-04: Verify regular file type and root ownership on live host.
+        let shadow_bad = shadow_meta.ok().is_some_and(|m| {
+            !m.file_type().is_file()
+                || (m.mode() & 0o037) != 0
+                || (sys_root == Path::new("/") && m.uid() != 0)
+        });
         let extra_uid0 = count_uid0_accounts(&passwd_path);
-        let (auth1_st, auth1_actual) = if shadow_unreadable || passwd_unreadable {
-            (
+        let (auth1_st, auth1_actual) = match extra_uid0 {
+            _ if shadow_unreadable => (
                 CisStatus::Unknown,
                 "shadow/passwd unreadable (EACCES/sandbox)".to_string(),
-            )
-        } else {
-            (
-                if shadow_bad || extra_uid0 > 1 {
+            ),
+            None => (
+                CisStatus::Unknown,
+                "passwd unreadable/truncated (EACCES/ELOOP/oversize)".to_string(),
+            ),
+            Some(uid0_count) => (
+                if shadow_bad || uid0_count > 1 {
                     CisStatus::Fail
                 } else {
                     CisStatus::Pass
                 },
-                format!("shadow_loose={shadow_bad}, uid0_accounts={extra_uid0}"),
-            )
+                format!("shadow_loose={shadow_bad}, uid0_accounts={uid0_count}"),
+            ),
         };
         checks.push(CisCheckResult {
             id: "CIS-AUTH-1".into(),
@@ -379,19 +385,25 @@ impl CisAuditEngine {
         });
 
         // 10. CIS-AUTH-3: authorized_keys sanity
-        let (auth_keys_total, loose_auth_keys) = scan_authorized_keys(sys_root);
+        let (auth_keys_total, loose_auth_keys, unreadable_auth_keys) =
+            scan_authorized_keys(sys_root);
+        let auth3_status = if loose_auth_keys > 0 {
+            CisStatus::Fail
+        } else if unreadable_auth_keys > 0 {
+            CisStatus::Unknown
+        } else {
+            CisStatus::Pass
+        };
         checks.push(CisCheckResult {
             id: "CIS-AUTH-3".into(),
             category: "Identity".into(),
             title: "SSH authorized_keys permissions strict (<= 0600)".into(),
             severity: "medium".into(),
-            status: if loose_auth_keys > 0 {
-                CisStatus::Fail
-            } else {
-                CisStatus::Pass
-            },
+            status: auth3_status,
             weight: 5,
-            actual: format!("keys={auth_keys_total}, loose_files={loose_auth_keys}"),
+            actual: format!(
+                "keys={auth_keys_total}, loose_files={loose_auth_keys}, unreadable_files={unreadable_auth_keys}"
+            ),
             expected: "loose_files=0".into(),
             remediation:
                 "Run `chmod 0600 ~/.ssh/authorized_keys` and `chmod 0700 ~/.ssh` for all accounts."
@@ -416,19 +428,23 @@ impl CisAuditEngine {
                         "ld_so_preload is a symlink (suspicious)".to_string(),
                     )
                 } else if let Some(bytes) = read_path_bounded(&preload_path, 32 * 1024) {
-                    let entries = String::from_utf8(bytes)
-                        .ok()
-                        .map(|s| {
-                            s.lines()
+                    match String::from_utf8(bytes) {
+                        Ok(s) => {
+                            let entries = s
+                                .lines()
                                 .map(str::trim)
                                 .filter(|l| !l.is_empty() && !l.starts_with('#'))
-                                .count()
-                        })
-                        .unwrap_or(0);
-                    if entries == 0 {
-                        (CisStatus::Pass, "ld_so_preload_entries=0".to_string())
-                    } else {
-                        (CisStatus::Fail, format!("ld_so_preload_entries={entries}"))
+                                .count();
+                            if entries == 0 {
+                                (CisStatus::Pass, "ld_so_preload_entries=0".to_string())
+                            } else {
+                                (CisStatus::Fail, format!("ld_so_preload_entries={entries}"))
+                            }
+                        }
+                        Err(_) => (
+                            CisStatus::Unknown,
+                            "ld_so_preload contains invalid UTF-8".to_string(),
+                        ),
                     }
                 } else {
                     (
@@ -471,19 +487,25 @@ impl CisAuditEngine {
         });
 
         // 13. CIS-FS-3: Staging SUID anomaly check in /tmp & /dev/shm
-        let staging_suid = count_staging_suid(sys_root);
+        let (staging_suid, staging_incomplete) = count_staging_suid(sys_root);
         checks.push(CisCheckResult {
             id: "CIS-FS-3".into(),
             category: "Filesystem".into(),
             title: "Zero SUID/SGID files in world-writable staging directories".into(),
             severity: "critical".into(),
-            status: if staging_suid == 0 {
-                CisStatus::Pass
-            } else {
+            status: if staging_suid > 0 {
                 CisStatus::Fail
+            } else if staging_incomplete {
+                CisStatus::Unknown
+            } else {
+                CisStatus::Pass
             },
             weight: 9,
-            actual: format!("staging_suid_count={staging_suid}"),
+            actual: if staging_incomplete {
+                format!("staging_suid_count={staging_suid} (incomplete_scan=true)")
+            } else {
+                format!("staging_suid_count={staging_suid}")
+            },
             expected: "staging_suid_count=0".into(),
             remediation: "Immediately investigate and remove SUID/SGID binaries from /tmp, /var/tmp, and /dev/shm.".into(),
         });
@@ -690,9 +712,9 @@ impl CisAuditEngine {
     }
 }
 
+// R18-T2-02: Use path-based nofollow bounded read (handles non-UTF-8 paths & O_NONBLOCK).
 fn read_path_bounded(path: &Path, max_bytes: usize) -> Option<Vec<u8>> {
-    path.to_str()
-        .and_then(|s| read_bounded_regular_nofollow(s, max_bytes))
+    crate::blind_spots::read_bounded_regular_nofollow_path(path, max_bytes)
 }
 
 fn compute_weighted_score(checks: &[CisCheckResult]) -> u32 {
@@ -713,9 +735,20 @@ fn compute_weighted_score(checks: &[CisCheckResult]) -> u32 {
     ((earned + total / 2) / total).min(100) as u32
 }
 
-fn expand_sshd_include_pattern(sys_root: &Path, pattern: &str) -> Vec<std::path::PathBuf> {
+fn expand_sshd_include_pattern(
+    sys_root: &Path,
+    pattern: &str,
+    any_failed: &mut bool,
+) -> Vec<std::path::PathBuf> {
     let trimmed = pattern.trim().trim_matches(['"', '\'']);
-    if trimmed.is_empty() || trimmed.contains("..") {
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    // R30-T3-03: Fail closed (mark `*any_failed = true`) when rejecting `..`
+    // traversal, parent-directory globs, symlinks, or unreadable literal paths
+    // so CIS-SSH-1..3 never report a misleading Pass.
+    if trimmed.contains("..") {
+        *any_failed = true;
         return Vec::new();
     }
     let resolved = if let Some(rel) = trimmed.strip_prefix('/') {
@@ -724,20 +757,43 @@ fn expand_sshd_include_pattern(sys_root: &Path, pattern: &str) -> Vec<std::path:
         sys_root.join("etc/ssh").join(trimmed)
     };
     let Some(file_pat) = resolved.file_name().and_then(|n| n.to_str()) else {
+        *any_failed = true;
         return Vec::new();
     };
-    if !file_pat.contains('*') && !file_pat.contains('?') {
-        return if resolved.is_file() {
-            vec![resolved]
-        } else {
-            Vec::new()
-        };
-    }
     let Some(parent) = resolved.parent() else {
+        *any_failed = true;
         return Vec::new();
     };
-    let Ok(rd) = fs::read_dir(parent) else {
+    if parent
+        .to_str()
+        .is_some_and(|ps| ps.contains('*') || ps.contains('?'))
+    {
+        *any_failed = true;
         return Vec::new();
+    }
+    if !file_pat.contains('*') && !file_pat.contains('?') {
+        match fs::symlink_metadata(&resolved) {
+            Ok(meta) if meta.file_type().is_file() => return vec![resolved],
+            Ok(_) => {
+                // Symlink or non-regular file: fail closed.
+                *any_failed = true;
+                return Vec::new();
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
+            Err(_) => {
+                *any_failed = true;
+                return Vec::new();
+            }
+        }
+    }
+    let rd = match fs::read_dir(parent) {
+        Ok(rd) => rd,
+        Err(e) => {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                *any_failed = true;
+            }
+            return Vec::new();
+        }
     };
     let mut matches: Vec<std::path::PathBuf> = rd
         .flatten()
@@ -787,14 +843,21 @@ fn parse_sshd_file_recursive(
     visited: &mut HashSet<std::path::PathBuf>,
     map: &mut BTreeMap<String, String>,
     saw_explicit_include: &mut bool,
+    any_failed: &mut bool,
 ) -> bool {
-    if depth > 8 || !visited.insert(path.to_path_buf()) {
+    if depth > 8 {
+        *any_failed = true;
         return false;
     }
+    if !visited.insert(path.to_path_buf()) {
+        return true;
+    }
     let Some(bytes) = read_path_bounded(path, MAX_CONF_BYTES) else {
+        *any_failed = true;
         return false;
     };
     let Ok(text) = std::str::from_utf8(&bytes) else {
+        *any_failed = true;
         return false;
     };
     for raw in text.lines() {
@@ -815,7 +878,7 @@ fn parse_sshd_file_recursive(
         if k.eq_ignore_ascii_case("include") {
             *saw_explicit_include = true;
             for pat in v_raw.split_whitespace() {
-                for inc_path in expand_sshd_include_pattern(sys_root, pat) {
+                for inc_path in expand_sshd_include_pattern(sys_root, pat, any_failed) {
                     let _ = parse_sshd_file_recursive(
                         sys_root,
                         &inc_path,
@@ -823,6 +886,7 @@ fn parse_sshd_file_recursive(
                         visited,
                         map,
                         saw_explicit_include,
+                        any_failed,
                     );
                 }
             }
@@ -849,6 +913,7 @@ fn load_sshd_directives_checked(sys_root: &Path) -> (BTreeMap<String, String>, b
     let main_exists = fs::symlink_metadata(&main_cfg).is_ok();
     let mut visited = HashSet::new();
     let mut saw_explicit_include = false;
+    let mut any_failed = false;
 
     // Parse `sshd_config` honoring inline `Include` directives in exact
     // OpenSSH "first match wins" order, and fall back to scanning
@@ -860,36 +925,44 @@ fn load_sshd_directives_checked(sys_root: &Path) -> (BTreeMap<String, String>, b
         &mut visited,
         &mut map,
         &mut saw_explicit_include,
+        &mut any_failed,
     );
     if !saw_explicit_include {
-        if let Ok(rd) = fs::read_dir(sys_root.join("etc/ssh/sshd_config.d")) {
-            let mut dropins: Vec<_> = rd
-                .flatten()
-                .map(|e| e.path())
-                .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("conf"))
-                .collect();
-            dropins.sort();
-            for dropin in dropins {
-                let mut dropin_map = BTreeMap::new();
-                let mut dummy = false;
-                if parse_sshd_file_recursive(
-                    sys_root,
-                    &dropin,
-                    1,
-                    &mut visited,
-                    &mut dropin_map,
-                    &mut dummy,
-                ) {
-                    // For legacy configs without `Include`, let drop-ins override
-                    // when `sshd_config.d/` weakens or overrides a setting.
-                    for (k, v) in dropin_map {
-                        map.entry(k).and_modify(|cur| *cur = v.clone()).or_insert(v);
+        match fs::read_dir(sys_root.join("etc/ssh/sshd_config.d")) {
+            Ok(rd) => {
+                let mut dropins: Vec<_> = rd
+                    .flatten()
+                    .map(|e| e.path())
+                    .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("conf"))
+                    .collect();
+                dropins.sort();
+                for dropin in dropins {
+                    let mut dropin_map = BTreeMap::new();
+                    let mut dummy = false;
+                    if parse_sshd_file_recursive(
+                        sys_root,
+                        &dropin,
+                        1,
+                        &mut visited,
+                        &mut dropin_map,
+                        &mut dummy,
+                        &mut any_failed,
+                    ) {
+                        // For legacy configs without `Include`, let drop-ins override
+                        // when `sshd_config.d/` weakens or overrides a setting.
+                        for (k, v) in dropin_map {
+                            map.entry(k).and_modify(|cur| *cur = v.clone()).or_insert(v);
+                        }
                     }
                 }
             }
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                any_failed = true;
+            }
+            Err(_) => {}
         }
     }
-    (map, main_exists && !main_read)
+    (map, (main_exists && !main_read) || any_failed)
 }
 
 fn read_sysctl_u32(proc_root: &Path, rel: &str) -> Option<u32> {
@@ -897,90 +970,307 @@ fn read_sysctl_u32(proc_root: &Path, rel: &str) -> Option<u32> {
     raw.split_whitespace().next()?.parse::<u32>().ok()
 }
 
-fn count_uid0_accounts(passwd_path: &Path) -> usize {
-    let Some(bytes) = read_path_bounded(passwd_path, MAX_CONF_BYTES) else {
-        return 1;
-    };
-    let Ok(text) = std::str::from_utf8(&bytes) else {
-        return 1;
-    };
+fn count_uid0_accounts(passwd_path: &Path) -> Option<usize> {
+    let bytes = read_path_bounded(passwd_path, MAX_CONF_BYTES)?;
+    // Parse lossily over raw bytes so invalid UTF-8 on another line cannot hide
+    // a UID 0 account or produce a false Pass.
+    let text = String::from_utf8_lossy(&bytes);
     let mut seen = HashSet::new();
     for line in text.lines() {
         let fields: Vec<&str> = line.split(':').collect();
-        if fields.len() >= 3 && fields[2].trim() == "0" {
+        // R33-T3-02: Parse UID numerically so non-canonical forms (`00`, `000`) are caught.
+        if fields.len() >= 3 && fields[2].trim().parse::<u32>() == Ok(0) {
             seen.insert(fields[0].trim().to_string());
         }
     }
-    seen.len()
+    Some(seen.len())
+}
+
+/// R36-T3-01: Strip genuine `#` comments in sudoers lines while preserving
+/// numeric UID/GID tokens (`#1000`, `(#0)`).
+fn strip_sudoers_comment(line: &str) -> &str {
+    // R36-T3-01 / R39-T2-07 / R40-T2-05: Strip `#` comments while preserving genuine
+    // sudoers numeric UID/GID tokens (`#1000`, `(#0)`, `%#100`, `User_Alias ADMINS=#1000`).
+    // Only preserve `#<digits>` in user/runas/alias positions (before `=`, inside `(...)`,
+    // or on User_Alias/Runas_Alias lines) so inline `#123` comments after commands are stripped.
+    let trimmed = line.trim_start();
+    let is_user_or_runas_alias =
+        trimmed.starts_with("User_Alias") || trimmed.starts_with("Runas_Alias");
+    let bytes = line.as_bytes();
+    let mut seen_eq = false;
+    let mut paren_depth: usize = 0;
+    for (i, &b) in bytes.iter().enumerate() {
+        match b {
+            b'=' => seen_eq = true,
+            b'(' => paren_depth = paren_depth.saturating_add(1),
+            b')' => paren_depth = paren_depth.saturating_sub(1),
+            b'#' => {
+                let uid_context_ok =
+                    is_user_or_runas_alias || !seen_eq || paren_depth > 0;
+                let prev_ok = i == 0
+                    || matches!(
+                        bytes[i - 1],
+                        b' ' | b'\t' | b'(' | b',' | b':' | b'!' | b'%' | b'='
+                    );
+                if uid_context_ok && prev_ok {
+                    // Full-line `#12345 ...` without `=` is a comment, not a UID user-spec.
+                    if i == 0 && !line.contains('=') {
+                        return &line[..i];
+                    }
+                    let mut j = i + 1;
+                    while j < bytes.len() && bytes[j].is_ascii_digit() {
+                        j += 1;
+                    }
+                    let has_digits = j > i + 1;
+                    let end_ok = j == bytes.len()
+                        || matches!(bytes[j], b' ' | b'\t' | b',' | b')' | b':' | b'=');
+                    if has_digits && end_ok {
+                        continue;
+                    }
+                }
+                return &line[..i];
+            }
+            _ => {}
+        }
+    }
+    line
 }
 
 fn has_wildcard_nopasswd_sudoers_checked(sys_root: &Path) -> Option<bool> {
     let sudoers = sys_root.join("etc/sudoers");
     let sudoers_exists = fs::symlink_metadata(&sudoers).is_ok();
-    let mut paths = vec![sudoers];
-    if let Ok(rd) = fs::read_dir(sys_root.join("etc/sudoers.d")) {
-        for e in rd.flatten().take(128) {
-            paths.push(e.path());
-        }
+    let mut paths = Vec::new();
+    if sudoers_exists {
+        paths.push((sudoers, true));
     }
     let mut any_readable = false;
-    for p in paths {
+    let mut any_error = false;
+    let mut cmnd_aliases: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
+    let mut nopasswd_candidates: Vec<String> = Vec::new();
+    match fs::read_dir(sys_root.join("etc/sudoers.d")) {
+        Ok(rd) => {
+            for (idx, e) in rd.flatten().enumerate() {
+                if idx >= 128 {
+                    any_error = true;
+                    break;
+                }
+                let p = e.path();
+                // Only Debian/Ubuntu's uppercase `README` doc file is skipped; a lowercase
+                // `readme` drop-in has no dot/tilde and IS parsed by sudo(8).
+                let is_readme = p
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n == "README");
+                if !is_readme {
+                    paths.push((p, false));
+                }
+            }
+        }
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            any_error = true;
+        }
+        Err(_) => {}
+    }
+    for (p, _is_main) in paths {
         let Some(bytes) = read_path_bounded(&p, MAX_CONF_BYTES) else {
+            any_error = true;
             continue;
         };
         any_readable = true;
         let Ok(text) = std::str::from_utf8(&bytes) else {
+            any_error = true;
             continue;
         };
+        // R20-T3-02: Join backslash line continuations, fail-closed on external
+        // `#include`/`@include` directives, and strip chained sudoers tags after `NOPASSWD:`.
+        let mut logical_lines: Vec<String> = Vec::new();
+        let mut cur = String::new();
         for raw in text.lines() {
+            let raw_no_cr = raw.trim_end_matches('\r');
+            if let Some(prefix) = raw_no_cr.strip_suffix('\\') {
+                cur.push_str(prefix);
+                cur.push(' ');
+            } else {
+                cur.push_str(raw_no_cr);
+                logical_lines.push(std::mem::take(&mut cur));
+            }
+        }
+        if !cur.is_empty() {
+            logical_lines.push(cur);
+        }
+        const SUDO_TAGS: &[&str] = &[
+            "NOPASSWD:", "PASSWD:", "NOEXEC:", "EXEC:", "SETENV:", "NOSETENV:",
+            "LOG_INPUT:", "NOLOG_INPUT:", "LOG_OUTPUT:", "NOLOG_OUTPUT:",
+            "MAIL:", "NOMAIL:", "FOLLOW:", "NOFOLLOW:", "INTERCEPT:", "NOINTERCEPT:",
+        ];
+        for raw in &logical_lines {
             let trimmed = raw.trim();
-            if trimmed.is_empty() || trimmed.starts_with('#') {
+            if trimmed.is_empty() {
                 continue;
             }
-            let line = trimmed.split('#').next().unwrap_or("").trim();
+            let lower_trim = trimmed.to_ascii_lowercase();
+            // R33-T3-01: Match first whitespace-delimited token so tab-separated
+            // `#include	...` / `@include	...` directives cannot bypass fail-closed checks.
+            if matches!(
+                lower_trim.split_whitespace().next(),
+                Some("#include" | "@include" | "#includedir" | "@includedir")
+            ) {
+                let inc_target = trimmed.split_whitespace().nth(1).unwrap_or("");
+                if inc_target != "/etc/sudoers.d" && inc_target != "/etc/sudoers.d/" {
+                    any_error = true;
+                }
+                continue;
+            }
+            let line = strip_sudoers_comment(trimmed).trim();
             if line.is_empty() {
                 continue;
             }
             let up = line.to_ascii_uppercase();
-            if up.contains("NOPASSWD:") && up.ends_with("ALL") {
-                return Some(true);
+            if let Some(rest) = up.strip_prefix("CMND_ALIAS") {
+                if rest.starts_with(|c: char| c.is_ascii_whitespace()) {
+                    for def in rest.split(':') {
+                        if let Some((lhs, rhs)) = def.split_once('=') {
+                            let name = lhs.trim().to_string();
+                            if !name.is_empty() {
+                                let members: Vec<String> = rhs
+                                    .split(',')
+                                    .map(|m| m.trim().to_string())
+                                    .filter(|m| !m.is_empty())
+                                    .collect();
+                                cmnd_aliases.entry(name).or_default().extend(members);
+                            }
+                        }
+                    }
+                    continue;
+                }
+            }
+            for after in up.split("NOPASSWD:").skip(1) {
+                for spec in after.split(',') {
+                    let mut tok = spec.trim();
+                    // R30-T3-04: Strip optional runas specifier `(ALL : ALL)` / `(root)` preceding ALL.
+                    while let Some(rest) = tok.strip_prefix('(') {
+                        if let Some(close) = rest.find(')') {
+                            tok = rest[close + 1..].trim();
+                        } else {
+                            break;
+                        }
+                    }
+                    loop {
+                        let mut stripped = false;
+                        for tag in SUDO_TAGS {
+                            if let Some(rest) = tok.strip_prefix(tag) {
+                                tok = rest.trim();
+                                stripped = true;
+                                break;
+                            }
+                        }
+                        if !stripped {
+                            break;
+                        }
+                    }
+                    if tok == "ALL" || tok == "(ALL)" {
+                        return Some(true);
+                    }
+                    let first_tok = tok.split_whitespace().next().unwrap_or("");
+                    if !first_tok.is_empty() {
+                        nopasswd_candidates.push(first_tok.to_string());
+                    }
+                }
             }
         }
     }
-    if sudoers_exists && !any_readable {
+    // R36-T3-02: Expand collected `Cmnd_Alias` definitions with bounded DFS and cycle guard.
+    for cand in &nopasswd_candidates {
+        let mut stack: Vec<&str> = vec![cand.as_str()];
+        let mut visited: std::collections::HashSet<&str> = std::collections::HashSet::new();
+        let mut steps = 0usize;
+        while let Some(cur) = stack.pop() {
+            steps += 1;
+            if steps > 128 {
+                // R39-T2-02: Fail closed (indeterminate) on Cmnd_Alias DFS truncation.
+                any_error = true;
+                break;
+            }
+            if cur == "ALL" || cur == "(ALL)" {
+                return Some(true);
+            }
+            if !visited.insert(cur) {
+                continue;
+            }
+            if let Some(members) = cmnd_aliases.get(cur) {
+                for m in members {
+                    let mt = m.trim();
+                    if mt == "ALL" || mt == "(ALL)" {
+                        return Some(true);
+                    }
+                    if let Some(tok) = mt.split_whitespace().next() {
+                        if cmnd_aliases.contains_key(tok) {
+                            stack.push(tok);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if any_error || (sudoers_exists && !any_readable) {
         return None;
     }
     Some(false)
 }
 
-fn scan_authorized_keys(sys_root: &Path) -> (usize, usize) {
+fn scan_authorized_keys(sys_root: &Path) -> (usize, usize, usize) {
     let mut homes = vec![sys_root.join("root")];
-    if let Ok(rd) = fs::read_dir(sys_root.join("home")) {
-        for e in rd.flatten().take(256) {
-            homes.push(e.path());
+    let mut unreadable = 0usize;
+    // R20-T3-05: Fail-closed (`unreadable += 1`) when `/home` cannot be listed
+    // (non-ENOENT) or exceeds the 256-entry bound, or when `authorized_keys` stat fails.
+    match fs::read_dir(sys_root.join("home")) {
+        Ok(rd) => {
+            for (idx, item) in rd.enumerate() {
+                if idx >= 256 {
+                    unreadable += 1;
+                    break;
+                }
+                match item {
+                    Ok(e) => homes.push(e.path()),
+                    Err(_) => unreadable += 1,
+                }
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => {
+            unreadable += 1;
         }
     }
     let mut keys = 0usize;
     let mut loose = 0usize;
     for h in homes {
         let ak = h.join(".ssh/authorized_keys");
-        let Ok(meta) = fs::symlink_metadata(&ak) else {
-            continue;
+        let meta = match fs::symlink_metadata(&ak) {
+            Ok(m) => m,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => {
+                unreadable += 1;
+                continue;
+            }
         };
         if (meta.mode() & 0o177) != 0 || meta.file_type().is_symlink() {
             loose += 1;
         }
-        if let Some(bytes) = read_path_bounded(&ak, MAX_CONF_BYTES) {
-            if let Ok(text) = std::str::from_utf8(&bytes) {
-                keys += text
-                    .lines()
-                    .map(str::trim)
-                    .filter(|l| !l.is_empty() && !l.starts_with('#'))
-                    .count();
-            }
+        match read_path_bounded(&ak, MAX_CONF_BYTES) {
+            Some(bytes) => match std::str::from_utf8(&bytes) {
+                Ok(text) => {
+                    keys += text
+                        .lines()
+                        .map(str::trim)
+                        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+                        .count();
+                }
+                Err(_) => unreadable += 1,
+            },
+            None => unreadable += 1,
         }
     }
-    (keys, loose)
+    (keys, loose, unreadable)
 }
 
 fn check_mount_hardening(proc_root: &Path) -> (bool, bool) {
@@ -1006,28 +1296,49 @@ fn check_mount_hardening(proc_root: &Path) -> (bool, bool) {
     (tmp_ok, shm_ok)
 }
 
-fn count_staging_suid(sys_root: &Path) -> usize {
-    // RC7-015: Use per-root breadth-first search (`VecDeque`) with an
-    // independent entry budget per staging directory so flooding `/dev/shm`
-    // cannot starve SUID detection in `/tmp` or `/var/tmp`.
+fn count_staging_suid(sys_root: &Path) -> (usize, bool) {
+    // RC7-015 / R17-T3-03: Use per-root breadth-first search (`VecDeque`) with
+    // an independent entry budget per staging directory, and surface read errors
+    // or budget exhaustion via `incomplete = true` so CIS-FS-3 never fails open.
     const PER_ROOT_BUDGET: usize = 512;
     let mut count = 0usize;
+    let mut incomplete = false;
     for rel in ["tmp", "var/tmp", "dev/shm"] {
         let mut visited = 0usize;
         let mut queue = std::collections::VecDeque::new();
         queue.push_back((sys_root.join(rel), 0usize));
         'root: while let Some((dir, depth)) = queue.pop_front() {
-            let Ok(rd) = fs::read_dir(&dir) else {
-                continue;
+            let rd = match fs::read_dir(&dir) {
+                Ok(rd) => rd,
+                Err(e) => {
+                    if e.kind() != std::io::ErrorKind::NotFound {
+                        incomplete = true;
+                    }
+                    continue;
+                }
             };
-            for e in rd.flatten() {
+            for entry_res in rd {
+                let e = match entry_res {
+                    Ok(e) => e,
+                    Err(_) => {
+                        incomplete = true;
+                        continue;
+                    }
+                };
                 if visited >= PER_ROOT_BUDGET {
+                    incomplete = true;
                     break 'root;
                 }
                 visited += 1;
                 let p = e.path();
-                let Ok(meta) = fs::symlink_metadata(&p) else {
-                    continue;
+                let meta = match fs::symlink_metadata(&p) {
+                    Ok(m) => m,
+                    Err(err) => {
+                        if err.kind() != std::io::ErrorKind::NotFound {
+                            incomplete = true;
+                        }
+                        continue;
+                    }
                 };
                 if meta.file_type().is_symlink() {
                     continue;
@@ -1040,7 +1351,7 @@ fn count_staging_suid(sys_root: &Path) -> usize {
             }
         }
     }
-    count
+    (count, incomplete)
 }
 
 #[cfg(test)]
@@ -1189,5 +1500,131 @@ mod tests {
             .any(|d| d.control_id == "CIS-FS-3" && d.new_status == CisStatus::Fail));
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn wave7_cis_fail_closed_passwd_sudoers_preload_sshd_authkeys() {
+        let root = std::env::temp_dir().join(format!(
+            "warden_wave7_cis_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("etc/sudoers.d")).unwrap();
+        std::fs::create_dir_all(root.join("etc/ssh/sshd_config.d")).unwrap();
+        std::fs::create_dir_all(root.join("root/.ssh")).unwrap();
+        let proc_dir = root.join("proc");
+        std::fs::create_dir_all(&proc_dir).unwrap();
+
+        // 1. /etc/passwd with invalid UTF-8 on another line still detects second UID 0.
+        let mut passwd_bytes = b"root:x:0:0:root:/root:/bin/bash\n".to_vec();
+        passwd_bytes.extend_from_slice(b"bad:\xff\xfe:1000:1000::/home/bad:/bin/sh\n");
+        passwd_bytes.extend_from_slice(b"toor:x:0:0:toor:/root:/bin/sh\n");
+        let passwd_path = root.join("etc/passwd");
+        std::fs::write(&passwd_path, &passwd_bytes).unwrap();
+        assert_eq!(count_uid0_accounts(&passwd_path), Some(2));
+
+        // 2. sudoers NOPASSWD: ALL, !/usr/bin/passwd and second-segment NOPASSWD: ALL are caught.
+        std::fs::write(
+            root.join("etc/sudoers"),
+            "alice ALL=(ALL) NOPASSWD: ALL, !/usr/bin/passwd\n",
+        )
+        .unwrap();
+        assert_eq!(has_wildcard_nopasswd_sudoers_checked(&root), Some(true));
+
+        std::fs::write(
+            root.join("etc/sudoers"),
+            "alice ALL=(ALL) NOPASSWD: /bin/ls, NOPASSWD: ALL\n",
+        )
+        .unwrap();
+        assert_eq!(
+            has_wildcard_nopasswd_sudoers_checked(&root),
+            Some(true),
+            "REG-02: second NOPASSWD: segment on same line must be caught"
+        );
+
+        std::fs::write(root.join("etc/sudoers"), "Defaults env_reset\n").unwrap();
+        std::fs::write(
+            root.join("etc/sudoers.d/readme"),
+            "bob ALL=(ALL) NOPASSWD: ALL\n",
+        )
+        .unwrap();
+        assert_eq!(
+            has_wildcard_nopasswd_sudoers_checked(&root),
+            Some(true),
+            "REG-02: lowercase sudoers.d/readme is parsed by sudo and must not be skipped"
+        );
+        std::fs::remove_file(root.join("etc/sudoers.d/readme")).unwrap();
+
+        // 3. sudoers.d readable README + invalid UTF-8 drop-in returns None (Unknown).
+        std::fs::write(root.join("etc/sudoers"), "Defaults env_reset\n").unwrap();
+        std::fs::write(root.join("etc/sudoers.d/README"), "readme\n").unwrap();
+        std::fs::write(root.join("etc/sudoers.d/99-bad"), b"\xff\xfe").unwrap();
+        assert_eq!(has_wildcard_nopasswd_sudoers_checked(&root), None);
+        std::fs::remove_file(root.join("etc/sudoers.d/99-bad")).unwrap();
+
+        // 4. /etc/ld.so.preload invalid UTF-8 -> CisStatus::Unknown.
+        std::fs::write(root.join("etc/ld.so.preload"), b"\xff\xfe").unwrap();
+
+        // 5. sshd_config with unreadable Include target -> unreadable=true.
+        std::fs::write(
+            root.join("etc/ssh/sshd_config"),
+            "Include /etc/ssh/sshd_config.d/*.conf\nPermitRootLogin no\n",
+        )
+        .unwrap();
+        std::fs::write(root.join("etc/ssh/sshd_config.d/50-bad.conf"), b"\xff\xfe").unwrap();
+        let (_map, sshd_unreadable) = load_sshd_directives_checked(&root);
+        assert!(sshd_unreadable, "unreadable/invalid-UTF-8 Include must fail closed");
+
+        // 6. authorized_keys with invalid UTF-8 -> CisStatus::Unknown.
+        let ak = root.join("root/.ssh/authorized_keys");
+        std::fs::write(&ak, b"\xff\xfe").unwrap();
+        std::fs::set_permissions(&ak, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+        let mut engine = CisAuditEngine::default();
+        let ctx = AgentRuntimeContext::default();
+        let ev = engine.evaluate_from_roots(&root, &proc_dir, &ctx);
+        let find = |id: &str| ev.checks.iter().find(|c| c.id == id).unwrap().status;
+        assert_eq!(find("CIS-FS-1"), CisStatus::Unknown);
+        assert_eq!(find("CIS-AUTH-3"), CisStatus::Unknown);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn r17_t3_03_staging_suid_budget_exhaustion_reports_unknown() {
+        let root = std::env::temp_dir().join(format!("warden-cis-r17-t3-03-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("tmp")).unwrap();
+        for i in 0..520 {
+            fs::write(root.join(format!("tmp/f_{i}")), b"ok").unwrap();
+        }
+        let (cnt, incomplete) = count_staging_suid(&root);
+        assert_eq!(cnt, 0);
+        assert!(
+            incomplete,
+            "R17-T3-03: exceeding PER_ROOT_BUDGET (512) must set incomplete=true"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn r17_t3_04_sudoers_truncation_reports_unknown() {
+        let root = std::env::temp_dir().join(format!("warden-cis-r17-t3-04-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("etc/sudoers.d")).unwrap();
+        fs::write(root.join("etc/sudoers"), b"root ALL=(ALL:ALL) ALL\n").unwrap();
+        for i in 0..130 {
+            fs::write(
+                root.join(format!("etc/sudoers.d/rule_{i:03}")),
+                b"# harmless\n",
+            )
+            .unwrap();
+        }
+        assert_eq!(
+            has_wildcard_nopasswd_sudoers_checked(&root),
+            None,
+            "R17-T3-04: >128 sudoers.d entries must return None (CisStatus::Unknown) instead of Pass"
+        );
+        let _ = fs::remove_dir_all(&root);
     }
 }

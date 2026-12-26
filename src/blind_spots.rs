@@ -134,9 +134,21 @@ impl SocketLifecycleTracker {
             entry.operations = entry.operations.saturating_add(1);
             entry.last_seen_ns = ts_ns;
 
+            // R29-T3-04: Preserve SharedOrTransferred and original owner once flagged,
+            // and require chronological plausibility (child starttime >= parent starttime when known)
+            // before accepting bare ppid inheritance.
+            let is_plausible_child = |parent: &AnchoredActor| -> bool {
+                actor_ppid == Some(parent.pid)
+                    && match (parent.starttime, actor.starttime) {
+                        (Some(ps), Some(cs)) => cs >= ps,
+                        _ => true,
+                    }
+            };
             if entry.creator.same_process(&actor) {
                 entry.last_actor = actor;
-            } else if actor_ppid == Some(entry.creator.pid) || actor_ppid == Some(entry.owner.pid) {
+            } else if entry.confidence != AttributionConfidence::SharedOrTransferred
+                && (is_plausible_child(&entry.creator) || is_plausible_child(&entry.owner))
+            {
                 if entry.confidence == AttributionConfidence::Exact {
                     entry.confidence = AttributionConfidence::Inherited;
                 }
@@ -641,7 +653,7 @@ impl FlowReassembler {
 #[derive(Debug, Default)]
 pub struct BehavioralEncryptedDnsDetector {
     saw_port53_pids: HashMap<u32, (Option<u64>, u64)>,
-    small_443_bursts: HashMap<(u32, String), u32>,
+    small_443_bursts: HashMap<(u32, String), (Option<u64>, u32)>,
 }
 
 const PORT53_EXEMPT_TTL_NS: u64 = 3_600 * 1_000_000_000;
@@ -660,8 +672,16 @@ impl BehavioralEncryptedDnsDetector {
             self.saw_port53_pids
                 .retain(|_, (_, last)| ts_ns.saturating_sub(*last) <= PORT53_EXEMPT_TTL_NS);
         }
-        if self.saw_port53_pids.len() >= 1024 {
-            self.saw_port53_pids.clear();
+        // R29-T3-01: Evict oldest entry instead of wiping the entire table.
+        if !self.saw_port53_pids.contains_key(&pid) && self.saw_port53_pids.len() >= 1024 {
+            if let Some(oldest_pid) = self
+                .saw_port53_pids
+                .iter()
+                .min_by_key(|(_, (_, ts))| *ts)
+                .map(|(&p, _)| p)
+            {
+                self.saw_port53_pids.remove(&oldest_pid);
+            }
         }
         self.saw_port53_pids.insert(pid, (starttime, ts_ns));
     }
@@ -669,6 +689,32 @@ impl BehavioralEncryptedDnsDetector {
     pub fn on_exit(&mut self, pid: u32) {
         self.saw_port53_pids.remove(&pid);
         self.small_443_bursts.retain(|(p, _), _| *p != pid);
+    }
+
+    /// R41-T2-09: Starttime-anchored exit cleanup so a delayed exit from an
+    /// earlier process reusing `pid` cannot wipe a newer process's state.
+    pub fn on_exit_anchored(&mut self, pid: u32, starttime: Option<u64>) {
+        if let Some((stored_st, _)) = self.saw_port53_pids.get(&pid) {
+            let matches = match (stored_st, starttime) {
+                (Some(a), Some(b)) => *a == b,
+                (None, None) => true,
+                _ => false,
+            };
+            if matches {
+                self.saw_port53_pids.remove(&pid);
+            }
+        }
+        self.small_443_bursts.retain(|(p, _), entry| {
+            if *p != pid {
+                return true;
+            }
+            let matches = match (entry.0, starttime) {
+                (Some(a), Some(b)) => a == b,
+                (None, None) => true,
+                _ => false,
+            };
+            !matches
+        });
     }
 
     /// Observe a small TLS/QUIC exchange on port 443. If this PID has NOT used
@@ -699,21 +745,40 @@ impl BehavioralEncryptedDnsDetector {
         if let Some(&(rec_st, rec_ts)) = self.saw_port53_pids.get(&pid) {
             let not_expired =
                 now_ns == 0 || rec_ts == 0 || now_ns.saturating_sub(rec_ts) <= PORT53_EXEMPT_TTL_NS;
-            let same_proc = rec_st.is_none() || starttime.is_none() || rec_st == starttime;
+            // R29-T3-01: Require strict anchored equality when either side has a
+            // starttime so PID reuse never inherits a prior process's port-53 exemption.
+            let same_proc = match (rec_st, starttime) {
+                (Some(a), Some(b)) => a == b,
+                (None, None) => true,
+                _ => false,
+            };
             if not_expired && same_proc {
                 return None;
             }
             self.saw_port53_pids.remove(&pid);
         }
-        if self.small_443_bursts.len() >= 1024 {
-            self.small_443_bursts.clear();
+        // R29-T3-01: Evict lowest-count entry instead of globally wiping all
+        // active DoH burst counters across the host.
+        let burst_key = (pid, peer_ip.to_string());
+        if !self.small_443_bursts.contains_key(&burst_key) && self.small_443_bursts.len() >= 1024 {
+            if let Some(victim) = self
+                .small_443_bursts
+                .iter()
+                .min_by_key(|(_, &(_, c))| c)
+                .map(|(k, _)| k.clone())
+            {
+                self.small_443_bursts.remove(&victim);
+            }
         }
-        let cnt = self
+        let entry = self
             .small_443_bursts
             .entry((pid, peer_ip.to_string()))
-            .or_insert(0);
-        *cnt = cnt.saturating_add(1);
-        if *cnt == 4 {
+            .or_insert((starttime, 0));
+        if entry.0 != starttime {
+            *entry = (starttime, 0);
+        }
+        entry.1 = entry.1.saturating_add(1);
+        if entry.1 == 4 {
             Some(EncryptedDnsKind::SuspectedCustomDoHBypass)
         } else {
             None
@@ -838,6 +903,9 @@ const STAGING_PREFIXES: &[&str] = &["/tmp/", "/var/tmp/", "/dev/shm/", "/run/shm
 /// `.wants` / user-unit forms are matched as suffixes because a path deeper
 /// than four components loses its leading directories to the BPF ladder.
 fn rename_targets_persistence(path: &str) -> bool {
+    // R41-T2-05: Canonicalize lexically before matching persistence prefixes.
+    let canon = crate::detect::canonicalize_lexical_path(path);
+    let path = canon.as_str();
     const PREFIXES: &[&str] = &[
         "/etc/systemd/system/",
         "/usr/lib/systemd/system/",
@@ -895,7 +963,12 @@ pub fn classify_rename_into_persistence(
     if !is_persist {
         return None;
     }
-    let from_staging = STAGING_PREFIXES.iter().any(|p| old_path.starts_with(p));
+    let canon_old = if old_path.is_empty() {
+        String::new()
+    } else {
+        crate::detect::canonicalize_lexical_path(old_path)
+    };
+    let from_staging = STAGING_PREFIXES.iter().any(|p| canon_old.starts_with(p));
     let severity = if from_staging {
         Severity::Critical
     } else {
@@ -954,17 +1027,28 @@ pub const MAX_CONTENT_INSPECT_BYTES: usize = 65_536;
 /// Paths that may contain credentials/secrets and are ALWAYS refused by the
 /// privacy-safe content inspector.
 pub fn is_privacy_refused_path(path: &str) -> bool {
-    let lower = path.to_ascii_lowercase();
-    lower.contains("authorized_keys")
-        || lower.contains("shadow")
-        || lower.contains("sudoers")
-        || lower.contains("/etc/pam.d/")
-        || lower.contains("sshd_config")
-        || lower.ends_with(".key")
-        || lower.ends_with(".pem")
-        || lower.ends_with(".p12")
-        || lower.contains("/.ssh/")
-        || lower.contains("secrets")
+    // R29-T3-02: Match secret-bearing files by canonical path or sensitive
+    // directory boundary rather than broad substrings so persistence artifacts
+    // named e.g. `/etc/systemd/system/secrets.service` or `/etc/cron.d/shadow-sync`
+    // are NOT blinded from content inspection.
+    let canon = crate::detect::canonicalize_lexical_path(path).to_ascii_lowercase();
+    let base = canon.rsplit('/').next().unwrap_or("");
+    canon == "/etc/shadow"
+        || canon == "/etc/shadow-"
+        || canon == "/etc/gshadow"
+        || canon == "/etc/gshadow-"
+        || canon == "/etc/sudoers"
+        || canon.starts_with("/etc/sudoers.d/")
+        || canon == "/etc/ssh/sshd_config"
+        || canon.starts_with("/etc/ssh/sshd_config.d/")
+        || canon.starts_with("/etc/pam.d/")
+        || canon.contains("/.ssh/")
+        || canon.contains("/secrets/")
+        || base == "secrets"
+        || base == "authorized_keys"
+        || canon.ends_with(".key")
+        || canon.ends_with(".pem")
+        || canon.ends_with(".p12")
 }
 
 /// Strictly bounded, privacy-safe behavioral scanner for non-secret persistence
@@ -977,7 +1061,7 @@ pub fn is_privacy_refused_path(path: &str) -> bool {
 /// behavioral tags (zero raw file contents ever returned or logged) while
 /// keeping private keys, `/etc/shadow`, and generic entropy sampling refused.
 fn is_tag_only_persistence_surface(path: &str) -> bool {
-    let p = path.to_ascii_lowercase();
+    let p = crate::detect::canonicalize_lexical_path(path).to_ascii_lowercase();
     p.starts_with("/etc/pam.d/") || p.ends_with("/.ssh/authorized_keys")
 }
 
@@ -985,7 +1069,8 @@ pub fn is_persistence_artifact_path(path: &str) -> bool {
     if is_privacy_refused_path(path) && !is_tag_only_persistence_surface(path) {
         return false;
     }
-    let p = path.to_ascii_lowercase();
+    // R41-T2-05: Canonicalize lexically before matching persistence artifact paths.
+    let p = crate::detect::canonicalize_lexical_path(path).to_ascii_lowercase();
     p == "/etc/ld.so.preload"
         || p == "/etc/crontab"
         || p == "/etc/rc.local"
@@ -1044,7 +1129,8 @@ pub fn inspect_persistence_content_safe(
     ];
 
     let mut tags: Vec<&'static str> = Vec::new();
-    let path_l = path.to_ascii_lowercase();
+    // R41-T2-05: Canonicalize path before matching `/etc/ld.so.preload` and `/etc/modprobe.d/`.
+    let path_l = crate::detect::canonicalize_lexical_path(path).to_ascii_lowercase();
     // Any non-comment shared library entry in /etc/ld.so.preload is Critical (T1574.006).
     if path_l == "/etc/ld.so.preload"
         && text.lines().any(|l| {
@@ -1060,9 +1146,58 @@ pub fn inspect_persistence_content_safe(
     {
         tags.push("modprobe_install_exec");
     }
+    // R29-T3-07: Detect systemd ExecStart* directives even with whitespace around '='
+    // or valid systemd command prefix modifiers (-, @, +, !, !!, :).
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('#') || trimmed.starts_with(';') {
+            continue;
+        }
+        if let Some((lhs, rhs)) = trimmed.split_once('=') {
+            let key = lhs.trim();
+            if key == "execstart" || key == "execstartpre" || key == "execstartpost" {
+                let cmd = rhs
+                    .trim_start()
+                    .trim_start_matches(|c: char| matches!(c, '-' | '@' | '+' | '!' | ':'))
+                    .trim_start();
+                let staging_tag = if cmd.starts_with("/tmp/") {
+                    Some("systemd_exec_from_tmp")
+                } else if cmd.starts_with("/dev/shm/") {
+                    Some("systemd_exec_from_shm")
+                } else if cmd.starts_with("/var/tmp/") {
+                    Some("systemd_exec_from_vartmp")
+                } else {
+                    None
+                };
+                if let Some(tag) = staging_tag {
+                    if !tags.contains(&tag) {
+                        tags.push(tag);
+                    }
+                }
+            }
+        }
+    }
     for &(needle, tag) in patterns {
         if text.contains(needle) && !tags.contains(&tag) {
             tags.push(tag);
+        }
+    }
+    // R41-T2-05: Detect pipe-to-shell variants (`|sh`, `|  /bin/bash`, `| dash`, `| zsh`).
+    for part in text.split('|').skip(1) {
+        let first = part
+            .trim_start()
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .trim_matches(|c| matches!(c, '\'' | '"' | ';' | ')' | '`'));
+        let base = first.rsplit('/').next().unwrap_or(first);
+        if matches!(base, "sh" | "dash" | "zsh") && !tags.contains(&"piped_shell_exec") {
+            tags.push("piped_shell_exec");
+        } else if base == "bash" && !tags.contains(&"piped_bash_exec") {
+            tags.push("piped_bash_exec");
+            if !tags.contains(&"piped_shell_exec") {
+                tags.push("piped_shell_exec");
+            }
         }
     }
     if tags.is_empty() {
@@ -1128,8 +1263,10 @@ pub fn analyze_mode_change(path: &str, new_mode: u32) -> Option<PrivilegeModeFin
     if !setuid && !setgid {
         return None;
     }
-    let in_staging =
-        STAGING_PREFIXES.iter().any(|p| path.starts_with(p)) || path.starts_with("/home/");
+    // R41-T2-05: Canonicalize path before checking staging / home prefixes.
+    let canon_path = crate::detect::canonicalize_lexical_path(path);
+    let in_staging = STAGING_PREFIXES.iter().any(|p| canon_path.starts_with(p))
+        || canon_path.starts_with("/home/");
     let world_writable = (new_mode & MODE_IWOTH) != 0;
     let severity = if in_staging || world_writable {
         Severity::Critical
@@ -1322,6 +1459,9 @@ pub fn read_state_file_strict(path: &Path, max_bytes: usize) -> Result<Vec<u8>, 
 /// `<filename>.corrupt.<unix_secs>` so forensic evidence is preserved and
 /// subsequent runs do not silently re-parse garbage (P0 #5).
 pub fn quarantine_corrupted_state(path: &Path) -> Option<PathBuf> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::io::AsRawFd;
     use std::sync::atomic::{AtomicU64, Ordering};
     static SEQ: AtomicU64 = AtomicU64::new(0);
     let ts = std::time::SystemTime::now()
@@ -1329,12 +1469,60 @@ pub fn quarantine_corrupted_state(path: &Path) -> Option<PathBuf> {
         .map(|d| d.as_secs())
         .unwrap_or(0);
     let fname = path.file_name()?.to_str()?;
+    let parent = match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    let parent_fd = crate::secure_fs::open_secure_directory(
+        parent,
+        crate::secure_fs::TrustPolicy::spool(),
+    )
+    .ok()?;
     let seq = SEQ.fetch_add(1, Ordering::Relaxed);
-    let dest = path.with_file_name(format!("{fname}.corrupt.{ts}.{seq}"));
-    if dest.exists() {
+    let dest_name = format!("{fname}.corrupt.{ts}.{seq}");
+    let dest = parent.join(&dest_name);
+    let old_c = CString::new(fname.as_bytes()).ok()?;
+    let new_c = CString::new(dest_name.as_bytes()).ok()?;
+    let dir_fd = parent_fd.as_raw_fd();
+    // R17-T2-03: Try atomic kernel `renameat2(..., RENAME_NOREPLACE)` first; fall
+    // back to `fstatat` + `renameat` only when the kernel/FS returns ENOSYS/EINVAL.
+    #[cfg(target_os = "linux")]
+    let mut renamed = false;
+    #[cfg(not(target_os = "linux"))]
+    let renamed = false;
+    #[cfg(target_os = "linux")]
+    {
+        let rc2 = unsafe {
+            libc::syscall(
+                libc::SYS_renameat2,
+                dir_fd,
+                old_c.as_ptr(),
+                dir_fd,
+                new_c.as_ptr(),
+                libc::RENAME_NOREPLACE,
+            )
+        };
+        if rc2 == 0 {
+            renamed = true;
+        } else {
+            let err = std::io::Error::last_os_error().raw_os_error();
+            if err != Some(libc::ENOSYS) && err != Some(libc::EINVAL) {
+                return None;
+            }
+        }
+    }
+    if !renamed {
+        // R36-T1-04: Atomic no-clobber publication via linkat + unlinkat
+        // instead of racy fstatat + renameat fallback.
+        let rc = unsafe { libc::linkat(dir_fd, old_c.as_ptr(), dir_fd, new_c.as_ptr(), 0) };
+        if rc != 0 {
+            return None;
+        }
+        let _ = unsafe { libc::unlinkat(dir_fd, old_c.as_ptr(), 0) };
+    }
+    if unsafe { libc::fsync(dir_fd) } != 0 {
         return None;
     }
-    std::fs::rename(path, &dest).ok()?;
     Some(dest)
 }
 
@@ -1477,13 +1665,20 @@ impl<T: Serialize + DeserializeOwned + Clone> DurableSpool<T> {
             match Self::open_strict(p.clone(), cap) {
                 Ok(sp) => sp,
                 Err(e) => {
-                    log::warn!("durable_spool: open({}) failed: {e}", p.display());
+                    // R29-T3-03: Never silently overwrite an unreadable/corrupted
+                    // spool file on next flush. Detach the path (fail closed in
+                    // memory) and record the error so forensic evidence on disk is
+                    // preserved for operator inspection.
+                    log::error!(
+                        "durable_spool: open({}) failed ({e}); detaching path to avoid overwriting on-disk records",
+                        p.display()
+                    );
                     Self {
-                        path: Some(p),
+                        path: None,
                         cap,
                         items: VecDeque::with_capacity(cap),
                         dropped_total: 0,
-                        flush_error_total: 0,
+                        flush_error_total: 1,
                     }
                 }
             }

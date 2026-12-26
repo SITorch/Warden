@@ -42,7 +42,7 @@ fn embedded_object_matches_the_pinned_manifest() {
     assert_eq!(manifest.sha256, PINNED_OBJECT_SHA256);
     assert_eq!(
         hex_lower(&PINNED_OBJECT_SHA256),
-        "c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6"
+        "296b0174fd2fe125a1c2bc1010b136956f83af96949e83e5b5ad9fa52742f7c6"
     );
     assert_eq!(
         verify_embedded_object().expect("verified manifest").len,
@@ -1007,7 +1007,7 @@ fn session_rejects_requests_that_carry_descriptors() {
     let calls = std::sync::Arc::new(AtomicU64::new(0));
     let meta = sample_meta(required_mask());
     let backend = fake_backend(&dir, calls.clone(), meta, false);
-    let template = File::from(backend.template.try_clone().expect("clone template"));
+    let template = backend.template.try_clone().expect("clone template");
     let (client, server) = socketpair();
     let handle = std::thread::spawn(move || {
         let mut backend = backend;

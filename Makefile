@@ -4,8 +4,8 @@
 #   1. clang compiles the CO-RE eBPF object (bpf/warden.bpf.o) against a
 #      vmlinux.h generated from THIS host's BTF. That object is embedded into
 #      the Rust binary at build time (include_bytes_aligned! in src/loader.rs).
-#   2. cargo builds the single userspace agent (dynamically linked to the host's
-#      libssl/libcrypto for the optional mTLS bridge; not a fully static binary).
+#   2. cargo builds the single userspace agent (pure-Rust ring/rustls TLS for the
+#      optional mTLS bridge; dynamically linked only to libc/libgcc/zlib/zstd).
 #
 # `make` builds both; `make install` places the binary, config, and systemd
 # unit; `make check` validates config + toolchain without touching the kernel.
@@ -167,6 +167,10 @@ install:
 	install -m 0644 systemd/warden.service $(UNITDIR)/warden.service
 	install -m 0644 systemd/warden-tracefs.service $(UNITDIR)/warden-tracefs.service
 	install -m 0644 systemd/warden-deadman@.service $(UNITDIR)/warden-deadman@.service
+	install -m 0644 systemd/warden-bpf.service $(UNITDIR)/warden-bpf.service
+	install -m 0644 systemd/warden-bpf.socket $(UNITDIR)/warden-bpf.socket
+	install -m 0644 systemd/warden-priv.service $(UNITDIR)/warden-priv.service
+	install -m 0644 systemd/warden-priv.socket $(UNITDIR)/warden-priv.socket
 	@if [ -d /usr/lib/sysusers.d ] && [ -r systemd/warden.sysusers ]; then \
 		install -m 0644 systemd/warden.sysusers /usr/lib/sysusers.d/warden.conf; \
 	fi
@@ -186,6 +190,7 @@ install:
 
 uninstall:
 	-systemctl disable --now warden 2>/dev/null || true
+	-systemctl stop warden-bpf.socket warden-priv.socket 2>/dev/null || true
 	-systemctl stop warden-tracefs.service 2>/dev/null || true
 	@# ExecStop restores the recorded tracefs owner/mode; this direct fallback
 	@# covers a host where the unit was already unloaded but the grant remains.
@@ -193,7 +198,7 @@ uninstall:
 		$(LIBEXECDIR)/warden-tracefs-grant restore 2>/dev/null || \
 		echo "warning: tracefs grant restore reported an error; inspect manually"; \
 	fi
-	rm -f $(SBINDIR)/warden $(LIBEXECDIR)/warden-tracefs-grant $(UNITDIR)/warden.service $(UNITDIR)/warden-tracefs.service $(UNITDIR)/warden-deadman@.service
+	rm -f $(SBINDIR)/warden $(LIBEXECDIR)/warden-tracefs-grant $(UNITDIR)/warden.service $(UNITDIR)/warden-tracefs.service $(UNITDIR)/warden-deadman@.service $(UNITDIR)/warden-bpf.service $(UNITDIR)/warden-bpf.socket $(UNITDIR)/warden-priv.service $(UNITDIR)/warden-priv.socket
 	-rmdir $(LIBEXECDIR) 2>/dev/null || true
 	@# W-R8: remove the installed docs too, so an upgrade+uninstall of a newer
 	@# build cannot leave a guide describing a binary that is no longer here.

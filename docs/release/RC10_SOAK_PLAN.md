@@ -1,22 +1,30 @@
 # RC.10 24-hour soak plan (pre-registration)
 
-status=`IN_PROGRESS — pre-registration unchanged; soak started 2026-12-23T22:43:37Z (UTC sampling epoch 2026-12-23T22:44:14Z), planned end 2026-12-24T22:44:14Z; no result yet; results appended only after the run`
+status=`COMPLETED — FAIL (soak.memory only); pre-registration unchanged; soak ran 2026-12-23T22:43:37Z (UTC sampling epoch 2026-12-23T22:44:14Z) to planned end 2026-12-24T22:44:14Z (actual 86,499 s, 1,441 samples); 14 of 15 criteria PASS, 1 FAIL; raw evidence exported under evidence/rc10-qualification-campaign/rc10-soak-24h/result/; rc.10 frozen, unqualified; production NOT QUALIFIED`
 
-> **Run status (UTC 2026-12-23):** the pre-registered run has started on the
+> **Run status (UTC 2026-12-25):** the pre-registered run started on the
 > staged artifact/tools below inside the disposable Debian 13 VM
-> `w-rc10-closeout-deb13`. All six SHA-256 values in §3 matched byte for byte and
+> `w-rc10-closeout-deb13` at `2026-12-23T22:43:37Z` (sampling epoch 0
+> `2026-12-23T22:44:14Z`, planned 86,400 s end `2026-12-24T22:44:14Z`).
+> All six SHA-256 values in §3 matched byte for byte and
 > `warden-soak --config /etc/warden-soak/soak.toml --check --strict` exited 0.
-> Driver launch was `2026-12-23T22:43:37Z`; sampling epoch 0 was
-> `2026-12-23T22:44:14Z`, so the planned 86,400 s end is
-> `2026-12-24T22:44:14Z`. Start evidence is archived under
-> `evidence/rc10-qualification-campaign/rc10-soak-24h/start/`. A progress-only
-> snapshot at `2026-12-23T22:53Z` (driver alive, all three units active, samples
-> advancing, bridge/spool zero loss, no `RESULT.txt`) is archived at
-> `evidence/rc10-qualification-campaign/rc10-soak-24h/status-at-2026-12-23T2253Z.txt`;
-> it is not a result. No `RESULT.txt`
-> exists yet and **no soak criterion is claimed as `PASS`, `PARTIAL` or `FAIL`**
-> until the run completes and is analyzed. The pre-registration criteria below
-> were not changed after the run started.
+> Start evidence is archived under
+> `evidence/rc10-qualification-campaign/rc10-soak-24h/start/`; the progress-only
+> snapshot at `2026-12-23T22:53Z` is not a result.
+>
+> The run completed and the raw output was exported read-only to
+> `evidence/rc10-qualification-campaign/rc10-soak-24h/result/`
+> (`SHA256SUMS.txt` verified; `RESULT.txt` SHA-256
+> `972df9b48a65a25e3c1266a108cbb13f31e36f76145dc2f1076c999902a67f3a`,
+> `samples.csv` `270e6ebc1b8c1411952746a07db52c39c264eaa927566249a839158713fd9f29`).
+> Analyzer verdict: **`OVERALL: FAIL`**, solely because **`soak.memory` grew
+> +27.4%** (baseline 56,484 KB → final 71,964 KB; max 73,184 KB; tail slope
+> 478.28 KB/h) against the unchanged **≤25%** bound; the other **14 criteria
+> PASS**. The raw `RESULT.txt` still prints the shared analyzer's legacy
+> `=== RC.2 SOAK RESULT ===` header; that is a cosmetic label only and the raw
+> file was not edited. The pre-registration criteria below were not changed
+> after the run started, no threshold was relaxed, and no result is promoted.
+> See §11 for the full per-criterion result and freeze statement.
 
 This document fixes the workload, duration, acceptance criteria, tool hashes and
 resource bounds **before** the rc.10 soak starts, on the candidate artifact and
@@ -56,9 +64,9 @@ plan: the frozen rc.9 artifact `93456cbe…` / object `c050b2e6…`, the frozen 
 artifact `034c7517…` / object `de280808…`, the rc.10 host build requiring
 `GLIBC_2.39` (not an acceptable portable artifact), and any other intermediate
 build or object are excluded and must not be paired with this plan. **At
-pre-registration the rc.10 24 h soak was `NOT_RUN`.** It started on
-2026-12-23T22:43:37Z and remains **`IN_PROGRESS`** with no result yet; production
-remains `NOT QUALIFIED`.
+pre-registration the rc.10 24 h soak was `NOT_RUN`.** It ran from
+2026-12-23T22:43:37Z to the planned 2026-12-24T22:44:14Z end and completed
+**`FAIL`** solely on `soak.memory` (§11); production remains `NOT QUALIFIED`.
 
 ## 2. Environment
 
@@ -233,3 +241,54 @@ outcome.
   the operational sign-off, which remain the operator's.
 - The candidate binary is unpublished and unqualified, requires glibc `>= 2.34`,
   and a single-server soak does not transfer to any other artifact or object.
+
+## 11. Post-run result and rc.10 freeze statement (2026-12-25)
+
+**Result: `OVERALL: FAIL` on this exact rc.10 artifact/object.** The
+pre-registered run completed on one Debian 13 disposable VM guest
+(`w-rc10-closeout-deb13`, kernel `6.12.122+deb13-amd64`, Debian 13.8) with the
+staged tool hashes unchanged: planned duration 86,400 s, actual
+`actual_duration_s=86499`, sample interval 60 s, 1,441 samples, 600 s warm-up,
+final free disk 7,332 MiB. Analyzer verdict `OVERALL: FAIL`; raw evidence under
+`evidence/rc10-qualification-campaign/rc10-soak-24h/result/` (16 files,
+`SHA256SUMS.txt` verified, 464 KiB; full 398,470,157-byte journal not
+committed, SHA-256 `a7e4f089f5017fc7733986900ccdf16248e9ef9dc33f419447b6f441bec1dac7`
+recorded in `export-environment.txt`).
+
+| ID | Classification | Observed |
+|---|---|---|
+| `soak.samples` | `PASS` | 1,441 samples of ~1,440; max gap 61 s |
+| `soak.availability` | `PASS` | no unplanned downtime samples |
+| `soak.memory` | **`FAIL`** | baseline 56,484 KB → final 71,964 KB (**+27.4%** vs unchanged ≤25% bound), max 73,184 KB, tail slope 478.28 KB/h (vs ≤2,048 KB/h) |
+| `soak.fds` | `PASS` | baseline 181, max 182, final 180 |
+| `soak.threads` | `PASS` | baseline 4, max 4 |
+| `soak.cpu` | `PASS` | mean 10.53% of one vCPU, p95 14.48% |
+| `soak.ring_drops` | `PASS` | max dropped since start 0; `DROPPED` line False |
+| `soak.bridge_lost` | `PASS` | no loss line and 0 `LOST` in every shutdown summary |
+| `soak.delivery` | `PASS` | 375,160 delivered of 375,160 (100.00%), `pending_on_disk 0`, final spool 0 B, exit status 0 |
+| `soak.outage_recovery` | `PASS` | spool peak 3,341,581 B; drained and delivery resumed 59 s after the sink returned |
+| `soak.restart` | `PASS` | stop 21.96 s, startup 10.08 s, PID 3204 → 1220561, spool drained=True |
+| `soak.sighup` | `PASS` | PID 3204 → 3204, up for 115 s after (1 sample) |
+| `soak.disk` | `PASS` | free 7,332 MiB, journal 389,131 KiB, peak spool 3,263 KiB |
+| `soak.kernel` | `PASS` | no OOM/verifier/lockup line in 2 captured kernel-log lines |
+| `soak.liveness` | `PASS` | accepted 357,718 → 373,554 in the final hour |
+
+The 14 other criteria `PASS`; **`soak.memory` is the sole `FAIL`** and makes the
+overall soak `FAIL` under the pre-registered criteria. No threshold, criterion,
+analyzer, tool, artifact, object or SBOM byte was changed after the run
+started. The raw `RESULT.txt` retains the shared analyzer's legacy
+`=== RC.2 SOAK RESULT ===` header; this stale static label is cosmetic and was
+not edited. The soak is one kernel, one virtual host and one local synthetic
+sink; it does not qualify production, armed enforcement, real-environment
+false-positive/availability or any other row.
+
+**rc.10 freeze statement.** `v0.1.0-rc.10` is frozen with its 24 h soak result
+`FAIL` and remains unpublished, untagged and **`NOT QUALIFIED`**: artifact
+SHA-256
+`9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596`,
+embedded object SHA-256
+`c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6`, SBOM
+SHA-256 `dbdea939e37899cebb16cca7c1093d6e2114e01fa2ac475d4eae7610df3d5b1b`.
+Do not rebuild, retag or publish rc.10; any memory-growth remediation belongs
+to a separately scoped successor candidate with fresh pre-registration and
+requalification.

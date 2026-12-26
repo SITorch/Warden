@@ -1,0 +1,26 @@
+=== RC.2 SOAK RESULT ===
+planned_duration_s=86400 actual_duration_s=86499 interval_s=60
+samples=1441 warmup_s=600 disk_free_kb=7508896
+
+CLASSIFICATION: PASS | soak.samples | 1441 samples of ~1440; max gap 61s
+CLASSIFICATION: PASS | soak.availability | no unplanned downtime samples
+CLASSIFICATION: FAIL | soak.memory | baseline 56484 KB -> final 71964 KB (+27.4%), max 73184 KB, tail slope 478.28 KB/h
+CLASSIFICATION: PASS | soak.fds | baseline 181, max 182, final 180
+CLASSIFICATION: PASS | soak.threads | baseline 4, max 4
+CLASSIFICATION: PASS | soak.cpu | mean 10.53% of one vCPU, p95 14.48%
+CLASSIFICATION: PASS | soak.ring_drops | max dropped since start 0; DROPPED line=False
+CLASSIFICATION: PASS | soak.bridge_lost | no loss line and 0 LOST in every shutdown summary
+CLASSIFICATION: PASS | soak.delivery | 375160 delivered of 375160 (100.00%), pending_on_disk 0, final spool 0 B, exit status 0
+CLASSIFICATION: PASS | soak.outage_recovery | spool peak 3341581 B; drained and delivery resumed 59s after the sink returned
+CLASSIFICATION: PASS | soak.restart | stop 21.96s, startup 10.08s, pid 3204 -> 1220561, spool drained=True
+CLASSIFICATION: PASS | soak.sighup | pid 3204 -> 3204, up for 115s after (1 sample(s))=True
+CLASSIFICATION: PASS | soak.disk | free 7332 MiB, journal 389131 KiB, peak spool 3263 KiB
+CLASSIFICATION: PASS | soak.kernel | no OOM/verifier/lockup line in 2 captured line(s)
+CLASSIFICATION: PASS | soak.liveness | accepted 357718 -> 373554 in the final hour
+
+=== LIMITS ===
+One kernel, one virtual host, one synthetic local sink. The sink accepted
+every request and never validated a finding. This is not a WardenCloud
+deployment, not a multi-kernel soak, and not a qualification.
+
+OVERALL: FAIL

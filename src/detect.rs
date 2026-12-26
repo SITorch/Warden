@@ -25,15 +25,16 @@ use crate::enterprise_guard::{
 };
 use crate::events::{
     cap_bit, cap_names, current_user_ns_inum, pidfd_liveness, signal_name, CredAttempt,
-    CredSnapshot, Event, ExeIdentity, FileOp, Kind,
-    Liveness, Protocol, ServiceOp, SignalDelivery, CAP_SET_AMBIENT, CAP_SET_BOUNDING,
-    CAP_SET_EFFECTIVE, CAP_SET_INHERITABLE, CAP_SET_PERMITTED, TASK_COMM_LEN,
-    WARDEN_CRED_ATTEMPT_ENTRY, WARDEN_CRED_ATTEMPT_RESULT, WARDEN_CRED_CHANGE_CAPS,
+    CredSnapshot, Event, ExeIdentity, FileOp, Kind, Liveness, Protocol, ServiceOp, SignalDelivery,
+    CAP_SET_AMBIENT, CAP_SET_BOUNDING, CAP_SET_EFFECTIVE, CAP_SET_INHERITABLE, CAP_SET_PERMITTED,
+    TASK_COMM_LEN, WARDEN_CRED_ATTEMPT_ENTRY, WARDEN_CRED_ATTEMPT_RESULT, WARDEN_CRED_CHANGE_CAPS,
     WARDEN_CRED_CHANGE_EGID, WARDEN_CRED_CHANGE_EUID, WARDEN_CRED_CHANGE_FSGID,
     WARDEN_CRED_CHANGE_FSUID, WARDEN_CRED_CHANGE_GID, WARDEN_CRED_CHANGE_NS,
     WARDEN_CRED_CHANGE_NSUPP, WARDEN_CRED_CHANGE_SECUREBITS, WARDEN_CRED_CHANGE_SGID,
     WARDEN_CRED_CHANGE_SUID, WARDEN_CRED_CHANGE_UID, WARDEN_INTENT_WRITE,
 };
+#[cfg(test)]
+use crate::events::{cgroup_of, exe_of, starttime_of};
 use crate::fleet_context::parse_container_context;
 use crate::incident::IncidentCorrelator;
 use crate::ioc_engine::IocEngine;
@@ -48,10 +49,8 @@ use crate::network_intel::{
 use crate::persistence::{
     package_write_is_low_risk, Observation, PersistenceEvent, PersistenceTracker,
 };
-#[cfg(test)]
-use crate::events::{cgroup_of, exe_of, starttime_of};
-use crate::process_identity::{ExeInode, LifecycleTransition, ProcessIdentityEngine};
 use crate::proc_reader::ProcReader;
+use crate::process_identity::{ExeInode, LifecycleTransition, ProcessIdentityEngine};
 use crate::procscan::{ProcIdentity, Protected};
 use crate::quarantine::{QuarantineController, QuarantineMode};
 use crate::ransomware_defense::{
@@ -311,7 +310,54 @@ struct ProvenanceTierEntry {
     cached_at: Instant,
 }
 
-type ProvenanceTierCache = HashMap<(u32, u64), ProvenanceTierEntry>;
+type ProvenanceTierCache = crate::bounded_lru::BoundedLruMap<(u32, u64), ProvenanceTierEntry>;
+
+/// Returns true when an executable path points to an ephemeral/world-writable
+/// staging location or an unlinked binary — paths where legitimate setuid/system
+/// binaries never live.
+/// Lexically canonicalize a POSIX path by collapsing `//`, `/./`, and `/a/../`
+/// segments without touching the filesystem and without crossing root `/`.
+/// Non-absolute relative paths keep their relative form with `..` segments
+/// collapsed where possible.
+pub(crate) fn canonicalize_lexical_path(path: &str) -> String {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    if trimmed.starts_with("memfd:") {
+        return trimmed.to_string();
+    }
+    let abs = trimmed.starts_with('/');
+    let trailing_slash = trimmed.len() > 1 && trimmed.ends_with('/');
+    let mut parts: Vec<&str> = Vec::new();
+    for seg in trimmed.split('/') {
+        if seg.is_empty() || seg == "." {
+            continue;
+        }
+        if seg == ".." {
+            if abs {
+                parts.pop();
+            } else if parts.last().is_some_and(|p| *p != "..") {
+                parts.pop();
+            } else {
+                parts.push("..");
+            }
+            continue;
+        }
+        parts.push(seg);
+    }
+    let mut out = if abs {
+        let mut s = String::from("/");
+        s.push_str(&parts.join("/"));
+        s
+    } else {
+        parts.join("/")
+    };
+    if trailing_slash && !out.is_empty() && !out.ends_with('/') {
+        out.push('/');
+    }
+    out
+}
 
 /// Returns true when an executable path points to an ephemeral/world-writable
 /// staging location or an unlinked binary — paths where legitimate setuid/system
@@ -321,20 +367,23 @@ fn is_staging_or_ephemeral_exe(path: &str) -> bool {
     if p.is_empty() {
         return false;
     }
-    p.starts_with("/tmp/")
-        || p.starts_with("/var/tmp/")
-        || p.starts_with("/dev/shm/")
-        || p.starts_with("/run/shm/")
-        || p.starts_with("memfd:")
-        || p.starts_with("/memfd:")
-        || p.ends_with("(deleted)")
+    if p.starts_with("memfd:") || p.starts_with("/memfd:") || p.ends_with("(deleted)") {
+        return true;
+    }
+    let canon = canonicalize_lexical_path(p);
+    canon.starts_with("/tmp/")
+        || canon.starts_with("/var/tmp/")
+        || canon.starts_with("/dev/shm/")
+        || canon.starts_with("/run/shm/")
+        || canon.starts_with("/memfd:")
 }
 
 /// Returns true ONLY when `ip` is a globally routable public IP address
 /// (excludes loopback, RFC1918 private, link-local, CGNAT 100.64.0.0/10, ULA,
 /// unspecified, broadcast, and multicast).
 fn is_public_external_ip(ip_str: &str) -> bool {
-    let Ok(ip) = ip_str.parse::<std::net::IpAddr>() else {
+    // R36-T2-07: Canonicalize IPv4-mapped IPv6 before public/private classification.
+    let Some(ip) = crate::net_canon::parse_canonical_ip(ip_str) else {
         return false;
     };
     match ip {
@@ -572,7 +621,7 @@ pub struct Detector {
     /// time is what makes the key an identity rather than a number: the kernel
     /// recycles pids, and a recycled pid necessarily starts later, so a new
     /// occupant misses here instead of inheriting someone else's exe and cgroup.
-    proc_evidence: RefCell<HashMap<(u32, u64), CachedProc>>,
+    proc_evidence: RefCell<crate::bounded_lru::BoundedLruMap<(u32, u64), CachedProc>>,
     /// Complete `/proc` fetches served by this detector. The counter is what turns
     /// "the cache saves reads" from a claim into something a test can assert.
     enrich_fetches: Cell<u64>,
@@ -669,6 +718,7 @@ pub struct Detector {
     /// and the kernel thread id carried in the packed records; no key is ever
     /// derived by guessing a thread from a pid.
     cred_attempts: RefCell<HashMap<(u32, u32), AttemptEvidence>>,
+    cred_attempts_order: RefCell<VecDeque<(u64, (u32, u32))>>,
     kill_chain: RefCell<KillChainCorrelator>,
     net_defense: RefCell<NetworkDefenseEngine>,
     quarantine: RefCell<QuarantineController>,
@@ -904,10 +954,7 @@ fn is_verified_host_root_binary(
         // unverified or foreign-namespace actor cannot claim a host root path.
         return false;
     };
-    if ExeIdentity::of_path(path) != Some(kid) {
-        return false;
-    }
-    true
+    ExeIdentity::of_path(path) == Some(kid)
 }
 
 /// Can the name the process chose for itself be the reason a finding is dropped?
@@ -1099,7 +1146,12 @@ fn identity_note(proc: &ProcessInfo) -> String {
 /// Is `path` `dir` itself or something below it? A bare `starts_with` would call
 /// `/tmpish/stage` a child of `/tmp`, so the boundary byte must be a separator.
 pub(crate) fn under_dir(path: &str, dir: &str) -> bool {
-    let dir = dir.trim_end_matches('/');
+    // R22-T2-08: Canonicalize both path and dir lexically so `/var/../tmp/...`
+    // or `//tmp/...` cannot bypass untrusted-dir staging checks.
+    let canon_path = canonicalize_lexical_path(path);
+    let canon_dir = canonicalize_lexical_path(dir);
+    let dir = canon_dir.trim_end_matches('/');
+    let path = canon_path.as_str();
     path == dir
         || (path.len() > dir.len()
             && path.starts_with(dir)
@@ -1113,8 +1165,12 @@ pub(crate) fn under_dir(path: &str, dir: &str) -> bool {
 /// Only a nested directory (the shipped `/var/lib/warden`) is narrow enough to
 /// be a bookkeeping boundary.
 fn state_dir_of(path: &Path) -> Option<PathBuf> {
-    let parent = path.parent()?;
-    if parent.components().count() < 2 {
+    // R46-T2-03: Canonicalize lexically and require >= 3 components (RootDir +
+    // at least two nested directories such as /var/lib) so bare top-level
+    // directories (/tmp, /var, count == 2) are genuinely refused.
+    let canon = PathBuf::from(canonicalize_lexical_path(&path.to_string_lossy()));
+    let parent = canon.parent()?;
+    if parent.components().count() < 3 {
         return None;
     }
     Some(parent.to_path_buf())
@@ -1225,14 +1281,14 @@ impl Detector {
             visibility: VisibilityLedger::default(),
             file_bursts: RefCell::new(HashMap::new()),
             file_burst_anchors: RefCell::new(HashMap::new()),
-            proc_evidence: RefCell::new(HashMap::new()),
+            proc_evidence: RefCell::new(crate::bounded_lru::BoundedLruMap::new(ENRICH_CACHE_MAX)),
             enrich_fetches: Cell::new(0),
             enrich_hits: Cell::new(0),
             event_proc: RefCell::new(None),
             event_start: Cell::new(None),
             event_scope_depth: Cell::new(0),
             anchor_reads: Cell::new(0),
-            provenance_tier_cache: RefCell::new(HashMap::new()),
+            provenance_tier_cache: RefCell::new(crate::bounded_lru::BoundedLruMap::new(2048)),
             enrich_failed: Cell::new(0),
             self_pid: std::process::id(),
             self_starttime: crate::events::starttime_of(std::process::id()),
@@ -1249,6 +1305,7 @@ impl Detector {
             persistence: RefCell::new(PersistenceTracker::new()),
             network_intel: RefCell::new(NetworkIntelTracker::new()),
             cred_attempts: RefCell::new(HashMap::new()),
+            cred_attempts_order: RefCell::new(VecDeque::new()),
             kill_chain: RefCell::new(KillChainCorrelator::new()),
             net_defense: RefCell::new(NetworkDefenseEngine::new()),
             quarantine: RefCell::new(QuarantineController::new(QuarantineMode::Shadow)),
@@ -2082,6 +2139,7 @@ impl Detector {
     pub fn seed_own_uplink_ips(&self, ips: impl IntoIterator<Item = IpAddr>) {
         let mut known = self.own_uplink_ips.borrow_mut();
         for ip in ips {
+            let ip = crate::net_canon::canonicalize_ip(ip);
             if !known.contains(&ip) {
                 known.push(ip);
             }
@@ -2090,7 +2148,7 @@ impl Detector {
 
     /// D4: is this a control-plane address the daemon itself dials?
     fn is_own_uplink_ip(&self, ip: &str) -> bool {
-        let Ok(ip) = ip.parse::<IpAddr>() else {
+        let Some(ip) = crate::net_canon::parse_canonical_ip(ip) else {
             return false;
         };
         self.own_uplink_ips.borrow().contains(&ip)
@@ -2104,7 +2162,8 @@ impl Detector {
         if path.is_empty() {
             return false;
         }
-        let path = Path::new(path);
+        let canon = canonicalize_lexical_path(path);
+        let path = Path::new(&canon);
         self.own_state_dirs.iter().any(|dir| path.starts_with(dir))
     }
 
@@ -2404,24 +2463,13 @@ impl Detector {
     /// the next read, and the eviction walk in `remember` owns removal, so the
     /// hot path stays a single lookup.
     fn cached_proc(&self, pid: u32, start: u64, ttl: Duration) -> Option<CachedProc> {
-        let hit = self.proc_evidence.borrow().get(&(pid, start)).cloned()?;
+        let hit = self.proc_evidence.borrow().peek(&(pid, start)).cloned()?;
         (hit.fetched_at.elapsed() <= ttl).then_some(hit)
     }
 
     fn remember(&self, pid: u32, start: u64, proc: &ProcessInfo) {
         let mut cache = self.proc_evidence.borrow_mut();
         cache.insert((pid, start), CachedProc::from(proc));
-        if cache.len() > ENRICH_CACHE_MAX {
-            // Full: drop what the window has already aged out, and if even that
-            // leaves it full, drop the whole map. A miss costs three reads; an
-            // entry kept too long costs a wrongly-attributed finding, and the
-            // bound is here because the deployment target is a small VPS.
-            let ttl = self.cfg.runtime.enrich_cache_ttl().unwrap_or_default();
-            cache.retain(|_, entry| entry.fetched_at.elapsed() <= ttl);
-            if cache.len() > ENRICH_CACHE_MAX {
-                cache.clear();
-            }
-        }
     }
 
     /// A READ-mode ptrace from a process whose job is to read /proc is not
@@ -2436,14 +2484,93 @@ impl Detector {
     /// comm-match made the list an evasion target rather than a suppression. Where
     /// no exe could be read the name still carries the read, because a `runc` that
     /// joins namespaces and exits before enrichment is the routine shape.
-    fn benign_reader(&self, comm: &str, exe: Option<&str>) -> bool {
-        // W8-M69: Deleted executables are never benign readers.
-        if exe.is_some_and(|path| path.ends_with(" (deleted)")) {
+    /// Returns true if `raw_exe` (after lexical canonicalization) sits under any
+    /// untrusted/staging directory prefix (configured or default ephemeral paths).
+    fn matches_untrusted_prefix(&self, raw_exe: &str) -> bool {
+        // A kernel-resolved executable path never contains traversal segments;
+        // reject them rather than letting `..` spellings evade staging checks.
+        if raw_exe.split('/').any(|seg| seg == "..") {
+            return true;
+        }
+        let canon = canonicalize_lexical_path(raw_exe);
+        if is_staging_or_ephemeral_exe(&canon) {
+            return true;
+        }
+        self.cfg
+            .exec_rules
+            .untrusted_exe_prefixes
+            .iter()
+            .any(|dir| under_dir(&canon, &canonicalize_lexical_path(dir)))
+    }
+
+    /// Unified host-binary trust check (`RC-3`): enforces non-deleted, non-untrusted
+    /// prefix, verified root-owned non-writable host binary, and host `(dev, ino)`
+    /// binding (same mount namespace / matching kernel inode).
+    fn verify_trusted_host_actor(
+        &self,
+        raw_exe: &str,
+        actor_pid: u32,
+        actor_cgroup: Option<&str>,
+        kernel_inode: Option<ExeIdentity>,
+    ) -> bool {
+        if raw_exe.ends_with(" (deleted)") {
             return false;
         }
+        if self.matches_untrusted_prefix(raw_exe) {
+            return false;
+        }
+        let allow_synthetic = self.fabricated.is_some();
+        is_verified_host_root_binary(raw_exe, kernel_inode, allow_synthetic)
+            && actor_exe_matches_host_binding(
+                raw_exe,
+                actor_pid,
+                actor_cgroup,
+                kernel_inode,
+                allow_synthetic,
+            )
+    }
+
+    #[cfg(test)]
+    fn benign_reader(&self, comm: &str, exe: Option<&str>) -> bool {
+        // W8-M69 / R16-H-01: Deleted or untrusted-prefix executables are never benign readers.
+        // Host-inode/mount-namespace binding is enforced by `benign_reader_for_proc`
+        // on the production path; this deterministic predicate test seam stops at the
+        // lexical path checks so unit tests need not install root-owned host binaries.
+        if let Some(path) = exe {
+            if path.ends_with(" (deleted)") || self.matches_untrusted_prefix(path) {
+                return false;
+            }
+        }
+        self.benign_reader_match(comm, exe)
+    }
+
+    fn benign_reader_for_proc(
+        &self,
+        comm: &str,
+        proc: &ProcessInfo,
+        kernel_inode: Option<ExeIdentity>,
+    ) -> bool {
+        if let Some(path) = proc.exe.as_deref() {
+            if !self.verify_trusted_host_actor(
+                path,
+                proc.pid,
+                proc.cgroup.as_deref(),
+                kernel_inode,
+            ) {
+                return false;
+            }
+        }
+        self.benign_reader_match(comm, proc.exe.as_deref())
+    }
+
+    fn benign_reader_match(&self, comm: &str, exe: Option<&str>) -> bool {
         let pinned = &self.cfg.ptrace_rules.benign_reader_exes;
         if let Some(path) = exe {
-            if pinned.iter().any(|allowed| allowed == path) {
+            let canon = canonicalize_lexical_path(path);
+            if pinned
+                .iter()
+                .any(|allowed| canonicalize_lexical_path(allowed) == canon)
+            {
                 return true;
             }
         }
@@ -2544,6 +2671,12 @@ impl Detector {
                 return None;
             }
         }
+        // R43-T2-03: Run kill-chain correlation after exception filtering and
+        // BEFORE alert_budget.admit() so confirmed multi-stage `kill_chain`
+        // escalations are genuinely exempt from budget suppression.
+        self.kill_chain
+            .borrow_mut()
+            .correlate_and_enrich(&mut f, canon_ancestors);
         if apply_exceptions_and_budget && (!respect_budget_gate || is_budget_eligible(f.event_type))
         {
             match self.alert_budget.borrow_mut().admit(&f) {
@@ -2560,11 +2693,6 @@ impl Detector {
                 }
             }
         }
-        // Only admit non-suppressed findings into stateful kill-chain correlation so
-        // rate-limited floods or exception-matched workloads cannot advance stages.
-        self.kill_chain
-            .borrow_mut()
-            .correlate_and_enrich(&mut f, canon_ancestors);
         let inc = self.incidents.borrow_mut().correlate(&f, canon_ancestors);
         if let Some(obj) = f.detail.as_object_mut() {
             obj.insert(
@@ -3008,30 +3136,12 @@ impl Detector {
                 );
             }
             Kind::Mprotect => {
-                // Exempt standard trusted JIT runtimes outside the app cgroup,
-                // mirroring judge_mprotect's JIT noise boundary.
+                // R43-T2-01: Delegate to the shared is_exempt_trusted_jit_mprotect()
+                // helper so judge_mprotect and observe_taint_lineage enforce identical
+                // boundaries (mmap_file_rwx, mmap_memfd_exec, cgroup_contains, None cgroup).
                 if let Some(canon) = proc_engine.get_active(e.actor_pid) {
                     let proc_info = canon.to_process_info();
-                    let trusted_jit = proc_info.exe.as_deref().is_some_and(|exe| {
-                        !exe.ends_with(" (deleted)")
-                            && (exe.starts_with("/usr/bin/")
-                                || exe.starts_with("/usr/lib/")
-                                || exe.starts_with("/usr/local/bin/")
-                                || exe.starts_with("/opt/")
-                                || exe.starts_with("/snap/"))
-                            && matches!(
-                                basename(exe).to_ascii_lowercase().as_str(),
-                                "node"
-                                    | "java"
-                                    | "dotnet"
-                                    | "chrome"
-                                    | "firefox"
-                                    | "pypy3"
-                                    | "bun"
-                                    | "deno"
-                            )
-                    });
-                    if trusted_jit && !self.actor_in_app_cgroup(&proc_info) {
+                    if self.is_exempt_trusted_jit_mprotect(e, &proc_info) {
                         return;
                     }
                 }
@@ -3604,14 +3714,41 @@ impl Detector {
     /// never matches — a fileless binary is the signal, not the exception — and
     /// `comm` is never consulted, because ceasing to trust it is the point.
     fn exe_allowlisted(&self, proc: &ProcessInfo) -> bool {
+        self.exe_allowlisted_for_event(proc, None)
+    }
+
+    fn exe_allowlisted_for_event(
+        &self,
+        proc: &ProcessInfo,
+        kernel_inode: Option<ExeIdentity>,
+    ) -> bool {
         proc.exe.as_deref().is_some_and(|raw| {
-            !raw.ends_with(" (deleted)")
-                && self
-                    .cfg
-                    .app
-                    .exe_allowlist
-                    .iter()
-                    .any(|allowed| allowed == raw)
+            if raw.ends_with(" (deleted)") {
+                return false;
+            }
+            let canon = canonicalize_lexical_path(raw);
+            let named = self
+                .cfg
+                .app
+                .exe_allowlist
+                .iter()
+                .any(|allowed| canonicalize_lexical_path(allowed) == canon);
+            if !named {
+                return false;
+            }
+            if self.fabricated.is_some() {
+                return true;
+            }
+            // Bind the operator-vouched path to the real host file/process. Unlike
+            // system-daemon trust checks, an application binary need not be root-owned:
+            // the authorization is the configured path plus kernel/host identity.
+            actor_exe_matches_host_binding(
+                raw,
+                proc.pid,
+                proc.cgroup.as_deref(),
+                kernel_inode,
+                false,
+            )
         })
     }
 
@@ -3700,9 +3837,12 @@ impl Detector {
         let unverified_loader_identity = if self.fabricated.is_some() {
             false
         } else {
-            proc.exe
-                .as_deref()
-                .is_none_or(|p| !is_verified_host_root_binary(p, module_k_ino, false))
+            // R46-T2-01: Require full host-actor verification (mount namespace
+            // binding + non-container cgroup + root binary) so a bind-mounted
+            // host kmod inside a container cannot suppress tainted-LKM signals.
+            proc.exe.as_deref().is_none_or(|p| {
+                !self.verify_trusted_host_actor(p, proc.pid, proc.cgroup.as_deref(), module_k_ino)
+            })
         };
 
         Some(Finding {
@@ -3764,9 +3904,12 @@ impl Detector {
         const MAX_BURST_TIMESTAMPS_PER_PID: usize = 2048;
         let count = {
             let dq = map.entry(pid).or_default();
-            dq.push_back(ts_ns);
-            // Evict from the front anything outside [ts_ns - window_ns, ts_ns].
-            let cutoff = ts_ns.saturating_sub(window_ns);
+            // R36-T2-13: Clamp out-of-order per-CPU ring-buffer timestamps monotonically
+            // so a slightly earlier timestamp cannot sit behind a newer one and stall front eviction.
+            let eff_ts = dq.back().copied().unwrap_or(0).max(ts_ns);
+            dq.push_back(eff_ts);
+            // Evict from the front anything outside [eff_ts - window_ns, eff_ts].
+            let cutoff = eff_ts.saturating_sub(window_ns);
             while let Some(&front) = dq.front() {
                 if front < cutoff {
                     dq.pop_front();
@@ -3898,10 +4041,15 @@ pub(crate) fn split_ip_port(dest: &str) -> (Option<String>, Option<u16>) {
         }
         return (None, None);
     }
-    // IPv4: "addr:port" (rsplit so we don't trip on a stray colon, though v4 has none)
+    // Unbracketed IPv6 literal (e.g. "2001:db8::1", "::ffff:192.0.2.1", "fe80::1%eth0")
+    // contains more than one ':'; never split on the last colon.
+    if dest.matches(':').count() > 1 {
+        return (Some(canon(dest)), None);
+    }
+    // IPv4: "addr:port"
     match dest.rsplit_once(':') {
-        Some((addr, port)) => (Some(addr.to_string()), port.parse().ok()),
-        None => (Some(dest.to_string()), None),
+        Some((addr, port)) => (Some(canon(addr)), port.parse().ok()),
+        None => (Some(canon(dest)), None),
     }
 }
 
@@ -3933,7 +4081,19 @@ pub(crate) fn has_path_prefix(path: &str, prefix: &str) -> bool {
     if prefix.is_empty() {
         return false;
     }
-    if !path.starts_with(prefix) {
+    let path_c = if path.contains("//") || path.contains("/.") {
+        std::borrow::Cow::Owned(canonicalize_lexical_path(path))
+    } else {
+        std::borrow::Cow::Borrowed(path)
+    };
+    let prefix_c = if prefix.contains("//") || prefix.contains("/.") {
+        std::borrow::Cow::Owned(canonicalize_lexical_path(prefix))
+    } else {
+        std::borrow::Cow::Borrowed(prefix)
+    };
+    let path = path_c.as_ref();
+    let prefix = prefix_c.as_ref();
+    if prefix.is_empty() || !path.starts_with(prefix) {
         return false;
     }
     if path.len() == prefix.len() {

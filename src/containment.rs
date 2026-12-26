@@ -19,7 +19,7 @@ use std::collections::HashSet;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::blind_spots::{
@@ -301,18 +301,8 @@ impl ContainmentController {
         };
         let mut lifeline_count = 0usize;
 
-        // RASA-004: Lift any prior containment handles BEFORE snapshotting pre-state
-        // so re-engagement never records previous containment entries as original baseline
-        // or leaves stale handles orphaned when a lifeline changes.
-        if let (Some(pol), Some(m4), Some(m6)) = (
-            egress_pol.as_deref_mut(),
-            lpm_v4.as_deref_mut(),
-            lpm_v6.as_deref_mut(),
-        ) {
-            self.restore_handles(pol, m4, m6);
-        } else {
-            self.handles = InstalledKernelHandles::default();
-        }
+        // R22-T1-01: Snapshot live maps BEFORE mutating or restoring prior handles so
+        // any map read failure during SIGHUP rehydration never strips active containment.
         let mut exact_keys = Vec::new();
         let mut v4_keys = Vec::new();
         let mut v6_keys = Vec::new();
@@ -322,9 +312,46 @@ impl ContainmentController {
             lpm_v4.as_deref_mut(),
             lpm_v6.as_deref_mut(),
         ) {
-            let existing_exact = pol.entries()?;
-            let existing_v4 = m4.entries()?;
-            let existing_v6 = m6.entries()?;
+            // Probe readability before touching any live handle.
+            let _ = pol.entries()?;
+            let _ = m4.entries()?;
+            let _ = m6.entries()?;
+            // R37-T1-04: Do not tear down existing containment rules before installing
+            // replacement rules on re-engagement; preserve pre-containment originals so
+            // replacement happens atomically with zero open window.
+            let mut existing_exact = pol.entries()?;
+            let mut existing_v4 = m4.entries()?;
+            let mut existing_v6 = m6.entries()?;
+            for (k, orig) in &self.handles.exact_keys {
+                match orig {
+                    Some(r) => {
+                        existing_exact.insert(*k, *r);
+                    }
+                    None => {
+                        existing_exact.remove(k);
+                    }
+                }
+            }
+            for (k, orig) in &self.handles.lpm_v4_keys {
+                match orig {
+                    Some(r) => {
+                        existing_v4.insert(*k, *r);
+                    }
+                    None => {
+                        existing_v4.remove(k);
+                    }
+                }
+            }
+            for (k, orig) in &self.handles.lpm_v6_keys {
+                match orig {
+                    Some(r) => {
+                        existing_v6.insert(*k, *r);
+                    }
+                    None => {
+                        existing_v6.remove(k);
+                    }
+                }
+            }
 
             let rollback = |pol_m: &mut dyn EgressPolicyMap,
                             m4_m: &mut dyn EgressLpmV4Map,
@@ -483,6 +510,50 @@ impl ContainmentController {
             }
         }
 
+        // R37-T1-04: Prune only stale handles from the previous engagement that are
+        // not part of the newly installed containment rule set.
+        if let (Some(pol), Some(m4), Some(m6)) = (egress_pol.as_deref_mut(), lpm_v4.as_deref_mut(), lpm_v6.as_deref_mut()) {
+            let new_exact: std::collections::BTreeSet<EgressKey> =
+                exact_keys.iter().map(|(k, _)| *k).collect();
+            let new_v4: std::collections::BTreeSet<LpmV4KeySpec> =
+                v4_keys.iter().map(|(k, _)| *k).collect();
+            let new_v6: std::collections::BTreeSet<LpmV6KeySpec> =
+                v6_keys.iter().map(|(k, _)| *k).collect();
+            // R39-T1-04: Log errors during stale containment handle pruning instead of discarding them.
+            for (k, orig) in self.handles.exact_keys.iter().rev() {
+                if !new_exact.contains(k) {
+                    let res = match orig {
+                        Some(r) => pol.insert(k, r),
+                        None => pol.remove(k),
+                    };
+                    if let Err(e) = res {
+                        log::warn!("containment: re-engage stale exact-key prune failed: {e}");
+                    }
+                }
+            }
+            for (k, orig) in self.handles.lpm_v4_keys.iter().rev() {
+                if !new_v4.contains(k) {
+                    let res = match orig {
+                        Some(r) => m4.insert(k, r),
+                        None => m4.remove(k),
+                    };
+                    if let Err(e) = res {
+                        log::warn!("containment: re-engage stale LPMv4 prune failed: {e}");
+                    }
+                }
+            }
+            for (k, orig) in self.handles.lpm_v6_keys.iter().rev() {
+                if !new_v6.contains(k) {
+                    let res = match orig {
+                        Some(r) => m6.insert(k, r),
+                        None => m6.remove(k),
+                    };
+                    if let Err(e) = res {
+                        log::warn!("containment: re-engage stale LPMv6 prune failed: {e}");
+                    }
+                }
+            }
+        }
         let prev_handles = std::mem::replace(
             &mut self.handles,
             InstalledKernelHandles {
@@ -533,37 +604,53 @@ impl ContainmentController {
         pol: &mut dyn EgressPolicyMap,
         m4: &mut dyn EgressLpmV4Map,
         m6: &mut dyn EgressLpmV6Map,
-    ) {
+    ) -> Vec<String> {
+        // R40-T1-01: Retain failed handle restorations for retry and report all
+        // BPF map errors to the caller instead of silently draining them.
+        let mut errs = Vec::new();
+        let mut failed_exact = Vec::new();
         for (k, prev) in self.handles.exact_keys.drain(..).rev() {
-            match prev {
-                Some(r) => {
-                    let _ = pol.insert(&k, &r);
-                }
-                None => {
-                    let _ = pol.remove(&k);
-                }
+            let res = match &prev {
+                Some(r) => pol.insert(&k, r),
+                None => pol.remove(&k),
+            };
+            if let Err(e) = res {
+                errs.push(format!("restore exact egress key {k:?}: {e}"));
+                failed_exact.push((k, prev));
             }
         }
+        failed_exact.reverse();
+        self.handles.exact_keys = failed_exact;
+
+        let mut failed_v4 = Vec::new();
         for (k, prev) in self.handles.lpm_v4_keys.drain(..).rev() {
-            match prev {
-                Some(r) => {
-                    let _ = m4.insert(&k, &r);
-                }
-                None => {
-                    let _ = m4.remove(&k);
-                }
+            let res = match &prev {
+                Some(r) => m4.insert(&k, r),
+                None => m4.remove(&k),
+            };
+            if let Err(e) = res {
+                errs.push(format!("restore lpm_v4 key {k:?}: {e}"));
+                failed_v4.push((k, prev));
             }
         }
+        failed_v4.reverse();
+        self.handles.lpm_v4_keys = failed_v4;
+
+        let mut failed_v6 = Vec::new();
         for (k, prev) in self.handles.lpm_v6_keys.drain(..).rev() {
-            match prev {
-                Some(r) => {
-                    let _ = m6.insert(&k, &r);
-                }
-                None => {
-                    let _ = m6.remove(&k);
-                }
+            let res = match &prev {
+                Some(r) => m6.insert(&k, r),
+                None => m6.remove(&k),
+            };
+            if let Err(e) = res {
+                errs.push(format!("restore lpm_v6 key {k:?}: {e}"));
+                failed_v6.push((k, prev));
             }
         }
+        failed_v6.reverse();
+        self.handles.lpm_v6_keys = failed_v6;
+
+        errs
     }
 
     pub fn lift_on_maps(
@@ -572,6 +659,16 @@ impl ContainmentController {
         lpm_v4: Option<&mut dyn EgressLpmV4Map>,
         lpm_v6: Option<&mut dyn EgressLpmV6Map>,
     ) -> Option<ContainmentState> {
+        let (prev, _) = self.lift_on_maps_checked(egress_pol, lpm_v4, lpm_v6);
+        prev
+    }
+
+    fn lift_on_maps_checked(
+        &mut self,
+        egress_pol: Option<&mut dyn EgressPolicyMap>,
+        lpm_v4: Option<&mut dyn EgressLpmV4Map>,
+        lpm_v6: Option<&mut dyn EgressLpmV6Map>,
+    ) -> (Option<ContainmentState>, Result<()>) {
         self.auto_lift_deadline = None;
         if let (Some(pol), Some(m4), Some(m6)) = (egress_pol, lpm_v4, lpm_v6) {
             self.restore_handles(pol, m4, m6);
@@ -597,8 +694,8 @@ impl ContainmentController {
             self.handles = InstalledKernelHandles::default();
         }
         let prev = self.state.take();
-        let _ = self.persist_state();
-        prev
+        let res = self.persist_state();
+        (prev, res)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -612,11 +709,49 @@ impl ContainmentController {
         mono_now_ns: u64,
         auto_lift_secs: u64,
     ) -> Result<ContainmentApplySummary> {
+        self.engage_loaded_inner(
+            loaded,
+            lifeline,
+            command_id,
+            reason,
+            now_unix,
+            mono_now_ns,
+            auto_lift_secs,
+            false,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn engage_loaded_inner(
+        &mut self,
+        loaded: &mut Loaded,
+        lifeline: &ContainmentLifeline,
+        command_id: &str,
+        reason: &str,
+        now_unix: i64,
+        mono_now_ns: u64,
+        auto_lift_secs: u64,
+        is_rehydrate: bool,
+    ) -> Result<ContainmentApplySummary> {
         let has_egress = loaded.egress_containment_usable();
         let has_xdp = loaded.xdp_effective();
         if !has_egress && !has_xdp {
             bail!("containment refused: zero usable kernel network hooks attached (neither active cgroup egress nor XDP)");
         }
+
+        // R45-T2-01: Pre-validate XDP allow sets / extra_cidrs BEFORE mutating any
+        // kernel maps, gates, or persisted state.
+        let prevalidated_xdp = if has_xdp {
+            Some(build_xdp_allow_sets(lifeline)?)
+        } else {
+            None
+        };
+        // R45-T2-01: Any re-engagement while containment is already active must
+        // preserve active containment on failure rather than tearing it down.
+        let preserve_existing = is_rehydrate || self.is_contained();
+
+        let prev_state_snapshot = self.state.clone();
+        let prev_deadline_snapshot = self.auto_lift_deadline;
 
         let prev_egress_arm = if has_egress {
             Some(loaded.egress_armed().unwrap_or(false))
@@ -662,11 +797,52 @@ impl ContainmentController {
             .and_then(|s| s.prev_xdp_synproxy_arm)
             .or(prev_xdp_synproxy_arm);
 
+        // R19-T2-02: During rehydration of already-active containment, NEVER tear down
+        // active containment or remove `cloud_containment.json` on failure; preserve
+        // fail-closed state and record `degraded_reason` instead.
+        macro_rules! rollback_or_preserve {
+            ($stage:expr, $err:expr) => {{
+                if preserve_existing {
+                    self.state = prev_state_snapshot;
+                    self.auto_lift_deadline = prev_deadline_snapshot;
+                    self.degraded_reason = Some(format!(
+                        "containment update/rehydration failed during {}: {}",
+                        $stage, $err
+                    ));
+                    log::error!(
+                        "containment: endpoint:self_degraded: containment update failed during {} ({}); preserving active containment state",
+                        $stage, $err
+                    );
+                    return Err($err);
+                } else {
+                    let disarm_res = loaded.set_containment_arm(false);
+                    let lifted = self.lift_loaded(loaded, false);
+                    if let Err(de) = disarm_res {
+                        log::error!(
+                            "containment: rollback set_containment_arm(false) FAILED after {} error ({}): {}",
+                            $stage, $err, de
+                        );
+                        return Err($err.context(format!(
+                            "containment rollback set_containment_arm(false) failed: {de}"
+                        )));
+                    }
+                    if !lifted {
+                        log::error!(
+                            "containment: rollback lift_loaded FAILED after {} error: {}",
+                            $stage, $err
+                        );
+                        return Err($err.context("containment rollback lift_loaded failed"));
+                    }
+                    return Err($err);
+                }
+            }};
+        }
+
         // RASA-004 + RC7-REG-04: Install egress & XDP containment maps, arm
         // `CFG_CONTAINMENT_ARM = 1` on BOTH egress and XDP-only hosts, and roll back cleanly on failure.
         let lifeline_entries = if has_egress {
             let (pol, m4, m6) = loaded.egress_policy_and_lpm_ungated();
-            let count = self.engage_on_maps_inner(
+            let count = match self.engage_on_maps_inner(
                 Some(pol),
                 Some(m4),
                 Some(m6),
@@ -678,15 +854,18 @@ impl ContainmentController {
                 auto_lift_secs,
                 preserved_gates,
                 false,
-            )?;
+            ) {
+                Ok(c) => c,
+                Err(e) => {
+                    rollback_or_preserve!("egress map sync", e);
+                }
+            };
             if let Err(e) = loaded
                 .set_egress_arm(true)
                 .and_then(|()| loaded.set_egress_pkt_arm(true))
                 .and_then(|()| loaded.set_containment_arm(true))
             {
-                let _ = loaded.set_containment_arm(false);
-                self.lift_loaded(loaded, false);
-                return Err(e);
+                rollback_or_preserve!("egress arm", e);
             }
             count
         } else {
@@ -704,17 +883,14 @@ impl ContainmentController {
                 false,
             )?;
             if let Err(e) = loaded.set_containment_arm(true) {
-                let _ = loaded.set_containment_arm(false);
-                self.lift_loaded(loaded, false);
-                return Err(e);
+                rollback_or_preserve!("containment arm", e);
             }
             count
         };
         if let Some(ref mut st) = self.state {
             st.prev_xdp_synproxy_arm = preserved_synproxy;
             if let Err(e) = self.persist_state() {
-                self.lift_loaded(loaded, false);
-                return Err(e);
+                rollback_or_preserve!("state persist", e);
             }
         }
         // RC7-118: Only clear `degraded_reason` when an explicit operator command
@@ -728,17 +904,16 @@ impl ContainmentController {
             self.degraded_reason = None;
         }
 
-        if has_xdp {
-            let xdp_res = build_xdp_allow_sets(lifeline).and_then(|(xv4, xv6)| {
+        if let Some((xv4, xv6)) = prevalidated_xdp {
+            let xdp_res = (|| -> Result<()> {
                 loaded.xdp_set_containment_allow(xv4, xv6)?;
                 loaded.xdp_engage_containment(exp_mono)?;
                 loaded.set_xdp_synproxy_arm(false)?;
                 loaded.set_xdp_mode(XdpMode::Armed)?;
                 Ok(())
-            });
+            })();
             if let Err(e) = xdp_res {
-                self.lift_loaded(loaded, false);
-                return Err(e);
+                rollback_or_preserve!("XDP engage", e);
             }
         }
 
@@ -750,8 +925,9 @@ impl ContainmentController {
         })
     }
 
-    /// RC7-256: Re-apply containment maps after SIGHUP without resetting
-    /// `engaged_at_unix`, `auto_lift_at_unix`, or the monotonic `auto_lift_deadline`.
+    /// RC7-256 + R19-T2-02: Re-apply containment maps after SIGHUP without resetting
+    /// `engaged_at_unix`, `auto_lift_at_unix`, or the monotonic `auto_lift_deadline`,
+    /// and without tearing down active containment if rehydration fails.
     pub fn rehydrate_loaded(
         &mut self,
         loaded: &mut Loaded,
@@ -764,7 +940,7 @@ impl ContainmentController {
         };
         let orig_deadline = self.auto_lift_deadline;
         let rem_secs = self.remaining_auto_lift_secs(now_unix);
-        let summary = self.engage_loaded(
+        let summary = self.engage_loaded_inner(
             loaded,
             lifeline,
             &orig.command_id,
@@ -772,6 +948,7 @@ impl ContainmentController {
             now_unix,
             mono_now_ns,
             rem_secs,
+            true,
         )?;
         if let Some(ref mut st) = self.state {
             let needs_persist = st.engaged_at_unix != orig.engaged_at_unix
@@ -789,6 +966,13 @@ impl ContainmentController {
     }
 
     pub fn lift_loaded(&mut self, loaded: &mut Loaded, force_disarm: bool) -> bool {
+        self.lift_loaded_checked(loaded, force_disarm).unwrap_or(false)
+    }
+
+    /// R19-T2-03: Checked containment lift that propagates both kernel disarm
+    /// failures and persisted-state removal failures to the caller so cloud
+    /// commands never report `ok = true` on a partial or failed lift.
+    pub fn lift_loaded_checked(&mut self, loaded: &mut Loaded, force_disarm: bool) -> Result<bool> {
         let had = self.is_contained();
         if let Err(e) = loaded.set_containment_arm(false) {
             // MH-01: keep the containment state, lifeline and catch-all maps
@@ -799,16 +983,27 @@ impl ContainmentController {
             log::error!(
                 "containment: endpoint:self_degraded: clearing CFG_CONTAINMENT_ARM during lift failed ({e}); retaining lifeline and containment maps"
             );
-            return false;
+            return Err(e.context("clearing CFG_CONTAINMENT_ARM during containment lift failed"));
         }
         self.degraded_reason = None;
         // NEW-1: Always clean up BPF containment maps (`u32::MAX` lifelines and `/0`
         // deny rules) and restore egress arming state even if `cgroup_orphaned` flipped
         // true while contained.
-        let prev = {
+        // R37-T1-05: Keep `self.state` intact until all post-map kernel restoration
+        // calls succeed so a partial lift never clears containment state prematurely.
+        let prev = self.state.clone();
+        let prev_deadline = self.auto_lift_deadline;
+        // R22-T1-03 / R40-T1-01: Track kernel teardown errors including failed
+        // handle restorations so partial lifts stay degraded and retryable.
+        let mut kernel_errs: Vec<String> = Vec::new();
+        {
             let (pol, m4, m6) = loaded.egress_policy_and_lpm_ungated();
-            self.lift_on_maps(Some(pol), Some(m4), Some(m6))
-        };
+            let handle_errs = self.restore_handles(pol, m4, m6);
+            for he in handle_errs {
+                log::error!("containment: endpoint:self_degraded: {he}");
+                kernel_errs.push(he);
+            }
+        }
 
         let removed_xdp_shun = loaded.xdp_clear_containment();
         log::debug!("containment: cleared {removed_xdp_shun} XDP containment shun entries");
@@ -816,6 +1011,7 @@ impl ContainmentController {
             log::error!(
                 "containment: endpoint:self_degraded: clearing XDP containment lifeline allowlist failed ({e})"
             );
+            kernel_errs.push(format!("xdp_clear_containment_allow: {e}"));
         }
 
         if let Some(st) = prev {
@@ -830,8 +1026,12 @@ impl ContainmentController {
             } else {
                 false
             };
-            let _ = loaded.set_egress_arm(arm);
-            let _ = loaded.set_egress_pkt_arm(pkt);
+            if let Err(e) = loaded.set_egress_arm(arm) {
+                kernel_errs.push(format!("set_egress_arm({arm}): {e}"));
+            }
+            if let Err(e) = loaded.set_egress_pkt_arm(pkt) {
+                kernel_errs.push(format!("set_egress_pkt_arm({pkt}): {e}"));
+            }
             if loaded.xdp_effective() {
                 let xmode = if force_disarm {
                     XdpMode::Disabled
@@ -843,11 +1043,29 @@ impl ContainmentController {
                 } else {
                     st.prev_xdp_synproxy_arm.unwrap_or(false)
                 };
-                let _ = loaded.set_xdp_synproxy_arm(prev_synproxy);
-                let _ = loaded.set_xdp_mode(xmode);
+                if let Err(e) = loaded.set_xdp_synproxy_arm(prev_synproxy) {
+                    kernel_errs.push(format!("set_xdp_synproxy_arm({prev_synproxy}): {e}"));
+                }
+                if let Err(e) = loaded.set_xdp_mode(xmode) {
+                    kernel_errs.push(format!("set_xdp_mode({xmode:?}): {e}"));
+                }
             }
         }
-        had
+        if !kernel_errs.is_empty() {
+            let err_summary = kernel_errs.join("; ");
+            self.auto_lift_deadline = prev_deadline;
+            // R39-T1-04: Surface partial-lift degraded state so health checks distinguish
+            // a partial lift awaiting retry from normal active containment.
+            self.degraded_reason = Some(format!("partial_lift: {err_summary}"));
+            anyhow::bail!(
+                "containment lift encountered kernel restoration errors: {err_summary}"
+            );
+        }
+        self.state = None;
+        self.auto_lift_deadline = None;
+        self.persist_state()
+            .context("removing persisted containment state failed")?;
+        Ok(had)
     }
 
     pub fn reconcile_auto_lift(&mut self, loaded: &mut Loaded, now_unix: i64) -> bool {
@@ -1315,7 +1533,9 @@ mod tests {
             .find("if let Err(e) = loaded.set_containment_arm(false)")
             .expect("disarm failure branch");
         let after = &src[fail_branch..];
-        let return_false = after.find("return false;").expect("early fail-closed return");
+        let return_false = after
+            .find("return false;")
+            .expect("early fail-closed return");
         let cleanup = after
             .find("self.lift_on_maps(")
             .expect("map cleanup after successful disarm");
@@ -1328,10 +1548,22 @@ mod tests {
     #[test]
     fn mh07_auto_lift_deadline_uses_boottime_nanoseconds() {
         assert_eq!(deadline_from_now(5_000_000_000, 600), 605_000_000_000);
-        assert_eq!(remaining_secs_from_deadline(5_000_000_000, 605_000_000_000), 600);
-        assert_eq!(remaining_secs_from_deadline(605_000_000_000, 605_000_000_000), 0);
-        assert_eq!(remaining_secs_from_deadline(604_500_000_000, 605_000_000_000), 1);
-        assert_eq!(remaining_secs_from_deadline(700_000_000_000, 605_000_000_000), 0);
+        assert_eq!(
+            remaining_secs_from_deadline(5_000_000_000, 605_000_000_000),
+            600
+        );
+        assert_eq!(
+            remaining_secs_from_deadline(605_000_000_000, 605_000_000_000),
+            0
+        );
+        assert_eq!(
+            remaining_secs_from_deadline(604_500_000_000, 605_000_000_000),
+            1
+        );
+        assert_eq!(
+            remaining_secs_from_deadline(700_000_000_000, 605_000_000_000),
+            0
+        );
         assert!(
             crate::events::clock_ns(libc::CLOCK_BOOTTIME).is_some(),
             "CLOCK_BOOTTIME must be readable on Linux"

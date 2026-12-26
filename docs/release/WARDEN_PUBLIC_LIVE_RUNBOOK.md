@@ -1,4 +1,60 @@
-# WARDEN Public Release Candidate 9 — sanitized live-validation runbook
+# WARDEN Public Release Candidate 11 — sanitized live-validation runbook
+
+This runbook is the public-facing replacement for excluded raw validation logs
+(`scripts/LIVE_VALIDATION.md`) and superseded operator guides. It describes how
+to reproduce only the read-only checks and the narrowly scoped, disposable-VM
+checks whose sanitized results are summarized in the PRQ reports below. It does
+not contain a raw host log, credential, hostname, account, PID, or private IP.
+
+> **Status boundary:** WARDEN `v0.1.0-rc.11` (Public Release Candidate 11) is
+> an unpublished, untagged, unqualified experimental source candidate and not a
+> qualified EDR/XDR replacement; no rc.11 tag, package, published artifact or
+> qualification record is claimed. It carries the Wave-19 fixes and hardening:
+> systemd socket activation for the opt-in broker/privileged daemons
+> (`warden-bpf.socket` and `warden-priv.socket`), stack-allocated egress packet
+> state, fail-closed init-namespace TGID derivation, and pinned `rustls`/`ring`
+> TLS with no custom crypto and no `libssl`/`libcrypto` linkage.
+>
+> The current object is the rc.11 embedded eBPF object: 2,208,392 bytes, SHA-256
+> `296b0174fd2fe125a1c2bc1010b136956f83af96949e83e5b5ad9fa52742f7c6`, FNV-1a
+> `c0822507787a121d` (`bpf/.built-from` source digest
+> `9d3fc3fb216598cc2b52c964fe087b4d79e563b0457609fed673ee1863e35c4f`; 84
+> program sections / 90 program symbols: 75 logical CO-RE eBPF programs
+> including 32 observational sensors, 6 `fexit` counters and thirty BPF-LSM
+> hooks, 4 cgroup egress gates, 2 `cgroup_skb` wire taps and 1 optional XDP
+> shield; plus 6 cross-kernel ABI variants and 9 `fentry` trampolines). An
+> unpublished, unqualified host-built candidate binary was built once from this
+> tree on this host with glibc 2.39 (`target/release/warden`, 11,529,512 bytes,
+> SHA-256
+> `01e9799bd1fd277e1465a3c4bac21aa18ce447b19af579564675df56ce11269a`, highest
+> required symbol `GLIBC_2.39`, dynamically linked only to `libc.so.6`,
+> `libm.so.6` and `libgcc_s.so.1`; no `libssl`/`libcrypto` linkage; reporting
+> `warden 0.1.0-rc.11 — eBPF object 2208392 bytes (fnv-1a c0822507787a121d)`);
+> it is not a qualification artifact.
+>
+> **This object/artifact has not been requalified as a whole**, and production
+> remains `NOT QUALIFIED`. No Release Candidate 11 privileged qualification row
+> has been executed: the five guest-kernel compatibility rows, standalone
+> egress and kill-responder matrices, bare-host row, clean-host
+> installer/operator row, qualification campaign Phases 1–4, live production
+> WardenCloud/SENTINEL delivery, E-09 forced insert refusal, official Phase 4
+> TP/FN/TN/FP adjudication, 24 h soak and 24 h real-environment
+> false-positive/availability measurement are all `NOT_RUN` on the current
+> Release Candidate 11 object.
+>
+> **Historical evidence does not transfer.** The rc.10 artifact
+> `9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596` / object
+> `c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6` evidence
+> in the historical rc.10 section below applies only to that artifact/object,
+> including its completed 24 h soak **`FAIL`** solely on `soak.memory` (+27.4%
+> against the unchanged ≤25% bound; other 14 criteria `PASS`; raw evidence
+> under `evidence/rc10-qualification-campaign/rc10-soak-24h/result/`). The
+> historical rc.9 and rc.8 sections and all earlier evidence likewise apply
+> only to their own artifacts/objects and must not be carried forward as
+> qualification of the current Release Candidate 11 object. `NOT_RUN`, `SKIP`,
+> `FAIL`, `PARTIAL` and `BLOCKED` are never reported as `PASS`.
+
+# Historical — WARDEN Public Release Candidate 9 sanitized live-validation runbook (superseded; retained as historical record only)
 
 This runbook is the public-facing replacement for excluded raw validation logs
 (`scripts/LIVE_VALIDATION.md`) and superseded operator guides. It describes how
@@ -162,7 +218,7 @@ not contain a raw host log, credential, hostname, account, PID, or private IP.
 > rc.9 they are `NOT_RUN`. Do not enable `allow_remote_commands` on a host you
 > cannot recover through an out-of-band console.
 
-# WARDEN Public Release Candidate 10 — sanitized live-validation runbook
+# Historical — WARDEN Public Release Candidate 10 sanitized live-validation runbook (superseded; 24 h soak FAIL; retained as historical record only)
 
 This runbook is the public-facing replacement for excluded raw validation logs
 (`scripts/LIVE_VALIDATION.md`) and superseded operator guides. It describes how
@@ -230,13 +286,18 @@ not contain a raw host log, credential, hostname, account, PID, or private IP.
 > not official Phase 4 TP/FN/TN/FP evidence), all with no artifact/object byte
 > changed. Evidence is under `evidence/rc10-qualification-campaign/`.
 >
-> The 24 h synthetic soak is `IN_PROGRESS` on the current Release Candidate 10
-> object (started 2026-12-23T22:43:37Z, sampling epoch 0
-> `2026-12-23T22:44:14Z`, planned end `2026-12-24T22:44:14Z`; staged hashes
-> match, config check rc 0, start evidence under
-> `evidence/rc10-qualification-campaign/rc10-soak-24h/start/`; no `RESULT.txt`
-> yet and no criterion claimed; `docs/release/RC10_SOAK_PLAN.md` pre-registers
-> the soak).
+> The 24 h synthetic soak completed **`FAIL`** on the current Release
+> Candidate 10 object, solely on `soak.memory` (**+27.4%** against the
+> unchanged ≤25% bound: baseline 56,484 KB → final 71,964 KB, max 73,184 KB,
+> tail slope 478.28 KB/h; other 14 of 15 criteria `PASS`, 1,441 samples,
+> actual 86,499 s; run 2026-12-23T22:43:37Z to planned end
+> 2026-12-24T22:44:14Z; `docs/release/RC10_SOAK_PLAN.md` pre-registered the
+> unchanged criteria). Raw evidence is under
+> `evidence/rc10-qualification-campaign/rc10-soak-24h/result/`
+> (`SHA256SUMS.txt` verified; raw `RESULT.txt` retains the cosmetic legacy
+> `=== RC.2 SOAK RESULT ===` header; full journal not committed, SHA-256
+> `a7e4f089…` in `export-environment.txt`; no threshold changed; rc.10
+> frozen/unqualified).
 >
 > **Still `NOT_RUN` on the current Release Candidate 10 object:** live
 > production WardenCloud/SENTINEL delivery, E-09 forced insert refusal,

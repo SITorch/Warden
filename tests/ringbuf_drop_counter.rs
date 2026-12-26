@@ -246,7 +246,7 @@ fn warden_reserve_event_is_non_recursive_and_counts_all_reserve_failures() {
         let sh_size = u64::from_le_bytes(OBJ[base + 32..base + 40].try_into().unwrap()) as usize;
         let sh_info = u32::from_le_bytes(OBJ[base + 44..base + 48].try_into().unwrap()) as usize;
         let sh_entsize = u64::from_le_bytes(OBJ[base + 56..base + 64].try_into().unwrap()) as usize;
-        if sh_entsize < 16 || sh_size % sh_entsize != 0 {
+        if sh_entsize < 16 || !sh_size.is_multiple_of(sh_entsize) {
             continue;
         }
         for rel in OBJ[sh_offset..sh_offset + sh_size].chunks_exact(sh_entsize) {
@@ -275,7 +275,7 @@ fn warden_reserve_event_is_non_recursive_and_counts_all_reserve_failures() {
         let sh_offset = u64::from_le_bytes(OBJ[base + 24..base + 32].try_into().unwrap()) as usize;
         let sh_size = u64::from_le_bytes(OBJ[base + 32..base + 40].try_into().unwrap()) as usize;
         let sh_entsize = u64::from_le_bytes(OBJ[base + 56..base + 64].try_into().unwrap()) as usize;
-        if sh_entsize < 24 || sh_size % sh_entsize != 0 {
+        if sh_entsize < 24 || !sh_size.is_multiple_of(sh_entsize) {
             continue;
         }
         for sym in OBJ[sh_offset..sh_offset + sh_size].chunks_exact(sh_entsize) {
@@ -286,8 +286,8 @@ fn warden_reserve_event_is_non_recursive_and_counts_all_reserve_failures() {
             if (st_info & 0xf) == 2
                 && st_shndx < e_shnum
                 && st_size > 0
-                && st_value % 8 == 0
-                && st_size % 8 == 0
+                && st_value.is_multiple_of(8)
+                && st_size.is_multiple_of(8)
             {
                 bpf_funcs.push(BpfFunc {
                     section: st_shndx,
@@ -320,17 +320,13 @@ fn warden_reserve_event_is_non_recursive_and_counts_all_reserve_failures() {
                             continue;
                         }
                         let caller = bpf_funcs.iter().position(|f| {
-                            f.section == i
-                                && insn_idx >= f.start_insn
-                                && insn_idx < f.end_insn
+                            f.section == i && insn_idx >= f.start_insn && insn_idx < f.end_insn
                         });
                         let target = insn_idx as i64 + 1 + i64::from(imm);
                         let callee = if target >= 0 {
                             let target = target as usize;
                             bpf_funcs.iter().position(|f| {
-                                f.section == i
-                                    && target >= f.start_insn
-                                    && target < f.end_insn
+                                f.section == i && target >= f.start_insn && target < f.end_insn
                             })
                         } else {
                             None

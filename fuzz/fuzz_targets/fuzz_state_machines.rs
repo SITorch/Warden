@@ -37,7 +37,7 @@ fuzz_target!(|input: StateMachineInput<'_>| {
             TaintOp::Fork { parent, pstart, child, cstart, ts } => {
                 tracker.on_fork_anchored(*parent, *pstart, *child, *cstart, *ts);
             }
-            TaintOp::Exit { pid } => tracker.on_exit(*pid),
+            TaintOp::Exit { pid } => tracker.on_exit(*pid, None),
             TaintOp::Connect { pid, start, uid, comm, dest, ts } => {
                 tracker.on_connect_anchored(*pid, *start, *uid, comm, dest, *ts);
             }

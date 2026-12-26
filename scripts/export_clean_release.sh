@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Export a clean, sanitized public release archive from a Warden checkout.
 #
-# Excludes internal working-tree clutter (scratch/, evidence/, .git/, target/,
+# Excludes internal working-tree clutter (scratch/, .claude/, evidence/, .git/, target/,
 # __pycache__/, stray duplicate directories, and empty directories), verifies
 # bpf/.built-from SHA-256 freshness, validates shell syntax, and scans for
 # leaked local paths or private key material before emitting a .tar.gz + SHA256SUMS.
@@ -21,11 +21,13 @@ if [[ ! "$VERSION" =~ ^[A-Za-z0-9._-]+$ ]] || [[ "$VERSION" == *".."* ]]; then
   fail "invalid VERSION '$VERSION': must match ^[A-Za-z0-9._-]+$ and contain no '..'"
 fi
 
-# 1. Verify BPF stamp freshness
+# 1. Verify BPF stamp freshness (R21-T3-07: explicit existence check before cat)
 log "verifying bpf/.built-from SHA-256 stamp..."
+[[ -f "$REPO_DIR/bpf/.built-from" ]] || fail "bpf/.built-from is missing; rebuild with 'make bpf' first"
+[[ -f "$REPO_DIR/bpf/warden.bpf.o" ]] || fail "bpf/warden.bpf.o is missing; rebuild with 'make bpf' first"
 SRC_HASH=$( { sha256sum "$REPO_DIR/bpf/warden.bpf.c" "$REPO_DIR/bpf/warden.h"; \
               [ -f "$REPO_DIR/bpf/vmlinux.h" ] && sha256sum "$REPO_DIR/bpf/vmlinux.h"; } \
-            | sed "s|$REPO_DIR/||g" | sha256sum | cut -d' ' -f1 )
+            | awk -v p="$REPO_DIR/" 'index($0, p)==1 {print substr($0, length(p)+1); next} {print}' | sha256sum | cut -d' ' -f1 )
 OBJ_HASH=$(sha256sum "$REPO_DIR/bpf/warden.bpf.o" | cut -d' ' -f1)
 STAMP=$(cat "$REPO_DIR/bpf/.built-from")
 if [[ "$STAMP" != "$SRC_HASH $OBJ_HASH" ]]; then
@@ -34,7 +36,7 @@ fi
 
 # 2. Validate shell scripts
 log "checking shell script syntax..."
-for s in "$REPO_DIR"/scripts/*.sh "$REPO_DIR"/scripts/tests/*.sh; do
+for s in "$REPO_DIR"/scripts/*.sh "$REPO_DIR"/scripts/tests/*.sh "$REPO_DIR"/scripts/hardening/*.sh "$REPO_DIR"/packaging/tarball/*.sh; do
   [[ -f "$s" ]] && bash -n "$s"
 done
 
@@ -71,6 +73,7 @@ tar -C "$REPO_DIR" \
   --exclude='target' \
   --exclude='dist' \
   --exclude='scratch' \
+  --exclude='.claude' \
   --exclude='evidence' \
   --exclude='Warden' \
   --exclude='__pycache__' \
@@ -85,9 +88,11 @@ find "$STAGE" -type d -empty -delete
 
 # 4. Leak scan on entire staged tree (RC7-266)
 log "scanning staged tree for leaked paths or private keys..."
-if grep -rnE "(/home/[a-zA-Z0-9_-]+|/Users/[a-zA-Z0-9_-]+|BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY|ghp_[a-zA-Z0-9]{20,}|AKIA[0-9A-Z]{16})" \
+STAGE_ESC="$(printf '%s' "$STAGE" | sed 's/[.[\*^$+?(){}|]/\\&/g')"
+if grep -rnE "(/home/[a-zA-Z0-9_-]+|/Users/[a-zA-Z0-9_-]+|BEGIN (RSA |EC |OPENSSH |PGP )?PRIVATE KEY|gh[pousr]_[a-zA-Z0-9]{20,}|github_pat_[a-zA-Z0-9_]{20,}|(AKIA|ASIA)[0-9A-Z]{16}|sk-[a-zA-Z0-9]{20,}|xox[baprs]-[a-zA-Z0-9-]{10,})" \
      "$STAGE" \
-     2>/dev/null | grep -vE '(/home/user"|/home/user/|/home/u/|/home/dev/warden|export_clean_release\.sh|src/safe_log\.rs:[0-9]+:.*KEY_CANARY|src/persistence\.rs:[0-9]+:.*classify_artifact\("/home/alice/\.zshrc"\))'; then
+     2>/dev/null | grep -vE "^${STAGE_ESC}/scripts/export_clean_release\.sh:" \
+     | grep -vE '(/home/user"|/home/user/|/home/u/|/home/dev/warden|src/safe_log\.rs:[0-9]+:.*KEY_CANARY|src/persistence\.rs:[0-9]+:.*classify_artifact\("/home/alice/\.zshrc"\))'; then
   fail "potential path or secret leak detected in staged tree (see above)"
 fi
 

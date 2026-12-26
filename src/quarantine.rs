@@ -28,8 +28,57 @@ use crate::net_defense::ContainmentProposal;
 /// Active quarantine entries are bounded below the 256-slot `egress_policy` BPF
 /// map capacity so static `[egress].deny` rules and dynamic quarantines coexist.
 const MAX_ACTIVE_ENTRIES: usize = 256;
-/// Maximum new admissions allowed per 60-second sliding window.
+/// Maximum new admissions allowed per 60-second sliding window (non-critical).
 const MAX_ADMISSIONS_PER_MIN: usize = 16;
+/// R43-T2-02: Dedicated per-minute admission ceiling reserved for Critical
+/// proposals (`ioc_ip_match`, `c2_beaconing`, `exfiltration_from_tainted_lineage`)
+/// so lower-priority recon/high-risk bursts cannot starve C2/IoC containment.
+const MAX_CRITICAL_ADMISSIONS_PER_MIN: usize = 16;
+
+/// R43-T2-02: Normalize proposal reason into a canonical static label.
+fn canonical_proposal_reason(raw: &str) -> &'static str {
+    let lower = raw.to_ascii_lowercase();
+    if lower.contains("ioc") {
+        "ioc_ip_match"
+    } else if lower.contains("c2") || lower.contains("beacon") {
+        "c2_beaconing"
+    } else if lower.contains("exfil") {
+        "exfiltration_from_tainted_lineage"
+    } else if lower.contains("ransom") {
+        "ransomware_exfil"
+    } else if lower.contains("remote") {
+        "remote_quarantine"
+    } else if lower.contains("high_risk") {
+        "high_risk_endpoint"
+    } else if lower.contains("recon") {
+        "recon_signal"
+    } else {
+        "live_finding"
+    }
+}
+
+/// R43-T2-02: Priority tier for quarantine proposals (higher = more urgent).
+pub fn proposal_priority(reason: &str) -> u8 {
+    match canonical_proposal_reason(reason) {
+        "ioc_ip_match"
+        | "c2_beaconing"
+        | "exfiltration_from_tainted_lineage"
+        | "ransomware_exfil" => 3,
+        "remote_quarantine" | "high_risk_endpoint" => 2,
+        _ => 1,
+    }
+}
+
+/// R43-T2-02: Extract priority tier from a `Finding.detail` JSON object.
+pub fn proposal_priority_from_detail(detail: &serde_json::Value) -> u8 {
+    let raw = detail
+        .get("containment_proposal")
+        .and_then(|p| p.get("reason"))
+        .and_then(|v| v.as_str())
+        .or_else(|| detail.get("reason").and_then(|v| v.as_str()))
+        .unwrap_or("live_finding");
+    proposal_priority(raw)
+}
 const ONE_MINUTE_NS: u64 = 60_000_000_000;
 /// Minimum and maximum permitted quarantine TTLs (60s .. 24h).
 const MIN_TTL_SECS: u64 = 60;
@@ -121,6 +170,8 @@ pub struct QuarantineController {
     static_keys: std::collections::BTreeSet<EgressKey>,
     active: BTreeMap<EgressKey, ActiveQuarantine>,
     recent_admissions_ns: VecDeque<u64>,
+    /// R43-T2-02: Separate sliding window for priority-3 (IoC/C2/exfil) admissions.
+    recent_critical_admissions_ns: VecDeque<u64>,
 }
 
 impl Default for QuarantineController {
@@ -139,6 +190,7 @@ impl QuarantineController {
             static_keys: std::collections::BTreeSet::new(),
             active: BTreeMap::new(),
             recent_admissions_ns: VecDeque::new(),
+            recent_critical_admissions_ns: VecDeque::new(),
         }
     }
 
@@ -154,6 +206,13 @@ impl QuarantineController {
     /// Register an IP literal (e.g., WardenCloud bridge or management bastion)
     /// that the quarantine controller must NEVER block. Canonicalizes IPv6
     /// spellings and `::ffff:` mapped forms.
+    /// R25-T1-03: Clear dynamically registered infrastructure IPs before re-populating
+    /// on SIGHUP reload so removed endpoints do not remain permanently exempt.
+    pub fn clear_protected_ips(&mut self) {
+        self.protected_ips.clear();
+        self.protected_raw.clear();
+    }
+
     #[allow(dead_code)]
     pub fn protect_ip(&mut self, ip: impl Into<String>) {
         let raw = ip.into();
@@ -218,7 +277,17 @@ impl QuarantineController {
         let Some(ref mut policy_map) = map else {
             return 0;
         };
-        let live_entries = policy_map.entries().unwrap_or_default();
+        // R27-T1-02: Fail closed on transient map-read error rather than risking
+        // overwriting `u32::MAX` containment lifelines in `egress_policy`.
+        let live_entries = match policy_map.entries() {
+            Ok(e) => e,
+            Err(err) => {
+                log::warn!(
+                    "quarantine: aborting sync_active_to_map due to map-read error (preserving lifelines): {err}"
+                );
+                return 0;
+            }
+        };
         let rule = EgressRule {
             deny: 1,
             generation: self.generation,
@@ -284,8 +353,14 @@ impl QuarantineController {
             Some("udp") => libc::IPPROTO_UDP as u32,
             _ => libc::IPPROTO_TCP as u32,
         };
+        let reason_raw = prop
+            .get("reason")
+            .and_then(|v| v.as_str())
+            .or_else(|| detail.get("reason").and_then(|v| v.as_str()))
+            .unwrap_or("live_finding");
+        let reason_label = canonical_proposal_reason(reason_raw);
         let proposal =
-            crate::net_defense::propose_egress_containment(dest_ip, dest_port, "live_finding", ttl);
+            crate::net_defense::propose_egress_containment(dest_ip, dest_port, reason_label, ttl);
         Some(self.evaluate_proposal_with_proto(&proposal, proto, now_ns, map))
     }
 
@@ -372,6 +447,9 @@ impl QuarantineController {
         // contains the key (handles Shadow->Armed promotion or SIGHUP flush).
         if let Some(existing) = self.active.get_mut(&key) {
             existing.expires_at_ns = existing.expires_at_ns.max(expires_at_ns);
+            if proposal_priority(proposal.reason) > proposal_priority(existing.reason) {
+                existing.reason = canonical_proposal_reason(proposal.reason);
+            }
             if self.mode == QuarantineMode::Armed {
                 if let Some(ref mut policy_map) = map {
                     let rule = EgressRule {
@@ -405,29 +483,26 @@ impl QuarantineController {
             };
         }
 
-        // Capacity ceiling check.
-        if self.active.len() >= MAX_ACTIVE_ENTRIES {
-            return QuarantineDecision {
-                status: "refused_capacity_full",
-                mode: self.mode,
-                dest_ip: proposal.dest_ip.clone(),
-                dest_port: proposal.dest_port,
-                ttl_secs,
-                active_count: self.active.len(),
-                note: Some("active quarantine table reached hard capacity ceiling (256)"),
-            };
-        }
+        let incoming_prio = proposal_priority(proposal.reason);
+        let is_critical_prio = incoming_prio >= 3;
 
-        // Sliding 1-minute admission rate-limit check.
+        // R43-T2-02: Sliding 1-minute admission rate-limit check BEFORE capacity
+        // eviction, using a dedicated critical window so low-priority bursts
+        // cannot starve IoC/C2/exfil proposals.
         if now_ns > 0 {
-            while let Some(&front) = self.recent_admissions_ns.front() {
+            let (window, limit) = if is_critical_prio {
+                (&mut self.recent_critical_admissions_ns, MAX_CRITICAL_ADMISSIONS_PER_MIN)
+            } else {
+                (&mut self.recent_admissions_ns, MAX_ADMISSIONS_PER_MIN)
+            };
+            while let Some(&front) = window.front() {
                 if now_ns.saturating_sub(front) > ONE_MINUTE_NS {
-                    self.recent_admissions_ns.pop_front();
+                    window.pop_front();
                 } else {
                     break;
                 }
             }
-            if self.recent_admissions_ns.len() >= MAX_ADMISSIONS_PER_MIN {
+            if window.len() >= limit {
                 return QuarantineDecision {
                     status: "rate_limited",
                     mode: self.mode,
@@ -436,6 +511,36 @@ impl QuarantineController {
                     ttl_secs,
                     active_count: self.active.len(),
                     note: Some("per-minute quarantine admission ceiling (16/min) reached"),
+                };
+            }
+        }
+
+        // R43-T2-02: Capacity ceiling check with priority-based eviction so
+        // higher-priority C2/IoC proposals displace lower-priority active entries.
+        if self.active.len() >= MAX_ACTIVE_ENTRIES {
+            let victim_key = self
+                .active
+                .iter()
+                .filter(|(_, e)| proposal_priority(e.reason) < incoming_prio)
+                .min_by_key(|(_, e)| (proposal_priority(e.reason), e.expires_at_ns))
+                .map(|(k, _)| *k);
+            if let Some(vk) = victim_key {
+                if let Some(evicted) = self.active.remove(&vk) {
+                    if evicted.kernel_synced && !self.static_keys.contains(&vk) {
+                        if let Some(ref mut policy_map) = map {
+                            let _ = policy_map.remove(&vk);
+                        }
+                    }
+                }
+            } else {
+                return QuarantineDecision {
+                    status: "refused_capacity_full",
+                    mode: self.mode,
+                    dest_ip: proposal.dest_ip.clone(),
+                    dest_port: proposal.dest_port,
+                    ttl_secs,
+                    active_count: self.active.len(),
+                    note: Some("active quarantine table reached hard capacity ceiling (256)"),
                 };
             }
         }
@@ -484,7 +589,11 @@ impl QuarantineController {
             },
         );
         if now_ns > 0 {
-            self.recent_admissions_ns.push_back(now_ns);
+            if is_critical_prio {
+                self.recent_critical_admissions_ns.push_back(now_ns);
+            } else {
+                self.recent_admissions_ns.push_back(now_ns);
+            }
         }
 
         QuarantineDecision {
@@ -597,7 +706,9 @@ impl QuarantineController {
     /// Remove all active quarantine rules matching `dest_ip` from memory and the kernel map.
     pub fn remove_ip(&mut self, dest_ip: &str, mut map: Option<&mut dyn EgressPolicyMap>) -> usize {
         let canonical = |raw: &str| -> Option<IpAddr> {
-            let host = raw.trim().split('%').next()?;
+            // R22-T2-09: Strip surrounding `[` / `]` brackets for IPv6 literals.
+            let unbracketed = raw.trim().trim_start_matches('[').trim_end_matches(']');
+            let host = unbracketed.split('%').next()?;
             host.parse::<IpAddr>().ok().map(canonical_ip)
         };
         let Some(target_ip) = canonical(dest_ip) else {
@@ -683,7 +794,14 @@ impl QuarantineController {
         match compiled {
             CompiledLpmKey::V4(k) => {
                 let mut merged = rule;
-                if let Ok(entries) = map4.entries() {
+                let entries = match map4.entries() {
+                    Ok(e) => e,
+                    Err(e) => {
+                        log::warn!("quarantine: aborting LPM v4 insert for {dest_ip} after map read error ({e})");
+                        return;
+                    }
+                };
+                {
                     for (ek, ev) in &entries {
                         // W8-M14: Never overwrite a covering permanent static ALLOW carve-out.
                         if ev.deny == 0 && ev.expires_ns == 0 && lpm_v4_key_covers(ek, &k, false) {
@@ -719,6 +837,8 @@ impl QuarantineController {
                             if ev.proto == 0 || merged.proto == 0 || ev.proto != merged.proto {
                                 merged.proto = 0;
                             }
+                            // R44-T1-01: Preserve higher-precedence DNS-pin / containment generation.
+                            merged.generation = merged.generation.max(ev.generation);
                         }
                     }
                 }
@@ -728,7 +848,14 @@ impl QuarantineController {
             }
             CompiledLpmKey::V6(k) => {
                 let mut merged = rule;
-                if let Ok(entries) = map6.entries() {
+                let entries = match map6.entries() {
+                    Ok(e) => e,
+                    Err(e) => {
+                        log::warn!("quarantine: aborting LPM v6 insert for {dest_ip} after map read error ({e})");
+                        return;
+                    }
+                };
+                {
                     for (ek, ev) in &entries {
                         // W8-M14: Never overwrite a covering permanent static ALLOW carve-out.
                         if ev.deny == 0 && ev.expires_ns == 0 && lpm_v6_key_covers(ek, &k, false) {
@@ -762,6 +889,8 @@ impl QuarantineController {
                             if ev.proto == 0 || merged.proto == 0 || ev.proto != merged.proto {
                                 merged.proto = 0;
                             }
+                            // R44-T1-01: Preserve higher-precedence DNS-pin / containment generation.
+                            merged.generation = merged.generation.max(ev.generation);
                         }
                     }
                 }
@@ -787,8 +916,22 @@ impl QuarantineController {
         let Some((map4, map6)) = maps else {
             return 0;
         };
-        let existing_v4 = map4.entries().unwrap_or_default();
-        let existing_v6 = map6.entries().unwrap_or_default();
+        // R27-T1-03: Fail closed per address family on map read errors so permanent
+        // ALLOW/DENY merge checks are never bypassed.
+        let existing_v4_opt = match map4.entries() {
+            Ok(e) => Some(e),
+            Err(e) => {
+                log::warn!("quarantine: skipping LPM v4 sync after map read error ({e})");
+                None
+            }
+        };
+        let existing_v6_opt = match map6.entries() {
+            Ok(e) => Some(e),
+            Err(e) => {
+                log::warn!("quarantine: skipping LPM v6 sync after map read error ({e})");
+                None
+            }
+        };
         let mut agg_v4: Vec<(crate::egress::LpmV4KeySpec, LpmRule)> = Vec::new();
         let mut agg_v6: Vec<(crate::egress::LpmV6KeySpec, LpmRule)> = Vec::new();
         for entry in self.active.values() {
@@ -834,6 +977,7 @@ impl QuarantineController {
             }
         }
         let mut count = 0usize;
+        if let Some(ref existing_v4) = existing_v4_opt {
         for (k, mut rule) in agg_v4 {
             let covered = existing_v4.iter().any(|(ek, ev)| {
                 ev.expires_ns == 0
@@ -846,7 +990,7 @@ impl QuarantineController {
             if covered {
                 continue;
             }
-            for (ek, ev) in &existing_v4 {
+            for (ek, ev) in existing_v4 {
                 if ev.deny == 1 && lpm_v4_key_covers(ek, &k, false) {
                     if ev.expires_ns == 0 && ek.prefix_len == k.prefix_len {
                         rule.expires_ns = 0;
@@ -859,12 +1003,16 @@ impl QuarantineController {
                     if ev.proto == 0 || rule.proto == 0 || ev.proto != rule.proto {
                         rule.proto = 0;
                     }
+                    // R44-T1-01: Preserve higher-precedence DNS-pin / containment generation.
+                    rule.generation = rule.generation.max(ev.generation);
                 }
             }
             if map4.insert(&k, &rule).is_ok() {
                 count += 1;
             }
         }
+        }
+        if let Some(ref existing_v6) = existing_v6_opt {
         for (k, mut rule) in agg_v6 {
             let covered = existing_v6.iter().any(|(ek, ev)| {
                 ev.expires_ns == 0
@@ -877,7 +1025,7 @@ impl QuarantineController {
             if covered {
                 continue;
             }
-            for (ek, ev) in &existing_v6 {
+            for (ek, ev) in existing_v6 {
                 if ev.deny == 1 && lpm_v6_key_covers(ek, &k, false) {
                     if ev.expires_ns == 0 && ek.prefix_len == k.prefix_len {
                         rule.expires_ns = 0;
@@ -890,11 +1038,14 @@ impl QuarantineController {
                     if ev.proto == 0 || rule.proto == 0 || ev.proto != rule.proto {
                         rule.proto = 0;
                     }
+                    // R44-T1-01: Preserve higher-precedence DNS-pin / containment generation.
+                    rule.generation = rule.generation.max(ev.generation);
                 }
             }
             if map6.insert(&k, &rule).is_ok() {
                 count += 1;
             }
+        }
         }
         count
     }
@@ -912,19 +1063,31 @@ impl QuarantineController {
             return 0;
         };
         let mut removed = 0usize;
-        if let Ok(entries4) = map4.entries() {
-            for (k, v) in entries4 {
-                if v.expires_ns > 0 && now_ns >= v.expires_ns && map4.remove(&k).is_ok() {
-                    removed += 1;
+        match map4.entries() {
+            Ok(entries4) => {
+                for (k, v) in entries4 {
+                    if v.expires_ns > 0 && now_ns >= v.expires_ns {
+                        match map4.remove(&k) {
+                            Ok(()) => removed += 1,
+                            Err(e) => log::warn!("quarantine: failed to remove expired IPv4 LPM entry: {e}"),
+                        }
+                    }
                 }
             }
+            Err(e) => log::warn!("quarantine: failed to iterate IPv4 LPM map during expiry purge: {e}"),
         }
-        if let Ok(entries6) = map6.entries() {
-            for (k, v) in entries6 {
-                if v.expires_ns > 0 && now_ns >= v.expires_ns && map6.remove(&k).is_ok() {
-                    removed += 1;
+        match map6.entries() {
+            Ok(entries6) => {
+                for (k, v) in entries6 {
+                    if v.expires_ns > 0 && now_ns >= v.expires_ns {
+                        match map6.remove(&k) {
+                            Ok(()) => removed += 1,
+                            Err(e) => log::warn!("quarantine: failed to remove expired IPv6 LPM entry: {e}"),
+                        }
+                    }
                 }
             }
+            Err(e) => log::warn!("quarantine: failed to iterate IPv6 LPM map during expiry purge: {e}"),
         }
         removed
     }
@@ -960,7 +1123,13 @@ impl QuarantineController {
                     .entries()
                     .ok()
                     .and_then(|e| e.get(&k).copied())
-                    .is_some_and(|r| r.expires_ns > 0);
+                    // R44-T1-02: Only delete dynamic quarantine rules, preserving DNS-pin
+                    // (>= DNS_PIN_GENERATION_BASE) and containment (u32::MAX) entries.
+                    .is_some_and(|r| {
+                        r.expires_ns > 0
+                            && r.generation > 0
+                            && r.generation < crate::wire_tap::DNS_PIN_GENERATION_BASE
+                    });
                 if is_dynamic {
                     usize::from(map4.remove(&k).is_ok())
                 } else {
@@ -972,7 +1141,13 @@ impl QuarantineController {
                     .entries()
                     .ok()
                     .and_then(|e| e.get(&k).copied())
-                    .is_some_and(|r| r.expires_ns > 0);
+                    // R44-T1-02: Only delete dynamic quarantine rules, preserving DNS-pin
+                    // (>= DNS_PIN_GENERATION_BASE) and containment (u32::MAX) entries.
+                    .is_some_and(|r| {
+                        r.expires_ns > 0
+                            && r.generation > 0
+                            && r.generation < crate::wire_tap::DNS_PIN_GENERATION_BASE
+                    });
                 if is_dynamic {
                     usize::from(map6.remove(&k).is_ok())
                 } else {
@@ -1017,19 +1192,31 @@ impl QuarantineController {
             return 0;
         };
         let mut flushed = 0usize;
-        if let Ok(entries4) = map4.entries() {
-            for (k, v) in entries4 {
-                if pred(&v) && map4.remove(&k).is_ok() {
-                    flushed += 1;
+        match map4.entries() {
+            Ok(entries4) => {
+                for (k, v) in entries4 {
+                    if pred(&v) {
+                        match map4.remove(&k) {
+                            Ok(()) => flushed += 1,
+                            Err(e) => log::error!("quarantine: failed to flush IPv4 LPM entry: {e}"),
+                        }
+                    }
                 }
             }
+            Err(e) => log::error!("quarantine: failed to iterate IPv4 LPM map during flush: {e}"),
         }
-        if let Ok(entries6) = map6.entries() {
-            for (k, v) in entries6 {
-                if pred(&v) && map6.remove(&k).is_ok() {
-                    flushed += 1;
+        match map6.entries() {
+            Ok(entries6) => {
+                for (k, v) in entries6 {
+                    if pred(&v) {
+                        match map6.remove(&k) {
+                            Ok(()) => flushed += 1,
+                            Err(e) => log::error!("quarantine: failed to flush IPv6 LPM entry: {e}"),
+                        }
+                    }
                 }
             }
+            Err(e) => log::error!("quarantine: failed to iterate IPv6 LPM map during flush: {e}"),
         }
         flushed
     }
@@ -1484,7 +1671,10 @@ mod tests {
         armed_entry(&mut ctrl, &mut map, "198.51.100.71");
 
         let targets = ctrl.prune_and_collect_shun_targets(120_000_000_000);
-        assert!(targets.is_empty(), "expired entry must not be pushed to XDP");
+        assert!(
+            targets.is_empty(),
+            "expired entry must not be pushed to XDP"
+        );
         assert_eq!(
             ctrl.active_count(),
             1,

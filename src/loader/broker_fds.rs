@@ -12,6 +12,13 @@ use aya::Ebpf;
 /// Fixed map order for the broker FD handoff. Index is the wire slot; the
 /// broker duplicates each present map before taking typed handles, and the core
 /// reconstructs the same typed maps from `SCM_RIGHTS` descriptors in this order.
+pub const SLOT_GUARDED_INODES: usize = 23;
+pub const SLOT_GUARDED_INODE_STORAGE: usize = 24;
+pub const SLOT_AUTHORIZED_EXE_STORAGE: usize = 25;
+pub const SLOT_CONNECT_PENDING: usize = 26;
+pub const SLOT_BIND_PENDING: usize = 27;
+pub const SLOT_CRED_PENDING: usize = 28;
+
 pub const BROKER_MAP_SLOTS: &[&str] = &[
     "events",
     "protected_pids",
@@ -32,6 +39,10 @@ pub const BROKER_MAP_SLOTS: &[&str] = &[
     "xdp_shun_v4",
     "xdp_shun_v6",
     "xdp_stats",
+    "egress_cov_v4",
+    "egress_cov_v6",
+    "xdp_shun_cov_v4",
+    "xdp_shun_cov_v6",
     "guarded_inodes",
     "guarded_inode_storage",
     "authorized_exe_storage",
@@ -41,7 +52,7 @@ pub const BROKER_MAP_SLOTS: &[&str] = &[
 ];
 /// Slots 0..19 are required for any running core; the remaining guarded/stash
 /// maps are optional and their presence is carried in the bit mask.
-pub const BROKER_REQUIRED_MAP_COUNT: usize = 19;
+pub const BROKER_REQUIRED_MAP_COUNT: usize = 23;
 
 /// Duplicated map descriptors ready for `SCM_RIGHTS` handoff.
 #[derive(Debug)]
@@ -104,8 +115,64 @@ pub(super) fn required_map_fd(
         .ok_or_else(|| anyhow::anyhow!("broker response omitted required map {name}"))
 }
 
-pub(super) fn broker_map_data(fd: OwnedFd, name: &str) -> anyhow::Result<MapData> {
-    MapData::from_fd(fd).with_context(|| format!("reconstructing map {name} from broker fd"))
+/// R21-T3-02: Verify every broker-passed map FD against `BPF_OBJ_GET_INFO_BY_FD`
+/// (kernel name truncated to 15 bytes, plus exact kernel ID and shape against
+/// `expected_identity` when captured) before constructing typed handles.
+pub(super) fn broker_map_data(
+    fd: OwnedFd,
+    name: &str,
+    expected_identity: Option<&super::inspection::MapIdentitySnapshot>,
+) -> anyhow::Result<MapData> {
+    let data =
+        MapData::from_fd(fd).with_context(|| format!("reconstructing map {name} from broker fd"))?;
+    let info = data
+        .info()
+        .with_context(|| format!("reading BPF_OBJ_GET_INFO_BY_FD for broker map {name}"))?;
+    let expected_kname = super::inspection::kernel_bpf_obj_name(name);
+    let actual_kname = info.name_as_str().unwrap_or("");
+    anyhow::ensure!(
+        actual_kname == expected_kname,
+        "broker map slot '{name}' kernel name mismatch: expected '{expected_kname}', got '{actual_kname}'"
+    );
+    // R31-T3-01: Fail closed on incomplete map_identity snapshots, missing map entries,
+    // or map_flags mismatch. Never accept a broker FD on 15-byte kernel name alone.
+    if let Some(snap) = expected_identity {
+        anyhow::ensure!(
+            snap.complete,
+            "broker map_identity snapshot is incomplete; refusing to verify map '{name}'"
+        );
+        let exp = snap
+            .maps
+            .iter()
+            .find(|m| m.name.as_deref() == Some(expected_kname.as_str()))
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "broker map '{name}' ('{expected_kname}') missing from expected map_identity snapshot"
+                )
+            })?;
+        let actual_type = info.map_type().ok().map(|k| k as u32);
+        anyhow::ensure!(
+            info.id() == exp.id,
+            "broker map '{name}' kernel id mismatch: expected {}, got {}",
+            exp.id,
+            info.id()
+        );
+        anyhow::ensure!(
+            actual_type == exp.shape.map_type
+                && info.key_size() == exp.shape.key_size
+                && info.value_size() == exp.shape.value_size
+                && info.max_entries() == exp.shape.max_entries
+                && info.map_flags() == exp.shape.flags,
+            "broker map '{name}' shape mismatch: expected {:?}, got type={:?} key={} val={} max={} flags={:#x}",
+            exp.shape,
+            actual_type,
+            info.key_size(),
+            info.value_size(),
+            info.max_entries(),
+            info.map_flags()
+        );
+    }
+    Ok(data)
 }
 
 fn dup_cloexec(fd: std::os::fd::RawFd) -> anyhow::Result<OwnedFd> {

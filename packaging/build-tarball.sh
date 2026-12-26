@@ -29,6 +29,14 @@ install -m 0644 "$REPO_ROOT/systemd/warden-tracefs.service" \
     "$STAGE/systemd/warden-tracefs.service"
 install -m 0644 "$REPO_ROOT/systemd/warden-deadman@.service" \
     "$STAGE/systemd/warden-deadman@.service"
+install -m 0644 "$REPO_ROOT/systemd/warden-bpf.service" \
+    "$STAGE/systemd/warden-bpf.service"
+install -m 0644 "$REPO_ROOT/systemd/warden-bpf.socket" \
+    "$STAGE/systemd/warden-bpf.socket"
+install -m 0644 "$REPO_ROOT/systemd/warden-priv.service" \
+    "$STAGE/systemd/warden-priv.service"
+install -m 0644 "$REPO_ROOT/systemd/warden-priv.socket" \
+    "$STAGE/systemd/warden-priv.socket"
 install -m 0644 "$REPO_ROOT/systemd/warden.sysusers" "$STAGE/systemd/warden.sysusers"
 install -m 0644 "$REPO_ROOT/config/warden.toml" "$STAGE/config/warden.toml"
 install -m 0644 "$REPO_ROOT/README.md" "$STAGE/README.md"

@@ -26,14 +26,13 @@ impl Detector {
         let change = e.creds.as_ref()?;
         // RC7-185: `target_pid == 2` is stamped by `do_warden_on_commit_creds` when
         // a task transitions from a non-initial user namespace into `init_user_ns`.
-        let init_userns_escape = e.target_pid == 2;
+        let init_userns_escape = (e.target_pid & crate::events::WARDEN_CREDS_USERNS_MASK) == 2;
 
         // Attribution first, mirroring judge_connect: with app_privesc_only, a
         // raise that isn't from the app cgroup is someone's login, not the worker
         // being pivoted. If we can't identify the app at all, every `sudo` on the
         // box would be a false positive, so we stay silent.
-        let staging_root_jump = change.old_uid != 0
-            && change.new_uid == 0
+        let staging_root_jump = change.to_root()
             && !change.user_ns_changed
             && (proc.exe.as_deref().is_some_and(is_staging_or_ephemeral_exe)
                 || is_staging_or_ephemeral_exe(&e.filename));
@@ -156,7 +155,7 @@ impl Detector {
         // operator opted into capability-gain flagging. The case is named rather
         // than inlined: clippy's nonminimal_bool rule (gated in CI) rejects the
         // negated-conjunction spelling of this same test.
-        let cap_gain_flagged = gained != 0 && rules.flag_capability_gain;
+        let cap_gain_flagged = (gained != 0 || change.non_eff_cap_gain) && rules.flag_capability_gain;
         if !became_root && !cap_gain_flagged && !init_userns_escape {
             return None;
         }
@@ -324,26 +323,51 @@ impl Detector {
             .attempt_correlation_window_secs
             .saturating_mul(1_000_000_000);
         let mut attempts = self.cred_attempts.borrow_mut();
-        attempts.retain(|_, v| e.ts_ns.saturating_sub(v.ts_ns) <= window_ns);
+        let mut order = self.cred_attempts_order.borrow_mut();
+        while let Some(&(ts, key)) = order.front() {
+            if e.ts_ns.saturating_sub(ts) <= window_ns {
+                break;
+            }
+            order.pop_front();
+            if attempts.get(&key).is_some_and(|v| v.ts_ns == ts) {
+                attempts.remove(&key);
+            }
+        }
+        let key = (e.actor_pid, a.thread_id);
+        let same_ts = attempts.get(&key).is_some_and(|v| v.ts_ns == e.ts_ns);
         attempts.insert(
-            (e.actor_pid, a.thread_id),
+            key,
             AttemptEvidence {
                 attempt: a.clone(),
                 ts_ns: e.ts_ns,
             },
         );
+        // R17-T3-01: Avoid pushing duplicate (ts_ns, key) tuples under coarse/virtualized
+        // clocks where multiple attempts for the same thread share identical timestamps.
+        if !same_ts {
+            order.push_back((e.ts_ns, key));
+        }
         // A zero limit would otherwise mean "keep one"; honour an operator who
         // asked for no retention as a one-slot key rather than panicking or
         // growing forever.
         let max = rules.attempt_max_threads.max(1);
-        if attempts.len() > max {
-            let oldest = attempts
-                .iter()
-                .min_by_key(|(_, v)| v.ts_ns)
-                .map(|(key, _)| *key);
-            if let Some(key) = oldest {
-                attempts.remove(&key);
+        while attempts.len() > max {
+            let Some((ts, old_key)) = order.pop_front() else {
+                break;
+            };
+            if attempts.get(&old_key).is_some_and(|v| v.ts_ns == ts) {
+                attempts.remove(&old_key);
             }
+        }
+        // REG-01 / R8-M-13 / R17-T3-01: Repeated intra-window updates to the same
+        // (pid, tid) keep attempts.len() <= max while appending stale tuples to `order`.
+        // Periodically compact and deduplicate `order` so `order.len() <= attempts.len()`.
+        let compact_threshold = max.saturating_mul(4).max(64);
+        if order.len() > compact_threshold {
+            let mut seen = std::collections::HashSet::with_capacity(attempts.len());
+            order.retain(|&(ts, k)| {
+                attempts.get(&k).is_some_and(|v| v.ts_ns == ts) && seen.insert((ts, k))
+            });
         }
     }
 
@@ -363,31 +387,36 @@ impl Detector {
             .attempt_correlation_window_secs
             .saturating_mul(1_000_000_000);
         let mut attempts = self.cred_attempts.borrow_mut();
-        attempts.retain(|_, v| e.ts_ns.saturating_sub(v.ts_ns) <= window_ns);
-        let mut keys: Vec<(u32, u32)> = attempts
-            .iter()
-            .filter(|((pid, tid), v)| {
-                *pid == e.actor_pid
-                    && *tid == thread_id
-                    && v.attempt.phase == WARDEN_CRED_ATTEMPT_RESULT
-                    && e.ts_ns >= v.ts_ns
-            })
-            .map(|(key, _)| *key)
-            .collect();
-        keys.sort_by_key(|key| attempts.get(key).map(|v| v.ts_ns).unwrap_or_default());
-        keys.into_iter()
-            .filter_map(|key| attempts.remove(&key))
-            .map(|v| {
-                serde_json::json!({
-                    "hook": v.attempt.hook_str(),
-                    "flags": v.attempt.flags,
-                    "lsm_return": v.attempt.ret,
-                    "lsm_approved": v.attempt.ret >= 0,
-                    "thread_id": v.attempt.thread_id,
-                    "result_to_state_ns": e.ts_ns.saturating_sub(v.ts_ns),
-                })
-            })
-            .collect()
+        let mut order = self.cred_attempts_order.borrow_mut();
+        while let Some(&(ts, key)) = order.front() {
+            if e.ts_ns.saturating_sub(ts) <= window_ns {
+                break;
+            }
+            order.pop_front();
+            if attempts.get(&key).is_some_and(|v| v.ts_ns == ts) {
+                attempts.remove(&key);
+            }
+        }
+        let key = (e.actor_pid, thread_id);
+        let matches = attempts.get(&key).is_some_and(|v| {
+            v.attempt.phase == WARDEN_CRED_ATTEMPT_RESULT
+                && e.ts_ns >= v.ts_ns
+                && e.ts_ns.saturating_sub(v.ts_ns) <= window_ns
+        });
+        if !matches {
+            return Vec::new();
+        }
+        let Some(v) = attempts.remove(&key) else {
+            return Vec::new();
+        };
+        vec![serde_json::json!({
+            "hook": v.attempt.hook_str(),
+            "flags": v.attempt.flags,
+            "lsm_return": v.attempt.ret,
+            "lsm_approved": v.attempt.ret >= 0,
+            "thread_id": v.attempt.thread_id,
+            "result_to_state_ns": e.ts_ns.saturating_sub(v.ts_ns),
+        })]
     }
 
     /// Judge a verified `commit_creds` state change. This is the audit stream:
@@ -405,7 +434,7 @@ impl Detector {
         // RC7-185: `target_pid == 2` is stamped by `do_warden_on_commit_creds`
         // when a credential transition escapes from a non-initial user namespace
         // back to `init_user_ns`. Never drop or downgrade to Low.
-        let init_userns_escape = e.target_pid == 2;
+        let init_userns_escape = (e.target_pid & crate::events::WARDEN_CREDS_USERNS_MASK) == 2;
         if !init_userns_escape && !self.in_credential_scope(&proc) {
             return None;
         }

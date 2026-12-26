@@ -90,6 +90,13 @@ impl Loaded {
 
     /// Flip `CFG_CONTAINMENT_ARM` (nuclear drop/allow bypass gate for host containment).
     pub fn set_containment_arm(&mut self, on: bool) -> anyhow::Result<()> {
+        // R46-T1-02: Refuse to arm CFG_CONTAINMENT_ARM when neither XDP nor
+        // usable cgroup egress hooks are attached (disarm always allowed).
+        if on && !self.xdp_effective() && !self.egress_containment_usable() {
+            anyhow::bail!(
+                "refusing to arm CFG_CONTAINMENT_ARM: neither XDP nor usable cgroup egress hooks are attached"
+            );
+        }
         self.runtime_cfg
             .set(CFG_CONTAINMENT_ARM, u32::from(on), 0)?;
         self.containment_arm_applied = on;
@@ -124,7 +131,14 @@ impl Loaded {
     }
 
     /// Set `CFG_XDP_MODE` (`Disabled = 0`, `Shadow = 1`, `Armed = 2`).
+    /// R21-T3-06: Fail closed when enabling Shadow/Armed if no XDP program is attached.
     pub fn set_xdp_mode(&mut self, mode: XdpMode) -> anyhow::Result<()> {
+        if mode != XdpMode::Disabled && !self.xdp_effective() {
+            anyhow::bail!(
+                "refusing to set XDP mode {:?}: no XDP program is attached",
+                mode
+            );
+        }
         self.runtime_cfg.set(CFG_XDP_MODE, mode.as_u32(), 0)?;
         self.xdp_mode_applied = mode;
         Ok(())
@@ -142,7 +156,11 @@ impl Loaded {
     }
 
     /// Enable or disarm `CFG_XDP_SYNPROXY_ARM` (`XDP_TX` stateless TCP SYNPROXY).
+    /// R21-T3-06: Fail closed when arming SYNPROXY if no XDP program is attached.
     pub fn set_xdp_synproxy_arm(&mut self, on: bool) -> anyhow::Result<()> {
+        if on && !self.xdp_effective() {
+            anyhow::bail!("refusing to arm XDP SYNPROXY: no XDP program is attached");
+        }
         self.runtime_cfg
             .set(CFG_XDP_SYNPROXY_ARM, u32::from(on), 0)?;
         self.xdp_synproxy_arm_applied = on;
@@ -262,9 +280,25 @@ impl Loaded {
             .unwrap_or(1)
             .max(1);
         if cfg.rate_pps > 0 {
+            if cfg.rate_pps < cpus {
+                log::warn!(
+                    "xdp: configured rate_pps={} is below online CPU count ({}); per-CPU floor of 1 pps yields aggregate floor of {} pps",
+                    cfg.rate_pps,
+                    cpus,
+                    cpus
+                );
+            }
             cfg.rate_pps = (cfg.rate_pps / cpus).max(1);
         }
         if cfg.burst_pkts > 0 {
+            if cfg.burst_pkts < cpus {
+                log::warn!(
+                    "xdp: configured burst_pkts={} is below online CPU count ({}); per-CPU floor of 1 pkt yields aggregate floor of {} pkts",
+                    cfg.burst_pkts,
+                    cpus,
+                    cpus
+                );
+            }
             cfg.burst_pkts = (cfg.burst_pkts / cpus).max(1);
         }
         self.xdp_policy_cfg.set(0, cfg, 0)?;
@@ -558,7 +592,7 @@ impl Loaded {
         desired_arm: bool,
         denies: &[EgressDeny],
     ) -> anyhow::Result<EgressReloadReport> {
-        let report = apply_egress_reload_facts(
+        let mut report = apply_egress_reload_facts(
             &mut self.egress_runtime,
             &mut self.runtime_cfg,
             &mut self.egress_policy,
@@ -567,28 +601,47 @@ impl Loaded {
             denies,
             &mut self.egress_stats,
         )?;
+        // R25-T1-01: The core disarm/clear transition is already committed above.
+        // Never discard it with `?` if secondary pkt-arm or LPM cleanup fails;
+        // record structured warnings on `report` so daemon.rs still runs LPM
+        // cleanup and never falsely claims "old runtime preserved".
         if matches!(
             transition,
             EgressReloadTransition::EnabledToDisabled | EgressReloadTransition::CgroupPathChanged
         ) {
-            self.set_egress_pkt_arm(false)?;
+            if let Err(e) = self.set_egress_pkt_arm(false) {
+                log::error!("egress reload: failed to disarm CFG_EGRESS_PKT_ARM: {e:#}");
+                report.restart_required.push(format!(
+                    "failed to disarm CFG_EGRESS_PKT_ARM during reload: {e}"
+                ));
+            } else {
+                self.egress_runtime.pkt_armed = false;
+            }
             if transition == EgressReloadTransition::CgroupPathChanged {
                 self.egress_runtime.pkt_attached = false;
             }
-            self.egress_runtime.pkt_armed = false;
             let resolve_cg = |p: &Path| -> anyhow::Result<u64> {
                 let f = open_validated_cgroup(p)?;
                 Ok(file_identity(&f)?.1)
             };
-            let _ = self.egress_runtime.lpm_policy_mut().sync_with_stats(
+            match self.egress_runtime.lpm_policy_mut().sync_with_stats(
                 &mut self.egress_lpm_v4,
                 &mut self.egress_lpm_v6,
                 &[],
                 &resolve_cg,
                 &mut self.egress_stats,
-            );
-            self.egress_runtime.lpm_v4_rules = 0;
-            self.egress_runtime.lpm_v6_rules = 0;
+            ) {
+                Ok(_) => {
+                    self.egress_runtime.lpm_v4_rules = 0;
+                    self.egress_runtime.lpm_v6_rules = 0;
+                }
+                Err(e) => {
+                    log::error!("egress reload: failed to clear LPM maps on disable: {e:#}");
+                    report.restart_required.push(format!(
+                        "failed to clear egress LPM maps during reload: {e}"
+                    ));
+                }
+            }
         }
         Ok(report)
     }

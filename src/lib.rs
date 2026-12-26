@@ -19,6 +19,7 @@ pub const BUILD_PROFILE: &str = if cfg!(feature = "enterprise") {
 };
 
 pub mod blind_spots;
+pub(crate) mod bounded_lru;
 pub mod broker;
 pub mod btf_compat;
 pub mod c2;

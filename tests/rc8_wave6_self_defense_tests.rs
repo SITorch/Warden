@@ -116,7 +116,11 @@ fn w6_02_bpf_lsm_gates_only_detach_and_update_and_exempts_systemd() {
     );
     let loader = source_scan::module_source("src/loader.rs");
     assert!(
-        loader.contains("select_host_bpf_variant"),
+        loader.contains("load_host_btf")
+            && loader.contains("select_bpf_variant")
+            && loader.contains("select_inode_setattr_variant")
+            && loader.contains("select_inode_setxattr_variant")
+            && loader.contains("select_inode_removexattr_variant"),
         "W6-02: loader must select the lsm/bpf variant from the host BTF prototype"
     );
 

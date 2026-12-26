@@ -102,6 +102,12 @@ struct ServiceProfile {
     known_exes: HashSet<String>,
     overflow_alerted_exes: HashSet<String>,
     overflow_order: VecDeque<String>,
+    // R31-T1-01: Frozen post-warmup reference baseline breaks the sub-threshold
+    // Welford feedback loop that otherwise lets sustained elevated traffic poison mean/stddev.
+    frozen_baseline_mean: Option<f64>,
+    frozen_baseline_stddev: Option<f64>,
+    // R31-T1-02: Distinguish true cgroup service profiles from exe-fallback keys.
+    is_cgroup_profile: bool,
 }
 
 /// Bounded streaming behavioral baseline engine across service cgroups.
@@ -126,12 +132,17 @@ impl BehavioralAnomalyEngine {
         is_exec: bool,
         ts_ns: u64,
     ) -> Option<AnomalySignal> {
+        let is_cg = proc
+            .cgroup
+            .as_deref()
+            .is_some_and(|cg| !cg.is_empty() && cg != "/");
         let profile_key = profile_key_for(proc)?;
         if !self.profiles.contains_key(&profile_key) && self.profiles.len() >= MAX_PROFILES {
-            self.evict_oldest();
+            self.evict_oldest(ts_ns);
         }
 
         let prof = self.profiles.entry(profile_key.clone()).or_default();
+        prof.is_cgroup_profile = is_cg;
         prof.last_seen_ns = prof.last_seen_ns.max(ts_ns);
 
         // 1. Novel binary baseline inside a warmed-up service cgroup.
@@ -231,18 +242,32 @@ impl BehavioralAnomalyEngine {
         // Bucket rolled over: W8-M72 — skip folding alerted anomalous burst buckets
         // into the Welford baseline so attacks cannot poison future Z-scores.
         if prof.last_alerted_bucket_id != current_bucket_id {
-            let mut completed = prof.current_bucket_events as f64;
-            // RASA-080: Winsorize completed bucket counts once warmed up so
-            // sub-threshold spikes cannot gradually inflate the Welford baseline.
+            let completed = prof.current_bucket_events as f64;
+            // R31-T1-01: Freeze reference baseline upon completing warmup and
+            // skip/cap updates against the frozen reference (never the drifting
+            // live stddev) so sustained sub-threshold floods cannot poison Welford stats.
             if prof.active_buckets >= MIN_WARMUP_BUCKETS {
-                let cap = (prof.event_rate_stats.mean()
-                    + 3.0 * prof.event_rate_stats.stddev().max(1.0))
-                .max(16.0);
-                completed = completed.min(cap);
-            }
-            prof.event_rate_stats.update(completed);
-            if prof.current_bucket_events > 0 {
-                prof.active_buckets = prof.active_buckets.saturating_add(1);
+                let ref_mean = *prof
+                    .frozen_baseline_mean
+                    .get_or_insert_with(|| prof.event_rate_stats.mean());
+                let ref_std = *prof
+                    .frozen_baseline_stddev
+                    .get_or_insert_with(|| prof.event_rate_stats.stddev().max(1.0));
+                let reject_thresh = (ref_mean + 2.5 * ref_std).max(ref_mean + 6.0);
+                if completed <= reject_thresh {
+                    let cap = (ref_mean + 2.0 * ref_std).min(ref_mean + 4.0);
+                    prof.event_rate_stats.update(completed.min(cap));
+                }
+            } else {
+                prof.event_rate_stats.update(completed);
+                if prof.current_bucket_events > 0 {
+                    prof.active_buckets = prof.active_buckets.saturating_add(1);
+                    if prof.active_buckets == MIN_WARMUP_BUCKETS {
+                        prof.frozen_baseline_mean = Some(prof.event_rate_stats.mean());
+                        prof.frozen_baseline_stddev =
+                            Some(prof.event_rate_stats.stddev().max(1.0));
+                    }
+                }
             }
         }
         prof.current_bucket_id = Some(bucket_id);
@@ -250,16 +275,64 @@ impl BehavioralAnomalyEngine {
         novel_exe_alert
     }
 
-    fn evict_oldest(&mut self) {
-        // W8-M72: Protect established/warmed-up service profiles from ephemeral
-        // churn eviction by preferring to evict profiles below MIN_WARMUP_BUCKETS.
-        let candidate = self
+    fn evict_oldest(&mut self, now_ns: u64) {
+        // R31-T1-02: Prevent warmed-up or exe-fallback profiles from permanently
+        // pinning the table and starving newly started services.
+        // 1. Evict any profile idle past 1 hour first.
+        const WARMED_IDLE_TTL_NS: u64 = 3_600 * 1_000_000_000;
+        if now_ns > 0 {
+            if let Some(stale) = self
+                .profiles
+                .iter()
+                .filter(|(_, p)| {
+                    p.last_seen_ns > 0 && now_ns.saturating_sub(p.last_seen_ns) > WARMED_IDLE_TTL_NS
+                })
+                .min_by_key(|(_, p)| p.last_seen_ns)
+                .map(|(k, _)| k.clone())
+            {
+                self.profiles.remove(&stale);
+                return;
+            }
+        }
+        // 2. Keep exe-fallback keys bounded to MAX_PROFILES / 4 so non-cgroup churn
+        //    cannot starve real cgroup service profiles.
+        let exe_fallback_count = self
             .profiles
-            .iter()
-            .filter(|(_, p)| p.active_buckets < MIN_WARMUP_BUCKETS)
-            .min_by_key(|(_, p)| p.last_seen_ns)
-            .or_else(|| self.profiles.iter().min_by_key(|(_, p)| p.last_seen_ns))
-            .map(|(k, _)| k.clone());
+            .values()
+            .filter(|p| !p.is_cgroup_profile)
+            .count();
+        if exe_fallback_count >= MAX_PROFILES / 4 {
+            if let Some(victim) = self
+                .profiles
+                .iter()
+                .filter(|(_, p)| !p.is_cgroup_profile)
+                .min_by_key(|(_, p)| (p.active_buckets >= MIN_WARMUP_BUCKETS, p.last_seen_ns))
+                .map(|(k, _)| k.clone())
+            {
+                self.profiles.remove(&victim);
+                return;
+            }
+        }
+        // 3. Only prefer evicting un-warmed profiles when they exceed 25% of table
+        //    capacity; otherwise evict the globally oldest profile so new services
+        //    can always warm up even when 512 profiles are already warmed.
+        let unwarmed_count = self
+            .profiles
+            .values()
+            .filter(|p| p.active_buckets < MIN_WARMUP_BUCKETS)
+            .count();
+        let candidate = if unwarmed_count > MAX_PROFILES / 4 {
+            self.profiles
+                .iter()
+                .filter(|(_, p)| p.active_buckets < MIN_WARMUP_BUCKETS)
+                .min_by_key(|(_, p)| p.last_seen_ns)
+                .map(|(k, _)| k.clone())
+        } else {
+            self.profiles
+                .iter()
+                .min_by_key(|(_, p)| p.last_seen_ns)
+                .map(|(k, _)| k.clone())
+        };
         if let Some(oldest) = candidate {
             self.profiles.remove(&oldest);
         }

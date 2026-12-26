@@ -112,8 +112,12 @@ impl NetSketchAggregator {
         if dst_ip.is_empty() {
             return;
         }
+        // R17-T3-05: Canonicalize IPv4-mapped IPv6 once and share across both
+        // `TalkerKey` and `EdgeKey` so heavy-hitter counters never split.
+        let canon_ip = crate::net_canon::canonicalize_ip_str(dst_ip)
+            .unwrap_or_else(|| dst_ip.to_string());
         let tk = TalkerKey {
-            dst_ip: dst_ip.to_string(),
+            dst_ip: canon_ip.clone(),
             dst_port,
             proto: proto.to_string(),
             pid,
@@ -143,7 +147,7 @@ impl NetSketchAggregator {
         let ek = EdgeKey {
             pid,
             comm: comm.to_string(),
-            dst_ip: dst_ip.to_string(),
+            dst_ip: canon_ip,
             dst_port,
             proto: proto.to_string(),
             socket_cookie,
@@ -167,6 +171,7 @@ impl NetSketchAggregator {
     }
 
     pub fn record_flood_suspect(&mut self, ip: IpAddr) {
+        let ip = crate::net_canon::canonicalize_ip(ip);
         if ip.is_loopback() || ip.is_unspecified() {
             return;
         }
@@ -340,5 +345,24 @@ mod tests {
             3,
             "distinct socket_cookies must not overwrite each other"
         );
+    }
+
+    #[test]
+    fn r17_t3_05_talker_key_canonicalizes_ipv4_mapped_ipv6() {
+        let mut s = NetSketchAggregator::default();
+        s.record_flow(100, "curl", "203.0.113.5", 443, "tcp", 1);
+        s.record_flow(100, "curl", "::ffff:203.0.113.5", 443, "tcp", 2);
+        assert_eq!(
+            s.talkers.len(),
+            1,
+            "IPv4 and ::ffff:IPv4 must coalesce into a single TalkerKey"
+        );
+        let (&hits, _) = s
+            .talkers
+            .values()
+            .next()
+            .map(|(h, seq)| (h, seq))
+            .unwrap();
+        assert_eq!(hits, 2);
     }
 }

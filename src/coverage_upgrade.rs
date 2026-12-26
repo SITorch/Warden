@@ -159,10 +159,11 @@ impl IoUringBehavioralGuard {
         st.ring_timestamps_ns.push_back(ts_ns);
 
         let exe_s = st.exe.as_deref().unwrap_or("");
+        let exe_canon = crate::detect::canonicalize_lexical_path(exe_s);
         let deleted_or_staging = exe_s.ends_with(" (deleted)")
-            || exe_s.starts_with("/tmp/")
-            || exe_s.starts_with("/dev/shm/")
-            || exe_s.starts_with("/var/tmp/");
+            || exe_canon.starts_with("/tmp/")
+            || exe_canon.starts_with("/dev/shm/")
+            || exe_canon.starts_with("/var/tmp/");
 
         if deleted_or_staging {
             return Some(IoUringEscalation {
@@ -443,17 +444,21 @@ impl RansomwareBehaviorEngine {
     pub fn new(canaries: Vec<String>) -> Self {
         Self {
             actors: HashMap::new(),
-            canary_paths: canaries.into_iter().collect(),
+            canary_paths: canaries
+                .into_iter()
+                .map(|p| crate::detect::canonicalize_lexical_path(&p))
+                .collect(),
         }
     }
 
     /// Reclaim per-PID ransomware window state when a process exits so dead
     /// short-lived PIDs neither consume RAM nor evict live actors.
     pub fn on_exit(&mut self, pid: u32, starttime: Option<u64>) {
+        // R22-T2-07: Do not unconditionally wipe unanchored (pid, 0) on an anchored
+        // exit, as a rapidly recycled PID may already hold fresh unanchored state.
         match starttime {
             Some(st) => {
                 self.actors.remove(&(pid, st));
-                self.actors.remove(&(pid, 0));
             }
             None => {
                 self.actors.retain(|(p, _), _| *p != pid);
@@ -468,11 +473,12 @@ impl RansomwareBehaviorEngine {
         if p.ends_with(" (deleted)") {
             return false;
         }
+        let canon = crate::detect::canonicalize_lexical_path(p);
         BENIGN_HIGH_IO_EXES.iter().any(|&b| {
             if b.ends_with('/') {
-                p.starts_with(b)
+                canon.starts_with(b)
             } else {
-                p == b
+                canon == b
             }
         })
     }
@@ -493,7 +499,9 @@ impl RansomwareBehaviorEngine {
         ts_ns: u64,
     ) -> Option<RansomwareBehaviorAlert> {
         // 1. Canary / decoy file touch is ALWAYS Critical (even for allowlisted tools).
-        if self.canary_paths.contains(path) {
+        // R21-T3-05: Canonicalize lexical path before canary matching.
+        let canon_path = crate::detect::canonicalize_lexical_path(path);
+        if self.canary_paths.contains(&canon_path) {
             return Some(RansomwareBehaviorAlert {
                 mitre: "T1486",
                 severity: Severity::Critical,
@@ -703,6 +711,15 @@ pub fn parse_quic_deep(pkt: &[u8], dport: u16) -> Option<QuicDeepMeta> {
         _ => "quic_unknown_version",
     };
 
+    // R42-T1-03: Validate QUIC long-header packet type before decoding Initial-only
+    // token_len/payload_len fields (Initial is type 0 in v1, type 1 in v2 0x6b3343cf).
+    let pkt_type = (pkt[0] & 0x30) >> 4;
+    let is_initial = (version == 0x6b33_43cf && pkt_type == 1)
+        || (version != 0x6b33_43cf && pkt_type == 0);
+    if !is_initial {
+        return None;
+    }
+
     let packet_number_len = (pkt[0] & 0x03) + 1;
     let Some((token_len, tok_used)) = decode_quic_varint(&pkt[pos..]) else {
         return Some(QuicDeepMeta {
@@ -717,9 +734,10 @@ pub fn parse_quic_deep(pkt: &[u8], dport: u16) -> Option<QuicDeepMeta> {
             anomalous: false,
         });
     };
+    let token_len_usize = usize::try_from(token_len).unwrap_or(usize::MAX);
     let after_tok = pos
         .saturating_add(tok_used)
-        .saturating_add(token_len as usize);
+        .saturating_add(token_len_usize);
     let payload_len = if after_tok < pkt.len() {
         decode_quic_varint(&pkt[after_tok..])
             .map(|(v, _)| v)
@@ -788,7 +806,19 @@ pub fn analyze_credential_abuse(
             summary: "process with NoNewPrivs=1 attempted root/capability raise (possible kernel exploit or confinement probe)".to_string(),
         });
     }
-    let cmd = cmdline?.to_ascii_lowercase();
+    // R22-T2-01: Normalize ASCII whitespace (`\t`, `\r`, `\n`, repeated spaces) and
+    // lexically canonicalize path-like tokens so `/etc//shadow` or `chmod\t+s` cannot evade.
+    let cmd = cmdline?
+        .split_whitespace()
+        .map(|tok| {
+            if tok.starts_with('/') {
+                crate::detect::canonicalize_lexical_path(tok).to_ascii_lowercase()
+            } else {
+                tok.to_ascii_lowercase()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
     if cmd.contains("setcap ")
         && (cmd.contains("cap_setuid")
             || cmd.contains("cap_setgid")

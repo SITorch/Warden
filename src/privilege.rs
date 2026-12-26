@@ -54,14 +54,14 @@ pub const CAP_BPF: u32 = 39;
 
 /// Capabilities retained for the service lifetime, with the reason the runtime
 /// still needs each one.
-const RETAINED: &[(u32, &'static str)] = &[
+const RETAINED: &[(u32, &str)] = &[
     (CAP_KILL, "CAP_KILL"),
     (CAP_SYS_PTRACE, "CAP_SYS_PTRACE"),
     (CAP_BPF, "CAP_BPF"),
 ];
 
 /// Capabilities required only for load/attach and dropped once it completes.
-const DROPPED: &[(u32, &'static str)] = &[
+const DROPPED: &[(u32, &str)] = &[
     (CAP_NET_ADMIN, "CAP_NET_ADMIN"),
     (CAP_SYS_ADMIN, "CAP_SYS_ADMIN"),
     (CAP_PERFMON, "CAP_PERFMON"),
@@ -72,14 +72,14 @@ const DROPPED: &[(u32, &'static str)] = &[
 /// `CAP_SYS_PTRACE` is no longer needed once enrichment and protection
 /// resolution read through `ReadProcIdentity`; only `CAP_BPF` remains for map
 /// reads/writes on the already-open handles.
-const PRIV_BROKER_RETAINED: &[(u32, &'static str)] = &[(CAP_BPF, "CAP_BPF")];
+const PRIV_BROKER_RETAINED: &[(u32, &str)] = &[(CAP_BPF, "CAP_BPF")];
 
 /// Everything removed after attach when the responder broker is active:
 /// the setup-only set plus `CAP_KILL` and `CAP_SYS_PTRACE`. Cross-user
 /// `exe`/`cgroup`/`comm`/`uid` metadata now comes from the broker; paths that
 /// the broker does not expose (`fd`, `environ`, `ns`) degrade to the honest
 /// "unavailable" answer they already report instead of relying on ptrace.
-const PRIV_BROKER_DROPPED: &[(u32, &'static str)] = &[
+const PRIV_BROKER_DROPPED: &[(u32, &str)] = &[
     (CAP_NET_ADMIN, "CAP_NET_ADMIN"),
     (CAP_SYS_ADMIN, "CAP_SYS_ADMIN"),
     (CAP_PERFMON, "CAP_PERFMON"),
@@ -216,7 +216,7 @@ fn get_caps() -> anyhow::Result<[CapData; 2]> {
         libc::syscall(
             libc::SYS_capget,
             &mut header as *mut CapHeader,
-            data.as_mut_ptr() as *mut CapData,
+            data.as_mut_ptr(),
         )
     };
     if rc != 0 {
@@ -289,15 +289,7 @@ fn read_self_no_new_privs() -> anyhow::Result<bool> {
 fn enforce_no_new_privs() -> anyhow::Result<bool> {
     // SAFETY: `prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)` takes only scalar
     // arguments and has no pointer or lifetime requirements.
-    let rc = unsafe {
-        libc::prctl(
-            PR_SET_NO_NEW_PRIVS,
-            1 as libc::c_ulong,
-            0,
-            0,
-            0,
-        )
-    };
+    let rc = unsafe { libc::prctl(PR_SET_NO_NEW_PRIVS, 1 as libc::c_ulong, 0, 0, 0) };
     if rc != 0 {
         return Err(io::Error::last_os_error())
             .context("prctl(PR_SET_NO_NEW_PRIVS) failed while dropping privileges");
@@ -363,9 +355,15 @@ fn drop_bounding_set(
     let bounding_after = read_self_bounding()?;
     let allowed = u64::from(retained[0]) | (u64::from(retained[1]) << 32);
     let forbidden = bounding_after & !allowed;
-    if forbidden != 0 && !tolerated {
-        bail!(
-            "bounding set still carries non-retained capabilities 0x{forbidden:016x} after {context_label}"
+    if forbidden != 0 {
+        if !tolerated {
+            bail!(
+                "bounding set still carries non-retained capabilities 0x{forbidden:016x} after {context_label}"
+            );
+        }
+        // R37-T1-10: Emit visible warning when EPERM without CAP_SETPCAP leaves residual bounding caps.
+        log::warn!(
+            "privilege: bounding set still carries non-retained capabilities 0x{forbidden:016x} after {context_label} (tolerated due to EPERM without CAP_SETPCAP)"
         );
     }
     Ok(bounding_after)
@@ -409,7 +407,8 @@ fn drop_capabilities(
     let before =
         get_caps().with_context(|| format!("reading capabilities before {context_label}"))?;
     let retained = mask_for(retained_caps);
-    let had_cap_setpcap = before[0].effective & (1u32 << CAP_SETPCAP) != 0;
+    // R28-T2-06: Check both effective and permitted sets for CAP_SETPCAP.
+    let had_cap_setpcap = (before[0].effective | before[0].permitted) & (1u32 << CAP_SETPCAP) != 0;
     let no_new_privs = enforce_no_new_privs()?;
     let bounding_after = drop_bounding_set(&retained, had_cap_setpcap, context_label)?;
     let target = [
@@ -454,7 +453,7 @@ fn drop_capabilities(
         libc::syscall(
             libc::SYS_capset,
             &mut header as *mut CapHeader,
-            target.as_ptr() as *const CapData,
+            target.as_ptr(),
         )
     };
     if rc != 0 {
@@ -561,14 +560,13 @@ mod tests {
             "CAP_KILL must be dropped for the priv broker"
         );
         assert_eq!(retained[kw] & kb, 0, "CAP_KILL must not be retained");
-        for (word, bit) in [cap_bit(CAP_BPF)] {
-            assert_eq!(
-                retained[word] & bit,
-                bit,
-                "runtime cap must still be retained"
-            );
-            assert_eq!(dropped[word] & bit, 0, "runtime cap must not be dropped");
-        }
+        let (word, bit) = cap_bit(CAP_BPF);
+        assert_eq!(
+            retained[word] & bit,
+            bit,
+            "runtime cap must still be retained"
+        );
+        assert_eq!(dropped[word] & bit, 0, "runtime cap must not be dropped");
         for (word, bit) in [
             cap_bit(CAP_SYS_PTRACE),
             cap_bit(CAP_SYS_ADMIN),
@@ -594,7 +592,10 @@ mod tests {
         assert_eq!(report.effective_after & !allowed, 0);
         assert_eq!(report.permitted_after & !allowed, 0);
         assert_eq!(report.ambient_after, 0);
-        assert!(report.no_new_privs, "M-02: NoNewPrivs must be set and verified");
+        assert!(
+            report.no_new_privs,
+            "M-02: NoNewPrivs must be set and verified"
+        );
         assert!(
             read_self_no_new_privs().expect("read NoNewPrivs"),
             "M-02: kernel must report NoNewPrivs: 1"

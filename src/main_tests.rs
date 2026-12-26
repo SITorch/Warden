@@ -1015,3 +1015,62 @@ fn bounded_remote_op_slots_are_capped_and_released() {
     );
 }
 
+#[test]
+fn wave4_compute_effective_arms_preserves_containment_and_emergency_disarm() {
+    // Active containment preserves all three arms when emergency disarm is NOT active.
+    let contained = compute_effective_arms(false, false, false, true, false);
+    assert!(contained.enforce_arm);
+    assert!(contained.egress_arm);
+    assert!(contained.egress_pkt_arm);
+
+    // R19-T2-01: Emergency disarm MUST unconditionally clear all three arms even
+    // while containment is active so an operator kill-switch cannot be deadlocked.
+    let contained_with_disarm = compute_effective_arms(false, false, false, true, true);
+    assert!(!contained_with_disarm.enforce_arm);
+    assert!(!contained_with_disarm.egress_arm);
+    assert!(!contained_with_disarm.egress_pkt_arm);
+
+    // Without containment, emergency disarm clears all three arms.
+    let disarmed = compute_effective_arms(true, true, true, false, true);
+    assert!(!disarmed.enforce_arm);
+    assert!(!disarmed.egress_arm);
+    assert!(!disarmed.egress_pkt_arm);
+
+    // Normal operation reflects configured arms directly.
+    let normal = compute_effective_arms(true, false, true, false, false);
+    assert!(normal.enforce_arm);
+    assert!(!normal.egress_arm);
+    assert!(normal.egress_pkt_arm);
+}
+
+#[test]
+fn wave4_control_plane_invariants_expected_tgid_and_broker_loss() {
+    let daemon_src = include_str!("daemon.rs");
+    assert!(
+        daemon_src.contains("(loader::CFG_AGENT_TGID, loaded.expected_agent_tgid())"),
+        "R14-H-01: 10s verifier must use loaded.expected_agent_tgid(), not std::process::id()"
+    );
+    assert!(
+        daemon_src.contains("h.set_broker_healthy(false)"),
+        "R10-H-01: broker loss must immediately mark heartbeat broker_healthy=false"
+    );
+    assert!(
+        daemon_src.contains("shutdown.store(true, Ordering::Release);"),
+        "R10-H-01: broker loss must initiate fail-closed exit for systemd restart"
+    );
+    let attach_src = include_str!("loader/attach.rs");
+    assert!(
+        attach_src.contains("let expected_agent_tgid ="),
+        "R14-H-01: attach.rs must capture expected_agent_tgid once at load time"
+    );
+    let control_src = include_str!("loader/control.rs");
+    assert!(
+        !control_src.contains("let _ = self.egress_runtime.lpm_policy_mut().sync_with_stats("),
+        "R12-M-05: apply_egress_reload must propagate sync_with_stats errors"
+    );
+    let containment_src = include_str!("containment.rs");
+    assert!(
+        !containment_src.contains("                self.lift_loaded(loaded, false);\n"),
+        "R12-M-07: engage_loaded must check and surface lift_loaded rollback failures"
+    );
+}

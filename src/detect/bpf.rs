@@ -67,15 +67,17 @@ impl Detector {
                 {
                     return false;
                 }
-                let in_trusted_dir = exe.starts_with("/usr/bin/")
-                    || exe.starts_with("/usr/sbin/")
-                    || exe.starts_with("/usr/lib/")
-                    || exe.starts_with("/usr/libexec/")
-                    || exe.starts_with("/usr/local/")
-                    || exe.starts_with("/bin/")
-                    || exe.starts_with("/sbin/")
-                    || exe.starts_with("/opt/")
-                    || exe.starts_with("/snap/");
+                // R22-T2-08: Lexically canonicalize exe before checking trusted prefixes.
+                let canon_exe = canonicalize_lexical_path(exe);
+                let in_trusted_dir = canon_exe.starts_with("/usr/bin/")
+                    || canon_exe.starts_with("/usr/sbin/")
+                    || canon_exe.starts_with("/usr/lib/")
+                    || canon_exe.starts_with("/usr/libexec/")
+                    || canon_exe.starts_with("/usr/local/")
+                    || canon_exe.starts_with("/bin/")
+                    || canon_exe.starts_with("/sbin/")
+                    || canon_exe.starts_with("/opt/")
+                    || canon_exe.starts_with("/snap/");
                 if !in_trusted_dir {
                     return false;
                 }
@@ -173,15 +175,24 @@ impl Detector {
         }
 
         let proc = self.enrich(e);
+        let in_app_or_container = self.actor_in_app_cgroup(&proc)
+            || crate::binary_provenance::is_container_cgroup(proc.cgroup.as_deref());
         let bpf_k_ino = e.actor_exe_file.map(|id| ExeIdentity {
             dev: id.dev,
             ino: id.ino,
         });
         if is_lifecycle_cmd {
-            let exe = proc.exe.as_deref().map(exe_identity);
-            let exe_authorised = exe.is_some_and(|path| {
-                is_verified_host_root_binary(path, bpf_k_ino, self.fabricated.is_some())
-                    && rules.allow_loader_exes.iter().any(|a| a == path)
+            let exe_authorised = !in_app_or_container && proc.exe.as_deref().is_some_and(|raw| {
+                let path = canonicalize_lexical_path(exe_identity(raw));
+                is_verified_host_root_binary(&path, bpf_k_ino, self.fabricated.is_some())
+                    && actor_exe_matches_host_binding(
+                        raw,
+                        proc.pid,
+                        proc.cgroup.as_deref(),
+                        bpf_k_ino,
+                        self.fabricated.is_some(),
+                    )
+                    && rules.allow_loader_exes.iter().any(|a| canonicalize_lexical_path(a) == path)
             });
             // RC7-REG-02 / RC7-187: Trusted system/runtime identities and Warden
             // itself are verified from host root ownership and kernel `(dev, ino)`
@@ -210,10 +221,21 @@ impl Detector {
                 proc.exe.as_deref(),
                 bpf_k_ino,
             );
+            // R44-T2-01: For non-self actors, require !in_app_or_container and
+            // actor_exe_matches_host_binding(...) matching exe_authorised and mount.rs.
             let trusted_exe = proc.exe.as_deref().is_some_and(|raw| {
                 is_verified_host_root_binary(raw, bpf_k_ino, self.fabricated.is_some())
                     && (self_ok
-                        || (TRUSTED_BPF_LIFECYCLE_EXES.contains(&exe_identity(raw))
+                        || (!in_app_or_container
+                            && actor_exe_matches_host_binding(
+                                raw,
+                                proc.pid,
+                                proc.cgroup.as_deref(),
+                                bpf_k_ino,
+                                self.fabricated.is_some(),
+                            )
+                            && TRUSTED_BPF_LIFECYCLE_EXES
+                                .contains(&canonicalize_lexical_path(exe_identity(raw)).as_str())
                             && (!is_tamper || is_systemd_init)))
             });
             if exe_authorised || trusted_exe {
@@ -298,7 +320,7 @@ impl Detector {
         // stat()ed), so there is no basis to compare against and the weaker evidence
         // below still decides. `allow_loader_exes` is empty by default, so a host that
         // has pinned nothing keeps exactly the posture it had before this field.
-        if matches!(inode_verdict, Some(Some(true))) {
+        if !in_app_or_container && matches!(inode_verdict, Some(Some(true))) {
             return None;
         }
         let kernel_named_the_stranger = matches!(inode_verdict, Some(Some(false)));

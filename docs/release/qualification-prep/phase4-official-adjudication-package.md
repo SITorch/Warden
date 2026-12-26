@@ -1,0 +1,135 @@
+# Preparation — official Phase 4 TP/FN/TN/FP adjudication package
+
+status=`NOT_RUN — unresolved; candidate harness evidence only; no official TP/FN/TN/FP count claimed`
+
+> **Authorization gate.** The candidate Phase 4 run is **bounded harness
+> execution evidence**, not official adjudication. No official TP/FN/TN/FP
+> claim may be made until an independent adjudicator or authorized review
+> workflow applies pre-registered rules to the evidence and signs a disposition.
+> The run owner cannot self-adjudicate. Until then this row stays
+> `NOT_RUN`/unresolved and production remains **`NOT QUALIFIED`**.
+
+## 1. Purpose
+
+This package lists the candidate evidence, the decisions an independent
+adjudicator must make, and the minimum workflow/rules needed to convert the
+bounded rc.10 Phase 4 run into an official, reviewable Phase 4 result (or a
+recorded `FAIL`/`INSUFFICIENT` outcome). It does not declare that conversion
+complete and does not resolve the row.
+
+## 2. Candidate evidence inventory (bounded harness run)
+
+Identity is pinned in the evidence; verify these hashes and the pin checks
+before using any number:
+
+| Item | Value / path |
+|---|---|
+| Campaign / phase | `RC10-QUALIFICATION-2026-12-23`, Phase 4 custom FP/FN corpus (`mode=full`) |
+| Candidate binary | 11,155,672 bytes, SHA-256 `9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596` |
+| eBPF object | 2,249,120 bytes, SHA-256 `c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6` |
+| Source digest | `2b64f01cdfd2cd7fd4df3e569d9b9a827b455c0dd144a35455354819714f4be3` |
+| WardenCloud fixture | SHA-256 `cc63412976aa85c5b631a8e2985fd79e08a220ef94787a0e98b7780476a1a516`; `sentinel_external=NOT_RUN` |
+| Driver | `driver.py`, SHA-256 `7c2c2c2d0b3de5d4f633bc80cbfd77a81dc5e86c1250823f6dc25c9179649402` |
+| Expected / executed / blocked / mismatched units | 141 / 141 / 0 / 0 (3 repeats per variant) |
+| Cleanup / pins | `cleanup_ok=true`; `pins_after_ok=true`; `pin_checks=284/284 true`; duration 2,782.825 s |
+
+Evidence files (tracked, under `evidence/rc10-qualification-campaign/phase4-fpfn/custom/`):
+
+- [`RESULT.txt`](../../../evidence/rc10-qualification-campaign/phase4-fpfn/custom/RESULT.txt) — harness disposition line is `EXECUTED_NO_MISMATCH`; explicitly states no official Phase 4 claim.
+- [`metadata.json`](../../../evidence/rc10-qualification-campaign/phase4-fpfn/custom/metadata.json) — identity, mode, pins, environment.
+- [`metrics.json`](../../../evidence/rc10-qualification-campaign/phase4-fpfn/custom/metrics.json) — unit-level raw/adjudicated-labelled counts, intervals, controls, attribution.
+- [`driver.py`](../../../evidence/rc10-qualification-campaign/phase4-fpfn/custom/driver.py) — unit definitions, trigger/window logic, and harness labels.
+- [`pin-checks.json`](../../../evidence/rc10-qualification-campaign/phase4-fpfn/custom/pin-checks.json) — before/after pin verification.
+
+### Candidate counts (harness labels, not official TP/FN/TN/FP)
+
+| Measure | Candidate raw counts | Harness-labelled "adjudicated" counts |
+|---|---|---|
+| Detection attack units | 90 TP / 0 FN | 90 TP / 0 FN |
+| Detection benign units | 39 total: 33 TN / 6 FP | 33 total: 33 TN / 0 FP |
+| Enforcement attack units | 48 TP / 0 FN | 48 TP / 0 FN |
+| Enforcement benign units | 39 TN / 0 FP | 33 TN / 0 FP |
+| Expected-alert controls B9/B10 | 6 units observed as raw alerts (3 B9 + 3 B10); 6/6 matched expectation | Excluded from harness "adjudicated" benign denominator |
+| Informational A13 detection | 12 units with attributed events (15 journal events, 0 sink events) | Treated as informational; enforcement is primary |
+| Shadow controls A11 | 24/24 allowed, no unexpected enforcement | — |
+| Severity escalations | 0 | — |
+
+Important caveats for the adjudicator:
+
+- The raw detection benign `FP=6` consists of the six B9/B10 policy-expected
+  control units (B9: 3 units / 6 `endpoint:access_denied:guarded_access_shadow`
+  alerts; B10: 3 units / 3 `endpoint:self_tamper:unauthorized_signal` alerts),
+  plus 4 unattributed `endpoint:network_intel` informational alerts recorded
+  separately. Whether excluding B9/B10 from the official benign denominator is
+  legitimate is an **adjudication decision**, not a settled fact.
+- The harness `adjudicated` label in `metrics.json` is produced by the harness
+  driver itself; it is not an independent adjudication.
+- The corpus is bounded: synthetic triggers on disposable VM(s), local
+  WardenCloud loopback fixture, no external SENTINEL, one kernel family. It
+  says nothing about 24 h real-environment false positives or availability.
+- A13 is detection-informational (12 units) while enforcement attack units
+  include A13 egress enforcement; the adjudicator must confirm the per-unit
+  classification and avoid double counting.
+
+## 3. Decisions required from the qualification authority
+
+Record each as `APPROVED`, `REJECTED` or `DEFERRED` with rationale and a dated
+name before any official count exists.
+
+| ID | Decision | Candidate default (not yet approved) |
+|---|---|---|
+| J1 | Who is the independent adjudicator/reviewer, and what independence/conflict rules apply? | At least one reviewer not involved in authoring the driver/policies or running the test; conflicts disclosed |
+| J2 | Is the existing bounded harness evidence acceptable as the official evidence class, or is rerun under a new protocol required? | Evidence-class decision by the qualification authority; no presumption of acceptance |
+| J3 | Unit of analysis and repeat handling | One pre-registered unit (trigger + fresh daemon window); repeats must be reported both per repeat and aggregated; no post-hoc dropping of repeats |
+| J4 | Exact TP/FN/TN/FP definitions and finding-match rule | As defined in pre-existing driver/unit expectations: expected finding type/reason/actor within the fixed window at or above nominal severity; benign alert = any raw alert attributed to trigger actor |
+| J5 | B9/B10 expected control alerts | If treated as expected policy alerts, preserve them in raw counts and document their exclusion from the benign FP/TN denominator; otherwise count as FP |
+| J6 | A13 informational units and shadow A11 handling | Report separately; do not silently convert informational units into official detection FP or drop A13 enforcement units |
+| J7 | Unattributed `endpoint:network_intel` telemetry | Decide whether actor-unattributed telemetry affects false-positive counts; record rationale |
+| J8 | Severity escalations and missing/blocked units | Preserve severity distribution; zero blocked/missing here, but policy must exist before reruns |
+| J9 | Confidence intervals and reporting | Report exact numerator/denominator and Wilson 95 % intervals where defined; show raw and adjudicated denominators side by side |
+| J10 | Rerun/reproducibility requirements | Decide if fresh-seed/clean-host rerun is needed; any rerun uses new dated pre-registration and the same frozen identity |
+
+## 4. Independent adjudication workflow (minimum)
+
+1. **Freeze the package:** hash the evidence files, driver and manifest; verify
+   `RESULT.txt`, `metadata.json`, `pin-checks.json` and `metrics.json`
+   consistency; confirm frozen rc.10 SHA-256 artifact/object/SBOM unchanged.
+2. **Verify provenance:** inspect `driver.py` unit definitions and triggers;
+   confirm the 141 expected units and that policies are pre-pinned; confirm no
+   test was altered, rerun or selected after the fact.
+3. **Recompute from raw evidence:** recompute unit counts, TP/FN/TN/FP by
+   re-reading raw journal/sink evidence where available (if raw unit evidence is
+   not included in the package, the adjudicator must request it from the
+   controlled evidence archive; `metrics.json` alone is a summary).
+4. **Apply pre-registered rules:** make J1–J10 decisions explicitly before
+   reviewing aggregate outcomes where possible; record any post-evidence
+   deviation.
+5. **Resolve disagreements:** independent second reviewer takes disagreements to
+   written resolution; unresolved units are reported as unresolved, not forced.
+6. **Sign the report:** the signed disposition states counts, intervals,
+   evidence class, scope, limitations, deviations and whether official Phase 4
+   TP/FN/TN/FP is `PASS`, `FAIL` or `INSUFFICIENT`/`NOT_RUN`.
+7. **Publish a redacted summary only** and update qualification records through
+   the normal review process; never commit raw generated evidence or secrets.
+
+## 5. Deliverable template (to be completed by adjudicator)
+
+- Adjudicator name(s), independence statement, date (UTC):
+- Evidence-class decision (J2) and scope:
+- Rules applied (J1–J10 references) and deviations:
+- Official counts:
+  - Detection: TP __ / FN __ / TN __ / FP __ (units/repeats stated; intervals __)
+  - Enforcement: TP __ / FN __ / TN __ / FP __ (units/repeats stated; intervals __)
+  - B9/B10 expected-alert treatment and A13 informational treatment:
+  - Unresolved/blocked/excluded units with reasons:
+- Limitations and non-claims:
+- Disposition: `PASS` / `FAIL` / `INSUFFICIENT` (circle one) — signature/approval:
+- Evidence hashes and verification command output:
+
+## 6. Status boundary
+
+No independent adjudicator, pre-registered official rule set, evidence-class
+decision, or signed disposition exists yet. The candidate numbers in §2 are
+recorded only to scope the review. The row **official Phase 4 TP/FN/TN/FP
+adjudication** remains `NOT_RUN`/unresolved; production remains
+`NOT QUALIFIED`.

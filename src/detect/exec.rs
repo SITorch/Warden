@@ -6,22 +6,32 @@ impl Detector {
     /// Judge an in-kernel anonymous-EXEC or RWX `mprotect`/`mmap` transition (`T1055`/`T1620`).
     /// Never exempts by spoofable `comm` alone: requires a verified, non-deleted
     /// executable path inside a standard system/runtime directory.
-    pub(super) fn judge_mprotect(&self, e: &Event) -> Option<Finding> {
-        let proc = self.enrich(e);
-        let rwx = (e.aux & 0x2) != 0;
-        let trusted_jit_exe = proc.exe.as_deref().is_some_and(|exe| {
-            if exe.ends_with(" (deleted)") {
-                return false;
-            }
-            let in_trusted_dir = exe.starts_with("/usr/bin/")
-                || exe.starts_with("/usr/lib/")
-                || exe.starts_with("/usr/local/bin/")
-                || exe.starts_with("/opt/")
-                || exe.starts_with("/snap/");
+    /// R36-T2-01: Shared trusted-host JIT RWX exemption check used consistently
+    /// by `judge_mprotect` and `observe_taint_lineage`.
+    pub(super) fn is_exempt_trusted_jit_mprotect(&self, e: &Event, proc: &ProcessInfo) -> bool {
+        let is_file_mmap = e.filename == "mmap_file_rwx";
+        let is_memfd_mmap = e.filename == "mmap_memfd_exec";
+        // R45-T2-02: Fail closed when proc.cgroup is unreadable (None) so an
+        // unattributed app/container JIT process never qualifies for host exemption.
+        if is_file_mmap
+            || is_memfd_mmap
+            || proc.cgroup.is_none()
+            || self.cfg.app.cgroup_contains.is_empty()
+            || self.actor_in_app_cgroup(proc)
+        {
+            return false;
+        }
+        proc.exe.as_deref().is_some_and(|exe| {
+            let cexe = canonicalize_lexical_path(exe);
+            let in_trusted_dir = cexe.starts_with("/usr/bin/")
+                || cexe.starts_with("/usr/lib/")
+                || cexe.starts_with("/usr/local/bin/")
+                || cexe.starts_with("/opt/")
+                || cexe.starts_with("/snap/");
             if !in_trusted_dir {
                 return false;
             }
-            let base = basename(exe).to_ascii_lowercase();
+            let base = basename(&cexe).to_ascii_lowercase();
             let is_jit = matches!(
                 base.as_str(),
                 "node" | "java" | "dotnet" | "chrome" | "firefox" | "pypy3" | "bun" | "deno"
@@ -30,21 +40,21 @@ impl Detector {
                 dev: id.dev,
                 ino: id.ino,
             });
-            is_jit
-                && actor_exe_matches_host_binding(
-                    exe,
-                    proc.pid,
-                    proc.cgroup.as_deref(),
-                    k_ino,
-                    self.fabricated.is_some(),
-                )
-        });
-        if trusted_jit_exe && !self.actor_in_app_cgroup(&proc) {
-            return None;
-        }
+            is_jit && self.verify_trusted_host_actor(exe, proc.pid, proc.cgroup.as_deref(), k_ino)
+        })
+    }
+
+    pub(super) fn judge_mprotect(&self, e: &Event) -> Option<Finding> {
+        let proc = self.enrich(e);
+        let rwx = (e.aux & 0x2) != 0;
         let is_anon_mmap = e.filename == "mmap_anon_rwx";
         let is_file_mmap = e.filename == "mmap_file_rwx";
         let is_memfd_mmap = e.filename == "mmap_memfd_exec";
+        // R26-T2-01 / R36-T2-01: Shared trusted-JIT exemption helper used by both
+        // `judge_mprotect` and `observe_taint_lineage`.
+        if self.is_exempt_trusted_jit_mprotect(e, &proc) {
+            return None;
+        }
         let kind_label = if is_anon_mmap {
             "anonymous mmap RWX W^X violation"
         } else if is_file_mmap {
@@ -144,7 +154,11 @@ impl Detector {
         let have_app_cgroup = !self.cfg.app.cgroup_contains.is_empty();
         let from_app = have_app_cgroup && self.actor_in_app_cgroup(proc);
         let shell_from_app = from_app && matched.is_some();
-        let staged = if from_app && !self.exe_allowlisted(proc) {
+        let exec_k_ino = e.actor_exe_file.map(|id| ExeIdentity {
+            dev: id.dev,
+            ino: id.ino,
+        });
+        let staged = if from_app && !self.exe_allowlisted_for_event(proc, exec_k_ino) {
             self.staged_in_untrusted_dir(e, exe)
         } else {
             None
@@ -806,18 +820,7 @@ impl Detector {
         // Read-only /proc introspection is silent for routine readers (scanner
         // daemons walking /proc, the container runtime joining namespaces); any
         // other actor reading the protected process surfaces at Medium as recon.
-        if !is_attach
-            && self.benign_reader(&e.comm, proc.exe.as_deref())
-            && proc.exe.as_deref().is_some_and(|raw| {
-                actor_exe_matches_host_binding(
-                    raw,
-                    proc.pid,
-                    proc.cgroup.as_deref(),
-                    ptrace_k_ino,
-                    self.fabricated.is_some(),
-                )
-            })
-        {
+        if !is_attach && self.benign_reader_for_proc(&e.comm, &proc, ptrace_k_ino) {
             return None;
         }
 

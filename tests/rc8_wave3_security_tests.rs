@@ -428,6 +428,7 @@ fn rc7_077_standalone_revocation_never_bricks_tofu_initial_node() {
     };
     let rev = RevocationEnvelope {
         issued_at_unix: 1_700_000_000i64,
+        tenant_id: Some("tenant-1".to_string()),
         revoke_key_id: Some("initial".to_string()),
         revoke_node_id: None,
         reason: "unrelated".to_string(),

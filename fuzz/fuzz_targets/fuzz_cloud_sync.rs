@@ -2,9 +2,8 @@
 
 use arbitrary::Arbitrary;
 use libfuzzer_sys::fuzz_target;
-use warden::cloud_sync::{
-    compute_bundle_digest, decode_hex, parse_rfc3339_unix, verify_ed25519_hex,
-};
+use warden::cloud_sync::{compute_bundle_digest, parse_rfc3339_unix};
+use warden::crypto::{decode_hex, verify_ed25519_hex};
 
 #[derive(Arbitrary, Debug)]
 struct CloudSyncFuzzInput<'a> {

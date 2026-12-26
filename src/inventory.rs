@@ -54,6 +54,8 @@ pub struct InventorySnapshot {
     pub os: OsIdentity,
     pub packages: Vec<PackageRecord>,
     pub hash: String,
+    pub total_package_count: usize,
+    pub truncated: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -234,14 +236,25 @@ pub fn collect_from_roots(
     }
     let dpkg_status_d = sys_root.join("var/lib/dpkg/status.d");
     if let Ok(rd) = fs::read_dir(&dpkg_status_d) {
-        for entry in rd.flatten().take(1024) {
+        // R21-T2-02: Bound aggregate bytes read across `status.d/*.status`.
+        let mut status_d_bytes_left = MAX_DPKG_STATUS_BYTES;
+        // R31-T2-03: Filter `.status` entries BEFORE `.take(1024)` so non-status
+        // junk files cannot starve real package status files.
+        for entry in rd
+            .flatten()
+            .filter(|e| e.path().extension().and_then(|s| s.to_str()) == Some("status"))
+            .take(1024)
+        {
+            if status_d_bytes_left == 0 {
+                break;
+            }
             let p = entry.path();
-            if p.extension().and_then(|s| s.to_str()) == Some("status") {
-                if let Some(bytes) = read_path_bounded(&p, 2 * 1024 * 1024) {
-                    if let Ok(text) = std::str::from_utf8(&bytes) {
-                        for rec in parse_dpkg_status_text(text) {
-                            pkg_map.insert(pkg_key(&rec), rec);
-                        }
+            let cap = status_d_bytes_left.min(2 * 1024 * 1024);
+            if let Some(bytes) = read_path_bounded(&p, cap) {
+                status_d_bytes_left = status_d_bytes_left.saturating_sub(bytes.len());
+                if let Ok(text) = std::str::from_utf8(&bytes) {
+                    for rec in parse_dpkg_status_text(text) {
+                        pkg_map.insert(pkg_key(&rec), rec);
                     }
                 }
             }
@@ -296,12 +309,42 @@ pub fn collect_from_roots(
         pkg_map.entry(pkg_key(&kern_pkg)).or_insert(kern_pkg);
     }
 
-    let packages: Vec<PackageRecord> = pkg_map
-        .into_values()
-        .take(MAX_PACKAGES_PER_REPORT)
-        .collect();
-    let hash = compute_inventory_hash(&os, &packages);
-    InventorySnapshot { os, packages, hash }
+    // R31-T2-01: Hash over the FULL canonical package set BEFORE truncation so
+    // upgrades past slot 4096 still change `snapshot.hash`, and prioritize
+    // `linux-kernel`, `network_exposed`, and `runtime_loaded` packages first.
+    let mut all_packages: Vec<PackageRecord> = pkg_map.into_values().collect();
+    let total_package_count = all_packages.len();
+    let truncated = total_package_count > MAX_PACKAGES_PER_REPORT;
+    let hash = compute_inventory_hash(&os, &all_packages);
+    if truncated {
+        all_packages.sort_by(|a, b| {
+            let tier = |r: &PackageRecord| -> u8 {
+                if r.ecosystem == "linux" && r.name == "linux-kernel" {
+                    0
+                } else if r.network_exposed {
+                    1
+                } else if r.runtime_loaded {
+                    2
+                } else {
+                    3
+                }
+            };
+            tier(a)
+                .cmp(&tier(b))
+                .then_with(|| a.ecosystem.cmp(&b.ecosystem))
+                .then_with(|| a.name.cmp(&b.name))
+                .then_with(|| a.version.cmp(&b.version))
+                .then_with(|| a.arch.cmp(&b.arch))
+        });
+        all_packages.truncate(MAX_PACKAGES_PER_REPORT);
+    }
+    InventorySnapshot {
+        os,
+        packages: all_packages,
+        hash,
+        total_package_count,
+        truncated,
+    }
 }
 
 fn read_os_identity(sys_root: &Path, proc_root: &Path) -> OsIdentity {
@@ -331,15 +374,19 @@ fn read_os_identity(sys_root: &Path, proc_root: &Path) -> OsIdentity {
             }
         }
     }
+    // R31-T2-03: Use `read_path_bounded` (`O_NOFOLLOW`, regular file, 4 KiB cap)
+    // instead of unbounded `fs::read_to_string` on `proc/version`.
     let proc_ver = proc_root.join("version");
-    if let Ok(text) = fs::read_to_string(proc_ver) {
-        if let Some(ver) = text
-            .split_whitespace()
-            .nth(2)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            os.kernel_release = ver.to_string();
+    if let Some(bytes) = read_path_bounded(&proc_ver, 4096) {
+        if let Ok(text) = std::str::from_utf8(&bytes) {
+            if let Some(ver) = text
+                .split_whitespace()
+                .nth(2)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                os.kernel_release = ver.to_string();
+            }
         }
     }
     os
@@ -485,13 +532,22 @@ fn collect_runtime_exposure(
         return pkg_ports;
     };
 
-    for entry in rd.flatten().take(MAX_PROC_PIDS) {
+    // R31-T2-02: Filter non-numeric `/proc` entries BEFORE counting against MAX_PROC_PIDS.
+    let mut numeric_pids_seen = 0usize;
+    for entry in rd.flatten() {
         let fname = entry.file_name();
         let Some(pid_str) = fname.to_str() else {
             continue;
         };
-        if !pid_str.bytes().all(|b| b.is_ascii_digit()) {
+        if pid_str.is_empty() || !pid_str.bytes().all(|b| b.is_ascii_digit()) {
             continue;
+        }
+        numeric_pids_seen += 1;
+        if numeric_pids_seen > MAX_PROC_PIDS {
+            log::warn!(
+                "inventory: /proc numeric PID count exceeded MAX_PROC_PIDS ({MAX_PROC_PIDS}); runtime exposure scan truncated"
+            );
+            break;
         }
         let pid_dir = entry.path();
         let mut loaded_pkgs: BTreeSet<String> = BTreeSet::new();
@@ -527,7 +583,16 @@ fn collect_runtime_exposure(
         let mut pid_ports: BTreeSet<u16> = BTreeSet::new();
         if !listen_inodes.is_empty() {
             if let Ok(fds) = fs::read_dir(pid_dir.join("fd")) {
-                for fd_ent in fds.flatten().take(2048) {
+                const MAX_FDS_PER_PID: usize = 16_384;
+                let mut fds_seen = 0usize;
+                for fd_ent in fds.flatten() {
+                    fds_seen += 1;
+                    if fds_seen > MAX_FDS_PER_PID {
+                        log::warn!(
+                            "inventory: pid {pid_str} exceeded MAX_FDS_PER_PID ({MAX_FDS_PER_PID}); listening socket exposure scan truncated"
+                        );
+                        break;
+                    }
                     if let Ok(link) = fs::read_link(fd_ent.path()) {
                         if let Some(s) = link.to_str() {
                             if let Some(rest) = s.strip_prefix("socket:[") {
@@ -562,7 +627,11 @@ fn collect_external_listening_inodes(proc_root: &Path) -> HashMap<u64, u16> {
         ("udp", "net/udp"),
         ("udp6", "net/udp6"),
     ] {
-        let Ok(raw) = fs::read_to_string(proc_root.join(rel)) else {
+        // R21-T2-02: Bound `/proc/net/*` reads to 8 MiB.
+        let Some(bytes) = read_path_bounded(&proc_root.join(rel), 8 * 1024 * 1024) else {
+            continue;
+        };
+        let Ok(raw) = std::str::from_utf8(&bytes) else {
             continue;
         };
         let v6 = proto.ends_with('6');

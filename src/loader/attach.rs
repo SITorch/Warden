@@ -4,6 +4,7 @@
 //! remain inherent methods on `Loaded`.
 
 use super::*;
+use anyhow::Context as _;
 
 impl Loaded {
     /// Load the object, load+attach the sensor programs, and take ownership of
@@ -80,29 +81,59 @@ impl Loaded {
         // telemetry never floods an undrained ring buffer while userspace resolves
         // policy maps, guarded inodes, and protected PIDs. Only `CFG_AGENT_TGID`
         // is published before program attach.
-        {
+        let expected_agent_tgid = {
             let cfg_map = ebpf
                 .map_mut("runtime_cfg")
                 .ok_or_else(|| anyhow::anyhow!("map runtime_cfg missing"))?;
             let mut runtime_cfg_seed: Array<&mut MapData, u32> = Array::try_from(cfg_map)?;
-            // Publish Warden's own tgid ONLY when running in the kernel init PID
-            // namespace (`PROC_PID_INIT_INO = 0xEFFFFFFC = 4026531836`). Inside a
-            // non-init PID namespace, `std::process::id()` differs from the kernel's
-            // global `bpf_get_current_pid_tgid() >> 32` and could collide with an
-            // unrelated host process, so leave slot 0 (filter disabled, zero blind spot).
+            // H-04: Publish the TGID the kernel sees via
+            // `bpf_get_current_pid_tgid() >> 32`. On a normal host that equals
+            // std::process::id(); inside a non-init PID namespace the leftmost
+            // `/proc/self/status` `NStgid:` field carries the procfs-visible
+            // (root-namespace) TGID so lsm/bpf_map and lsm/task_kill keep
+            // protecting Warden instead of failing open on tgid 0. Fall back to
+            // the local process id only inside the init PID namespace
+            // (`PROC_PID_INIT_INO = 0xEFFFFFFC = 4026531836`); otherwise refuse
+            // to attach without a usable identity.
             const PROC_PID_INIT_NS: &str = "pid:[4026531836]";
             let in_init_pid_ns = std::fs::read_link("/proc/self/ns/pid")
                 .ok()
                 .and_then(|p| p.to_str().map(|s| s == PROC_PID_INIT_NS))
                 .unwrap_or(false);
-            if in_init_pid_ns {
-                let _ = runtime_cfg_seed.set(CFG_AGENT_TGID, std::process::id(), 0);
+            let process_id = std::process::id();
+            let tgid = match std::fs::read_to_string("/proc/self/status") {
+                Ok(status) => {
+                    root_pid_namespace_tgid_from_status(&status, process_id, in_init_pid_ns)
+                        .context("resolving root PID namespace TGID for CFG_AGENT_TGID")?
+                }
+                Err(err) if in_init_pid_ns => {
+                    log::warn!(
+                        "reading /proc/self/status failed ({err}); using process id {process_id} \
+                         as CFG_AGENT_TGID inside the init PID namespace"
+                    );
+                    process_id
+                }
+                Err(err) => {
+                    return Err(err).context(
+                        "reading /proc/self/status to resolve root PID namespace TGID \
+                         outside the init PID namespace",
+                    );
+                }
+            };
+            if tgid == 0 {
+                anyhow::bail!("resolved CFG_AGENT_TGID is zero; refusing to attach");
             }
-        }
+            runtime_cfg_seed
+                .set(CFG_AGENT_TGID, tgid, 0)
+                .context("publishing CFG_AGENT_TGID into runtime_cfg")?;
+            tgid
+        };
 
-        // Load kernel BTF once (best-effort) so hot hooks prefer zero-overhead fentry
-        // trampolines on Linux 5.10+ and transparently fall back to kprobes otherwise.
-        let kernel_btf = Btf::from_sys_fs().ok();
+        // R28-T1-05: Load `aya::Btf` and `RawBtf` ONCE at startup and reuse both
+        // across all fentry/fexit/LSM preflight checks (eliminates 7x redundant parsing).
+        let cached_sys_btf = Btf::from_sys_fs();
+        let kernel_btf = cached_sys_btf.as_ref().ok();
+        let cached_raw_btf = crate::btf_compat::load_host_btf(crate::btf_compat::BTF_PATH);
 
         // 1. exec tripwire — tracepoint sched:sched_process_exec.
         {
@@ -121,7 +152,7 @@ impl Loaded {
             "warden_on_fork_fentry",
             "warden_on_fork",
             "wake_up_new_task",
-            kernel_btf.as_ref(),
+            kernel_btf,
         ) {
             let msg = format!("optional hook wake_up_new_task unavailable: {e}");
             log::warn!("{msg}");
@@ -160,7 +191,7 @@ impl Loaded {
             "warden_on_mprotect_fentry",
             "warden_on_mprotect",
             "security_file_mprotect",
-            kernel_btf.as_ref(),
+            kernel_btf,
         ) {
             let msg = format!("optional hook security_file_mprotect unavailable: {e}");
             log::warn!("{msg}");
@@ -198,7 +229,7 @@ impl Loaded {
             "warden_on_task_kill_fentry",
             "warden_on_task_kill",
             "security_task_kill",
-            kernel_btf.as_ref(),
+            kernel_btf,
         )?;
 
         // 3. inspect/inject tripwire — fentry (fallback kprobe) on security_ptrace_access_check.
@@ -207,7 +238,7 @@ impl Loaded {
             "warden_on_ptrace_fentry",
             "warden_on_ptrace",
             "security_ptrace_access_check",
-            kernel_btf.as_ref(),
+            kernel_btf,
         )?;
 
         // 4. egress tripwire — fentry (fallback kprobe) on security_socket_connect (C2 dial-out).
@@ -216,7 +247,7 @@ impl Loaded {
             "warden_on_connect_fentry",
             "warden_on_connect",
             "security_socket_connect",
-            kernel_btf.as_ref(),
+            kernel_btf,
         )?;
 
         // 4b/4c. Internal-function network probes. These are OPTIONAL
@@ -289,7 +320,18 @@ impl Loaded {
         // unreadable BTF) does NOT block an attempt — only a measured mismatch
         // does, so a transient file-read problem cannot manufacture a gap.
         let mut volume_hooks = net_vol::VolumeHooks::default();
-        let abi = crate::btf_compat::check_all(crate::btf_compat::BTF_PATH);
+        let abi = match &cached_raw_btf {
+            Ok(raw) => crate::btf_compat::check_all_against(raw),
+            Err(reason) => crate::net_vol::VolumeHook::ALL
+                .iter()
+                .map(|&hook| crate::btf_compat::HookCompatibility {
+                    hook,
+                    status: crate::btf_compat::Compatibility::Unknown,
+                    detail: reason.clone(),
+                    selected_prog: None,
+                })
+                .collect(),
+        };
         for status in &abi {
             if status.status.blocks_attach() {
                 volume_hooks.reject_abi(status.hook, status.reason());
@@ -310,7 +352,6 @@ impl Loaded {
                 "net_volume: BTF ABI preflight matched all six fexit prototypes on this kernel"
             );
         }
-        let cached_sys_btf = Btf::from_sys_fs();
         match &cached_sys_btf {
             Ok(btf) => {
                 for hook in net_vol::VolumeHook::ALL {
@@ -366,7 +407,7 @@ impl Loaded {
             "warden_on_commit_creds_fentry",
             "warden_on_commit_creds",
             "commit_creds",
-            kernel_btf.as_ref(),
+            kernel_btf,
         )?;
 
         // 5b. set*id LSM ATTEMPT/RESULT probes. Unlike commit_creds these are
@@ -465,14 +506,14 @@ impl Loaded {
             "warden_on_inode_rename_fentry",
             "warden_on_inode_rename",
             "security_inode_rename",
-            kernel_btf.as_ref(),
+            kernel_btf,
         )?;
         Self::attach_prefer_fentry(
             &mut ebpf,
             "warden_on_inode_unlink_fentry",
             "warden_on_inode_unlink",
             "security_inode_unlink",
-            kernel_btf.as_ref(),
+            kernel_btf,
         )?;
 
         // 8. persistence tripwire — kprobe on security_inode_create. A file
@@ -484,7 +525,7 @@ impl Loaded {
             "warden_on_inode_create_fentry",
             "warden_on_inode_create",
             "security_inode_create",
-            kernel_btf.as_ref(),
+            kernel_btf,
         )?;
         // W8-M05: Hardlink (O_TMPFILE materialization) & symlink persistence hooks.
         for (prog_name, sym) in [
@@ -607,9 +648,10 @@ impl Loaded {
                 for (prog_name, hook) in LSM_PROGRAMS {
                     lsm_hooks.set(prog_name, LsmHookState::Attaching);
                     let actual_prog: &'static str = if *hook == "inode_setattr" {
-                        match crate::btf_compat::select_host_inode_setattr_variant(
-                            crate::btf_compat::BTF_PATH,
-                        ) {
+                        match cached_raw_btf
+                            .as_ref()
+                            .map_err(|e| e.clone())
+                            .and_then(crate::btf_compat::select_inode_setattr_variant) {
                             Ok(variant) => {
                                 log::info!(
                                     "enforce: BTF selected {} for lsm/inode_setattr ({})",
@@ -619,11 +661,13 @@ impl Loaded {
                                 variant.prog_name()
                             }
                             Err(e) => {
-                                lsm_hooks.set(prog_name, LsmHookState::Failed);
-                                failure = Some(format!(
-                                    "lsm/inode_setattr BTF arity preflight failed: {e}"
-                                ));
-                                break;
+                                // R28-T1-09: Distinguish transient/unknown BTF parse errors from
+                                // measured ABI incompatibility by falling back to the primary
+                                // prog_name and letting kernel/aya BTF attachment verify it.
+                                log::warn!(
+                                    "enforce: RawBtf inode_setattr preflight unavailable ({e}); falling back to {prog_name} via kernel BTF verification"
+                                );
+                                prog_name
                             }
                         }
                     } else {
@@ -649,9 +693,10 @@ impl Loaded {
                         // W7-03: BTF arity preflight for dual-arity xattr LSM hooks so
                         // Linux < 5.12 and Linux >= 5.12 both select their exact prototype.
                         let actual_prog: &'static str = if *hook == "inode_setxattr" {
-                            match crate::btf_compat::select_host_inode_setxattr_variant(
-                                crate::btf_compat::BTF_PATH,
-                            ) {
+                            match cached_raw_btf
+                                .as_ref()
+                                .map_err(|e| e.clone())
+                                .and_then(crate::btf_compat::select_inode_setxattr_variant) {
                                 Ok(variant) => {
                                     log::info!(
                                         "enforce: BTF selected {} for lsm/inode_setxattr ({})",
@@ -671,9 +716,10 @@ impl Loaded {
                                 }
                             }
                         } else if *hook == "inode_removexattr" {
-                            match crate::btf_compat::select_host_inode_removexattr_variant(
-                                crate::btf_compat::BTF_PATH,
-                            ) {
+                            match cached_raw_btf
+                                .as_ref()
+                                .map_err(|e| e.clone())
+                                .and_then(crate::btf_compat::select_inode_removexattr_variant) {
                                 Ok(variant) => {
                                     log::info!(
                                         "enforce: BTF selected {} for lsm/inode_removexattr ({})",
@@ -693,9 +739,10 @@ impl Loaded {
                                 }
                             }
                         } else if *hook == "bpf" {
-                            match crate::btf_compat::select_host_bpf_variant(
-                                crate::btf_compat::BTF_PATH,
-                            ) {
+                            match cached_raw_btf
+                                .as_ref()
+                                .map_err(|e| e.clone())
+                                .and_then(crate::btf_compat::select_bpf_variant) {
                                 Ok(variant) => {
                                     log::info!(
                                         "enforce: BTF selected {} for lsm/bpf ({})",
@@ -1104,14 +1151,26 @@ impl Loaded {
             ebpf.take_map("egress_policy")
                 .ok_or_else(|| anyhow::anyhow!("map egress_policy missing"))?,
         )?;
-        let egress_lpm_v4 = LpmTrie::try_from(
-            ebpf.take_map("egress_lpm_v4")
-                .ok_or_else(|| anyhow::anyhow!("map egress_lpm_v4 missing"))?,
-        )?;
-        let egress_lpm_v6 = LpmTrie::try_from(
-            ebpf.take_map("egress_lpm_v6")
-                .ok_or_else(|| anyhow::anyhow!("map egress_lpm_v6 missing"))?,
-        )?;
+        let egress_lpm_v4 = MirroredEgressLpmV4 {
+            trie: LpmTrie::try_from(
+                ebpf.take_map("egress_lpm_v4")
+                    .ok_or_else(|| anyhow::anyhow!("map egress_lpm_v4 missing"))?,
+            )?,
+            cov: HashMap::try_from(
+                ebpf.take_map("egress_cov_v4")
+                    .ok_or_else(|| anyhow::anyhow!("map egress_cov_v4 missing"))?,
+            )?,
+        };
+        let egress_lpm_v6 = MirroredEgressLpmV6 {
+            trie: LpmTrie::try_from(
+                ebpf.take_map("egress_lpm_v6")
+                    .ok_or_else(|| anyhow::anyhow!("map egress_lpm_v6 missing"))?,
+            )?,
+            cov: HashMap::try_from(
+                ebpf.take_map("egress_cov_v6")
+                    .ok_or_else(|| anyhow::anyhow!("map egress_cov_v6 missing"))?,
+            )?,
+        };
         let egress_stats = Array::try_from(
             ebpf.take_map("egress_stats")
                 .ok_or_else(|| anyhow::anyhow!("map egress_stats missing"))?,
@@ -1136,14 +1195,26 @@ impl Loaded {
             ebpf.take_map("xdp_allow_v6")
                 .ok_or_else(|| anyhow::anyhow!("map xdp_allow_v6 missing"))?,
         )?;
-        let xdp_shun_v4 = LpmTrie::try_from(
-            ebpf.take_map("xdp_shun_v4")
-                .ok_or_else(|| anyhow::anyhow!("map xdp_shun_v4 missing"))?,
-        )?;
-        let xdp_shun_v6 = LpmTrie::try_from(
-            ebpf.take_map("xdp_shun_v6")
-                .ok_or_else(|| anyhow::anyhow!("map xdp_shun_v6 missing"))?,
-        )?;
+        let xdp_shun_v4 = MirroredXdpShunV4 {
+            trie: LpmTrie::try_from(
+                ebpf.take_map("xdp_shun_v4")
+                    .ok_or_else(|| anyhow::anyhow!("map xdp_shun_v4 missing"))?,
+            )?,
+            cov: HashMap::try_from(
+                ebpf.take_map("xdp_shun_cov_v4")
+                    .ok_or_else(|| anyhow::anyhow!("map xdp_shun_cov_v4 missing"))?,
+            )?,
+        };
+        let xdp_shun_v6 = MirroredXdpShunV6 {
+            trie: LpmTrie::try_from(
+                ebpf.take_map("xdp_shun_v6")
+                    .ok_or_else(|| anyhow::anyhow!("map xdp_shun_v6 missing"))?,
+            )?,
+            cov: HashMap::try_from(
+                ebpf.take_map("xdp_shun_cov_v6")
+                    .ok_or_else(|| anyhow::anyhow!("map xdp_shun_cov_v6 missing"))?,
+            )?,
+        };
         let xdp_stats = PerCpuArray::try_from(
             ebpf.take_map("xdp_stats")
                 .ok_or_else(|| anyhow::anyhow!("map xdp_stats missing"))?,
@@ -1189,6 +1260,7 @@ impl Loaded {
                 events,
                 protected_pids,
                 runtime_cfg,
+                expected_agent_tgid,
                 ringbuf_drops,
                 ringbuf_events,
                 net_volume,
@@ -1202,6 +1274,7 @@ impl Loaded {
                 synced_authorized_storage_paths: std::collections::BTreeSet::new(),
                 guarded_path_identities: BTreeMap::new(),
                 overmount_retained_keys: BTreeSet::new(),
+            last_guarded_inodes_overflow: 0,
                 net_volume_emit_applied: false,
                 cred_state_emit_applied: false,
                 cred_attempt_emit_applied: false,

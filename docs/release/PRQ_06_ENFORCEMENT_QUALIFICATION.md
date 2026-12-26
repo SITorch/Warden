@@ -51,10 +51,14 @@
 > / FN 0, benign raw 39 units / adjudicated 33, informational A13 12 units;
 > bounded harness execution evidence only, not official Phase 4 TP/FN/TN/FP
 > evidence), all under `evidence/rc10-qualification-campaign/` with no
-> artifact/object change. The 24 h soak is `IN_PROGRESS` (started
-> 2026-12-23T22:43:37Z, sampling epoch 0 `2026-12-23T22:44:14Z`, planned end
-> `2026-12-24T22:44:14Z`; staged hashes match, config check rc 0, no
-> `RESULT.txt` yet and no criterion claimed). Live production
+> artifact/object change. The 24 h soak completed **`FAIL`** on this exact
+> rc.10 artifact/object, solely on `soak.memory` (**+27.4%** against the
+> unchanged ≤25% bound: baseline 56,484 KB → final 71,964 KB, max 73,184 KB,
+> tail slope 478.28 KB/h; the other 14 criteria `PASS`, 1,441 samples, actual
+> 86,499 s; raw evidence under
+> `evidence/rc10-qualification-campaign/rc10-soak-24h/result/`; raw
+> `RESULT.txt` retains the shared analyzer's stale legacy `=== RC.2 SOAK RESULT
+> ===` header; no threshold changed; rc.10 frozen/unqualified). Live production
 > WardenCloud/SENTINEL delivery, E-09 forced insert refusal, official
 > Phase 4 TP/FN/TN/FP adjudication and 24 h real-environment
 > false-positive/availability measurement remain `NOT_RUN` on the current

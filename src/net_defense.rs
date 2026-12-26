@@ -58,11 +58,11 @@ fn is_loopback_or_unspecified(ip: IpAddr) -> bool {
 /// anonymization (Tor), reverse-shell, and lateral-movement ports.
 pub fn classify_high_risk_endpoint(ip: &str, port: Option<u16>) -> Option<HighRiskEndpoint> {
     let port = port?;
-    let host = ip.split('%').next().unwrap_or(ip);
-    if let Ok(parsed) = host.parse::<IpAddr>() {
-        if is_loopback_or_unspecified(parsed) {
-            return None;
-        }
+    // R42-T1-04: Use canonical IP parsing so bracketed literals (`[::1]`) and
+    // malformed zone IDs cannot bypass loopback/unspecified suppression.
+    let parsed = crate::net_canon::parse_canonical_ip(ip)?;
+    if is_loopback_or_unspecified(parsed) {
+        return None;
     }
     match port {
         50050 => Some(HighRiskEndpoint {
@@ -144,12 +144,14 @@ impl NetworkDefenseEngine {
         if ip.is_empty() || port == 0 {
             return None;
         }
-        let host = ip.split('%').next().unwrap_or(ip);
-        if let Ok(parsed) = host.parse::<IpAddr>() {
-            if is_loopback_or_unspecified(parsed) {
-                return None;
-            }
+        // R42-T1-04: Reject unparseable/malformed-zone IP strings instead of
+        // inserting raw spellings into horizontal-scan state.
+        let parsed = crate::net_canon::parse_canonical_ip(ip)?;
+        if is_loopback_or_unspecified(parsed) {
+            return None;
         }
+        let canonical_ip = parsed.to_string();
+        let ip = canonical_ip.as_str();
 
         let key = (pid, starttime);
         if !self.actors.contains_key(&key) && self.actors.len() >= MAX_DEFENSE_ACTORS {

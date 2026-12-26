@@ -15,7 +15,8 @@ Documentation=file:/usr/local/share/doc/warden/README.md
 #   * SignalTarget — pidfd + {SIGKILL, SIGSTOP, SIGCONT} + kernel-derived
 #     identity token; no raw-PID signal verb;
 #   * ReadProcIdentity — bounded comm/exe/cgroup/cmdline metadata.
-After=local-fs.target
+Requires=warden-priv.socket
+After=local-fs.target warden-priv.socket
 PartOf=warden.service
 
 # Failure must be terminal and loud, same reasoning as warden.service: a
@@ -43,15 +44,19 @@ Group=warden-priv
 # wrong peer. The socket is 0660, group-owned by the core's group, so only the
 # core can connect; the directory stays traversable (0755) but not writable.
 EnvironmentFile=/etc/warden/broker-ids.env
-ExecStart=/usr/local/sbin/warden --priv-broker --priv-socket /run/warden-priv/priv.sock --priv-core-uid ${WARDEN_BROKER_CORE_UID} --priv-core-gid ${WARDEN_BROKER_CORE_GID} --priv-socket-mode 0660 --priv-socket-gid ${WARDEN_BROKER_CORE_GID}
+# H-01: the listener comes from warden-priv.socket as fd 3 (validated in
+# src/broker.rs). `--priv-socket` remains the path check/client contract; there
+# is no privileged chown/chmod in this unprivileged process.
+ExecStart=/usr/local/sbin/warden --priv-broker --priv-socket /run/warden-priv/priv.sock --priv-core-uid ${WARDEN_BROKER_CORE_UID} --priv-core-gid ${WARDEN_BROKER_CORE_GID}
+# Explicitly inherit warden-priv.socket's listener even when the service is
+# started directly (for example by the opt-in core drop-in).
+Sockets=warden-priv.socket
 
 # The broker serves independent short-lived core requests for the lifetime of
 # the service; Restart=always recovers it from a crash. BindsTo= in the core
 # drop-in makes broker failure stop the core (fail closed).
 Restart=always
 RestartSec=2
-RuntimeDirectory=warden-priv
-RuntimeDirectoryMode=0755
 
 # ── Least privilege ─────────────────────────────────────────────────────────
 # Only the scoped responder authority lives here:
@@ -84,6 +89,12 @@ SystemCallFilter=@system-service pidfd_open pidfd_send_signal
 SystemCallErrorNumber=EPERM
 # Unix socket only: no TCP/UDP, no raw sockets, no network stack.
 RestrictAddressFamilies=AF_UNIX
+
+# ── Resource envelope (R36-T3-08) ───────────────────────────────────────────
+MemoryMax=128M
+CPUQuota=50%
+TasksMax=64
+LimitNOFILE=2048
 
 [Install]
 WantedBy=multi-user.target

@@ -223,11 +223,30 @@ impl BpfInspection for KernelBpfInspection {
                     if !seen_programs.insert(info.id()) {
                         continue;
                     }
+                    let name_opt = info.name_as_str().map(str::to_owned);
+                    let is_warden = name_opt
+                        .as_deref()
+                        .is_some_and(|n| n.starts_with("warden_"));
+                    // R31-T3-05 / R32-T1-01: Prioritize `warden_`-prefixed programs on busy
+                    // hosts while strictly bounding `out.programs` to `BPF_SNAPSHOT_MAX` and
+                    // accounting for every omitted or evicted program.
                     if out.programs.len() < BPF_SNAPSHOT_MAX {
                         out.programs.push(ObservedProgram {
                             id: info.id(),
-                            name: info.name_as_str().map(str::to_owned),
+                            name: name_opt,
                         });
+                    } else if is_warden {
+                        if let Some(pos) = out.programs.iter().position(|p| {
+                            !p.name.as_deref().is_some_and(|n| n.starts_with("warden_"))
+                        }) {
+                            out.programs.swap_remove(pos);
+                            out.programs.push(ObservedProgram {
+                                id: info.id(),
+                                name: name_opt,
+                            });
+                        }
+                        out.programs_omitted_at_least =
+                            out.programs_omitted_at_least.saturating_add(1);
                     } else {
                         out.programs_omitted_at_least =
                             out.programs_omitted_at_least.saturating_add(1);

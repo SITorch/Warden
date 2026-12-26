@@ -1,0 +1,4 @@
+sink: listening on 127.0.0.1:18080 session=1 requests=0 accepted=0
+sink: stopped accepted=96996 bytes=241968794 errors=0
+sink: listening on 127.0.0.1:18080 session=2 requests=96996 accepted=96996
+sink: stopped accepted=373564 bytes=936190381 errors=0

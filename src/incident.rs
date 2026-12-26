@@ -119,6 +119,11 @@ impl IncidentCorrelator {
         if existing_id.is_none() {
             for &anc in ancestor_pids {
                 if let Some(anc_key) = self.latest_pid_key.get(&anc) {
+                    // R31-T2-04: Never join incidents solely on an unanchored `(anc, None)`
+                    // ancestor key (prevents cross-incident corruption on PID reuse).
+                    if anc_key.1.is_none() {
+                        continue;
+                    }
                     if let (Some(anc_st), Some(child_st)) = (anc_key.1, finding.process.starttime) {
                         if anc_st > child_st {
                             continue;
@@ -177,26 +182,41 @@ impl IncidentCorrelator {
         // Link current `(pid, starttime)` and ancestors to this incident ID.
         if finding.process.pid > 1 {
             self.pid_to_incident.insert(proc_key, inc_id.clone());
-            self.latest_pid_key.insert(finding.process.pid, proc_key);
+            // R38-T2-03: Never let an unanchored `(pid, None)` overwrite an anchored `(pid, Some(st))`.
+            let keep_anchored = proc_key.1.is_none()
+                && self
+                    .latest_pid_key
+                    .get(&finding.process.pid)
+                    .is_some_and(|k| k.1.is_some());
+            if !keep_anchored {
+                self.latest_pid_key.insert(finding.process.pid, proc_key);
+            }
         }
         for &anc in ancestor_pids {
             if anc > 1 {
-                let anc_key = match self.latest_pid_key.get(&anc).copied() {
-                    Some((p, Some(anc_st))) => {
-                        if let Some(child_st) = finding.process.starttime {
-                            if anc_st > child_st {
-                                // Recycled PID in cache is strictly newer than child; do not
-                                // alias this incident onto an unrelated successor process.
-                                continue;
-                            }
-                        }
-                        (p, Some(anc_st))
-                    }
-                    Some(k) => k,
-                    None => (anc, None),
+                let Some((p, Some(anc_st))) = self.latest_pid_key.get(&anc).copied() else {
+                    // R31-T2-04: Do not bind unanchored `(anc, None)` supervisor/ancestor keys.
+                    continue;
                 };
-                self.pid_to_incident.insert(anc_key, inc_id.clone());
-                self.latest_pid_key.entry(anc).or_insert(anc_key);
+                if let Some(child_st) = finding.process.starttime {
+                    if anc_st > child_st {
+                        // Recycled PID in cache is strictly newer than child; do not
+                        // alias this incident onto an unrelated successor process.
+                        continue;
+                    }
+                }
+                let anc_key = (p, Some(anc_st));
+                // R31-T2-04: Never overwrite an ancestor binding already pointing to another live incident.
+                let already_live = self.pid_to_incident.get(&anc_key).is_some_and(|existing| {
+                    self.incidents.get(existing).is_some_and(|inc| {
+                        ts_ns == 0
+                            || inc.last_seen_ns == 0
+                            || ts_ns.saturating_sub(inc.last_seen_ns) <= INCIDENT_IDLE_TTL_NS
+                    })
+                });
+                if !already_live {
+                    self.pid_to_incident.insert(anc_key, inc_id.clone());
+                }
             }
         }
 
@@ -208,7 +228,12 @@ impl IncidentCorrelator {
             if promotes_severity {
                 inc.peak_severity = finding.severity;
             }
+            // R21-T2-01: Bound `mitre_techniques` per incident to prevent unbounded growth.
+            const MAX_MITRE_TECHNIQUES: usize = 64;
             for tech in mitre.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                if inc.mitre_techniques.len() >= MAX_MITRE_TECHNIQUES {
+                    break;
+                }
                 if !inc.mitre_techniques.iter().any(|t| t == tech) {
                     inc.mitre_techniques.push(tech.to_string());
                 }
@@ -252,16 +277,18 @@ impl IncidentCorrelator {
             // Prune entries belonging to the oldest/stalest incidents first (falling
             // back deterministically to `(pid, starttime)`) instead of evicting low
             // long-lived PIDs blindly.
-            let mut keys: Vec<(u64, (u32, Option<u64>))> = self
+            // R31-T2-05: Preserve High/Critical live incident PID links ahead of
+            // lower-severity or stale links when pruning pid_to_incident.
+            let mut keys: Vec<(Severity, u64, (u32, Option<u64>))> = self
                 .pid_to_incident
                 .iter()
-                .map(|(k, id)| {
-                    let last_seen = self.incidents.get(id).map_or(0, |inc| inc.last_seen_ns);
-                    (last_seen, *k)
+                .map(|(k, id)| match self.incidents.get(id) {
+                    Some(inc) => (inc.peak_severity, inc.last_seen_ns, *k),
+                    None => (Severity::Info, 0, *k),
                 })
                 .collect();
             keys.sort_unstable();
-            for (_, k) in keys.into_iter().take(excess) {
+            for (_, _, k) in keys.into_iter().take(excess) {
                 self.pid_to_incident.remove(&k);
             }
         }
@@ -271,10 +298,12 @@ impl IncidentCorrelator {
     }
 
     fn evict_oldest(&mut self, now_ns: u64) {
+        // R31-T2-05: Never unconditionally purge zero-timestamp telemetry/self-degraded
+        // incidents (`last_seen_ns == 0`); let severity-weighted eviction handle capacity.
         if now_ns > 0 {
             self.incidents.retain(|_, inc| {
-                inc.last_seen_ns > 0
-                    && now_ns.saturating_sub(inc.last_seen_ns) <= INCIDENT_IDLE_TTL_NS
+                inc.last_seen_ns == 0
+                    || now_ns.saturating_sub(inc.last_seen_ns) <= INCIDENT_IDLE_TTL_NS
             });
         }
         if self.incidents.len() >= MAX_ACTIVE_INCIDENTS {
