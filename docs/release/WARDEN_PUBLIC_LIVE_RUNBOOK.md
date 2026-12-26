@@ -23,12 +23,12 @@ not contain a raw host log, credential, hostname, account, PID, or private IP.
 > including 32 observational sensors, 6 `fexit` counters and thirty BPF-LSM
 > hooks, 4 cgroup egress gates, 2 `cgroup_skb` wire taps and 1 optional XDP
 > shield; plus 6 cross-kernel ABI variants and 9 `fentry` trampolines). An
-> unpublished, unqualified host-built candidate binary was built once from this
-> tree on this host with glibc 2.39 (`target/release/warden`, 11,579,552 bytes,
-> SHA-256
-> `1e39f550b9aa201e48532fe85a3ae37408f469d10cb3729f7943101036042e81`, highest
-> required symbol `GLIBC_2.39`, dynamically linked only to `libc.so.6`,
-> `libm.so.6` and `libgcc_s.so.1`; no `libssl`/`libcrypto` linkage; reporting
+> unpublished, unqualified portable candidate binary was built once from this
+> tree with Zig 0.14.1 targeting glibc 2.34 (`target/release/warden`,
+> 11,534,136 bytes, SHA-256
+> `aff6aafaadd3c04aa848724ff1bcf2eeb62b6a00b33bfb8265b1a6c1077a5ccb`, highest
+> required symbol `GLIBC_2.34`, dynamically linked only to `libc.so.6` and
+> `libm.so.6`; no `libgcc_s`, `libssl`/`libcrypto` linkage; reporting
 > `warden 0.1.0-rc.11 — eBPF object 2239312 bytes (fnv-1a 83cad63398ba88b5)`);
 > it is not a qualification artifact.
 >

@@ -5,7 +5,7 @@ Maintainer: Warden Release Engineering <release@warden.invalid>
 Installed-Size: @INSTALLED_SIZE@
 Section: admin
 Priority: optional
-Depends: libc6 (>= 2.39), libgcc-s1, systemd
+Depends: libc6 (>= 2.34), systemd
 Recommends: ca-certificates
 Description: host-level runtime security guardian (eBPF sensors + Rust agent)
  Warden watches a Linux host from the kernel side: eBPF tracepoints,

@@ -10,7 +10,7 @@
       "Tool: warden-prq-01-spdx-fallback-1.0",
       "Organization: WARDEN contributors"
     ],
-    "comment": "The document identity was updated for the v0.1.0-rc.11 source candidate on 2026-12-26. The candidate remains unpublished and not qualified, with no tagged, packaged, published or qualification artifact recorded. Unpublished, unqualified host-built candidate binary target/release/warden: 11,579,552 bytes, SHA-256 1e39f550b9aa201e48532fe85a3ae37408f469d10cb3729f7943101036042e81, built on this host with glibc 2.39 (highest required symbol GLIBC_2.39; dynamically linked only to libc.so.6, libm.so.6 and libgcc_s.so.1; no libssl/libcrypto linkage), reporting warden 0.1.0-rc.11 - eBPF object 2239312 bytes (fnv-1a 83cad63398ba88b5). It embeds the current BPF object 45d1cd2f74d73e1903445ea76b2403329e33b627345b0fd6f9127f9865133dda (2,239,312 bytes, FNV-1a 83cad63398ba88b5, source digest 1dc5fa9bcb80ae9e8f0b487ea12be942d1446909a524d382d72b0d750281ebd6; 84 program sections / 90 program symbols / 75 logical programs: 32 observational, 6 fexit, 30 BPF-LSM, 4 cgroup, 2 cgroup_skb, 1 XDP; plus 6 cross-kernel ABI variants and 9 fentry trampolines). No rc.11 kernel matrix, privileged qualification row, campaign phase or soak has been executed; all are NOT_RUN on this Release Candidate 11 object and production remains NOT QUALIFIED. Historical rc.10 evidence (artifact 9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596 / object c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6; five guest-kernel rows PASS, standalone egress 96/96, kill-responder 49/49, bare-host and clean-host rows PASS; qualification campaign Phases 1-4 with their recorded PARTIAL/NOT_RUN boundaries; completed 24 h soak FAIL solely on soak.memory +27.4% vs the unchanged <=25% bound, other 14 criteria PASS) and frozen rc.9/rc.8 evidence apply only to those historical artifacts/objects and must not be carried forward as qualification of the current Release Candidate 11 object. SBOM inventory refreshed 2026-12-26 to include the pinned rustls/ring Cargo.lock dependency graph and the three native libraries required by the candidate binary (libc.so.6, libm.so.6, libgcc_s.so.1)."
+    "comment": "The document identity was updated for the v0.1.0-rc.11 source candidate on 2026-12-26. The candidate remains unpublished and not qualified, with no tagged, packaged, published or qualification artifact recorded. Unpublished, unqualified portable candidate binary target/release/warden: 11,534,136 bytes, SHA-256 aff6aafaadd3c04aa848724ff1bcf2eeb62b6a00b33bfb8265b1a6c1077a5ccb, built once with Zig 0.14.1 targeting glibc 2.34 (highest required symbol GLIBC_2.34; dynamically linked only to libc.so.6 and libm.so.6; no libgcc_s, libssl/libcrypto linkage), reporting warden 0.1.0-rc.11 - eBPF object 2239312 bytes (fnv-1a 83cad63398ba88b5). It embeds the current BPF object 45d1cd2f74d73e1903445ea76b2403329e33b627345b0fd6f9127f9865133dda (2,239,312 bytes, FNV-1a 83cad63398ba88b5, source digest 1dc5fa9bcb80ae9e8f0b487ea12be942d1446909a524d382d72b0d750281ebd6; 84 program sections / 90 program symbols / 75 logical programs: 32 observational, 6 fexit, 30 BPF-LSM, 4 cgroup, 2 cgroup_skb, 1 XDP; plus 6 cross-kernel ABI variants and 9 fentry trampolines). No rc.11 kernel matrix, privileged qualification row, campaign phase or soak has been executed; all are NOT_RUN on this Release Candidate 11 object and production remains NOT QUALIFIED. Historical rc.10 evidence (artifact 9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596 / object c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6; five guest-kernel rows PASS, standalone egress 96/96, kill-responder 49/49, bare-host and clean-host rows PASS; qualification campaign Phases 1-4 with their recorded PARTIAL/NOT_RUN boundaries; completed 24 h soak FAIL solely on soak.memory +27.4% vs the unchanged <=25% bound, other 14 criteria PASS) and frozen rc.9/rc.8 evidence apply only to those historical artifacts/objects and must not be carried forward as qualification of the current Release Candidate 11 object. SBOM inventory refreshed 2026-12-26 to include the pinned rustls/ring Cargo.lock dependency graph and the two native libraries required by the candidate binary (libc.so.6, libm.so.6)."
   },
   "packages": [
     {
@@ -23,11 +23,11 @@
       "licenseDeclared": "GPL-2.0-only",
       "copyrightText": "NOASSERTION",
       "supplier": "Organization: WARDEN contributors",
-      "comment": "Unpublished, unqualified rc.11 source candidate with an unpublished, unqualified host-built candidate binary built from the rc.11 tree on this host with glibc 2.39 (highest required symbol GLIBC_2.39; dynamically linked only to libc.so.6, libm.so.6 and libgcc_s.so.1; no libssl/libcrypto linkage): target/release/warden, 11,579,552 bytes, SHA-256 1e39f550b9aa201e48532fe85a3ae37408f469d10cb3729f7943101036042e81, reporting warden 0.1.0-rc.11 - eBPF object 2239312 bytes (fnv-1a 83cad63398ba88b5), embedding the current BPF object 45d1cd2f74d73e1903445ea76b2403329e33b627345b0fd6f9127f9865133dda. No tagged, packaged, published or qualification artifact is recorded for v0.1.0-rc.11. No rc.11 kernel matrix, qualification campaign or soak row has been executed; every privileged qualification row on the current Release Candidate 11 object is NOT_RUN and production remains NOT QUALIFIED. Historical rc.10 evidence (artifact 9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596 / object c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6; five guest-kernel rows PASS, standalone egress 96/96, kill-responder 49/49, bare-host and clean-host rows PASS; qualification campaign Phases 1-4 with their recorded PARTIAL/NOT_RUN boundaries; completed 24 h soak FAIL solely on soak.memory +27.4% vs the unchanged <=25% bound, other 14 criteria PASS) and frozen rc.9/rc.8 evidence apply only to those historical artifacts/objects and must not be carried forward as qualification of the current Release Candidate 11 object.",
+      "comment": "Unpublished, unqualified rc.11 source candidate with an unpublished, unqualified portable candidate binary built once from the rc.11 tree with Zig 0.14.1 targeting glibc 2.34 (highest required symbol GLIBC_2.34; dynamically linked only to libc.so.6 and libm.so.6; no libgcc_s, libssl/libcrypto linkage): target/release/warden, 11,534,136 bytes, SHA-256 aff6aafaadd3c04aa848724ff1bcf2eeb62b6a00b33bfb8265b1a6c1077a5ccb, reporting warden 0.1.0-rc.11 - eBPF object 2239312 bytes (fnv-1a 83cad63398ba88b5), embedding the current BPF object 45d1cd2f74d73e1903445ea76b2403329e33b627345b0fd6f9127f9865133dda. No tagged, packaged, published or qualification artifact is recorded for v0.1.0-rc.11. No rc.11 kernel matrix, qualification campaign or soak row has been executed; every privileged qualification row on the current Release Candidate 11 object is NOT_RUN and production remains NOT QUALIFIED. Historical rc.10 evidence (artifact 9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596 / object c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6; five guest-kernel rows PASS, standalone egress 96/96, kill-responder 49/49, bare-host and clean-host rows PASS; qualification campaign Phases 1-4 with their recorded PARTIAL/NOT_RUN boundaries; completed 24 h soak FAIL solely on soak.memory +27.4% vs the unchanged <=25% bound, other 14 criteria PASS) and frozen rc.9/rc.8 evidence apply only to those historical artifacts/objects and must not be carried forward as qualification of the current Release Candidate 11 object.",
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "1e39f550b9aa201e48532fe85a3ae37408f469d10cb3729f7943101036042e81"
+          "checksumValue": "aff6aafaadd3c04aa848724ff1bcf2eeb62b6a00b33bfb8265b1a6c1077a5ccb"
         }
       ]
     },
@@ -2184,7 +2184,7 @@
           "checksumValue": "45d1cd2f74d73e1903445ea76b2403329e33b627345b0fd6f9127f9865133dda"
         }
       ],
-      "comment": "Prebuilt 84-section / 90-symbol CO-RE eBPF object (75 logical programs: 32 observational, 6 fexit, 30 BPF-LSM, 4 cgroup, 2 cgroup_skb, 1 XDP; plus 6 cross-kernel ABI variants and 9 fentry fast-path trampolines) rebuilt with -fdebug-prefix-map for public release (builder paths removed). Current rc.11 BPF object: 2,239,312 bytes, SHA-256 45d1cd2f74d73e1903445ea76b2403329e33b627345b0fd6f9127f9865133dda, FNV-1a 83cad63398ba88b5; source provenance in bpf/.built-from (source digest 1dc5fa9bcb80ae9e8f0b487ea12be942d1446909a524d382d72b0d750281ebd6). It is embedded in the unpublished, unqualified host-built candidate binary target/release/warden: 11,579,552 bytes, SHA-256 1e39f550b9aa201e48532fe85a3ae37408f469d10cb3729f7943101036042e81, built on this host with glibc 2.39 (highest required symbol GLIBC_2.39; dynamically linked only to libc.so.6, libm.so.6 and libgcc_s.so.1; no libssl/libcrypto linkage), reporting warden 0.1.0-rc.11 - eBPF object 2239312 bytes (fnv-1a 83cad63398ba88b5). No rc.11 kernel matrix, qualification campaign or soak row has been executed; all are NOT_RUN on the current Release Candidate 11 object and production remains NOT QUALIFIED. Historical rc.10 evidence (artifact 9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596 / object c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6; five guest-kernel rows PASS, standalone egress 96/96, kill-responder 49/49, bare-host and clean-host rows PASS; qualification campaign Phases 1-4 with their recorded PARTIAL/NOT_RUN boundaries; completed 24 h soak FAIL solely on soak.memory +27.4% vs the unchanged <=25% bound, other 14 criteria PASS) and frozen rc.9/rc.8 evidence apply only to those historical artifacts/objects and must not be carried forward as qualification of the current Release Candidate 11 object."
+      "comment": "Prebuilt 84-section / 90-symbol CO-RE eBPF object (75 logical programs: 32 observational, 6 fexit, 30 BPF-LSM, 4 cgroup, 2 cgroup_skb, 1 XDP; plus 6 cross-kernel ABI variants and 9 fentry fast-path trampolines) rebuilt with -fdebug-prefix-map for public release (builder paths removed). Current rc.11 BPF object: 2,239,312 bytes, SHA-256 45d1cd2f74d73e1903445ea76b2403329e33b627345b0fd6f9127f9865133dda, FNV-1a 83cad63398ba88b5; source provenance in bpf/.built-from (source digest 1dc5fa9bcb80ae9e8f0b487ea12be942d1446909a524d382d72b0d750281ebd6). It is embedded in the unpublished, unqualified portable candidate binary target/release/warden: 11,534,136 bytes, SHA-256 aff6aafaadd3c04aa848724ff1bcf2eeb62b6a00b33bfb8265b1a6c1077a5ccb, built once with Zig 0.14.1 targeting glibc 2.34 (highest required symbol GLIBC_2.34; dynamically linked only to libc.so.6 and libm.so.6; no libgcc_s, libssl/libcrypto linkage), reporting warden 0.1.0-rc.11 - eBPF object 2239312 bytes (fnv-1a 83cad63398ba88b5). No rc.11 kernel matrix, qualification campaign or soak row has been executed; all are NOT_RUN on the current Release Candidate 11 object and production remains NOT QUALIFIED. Historical rc.10 evidence (artifact 9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596 / object c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6; five guest-kernel rows PASS, standalone egress 96/96, kill-responder 49/49, bare-host and clean-host rows PASS; qualification campaign Phases 1-4 with their recorded PARTIAL/NOT_RUN boundaries; completed 24 h soak FAIL solely on soak.memory +27.4% vs the unchanged <=25% bound, other 14 criteria PASS) and frozen rc.9/rc.8 evidence apply only to those historical artifacts/objects and must not be carried forward as qualification of the current Release Candidate 11 object."
     },
     {
       "SPDXID": "SPDXRef-native-libc_so_6",
@@ -2194,7 +2194,7 @@
       "licenseConcluded": "NOASSERTION",
       "licenseDeclared": "NOASSERTION",
       "copyrightText": "NOASSERTION",
-      "comment": "Native dynamically linked library detected via readelf DT_NEEDED plus ldconfig for the unpublished, unqualified rc.11 host-built candidate binary (x86-64); version/license not resolved locally.",
+      "comment": "Native dynamically linked library detected via readelf DT_NEEDED plus ldconfig for the unpublished, unqualified rc.11 portable candidate binary built with Zig 0.14.1 targeting glibc 2.34 (x86-64); version/license not resolved locally.",
       "checksums": [
         {
           "algorithm": "SHA256",
@@ -2210,27 +2210,11 @@
       "licenseConcluded": "NOASSERTION",
       "licenseDeclared": "NOASSERTION",
       "copyrightText": "NOASSERTION",
-      "comment": "Native dynamically linked library detected via readelf DT_NEEDED plus ldconfig for the unpublished, unqualified rc.11 host-built candidate binary (x86-64); version/license not resolved locally.",
+      "comment": "Native dynamically linked library detected via readelf DT_NEEDED plus ldconfig for the unpublished, unqualified rc.11 portable candidate binary built with Zig 0.14.1 targeting glibc 2.34 (x86-64); version/license not resolved locally.",
       "checksums": [
         {
           "algorithm": "SHA256",
           "checksumValue": "9f9e1940647ef9b9fca3c1f683ca26757244faf8010232493d45b4cecbad3a08"
-        }
-      ]
-    },
-    {
-      "SPDXID": "SPDXRef-native-libgcc_s_so_1",
-      "name": "libgcc_s.so.1",
-      "downloadLocation": "NOASSERTION",
-      "filesAnalyzed": false,
-      "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "NOASSERTION",
-      "copyrightText": "NOASSERTION",
-      "comment": "Native dynamically linked library detected via readelf DT_NEEDED plus ldconfig for the unpublished, unqualified rc.11 host-built candidate binary (x86-64); version/license not resolved locally.",
-      "checksums": [
-        {
-          "algorithm": "SHA256",
-          "checksumValue": "e898b75d98406c52d1297317440c172d435f2f2d8edfe0cc067681a990923343"
         }
       ]
     }
@@ -2715,11 +2699,6 @@
       "spdxElementId": "SPDXRef-warden",
       "relationshipType": "DEPENDS_ON",
       "relatedSpdxElement": "SPDXRef-native-libm_so_6"
-    },
-    {
-      "spdxElementId": "SPDXRef-warden",
-      "relationshipType": "DEPENDS_ON",
-      "relatedSpdxElement": "SPDXRef-native-libgcc_s_so_1"
     }
   ]
 }

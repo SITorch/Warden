@@ -63,15 +63,16 @@ files are not modified.
 
 ```
 version 0.1.0-rc.11
-sha256  1e39f550b9aa201e48532fe85a3ae37408f469d10cb3729f7943101036042e81
-bytes   11579552
+sha256  aff6aafaadd3c04aa848724ff1bcf2eeb62b6a00b33bfb8265b1a6c1077a5ccb
+bytes   11534136
 object  45d1cd2f74d73e1903445ea76b2403329e33b627345b0fd6f9127f9865133dda
 fnv-1a  83cad63398ba88b5
 ```
 
-The binary is a host-built candidate (`target/release/warden`, dynamically
-linked only to `libc`, `libm` and `libgcc_s`; no `libssl`/`libcrypto`; highest
-required symbol `GLIBC_2.39`). It has not been requalified; pinning its hash is
+The binary is a portable candidate (`target/release/warden`, built with Zig
+0.14.1 targeting glibc 2.34; dynamically linked only to `libc` and `libm`; no
+`libgcc_s`, `libssl`/`libcrypto`; highest required symbol `GLIBC_2.34`). It has
+not been requalified; pinning its hash is
 an integrity check, not a qualification claim. Every build script hashes its
 input binary and refuses to continue on a mismatch. The RPM spec also disables
 strip/build-id and re-checks the staged payload in `%check`, so the installed

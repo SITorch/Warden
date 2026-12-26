@@ -11,8 +11,7 @@ License:        GPL-2.0-only
 BuildArch:      x86_64
 AutoReqProv:    no
 
-Requires:       glibc >= 2.39
-Requires:       libgcc
+Requires:       glibc >= 2.34
 Requires:       systemd
 Requires(pre):  shadow-utils
 
@@ -35,7 +34,7 @@ mkdir -p %{buildroot}
 cp -a %{_sourcedir}/root/. %{buildroot}/
 
 %check
-echo "1e39f550b9aa201e48532fe85a3ae37408f469d10cb3729f7943101036042e81  %{buildroot}/usr/sbin/warden" | sha256sum -c -
+echo "aff6aafaadd3c04aa848724ff1bcf2eeb62b6a00b33bfb8265b1a6c1077a5ccb  %{buildroot}/usr/sbin/warden" | sha256sum -c -
 
 %pre
 getent group warden >/dev/null 2>&1 || groupadd -r warden || {
@@ -154,8 +153,8 @@ exit 0
 
 %changelog
 * Fri Dec 25 2026 Warden Release Engineering <release@warden.invalid> - 0.1.0~rc.11-1
-- Release-candidate 11 candidate package (host-built GLIBC_2.39 binary
-  SHA-256 1e39f550b9aa201e48532fe85a3ae37408f469d10cb3729f7943101036042e81;
+- Release-candidate 11 candidate package (portable Zig GLIBC_2.34 binary
+  SHA-256 aff6aafaadd3c04aa848724ff1bcf2eeb62b6a00b33bfb8265b1a6c1077a5ccb;
   pure-Rust TLS, broker/priv systemd socket units). Not requalified.
 - Does not enable or start the service.
 

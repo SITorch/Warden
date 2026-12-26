@@ -4,7 +4,7 @@ status=`NOT_QUALIFIED — Release Candidate 11 source candidate (unpublished, un
 
 version warden 0.1.0-rc.11
 
-artifact 1e39f550b9aa201e48532fe85a3ae37408f469d10cb3729f7943101036042e81
+artifact aff6aafaadd3c04aa848724ff1bcf2eeb62b6a00b33bfb8265b1a6c1077a5ccb
 
 The current candidate is `warden 0.1.0-rc.11`, an **unpublished, untagged and
 unqualified** source candidate. Its rebuilt embedded eBPF object is 2,239,312
@@ -22,12 +22,12 @@ the opt-in broker/privileged daemons (`warden-bpf.socket`, `warden-priv.socket`,
 `LISTEN_PID`/`LISTEN_FDS`/fd-3 validation), stack-allocated egress packet state
 passed to the noinline helpers, init-namespace TGID derivation from `NStgid`
 with fail-closed zero-identity guards, and pinned `rustls`/`ring` TLS with no
-custom crypto. An unpublished, unqualified host-built candidate binary was
-built once from this tree on this host with glibc 2.39 (highest required symbol
-`GLIBC_2.39`; dynamically linked only to `libc.so.6`, `libm.so.6` and
-`libgcc_s.so.1`; no `libssl`/`libcrypto` linkage): `target/release/warden`,
-11,579,552 bytes, SHA-256
-`1e39f550b9aa201e48532fe85a3ae37408f469d10cb3729f7943101036042e81`, reporting
+custom crypto. An unpublished, unqualified portable candidate binary was
+built once from this tree with Zig 0.14.1 targeting glibc 2.34 (highest
+required symbol `GLIBC_2.34`; dynamically linked only to `libc.so.6` and
+`libm.so.6`; no `libgcc_s`, `libssl`/`libcrypto` linkage):
+`target/release/warden`, 11,534,136 bytes, SHA-256
+`aff6aafaadd3c04aa848724ff1bcf2eeb62b6a00b33bfb8265b1a6c1077a5ccb`, reporting
 `warden 0.1.0-rc.11 — eBPF object 2239312 bytes (fnv-1a 83cad63398ba88b5)`.
 It is not tagged, packaged, published or recorded as a qualification artifact.
 **No Release Candidate 11 privileged qualification row has been executed on
@@ -48,17 +48,19 @@ must not be carried forward as qualification of the current Release Candidate
 | Item | State |
 | :--- | :--- |
 | Version | `0.1.0-rc.11` (unpublished, untagged source candidate; not a qualification artifact) |
-| Portable candidate binary | Unpublished, unqualified host-built binary built once from this tree on this host with glibc 2.39 (highest required symbol `GLIBC_2.39`; dynamically linked only to `libc.so.6`, `libm.so.6` and `libgcc_s.so.1`; no `libssl`/`libcrypto` linkage): `target/release/warden`, 11,579,552 bytes, SHA-256 `1e39f550b9aa201e48532fe85a3ae37408f469d10cb3729f7943101036042e81`, reporting `warden 0.1.0-rc.11 — eBPF object 2239312 bytes (fnv-1a 83cad63398ba88b5)`; not tagged, packaged or published |
+| Portable candidate binary | Unpublished, unqualified portable candidate binary built once from this tree with Zig 0.14.1 targeting glibc 2.34 (highest required symbol `GLIBC_2.34`; dynamically linked only to `libc.so.6` and `libm.so.6`; no `libgcc_s`/`libssl`/`libcrypto` linkage): `target/release/warden`, 11,534,136 bytes, SHA-256 `aff6aafaadd3c04aa848724ff1bcf2eeb62b6a00b33bfb8265b1a6c1077a5ccb`, reporting `warden 0.1.0-rc.11 — eBPF object 2239312 bytes (fnv-1a 83cad63398ba88b5)`; not tagged, packaged or published |
 | Embedded eBPF object | 2,239,312 bytes, object SHA-256 `45d1cd2f74d73e1903445ea76b2403329e33b627345b0fd6f9127f9865133dda`, FNV-1a `83cad63398ba88b5`; 84 program sections / 90 program symbols / 75 logical programs (32 observational sensors, 6 `fexit` counters, thirty BPF-LSM hooks, 4 cgroup egress gates, 2 `cgroup_skb` wire taps, 1 optional XDP shield; plus 6 cross-kernel ABI variants and 9 `fentry` trampolines) |
 | Provenance stamp | `bpf/.built-from` source digest `1dc5fa9bcb80ae9e8f0b487ea12be942d1446909a524d382d72b0d750281ebd6` |
 | Source changes | Waves 1–19 tree: Wave-19 adds systemd socket activation for opt-in broker/privileged daemons, stack-allocated egress packet state, init-namespace TGID derivation and zero-identity fail-closed guards; pinned `rustls`/`ring` TLS with no custom crypto |
 | Qualification artifact | None recorded. Every privileged qualification row is `NOT_RUN` on this exact artifact/object; production remains **`NOT QUALIFIED`** |
 
-The host default `cargo build --release --locked` build on this host requires
-`GLIBC_2.39`; it is a host-built candidate binary only and is not a recorded
-portable qualification artifact. Any artifact or object change invalidates
-this rc.11 identity and requires all qualification evidence to be rerun from
-scratch on the new pair.
+The host default `cargo build --release --locked` build on this host still
+requires `GLIBC_2.39`; it is a host-built local build only and is not the
+recorded portable candidate artifact. The recorded candidate binary was built
+once from the same tree with Zig 0.14.1 targeting `x86_64-linux-gnu.2.34`. This
+is a build-provenance statement only, not qualification. Any artifact or object
+change invalidates this rc.11 identity and requires all qualification evidence
+to be rerun from scratch on the new pair.
 
 ### 1.2 Qualification rows on the Release Candidate 11 object
 

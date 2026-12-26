@@ -848,12 +848,12 @@ daemons (`warden-bpf.socket` and `warden-priv.socket`, root-owned group-`warden`
 `0660` sockets, strict `LISTEN_PID`/`LISTEN_FDS`/fd-3 validation), stack-passed
 egress packet state, init-namespace TGID derivation from `NStgid` with
 fail-closed zero-identity guards, and pinned `rustls`/`ring` TLS with no custom
-crypto. An unpublished, unqualified host-built candidate binary was built once
-from this tree on this host with glibc 2.39 (`target/release/warden`, 11,579,552
-bytes, SHA-256
-`1e39f550b9aa201e48532fe85a3ae37408f469d10cb3729f7943101036042e81`, highest
-required symbol `GLIBC_2.39`, dynamically linked only to `libc.so.6`,
-`libm.so.6` and `libgcc_s.so.1`; no `libssl`/`libcrypto` linkage; reporting
+crypto. An unpublished, unqualified portable candidate binary was built once
+from this tree with Zig 0.14.1 targeting glibc 2.34 (`target/release/warden`,
+11,534,136 bytes, SHA-256
+`aff6aafaadd3c04aa848724ff1bcf2eeb62b6a00b33bfb8265b1a6c1077a5ccb`, highest
+required symbol `GLIBC_2.34`, dynamically linked only to `libc.so.6` and
+`libm.so.6`; no `libgcc_s`, `libssl`/`libcrypto` linkage; reporting
 `warden 0.1.0-rc.11 — eBPF object 2239312 bytes (fnv-1a 83cad63398ba88b5)`).
 It is not tagged, packaged, published or recorded as a qualification artifact.
 

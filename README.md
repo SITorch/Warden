@@ -29,7 +29,7 @@
 
 ## Why WARDEN
 
-- **Portable CO-RE eBPF, zero kernel modules.** One Rust agent embeds a single CO-RE eBPF object—no DKMS, kernel modules, or per-host header compilation. The rc.11 candidate binary is `11,579,552` bytes, built on this host with `GLIBC_2.39` and dynamically linked only to `libc`/`libm`/`libgcc_s` (no `libssl`/`libcrypto`), with pinned `rustls`/`ring` and no custom crypto.
+- **Portable CO-RE eBPF, zero kernel modules.** One Rust agent embeds a single CO-RE eBPF object—no DKMS, kernel modules, or per-host header compilation. The rc.11 candidate binary is `11,534,136` bytes, built once with Zig 0.14.1 targeting glibc 2.34 (`GLIBC_2.34`) and dynamically linked only to `libc`/`libm` (no `libgcc_s`, `libssl`/`libcrypto`), with pinned `rustls`/`ring` and no custom crypto.
 - **Kernel-level visibility without content reads.** Inode-keyed BPF-LSM file guards, process lineage, privilege transitions, kernel/eBPF tamper signals, and metadata-only ransomware correlation—zero file-content reads.
 - **Opt-in network controls.** Off-by-default XDP ingress controls (anti-lockout allowlist, CIDR shun, per-IP rate limiter, stateless IPv4 SYNPROXY) and cgroup egress gates.
 - **Tamper-evident telemetry.** Versioned `v2` hash-chained `audit_chain` log plus Prometheus and SIEM exports (Splunk, Elastic, Syslog/JSON).
@@ -51,7 +51,7 @@ Installation creates the `warden` system user/group and installs `/etc/warden/wa
 
 Builds the agent and runs read-only checks; it does **not** install a service, start the agent, load or attach eBPF programs, or enable enforcement.
 
-**Prerequisites:** Rust/Cargo 1.88+, GNU Make, and Clang with a BPF target (`bpftool` only to regenerate `bpf/vmlinux.h`; OpenSSL CLI only for TLS/signature fixtures). The rc.11 host-built candidate binary requires `GLIBC_2.39` and is not fully static; see the [build reference](README_TECHNICAL_REFERENCE.md#build).
+**Prerequisites:** Rust/Cargo 1.88+, GNU Make, and Clang with a BPF target (`bpftool` only to regenerate `bpf/vmlinux.h`; OpenSSL CLI only for TLS/signature fixtures). The rc.11 portable candidate binary requires `GLIBC_2.34` and is not fully static; see the [build reference](README_TECHNICAL_REFERENCE.md#build).
 
 ```sh
 git clone https://github.com/SITorch/Warden.git
@@ -108,7 +108,7 @@ See the sanitized `endpoint:access_denied` finding emitted by `src/detect.rs` wh
 
 ## Qualification evidence
 
-rc.11: no Release Candidate 11 kernel matrix, soak, or privileged qualification row has been executed — all are `NOT_RUN` on the current Release Candidate 11 object (embedded object `45d1cd2f…`, candidate binary `1e39f550…`). Production remains `NOT QUALIFIED`; see [known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md).
+rc.11: no Release Candidate 11 kernel matrix, soak, or privileged qualification row has been executed — all are `NOT_RUN` on the current Release Candidate 11 object (embedded object `45d1cd2f…`, candidate binary `aff6aafa…`). Production remains `NOT QUALIFIED`; see [known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md).
 
 Historical rc.10 only: kernel tests passed on 5 guest VMs; the separate 24 h soak FAILED solely on `soak.memory` (+27.4% vs the unchanged ≤25% bound, other 14 criteria PASS). That evidence applies only to rc.10 (`9a08ad49…` / `c050b2e6…`), not to rc.11. [Historical rc.10 summary](docs/release/RC10_TEST_EVIDENCE.md)
 

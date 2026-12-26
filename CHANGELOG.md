@@ -18,11 +18,12 @@ The candidate embeds the rebuilt BPF object (2,239,312 bytes, SHA-256
 `83cad63398ba88b5`, source digest
 `1dc5fa9bcb80ae9e8f0b487ea12be942d1446909a524d382d72b0d750281ebd6`; 84
 program sections / 90 program symbols / 75 logical programs). An unpublished,
-unqualified host-built candidate binary (`target/release/warden`, 11,579,552
+unqualified portable candidate binary (`target/release/warden`, 11,534,136
 bytes, SHA-256
-`1e39f550b9aa201e48532fe85a3ae37408f469d10cb3729f7943101036042e81`,
-highest required symbol `GLIBC_2.39`, dynamically linked only to `libc`,
-`libm` and `libgcc_s`; no `libssl`/`libcrypto` linkage) reports
+`aff6aafaadd3c04aa848724ff1bcf2eeb62b6a00b33bfb8265b1a6c1077a5ccb`, built
+with Zig 0.14.1 targeting glibc 2.34, highest required symbol `GLIBC_2.34`,
+dynamically linked only to `libc` and `libm`; no `libgcc_s`,
+`libssl`/`libcrypto` linkage) reports
 `warden 0.1.0-rc.11 — eBPF object 2239312 bytes (fnv-1a 83cad63398ba88b5)`.
 
 ### Changed

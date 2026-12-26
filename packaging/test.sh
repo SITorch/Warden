@@ -107,11 +107,9 @@ assert_teardown() {
     local label=$1 file=$2 text
     [ -f "$file" ] || fail "$label: teardown source missing"
     text=$(normalized "$file")
-    printf '%s\n' "$text" \
-        | grep -Fq 'systemctl stop warden.service warden-bpf.socket warden-priv.socket warden-bpf.service warden-priv.service warden-tracefs.service' \
+    grep -Fq 'systemctl stop warden.service warden-bpf.socket warden-priv.socket warden-bpf.service warden-priv.service warden-tracefs.service' <<<"$text" \
         || fail "$label: systemctl stop must stop sockets before services in one transaction"
-    printf '%s\n' "$text" \
-        | grep -Fq 'systemctl disable warden.service warden-bpf.socket warden-priv.socket warden-bpf.service warden-priv.service warden-tracefs.service' \
+    grep -Fq 'systemctl disable warden.service warden-bpf.socket warden-priv.socket warden-bpf.service warden-priv.service warden-tracefs.service' <<<"$text" \
         || fail "$label: systemctl disable must cover all six shipped units"
 }
 
@@ -129,9 +127,9 @@ assert_priv_account() {
     local label=$1 file=$2 text
     [ -f "$file" ] || fail "$label: account setup source missing"
     text=$(normalized "$file")
-    printf '%s\n' "$text" | grep -Eq 'groupadd[[:space:]].*warden-priv' \
+    grep -Eq 'groupadd[[:space:]].*warden-priv' <<<"$text" \
         || fail "$label: missing warden-priv groupadd fallback"
-    printf '%s\n' "$text" | grep -Eq 'useradd[[:space:]].*warden-priv' \
+    grep -Eq 'useradd[[:space:]].*warden-priv' <<<"$text" \
         || fail "$label: missing warden-priv useradd fallback"
 }
 
@@ -140,16 +138,16 @@ assert_broker_ids() {
     [ -f "$file" ] || fail "$label: broker ids source missing"
     text=$(normalized "$file")
     for var in WARDEN_BROKER_CORE_UID WARDEN_BROKER_CORE_GID WARDEN_PRIV_UID WARDEN_PRIV_GID; do
-        printf '%s\n' "$text" | grep -Fq "$var" \
+        grep -Fq "$var" <<<"$text" \
             || fail "$label: broker-ids.env omits $var"
     done
-    printf '%s\n' "$text" | grep -Fq "mktemp $tmp_pat" \
+    grep -Fq "mktemp $tmp_pat" <<<"$text" \
         || fail "$label: broker ids must use a same-directory mktemp"
-    printf '%s\n' "$text" | grep -Fq 'chmod 0640' \
+    grep -Fq 'chmod 0640' <<<"$text" \
         || fail "$label: broker-ids.env must be chmod 0640"
-    printf '%s\n' "$text" | grep -Fq 'chown root:warden' \
+    grep -Fq 'chown root:warden' <<<"$text" \
         || fail "$label: broker-ids.env must be root:warden"
-    printf '%s\n' "$text" | grep -Fq "mv -f $move_pat" \
+    grep -Fq "mv -f $move_pat" <<<"$text" \
         || fail "$label: broker-ids.env must be installed by atomic rename"
 }
 

@@ -37,11 +37,12 @@ embedded eBPF object is 2,239,312 bytes, SHA-256
 `45d1cd2f74d73e1903445ea76b2403329e33b627345b0fd6f9127f9865133dda`, FNV-1a
 `83cad63398ba88b5`; `bpf/.built-from` source digest is
 `1dc5fa9bcb80ae9e8f0b487ea12be942d1446909a524d382d72b0d750281ebd6`. An
-unpublished, unqualified host-built candidate binary was built once from this
-tree on this host with glibc 2.39 (highest required symbol `GLIBC_2.39`;
-dynamically linked only to `libc.so.6`, `libm.so.6` and `libgcc_s.so.1`; no
-`libssl`/`libcrypto` linkage): `target/release/warden`, 11,579,552 bytes,
-SHA-256 `1e39f550b9aa201e48532fe85a3ae37408f469d10cb3729f7943101036042e81`,
+unpublished, unqualified portable candidate binary was built once from this
+tree with Zig 0.14.1 targeting glibc 2.34 (highest required symbol
+`GLIBC_2.34`; dynamically linked only to `libc.so.6` and `libm.so.6`; no
+`libgcc_s`, `libssl`/`libcrypto` linkage): `target/release/warden`,
+11,534,136 bytes, SHA-256
+`aff6aafaadd3c04aa848724ff1bcf2eeb62b6a00b33bfb8265b1a6c1077a5ccb`,
 reporting `warden 0.1.0-rc.11 — eBPF object 2239312 bytes (fnv-1a
 83cad63398ba88b5)`. It is not tagged, packaged, published or recorded as a
 qualification artifact. **This object/artifact has not been requalified as a
@@ -67,7 +68,7 @@ published pre-release remains `v0.1.0-rc.2`.
 |---|---|
 | Version | `0.1.0-rc.11` (unpublished, untagged, unqualified source candidate) |
 | Dependency basis | `Cargo.toml` and `Cargo.lock` at `0.1.0-rc.11` |
-| Host-built candidate binary | Unpublished, unqualified host-built candidate: `target/release/warden`, 11,579,552 bytes, SHA-256 `1e39f550b9aa201e48532fe85a3ae37408f469d10cb3729f7943101036042e81`, highest required symbol `GLIBC_2.39`, dynamically linked only to `libc.so.6`, `libm.so.6`, `libgcc_s.so.1`; no `libssl`/`libcrypto` linkage; reporting `warden 0.1.0-rc.11 — eBPF object 2239312 bytes (fnv-1a 83cad63398ba88b5)`; not a qualification artifact |
+| Portable candidate binary | Unpublished, unqualified portable candidate: `target/release/warden`, 11,534,136 bytes, SHA-256 `aff6aafaadd3c04aa848724ff1bcf2eeb62b6a00b33bfb8265b1a6c1077a5ccb`, built with Zig 0.14.1 targeting glibc 2.34, highest required symbol `GLIBC_2.34`, dynamically linked only to `libc.so.6`, `libm.so.6`; no `libgcc_s`, `libssl`/`libcrypto` linkage; reporting `warden 0.1.0-rc.11 — eBPF object 2239312 bytes (fnv-1a 83cad63398ba88b5)`; not a qualification artifact |
 | Embedded eBPF object | 2,239,312 bytes, SHA-256 `45d1cd2f74d73e1903445ea76b2403329e33b627345b0fd6f9127f9865133dda`, FNV-1a `83cad63398ba88b5`; 84 program sections / 90 program symbols / 75 logical programs (32 observational sensors, 6 `fexit`, thirty BPF-LSM, 4 cgroup, 2 `cgroup_skb`, 1 XDP; plus 6 ABI variants and 9 `fentry` trampolines); not requalified as a whole |
 | Provenance stamp | `bpf/.built-from` source digest `1dc5fa9bcb80ae9e8f0b487ea12be942d1446909a524d382d72b0d750281ebd6` |
 | Qualification artifact | None recorded; no rc.11 tag, package or published artifact |

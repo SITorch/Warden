@@ -404,7 +404,7 @@ If no `[bridge]` is configured there is nothing to replay.
   BTF, so one compiled object is portable across kernels. The object is
   *embedded into the binary* at build time — there is no external `.o` to lose
   or tamper with. The userspace binary is a single Rust executable, but it is
-  **not fully static** (the rc.11 host-built candidate links only libc/libm/libgcc_s). The frozen rc.8
+  **not fully static** (the rc.11 portable candidate links only libc/libm). The frozen rc.8
   candidate additionally linked host `libssl.so`/`libcrypto.so`; the
   rc.11 candidate binary uses pinned `rustls`/`ring` crates and
   has no OpenSSL dynamic linkage.
@@ -1046,7 +1046,7 @@ Two transport shapes are supported, and neither is silently changed at runtime:
    non-`0600` key, or a failed handshake is a hard refusal — there is no TLS
    downgrade or cleartext fallback. The rc.11 candidate binary uses
    pinned `rustls`/`ring` and no longer links host `libssl.so`/`libcrypto.so`;
-   the binary is still not fully static (libc/libm/libgcc_s).
+   the binary is still not fully static (libc/libm).
 
 The "keep a cleartext hop on loopback/private" rule is checked, not just stated.
 `warden --check` and startup classify the host of `bridge.url` / `heartbeat.url`
