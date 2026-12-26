@@ -1,59 +1,88 @@
 # WARDEN-PRQ-01 — Phase 5 Kernel / Distribution Compatibility Matrix
 
-# WARDEN-PRQ-01 — Phase 5 Kernel / Distribution Compatibility Matrix
+status=`NOT_QUALIFIED — Release Candidate 11 source candidate (unpublished, untagged, unqualified): no rc.11 privileged qualification row has been executed. Every guest-kernel compatibility, standalone egress, kill-responder, bare-host, clean-host installer/operator, live production WardenCloud/SENTINEL delivery, E-09 forced insert refusal, official Phase 4 TP/FN/TN/FP adjudication, 24 h soak and 24 h real-environment false-positive/availability row is NOT_RUN on the current Release Candidate 11 artifact/object; production remains NOT QUALIFIED; historical rc.10/rc.9/rc.8 and earlier evidence applies only to its own artifacts/objects and does not transfer`
 
-status=`NOT_QUALIFIED — Release Candidate 10 source candidate (unpublished, untagged, unqualified): five guest-kernel rows, the standalone egress and kill-responder matrices, the bare-host row and the clean-host installer/operator row were executed from scratch on the current Release Candidate 10 artifact/object and all PASS; the five guest rows PASS (253 PASS / 0 FAIL / 0 BLOCKED each; 1,265 PASS total), the standalone egress and kill-responder matrices PASS (96/96 and 49/49), the bare-host row PASS (57 PASS / 0 FAIL / 0 BLOCKED / 0 SKIPPED; host config unchanged), and the clean-host installer/operator row PASS (84 PASS / 0 FAIL / 0 BLOCKED / 0 SKIPPED; preboot 61 + postboot 23 across reboot); qualification campaign Phase 1–4 rows closed out under harness-only amendments 4–7 with no artifact/object change: Phase 2 containment final PASS 163 PASS / 0 FAIL / 0 BLOCKED cleanup PASS 1 retained note (original 156/0/4 PARTIAL retained), Phase 3 remote actions final PASS 51/51 cleanup PASS (original 50/1 PARTIAL retained), focused Phase 2 posture/CIS final PASS 5/5 cleanup PASS (attempt 1 timing failure retained), Wave-5 OS hardening and tracefs lifecycle final PASS 27/27 cleanup PASS on one disposable UEFI Debian 13 VM, Phase 4 141/141 units, 0 mismatch (bounded harness execution evidence only; official Phase 4 TP/FN/TN/FP adjudication unresolved); 24 h soak completed FAIL solely on soak.memory (+27.4% vs unchanged ≤25% bound: baseline 56,484 KB -> final 71,964 KB, max 73,184 KB, tail slope 478.28 KB/h; 14 of 15 criteria PASS, 1,441 samples, actual 86,499 s; raw evidence under evidence/rc10-qualification-campaign/rc10-soak-24h/result/, raw RESULT.txt retains stale legacy RC.2 header; no threshold changed; rc.10 frozen/unqualified); live production WardenCloud/SENTINEL delivery, E-09 forced insert refusal, official Phase 4 TP/FN/TN/FP adjudication and 24 h real-environment false-positive/availability measurement are NOT_RUN; frozen Release Candidate 9 and Release Candidate 8 evidence applies only to those historical artifacts/objects and does not transfer`
+version warden 0.1.0-rc.11
 
-version warden 0.1.0-rc.10
+artifact 01e9799bd1fd277e1465a3c4bac21aa18ce447b19af579564675df56ce11269a
 
-artifact 9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596
-
-The current candidate is `warden 0.1.0-rc.10`, an **unpublished, untagged and
-unqualified** source candidate built once from the `0.1.0-rc.10` tree
-(`9068737` plus the qualification-harness-only changes). Its embedded rebuilt
-eBPF object is unchanged from rc.9: 2,249,120 bytes, object SHA-256
-`c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6`,
-FNV-1a `c05189a4cf75ef6d` (84 program sections / 90 program symbols: 75
-logical programs, 6 cross-kernel ABI variants, 9 `fentry` trampolines; 32
-observational sensors, 6 `fexit` volume counters, thirty BPF-LSM
-guarded-file/process-hardening hooks, 4 cgroup egress gates, 2 `cgroup_skb`
-wire taps and 1 optional XDP shield). Its `bpf/.built-from` source digest is
-`2b64f01cdfd2cd7fd4df3e569d9b9a827b455c0dd144a35455354819714f4be3`. The rc.10
-tree carries the product fixes at `9068737` (quarantine path, network verdict
-filtering, crypto boundary), pinned `rustls`/`ring` TLS with no OpenSSL
-linkage, the Phase 1c fixed-verb broker boundary, and the phase-decomposed
-`warden_egress_pkt` implementation. An unpublished, unqualified portable
-candidate binary was built once from this tree with Zig targeting glibc 2.34
-(highest required symbol `GLIBC_2.34`): `target/release/warden`, 11,155,672
-bytes, SHA-256
-`9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596`, reporting
-`warden 0.1.0-rc.10 — eBPF object 2249120 bytes (fnv-1a c05189a4cf75ef6d)`.
+The current candidate is `warden 0.1.0-rc.11`, an **unpublished, untagged and
+unqualified** source candidate. Its rebuilt embedded eBPF object is 2,208,392
+bytes, object SHA-256
+`296b0174fd2fe125a1c2bc1010b136956f83af96949e83e5b5ad9fa52742f7c6`, FNV-1a
+`c0822507787a121d` (84 program sections / 90 program symbols: 75 logical
+programs, 6 cross-kernel ABI variants, 9 `fentry` trampolines; 32 observational
+sensors, 6 `fexit` volume counters, thirty BPF-LSM guarded-file/process-
+hardening hooks, 4 cgroup egress gates, 2 `cgroup_skb` wire taps and 1 optional
+XDP shield). Its `bpf/.built-from` source digest is
+`9d3fc3fb216598cc2b52c964fe087b4d79e563b0457609fed673ee1863e35c4f`. The rc.11
+tree integrates the Wave-19 fixes and hardening: systemd socket activation for
+the opt-in broker/privileged daemons (`warden-bpf.socket`, `warden-priv.socket`,
+`ListenSequentialPacket`, root-owned group-`warden` `0660` sockets, strict
+`LISTEN_PID`/`LISTEN_FDS`/fd-3 validation), stack-allocated egress packet state
+passed to the noinline helpers, init-namespace TGID derivation from `NStgid`
+with fail-closed zero-identity guards, and pinned `rustls`/`ring` TLS with no
+custom crypto. An unpublished, unqualified host-built candidate binary was
+built once from this tree on this host with glibc 2.39 (highest required symbol
+`GLIBC_2.39`; dynamically linked only to `libc.so.6`, `libm.so.6` and
+`libgcc_s.so.1`; no `libssl`/`libcrypto` linkage): `target/release/warden`,
+11,529,512 bytes, SHA-256
+`01e9799bd1fd277e1465a3c4bac21aa18ce447b19af579564675df56ce11269a`, reporting
+`warden 0.1.0-rc.11 — eBPF object 2208392 bytes (fnv-1a c0822507787a121d)`.
 It is not tagged, packaged, published or recorded as a qualification artifact.
-**Five guest-kernel rows, the standalone egress and kill-responder matrices,
-the bare-host row and the clean-host installer/operator row were executed from
-scratch on this exact rc.10 artifact/object. All five guest rows and the
-standalone/bare-host/clean-host rows `PASS`.** Qualification campaign Phase 1
-(live WardenCloud E2E), Phase 2 (containment), Phase 3 (remote actions), focused
-posture/CIS and Wave-5 OS hardening/tracefs were closed out on this exact
-artifact/object under harness-only amendments 4–7 (no artifact/object byte
-changed; raw earlier/failed attempts preserved), with honest boundaries: Phase 2
-containment, Phase 3 remote actions, focused posture/CIS and Wave-5/tracefs
-final rows are `PASS` on their recorded disposable Debian 13 VM(s) and local
-loopback fixture; Phase 4 harness passes are not official Phase 4
-TP/FN/TN/FP evidence and official Phase 4 TP/FN/TN/FP adjudication remains
-unresolved. The pre-registered 24 h soak completed `FAIL` solely on `soak.memory`
-(+27.4% against the unchanged ≤25% bound: baseline 56,484 KB → final 71,964 KB,
-max 73,184 KB, tail slope 478.28 KB/h; other 14 criteria `PASS`; raw evidence
-under `evidence/rc10-qualification-campaign/rc10-soak-24h/result/`); live
-production WardenCloud/SENTINEL delivery, E-09 forced insert refusal and the
-24 h real-environment false-positive/availability measurement are `NOT_RUN`.
-Execution is not qualification: production remains `NOT QUALIFIED`. The frozen rc.9 artifact
-`93456cbe…` / historical object `c050b2e6…`, the frozen rc.8 artifact
-`034c7517…` / historical object `de280808…`, and all earlier evidence apply
-only to those historical artifacts/objects and must not be carried forward as
-qualification of the current Release Candidate 10 object.
+**No Release Candidate 11 privileged qualification row has been executed on
+this exact artifact/object**: the kernel compatibility matrix, standalone
+egress and kill-responder matrices, bare-host row, clean-host row,
+qualification campaign Phases 1–4 and 24 h soak are all `NOT_RUN`.
+Historical rc.10 evidence (including its five guest-kernel rows, standalone
+matrices, bare-host and clean-host rows, campaign Phases 1–4 closeout and its
+completed 24 h soak `FAIL` solely on `soak.memory`), frozen rc.9/rc.8 evidence
+and all earlier evidence apply only to those historical artifacts/objects and
+must not be carried forward as qualification of the current Release Candidate
+11 object.
 
-## 0. Release Candidate 10 current candidate (frozen, unpublished, unqualified; five guest rows, standalone egress/kill-responder, bare-host and clean-host PASS; campaign closeout under amendments 4–7 with bounded PASS rows; 24 h soak FAIL on `soak.memory` only; production/Phase 4/real-env rows NOT_RUN)
+## 1. Release Candidate 11 current candidate (unpublished, untagged, unqualified; every privileged qualification row NOT_RUN)
+
+### 1.1 Identity and build boundary
+
+| Item | State |
+| :--- | :--- |
+| Version | `0.1.0-rc.11` (unpublished, untagged source candidate; not a qualification artifact) |
+| Portable candidate binary | Unpublished, unqualified host-built binary built once from this tree on this host with glibc 2.39 (highest required symbol `GLIBC_2.39`; dynamically linked only to `libc.so.6`, `libm.so.6` and `libgcc_s.so.1`; no `libssl`/`libcrypto` linkage): `target/release/warden`, 11,529,512 bytes, SHA-256 `01e9799bd1fd277e1465a3c4bac21aa18ce447b19af579564675df56ce11269a`, reporting `warden 0.1.0-rc.11 — eBPF object 2208392 bytes (fnv-1a c0822507787a121d)`; not tagged, packaged or published |
+| Embedded eBPF object | 2,208,392 bytes, object SHA-256 `296b0174fd2fe125a1c2bc1010b136956f83af96949e83e5b5ad9fa52742f7c6`, FNV-1a `c0822507787a121d`; 84 program sections / 90 program symbols / 75 logical programs (32 observational sensors, 6 `fexit` counters, thirty BPF-LSM hooks, 4 cgroup egress gates, 2 `cgroup_skb` wire taps, 1 optional XDP shield; plus 6 cross-kernel ABI variants and 9 `fentry` trampolines) |
+| Provenance stamp | `bpf/.built-from` source digest `9d3fc3fb216598cc2b52c964fe087b4d79e563b0457609fed673ee1863e35c4f` |
+| Source changes | Waves 1–19 tree: Wave-19 adds systemd socket activation for opt-in broker/privileged daemons, stack-allocated egress packet state, init-namespace TGID derivation and zero-identity fail-closed guards; pinned `rustls`/`ring` TLS with no custom crypto |
+| Qualification artifact | None recorded. Every privileged qualification row is `NOT_RUN` on this exact artifact/object; production remains **`NOT QUALIFIED`** |
+
+The host default `cargo build --release --locked` build on this host requires
+`GLIBC_2.39`; it is a host-built candidate binary only and is not a recorded
+portable qualification artifact. Any artifact or object change invalidates
+this rc.11 identity and requires all qualification evidence to be rerun from
+scratch on the new pair.
+
+### 1.2 Qualification rows on the Release Candidate 11 object
+
+| Row | Status | Boundary |
+| :--- | :--- | :--- |
+| Five guest-kernel rows (Debian 12, Debian 13, Rocky Linux 9.9, Ubuntu 22.04, Ubuntu 24.04) | `NOT_RUN` | Not executed on the rc.11 artifact/object. Historical rc.10/rc.9/rc.8 row evidence applies only to those historical artifacts/objects |
+| Armed egress attach and standalone exhaustive egress matrix | `NOT_RUN` | Not executed on the rc.11 object |
+| Per-hook BPF-LSM armed matrix (thirty hooks) | `NOT_RUN` | Not executed on the rc.11 object |
+| Standalone kill-responder edge matrix | `NOT_RUN` | Not executed on the rc.11 object |
+| Bare-host qualification row | `NOT_RUN` | Not executed on the rc.11 object |
+| Clean-host installer/operator row | `NOT_RUN` | Not executed on the rc.11 object |
+| Qualification campaign Phases 1–4 (live WardenCloud E2E, containment, remote actions, posture/CIS, Wave-5 OS hardening/tracefs, Phase 4 FPFN) | `NOT_RUN` | No rc.11 campaign phase has been executed |
+| Live production WardenCloud/SENTINEL delivery | `NOT_RUN` | No authorized production endpoint, tenant, credentials, CA or egress permission |
+| E-09 forced `map_full` live insert refusal | `NOT_RUN` | Not executed on the rc.11 object |
+| Official Phase 4 TP/FN/TN/FP adjudication | `NOT_RUN` / unresolved | No independent adjudication workflow, rule, credentials or evidence class authorization exists |
+| 24 h synthetic soak | `NOT_RUN` | No rc.11 soak has been started; historical rc.10 soak completed `FAIL` solely on `soak.memory` (+27.4% vs the unchanged ≤25% bound; other 14 criteria `PASS`) and does not transfer |
+| 24 h real-environment false-positive/availability measurement | `NOT_RUN` | No real-environment target or credentials supplied |
+
+`NOT_RUN`, `BLOCKED`, `SKIP`, `PARTIAL` and `FAIL` are never counted as `PASS`.
+Historical Release Candidate 10, 9, 8, 7, 6, 5, 4, 3, 2, 1 and Beta 2 records
+below are retained verbatim as historical evidence for their own
+artifacts/objects only and do not transfer to rc.11.
+
+## 2. Historical Release Candidate 10 matrix (frozen record; superseded by Release Candidate 11, unpublished, unqualified; five guest rows, standalone egress/kill-responder, bare-host and clean-host PASS; campaign closeout under amendments 4–7 with bounded PASS rows; 24 h soak FAIL on `soak.memory` only; production/Phase 4/real-env rows NOT_RUN)
 
 ### 0.1 Identity and build boundary
 

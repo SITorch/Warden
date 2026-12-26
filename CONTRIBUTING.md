@@ -1,6 +1,6 @@
 # Contributing to WARDEN
 
-WARDEN is experimental Release Candidate software (`v0.1.0-rc.10`, unpublished and unqualified). Contributions are welcome, but this is a host-security agent that runs with elevated privileges: changes are reviewed for security impact, not just correctness.
+WARDEN is experimental Release Candidate software (`v0.1.0-rc.11`, unpublished and unqualified). Contributions are welcome, but this is a host-security agent that runs with elevated privileges: changes are reviewed for security impact, not just correctness.
 
 ## Development setup
 
@@ -14,7 +14,7 @@ Ordinary Rust work needs:
 
 - Rust toolchain (edition 2021; `rust-version = "1.88"` in `Cargo.toml`; recorded verification used `rustc`/`cargo` 1.95.0).
 - `clang` with the BPF target and `bpftool` only when rebuilding `bpf/warden.bpf.o` or regenerating `vmlinux.h`.
-- OpenSSL CLI (test-only) for generating TLS/signature fixtures in the test suite; the current rc.10 tree uses pinned `rustls`/`ring` crates and does not need `libssl-dev` headers or dynamic OpenSSL linkage.
+- OpenSSL CLI (test-only) for generating TLS/signature fixtures in the test suite; the current rc.11 tree uses pinned `rustls`/`ring` crates and does not need `libssl-dev` headers or dynamic OpenSSL linkage.
 - Linux with BTF (`/sys/kernel/btf/vmlinux`) only for runtime/loader work.
 
 ```sh

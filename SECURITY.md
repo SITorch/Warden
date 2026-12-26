@@ -29,7 +29,8 @@ The repository administrator records all three checks here:
 
 | Version | Supported |
 |---|---|
-| `v0.1.0-rc.10` (current source candidate) | Unpublished and unqualified; security fixes on the current line on a best-effort basis, no stability guarantee. The current rebuilt working-tree object `c050b2e6…` has not been requalified as a whole; the 24 h soak completed `FAIL` solely on `soak.memory` (+27.4% vs the unchanged ≤25% bound), and production remains `NOT QUALIFIED`. See [`docs/release/RC10_TEST_EVIDENCE.md`](docs/release/RC10_TEST_EVIDENCE.md) for executed evidence and remaining `NOT_RUN` rows. |
+| `v0.1.0-rc.11` (current source candidate) | Unpublished and unqualified; security fixes on the current line on a best-effort basis, no stability guarantee. No rc.11 privileged qualification row, kernel matrix or soak has been executed (`NOT_RUN` on the current Release Candidate 11 object); the host-built candidate binary (`01e9799b…`, `GLIBC_2.39`) embeds rebuilt object `296b0174…` (2,208,392 bytes) and production remains `NOT QUALIFIED`. See [`docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md`](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) for current boundaries. |
+| `v0.1.0-rc.10` (previous source candidate) | Historical only; unpublished and unqualified; superseded by `v0.1.0-rc.11`. Its evidence belongs to artifact `9a08ad49…` / object `c050b2e6…` (rc.10), including the completed 24 h soak `FAIL` solely on `soak.memory` (+27.4% vs the unchanged ≤25% bound), and does not transfer |
 | `v0.1.0-rc.9` (previous source candidate) | Historical only; unpublished and unqualified; superseded by `v0.1.0-rc.10`; its evidence belongs to artifact `93456cbe…` / object `c050b2e6…` (rc.9) and does not transfer |
 | `v0.1.0-rc.8` (previous source candidate) | Historical only; unpublished and unqualified; superseded by `v0.1.0-rc.10`; its frozen artifact `034c7517…` / object `de280808…` five-guest-row evidence applies only to that frozen artifact/object and does not transfer |
 | `v0.1.0-rc.7` (previous source candidate) | Historical only; unpublished and unqualified; superseded by `v0.1.0-rc.8`; its evidence belongs to artifact `a5c297e8…` / object `5cec550c…` and does not transfer |
@@ -41,14 +42,18 @@ The repository administrator records all three checks here:
 | `v0.1.0-rc.1` (previous candidate) | Historical only; superseded by `v0.1.0-rc.2` |
 | development `main` | Yes — preferred target for reports against current code |
 
-The current rebuilt working-tree object is 2,249,120 bytes, SHA-256
-`c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6`, FNV-1a
-`c05189a4cf75ef6d` (`bpf/.built-from` source digest
-`2b64f01cdfd2cd7fd4df3e569d9b9a827b455c0dd144a35455354819714f4be3`). It has
-not been requalified as a whole; the 24 h soak completed `FAIL` solely on
-`soak.memory` (+27.4% vs the unchanged ≤25% bound), and production remains
-`NOT QUALIFIED`. See [`docs/release/RC10_TEST_EVIDENCE.md`](docs/release/RC10_TEST_EVIDENCE.md)
-for executed rows, remaining `NOT_RUN` items, and historical boundaries.
+The current host-built candidate embeds the rebuilt working-tree object 2,208,392 bytes, SHA-256
+`296b0174fd2fe125a1c2bc1010b136956f83af96949e83e5b5ad9fa52742f7c6`, FNV-1a
+`c0822507787a121d` (`bpf/.built-from` source digest
+`9d3fc3fb216598cc2b52c964fe087b4d79e563b0457609fed673ee1863e35c4f`). No
+Release Candidate 11 privileged qualification row, kernel matrix, campaign
+phase or soak has been executed (`NOT_RUN` on the current Release Candidate 11
+object); production remains `NOT QUALIFIED`. Historical rc.10 evidence —
+including the completed 24 h soak `FAIL` solely on `soak.memory` (+27.4% vs
+the unchanged ≤25% bound, other 14 criteria `PASS`) — applies only to the rc.10
+artifact/object and does not transfer. See
+[`docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md`](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md)
+for current boundaries.
 
 The last published pre-release is `v0.1.0-rc.2`; earlier candidates are
 historical only and are not supported.

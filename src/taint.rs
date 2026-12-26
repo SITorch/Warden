@@ -23,6 +23,7 @@ use std::collections::HashMap;
 
 /// Hard cap on simultaneously tracked tainted PIDs.
 pub const MAX_TAINTED_PIDS: usize = 2048;
+pub const MAX_TAINTED_PER_ORIGIN: usize = 512;
 
 /// Baseline time-to-live for a taint mark (15 minutes in nanoseconds). Kept as
 /// the documented baseline; the live expiry is per-source via
@@ -118,6 +119,8 @@ pub struct TaintTracker {
     connect_cooldowns: HashMap<(u32, String), u64>,
     evictions_total: u64,
     pending_dropped_total: u64,
+    dropped_quota_total: u64,
+    last_proc_gc_ns: u64,
 }
 
 impl TaintTracker {
@@ -145,6 +148,12 @@ impl TaintTracker {
     /// Total pending exfiltration alerts dropped when the bounded pending queue saturated.
     pub fn pending_dropped_total(&self) -> u64 {
         self.pending_dropped_total
+    }
+
+    /// R20-T1-05: Total taint insertions/forks dropped due to per-origin quota saturation.
+    #[allow(dead_code)]
+    pub fn dropped_quota_total(&self) -> u64 {
+        self.dropped_quota_total
     }
 
     /// Evict expired taint entries and enforce `MAX_TAINTED_PIDS`.
@@ -177,7 +186,14 @@ impl TaintTracker {
                 }
             }
         }
-        if self.entries.len() >= MAX_TAINTED_PIDS {
+        // R20-T1-02: Rate-limit the `/proc/<pid>/stat` liveness sweep to at most once
+        // per second so sustained table-full churn cannot stall the ring loop on /proc I/O.
+        if self.entries.len() >= MAX_TAINTED_PIDS
+            && (now_ns == 0
+                || self.last_proc_gc_ns == 0
+                || now_ns.saturating_sub(self.last_proc_gc_ns) >= 1_000_000_000)
+        {
+            self.last_proc_gc_ns = now_ns;
             // WARDEN-V6-19 + W8-L08: Reclaim only PIDs that are provably reused
             // (live `/proc/<pid>/stat` starttime != expected_st) so synthetic test
             // entries or transient `/proc` read glitches do not strip active taints.
@@ -257,11 +273,83 @@ impl TaintTracker {
                 return;
             }
         }
+        self.mark_tainted_anchored_with_origin(
+            pid, starttime, pid, comm, source, detail, ts_ns,
+        );
+    }
+
+    pub fn mark_tainted_anchored_with_origin(
+        &mut self,
+        pid: u32,
+        starttime: Option<u64>,
+        origin_pid: u32,
+        comm: &str,
+        source: TaintSource,
+        detail: String,
+        ts_ns: u64,
+    ) {
+        if pid <= 1 {
+            return;
+        }
+        // R15-M-02 + R20-T1-05: Enforce per-origin taint cap, but allow high-priority
+        // `PtraceInjection` to evict the oldest lower-priority entry from the same origin
+        // so fork spam from a compromised process cannot blind ptrace injection tracking.
+        if !self.entries.contains_key(&pid) {
+            let origin_count = self
+                .entries
+                .values()
+                .filter(|r| r.origin_pid == origin_pid)
+                .count();
+            if origin_count >= MAX_TAINTED_PER_ORIGIN {
+                if source == TaintSource::PtraceInjection {
+                    if let Some(evict_pid) = self
+                        .entries
+                        .iter()
+                        .filter(|(_, r)| {
+                            r.origin_pid == origin_pid && r.source != TaintSource::PtraceInjection
+                        })
+                        .min_by_key(|(_, r)| {
+                            (
+                                r.source.eviction_priority(),
+                                std::cmp::Reverse(r.hop_depth),
+                                r.tainted_ts_ns,
+                            )
+                        })
+                        .map(|(&p, _)| p)
+                    {
+                        self.entries.remove(&evict_pid);
+                        self.evictions_total = self.evictions_total.saturating_add(1);
+                    } else {
+                        self.dropped_quota_total = self.dropped_quota_total.saturating_add(1);
+                        return;
+                    }
+                } else {
+                    self.dropped_quota_total = self.dropped_quota_total.saturating_add(1);
+                    return;
+                }
+            }
+        }
+        if self.entries.len() >= MAX_TAINTED_PIDS {
+            self.gc(ts_ns);
+        }
+        if let Some(existing) = self.entries.get_mut(&pid) {
+            let pid_reused = match (existing.starttime, starttime) {
+                (Some(a), Some(b)) => a != b,
+                _ => false,
+            };
+            if !pid_reused && existing.source.eviction_priority() >= source.eviction_priority() {
+                existing.tainted_ts_ns = existing.tainted_ts_ns.max(ts_ns);
+                if existing.starttime.is_none() {
+                    existing.starttime = starttime;
+                }
+                return;
+            }
+        }
         self.entries.insert(
             pid,
             TaintRecord {
                 source,
-                origin_pid: pid,
+                origin_pid,
                 origin_comm: comm.to_string(),
                 origin_detail: detail,
                 hop_depth: 0,
@@ -302,6 +390,59 @@ impl TaintTracker {
             self.entries.remove(&parent_pid);
             return;
         }
+        // R8-M-05: Preserve higher-priority existing child taint (unless PID was reused).
+        if let Some(existing) = self.entries.get(&child_pid) {
+            let pid_reused = match (existing.starttime, child_starttime) {
+                (Some(a), Some(b)) => a != b,
+                _ => false,
+            };
+            if !pid_reused
+                && existing.source.eviction_priority() >= parent.source.eviction_priority()
+            {
+                return;
+            }
+        }
+        // R20-T1-01: Enforce `MAX_TAINTED_PER_ORIGIN` on fork propagation too so
+        // a single tainted fork-bomb origin cannot bypass the per-origin quota and
+        // evict unrelated compromised lineages.
+        if !self.entries.contains_key(&child_pid) {
+            let origin_count = self
+                .entries
+                .values()
+                .filter(|r| r.origin_pid == parent.origin_pid)
+                .count();
+            if origin_count >= MAX_TAINTED_PER_ORIGIN {
+                // R30-T3-02: Never leave the newly forked child untainted when a
+                // tainted origin saturates its 512-slot quota with idle children.
+                // Evict the lowest-priority / deepest-hop / oldest non-origin
+                // descendant of the SAME origin_pid so the active newest child
+                // inherits taint while still enforcing the per-origin memory cap.
+                let victim = self
+                    .entries
+                    .iter()
+                    .filter(|(&k, r)| {
+                        r.origin_pid == parent.origin_pid
+                            && k != parent.origin_pid
+                            && k != parent_pid
+                    })
+                    .min_by_key(|(&k, r)| {
+                        (
+                            r.source.eviction_priority(),
+                            std::cmp::Reverse(r.hop_depth),
+                            r.tainted_ts_ns,
+                            k,
+                        )
+                    })
+                    .map(|(&k, _)| k);
+                if let Some(vk) = victim {
+                    self.entries.remove(&vk);
+                    self.dropped_quota_total = self.dropped_quota_total.saturating_add(1);
+                } else {
+                    self.dropped_quota_total = self.dropped_quota_total.saturating_add(1);
+                    return;
+                }
+            }
+        }
         // Clamp hop_depth at MAX_TAINT_HOPS instead of dropping taint so deep
         // container/CI fork chains cannot silently shed taint tracking.
         if self.entries.len() >= MAX_TAINTED_PIDS {
@@ -325,9 +466,11 @@ impl TaintTracker {
     /// When `starttime` is supplied, refuse to clear an entry that clearly belongs
     /// to a newer recycled process on the same PID.
     pub fn on_exit(&mut self, pid: u32, starttime: Option<u64>) {
-        if let Some(exit_st) = starttime {
-            if let Some(rec) = self.entries.get(&pid) {
-                if matches!(rec.starttime, Some(stored_st) if stored_st != exit_st) {
+        if let Some(rec) = self.entries.get(&pid) {
+            // R30-T3-05 / R22-T2-06: Never let an unanchored `on_exit(pid, None)` or
+            // mismatched starttime wipe a live starttime-anchored taint record.
+            if let Some(stored_st) = rec.starttime {
+                if starttime != Some(stored_st) {
                     return;
                 }
             }
@@ -350,9 +493,10 @@ impl TaintTracker {
             return;
         }
         let detail = format!("ptrace_from_pid={}({})", actor_pid, actor_comm);
-        self.mark_tainted_anchored(
+        self.mark_tainted_anchored_with_origin(
             target_pid,
             target_starttime,
+            actor_pid,
             actor_comm,
             TaintSource::PtraceInjection,
             detail,
@@ -401,23 +545,6 @@ impl TaintTracker {
                 return;
             }
         }
-        if self.connect_cooldowns.len() >= MAX_CONNECT_COOLDOWNS {
-            self.connect_cooldowns
-                .retain(|_, ts| ts_ns.saturating_sub(*ts) < TAINT_CONNECT_COOLDOWN_NS);
-            if self.connect_cooldowns.len() >= MAX_CONNECT_COOLDOWNS {
-                let evict_n = (self.connect_cooldowns.len() / 4).max(1);
-                let mut entries: Vec<(u64, (u32, String))> = self
-                    .connect_cooldowns
-                    .iter()
-                    .map(|(k, &ts)| (ts, k.clone()))
-                    .collect();
-                entries.sort_unstable();
-                for (_, k) in entries.into_iter().take(evict_n) {
-                    self.connect_cooldowns.remove(&k);
-                }
-            }
-        }
-        self.connect_cooldowns.insert(cd_key, ts_ns);
 
         // Bound pending alert queue defensively with priority-aware eviction.
         if self.pending.len() >= 128 {
@@ -441,6 +568,25 @@ impl TaintTracker {
                 return;
             }
         }
+
+        // R12-M-10: Record cooldown ONLY after pending-queue admission succeeds.
+        if self.connect_cooldowns.len() >= MAX_CONNECT_COOLDOWNS {
+            self.connect_cooldowns
+                .retain(|_, ts| ts_ns.saturating_sub(*ts) < TAINT_CONNECT_COOLDOWN_NS);
+            if self.connect_cooldowns.len() >= MAX_CONNECT_COOLDOWNS {
+                let evict_n = (self.connect_cooldowns.len() / 4).max(1);
+                let mut entries: Vec<(u64, (u32, String))> = self
+                    .connect_cooldowns
+                    .iter()
+                    .map(|(k, &ts)| (ts, k.clone()))
+                    .collect();
+                entries.sort_unstable();
+                for (_, k) in entries.into_iter().take(evict_n) {
+                    self.connect_cooldowns.remove(&k);
+                }
+            }
+        }
+        self.connect_cooldowns.insert(cd_key, ts_ns);
         self.pending.push(TaintExfilAlert {
             actor_pid: pid,
             actor_uid: uid,
@@ -614,6 +760,26 @@ mod tests {
         assert_eq!(alerts.len(), 1);
         assert_eq!(alerts[0].source, TaintSource::PtraceInjection);
         assert_eq!(alerts[0].actor_pid, 888);
+    }
+
+    #[test]
+    fn wave6_ptrace_origin_cap_and_fork_preserves_higher_priority() {
+        let mut t = TaintTracker::new();
+        let t0 = 1_000_000_000u64;
+        // R15-M-02: Single ptrace injector actor cannot taint more than MAX_TAINTED_PER_ORIGIN targets.
+        for i in 0..(MAX_TAINTED_PER_ORIGIN as u32 + 50) {
+            t.on_ptrace_attach(777, 10_000 + i, Some(i as u64 + 1), "injector", t0 + i as u64);
+        }
+        let injected_count = t.entries.values().filter(|r| r.origin_pid == 777).count();
+        assert_eq!(injected_count, MAX_TAINTED_PER_ORIGIN);
+
+        // R8-M-05: Fork from lower-priority parent must not overwrite higher-priority child taint.
+        let mut t2 = TaintTracker::new();
+        t2.mark_tainted_anchored(200, Some(10), "sh", TaintSource::InMemoryRwxStaging, "low".into(), t0);
+        t2.mark_tainted_anchored(201, Some(20), "vault", TaintSource::PtraceInjection, "high".into(), t0);
+        t2.on_fork_anchored(200, Some(10), 201, Some(20), t0 + 100);
+        assert_eq!(t2.entries[&201].source, TaintSource::PtraceInjection);
+        assert_eq!(t2.entries[&201].origin_detail, "high");
     }
 
     #[test]

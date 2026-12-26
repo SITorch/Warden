@@ -184,6 +184,7 @@ fn rasa_056_rotation_grace_anchored_to_issued_at_and_old_revocations_accepted() 
         new_pub_hex: "bb".repeat(32),
         grace_secs: 7 * 86_400,
         issued_at_unix: issued_at,
+        tenant_id: Some("default".into()),
         signature_hex: "cc".repeat(64),
     };
     state
@@ -201,6 +202,7 @@ fn rasa_056_rotation_grace_anchored_to_issued_at_and_old_revocations_accepted() 
         revoke_node_id: None,
         reason: "rotated_out".to_string(),
         issued_at_unix: issued_at - 30 * 86_400,
+        tenant_id: Some("default".into()),
         signature_hex: "dd".repeat(64),
     };
     assert!(

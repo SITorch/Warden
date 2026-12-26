@@ -105,12 +105,15 @@ pub fn to_ocsf_finding(
     let mut proc_obj = serde_json::json!({
         "pid": finding.process.pid,
         "parent_process": { "pid": finding.process.ppid },
-        "name": finding.process.comm,
+        "name": crate::safe_log::redact_secrets(&finding.process.comm),
         "user": { "uid": finding.process.uid },
     });
     if let Some(p_map) = proc_obj.as_object_mut() {
         if let Some(ref exe) = finding.process.exe {
-            p_map.insert("file".to_string(), serde_json::json!({ "path": exe }));
+            p_map.insert(
+                "file".to_string(),
+                serde_json::json!({ "path": crate::safe_log::redact_secrets(exe) }),
+            );
         }
         if let Some(ref cmd) = finding.process.cmdline {
             p_map.insert(
@@ -166,22 +169,11 @@ pub fn to_ocsf_finding(
 /// W8-M41: Recursively scrub secrets from every string leaf inside `finding.detail`
 /// before exporting to SIEM JSONL files.
 fn redact_json_value(v: &serde_json::Value) -> serde_json::Value {
-    match v {
-        serde_json::Value::String(s) => {
-            serde_json::Value::String(crate::safe_log::redact_secrets(s))
-        }
-        serde_json::Value::Array(arr) => {
-            serde_json::Value::Array(arr.iter().map(redact_json_value).collect())
-        }
-        serde_json::Value::Object(map) => {
-            let mut out = serde_json::Map::with_capacity(map.len());
-            for (k, val) in map {
-                out.insert(k.clone(), redact_json_value(val));
-            }
-            serde_json::Value::Object(out)
-        }
-        other => other.clone(),
-    }
+    // R30-T2-03: Reuse safe_log::redact_json_value so secret JSON key names
+    // (api_key, token, secret, authorization, etc.) are scrubbed in SIEM exports too.
+    let mut cloned = v.clone();
+    crate::safe_log::redact_json_value(&mut cloned);
+    cloned
 }
 
 /// Escape CEF header fields (`|` and `\`) and strip CR/LF control bytes to
@@ -223,8 +215,11 @@ pub fn to_cef_line(finding: &Finding, hostname: &str) -> String {
     let name = cef_escape_header(&redacted_summary);
     let sev = cef_severity(finding.severity);
     let host = cef_escape_ext(hostname);
-    let comm = cef_escape_ext(&finding.process.comm);
-    let exe = cef_escape_ext(finding.process.exe.as_deref().unwrap_or("unknown"));
+    let redacted_comm = crate::safe_log::redact_secrets(&finding.process.comm);
+    let comm = cef_escape_ext(&redacted_comm);
+    let redacted_exe =
+        crate::safe_log::redact_secrets(finding.process.exe.as_deref().unwrap_or("unknown"));
+    let exe = cef_escape_ext(&redacted_exe);
     let raw_reason = finding
         .detail
         .get("reason")
@@ -337,10 +332,32 @@ pub const DEFAULT_SIEM_MAX_BYTES: u64 = 64 * 1024 * 1024;
 /// lines through `secure_fs`-validated parents (`O_NOFOLLOW | O_APPEND | O_CREAT | O_CLOEXEC`,
 /// mode 0600), with `max_bytes` rotation, rate-limited I/O error telemetry, and
 /// atomic Prometheus OpenMetrics textfile snapshots.
+#[derive(Debug)]
+struct AsyncSiemInner {
+    tx: Mutex<Option<std::sync::mpsc::SyncSender<AsyncSiemMsg>>>,
+    latest_prom: Arc<Mutex<Option<FleetMetricsSnapshot>>>,
+    join_handle: Mutex<Option<std::thread::JoinHandle<()>>>,
+}
+
+impl Drop for AsyncSiemInner {
+    fn drop(&mut self) {
+        // R30-T2-02: Close sender first so the worker loop exits cleanly, then
+        // join the background thread so no orphaned writer outlives reload/drop.
+        let _ = self.tx.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(handle) = self
+            .join_handle
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+        {
+            let _ = handle.join();
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 struct AsyncSiemHandle {
-    tx: std::sync::mpsc::SyncSender<AsyncSiemMsg>,
-    latest_prom: Arc<Mutex<Option<FleetMetricsSnapshot>>>,
+    inner: Arc<AsyncSiemInner>,
 }
 
 #[derive(Debug)]
@@ -421,7 +438,7 @@ impl SiemFileExporter {
         let mut sync_self = self.clone();
         sync_self.async_worker = None;
         let prom_slot = Arc::clone(&latest_prom);
-        if let Err(e) = std::thread::Builder::new()
+        let handle = match std::thread::Builder::new()
             .name("warden-siem".into())
             .spawn(move || {
                 while let Ok(msg) = rx.recv() {
@@ -443,12 +460,20 @@ impl SiemFileExporter {
                         sync_self.write_prometheus_snapshot_sync(&snap);
                     }
                 }
-            })
-        {
-            log::warn!("siem_export: failed to spawn background worker ({e}); staying synchronous");
-            return;
-        }
-        self.async_worker = Some(AsyncSiemHandle { tx, latest_prom });
+            }) {
+            Ok(h) => h,
+            Err(e) => {
+                log::warn!("siem_export: failed to spawn background worker ({e}); staying synchronous");
+                return;
+            }
+        };
+        self.async_worker = Some(AsyncSiemHandle {
+            inner: Arc::new(AsyncSiemInner {
+                tx: Mutex::new(Some(tx)),
+                latest_prom,
+                join_handle: Mutex::new(Some(handle)),
+            }),
+        });
     }
 
     /// Total SIEM/Prometheus write or validation errors observed so far (W8-M42).
@@ -475,17 +500,37 @@ impl SiemFileExporter {
             return;
         }
         if let Some(ref worker) = self.async_worker {
-            if let Err(std::sync::mpsc::TrySendError::Full(_)) = worker.tx.try_send(
-                AsyncSiemMsg::Finding(Box::new((finding.clone(), hostname.to_string()))),
-            ) {
-                let path = self.output_path.as_deref().unwrap_or("");
-                self.record_error(
-                    "async_queue_full",
-                    path,
-                    "dropped finding due to SIEM disk backpressure",
-                );
+            let send_res = {
+                let guard = worker.inner.tx.lock().unwrap_or_else(|e| e.into_inner());
+                guard.as_ref().map(|tx| {
+                    tx.try_send(AsyncSiemMsg::Finding(Box::new((
+                        finding.clone(),
+                        hostname.to_string(),
+                    ))))
+                })
+            };
+            match send_res {
+                Some(Ok(())) => return,
+                Some(Err(std::sync::mpsc::TrySendError::Full(_))) => {
+                    let path = self.output_path.as_deref().unwrap_or("");
+                    self.record_error(
+                        "async_queue_full",
+                        path,
+                        "dropped finding due to SIEM disk backpressure",
+                    );
+                    return;
+                }
+                Some(Err(std::sync::mpsc::TrySendError::Disconnected(_))) | None => {
+                    // R30-T2-02: Never silently drop findings if the worker exited;
+                    // log/count the disconnect and fall back to synchronous write.
+                    let path = self.output_path.as_deref().unwrap_or("");
+                    self.record_error(
+                        "async_worker_disconnected",
+                        path,
+                        "background SIEM worker terminated; falling back to synchronous write",
+                    );
+                }
             }
-            return;
         }
         self.emit_finding_sync(finding, hostname);
     }
@@ -600,9 +645,26 @@ impl SiemFileExporter {
             return;
         }
         if let Some(ref worker) = self.async_worker {
-            *worker.latest_prom.lock().unwrap_or_else(|e| e.into_inner()) = Some(snap.clone());
-            let _ = worker.tx.try_send(AsyncSiemMsg::PromWake);
-            return;
+            *worker
+                .inner
+                .latest_prom
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = Some(snap.clone());
+            let send_res = {
+                let guard = worker.inner.tx.lock().unwrap_or_else(|e| e.into_inner());
+                guard.as_ref().map(|tx| tx.try_send(AsyncSiemMsg::PromWake))
+            };
+            match send_res {
+                Some(Ok(())) | Some(Err(std::sync::mpsc::TrySendError::Full(_))) => return,
+                Some(Err(std::sync::mpsc::TrySendError::Disconnected(_))) | None => {
+                    let path = self.prometheus_path.as_deref().unwrap_or("");
+                    self.record_error(
+                        "async_worker_disconnected",
+                        path,
+                        "background SIEM worker terminated; falling back to synchronous Prometheus write",
+                    );
+                }
+            }
         }
         self.write_prometheus_snapshot_sync(snap);
     }

@@ -30,7 +30,7 @@ TARBALL=$(find "$OUT" -maxdepth 1 -name '*.tar.gz' -print -quit)
 [ -n "$TARBALL" ] || fail "no tarball produced"
 
 # 1. Version and architecture in the control file.
-dpkg-deb -f "$DEB" Version | grep -qx '0.1.0~rc.2-1' || fail "deb version"
+dpkg-deb -f "$DEB" Version | grep -qx '0.1.0~rc.11-1' || fail "deb version"
 dpkg-deb -f "$DEB" Architecture | grep -qx 'amd64' || fail "deb architecture"
 
 # 2. The payload binary is byte-identical to the qualified artifact.

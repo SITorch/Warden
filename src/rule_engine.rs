@@ -75,17 +75,32 @@ impl Default for CustomRuleEngine {
 impl CustomRuleEngine {
     /// Initialize with Warden's built-in high-fidelity Linux APT rule pack.
     pub fn with_builtin_pack() -> Self {
-        Self {
-            rules: builtin_apt_rules(),
+        let mut rules = builtin_apt_rules();
+        for r in &mut rules {
+            normalize_custom_rule(r);
         }
+        Self { rules }
     }
 
     /// Load additional rules from a TOML string (`[[rules]]` array) at runtime.
     #[allow(dead_code)]
     pub fn load_toml(&mut self, toml_str: &str) -> anyhow::Result<usize> {
-        let pack: RulePackToml = toml::from_str(toml_str)?;
+        let mut pack: RulePackToml = toml::from_str(toml_str)?;
+        if self.rules.len().saturating_add(pack.rules.len()) > MAX_CUSTOM_RULES {
+            anyhow::bail!(
+                "rule pack exceeds maximum rule count ({MAX_CUSTOM_RULES})"
+            );
+        }
+        let mut seen_ids: std::collections::HashSet<&str> =
+            self.rules.iter().map(|r| r.id.as_str()).collect();
         for rule in &pack.rules {
+            if rule.id.trim().is_empty() || !seen_ids.insert(rule.id.as_str()) {
+                anyhow::bail!("duplicate or empty rule id '{}'", rule.id);
+            }
+        }
+        for rule in &mut pack.rules {
             validate_custom_rule(rule)?;
+            normalize_custom_rule(rule);
         }
         let count = pack.rules.len();
         self.rules.extend(pack.rules);
@@ -95,15 +110,28 @@ impl CustomRuleEngine {
     /// Load rules from a JSON array/object (`[...]` or `{"rules": [...]}`) for signed bundle hot-reload.
     #[allow(dead_code)]
     pub fn load_json_rules(&mut self, json_val: &serde_json::Value) -> anyhow::Result<usize> {
-        let rules: Vec<CustomRule> = if let Some(arr) = json_val.as_array() {
+        let mut rules: Vec<CustomRule> = if let Some(arr) = json_val.as_array() {
             serde_json::from_value(serde_json::Value::Array(arr.clone()))?
         } else if let Some(rules_v) = json_val.get("rules") {
             serde_json::from_value(rules_v.clone())?
         } else {
             anyhow::bail!("rule pack JSON must be an array or an object with 'rules'");
         };
+        if self.rules.len().saturating_add(rules.len()) > MAX_CUSTOM_RULES {
+            anyhow::bail!(
+                "rule pack exceeds maximum rule count ({MAX_CUSTOM_RULES})"
+            );
+        }
+        let mut seen_ids: std::collections::HashSet<&str> =
+            self.rules.iter().map(|r| r.id.as_str()).collect();
         for rule in &rules {
+            if rule.id.trim().is_empty() || !seen_ids.insert(rule.id.as_str()) {
+                anyhow::bail!("duplicate or empty rule id '{}'", rule.id);
+            }
+        }
+        for rule in &mut rules {
             validate_custom_rule(rule)?;
+            normalize_custom_rule(rule);
         }
         let count = rules.len();
         self.rules.extend(rules);
@@ -111,7 +139,25 @@ impl CustomRuleEngine {
     }
 
     #[allow(dead_code)]
-    pub fn add_rule(&mut self, rule: CustomRule) {
+    pub fn add_rule(&mut self, mut rule: CustomRule) {
+        // R32-T2-06: Enforce empty and duplicate rule.id checks consistently with load_toml/load_json_rules.
+        if rule.id.trim().is_empty() {
+            log::warn!("rule_engine: rejecting add_rule with empty rule.id");
+            return;
+        }
+        if self.rules.iter().any(|r| r.id == rule.id) {
+            log::warn!("rule_engine: rejecting duplicate rule id '{}'", rule.id);
+            return;
+        }
+        if self.rules.len() >= MAX_CUSTOM_RULES {
+            log::warn!("rule_engine: refusing add_rule '{}': rule cap ({MAX_CUSTOM_RULES}) reached", rule.id);
+            return;
+        }
+        if let Err(e) = validate_custom_rule(&rule) {
+            log::warn!("rule_engine: rejecting invalid rule '{}': {e}", rule.id);
+            return;
+        }
+        normalize_custom_rule(&mut rule);
         self.rules.push(rule);
     }
 
@@ -161,8 +207,20 @@ impl CustomRuleEngine {
         dest_port: Option<u16>,
     ) -> Option<RuleMatch> {
         let et_str = event_type.as_str();
-        let exe = proc.exe.as_deref().unwrap_or("");
-        let cmd_l = proc.cmdline.as_deref().unwrap_or("").to_ascii_lowercase();
+        // R20-T1-06: Strip kernel `" (deleted)"` suffix and canonicalize `proc.exe`
+        // lexically so unlinked or `..`-obfuscated binaries cannot evade `exe_prefix`.
+        let raw_exe = proc.exe.as_deref().unwrap_or("");
+        let stripped_exe = raw_exe.strip_suffix(" (deleted)").unwrap_or(raw_exe);
+        let canon_exe = if stripped_exe.is_empty() {
+            String::new()
+        } else {
+            crate::detect::canonicalize_lexical_path(stripped_exe)
+        };
+        let exe = canon_exe.as_str();
+        // R20-T1-07 / R37-T2-06 / R39-T2-01: Lowercase and collapse consecutive ASCII
+        // whitespace runs (including tabs, \x0b, \x0c, newlines) to a single space while
+        // preserving single boundary spaces so multi-token predicates cannot be bypassed.
+        let cmd_l = collapse_ascii_whitespace_lower(proc.cmdline.as_deref().unwrap_or(""));
         let cg = proc.cgroup.as_deref().unwrap_or("");
 
         let mut best: Option<RuleMatch> = None;
@@ -173,13 +231,15 @@ impl CustomRuleEngine {
             if !rule.event_types.is_empty() && !rule.event_types.iter().any(|t| t == et_str) {
                 continue;
             }
-            if !rule.comm_in.is_empty()
-                && !rule
-                    .comm_in
-                    .iter()
-                    .any(|c| c.eq_ignore_ascii_case(&proc.comm))
-            {
-                continue;
+            if !rule.comm_in.is_empty() {
+                let exe_base = exe.rsplit('/').next().unwrap_or("");
+                let comm_ok = rule.comm_in.iter().any(|c| {
+                    c.eq_ignore_ascii_case(&proc.comm)
+                        || (!exe_base.is_empty() && c.eq_ignore_ascii_case(exe_base))
+                });
+                if !comm_ok {
+                    continue;
+                }
             }
             if let Some(ref pfx) = rule.exe_prefix {
                 // W8-L13: Enforce path-component boundary matching on `exe_prefix`
@@ -210,19 +270,34 @@ impl CustomRuleEngine {
                     continue;
                 }
             }
+            // R20-T1-03: Tokens are pre-lowercased at load/add time (zero hot-path allocs).
             if !rule.cmdline_contains_all.is_empty()
                 && !rule
                     .cmdline_contains_all
                     .iter()
-                    .all(|tok| cmd_l.contains(&tok.to_ascii_lowercase()))
+                    .all(|tok| cmd_l.contains(tok.as_str()))
             {
                 continue;
             }
             if !rule.cmdline_contains_any.is_empty()
-                && !rule
-                    .cmdline_contains_any
-                    .iter()
-                    .any(|tok| cmd_l.contains(&tok.to_ascii_lowercase()))
+                && !rule.cmdline_contains_any.iter().any(|tok| {
+                    if cmd_l.contains(tok.as_str()) {
+                        return true;
+                    }
+                    // R37-T2-06 / R42-T2-01: Trim leading whitespace before matching combined
+                    // short-flag clusters (e.g. `-FX`, `-vF`) so rules like WRD-101 (`" -f"`, `" -x"`) match.
+                    let flag_tok = tok.trim_start();
+                    if flag_tok.len() == 2 && flag_tok.starts_with('-') {
+                        let flag_ch = flag_tok.as_bytes()[1] as char;
+                        return cmd_l.split_ascii_whitespace().any(|arg| {
+                            arg.starts_with('-')
+                                && !arg.starts_with("--")
+                                && arg.len() > 2
+                                && arg[1..].contains(flag_ch)
+                        });
+                    }
+                    false
+                })
             {
                 continue;
             }
@@ -263,7 +338,47 @@ const KNOWN_RULE_EVENT_TYPES: &[&str] = &[
     "endpoint:network_intel",
 ];
 
+const MAX_CUSTOM_RULES: usize = 2048;
+const MAX_CMDLINE_TOKENS_PER_RULE: usize = 64;
+
+fn collapse_ascii_whitespace_lower(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut prev_ws = false;
+    for c in s.chars() {
+        if c.is_ascii_whitespace() {
+            if !prev_ws {
+                out.push(' ');
+                prev_ws = true;
+            }
+        } else {
+            out.push(c.to_ascii_lowercase());
+            prev_ws = false;
+        }
+    }
+    out
+}
+
+fn normalize_custom_rule(rule: &mut CustomRule) {
+    for tok in &mut rule.cmdline_contains_all {
+        *tok = collapse_ascii_whitespace_lower(tok);
+    }
+    for tok in &mut rule.cmdline_contains_any {
+        *tok = collapse_ascii_whitespace_lower(tok);
+    }
+    if let Some(ref mut pfx) = rule.exe_prefix {
+        *pfx = crate::detect::canonicalize_lexical_path(pfx);
+    }
+}
+
 fn validate_custom_rule(rule: &CustomRule) -> anyhow::Result<()> {
+    if rule.cmdline_contains_all.len() > MAX_CMDLINE_TOKENS_PER_RULE
+        || rule.cmdline_contains_any.len() > MAX_CMDLINE_TOKENS_PER_RULE
+    {
+        anyhow::bail!(
+            "rule '{}' exceeds max cmdline tokens per rule ({MAX_CMDLINE_TOKENS_PER_RULE})",
+            rule.id
+        );
+    }
     if validate_rule_severity(&rule.severity).is_none() {
         anyhow::bail!(
             "rule '{}' has invalid severity '{}' (expected info|low|medium|high|critical)",
@@ -276,12 +391,39 @@ fn validate_custom_rule(rule: &CustomRule) -> anyhow::Result<()> {
             anyhow::bail!("rule '{}' references unknown event_type '{}'", rule.id, et);
         }
     }
+    // R29-T2-02: Reject empty or whitespace-only string predicates so a custom
+    // rule can never act as a match-all wildcard or shadow other detections.
+    if let Some(ref pfx) = rule.exe_prefix {
+        if pfx.trim().is_empty() {
+            anyhow::bail!("rule '{}' has an empty exe_prefix predicate", rule.id);
+        }
+    }
+    if let Some(ref cg) = rule.cgroup_contains {
+        if cg.trim().is_empty() {
+            anyhow::bail!("rule '{}' has an empty cgroup_contains predicate", rule.id);
+        }
+    }
+    if rule.comm_in.iter().any(|c| c.trim().is_empty()) {
+        anyhow::bail!("rule '{}' has an empty element in comm_in", rule.id);
+    }
+    if rule.cmdline_contains_all.iter().any(|c| c.trim().is_empty()) {
+        anyhow::bail!(
+            "rule '{}' has an empty element in cmdline_contains_all",
+            rule.id
+        );
+    }
+    if rule.cmdline_contains_any.iter().any(|c| c.trim().is_empty()) {
+        anyhow::bail!(
+            "rule '{}' has an empty element in cmdline_contains_any",
+            rule.id
+        );
+    }
     let has_predicate = !rule.comm_in.is_empty()
-        || rule.exe_prefix.as_deref().is_some_and(|s| !s.is_empty())
+        || rule.exe_prefix.as_deref().is_some_and(|s| !s.trim().is_empty())
         || rule
             .cgroup_contains
             .as_deref()
-            .is_some_and(|s| !s.is_empty())
+            .is_some_and(|s| !s.trim().is_empty())
         || rule.uid_equals.is_some()
         || !rule.dest_ports.is_empty()
         || !rule.cmdline_contains_all.is_empty()
@@ -320,7 +462,11 @@ fn builtin_apt_rules() -> Vec<CustomRule> {
             event_types: vec!["endpoint:process_creation".to_string()],
             comm_in: vec![
                 "iptables".to_string(),
+                "iptables-legacy".to_string(),
+                "iptables-nft".to_string(),
                 "ip6tables".to_string(),
+                "ip6tables-legacy".to_string(),
+                "ip6tables-nft".to_string(),
                 "nft".to_string(),
                 "ufw".to_string(),
             ],
@@ -328,8 +474,12 @@ fn builtin_apt_rules() -> Vec<CustomRule> {
             cmdline_contains_all: vec![],
             cmdline_contains_any: vec![
                 " -f".to_string(),
+                " -x".to_string(),
                 "--flush".to_string(),
+                "--delete-chain".to_string(),
                 "flush ruleset".to_string(),
+                "flush table".to_string(),
+                "flush chain".to_string(),
                 "ufw disable".to_string(),
             ],
             cgroup_contains: None,
@@ -368,9 +518,17 @@ fn builtin_apt_rules() -> Vec<CustomRule> {
             cmdline_contains_all: vec!["/etc/ld.so.preload".to_string()],
             cmdline_contains_any: vec![
                 "echo".to_string(),
+                "printf".to_string(),
                 "tee".to_string(),
+                "cat ".to_string(),
+                "dd ".to_string(),
+                "install ".to_string(),
                 "cp ".to_string(),
                 "mv ".to_string(),
+                "python".to_string(),
+                "perl".to_string(),
+                "ruby".to_string(),
+                ">".to_string(),
             ],
             cgroup_contains: None,
             uid_equals: None,
@@ -388,9 +546,13 @@ fn builtin_apt_rules() -> Vec<CustomRule> {
             cmdline_contains_all: vec![],
             cmdline_contains_any: vec![
                 "kernel.yama.ptrace_scope=0".to_string(),
+                "kernel/yama/ptrace_scope=0".to_string(),
                 "kernel.kptr_restrict=0".to_string(),
+                "kernel/kptr_restrict=0".to_string(),
                 "kernel.unprivileged_bpf_disabled=0".to_string(),
+                "kernel/unprivileged_bpf_disabled=0".to_string(),
                 "kernel.randomize_va_space=0".to_string(),
+                "kernel/randomize_va_space=0".to_string(),
             ],
             cgroup_contains: None,
             uid_equals: None,
@@ -481,5 +643,25 @@ comm_in = ["txprobe"]
         assert!(eng
             .evaluate(FindingType::ProcessCreation, &p, None)
             .is_some());
+    }
+
+    #[test]
+    fn wave17_r39_t2_01_cmdline_whitespace_collapse_closes_spacing_bypass() {
+        let mut eng = CustomRuleEngine::with_builtin_pack();
+        let toml = r#"
+[[rules]]
+id = "W17-WS"
+name = "multi-space cmdline test"
+event_types = ["endpoint:process_creation"]
+severity = "high"
+mitre_technique = "T1059"
+cmdline_contains_all = ["rm -rf /tmp"]
+"#;
+        eng.load_toml(toml).expect("load custom rule");
+        let p = mk_proc("rm", "rm   	  -rf   /tmp/x");
+        let hit = eng
+            .evaluate(FindingType::ProcessCreation, &p, None)
+            .expect("multi-space/tab cmdline must match custom rule");
+        assert_eq!(hit.rule_id, "W17-WS");
     }
 }

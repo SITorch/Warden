@@ -226,8 +226,11 @@ def load_cargo_lock_detailed(
         # Cargo lockfile v3 stores checksums in [metadata]; support it too.
         if not checksums:
             metadata = document.get("metadata") or {}
+            # R42-T3-04: Match exact token boundaries (`checksum <name> <version> ...`)
+            # so `foo 1.0` cannot match `foo 1.0.1` or `foo 1.0-alpha`.
+            exact_prefix = f"checksum {name} {version} "
             for key, value in metadata.items():
-                if key.startswith("checksum ") and f" {name} {version}" in key:
+                if key.startswith(exact_prefix) or key == f"checksum {name} {version}":
                     if isinstance(value, str) and value:
                         checksums["SHA256"] = value.strip().lower()
                     break
@@ -270,16 +273,72 @@ def native_artifact_mappings(binary: Path, sbom_path: Path) -> list[str]:
         if str(package.get("SPDXID") or "").startswith("SPDXRef-native-")
         and package.get("name")
     }
-    result = subprocess.run(
-        ["ldd", str(binary)],
+    # R42-T3-06: Use static ELF inspection (`readelf -d` for DT_NEEDED) +
+    # `ldconfig -p` cache lookup instead of invoking `ldd` on the target binary.
+    needed_proc = subprocess.run(
+        ["readelf", "-d", str(binary)],
         check=True,
         capture_output=True,
         text=True,
     )
+    needed_names: list[str] = []
+    for line in needed_proc.stdout.splitlines():
+        if "(NEEDED)" in line and "[" in line and "]" in line:
+            soname = line.split("[", 1)[1].split("]", 1)[0].strip()
+            if soname:
+                needed_names.append(soname)
+    ldconfig_proc = subprocess.run(
+        ["ldconfig", "-p"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    header_proc = subprocess.run(
+        ["readelf", "-h", str(binary)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    machine = ""
+    for line in header_proc.stdout.splitlines():
+        if line.strip().startswith("Machine:"):
+            machine = line.split(":", 1)[1].strip().lower()
+            break
+    preferred_tags: tuple[str, ...]
+    if "x86-64" in machine or "amd x86-64" in machine:
+        preferred_tags = ("x86-64",)
+    elif "aarch64" in machine:
+        preferred_tags = ("aarch64",)
+    else:
+        preferred_tags = ()
+    # `ldconfig -p` lists every multilib variant (for example x32 before
+    # x86-64 on some hosts). Select the library whose architecture matches the
+    # inspected binary instead of trusting cache order.
+    cache_entries: dict[str, list[tuple[str, str]]] = {}
+    for line in ldconfig_proc.stdout.splitlines():
+        parts = line.split()
+        if len(parts) >= 4 and "=>" in parts:
+            arrow_idx = parts.index("=>")
+            if arrow_idx + 1 < len(parts):
+                soname = parts[0]
+                lib_path = parts[arrow_idx + 1]
+                tags = parts[1] if parts[1].startswith("(") else ""
+                if lib_path.startswith("/"):
+                    cache_entries.setdefault(soname, []).append((tags, lib_path))
+    cache_paths: dict[str, str] = {}
+    for soname, entries in cache_entries.items():
+        chosen = entries[0][1]
+        if preferred_tags:
+            for tags, lib_path in entries:
+                lowered = tags.lower()
+                if all(tag in lowered for tag in preferred_tags):
+                    chosen = lib_path
+                    break
+        cache_paths[soname] = chosen
     return [
-        f"{native_ids[name]}={path}"
-        for name, path in ldd_native_paths(result.stdout).items()
-        if name in native_ids
+        f"{native_ids[name]}={cache_paths[name]}"
+        for name in needed_names
+        if name in native_ids and name in cache_paths
     ]
 
 
@@ -303,6 +362,9 @@ def load_artifacts(mappings: list[str], sbom_path: Path) -> dict[Identity, Autho
         artifact_path = Path(raw_path).resolve()
         digest = hashlib.sha256(artifact_path.read_bytes()).hexdigest()
         identity = identity_of(package)
+        # R42-T3-05: Fail closed on duplicate --artifact identity instead of silently overwriting.
+        if identity in index:
+            raise IdentityError(f"duplicate --artifact identity for {spdx_id!r}")
         index[identity] = Authoritative({"SHA256": digest}, f"file:{raw_path}")
     return index
 

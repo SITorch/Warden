@@ -79,6 +79,20 @@ pub struct VerifiableRecord {
 /// Deterministic SHA-256 commitment over `finding.detail`, excluding `"audit_chain"`
 /// itself so sealing and offline verification produce identical digests regardless
 /// of JSON object key ordering.
+/// R37-T3-01 / R37-T3-02: Exact set of 7 non-secret audit-chain seal keys.
+pub(crate) fn is_audit_seal_key(key: &str) -> bool {
+    matches!(
+        key,
+        "audit_chain"
+            | "audit_seq"
+            | "audit_prev_hash"
+            | "audit_record_hash"
+            | "audit_preimage_version"
+            | "audit_detail_hash"
+            | "audit_hmac_tag"
+    )
+}
+
 pub fn canonical_detail_hash(detail: &serde_json::Value) -> String {
     fn canonicalize(v: &serde_json::Value, drop_audit_chain: bool) -> serde_json::Value {
         match v {
@@ -93,7 +107,8 @@ pub fn canonical_detail_hash(detail: &serde_json::Value) -> String {
                     // the whole `audit_` prefix keeps future seal fields (e.g.
                     // `audit_preimage_version`, `audit_detail_hash`) from silently
                     // changing historical digests.
-                    if drop_audit_chain && (k == "audit_chain" || k.starts_with("audit_")) {
+                    // R37-T3-01: Exclude only the exact 7 audit-chain seal keys.
+                    if drop_audit_chain && is_audit_seal_key(k) {
                         continue;
                     }
                     out.insert(k.clone(), canonicalize(val, false));
@@ -134,6 +149,9 @@ pub struct AuditChain {
     /// Optional durable chain head. `None` (the default, and always the case
     /// for a `Detector` built in a test) keeps the chain purely in memory.
     state_path: Option<PathBuf>,
+    /// R19-T2-06: Non-`None` when `load_or_new` encountered a non-ENOENT error
+    /// (stat/type/read/corrupt JSON) and had to reset the chain to seq 1.
+    reset_reason: Option<String>,
 }
 
 impl std::fmt::Debug for AuditChain {
@@ -146,6 +164,7 @@ impl std::fmt::Debug for AuditChain {
                 &self.signing_key.as_ref().map(|_| "<redacted>"),
             )
             .field("state_path", &self.state_path)
+            .field("reset_reason", &self.reset_reason)
             .finish()
     }
 }
@@ -176,6 +195,7 @@ impl AuditChain {
             last_hash: GENESIS_HASH.to_string(),
             signing_key: None,
             state_path: None,
+            reset_reason: None,
         }
     }
 
@@ -186,7 +206,15 @@ impl AuditChain {
             last_hash: GENESIS_HASH.to_string(),
             signing_key: if key.is_empty() { None } else { Some(key) },
             state_path: None,
+            reset_reason: None,
         }
+    }
+
+    /// R19-T2-06: Returns the reason if the chain head could not be loaded on
+    /// startup due to a non-ENOENT error and had to reset to seq 1.
+    #[allow(dead_code)]
+    pub fn reset_reason(&self) -> Option<&str> {
+        self.reset_reason.as_deref()
     }
 
     /// Load a persisted chain head, if one exists and is well-formed.
@@ -201,53 +229,69 @@ impl AuditChain {
         };
         let mut chain = Self::new();
         chain.state_path = Some(path.clone());
-        // W8-L27: Distinguish genuine absence (ENOENT) from symlink/permission/I/O
-        // errors so silent chain resets never go unlogged.
-        let bytes = match std::fs::symlink_metadata(path) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return chain,
+        // W8-L27 / R30-T2-01: Open via `secure_fs::open_trusted_read` (no
+        // stat-then-open TOCTOU, enforces parent + owner/mode trust policy) while
+        // distinguishing genuine absence (ENOENT) from symlink/permission/I/O errors.
+        let mut f = match crate::secure_fs::open_trusted_read(
+            path,
+            crate::secure_fs::TrustPolicy::audit(),
+        ) {
+            Ok(f) => f,
             Err(e) => {
-                log::error!(
-                    "audit_chain: failed to stat state file {} ({e}); starting a NEW chain at seq 1",
-                    path.display()
-                );
-                return chain;
-            }
-            Ok(meta) if !meta.file_type().is_file() => {
-                log::error!(
-                    "audit_chain: state file {} is not a regular file (possible symlink/FIFO); starting a NEW chain at seq 1",
-                    path.display()
-                );
-                return chain;
-            }
-            Ok(_) => match crate::blind_spots::read_bounded_regular_nofollow_path(
-                path,
-                MAX_CHAIN_HEAD_BYTES,
-            ) {
-                Some(b) => b,
-                None => {
-                    log::error!(
-                        "audit_chain: failed to read state file {}; starting a NEW chain at seq 1",
-                        path.display()
-                    );
+                if e.chain().any(|cause| {
+                    cause
+                        .downcast_ref::<io::Error>()
+                        .is_some_and(|ioe| ioe.kind() == io::ErrorKind::NotFound)
+                }) {
                     return chain;
                 }
-            },
+                let reason = format!("trusted open failed ({e:#})");
+                log::error!(
+                    "audit_chain: state file {} is not a regular file or failed trusted open ({e:#}); starting a NEW chain at seq 1",
+                    path.display()
+                );
+                chain.reset_reason = Some(reason);
+                return chain;
+            }
         };
+        let mut bytes = Vec::new();
+        let cap = MAX_CHAIN_HEAD_BYTES as u64;
+        if let Err(e) = io::Read::read_to_end(&mut io::Read::take(&mut f, cap + 1), &mut bytes) {
+            let reason = format!("read failed ({e})");
+            log::error!(
+                "audit_chain: failed to read state file {} ({e}); starting a NEW chain at seq 1",
+                path.display()
+            );
+            chain.reset_reason = Some(reason);
+            return chain;
+        }
+        if bytes.len() > MAX_CHAIN_HEAD_BYTES {
+            let reason = format!("state file exceeds {MAX_CHAIN_HEAD_BYTES} bytes");
+            log::error!(
+                "audit_chain: state file {} exceeds {MAX_CHAIN_HEAD_BYTES} bytes; starting a NEW chain at seq 1",
+                path.display()
+            );
+            chain.reset_reason = Some(reason);
+            return chain;
+        }
         match serde_json::from_slice::<ChainHead>(&bytes) {
             Ok(head)
                 if head.version == CHAIN_HEAD_VERSION
                     && head.next_seq >= 1
-                    && is_sha256_hex(&head.last_hash) =>
+                    && is_sha256_hex(&head.last_hash)
+                    && ((head.next_seq == 1) == (head.last_hash == GENESIS_HASH)) =>
             {
                 chain.next_seq = head.next_seq;
                 chain.last_hash = head.last_hash;
             }
             Ok(_) | Err(_) => {
+                let reason = "corrupt or incompatible chain head schema".to_string();
                 log::error!(
                     "audit_chain: state file {} is corrupt or from another schema; \
                      starting a NEW chain at seq 1 — the verifier will see the reset",
                     path.display()
                 );
+                chain.reset_reason = Some(reason);
             }
         }
         chain
@@ -434,6 +478,13 @@ pub fn verify_chain(
     let mut max_seen_version = 1u32;
 
     for rec in records {
+        // R37-T3-03: Fail closed on unknown preimage versions before updating max_seen_version.
+        if !matches!(rec.seal.preimage_version, PREIMAGE_VERSION_V1 | PREIMAGE_VERSION_V2) {
+            return Err(format!(
+                "audit chain unknown preimage_version {} at seq {}",
+                rec.seal.preimage_version, rec.seal.seq
+            ));
+        }
         if rec.seal.preimage_version < max_seen_version {
             return Err(format!(
                 "audit chain preimage_version downgrade at seq {}: {} < {}",
@@ -453,8 +504,8 @@ pub fn verify_chain(
                 rec.seal.seq
             ));
         }
-        let canonical = if rec.seal.preimage_version >= PREIMAGE_VERSION_V2 {
-            canonical_preimage_v2(
+        let canonical = match rec.seal.preimage_version {
+            PREIMAGE_VERSION_V2 => canonical_preimage_v2(
                 rec.seal.seq,
                 rec.ts_ns,
                 &rec.event_type,
@@ -472,9 +523,8 @@ pub fn verify_chain(
                 &rec.summary,
                 &rec.detail_hash,
                 &rec.seal.prev_hash,
-            )
-        } else {
-            canonical_preimage_v1(
+            ),
+            PREIMAGE_VERSION_V1 => canonical_preimage_v1(
                 rec.seal.seq,
                 rec.ts_ns,
                 &rec.event_type,
@@ -482,7 +532,13 @@ pub fn verify_chain(
                 rec.pid,
                 &rec.summary,
                 &rec.seal.prev_hash,
-            )
+            ),
+            other => {
+                return Err(format!(
+                    "audit chain unknown preimage_version {other} at seq {}",
+                    rec.seal.seq
+                ));
+            }
         };
         let recomputed = hex(&sha256(canonical.as_bytes()));
         if rec.seal.record_hash != recomputed {

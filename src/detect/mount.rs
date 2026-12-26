@@ -33,8 +33,10 @@ impl Detector {
         // host path into a new location. A non-bind mount's source is a device,
         // which is ordinary, so under the default `bind_only` we ignore it.
         const MS_BIND: u32 = 4096;
-        let is_bind = e.aux & MS_BIND != 0;
-        let is_move_mount = e.aux & crate::events::WARDEN_MOUNT_MOVE_MOUNT != 0;
+        let is_pivot_root = e.aux & crate::events::WARDEN_MOUNT_PIVOT_ROOT != 0;
+        let is_umount = e.aux & crate::events::WARDEN_MOUNT_UMOUNT != 0;
+        let is_bind = !is_pivot_root && !is_umount && (e.aux & MS_BIND != 0);
+        let is_move_mount = !is_pivot_root && !is_umount && (e.aux & crate::events::WARDEN_MOUNT_MOVE_MOUNT != 0);
         // RASA-069: Evaluate procfs PID-hiding mountpoint on kernel-captured target
         // (falling back to filename only for synthetic tests without mount_info),
         // regardless of MS_BIND or move_mount.
@@ -112,14 +114,122 @@ impl Detector {
         let is_container_escape_fs = matches!(kernel_fs_type, Some("devtmpfs" | "proc" | "sysfs"));
         let in_app_or_container = self.actor_in_app_cgroup(&proc)
             || crate::binary_provenance::is_container_cgroup(proc.cgroup.as_deref());
+        // R25-T2-02: Handle pivot_root(2) and umount2(2) explicitly BEFORE bind_only
+        // and MS_* flag decoding so they are never silently dropped or misclassified.
+        if is_pivot_root || is_umount {
+            let mnt_k_ino = e.actor_exe_file.map(|id| ExeIdentity {
+                dev: id.dev,
+                ino: id.ino,
+            });
+            let trusted_host_mounter = !in_app_or_container
+                && proc.exe.as_deref().is_some_and(|raw| {
+                    is_verified_host_root_binary(raw, mnt_k_ino, self.fabricated.is_some())
+                        && actor_exe_matches_host_binding(
+                            raw,
+                            proc.pid,
+                            proc.cgroup.as_deref(),
+                            mnt_k_ino,
+                            self.fabricated.is_some(),
+                        )
+                        && {
+                            let path = exe_identity(raw);
+                            TRUSTED_KERNELFS_MOUNT_EXES.contains(&path)
+                                || rules
+                                    .allow_actor_exes
+                                    .iter()
+                                    .any(|a| a.eq_ignore_ascii_case(path))
+                        }
+                });
+            if is_pivot_root {
+                let fname_canon = canonicalize_lexical_path(&e.filename);
+                let source_allowed = rules
+                    .allow_sources
+                    .iter()
+                    .any(|s| canonicalize_lexical_path(s).eq_ignore_ascii_case(&fname_canon));
+                if !source_allowed && !trusted_host_mounter {
+                    let sev = if in_app_or_container {
+                        Severity::Critical
+                    } else {
+                        Severity::High
+                    };
+                    return Some(Finding {
+                        source_ts_ns: e.ts_ns,
+                        event_type: FindingType::MountEscape,
+                        severity: sev,
+                        summary: format!(
+                            "pivot_root(2) root-fs switch (T1611): pid {} ({}) pivoted {} -> {}",
+                            proc.pid, proc.comm, e.filename, target_path
+                        ),
+                        detail: serde_json::json!({
+                            "reason": "pivot_root",
+                            "mitre_techniques": "T1611",
+                            "new_root": e.filename,
+                            "put_old": target_path,
+                            "in_app_or_container": in_app_or_container,
+                        }),
+                        process: proc,
+                        target_pid: None,
+                        wants_kill: false,
+                    });
+                }
+                return None;
+            }
+            let umount_flags = e.aux & 0xFFFF;
+            let target_canon_u = canonicalize_lexical_path(target_path).to_ascii_lowercase();
+            let watched_umount = !target_canon_u.is_empty()
+                && rules.watch_sources.iter().any(|w| {
+                    let w_l = canonicalize_lexical_path(w).to_ascii_lowercase();
+                    target_canon_u == w_l
+                        || target_canon_u.starts_with(&format!("{}/", w_l.trim_end_matches('/')))
+                });
+            if (is_high_risk_kernelfs || watched_umount) && !trusted_host_mounter {
+                let sev = if matches!(kernel_fs_type, Some("tracefs" | "debugfs" | "securityfs"))
+                    || in_app_or_container
+                {
+                    Severity::Critical
+                } else {
+                    Severity::High
+                };
+                return Some(Finding {
+                    source_ts_ns: e.ts_ns,
+                    event_type: FindingType::MountEscape,
+                    severity: sev,
+                    summary: format!(
+                        "unmount of {} ({}) (T1562.001): pid {} ({}) called umount2",
+                        target_path,
+                        kernel_fs_type.unwrap_or("watched"),
+                        proc.pid,
+                        proc.comm,
+                    ),
+                    detail: serde_json::json!({
+                        "reason": if is_high_risk_kernelfs {
+                            "umount_kernelfs"
+                        } else {
+                            "umount_watched_target"
+                        },
+                        "mitre_techniques": "T1562.001",
+                        "fstype": kernel_fs_type,
+                        "target": target_path,
+                        "umount_flags": umount_flags,
+                        "in_app_or_container": in_app_or_container,
+                    }),
+                    process: proc,
+                    target_pid: None,
+                    wants_kill: false,
+                });
+            }
+            return None;
+        }
+        // R45-T1-01: Evaluate container-escape filesystems (devtmpfs/proc/sysfs)
+        // and block-device sources for move_mount(2) as well as mount(2).
         if !is_bind
-            && !is_move_mount
             && (is_block_dev_source || (is_container_escape_fs && in_app_or_container))
         {
+            let fname_canon = canonicalize_lexical_path(&e.filename);
             let source_allowed = rules
                 .allow_sources
                 .iter()
-                .any(|s| s.eq_ignore_ascii_case(&e.filename));
+                .any(|s| canonicalize_lexical_path(s).eq_ignore_ascii_case(&fname_canon));
             let mnt_k_ino = e.actor_exe_file.map(|id| ExeIdentity {
                 dev: id.dev,
                 ino: id.ino,
@@ -186,13 +296,39 @@ impl Detector {
         }
         const MS_REMOUNT: u32 = 32;
         let is_remount = (e.aux & MS_REMOUNT) != 0;
+        let target_root = e.mount_info.as_ref().map(|m| m.target_root).unwrap_or(true);
+        let target_canon_l = crate::detect::canonicalize_lexical_path(&target_path).to_ascii_lowercase();
+        let target_rel = target_canon_l.trim_start_matches('/');
         let remount_sensitive_target = is_remount
-            && !target_path.is_empty()
-            && rules.watch_sources.iter().any(|w| {
-                let w_l = w.to_ascii_lowercase();
-                let t_l = target_path.to_ascii_lowercase();
-                t_l == w_l || t_l.starts_with(&format!("{}/", w_l.trim_end_matches('/')))
-            });
+            && !target_canon_l.is_empty()
+            && (rules.watch_sources.iter().any(|w| {
+                let w_l = crate::detect::canonicalize_lexical_path(w).to_ascii_lowercase();
+                let w_trim = w_l.trim_end_matches('/');
+                if target_root {
+                    target_canon_l == w_l || target_canon_l.starts_with(&format!("{w_trim}/"))
+                } else {
+                    // R25-T2-04: Depth >= 3 truncated relative target (e.g. `systemd/system`,
+                    // `sys/kernel`, `docker.sock`): match conservatively by suffix or component.
+                    let w_rel = w_trim.trim_start_matches('/');
+                    !target_rel.is_empty()
+                        && (w_rel == target_rel
+                            || w_rel.ends_with(&format!("/{target_rel}"))
+                            || target_rel.ends_with(&format!("/{w_rel}"))
+                            || target_rel.split('/').any(|seg| seg == w_rel))
+                }
+            }) || (!target_root
+                && [
+                    "systemd",
+                    "cron",
+                    "sudoers",
+                    "docker.sock",
+                    "containerd.sock",
+                    "crio.sock",
+                    "sys/kernel",
+                    "ssh",
+                ]
+                .iter()
+                .any(|s| target_rel == *s || target_rel.ends_with(&format!("/{s}")) || target_rel.starts_with(&format!("{s}/")))));
         if rules.bind_only
             && !is_bind
             && !is_move_mount
@@ -208,7 +344,7 @@ impl Detector {
                 .as_ref()
                 .map(|m| m.target.as_str())
                 .unwrap_or("");
-            let in_app_cgroup = self.actor_in_app_cgroup(&proc);
+            let in_app_cgroup = in_app_or_container;
             let source_explicitly_allowed = rules
                 .allow_sources
                 .iter()
@@ -323,7 +459,7 @@ impl Detector {
         // — closing the race where the fd is closed right after mount(2) — while
         // staging roots (/oldroot, /run/user/…) that cannot name a host path stay
         // silent, so no new storm is created for sandbox construction.
-        let in_app_cgroup = self.actor_in_app_cgroup(&proc);
+        let in_app_cgroup = in_app_or_container;
         let mut resolved_indirection: Option<String> = None;
         let mut indirection_reason: Option<&'static str> = None;
         // WRD-11: Canonicalize duplicate slashes (`//etc`) and dot segments (`/./etc`)
@@ -348,10 +484,14 @@ impl Detector {
                 segs.join("/")
             }
         };
-        let prefix_exempt = rules
-            .ignore_source_prefixes
-            .iter()
-            .any(|p| has_path_prefix(&source_l, &p.to_ascii_lowercase()));
+        // R25-T2-08: Never suppress a truncated (non-root-anchored) move_mount source
+        // via root-anchored `ignore_source_prefixes`.
+        let is_truncated_move_src = is_move_mount && !source_l.starts_with('/');
+        let prefix_exempt = !is_truncated_move_src
+            && rules
+                .ignore_source_prefixes
+                .iter()
+                .any(|p| has_path_prefix(&source_l, &p.to_ascii_lowercase()));
         if prefix_exempt {
             // WRD-11: Only exempt non-indirection staging prefixes (`/oldroot`, `/run/user/...`)
             // outside `[app].cgroup_contains`. Any `/proc/self/fd`, `/proc/<pid>/root`, or
@@ -400,10 +540,11 @@ impl Detector {
         // silent, while "/dev", "/dev/sda", "/dev/mapper/x" — none of which equal a
         // listed leaf — still fire. This is what quiets the per-service /dev bind
         // storm (polkitd, systemd-logind, every hardened unit) at startup.
+        let source_canon = canonicalize_lexical_path(&source);
         if rules
             .allow_pseudo_device_binds
             .iter()
-            .any(|d| d.eq_ignore_ascii_case(&source))
+            .any(|d| canonicalize_lexical_path(d).eq_ignore_ascii_case(&source_canon))
         {
             return None;
         }
@@ -456,16 +597,22 @@ impl Detector {
         // W8-M68: Check `suppress_exempt_sources` against both `source_l` and
         // `resolved_indirection`, and never let `allow_actor_exes` suppress an
         // unresolvable `/proc` indirection (`mount_source_unresolved`).
+        let source_canon_l = crate::detect::canonicalize_lexical_path(&source_l);
         let resolved_l = resolved_indirection
             .as_deref()
-            .map(|r| r.to_ascii_lowercase());
+            .map(|r| crate::detect::canonicalize_lexical_path(r).to_ascii_lowercase());
+        // R25-T2-03: Bidirectional overlap so bind-mounting an ancestor tree
+        // (`/`, `/dev`, `/run`, `/var/run`) also matches exempt sensitive sources.
         let source_is_exempt = indirection_reason == Some("mount_source_unresolved")
             || rules.suppress_exempt_sources.iter().any(|p| {
-                let pl = p.to_ascii_lowercase();
-                source_l.starts_with(&pl)
-                    || resolved_l.as_deref().is_some_and(|rl| rl.starts_with(&pl))
+                let pl = crate::detect::canonicalize_lexical_path(p).to_ascii_lowercase();
+                source_canon_l.starts_with(&pl)
+                    || has_path_prefix(&pl, &source_canon_l)
+                    || resolved_l
+                        .as_deref()
+                        .is_some_and(|rl| rl.starts_with(&pl) || has_path_prefix(&pl, rl))
             });
-        if !source_is_exempt && !self.actor_in_app_cgroup(&proc) {
+        if !source_is_exempt && !in_app_or_container {
             let mnt_k_ino = e.actor_exe_file.map(|id| ExeIdentity {
                 dev: id.dev,
                 ino: id.ino,

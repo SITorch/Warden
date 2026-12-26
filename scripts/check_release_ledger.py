@@ -144,6 +144,14 @@ def main() -> int:
         )
         prq_status = re.search(r"status=`([A-Z_]+)", prq)
 
+        # R42-T3-01: Fail closed when required PRQ_05 fields are missing or malformed.
+        if prq_version is None:
+            errors.append("PRQ_05 is missing a parseable `version warden <ver>` line")
+        if prq_artifact is None:
+            errors.append("PRQ_05 is missing a parseable `artifact <64-hex>` line")
+        if prq_object is None:
+            errors.append("PRQ_05 is missing a parseable `object SHA-256 <64-hex>` line")
+
         if prq_version and prq_version.group(1) != version:
             errors.append(
                 f"PRQ_05 version {prq_version.group(1)} != Cargo.toml {version}"

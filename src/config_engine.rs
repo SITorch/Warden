@@ -809,7 +809,8 @@ pub fn declared_schema_version(text: &str) -> anyhow::Result<u32> {
         .map_err(|e| crate::config::toml_parse_error(Path::new("<config>"), text, &e))?;
     match value.get("schema_version") {
         None => Ok(LEGACY_SCHEMA_VERSION),
-        Some(toml::Value::Integer(v)) if *v >= 0 => Ok(*v as u32),
+        Some(toml::Value::Integer(v)) => u32::try_from(*v)
+            .map_err(|_| anyhow!("schema_version {v} is out of range for u32")),
         Some(other) => bail!("schema_version must be an integer, found {other:?}"),
     }
 }
@@ -820,69 +821,92 @@ pub fn validate_file(
     caps: &HostCapabilities,
     strict: bool,
 ) -> ValidationReport {
-    let mut diagnostics = Vec::new();
-    let mut capability_notes = Vec::new();
-    let (cfg, loaded, declared, mode_bits) = match path {
+    match path {
         Some(p) => match crate::secure_fs::read_trusted_text_with_metadata(
             p,
             crate::secure_fs::TrustPolicy::audit(),
         ) {
             Ok((text, meta)) => {
-                let declared = declared_schema_version(&text).unwrap_or(LEGACY_SCHEMA_VERSION);
-                match toml::from_str::<Config>(&text) {
-                    Ok(cfg) => {
-                        // Mode comes from the descriptor that produced `text`,
-                        // never from a second path lookup that could name a
-                        // different inode by the time the diagnostic is read.
-                        let mode_bits = Some(meta.permissions().mode());
-                        let unread = unread_keys(&cfg, &text);
-                        (Some(cfg), unread, declared, mode_bits)
-                    }
-                    Err(e) => {
-                        diagnostics.push(Diagnostic {
-                            severity: DiagnosticSeverity::Error,
-                            field: "TOML syntax".into(),
-                            problem: crate::config::toml_parse_error(p, &text, &e).to_string(),
-                            security_consequence:
-                                "the daemon cannot load policy and will not start".into(),
-                            suggested_correction:
-                                "fix the reported line and rerun --config-validate".into(),
-                        });
-                        return ValidationReport {
-                            config_path: Some(p.display().to_string()),
-                            schema_version: declared,
-                            status: "FAIL".into(),
-                            diagnostics,
-                            capability_notes,
-                        };
-                    }
-                }
+                // Mode comes from the descriptor that produced `text`, never
+                // from a second path lookup that could name a different inode.
+                validate_text_with_mode(p, &text, meta.permissions().mode(), caps, strict)
             }
-            Err(e) => {
-                diagnostics.push(Diagnostic {
+            Err(e) => ValidationReport {
+                config_path: Some(p.display().to_string()),
+                schema_version: LEGACY_SCHEMA_VERSION,
+                status: "FAIL".into(),
+                diagnostics: vec![Diagnostic {
                     severity: DiagnosticSeverity::Error,
                     field: "config file".into(),
                     problem: format!("cannot read {}: {e}", p.display()),
                     security_consequence: "no configuration can be applied".into(),
                     suggested_correction: "pass an existing file with --config PATH".into(),
-                });
-                return ValidationReport {
-                    config_path: Some(p.display().to_string()),
-                    schema_version: LEGACY_SCHEMA_VERSION,
-                    status: "FAIL".into(),
-                    diagnostics,
-                    capability_notes,
-                };
-            }
+                }],
+                capability_notes: Vec::new(),
+            },
         },
-        None => (
-            Some(Config::safe_default()),
+        None => validate_loaded(
+            None,
+            Config::safe_default(),
             Vec::new(),
             CURRENT_SCHEMA_VERSION,
             None,
+            caps,
+            strict,
         ),
-    };
-    let cfg = cfg.expect("the no-path branch always produces a config"); // ALLOW-EXPECT: path=None branch unconditionally returns Some
+    }
+}
+
+/// R9-M-03: Validate an already-read configuration buffer and its `fstat` mode
+/// without re-opening `path` from disk (eliminates TOCTOU between read and validate).
+fn validate_text_with_mode(
+    path: &Path,
+    text: &str,
+    mode_bits: u32,
+    caps: &HostCapabilities,
+    strict: bool,
+) -> ValidationReport {
+    let declared = declared_schema_version(text).unwrap_or(LEGACY_SCHEMA_VERSION);
+    match toml::from_str::<Config>(text) {
+        Ok(cfg) => {
+            let unread = unread_keys(&cfg, text);
+            validate_loaded(
+                Some(path),
+                cfg,
+                unread,
+                declared,
+                Some(mode_bits),
+                caps,
+                strict,
+            )
+        }
+        Err(e) => ValidationReport {
+            config_path: Some(path.display().to_string()),
+            schema_version: declared,
+            status: "FAIL".into(),
+            diagnostics: vec![Diagnostic {
+                severity: DiagnosticSeverity::Error,
+                field: "TOML syntax".into(),
+                problem: crate::config::toml_parse_error(path, text, &e).to_string(),
+                security_consequence: "the daemon cannot load policy and will not start".into(),
+                suggested_correction: "fix the reported line and rerun --config-validate".into(),
+            }],
+            capability_notes: Vec::new(),
+        },
+    }
+}
+
+fn validate_loaded(
+    path: Option<&Path>,
+    cfg: Config,
+    loaded: Vec<String>,
+    declared: u32,
+    mode_bits: Option<u32>,
+    caps: &HostCapabilities,
+    strict: bool,
+) -> ValidationReport {
+    let mut diagnostics = Vec::new();
+    let mut capability_notes = Vec::new();
 
     if declared == LEGACY_SCHEMA_VERSION {
         diagnostics.push(Diagnostic {
@@ -1260,7 +1284,8 @@ pub fn migrate(path: &Path, target_version: u32) -> anyhow::Result<MigrationRepo
     let mut in_top_level = true;
     for l in original.lines() {
         let trim = l.trim();
-        if trim.starts_with('[') && !trim.starts_with("[[") {
+        // R33-T3-06: Clear in_top_level on any table or [[array-of-tables]] header.
+        if trim.starts_with('[') {
             in_top_level = false;
         }
         if in_top_level && trim.starts_with("schema_version") && trim.contains('=') {
@@ -1283,8 +1308,12 @@ pub fn migrate(path: &Path, target_version: u32) -> anyhow::Result<MigrationRepo
     };
     let mode = orig_mode;
     if let Err(e) = atomic_write(path, migrated.as_bytes(), mode) {
-        let _ = atomic_write(path, original.as_bytes(), mode);
-        return Err(e.context("migration write failed; original restored"));
+        return match atomic_write(path, original.as_bytes(), mode) {
+            Ok(()) => Err(e.context("migration write failed; original restored")),
+            Err(re) => Err(anyhow!(
+                "migration write failed ({e}) AND failed to restore original ({re})"
+            )),
+        };
     }
     match Config::load(path) {
         Ok(_) => Ok(MigrationReport {
@@ -1296,12 +1325,14 @@ pub fn migrate(path: &Path, target_version: u32) -> anyhow::Result<MigrationRepo
             backup_path: Some(backup.display().to_string()),
             validation_status: "PASS".into(),
         }),
-        Err(e) => {
-            let _ = atomic_write(path, original.as_bytes(), mode);
-            Err(anyhow!(
+        Err(e) => match atomic_write(path, original.as_bytes(), mode) {
+            Ok(()) => Err(anyhow!(
                 "post-migration validation failed, original restored: {e}"
-            ))
-        }
+            )),
+            Err(re) => Err(anyhow!(
+                "post-migration validation failed ({e}) AND failed to restore original ({re})"
+            )),
+        },
     }
 }
 
@@ -1316,6 +1347,16 @@ pub fn rollback(target: &Path, backup: &Path) -> anyhow::Result<serde_json::Valu
     from_backup
         .validate()
         .map_err(|e| anyhow!("refusing rollback to an invalid backup: {e}"))?;
+    let bridge_plaintext = from_backup
+        .bridge
+        .as_ref()
+        .is_some_and(|b| b.allow_public_plaintext);
+    let heartbeat_plaintext = from_backup
+        .heartbeat
+        .as_ref()
+        .is_some_and(|h| h.allow_public_plaintext);
+    let cloud_sig_downgrade =
+        from_backup.cloud_control.enabled && !from_backup.cloud_control.require_sig_v2;
     let unsafe_backup = (from_backup.mode == Mode::Enforce
         && (from_backup.respond.kill_reverse_shell
             || from_backup.respond.kill_takedown_attacker
@@ -1325,10 +1366,15 @@ pub fn rollback(target: &Path, backup: &Path) -> anyhow::Result<serde_json::Valu
         || from_backup.egress.arm
         || (from_backup.xdp.enabled && from_backup.xdp.mode == crate::xdp::XdpMode::Armed)
         || from_backup.xdp.synproxy
-        || from_backup.cloud_control.allow_remote_commands;
+        || from_backup.cloud_control.allow_remote_commands
+        || bridge_plaintext
+        || heartbeat_plaintext
+        || cloud_sig_downgrade
+        || from_backup.cloud_control.allow_global_unscoped_tenant
+        || !from_backup.respond.require_anchored_identity;
     if unsafe_backup {
         bail!(
-            "refusing rollback: the backup arms kill or denial behavior; restore it manually only after reviewing shadow findings"
+            "refusing rollback: the backup arms kill/denial or relaxes transport/command security; restore it manually only after reviewing shadow findings"
         );
     }
 
@@ -1337,8 +1383,12 @@ pub fn rollback(target: &Path, backup: &Path) -> anyhow::Result<serde_json::Valu
     // W8-M79: Single-buffer safety backup without re-reading `target`.
     let safety = write_backup_bytes(target, "pre-rollback", &current_bytes, current_mode)?;
     if let Err(e) = atomic_write(target, body.as_bytes(), current_mode) {
-        let _ = atomic_write(target, &current_bytes, current_mode);
-        return Err(e.context("rollback write failed; current file preserved"));
+        return match atomic_write(target, &current_bytes, current_mode) {
+            Ok(()) => Err(e.context("rollback write failed; current file preserved")),
+            Err(re) => Err(anyhow!(
+                "rollback write failed ({e}) AND failed to restore current file ({re})"
+            )),
+        };
     }
     match Config::load(target) {
         Ok(_) => Ok(serde_json::json!({
@@ -1350,12 +1400,14 @@ pub fn rollback(target: &Path, backup: &Path) -> anyhow::Result<serde_json::Valu
             "post_rollback_validation": "PASS",
             "post_rollback_health_check": "run `warden --check --config PATH --strict` and `warden --health` before restarting the service"
         })),
-        Err(e) => {
-            let _ = atomic_write(target, &current_bytes, current_mode);
-            Err(anyhow!(
+        Err(e) => match atomic_write(target, &current_bytes, current_mode) {
+            Ok(()) => Err(anyhow!(
                 "post-rollback validation failed, current file restored: {e}"
-            ))
-        }
+            )),
+            Err(re) => Err(anyhow!(
+                "post-rollback validation failed ({e}) AND failed to restore current file ({re})"
+            )),
+        },
     }
 }
 
@@ -1397,7 +1449,7 @@ pub fn snapshot(path: &Path) -> anyhow::Result<StateSnapshot> {
         schema: "warden.config-baseline.v1".into(),
         config_path: path.display().to_string(),
         schema_version: declared_schema_version(&text)?,
-        content_fingerprint: fnv1a64(&bytes),
+        content_fingerprint: format!("sha256:{}", crate::hmac::hex(&crate::hmac::sha256(&bytes))),
         content_length: bytes.len(),
         file_mode: file_mode & 0o7777,
         kernel_release: caps.kernel_release,
@@ -1485,7 +1537,8 @@ pub fn drift_with_config(
         "config.content_fingerprint",
         baseline.content_fingerprint.clone(),
         current.content_fingerprint.clone(),
-        baseline.content_fingerprint == current.content_fingerprint,
+        baseline.content_fingerprint == current.content_fingerprint
+            && baseline.content_length == current.content_length,
         true,
     );
     push(
@@ -1631,7 +1684,29 @@ pub fn self_test(config_path: Option<&Path>) -> SelfTestReport {
     // following symlinks or re-statting by path.
     match read_regular_file_bounded(&candidate, MAX_ENGINE_FILE_BYTES) {
         Ok((bytes, raw_mode)) => {
-            let report = validate_file(Some(&candidate), &HostCapabilities::detect(), false);
+            let text_opt = std::str::from_utf8(&bytes).ok();
+            let report = match text_opt {
+                Some(txt) => validate_text_with_mode(
+                    &candidate,
+                    txt,
+                    raw_mode,
+                    &HostCapabilities::detect(),
+                    false,
+                ),
+                None => ValidationReport {
+                    config_path: Some(candidate.display().to_string()),
+                    schema_version: LEGACY_SCHEMA_VERSION,
+                    status: "FAIL".into(),
+                    diagnostics: vec![Diagnostic {
+                        severity: DiagnosticSeverity::Error,
+                        field: "encoding".into(),
+                        problem: "config file is not valid UTF-8".into(),
+                        security_consequence: "the daemon cannot parse policy".into(),
+                        suggested_correction: "save the config file as UTF-8".into(),
+                    }],
+                    capability_notes: Vec::new(),
+                },
+            };
             add(
                 "configuration",
                 if report.status == "FAIL" {
@@ -1641,10 +1716,10 @@ pub fn self_test(config_path: Option<&Path>) -> SelfTestReport {
                 },
                 format!("{}: {}", candidate.display(), report.status),
             );
-            let parsed_cfg = std::str::from_utf8(&bytes)
-                .ok()
-                .and_then(|txt| toml::from_str::<Config>(txt).ok());
-            let has_credentials = parsed_cfg.as_ref().is_some_and(|c| {
+            let parsed_cfg = text_opt.and_then(|txt| toml::from_str::<Config>(txt).ok());
+            // R29-T2-06: Fail closed to the stricter credential-bearing permission
+            // mask (0o027) whenever TOML parsing fails so secrets are never rated PASS on 0o644.
+            let has_credentials = parsed_cfg.as_ref().map_or(true, |c| {
                 c.bridge.is_some() || c.heartbeat.is_some() || c.cloud_control.enabled
             });
             parsed_self_test_cfg = parsed_cfg;
@@ -2119,5 +2194,67 @@ mod tests {
             CapabilityState::Unavailable
         );
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn wave2_schema_version_overflow_rejected() {
+        let overflow = format!("schema_version = {}\n", u64::from(u32::MAX) + 1);
+        assert!(declared_schema_version(&overflow).is_err());
+        assert!(declared_schema_version("schema_version = -1\n").is_err());
+        assert_eq!(declared_schema_version("schema_version = 1\n").unwrap(), 1);
+    }
+
+    #[test]
+    fn wave2_rollback_rejects_all_four_downgrade_flags() {
+        let cases: &[(&str, &str)] = &[
+            (
+                "bridge_plaintext",
+                "mode = \"observe\"\n[bridge]\nurl = \"http://198.51.100.1:8080\"\napi_key = \"test-key-0123456789\"\nallow_public_plaintext = true\n",
+            ),
+            (
+                "heartbeat_plaintext",
+                "mode = \"observe\"\n[heartbeat]\nurl = \"http://198.51.100.1:8080\"\napi_key = \"test-key-0123456789\"\nallow_public_plaintext = true\n",
+            ),
+            (
+                "cloud_no_sig_v2",
+                "mode = \"observe\"\n[cloud_control]\nenabled = true\nrequire_sig_v2 = false\nendpoint = \"https://198.51.100.1:8443\"\napi_key = \"test-key-0123456789\"\n",
+            ),
+            (
+                "cloud_global_unscoped",
+                "mode = \"observe\"\n[cloud_control]\nenabled = true\napply_signed_bundles = true\nallow_global_unscoped_tenant = true\nendpoint = \"https://198.51.100.1:8443\"\napi_key = \"test-key-0123456789\"\n",
+            ),
+        ];
+        for (name, backup_toml) in cases {
+            let (backup, dir) = temp_config(backup_toml);
+            let root = PathBuf::from(&dir);
+            let target = root.join("target.toml");
+            fs::write(&target, "mode = \"observe\"\nschema_version = 1\n").unwrap();
+            let err = rollback(&target, &backup)
+                .expect_err(&format!("rollback must reject downgrade flag: {name}"));
+            let msg = err.to_string();
+            assert!(
+                msg.contains("unsafe") || msg.contains("refusing rollback"),
+                "{name}: unexpected rollback error: {msg}"
+            );
+            let _ = fs::remove_dir_all(&root);
+        }
+    }
+
+    #[test]
+    fn wave2_validate_text_with_mode_uses_supplied_mode() {
+        let path = PathBuf::from("/tmp/nonexistent-warden-test-config.toml");
+        let text = "schema_version = 1\nmode = \"observe\"\n[bridge]\nurl = \"https://127.0.0.1:8443\"\napi_key = \"secret-key-0123456789\"\n";
+        let report = validate_text_with_mode(
+            &path,
+            text,
+            0o666,
+            &HostCapabilities::detect(),
+            false,
+        );
+        assert_eq!(report.status, "FAIL");
+        assert!(report
+            .diagnostics
+            .iter()
+            .any(|d| d.field == "config file permissions"));
     }
 }

@@ -1109,15 +1109,22 @@ impl Reconciler {
     }
 
     fn note_listen(&mut self, local: &str) {
-        if self.listens.len() < 8192 {
-            self.listens.insert(local.to_string());
+        // R29-T1-05: Evict one entry at capacity instead of permanently dropping all new sightings.
+        if self.listens.len() >= 8192 && !self.listens.contains(local) {
+            if let Some(first) = self.listens.iter().next().cloned() {
+                self.listens.remove(&first);
+            }
         }
+        self.listens.insert(local.to_string());
     }
 
     fn note_dial(&mut self, dest: &str) {
-        if self.dests.len() < 8192 {
-            self.dests.insert(dest.to_string());
+        if self.dests.len() >= 8192 && !self.dests.contains(dest) {
+            if let Some(first) = self.dests.iter().next().cloned() {
+                self.dests.remove(&first);
+            }
         }
+        self.dests.insert(dest.to_string());
     }
 
     pub fn sightings(&self) -> Sightings {
@@ -1131,14 +1138,10 @@ impl Reconciler {
     /// worker's `Reconciler` instance before running `tick()`.
     pub fn merge_sightings(&mut self, sightings: Sightings) {
         for l in sightings.listens {
-            if self.listens.len() < 8192 {
-                self.listens.insert(l);
-            }
+            self.note_listen(&l);
         }
         for d in sightings.dests {
-            if self.dests.len() < 8192 {
-                self.dests.insert(d);
-            }
+            self.note_dial(&d);
         }
     }
 

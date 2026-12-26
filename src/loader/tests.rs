@@ -919,8 +919,10 @@ fn from_broker_opens_map_descriptors_and_fails_cleanly_on_non_bpf_fds() {
     let fds: Vec<OwnedFd> = (0..BROKER_REQUIRED_MAP_COUNT)
         .map(|i| temp_owned_fd(&format!("nonbpf{i}")))
         .collect();
+    let mut meta = broker_meta_for_tests(required_broker_mask());
+    meta.expected_bpf.map_identity.complete = true;
     let err = Loaded::from_broker(
-        broker_meta_for_tests(required_broker_mask()),
+        meta,
         MapFdBundle {
             present_mask: required_broker_mask(),
             fds,
@@ -934,4 +936,43 @@ fn from_broker_opens_map_descriptors_and_fails_cleanly_on_non_bpf_fds() {
         text.contains("reconstructing map events from broker fd"),
         "{text}"
     );
+}
+
+#[test]
+fn h04_root_pid_namespace_tgid_prefers_leftmost_nstgid() {
+    let status = "Name:\twarden\nNSpid:\t42\t7\nNStgid:\t9001\t42\nUid:\t0\t0\t0\t0\n";
+    assert_eq!(
+        root_pid_namespace_tgid_from_status(status, 42, false).expect("parse host tgid"),
+        9001,
+        "the leftmost NStgid field is the kernel-visible root-namespace TGID"
+    );
+    assert_eq!(
+        root_pid_namespace_tgid_from_status(
+            "Name:\tw\nNStgid:\t42\n",
+            999,
+            false
+        )
+        .expect("single namespace"),
+        42
+    );
+}
+
+#[test]
+fn h04_missing_or_invalid_nstgid_falls_back_only_in_init_pid_ns() {
+    assert_eq!(
+        root_pid_namespace_tgid_from_status("Name:\tw\nNSpid:\t42\n", 42, true)
+            .expect("init namespace fallback"),
+        42,
+        "init PID namespace may use process::id() when NStgid is unavailable"
+    );
+    assert_eq!(
+        root_pid_namespace_tgid_from_status("NStgid:\t0\n", 42, true).expect("zero fallback"),
+        42
+    );
+    for bad in ["Name:\tw\n", "NStgid:\tnot-a-number\n", "NStgid:\t0\n"] {
+        assert!(
+            root_pid_namespace_tgid_from_status(bad, 42, false).is_err(),
+            "outside the init PID namespace an unresolvable NStgid must fail closed: {bad:?}"
+        );
+    }
 }

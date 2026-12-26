@@ -1,3 +1,13 @@
+warden (0.1.0~rc.11-1) unstable; urgency=medium
+
+  * Release-candidate 11 candidate build (2,208,392-byte eBPF object SHA-256
+    296b0174fd2fe125a1c2bc1010b136956f83af96949e83e5b5ad9fa52742f7c6; host-built
+    GLIBC_2.39 binary SHA-256
+    01e9799bd1fd277e1465a3c4bac21aa18ce447b19af579564675df56ce11269a).
+  * Not requalified; no rc.11 kernel matrix or soak has been run.
+
+ -- Warden Release Engineering <release@warden.invalid>  Fri, 25 Dec 2026 00:00:00 +0000
+
 warden (0.1.0~rc.2-1) unstable; urgency=medium
 
   * Release-candidate 2 candidate package built from the qualified portable

@@ -71,6 +71,7 @@ done
 
 case "$PREFIX" in
     /) echo "error: refusing to install into /" >&2; exit 2 ;;
+    *..*|*[[:space:]]*) echo "error: prefix must not contain '..' or whitespace: $PREFIX" >&2; exit 2 ;;
     /*) : ;;
     *) echo "error: prefix must be absolute: $PREFIX" >&2; exit 2 ;;
 esac
@@ -119,8 +120,16 @@ if [ "$UNINSTALL" -eq 1 ]; then
     daemon_reload
     if [ -d /run/systemd/system ]; then
         systemctl stop warden.service >/dev/null 2>&1 || true
+        systemctl stop warden-bpf.service >/dev/null 2>&1 || true
+        systemctl stop warden-priv.service >/dev/null 2>&1 || true
+        systemctl stop warden-bpf.socket >/dev/null 2>&1 || true
+        systemctl stop warden-priv.socket >/dev/null 2>&1 || true
         systemctl stop warden-tracefs.service >/dev/null 2>&1 || true
         systemctl disable warden.service >/dev/null 2>&1 || true
+        systemctl disable warden-bpf.service >/dev/null 2>&1 || true
+        systemctl disable warden-bpf.socket >/dev/null 2>&1 || true
+        systemctl disable warden-priv.service >/dev/null 2>&1 || true
+        systemctl disable warden-priv.socket >/dev/null 2>&1 || true
     fi
     if [ -x "$LIBEXECDIR/warden-tracefs-grant" ]; then
         "$LIBEXECDIR/warden-tracefs-grant" restore >/dev/null 2>&1 || true
@@ -133,6 +142,10 @@ if [ "$UNINSTALL" -eq 1 ]; then
           "$UNITDIR/warden.service" \
           "$UNITDIR/warden-tracefs.service" \
           "$UNITDIR/warden-deadman@.service" \
+          "$UNITDIR/warden-bpf.service" \
+          "$UNITDIR/warden-bpf.socket" \
+          "$UNITDIR/warden-priv.service" \
+          "$UNITDIR/warden-priv.socket" \
           "$SYSUSERSDIR/warden.conf" \
           "$DOCDIR/README.md" \
           "$DOCDIR/CHANGELOG.md" \
@@ -153,6 +166,12 @@ getent group warden >/dev/null 2>&1 || groupadd --system warden
 id -u warden >/dev/null 2>&1 || useradd --system --gid warden \
     --home-dir /var/lib/warden --no-create-home --shell /usr/sbin/nologin warden
 
+for d in "$CONFDIR" /var/lib/warden "$SBINDIR" "$LIBEXECDIR" "$DOCDIR" "$DOCDIR/security" "$UNITDIR" "$SYSUSERSDIR"; do
+    if [ -L "$d" ]; then
+        echo "error: refusing to install through symlinked directory $d" >&2
+        exit 1
+    fi
+done
 install -d -m 0755 "$SBINDIR" "$LIBEXECDIR" "$DOCDIR" "$DOCDIR/security"
 install -d -m 0750 -o root -g warden "$CONFDIR"
 install -d -m 0700 -o warden -g warden /var/lib/warden
@@ -173,7 +192,7 @@ fi
 # and install atomically via temporary file).
 install -d -m 0755 "$UNITDIR" "$SYSUSERSDIR"
 ESC_PREFIX=$(printf '%s' "$PREFIX" | sed -e 's/[\\&|]/\\&/g')
-for unit in warden.service warden-tracefs.service warden-deadman@.service; do
+for unit in warden.service warden-tracefs.service warden-deadman@.service warden-bpf.service warden-bpf.socket warden-priv.service warden-priv.socket; do
     if [ "$PREFIX" = /usr/local ]; then
         install -m 0644 "$SELF_DIR/systemd/$unit" "$UNITDIR/$unit"
     else

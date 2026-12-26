@@ -828,3 +828,52 @@ physical-hardware or production-endpoint qualification. The synthetic 24 h
 soak is **`FAIL`** solely on `soak.memory`; `v0.1.0-rc.10` is frozen, and
 production remains **`NOT QUALIFIED`**. No rc.10 tag, package, published
 artifact or qualification record is claimed.
+
+## RC.11 working-tree addendum — 2026-12-26
+
+**Decision remains `NOT QUALIFIED`.** This append-only addendum records the
+Release Candidate 11 working tree; it does not rewrite any historical section
+above. The version is `0.1.0-rc.11` (unpublished, untagged, unqualified).
+
+The current built object is 2,208,392 bytes, SHA-256
+`296b0174fd2fe125a1c2bc1010b136956f83af96949e83e5b5ad9fa52742f7c6`, FNV-1a
+`c0822507787a121d`; `bpf/.built-from` source digest is
+`9d3fc3fb216598cc2b52c964fe087b4d79e563b0457609fed673ee1863e35c4f` (84
+program sections / 90 program symbols / 75 logical programs: 32 observational
+sensors, 6 `fexit` counters, thirty BPF-LSM hooks, 4 cgroup egress gates, 2
+`cgroup_skb` wire taps and 1 optional XDP shield; plus 6 cross-kernel ABI
+variants and 9 `fentry` trampolines). The rc.11 tree carries the Wave-19 fixes
+and hardening: systemd socket activation for the opt-in broker/privileged
+daemons (`warden-bpf.socket` and `warden-priv.socket`, root-owned group-`warden`
+`0660` sockets, strict `LISTEN_PID`/`LISTEN_FDS`/fd-3 validation), stack-passed
+egress packet state, init-namespace TGID derivation from `NStgid` with
+fail-closed zero-identity guards, and pinned `rustls`/`ring` TLS with no custom
+crypto. An unpublished, unqualified host-built candidate binary was built once
+from this tree on this host with glibc 2.39 (`target/release/warden`, 11,529,512
+bytes, SHA-256
+`01e9799bd1fd277e1465a3c4bac21aa18ce447b19af579564675df56ce11269a`, highest
+required symbol `GLIBC_2.39`, dynamically linked only to `libc.so.6`,
+`libm.so.6` and `libgcc_s.so.1`; no `libssl`/`libcrypto` linkage; reporting
+`warden 0.1.0-rc.11 — eBPF object 2208392 bytes (fnv-1a c0822507787a121d)`).
+It is not tagged, packaged, published or recorded as a qualification artifact.
+
+**No Release Candidate 11 privileged qualification row has been executed on
+this exact artifact/object:** the five guest-kernel compatibility rows, the
+standalone egress and kill-responder matrices, the bare-host row, the
+clean-host installer/operator row, qualification campaign Phases 1–4, live
+production WardenCloud/SENTINEL delivery, E-09 forced insert refusal, official
+Phase 4 TP/FN/TN/FP adjudication, the 24 h soak and the 24 h real-environment
+false-positive/availability measurement are all `NOT_RUN` on the current
+Release Candidate 11 object. No rc.11 soak has been started.
+
+**Historical evidence does not transfer.** The rc.10 artifact
+`9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596` / object
+`c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6` five
+guest-kernel rows, standalone matrices, bare-host row, clean-host row and
+campaign closeout Phases 1–4 remain historical evidence for that artifact/object
+only, and its completed 24 h soak **`FAIL`** solely on `soak.memory` (+27.4%
+against the unchanged ≤25% bound) applies only to rc.10. Earlier rc.9, rc.8,
+rc.7, rc.6, rc.5, rc.3, rc.2, rc.1 and FINAL-02 evidence likewise applies only
+to its own historical artifacts/objects. All of it must not be carried forward as qualification of the current Release Candidate 11 object.
+No rc.11 tag, package, published artifact or qualification record is claimed;
+production remains **`NOT QUALIFIED`**.

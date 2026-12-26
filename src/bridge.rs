@@ -36,8 +36,12 @@ use crate::respond::Action;
 use crate::telemetry::SensorHealth;
 use crate::tls::{TlsContext, TlsStream};
 
-/// A response larger than this is not read; we only want the status line.
+/// Maximum bytes accepted when reading response headers / status line (8 KiB).
 const MAX_RESPONSE: usize = 8192;
+const MAX_RESPONSE_HEADERS: usize = MAX_RESPONSE;
+/// Maximum bytes accepted for an HTTP 400 validation error body (64 KiB), kept
+/// separate from the header cap so large `errors[]` payloads don't collide with it.
+const MAX_ERROR_BODY: usize = 64 * 1024;
 
 // Phase 7: config-derived bytes that go into the request head are bounded and
 // checked before use. The limit itself is not a security boundary — the byte
@@ -440,6 +444,15 @@ enum Stream {
 }
 
 impl Stream {
+    /// R38-T2-02: True only when transport is authenticated TLS or a verified
+    /// loopback TCP socket peer.
+    fn is_authenticated_or_loopback(&self) -> bool {
+        match self {
+            Self::Tls(_) => true,
+            Self::Plain(s) => s.peer_addr().map(|a| a.ip().is_loopback()).unwrap_or(false),
+        }
+    }
+
     fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
         match self {
             Self::Plain(s) => s.set_read_timeout(timeout),
@@ -1160,18 +1173,26 @@ impl BridgeClient {
     }
 
     fn request_head_for_body(&self, body: &[u8]) -> anyhow::Result<String> {
-        let sig_headers = self.cfg.signing_secret.as_deref().map(|secret| {
-            let ts = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|d| d.as_secs())
-                .unwrap_or(0);
-            let mut msg = Vec::with_capacity(24 + body.len());
-            msg.extend_from_slice(ts.to_string().as_bytes());
-            msg.push(b'.');
-            msg.extend_from_slice(body);
-            let mac = crate::hmac::hex(&crate::hmac::hmac_sha256(secret.as_bytes(), &msg));
-            (ts, mac)
-        });
+        let sig_headers = match self.cfg.signing_secret.as_deref() {
+            Some(secret) => {
+                // EXT-03: Fail loud instead of silently signing with ts=0 if the wall clock precedes UNIX_EPOCH.
+                let ts = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .map_err(|e| {
+                        anyhow::anyhow!(
+                            "bridge: system clock precedes UNIX_EPOCH ({e}); refusing ts=0 HMAC signature"
+                        )
+                    })?;
+                let mut msg = Vec::with_capacity(24 + body.len());
+                msg.extend_from_slice(ts.to_string().as_bytes());
+                msg.push(b'.');
+                msg.extend_from_slice(body);
+                let mac = crate::hmac::hex(&crate::hmac::hmac_sha256(secret.as_bytes(), &msg));
+                Some((ts, mac))
+            }
+            None => None,
+        };
         self.request_head_with_sig(body.len(), sig_headers)
     }
 
@@ -1318,11 +1339,13 @@ impl BridgeClient {
                         if e.kind() == std::io::ErrorKind::WouldBlock
                             || e.kind() == std::io::ErrorKind::TimedOut =>
                     {
-                        if buf.contains(&b'\n') {
+                        // R21-T1-03: Require a complete HTTP header block before accepting
+                        // a timed-out read so partial headers cannot desync framing/keep-alive.
+                        if find_header_end(&buf).is_some() {
                             break;
                         }
                         return Attempt::Retry(format!(
-                            "reading the response: no complete status line within timeout_ms={budget_ms}"
+                            "reading the response: incomplete HTTP headers within timeout_ms={budget_ms}"
                         ));
                     }
                     Err(e) => {
@@ -1345,6 +1368,16 @@ impl BridgeClient {
                 return Attempt::Retry(format!("{label}: connection closed with no response"));
             }
 
+            // R29-T2-01: Require a complete HTTP header block (`\r\n\r\n`) before
+            // parsing the status line so a truncated `HTTP/1.1 200 OK\r\n` or >8 KiB
+            // header block can never be treated as Delivered and delete spooled findings.
+            if find_header_end(&buf).is_none() {
+                return Attempt::Retry(format!(
+                    "{label}: truncated HTTP response headers ({} bytes without CRLFCRLF)",
+                    buf.len()
+                ));
+            }
+
             let status = match parse_status(&buf) {
                 Ok(status) => status,
                 Err(e) => return Attempt::Retry(format!("unparseable response: {e}")),
@@ -1357,6 +1390,14 @@ impl BridgeClient {
                 if !eof {
                     read_error_body(&mut stream, &mut buf, started, budget_ms);
                 }
+                // R38-T2-02: Never trust HTTP 400 `errors[]` rejections (which permanently
+                // drop/quarantine findings) over unauthenticated non-loopback cleartext HTTP.
+                if !stream.is_authenticated_or_loopback() {
+                    return Attempt::Retry(
+                        "unauthenticated cleartext HTTP 400 on non-loopback transport treated as transient (R38-T2-02)"
+                            .to_string(),
+                    );
+                }
                 return match parse_rejections(&buf) {
                     Some((rejections, detail)) => Attempt::NamedRejections(rejections, detail),
                     None => Attempt::Refused(
@@ -1366,7 +1407,14 @@ impl BridgeClient {
                 };
             }
 
-            let attempt = classify(status);
+            let mut attempt = classify(status);
+            // R43-T3-01: Downgrade any permanent 4xx refusal to transient Retry over
+            // unauthenticated non-loopback cleartext HTTP (extending R38-T2-02).
+            if matches!(attempt, Attempt::Refused(_)) && !stream.is_authenticated_or_loopback() {
+                attempt = Attempt::Retry(format!(
+                    "unauthenticated cleartext HTTP {status} on non-loopback transport treated as transient (R43-T3-01)"
+                ));
+            }
             // Reuse the connection ONLY on 2xx when the server did not ask to close
             // and the response body framing is explicitly bounded and fully drained.
             if matches!(attempt, Attempt::Accepted)
@@ -1443,22 +1491,20 @@ impl BridgeClient {
     }
 }
 
-/// Inspect HTTP/1.1 response headers and drain any bounded response body so the
-/// underlying TCP/TLS stream is cleanly positioned for keep-alive reuse.
-/// Returns `true` ONLY when the stream is provably reusable.
-fn drain_keepalive_body(
-    stream: &mut Stream,
-    buf: &mut Vec<u8>,
-    status: u16,
-    started: Instant,
-    budget_ms: u64,
-) -> bool {
-    let Some((hdr_end, sep_len)) = find_header_end(buf) else {
-        return false;
-    };
-    let Ok(head) = std::str::from_utf8(&buf[..hdr_end]) else {
-        return false;
-    };
+#[derive(Debug, PartialEq, Eq)]
+struct HttpFraming {
+    is_http_11: bool,
+    conn_close: bool,
+    conn_keep_alive: bool,
+    content_length: Option<usize>,
+    is_chunked: bool,
+}
+
+/// Strict RFC 9112 §6.3 framing parser shared by keep-alive draining and HTTP 400
+/// error-body reading. Returns `None` on malformed/conflicting `Content-Length`,
+/// `Transfer-Encoding` + `Content-Length` smuggling ambiguity, or non-`chunked`
+/// final transfer-coding.
+fn parse_http_framing(head: &str) -> Option<HttpFraming> {
     let mut is_http_11 = false;
     let mut conn_close = false;
     let mut conn_keep_alive = false;
@@ -1485,39 +1531,75 @@ fn drain_keepalive_body(
             } else if name.eq_ignore_ascii_case("content-length") {
                 // RFC 9112 §6.3: reject non-digit signs/lists and conflicting duplicates.
                 if v.is_empty() || !v.bytes().all(|b| b.is_ascii_digit()) {
-                    return false;
+                    return None;
                 }
-                let Ok(n) = v.parse::<usize>() else {
-                    return false;
-                };
+                let n = v.parse::<usize>().ok()?;
                 if let Some(prev) = content_length {
                     if prev != n {
-                        return false;
+                        return None;
                     }
                 } else {
                     content_length = Some(n);
                 }
             } else if name.eq_ignore_ascii_case("transfer-encoding") {
                 has_transfer_encoding = true;
-                // RFC 9112 §6.3: `chunked` must be the final transfer-coding.
-                let last_coding = v
-                    .split(',')
-                    .map(str::trim)
-                    .rfind(|s| !s.is_empty())
-                    .unwrap_or("");
-                is_chunked = last_coding.eq_ignore_ascii_case("chunked");
+                // R32-T3-04 / RFC 9112 §6.1 & §6.3: Accumulate transfer-codings across
+                // headers and reject duplicate `chunked` or any coding following `chunked`.
+                let mut saw_any = false;
+                for coding in v.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                    saw_any = true;
+                    if is_chunked {
+                        // `chunked` was already seen earlier; another coding or duplicate
+                        // `chunked` violates RFC 9112 §6.3.
+                        return None;
+                    }
+                    if coding.eq_ignore_ascii_case("chunked") {
+                        is_chunked = true;
+                    }
+                }
+                if !saw_any {
+                    return None;
+                }
             }
         }
     }
 
-    // RFC 9112 §6.3: never reuse a connection when Transfer-Encoding and
-    // Content-Length both appear (request/response smuggling ambiguity), or
-    // when a non-chunked Transfer-Encoding is present.
+    // RFC 9112 §6.3: reject Transfer-Encoding + Content-Length ambiguity or
+    // non-chunked Transfer-Encoding.
     if has_transfer_encoding && (content_length.is_some() || !is_chunked) {
-        return false;
+        return None;
     }
 
-    if conn_close || (!is_http_11 && !conn_keep_alive) {
+    Some(HttpFraming {
+        is_http_11,
+        conn_close,
+        conn_keep_alive,
+        content_length,
+        is_chunked,
+    })
+}
+
+/// Inspect HTTP/1.1 response headers and drain any bounded response body so the
+/// underlying TCP/TLS stream is cleanly positioned for keep-alive reuse.
+/// Returns `true` ONLY when the stream is provably reusable.
+fn drain_keepalive_body(
+    stream: &mut Stream,
+    buf: &mut Vec<u8>,
+    status: u16,
+    started: Instant,
+    budget_ms: u64,
+) -> bool {
+    let Some((hdr_end, sep_len)) = find_header_end(buf) else {
+        return false;
+    };
+    let Ok(head) = std::str::from_utf8(&buf[..hdr_end]) else {
+        return false;
+    };
+    let Some(framing) = parse_http_framing(head) else {
+        return false;
+    };
+
+    if framing.conn_close || (!framing.is_http_11 && !framing.conn_keep_alive) {
         return false;
     }
 
@@ -1527,8 +1609,8 @@ fn drain_keepalive_body(
     }
 
     let body_start = hdr_end + sep_len;
-    if let Some(cl) = content_length {
-        if cl > MAX_RESPONSE {
+    if let Some(cl) = framing.content_length {
+        if cl > MAX_RESPONSE_HEADERS {
             return false;
         }
         let target_len = body_start.saturating_add(cl);
@@ -1554,7 +1636,7 @@ fn drain_keepalive_body(
         return buf.len() == target_len;
     }
 
-    if is_chunked {
+    if framing.is_chunked {
         let mut chunk = [0u8; 256];
         loop {
             if let Some(consumed) = chunked_body_consumed_len(&buf[body_start..]) {
@@ -1563,7 +1645,7 @@ fn drain_keepalive_body(
                 // was consumed with zero extra unread bytes remaining in `buf`.
                 return body_start + consumed == buf.len();
             }
-            if buf.len() >= MAX_RESPONSE {
+            if buf.len() >= MAX_RESPONSE_HEADERS {
                 return false;
             }
             let elapsed = started.elapsed().as_millis() as u64;
@@ -1585,41 +1667,39 @@ fn drain_keepalive_body(
     false
 }
 
-/// Finish reading a 400 body. Best-effort by design: stops as soon as
-/// `Content-Length` bytes or chunked terminator (`0\r\n\r\n`) arrives so a
-/// keep-alive proxy cannot burn the attempt budget. Never exceeds `MAX_RESPONSE`.
+/// Finish reading a 400 body using the strict RFC 9112 framing parser.
+/// Best-effort by design: stops as soon as `Content-Length` bytes or strict
+/// chunked terminator arrives so a keep-alive proxy cannot burn the attempt budget.
+/// Bounds body size separately with `MAX_ERROR_BODY` (not `MAX_RESPONSE_HEADERS`).
 fn read_error_body(stream: &mut Stream, buf: &mut Vec<u8>, started: Instant, budget_ms: u64) {
-    let mut chunk = [0u8; 256];
-    let error_body_complete = |data: &[u8]| -> bool {
-        let Some((hdr_end, sep_len)) = find_header_end(data) else {
-            return false;
-        };
-        let headers = String::from_utf8_lossy(&data[..hdr_end]);
-        let body = &data[hdr_end + sep_len..];
-        let mut is_chunked = false;
-        let mut content_len: Option<usize> = None;
-        for line in headers.lines().skip(1) {
-            if let Some((k, v)) = line.split_once(':') {
-                let kl = k.trim();
-                if kl.eq_ignore_ascii_case("transfer-encoding")
-                    && v.to_ascii_lowercase().contains("chunked")
-                {
-                    is_chunked = true;
-                } else if kl.eq_ignore_ascii_case("content-length") {
-                    content_len = v.trim().parse::<usize>().ok();
-                }
-            }
-        }
-        if is_chunked {
-            return decode_chunked_bytes(body).is_some();
-        }
-        if let Some(len) = content_len {
-            return body.len() >= len;
-        }
-        false
+    // R38-T1-07: Parse headers and framing ONCE before the read loop and use a 4 KiB buffer
+    // to avoid O(N^2) header/UTF-8/framing re-parsing on every 256-byte read.
+    let Some((hdr_end, sep_len)) = find_header_end(buf) else {
+        return;
     };
+    let Ok(headers) = std::str::from_utf8(&buf[..hdr_end]) else {
+        return;
+    };
+    let Some(framing) = parse_http_framing(headers) else {
+        // Stop reading immediately on ambiguous/smuggled framing.
+        return;
+    };
+    let body_start = hdr_end.saturating_add(sep_len);
+    let max_total = body_start.saturating_add(MAX_ERROR_BODY);
+    let mut chunk = [0u8; 4096];
 
-    while buf.len() < MAX_RESPONSE && !error_body_complete(buf) {
+    loop {
+        let body = &buf[body_start..];
+        let complete = if framing.is_chunked {
+            chunked_body_consumed_len(body).is_some()
+        } else if let Some(len) = framing.content_length {
+            body.len() >= len
+        } else {
+            false
+        };
+        if complete || buf.len() >= max_total {
+            return;
+        }
         let Some(left) = budget_ms
             .checked_sub(started.elapsed().as_millis() as u64)
             .map(Duration::from_millis)
@@ -1630,7 +1710,8 @@ fn read_error_body(stream: &mut Stream, buf: &mut Vec<u8>, started: Instant, bud
         if stream.set_read_timeout(Some(left)).is_err() {
             return;
         }
-        match stream.read(&mut chunk) {
+        let want = (max_total - buf.len()).min(chunk.len());
+        match stream.read(&mut chunk[..want]) {
             Ok(0) => return,
             Ok(n) => buf.extend_from_slice(&chunk[..n]),
             Err(e)
@@ -1645,13 +1726,19 @@ fn read_error_body(stream: &mut Stream, buf: &mut Vec<u8>, started: Instant, bud
 }
 
 fn find_header_end(buf: &[u8]) -> Option<(usize, usize)> {
-    if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-        return Some((i, 4));
+    // R38-T1-02: Require strict RFC 9112 CRLFCRLF header termination and reject
+    // bare CR or bare LF inside the header block.
+    let end = buf.windows(4).position(|w| w == b"\r\n\r\n")?;
+    let hdr = &buf[..end];
+    for (i, &b) in hdr.iter().enumerate() {
+        if b == b'\r' && hdr.get(i + 1) != Some(&b'\n') {
+            return None;
+        }
+        if b == b'\n' && (i == 0 || hdr[i - 1] != b'\r') {
+            return None;
+        }
     }
-    if let Some(i) = buf.windows(2).position(|w| w == b"\n\n") {
-        return Some((i, 2));
-    }
-    None
+    Some((end, 4))
 }
 
 /// Byte-level RFC 9112 chunked transfer decoder. Operates strictly on raw bytes
@@ -1664,8 +1751,15 @@ fn chunked_body_consumed_len(raw: &[u8]) -> Option<usize> {
     loop {
         let rest = raw.get(pos..)?;
         let rel_crlf = rest.windows(2).position(|w| w == b"\r\n")?;
+        // R21-T1-02: Reject bare CR/LF inside chunk-size line and require strict ASCII hex.
+        if rest[..rel_crlf].iter().any(|&b| b == b'\n' || b == b'\r') {
+            return None;
+        }
         let size_line = std::str::from_utf8(&rest[..rel_crlf]).ok()?;
         let size_hex = size_line.split(';').next()?.trim();
+        if size_hex.is_empty() || !size_hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
         let size = usize::from_str_radix(size_hex, 16).ok()?;
         pos += rel_crlf + 2;
         if size == 0 {
@@ -1673,6 +1767,10 @@ fn chunked_body_consumed_len(raw: &[u8]) -> Option<usize> {
             loop {
                 let tail = raw.get(pos..)?;
                 let line_end = tail.windows(2).position(|w| w == b"\r\n")?;
+                // R29-T2-03 / R22-T3-03: Reject bare CR/LF inside chunk trailer lines.
+                if tail[..line_end].iter().any(|&b| b == b'\n' || b == b'\r') {
+                    return None;
+                }
                 pos += line_end + 2;
                 if line_end == 0 {
                     return Some(pos);
@@ -1694,30 +1792,37 @@ fn decode_chunked_bytes(raw: &[u8]) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     let mut rem = raw;
     loop {
-        let crlf = rem.windows(2).position(|w| w == b"\r\n");
-        let lf = rem.iter().position(|&b| b == b'\n');
-        let (line_end, eol_len) = match (crlf, lf) {
-            (Some(c), Some(l)) if c < l => (c, 2),
-            (_, Some(l)) => (l, 1),
-            _ => return None,
-        };
+        // R17-T2-04: Enforce strict CRLF (`\r\n`) framing matching
+        // `chunked_body_consumed_len` and RFC 9112.
+        let line_end = rem.windows(2).position(|w| w == b"\r\n")?;
+        if rem[..line_end].iter().any(|&b| b == b'\n' || b == b'\r') {
+            return None;
+        }
         let size_line = std::str::from_utf8(&rem[..line_end]).ok()?.trim();
         let hex_part = size_line.split(';').next()?.trim();
-        if hex_part.is_empty() {
+        if hex_part.is_empty() || !hex_part.bytes().all(|b| b.is_ascii_hexdigit()) {
             return None;
         }
         let len = usize::from_str_radix(hex_part, 16).ok()?;
-        rem = &rem[line_end + eol_len..];
+        rem = &rem[line_end + 2..];
         if len == 0 {
-            return Some(out);
+            // R21-T1-02: Consume optional trailer lines and require the final `\r\n`.
+            loop {
+                let tr_end = rem.windows(2).position(|w| w == b"\r\n")?;
+                if rem[..tr_end].iter().any(|&b| b == b'\n' || b == b'\r') {
+                    return None;
+                }
+                rem = &rem[tr_end + 2..];
+                if tr_end == 0 {
+                    return Some(out);
+                }
+            }
         }
         if rem.len() < len {
             return None;
         }
         out.extend_from_slice(&rem[..len]);
-        rem = rem[len..]
-            .strip_prefix(b"\r\n")
-            .or_else(|| rem[len..].strip_prefix(b"\n"))?;
+        rem = rem[len..].strip_prefix(b"\r\n")?;
     }
 }
 
@@ -1730,33 +1835,33 @@ fn decode_chunked_body(raw: &str) -> Option<String> {
 /// untrusted: indices are bounds-checked by the caller against the batch it
 /// actually sent, and the reason is truncated for the journal.
 fn parse_rejections(resp: &[u8]) -> Option<(Vec<Rejection>, String)> {
-    let text = String::from_utf8_lossy(resp);
-    let (headers, body_raw) = if let Some(i) = text.find("\r\n\r\n") {
-        (&text[..i], &text[i + 4..])
+    // R21-T1-01 + R18-T2-08: Split headers and body on raw `&[u8]` BEFORE any
+    // UTF-8 decoding and use strict `parse_http_framing` + `decode_chunked_bytes`
+    // so multi-byte UTF-8 split across chunk boundaries or non-UTF8 bytes never
+    // corrupt chunk offsets or smuggle ambiguous framing.
+    let (hdr_end, sep_len) = find_header_end(resp)?;
+    let headers = std::str::from_utf8(&resp[..hdr_end]).ok()?;
+    let body_bytes = &resp[hdr_end + sep_len..];
+    let framing = parse_http_framing(headers)?;
+    let decoded_bytes: Vec<u8> = if framing.is_chunked {
+        decode_chunked_bytes(body_bytes)?
     } else {
-        // No CRLF header/body separator: an LF-only separator is required.
-        let i = text.find("\n\n")?;
-        (&text[..i], &text[i + 2..])
+        // R38-T1-06: Enforce Content-Length on non-chunked HTTP 400 bodies so truncated
+        // or framing-less responses cannot produce partial named rejections.
+        let expected_len = framing.content_length?;
+        if body_bytes.len() < expected_len {
+            return None;
+        }
+        body_bytes[..expected_len].to_vec()
     };
-    let is_chunked = headers.lines().skip(1).any(|line| {
-        line.split_once(':').is_some_and(|(k, v)| {
-            k.trim().eq_ignore_ascii_case("transfer-encoding")
-                && v.to_ascii_lowercase().contains("chunked")
-        })
-    });
-    let decoded_chunked;
-    let body = if is_chunked {
-        decoded_chunked = decode_chunked_body(body_raw)?;
-        decoded_chunked.as_str()
-    } else {
-        body_raw
-    };
+    let body_owned = String::from_utf8_lossy(&decoded_bytes).into_owned();
+    let body = body_owned.as_str();
     let value: serde_json::Value = serde_json::from_str(body.trim()).ok()?;
     let errors = value.get("errors")?.as_array()?;
     let mut rejections = Vec::new();
     let mut reasons = Vec::new();
     for err in errors {
-        let index = err.get("index")?.as_u64()? as usize;
+        let index = usize::try_from(err.get("index")?.as_u64()?).ok()?;
         // W8-L21: Strip control characters from server-supplied rejection reasons
         // to prevent log-injection / terminal escape sequences.
         let reason = err
@@ -2412,7 +2517,7 @@ mod tests {
     #[test]
     fn parses_per_index_rejections_from_a_400_body() {
         let resp = b"HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\n\
-                     Content-Length: 78\r\n\r\n\
+                     Content-Length: 107\r\n\r\n\
                      {\"accepted\":false,\"errors\":[{\"index\":1,\"reason\":\"unknown event type\"},\
                       {\"index\":5,\"reason\":\"bad event_id\"}]}";
         let (rejections, detail) = parse_rejections(resp).expect("named rejections");
@@ -2895,5 +3000,42 @@ mod tests {
         // Chunk claims 20 bytes and embeds "0\r\n\r\n" in the middle without finishing.
         let incomplete = b"14\r\nhello0\r\n\r\nworld";
         assert!(decode_chunked_bytes(incomplete).is_none());
+    }
+
+    #[test]
+    fn wave1_strict_http_framing_and_separate_caps() {
+        const { assert!(MAX_ERROR_BODY > MAX_RESPONSE_HEADERS) };
+        // Conflicting Content-Length rejected
+        assert!(
+            parse_http_framing("HTTP/1.1 400 Bad Request\r\nContent-Length: 10\r\nContent-Length: 20")
+                .is_none()
+        );
+        // Transfer-Encoding + Content-Length smuggling ambiguity rejected
+        assert!(
+            parse_http_framing("HTTP/1.1 400 Bad Request\r\nTransfer-Encoding: chunked\r\nContent-Length: 5")
+                .is_none()
+        );
+        // Non-chunked Transfer-Encoding rejected
+        assert!(
+            parse_http_framing("HTTP/1.1 400 Bad Request\r\nTransfer-Encoding: gzip").is_none()
+        );
+        // Valid chunked framing accepted
+        let f = parse_http_framing("HTTP/1.1 400 Bad Request\r\nTransfer-Encoding: gzip, chunked")
+            .expect("valid chunked");
+        assert!(f.is_chunked);
+        assert!(f.content_length.is_none());
+    }
+
+    #[test]
+    fn r17_t2_04_decode_chunked_bytes_rejects_bare_lf() {
+        assert_eq!(decode_chunked_bytes(b"5\r\nhello\r\n0\r\n\r\n"), Some(b"hello".to_vec()));
+        assert!(
+            decode_chunked_bytes(b"5\nhello\n0\n\n").is_none(),
+            "bare LF chunk framing must be rejected"
+        );
+        assert!(
+            decode_chunked_bytes(b"5\r\nhello\n0\r\n\r\n").is_none(),
+            "bare LF after chunk payload must be rejected"
+        );
     }
 }

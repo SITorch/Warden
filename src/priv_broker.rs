@@ -173,6 +173,9 @@ pub enum PrivSignal {
     Kill = 1,
     Stop = 2,
     Continue = 3,
+    /// R28-T2-03: Graceful termination for remote KillProcess("term"/"sigterm").
+    /// Uses wire discriminant 4 (never raw Linux signal 15).
+    Term = 4,
 }
 
 impl PrivSignal {
@@ -181,8 +184,9 @@ impl PrivSignal {
             1 => Ok(Self::Kill),
             2 => Ok(Self::Stop),
             3 => Ok(Self::Continue),
+            4 => Ok(Self::Term),
             _ => Err(PrivProtocolError::InvalidPayload(
-                "signal must be one of Kill, Stop, Continue",
+                "signal must be one of Kill, Stop, Continue, Term",
             )),
         }
     }
@@ -192,6 +196,7 @@ impl PrivSignal {
             Self::Kill => libc::SIGKILL,
             Self::Stop => libc::SIGSTOP,
             Self::Continue => libc::SIGCONT,
+            Self::Term => libc::SIGTERM,
         }
     }
 
@@ -200,6 +205,7 @@ impl PrivSignal {
             Self::Kill => "SIGKILL",
             Self::Stop => "SIGSTOP",
             Self::Continue => "SIGCONT",
+            Self::Term => "SIGTERM",
         }
     }
 }
@@ -474,16 +480,36 @@ impl PrivBackend for RealPrivBackend {
         if token.pid == 2 || stat.ppid == 2 {
             bail!("refusing to signal kernel thread pid {}", token.pid);
         }
+        // R45-T1-02: Fail closed when broker_exe, target_exe, or target cgroup
+        // cannot be read (e.g. PR_SET_DUMPABLE(0) or hidepid=1/2 without ptrace),
+        // rather than silently skipping Warden executable/cgroup self-protection.
+        let broker_exe = broker_exe_dev_ino().ok_or_else(|| {
+            anyhow::anyhow!(
+                "refusing to signal pid {}: broker /proc/self/exe unreadable (fail-closed)",
+                token.pid
+            )
+        })?;
+        let target_exe = exe_dev_ino(token.pid).ok_or_else(|| {
+            anyhow::anyhow!(
+                "refusing to signal pid {}: target /proc/{}/exe unreadable (fail-closed)",
+                token.pid,
+                token.pid
+            )
+        })?;
+        let cgroup = crate::events::cgroup_of(token.pid).ok_or_else(|| {
+            anyhow::anyhow!(
+                "refusing to signal pid {}: target /proc/{}/cgroup unreadable (fail-closed)",
+                token.pid,
+                token.pid
+            )
+        })?;
         let exe = read_proc_exe_path(token.pid);
-        let cgroup = crate::events::cgroup_of(token.pid);
-        let broker_exe = broker_exe_dev_ino();
-        let target_exe = exe_dev_ino(token.pid);
         let identity = TargetIdentity {
             comm: &stat.comm,
             exe: exe.as_deref(),
-            cgroup: cgroup.as_deref(),
-            broker_exe,
-            target_exe,
+            cgroup: Some(cgroup.as_str()),
+            broker_exe: Some(broker_exe),
+            target_exe: Some(target_exe),
         };
         if let Some(reason) = protected_target_reason(token.pid, &identity, &self.protected_pids) {
             bail!("refusing to signal pid {}: {reason}", token.pid);
@@ -1234,48 +1260,74 @@ pub fn recv_priv_message(
         if controllen > control_words * std::mem::size_of::<u64>() {
             bail!("recvmsg reported control length beyond supplied buffer");
         }
+        // R39-T1-03: Always drain and wrap all kernel-installed SCM_RIGHTS FDs into
+        // OwnedFd before returning any validation error so no descriptors can leak.
         let mut offset = 0usize;
-        let min_cmsg = std::mem::size_of::<libc::cmsghdr>();
+        let min_cmsg = libc::CMSG_LEN(0) as usize;
+        let mut cmsg_err: Option<anyhow::Error> = None;
         while offset + min_cmsg <= controllen {
             let cmsg = base.add(offset).cast::<libc::cmsghdr>();
             let cmsg_len = (*cmsg).cmsg_len;
             if cmsg_len < min_cmsg || offset.saturating_add(cmsg_len) > controllen {
-                bail!("malformed ancillary control message length {cmsg_len}");
+                if cmsg_err.is_none() {
+                    cmsg_err = Some(anyhow::anyhow!(
+                        "malformed ancillary control message length {cmsg_len}"
+                    ));
+                }
+                break;
             }
             let level = (*cmsg).cmsg_level;
             let kind = (*cmsg).cmsg_type;
             let data_len = cmsg_len - min_cmsg;
-            if level != libc::SOL_SOCKET || kind != libc::SCM_RIGHTS {
-                bail!("unexpected ancillary data level={level} type={kind}");
-            }
-            if !data_len.is_multiple_of(std::mem::size_of::<RawFd>()) {
-                bail!("SCM_RIGHTS payload length {data_len} is not descriptor-aligned");
-            }
-            let count = data_len / std::mem::size_of::<RawFd>();
-            if fds.len().saturating_add(count) > PRIV_MAX_FDS_PER_MESSAGE {
-                bail!("received more than {PRIV_MAX_FDS_PER_MESSAGE} file descriptors");
-            }
-            let data = libc::CMSG_DATA(cmsg);
-            for index in 0..count {
-                let mut raw: RawFd = -1;
-                ptr::copy_nonoverlapping(
-                    data.add(index * std::mem::size_of::<RawFd>()),
-                    (&mut raw as *mut RawFd).cast::<u8>(),
-                    std::mem::size_of::<RawFd>(),
-                );
-                if raw < 0 {
-                    bail!("SCM_RIGHTS carried an invalid descriptor {raw}");
+            if level == libc::SOL_SOCKET && kind == libc::SCM_RIGHTS {
+                if !data_len.is_multiple_of(std::mem::size_of::<RawFd>()) && cmsg_err.is_none() {
+                    cmsg_err = Some(anyhow::anyhow!(
+                        "SCM_RIGHTS payload length {data_len} is not descriptor-aligned"
+                    ));
                 }
-                // SAFETY: `raw` was just installed into this process by the
-                // kernel as an SCM_RIGHTS descriptor; ownership transfers to
-                // `OwnedFd`, which closes it on every subsequent error path.
-                fds.push(OwnedFd::from_raw_fd(raw));
+                let count = data_len / std::mem::size_of::<RawFd>();
+                if fds.len().saturating_add(count) > PRIV_MAX_FDS_PER_MESSAGE && cmsg_err.is_none() {
+                    cmsg_err = Some(anyhow::anyhow!(
+                        "received more than {PRIV_MAX_FDS_PER_MESSAGE} file descriptors"
+                    ));
+                }
+                let data = libc::CMSG_DATA(cmsg);
+                for index in 0..count {
+                    let mut raw: RawFd = -1;
+                    ptr::copy_nonoverlapping(
+                        data.add(index * std::mem::size_of::<RawFd>()),
+                        (&mut raw as *mut RawFd).cast::<u8>(),
+                        std::mem::size_of::<RawFd>(),
+                    );
+                    if raw < 0 {
+                        if cmsg_err.is_none() {
+                            cmsg_err = Some(anyhow::anyhow!(
+                                "SCM_RIGHTS carried an invalid descriptor {raw}"
+                            ));
+                        }
+                    } else {
+                        // SAFETY: `raw` was just installed into this process by the
+                        // kernel as an SCM_RIGHTS descriptor; ownership transfers to
+                        // `OwnedFd`, which closes it on every subsequent error path.
+                        fds.push(OwnedFd::from_raw_fd(raw));
+                    }
+                }
+            } else if cmsg_err.is_none() {
+                cmsg_err = Some(anyhow::anyhow!(
+                    "unexpected ancillary data level={level} type={kind}"
+                ));
             }
             let next = cmsg_align(cmsg_len);
             if next == 0 {
-                bail!("zero-length ancillary step");
+                if cmsg_err.is_none() {
+                    cmsg_err = Some(anyhow::anyhow!("zero-length ancillary step"));
+                }
+                break;
             }
             offset = offset.saturating_add(next);
+        }
+        if let Some(err) = cmsg_err {
+            return Err(err);
         }
         if offset != controllen && offset < controllen {
             bail!("trailing bytes in ancillary control buffer");
@@ -1343,7 +1395,18 @@ pub fn handle_priv_session<B: PrivBackend>(
     // continues serving new authenticated cores.
     crate::broker::set_receive_timeout(peer.as_fd(), std::time::Duration::from_secs(5))
         .context("setting priv broker session receive timeout")?;
+    // R28-T2-01: Bound send wait and total session duration/request count so a
+    // slow-draining or chatty peer cannot starve other callers in the accept loop.
+    crate::broker::set_send_timeout(peer.as_fd(), std::time::Duration::from_secs(5))
+        .context("setting priv broker session send timeout")?;
+    const MAX_SESSION_REQUESTS: u32 = 256;
+    let session_deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let mut handled_requests: u32 = 0;
     loop {
+        if handled_requests >= MAX_SESSION_REQUESTS || std::time::Instant::now() >= session_deadline {
+            return Ok(PrivSessionEnd::PeerClosed);
+        }
+        handled_requests += 1;
         let Some((message, fds)) = recv_priv_message(peer.as_fd())? else {
             return Ok(PrivSessionEnd::PeerClosed);
         };
@@ -1525,21 +1588,37 @@ pub fn run_priv_broker_with_options_and_protected(
     socket_gid: Option<u32>,
     protected_pids: &[u32],
 ) -> anyhow::Result<()> {
-    let listener =
-        crate::broker::bind_seqpacket_listener_restricted(socket_path, socket_mode, socket_gid)?;
+    let (listener, acquisition) = crate::broker::acquire_seqpacket_listener_restricted(
+        socket_path,
+        socket_mode,
+        socket_gid,
+    )?;
+    log::info!(
+        "warden priv broker listener ready: socket={} source={:?}",
+        socket_path.display(),
+        acquisition
+    );
     let result = (|| -> anyhow::Result<()> {
         loop {
-            let peer = loop {
+            let (peer, peer_pid) = loop {
                 let candidate = crate::broker::accept_peer(listener.as_fd())?;
                 match crate::broker::authorize_peer(candidate.as_fd(), expected_uid, expected_gid) {
-                    Ok(_) => break candidate,
+                    Ok(cred) => break (candidate, cred.pid),
                     Err(e) => {
                         log::warn!("priv broker rejected peer before any request: {e}");
                         drop(candidate);
                     }
                 }
             };
-            let mut backend = RealPrivBackend::with_protected_pids(protected_pids.iter().copied());
+            // R45-T1-02: Retain the authenticated peer's PID and protect it for
+            // the session so a peer cannot signal itself or the calling Warden core.
+            let mut session_protected: Vec<u32> = protected_pids.to_vec();
+            if let Ok(pid_u32) = u32::try_from(peer_pid) {
+                if pid_u32 > 0 && !session_protected.contains(&pid_u32) {
+                    session_protected.push(pid_u32);
+                }
+            }
+            let mut backend = RealPrivBackend::with_protected_pids(session_protected);
             match handle_priv_session(peer, &mut backend) {
                 Ok(PrivSessionEnd::Shutdown) => return Ok(()),
                 Ok(PrivSessionEnd::PeerClosed) => {}
@@ -1549,7 +1628,9 @@ pub fn run_priv_broker_with_options_and_protected(
             }
         }
     })();
-    let _ = std::fs::remove_file(socket_path);
+    if acquisition == crate::broker::ListenerAcquisition::ManualBind {
+        let _ = std::fs::remove_file(socket_path);
+    }
     result
 }
 
@@ -1607,6 +1688,8 @@ fn connect_priv_seqpacket(socket_path: &Path) -> anyhow::Result<OwnedFd> {
     // M-04: a wedged broker must not block the core indefinitely.
     crate::broker::set_receive_timeout(owned.as_fd(), std::time::Duration::from_secs(10))
         .context("setting priv broker client receive timeout")?;
+    crate::broker::set_send_timeout(owned.as_fd(), std::time::Duration::from_secs(5))
+        .context("setting priv broker client send timeout")?;
     Ok(owned)
 }
 

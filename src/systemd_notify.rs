@@ -39,7 +39,44 @@ fn notify_payload(payload: &str) -> io::Result<()> {
     send_payload(raw.as_os_str().as_bytes(), payload)
 }
 
+/// R38-T1-09: Validate `NOTIFY_SOCKET` target in production: pathname sockets must
+/// reside under `/run/systemd/` (with no `..` components), and abstract sockets are
+/// rejected outside unit tests.
+pub(crate) fn validate_notify_socket_strict(raw: &[u8]) -> io::Result<()> {
+    if let Some(name) = raw.strip_prefix(b"@") {
+        if name.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "empty abstract NOTIFY_SOCKET name",
+            ));
+        }
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "abstract NOTIFY_SOCKET names are refused in production",
+        ));
+    }
+    if raw.is_empty() || !raw.starts_with(b"/run/systemd/") {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "NOTIFY_SOCKET pathname must reside under /run/systemd/",
+        ));
+    }
+    let path = Path::new(OsStr::from_bytes(raw));
+    if path
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "NOTIFY_SOCKET pathname must not contain parent-dir traversal",
+        ));
+    }
+    Ok(())
+}
+
 fn send_payload(raw: &[u8], payload: &str) -> io::Result<()> {
+    #[cfg(not(test))]
+    validate_notify_socket_strict(raw)?;
     let addr = if let Some(name) = raw.strip_prefix(b"@") {
         if name.is_empty() {
             return Err(io::Error::new(
@@ -49,15 +86,17 @@ fn send_payload(raw: &[u8], payload: &str) -> io::Result<()> {
         }
         SocketAddr::from_abstract_name(name)?
     } else {
-        if raw.is_empty() {
+        if raw.is_empty() || !raw.starts_with(b"/") {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "empty NOTIFY_SOCKET path",
+                "NOTIFY_SOCKET pathname must be absolute",
             ));
         }
         SocketAddr::from_pathname(Path::new(OsStr::from_bytes(raw)))?
     };
     let socket = UnixDatagram::unbound()?;
+    // R25-T1-04: Bound send latency so a wedged init socket can never stall the main loop.
+    let _ = socket.set_write_timeout(Some(std::time::Duration::from_millis(500)));
     socket.send_to_addr(payload.as_bytes(), &addr)?;
     Ok(())
 }

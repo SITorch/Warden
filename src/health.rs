@@ -420,8 +420,15 @@ fn read_exe(pid: u32) -> Reading<ExeInfo> {
 /// is what `events::cmdline_of` does for *evidence* — would turn a path with a
 /// space into two argv entries and break the exact-basename rule above.
 fn read_argv(pid: u32) -> Reading<Vec<String>> {
+    use std::io::Read as _;
+    // R21-T2-02: Bound `/proc/<pid>/cmdline` reads to 64 KiB.
     let path = format!("/proc/{pid}/cmdline");
-    match fs::read(&path) {
+    let res = fs::File::open(&path).and_then(|f| {
+        let mut buf = Vec::new();
+        f.take(64 * 1024).read_to_end(&mut buf)?;
+        Ok(buf)
+    });
+    match res {
         Ok(raw) => {
             let argv: Vec<String> = raw
                 .split(|&b| b == 0)
@@ -577,7 +584,9 @@ fn read_disk_config(path: &str) -> Reading<ParseInfo> {
     ) {
         return reading_from(&err, path);
     }
-    match Config::load(Path::new(path)) {
+    // R29-T3-08: Parse from the already-read trusted buffer instead of
+    // re-opening `path` via `Config::load` (eliminates read-then-reload TOCTOU).
+    match Config::parse_str(Path::new(path), &text) {
         Ok(cfg) => {
             let (xdp_summary, xdp_degraded) = xdp_health_summary(&cfg);
             Reading::Seen(ParseInfo {

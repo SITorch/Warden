@@ -526,16 +526,16 @@ impl UnknownMalwareTracker {
                 self.states.remove(&(pid, 0));
                 if self.states.len() != before {
                     self.order.retain(|k| *k != (pid, st) && *k != (pid, 0));
-                    self.alerted.remove(&(pid, st));
-                    self.alerted.remove(&(pid, 0));
                 }
+                self.alerted.remove(&(pid, st));
+                self.alerted.remove(&(pid, 0));
             }
             None => {
                 self.states.retain(|(p, _), _| *p != pid);
                 if self.states.len() != before {
                     self.order.retain(|(p, _)| *p != pid);
-                    self.alerted.retain(|(p, _)| *p != pid);
                 }
+                self.alerted.retain(|(p, _)| *p != pid);
             }
         }
     }
@@ -641,6 +641,9 @@ pub struct KeyRotationEnvelope {
     pub grace_secs: i64,
     pub issued_at_unix: i64,
     pub signature_hex: String,
+    /// R20-T2-03: Optional tenant scope binding (uses `rotate_v2|<tenant_id>|...` preimage).
+    #[serde(default)]
+    pub tenant_id: Option<String>,
 }
 
 fn has_envelope_delimiter(s: &str) -> bool {
@@ -658,6 +661,10 @@ impl KeyRotationEnvelope {
             || has_envelope_delimiter(&self.old_key_id)
             || has_envelope_delimiter(&self.new_key_id)
             || has_envelope_delimiter(&self.new_pub_hex)
+            || self
+                .tenant_id
+                .as_deref()
+                .is_some_and(|t| t.is_empty() || has_envelope_delimiter(t))
         {
             return Err("invalid_rotation_envelope_field_delimiter");
         }
@@ -672,14 +679,26 @@ impl KeyRotationEnvelope {
     }
 
     pub fn canonical_sign_payload(&self) -> String {
-        format!(
-            "rotate|{}|{}|{}|{}|{}",
-            self.old_key_id,
-            self.new_key_id,
-            self.new_pub_hex.trim().to_ascii_lowercase(),
-            self.grace_secs,
-            self.issued_at_unix
-        )
+        if let Some(ref tid) = self.tenant_id {
+            format!(
+                "rotate_v2|{}|{}|{}|{}|{}|{}",
+                tid,
+                self.old_key_id,
+                self.new_key_id,
+                self.new_pub_hex.trim().to_ascii_lowercase(),
+                self.grace_secs,
+                self.issued_at_unix
+            )
+        } else {
+            format!(
+                "rotate|{}|{}|{}|{}|{}",
+                self.old_key_id,
+                self.new_key_id,
+                self.new_pub_hex.trim().to_ascii_lowercase(),
+                self.grace_secs,
+                self.issued_at_unix
+            )
+        }
     }
 }
 
@@ -691,6 +710,9 @@ pub struct RevocationEnvelope {
     pub reason: String,
     pub issued_at_unix: i64,
     pub signature_hex: String,
+    /// R20-T2-03: Optional tenant scope binding (uses `revoke_v2|<tenant_id>|...` preimage).
+    #[serde(default)]
+    pub tenant_id: Option<String>,
 }
 
 impl RevocationEnvelope {
@@ -714,6 +736,10 @@ impl RevocationEnvelope {
                 .as_deref()
                 .is_some_and(has_envelope_delimiter)
             || has_envelope_delimiter(&self.reason)
+            || self
+                .tenant_id
+                .as_deref()
+                .is_some_and(|t| t.is_empty() || has_envelope_delimiter(t))
         {
             return Err("invalid_revocation_envelope_field_delimiter");
         }
@@ -729,13 +755,24 @@ impl RevocationEnvelope {
     }
 
     pub fn canonical_sign_payload(&self) -> String {
-        format!(
-            "revoke|{}|{}|{}|{}",
-            self.revoke_key_id.as_deref().unwrap_or(""),
-            self.revoke_node_id.as_deref().unwrap_or(""),
-            self.reason,
-            self.issued_at_unix
-        )
+        if let Some(ref tid) = self.tenant_id {
+            format!(
+                "revoke_v2|{}|{}|{}|{}|{}",
+                tid,
+                self.revoke_key_id.as_deref().unwrap_or(""),
+                self.revoke_node_id.as_deref().unwrap_or(""),
+                self.reason,
+                self.issued_at_unix
+            )
+        } else {
+            format!(
+                "revoke|{}|{}|{}|{}",
+                self.revoke_key_id.as_deref().unwrap_or(""),
+                self.revoke_node_id.as_deref().unwrap_or(""),
+                self.reason,
+                self.issued_at_unix
+            )
+        }
     }
 }
 
@@ -788,7 +825,11 @@ impl FleetIdentityState {
         if self.node_revoked {
             return None;
         }
-        if !self.active_pub_hex.is_empty() && !self.revoked_key_ids.contains(&self.active_key_id) {
+        let active_clean = self.active_pub_hex.trim().to_ascii_lowercase();
+        if !active_clean.is_empty()
+            && !self.revoked_key_ids.contains(&self.active_key_id)
+            && !self.revoked_pub_keys_hex.contains(&active_clean)
+        {
             Some(self.active_pub_hex.clone())
         } else {
             None
@@ -831,6 +872,20 @@ impl FleetIdentityState {
         if self.node_revoked {
             return Err("node_is_revoked");
         }
+        // R22-T3-01 / R32-T3-03: Enforce tenant scope on rotation envelopes so
+        // unscoped (`None`) or cross-tenant envelopes cannot hijack this tenant's keys.
+        let local_tenant = self.tenant_id.trim();
+        let env_tenant = env.tenant_id.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        if !local_tenant.is_empty() {
+            match env_tenant {
+                Some(env_t) if env_t == local_tenant => {}
+                Some(_) => return Err("tenant_id_mismatch"),
+                None => return Err("tenant_id_missing"),
+            }
+        } else if env_tenant.is_some() {
+            // R36-T3-04: Reject tenant-scoped rotation envelopes on an unscoped node.
+            return Err("tenant_id_mismatch");
+        }
         if env.old_key_id != self.active_key_id {
             return Err("old_key_id_mismatch");
         }
@@ -863,6 +918,18 @@ impl FleetIdentityState {
 
     /// Apply a verified key or node revocation fail-closed.
     pub fn apply_verified_revocation(&mut self, env: &RevocationEnvelope) {
+        // R22-T3-01 / R32-T3-03: Defensively ignore missing or cross-tenant revocation envelopes.
+        let local_tenant = self.tenant_id.trim();
+        let env_tenant = env.tenant_id.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        if !local_tenant.is_empty() {
+            match env_tenant {
+                Some(env_t) if env_t == local_tenant => {}
+                _ => return,
+            }
+        } else if env_tenant.is_some() {
+            // R36-T3-04: Defensively ignore tenant-scoped revocations on an unscoped node.
+            return;
+        }
         if let Some(ref kid) = env.revoke_key_id {
             self.revoked_key_ids.insert(kid.clone());
             // RC7-077: Never treat the bootstrap sentinel `"initial"` as a
@@ -1146,6 +1213,7 @@ mod tests {
             grace_secs: 3600,
             issued_at_unix: 1_700_001_000,
             signature_hex: "aa".repeat(64),
+            tenant_id: Some("tenant-alpha".into()),
         };
         loaded.apply_verified_rotation(&rot, 1_700_001_000).unwrap();
         // During grace: both k2 and k1 are trusted
@@ -1163,6 +1231,7 @@ mod tests {
             reason: "key compromised".into(),
             issued_at_unix: 1_700_010_100,
             signature_hex: "bb".repeat(64),
+            tenant_id: Some("tenant-alpha".into()),
         });
         assert!(loaded.trusted_public_keys(1_700_010_200).is_empty());
 
@@ -1173,6 +1242,7 @@ mod tests {
             reason: "node decommissioned".into(),
             issued_at_unix: 1_700_010_200,
             signature_hex: "cc".repeat(64),
+            tenant_id: Some("tenant-alpha".into()),
         });
         assert!(loaded.node_revoked);
         assert!(loaded.apply_verified_rotation(&rot, 1_700_010_300).is_err());
@@ -1184,5 +1254,28 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn wave2_active_authority_key_rejects_revoked_pub_hex() {
+        let mut fi = FleetIdentityState {
+            active_key_id: "k1".into(),
+            active_pub_hex: "ABCDEF".into(),
+            ..Default::default()
+        };
+        assert_eq!(fi.active_authority_key().as_deref(), Some("ABCDEF"));
+        fi.revoked_pub_keys_hex.insert("abcdef".into());
+        assert_eq!(fi.active_authority_key(), None);
+    }
+
+    #[test]
+    fn wave6_unknown_malware_on_exit_clears_alerted() {
+        let mut tracker = UnknownMalwareTracker::new();
+        tracker.alerted.insert((505, 99));
+        tracker.alerted.insert((505, 0));
+        // Even with no corresponding entry in `states`, on_exit must clear `alerted`.
+        tracker.on_exit(505, Some(99));
+        assert!(!tracker.alerted.contains(&(505, 99)));
+        assert!(!tracker.alerted.contains(&(505, 0)));
     }
 }

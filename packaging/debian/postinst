@@ -30,7 +30,7 @@ install -d -m 0750 -o root -g warden /etc/warden || {
     echo "warden: ERROR: cannot create /etc/warden as root:warden" >&2
     exit 1
 }
-if [ -f /etc/warden/warden.toml ]; then
+if [ -f /etc/warden/warden.toml ] && [ ! -L /etc/warden/warden.toml ]; then
     chown root:warden /etc/warden/warden.toml 2>/dev/null || {
         echo "warden: ERROR: cannot chown /etc/warden/warden.toml to root:warden" >&2
         exit 1

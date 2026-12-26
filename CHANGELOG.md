@@ -7,7 +7,43 @@ and the project follows Semantic Versioning.
 
 ## [Unreleased]
 
-No changes are queued after `0.1.0-rc.10`.
+No changes are queued after `0.1.0-rc.11`.
+
+## [0.1.0-rc.11] — 2026-12-26
+
+Unpublished, untagged, and unqualified `0.1.0-rc.11` source candidate; no
+rc.11 tag, package, published artifact or qualification record is claimed.
+The candidate embeds the rebuilt BPF object (2,208,392 bytes, SHA-256
+`296b0174fd2fe125a1c2bc1010b136956f83af96949e83e5b5ad9fa52742f7c6`, FNV-1a
+`c0822507787a121d`, source digest
+`9d3fc3fb216598cc2b52c964fe087b4d79e563b0457609fed673ee1863e35c4f`; 84
+program sections / 90 program symbols / 75 logical programs). An unpublished,
+unqualified host-built candidate binary (`target/release/warden`, 11,529,512
+bytes, SHA-256
+`01e9799bd1fd277e1465a3c4bac21aa18ce447b19af579564675df56ce11269a`,
+highest required symbol `GLIBC_2.39`, dynamically linked only to `libc`,
+`libm` and `libgcc_s`; no `libssl`/`libcrypto` linkage) reports
+`warden 0.1.0-rc.11 — eBPF object 2208392 bytes (fnv-1a c0822507787a121d)`.
+
+### Changed
+
+- Opt-in broker daemons use systemd socket activation (`warden-bpf.socket` and
+  `warden-priv.socket`, `ListenSequentialPacket`, root-owned group-`warden`
+  `0660` sockets, `RemoveOnStop=true`, `PartOf=warden.service`), with strict
+  `LISTEN_PID`/`LISTEN_FDS`/fd-3 validation and `FD_CLOEXEC` handling.
+- The egress packet state is stack-allocated and passed to the noinline
+  helpers; the userspace agent TGID loader derives init-namespace TGID from
+  `NStgid` and fails closed on missing/zero identity in kernel guards and the
+  kill responder.
+
+### Verification
+
+No Release Candidate 11 privileged qualification row has been executed on
+this artifact/object: kernel compatibility matrix, broker/privileged tests,
+live-connectivity and 24 h soak are `NOT_RUN`. Historical rc.10 evidence and
+the completed rc.10 24 h soak `FAIL` (solely `soak.memory`, +27.4% against the
+unchanged ≤25% bound) apply only to the rc.10 artifact/object and do not
+transfer. Production remains `NOT QUALIFIED`.
 
 ## [0.1.0-rc.10] — 2026-12-23
 

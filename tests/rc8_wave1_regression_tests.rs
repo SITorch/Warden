@@ -303,6 +303,7 @@ fn rc8_step3_kernel_integrity_detects_lockdown_downgrade() {
         lockdown_mode: Some("confidentiality".into()),
         hardening_sysctls: BTreeMap::new(),
         ftrace_sensitive_hooks: BTreeSet::new(),
+        ftrace_enabled_functions: BTreeSet::new(),
         completeness: SnapshotCompleteness {
             modules_complete: true,
             sysfs_modules_complete: true,
@@ -311,6 +312,8 @@ fn rc8_step3_kernel_integrity_detects_lockdown_downgrade() {
             bpf_links_complete: true,
             lsm_complete: true,
             ftrace_complete: true,
+            kernel_tainted_complete: true,
+            hardening_sysctls_complete: true,
         },
     };
     let mut mon = KernelIntegrityMonitor::new();

@@ -1,23 +1,29 @@
 # Warden packaging (release-candidate)
 
-These scripts turn the **already-built, already-qualified** portable artifact
-into candidate installable packages:
+These scripts turn the **already-built Release Candidate 11 candidate
+artifact** into candidate installable packages:
 
 | Format | Name |
 |---|---|
-| Debian/Ubuntu | `warden_0.1.0~rc.2-1_amd64.deb` |
-| RHEL/Rocky/Fedora | `warden-0.1.0~rc.2-1.x86_64.rpm` |
-| Portable | `warden-0.1.0-rc.2-linux-x86_64.tar.gz` |
+| Debian/Ubuntu | `warden_0.1.0~rc.11-1_amd64.deb` |
+| RHEL/Rocky/Fedora | `warden-0.1.0~rc.11-1.x86_64.rpm` |
+| Portable | `warden-0.1.0-rc.11-linux-x86_64.tar.gz` |
 
 GitHub rewrites `~` to `.` in release asset names. A file built here as
-`warden_0.1.0~rc.2-1_amd64.deb` is published as
-`warden_0.1.0.rc.2-1_amd64.deb` (same for the RPM); the archive bytes and the
+`warden_0.1.0~rc.11-1_amd64.deb` is published as
+`warden_0.1.0.rc.11-1_amd64.deb` (same for the RPM); the archive bytes and the
 package metadata are unchanged, and the release `SHA256SUMS` uses the download
 names so `sha256sum -c SHA256SUMS` works after downloading.
 
 They are **candidate** packages. Nothing here tags, publishes, or announces a
-release, and none of it changes the production status: `PRQ_05` is `PARTIAL`
-(6 of 7 kernel rows; Rocky Linux 10 blocked) and no soak has been run.
+release, and none of it changes the production status: `v0.1.0-rc.11` is an
+unpublished source candidate that has **not been requalified**; no rc.11
+kernel matrix or soak has been run (`NOT_RUN` on the current Release Candidate
+11 object). Historical rc.10 matrix evidence and the completed rc.10 24 h soak
+`FAIL` (solely `soak.memory`, +27.4% vs the unchanged ≤25% bound) apply only to
+the rc.10 artifact/object and do not transfer. Production remains
+`NOT QUALIFIED`. The last published pre-release remains `v0.1.0-rc.2`; its
+packages are historical and were built from the rc.2 artifact.
 
 ## What a package installs
 
@@ -25,7 +31,12 @@ release, and none of it changes the production status: `PRQ_05` is `PARTIAL`
 /usr/sbin/warden                                   0755 root:root
 /etc/warden/warden.toml                            0640 root:warden  (conffile)
 /usr/lib/systemd/system/warden.service             0644
+/usr/lib/systemd/system/warden-tracefs.service     0644
 /usr/lib/systemd/system/warden-deadman@.service    0644
+/usr/lib/systemd/system/warden-bpf.service         0644
+/usr/lib/systemd/system/warden-bpf.socket          0644
+/usr/lib/systemd/system/warden-priv.service        0644
+/usr/lib/systemd/system/warden-priv.socket         0644
 /usr/lib/sysusers.d/warden.conf                    0644
 /usr/share/doc/warden/                             README, CHANGELOG, LICENSE,
                                                    notices, security docs,
@@ -48,19 +59,25 @@ files are not modified.
 
 ## Integrity
 
-`packaging/artifact.env` pins the RC.2 artifact:
+`packaging/artifact.env` pins the Release Candidate 11 candidate artifact:
 
 ```
-sha256  f170751f6c6b1f6312c6b17b9a6128228b2daefd977963b7641d93cc0e85f79e
-object  1343ce72e4daee3cb9f9591ef324a23a44fa938309ec5bb47e1939a7fc57623e
+version 0.1.0-rc.11
+sha256  01e9799bd1fd277e1465a3c4bac21aa18ce447b19af579564675df56ce11269a
+bytes   11529512
+object  296b0174fd2fe125a1c2bc1010b136956f83af96949e83e5b5ad9fa52742f7c6
+fnv-1a  c0822507787a121d
 ```
 
-Every build script hashes its input binary and refuses to continue on a
-mismatch. The RPM spec also disables strip/build-id and re-checks the staged
-payload in `%check`, so the installed binary is byte-identical to the qualified
-artifact. For a deliberately unqualified development build set
-`WARDEN_ALLOW_UNVERIFIED=1`; the build prints a warning and must not be
-published.
+The binary is a host-built candidate (`target/release/warden`, dynamically
+linked only to `libc`, `libm` and `libgcc_s`; no `libssl`/`libcrypto`; highest
+required symbol `GLIBC_2.39`). It has not been requalified; pinning its hash is
+an integrity check, not a qualification claim. Every build script hashes its
+input binary and refuses to continue on a mismatch. The RPM spec also disables
+strip/build-id and re-checks the staged payload in `%check`, so the installed
+binary is byte-identical to the pinned candidate artifact. For a deliberately
+unqualified development build set `WARDEN_ALLOW_UNVERIFIED=1`; the build prints
+a warning and must not be published.
 
 ## Build
 
@@ -82,7 +99,7 @@ Build individual formats:
 ./packaging/build-tarball.sh dist
 ```
 
-Build the RPM on a host that has `rpmbuild`, using the same verified binary:
+Build the RPM on a host that has `rpmbuild`, using the same pinned binary:
 
 ```sh
 WARDEN_BINARY=/path/to/warden ./packaging/build-rpm.sh dist
@@ -96,7 +113,7 @@ Use a disposable machine or VM; these commands really install packages.
 
 ```sh
 # Debian/Ubuntu
-sudo dpkg -i warden_0.1.0~rc.2-1_amd64.deb
+sudo dpkg -i warden_0.1.0~rc.11-1_amd64.deb
 warden --version
 systemctl is-enabled warden || echo "correctly not enabled"
 systemctl is-active  warden || echo "correctly not started"
@@ -105,14 +122,14 @@ sudo dpkg -r warden
 test -f /etc/warden/warden.toml && echo "policy preserved"
 
 # RHEL/Rocky
-sudo rpm -ivh warden-0.1.0~rc.2-1.x86_64.rpm
+sudo rpm -ivh warden-0.1.0~rc.11-1.x86_64.rpm
 # same checks, then:
 sudo rpm -e warden
 
 # Tarball
-tar xzf warden-0.1.0-rc.2-linux-x86_64.tar.gz
-sudo ./warden-0.1.0-rc.2-linux-x86_64/install.sh --prefix /usr
-sudo ./warden-0.1.0-rc.2-linux-x86_64/install.sh --uninstall
+tar xzf warden-0.1.0-rc.11-linux-x86_64.tar.gz
+sudo ./warden-0.1.0-rc.11-linux-x86_64/install.sh --prefix /usr
+sudo ./warden-0.1.0-rc.11-linux-x86_64/install.sh --uninstall
 ```
 
 ## Non-goals

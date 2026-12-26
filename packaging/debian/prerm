@@ -4,6 +4,10 @@ set -e
 
 if [ "$1" = "remove" ] && [ -d /run/systemd/system ]; then
     systemctl stop warden.service >/dev/null 2>&1 || true
+    systemctl stop warden-bpf.service >/dev/null 2>&1 || true
+    systemctl stop warden-priv.service >/dev/null 2>&1 || true
+    systemctl stop warden-bpf.socket >/dev/null 2>&1 || true
+    systemctl stop warden-priv.socket >/dev/null 2>&1 || true
     systemctl stop warden-tracefs.service >/dev/null 2>&1 || true
 fi
 if [ "$1" = "remove" ] && [ -x /usr/libexec/warden/warden-tracefs-grant ]; then

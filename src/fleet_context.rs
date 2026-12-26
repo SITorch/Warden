@@ -136,8 +136,38 @@ fn short_id(id: &str) -> String {
     id.chars().take(12).collect()
 }
 
+fn is_valid_k8s_pod_uid(s: &str) -> bool {
+    let b = s.as_bytes();
+    if b.len() == 32 {
+        return b.iter().all(|c| c.is_ascii_hexdigit());
+    }
+    if b.len() == 36 {
+        // Strict 8-4-4-4-12 UUID format (hyphens ONLY at 8, 13, 18, 23).
+        return b[8] == b'-'
+            && b[13] == b'-'
+            && b[18] == b'-'
+            && b[23] == b'-'
+            && b.iter()
+                .enumerate()
+                .all(|(i, c)| matches!(i, 8 | 13 | 18 | 23) || c.is_ascii_hexdigit());
+    }
+    false
+}
+
+fn has_kubepods_ancestor_idx(segs: &[&str]) -> Option<usize> {
+    segs.iter().position(|seg| {
+        let l = seg.to_ascii_lowercase();
+        l == "kubepods" || l == "kubepods.slice"
+    })
+}
+
 fn extract_k8s_pod_uid(cgroup: &str) -> Option<String> {
-    for seg in cgroup.split('/') {
+    // R31-T2-07: Require a proper `kubepods`/`kubepods.slice` ancestor segment
+    // and strict UUID (32-hex or 8-4-4-4-12) format so non-K8s cgroups cannot
+    // spoof kernel-trusted `"cgroup"` Kubernetes attribution.
+    let segs: Vec<&str> = cgroup.split('/').collect();
+    let kube_idx = has_kubepods_ancestor_idx(&segs)?;
+    for seg in &segs[kube_idx + 1..] {
         let lower = seg.to_ascii_lowercase();
         if let Some(idx) = lower.rfind("pod") {
             let tail = &seg[idx + 3..];
@@ -145,10 +175,7 @@ fn extract_k8s_pod_uid(cgroup: &str) -> Option<String> {
                 .strip_suffix(".slice")
                 .unwrap_or(tail)
                 .replace('_', "-");
-            // Standard UUID length (36 chars with hyphens) or 32 hex chars
-            if (trimmed.len() == 36 || trimmed.len() == 32)
-                && trimmed.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
-            {
+            if is_valid_k8s_pod_uid(&trimmed) {
                 return Some(trimmed);
             }
         }
@@ -157,17 +184,19 @@ fn extract_k8s_pod_uid(cgroup: &str) -> Option<String> {
 }
 
 fn extract_k8s_qos_class(cgroup: &str) -> Option<&'static str> {
-    let lower = cgroup.to_ascii_lowercase();
-    if !lower.contains("kubepods") {
-        return None;
+    // R31-T2-07: Match QoS class strictly on segment boundaries under `kubepods`.
+    let segs: Vec<&str> = cgroup.split('/').collect();
+    let kube_idx = has_kubepods_ancestor_idx(&segs)?;
+    for seg in &segs[kube_idx + 1..] {
+        let l = seg.to_ascii_lowercase();
+        if l == "burstable" || l == "kubepods-burstable.slice" {
+            return Some("burstable");
+        }
+        if l == "besteffort" || l == "kubepods-besteffort.slice" {
+            return Some("besteffort");
+        }
     }
-    if lower.contains("burstable") {
-        Some("burstable")
-    } else if lower.contains("besteffort") {
-        Some("besteffort")
-    } else {
-        Some("guaranteed")
-    }
+    Some("guaranteed")
 }
 
 /// Privacy-safe enrichment of Kubernetes downward-API workload metadata from
@@ -206,9 +235,12 @@ pub fn enrich_k8s_workload_from_env_bytes(ctx: &mut ContainerContext, raw_enviro
             .strip_prefix("POD_NAME=")
             .or_else(|| s.strip_prefix("KUBERNETES_POD_NAME="))
         {
-            if let Some(clean) = sanitize_k8s_label(v, 128) {
-                ctx.k8s_pod_name = Some(clean);
-                env_populated = true;
+            // R31-T2-08: Do not overwrite an already-populated pod name.
+            if ctx.k8s_pod_name.is_none() {
+                if let Some(clean) = sanitize_k8s_label(v, 128) {
+                    ctx.k8s_pod_name = Some(clean);
+                    env_populated = true;
+                }
             }
         } else if let Some(v) = s.strip_prefix("CONTAINER_NAME=") {
             if ctx.k8s_container_name.is_none() {
@@ -227,25 +259,38 @@ pub fn enrich_k8s_workload_from_env_bytes(ctx: &mut ContainerContext, raw_enviro
         }
     }
     if env_populated {
-        // W8-L20: Mark `/proc/<pid>/environ`-derived K8s metadata as untrusted
-        // so downstream SIEM/policy consumers distinguish it from kernel cgroup metadata.
-        ctx.k8s_metadata_source = Some("proc_environ_untrusted");
+        // W8-L20 / R36-T2-15: Preserve trusted cgroup provenance for `k8s_pod_uid`
+        // while still marking `/proc/<pid>/environ`-derived fields as untrusted.
+        ctx.k8s_metadata_source = if ctx.k8s_metadata_source == Some("cgroup") {
+            Some("cgroup_and_proc_environ_untrusted")
+        } else {
+            Some("proc_environ_untrusted")
+        };
     }
 }
 
-/// Bounded (64 KiB) enrichment of K8s workload metadata from `/proc/<pid>/environ`.
+/// Bounded (64 KiB) enrichment of K8s workload metadata from `/proc/<pid>/environ`,
+/// bracketed with `starttime_of(pid)` before and after the read to prevent
+/// PID-reuse TOCTOU attribution (R31-T2-08).
 pub fn enrich_k8s_workload_from_proc(ctx: &mut ContainerContext, pid: u32) {
     use std::io::Read;
     if pid <= 1 || ctx.k8s_pod_uid.is_none() {
         return;
     }
+    let Some(st_before) = crate::events::starttime_of(pid) else {
+        return;
+    };
     let Ok(mut f) = std::fs::File::open(format!("/proc/{pid}/environ")) else {
         return;
     };
     let mut buf = vec![0u8; 64 * 1024];
-    if let Ok(n) = f.read(&mut buf) {
-        enrich_k8s_workload_from_env_bytes(ctx, &buf[..n]);
+    let Ok(n) = f.read(&mut buf) else {
+        return;
+    };
+    if crate::events::starttime_of(pid) != Some(st_before) {
+        return;
     }
+    enrich_k8s_workload_from_env_bytes(ctx, &buf[..n]);
 }
 
 #[cfg(test)]

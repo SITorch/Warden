@@ -73,6 +73,11 @@ def main() -> int:
         default=ROOT / "target" / "release" / "warden",
         help="Optional release binary path to record in SBOM and Evidence Manifest",
     )
+    parser.add_argument(
+        "--bootstrap",
+        action="store_true",
+        help="Allow initializing or rewriting bpf/.built-from from current live files",
+    )
     args = parser.parse_args()
 
     if not BPF_OBJ.exists():
@@ -82,19 +87,42 @@ def main() -> int:
     live_src_digest = compute_makefile_source_digest()
     live_obj_sha = sha256_file(BPF_OBJ)
 
-    if BUILT_FROM.exists():
+    # R21-T3-01: Require bpf/.built-from unless --bootstrap is explicitly given,
+    # and verify BOTH recorded source digest and recorded object SHA-256.
+    if not BUILT_FROM.exists():
+        if not args.bootstrap:
+            print(
+                f"ERROR: {BUILT_FROM} does not exist. Run `make bpf` (or pass --bootstrap) first.",
+                file=sys.stderr,
+            )
+            return 1
+    elif not args.bootstrap:
         parts = BUILT_FROM.read_text(encoding="utf-8").strip().split()
-        if len(parts) >= 2:
-            recorded_src = parts[0]
-            if recorded_src != live_src_digest:
-                print(
-                    "ERROR: BPF source files changed without rebuilding bpf/warden.bpf.o!\n"
-                    f"  recorded .built-from source digest: {recorded_src}\n"
-                    f"  live source digest (Makefile eq.) : {live_src_digest}\n"
-                    "Run `make bpf` first before running sync_provenance.py.",
-                    file=sys.stderr,
-                )
-                return 1
+        if len(parts) != 2:
+            print(
+                f"ERROR: {BUILT_FROM} is malformed (expected '<src_sha256> <obj_sha256>').",
+                file=sys.stderr,
+            )
+            return 1
+        recorded_src, recorded_obj = parts[0], parts[1]
+        if recorded_src != live_src_digest:
+            print(
+                "ERROR: BPF source files changed without rebuilding bpf/warden.bpf.o!\n"
+                f"  recorded .built-from source digest: {recorded_src}\n"
+                f"  live source digest (Makefile eq.) : {live_src_digest}\n"
+                "Run `make bpf` first before running sync_provenance.py.",
+                file=sys.stderr,
+            )
+            return 1
+        if recorded_obj != live_obj_sha:
+            print(
+                "ERROR: bpf/warden.bpf.o does not match bpf/.built-from object SHA-256!\n"
+                f"  recorded .built-from object sha256: {recorded_obj}\n"
+                f"  live bpf/warden.bpf.o sha256      : {live_obj_sha}\n"
+                "Run `make bpf` first before running sync_provenance.py.",
+                file=sys.stderr,
+            )
+            return 1
 
     BUILT_FROM.write_text(f"{live_src_digest} {live_obj_sha}\n", encoding="utf-8")
     print(f"Verified bpf/.built-from -> src={live_src_digest[:16]}… obj={live_obj_sha}")
@@ -110,10 +138,14 @@ def main() -> int:
         SBOM_FILE.write_text(json.dumps(sbom, indent=2) + "\n", encoding="utf-8")
         print(f"Updated {SBOM_FILE.relative_to(ROOT)} (bpf={u_bpf}, bin={u_bin})")
 
-    # P2 #17: Regenerate EVIDENCE_MANIFEST.md automatically in the same provenance step
+    # P2 #17 / R42-T3-02: Regenerate EVIDENCE_MANIFEST.md automatically in the same
+    # provenance step, forwarding --binary when provided so SBOM and manifest match.
     gen_script = ROOT / "scripts" / "generate_evidence_manifest.py"
     if gen_script.is_file():
-        subprocess.run([sys.executable, str(gen_script)], check=True)
+        gen_cmd = [sys.executable, str(gen_script)]
+        if args.binary:
+            gen_cmd.extend(["--binary", str(args.binary)])
+        subprocess.run(gen_cmd, check=True)
 
     print("Provenance sync & Evidence Manifest regeneration complete.")
     return 0

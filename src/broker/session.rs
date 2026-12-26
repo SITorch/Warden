@@ -199,6 +199,13 @@ pub fn handle_broker_session<B: BrokerBackend>(
     peer: OwnedFd,
     backend: &mut B,
 ) -> anyhow::Result<()> {
+    // R27-T1-01: Bound pre-attach handshake receive/send waits so a stalled peer
+    // cannot hang the single-session broker indefinitely.
+    // R32-T1-07: Propagate socket timeout errors rather than silently ignoring them.
+    super::set_receive_timeout(peer.as_fd(), std::time::Duration::from_secs(10))
+        .context("setting broker session receive timeout")?;
+    super::set_send_timeout(peer.as_fd(), std::time::Duration::from_secs(10))
+        .context("setting broker session send timeout")?;
     let mut attached = false;
     loop {
         let Some((message, fds)) = recv_message(peer.as_fd())? else {
@@ -257,7 +264,8 @@ pub fn handle_broker_session<B: BrokerBackend>(
                                     request_id,
                                     ResponseCode::InternalError,
                                 );
-                                continue;
+                                // R27-T1-04: Bail so backend drops and detaches orphaned links.
+                                bail!("broker metadata exceeded {RESPONSE_DATA_LIMIT}-byte response limit");
                             }
                             Err(e) => {
                                 log::warn!("broker metadata encoding failed: {e}");
@@ -266,7 +274,7 @@ pub fn handle_broker_session<B: BrokerBackend>(
                                     request_id,
                                     ResponseCode::InternalError,
                                 );
-                                continue;
+                                bail!("broker metadata encoding failed: {e}");
                             }
                         };
                         let raw: Vec<RawFd> = attachment
@@ -285,7 +293,7 @@ pub fn handle_broker_session<B: BrokerBackend>(
                                 request_id,
                                 ResponseCode::InternalError,
                             );
-                            continue;
+                            bail!("broker attach produced {} descriptors, over limit {MAX_FDS_PER_MESSAGE}", raw.len());
                         }
                         match send_message(
                             peer.as_fd(),
@@ -296,7 +304,12 @@ pub fn handle_broker_session<B: BrokerBackend>(
                             },
                             &raw,
                         ) {
-                            Ok(()) => {}
+                            Ok(()) => {
+                                // R27-T1-01 / R32-T1-07: Clear receive timeout once attached so the
+                                // idle lifetime connection waits cleanly for Shutdown/EOF.
+                                super::set_receive_timeout(peer.as_fd(), std::time::Duration::ZERO)
+                                    .context("clearing broker session receive timeout after attach")?;
+                            }
                             Err(e) => {
                                 log::warn!("broker failed to hand off map descriptors: {e}");
                                 return Err(e.context("sending attach response"));
@@ -370,7 +383,13 @@ pub fn run_broker_with_options(
     socket_gid: Option<u32>,
 ) -> anyhow::Result<()> {
     super::verify_embedded_object()?;
-    let listener = super::bind_seqpacket_listener_restricted(socket_path, socket_mode, socket_gid)?;
+    let (listener, acquisition) =
+        super::acquire_seqpacket_listener_restricted(socket_path, socket_mode, socket_gid)?;
+    log::info!(
+        "warden broker listener ready: socket={} source={:?}",
+        socket_path.display(),
+        acquisition
+    );
     let result = (|| -> anyhow::Result<()> {
         let peer = loop {
             let candidate = accept_peer(listener.as_fd())?;
@@ -389,7 +408,9 @@ pub fn run_broker_with_options(
         let mut backend = RealBrokerBackend::new();
         handle_broker_session(peer, &mut backend)
     })();
-    let _ = std::fs::remove_file(socket_path);
+    if acquisition == super::ListenerAcquisition::ManualBind {
+        let _ = std::fs::remove_file(socket_path);
+    }
     result
 }
 
@@ -466,6 +487,11 @@ pub fn request_attach(
     spec: AttachSpec,
 ) -> anyhow::Result<(OwnedFd, BrokerAttachMeta, MapFdBundle)> {
     let conn = connect_seqpacket(socket_path)?;
+    // R27-T1-01: Bound client handshake waits so a wedged broker fails closed instead of hanging startup.
+    super::set_receive_timeout(conn.as_fd(), std::time::Duration::from_secs(15))
+        .context("setting broker client receive timeout")?;
+    super::set_send_timeout(conn.as_fd(), std::time::Duration::from_secs(15))
+        .context("setting broker client send timeout")?;
     authorize_peer(conn.as_fd(), expected_broker_uid, expected_broker_gid)
         .context("authenticating broker peer credentials")?;
 

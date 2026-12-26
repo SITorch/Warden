@@ -13,7 +13,8 @@ Documentation=file:/usr/local/share/doc/warden/README.md
 # manifest verbs over a `SOCK_SEQPACKET` Unix socket. `CAP_DAC_OVERRIDE` is
 # deliberately absent: root owns the tracefs tree (`0700 root:root`), so the
 # uid-0 broker can read it without a DAC bypass.
-After=local-fs.target
+Requires=warden-bpf.socket
+After=local-fs.target warden-bpf.socket
 PartOf=warden.service
 
 # Failure must be terminal and loud, same reasoning as warden.service: a
@@ -33,7 +34,14 @@ Type=simple
 # broker fail at CLI argument parsing instead of silently authenticating the
 # wrong peer. The socket is group-readable/writable for the core's group.
 EnvironmentFile=/etc/warden/broker-ids.env
-ExecStart=/usr/local/sbin/warden --broker --broker-socket /run/warden-bpf/bpf.sock --broker-core-uid ${WARDEN_BROKER_CORE_UID} --broker-core-gid ${WARDEN_BROKER_CORE_GID} --broker-socket-mode 0660 --broker-socket-gid ${WARDEN_BROKER_CORE_GID}
+# H-01: the listener comes from warden-bpf.socket as fd 3 (validated in
+# src/broker.rs). The attach broker has no CAP_CHOWN and therefore cannot
+# chown/chmod a manually bound socket; `--broker-socket` remains the path
+# check/client contract only.
+ExecStart=/usr/local/sbin/warden --broker --broker-socket /run/warden-bpf/bpf.sock --broker-core-uid ${WARDEN_BROKER_CORE_UID} --broker-core-gid ${WARDEN_BROKER_CORE_GID}
+# Explicitly inherit warden-bpf.socket's listener even when the service is
+# started directly (for example by the opt-in core drop-in).
+Sockets=warden-bpf.socket
 
 # The broker owns the loaded object for the lifetime of one core session and
 # exits when that session ends (core restart/disconnect). Restarting it lets a
@@ -41,11 +49,6 @@ ExecStart=/usr/local/sbin/warden --broker --broker-socket /run/warden-bpf/bpf.so
 # failure stop the core (fail closed).
 Restart=always
 RestartSec=2
-RuntimeDirectory=warden-bpf
-# The directory itself is traversable by the core; the socket's 0660 mode plus
-# group ownership is the access control boundary (world-accessible socket
-# modes are refused by the broker CLI before bind).
-RuntimeDirectoryMode=0755
 
 # ── Least privilege ─────────────────────────────────────────────────────────
 # Setup-only capabilities live here and are dropped by the broker immediately
@@ -87,6 +90,12 @@ SystemCallErrorNumber=EPERM
 # extend this in a drop-in to `AF_UNIX AF_NETLINK` (local kernel netlink, not
 # network transport); see systemd/warden-xdp.conf.example for the core note.
 RestrictAddressFamilies=AF_UNIX
+
+# ── Resource envelope (R36-T3-08) ───────────────────────────────────────────
+MemoryMax=256M
+CPUQuota=100%
+TasksMax=64
+LimitNOFILE=4096
 
 [Install]
 WantedBy=multi-user.target

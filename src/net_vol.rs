@@ -415,45 +415,51 @@ fn canonicalized_root(root: &Path) -> PathBuf {
     }
 }
 
-fn walk_cgroup_tree(dir: &Path, relative: &str, budget: usize, out: &mut BTreeMap<u64, String>) {
-    if out.len() >= budget {
-        return;
-    }
-    let entries = match std::fs::read_dir(dir) {
-        Ok(e) => e,
-        Err(_) => return,
-    };
-    // Sort the names so the map content does not depend on readdir order. Not a
-    // correctness requirement — ids are per-directory — but a report that
-    // reordered between ticks for no reason reads like a bug.
-    let mut names: Vec<String> = entries
-        .flatten()
-        .filter_map(|e| {
-            let ft = e.file_type().ok()?;
-            ft.is_dir()
-                .then(|| e.file_name().to_string_lossy().into_owned())
-        })
-        .collect();
-    names.sort();
+const MAX_CGROUP_WALK_DEPTH: usize = 32;
 
-    for name in names {
-        if out.len() >= budget {
-            return;
+fn walk_cgroup_tree(dir: &Path, relative: &str, budget: usize, out: &mut BTreeMap<u64, String>) {
+    // R24-T2-07: Iterative bounded-depth traversal prevents stack overflow on deeply
+    // nested delegated cgroup v2 trees while preserving deterministic lexicographical order.
+    let mut stack: Vec<(std::path::PathBuf, String, usize)> =
+        vec![(dir.to_path_buf(), relative.to_string(), 0)];
+    while let Some((cur_dir, cur_rel, depth)) = stack.pop() {
+        if out.len() >= budget || depth >= MAX_CGROUP_WALK_DEPTH {
+            continue;
         }
-        let path = dir.join(&name);
-        let rel = if relative.is_empty() {
-            format!("/{name}")
-        } else {
-            format!("{relative}/{name}")
+        let entries = match std::fs::read_dir(&cur_dir) {
+            Ok(e) => e,
+            Err(_) => continue,
         };
-        if let Ok(meta) = path.metadata() {
-            let id = meta.st_ino();
-            // A cgroup directory's st_ino IS the id the kernel stamped. Recorded
-            // before descending so a parent whose children filled the budget
-            // still resolves.
-            out.insert(id, rel.clone());
+        let mut names: Vec<String> = entries
+            .flatten()
+            .filter_map(|e| {
+                let ft = e.file_type().ok()?;
+                ft.is_dir()
+                    .then(|| e.file_name().to_string_lossy().into_owned())
+            })
+            .collect();
+        names.sort();
+
+        let mut children: Vec<(std::path::PathBuf, String, usize)> = Vec::with_capacity(names.len());
+        for name in names {
+            if out.len() >= budget {
+                break;
+            }
+            let path = cur_dir.join(&name);
+            let rel = if cur_rel.is_empty() {
+                format!("/{name}")
+            } else {
+                format!("{cur_rel}/{name}")
+            };
+            if let Ok(meta) = path.metadata() {
+                let id = meta.st_ino();
+                out.insert(id, rel.clone());
+            }
+            children.push((path, rel, depth + 1));
         }
-        walk_cgroup_tree(&path, &rel, budget, out);
+        for child in children.into_iter().rev() {
+            stack.push(child);
+        }
     }
 }
 

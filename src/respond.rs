@@ -203,7 +203,17 @@ impl Responder {
         // The identity of the process the handle pins, read after the pin. The
         // same one reading feeds both decisions below: whether the pid is still a
         // process we protect, and whether it is still the process the event named.
-        let live = identity_of(pid);
+        // R37-T1-03: Route live identity check through brokered ProcReader when configured.
+        let proc_reader = ProcReader::from_broker(self.priv_broker.clone());
+        let live = proc_reader.identity(pid);
+        if self.priv_broker.is_some() && matches!(live, ProcIdentity::Unavailable) {
+            log::error!(
+                "refusing to kill pid {pid} ({}): priv broker identity probe failed (fail-closed)",
+                f.process.comm
+            );
+            close_pidfd(pidfd);
+            return Action::Failed;
+        }
 
         // The last identity anchor, and the one that holds even when the recorded
         // and live start times compare equal. `identity_outcome` below compares the
@@ -257,8 +267,7 @@ impl Responder {
         // protected worker within the PROTECT_REFRESH window, verify live /proc/<pid>
         // against `[protect]` before delivering SIGKILL.
         if let Some(cfg) = protect_cfg {
-            let reader = ProcReader::from_broker(self.priv_broker.clone());
-            if crate::procscan::is_pid_protected_live_with(&reader, cfg, pid) {
+            if crate::procscan::is_pid_protected_live_with(&proc_reader, cfg, pid) {
                 log::warn!(
                     "refusing to kill pid {} ({}): protected (live on-demand check)",
                     pid,
@@ -509,7 +518,10 @@ pub fn signal_pid_anchored_with_broker(
         Err(err) => Some(err.raw_os_error().unwrap_or(0)),
     };
 
-    let live = identity_of(pid);
+    // R28-T2-02: Route process identity / stat reads through ProcReader when
+    // priv_broker is configured so hidepid=1/2 hosts do not fail closed on local /proc.
+    let proc_reader = ProcReader::from_broker(priv_broker.cloned());
+    let live = proc_reader.identity(pid);
     if protected.immune(pid, live.as_starttime()) {
         close_pidfd(pidfd);
         return (Action::Refused, format!("refused pid {pid}: protected"));
@@ -546,7 +558,10 @@ pub fn signal_pid_anchored_with_broker(
                 return (Action::Refused, format!("refused pid {pid}: kernel thread"));
             }
         }
-    } else if require_start_time {
+    } else if !(proc_reader.is_brokered() && live.as_starttime().is_some()) {
+        // R28-T2-02: When --priv-socket is active under hidepid=1/2, local /proc/<pid>/stat
+        // is unreadable, but proc_reader.identity(pid) has already verified starttime and
+        // warden-priv enforces the kthreadd/ppid==2 refusal server-side.
         close_pidfd(pidfd);
         return (
             Action::Unproven,
@@ -680,6 +695,7 @@ fn signal_via_with_broker(
         libc::SIGKILL => PrivSignal::Kill,
         libc::SIGSTOP => PrivSignal::Stop,
         libc::SIGCONT => PrivSignal::Continue,
+        libc::SIGTERM => PrivSignal::Term,
         _ => {
             return (
                 Err(std::io::Error::new(

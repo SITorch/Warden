@@ -65,21 +65,21 @@ read_efi_byte() {
         echo "unknown"
         return
     fi
-    local size
-    size=$(wc -c <"$path" 2>/dev/null) || {
+    # R20-T3-04: Read up to 6 bytes in a single pass via od(1) to eliminate the
+    # TOCTOU window between wc -c and od while strictly verifying length == 5.
+    local raw_bytes
+    raw_bytes=$(od -An -tu1 -N6 -v "$path" 2>/dev/null) || {
         echo "unknown"
         return
     }
-    size=${size//[[:space:]]/}
-    if [ "$size" != "5" ]; then
+    local -a bytes=()
+    # shellcheck disable=SC2206
+    bytes=($raw_bytes)
+    if [ "${#bytes[@]}" -ne 5 ]; then
         echo "unknown"
         return
     fi
-    local value
-    value=$(od -An -tu1 -j4 -N1 -v "$path" 2>/dev/null | tr -d '[:space:]') || {
-        echo "unknown"
-        return
-    }
+    local value="${bytes[4]}"
     case "$value" in
         0|1) echo "$value" ;;
         *) echo "unknown" ;;

@@ -58,11 +58,13 @@ const PAGE_BYTES: u32 = 4096;
 /// Pinned identity of the embedded object this build was qualified against.
 /// A rebuild changes the object bytes and must update these constants; the
 /// broker refuses to load a mismatch.
-pub const PINNED_OBJECT_LEN: usize = 2_249_120;
-pub const PINNED_OBJECT_FNV1A64: u64 = 0xc051_89a4_cf75_ef6d;
+pub const PINNED_OBJECT_LEN: usize = 2208392;
+pub const PINNED_OBJECT_FNV1A64: u64 = 0xc0822507787a121d;
 pub const PINNED_OBJECT_SHA256: [u8; 32] = [
-    0xc0, 0x50, 0xb2, 0xe6, 0x1c, 0xe9, 0xb6, 0x6f, 0x0e, 0x55, 0x45, 0x95, 0x63, 0x98, 0xe2, 0xcd,
-    0x04, 0xd8, 0xf2, 0x45, 0xce, 0xe4, 0xfb, 0x4d, 0xf3, 0xad, 0xb1, 0xda, 0x84, 0x2d, 0x4d, 0xb6,
+    0x29, 0x6b, 0x01, 0x74, 0xfd, 0x2f, 0xe1, 0x25,
+    0xa1, 0xc2, 0xbc, 0x10, 0x10, 0xb1, 0x36, 0x95,
+    0x6f, 0x83, 0xaf, 0x96, 0x94, 0x9e, 0x83, 0xe5,
+    0xb5, 0xad, 0x9f, 0xa5, 0x27, 0x42, 0xf7, 0xc6,
 ];
 
 /// Identity of an eBPF object, computed locally. The broker never accepts this
@@ -934,48 +936,75 @@ pub fn recv_message(fd: BorrowedFd<'_>) -> anyhow::Result<Option<(Message, Vec<O
         if controllen > control_words * std::mem::size_of::<u64>() {
             bail!("recvmsg reported control length beyond supplied buffer");
         }
+        // R39-T1-02: Use libc::CMSG_LEN(0) matching kernel CMSG_DATA offset.
+        // R39-T1-03: Always drain and wrap all kernel-installed SCM_RIGHTS FDs into
+        // OwnedFd before returning any validation error so no descriptors can leak.
         let mut offset = 0usize;
-        let min_cmsg = std::mem::size_of::<libc::cmsghdr>();
+        let min_cmsg = libc::CMSG_LEN(0) as usize;
+        let mut cmsg_err: Option<anyhow::Error> = None;
         while offset + min_cmsg <= controllen {
             let cmsg = base.add(offset).cast::<libc::cmsghdr>();
             let cmsg_len = (*cmsg).cmsg_len;
             if cmsg_len < min_cmsg || offset.saturating_add(cmsg_len) > controllen {
-                bail!("malformed ancillary control message length {cmsg_len}");
+                if cmsg_err.is_none() {
+                    cmsg_err = Some(anyhow::anyhow!(
+                        "malformed ancillary control message length {cmsg_len}"
+                    ));
+                }
+                break;
             }
             let level = (*cmsg).cmsg_level;
             let kind = (*cmsg).cmsg_type;
             let data_len = cmsg_len - min_cmsg;
-            if level != libc::SOL_SOCKET || kind != libc::SCM_RIGHTS {
-                bail!("unexpected ancillary data level={level} type={kind}");
-            }
-            if !data_len.is_multiple_of(std::mem::size_of::<RawFd>()) {
-                bail!("SCM_RIGHTS payload length {data_len} is not descriptor-aligned");
-            }
-            let count = data_len / std::mem::size_of::<RawFd>();
-            if fds.len().saturating_add(count) > MAX_FDS_PER_MESSAGE {
-                bail!("received more than {MAX_FDS_PER_MESSAGE} file descriptors");
-            }
-            let data = libc::CMSG_DATA(cmsg);
-            for index in 0..count {
-                let mut raw: RawFd = -1;
-                ptr::copy_nonoverlapping(
-                    data.add(index * std::mem::size_of::<RawFd>()),
-                    (&mut raw as *mut RawFd).cast::<u8>(),
-                    std::mem::size_of::<RawFd>(),
-                );
-                if raw < 0 {
-                    bail!("SCM_RIGHTS carried an invalid descriptor {raw}");
+            if level == libc::SOL_SOCKET && kind == libc::SCM_RIGHTS {
+                if !data_len.is_multiple_of(std::mem::size_of::<RawFd>()) && cmsg_err.is_none() {
+                    cmsg_err = Some(anyhow::anyhow!(
+                        "SCM_RIGHTS payload length {data_len} is not descriptor-aligned"
+                    ));
                 }
-                // SAFETY: `raw` was just installed into this process by the
-                // kernel as an SCM_RIGHTS descriptor; ownership transfers to
-                // `OwnedFd`, which closes it on every subsequent error path.
-                fds.push(OwnedFd::from_raw_fd(raw));
+                let count = data_len / std::mem::size_of::<RawFd>();
+                if fds.len().saturating_add(count) > MAX_FDS_PER_MESSAGE && cmsg_err.is_none() {
+                    cmsg_err = Some(anyhow::anyhow!(
+                        "received more than {MAX_FDS_PER_MESSAGE} file descriptors"
+                    ));
+                }
+                let data = libc::CMSG_DATA(cmsg);
+                for index in 0..count {
+                    let mut raw: RawFd = -1;
+                    ptr::copy_nonoverlapping(
+                        data.add(index * std::mem::size_of::<RawFd>()),
+                        (&mut raw as *mut RawFd).cast::<u8>(),
+                        std::mem::size_of::<RawFd>(),
+                    );
+                    if raw < 0 {
+                        if cmsg_err.is_none() {
+                            cmsg_err = Some(anyhow::anyhow!(
+                                "SCM_RIGHTS carried an invalid descriptor {raw}"
+                            ));
+                        }
+                    } else {
+                        // SAFETY: `raw` was just installed into this process by the
+                        // kernel as an SCM_RIGHTS descriptor; ownership transfers to
+                        // `OwnedFd`, which closes it on every subsequent error path.
+                        fds.push(OwnedFd::from_raw_fd(raw));
+                    }
+                }
+            } else if cmsg_err.is_none() {
+                cmsg_err = Some(anyhow::anyhow!(
+                    "unexpected ancillary data level={level} type={kind}"
+                ));
             }
             let next = cmsg_align(cmsg_len);
             if next == 0 {
-                bail!("zero-length ancillary step");
+                if cmsg_err.is_none() {
+                    cmsg_err = Some(anyhow::anyhow!("zero-length ancillary step"));
+                }
+                break;
             }
             offset = offset.saturating_add(next);
+        }
+        if let Some(err) = cmsg_err {
+            return Err(err);
         }
         if offset != controllen && offset < controllen {
             // Trailing bytes that cannot hold a cmsghdr are malformed padding.
@@ -1061,6 +1090,28 @@ pub fn set_receive_timeout(fd: BorrowedFd<'_>, timeout: std::time::Duration) -> 
     Ok(())
 }
 
+/// R28-T2-01: set `SO_SNDTIMEO` on a connected broker/priv-broker socket so a
+/// slow-draining peer cannot block `sendmsg` indefinitely.
+pub fn set_send_timeout(fd: BorrowedFd<'_>, timeout: std::time::Duration) -> io::Result<()> {
+    let tv = libc::timeval {
+        tv_sec: timeout.as_secs().min(libc::time_t::MAX as u64) as libc::time_t,
+        tv_usec: timeout.subsec_micros() as libc::suseconds_t,
+    };
+    let rc = unsafe {
+        libc::setsockopt(
+            fd.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_SNDTIMEO,
+            (&tv as *const libc::timeval).cast::<c_void>(),
+            std::mem::size_of::<libc::timeval>() as libc::socklen_t,
+        )
+    };
+    if rc != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 /// M-04: return true only when `path` is a socket with no live listener. A
 /// live listener answers `connect(2)` (or returns `EINPROGRESS`); a stale
 /// socket file left by an unclean shutdown returns `ECONNREFUSED`. Anything
@@ -1120,6 +1171,196 @@ fn stale_listener_at(path: &Path) -> bool {
     )
 }
 
+/// First descriptor passed by systemd socket activation (`SD_LISTEN_FDS_START`).
+pub const SYSTEMD_LISTEN_FDS_START: RawFd = 3;
+
+/// How a broker listener was obtained. Socket-activated listeners remain owned
+/// by the socket unit and must not be unlinked when a broker session ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListenerAcquisition {
+    ManualBind,
+    SystemdActivation,
+}
+
+fn parse_listen_env_u32(name: &str, raw: &std::ffi::OsStr) -> anyhow::Result<u32> {
+    let text = raw
+        .to_str()
+        .ok_or_else(|| anyhow!("{name} is not valid UTF-8"))?;
+    text.parse::<u32>()
+        .with_context(|| format!("{name} must be an unsigned integer, got {text:?}"))
+}
+
+/// H-01: Validate a listener descriptor received through systemd socket
+/// activation before any peer can connect. This refuses a non-socket, wrong
+/// socket type/family, a socket that is not listening, and a listener bound to
+/// a different path than the configured broker path.
+fn validate_activated_seqpacket_listener(
+    raw_fd: RawFd,
+    expected_path: &Path,
+) -> anyhow::Result<()> {
+    // FD_CLOEXEC is set explicitly: systemd passes listening descriptors without
+    // close-on-exec, and any exec'd helper must not inherit the broker listener.
+    let flags = unsafe { libc::fcntl(raw_fd, libc::F_GETFD) };
+    if flags < 0 {
+        return Err(io::Error::last_os_error())
+            .context("systemd listener descriptor is not open (fcntl F_GETFD)");
+    }
+    if unsafe { libc::fcntl(raw_fd, libc::F_SETFD, flags | libc::FD_CLOEXEC) } < 0 {
+        return Err(io::Error::last_os_error())
+            .context("setting FD_CLOEXEC on systemd listener descriptor failed");
+    }
+
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    if unsafe { libc::fstat(raw_fd, &mut st) } != 0 {
+        return Err(io::Error::last_os_error())
+            .context("fstat on systemd listener descriptor failed");
+    }
+    if (st.st_mode & libc::S_IFMT) != libc::S_IFSOCK {
+        bail!("systemd listener descriptor is not a socket");
+    }
+
+    let mut sock_type: libc::c_int = 0;
+    let mut opt_len = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
+    if unsafe {
+        libc::getsockopt(
+            raw_fd,
+            libc::SOL_SOCKET,
+            libc::SO_TYPE,
+            (&mut sock_type as *mut libc::c_int).cast::<c_void>(),
+            &mut opt_len,
+        )
+    } != 0
+    {
+        return Err(io::Error::last_os_error())
+            .context("reading SO_TYPE from systemd listener descriptor failed");
+    }
+    if sock_type != libc::SOCK_SEQPACKET {
+        bail!(
+            "systemd listener descriptor has socket type {sock_type}, expected SOCK_SEQPACKET"
+        );
+    }
+
+    let mut accepting: libc::c_int = 0;
+    let mut opt_len = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
+    if unsafe {
+        libc::getsockopt(
+            raw_fd,
+            libc::SOL_SOCKET,
+            libc::SO_ACCEPTCONN,
+            (&mut accepting as *mut libc::c_int).cast::<c_void>(),
+            &mut opt_len,
+        )
+    } != 0
+    {
+        return Err(io::Error::last_os_error())
+            .context("reading SO_ACCEPTCONN from systemd listener descriptor failed");
+    }
+    if accepting != 1 {
+        bail!("systemd listener descriptor is not in the listening state");
+    }
+
+    let mut addr: libc::sockaddr_un = unsafe { std::mem::zeroed() };
+    let mut addr_len = std::mem::size_of::<libc::sockaddr_un>() as libc::socklen_t;
+    if unsafe {
+        libc::getsockname(
+            raw_fd,
+            (&mut addr as *mut libc::sockaddr_un).cast::<libc::sockaddr>(),
+            &mut addr_len,
+        )
+    } != 0
+    {
+        return Err(io::Error::last_os_error())
+            .context("getsockname on systemd listener descriptor failed");
+    }
+    if addr.sun_family != libc::AF_UNIX as libc::sa_family_t {
+        bail!(
+            "systemd listener descriptor has address family {}, expected AF_UNIX",
+            addr.sun_family
+        );
+    }
+    // SAFETY: sockaddr_un.sun_path is a fixed-size byte array fully initialized
+    // by zeroing above and getsockname(2) writes only within its bounds.
+    let raw_path = unsafe {
+        std::slice::from_raw_parts(addr.sun_path.as_ptr().cast::<u8>(), addr.sun_path.len())
+    };
+    let path_end = raw_path
+        .iter()
+        .position(|&byte| byte == 0)
+        .unwrap_or(raw_path.len());
+    let actual_path = &raw_path[..path_end];
+    if actual_path.is_empty() {
+        bail!("systemd listener descriptor is not bound to a filesystem socket path");
+    }
+    let expected = expected_path.as_os_str().as_bytes();
+    if actual_path != expected {
+        bail!(
+            "systemd listener is bound to {}, expected {}",
+            String::from_utf8_lossy(actual_path),
+            expected_path.display()
+        );
+    }
+    Ok(())
+}
+
+/// H-01: Adopt the listener passed by systemd socket activation (`LISTEN_PID`,
+/// `LISTEN_FDS`, fd 3). Returns `None` when this process was not socket-activated
+/// so direct/test invocation can still use the manual bind fallback.
+pub fn take_systemd_listener(socket_path: &Path) -> anyhow::Result<Option<OwnedFd>> {
+    let Some(pid_raw) = std::env::var_os("LISTEN_PID") else {
+        return Ok(None);
+    };
+    let Some(pid_text) = pid_raw.to_str() else {
+        return Ok(None);
+    };
+    let Ok(listen_pid) = pid_text.parse::<u32>() else {
+        return Ok(None);
+    };
+    // Standard sd_listen_fds() semantics: an inherited LISTEN_PID from a parent
+    // does not describe descriptors passed to this process.
+    if listen_pid != std::process::id() {
+        return Ok(None);
+    }
+    let fds_raw = std::env::var_os("LISTEN_FDS")
+        .ok_or_else(|| anyhow!("LISTEN_PID matches this process but LISTEN_FDS is missing"))?;
+    let listen_fds = parse_listen_env_u32("LISTEN_FDS", &fds_raw)?;
+    if listen_fds == 0 {
+        return Ok(None);
+    }
+    if listen_fds != 1 {
+        bail!(
+            "systemd socket activation passed {listen_fds} descriptors to the broker; expected exactly 1 listener"
+        );
+    }
+    let raw_fd = SYSTEMD_LISTEN_FDS_START;
+    validate_activated_seqpacket_listener(raw_fd, socket_path)?;
+    // SAFETY: validation above confirmed `raw_fd` is an open listening socket
+    // descriptor at the systemd-defined fd 3. Ownership transfers to the broker
+    // process; the activated path is owned by the socket unit, never unlinked here.
+    let listener = unsafe { OwnedFd::from_raw_fd(raw_fd) };
+    std::env::remove_var("LISTEN_PID");
+    std::env::remove_var("LISTEN_FDS");
+    std::env::remove_var("LISTEN_FDNAMES");
+    log::info!(
+        "adopted systemd socket-activated broker listener for {}",
+        socket_path.display()
+    );
+    Ok(Some(listener))
+}
+
+/// H-01: Prefer a systemd socket-activated listener when present; otherwise
+/// bind manually with the requested permissions (used by direct/test runs).
+pub fn acquire_seqpacket_listener_restricted(
+    path: &Path,
+    mode: u32,
+    socket_gid: Option<u32>,
+) -> anyhow::Result<(OwnedFd, ListenerAcquisition)> {
+    if let Some(listener) = take_systemd_listener(path)? {
+        return Ok((listener, ListenerAcquisition::SystemdActivation));
+    }
+    let listener = bind_seqpacket_listener_restricted(path, mode, socket_gid)?;
+    Ok((listener, ListenerAcquisition::ManualBind))
+}
+
 /// Bind a listening `AF_UNIX`/`SOCK_SEQPACKET` socket at `path` with mode 0600
 /// and backlog 16. The caller is responsible for the parent directory being
 /// root/broker-owned and mode 0700 (or group-traversable only for the dedicated
@@ -1177,25 +1418,134 @@ pub fn bind_seqpacket_listener_restricted(
     }
     // SAFETY: `raw_fd` is a fresh descriptor owned by this function.
     let owned = unsafe { OwnedFd::from_raw_fd(raw_fd) };
-    let mut bind_rc = unsafe {
-        libc::bind(
-            owned.as_raw_fd(),
-            (&addr as *const libc::sockaddr_un).cast::<libc::sockaddr>(),
-            std::mem::size_of::<libc::sockaddr_un>() as libc::socklen_t,
+    // R19-T2-07: Pin the parent directory descriptor so stale-socket checks and
+    // unlinkat(2) cannot be redirected via a path-component symlink race, and
+    // hold a restrictive umask(0077) around bind(2) so the socket inode is never
+    // momentarily group/world-accessible before chmod.
+    static BIND_UMASK_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let parent_path = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let file_name = path
+        .file_name()
+        .ok_or_else(|| anyhow!("broker socket path has no filename"))?;
+    let parent_c = std::ffi::CString::new(parent_path.as_os_str().as_bytes())
+        .context("broker socket parent path contains NUL")?;
+    let name_c = std::ffi::CString::new(file_name.as_bytes())
+        .context("broker socket filename contains NUL")?;
+    let parent_fd_raw = unsafe {
+        libc::open(
+            parent_c.as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW,
         )
     };
+    if parent_fd_raw < 0 {
+        return Err(io::Error::last_os_error())
+            .with_context(|| format!("opening broker socket parent dir {}", parent_path.display()));
+    }
+    let parent_fd = unsafe { OwnedFd::from_raw_fd(parent_fd_raw) };
+    // R32-T1-05: Validate parent_fd ownership and permissions via fstat before
+    // trusting any bind/unlink/fchmodat operation inside the socket directory.
+    {
+        let mut pst: libc::stat = unsafe { std::mem::zeroed() };
+        if unsafe { libc::fstat(parent_fd.as_raw_fd(), &mut pst) } != 0 {
+            return Err(io::Error::last_os_error())
+                .with_context(|| format!("fstat on broker socket parent dir {}", parent_path.display()));
+        }
+        let euid = unsafe { libc::geteuid() };
+        if pst.st_uid != 0 && pst.st_uid != euid {
+            bail!(
+                "refusing broker socket parent dir {} owned by untrusted uid {} (expected 0 or {})",
+                parent_path.display(),
+                pst.st_uid,
+                euid
+            );
+        }
+        if (pst.st_mode & 0o002) != 0 && (pst.st_mode & libc::S_ISVTX) == 0 {
+            bail!(
+                "refusing world-writable non-sticky broker socket parent dir {} (mode {:04o})",
+                parent_path.display(),
+                pst.st_mode & 0o7777
+            );
+        }
+        // R35-T1-03: Reject group-writable non-sticky parent dirs unless st_gid matches
+        // the configured socket_gid or effective gid (or root gid 0).
+        let egid = unsafe { libc::getegid() };
+        let allowed_gid = socket_gid.unwrap_or(egid);
+        if (pst.st_mode & 0o020) != 0
+            && (pst.st_mode & libc::S_ISVTX) == 0
+            && pst.st_gid != 0
+            && pst.st_gid != egid
+            && pst.st_gid != allowed_gid
+        {
+            bail!(
+                "refusing group-writable non-sticky broker socket parent dir {} owned by untrusted gid {} (mode {:04o})",
+                parent_path.display(),
+                pst.st_gid,
+                pst.st_mode & 0o7777
+            );
+        }
+        // R35-T1-03: Verify parent path still resolves to the exact validated (st_dev, st_ino).
+        let parent_meta = std::fs::symlink_metadata(parent_path).with_context(|| {
+            format!("re-statting broker socket parent dir {}", parent_path.display())
+        })?;
+        use std::os::unix::fs::MetadataExt as _;
+        if parent_meta.dev() != pst.st_dev || parent_meta.ino() != pst.st_ino {
+            bail!(
+                "broker socket parent dir {} changed identity during validation",
+                parent_path.display()
+            );
+        }
+    }
+
+    let unlink_in_parent = || -> io::Result<()> {
+        let mut st: libc::stat = unsafe { std::mem::zeroed() };
+        let st_rc = unsafe {
+            libc::fstatat(
+                parent_fd.as_raw_fd(),
+                name_c.as_ptr(),
+                &mut st,
+                libc::AT_SYMLINK_NOFOLLOW,
+            )
+        };
+        if st_rc != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if (st.st_mode & libc::S_IFMT) != libc::S_IFSOCK {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "refusing to unlink non-socket entry at broker socket path",
+            ));
+        }
+        let urc = unsafe { libc::unlinkat(parent_fd.as_raw_fd(), name_c.as_ptr(), 0) };
+        if urc != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    };
+
+    let bind_with_umask = |fd: RawFd| -> i32 {
+        let _guard = BIND_UMASK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let old_umask = unsafe { libc::umask(0o077) };
+        let rc = unsafe {
+            libc::bind(
+                fd,
+                (&addr as *const libc::sockaddr_un).cast::<libc::sockaddr>(),
+                std::mem::size_of::<libc::sockaddr_un>() as libc::socklen_t,
+            )
+        };
+        unsafe { libc::umask(old_umask) };
+        rc
+    };
+
+    let mut bind_rc = bind_with_umask(owned.as_raw_fd());
     if bind_rc != 0 {
         let first = io::Error::last_os_error();
         if first.raw_os_error() == Some(libc::EADDRINUSE) && stale_listener_at(path) {
-            std::fs::remove_file(path)
+            unlink_in_parent()
                 .with_context(|| format!("removing stale broker socket {}", path.display()))?;
-            bind_rc = unsafe {
-                libc::bind(
-                    owned.as_raw_fd(),
-                    (&addr as *const libc::sockaddr_un).cast::<libc::sockaddr>(),
-                    std::mem::size_of::<libc::sockaddr_un>() as libc::socklen_t,
-                )
-            };
+            bind_rc = bind_with_umask(owned.as_raw_fd());
             if bind_rc != 0 {
                 return Err(io::Error::last_os_error()).context("bind on broker socket failed");
             }
@@ -1204,15 +1554,76 @@ pub fn bind_seqpacket_listener_restricted(
         }
     }
     let cleanup = || {
-        let _ = std::fs::remove_file(path);
+        let _ = unlink_in_parent();
     };
+    // R22-T1-05: Verify the bound entry via pinned parent_fd (AT_SYMLINK_NOFOLLOW)
+    // and apply ownership/mode via fchownat/fchmodat so symlink swaps cannot redirect them.
+    {
+        let mut st: libc::stat = unsafe { std::mem::zeroed() };
+        let st_rc = unsafe {
+            libc::fstatat(
+                parent_fd.as_raw_fd(),
+                name_c.as_ptr(),
+                &mut st,
+                libc::AT_SYMLINK_NOFOLLOW,
+            )
+        };
+        if st_rc != 0 {
+            let err = io::Error::last_os_error();
+            cleanup();
+            return Err(err).context("fstatat on newly bound broker socket failed");
+        }
+        if (st.st_mode & libc::S_IFMT) != libc::S_IFSOCK {
+            cleanup();
+            bail!("newly bound broker socket entry is not a socket");
+        }
+    }
     if let Some(gid) = socket_gid {
-        if let Err(err) = std::os::unix::fs::chown(path, None, Some(gid)) {
+        let rc = unsafe {
+            libc::fchownat(
+                parent_fd.as_raw_fd(),
+                name_c.as_ptr(),
+                u32::MAX,
+                gid,
+                libc::AT_SYMLINK_NOFOLLOW,
+            )
+        };
+        if rc != 0 {
+            let err = io::Error::last_os_error();
             cleanup();
             return Err(err).with_context(|| format!("setting broker socket group {gid} failed"));
         }
     }
-    if let Err(err) = std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)) {
+    // R32-T1-05: Prefer AT_SYMLINK_NOFOLLOW where supported; on Linux kernels that
+    // return ENOTSUP for fchmodat(..., AT_SYMLINK_NOFOLLOW), re-verify S_IFSOCK via
+    // parent_fd immediately prior to fchmodat(..., 0).
+    let mut chmod_rc = unsafe {
+        libc::fchmodat(
+            parent_fd.as_raw_fd(),
+            name_c.as_ptr(),
+            mode as libc::mode_t,
+            libc::AT_SYMLINK_NOFOLLOW,
+        )
+    };
+    if chmod_rc != 0 && io::Error::last_os_error().raw_os_error() == Some(libc::ENOTSUP) {
+        let mut st2: libc::stat = unsafe { std::mem::zeroed() };
+        if unsafe {
+            libc::fstatat(
+                parent_fd.as_raw_fd(),
+                name_c.as_ptr(),
+                &mut st2,
+                libc::AT_SYMLINK_NOFOLLOW,
+            )
+        } != 0
+            || (st2.st_mode & libc::S_IFMT) != libc::S_IFSOCK
+        {
+            cleanup();
+            bail!("broker socket entry changed before fchmodat");
+        }
+        chmod_rc = unsafe { libc::fchmodat(parent_fd.as_raw_fd(), name_c.as_ptr(), mode as libc::mode_t, 0) };
+    }
+    if chmod_rc != 0 {
+        let err = io::Error::last_os_error();
         cleanup();
         return Err(err).with_context(|| format!("setting broker socket mode {mode:04o} failed"));
     }

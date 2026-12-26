@@ -571,12 +571,20 @@ impl NetworkIntelTracker {
             return;
         }
         let excess = self.actors.len() - MAX_ACTORS;
-        let mut oldest: Vec<((u32, u64), u64)> = self
+        // R27-T2-03: Evict idle single-dial actors before actors holding active
+        // multi-step correlation state (preps, listens, accepts, or unconfirmed connects).
+        let mut oldest: Vec<((u32, u64), (bool, u64))> = self
             .actors
             .iter()
-            .map(|(k, st)| (*k, st.last_seen_ns))
+            .map(|(k, st)| {
+                let has_corr = !st.preps.is_empty()
+                    || !st.listens.is_empty()
+                    || !st.accepts.is_empty()
+                    || st.connects.iter().any(|c| c.verdict.is_none());
+                (*k, (has_corr, st.last_seen_ns))
+            })
             .collect();
-        oldest.sort_unstable_by_key(|(_, seen)| *seen);
+        oldest.sort_unstable_by_key(|(_, rank)| *rank);
         for (key, _) in oldest.into_iter().take(excess) {
             if self.actors.remove(&key).is_some() {
                 self.loss.actors_evicted = self.loss.actors_evicted.saturating_add(1);
@@ -614,8 +622,21 @@ impl NetworkIntelTracker {
                 }
             }
         }
-        while self.pending.len() >= MAX_PENDING {
-            self.pending.pop_front();
+        // R27-T2-02: Never let unanchored (starttime == None) bursts evict higher-severity
+        // anchored correlation findings from self.pending.
+        if self.pending.len() >= MAX_PENDING {
+            if ev.actor.starttime.is_none() {
+                if let Some(pos) = self.pending.iter().position(|p| p.actor.starttime.is_none()) {
+                    self.pending.remove(pos);
+                } else {
+                    self.loss.pending_dropped = self.loss.pending_dropped.saturating_add(1);
+                    return;
+                }
+            } else if let Some(pos) = self.pending.iter().position(|p| p.actor.starttime.is_none()) {
+                self.pending.remove(pos);
+            } else {
+                self.pending.pop_front();
+            }
             self.loss.pending_dropped = self.loss.pending_dropped.saturating_add(1);
         }
         self.pending.push_back(ev);
@@ -823,13 +844,15 @@ impl NetworkIntelTracker {
         ips.sort_unstable();
         ips.dedup();
         if ips.len() >= h_min && (!common_port(port) || shell) {
+            // R37-T2-12: Capture true distinct_ips count before truncating sample to 8.
+            let total_ips = ips.len();
             let sample: Vec<&str> = ips.into_iter().take(8).collect();
             return Some((
                 Signal::HorizontalDiscovery,
                 serde_json::json!({
                     "reason": "many_addresses_same_port",
                     "window_secs": DISCOVERY_WINDOW_NS / 1_000_000_000,
-                    "distinct_ips": sample.len(),
+                    "distinct_ips": total_ips,
                     "port": port,
                     "sample_ips": sample,
                     "claim": "dial pattern only; no packets, probes, or responses were inspected",
@@ -846,13 +869,15 @@ impl NetworkIntelTracker {
         ports.sort_unstable();
         ports.dedup();
         if ports.len() >= v_min && (!ports.iter().all(|p| common_port(*p)) || shell) {
+            // R37-T2-12: Capture true distinct_ports count before truncating sample to 16.
+            let total_ports = ports.len();
             let sample: Vec<u16> = ports.into_iter().take(16).collect();
             return Some((
                 Signal::VerticalDiscovery,
                 serde_json::json!({
                     "reason": "many_ports_same_address",
                     "window_secs": DISCOVERY_WINDOW_NS / 1_000_000_000,
-                    "distinct_ports": sample.len(),
+                    "distinct_ports": total_ports,
                     "dest_ip": ip,
                     "sample_ports": sample,
                     "claim": "dial pattern only; no packets, probes, or responses were inspected",

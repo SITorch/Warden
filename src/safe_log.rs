@@ -255,19 +255,40 @@ fn redact_line(line: &str) -> String {
 /// (distinct from cryptographic audit/binary digests such as `sha256` or `audit_*`).
 fn is_secret_json_key(key: &str) -> bool {
     let lower = key.to_ascii_lowercase();
-    if lower.starts_with("audit_") {
+    // R37-T3-02: Only exempt the exact 7 non-secret audit seal keys.
+    if crate::audit_chain::is_audit_seal_key(&lower) {
         return false;
     }
-    SECRET_KEYS.iter().any(|&sk| {
+    if SECRET_KEYS.iter().any(|&sk| {
         if sk == "mac" {
             lower == "mac"
         } else {
-            lower == sk || lower.ends_with(&format!("_{sk}")) || lower.ends_with(&format!("-{sk}"))
+            lower == sk
+                || lower.ends_with(&format!("_{sk}"))
+                || lower.ends_with(&format!("-{sk}"))
+                || lower.starts_with(&format!("{sk}_"))
+                || lower.starts_with(&format!("{sk}-"))
+                || lower.contains(&format!("_{sk}_"))
+                || lower.contains(&format!("-{sk}-"))
         }
-    }) || matches!(
+    }) {
+        return true;
+    }
+    // R21-T2-04: Catch suffixed/variant credential keys (e.g. `api_key_v2`,
+    // `private_key_pem`, `session_cookie_id`, `auth_header`, `jwt_payload`).
+    let segments: Vec<&str> = lower.split(['_', '-']).filter(|s| !s.is_empty()).collect();
+    if segments.iter().any(|s| {
+        matches!(
+            *s,
+            "password" | "passwd" | "secret" | "token" | "cookie" | "jwt" | "credential" | "credentials"
+        )
+    }) {
+        return true;
+    }
+    matches!(
         lower.as_str(),
-        "proxy_authorization" | "cookie" | "set_cookie" | "bearer_token"
-    )
+        "proxy_authorization" | "cookie" | "set_cookie" | "bearer_token" | "auth_header"
+    ) || (lower.contains("private_key") || lower.contains("private-key"))
 }
 
 /// RASA-093: Recursively scrub credentials in JSON finding detail payloads while
@@ -287,16 +308,21 @@ pub(crate) fn redact_json_value(val: &mut serde_json::Value) {
         }
         serde_json::Value::Object(map) => {
             for (k, v) in map.iter_mut() {
-                if k.starts_with("audit_") {
+                // R37-T3-02: Only exempt the exact 7 non-secret audit seal keys.
+                if crate::audit_chain::is_audit_seal_key(k) {
                     continue;
                 }
                 if is_secret_json_key(k) {
-                    if let serde_json::Value::String(s) = v {
-                        if !s.is_empty() && s != REDACTED {
-                            *s = REDACTED.to_string();
+                    // R30-T2-04: Redact ALL non-null/non-empty value types under secret keys
+                    // (strings, numbers, arrays, objects) so structured secret values never leak.
+                    match v {
+                        serde_json::Value::Null => {}
+                        serde_json::Value::String(s) if s.is_empty() || s == REDACTED => {}
+                        _ => {
+                            *v = serde_json::Value::String(REDACTED.to_string());
                         }
-                        continue;
                     }
+                    continue;
                 }
                 redact_json_value(v);
             }
