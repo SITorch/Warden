@@ -100,7 +100,7 @@ STAGE_ESC="$(printf '%s' "$STAGE" | sed 's/[.[\*^$+?(){}|]/\\&/g')"
 if grep -rnE "(/home/[a-zA-Z0-9_-]+|/Users/[a-zA-Z0-9_-]+|BEGIN (RSA |EC |OPENSSH |PGP )?PRIVATE KEY|gh[pousr]_[a-zA-Z0-9]{20,}|github_pat_[a-zA-Z0-9_]{20,}|(AKIA|ASIA)[0-9A-Z]{16}|sk-[a-zA-Z0-9]{20,}|xox[baprs]-[a-zA-Z0-9-]{10,})" \
      "$STAGE" \
      2>/dev/null | grep -vE "^${STAGE_ESC}/scripts/export_clean_release\.sh:" \
-     | grep -vE '(/home/user"|/home/user/|/home/u/|/home/dev/warden|src/safe_log\.rs:[0-9]+:.*KEY_CANARY|src/persistence\.rs:[0-9]+:.*classify_artifact\("/home/alice/\.zshrc"\))'; then
+     | grep -vE '(/home/user"|/home/user/|/home/u/|/home/dev/warden|src/safe_log\.rs:[0-9]+:.*KEY_CANARY|src/persistence\.rs:[0-9]+:.*classify_artifact\("/home/alice/\.zshrc"\)|tests/hardened_v4_regression_tests\.rs:[0-9]+:.*analyze_cloud_ai_file_access\("/home/dev/\.aws/credentials"|src/cis_audit\.rs:[0-9]+:.*passwd_bytes\.extend_from_slice\(b"bad:[^"]*/home/bad:)'; then
   fail "potential path or secret leak detected in staged tree (see above)"
 fi
 
