@@ -1,6 +1,6 @@
 #![cfg(test)]
 use super::*;
-use std::net::{SocketAddr, TcpListener};
+use std::net::{IpAddr, SocketAddr, TcpListener};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
@@ -411,6 +411,29 @@ fn connect_err(ctx: &TlsContext, ip: IpAddr, port: u16, host: &str) -> String {
     match ctx.connect(tcp, host) {
         Ok(_) => panic!("TLS to {host} must be rejected"),
         Err(e) => format!("{e:#}"),
+    }
+}
+
+#[test]
+fn l4_03_malformed_ip_literal_zones_fail_closed_before_handshake() {
+    let listener = listen_port(IpAddr::V4(std::net::Ipv4Addr::LOCALHOST));
+    let port = listener.local_addr().unwrap().port();
+    let f = Fixtures::new("badzone");
+    let ctx = f.context();
+    for bad in [
+        "10.0.0.5%eth0",
+        "::ffff:10.0.0.5%eth0",
+        "fe80::1%",
+        "[fe80::1",
+        "fe80::1]",
+        "fe80::1%bad!zone",
+        "fe80::1%eth0%extra",
+    ] {
+        let err = connect_err(&ctx, IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), port, bad);
+        assert!(
+            err.contains("invalid bridge TLS hostname"),
+            "hostname {bad:?} must fail closed before handshake: {err}"
+        );
     }
 }
 

@@ -56,13 +56,29 @@ ExecStart=/usr/local/libexec/warden/warden-tracefs-grant apply
 # would leave an unrelated group with read access to kernel trace data.
 ExecStop=/usr/local/libexec/warden/warden-tracefs-grant restore
 
-# The helper only remounts tracefs and writes one numeric state file under
-# /run. Keep the capability set and syscall surface to exactly that.
+# The helper only remounts tracefs, writes one numeric state file under /run
+# and re-reads that state file on check/restore. Keep the capability set and
+# syscall surface to exactly that. L5-03: the filesystem stays read-only except
+# /run (the state file), and the remaining sandbox directives mirror the other
+# hardened Warden units.
 CapabilityBoundingSet=CAP_SYS_ADMIN
 NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/run
 ProtectHome=yes
 ProtectControlGroups=yes
+ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectKernelLogs=yes
+ProtectClock=yes
+PrivateDevices=yes
 PrivateTmp=yes
 RestrictAddressFamilies=none
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+UMask=0077
+SystemCallFilter=@system-service @mount
+SystemCallErrorNumber=EPERM

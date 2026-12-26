@@ -622,29 +622,50 @@ impl OriginTarget {
             Some(i) => (&rest[..i], &rest[i..]),
             None => (rest, ""),
         };
-        let authority = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+        // L4-03: bridge.rs rejects userinfo and unbracketed IPv6; stay consistent
+        // rather than silently stripping credentials or splitting IPv6 on ':'.
+        if authority.contains('@') {
+            anyhow::bail!("cloud_control: bridge.url must not contain userinfo ('@')");
+        }
+        if !authority.starts_with('[') && authority.matches(':').count() > 1 {
+            anyhow::bail!(
+                "cloud_control: unbracketed IPv6 literal in bridge.url; write it as [addr]:port"
+            );
+        }
         let default_port = if use_tls { 443 } else { 80 };
         let (host, port) = if let Some(b) = authority.strip_prefix('[') {
             let (h, after) = b
                 .split_once(']')
                 .ok_or_else(|| anyhow::anyhow!("malformed IPv6 origin authority"))?;
-            let bare = h.split('%').next().unwrap_or(h).to_string();
-            let port = if let Some(p) = after.strip_prefix(':') {
-                p.parse::<u16>()?
-            } else {
-                default_port
+            // Validate bracket literal and optional RFC 6874 zone via the shared
+            // canonical parser; any trailing garbage after ']' fails closed.
+            let parsed = crate::net_canon::parse_canonical_ip(h)
+                .ok_or_else(|| anyhow::anyhow!("invalid bracketed IPv6 origin literal"))?;
+            let port = match after {
+                "" => default_port,
+                tail => {
+                    let p = tail
+                        .strip_prefix(':')
+                        .ok_or_else(|| anyhow::anyhow!("malformed IPv6 origin authority"))?;
+                    if p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()) {
+                        anyhow::bail!("invalid origin port");
+                    }
+                    p.parse::<u16>()?
+                }
             };
-            (bare, port)
+            (parsed.to_string(), port)
         } else if let Some((h, p)) = authority.rsplit_once(':') {
-            if !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) {
-                (h.to_string(), p.parse::<u16>()?)
-            } else {
-                (authority.to_string(), default_port)
+            if p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()) {
+                anyhow::bail!("invalid origin port");
             }
+            (h.to_string(), p.parse::<u16>()?)
         } else {
             (authority.to_string(), default_port)
         };
-        if host.is_empty() || host.bytes().any(|b| b <= 0x20 || b == 0x7f) {
+        if host.is_empty()
+            || host.bytes().any(|b| b <= 0x20 || b == 0x7f)
+            || host.chars().any(char::is_control)
+        {
             anyhow::bail!("cloud_control: invalid origin host");
         }
         let host_header = if host.contains(':') {
@@ -692,8 +713,7 @@ struct ControlHttpClient {
 /// Never emit a configured hostname SNI when dialing an IP literal (L-2), matching
 /// `bridge.rs` / `heartbeat.rs`. Empty/whitespace overrides fall back to `host`.
 fn tls_identity_for_origin<'a>(host: &'a str, configured_sni: Option<&'a str>) -> &'a str {
-    let bare = host.split('%').next().unwrap_or(host);
-    if bare.parse::<std::net::IpAddr>().is_ok() {
+    if crate::net_canon::parse_canonical_ip(host).is_some() {
         host
     } else {
         configured_sni
@@ -4708,9 +4728,9 @@ fn verify_and_parse_commands_with_keys(
                     if cmd_tenant != want_tenant {
                         log::error!(
                             "cloud_control: REJECTED command {} (tenant_id mismatch: got '{}', expected '{}'; MH-02)",
-                            cmd.id,
-                            cmd_tenant,
-                            want_tenant
+                            crate::safe_log::sanitize_log_field(&cmd.id, 128),
+                            crate::safe_log::sanitize_log_field(cmd_tenant, 128),
+                            crate::safe_log::sanitize_log_field(want_tenant, 128)
                         );
                         continue;
                     }
@@ -4729,15 +4749,26 @@ fn verify_and_parse_commands_with_keys(
                     ],
                 )
             }
-            None | Some("v1") | Some("") if !require_sig_v2 => format!(
-                "{}|{}|{}|{}|{}",
-                cmd.id,
-                cmd.node_id,
-                cmd.action,
-                cmd.payload_sha256.to_ascii_lowercase(),
-                exp_unix
-            )
-            .into_bytes(),
+            None | Some("v1") | Some("") if !require_sig_v2 => {
+                // L4-02: The legacy pipe-delimited preimage must never allow a
+                // wire-supplied node_id/action to inject an extra `|` field.
+                if cmd.node_id.contains('|') || cmd.action.contains('|') {
+                    log::error!(
+                        "cloud_control: REJECTED command {} (legacy v1 node_id/action contains forbidden '|' delimiter)",
+                        crate::safe_log::sanitize_log_field(&cmd.id, 128)
+                    );
+                    continue;
+                }
+                format!(
+                    "{}|{}|{}|{}|{}",
+                    cmd.id,
+                    cmd.node_id,
+                    cmd.action,
+                    cmd.payload_sha256.to_ascii_lowercase(),
+                    exp_unix
+                )
+                .into_bytes()
+            }
             None | Some("v1") | Some("") => {
                 log::error!(
                     "cloud_control: REJECTED command {} (legacy sig_version {:?} refused; v2 required by MH-02)",

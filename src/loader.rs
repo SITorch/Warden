@@ -251,36 +251,64 @@ pub const CFG_CRED_STATE_EMIT: u32 = 14;
 pub const CFG_CRED_ATTEMPT_EMIT: u32 = 15;
 pub const CFG_AGENT_TGID: u32 = 20;
 
-/// H-04: Extract the TGID in the root PID namespace (the value the kernel's
+/// Link target of the initial PID namespace (`/proc/self/ns/pid` on an
+/// ordinary host or init namespace).
+pub(crate) const INIT_PID_NAMESPACE_LINK: &str = "pid:[4026531836]";
+
+/// Extract the TGID in the root/initial PID namespace (the value the kernel's
 /// `bpf_get_current_pid_tgid() >> 32` reports) from `/proc/self/status`.
 ///
-/// The leftmost field of `NStgid:` is the TGID with respect to the PID
-/// namespace that mounted procfs (the root namespace on a normal host). This
-/// lets a Warden instance inside a non-init PID namespace still register the
-/// kernel-visible TGID instead of leaving `CFG_AGENT_TGID` at zero. Only when
-/// `NStgid:` is unavailable may an init-namespace process fall back to its own
-/// `process_id`; outside the init namespace an unresolvable TGID is a fatal
-/// attach error rather than a silent self-protection bypass.
+/// `NStgid:` only exposes namespaces at or below the PID namespace that mounted
+/// the procfs superblock. Inside a standard container with a private `/proc`,
+/// the line has a single field: the container-local TGID, which is NOT the
+/// host/root TGID and must never be published as `CFG_AGENT_TGID`.
+///
+/// Therefore:
+/// - Inside the init PID namespace (`in_init_pid_ns`), `process_id` is the
+///   kernel-visible TGID.
+/// - Outside it, the leftmost `NStgid:` field is accepted only when
+///   `procfs_in_init_pid_ns` proves the procfs superblock was mounted in the
+///   init PID namespace, there are at least two fields (an ancestor plus this
+///   namespace), the leftmost field is nonzero, and the rightmost field is
+///   this process's own TGID.
+/// - Anything else is a fatal attach error: Warden refuses to guess a host TGID
+///   rather than mis-protecting an unrelated host PID while leaving itself
+///   unprotected.
 pub(crate) fn root_pid_namespace_tgid_from_status(
     status: &str,
     process_id: u32,
     in_init_pid_ns: bool,
+    procfs_in_init_pid_ns: bool,
 ) -> anyhow::Result<u32> {
-    let ns_first = status.lines().find_map(|line| {
-        line.strip_prefix("NStgid:")
-            .and_then(|rest| rest.split_whitespace().next())
-            .and_then(|raw| raw.parse::<u32>().ok())
-    });
-    if let Some(tgid) = ns_first.filter(|tgid| *tgid != 0) {
-        return Ok(tgid);
+    if process_id == 0 {
+        anyhow::bail!("cannot resolve root PID namespace TGID: local process id is zero");
     }
-    if in_init_pid_ns && process_id != 0 {
+    if in_init_pid_ns {
         return Ok(process_id);
+    }
+    let fields: Vec<&str> = status
+        .lines()
+        .find_map(|line| line.strip_prefix("NStgid:"))
+        .map(|rest| rest.split_whitespace().collect())
+        .unwrap_or_default();
+    let parsed: Option<Vec<u32>> = fields
+        .iter()
+        .map(|raw| raw.parse::<u32>().ok())
+        .collect();
+    if procfs_in_init_pid_ns {
+        if let Some(ids) = parsed {
+            if ids.len() >= 2 && ids.first().copied().is_some_and(|tgid| tgid != 0)
+                && ids.last().copied() == Some(process_id)
+            {
+                return Ok(ids[0]);
+            }
+        }
     }
     anyhow::bail!(
         "cannot resolve root PID namespace TGID from /proc/self/status NStgid \
-         outside the init PID namespace (process id {process_id}); refusing to \
-         leave CFG_AGENT_TGID unset"
+         outside the init PID namespace (process id {process_id}); private procfs \
+         NStgid is namespace-local and is never accepted as the host TGID; \
+         refusing to leave CFG_AGENT_TGID unset"
     )
 }
 pub const CFG_CONTAINMENT_ARM: u32 = crate::egress::CFG_CONTAINMENT_ARM;

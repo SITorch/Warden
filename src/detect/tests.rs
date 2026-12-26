@@ -678,7 +678,77 @@ fn deny_rules_override_an_allowlisted_port_but_not_an_unspecified_address() {
         "egress_denied_by_policy"
     );
     // A socket with no peer is not a dial to the denied address at all.
-    assert!(det.judge(&connect_event("0.0.0.0:4444")).is_none());
+    assert!(det.judge(&connect_event("0.0.0.0:0")).is_none());
+}
+
+#[test]
+fn l3_01_unspecified_destination_with_nonzero_port_is_judged() {
+    let det = detector_with(NetworkRules {
+        app_egress_only: false,
+        allow_loopback: false,
+        ..NetworkRules::default()
+    });
+    for dest in ["0.0.0.0:4444", "[::]:443", "[::ffff:0.0.0.0]:443"] {
+        let f = det
+            .judge(&connect_event(dest))
+            .expect("non-zero-port unspecified destination must not be suppressed");
+        assert_eq!(f.detail["reason"], "egress_not_allowlisted", "{dest}");
+        assert_eq!(f.detail["dest_port"], if dest.ends_with(":4444") { 4444 } else { 443 });
+    }
+    for dest in ["0.0.0.0:0", "[::]:0", "0.0.0.0", "[::]"] {
+        assert!(
+            det.judge(&connect_event(dest)).is_none(),
+            "{dest} is a genuine no-peer socket state"
+        );
+    }
+}
+
+#[test]
+fn l3_02_egress_allow_matches_canonical_endpoints() {
+    let det = detector_with(NetworkRules {
+        egress_allow: vec![
+            " [::ffff:203.0.113.4]:443 ".into(),
+            " 203.0.113.9 ".into(),
+            "2001:0db8::1".into(),
+        ],
+        ..NetworkRules::default()
+    });
+    assert!(det.judge(&connect_event("203.0.113.4:443")).is_none());
+    assert!(det.judge(&connect_event("203.0.113.9:8080")).is_none());
+    assert!(det.judge(&connect_event("[2001:db8::1]:8443")).is_none());
+    assert!(det.judge(&connect_event("203.0.113.4:444")).is_some());
+}
+
+#[test]
+fn l3_03_high_severity_findings_bind_nonzero_event_timestamp() {
+    let ts = 1_726_000_000_123_456_789u64;
+    let det = detector_with(NetworkRules::default());
+    let mut e = connect_event("203.0.113.4:443");
+    e.ts_ns = ts;
+    let f = det.judge(&e).expect("unlisted egress finding");
+    assert_eq!(f.source_ts_ns, ts);
+
+    let ddet = detector_with(NetworkRules {
+        deny_destinations: vec!["203.0.113.4:443".into()],
+        ..NetworkRules::default()
+    });
+    let mut de = connect_event("203.0.113.4:443");
+    de.ts_ns = ts;
+    let f = ddet.judge(&de).expect("denied destination finding");
+    assert_eq!(f.source_ts_ns, ts);
+
+    let fdet = file_detector_with(FileRules::default());
+    let me = std::process::id();
+    let f = fdet
+        .judge(&file_event(me, FileOp::Rename, "report.docx.locked", ts))
+        .expect("ransom extension finding");
+    assert_eq!(f.source_ts_ns, ts);
+
+    let adet = Detector::new(Config::safe_default());
+    let mut a = access_event(AccessHook::Open, WARDEN_INTENT_READ, true, 1000);
+    a.ts_ns = ts;
+    let f = adet.judge(&a).expect("guarded access finding");
+    assert_eq!(f.source_ts_ns, ts);
 }
 
 #[test]
@@ -766,22 +836,22 @@ fn loopback_egress_is_silent_by_default() {
 fn an_unconnected_socket_is_not_egress() {
     // Live shapes from 2026-11-18 (§113.2). `[::]:22` killed sshd-session,
     // `[2a00::]:0` filled the spool, and the zero spellings are the same
-    // state. None of them names a peer, so none of them may fire.
+    // state. L3-01: only port-less and port-0 unspecified shapes are local
+    // socket states; non-zero port dials to 0.0.0.0/:: are judged as egress.
     let det = detector_with(NetworkRules {
         app_egress_only: false,
         ..NetworkRules::default()
     });
-    for dest in [
-        "0.0.0.0:22",
-        "[::]:22",
-        "[::]:0",
-        "0.0.0.0:0",
-        "[2a00::]:0",
-        "[::ffff:0.0.0.0]:443",
-    ] {
+    for dest in ["[::]:0", "0.0.0.0:0", "[2a00::]:0", "0.0.0.0", "[::]"] {
         assert!(
             det.judge(&connect_event(dest)).is_none(),
             "{dest} is a local socket state, not a destination"
+        );
+    }
+    for dest in ["0.0.0.0:22", "[::]:22", "[::ffff:0.0.0.0]:443"] {
+        assert!(
+            det.judge(&connect_event(dest)).is_some(),
+            "{dest} has a real port and must be judged as egress"
         );
     }
 }

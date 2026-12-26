@@ -235,9 +235,86 @@ def check_rust_safety() -> list[str]:
     return errors
 
 
+SECTION_REQUIRED = {
+    "OnFailure": "Unit",
+    "Requires": "Unit",
+    "After": "Unit",
+    "NoNewPrivileges": "Service",
+    "ProtectSystem": "Service",
+    "ProtectHome": "Service",
+    "ProtectKernelTunables": "Service",
+    "ProtectKernelModules": "Service",
+    "ProtectControlGroups": "Service",
+    "ProtectKernelLogs": "Service",
+    "ProtectClock": "Service",
+    "PrivateDevices": "Service",
+    "PrivateTmp": "Service",
+    "RestrictAddressFamilies": "Service",
+    "RestrictRealtime": "Service",
+    "RestrictSUIDSGID": "Service",
+    "RestrictNamespaces": "Service",
+    "LockPersonality": "Service",
+    "MemoryDenyWriteExecute": "Service",
+    "UMask": "Service",
+    "SystemCallFilter": "Service",
+    "SystemCallErrorNumber": "Service",
+    "CapabilityBoundingSet": "Service",
+    "AmbientCapabilities": "Service",
+    "User": "Service",
+    "Group": "Service",
+    "EnvironmentFile": "Service",
+    "ExecStart": "Service",
+    "ReadWritePaths": "Service",
+    "Sockets": "Service",
+}
+
+TRUE_VALUES = {"true", "yes", "1"}
+
+
+def parse_systemd_directives(
+    unit_path: pathlib.Path,
+) -> tuple[dict[str, list[str]], list[tuple[str, str, str]]]:
+    """Parse active systemd directives keyed by ``section.key``.
+
+    L6-03: Section qualification is mandatory. A hardening directive placed in
+    the wrong INI section is silently ignored by systemd; keying by
+    ``f"{section}.{key}"`` makes the required-section check see the omission.
+    CapabilityBoundingSet is accumulated across repeated active lines and
+    cleared by an empty assignment, matching systemd semantics. Raw active
+    entries are returned too so misplaced known directives can be reported.
+    """
+    directives: dict[str, list[str]] = {}
+    entries: list[tuple[str, str, str]] = []
+    section = ""
+    for raw in unit_path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith(("#", ";")):
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            section = line[1:-1].strip()
+            continue
+        if "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        k = key.strip()
+        v = value.strip()
+        entries.append((section, k, v))
+        full = f"{section}.{k}"
+        if k == "CapabilityBoundingSet" and section == "Service":
+            if v == "":
+                directives[full] = [""]
+            else:
+                prev = [part for part in directives.get(full, []) if part]
+                prev.append(v)
+                directives[full] = [" ".join(prev)]
+        else:
+            directives.setdefault(full, []).append(v)
+    return directives, entries
+
+
 def check_systemd_hardening() -> list[str]:
     """W8-M85 / R24-T3-02: Validate exact systemd key=value hardening directives
-    across all 5 shipped systemd units."""
+    across all 5 shipped systemd units, with section-qualified keys (L6-03)."""
     errors: list[str] = []
     units = [
         ROOT / "systemd" / "warden.service",
@@ -251,55 +328,70 @@ def check_systemd_hardening() -> list[str]:
         if not unit_path.is_file():
             errors.append(f"{rel}: missing systemd unit")
             continue
-        directives: dict[str, list[str]] = {}
-        section = ""
-        for raw in unit_path.read_text(encoding="utf-8").splitlines():
-            line = raw.strip()
-            if not line or line.startswith(("#", ";")):
-                continue
-            if line.startswith("[") and line.endswith("]"):
-                section = line[1:-1].strip()
-                continue
-            if "=" not in line:
-                continue
-            key, value = line.split("=", 1)
-            k = key.strip()
-            v = value.strip()
-            # R38-T3-05: Enforce [Unit] vs [Service] section ownership and
-            # accumulate CapabilityBoundingSet across repeated lines (clearing on empty).
-            if k == "OnFailure" and section != "Unit":
-                continue
-            if k in ("NoNewPrivileges", "ProtectSystem", "PrivateDevices", "PrivateTmp", "CapabilityBoundingSet") and section != "Service":
-                continue
-            if k == "CapabilityBoundingSet":
-                if v == "":
-                    directives[k] = [""]
-                else:
-                    prev = [p for p in directives.get(k, []) if p]
-                    prev.append(v)
-                    directives[k] = [" ".join(prev)]
-            else:
-                directives.setdefault(k, []).append(v)
+        directives, entries = parse_systemd_directives(unit_path)
+        # R38-T3-05 / L6-03: Enforce [Unit] vs [Service] section ownership for
+        # every known section-sensitive directive, even when a duplicate in the
+        # correct section would otherwise mask the misplaced copy.
+        for section, key, _value in entries:
+            required_section = SECTION_REQUIRED.get(key)
+            if required_section is not None and section != required_section:
+                errors.append(
+                    f"{rel}: '{key}=' appears under [{section}] but is only "
+                    f"effective under [{required_section}]"
+                )
+
+        def required_section_for(key: str) -> str:
+            if key == "OnFailure":
+                return "Unit"
+            return "Service"
 
         if rel.name in ("warden.service", "warden-bpf.service"):
-            required_keys = REQUIRED_SYSTEMD_VALUES
+            required_keys = {
+                f"{required_section_for(key)}.{key}": allowed
+                for key, allowed in REQUIRED_SYSTEMD_VALUES.items()
+            }
         elif rel.name == "warden-priv.service":
             required_keys = {
-                k: v
-                for k, v in REQUIRED_SYSTEMD_VALUES.items()
-                if k in ("NoNewPrivileges", "ProtectSystem", "PrivateDevices", "PrivateTmp", "OnFailure")
+                f"{required_section_for(key)}.{key}": allowed
+                for key, allowed in REQUIRED_SYSTEMD_VALUES.items()
+                if key
+                in (
+                    "NoNewPrivileges",
+                    "ProtectSystem",
+                    "PrivateDevices",
+                    "PrivateTmp",
+                    "OnFailure",
+                )
             }
         elif rel.name == "warden-tracefs.service":
+            # L5-03 / L6-03: the root tracefs grant helper must carry the full
+            # sandbox hardening set alongside its single CAP_SYS_ADMIN.
             required_keys = {
-                k: v
-                for k, v in REQUIRED_SYSTEMD_VALUES.items()
-                if k in ("NoNewPrivileges", "PrivateTmp")
+                "Service.NoNewPrivileges": TRUE_VALUES,
+                "Service.ProtectSystem": REQUIRED_SYSTEMD_VALUES["ProtectSystem"],
+                "Service.ProtectHome": TRUE_VALUES,
+                "Service.ProtectControlGroups": TRUE_VALUES,
+                "Service.ProtectKernelTunables": TRUE_VALUES,
+                "Service.ProtectKernelModules": TRUE_VALUES,
+                "Service.ProtectKernelLogs": TRUE_VALUES,
+                "Service.ProtectClock": TRUE_VALUES,
+                "Service.PrivateDevices": TRUE_VALUES,
+                "Service.PrivateTmp": TRUE_VALUES,
+                "Service.ReadWritePaths": {"/run"},
+                "Service.RestrictRealtime": TRUE_VALUES,
+                "Service.RestrictSUIDSGID": TRUE_VALUES,
+                "Service.RestrictNamespaces": TRUE_VALUES,
+                "Service.LockPersonality": TRUE_VALUES,
+                "Service.MemoryDenyWriteExecute": TRUE_VALUES,
+                "Service.UMask": {"0077"},
+                "Service.SystemCallFilter": {"@system-service @mount"},
+                "Service.SystemCallErrorNumber": {"EPERM"},
             }
         else:  # warden-deadman@.service
             required_keys = {
-                k: v
-                for k, v in REQUIRED_SYSTEMD_VALUES.items()
-                if k in ("NoNewPrivileges", "ProtectSystem", "PrivateDevices", "PrivateTmp")
+                f"{required_section_for(key)}.{key}": allowed
+                for key, allowed in REQUIRED_SYSTEMD_VALUES.items()
+                if key in ("NoNewPrivileges", "ProtectSystem", "PrivateDevices", "PrivateTmp")
             }
 
         for key, allowed in required_keys.items():
@@ -313,14 +405,14 @@ def check_systemd_hardening() -> list[str]:
                     f"{rel}: '{key}={effective}' is not in allowed hardened values {sorted(allowed)}"
                 )
 
-        cap_vals = directives.get("CapabilityBoundingSet")
+        cap_vals = directives.get("Service.CapabilityBoundingSet")
         if rel.name == "warden-deadman@.service":
             if not cap_vals or cap_vals[-1] != "":
                 errors.append(f"{rel}: deadman unit must drop all capabilities ('CapabilityBoundingSet=')")
-            if directives.get("RestrictAddressFamilies", [""])[-1] != "AF_UNIX":
+            if directives.get("Service.RestrictAddressFamilies", [""])[-1] != "AF_UNIX":
                 errors.append(f"{rel}: deadman unit must restrict address families to AF_UNIX")
         elif not cap_vals or not cap_vals[-1]:
-            errors.append(f"{rel}: missing non-empty 'CapabilityBoundingSet='")
+            errors.append(f"{rel}: missing non-empty 'Service.CapabilityBoundingSet='")
         else:
             caps = set(cap_vals[-1].split())
             bad_caps = sorted(caps & FORBIDDEN_SYSTEMD_CAPS)
@@ -340,9 +432,9 @@ def check_systemd_hardening() -> list[str]:
                     errors.append(
                         f"{rel}: broker CapabilityBoundingSet has non-attach capabilities {extra}"
                     )
-                if directives.get("RestrictAddressFamilies", [""])[-1] != "AF_UNIX":
+                if directives.get("Service.RestrictAddressFamilies", [""])[-1] != "AF_UNIX":
                     errors.append(f"{rel}: broker must restrict address families to AF_UNIX")
-                if "User" in directives:
+                if "Service.User" in directives:
                     errors.append(
                         f"{rel}: broker must run as root with bounded caps to match default peer 0:0"
                     )
@@ -353,8 +445,12 @@ def check_systemd_hardening() -> list[str]:
                     errors.append(
                         f"{rel}: priv broker CapabilityBoundingSet has unexpected capabilities {extra}"
                     )
-                if directives.get("RestrictAddressFamilies", [""])[-1] != "AF_UNIX":
+                if directives.get("Service.RestrictAddressFamilies", [""])[-1] != "AF_UNIX":
                     errors.append(f"{rel}: priv broker must restrict address families to AF_UNIX")
+                if directives.get("Service.User", [""])[-1] != "warden-priv":
+                    errors.append(f"{rel}: priv broker must run as User=warden-priv")
+                if directives.get("Service.Group", [""])[-1] != "warden-priv":
+                    errors.append(f"{rel}: priv broker must run as Group=warden-priv")
             elif rel.name == "warden-tracefs.service":
                 allowed_tracefs_caps = {"CAP_SYS_ADMIN"}
                 extra = sorted(caps - allowed_tracefs_caps)
@@ -362,7 +458,7 @@ def check_systemd_hardening() -> list[str]:
                     errors.append(
                         f"{rel}: tracefs helper CapabilityBoundingSet has unexpected capabilities {extra}"
                     )
-                if directives.get("RestrictAddressFamilies", [""])[-1] != "none":
+                if directives.get("Service.RestrictAddressFamilies", [""])[-1] != "none":
                     errors.append(f"{rel}: tracefs helper must set RestrictAddressFamilies=none")
 
     # H-01: both opt-in brokers lack CAP_CHOWN and must receive their listener
@@ -385,19 +481,7 @@ def check_systemd_hardening() -> list[str]:
         if not socket_path.is_file():
             errors.append(f"{rel}: missing systemd socket unit (H-01)")
             continue
-        socket_directives: dict[str, list[str]] = {}
-        section = ""
-        for raw in socket_path.read_text(encoding="utf-8").splitlines():
-            line = raw.strip()
-            if not line or line.startswith(("#", ";")):
-                continue
-            if line.startswith("[") and line.endswith("]"):
-                section = line[1:-1].strip()
-                continue
-            if "=" not in line:
-                continue
-            key, value = line.split("=", 1)
-            socket_directives.setdefault(f"{section}.{key.strip()}", []).append(value.strip())
+        socket_directives, _entries = parse_systemd_directives(socket_path)
         expected = {
             "Unit.PartOf": "warden.service",
             "Socket.ListenSequentialPacket": spec["listen"],
@@ -422,19 +506,24 @@ def check_systemd_hardening() -> list[str]:
             errors.append(f"{service_path.relative_to(ROOT)}: missing systemd unit")
             continue
         service_text = service_path.read_text(encoding="utf-8")
-        active = [
-            line.strip()
-            for line in service_text.splitlines()
-            if line.strip() and not line.strip().startswith(("#", ";"))
-        ]
-        for required in (
-            f"Requires={socket_name}",
-            f"After=local-fs.target {socket_name}",
-            f"Sockets={socket_name}",
+        service_directives, _service_entries = parse_systemd_directives(service_path)
+        for key, want in (
+            ("Unit.Requires", socket_name),
+            ("Unit.After", f"local-fs.target {socket_name}"),
+            ("Service.Sockets", socket_name),
         ):
-            if required not in active:
+            vals = service_directives.get(key)
+            if not vals:
+                section, short = key.split(".", 1)
                 errors.append(
-                    f"{service_path.relative_to(ROOT)}: missing '{required}' (H-01 socket activation)"
+                    f"{service_path.relative_to(ROOT)}: missing '{short}={want}' "
+                    f"under [{section}] (H-01 socket activation)"
+                )
+            elif vals[-1] != want:
+                section, short = key.split(".", 1)
+                errors.append(
+                    f"{service_path.relative_to(ROOT)}: '[{section}] {short}={vals[-1]}' "
+                    f"must be '{want}' (H-01 socket activation)"
                 )
         if spec["forbidden_cli"] in service_text:
             errors.append(

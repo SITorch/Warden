@@ -35,7 +35,7 @@ mkdir -p %{buildroot}
 cp -a %{_sourcedir}/root/. %{buildroot}/
 
 %check
-echo "01e9799bd1fd277e1465a3c4bac21aa18ce447b19af579564675df56ce11269a  %{buildroot}/usr/sbin/warden" | sha256sum -c -
+echo "1e39f550b9aa201e48532fe85a3ae37408f469d10cb3729f7943101036042e81  %{buildroot}/usr/sbin/warden" | sha256sum -c -
 
 %pre
 getent group warden >/dev/null 2>&1 || groupadd -r warden || {
@@ -51,6 +51,22 @@ getent passwd warden >/dev/null 2>&1 || {
     echo "warden: ERROR: the warden user is missing after account setup" >&2
     exit 1
 }
+# H-01: dedicated account for the optional responder broker, distinct from
+# `warden`; provision a fallback here as well as in warden.sysusers so a host
+# without systemd-sysusers can still enable the opt-in broker units.
+getent group warden-priv >/dev/null 2>&1 || groupadd -r warden-priv || {
+    echo "warden: ERROR: could not create the warden-priv group" >&2
+    exit 1
+}
+getent passwd warden-priv >/dev/null 2>&1 || \
+    useradd -r -g warden-priv -d /var/lib/warden-priv -s /usr/sbin/nologin -M warden-priv || {
+    echo "warden: ERROR: could not create the warden-priv user" >&2
+    exit 1
+}
+getent passwd warden-priv >/dev/null 2>&1 || {
+    echo "warden: ERROR: the warden-priv user is missing after account setup" >&2
+    exit 1
+}
 exit 0
 
 %post
@@ -63,6 +79,22 @@ if [ -f /etc/warden/warden.toml ] && [ ! -L /etc/warden/warden.toml ]; then
     chmod 0640 /etc/warden/warden.toml
 fi
 install -d -m 0700 -o warden -g warden /var/lib/warden 2>/dev/null || :
+# L5-05: resolve numeric account ids once for the opt-in broker units; write
+# atomically (same-directory tempfile + rename) with root:warden 0640.
+if getent passwd warden >/dev/null 2>&1 && getent passwd warden-priv >/dev/null 2>&1; then
+    CORE_UID=$(id -u warden)
+    CORE_GID=$(getent group warden | cut -d: -f3)
+    PRIV_UID=$(id -u warden-priv)
+    PRIV_GID=$(getent group warden-priv | cut -d: -f3)
+    BROKER_IDS_TMP=$(mktemp /etc/warden/.broker-ids.env.XXXXXX) || :
+    if [ -n "${BROKER_IDS_TMP:-}" ]; then
+        printf 'WARDEN_BROKER_CORE_UID=%s\nWARDEN_BROKER_CORE_GID=%s\nWARDEN_PRIV_UID=%s\nWARDEN_PRIV_GID=%s\n' \
+            "$CORE_UID" "$CORE_GID" "$PRIV_UID" "$PRIV_GID" >"$BROKER_IDS_TMP"
+        chmod 0640 "$BROKER_IDS_TMP"
+        chown root:warden "$BROKER_IDS_TMP"
+        mv -f "$BROKER_IDS_TMP" /etc/warden/broker-ids.env || rm -f "$BROKER_IDS_TMP"
+    fi
+fi
 if [ -d /run/systemd/system ]; then
     systemctl daemon-reload >/dev/null 2>&1 || :
     # Upgrade only ($1 >= 2 in RPM; $1 == 1 is fresh install): a fresh install stays stopped and nothing calls `enable`.
@@ -75,12 +107,15 @@ echo "warden:   systemctl enable --now warden"
 
 %preun
 if [ "$1" -eq 0 ] && [ -d /run/systemd/system ]; then
-    systemctl stop warden.service >/dev/null 2>&1 || :
-    systemctl stop warden-bpf.service >/dev/null 2>&1 || :
-    systemctl stop warden-priv.service >/dev/null 2>&1 || :
-    systemctl stop warden-bpf.socket >/dev/null 2>&1 || :
-    systemctl stop warden-priv.socket >/dev/null 2>&1 || :
-    systemctl stop warden-tracefs.service >/dev/null 2>&1 || :
+    # L5-01: activation sockets stop before broker services in one transaction
+    # so a queued connection cannot respawn a broker during removal.
+    systemctl stop warden.service warden-bpf.socket warden-priv.socket \
+        warden-bpf.service warden-priv.service warden-tracefs.service \
+        >/dev/null 2>&1 || :
+    # L5-02: disable all six units on full removal.
+    systemctl disable warden.service warden-bpf.socket warden-priv.socket \
+        warden-bpf.service warden-priv.service warden-tracefs.service \
+        >/dev/null 2>&1 || :
 fi
 if [ "$1" -eq 0 ] && [ -x /usr/libexec/warden/warden-tracefs-grant ]; then
     /usr/libexec/warden/warden-tracefs-grant restore >/dev/null 2>&1 || :
@@ -120,7 +155,7 @@ exit 0
 %changelog
 * Fri Dec 25 2026 Warden Release Engineering <release@warden.invalid> - 0.1.0~rc.11-1
 - Release-candidate 11 candidate package (host-built GLIBC_2.39 binary
-  SHA-256 01e9799bd1fd277e1465a3c4bac21aa18ce447b19af579564675df56ce11269a;
+  SHA-256 1e39f550b9aa201e48532fe85a3ae37408f469d10cb3729f7943101036042e81;
   pure-Rust TLS, broker/priv systemd socket units). Not requalified.
 - Does not enable or start the service.
 

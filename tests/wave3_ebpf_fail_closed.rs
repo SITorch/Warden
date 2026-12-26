@@ -32,16 +32,35 @@ fn wave3_file_ioctl_fails_closed_on_probe_read_user_errors() {
 
 #[test]
 fn wave3_lpm_probe_walks_multiple_prefix_steps() {
+    // The kernel verifier rejects an inline 32/128-iteration loop around a
+    // noinline probe on 6.x (>1M processed insns).  The walk is therefore a
+    // bounded bpf_loop over an exact-match callback, one per prefix length;
+    // assert both the loop bound and every covering-prefix lookup step.
     let v4 = fn_body(BPF_C, "egress_lpm_probe_v4(");
+    let v4_cb = fn_body(BPF_C, "lpm_cov_walk_v4_cb(__u32 idx, void *ctx)");
     assert!(
-        v4.contains("for (int p = 31; p >= 0; p--)")
-            && v4.contains("bpf_map_lookup_elem(&egress_cov_v4, &k)"),
+        v4.contains("bpf_loop(32, lpm_cov_walk_v4_cb, &x, 0);")
+            && v4.contains("if (x.deny)")
+            && v4.contains("if (x.leaf_allow)")
+            && v4_cb.contains("if (idx >= 32u)")
+            && v4_cb.contains("__u32 p = 31u - idx;")
+            && v4_cb.contains("k.prefixlen = 64u + p;")
+            && v4_cb.contains("bpf_map_lookup_elem(&egress_cov_v4, &k)")
+            && v4_cb.contains("x->deny = rcov;")
+            && v4_cb.contains("if (!x->allow)"),
         "R30-T1-01: egress_lpm_probe_v4 must walk every IPv4 CIDR prefix /31../0 via exact-match egress_cov_v4"
     );
     let v6 = fn_body(BPF_C, "egress_lpm_probe_v6(");
+    let v6_cb = fn_body(BPF_C, "lpm_cov_walk_v6_cb(__u32 idx, void *ctx)");
     assert!(
-        v6.contains("for (int p = 127; p >= 0; p--)")
-            && v6.contains("bpf_map_lookup_elem(&egress_cov_v6, &k)"),
+        v6.contains("bpf_loop(128, lpm_cov_walk_v6_cb, &x, 0);")
+            && v6.contains("if (x.deny)")
+            && v6.contains("if (x.leaf_allow)")
+            && v6_cb.contains("if (idx >= 128u)")
+            && v6_cb.contains("k.prefixlen = 191u - idx;")
+            && v6_cb.contains("bpf_map_lookup_elem(&egress_cov_v6, &k)")
+            && v6_cb.contains("x->deny = rcov;")
+            && v6_cb.contains("if (!x->allow)"),
         "R30-T1-01: egress_lpm_probe_v6 must walk every IPv6 CIDR prefix /127../0 via exact-match egress_cov_v6"
     );
 }
@@ -68,9 +87,14 @@ fn wave3_umount_uses_core_field_offset_and_l4_parse_fails_closed() {
 #[test]
 fn wave3_ext_overflow_walks_ancestors_and_wildcard_proto() {
     let v4 = fn_body(BPF_C, "egress_skb_lpm_lookup_v4(");
+    let v4_ext = fn_body(BPF_C, "lpm_skb_ext_v4_cb(__u32 idx, void *ctx)");
     assert!(
-        v4.contains("bpf_skb_ancestor_cgroup_id(skb, lvl)")
-            && v4.contains("egress_lpm_probe_v4(anc, addr4, 0, 0, now_ns)"),
+        v4.contains("if (!x.deny && ext_overflow)")
+            && v4.contains("bpf_loop(9, lpm_skb_ext_v4_cb, &x, 0);")
+            && v4_ext.contains("bpf_skb_ancestor_cgroup_id(skb, lvl)")
+            && v4_ext.contains("if (idx == 8)")
+            && v4_ext.contains("egress_lpm_wildcard_deny_v4(anc, addr4, now_ns)")
+            && v4_ext.contains("if (r)"),
         "R12-H-02: egress_skb_lpm_lookup_v4 ext_overflow must check ancestors and wildcard proto 0"
     );
     let exact = fn_body(BPF_C, "egress_pkt_exact(");

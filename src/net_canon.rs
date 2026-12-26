@@ -99,6 +99,76 @@ pub fn canonicalize_ip_str(raw: &str) -> Option<String> {
     parse_canonical_ip(raw).map(|ip| ip.to_string())
 }
 
+/// Does an allow/deny rule entry (`ip`, `ip:port`, canonical or non-canonical,
+/// optionally bracketed/whitespace-padded) match a resolved destination?
+///
+/// Raw string equality is preserved first for operators who list an opaque
+/// destination verbatim; otherwise the entry is parsed as a `SocketAddr` or
+/// canonical IP so `[::ffff:10.0.0.5]`, `2001:0db8::1`, and whitespace-padded
+/// spellings compare identically to decoded destinations.
+pub fn endpoint_matches_rule_entry(
+    rule: &str,
+    dest: Option<&str>,
+    ip: Option<&str>,
+    port: Option<u16>,
+) -> bool {
+    let trimmed = rule.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if dest.is_some_and(|d| d == trimmed) {
+        return true;
+    }
+    if ip.is_some_and(|b| !b.is_empty() && b == trimmed) {
+        return true;
+    }
+    let target_ip = ip.and_then(parse_canonical_ip);
+    if let Ok(sa) = trimmed.parse::<std::net::SocketAddr>() {
+        return target_ip == Some(canonicalize_ip(sa.ip())) && port == Some(sa.port());
+    }
+    if let Some(rule_ip) = parse_canonical_ip(trimmed) {
+        return target_ip == Some(rule_ip);
+    }
+    false
+}
+
+/// Canonical destination-rule matching used by `deny_destinations`: endpoint/IP
+/// entries via [`endpoint_matches_rule_entry`], plus CIDR entries (including
+/// canonical IPv4/mapped-IPv6 cross-family prefix comparison).
+pub fn destination_matches_rule_entry(
+    rule: &str,
+    dest: Option<&str>,
+    ip: Option<&str>,
+    port: Option<u16>,
+) -> bool {
+    if endpoint_matches_rule_entry(rule, dest, ip, port) {
+        return true;
+    }
+    let trimmed = rule.trim();
+    let Some(target_ip) = ip.and_then(parse_canonical_ip) else {
+        return false;
+    };
+    let Some((net_ip, prefix)) = parse_canonical_cidr(trimmed) else {
+        return false;
+    };
+    match (target_ip, net_ip) {
+        (IpAddr::V4(t), IpAddr::V4(n)) => {
+            let mask = if prefix == 0 { 0u32 } else if prefix >= 32 { u32::MAX } else { u32::MAX << (32 - prefix) };
+            (u32::from(t) & mask) == (u32::from(n) & mask)
+        }
+        (IpAddr::V6(t), IpAddr::V6(n)) => {
+            let mask = if prefix == 0 { 0u128 } else if prefix >= 128 { u128::MAX } else { u128::MAX << (128 - prefix) };
+            (u128::from(t) & mask) == (u128::from(n) & mask)
+        }
+        // R36-T2-06: Match canonical IPv4 target against IPv6-mapped CIDRs (e.g. ::ffff:10.0.0.0/104).
+        (IpAddr::V4(t), IpAddr::V6(n)) => {
+            let mask = if prefix == 0 { 0u128 } else if prefix >= 128 { u128::MAX } else { u128::MAX << (128 - prefix) };
+            (u128::from(t.to_ipv6_mapped()) & mask) == (u128::from(n) & mask)
+        }
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

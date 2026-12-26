@@ -224,8 +224,7 @@ pub fn spawn_with_liveness(
                     Err(why) => log::debug!("heartbeat: beat sequence still not persisted: {why}"),
                 }
                 // IP literals never get a configured domain name as SNI (matches bridge::tls_identity).
-                let bare_host = target.host.split('%').next().unwrap_or(&target.host);
-                let sni = if bare_host.parse::<std::net::IpAddr>().is_ok() {
+                let sni = if crate::net_canon::parse_canonical_ip(&target.host).is_some() {
                     target.host.as_str()
                 } else {
                     cfg.tls_sni

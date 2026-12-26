@@ -354,6 +354,32 @@ class SbomIdentityTests(unittest.TestCase):
         self.assertEqual(report["status"], "FAIL")
         self.assertIn("CHECKSUM_MISMATCH", codes(report))
 
+    def test_ldconfig_parser_keeps_full_tag_group_and_fails_closed_on_multilib(self) -> None:
+        output = (
+            "\tlibc.so.6 (libc6, x86-64) => /lib/x86_64-linux-gnu/libc.so.6\n"
+            "\tlibc.so.6 (libc6) => /lib/i386-linux-gnu/libc.so.6\n"
+            "\tlibm.so.6 (libc6, x86-64) => /lib/x86_64-linux-gnu/libm.so.6\n"
+        )
+        parsed = csi.parse_ldconfig_cache(output)
+        self.assertEqual(len(parsed["libc.so.6"]), 2)
+        self.assertEqual(
+            csi.select_ldconfig_path("libc.so.6", parsed["libc.so.6"], ("x86-64",)),
+            "/lib/x86_64-linux-gnu/libc.so.6",
+        )
+        with self.assertRaises(csi.IdentityError):
+            csi.select_ldconfig_path("libc.so.6", parsed["libc.so.6"], ("aarch64",))
+        with self.assertRaises(csi.IdentityError):
+            csi.select_ldconfig_path(
+                "libc.so.6",
+                [
+                    (frozenset({"x86-64"}), "/lib/a/libc.so.6"),
+                    (frozenset({"x86-64"}), "/lib/b/libc.so.6"),
+                ],
+                ("x86-64",),
+            )
+        with self.assertRaises(csi.IdentityError):
+            csi.select_ldconfig_path("libc.so.6", parsed["libc.so.6"], ())
+
     def test_ldd_native_paths_extracts_only_resolved_libraries(self) -> None:
         output = """\tlinux-vdso.so.1 (0x00007fff)
 \tlibcrypto.so.3 => /usr/lib/x86_64-linux-gnu/libcrypto.so.3 (0x00007f00)

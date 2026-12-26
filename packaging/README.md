@@ -63,10 +63,10 @@ files are not modified.
 
 ```
 version 0.1.0-rc.11
-sha256  01e9799bd1fd277e1465a3c4bac21aa18ce447b19af579564675df56ce11269a
-bytes   11529512
-object  296b0174fd2fe125a1c2bc1010b136956f83af96949e83e5b5ad9fa52742f7c6
-fnv-1a  c0822507787a121d
+sha256  1e39f550b9aa201e48532fe85a3ae37408f469d10cb3729f7943101036042e81
+bytes   11579552
+object  45d1cd2f74d73e1903445ea76b2403329e33b627345b0fd6f9127f9865133dda
+fnv-1a  83cad63398ba88b5
 ```
 
 The binary is a host-built candidate (`target/release/warden`, dynamically

@@ -1387,6 +1387,38 @@ fn origin_target_preserves_proxy_prefix_and_ipv6_default_ports() {
 }
 
 #[test]
+fn l4_03_origin_target_rejects_userinfo_unbracketed_ipv6_and_malformed_authority() {
+    let mk_bridge = |url: &str| -> Bridge {
+        toml::from_str(&format!("url = \"{url}\"\napi_key = \"test\"\n")).expect("parse bridge")
+    };
+    for (url, needle) in [
+        ("https://user:pass@proxy.example.com/api/v1/ingest/findings", "userinfo"),
+        ("https://user@proxy.example.com/api/v1/ingest/findings", "userinfo"),
+        ("https://::1/api/v1/ingest/findings", "unbracketed IPv6"),
+        ("https://[::1/api/v1/ingest/findings", "malformed IPv6"),
+        ("https://[::1]garbage/api/v1/ingest/findings", "malformed IPv6"),
+        ("https://[::1]:abc/api/v1/ingest/findings", "invalid origin port"),
+        ("https://proxy.example.com:/api/v1/ingest/findings", "invalid origin port"),
+        ("https://[fe80::1%bad!zone]:443/api/v1/ingest/findings", "invalid bracketed IPv6"),
+    ] {
+        let err = OriginTarget::from_bridge(&mk_bridge(url))
+            .expect_err("malformed origin authority must fail closed")
+            .to_string();
+        assert!(err.contains(needle), "{url}: {err}");
+    }
+    let canonical =
+        OriginTarget::from_bridge(&mk_bridge("https://[2001:0db8::1]:443/api/v1/ingest/findings"))
+            .expect("canonical bracketed IPv6 origin");
+    assert_eq!(canonical.host, "2001:db8::1");
+    assert_eq!(canonical.host_header, "[2001:db8::1]");
+    let mapped =
+        OriginTarget::from_bridge(&mk_bridge("https://[::ffff:203.0.113.5]:8443/api/v1/ingest/findings"))
+            .expect("mapped IPv4 origin canonicalizes");
+    assert_eq!(mapped.host, "203.0.113.5");
+    assert_eq!(mapped.host_header, "203.0.113.5:8443");
+}
+
+#[test]
 fn hydrate_active_cloud_state_hydrates_shuns_with_bundles_and_fails_closed_on_corrupt_identity() {
     use std::os::unix::fs::PermissionsExt as _;
     use std::process::Command;
@@ -1973,6 +2005,41 @@ fn mh02_bundle_shun_and_commands_require_v2_by_default() {
     )
     .expect("explicit legacy mode accepts v1 command");
     assert_eq!(legacy_ok.len(), 1);
+
+    // L4-02: legacy v1 must reject '|' in node_id/action even with an
+    // otherwise valid signature over the pipe-delimited preimage.
+    for (bad_node, bad_action) in [
+        ("node|injected", "reload_policy"),
+        ("node-mh02", "reload|policy"),
+    ] {
+        let preimage = format!(
+            "cmd-pipe|{bad_node}|{bad_action}|{payload_sha}|{exp_unix}"
+        );
+        let sig = sign_msg_hex(&key_pem, preimage.as_bytes());
+        let body_pipe = wrap(serde_json::json!({
+            "id": "cmd-pipe",
+            "node_id": bad_node,
+            "action": bad_action,
+            "payload": payload,
+            "payload_sha256": payload_sha,
+            "expires_at": exp_rfc,
+            "signature_ed25519": sig,
+            "sig_version": "v1",
+        }));
+        let rejected = verify_and_parse_commands_with_keys(
+            std::slice::from_ref(&pub_hex),
+            Some("node-mh02"),
+            Some("t1"),
+            now_unix,
+            body_pipe.as_bytes(),
+            false,
+        )
+        .expect("list parses but delimiter-injected legacy command rejected");
+        assert!(
+            rejected.is_empty(),
+            "L4-02: '|' delimiter injection in node_id/action must be rejected"
+        );
+    }
 
     let _ = std::fs::remove_dir_all(&dir);
 }

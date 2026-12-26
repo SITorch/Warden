@@ -691,13 +691,37 @@ struct QuarantineMetadata {
 /// returning `(parent_dir_fd, leaf_name, regular_file)` so callers can atomically
 /// stage the opened inode with a directory-anchored `renameat2`.
 fn open_regular_nofollow_components(abs_path: &Path) -> Result<(File, String, File)> {
-    let comps: Vec<&std::ffi::OsStr> = abs_path
-        .components()
-        .filter_map(|c| match c {
-            Component::Normal(s) => Some(s),
-            _ => None,
-        })
-        .collect();
+    if !abs_path.is_absolute() {
+        bail!(
+            "quarantine_file path must be absolute: {}",
+            abs_path.display()
+        );
+    }
+    let mut comps: Vec<&std::ffi::OsStr> = Vec::new();
+    for c in abs_path.components() {
+        match c {
+            Component::RootDir => {}
+            Component::Normal(s) => comps.push(s),
+            Component::CurDir => {
+                bail!(
+                    "quarantine_file path must not contain '.' components: {}",
+                    abs_path.display()
+                );
+            }
+            Component::ParentDir => {
+                bail!(
+                    "quarantine_file path must not contain '..' components: {}",
+                    abs_path.display()
+                );
+            }
+            Component::Prefix(_) => {
+                bail!(
+                    "quarantine_file path has an unsupported prefix: {}",
+                    abs_path.display()
+                );
+            }
+        }
+    }
     if comps.is_empty() {
         bail!("quarantine_file cannot target root directory");
     }
@@ -1327,6 +1351,39 @@ mod tests {
             .unwrap(),
             "system.slice/evil.service"
         );
+    }
+
+    #[test]
+    fn l4_04_open_regular_nofollow_components_rejects_dot_parent_and_relative() {
+        assert!(open_regular_nofollow_components(Path::new("relative/file")).is_err());
+        assert!(open_regular_nofollow_components(Path::new("./file")).is_err());
+        let err = open_regular_nofollow_components(Path::new("/tmp/../etc/passwd"))
+            .expect_err("'..' must be rejected, not silently skipped");
+        assert!(err.to_string().contains(".."), "{err}");
+        let err = open_regular_nofollow_components(Path::new("/"))
+            .expect_err("root directory must be rejected");
+        assert!(err.to_string().contains("root directory"), "{err}");
+
+        let dir = std::env::temp_dir().join(format!(
+            "warden_open_nofollow_test_{}_{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+        let file = dir.join("payload.bin");
+        fs::write(&file, b"payload").unwrap();
+        let (_parent, leaf, mut opened) =
+            open_regular_nofollow_components(&file).expect("regular absolute path opens");
+        assert_eq!(leaf, "payload.bin");
+        let mut buf = String::new();
+        use std::io::Read as _;
+        opened.read_to_string(&mut buf).unwrap();
+        assert_eq!(buf, "payload");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -157,54 +157,28 @@ impl Detector {
             .rule_engine
             .borrow()
             .evaluate(FindingType::NetworkConnect, &proc, port);
-        // R26-T3-02: Canonicalize `deny_destinations` entries (unwrapping IPv4-mapped
-        // IPv6 addresses like `::ffff:203.0.113.5` and `[::ffff:203.0.113.5]:443`).
+        // R26-T3-02 / L3-02: Canonicalize `deny_destinations` entries via the
+        // shared net_canon helper (unwrapping IPv4-mapped IPv6, bracketed
+        // literals, whitespace, SocketAddr and CIDR forms).
         let denied_by_rule = if let Some(d) = &dest {
             let bare = ip.as_deref().unwrap_or("");
-            let bare_ip_parsed = crate::net_canon::parse_canonical_ip(bare);
             rules.deny_destinations.iter().any(|x| {
-                let xt = x.trim();
-                if xt == d || (!bare.is_empty() && xt == bare) {
-                    return true;
-                }
-                if let Ok(sa) = xt.parse::<std::net::SocketAddr>() {
-                    return bare_ip_parsed == Some(crate::net_canon::canonicalize_ip(sa.ip()))
-                        && port == Some(sa.port());
-                }
-                if let (Some(target_ip), Some(rule_ip)) = (
-                    bare_ip_parsed,
-                    crate::net_canon::parse_canonical_ip(
-                        xt.trim_start_matches('[').trim_end_matches(']'),
-                    ),
-                ) {
-                    return target_ip == rule_ip;
-                }
-                if let (Some(target_ip), Some((net_ip, prefix))) =
-                    (bare_ip_parsed, crate::net_canon::parse_canonical_cidr(xt))
-                {
-                    return match (target_ip, net_ip) {
-                        (std::net::IpAddr::V4(t), std::net::IpAddr::V4(n)) => {
-                            let mask = if prefix == 0 { 0u32 } else { u32::MAX << (32 - prefix) };
-                            (u32::from(t) & mask) == (u32::from(n) & mask)
-                        }
-                        (std::net::IpAddr::V6(t), std::net::IpAddr::V6(n)) => {
-                            let mask = if prefix == 0 { 0u128 } else { u128::MAX << (128 - prefix) };
-                            (u128::from(t) & mask) == (u128::from(n) & mask)
-                        }
-                        // R36-T2-06: Match canonical IPv4 target against IPv6-mapped CIDRs (e.g. ::ffff:10.0.0.0/104).
-                        (std::net::IpAddr::V4(t), std::net::IpAddr::V6(n)) => {
-                            let mask = if prefix == 0 { 0u128 } else { u128::MAX << (128 - prefix) };
-                            (u128::from(t.to_ipv6_mapped()) & mask) == (u128::from(n) & mask)
-                        }
-                        _ => false,
-                    };
-                }
-                false
+                crate::net_canon::destination_matches_rule_entry(
+                    x,
+                    Some(d.as_str()),
+                    Some(bare),
+                    port,
+                )
             })
         } else {
             false
         };
+        // L3-01: Suppress the kernel's unspecified-address placeholder
+        // (0.0.0.0 / ::) only when no destination port is known or port 0.
+        // A connect to 0.0.0.0:<nonzero> routes to loopback on Linux and must
+        // still be evaluated by loopback/egress policy and behavioral trackers.
         if ip.as_deref().is_some_and(is_unspecified_addr)
+            && matches!(port, None | Some(0))
             && ioc_ip_hit.is_none()
             && rule_hit.is_none()
             && !denied_by_rule
@@ -331,7 +305,7 @@ impl Detector {
                 wants_kill |= in_app_cgroup && self.cfg.respond.kill_reverse_shell;
             }
             return Some(Finding {
-                source_ts_ns: 0,
+                source_ts_ns: e.ts_ns,
                 event_type: FindingType::NetworkConnect,
                 severity: Severity::Critical,
                 summary: format!(
@@ -419,13 +393,18 @@ impl Detector {
         }
         if let Some(d) = &dest {
             // Match against the full "ip:port" and the bare ip — an operator may
-            // list either "10.0.0.5:443" or "10.0.0.5".
+            // list either "10.0.0.5:443" or "10.0.0.5". L3-02: share canonical
+            // endpoint parsing with deny_destinations so mapped/bracketed/
+            // whitespace-padded forms compare identically.
             let bare = ip.as_deref().unwrap_or("");
-            if rules
-                .egress_allow
-                .iter()
-                .any(|allowed| allowed == d || (!bare.is_empty() && allowed == bare))
-            {
+            if rules.egress_allow.iter().any(|allowed| {
+                crate::net_canon::endpoint_matches_rule_entry(
+                    allowed,
+                    Some(d.as_str()),
+                    Some(bare),
+                    port,
+                )
+            }) {
                 return build_bypass_intel_finding(proc);
             }
         }
@@ -480,7 +459,7 @@ impl Detector {
                     }
                 }
                 return Some(Finding {
-                    source_ts_ns: 0,
+                    source_ts_ns: e.ts_ns,
                     event_type: FindingType::C2Beaconing,
                     severity,
                     summary: format!(
@@ -659,7 +638,7 @@ impl Detector {
             }
         }
         Some(Finding {
-            source_ts_ns: 0,
+            source_ts_ns: e.ts_ns,
             event_type: FindingType::NetworkConnect,
             severity,
             summary: format!(

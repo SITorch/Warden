@@ -21,7 +21,7 @@
 //!   is no cleartext or unauthenticated fallback.
 
 use std::io::{self, Read, Write};
-use std::net::{IpAddr, TcpStream};
+use std::net::TcpStream;
 use std::path::Path;
 use std::ptr;
 use std::sync::Arc;
@@ -212,16 +212,25 @@ impl TlsContext {
     /// matched against DNS SANs and sent as SNI; an IP literal is matched
     /// against iPAddress SANs and sends no SNI.
     pub fn connect(&self, stream: TcpStream, hostname: &str) -> anyhow::Result<TlsStream> {
-        // Strip IPv6 zone index (`fe80::1%eth0`) when checking/pinning IP SANs so
-        // scoped link-local addresses are never treated as DNS names or sent as SNI.
+        // L4-03: Validate IPv6 zone indexes through the shared canonical parser;
+        // malformed zones on IPv4/mapped-IPv6 literals fail closed instead of
+        // being silently stripped into an IP SAN pin.
         let hostname = hostname.trim();
         if hostname.is_empty() {
             return Err(anyhow!("bridge TLS hostname must not be empty"));
         }
-        let bare_for_ip = hostname.split('%').next().unwrap_or(hostname);
-        let ip_literal = bare_for_ip.parse::<IpAddr>().ok();
-        let pin_str = if ip_literal.is_some() {
-            bare_for_ip
+        let canonical_ip = crate::net_canon::parse_canonical_ip(hostname);
+        if canonical_ip.is_none()
+            && (hostname.contains('%') || hostname.contains('[') || hostname.contains(']'))
+        {
+            return Err(anyhow!(
+                "invalid bridge TLS hostname {hostname:?}: malformed IP literal or zone"
+            ));
+        }
+        let pin_owned;
+        let pin_str = if let Some(ip) = canonical_ip {
+            pin_owned = ip.to_string();
+            pin_owned.as_str()
         } else {
             hostname
         };

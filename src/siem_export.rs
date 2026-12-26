@@ -734,7 +734,9 @@ mod tests {
         let cef = to_cef_line(&f, "web-prod-01");
         assert!(cef.starts_with("CEF:0|Warden|WardenEDR|"));
         assert!(!cef.contains('\n'));
-        assert!(cef.contains("shell\\|injected line"));
+        // L4-01: redact_secrets now escapes CR/LF/control bytes before CEF
+        // escaping; the pipe remains escaped and no raw newline survives.
+        assert!(cef.contains("shell\\|injected\\\\nline"));
         assert!(cef.contains("sproc=sh\\=bad"));
     }
 

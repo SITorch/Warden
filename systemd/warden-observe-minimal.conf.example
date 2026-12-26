@@ -4,6 +4,20 @@
 # any process even if misconfigured. Keep CAP_BPF, CAP_PERFMON, CAP_SYS_PTRACE,
 # and CAP_SYS_ADMIN (required when kernel.perf_event_paranoid > 1).
 #
+# L5-04 capability trade-offs (explicit, not silent):
+#   * CAP_KILL is omitted: local kill containment / active response is disabled
+#     structurally. The daemon can still observe and report, but cannot send
+#     SIGKILL to an offender from this unit.
+#   * CAP_NET_ADMIN is omitted: the cgroup/XDP attach paths that use
+#     `BPF_PROG_ATTACH` (CgroupSockAddr/CgroupSkb and netlink XDP attach) are
+#     unavailable, so `[xdp] enabled = true` and network-endpoint sensors that
+#     need those attach paths will fail to attach. Tracepoint/kprobe observation
+#     and the remaining cgroup/LSM programs that do not need CAP_NET_ADMIN stay
+#     available. If network sensors/[xdp] are required, do not install this
+#     drop-in; use the default capability set or systemd/warden-xdp.conf.example
+#     (which keeps CAP_NET_ADMIN but still omits CAP_KILL trade-off documented
+#     there) or systemd/warden-xdp-enforce.conf.example for XDP + kill containment.
+#
 # Install:
 #   sudo mkdir -p /etc/systemd/system/warden.service.d
 #   sudo cp systemd/warden-observe-minimal.conf.example /etc/systemd/system/warden.service.d/observe-minimal.conf

@@ -50,7 +50,7 @@ pub const BROKER_MAP_SLOTS: &[&str] = &[
     "accept_pending",
     "cred_pending",
 ];
-/// Slots 0..19 are required for any running core; the remaining guarded/stash
+/// Slots 0..23 are required for any running core; the remaining guarded/stash
 /// maps are optional and their presence is carried in the bit mask.
 pub const BROKER_REQUIRED_MAP_COUNT: usize = 23;
 

@@ -33,17 +33,17 @@ logical CO-RE eBPF programs**, including 32 observational sensors, 6 `fexit`
 volume counters and thirty BPF-LSM guarded-file/process-hardening hooks, plus
 4 cgroup egress gates, 2 `cgroup_skb` wire taps, 1 optional XDP shield, 6
 cross-kernel ABI variants and 9 `fentry` fast-path trampolines). The rebuilt
-embedded eBPF object is 2,208,392 bytes, SHA-256
-`296b0174fd2fe125a1c2bc1010b136956f83af96949e83e5b5ad9fa52742f7c6`, FNV-1a
-`c0822507787a121d`; `bpf/.built-from` source digest is
-`9d3fc3fb216598cc2b52c964fe087b4d79e563b0457609fed673ee1863e35c4f`. An
+embedded eBPF object is 2,239,312 bytes, SHA-256
+`45d1cd2f74d73e1903445ea76b2403329e33b627345b0fd6f9127f9865133dda`, FNV-1a
+`83cad63398ba88b5`; `bpf/.built-from` source digest is
+`1dc5fa9bcb80ae9e8f0b487ea12be942d1446909a524d382d72b0d750281ebd6`. An
 unpublished, unqualified host-built candidate binary was built once from this
 tree on this host with glibc 2.39 (highest required symbol `GLIBC_2.39`;
 dynamically linked only to `libc.so.6`, `libm.so.6` and `libgcc_s.so.1`; no
-`libssl`/`libcrypto` linkage): `target/release/warden`, 11,529,512 bytes,
-SHA-256 `01e9799bd1fd277e1465a3c4bac21aa18ce447b19af579564675df56ce11269a`,
-reporting `warden 0.1.0-rc.11 — eBPF object 2208392 bytes (fnv-1a
-c0822507787a121d)`. It is not tagged, packaged, published or recorded as a
+`libssl`/`libcrypto` linkage): `target/release/warden`, 11,579,552 bytes,
+SHA-256 `1e39f550b9aa201e48532fe85a3ae37408f469d10cb3729f7943101036042e81`,
+reporting `warden 0.1.0-rc.11 — eBPF object 2239312 bytes (fnv-1a
+83cad63398ba88b5)`. It is not tagged, packaged, published or recorded as a
 qualification artifact. **This object/artifact has not been requalified as a
 whole**, and production remains `NOT QUALIFIED`.
 
@@ -67,9 +67,9 @@ published pre-release remains `v0.1.0-rc.2`.
 |---|---|
 | Version | `0.1.0-rc.11` (unpublished, untagged, unqualified source candidate) |
 | Dependency basis | `Cargo.toml` and `Cargo.lock` at `0.1.0-rc.11` |
-| Host-built candidate binary | Unpublished, unqualified host-built candidate: `target/release/warden`, 11,529,512 bytes, SHA-256 `01e9799bd1fd277e1465a3c4bac21aa18ce447b19af579564675df56ce11269a`, highest required symbol `GLIBC_2.39`, dynamically linked only to `libc.so.6`, `libm.so.6`, `libgcc_s.so.1`; no `libssl`/`libcrypto` linkage; reporting `warden 0.1.0-rc.11 — eBPF object 2208392 bytes (fnv-1a c0822507787a121d)`; not a qualification artifact |
-| Embedded eBPF object | 2,208,392 bytes, SHA-256 `296b0174fd2fe125a1c2bc1010b136956f83af96949e83e5b5ad9fa52742f7c6`, FNV-1a `c0822507787a121d`; 84 program sections / 90 program symbols / 75 logical programs (32 observational sensors, 6 `fexit`, thirty BPF-LSM, 4 cgroup, 2 `cgroup_skb`, 1 XDP; plus 6 ABI variants and 9 `fentry` trampolines); not requalified as a whole |
-| Provenance stamp | `bpf/.built-from` source digest `9d3fc3fb216598cc2b52c964fe087b4d79e563b0457609fed673ee1863e35c4f` |
+| Host-built candidate binary | Unpublished, unqualified host-built candidate: `target/release/warden`, 11,579,552 bytes, SHA-256 `1e39f550b9aa201e48532fe85a3ae37408f469d10cb3729f7943101036042e81`, highest required symbol `GLIBC_2.39`, dynamically linked only to `libc.so.6`, `libm.so.6`, `libgcc_s.so.1`; no `libssl`/`libcrypto` linkage; reporting `warden 0.1.0-rc.11 — eBPF object 2239312 bytes (fnv-1a 83cad63398ba88b5)`; not a qualification artifact |
+| Embedded eBPF object | 2,239,312 bytes, SHA-256 `45d1cd2f74d73e1903445ea76b2403329e33b627345b0fd6f9127f9865133dda`, FNV-1a `83cad63398ba88b5`; 84 program sections / 90 program symbols / 75 logical programs (32 observational sensors, 6 `fexit`, thirty BPF-LSM, 4 cgroup, 2 `cgroup_skb`, 1 XDP; plus 6 ABI variants and 9 `fentry` trampolines); not requalified as a whole |
+| Provenance stamp | `bpf/.built-from` source digest `1dc5fa9bcb80ae9e8f0b487ea12be942d1446909a524d382d72b0d750281ebd6` |
 | Qualification artifact | None recorded; no rc.11 tag, package or published artifact |
 | Privileged qualification rows | All `NOT_RUN` on the Release Candidate 11 object: five guest-kernel rows, standalone egress and kill-responder matrices, bare-host row, clean-host installer/operator row, campaign Phases 1–4, live production WardenCloud/SENTINEL delivery, E-09 forced insert refusal, official Phase 4 TP/FN/TN/FP adjudication, 24 h soak and 24 h real-environment false-positive/availability measurement |
 | Tag / GitHub Release | None for `v0.1.0-rc.11`; `v0.1.0-rc.2` remains the last published pre-release |

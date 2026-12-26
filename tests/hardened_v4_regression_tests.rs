@@ -993,7 +993,7 @@ fn wave16_phase2_ebpf_packaging_and_daemon_source_contracts() {
     let prerm = std::fs::read_to_string("packaging/debian/prerm").expect("prerm");
     assert!(prerm.contains("warden-bpf.service") && prerm.contains("warden-priv.service"));
     let spec = std::fs::read_to_string("packaging/rpm/warden.spec").expect("warden.spec");
-    assert!(spec.contains("systemctl stop warden-bpf.service") && spec.contains("systemctl stop warden-priv.service"));
+    assert!(spec.contains("systemctl stop warden.service warden-bpf.socket warden-priv.socket") && spec.contains("warden-bpf.service warden-priv.service warden-tracefs.service"));
     // R38-T1-01..05 + R38-T2-02 + R37-T3-04
     let deliver = std::fs::read_to_string("src/deliver.rs").expect("deliver.rs");
     assert!(deliver.contains("fn acquire_spool_lock") && deliver.contains("queued_priority"));
@@ -1248,11 +1248,11 @@ fn wave17_r39_track3_artifact_env_daemon_pins_and_tarball_units() {
     // R39-T3-04: packaging/artifact.env matches rebuilt bpf/warden.bpf.o.
     let env_txt = std::fs::read_to_string("packaging/artifact.env").expect("read artifact.env");
     assert!(
-        env_txt.contains("WARDEN_OBJECT_SHA256=296b0174fd2fe125a1c2bc1010b136956f83af96949e83e5b5ad9fa52742f7c6"),
+        env_txt.contains("WARDEN_OBJECT_SHA256=45d1cd2f74d73e1903445ea76b2403329e33b627345b0fd6f9127f9865133dda"),
         "R39-T3-04: WARDEN_OBJECT_SHA256 must match rebuilt bpf/warden.bpf.o"
     );
     assert!(
-        env_txt.contains("WARDEN_OBJECT_FNV=c0822507787a121d"),
+        env_txt.contains("WARDEN_OBJECT_FNV=83cad63398ba88b5"),
         "R39-T3-04: WARDEN_OBJECT_FNV must match rebuilt bpf/warden.bpf.o"
     );
 
