@@ -1,9 +1,9 @@
 warden (0.1.0~rc.11-1) unstable; urgency=medium
 
-  * Release-candidate 11 candidate build (2,208,392-byte eBPF object SHA-256
-    296b0174fd2fe125a1c2bc1010b136956f83af96949e83e5b5ad9fa52742f7c6; host-built
+  * Release-candidate 11 candidate build (2,239,312-byte eBPF object SHA-256
+    45d1cd2f74d73e1903445ea76b2403329e33b627345b0fd6f9127f9865133dda; host-built
     GLIBC_2.39 binary SHA-256
-    01e9799bd1fd277e1465a3c4bac21aa18ce447b19af579564675df56ce11269a).
+    1e39f550b9aa201e48532fe85a3ae37408f469d10cb3729f7943101036042e81).
   * Not requalified; no rc.11 kernel matrix or soak has been run.
 
  -- Warden Release Engineering <release@warden.invalid>  Fri, 25 Dec 2026 00:00:00 +0000

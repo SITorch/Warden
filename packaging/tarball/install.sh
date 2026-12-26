@@ -119,17 +119,15 @@ daemon_reload() {
 if [ "$UNINSTALL" -eq 1 ]; then
     daemon_reload
     if [ -d /run/systemd/system ]; then
-        systemctl stop warden.service >/dev/null 2>&1 || true
-        systemctl stop warden-bpf.service >/dev/null 2>&1 || true
-        systemctl stop warden-priv.service >/dev/null 2>&1 || true
-        systemctl stop warden-bpf.socket >/dev/null 2>&1 || true
-        systemctl stop warden-priv.socket >/dev/null 2>&1 || true
-        systemctl stop warden-tracefs.service >/dev/null 2>&1 || true
-        systemctl disable warden.service >/dev/null 2>&1 || true
-        systemctl disable warden-bpf.service >/dev/null 2>&1 || true
-        systemctl disable warden-bpf.socket >/dev/null 2>&1 || true
-        systemctl disable warden-priv.service >/dev/null 2>&1 || true
-        systemctl disable warden-priv.socket >/dev/null 2>&1 || true
+        # L5-01: stop sockets before services in one transaction so a queued
+        # connection cannot respawn a broker while files are being removed.
+        systemctl stop warden.service warden-bpf.socket warden-priv.socket \
+            warden-bpf.service warden-priv.service warden-tracefs.service \
+            >/dev/null 2>&1 || true
+        # L5-02: disable every shipped unit so no dangling symlink remains.
+        systemctl disable warden.service warden-bpf.socket warden-priv.socket \
+            warden-bpf.service warden-priv.service warden-tracefs.service \
+            >/dev/null 2>&1 || true
     fi
     if [ -x "$LIBEXECDIR/warden-tracefs-grant" ]; then
         "$LIBEXECDIR/warden-tracefs-grant" restore >/dev/null 2>&1 || true
@@ -165,6 +163,11 @@ fi
 getent group warden >/dev/null 2>&1 || groupadd --system warden
 id -u warden >/dev/null 2>&1 || useradd --system --gid warden \
     --home-dir /var/lib/warden --no-create-home --shell /usr/sbin/nologin warden
+# H-01: dedicated account for the optional responder broker, provisioned as a
+# fallback for hosts without systemd-sysusers.
+getent group warden-priv >/dev/null 2>&1 || groupadd --system warden-priv
+id -u warden-priv >/dev/null 2>&1 || useradd --system --gid warden-priv \
+    --home-dir /var/lib/warden-priv --no-create-home --shell /usr/sbin/nologin warden-priv
 
 for d in "$CONFDIR" /var/lib/warden "$SBINDIR" "$LIBEXECDIR" "$DOCDIR" "$DOCDIR/security" "$UNITDIR" "$SYSUSERSDIR"; do
     if [ -L "$d" ]; then
@@ -203,6 +206,21 @@ for unit in warden.service warden-tracefs.service warden-deadman@.service warden
     fi
 done
 install -m 0644 "$SELF_DIR/systemd/warden.sysusers" "$SYSUSERSDIR/warden.conf"
+
+# L5-05: resolve numeric account ids once for the opt-in broker units and write
+# atomically (same-directory tempfile + rename) as root:warden 0640.
+if getent passwd warden >/dev/null 2>&1 && getent passwd warden-priv >/dev/null 2>&1; then
+    CORE_UID=$(id -u warden)
+    CORE_GID=$(getent group warden | cut -d: -f3)
+    PRIV_UID=$(id -u warden-priv)
+    PRIV_GID=$(getent group warden-priv | cut -d: -f3)
+    BROKER_IDS_TMP=$(mktemp "$CONFDIR/.broker-ids.env.XXXXXX")
+    printf 'WARDEN_BROKER_CORE_UID=%s\nWARDEN_BROKER_CORE_GID=%s\nWARDEN_PRIV_UID=%s\nWARDEN_PRIV_GID=%s\n' \
+        "$CORE_UID" "$CORE_GID" "$PRIV_UID" "$PRIV_GID" >"$BROKER_IDS_TMP"
+    chmod 0640 "$BROKER_IDS_TMP"
+    chown root:warden "$BROKER_IDS_TMP"
+    mv -f "$BROKER_IDS_TMP" "$CONFDIR/broker-ids.env"
+fi
 
 install -m 0644 "$SELF_DIR/README.md" "$DOCDIR/README.md"
 install -m 0644 "$SELF_DIR/CHANGELOG.md" "$DOCDIR/CHANGELOG.md"

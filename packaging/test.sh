@@ -35,6 +35,7 @@ dpkg-deb -f "$DEB" Architecture | grep -qx 'amd64' || fail "deb architecture"
 
 # 2. The payload binary is byte-identical to the qualified artifact.
 dpkg-deb -x "$DEB" "$WORK/root"
+dpkg-deb -e "$DEB" "$WORK/control"
 GOT=$(sha256sum "$WORK/root/usr/sbin/warden" | awk '{print $1}')
 [ "$GOT" = "$WARDEN_ARTIFACT_SHA256" ] || fail "deb payload hash $GOT"
 
@@ -50,6 +51,140 @@ grep -q '^ExecStart=/usr/libexec/warden/warden-tracefs-grant apply$' \
 [ -x "$WORK/root/usr/libexec/warden/warden-tracefs-grant" ] || fail "tracefs grant helper missing"
 grep -q '^Documentation=file:/usr/share/doc/warden/README.md$' \
     "$WORK/root/usr/lib/systemd/system/warden.service" || fail "unit Documentation path"
+
+# 3a. Broker/priv units, sockets and Documentation paths are rewritten for FHS
+# packages; no staged unit may retain the make-install /usr/local prefix.
+SYSTEMD_DIR="$WORK/root/usr/lib/systemd/system"
+for unit in warden.service warden-tracefs.service warden-deadman@.service \
+            warden-bpf.service warden-bpf.socket warden-priv.service warden-priv.socket; do
+    [ -f "$SYSTEMD_DIR/$unit" ] || fail "packaged unit missing: $unit"
+    if grep -Fq '/usr/local' "$SYSTEMD_DIR/$unit"; then
+        fail "packaged unit retains /usr/local: $unit"
+    fi
+done
+grep -Eq '^ExecStart=/usr/sbin/warden --broker --broker-socket /run/warden-bpf/bpf\.sock ' \
+    "$SYSTEMD_DIR/warden-bpf.service" || fail "warden-bpf.service ExecStart path"
+grep -Eq '^ExecStart=/usr/sbin/warden --priv-broker --priv-socket /run/warden-priv/priv\.sock ' \
+    "$SYSTEMD_DIR/warden-priv.service" || fail "warden-priv.service ExecStart path"
+grep -Fxq 'EnvironmentFile=/etc/warden/broker-ids.env' \
+    "$SYSTEMD_DIR/warden-bpf.service" || fail "warden-bpf.service EnvironmentFile path"
+grep -Fxq 'EnvironmentFile=/etc/warden/broker-ids.env' \
+    "$SYSTEMD_DIR/warden-priv.service" || fail "warden-priv.service EnvironmentFile path"
+grep -Fxq 'Sockets=warden-bpf.socket' \
+    "$SYSTEMD_DIR/warden-bpf.service" || fail "warden-bpf.service Sockets directive"
+grep -Fxq 'Sockets=warden-priv.socket' \
+    "$SYSTEMD_DIR/warden-priv.service" || fail "warden-priv.service Sockets directive"
+grep -Fxq 'ListenSequentialPacket=/run/warden-bpf/bpf.sock' \
+    "$SYSTEMD_DIR/warden-bpf.socket" || fail "warden-bpf.socket listener path"
+grep -Fxq 'ListenSequentialPacket=/run/warden-priv/priv.sock' \
+    "$SYSTEMD_DIR/warden-priv.socket" || fail "warden-priv.socket listener path"
+grep -Fxq 'SocketGroup=warden' "$SYSTEMD_DIR/warden-bpf.socket" \
+    || fail "warden-bpf.socket group"
+grep -Fxq 'SocketGroup=warden' "$SYSTEMD_DIR/warden-priv.socket" \
+    || fail "warden-priv.socket group"
+grep -Fxq 'SocketMode=0660' "$SYSTEMD_DIR/warden-bpf.socket" \
+    || fail "warden-bpf.socket mode"
+grep -Fxq 'SocketMode=0660' "$SYSTEMD_DIR/warden-priv.socket" \
+    || fail "warden-priv.socket mode"
+grep -Fq 'for unit in warden.service warden-tracefs.service warden-deadman@.service warden-bpf.service warden-bpf.socket warden-priv.service warden-priv.socket; do' \
+    "$PKG_DIR/tarball/install.sh" || fail "tarball installer unit rewrite loop omits broker units"
+grep -Fq 'sed "s|/usr/local|${ESC_PREFIX}|g"' "$PKG_DIR/tarball/install.sh" \
+    || fail "tarball installer unit prefix rewrite"
+grep -Fq "echo \"$WARDEN_ARTIFACT_SHA256  %{buildroot}/usr/sbin/warden\" | sha256sum -c -" \
+    "$PKG_DIR/rpm/warden.spec" || fail "rpm spec %check artifact pin is stale"
+
+# 3b. L5-01/L5-02: every teardown path stops activation sockets before broker
+# services in one systemctl transaction and disables all six shipped units.
+# Join backslash continuations after removing full-line comments so a commented
+# example can never satisfy the assertion.
+normalized() {
+    awk '!/^[[:space:]]*#/' "$1" \
+        | sed -e ':a' -e 'N' -e '$!ba' -e 's/\\\n[[:space:]]*/ /g' \
+        | tr -s '[:blank:]' ' '
+}
+
+assert_teardown() {
+    local label=$1 file=$2 text
+    [ -f "$file" ] || fail "$label: teardown source missing"
+    text=$(normalized "$file")
+    printf '%s\n' "$text" \
+        | grep -Fq 'systemctl stop warden.service warden-bpf.socket warden-priv.socket warden-bpf.service warden-priv.service warden-tracefs.service' \
+        || fail "$label: systemctl stop must stop sockets before services in one transaction"
+    printf '%s\n' "$text" \
+        | grep -Fq 'systemctl disable warden.service warden-bpf.socket warden-priv.socket warden-bpf.service warden-priv.service warden-tracefs.service' \
+        || fail "$label: systemctl disable must cover all six shipped units"
+}
+
+assert_teardown "deb prerm" "$WORK/control/prerm"
+assert_teardown "rpm spec %preun" "$PKG_DIR/rpm/warden.spec"
+assert_teardown "tarball install.sh" "$PKG_DIR/tarball/install.sh"
+assert_teardown "Makefile uninstall" "$REPO_ROOT/Makefile"
+assert_teardown "install_wizard.sh uninstall" "$REPO_ROOT/scripts/install_wizard.sh"
+grep -Fq '/usr/lib/sysusers.d/warden.conf' "$REPO_ROOT/Makefile" \
+    || fail "Makefile uninstall must remove the sysusers entry"
+
+# 3c. L5-05: every non-wizard install path provisions warden-priv and writes the
+# broker ids atomically with root:warden 0640 ownership and all four variables.
+assert_priv_account() {
+    local label=$1 file=$2 text
+    [ -f "$file" ] || fail "$label: account setup source missing"
+    text=$(normalized "$file")
+    printf '%s\n' "$text" | grep -Eq 'groupadd[[:space:]].*warden-priv' \
+        || fail "$label: missing warden-priv groupadd fallback"
+    printf '%s\n' "$text" | grep -Eq 'useradd[[:space:]].*warden-priv' \
+        || fail "$label: missing warden-priv useradd fallback"
+}
+
+assert_broker_ids() {
+    local label=$1 file=$2 tmp_pat=$3 move_pat=$4 text var
+    [ -f "$file" ] || fail "$label: broker ids source missing"
+    text=$(normalized "$file")
+    for var in WARDEN_BROKER_CORE_UID WARDEN_BROKER_CORE_GID WARDEN_PRIV_UID WARDEN_PRIV_GID; do
+        printf '%s\n' "$text" | grep -Fq "$var" \
+            || fail "$label: broker-ids.env omits $var"
+    done
+    printf '%s\n' "$text" | grep -Fq "mktemp $tmp_pat" \
+        || fail "$label: broker ids must use a same-directory mktemp"
+    printf '%s\n' "$text" | grep -Fq 'chmod 0640' \
+        || fail "$label: broker-ids.env must be chmod 0640"
+    printf '%s\n' "$text" | grep -Fq 'chown root:warden' \
+        || fail "$label: broker-ids.env must be root:warden"
+    printf '%s\n' "$text" | grep -Fq "mv -f $move_pat" \
+        || fail "$label: broker-ids.env must be installed by atomic rename"
+}
+
+assert_priv_account "deb postinst" "$WORK/control/postinst"
+assert_broker_ids "deb postinst" "$WORK/control/postinst" \
+    '/etc/warden/.broker-ids.env.XXXXXX' \
+    '"$BROKER_IDS_TMP" /etc/warden/broker-ids.env'
+
+assert_priv_account "rpm spec" "$PKG_DIR/rpm/warden.spec"
+assert_broker_ids "rpm spec" "$PKG_DIR/rpm/warden.spec" \
+    '/etc/warden/.broker-ids.env.XXXXXX' \
+    '"$BROKER_IDS_TMP" /etc/warden/broker-ids.env'
+
+assert_priv_account "tarball install.sh" "$PKG_DIR/tarball/install.sh"
+grep -Fq 'CONFDIR=/etc/warden' "$PKG_DIR/tarball/install.sh" \
+    || fail "tarball install.sh CONFDIR"
+assert_broker_ids "tarball install.sh" "$PKG_DIR/tarball/install.sh" \
+    '"$CONFDIR/.broker-ids.env.XXXXXX"' \
+    '"$BROKER_IDS_TMP" "$CONFDIR/broker-ids.env"'
+
+assert_priv_account "Makefile install" "$REPO_ROOT/Makefile"
+grep -Eq '^CONFDIR[[:blank:]]*:=[[:blank:]]*/etc/warden$' "$REPO_ROOT/Makefile" \
+    || fail "Makefile CONFDIR"
+assert_broker_ids "Makefile install" "$REPO_ROOT/Makefile" \
+    '$(CONFDIR)/.broker-ids.env.XXXXXX' \
+    '"$$tmp" $(CONFDIR)/broker-ids.env'
+
+# The wizard is the existing reference path and must keep all four ids.
+wizard_text=$(normalized "$REPO_ROOT/scripts/install_wizard.sh")
+for var in WARDEN_BROKER_CORE_UID WARDEN_BROKER_CORE_GID WARDEN_PRIV_UID WARDEN_PRIV_GID; do
+    printf '%s\n' "$wizard_text" | grep -Fq "$var" \
+        || fail "install_wizard.sh: broker ids omit $var"
+done
+grep -Fq 'TARGET_BROKER_IDS="$CONFIG_DIR/broker-ids.env"' "$REPO_ROOT/scripts/install_wizard.sh" \
+    || fail "install_wizard.sh: broker-ids.env target"
 
 # 4. The maintainer script must not enable or start the service.
 if grep -vE '^[[:space:]]*(echo|#)' "$PKG_DIR/debian/postinst" \

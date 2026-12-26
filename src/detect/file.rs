@@ -54,7 +54,7 @@ impl Detector {
             let proc = self.enrich(e);
             let op_str = op.map(|o| o.as_str()).unwrap_or("modify");
             return Some(Finding {
-                source_ts_ns: 0,
+                source_ts_ns: e.ts_ns,
                 event_type: FindingType::FileTamper,
                 severity: Severity::Critical,
                 summary: format!(
@@ -186,7 +186,7 @@ impl Detector {
                     eff_sev,
                     rank,
                     Finding {
-                        source_ts_ns: 0,
+                        source_ts_ns: e.ts_ns,
                         event_type: FindingType::NewService,
                         severity: eff_sev,
                         summary,
@@ -219,7 +219,7 @@ impl Detector {
                 rw.severity,
                 rank,
                 Finding {
-                    source_ts_ns: 0,
+                    source_ts_ns: e.ts_ns,
                     event_type: FindingType::FileTamper,
                     severity: rw.severity,
                     summary: format!(
@@ -248,7 +248,7 @@ impl Detector {
                     ca_file.severity,
                     82,
                     Finding {
-                        source_ts_ns: 0,
+                        source_ts_ns: e.ts_ns,
                         event_type: FindingType::FileTamper,
                         severity: ca_file.severity,
                         summary: format!(
@@ -276,7 +276,7 @@ impl Detector {
                 web_sig.severity,
                 80,
                 Finding {
-                    source_ts_ns: 0,
+                    source_ts_ns: e.ts_ns,
                     event_type: FindingType::FileTamper,
                     severity: web_sig.severity,
                     summary: format!(
@@ -304,7 +304,7 @@ impl Detector {
                     Severity::Critical,
                     95,
                     Finding {
-                        source_ts_ns: 0,
+                        source_ts_ns: e.ts_ns,
                         event_type: FindingType::FileTamper,
                         severity: Severity::Critical,
                         summary: format!(
@@ -331,7 +331,7 @@ impl Detector {
                     Severity::Critical,
                     92,
                     Finding {
-                        source_ts_ns: 0,
+                        source_ts_ns: e.ts_ns,
                         event_type: FindingType::FileTamper,
                         severity: Severity::Critical,
                         summary: format!(

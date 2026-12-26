@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import subprocess
 import sys
 import tomllib
@@ -312,34 +313,73 @@ def native_artifact_mappings(binary: Path, sbom_path: Path) -> list[str]:
     else:
         preferred_tags = ()
     # `ldconfig -p` lists every multilib variant (for example x32 before
-    # x86-64 on some hosts). Select the library whose architecture matches the
-    # inspected binary instead of trusting cache order.
-    cache_entries: dict[str, list[tuple[str, str]]] = {}
-    for line in ldconfig_proc.stdout.splitlines():
-        parts = line.split()
-        if len(parts) >= 4 and "=>" in parts:
-            arrow_idx = parts.index("=>")
-            if arrow_idx + 1 < len(parts):
-                soname = parts[0]
-                lib_path = parts[arrow_idx + 1]
-                tags = parts[1] if parts[1].startswith("(") else ""
-                if lib_path.startswith("/"):
-                    cache_entries.setdefault(soname, []).append((tags, lib_path))
+    # x86-64 on some hosts). L6-04: parse the complete parenthesized tag group
+    # (tags may contain whitespace) and fail closed if multiple cache entries
+    # exist without an unambiguous match for the target binary's architecture.
+    cache_entries = parse_ldconfig_cache(ldconfig_proc.stdout)
     cache_paths: dict[str, str] = {}
-    for soname, entries in cache_entries.items():
-        chosen = entries[0][1]
-        if preferred_tags:
-            for tags, lib_path in entries:
-                lowered = tags.lower()
-                if all(tag in lowered for tag in preferred_tags):
-                    chosen = lib_path
-                    break
-        cache_paths[soname] = chosen
+    for soname in needed_names:
+        entries = cache_entries.get(soname)
+        if entries:
+            cache_paths[soname] = select_ldconfig_path(soname, entries, preferred_tags)
     return [
         f"{native_ids[name]}={cache_paths[name]}"
         for name in needed_names
         if name in native_ids and name in cache_paths
     ]
+
+
+LDCONFIG_ENTRY = re.compile(r"^\s*(\S+)\s+\(([^)]*)\)\s*=>\s*(\S+)\s*$")
+
+
+def parse_ldconfig_cache(output: str) -> dict[str, list[tuple[frozenset[str], str]]]:
+    """Parse ``ldconfig -p`` lines into soname -> [(tag tokens, path), ...].
+
+    The full ``(...)`` group is captured before ``=>`` so multi-tag entries
+    such as ``(libc6, x86-64)`` are never truncated at the first whitespace.
+    """
+    cache_entries: dict[str, list[tuple[frozenset[str], str]]] = {}
+    for line in output.splitlines():
+        match = LDCONFIG_ENTRY.match(line)
+        if not match:
+            continue
+        soname, raw_tags, lib_path = match.groups()
+        if not lib_path.startswith("/"):
+            continue
+        tags = frozenset(
+            token.lower() for token in re.split(r"[,\s]+", raw_tags) if token
+        )
+        cache_entries.setdefault(soname, []).append((tags, lib_path))
+    return cache_entries
+
+
+def select_ldconfig_path(
+    soname: str,
+    entries: list[tuple[frozenset[str], str]],
+    preferred_tags: tuple[str, ...],
+) -> str:
+    """Choose one cache path, failing closed on unresolved multilib ambiguity."""
+    if len(entries) == 1:
+        return entries[0][1]
+    matches = sorted(
+        {
+            lib_path
+            for tags, lib_path in entries
+            if preferred_tags and all(tag.lower() in tags for tag in preferred_tags)
+        }
+    )
+    if len(matches) == 1:
+        return matches[0]
+    if not matches:
+        raise IdentityError(
+            f"ldconfig cache has {len(entries)} entries for {soname} and none match "
+            f"target architecture tags {preferred_tags or ('<unknown>',)}: "
+            f"{[lib_path for _tags, lib_path in entries]}"
+        )
+    raise IdentityError(
+        f"ldconfig cache has multiple matching paths for {soname} "
+        f"({preferred_tags}): {matches}"
+    )
 
 
 def load_artifacts(mappings: list[str], sbom_path: Path) -> dict[Identity, Authoritative]:

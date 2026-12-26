@@ -302,8 +302,7 @@ pub fn kernel_clock_conversion(monotonic_ns: u64) -> KernelClockConversion {
 /// target may use the explicit override because that is what the operator
 /// configured the certificate name to be.
 fn tls_identity<'a>(host: &'a str, configured_sni: Option<&'a str>) -> &'a str {
-    let bare = host.split('%').next().unwrap_or(host);
-    if bare.parse::<IpAddr>().is_ok() {
+    if crate::net_canon::parse_canonical_ip(host).is_some() {
         host
     } else {
         configured_sni

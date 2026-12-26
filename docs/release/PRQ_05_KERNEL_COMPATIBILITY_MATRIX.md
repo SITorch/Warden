@@ -4,18 +4,18 @@ status=`NOT_QUALIFIED — Release Candidate 11 source candidate (unpublished, un
 
 version warden 0.1.0-rc.11
 
-artifact 01e9799bd1fd277e1465a3c4bac21aa18ce447b19af579564675df56ce11269a
+artifact 1e39f550b9aa201e48532fe85a3ae37408f469d10cb3729f7943101036042e81
 
 The current candidate is `warden 0.1.0-rc.11`, an **unpublished, untagged and
-unqualified** source candidate. Its rebuilt embedded eBPF object is 2,208,392
+unqualified** source candidate. Its rebuilt embedded eBPF object is 2,239,312
 bytes, object SHA-256
-`296b0174fd2fe125a1c2bc1010b136956f83af96949e83e5b5ad9fa52742f7c6`, FNV-1a
-`c0822507787a121d` (84 program sections / 90 program symbols: 75 logical
+`45d1cd2f74d73e1903445ea76b2403329e33b627345b0fd6f9127f9865133dda`, FNV-1a
+`83cad63398ba88b5` (84 program sections / 90 program symbols: 75 logical
 programs, 6 cross-kernel ABI variants, 9 `fentry` trampolines; 32 observational
 sensors, 6 `fexit` volume counters, thirty BPF-LSM guarded-file/process-
 hardening hooks, 4 cgroup egress gates, 2 `cgroup_skb` wire taps and 1 optional
 XDP shield). Its `bpf/.built-from` source digest is
-`9d3fc3fb216598cc2b52c964fe087b4d79e563b0457609fed673ee1863e35c4f`. The rc.11
+`1dc5fa9bcb80ae9e8f0b487ea12be942d1446909a524d382d72b0d750281ebd6`. The rc.11
 tree integrates the Wave-19 fixes and hardening: systemd socket activation for
 the opt-in broker/privileged daemons (`warden-bpf.socket`, `warden-priv.socket`,
 `ListenSequentialPacket`, root-owned group-`warden` `0660` sockets, strict
@@ -26,9 +26,9 @@ custom crypto. An unpublished, unqualified host-built candidate binary was
 built once from this tree on this host with glibc 2.39 (highest required symbol
 `GLIBC_2.39`; dynamically linked only to `libc.so.6`, `libm.so.6` and
 `libgcc_s.so.1`; no `libssl`/`libcrypto` linkage): `target/release/warden`,
-11,529,512 bytes, SHA-256
-`01e9799bd1fd277e1465a3c4bac21aa18ce447b19af579564675df56ce11269a`, reporting
-`warden 0.1.0-rc.11 — eBPF object 2208392 bytes (fnv-1a c0822507787a121d)`.
+11,579,552 bytes, SHA-256
+`1e39f550b9aa201e48532fe85a3ae37408f469d10cb3729f7943101036042e81`, reporting
+`warden 0.1.0-rc.11 — eBPF object 2239312 bytes (fnv-1a 83cad63398ba88b5)`.
 It is not tagged, packaged, published or recorded as a qualification artifact.
 **No Release Candidate 11 privileged qualification row has been executed on
 this exact artifact/object**: the kernel compatibility matrix, standalone
@@ -48,9 +48,9 @@ must not be carried forward as qualification of the current Release Candidate
 | Item | State |
 | :--- | :--- |
 | Version | `0.1.0-rc.11` (unpublished, untagged source candidate; not a qualification artifact) |
-| Portable candidate binary | Unpublished, unqualified host-built binary built once from this tree on this host with glibc 2.39 (highest required symbol `GLIBC_2.39`; dynamically linked only to `libc.so.6`, `libm.so.6` and `libgcc_s.so.1`; no `libssl`/`libcrypto` linkage): `target/release/warden`, 11,529,512 bytes, SHA-256 `01e9799bd1fd277e1465a3c4bac21aa18ce447b19af579564675df56ce11269a`, reporting `warden 0.1.0-rc.11 — eBPF object 2208392 bytes (fnv-1a c0822507787a121d)`; not tagged, packaged or published |
-| Embedded eBPF object | 2,208,392 bytes, object SHA-256 `296b0174fd2fe125a1c2bc1010b136956f83af96949e83e5b5ad9fa52742f7c6`, FNV-1a `c0822507787a121d`; 84 program sections / 90 program symbols / 75 logical programs (32 observational sensors, 6 `fexit` counters, thirty BPF-LSM hooks, 4 cgroup egress gates, 2 `cgroup_skb` wire taps, 1 optional XDP shield; plus 6 cross-kernel ABI variants and 9 `fentry` trampolines) |
-| Provenance stamp | `bpf/.built-from` source digest `9d3fc3fb216598cc2b52c964fe087b4d79e563b0457609fed673ee1863e35c4f` |
+| Portable candidate binary | Unpublished, unqualified host-built binary built once from this tree on this host with glibc 2.39 (highest required symbol `GLIBC_2.39`; dynamically linked only to `libc.so.6`, `libm.so.6` and `libgcc_s.so.1`; no `libssl`/`libcrypto` linkage): `target/release/warden`, 11,579,552 bytes, SHA-256 `1e39f550b9aa201e48532fe85a3ae37408f469d10cb3729f7943101036042e81`, reporting `warden 0.1.0-rc.11 — eBPF object 2239312 bytes (fnv-1a 83cad63398ba88b5)`; not tagged, packaged or published |
+| Embedded eBPF object | 2,239,312 bytes, object SHA-256 `45d1cd2f74d73e1903445ea76b2403329e33b627345b0fd6f9127f9865133dda`, FNV-1a `83cad63398ba88b5`; 84 program sections / 90 program symbols / 75 logical programs (32 observational sensors, 6 `fexit` counters, thirty BPF-LSM hooks, 4 cgroup egress gates, 2 `cgroup_skb` wire taps, 1 optional XDP shield; plus 6 cross-kernel ABI variants and 9 `fentry` trampolines) |
+| Provenance stamp | `bpf/.built-from` source digest `1dc5fa9bcb80ae9e8f0b487ea12be942d1446909a524d382d72b0d750281ebd6` |
 | Source changes | Waves 1–19 tree: Wave-19 adds systemd socket activation for opt-in broker/privileged daemons, stack-allocated egress packet state, init-namespace TGID derivation and zero-identity fail-closed guards; pinned `rustls`/`ring` TLS with no custom crypto |
 | Qualification artifact | None recorded. Every privileged qualification row is `NOT_RUN` on this exact artifact/object; production remains **`NOT QUALIFIED`** |
 

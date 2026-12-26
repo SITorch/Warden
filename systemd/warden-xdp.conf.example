@@ -1,6 +1,15 @@
 # Optional systemd drop-in for WARDEN when enabling `[xdp] enabled = true`
 # on kernels/drivers that use the netlink XDP attach path (P1 #15 / WZ-13).
 #
+# L5-04 capability trade-off (explicit, not silent):
+#   * CAP_NET_ADMIN is granted because XDP / cgroup BPF attachment requires it.
+#   * CAP_KILL is NOT granted: this drop-in enables XDP network enforcement but
+#     disables local kill containment (`warden` cannot SIGKILL an offender).
+#     The omission is intentional and pinned by the release regression tests.
+#     Operators who need XDP plus local SIGKILL containment must use the
+#     explicit enforce-mode variant: systemd/warden-xdp-enforce.conf.example,
+#     which grants CAP_KILL as well and therefore widens this unit's authority.
+#
 # Install:
 #   sudo mkdir -p /etc/systemd/system/warden.service.d
 #   sudo cp systemd/warden-xdp.conf.example /etc/systemd/system/warden.service.d/xdp.conf

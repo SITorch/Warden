@@ -3057,7 +3057,12 @@ impl Detector {
                     port.is_some_and(|p| self.cfg.network_rules.allow_ports.contains(&p)),
                     e.dest.as_ref().is_some_and(|d| {
                         self.cfg.network_rules.egress_allow.iter().any(|allowed| {
-                            allowed == d || ip.as_ref().is_some_and(|b| allowed == b)
+                            crate::net_canon::endpoint_matches_rule_entry(
+                                allowed,
+                                Some(d.as_str()),
+                                ip.as_deref(),
+                                port,
+                            )
                         })
                     }),
                 )

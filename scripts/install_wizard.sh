@@ -155,17 +155,15 @@ if ((UNINSTALL)); then
   # still mounted; both steps are idempotent.
   if ((TEST_MODE == 0)) && ((UID_NOW_EARLY == 0)); then
     if command -v systemctl >/dev/null 2>&1 && [[ -d /run/systemd/system ]]; then
-      systemctl stop warden.service 2>/dev/null || true
-      systemctl stop warden-bpf.service 2>/dev/null || true
-      systemctl stop warden-priv.service 2>/dev/null || true
-      systemctl stop warden-priv.socket 2>/dev/null || true
-      systemctl stop warden-bpf.socket 2>/dev/null || true
-      systemctl stop warden-tracefs.service 2>/dev/null || true
-      systemctl disable warden.service 2>/dev/null || true
-      systemctl disable warden-bpf.service 2>/dev/null || true
-      systemctl disable warden-bpf.socket 2>/dev/null || true
-      systemctl disable warden-priv.service 2>/dev/null || true
-      systemctl disable warden-priv.socket 2>/dev/null || true
+      # L5-01/L5-02: stop activation sockets before broker services in one
+      # transaction so a queued connection cannot respawn a broker, then
+      # disable all six shipped units.
+      systemctl stop warden.service warden-bpf.socket warden-priv.socket \
+        warden-bpf.service warden-priv.service warden-tracefs.service \
+        2>/dev/null || true
+      systemctl disable warden.service warden-bpf.socket warden-priv.socket \
+        warden-bpf.service warden-priv.service warden-tracefs.service \
+        2>/dev/null || true
     fi
     if [[ -x "$TARGET_GRANT_HELPER_EARLY" ]]; then
       "$TARGET_GRANT_HELPER_EARLY" restore 2>/dev/null \

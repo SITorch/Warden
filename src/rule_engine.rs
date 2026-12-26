@@ -221,6 +221,30 @@ impl CustomRuleEngine {
         // whitespace runs (including tabs, \x0b, \x0c, newlines) to a single space while
         // preserving single boundary spaces so multi-token predicates cannot be bypassed.
         let cmd_l = collapse_ascii_whitespace_lower(proc.cmdline.as_deref().unwrap_or(""));
+        // L3-04: Build a path-normalized token view (lexically collapse `//`, `/./`
+        // and `/a/../` in tokens containing `/`) so path-based built-in rules cannot
+        // be evaded by redundant path spelling.
+        let cmd_norm = proc
+            .cmdline
+            .as_deref()
+            .unwrap_or("")
+            .split_ascii_whitespace()
+            .map(|tok| {
+                if tok.contains('/') {
+                    crate::detect::canonicalize_lexical_path(tok).to_ascii_lowercase()
+                } else {
+                    tok.to_ascii_lowercase()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        let cmdline_token_matches = |tok: &str| -> bool {
+            if tok.contains('/') {
+                cmd_l.contains(tok) || cmd_norm.contains(tok)
+            } else {
+                cmd_l.contains(tok)
+            }
+        };
         let cg = proc.cgroup.as_deref().unwrap_or("");
 
         let mut best: Option<RuleMatch> = None;
@@ -275,13 +299,13 @@ impl CustomRuleEngine {
                 && !rule
                     .cmdline_contains_all
                     .iter()
-                    .all(|tok| cmd_l.contains(tok.as_str()))
+                    .all(|tok| cmdline_token_matches(tok.as_str()))
             {
                 continue;
             }
             if !rule.cmdline_contains_any.is_empty()
                 && !rule.cmdline_contains_any.iter().any(|tok| {
-                    if cmd_l.contains(tok.as_str()) {
+                    if cmdline_token_matches(tok.as_str()) {
                         return true;
                     }
                     // R37-T2-06 / R42-T2-01: Trim leading whitespace before matching combined
@@ -577,6 +601,26 @@ mod tests {
             cgroup: Some("/system.slice/app.service".to_string()),
             starttime: Some(12),
         }
+    }
+
+    #[test]
+    fn wave20_l3_04_wrd103_matches_path_normalized_cmdline() {
+        let eng = CustomRuleEngine::with_builtin_pack();
+        for cmd in [
+            "echo x > /etc//ld.so.preload",
+            "echo x > /etc/./ld.so.preload",
+            "echo x > /etc/foo/../ld.so.preload",
+            "cat  /etc//ld.so.preload",
+        ] {
+            let p = mk_proc("bash", cmd);
+            let m = eng
+                .evaluate(FindingType::ProcessCreation, &p, None)
+                .unwrap_or_else(|| panic!("WRD-103 must match {cmd:?}"));
+            assert_eq!(m.rule_id, "WRD-103", "{cmd}");
+        }
+        let clean = mk_proc("bash", "echo hello");
+        let m = eng.evaluate(FindingType::ProcessCreation, &clean, None);
+        assert!(m.is_none_or(|m| m.rule_id != "WRD-103"));
     }
 
     #[test]

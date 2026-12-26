@@ -1,0 +1,24 @@
+# Optional enforce-mode systemd drop-in for WARDEN when enabling both
+# `[xdp] enabled = true` (netlink attach path) and local kill containment.
+#
+# L5-04 capability trade-off (explicit):
+#   * Grants CAP_NET_ADMIN for XDP / cgroup BPF attachment.
+#   * Grants CAP_KILL for local SIGKILL containment of an offender.
+#   * Keeps CAP_BPF, CAP_PERFMON, CAP_SYS_PTRACE and CAP_SYS_ADMIN (the last
+#     is required when kernel.perf_event_paranoid > 1).
+# This is a strictly wider authority set than systemd/warden-xdp.conf.example
+# (which omits CAP_KILL and therefore cannot kill locally) and than
+# systemd/warden-observe-minimal.conf.example (which omits both CAP_NET_ADMIN
+# and CAP_KILL). Install only on an enforce-mode host that needs both.
+#
+# Install:
+#   sudo mkdir -p /etc/systemd/system/warden.service.d
+#   sudo cp systemd/warden-xdp-enforce.conf.example /etc/systemd/system/warden.service.d/xdp-enforce.conf
+#   sudo systemctl daemon-reload && sudo systemctl restart warden
+[Service]
+RestrictAddressFamilies=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+AmbientCapabilities=
+AmbientCapabilities=CAP_BPF CAP_PERFMON CAP_SYS_PTRACE CAP_KILL CAP_SYS_ADMIN CAP_NET_ADMIN
+CapabilityBoundingSet=
+CapabilityBoundingSet=CAP_BPF CAP_PERFMON CAP_SYS_PTRACE CAP_KILL CAP_SYS_ADMIN CAP_NET_ADMIN

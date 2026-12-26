@@ -25,9 +25,17 @@ fi
 log "verifying bpf/.built-from SHA-256 stamp..."
 [[ -f "$REPO_DIR/bpf/.built-from" ]] || fail "bpf/.built-from is missing; rebuild with 'make bpf' first"
 [[ -f "$REPO_DIR/bpf/warden.bpf.o" ]] || fail "bpf/warden.bpf.o is missing; rebuild with 'make bpf' first"
-SRC_HASH=$( { sha256sum "$REPO_DIR/bpf/warden.bpf.c" "$REPO_DIR/bpf/warden.h"; \
-              [ -f "$REPO_DIR/bpf/vmlinux.h" ] && sha256sum "$REPO_DIR/bpf/vmlinux.h"; } \
-            | awk -v p="$REPO_DIR/" 'index($0, p)==1 {print substr($0, length(p)+1); next} {print}' | sha256sum | cut -d' ' -f1 )
+# L6-01: run sha256sum from $REPO_DIR with relative paths so the digest matches
+# Makefile:74 and scripts/sync_provenance.py byte-for-byte. The previous awk
+# strip compared against "$REPO_DIR/" at field start, but sha256sum prints two
+# spaces before a path, so it rejected valid provenance unconditionally.
+SRC_HASH=$(
+  {
+    cd "$REPO_DIR" || exit 1
+    sha256sum bpf/warden.bpf.c bpf/warden.h
+    if [ -f bpf/vmlinux.h ]; then sha256sum bpf/vmlinux.h; fi
+  } | sha256sum | cut -d' ' -f1
+)
 OBJ_HASH=$(sha256sum "$REPO_DIR/bpf/warden.bpf.o" | cut -d' ' -f1)
 STAMP=$(cat "$REPO_DIR/bpf/.built-from")
 if [[ "$STAMP" != "$SRC_HASH $OBJ_HASH" ]]; then

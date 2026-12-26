@@ -73,6 +73,9 @@ def check_hash(value: str, label: str, version: str, errors: list[str]) -> None:
 
 def main() -> int:
     errors: list[str] = []
+    if not CARGO.is_file():
+        print(f"ERROR: {CARGO.relative_to(ROOT)} is missing", file=sys.stderr)
+        return 1
     if not LEDGER.is_file():
         print(f"ERROR: {LEDGER.relative_to(ROOT)} is missing", file=sys.stderr)
         return 1

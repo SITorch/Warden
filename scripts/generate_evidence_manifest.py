@@ -66,6 +66,7 @@ def main() -> None:
         "systemd/warden-broker.conf.example",
         "systemd/warden-priv.conf.example",
         "systemd/warden-xdp.conf.example",
+        "systemd/warden-xdp-enforce.conf.example",
         "systemd/warden-observe-minimal.conf.example",
         "bpf/warden.h",
         "bpf/warden.bpf.c",

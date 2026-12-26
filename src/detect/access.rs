@@ -60,7 +60,7 @@ impl Detector {
                     let proc = self.enrich_metadata(e);
                     if rw.canary_hit {
                         return Some(Finding {
-                            source_ts_ns: 0,
+                            source_ts_ns: e.ts_ns,
                             event_type: FindingType::FileTamper,
                             severity: Severity::Critical,
                             summary: format!(
@@ -85,7 +85,7 @@ impl Detector {
                     // mass_file_modification) from judge_access instead of silently discarding them
                     // after observe_file_lifecycle has already consumed their alert cooldown.
                     return Some(Finding {
-                        source_ts_ns: 0,
+                        source_ts_ns: e.ts_ns,
                         event_type: FindingType::FileTamper,
                         severity: rw.severity,
                         summary: format!(
@@ -141,7 +141,7 @@ impl Detector {
             // upgrade "opened for write" into "wrote secret data".
             let write_intent = a.intent & WARDEN_INTENT_WRITE != 0;
             return Some(Finding {
-                source_ts_ns: 0,
+                source_ts_ns: e.ts_ns,
                 event_type: FindingType::SensitiveFileObserved,
                 severity,
                 summary: format!(
@@ -215,7 +215,7 @@ impl Detector {
         );
 
         Some(Finding {
-            source_ts_ns: 0,
+            source_ts_ns: e.ts_ns,
             event_type: FindingType::AccessDenied,
             severity,
             summary,

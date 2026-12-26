@@ -63,6 +63,110 @@ const VALUE_MARKERS: &[&str] = &[
     "basic ",
 ];
 
+/// L4-01: Neutralize untrusted values before they reach a log line or terminal.
+/// Control characters (C0/C1/DEL, CR/LF/tab) are rendered as visible escapes,
+/// ANSI CSI/OSC escape sequences are stripped, and Unicode bidi overrides plus
+/// line/paragraph separators are escaped. Output is capped at `max_chars`
+/// characters so a single wire field cannot forge or flood a journal entry.
+pub fn sanitize_log_field(s: &str, max_chars: usize) -> String {
+    if max_chars == 0 {
+        return String::new();
+    }
+    let chars: Vec<char> = s.chars().collect();
+    let mut out = String::new();
+    let mut out_len = 0usize;
+    let mut i = 0usize;
+    let is_bidi_or_sep = |c: char| -> bool {
+        matches!(
+            c,
+            '\u{061c}'
+                | '\u{200e}'
+                | '\u{200f}'
+                | '\u{2028}'
+                | '\u{2029}'
+                | '\u{202a}'..='\u{202e}'
+                | '\u{2066}'..='\u{2069}'
+                | '\u{feff}'
+        )
+    };
+    let append = |out: &mut String, out_len: &mut usize, token: &str| -> bool {
+        let n = token.chars().count();
+        if *out_len + n > max_chars {
+            return false;
+        }
+        out.push_str(token);
+        *out_len += n;
+        true
+    };
+    while i < chars.len() && out_len < max_chars {
+        let c = chars[i];
+        if c == '\u{1b}' {
+            // Strip full ANSI CSI (`ESC [ ... final`) and OSC (`ESC ] ... BEL/ST`)
+            // sequences; a lone/unrecognized ESC is rendered as a visible escape.
+            if i + 1 < chars.len() && chars[i + 1] == '[' {
+                let mut j = i + 2;
+                while j < chars.len() {
+                    let code = chars[j] as u32;
+                    j += 1;
+                    if (0x40..=0x7e).contains(&code) {
+                        break;
+                    }
+                }
+                i = j;
+                continue;
+            }
+            if i + 1 < chars.len() && chars[i + 1] == ']' {
+                let mut j = i + 2;
+                while j < chars.len() {
+                    if chars[j] == '\u{07}' {
+                        j += 1;
+                        break;
+                    }
+                    if chars[j] == '\u{1b}' && j + 1 < chars.len() && chars[j + 1] == '\\' {
+                        j += 2;
+                        break;
+                    }
+                    j += 1;
+                }
+                i = j;
+                continue;
+            }
+            if !append(&mut out, &mut out_len, "\\x1b") {
+                break;
+            }
+            i += 1;
+            continue;
+        }
+        let token = if c == '\n' {
+            Some("\\n".to_string())
+        } else if c == '\r' {
+            Some("\\r".to_string())
+        } else if c == '\t' {
+            Some("\\t".to_string())
+        } else if c.is_control() || is_bidi_or_sep(c) {
+            Some(format!("\\u{{{:x}}}", c as u32))
+        } else {
+            None
+        };
+        match token {
+            Some(tok) => {
+                if !append(&mut out, &mut out_len, &tok) {
+                    break;
+                }
+            }
+            None => {
+                if out_len + 1 > max_chars {
+                    break;
+                }
+                out.push(c);
+                out_len += 1;
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
 /// Redact credential material from text that may reach a log or an assertion
 /// message.
 ///
@@ -87,7 +191,7 @@ pub fn redact_url_for_display(url: &str) -> String {
             Some(at) => &authority[at + 1..],
             None => authority,
         };
-        return format!("{scheme}://{host_port}{path}");
+        return sanitize_log_field(&format!("{scheme}://{host_port}{path}"), usize::MAX);
     }
     redact_secrets(trimmed)
 }
@@ -148,7 +252,9 @@ pub fn redact_secrets(text: &str) -> String {
         }
         out.push_str(&redacted);
     }
-    out
+    // L4-01: Redaction output must never carry raw CR/LF/ESC/control bytes or
+    // bidi overrides back to a journal, terminal, or SIEM consumer.
+    sanitize_log_field(&out, usize::MAX)
 }
 
 fn redact_line(line: &str) -> String {
@@ -428,11 +534,7 @@ impl<'a> FindingLog<'a> {
 impl fmt::Display for FindingLog<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let raw_id = self.event_id.unwrap_or("pending");
-        let clean_id: String = raw_id
-            .chars()
-            .filter(|c| !c.is_control())
-            .take(128)
-            .collect();
+        let clean_id = sanitize_log_field(raw_id, 128);
         write!(
             f,
             "[event_id={}] {} {} action={} pid={}",
@@ -603,6 +705,47 @@ mod tests {
         assert!(line.contains("endpoint:access_denied"));
         assert!(line.contains("action=observed"));
         assert!(line.contains("pid=4242"));
+    }
+
+    #[test]
+    fn l4_01_sanitize_log_field_neutralizes_controls_ansi_bidi_and_caps() {
+        let raw = "a\r\nb\tc\u{1b}[31mRED\u{1b}[0m\u{1b}]0;title\u{07}\u{202e}rtl\u{0007}";
+        let clean = sanitize_log_field(raw, 512);
+        assert!(!clean.chars().any(|c| c.is_control()), "{clean:?}");
+        assert!(!clean.contains('\u{1b}'), "{clean:?}");
+        assert!(!clean.contains('\u{202e}'), "{clean:?}");
+        assert!(clean.contains("a\\r\\nb\\tc"), "{clean:?}");
+        assert!(clean.contains("RED"), "{clean:?}");
+        assert!(!clean.contains("title"), "OSC sequence must be stripped: {clean:?}");
+        assert!(clean.contains("\\u{202e}rtl"), "bidi override must be visible: {clean:?}");
+        assert_eq!(sanitize_log_field("abcdefghij", 4), "abcd");
+        assert_eq!(sanitize_log_field("\n\n\n\n", 5), "\\n\\n");
+        assert_eq!(sanitize_log_field("ignored", 0), "");
+
+        let url = redact_url_for_display(
+            "https://user:pass@host.example/p?token=secret#frag\u{1b}[31m",
+        );
+        assert!(!url.chars().any(|c| c.is_control()), "{url:?}");
+        assert!(!url.contains("user:pass"), "{url:?}");
+        assert!(!url.contains("token="), "{url:?}");
+        assert!(!url.contains("secret"), "{url:?}");
+
+        let redacted = redact_secrets("line1\r\napi_key = 'secretvalue'\u{1b}[31m\nline3");
+        assert!(!redacted.chars().any(|c| c.is_control()), "{redacted:?}");
+        assert!(redacted.contains("api_key = [REDACTED]"), "{redacted:?}");
+        assert!(redacted.contains("\\r\\n"), "{redacted:?}");
+
+        let line = FindingLog::new(
+            Some("evt\nforged\u{1b}[2J"),
+            "high",
+            "endpoint:test",
+            "observed",
+            1,
+        )
+        .to_string();
+        assert!(!line.contains('\n'), "{line:?}");
+        assert!(!line.contains('\u{1b}'), "{line:?}");
+        assert!(line.contains("evt\\nforged"), "{line:?}");
     }
 
     #[test]

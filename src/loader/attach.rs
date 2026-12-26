@@ -87,25 +87,33 @@ impl Loaded {
                 .ok_or_else(|| anyhow::anyhow!("map runtime_cfg missing"))?;
             let mut runtime_cfg_seed: Array<&mut MapData, u32> = Array::try_from(cfg_map)?;
             // H-04: Publish the TGID the kernel sees via
-            // `bpf_get_current_pid_tgid() >> 32`. On a normal host that equals
-            // std::process::id(); inside a non-init PID namespace the leftmost
-            // `/proc/self/status` `NStgid:` field carries the procfs-visible
-            // (root-namespace) TGID so lsm/bpf_map and lsm/task_kill keep
-            // protecting Warden instead of failing open on tgid 0. Fall back to
-            // the local process id only inside the init PID namespace
-            // (`PROC_PID_INIT_INO = 0xEFFFFFFC = 4026531836`); otherwise refuse
-            // to attach without a usable identity.
-            const PROC_PID_INIT_NS: &str = "pid:[4026531836]";
+            // `bpf_get_current_pid_tgid() >> 32`. A private container procfs
+            // exposes only the container-local PID in `NStgid:`; that value is
+            // never a host/root TGID. Accept `NStgid:` only when the procfs
+            // superblock is proven to be mounted in the init PID namespace;
+            // inside the init PID namespace `process::id()` is authoritative.
+            // Otherwise refuse to attach without a verified identity.
             let in_init_pid_ns = std::fs::read_link("/proc/self/ns/pid")
                 .ok()
-                .and_then(|p| p.to_str().map(|s| s == PROC_PID_INIT_NS))
+                .and_then(|p| p.to_str().map(|s| s == INIT_PID_NAMESPACE_LINK))
                 .unwrap_or(false);
+            let procfs_in_init_pid_ns = if in_init_pid_ns {
+                true
+            } else {
+                std::fs::read_link("/proc/1/ns/pid")
+                    .ok()
+                    .and_then(|p| p.to_str().map(|s| s == INIT_PID_NAMESPACE_LINK))
+                    .unwrap_or(false)
+            };
             let process_id = std::process::id();
             let tgid = match std::fs::read_to_string("/proc/self/status") {
-                Ok(status) => {
-                    root_pid_namespace_tgid_from_status(&status, process_id, in_init_pid_ns)
-                        .context("resolving root PID namespace TGID for CFG_AGENT_TGID")?
-                }
+                Ok(status) => root_pid_namespace_tgid_from_status(
+                    &status,
+                    process_id,
+                    in_init_pid_ns,
+                    procfs_in_init_pid_ns,
+                )
+                .context("resolving root PID namespace TGID for CFG_AGENT_TGID")?,
                 Err(err) if in_init_pid_ns => {
                     log::warn!(
                         "reading /proc/self/status failed ({err}); using process id {process_id} \
