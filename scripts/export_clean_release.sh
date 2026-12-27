@@ -76,20 +76,31 @@ PRIVATE_ONLY_EXCLUDES=(
   --exclude='docs/security/WARDEN_TELEMETRY_PIPELINE_ACCOUNTING.md'
   --exclude='docs/security/WARDEN_TRUST_AND_VISIBILITY_ARCHITECTURE.md'
 )
-tar -C "$REPO_DIR" \
-  --exclude='.git' \
-  --exclude='target' \
-  --exclude='dist' \
-  --exclude='scratch' \
-  --exclude='.claude' \
-  --exclude='evidence' \
-  --exclude='Warden' \
-  --exclude='__pycache__' \
-  --exclude='*.pyc' \
-  --exclude='.write_probe' \
-  --exclude='test_write.txt' \
-  "${PRIVATE_ONLY_EXCLUDES[@]}" \
-  -cf - . | tar -C "$STAGE" -xf -
+BASE_EXCLUDES=(
+  --exclude='.git'
+  --exclude='target'
+  --exclude='dist'
+  --exclude='scratch'
+  --exclude='.claude'
+  --exclude='evidence'
+  --exclude='Warden'
+  --exclude='__pycache__'
+  --exclude='*.pyc'
+  --exclude='.write_probe'
+  --exclude='test_write.txt'
+)
+if git -C "$REPO_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  # Stage tracked files only when a Git work tree is available. Untracked and
+  # locally ignored clutter (generated fuzz/corpus entries, permission-denied
+  # leftovers, scratch or local caches) can then never leak into a clean export.
+  git -C "$REPO_DIR" ls-files -z --cached \
+    | tar -C "$REPO_DIR" "${BASE_EXCLUDES[@]}" "${PRIVATE_ONLY_EXCLUDES[@]}" \
+      --null -T - -cf - \
+    | tar -C "$STAGE" -xf -
+else
+  tar -C "$REPO_DIR" "${BASE_EXCLUDES[@]}" "${PRIVATE_ONLY_EXCLUDES[@]}" \
+    -cf - . | tar -C "$STAGE" -xf -
+fi
 
 # Remove any empty directories left behind
 find "$STAGE" -type d -empty -delete
