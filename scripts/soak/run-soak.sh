@@ -4,9 +4,10 @@
 # outage, one SIGHUP and one graceful restart, then writes RESULT.txt.
 #
 # The plan and every acceptance criterion are fixed in a plan document under
-# docs/release/ before this script is started (RC10_SOAK_PLAN.md for the rc.10
-# 24 h run; RC8_SOAK_PLAN.md, RC6_SOAK_PLAN.md, RC2_SOAK_PLAN.md and
-# RC3_SHORT_SOAK_DEVIATION.md are the historical rc.8/rc.6/rc.2/rc.3 records).
+# docs/release/ before this script is started (RC11_SOAK_PLAN.md for the rc.11
+# 24 h run; RC10_SOAK_PLAN.md, RC8_SOAK_PLAN.md, RC6_SOAK_PLAN.md,
+# RC2_SOAK_PLAN.md and RC3_SHORT_SOAK_DEVIATION.md are the historical
+# rc.10/rc.8/rc.6/rc.2/rc.3 records).
 #
 # Usage (on the disposable guest, as root):
 #   nohup bash run-soak.sh --duration 86400 >out/nohup.log 2>&1 &
@@ -17,15 +18,14 @@ STATE=${STATE:-/var/lib/warden-soak}
 OUT=$STATE/out
 WARDEN=${WARDEN:-/usr/local/bin/warden-soak}
 CONFIG=${CONFIG:-/etc/warden-soak/soak.toml}
-# 0.1.0-rc.10 unpublished, unqualified portable candidate binary built from this
+# 0.1.0-rc.11 unpublished, unqualified portable candidate binary built from this
 # tree with Zig targeting glibc 2.34 (highest required symbol GLIBC_2.34),
-# embedding the rebuilt eBPF object c050b2e6... / FNV-1a c05189a4cf75ef6d
-# (2,249,120 bytes; source digest 2b64f01c...; 30 BPF-LSM hooks). The
-# pre-registered 24 h plan for this artifact is docs/release/RC10_SOAK_PLAN.md
-# (criteria unchanged from RC2_SOAK_PLAN.md §4); it is still NOT_RUN. The rc.8
-# 24 h soak was NOT_RUN on the frozen rc.8 artifact/object and is historical
-# only; no soak has run on rc.10.
-EXPECTED_SHA=9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596
+# embedding the rebuilt eBPF object 45d1cd2f... / FNV-1a 83cad63398ba88b5
+# (2,239,312 bytes; source digest 1dc5fa9b...; 30 BPF-LSM hooks). The
+# pre-registered 24 h plan for this artifact is docs/release/RC11_SOAK_PLAN.md
+# (criteria unchanged from RC2_SOAK_PLAN.md §4); it is still NOT_RUN. Earlier
+# rc.8/rc.10 soak plans/results are historical only; no soak has run on rc.11.
+EXPECTED_SHA=aff6aafaadd3c04aa848724ff1bcf2eeb62b6a00b33bfb8265b1a6c1077a5ccb
 SINK_PORT=18080
 
 DURATION=86400

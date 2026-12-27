@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# WARDEN-PRQ-01 — rc.10 five-guest kernel/enforcement matrix orchestrator.
+# WARDEN-PRQ-01 — rc.11 five-guest kernel/enforcement matrix orchestrator.
 #
 # Runs, on each named guest, the five durable harnesses that together make one
 # row:
@@ -14,7 +14,7 @@
 # and, when a WardenCloud binary is given, the three live cloud E2E tests
 # (including the signed freeze_cgroup/thaw_cgroup round-trip).
 #
-# The historical rc.6 eight_hook_matrix.py is not pushed: the rc.10 object has
+# The historical rc.6 eight_hook_matrix.py is not pushed: the rc.11 object has
 # thirty BPF-LSM hooks and the expanded matrix supersedes the eight-hook row.
 #
 # Every row is written to <evidence-root>/<guest>/ with one log per harness and
@@ -42,9 +42,9 @@ GUESTS=("$@")
 [ -x "$ARTIFACT" ] || { echo "artifact $ARTIFACT is not executable" >&2; exit 2; }
 [ -d "$TESTBINS" ] || { echo "test binary dir $TESTBINS is missing" >&2; exit 2; }
 
-EXPECTED_SHA="9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596"
-EXPECTED_OBJECT_SHA="c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6"
-EXPECTED_VERSION="warden 0.1.0-rc.10 — eBPF object 2249120 bytes (fnv-1a c05189a4cf75ef6d)"
+EXPECTED_SHA="aff6aafaadd3c04aa848724ff1bcf2eeb62b6a00b33bfb8265b1a6c1077a5ccb"
+EXPECTED_OBJECT_SHA="45d1cd2f74d73e1903445ea76b2403329e33b627345b0fd6f9127f9865133dda"
+EXPECTED_VERSION="warden 0.1.0-rc.11 — eBPF object 2239312 bytes (fnv-1a 83cad63398ba88b5)"
 SHA="$(sha256sum "$ARTIFACT" | cut -d' ' -f1)"
 [ "$SHA" = "$EXPECTED_SHA" ] || {
     echo "ERROR: artifact SHA-256 mismatch: expected $EXPECTED_SHA, got $SHA" >&2

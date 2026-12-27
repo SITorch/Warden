@@ -84,6 +84,43 @@ Historical Release Candidate 10, 9, 8, 7, 6, 5, 4, 3, 2, 1 and Beta 2 records
 below are retained verbatim as historical evidence for their own
 artifacts/objects only and do not transfer to rc.11.
 
+### 1.3 Qualification harness and soak preregistration for Release Candidate 11 (preparation only; all rows `NOT_RUN`)
+
+The current rc.11 qualification harnesses and soak driver were repinned to the
+unpublished rc.11 artifact `aff6aafa…` and object `45d1cd2f…`; repinning is
+preparation only and creates no qualification row and no evidence. No rc.11
+privileged row has been executed. The four privileged test binaries were also
+rebuilt from the same rc.11 tree with the Zig glibc-2.34 linker and staged in
+`target/rc11-portable-testbin/` (not committed); each requires no symbol newer
+than `GLIBC_2.34`.
+
+| Harness / document | Release Candidate 11 pin / preparation state |
+| :--- | :--- |
+| `scripts/qualification/run_guest_matrix.sh` | Requires artifact SHA-256 `aff6aafa…`, object SHA-256 `45d1cd2f…` and version `warden 0.1.0-rc.11 — eBPF object 2239312 bytes (fnv-1a 83cad63398ba88b5)` before pushing any harness; `NOT_RUN` on five guests |
+| `scripts/qualification/guest_row.sh` | Top-level comments updated to rc.11; expects SHA/object/version passed by the orchestrator; `NOT_RUN` |
+| `scripts/qualification/lsm_hook_matrix.py` | Default `EXPECTED_SHA` repinned to `aff6aafa…`; thirty-hook matrix `NOT_RUN` |
+| `scripts/qualification/egress_matrix_live.py` | Default `EXPECTED_SHA` repinned to `aff6aafa…`; exhaustive egress matrix `NOT_RUN` |
+| `scripts/qualification/kill_responder_matrix_live.py` | Default `EXPECTED_SHA` repinned to `aff6aafa…`; kill-responder edge matrix `NOT_RUN` |
+| `scripts/qualification/containment_live.py` | Default `EXPECTED_WARDEN_SHA` repinned to `aff6aafa…`; enrollment `agent_version` is `0.1.0-rc.11`; containment live row `NOT_RUN` |
+| `scripts/qualification/inode_guard_live.sh` | Top-level identity comment updated to rc.11; historical rc.10 bounded-wait amendment comments retained; inode-guard row `NOT_RUN` |
+| `scripts/qualification/kill_responder_live.sh` | Top-level identity comment updated to rc.11; kill-responder row `NOT_RUN` |
+| `scripts/phase6_privileged_validation.sh` | Historical rc.10 bounded-wait amendment comments retained; armed egress row `NOT_RUN` |
+| `scripts/qualification/run_bare_host_rc11.sh` | New rc.11 bare-host wrapper pinned to `aff6aafa…` / object `45d1cd2f…` / rc.11 version string and the four rc.11 test-binary hashes below; default test-bin dir `target/rc11-portable-testbin`, default evidence dir `evidence/rc11-kernel-matrix/bare-host-rc11`; bare-host row `NOT_RUN` |
+| `docs/release/RC11_SOAK_PLAN.md` | Pre-registers the 24 h soak on this exact rc.11 artifact/object with fixed tool hashes (`run-soak.sh` `a8ada6a9…`, `analyze.py` `94b2c20c…`, `workload.sh` `7a85d377…`, `sink.py` `a722d69e…`, `soak.toml` `349da53e…`) and unchanged `RC2_SOAK_PLAN.md` §4 criteria; state `NOT_RUN` |
+| `scripts/soak/run-soak.sh` / `scripts/soak/analyze.py` | Repinned to rc.11 artifact `aff6aafa…`; comments reference `docs/release/RC11_SOAK_PLAN.md`; no rc.11 soak has started (`NOT_RUN`) |
+| `docs/release/qualification-prep/` | Docs-only preparation package updated to rc.11 identity; all four blocked qualification items remain `NOT_RUN`; historical rc.10 soak statements retained as historical only |
+
+The four privileged test binaries built from the same rc.11 tree with the Zig
+glibc-2.34 linker and staged in `target/rc11-portable-testbin/` (not committed)
+are pinned as follows; each requires no symbol newer than `GLIBC_2.34`:
+
+| Test binary | Bytes | SHA-256 |
+| :--- | ---: | :--- |
+| `preopened_fd_guard` | 3,955,000 | `e2f46bf30c24b59c1500f9eb072fefe0175456653433a2507c47db45d6954be1` |
+| `xdp_cgroup_privileged` | 3,563,176 | `2d680f67a0ac946b1c73b5a8fd575961fe55605fe23361e969d64f80ee480c6b` |
+| `rc2_network_and_lsm_matrix` | 2,404,568 | `b1a9151966d47d4ac11811d4669a373742d58c843394242364a5a6376430168b` |
+| `freeze_thaw_privileged` | 908,280 | `8fdd659b6d51066205fe4c43e2f40fc3aa4f2222d209d0c46743afa3e4552a4e` |
+
 ## 2. Historical Release Candidate 10 matrix (frozen record; superseded by Release Candidate 11, unpublished, unqualified; five guest rows, standalone egress/kill-responder, bare-host and clean-host PASS; campaign closeout under amendments 4–7 with bounded PASS rows; 24 h soak FAIL on `soak.memory` only; production/Phase 4/real-env rows NOT_RUN)
 
 ### 0.1 Identity and build boundary

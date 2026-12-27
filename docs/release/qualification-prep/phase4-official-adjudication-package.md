@@ -1,23 +1,43 @@
 # Preparation — official Phase 4 TP/FN/TN/FP adjudication package
 
-status=`NOT_RUN — unresolved; candidate harness evidence only; no official TP/FN/TN/FP count claimed`
+status=`NOT_RUN — unresolved; no rc.11 Phase 4 run exists; historical rc.10 bounded harness evidence only; no official TP/FN/TN/FP count claimed`
 
-> **Authorization gate.** The candidate Phase 4 run is **bounded harness
+> **Authorization gate.** A candidate Phase 4 run is **bounded harness
 > execution evidence**, not official adjudication. No official TP/FN/TN/FP
 > claim may be made until an independent adjudicator or authorized review
 > workflow applies pre-registered rules to the evidence and signs a disposition.
-> The run owner cannot self-adjudicate. Until then this row stays
-> `NOT_RUN`/unresolved and production remains **`NOT QUALIFIED`**.
+> The run owner cannot self-adjudicate. No Release Candidate 11 Phase 4 campaign
+> has been executed, so there is no rc.11 candidate evidence to adjudicate.
+> Until then this row stays `NOT_RUN`/unresolved and production remains
+> **`NOT QUALIFIED`**.
 
 ## 1. Purpose
 
-This package lists the candidate evidence, the decisions an independent
-adjudicator must make, and the minimum workflow/rules needed to convert the
-bounded rc.10 Phase 4 run into an official, reviewable Phase 4 result (or a
-recorded `FAIL`/`INSUFFICIENT` outcome). It does not declare that conversion
-complete and does not resolve the row.
+This package lists the decisions an independent adjudicator must make and the
+minimum workflow/rules needed to convert an authorized bounded Phase 4 run into
+an official, reviewable Phase 4 result (or a recorded `FAIL`/`INSUFFICIENT`
+outcome). It also preserves the historical rc.10 bounded harness evidence and
+counts as a non-transferable reference only. It does not declare that
+conversion complete and does not resolve the row.
 
-## 2. Candidate evidence inventory (bounded harness run)
+## 2. Candidate evidence inventory
+
+### 2.1 Current Release Candidate 11 identity (no Phase 4 evidence)
+
+| Item | Value / path |
+|---|---|
+| Candidate | `0.1.0-rc.11` (unpublished, untagged, unqualified source candidate) |
+| Candidate binary | 11,534,136 bytes, SHA-256 `aff6aafaadd3c04aa848724ff1bcf2eeb62b6a00b33bfb8265b1a6c1077a5ccb` (portable build with Zig 0.14.1 targeting glibc 2.34; highest required symbol `GLIBC_2.34`) |
+| eBPF object | 2,239,312 bytes, SHA-256 `45d1cd2f74d73e1903445ea76b2403329e33b627345b0fd6f9127f9865133dda`, FNV-1a `83cad63398ba88b5` |
+| Source digest | `1dc5fa9bcb80ae9e8f0b487ea12be942d1446909a524d382d72b0d750281ebd6` |
+| SBOM | SHA-256 `d94460694a22828764604016413507cd764b7df49f37a55253475dc1ee6141c1` |
+| Phase 4 campaign evidence | **None** — no rc.11 Phase 4 campaign phase has been executed; the row is `NOT_RUN` |
+
+Any authorized future rc.11 run must use these exact bytes and a fresh dated
+pre-registration. The rc.10 evidence below applies only to the historical rc.10
+artifact/object and does not transfer to rc.11.
+
+### 2.2 Historical rc.10 bounded harness evidence (not rc.11 evidence)
 
 Identity is pinned in the evidence; verify these hashes and the pin checks
 before using any number:
@@ -41,7 +61,7 @@ Evidence files (tracked, under `evidence/rc10-qualification-campaign/phase4-fpfn
 - [`driver.py`](../../../evidence/rc10-qualification-campaign/phase4-fpfn/custom/driver.py) — unit definitions, trigger/window logic, and harness labels.
 - [`pin-checks.json`](../../../evidence/rc10-qualification-campaign/phase4-fpfn/custom/pin-checks.json) — before/after pin verification.
 
-### Candidate counts (harness labels, not official TP/FN/TN/FP)
+### Historical rc.10 candidate counts (harness labels, not official TP/FN/TN/FP)
 
 | Measure | Candidate raw counts | Harness-labelled "adjudicated" counts |
 |---|---|---|
@@ -93,7 +113,9 @@ name before any official count exists.
 
 1. **Freeze the package:** hash the evidence files, driver and manifest; verify
    `RESULT.txt`, `metadata.json`, `pin-checks.json` and `metrics.json`
-   consistency; confirm frozen rc.10 SHA-256 artifact/object/SBOM unchanged.
+   consistency; confirm frozen rc.11 SHA-256 artifact/object/SBOM unchanged.
+   No rc.11 Phase 4 evidence package exists yet; this workflow cannot begin
+   until an authorized rc.11 run produces one.
 2. **Verify provenance:** inspect `driver.py` unit definitions and triggers;
    confirm the 141 expected units and that policies are pre-pinned; confirm no
    test was altered, rerun or selected after the fact.
@@ -129,7 +151,8 @@ name before any official count exists.
 ## 6. Status boundary
 
 No independent adjudicator, pre-registered official rule set, evidence-class
-decision, or signed disposition exists yet. The candidate numbers in §2 are
-recorded only to scope the review. The row **official Phase 4 TP/FN/TN/FP
-adjudication** remains `NOT_RUN`/unresolved; production remains
-`NOT QUALIFIED`.
+decision, or signed disposition exists yet, and no rc.11 Phase 4 run has been
+executed. The historical rc.10 counts in §2.2 are recorded only to preserve the
+historical bounded evidence and scope a future review; they are not rc.11
+evidence. The row **official Phase 4 TP/FN/TN/FP adjudication** remains
+`NOT_RUN`/unresolved; production remains `NOT QUALIFIED`.
