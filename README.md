@@ -8,7 +8,7 @@
   </a>
 </p>
 
-[![Release](https://img.shields.io/badge/Release-v0.1.0--rc.11-orange)](https://github.com/SITorch/Warden/releases)
+[![Release](https://img.shields.io/badge/Release-v0.1.0--rc.12-orange)](https://github.com/SITorch/Warden/releases)
 [![Stack](https://img.shields.io/badge/Rust-CO--RE%20eBPF-181717?logo=rust)](https://github.com/SITorch/Warden)
 [![Kernel](https://img.shields.io/badge/Linux-5.14%2B%20(5%20guest%20kernels%20tested)-informational)](#qualification-evidence)
 [![License](https://img.shields.io/badge/License-GPL--2.0--only-blue)](LICENSE)
@@ -18,7 +18,7 @@
 **WARDEN** is an open-source Linux host security agent written in **Rust** and **CO-RE eBPF**. It monitors processes, privileges, files, network activity, and container boundaries from the kernel, and reports suspicious activity. It observes by default; enforcement is optional and disabled by default.
 
 > [!WARNING]
-> **Experimental, unpublished rc.11 source candidate — NOT QUALIFIED.** No rc.11 kernel matrix or soak has been run (`NOT_RUN`); see [known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) and [`PRQ_05`](docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md). Historical rc.10 24 h soak `FAIL` (solely `soak.memory`, +27.4% vs the unchanged ≤25% bound) applies only to the rc.10 artifact/object and does not transfer.
+> **Experimental, unpublished rc.12 source candidate — NOT QUALIFIED.** No rc.12 kernel matrix or soak has been run (`NOT_RUN`); see [known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) and [`PRQ_05`](docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md). Historical rc.10 24 h soak `FAIL` (solely `soak.memory`, +27.4% vs the unchanged ≤25% bound) applies only to the rc.10 artifact/object and does not transfer; rc.12 carries the `soak.memory` tombstone-compaction fix and remains unqualified.
 
 <p align="center">
   <img src="docs/assets/warden-architecture.jpg" alt="WARDEN architecture diagram showing Linux CO-RE eBPF kernel sensors feeding the Rust agent, host and container-related telemetry, and optional Cloud, SIEM, and metrics integration paths." width="100%" />
@@ -29,16 +29,16 @@
 
 ## Why WARDEN
 
-- **Portable CO-RE eBPF, zero kernel modules.** One Rust agent embeds a single CO-RE eBPF object—no DKMS, kernel modules, or per-host header compilation. The rc.11 candidate binary is `11,534,136` bytes, built once with Zig 0.14.1 targeting glibc 2.34 (`GLIBC_2.34`) and dynamically linked only to `libc`/`libm` (no `libgcc_s`, `libssl`/`libcrypto`), with pinned `rustls`/`ring` and no custom crypto.
+- **Portable CO-RE eBPF, zero kernel modules.** One Rust agent embeds a single CO-RE eBPF object—no DKMS, kernel modules, or per-host header compilation. The rc.12 candidate binary is `11,535,288` bytes, built once with Zig 0.14.1 targeting glibc 2.34 (`GLIBC_2.34`) and dynamically linked only to `libc`/`libm` (no `libgcc_s`, `libssl`/`libcrypto`), with pinned `rustls`/`ring` and no custom crypto.
 - **Kernel-level visibility without content reads.** Inode-keyed BPF-LSM file guards, process lineage, privilege transitions, kernel/eBPF tamper signals, and metadata-only ransomware correlation—zero file-content reads.
 - **Opt-in network controls.** Off-by-default XDP ingress controls (anti-lockout allowlist, CIDR shun, per-IP rate limiter, stateless IPv4 SYNPROXY) and cgroup egress gates.
 - **Tamper-evident telemetry.** Versioned `v2` hash-chained `audit_chain` log plus Prometheus and SIEM exports (Splunk, Elastic, Syslog/JSON).
 
 ## Quick start
 
-### Option 1 — Prebuilt packages (latest published: `v0.1.0-rc.2`, not rc.11)
+### Option 1 — Prebuilt packages (latest published: `v0.1.0-rc.2`, not rc.12)
 
-**The latest published pre-release packages are `v0.1.0-rc.2`, not rc.11.** rc.11 has no published package. Unsigned `.deb`, `.rpm`, and portable `.tar.gz` packages for that published release—with `SHA256SUMS` and `PROVENANCE.txt`—are available on [GitHub Releases](https://github.com/SITorch/Warden/releases).
+**The latest published pre-release packages are `v0.1.0-rc.2`, not rc.12.** rc.12 has no published package. Unsigned `.deb`, `.rpm`, and portable `.tar.gz` packages for that published release—with `SHA256SUMS` and `PROVENANCE.txt`—are available on [GitHub Releases](https://github.com/SITorch/Warden/releases).
 
 ```sh
 # After downloading the release assets and SHA256SUMS into the same directory:
@@ -51,7 +51,7 @@ Installation creates the `warden` system user/group and installs `/etc/warden/wa
 
 Builds the agent and runs read-only checks; it does **not** install a service, start the agent, load or attach eBPF programs, or enable enforcement.
 
-**Prerequisites:** Rust/Cargo 1.88+, GNU Make, and Clang with a BPF target (`bpftool` only to regenerate `bpf/vmlinux.h`; OpenSSL CLI only for TLS/signature fixtures). The rc.11 portable candidate binary requires `GLIBC_2.34` and is not fully static; see the [build reference](README_TECHNICAL_REFERENCE.md#build).
+**Prerequisites:** Rust/Cargo 1.88+, GNU Make, and Clang with a BPF target (`bpftool` only to regenerate `bpf/vmlinux.h`; OpenSSL CLI only for TLS/signature fixtures). The rc.12 portable candidate binary requires `GLIBC_2.34` and is not fully static; see the [build reference](README_TECHNICAL_REFERENCE.md#build).
 
 ```sh
 git clone https://github.com/SITorch/Warden.git
@@ -108,16 +108,16 @@ See the sanitized `endpoint:access_denied` finding emitted by `src/detect.rs` wh
 
 ## Qualification evidence
 
-rc.11: no Release Candidate 11 kernel matrix, soak, or privileged qualification row has been executed — all are `NOT_RUN` on the current Release Candidate 11 object (embedded object `45d1cd2f…`, candidate binary `aff6aafa…`). Production remains `NOT QUALIFIED`; see [known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md).
+rc.12: no Release Candidate 12 kernel matrix, soak, or privileged qualification row has been executed — all are `NOT_RUN` on the current Release Candidate 12 object (unchanged embedded object `45d1cd2f…`, candidate binary `c71522d2…`). The candidate fixes the `ProcessIdentityEngine` tombstone-churn root cause of the rc.10 `soak.memory` growth; production remains `NOT QUALIFIED`; see [known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md).
 
-Historical rc.10 only: kernel tests passed on 5 guest VMs; the separate 24 h soak FAILED solely on `soak.memory` (+27.4% vs the unchanged ≤25% bound, other 14 criteria PASS). That evidence applies only to rc.10 (`9a08ad49…` / `c050b2e6…`), not to rc.11. [Historical rc.10 summary](docs/release/RC10_TEST_EVIDENCE.md)
+Historical rc.10 only: kernel tests passed on 5 guest VMs; the separate 24 h soak FAILED solely on `soak.memory` (+27.4% vs the unchanged ≤25% bound, other 14 criteria PASS). That evidence applies only to rc.10 (`9a08ad49…` / `c050b2e6…`), not to rc.12. [Historical rc.10 summary](docs/release/RC10_TEST_EVIDENCE.md)
 
 ## Documentation
 
 | Document | Purpose |
 | :--- | :--- |
-| [`docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md`](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) | Release Candidate 11 authoritative proof boundaries and known limitations |
-| [`docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md`](docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md) | Current rc.11 matrix state (`NOT_RUN`) and historical rc.10 evidence |
+| [`docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md`](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) | Release Candidate 12 authoritative proof boundaries and known limitations |
+| [`docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md`](docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md) | Current rc.12 matrix state (`NOT_RUN`) and historical rc.11/rc.10 evidence |
 | [`docs/release/RC10_TEST_EVIDENCE.md`](docs/release/RC10_TEST_EVIDENCE.md) | Historical rc.10 test, qualification, and 24 h soak summary (does not transfer) |
 | [`README_TECHNICAL_REFERENCE.md`](README_TECHNICAL_REFERENCE.md) | Architecture, sensors, configuration, and operations |
 | [`docs/release/WARDEN_PUBLIC_LIVE_RUNBOOK.md`](docs/release/WARDEN_PUBLIC_LIVE_RUNBOOK.md) | Live evaluation runbook and safety boundaries |
@@ -133,7 +133,7 @@ For component internals, see [`README_TECHNICAL_REFERENCE.md`](README_TECHNICAL_
 
 ## Project status & security
 
-- **Release stage:** Experimental Release Candidate 11 (`v0.1.0-rc.11`), an unpublished, unqualified source candidate; the last published pre-release is `v0.1.0-rc.2`. Canonical release hashes live in [`docs/release/RELEASE_LEDGER.md`](docs/release/RELEASE_LEDGER.md). See [Qualification evidence](#qualification-evidence) and [Known Limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) for current boundaries.
+- **Release stage:** Experimental Release Candidate 12 (`v0.1.0-rc.12`), an unpublished, unqualified source candidate; the last published pre-release is `v0.1.0-rc.2`. Canonical release hashes live in [`docs/release/RELEASE_LEDGER.md`](docs/release/RELEASE_LEDGER.md). See [Qualification evidence](#qualification-evidence) and [Known Limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) for current boundaries.
 - **Security & contributions:** Report vulnerabilities via [**SECURITY.md**](SECURITY.md) (GitHub Private Vulnerability Reporting is enabled). Contributions are welcome—start with [**CONTRIBUTING.md**](CONTRIBUTING.md), and open a [GitHub Issue](https://github.com/SITorch/Warden/issues) for bug reports or kernel compatibility feedback (include kernel version, environment, reproduction steps, and sanitized logs).
 - **License:** `GPL-2.0-only` ([`LICENSE`](LICENSE)).
 

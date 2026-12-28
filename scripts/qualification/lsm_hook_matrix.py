@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""WARDEN-PRQ-01 - live thirty-hook BPF-LSM armed matrix (rc.11).
+"""WARDEN-PRQ-01 - live thirty-hook BPF-LSM armed matrix (rc.12).
 
-Runs inside a disposable guest as root against the rc.11 candidate `warden`
+Runs inside a disposable guest as root against the rc.12 candidate `warden`
 artifact and exercises the 30 BPF-LSM programs in the embedded object:
 
   Base guards (7): file_open, mmap_file, inode_unlink, inode_rename,
@@ -76,7 +76,7 @@ import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-EXPECTED_SHA = "aff6aafaadd3c04aa848724ff1bcf2eeb62b6a00b33bfb8265b1a6c1077a5ccb"
+EXPECTED_SHA = "c71522d24f83b1ce35b9a5e0c965369655a8f3eb86093a65381994b5053c2e1b"
 AUTHORIZED_UID = 65534
 UNPROTECTED_UID = 12345
 
@@ -3338,7 +3338,7 @@ class Harness:
             return False
         self.pass_(
             "lsm.artifact_identity",
-            f"warden sha256={artifact_sha} matches the rc.11 qualification candidate",
+            f"warden sha256={artifact_sha} matches the rc.12 qualification candidate",
         )
         return True
 

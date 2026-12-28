@@ -251,6 +251,11 @@ pub struct ProcessIdentityEngine {
     records: HashMap<ProcessKey, CanonicalProcessIdentity>,
     /// Fast lookup from currently active `pid -> ProcessKey`.
     active_by_pid: HashMap<u32, ProcessKey>,
+    /// Removed `records` entries since the last hash-table compaction. Every
+    /// removal leaves a hashbrown tombstone; tracking churn lets
+    /// `compact_records_if_needed` rebuild the table before tombstones exhaust
+    /// usable capacity and force an oversized resize.
+    tombstone_debt: usize,
 }
 
 impl ProcessIdentityEngine {
@@ -385,7 +390,9 @@ impl ProcessIdentityEngine {
             let child_key = ProcessKey::Unanchored { pid: child_pid };
             // W4-M07: Replace any stale Unanchored entry on PID reuse instead of
             // inheriting old parent/uid/comm/sticky_origins via `or_insert_with`.
-            self.records.remove(&child_key);
+            if self.records.remove(&child_key).is_some() {
+                self.tombstone_debt = self.tombstone_debt.saturating_add(1);
+            }
             self.active_by_pid.insert(child_pid, child_key);
             let mut inherited_uid = e.actor_uid;
             let mut inherited_origins: Vec<&'static str> = Vec::new();
@@ -542,7 +549,9 @@ impl ProcessIdentityEngine {
             });
             if unanchored_recycled {
                 // Drop stale unanchored occupant so lineage and sticky_origins never leak.
-                self.records.remove(&prev_key);
+                if self.records.remove(&prev_key).is_some() {
+                    self.tombstone_debt = self.tombstone_debt.saturating_add(1);
+                }
                 self.active_by_pid.remove(&pid);
             } else if prev_key == new_key {
                 // Same process — refresh in place.
@@ -597,6 +606,7 @@ impl ProcessIdentityEngine {
                     // Unanchored seed upgrading to its measured Anchored key.
                     (ProcessKey::Unanchored { .. }, ProcessKey::Anchored { .. }) => {
                         if let Some(old) = self.records.remove(&prev_key) {
+                            self.tombstone_debt = self.tombstone_debt.saturating_add(1);
                             inherited_exec_count = old.exec_count;
                             inherited_fork_count = old.fork_count;
                             inherited_children = old.children;
@@ -861,17 +871,54 @@ impl ProcessIdentityEngine {
     }
 
     fn ensure_capacity(&mut self, now_ns: u64) {
-        if self.records.len() < MAX_TRACKED_PROCESSES {
+        if self.records.len() >= MAX_TRACKED_PROCESSES {
+            self.evict_records(now_ns);
+        }
+        self.compact_records_if_needed();
+    }
+
+    /// Rebuild the `records` hash table when tombstone churn has consumed too
+    /// much of its usable capacity.
+    ///
+    /// `HashMap::retain` and targeted `remove` calls leave hashbrown tombstones.
+    /// Under a steady insert/evict workload the live record count stays at or
+    /// below `MAX_TRACKED_PROCESSES`, yet tombstones shrink `capacity()` until a
+    /// later insert doubles the bucket array. For the 496-byte
+    /// `(ProcessKey, CanonicalProcessIdentity)` entry that resize allocates
+    /// 32,768 buckets (15,872 KiB) and shows up as an unbounded RSS step.
+    /// Rebuilding the map from the live entries resets tombstones and keeps the
+    /// table bounded at the capacity needed for the existing record count.
+    fn compact_records_if_needed(&mut self) {
+        let threshold = (self.records.capacity() / 2).clamp(64, MAX_TRACKED_PROCESSES);
+        if self.tombstone_debt < threshold {
             return;
         }
+        let target = self
+            .records
+            .len()
+            .saturating_add(self.records.len() / 2)
+            .clamp(16, MAX_TRACKED_PROCESSES);
+        let mut compacted = HashMap::with_capacity(target);
+        for (key, record) in self.records.drain() {
+            compacted.insert(key, record);
+        }
+        self.records = compacted;
+        self.tombstone_debt = 0;
+    }
+
+    fn evict_records(&mut self, now_ns: u64) {
         // First evict exited processes past the 5-minute forensic retention window.
         if now_ns > 0 {
+            let before = self.records.len();
             self.records.retain(|_, r| match r.lifecycle {
                 LifecycleState::Active => true,
                 LifecycleState::Exited { exit_ts_ns } => {
                     now_ns.saturating_sub(exit_ts_ns) <= EXITED_RETENTION_NS
                 }
             });
+            self.tombstone_debt = self
+                .tombstone_debt
+                .saturating_add(before.saturating_sub(self.records.len()));
         }
         // M-10 + amortized batch eviction: if still at capacity, evict the oldest
         // ~12.5% (EXITED first, Active only if no exited records exist) in one pass
@@ -912,7 +959,9 @@ impl ProcessIdentityEngine {
                 candidates.into_iter().map(|(_, _, k)| k).collect()
             };
             for victim in victims {
-                self.records.remove(&victim);
+                if self.records.remove(&victim).is_some() {
+                    self.tombstone_debt = self.tombstone_debt.saturating_add(1);
+                }
                 if self.active_by_pid.get(&victim.pid()) == Some(&victim) {
                     self.active_by_pid.remove(&victim.pid());
                 }
@@ -1068,5 +1117,74 @@ mod tests {
             "ancestry must stop on evicted anchored parent instead of crossing into reused PID: {hops:?}"
         );
         assert!(pids.is_empty(), "must not emit unanchored reused PID: {pids:?}");
+    }
+
+    fn mk_record(key: ProcessKey, now_ns: u64) -> CanonicalProcessIdentity {
+        CanonicalProcessIdentity {
+            key,
+            ppid: 1,
+            parent: None,
+            uid: 0,
+            pid_ns: None,
+            comm: "worker".to_string(),
+            exe: None,
+            exe_inode: None,
+            cmdline: None,
+            cgroup: None,
+            container: None,
+            first_seen_ns: now_ns,
+            last_seen_ns: now_ns,
+            exec_count: 0,
+            fork_count: 0,
+            children: Vec::new(),
+            lifecycle: LifecycleState::Exited { exit_ts_ns: now_ns },
+            sticky_origins: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn records_table_stays_bounded_under_eviction_churn() {
+        let mut eng = ProcessIdentityEngine::new();
+        let mut now_ns = 1_000_000_000u64;
+        let mut next_pid = 1u32;
+        for _ in 0..MAX_TRACKED_PROCESSES {
+            let key = ProcessKey::Anchored {
+                pid: next_pid,
+                starttime: next_pid as u64,
+            };
+            next_pid += 1;
+            eng.records.insert(key, mk_record(key, now_ns));
+        }
+        let steady_capacity = eng.records.capacity();
+        assert!(
+            steady_capacity >= MAX_TRACKED_PROCESSES,
+            "table must hold the cap: {steady_capacity}"
+        );
+        // ~120 eviction sweeps: enough to trigger several tombstone compactions
+        // and, without the fix, at least one 16,384 -> 32,768 bucket resize.
+        for _ in 0..120 {
+            for _ in 0..(MAX_TRACKED_PROCESSES / 8 + 32) {
+                now_ns += 1_000_000;
+                eng.ensure_capacity(now_ns);
+                let key = ProcessKey::Anchored {
+                    pid: next_pid,
+                    starttime: next_pid as u64,
+                };
+                next_pid += 1;
+                eng.records.insert(key, mk_record(key, now_ns));
+                assert!(
+                    eng.records.len() <= MAX_TRACKED_PROCESSES,
+                    "live records exceeded cap: {}",
+                    eng.records.len()
+                );
+                assert!(
+                    eng.records.capacity() <= steady_capacity,
+                    "records table grew past steady capacity: {} > {} (len={})",
+                    eng.records.capacity(),
+                    steady_capacity,
+                    eng.records.len()
+                );
+            }
+        }
     }
 }

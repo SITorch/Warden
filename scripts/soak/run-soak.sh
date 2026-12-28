@@ -4,7 +4,7 @@
 # outage, one SIGHUP and one graceful restart, then writes RESULT.txt.
 #
 # The plan and every acceptance criterion are fixed in a plan document under
-# docs/release/ before this script is started (RC11_SOAK_PLAN.md for the rc.11
+# docs/release/ before this script is started (RC12_SOAK_PLAN.md for the rc.12
 # 24 h run; RC10_SOAK_PLAN.md, RC8_SOAK_PLAN.md, RC6_SOAK_PLAN.md,
 # RC2_SOAK_PLAN.md and RC3_SHORT_SOAK_DEVIATION.md are the historical
 # rc.10/rc.8/rc.6/rc.2/rc.3 records).
@@ -18,14 +18,14 @@ STATE=${STATE:-/var/lib/warden-soak}
 OUT=$STATE/out
 WARDEN=${WARDEN:-/usr/local/bin/warden-soak}
 CONFIG=${CONFIG:-/etc/warden-soak/soak.toml}
-# 0.1.0-rc.11 unpublished, unqualified portable candidate binary built from this
+# 0.1.0-rc.12 unpublished, unqualified portable candidate binary built from this
 # tree with Zig targeting glibc 2.34 (highest required symbol GLIBC_2.34),
 # embedding the rebuilt eBPF object 45d1cd2f... / FNV-1a 83cad63398ba88b5
 # (2,239,312 bytes; source digest 1dc5fa9b...; 30 BPF-LSM hooks). The
-# pre-registered 24 h plan for this artifact is docs/release/RC11_SOAK_PLAN.md
+# pre-registered 24 h plan for this artifact is docs/release/RC12_SOAK_PLAN.md
 # (criteria unchanged from RC2_SOAK_PLAN.md §4); it is still NOT_RUN. Earlier
-# rc.8/rc.10 soak plans/results are historical only; no soak has run on rc.11.
-EXPECTED_SHA=aff6aafaadd3c04aa848724ff1bcf2eeb62b6a00b33bfb8265b1a6c1077a5ccb
+# rc.8/rc.10 soak plans/results are historical only; no soak has run on rc.12.
+EXPECTED_SHA=c71522d24f83b1ce35b9a5e0c965369655a8f3eb86093a65381994b5053c2e1b
 SINK_PORT=18080
 
 DURATION=86400

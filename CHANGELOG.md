@@ -7,7 +7,42 @@ and the project follows Semantic Versioning.
 
 ## [Unreleased]
 
-No changes are queued after `0.1.0-rc.11`.
+No changes are queued after `0.1.0-rc.12`.
+
+## [0.1.0-rc.12] — 2026-12-28
+
+Unpublished, untagged, and unqualified `0.1.0-rc.12` source candidate; no
+rc.12 tag, package, published artifact or qualification record is claimed.
+The candidate embeds the unchanged BPF object (2,239,312 bytes, SHA-256
+`45d1cd2f74d73e1903445ea76b2403329e33b627345b0fd6f9127f9865133dda`, FNV-1a
+`83cad63398ba88b5`, source digest
+`1dc5fa9bcb80ae9e8f0b487ea12be942d1446909a524d382d72b0d750281ebd6`; 84
+program sections / 90 program symbols / 75 logical programs). An unpublished,
+unqualified portable candidate binary (`target/release/warden`, 11,535,288
+bytes, SHA-256
+`c71522d24f83b1ce35b9a5e0c965369655a8f3eb86093a65381994b5053c2e1b`, built
+with Zig 0.14.1 targeting glibc 2.34, highest required symbol `GLIBC_2.34`,
+dynamically linked only to `libc` and `libm`; no `libgcc_s`,
+`libssl`/`libcrypto` linkage) reports
+`warden 0.1.0-rc.12 — eBPF object 2239312 bytes (fnv-1a 83cad63398ba88b5)`.
+
+### Fixed
+
+- `ProcessIdentityEngine` now tracks removed/evicted record entries as
+  tombstone debt and compacts its record table before tombstone churn can force
+  a resize past the 8,192-record bound. This addresses the root cause of the
+  rc.10 24 h `soak.memory` growth (`FAIL` solely on `soak.memory`, +27.4% vs
+  the unchanged ≤25% bound) and adds the regression test
+  `records_table_stays_bounded_under_eviction_churn`.
+
+### Verification
+
+No Release Candidate 12 privileged qualification row has been executed on
+this artifact/object: kernel compatibility matrix, broker/privileged tests,
+live-connectivity and 24 h soak are `NOT_RUN`. Historical rc.10 evidence and
+the completed rc.10 24 h soak `FAIL` (solely `soak.memory`, +27.4% against the
+unchanged ≤25% bound) apply only to the rc.10 artifact/object and do not
+transfer. Production remains `NOT QUALIFIED`.
 
 ## [0.1.0-rc.11] — 2026-12-26
 

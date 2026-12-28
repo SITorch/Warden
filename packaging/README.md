@@ -1,27 +1,29 @@
 # Warden packaging (release-candidate)
 
-These scripts turn the **already-built Release Candidate 11 candidate
+These scripts turn the **already-built Release Candidate 12 candidate
 artifact** into candidate installable packages:
 
 | Format | Name |
 |---|---|
-| Debian/Ubuntu | `warden_0.1.0~rc.11-1_amd64.deb` |
-| RHEL/Rocky/Fedora | `warden-0.1.0~rc.11-1.x86_64.rpm` |
-| Portable | `warden-0.1.0-rc.11-linux-x86_64.tar.gz` |
+| Debian/Ubuntu | `warden_0.1.0~rc.12-1_amd64.deb` |
+| RHEL/Rocky/Fedora | `warden-0.1.0~rc.12-1.x86_64.rpm` |
+| Portable | `warden-0.1.0-rc.12-linux-x86_64.tar.gz` |
 
 GitHub rewrites `~` to `.` in release asset names. A file built here as
-`warden_0.1.0~rc.11-1_amd64.deb` is published as
-`warden_0.1.0.rc.11-1_amd64.deb` (same for the RPM); the archive bytes and the
+`warden_0.1.0~rc.12-1_amd64.deb` is published as
+`warden_0.1.0.rc.12-1_amd64.deb` (same for the RPM); the archive bytes and the
 package metadata are unchanged, and the release `SHA256SUMS` uses the download
 names so `sha256sum -c SHA256SUMS` works after downloading.
 
 They are **candidate** packages. Nothing here tags, publishes, or announces a
-release, and none of it changes the production status: `v0.1.0-rc.11` is an
-unpublished source candidate that has **not been requalified**; no rc.11
+release, and none of it changes the production status: `v0.1.0-rc.12` is an
+unpublished source candidate that has **not been requalified**; no rc.12
 kernel matrix or soak has been run (`NOT_RUN` on the current Release Candidate
-11 object). Historical rc.10 matrix evidence and the completed rc.10 24 h soak
+12 object). The candidate carries the `ProcessIdentityEngine` tombstone-
+compaction fix for the historical rc.10 `soak.memory` growth. Historical rc.11
+candidate statements, rc.10 matrix evidence and the completed rc.10 24 h soak
 `FAIL` (solely `soak.memory`, +27.4% vs the unchanged ≤25% bound) apply only to
-the rc.10 artifact/object and do not transfer. Production remains
+their own historical artifact/object and do not transfer. Production remains
 `NOT QUALIFIED`. The last published pre-release remains `v0.1.0-rc.2`; its
 packages are historical and were built from the rc.2 artifact.
 
@@ -59,12 +61,12 @@ files are not modified.
 
 ## Integrity
 
-`packaging/artifact.env` pins the Release Candidate 11 candidate artifact:
+`packaging/artifact.env` pins the Release Candidate 12 candidate artifact:
 
 ```
-version 0.1.0-rc.11
-sha256  aff6aafaadd3c04aa848724ff1bcf2eeb62b6a00b33bfb8265b1a6c1077a5ccb
-bytes   11534136
+version 0.1.0-rc.12
+sha256  c71522d24f83b1ce35b9a5e0c965369655a8f3eb86093a65381994b5053c2e1b
+bytes   11535288
 object  45d1cd2f74d73e1903445ea76b2403329e33b627345b0fd6f9127f9865133dda
 fnv-1a  83cad63398ba88b5
 ```
@@ -114,7 +116,7 @@ Use a disposable machine or VM; these commands really install packages.
 
 ```sh
 # Debian/Ubuntu
-sudo dpkg -i warden_0.1.0~rc.11-1_amd64.deb
+sudo dpkg -i warden_0.1.0~rc.12-1_amd64.deb
 warden --version
 systemctl is-enabled warden || echo "correctly not enabled"
 systemctl is-active  warden || echo "correctly not started"
@@ -123,14 +125,14 @@ sudo dpkg -r warden
 test -f /etc/warden/warden.toml && echo "policy preserved"
 
 # RHEL/Rocky
-sudo rpm -ivh warden-0.1.0~rc.11-1.x86_64.rpm
+sudo rpm -ivh warden-0.1.0~rc.12-1.x86_64.rpm
 # same checks, then:
 sudo rpm -e warden
 
 # Tarball
-tar xzf warden-0.1.0-rc.11-linux-x86_64.tar.gz
-sudo ./warden-0.1.0-rc.11-linux-x86_64/install.sh --prefix /usr
-sudo ./warden-0.1.0-rc.11-linux-x86_64/install.sh --uninstall
+tar xzf warden-0.1.0-rc.12-linux-x86_64.tar.gz
+sudo ./warden-0.1.0-rc.12-linux-x86_64/install.sh --prefix /usr
+sudo ./warden-0.1.0-rc.12-linux-x86_64/install.sh --uninstall
 ```
 
 ## Non-goals

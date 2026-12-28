@@ -6,7 +6,7 @@ status=`NOT_RUN — blocked; preparation only; no endpoint, tenant, credential, 
 > endpoint, or any real host while executing this checklist. The item remains
 > `NOT_RUN` until every input in §2 is supplied in writing and the run is
 > explicitly authorized. Local loopback-fixture passes from the historical
-> rc.10 campaign are not production delivery and do not transfer to rc.11.
+> rc.10 campaign are not production delivery and do not transfer to rc.12 (the historical rc.11 candidate `aff6aafa…` had no production delivery run and does not transfer either).
 > Production remains **`NOT QUALIFIED`**.
 
 ## 1. Scope and evidence boundary
@@ -53,14 +53,14 @@ must redact them.
 
 ## 3. Pre-run preconditions (host-side, no network yet)
 
-1. Confirm candidate identity matches the frozen rc.11 values: binary
-   11,534,136 bytes / SHA-256
-   `aff6aafaadd3c04aa848724ff1bcf2eeb62b6a00b33bfb8265b1a6c1077a5ccb` (portable
+1. Confirm candidate identity matches the frozen rc.12 values: binary
+   11,535,288 bytes / SHA-256
+   `c71522d24f83b1ce35b9a5e0c965369655a8f3eb86093a65381994b5053c2e1b` (portable
    build with Zig 0.14.1 targeting glibc 2.34; highest required symbol
    `GLIBC_2.34`); object 2,239,312 bytes / SHA-256
    `45d1cd2f74d73e1903445ea76b2403329e33b627345b0fd6f9127f9865133dda` /
    FNV-1a `83cad63398ba88b5`; command output reports
-   `warden 0.1.0-rc.11 — eBPF object 2239312 bytes (fnv-1a 83cad63398ba88b5)`.
+   `warden 0.1.0-rc.12 — eBPF object 2239312 bytes (fnv-1a 83cad63398ba88b5)`.
    Do not rebuild or run `make bpf`/`scripts/sync_provenance.py`; any mismatch
    blocks the run.
 2. Keep a default safe baseline: `mode = "observe"`, `arm = false`, all

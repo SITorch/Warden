@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# WARDEN-PRQ-01 — live armed inode-guard qualification (rc.11).
+# WARDEN-PRQ-01 — live armed inode-guard qualification (rc.12).
 #
 # Proves the file/inode denial axis end to end through the shipped agent, not
 # through a test-only attach: a guarded inode, an active `bpf` LSM, and

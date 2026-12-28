@@ -877,3 +877,59 @@ rc.7, rc.6, rc.5, rc.3, rc.2, rc.1 and FINAL-02 evidence likewise applies only
 to its own historical artifacts/objects. All of it must not be carried forward as qualification of the current Release Candidate 11 object.
 No rc.11 tag, package, published artifact or qualification record is claimed;
 production remains **`NOT QUALIFIED`**.
+
+
+## RC.12 working-tree addendum — 2026-12-28
+
+**Decision remains `NOT QUALIFIED`.** This append-only addendum records the
+Release Candidate 12 working tree; it does not rewrite any historical section
+or the RC.11 addendum above. The version is `0.1.0-rc.12` (unpublished,
+untagged, unqualified).
+
+The current built object is 2,239,312 bytes, SHA-256
+`45d1cd2f74d73e1903445ea76b2403329e33b627345b0fd6f9127f9865133dda`, FNV-1a
+`83cad63398ba88b5`; `bpf/.built-from` source digest is
+`1dc5fa9bcb80ae9e8f0b487ea12be942d1446909a524d382d72b0d750281ebd6` (84
+program sections / 90 program symbols / 75 logical programs: 32 observational
+sensors, 6 `fexit` counters, thirty BPF-LSM hooks, 4 cgroup egress gates, 2
+`cgroup_skb` wire taps and 1 optional XDP shield; plus 6 cross-kernel ABI
+variants and 9 `fentry` trampolines). The embedded object is unchanged from
+rc.11. The rc.12 working tree keeps the Wave-19 fixes and hardening and adds
+the `ProcessIdentityEngine` tombstone-debt compaction fix in
+`src/process_identity.rs`, addressing the root cause of the historical rc.10
+24 h `soak.memory` growth (the record table no longer accumulates tombstones
+until it resizes past the 8,192-record bound; regression test
+`records_table_stays_bounded_under_eviction_churn`). The soak acceptance
+criteria (`soak.memory` ≤25% and tail slope ≤2 MiB/h) are unchanged. An
+unpublished, unqualified portable candidate binary was built once from this
+tree with Zig 0.14.1 targeting glibc 2.34 (`target/release/warden`,
+11,535,288 bytes, SHA-256
+`c71522d24f83b1ce35b9a5e0c965369655a8f3eb86093a65381994b5053c2e1b`, highest
+required symbol `GLIBC_2.34`, dynamically linked only to `libc.so.6` and
+`libm.so.6`; no `libgcc_s`, `libssl`/`libcrypto` linkage; reporting
+`warden 0.1.0-rc.12 — eBPF object 2239312 bytes (fnv-1a 83cad63398ba88b5)`).
+It is not tagged, packaged, published or recorded as a qualification artifact.
+
+**No Release Candidate 12 privileged qualification row has been executed on
+this exact artifact/object:** the five guest-kernel compatibility rows, the
+standalone egress and kill-responder matrices, the bare-host row, the
+clean-host installer/operator row, qualification campaign Phases 1–4, live
+production WardenCloud/SENTINEL delivery, E-09 forced insert refusal, official
+Phase 4 TP/FN/TN/FP adjudication, the 24 h soak and the 24 h real-environment
+false-positive/availability measurement are all `NOT_RUN` on the current
+Release Candidate 12 object. No rc.12 soak has been started; `docs/release/RC12_SOAK_PLAN.md`
+pre-registers it on this exact artifact/object.
+
+**Historical evidence does not transfer.** The rc.11 candidate
+(`0.1.0-rc.11`, artifact `aff6aafaadd3c04aa848724ff1bcf2eeb62b6a00b33bfb8265b1a6c1077a5ccb`)
+had every privileged row `NOT_RUN` and does not transfer. The rc.10 artifact
+`9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596` / object
+`c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6` five
+guest-kernel rows, standalone matrices, bare-host row, clean-host row and
+campaign closeout Phases 1–4 remain historical evidence for that artifact/object
+only, and its completed 24 h soak **`FAIL`** solely on `soak.memory` (+27.4%
+against the unchanged ≤25% bound) applies only to rc.10. Earlier rc.9, rc.8,
+rc.7, rc.6, rc.5, rc.3, rc.2, rc.1 and FINAL-02 evidence likewise applies only
+to its own historical artifacts/objects. All of it must not be carried forward as qualification of the current Release Candidate 12 object.
+No rc.12 tag, package, published artifact or qualification record is claimed;
+production remains **`NOT QUALIFIED`**.

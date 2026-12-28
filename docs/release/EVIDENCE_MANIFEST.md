@@ -1,16 +1,16 @@
 # Warden Build & Integrity Evidence Manifest (v18)
 
-- **Generated (UTC)**: `2026-12-26T19:43:24Z`
-- **Source Revision**: `d7b8bf060d6a479a610375d52ccee2d3085ee48e`
+- **Generated (UTC)**: `2026-12-28T07:13:19Z`
+- **Source Revision**: `7015fc8f212ee1d802e68362f4df932677d2c523`
 - **Rust modules (`src/**/*.rs`)**: `101`
-- **Qualification Notice**: Current artifact digest `aff6aafaadd3…` (`warden`) (full SHA-256: `aff6aafaadd3c04aa848724ff1bcf2eeb62b6a00b33bfb8265b1a6c1077a5ccb`). Multi-kernel qualification records live in `docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md` and apply only to matching digests.
+- **Qualification Notice**: Current artifact digest `c71522d24f83…` (`warden`) (full SHA-256: `c71522d24f83b1ce35b9a5e0c965369655a8f3eb86093a65381994b5053c2e1b`). Multi-kernel qualification records live in `docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md` and apply only to matching digests.
 
 ## Core Build, Deployment, SBOM & eBPF Artifacts
 
 | File | Size (bytes) | SHA-256 |
 | :--- | ---: | :--- |
-| `Cargo.toml` | 1916 | `75a538d0175ff1dc9d8a5ac094a7b1c0f7ab78ab6c9945bbe00c1d92393dc142` |
-| `Cargo.lock` | 21755 | `054f245cb4dc840c3c38da2ffc5d134d361aa6f79c6fdfaca94312be2ea762f1` |
+| `Cargo.toml` | 1916 | `8e85abcab0484bcccabcad41eb775930a49cb6f2e829b6f4c0b071f9f8b52de0` |
+| `Cargo.lock` | 21755 | `c036b8c390cde60c70f66a15ea7377ccf63c1c3377bc787066f280d24356cf9e` |
 | `Makefile` | 13264 | `852e1fbc44d8972115fcf831b416cf9725c0cd32911787d36d799b4d24e0236f` |
 | `config/warden.toml` | 70428 | `1491ac239551868f57bcc4b37bec24e2c543b5000464122945dd255a97579eda` |
 | `scripts/install_wizard.sh` | 20814 | `c6866e512d4c355dfb50b14536a2012f69f4aec42aa3d60327b83add4d4baec7` |
@@ -34,8 +34,8 @@
 | `bpf/warden.bpf.c` | 280917 | `b40cb93e3ad2f377849ed88ede3a02583322395800810f43f20866a549421f3b` |
 | `bpf/warden.bpf.o` | 2239312 | `45d1cd2f74d73e1903445ea76b2403329e33b627345b0fd6f9127f9865133dda` |
 | `bpf/.built-from` | 130 | `dfdf24562d763f5a07f1f2cf67f61bad27f5b96186661eeacee3662c5a328f3c` |
-| `docs/release/warden_beta2.spdx.json` | 91720 | `d94460694a22828764604016413507cd764b7df49f37a55253475dc1ee6141c1` |
-| `target/release/warden` | 11534136 | `aff6aafaadd3c04aa848724ff1bcf2eeb62b6a00b33bfb8265b1a6c1077a5ccb` |
+| `docs/release/warden_beta2.spdx.json` | 92757 | `4d7b2fc82c83c31671721109d288323c7f63f3837154f77426a7c72ea5732154` |
+| `target/release/warden` | 11535288 | `c71522d24f83b1ce35b9a5e0c965369655a8f3eb86093a65381994b5053c2e1b` |
 
 ## Userspace Source Modules (`src/**/*.rs`)
 
@@ -120,7 +120,7 @@
 | `src/priv_broker/tests.rs` | 30997 | `f5adbd473ccd006932817ea36b535ce8b0feb1a65bbca285e0f5c49be9e09dde` |
 | `src/privilege.rs` | 24034 | `f20962365d6d769905b22de63abface4ab5ddeda281368c1f2157001e250cb3f` |
 | `src/proc_reader.rs` | 11586 | `3714a7c8562bffe3a86ffa640ac0bc4cd8340e98cee84dba7a125b7d9c65b845` |
-| `src/process_identity.rs` | 43964 | `4a7d22cb1d962b645c2349ad21c6b203dbe355ad6667b349595bdfbb02ef9e00` |
+| `src/process_identity.rs` | 48812 | `4d3e9a1ae0ade1954e4efe62729b80569bf2724ba3088352459b8ae938b1873c` |
 | `src/procscan.rs` | 82511 | `8f1c57ecd373af3f975288ea24bbbf4cd4f9ac1d9ee04118287a405129ca0a22` |
 | `src/quarantine.rs` | 68123 | `ddc7ad088ed3d6e4a8a385cf8a8577134ddcc58f9edffba882aee673126362fa` |
 | `src/ransomware_defense.rs` | 36846 | `f8d2e056156da9963ca132e27ada6ff8a07c42d20cfffb95f3f8d9afa167f6f1` |
