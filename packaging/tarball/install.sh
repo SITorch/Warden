@@ -300,13 +300,44 @@ if [ "$TEST_MODE" -eq 0 ]; then
         --home-dir /var/lib/warden-priv --no-create-home --shell /usr/sbin/nologin warden-priv
 fi
 
+check_no_symlink_ancestors() {
+    _cn_target="$1"
+    _cn_cur=""
+    _cn_old_ifs="$IFS"
+    IFS='/'
+    for _cn_part in $_cn_target; do
+        [ -n "$_cn_part" ] || continue
+        _cn_cur="$_cn_cur/$_cn_part"
+        if [ -L "$_cn_cur" ]; then
+            _cn_link=$(readlink "$_cn_cur" 2>/dev/null || true)
+            _cn_allowed=0
+            # WRD-D-07: Allowlist canonical root-owned FHS/usrmerge symlinks.
+            case "$_cn_cur:$_cn_link" in
+                /var/run:/run|/bin:usr/bin|/sbin:usr/sbin|/usr/sbin:bin|/lib:usr/lib|/lib64:usr/lib64)
+                    _cn_uid=$(stat -c '%u' "$_cn_cur" 2>/dev/null || echo "")
+                    _cn_tmode=$(stat -L -c '%a' "$_cn_cur" 2>/dev/null || echo "")
+                    _cn_tuid=$(stat -L -c '%u' "$_cn_cur" 2>/dev/null || echo "")
+                    if [ "$_cn_uid" = "0" ] && [ "$_cn_tuid" = "0" ]; then
+                        case "$_cn_tmode" in
+                            *[0145][0145]) _cn_allowed=1 ;;
+                        esac
+                    fi
+                    ;;
+            esac
+            if [ "$_cn_allowed" -ne 1 ]; then
+                IFS="$_cn_old_ifs"
+                echo "error: refusing to install through symlinked path component $_cn_cur (target: $_cn_target)" >&2
+                exit 1
+            fi
+        fi
+    done
+    IFS="$_cn_old_ifs"
+}
+
 TARGET_CONF="$CONFDIR/warden.toml"
 TARGET_SAMPLE="$CONFDIR/warden.toml.sample"
 for _d in "$CONFDIR" "$STATEDIR" "$SBINDIR" "$LIBEXECDIR" "$DOCDIR" "$DOCDIR/security" "$UNITDIR" "$SYSUSERSDIR"; do
-    if [ -L "$_d" ]; then
-        echo "error: refusing to install through symlinked directory $_d" >&2
-        exit 1
-    fi
+    check_no_symlink_ancestors "$_d"
 done
 for _f in "$SBINDIR/warden" "$LIBEXECDIR/warden-tracefs-grant" \
           "$TARGET_CONF" "$TARGET_SAMPLE" \

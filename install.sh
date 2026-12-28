@@ -70,6 +70,7 @@ DOC_DIR=""
 PATH_OVERRIDES_SET=0
 TTY_OPEN=0
 WORK_DIR=""
+SECRET_DIR=""
 
 fail() { printf 'warden-install: ERROR: %s\n' "$*" >&2; exit 1; }
 log()  { printf 'warden-install: %s\n' "$*"; }
@@ -497,8 +498,10 @@ if [ -n "$BRIDGE_URL" ]; then
     validate_endpoint_url "--bridge-url" "$BRIDGE_URL"
 fi
 if [ -n "$BRIDGE_API_KEY_FILE" ]; then
+    [ ! -L "$BRIDGE_API_KEY_FILE" ] || fail "bridge API key file must not be a symlink: $BRIDGE_API_KEY_FILE"
     BRIDGE_API_KEY_FILE=$(abspath "$BRIDGE_API_KEY_FILE")
     [ -n "$BRIDGE_URL" ] || fail "--bridge-api-key-file requires --bridge-url"
+    [ ! -L "$BRIDGE_API_KEY_FILE" ] || fail "bridge API key file must not be a symlink: $BRIDGE_API_KEY_FILE"
     [ -f "$BRIDGE_API_KEY_FILE" ] || fail "bridge API key file not found: $BRIDGE_API_KEY_FILE"
     [ -r "$BRIDGE_API_KEY_FILE" ] || fail "bridge API key file is not readable: $BRIDGE_API_KEY_FILE"
 fi
@@ -516,8 +519,10 @@ if [ -n "$HEARTBEAT_URL" ]; then
     validate_endpoint_url "--heartbeat-url" "$HEARTBEAT_URL"
 fi
 if [ -n "$HEARTBEAT_SECRET_FILE" ]; then
+    [ ! -L "$HEARTBEAT_SECRET_FILE" ] || fail "heartbeat secret file must not be a symlink: $HEARTBEAT_SECRET_FILE"
     HEARTBEAT_SECRET_FILE=$(abspath "$HEARTBEAT_SECRET_FILE")
     [ -n "$HEARTBEAT_URL" ] || fail "--heartbeat-secret-file requires --heartbeat-url"
+    [ ! -L "$HEARTBEAT_SECRET_FILE" ] || fail "heartbeat secret file must not be a symlink: $HEARTBEAT_SECRET_FILE"
     [ -f "$HEARTBEAT_SECRET_FILE" ] || fail "heartbeat secret file not found: $HEARTBEAT_SECRET_FILE"
     [ -r "$HEARTBEAT_SECRET_FILE" ] || fail "heartbeat secret file is not readable: $HEARTBEAT_SECRET_FILE"
 fi
@@ -806,6 +811,9 @@ prompt_path() {
 }
 
 cleanup() {
+    if [ -n "${SECRET_DIR:-}" ] && [ -d "$SECRET_DIR" ]; then
+        rm -rf -- "$SECRET_DIR"
+    fi
     if [ -n "${WORK_DIR:-}" ] && [ -d "$WORK_DIR" ]; then
         rm -rf -- "$WORK_DIR"
     fi
@@ -825,7 +833,10 @@ if [ -n "$ROLLBACK_CONFIG" ] && [ "$NONINTERACTIVE" -eq 0 ]; then
 fi
 
 # ── payload fetch, hash verification and extraction ────────────────────────
-WORK_DIR=$(mktemp -d /tmp/warden-easy-install.XXXXXX)
+# WRD-D-03: Keep executable payload staging in an executable temp dir (never
+# /run, which is commonly mounted noexec on Debian/Ubuntu/RHEL). Only the
+# non-executed $GEN_CONFIG containing secrets is staged in RAM-backed /run.
+WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/warden-easy-install.XXXXXX")
 chmod 0700 "$WORK_DIR"
 PAYLOAD_TARBALL="$WORK_DIR/$TARBALL_NAME"
 
@@ -1079,7 +1090,13 @@ if [ "$HEARTBEAT_DISABLED" -eq 0 ] && [ -n "$HEARTBEAT_URL" ]; then
 fi
 
 # ── generate, augment and validate configuration ────────────────────────────
-GEN_CONFIG="$WORK_DIR/warden.toml"
+if [ "$(id -u)" -eq 0 ] && [ -d /run ] && [ -w /run ]; then
+    SECRET_DIR=$(mktemp -d /run/warden-easy-secret.XXXXXX)
+    chmod 0700 "$SECRET_DIR"
+    GEN_CONFIG="$SECRET_DIR/warden.toml"
+else
+    GEN_CONFIG="$WORK_DIR/warden.toml"
+fi
 umask 077
 : >"$GEN_CONFIG"
 chmod 0600 "$GEN_CONFIG"
@@ -1245,6 +1262,13 @@ if [ "$REPLACE_CONFIG" -eq 1 ]; then
     INNER_ARGS+=(--replace-config)
 fi
 "$STAGE/install.sh" "${INNER_ARGS[@]}"
+# Remove staged config (which may contain plaintext secrets) immediately rather
+# than waiting for the EXIT trap (WRD-P-09 / WRD-D-03).
+rm -f -- "$GEN_CONFIG"
+if [ -n "${SECRET_DIR:-}" ] && [ -d "$SECRET_DIR" ]; then
+    rm -rf -- "$SECRET_DIR"
+    SECRET_DIR=""
+fi
 
 if [ "$START_SERVICE_CHOICE" = "yes" ]; then
     [ "$TEST_MODE" -eq 0 ] || fail "internal error: test-mode cannot start service"
