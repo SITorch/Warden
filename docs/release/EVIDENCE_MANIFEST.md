@@ -1,17 +1,17 @@
 # Warden Build & Integrity Evidence Manifest (v18)
 
-- **Generated (UTC)**: `2026-12-28T07:13:19Z`
-- **Source Revision**: `7015fc8f212ee1d802e68362f4df932677d2c523`
+- **Generated (UTC)**: `2026-12-28T08:46:03Z`
+- **Source Revision**: `57bff77f0e4d0c7e4d295686a483ae4646564929`
 - **Rust modules (`src/**/*.rs`)**: `101`
-- **Qualification Notice**: Current artifact digest `c71522d24f83…` (`warden`) (full SHA-256: `c71522d24f83b1ce35b9a5e0c965369655a8f3eb86093a65381994b5053c2e1b`). Multi-kernel qualification records live in `docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md` and apply only to matching digests.
+- **Qualification Notice**: Current artifact digest `3e90970e4cba…` (`warden`) (full SHA-256: `3e90970e4cba757ad8e485631a0cf9bac92d149d32f5f1fd57c31be29066945a`). Multi-kernel qualification records live in `docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md` and apply only to matching digests.
 
 ## Core Build, Deployment, SBOM & eBPF Artifacts
 
 | File | Size (bytes) | SHA-256 |
 | :--- | ---: | :--- |
-| `Cargo.toml` | 1916 | `8e85abcab0484bcccabcad41eb775930a49cb6f2e829b6f4c0b071f9f8b52de0` |
-| `Cargo.lock` | 21755 | `c036b8c390cde60c70f66a15ea7377ccf63c1c3377bc787066f280d24356cf9e` |
-| `Makefile` | 13264 | `852e1fbc44d8972115fcf831b416cf9725c0cd32911787d36d799b4d24e0236f` |
+| `Cargo.toml` | 1916 | `6e2d16595ee6c47b858899b1b38359496b14cbabc27522570d9a2c94b9b4c865` |
+| `Cargo.lock` | 21755 | `6766d3d681cfd81a3bbea3546bf055b0d41a391546332fd4d9faedbd94c9d861` |
+| `Makefile` | 13323 | `3a129b8428f73f8d82139f1e8c35c467f1672f1155a782f34e7f5d7c39ec4735` |
 | `config/warden.toml` | 70428 | `1491ac239551868f57bcc4b37bec24e2c543b5000464122945dd255a97579eda` |
 | `scripts/install_wizard.sh` | 20814 | `c6866e512d4c355dfb50b14536a2012f69f4aec42aa3d60327b83add4d4baec7` |
 | `scripts/warden-tracefs-grant.sh` | 7938 | `8067533d66b8d7c806cb71fa08e4409227d40cab014e2cee2ac54b414346d5ab` |
@@ -34,8 +34,8 @@
 | `bpf/warden.bpf.c` | 280917 | `b40cb93e3ad2f377849ed88ede3a02583322395800810f43f20866a549421f3b` |
 | `bpf/warden.bpf.o` | 2239312 | `45d1cd2f74d73e1903445ea76b2403329e33b627345b0fd6f9127f9865133dda` |
 | `bpf/.built-from` | 130 | `dfdf24562d763f5a07f1f2cf67f61bad27f5b96186661eeacee3662c5a328f3c` |
-| `docs/release/warden_beta2.spdx.json` | 92757 | `4d7b2fc82c83c31671721109d288323c7f63f3837154f77426a7c72ea5732154` |
-| `target/release/warden` | 11535288 | `c71522d24f83b1ce35b9a5e0c965369655a8f3eb86093a65381994b5053c2e1b` |
+| `docs/release/warden_beta2.spdx.json` | 94095 | `155e487440f64df04d3ae42bd2229b122c1e82337ecdd63bb665e9dd2d56759d` |
+| `target/release/warden` | 11535288 | `3e90970e4cba757ad8e485631a0cf9bac92d149d32f5f1fd57c31be29066945a` |
 
 ## Userspace Source Modules (`src/**/*.rs`)
 

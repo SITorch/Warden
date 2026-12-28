@@ -1,32 +1,39 @@
-# WARDEN — Public Release Candidate 12 Release Notes (`v0.1.0-rc.12`)
+# WARDEN — Public Release Candidate 13 Release Notes (`v0.1.0-rc.13`)
 
 > **Legacy path notice:** this filename is retained to preserve historical PRQ
-> and inbound links. The Public Release Candidate 12 Release Notes below
-> describe the current candidate; the Release Candidate 11, 10, 9, 8, 7, 6, 5,
-> 4, 2, 1 and Beta 2 notes retained after the superseded markers are historical
-> record only.
+> and inbound links. The Public Release Candidate 13 Release Notes below
+> describe the current candidate; the Release Candidate 12, 11, 10, 9, 8, 7, 6,
+> 5, 4, 2, 1 and Beta 2 notes retained after the superseded markers are
+> historical record only.
 
-> **Current candidate is not published.** `v0.1.0-rc.12` is an unpublished,
-> untagged, unqualified source candidate; no rc.12 tag, package, published
-> artifact or qualification record is claimed. There is no published rc.12
-> binary asset. No Release Candidate 12 privileged qualification row has been
+> **Current candidate is not published.** `v0.1.0-rc.13` is an unpublished,
+> untagged, unqualified source candidate; no rc.13 tag, package, published
+> artifact or qualification record is claimed. There is no published rc.13
+> binary asset. No Release Candidate 13 privileged qualification row has been
 > executed: the kernel compatibility matrix, standalone egress and
 > kill-responder matrices, bare-host and clean-host rows, qualification campaign
 > Phases 1–4, live production WardenCloud/SENTINEL delivery, E-09 forced insert
 > refusal, official Phase 4 TP/FN/TN/FP adjudication and 24 h soak are all
-> `NOT_RUN` on the Release Candidate 12 object. Production remains
+> `NOT_RUN` on the Release Candidate 13 object. Production remains
 > `NOT QUALIFIED`.
 
-The rc.12 working tree carries the rc.11 Wave-19 fixes and hardening plus the
-root-cause fix for the historical rc.10 24 h `soak.memory` growth:
-`ProcessIdentityEngine` now tracks removed/evicted record entries as tombstone
-debt and compacts its record HashMap before tombstone churn can force a resize
-past the 8,192-record bound. The source change is in
-`src/process_identity.rs` with regression test
-`records_table_stays_bounded_under_eviction_churn`; the embedded BPF object is
-unchanged from rc.11.
+The rc.13 working tree keeps the rc.12 Wave-19 fixes, hardening and the
+`ProcessIdentityEngine` tombstone-debt compaction fix, and adds a professional
+one-command installation capability. The root `install.sh` bootstrap checks
+prerequisites (Linux/x86_64, glibc ≥ 2.34, kernel ≥ 5.14, BTF, cgroup v2,
+systemd, required tools, disk space, existing installation, SELinux/AppArmor
+warnings), verifies the pinned tarball SHA-256 before extraction, verifies the
+extracted payload, and offers interactive configuration choices with safe
+defaults (`balanced` profile, `observe` mode, bridge off, heartbeat off,
+service not enabled or started). Non-interactive flags cover automation; atomic
+configuration writes, verified backups and rollback are provided, secrets are
+never printed, and the service is enabled/started only on explicit request. The
+inner `packaging/tarball/install.sh` preserves an existing configuration unless
+`--replace-config` is given with a verified backup and validates configuration
+with `warden --config-validate --strict` (never touching host runtime paths for
+validation).
 
-The rc.12 candidate embeds **84 program sections / 90 program symbols** (**75
+The rc.13 candidate embeds **84 program sections / 90 program symbols** (**75
 logical CO-RE eBPF programs**, including 32 observational sensors, 6 `fexit`
 volume counters and thirty BPF-LSM guarded-file/process-hardening hooks, plus
 4 cgroup egress gates, 2 `cgroup_skb` wire taps, 1 optional XDP shield, 6
@@ -40,13 +47,18 @@ tree with Zig 0.14.1 targeting glibc 2.34 (highest required symbol
 `GLIBC_2.34`; dynamically linked only to `libc.so.6` and `libm.so.6`; no
 `libgcc_s`, `libssl`/`libcrypto` linkage): `target/release/warden`,
 11,535,288 bytes, SHA-256
-`c71522d24f83b1ce35b9a5e0c965369655a8f3eb86093a65381994b5053c2e1b`,
-reporting `warden 0.1.0-rc.12 — eBPF object 2239312 bytes (fnv-1a
+`3e90970e4cba757ad8e485631a0cf9bac92d149d32f5f1fd57c31be29066945a`,
+reporting `warden 0.1.0-rc.13 — eBPF object 2239312 bytes (fnv-1a
 83cad63398ba88b5)`. It is not tagged, packaged, published or recorded as a
 qualification artifact. **This object/artifact has not been requalified as a
 whole**, and production remains `NOT QUALIFIED`.
 
-**Historical evidence does not transfer.** The historical rc.10 artifact
+**Historical evidence does not transfer.** The historical rc.12 candidate
+(`c71522d2…` / object `45d1cd2f…`) carried the `ProcessIdentityEngine`
+tombstone-compaction fix; every privileged qualification row on rc.12 was
+`NOT_RUN` and no rc.12 soak was started. The historical rc.11 candidate
+(`aff6aafa…` / object `45d1cd2f…`) had every privileged row `NOT_RUN`. The
+historical rc.10 artifact
 `9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596` / object
 `c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6` evidence
 (five guest-kernel rows, standalone egress 96/96 and kill-responder 49/49
@@ -55,46 +67,58 @@ closeout) applies only to that historical artifact/object; its completed 24 h
 soak **`FAIL`** solely on `soak.memory` (+27.4% against the unchanged ≤25%
 bound; other 14 criteria `PASS`; raw evidence under
 `evidence/rc10-qualification-campaign/rc10-soak-24h/result/`) applies only to
-rc.10 and does not transfer to rc.12. The historical rc.11 candidate
-(`aff6aafa…` / object `45d1cd2f…`) had every privileged row `NOT_RUN`; its
-artifact and statements do not transfer. Frozen rc.9 (`93456cbe…` /
+rc.10 and does not transfer to rc.13. Frozen rc.9 (`93456cbe…` /
 `c050b2e6…`) and rc.8 (`034c7517…` / `de280808…`) evidence and all earlier
 evidence likewise apply only to those historical artifacts/objects. The last
 published pre-release remains `v0.1.0-rc.2`.
 
-## Status (Release Candidate 12)
+## Status (Release Candidate 13)
 
 | Item | State |
 |---|---|
-| Version | `0.1.0-rc.12` (unpublished, untagged, unqualified source candidate) |
-| Dependency basis | `Cargo.toml` and `Cargo.lock` at `0.1.0-rc.12` |
-| Portable candidate binary | Unpublished, unqualified portable candidate: `target/release/warden`, 11,535,288 bytes, SHA-256 `c71522d24f83b1ce35b9a5e0c965369655a8f3eb86093a65381994b5053c2e1b`, built with Zig 0.14.1 targeting glibc 2.34, highest required symbol `GLIBC_2.34`, dynamically linked only to `libc.so.6`, `libm.so.6`; no `libgcc_s`, `libssl`/`libcrypto` linkage; reporting `warden 0.1.0-rc.12 — eBPF object 2239312 bytes (fnv-1a 83cad63398ba88b5)`; not a qualification artifact |
-| Embedded eBPF object | 2,239,312 bytes, SHA-256 `45d1cd2f74d73e1903445ea76b2403329e33b627345b0fd6f9127f9865133dda`, FNV-1a `83cad63398ba88b5` (unchanged from rc.11); 84 program sections / 90 program symbols / 75 logical programs (32 observational sensors, 6 `fexit`, thirty BPF-LSM, 4 cgroup, 2 `cgroup_skb`, 1 XDP; plus 6 ABI variants and 9 `fentry` trampolines); not requalified as a whole |
+| Version | `0.1.0-rc.13` (unpublished, untagged, unqualified source candidate) |
+| Dependency basis | `Cargo.toml` and `Cargo.lock` at `0.1.0-rc.13` |
+| Portable candidate binary | Unpublished, unqualified portable candidate: `target/release/warden`, 11,535,288 bytes, SHA-256 `3e90970e4cba757ad8e485631a0cf9bac92d149d32f5f1fd57c31be29066945a`, built with Zig 0.14.1 targeting glibc 2.34, highest required symbol `GLIBC_2.34`, dynamically linked only to `libc.so.6`, `libm.so.6`; no `libgcc_s`, `libssl`/`libcrypto` linkage; reporting `warden 0.1.0-rc.13 — eBPF object 2239312 bytes (fnv-1a 83cad63398ba88b5)`; not a qualification artifact |
+| Embedded eBPF object | 2,239,312 bytes, SHA-256 `45d1cd2f74d73e1903445ea76b2403329e33b627345b0fd6f9127f9865133dda`, FNV-1a `83cad63398ba88b5` (unchanged from rc.12); 84 program sections / 90 program symbols / 75 logical programs (32 observational sensors, 6 `fexit`, thirty BPF-LSM, 4 cgroup, 2 `cgroup_skb`, 1 XDP; plus 6 ABI variants and 9 `fentry` trampolines); not requalified as a whole |
 | Provenance stamp | `bpf/.built-from` source digest `1dc5fa9bcb80ae9e8f0b487ea12be942d1446909a524d382d72b0d750281ebd6` |
-| Qualification artifact | None recorded; no rc.12 tag, package or published artifact |
-| Privileged qualification rows | All `NOT_RUN` on the Release Candidate 12 object: five guest-kernel rows, standalone egress and kill-responder matrices, bare-host row, clean-host installer/operator row, campaign Phases 1–4, live production WardenCloud/SENTINEL delivery, E-09 forced insert refusal, official Phase 4 TP/FN/TN/FP adjudication, 24 h soak and 24 h real-environment false-positive/availability measurement |
-| Tag / GitHub Release | None for `v0.1.0-rc.12`; `v0.1.0-rc.2` remains the last published pre-release |
+| Qualification artifact | None recorded; no rc.13 tag, package or published artifact |
+| Privileged qualification rows | All `NOT_RUN` on the Release Candidate 13 object: five guest-kernel rows, standalone egress and kill-responder matrices, bare-host row, clean-host installer/operator row, campaign Phases 1–4, live production WardenCloud/SENTINEL delivery, E-09 forced insert refusal, official Phase 4 TP/FN/TN/FP adjudication, 24 h soak and 24 h real-environment false-positive/availability measurement |
+| Tag / GitHub Release | None for `v0.1.0-rc.13`; `v0.1.0-rc.2` remains the last published pre-release |
 | Production qualification | Not achieved (`NOT QUALIFIED`) |
 
-## What changed in Release Candidate 12
+## What changed in Release Candidate 13
 
-- **`soak.memory` root-cause fix.** `ProcessIdentityEngine` records are removed
-  or evicted during normal operation; the table previously accumulated
-  tombstones until it resized to 32,768 buckets (matching the rc.10 guest RSS
-  growth steps). The engine now counts tombstone debt and rebuilds/compacts the
-  table before tombstone churn can force that resize; the regression test
-  `records_table_stays_bounded_under_eviction_churn` covers the eviction-churn
-  bound. The soak criteria (`soak.memory` ≤25% and tail slope ≤2 MiB/h) are
-  unchanged.
-- **Portable candidate identity.** The rc.12 portable binary was rebuilt with
-  Zig 0.14.1 targeting glibc 2.34: 11,535,288 bytes, SHA-256 `c71522d2…`,
-  reporting `warden 0.1.0-rc.12 — eBPF object 2239312 bytes (fnv-1a
+- **One-command installer.** Root `install.sh` provides prerequisite checks,
+  interactive configuration choices, automation flags, pinned-tarball hash
+  verification before extraction, payload verification, atomic config
+  writes/backups/rollback, secret-safe prompts, and safe defaults (`balanced`,
+  `observe`, bridge/heartbeat off, service not enabled or started). The inner
+  `packaging/tarball/install.sh` preserves existing configuration unless
+  `--replace-config` is given and validates it with
+  `warden --config-validate --strict`.
+- **Portable candidate identity.** The rc.13 portable binary was rebuilt with
+  Zig 0.14.1 targeting glibc 2.34: 11,535,288 bytes, SHA-256 `3e90970e…`,
+  reporting `warden 0.1.0-rc.13 — eBPF object 2239312 bytes (fnv-1a
   83cad63398ba88b5)`.
-- **Unchanged BPF object.** `bpf/warden.bpf.o` is byte-identical to rc.11
+- **Unchanged BPF object.** `bpf/warden.bpf.o` is byte-identical to rc.12
   (2,239,312 bytes, SHA-256 `45d1cd2f…`, FNV-1a `83cad63398ba88b5`); no BPF
   source or object byte changed.
 - **No qualification transferred.** All privileged rows remain `NOT_RUN` until
-  fresh evidence is produced on this exact rc.12 artifact/object.
+  fresh evidence is produced on this exact rc.13 artifact/object.
+
+## Superseded — Release Candidate 12 (unpublished, historical record)
+
+The rc.12 candidate (`0.1.0-rc.12`, artifact `c71522d2…`, object `45d1cd2f…`)
+carried the rc.11 Wave-19 fixes and hardening plus the `ProcessIdentityEngine`
+tombstone-debt compaction fix in `src/process_identity.rs` addressing the root
+cause of the historical rc.10 24 h `soak.memory` growth (records table bounded
+under eviction churn; regression test
+`records_table_stays_bounded_under_eviction_churn`). Its unpublished,
+unqualified portable candidate binary was 11,535,288 bytes, SHA-256
+`c71522d24f83b1ce35b9a5e0c965369655a8f3eb86093a65381994b5053c2e1b`. Every
+privileged qualification row on rc.12 was `NOT_RUN`; no rc.12 soak or
+qualification campaign was started. Its artifact and statements apply only to
+rc.12 and do not transfer to rc.13.
 
 ## Superseded — Release Candidate 11 (unpublished, historical record)
 

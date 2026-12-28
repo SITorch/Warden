@@ -1,3 +1,15 @@
+warden (0.1.0~rc.13-1) unstable; urgency=medium
+
+  * Release-candidate 13 candidate build (2,239,312-byte eBPF object SHA-256
+    45d1cd2f74d73e1903445ea76b2403329e33b627345b0fd6f9127f9865133dda,
+    unchanged from rc.12; portable Zig glibc 2.34 binary SHA-256
+    3e90970e4cba757ad8e485631a0cf9bac92d149d32f5f1fd57c31be29066945a).
+    Adds the root easy-installer bootstrap and hardened tarball installer
+    configuration validation/atomic backup/rollback support.
+  * Not requalified; no rc.13 kernel matrix or soak has been run.
+
+ -- Warden Release Engineering <release@warden.invalid>  Mon, 28 Dec 2026 00:00:00 +0000
+
 warden (0.1.0~rc.12-1) unstable; urgency=medium
 
   * Release-candidate 12 candidate build (2,239,312-byte eBPF object SHA-256

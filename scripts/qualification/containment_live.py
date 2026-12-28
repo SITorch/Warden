@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""WARDEN-PRQ-01 - live host-containment qualification (rc.12).
+"""WARDEN-PRQ-01 - live host-containment qualification (rc.13).
 
 Runs inside a disposable guest as root against the shipped `warden` artifact and
 the real WardenCloud binary. It does not use the simulated maps in
@@ -65,7 +65,7 @@ import tempfile
 import time
 from pathlib import Path
 
-EXPECTED_WARDEN_SHA = "c71522d24f83b1ce35b9a5e0c965369655a8f3eb86093a65381994b5053c2e1b"
+EXPECTED_WARDEN_SHA = "3e90970e4cba757ad8e485631a0cf9bac92d149d32f5f1fd57c31be29066945a"
 
 PASS = "EXECUTED AND PASSED"
 FAIL = "EXECUTED AND FAILED"
@@ -311,7 +311,7 @@ class Harness:
                 f"warden sha256 {artifact_sha} != expected {self.expected_sha}",
             )
             return 1
-        self.pass_("env.artifact_sha", f"warden sha256 {artifact_sha} matches rc.12")
+        self.pass_("env.artifact_sha", f"warden sha256 {artifact_sha} matches rc.13")
 
         if not self.cloud_bin.is_file():
             self.blocked("env.cloud_bin", f"{self.cloud_bin} is missing")
@@ -590,7 +590,7 @@ class Harness:
                     "enrollment_token": token["token"],
                     "hostname": "contain-live-01",
                     "kernel_version": os.uname().release,
-                    "agent_version": "0.1.0-rc.12",
+                    "agent_version": "0.1.0-rc.13",
                     "hb_interval_secs": 15,
                 }
             ),
@@ -2189,7 +2189,7 @@ posture_enabled = false
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="WARDEN rc.12 live host-containment harness")
+    parser = argparse.ArgumentParser(description="WARDEN rc.13 live host-containment harness")
     parser.add_argument("outdir", nargs="?", default="/root/qual/containment-evidence")
     parser.add_argument("--warden-bin", default="/root/qual/warden")
     parser.add_argument("--cloud-bin", default="/root/qual/warden-cloud")

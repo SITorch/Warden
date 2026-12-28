@@ -29,7 +29,8 @@ The repository administrator records all three checks here:
 
 | Version | Supported |
 |---|---|
-| `v0.1.0-rc.12` (current source candidate) | Unpublished and unqualified; security fixes on the current line on a best-effort basis, no stability guarantee. No rc.12 privileged qualification row, kernel matrix or soak has been executed (`NOT_RUN` on the current Release Candidate 12 object); the portable candidate binary (`c71522d2…`, `GLIBC_2.34`) embeds the unchanged object `45d1cd2f…` (2,239,312 bytes). It carries the `ProcessIdentityEngine` tombstone-compaction fix for the rc.10 `soak.memory` growth; production remains `NOT QUALIFIED`. See [`docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md`](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) for current boundaries. |
+| `v0.1.0-rc.13` (current source candidate) | Unpublished and unqualified; security fixes on the current line on a best-effort basis, no stability guarantee. No rc.13 privileged qualification row, kernel matrix or soak has been executed (`NOT_RUN` on the current Release Candidate 13 object); the portable candidate binary (`3e90970e…`, `GLIBC_2.34`) embeds the unchanged object `45d1cd2f…` (2,239,312 bytes). It adds the root easy-installer bootstrap and hardened tarball installer and keeps the rc.12 `ProcessIdentityEngine` tombstone-compaction fix for the rc.10 `soak.memory` growth; production remains `NOT QUALIFIED`. See [`docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md`](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) for current boundaries. |
+| `v0.1.0-rc.12` (previous source candidate) | Historical only; unpublished and unqualified; superseded by `v0.1.0-rc.13`. No rc.12 privileged qualification row, kernel matrix or soak was executed; its candidate artifact `c71522d2…` / object `45d1cd2f…` and `ProcessIdentityEngine` tombstone-compaction fix apply only to rc.12 and do not transfer |
 | `v0.1.0-rc.11` (previous source candidate) | Historical only; unpublished and unqualified; superseded by `v0.1.0-rc.12`. No rc.11 privileged qualification row, kernel matrix or soak was executed; its candidate artifact `aff6aafa…` / object `45d1cd2f…` and Wave-19 changes apply only to rc.11 and do not transfer |
 | `v0.1.0-rc.10` (previous source candidate) | Historical only; unpublished and unqualified; superseded by `v0.1.0-rc.11`. Its evidence belongs to artifact `9a08ad49…` / object `c050b2e6…` (rc.10), including the completed 24 h soak `FAIL` solely on `soak.memory` (+27.4% vs the unchanged ≤25% bound), and does not transfer |
 | `v0.1.0-rc.9` (previous source candidate) | Historical only; unpublished and unqualified; superseded by `v0.1.0-rc.10`; its evidence belongs to artifact `93456cbe…` / object `c050b2e6…` (rc.9) and does not transfer |
@@ -47,11 +48,13 @@ The current portable candidate embeds the unchanged working-tree object 2,239,31
 `45d1cd2f74d73e1903445ea76b2403329e33b627345b0fd6f9127f9865133dda`, FNV-1a
 `83cad63398ba88b5` (`bpf/.built-from` source digest
 `1dc5fa9bcb80ae9e8f0b487ea12be942d1446909a524d382d72b0d750281ebd6`). No
-Release Candidate 12 privileged qualification row, kernel matrix, campaign
-phase or soak has been executed (`NOT_RUN` on the current Release Candidate 12
-object); production remains `NOT QUALIFIED`. The rc.12 candidate binary (`c71522d2…`,
-11,535,288 bytes) fixes the `ProcessIdentityEngine` tombstone-churn root cause of
-the rc.10 `soak.memory` growth. Historical rc.10 evidence —
+Release Candidate 13 privileged qualification row, kernel matrix, campaign
+phase or soak has been executed (`NOT_RUN` on the current Release Candidate 13
+object); production remains `NOT QUALIFIED`. The rc.13 candidate binary
+(`3e90970e…`, 11,535,288 bytes) adds the root easy installer and hardened
+tarball installer while keeping the rc.12 `ProcessIdentityEngine`
+tombstone-churn fix for the rc.10 `soak.memory` growth. Historical rc.10
+evidence —
 including the completed 24 h soak `FAIL` solely on `soak.memory` (+27.4% vs
 the unchanged ≤25% bound, other 14 criteria `PASS`) — applies only to the rc.10
 artifact/object and does not transfer. See

@@ -4,7 +4,7 @@
 %global __os_install_post %{nil}
 
 Name:           warden
-Version:        0.1.0~rc.12
+Version:        0.1.0~rc.13
 Release:        1
 Summary:        Host-level runtime security guardian (eBPF sensors + Rust agent)
 License:        GPL-2.0-only
@@ -21,11 +21,11 @@ cgroup hooks, XDP and BPF-LSM programs feed a single Rust agent that
 correlates process, file, network and credential activity and reports
 findings.
 
-This is a release-candidate (0.1.0-rc.12) candidate package, not a public
+This is a release-candidate (0.1.0-rc.13) candidate package, not a public
 release. It installs the daemon, systemd units, a default observe-mode
 policy and documentation. The service is deliberately NOT enabled or
-started by the package. Production status is NOT QUALIFIED: the rc.12
-candidate has not been requalified and no rc.12 kernel matrix or soak has
+started by the package. Production status is NOT QUALIFIED: the rc.13
+candidate has not been requalified and no rc.13 kernel matrix or soak has
 been run (historical rc.10 soak evidence applies only to rc.10).
 
 %install
@@ -34,7 +34,7 @@ mkdir -p %{buildroot}
 cp -a %{_sourcedir}/root/. %{buildroot}/
 
 %check
-echo "c71522d24f83b1ce35b9a5e0c965369655a8f3eb86093a65381994b5053c2e1b  %{buildroot}/usr/sbin/warden" | sha256sum -c -
+echo "3e90970e4cba757ad8e485631a0cf9bac92d149d32f5f1fd57c31be29066945a  %{buildroot}/usr/sbin/warden" | sha256sum -c -
 
 %pre
 getent group warden >/dev/null 2>&1 || groupadd -r warden || {
@@ -152,6 +152,13 @@ exit 0
 %attr(0644,root,root) /usr/share/doc/warden/examples/warden.toml
 
 %changelog
+* Mon Dec 28 2026 Warden Release Engineering <release@warden.invalid> - 0.1.0~rc.13-1
+- Release-candidate 13 candidate package (portable Zig GLIBC_2.34 binary
+  SHA-256 3e90970e4cba757ad8e485631a0cf9bac92d149d32f5f1fd57c31be29066945a;
+  unchanged eBPF object; root easy-installer and hardened tarball installer).
+  Not requalified.
+- Does not enable or start the service.
+
 * Mon Dec 28 2026 Warden Release Engineering <release@warden.invalid> - 0.1.0~rc.12-1
 - Release-candidate 12 candidate package (portable Zig GLIBC_2.34 binary
   SHA-256 c71522d24f83b1ce35b9a5e0c965369655a8f3eb86093a65381994b5053c2e1b;

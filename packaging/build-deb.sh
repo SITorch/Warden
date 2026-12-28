@@ -13,7 +13,7 @@ check_version
 BIN=$(resolve_binary)
 mkdir -p "$OUT"
 
-DEB_VERSION="${WARDEN_VERSION/-/\~}-1"   # 0.1.0-rc.12 -> 0.1.0~rc.12-1
+DEB_VERSION="${WARDEN_VERSION/-/\~}-1"   # 0.1.0-rc.13 -> 0.1.0~rc.13-1
 ARCH=amd64
 
 WORK=$(make_workdir)

@@ -1,13 +1,13 @@
 # Preparation — official Phase 4 TP/FN/TN/FP adjudication package
 
-status=`NOT_RUN — unresolved; no rc.12 Phase 4 run exists; historical rc.10 bounded harness evidence only; no official TP/FN/TN/FP count claimed`
+status=`NOT_RUN — unresolved; no rc.13 Phase 4 run exists; historical rc.10 bounded harness evidence only; no official TP/FN/TN/FP count claimed`
 
 > **Authorization gate.** A candidate Phase 4 run is **bounded harness
 > execution evidence**, not official adjudication. No official TP/FN/TN/FP
 > claim may be made until an independent adjudicator or authorized review
 > workflow applies pre-registered rules to the evidence and signs a disposition.
 > The run owner cannot self-adjudicate. No Release Candidate 12 Phase 4 campaign
-> has been executed, so there is no rc.12 candidate evidence to adjudicate.
+> has been executed, so there is no rc.13 candidate evidence to adjudicate.
 > Until then this row stays `NOT_RUN`/unresolved and production remains
 > **`NOT QUALIFIED`**.
 
@@ -26,20 +26,22 @@ conversion complete and does not resolve the row.
 
 | Item | Value / path |
 |---|---|
-| Candidate | `0.1.0-rc.12` (unpublished, untagged, unqualified source candidate) |
-| Candidate binary | 11,535,288 bytes, SHA-256 `c71522d24f83b1ce35b9a5e0c965369655a8f3eb86093a65381994b5053c2e1b` (portable build with Zig 0.14.1 targeting glibc 2.34; highest required symbol `GLIBC_2.34`) |
+| Candidate | `0.1.0-rc.13` (unpublished, untagged, unqualified source candidate) |
+| Candidate binary | 11,535,288 bytes, SHA-256 `3e90970e4cba757ad8e485631a0cf9bac92d149d32f5f1fd57c31be29066945a` (portable build with Zig 0.14.1 targeting glibc 2.34; highest required symbol `GLIBC_2.34`) |
 | eBPF object | 2,239,312 bytes, SHA-256 `45d1cd2f74d73e1903445ea76b2403329e33b627345b0fd6f9127f9865133dda`, FNV-1a `83cad63398ba88b5` |
 | Source digest | `1dc5fa9bcb80ae9e8f0b487ea12be942d1446909a524d382d72b0d750281ebd6` |
-| SBOM | SHA-256 `4d7b2fc82c83c31671721109d288323c7f63f3837154f77426a7c72ea5732154` |
-| Phase 4 campaign evidence | **None** — no rc.12 Phase 4 campaign phase has been executed; the row is `NOT_RUN` |
+| SBOM | SHA-256 `155e487440f64df04d3ae42bd2229b122c1e82337ecdd63bb665e9dd2d56759d` |
+| Phase 4 campaign evidence | **None** — no rc.13 Phase 4 campaign phase has been executed; the row is `NOT_RUN` |
 
-Any authorized future rc.12 run must use these exact bytes and a fresh dated
-pre-registration. The historical rc.11 candidate (`aff6aafa…` / object
-`45d1cd2f…`) had no Phase 4 run and does not transfer. The rc.10 evidence below
+Any authorized future rc.13 run must use these exact bytes and a fresh dated
+pre-registration. The historical rc.12 candidate (`c71522d2…` / object
+`45d1cd2f…`) had no Phase 4 run and does not transfer. The historical rc.11
+candidate (`aff6aafa…` / object `45d1cd2f…`) had no Phase 4 run and does not
+transfer. The rc.10 evidence below
 applies only to the historical rc.10 artifact/object and does not transfer to
-rc.12.
+rc.13.
 
-### 2.2 Historical rc.10 bounded harness evidence (not rc.12 evidence)
+### 2.2 Historical rc.10 bounded harness evidence (not rc.13 evidence)
 
 Identity is pinned in the evidence; verify these hashes and the pin checks
 before using any number:
@@ -115,9 +117,9 @@ name before any official count exists.
 
 1. **Freeze the package:** hash the evidence files, driver and manifest; verify
    `RESULT.txt`, `metadata.json`, `pin-checks.json` and `metrics.json`
-   consistency; confirm frozen rc.12 SHA-256 artifact/object/SBOM unchanged.
-   No rc.12 Phase 4 evidence package exists yet; this workflow cannot begin
-   until an authorized rc.12 run produces one.
+   consistency; confirm frozen rc.13 SHA-256 artifact/object/SBOM unchanged.
+   No rc.13 Phase 4 evidence package exists yet; this workflow cannot begin
+   until an authorized rc.13 run produces one.
 2. **Verify provenance:** inspect `driver.py` unit definitions and triggers;
    confirm the 141 expected units and that policies are pre-pinned; confirm no
    test was altered, rerun or selected after the fact.
@@ -153,8 +155,8 @@ name before any official count exists.
 ## 6. Status boundary
 
 No independent adjudicator, pre-registered official rule set, evidence-class
-decision, or signed disposition exists yet, and no rc.12 Phase 4 run has been
+decision, or signed disposition exists yet, and no rc.13 Phase 4 run has been
 executed. The historical rc.10 counts in §2.2 are recorded only to preserve the
-historical bounded evidence and scope a future review; they are not rc.12
+historical bounded evidence and scope a future review; they are not rc.13
 evidence. The row **official Phase 4 TP/FN/TN/FP adjudication** remains
 `NOT_RUN`/unresolved; production remains `NOT QUALIFIED`.

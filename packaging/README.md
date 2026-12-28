@@ -1,29 +1,30 @@
 # Warden packaging (release-candidate)
 
-These scripts turn the **already-built Release Candidate 12 candidate
+These scripts turn the **already-built Release Candidate 13 candidate
 artifact** into candidate installable packages:
 
 | Format | Name |
 |---|---|
-| Debian/Ubuntu | `warden_0.1.0~rc.12-1_amd64.deb` |
-| RHEL/Rocky/Fedora | `warden-0.1.0~rc.12-1.x86_64.rpm` |
-| Portable | `warden-0.1.0-rc.12-linux-x86_64.tar.gz` |
+| Debian/Ubuntu | `warden_0.1.0~rc.13-1_amd64.deb` |
+| RHEL/Rocky/Fedora | `warden-0.1.0~rc.13-1.x86_64.rpm` |
+| Portable | `warden-0.1.0-rc.13-linux-x86_64.tar.gz` |
 
 GitHub rewrites `~` to `.` in release asset names. A file built here as
-`warden_0.1.0~rc.12-1_amd64.deb` is published as
-`warden_0.1.0.rc.12-1_amd64.deb` (same for the RPM); the archive bytes and the
+`warden_0.1.0~rc.13-1_amd64.deb` is published as
+`warden_0.1.0.rc.13-1_amd64.deb` (same for the RPM); the archive bytes and the
 package metadata are unchanged, and the release `SHA256SUMS` uses the download
 names so `sha256sum -c SHA256SUMS` works after downloading.
 
 They are **candidate** packages. Nothing here tags, publishes, or announces a
-release, and none of it changes the production status: `v0.1.0-rc.12` is an
-unpublished source candidate that has **not been requalified**; no rc.12
+release, and none of it changes the production status: `v0.1.0-rc.13` is an
+unpublished source candidate that has **not been requalified**; no rc.13
 kernel matrix or soak has been run (`NOT_RUN` on the current Release Candidate
-12 object). The candidate carries the `ProcessIdentityEngine` tombstone-
-compaction fix for the historical rc.10 `soak.memory` growth. Historical rc.11
-candidate statements, rc.10 matrix evidence and the completed rc.10 24 h soak
-`FAIL` (solely `soak.memory`, +27.4% vs the unchanged ≤25% bound) apply only to
-their own historical artifact/object and do not transfer. Production remains
+12 object). The candidate keeps the rc.12 `ProcessIdentityEngine` tombstone-compaction
+fix for the historical rc.10 `soak.memory` growth and adds the professional
+one-command installer (root `install.sh`). Historical rc.12/rc.11 candidate
+statements, rc.10 matrix evidence and the completed rc.10 24 h soak `FAIL`
+(solely `soak.memory`, +27.4% vs the unchanged ≤25% bound) apply only to their
+own historical artifact/object and do not transfer. Production remains
 `NOT QUALIFIED`. The last published pre-release remains `v0.1.0-rc.2`; its
 packages are historical and were built from the rc.2 artifact.
 
@@ -61,11 +62,11 @@ files are not modified.
 
 ## Integrity
 
-`packaging/artifact.env` pins the Release Candidate 12 candidate artifact:
+`packaging/artifact.env` pins the Release Candidate 13 candidate artifact:
 
 ```
-version 0.1.0-rc.12
-sha256  c71522d24f83b1ce35b9a5e0c965369655a8f3eb86093a65381994b5053c2e1b
+version 0.1.0-rc.13
+sha256  3e90970e4cba757ad8e485631a0cf9bac92d149d32f5f1fd57c31be29066945a
 bytes   11535288
 object  45d1cd2f74d73e1903445ea76b2403329e33b627345b0fd6f9127f9865133dda
 fnv-1a  83cad63398ba88b5
@@ -92,7 +93,9 @@ a warning and must not be published.
 * `.rpm` needs `rpmbuild` (`rpm-build` on RHEL-family, `rpm` on Debian).
   `build-all.sh` skips it with a message when it is absent.
 * The tarball is reproducible: sorted members, `root:root`, fixed mtime from
-  `SOURCE_DATE_EPOCH` (defaults to the HEAD commit time), `gzip -n`.
+  `SOURCE_DATE_EPOCH` (default `1798416000` = 2026-12-28T00:00:00Z, the rc.13
+  candidate epoch), `gzip -9n`. Rebuilding on the same source tree must produce
+  the same tarball SHA-256; the root `install.sh` pins that hash.
 
 Build individual formats:
 
@@ -116,7 +119,7 @@ Use a disposable machine or VM; these commands really install packages.
 
 ```sh
 # Debian/Ubuntu
-sudo dpkg -i warden_0.1.0~rc.12-1_amd64.deb
+sudo dpkg -i warden_0.1.0~rc.13-1_amd64.deb
 warden --version
 systemctl is-enabled warden || echo "correctly not enabled"
 systemctl is-active  warden || echo "correctly not started"
@@ -125,15 +128,50 @@ sudo dpkg -r warden
 test -f /etc/warden/warden.toml && echo "policy preserved"
 
 # RHEL/Rocky
-sudo rpm -ivh warden-0.1.0~rc.12-1.x86_64.rpm
+sudo rpm -ivh warden-0.1.0~rc.13-1.x86_64.rpm
 # same checks, then:
 sudo rpm -e warden
 
 # Tarball
-tar xzf warden-0.1.0-rc.12-linux-x86_64.tar.gz
-sudo ./warden-0.1.0-rc.12-linux-x86_64/install.sh --prefix /usr
-sudo ./warden-0.1.0-rc.12-linux-x86_64/install.sh --uninstall
+tar xzf warden-0.1.0-rc.13-linux-x86_64.tar.gz
+sudo ./warden-0.1.0-rc.13-linux-x86_64/install.sh --prefix /usr
+sudo ./warden-0.1.0-rc.13-linux-x86_64/install.sh --uninstall
+
+# Root easy installer (bootstrap) from a checkout or the published script
+sudo ./install.sh --dry-run
+sudo ./install.sh --non-interactive --tarball warden-0.1.0-rc.13-linux-x86_64.tar.gz
+sudo ./install.sh --uninstall
 ```
+
+## Root easy installer (`install.sh`)
+
+The repository root `install.sh` is the one-command bootstrap. It is not packed
+inside the tarball (that would be circular because the tarball SHA-256 is
+pinned in the bootstrap). It:
+
+- checks prerequisites: Linux/x86_64, glibc ≥ 2.34, kernel ≥ 5.14, BTF,
+  cgroup v2, systemd, required tools, free disk, an existing installation, and
+  warns on SELinux/AppArmor;
+- verifies the pinned tarball SHA-256 before extracting it, then verifies the
+  extracted payload (including the embedded binary hash) before installing;
+- prompts on `/dev/tty` (never stdin, so `curl ... | bash` is safe) for profile
+  (`balanced` default), mode (`observe` default), optional bridge/heartbeat,
+  and service enablement (off by default), with non-interactive flags for
+  automation (`--non-interactive`, `--profile`, `--mode`, `--config`,
+  `--bridge-*`, `--heartbeat-*`, `--replace-config`, `--enable-service`);
+- writes configuration atomically, keeps a verified backup before replacement,
+  supports `--rollback-config FILE`, never prints secrets, and leaves an
+  existing `/etc/warden/warden.toml` untouched unless `--replace-config` is
+  given;
+- never enables or starts the service unless explicitly requested;
+- delegates the privileged FHS installation, config validation
+  (`warden --config-validate --strict`), and uninstall to the verified
+  `packaging/tarball/install.sh` (uninstall keeps policy and state).
+
+The tarball build is reproducible with `SOURCE_DATE_EPOCH=1798416000` by
+default; the root installer's `PINNED_TARBALL_SHA256` must match the tarball
+built from the final doc/packaging tree, and `packaging/test.sh` asserts that
+pin.
 
 ## Non-goals
 

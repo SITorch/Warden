@@ -2,12 +2,15 @@
 # Install the Warden portable tarball on an FHS host.
 #
 #   sudo ./install.sh [--prefix /usr/local]
+#   sudo ./install.sh --config /path/to/warden.toml [--replace-config]
 #   sudo ./install.sh --uninstall
 #
 # Deliberately conservative:
 #   * verifies SHA256SUMS and the qualified binary hash before writing anything;
+#   * validates a supplied configuration with the verified payload binary;
+#   * writes configuration atomically, preserves an existing policy by default,
+#     and makes a verified backup before any explicit replacement;
 #   * never enables or starts the service;
-#   * never overwrites an existing /etc/warden/warden.toml (a .sample is written);
 #   * --uninstall keeps policy and state.
 set -eu
 
@@ -19,23 +22,44 @@ EXPECTED_BINARY_SHA256="@WARDEN_BINARY_SHA256@"
 PREFIX=/usr/local
 UNINSTALL=0
 VERIFY_ONLY=0
+CONFIG_SRC=""
+REPLACE_CONFIG=0
+TEST_MODE=0
+CONFDIR=/etc/warden
+UNITDIR=/usr/lib/systemd/system
+SYSUSERSDIR=/usr/lib/sysusers.d
+STATEDIR=/var/lib/warden
+DOCDIR=""
 
 usage() {
-    cat <<'EOF'
-usage: install.sh [--prefix DIR] [--uninstall] [--verify-only]
+    cat <<'USAGE'
+usage: install.sh [options]
 
-  --prefix DIR   installation prefix (default /usr/local; /usr gives the
-                 distribution layout)
-  --uninstall    remove the binary, units, sysusers entry and docs; policy
-                 under /etc/warden and state under /var/lib/warden are kept.
-                 Pass the same --prefix used at install (default /usr/local).
-  --verify-only  verify SHA256SUMS and the binary hash, then exit; needs no
-                 root and writes nothing
+  --prefix DIR          installation prefix (default /usr/local; /usr gives
+                        the distribution layout)
+  --config FILE         install this validated configuration instead of the
+                        shipped default; use '-' is not accepted (pass a file)
+  --replace-config      overwrite an existing /etc/warden/warden.toml only
+                        after verifying and atomically storing a backup
+  --uninstall           remove the binary, units, sysusers entry, broker ids
+                        and docs; policy under /etc/warden and state under
+                        /var/lib/warden are kept. Pass the same --prefix used
+                        at install (default /usr/local).
+  --verify-only         verify SHA256SUMS and the binary hash, then exit; needs
+                        no root and writes nothing
+  --test-mode           unprivileged CI/test mode: all target directories must
+                        resolve under /tmp; no accounts, service or daemon
+                        reload are touched (never use on a real host)
+  --config-dir DIR      override /etc/warden (test-mode only)
+  --unit-dir DIR        override /usr/lib/systemd/system (test-mode only)
+  --sysusers-dir DIR    override /usr/lib/sysusers.d (test-mode only)
+  --state-dir DIR       override /var/lib/warden (test-mode only)
+  --doc-dir DIR         override PREFIX/share/doc/warden (test-mode only)
 
 The payload is checked before installation. These checks prove integrity, not
 authenticity: SHA256SUMS travels inside the same unsigned tarball, so compare
 the tarball's own SHA-256 with the value published on the release page first.
-EOF
+USAGE
 }
 
 while [ $# -gt 0 ]; do
@@ -49,6 +73,19 @@ while [ $# -gt 0 ]; do
             PREFIX=${1#*=}
             shift
             ;;
+        --config)
+            [ $# -ge 2 ] || { echo "error: --config needs a value" >&2; exit 2; }
+            CONFIG_SRC=$2
+            shift 2
+            ;;
+        --config=*)
+            CONFIG_SRC=${1#*=}
+            shift
+            ;;
+        --replace-config)
+            REPLACE_CONFIG=1
+            shift
+            ;;
         --uninstall)
             UNINSTALL=1
             shift
@@ -56,6 +93,35 @@ while [ $# -gt 0 ]; do
         --verify-only)
             VERIFY_ONLY=1
             shift
+            ;;
+        --test-mode)
+            TEST_MODE=1
+            shift
+            ;;
+        --config-dir)
+            [ $# -ge 2 ] || { echo "error: --config-dir needs a value" >&2; exit 2; }
+            CONFDIR=$2
+            shift 2
+            ;;
+        --unit-dir)
+            [ $# -ge 2 ] || { echo "error: --unit-dir needs a value" >&2; exit 2; }
+            UNITDIR=$2
+            shift 2
+            ;;
+        --sysusers-dir)
+            [ $# -ge 2 ] || { echo "error: --sysusers-dir needs a value" >&2; exit 2; }
+            SYSUSERSDIR=$2
+            shift 2
+            ;;
+        --state-dir)
+            [ $# -ge 2 ] || { echo "error: --state-dir needs a value" >&2; exit 2; }
+            STATEDIR=$2
+            shift 2
+            ;;
+        --doc-dir)
+            [ $# -ge 2 ] || { echo "error: --doc-dir needs a value" >&2; exit 2; }
+            DOCDIR=$2
+            shift 2
             ;;
         --help|-h)
             usage
@@ -69,12 +135,59 @@ while [ $# -gt 0 ]; do
     esac
 done
 
+if [ -z "$DOCDIR" ]; then
+    DOCDIR="$PREFIX/share/doc/warden"
+fi
+
 case "$PREFIX" in
     /) echo "error: refusing to install into /" >&2; exit 2 ;;
     *..*|*[[:space:]]*) echo "error: prefix must not contain '..' or whitespace: $PREFIX" >&2; exit 2 ;;
     /*) : ;;
     *) echo "error: prefix must be absolute: $PREFIX" >&2; exit 2 ;;
 esac
+
+for _p in "$CONFDIR" "$UNITDIR" "$SYSUSERSDIR" "$STATEDIR" "$DOCDIR"; do
+    case "$_p" in
+        "") echo "error: empty installation path" >&2; exit 2 ;;
+        *..*|*[[:space:]]*) echo "error: installation path must not contain '..' or whitespace: $_p" >&2; exit 2 ;;
+        /*) : ;;
+        *) echo "error: installation path must be absolute: $_p" >&2; exit 2 ;;
+    esac
+done
+
+if [ "$UNINSTALL" -eq 1 ] && [ "$REPLACE_CONFIG" -eq 1 ]; then
+    echo "error: --replace-config is invalid with --uninstall" >&2
+    exit 2
+fi
+if [ "$UNINSTALL" -eq 1 ] && [ -n "$CONFIG_SRC" ]; then
+    echo "error: --config is invalid with --uninstall" >&2
+    exit 2
+fi
+if [ "$VERIFY_ONLY" -eq 1 ] && [ "$UNINSTALL" -eq 1 ]; then
+    echo "error: --verify-only is invalid with --uninstall" >&2
+    exit 2
+fi
+if [ "$VERIFY_ONLY" -eq 1 ] && { [ -n "$CONFIG_SRC" ] || [ "$REPLACE_CONFIG" -eq 1 ]; }; then
+    echo "error: --config/--replace-config are invalid with --verify-only" >&2
+    exit 2
+fi
+if [ "$TEST_MODE" -eq 0 ]; then
+    [ "$CONFDIR" = /etc/warden ] || { echo "error: --config-dir requires --test-mode" >&2; exit 2; }
+    [ "$UNITDIR" = /usr/lib/systemd/system ] || { echo "error: --unit-dir requires --test-mode" >&2; exit 2; }
+    [ "$SYSUSERSDIR" = /usr/lib/sysusers.d ] || { echo "error: --sysusers-dir requires --test-mode" >&2; exit 2; }
+    [ "$STATEDIR" = /var/lib/warden ] || { echo "error: --state-dir requires --test-mode" >&2; exit 2; }
+    [ "$DOCDIR" = "$PREFIX/share/doc/warden" ] || { echo "error: --doc-dir requires --test-mode" >&2; exit 2; }
+fi
+
+if [ "$TEST_MODE" -eq 1 ]; then
+    for _p in "$PREFIX" "$CONFDIR" "$UNITDIR" "$SYSUSERSDIR" "$STATEDIR" "$DOCDIR"; do
+        _r=$(realpath -m -- "$_p")
+        case "$_r" in
+            /tmp/*) : ;;
+            *) echo "error: --test-mode target escapes /tmp: $_p -> $_r" >&2; exit 2 ;;
+        esac
+    done
+fi
 
 SELF_DIR=$(cd "$(dirname "$0")" && pwd)
 
@@ -102,23 +215,38 @@ fi
 
 [ "$UNINSTALL" -eq 1 ] || verify_payload
 
-[ "$(id -u)" -eq 0 ] || { echo "error: run as root (sudo $0 ...)" >&2; exit 1; }
+if [ "$UNINSTALL" -eq 0 ] && [ "$TEST_MODE" -eq 0 ]; then
+    [ "$(id -u)" -eq 0 ] || { echo "error: run as root (sudo $0 ...)" >&2; exit 1; }
+fi
+if [ "$UNINSTALL" -eq 1 ] && [ "$TEST_MODE" -eq 0 ]; then
+    [ "$(id -u)" -eq 0 ] || { echo "error: run as root (sudo $0 ...)" >&2; exit 1; }
+fi
 
 SBINDIR="$PREFIX/sbin"
 LIBEXECDIR="$PREFIX/libexec/warden"
-DOCDIR="$PREFIX/share/doc/warden"
-CONFDIR=/etc/warden
-UNITDIR=/usr/lib/systemd/system
-SYSUSERSDIR=/usr/lib/sysusers.d
+
+if [ "$UNINSTALL" -eq 0 ]; then
+    if [ -z "$CONFIG_SRC" ]; then
+        CONFIG_SRC="$SELF_DIR/config/warden.toml"
+    fi
+    [ -f "$CONFIG_SRC" ] || { echo "error: configuration file not found: $CONFIG_SRC" >&2; exit 1; }
+    [ -r "$CONFIG_SRC" ] || { echo "error: configuration file is not readable: $CONFIG_SRC" >&2; exit 1; }
+    [ ! -L "$CONFIG_SRC" ] || { echo "error: refusing a symlinked configuration source: $CONFIG_SRC" >&2; exit 1; }
+    if ! "$SELF_DIR/warden" --config-validate --strict --config "$CONFIG_SRC" >/dev/null 2>&1; then
+        echo "error: configuration failed strict validation; refusing to install (run the verified warden binary with --config-validate for details)" >&2
+        exit 1
+    fi
+fi
 
 daemon_reload() {
+    [ "$TEST_MODE" -eq 1 ] && return 0
     [ -d /run/systemd/system ] || return 0
     systemctl daemon-reload >/dev/null 2>&1 || true
 }
 
 if [ "$UNINSTALL" -eq 1 ]; then
     daemon_reload
-    if [ -d /run/systemd/system ]; then
+    if [ "$TEST_MODE" -eq 0 ] && [ -d /run/systemd/system ]; then
         # L5-01: stop sockets before services in one transaction so a queued
         # connection cannot respawn a broker while files are being removed.
         systemctl stop warden.service warden-bpf.socket warden-priv.socket \
@@ -129,7 +257,7 @@ if [ "$UNINSTALL" -eq 1 ]; then
             warden-bpf.service warden-priv.service warden-tracefs.service \
             >/dev/null 2>&1 || true
     fi
-    if [ -x "$LIBEXECDIR/warden-tracefs-grant" ]; then
+    if [ "$TEST_MODE" -eq 0 ] && [ -x "$LIBEXECDIR/warden-tracefs-grant" ]; then
         "$LIBEXECDIR/warden-tracefs-grant" restore >/dev/null 2>&1 || true
     fi
     if [ ! -e "$SBINDIR/warden" ]; then
@@ -145,6 +273,7 @@ if [ "$UNINSTALL" -eq 1 ]; then
           "$UNITDIR/warden-priv.service" \
           "$UNITDIR/warden-priv.socket" \
           "$SYSUSERSDIR/warden.conf" \
+          "$CONFDIR/broker-ids.env" \
           "$DOCDIR/README.md" \
           "$DOCDIR/CHANGELOG.md" \
           "$DOCDIR/LICENSE" \
@@ -156,38 +285,119 @@ if [ "$UNINSTALL" -eq 1 ]; then
     rmdir "$DOCDIR/security" 2>/dev/null || true
     rmdir "$DOCDIR" 2>/dev/null || true
     daemon_reload
-    echo "removed Warden. /etc/warden and /var/lib/warden were kept."
+    echo "removed Warden. $CONFDIR and $STATEDIR were kept."
     exit 0
 fi
 
-getent group warden >/dev/null 2>&1 || groupadd --system warden
-id -u warden >/dev/null 2>&1 || useradd --system --gid warden \
-    --home-dir /var/lib/warden --no-create-home --shell /usr/sbin/nologin warden
-# H-01: dedicated account for the optional responder broker, provisioned as a
-# fallback for hosts without systemd-sysusers.
-getent group warden-priv >/dev/null 2>&1 || groupadd --system warden-priv
-id -u warden-priv >/dev/null 2>&1 || useradd --system --gid warden-priv \
-    --home-dir /var/lib/warden-priv --no-create-home --shell /usr/sbin/nologin warden-priv
+if [ "$TEST_MODE" -eq 0 ]; then
+    getent group warden >/dev/null 2>&1 || groupadd --system warden
+    id -u warden >/dev/null 2>&1 || useradd --system --gid warden \
+        --home-dir /var/lib/warden --no-create-home --shell /usr/sbin/nologin warden
+    # H-01: dedicated account for the optional responder broker, provisioned as a
+    # fallback for hosts without systemd-sysusers.
+    getent group warden-priv >/dev/null 2>&1 || groupadd --system warden-priv
+    id -u warden-priv >/dev/null 2>&1 || useradd --system --gid warden-priv \
+        --home-dir /var/lib/warden-priv --no-create-home --shell /usr/sbin/nologin warden-priv
+fi
 
-for d in "$CONFDIR" /var/lib/warden "$SBINDIR" "$LIBEXECDIR" "$DOCDIR" "$DOCDIR/security" "$UNITDIR" "$SYSUSERSDIR"; do
-    if [ -L "$d" ]; then
-        echo "error: refusing to install through symlinked directory $d" >&2
+TARGET_CONF="$CONFDIR/warden.toml"
+TARGET_SAMPLE="$CONFDIR/warden.toml.sample"
+for _d in "$CONFDIR" "$STATEDIR" "$SBINDIR" "$LIBEXECDIR" "$DOCDIR" "$DOCDIR/security" "$UNITDIR" "$SYSUSERSDIR"; do
+    if [ -L "$_d" ]; then
+        echo "error: refusing to install through symlinked directory $_d" >&2
         exit 1
     fi
 done
-install -d -m 0755 "$SBINDIR" "$LIBEXECDIR" "$DOCDIR" "$DOCDIR/security"
-install -d -m 0750 -o root -g warden "$CONFDIR"
-install -d -m 0700 -o warden -g warden /var/lib/warden
+for _f in "$SBINDIR/warden" "$LIBEXECDIR/warden-tracefs-grant" \
+          "$TARGET_CONF" "$TARGET_SAMPLE" \
+          "$UNITDIR/warden.service" "$UNITDIR/warden-tracefs.service" \
+          "$UNITDIR/warden-deadman@.service" "$UNITDIR/warden-bpf.service" \
+          "$UNITDIR/warden-bpf.socket" "$UNITDIR/warden-priv.service" \
+          "$UNITDIR/warden-priv.socket" "$SYSUSERSDIR/warden.conf" \
+          "$CONFDIR/broker-ids.env"; do
+    if [ -L "$_f" ]; then
+        echo "error: refusing to overwrite symlink target $_f" >&2
+        exit 1
+    fi
+done
+
+CONF_MODE=0640
+if [ "$TEST_MODE" -eq 1 ]; then
+    CONF_MODE=0600
+    install -d -m 0755 "$SBINDIR" "$LIBEXECDIR" "$DOCDIR" "$DOCDIR/security"
+    install -d -m 0750 "$CONFDIR"
+    install -d -m 0700 "$STATEDIR"
+else
+    install -d -m 0755 "$SBINDIR" "$LIBEXECDIR" "$DOCDIR" "$DOCDIR/security"
+    install -d -m 0750 -o root -g warden "$CONFDIR"
+    install -d -m 0700 -o warden -g warden "$STATEDIR"
+fi
 install -m 0755 "$SELF_DIR/warden" "$SBINDIR/warden"
 install -m 0755 "$SELF_DIR/libexec/warden-tracefs-grant" "$LIBEXECDIR/warden-tracefs-grant"
 
-if [ -f "$CONFDIR/warden.toml" ]; then
-    install -m 0640 -o root -g warden "$SELF_DIR/config/warden.toml" \
-        "$CONFDIR/warden.toml.sample"
-    echo "kept existing $CONFDIR/warden.toml (new sample: $CONFDIR/warden.toml.sample)"
+atomic_install_file() {
+    _src=$1
+    _dst=$2
+    _mode=$3
+    _tmp=$(mktemp "$CONFDIR/.$4.XXXXXX")
+    if [ "$TEST_MODE" -eq 1 ]; then
+        if ! install -m "$_mode" "$_src" "$_tmp"; then
+            rm -f "$_tmp"
+            echo "error: could not stage $_dst; nothing was replaced" >&2
+            exit 1
+        fi
+    else
+        if ! install -m "$_mode" -o root -g warden "$_src" "$_tmp"; then
+            rm -f "$_tmp"
+            echo "error: could not stage $_dst; nothing was replaced" >&2
+            exit 1
+        fi
+    fi
+    if ! mv -f "$_tmp" "$_dst"; then
+        rm -f "$_tmp"
+        echo "error: could not atomically install $_dst" >&2
+        exit 1
+    fi
+}
+
+check_config_target() {
+    "$SELF_DIR/warden" --config-validate --strict --config "$TARGET_CONF" >/dev/null 2>&1
+}
+
+if [ -f "$TARGET_CONF" ]; then
+    if [ "$REPLACE_CONFIG" -eq 0 ]; then
+        atomic_install_file "$CONFIG_SRC" "$TARGET_SAMPLE" "$CONF_MODE" warden.toml.sample
+        echo "kept existing $TARGET_CONF (new sample: $TARGET_SAMPLE)"
+    else
+        _stamp=$(date -u +%Y%m%dT%H%M%SZ)
+        _backup=$(mktemp "$CONFDIR/warden.toml.bak.$_stamp.XXXXXX")
+        if [ "$TEST_MODE" -eq 1 ]; then
+            install -m "$CONF_MODE" "$TARGET_CONF" "$_backup"
+        else
+            install -m "$CONF_MODE" -o root -g warden "$TARGET_CONF" "$_backup"
+        fi
+        if [ "$(sha256sum "$TARGET_CONF" | awk '{print $1}')" != "$(sha256sum "$_backup" | awk '{print $1}')" ]; then
+            rm -f "$_backup"
+            echo "error: backup verification failed; existing policy was not changed" >&2
+            exit 1
+        fi
+        atomic_install_file "$CONFIG_SRC" "$TARGET_CONF" "$CONF_MODE" warden.toml
+        if ! check_config_target; then
+            atomic_install_file "$_backup" "$TARGET_CONF" "$CONF_MODE" warden.toml
+            echo "error: installed policy failed post-install verification; restored previous policy from $_backup" >&2
+            exit 1
+        fi
+        echo "backed up previous policy to $_backup and installed verified policy at $TARGET_CONF"
+        echo "rollback: warden --config-rollback --config $TARGET_CONF --from $_backup"
+    fi
 else
-    install -m 0640 -o root -g warden "$SELF_DIR/config/warden.toml" \
-        "$CONFDIR/warden.toml"
+    atomic_install_file "$CONFIG_SRC" "$TARGET_CONF" "$CONF_MODE" warden.toml
+    if ! check_config_target; then
+        rm -f "$TARGET_CONF"
+        echo "error: installed policy failed post-install verification; removed $TARGET_CONF" >&2
+        exit 1
+    fi
+    echo "installed verified policy at $TARGET_CONF ($CONF_MODE)"
 fi
 
 # The shipped units use the default /usr/local prefix. Rewrite only when the
@@ -209,7 +419,7 @@ install -m 0644 "$SELF_DIR/systemd/warden.sysusers" "$SYSUSERSDIR/warden.conf"
 
 # L5-05: resolve numeric account ids once for the opt-in broker units and write
 # atomically (same-directory tempfile + rename) as root:warden 0640.
-if getent passwd warden >/dev/null 2>&1 && getent passwd warden-priv >/dev/null 2>&1; then
+if [ "$TEST_MODE" -eq 0 ] && getent passwd warden >/dev/null 2>&1 && getent passwd warden-priv >/dev/null 2>&1; then
     CORE_UID=$(id -u warden)
     CORE_GID=$(getent group warden | cut -d: -f3)
     PRIV_UID=$(id -u warden-priv)
@@ -220,6 +430,8 @@ if getent passwd warden >/dev/null 2>&1 && getent passwd warden-priv >/dev/null 
     chmod 0640 "$BROKER_IDS_TMP"
     chown root:warden "$BROKER_IDS_TMP"
     mv -f "$BROKER_IDS_TMP" "$CONFDIR/broker-ids.env"
+elif [ "$TEST_MODE" -eq 1 ]; then
+    echo "broker ids: skipped in --test-mode"
 fi
 
 install -m 0644 "$SELF_DIR/README.md" "$DOCDIR/README.md"

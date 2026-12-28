@@ -22,7 +22,8 @@ mkdir -p "$OUT"
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 
 "$PKG_DIR/build-deb.sh" "$OUT" >/dev/null 2>&1 || fail "build-deb.sh"
-"$PKG_DIR/build-tarball.sh" "$OUT" >/dev/null 2>&1 || fail "build-tarball.sh"
+env -u SOURCE_DATE_EPOCH "$PKG_DIR/build-tarball.sh" "$OUT" >/dev/null 2>&1 \
+    || fail "build-tarball.sh"
 
 DEB=$(find "$OUT" -maxdepth 1 -name '*.deb' -print -quit)
 TARBALL=$(find "$OUT" -maxdepth 1 -name '*.tar.gz' -print -quit)
@@ -30,7 +31,7 @@ TARBALL=$(find "$OUT" -maxdepth 1 -name '*.tar.gz' -print -quit)
 [ -n "$TARBALL" ] || fail "no tarball produced"
 
 # 1. Version and architecture in the control file.
-dpkg-deb -f "$DEB" Version | grep -qx '0.1.0~rc.12-1' || fail "deb version"
+dpkg-deb -f "$DEB" Version | grep -qx '0.1.0~rc.13-1' || fail "deb version"
 dpkg-deb -f "$DEB" Architecture | grep -qx 'amd64' || fail "deb architecture"
 
 # 2. The payload binary is byte-identical to the qualified artifact.
@@ -203,6 +204,34 @@ DIR=$(basename "$TARBALL" .tar.gz)
 [ -f "$WORK/$DIR/systemd/warden-tracefs.service" ] || fail "tarball warden-tracefs.service missing"
 [ "$(sha256sum "$WORK/$DIR/warden" | awk '{print $1}')" = "$WARDEN_ARTIFACT_SHA256" ] \
     || fail "tarball payload hash"
+[ "$(stat -c '%Y' "$WORK/$DIR/warden")" = "1798416000" ] \
+    || fail "tarball member mtime is not the fixed SOURCE_DATE_EPOCH=1798416000"
+
+# 5a. Rebuilding the tarball from the same tree is byte-identical, and the root
+# easy installer pins exactly that tarball SHA-256.
+OUT2="$WORK/out2"
+mkdir -p "$OUT2"
+env -u SOURCE_DATE_EPOCH "$PKG_DIR/build-tarball.sh" "$OUT2" >/dev/null 2>&1 \
+    || fail "second build-tarball.sh"
+TARBALL2=$(find "$OUT2" -maxdepth 1 -name '*.tar.gz' -print -quit)
+[ -n "$TARBALL2" ] || fail "no tarball produced on rebuild"
+TARBALL_SHA=$(sha256sum "$TARBALL" | awk '{print $1}')
+TARBALL_SHA2=$(sha256sum "$TARBALL2" | awk '{print $1}')
+[ "$TARBALL_SHA" = "$TARBALL_SHA2" ] \
+    || fail "tarball rebuild is not byte-identical: $TARBALL_SHA != $TARBALL_SHA2"
+ROOT_INSTALLER="$REPO_ROOT/install.sh"
+[ -x "$ROOT_INSTALLER" ] || fail "root easy installer missing: install.sh"
+if grep -Fq '@WARDEN_TARBALL_SHA256@' "$ROOT_INSTALLER"; then
+    fail "root install.sh still carries the tarball SHA-256 placeholder"
+fi
+PIN=$(sed -n 's/^PINNED_TARBALL_SHA256="\([0-9a-f]\{64\}\)"$/\1/p' "$ROOT_INSTALLER")
+[ -n "$PIN" ] || fail "root install.sh PINNED_TARBALL_SHA256 is missing or malformed"
+[ "$PIN" = "$TARBALL_SHA" ] \
+    || fail "root install.sh pin $PIN != built tarball SHA-256 $TARBALL_SHA"
+"$ROOT_INSTALLER" --version >"$WORK/root-version.txt" 2>&1 \
+    || fail "root install.sh --version"
+grep -Fqx "tarball-sha256 $PIN" "$WORK/root-version.txt" \
+    || fail "root install.sh --version does not report its pin"
 
 # 6. The installer verifies the payload itself and refuses tampering.
 if grep -q '@WARDEN_BINARY_SHA256@' "$WORK/$DIR/install.sh"; then

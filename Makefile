@@ -117,6 +117,7 @@ self-test: agent
 test-cli: agent
 	bash scripts/tests/test_config_engine_cli.sh $(abspath $(BIN))
 	bash scripts/tests/test_install_wizard.sh $(abspath $(BIN))
+	bash scripts/tests/test_easy_install.sh $(abspath $(BIN))
 
 test: bpf
 # `secure_fs` correctly refuses group-writable parent directories (WRD-24), and

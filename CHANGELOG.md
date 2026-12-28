@@ -7,7 +7,63 @@ and the project follows Semantic Versioning.
 
 ## [Unreleased]
 
-No changes are queued after `0.1.0-rc.12`.
+No changes are queued after `0.1.0-rc.13`.
+
+## [0.1.0-rc.13] — 2026-12-28
+
+Unpublished, untagged, and unqualified `0.1.0-rc.13` source candidate; no
+rc.13 tag, package, published artifact or qualification record is claimed.
+The candidate embeds the unchanged BPF object (2,239,312 bytes, SHA-256
+`45d1cd2f74d73e1903445ea76b2403329e33b627345b0fd6f9127f9865133dda`, FNV-1a
+`83cad63398ba88b5`, source digest
+`1dc5fa9bcb80ae9e8f0b487ea12be942d1446909a524d382d72b0d750281ebd6`; 84
+program sections / 90 program symbols / 75 logical programs). An unpublished,
+unqualified portable candidate binary (`target/release/warden`, 11,535,288
+bytes, SHA-256
+`3e90970e4cba757ad8e485631a0cf9bac92d149d32f5f1fd57c31be29066945a`, built
+with Zig 0.14.1 targeting glibc 2.34, highest required symbol `GLIBC_2.34`,
+dynamically linked only to `libc` and `libm`; no `libgcc_s`,
+`libssl`/`libcrypto` linkage) reports
+`warden 0.1.0-rc.13 — eBPF object 2239312 bytes (fnv-1a 83cad63398ba88b5)`.
+
+### Added
+
+- Root easy-installer/bootstrap `install.sh`: explicit Linux/x86_64, glibc
+  >= 2.34, kernel >= 5.14, BTF, cgroup v2, systemd, tools, disk, existing
+  installation, SELinux and AppArmor prerequisite checks with read-only
+  `--dry-run`/`--check-only`; interactive prompts read `/dev/tty` (never the
+  `curl | bash` script stream) with safe defaults (`balanced`, `observe`,
+  bridge off, heartbeat off, service not enabled or started).
+- Non-interactive installer flags for profiles, mode, validated custom
+  configuration, optional WardenCloud bridge and dead-man's-switch heartbeat
+  (http private/loopback edge or https with mTLS certificate/key paths),
+  secret files or environment fallbacks that are never printed or inherited by
+  payload helpers, `--enable-service`/`--start-service` only on explicit
+  request, `--prefix`, and atomic `--rollback-config`/`--restore-config`.
+- Pinned tarball SHA-256 verification before extraction, archive path/symlink
+  checks, and payload `--verify-only` delegation before any privileged write.
+- Hardened portable tarball `install.sh`: supplied-config strict validation
+  with the verified payload binary, same-directory atomic config/sample/backup
+  writes, verified backups and rollback instruction for explicit
+  `--replace-config`, post-install config validation with restore/cleanup on
+  failure, symlink-target refusal, and `--test-mode` path overrides restricted
+  under `/tmp`.
+
+### Changed
+
+- The tarball installer keeps an existing `/etc/warden/warden.toml` by
+  default (writing the generated policy to `warden.toml.sample`), still
+  never enables or starts the service, and uninstall continues to remove the
+  broker-ids environment file while keeping policy and state.
+
+### Verification
+
+No Release Candidate 13 privileged qualification row has been executed on
+this artifact/object: kernel compatibility matrix, broker/privileged tests,
+live-connectivity and 24 h soak are `NOT_RUN`. Historical rc.10 evidence and
+the completed rc.10 24 h soak `FAIL` (solely `soak.memory`, +27.4% against the
+unchanged ≤25% bound) apply only to the rc.10 artifact/object and do not
+transfer. Production remains `NOT QUALIFIED`.
 
 ## [0.1.0-rc.12] — 2026-12-28
 

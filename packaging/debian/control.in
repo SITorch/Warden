@@ -13,10 +13,10 @@ Description: host-level runtime security guardian (eBPF sensors + Rust agent)
  correlates process, file, network and credential activity and reports
  findings.
  .
- This is a release-candidate (0.1.0-rc.12) candidate package, not a public
+ This is a release-candidate (0.1.0-rc.13) candidate package, not a public
  release. It installs the daemon, systemd units, a default observe-mode
  policy and documentation. The service is deliberately NOT enabled or
  started by the package; review /etc/warden/warden.toml and enable it
  explicitly. Production status is NOT QUALIFIED: this candidate has not
- been requalified and no rc.12 kernel matrix or soak has been run
+ been requalified and no rc.13 kernel matrix or soak has been run
  (historical rc.10 soak evidence applies only to rc.10).
