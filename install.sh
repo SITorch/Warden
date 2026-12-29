@@ -25,7 +25,7 @@ ARCHIVE_DIR="warden-${WARDEN_VERSION}-linux-x86_64"
 TARBALL_NAME="${ARCHIVE_DIR}.tar.gz"
 # Filled from the reproducible packaging/build-tarball.sh output for this
 # candidate. A copy that still carries a placeholder refuses remote installs.
-PINNED_TARBALL_SHA256="3d5a448a9dc07e8347d0d268201020a87c77946930cda1802676677c475db537"
+PINNED_TARBALL_SHA256="40c6c06deaec13eae4b2773310da08e22fa98124cf25005e8d4421ad21ed2407"
 DEFAULT_BASE_URL="https://github.com/SITorch/Warden/releases/download/v${WARDEN_VERSION}"
 
 PROFILE=""
