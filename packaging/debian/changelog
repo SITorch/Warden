@@ -1,12 +1,14 @@
 warden (0.1.0~rc.14-1) unstable; urgency=medium
 
-  * Release-candidate 14 candidate build (2,181,968-byte eBPF object SHA-256
-    aa3449fdb4c269a7e8620a21f07ace659a955b204ae85580dc4bff1ba0c7a2de,
-    rebuilt for Linux 5.14/5.15 and 6.8 verifier compatibility, FNV-1a
-    12a5b094ceea581b; portable Zig glibc 2.34 binary SHA-256
-    25208d210e6592b3ea354b6eb3320e4da82c91767e41cc81185b9ac660dee4a1).
+  * Release-candidate 14 candidate build (2,190,632-byte eBPF object SHA-256
+    78e64fe579828bec8d1f9cd5fbe283073fd2b867591a6361247da8975a8a4f90,
+    rebuilt for Linux 5.14/5.15 and 6.8 verifier compatibility and the
+    privileged.xdp_cgroup verifier budget, FNV-1a 7cc7028511f5bce3;
+    portable Zig glibc 2.34 binary SHA-256
+    8d7a2ddc0f84d111df3c3dcefa32e29edc93d6a66f41eddb3c66561dfd234a1d).
     Adds the out-of-process plugin system and installer hardening.
-  * Not requalified; no rc.14 kernel matrix or soak has been run.
+  * Not requalified; focused validation passed on Debian 13 and Rocky Linux
+    9.9; full five-kernel guest matrix and soak NOT_RUN on the rebuilt object.
 
  -- Warden Release Engineering <release@warden.invalid>  Tue, 29 Dec 2026 00:00:00 +0000
 

@@ -17,11 +17,15 @@ names so `sha256sum -c SHA256SUMS` works after downloading.
 
 They are **candidate** packages. Nothing here tags, publishes, or announces a
 release, and none of it changes the production status: `v0.1.0-rc.14` is an
-unpublished source candidate that has **not been requalified**; no rc.14
-kernel matrix or soak has been run (`NOT_RUN` on the current Release Candidate
-14 object) and no rc.14 soak preregistration exists. The candidate rebuilds
-the eBPF object with verifier-compatible guard programs for Linux 5.14/5.15
-and 6.8, adds the out-of-process plugin system (`src/plugins/`) and installer
+unpublished source candidate that has **not been requalified**; focused
+disposable-VM validation on the rebuilt object/artifact passed
+`xdp_cgroup_privileged` and `preopened_fd_guard` on Debian 13 and Rocky Linux
+9.9, while the full five-kernel guest matrix and soak are `NOT_RUN` on the
+rebuilt Release Candidate 14 object and no rc.14 soak preregistration exists.
+The candidate rebuilds the eBPF object with verifier-compatible guard programs
+for Linux 5.14/5.15 and 6.8, fixes the `privileged.xdp_cgroup` verifier budget
+with a per-CPU `egress_pkt_scratch` map, adds the out-of-process plugin system
+(`src/plugins/`) and installer
 hardening, and keeps the rc.13 one-command installer (root `install.sh`), the
 rc.12 `ProcessIdentityEngine` tombstone-compaction fix for the historical
 rc.10 `soak.memory` growth, and the rc.12 Wave-19 fixes. Historical rc.13/rc.12/rc.11
@@ -69,10 +73,10 @@ files are not modified.
 
 ```
 version 0.1.0-rc.14
-sha256  25208d210e6592b3ea354b6eb3320e4da82c91767e41cc81185b9ac660dee4a1
-bytes   11544880
-object  aa3449fdb4c269a7e8620a21f07ace659a955b204ae85580dc4bff1ba0c7a2de
-fnv-1a  12a5b094ceea581b
+sha256  8d7a2ddc0f84d111df3c3dcefa32e29edc93d6a66f41eddb3c66561dfd234a1d
+bytes   11553136
+object  78e64fe579828bec8d1f9cd5fbe283073fd2b867591a6361247da8975a8a4f90
+fnv-1a  7cc7028511f5bce3
 ```
 
 The binary is a portable candidate (`target/release/warden`, built with Zig

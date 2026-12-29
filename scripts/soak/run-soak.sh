@@ -21,12 +21,12 @@ WARDEN=${WARDEN:-/usr/local/bin/warden-soak}
 CONFIG=${CONFIG:-/etc/warden-soak/soak.toml}
 # 0.1.0-rc.14 unpublished, unqualified portable candidate binary built from this
 # tree with Zig targeting glibc 2.34 (highest required symbol GLIBC_2.34),
-# embedding the rebuilt eBPF object aa3449fd... / FNV-1a 12a5b094ceea581b
-# (2,181,968 bytes; source digest d1ba2229...; 30 BPF-LSM hooks). No rc.14 soak
+# embedding the rebuilt eBPF object 78e64fe5... / FNV-1a 7cc7028511f5bce3
+# (2,190,632 bytes; source digest 140beb3c...; 30 BPF-LSM hooks). No rc.14 soak
 # preregistration exists and the rc.14 24 h soak is NOT_RUN. Historical
 # rc.8/rc.10/rc.12/rc.13 soak plans/results are historical only; no soak has run
 # on rc.14.
-EXPECTED_SHA=25208d210e6592b3ea354b6eb3320e4da82c91767e41cc81185b9ac660dee4a1
+EXPECTED_SHA=8d7a2ddc0f84d111df3c3dcefa32e29edc93d6a66f41eddb3c66561dfd234a1d
 SINK_PORT=18080
 
 DURATION=86400

@@ -9,23 +9,29 @@
 > **Current candidate is not published.** `v0.1.0-rc.14` is an unpublished,
 > untagged, unqualified source candidate; no rc.14 tag, package, published
 > artifact or qualification record is claimed. There is no published rc.14
-> binary asset. A fresh five-kernel guest matrix was executed on the exact
-> rc.14 artifact/object in disposable VMs on 2026-12-29 and failed overall
-> (3 PASS / 2 FAIL; 1,258 PASS / 2 FAIL / 0 BLOCKED): Debian 12, Ubuntu 22.04
-> and Ubuntu 24.04 passed 252/0/0 each; Debian 13 and Rocky Linux 9.9 failed
-> 251/1/0 each solely on `privileged.xdp_cgroup` (`xdp_cgroup_privileged`
-> loading `warden_egress_pkt` with verifier `ENOSPC`/`StorageFull`). Standalone
-> exhaustive egress and kill-responder edge matrices, bare-host and clean-host
-> rows, qualification campaign Phases 1–4, live production
+> binary asset. The rebuilt object fixes the `privileged.xdp_cgroup` verifier
+> ENOSPC failure; focused validation in fresh disposable VMs on Debian 13 and
+> Rocky Linux 9.9 passed `xdp_cgroup_privileged` and `preopened_fd_guard`
+> (1 passed / 0 failed each; evidence `evidence/rc14-verifier-fix-validation/`).
+> The earlier five-kernel guest matrix on the since-superseded artifact
+> `25208d21…` / object `aa3449fd…` failed overall (3 PASS / 2 FAIL; 1,258 PASS /
+> 2 FAIL / 0 BLOCKED; Debian 13 and Rocky Linux 9.9 failed solely on
+> `privileged.xdp_cgroup`, verifier `ENOSPC`/`StorageFull`) and is preserved
+> under `evidence/rc14-kernel-matrix/`; it does not transfer. The full
+> five-kernel guest matrix is `NOT_RUN` on the rebuilt artifact/object, and
+> standalone exhaustive egress and kill-responder edge matrices, bare-host and
+> clean-host rows, qualification campaign Phases 1–4, live production
 > WardenCloud/SENTINEL delivery, E-09 forced insert refusal, official Phase 4
 > TP/FN/TN/FP adjudication, 24 h soak and 24 h real-environment measurement are
-> all `NOT_RUN` on the Release Candidate 14 object. Production remains
-> `NOT QUALIFIED`.
+> also `NOT_RUN`. Production remains `NOT QUALIFIED`.
 
 The rc.14 working tree rebuilds the embedded eBPF object with
 verifier-compatible guard programs for Linux 5.14/5.15 and 6.8 (restored
 `guard_fd_inode` sequence-liveness sentinel, bounded single-walk netlink
-message scan, guarded `file_ioctl` program), adds the out-of-process plugin
+message scan, guarded `file_ioctl` program), fixes the
+`privileged.xdp_cgroup` verifier budget failure by canonicalizing the parsed
+packet tuple through a per-CPU array scratch map (`egress_pkt_scratch`) across
+the noinline `warden_egress_pkt` phases, adds the out-of-process plugin
 system (`src/plugins/`: manifest validation, bounded protocol, host supervisor,
 example plugins and the webhook notifier), and hardens the installer paths. It
 keeps the rc.13 one-command installer, the rc.12 Wave-19 fixes and
@@ -37,18 +43,18 @@ logical CO-RE eBPF programs**, including 32 observational sensors, 6 `fexit`
 volume counters and thirty BPF-LSM guarded-file/process-hardening hooks, plus
 4 cgroup egress gates, 2 `cgroup_skb` wire taps, 1 optional XDP shield, 6
 cross-kernel ABI variants and 9 `fentry` fast-path trampolines). The rebuilt
-embedded eBPF object is 2,181,968 bytes, SHA-256
-`aa3449fdb4c269a7e8620a21f07ace659a955b204ae85580dc4bff1ba0c7a2de`, FNV-1a
-`12a5b094ceea581b`; `bpf/.built-from` source digest is
-`d1ba22297da49167024fad1f1a65036860bb317c11e2a2f24035bb1df2a251d4`. An
+embedded eBPF object is 2,190,632 bytes, SHA-256
+`78e64fe579828bec8d1f9cd5fbe283073fd2b867591a6361247da8975a8a4f90`, FNV-1a
+`7cc7028511f5bce3`; `bpf/.built-from` source digest is
+`140beb3c2180e15e2c9e5528fea42fae9d34e85db5efb2ca953b8dd9cc0e5867`. An
 unpublished, unqualified portable candidate binary was built once from this
 tree with Zig 0.14.1 targeting glibc 2.34 (highest required symbol
 `GLIBC_2.34`; dynamically linked only to `libc.so.6` and `libm.so.6`; no
 `libgcc_s`, `libssl`/`libcrypto` linkage): `target/release/warden`,
-11,544,880 bytes, SHA-256
-`25208d210e6592b3ea354b6eb3320e4da82c91767e41cc81185b9ac660dee4a1`,
-reporting `warden 0.1.0-rc.14 — eBPF object 2181968 bytes (fnv-1a
-12a5b094ceea581b)`. It is not tagged, packaged, published or recorded as a
+11,553,136 bytes, SHA-256
+`8d7a2ddc0f84d111df3c3dcefa32e29edc93d6a66f41eddb3c66561dfd234a1d`,
+reporting `warden 0.1.0-rc.14 — eBPF object 2190632 bytes (fnv-1a
+7cc7028511f5bce3)`. It is not tagged, packaged, published or recorded as a
 qualification artifact. **This object/artifact has not been requalified as a
 whole**, and production remains `NOT QUALIFIED`.
 
@@ -80,11 +86,11 @@ published pre-release remains `v0.1.0-rc.2`.
 |---|---|
 | Version | `0.1.0-rc.14` (unpublished, untagged, unqualified source candidate) |
 | Dependency basis | `Cargo.toml` and `Cargo.lock` at `0.1.0-rc.14` |
-| Portable candidate binary | Unpublished, unqualified portable candidate: `target/release/warden`, 11,544,880 bytes, SHA-256 `25208d210e6592b3ea354b6eb3320e4da82c91767e41cc81185b9ac660dee4a1`, built with Zig 0.14.1 targeting glibc 2.34, highest required symbol `GLIBC_2.34`, dynamically linked only to `libc.so.6`, `libm.so.6`; no `libgcc_s`, `libssl`/`libcrypto` linkage; reporting `warden 0.1.0-rc.14 — eBPF object 2181968 bytes (fnv-1a 12a5b094ceea581b)`; not a qualification artifact |
-| Embedded eBPF object | 2,181,968 bytes, SHA-256 `aa3449fdb4c269a7e8620a21f07ace659a955b204ae85580dc4bff1ba0c7a2de`, FNV-1a `12a5b094ceea581b` (rebuilt for verifier-compatible guard programs); 84 program sections / 90 program symbols / 75 logical programs (32 observational sensors, 6 `fexit`, thirty BPF-LSM, 4 cgroup, 2 `cgroup_skb`, 1 XDP; plus 6 ABI variants and 9 `fentry` trampolines); not requalified as a whole |
-| Provenance stamp | `bpf/.built-from` source digest `d1ba22297da49167024fad1f1a65036860bb317c11e2a2f24035bb1df2a251d4` |
+| Portable candidate binary | Unpublished, unqualified portable candidate: `target/release/warden`, 11,553,136 bytes, SHA-256 `8d7a2ddc0f84d111df3c3dcefa32e29edc93d6a66f41eddb3c66561dfd234a1d`, built with Zig 0.14.1 targeting glibc 2.34, highest required symbol `GLIBC_2.34`, dynamically linked only to `libc.so.6`, `libm.so.6`; no `libgcc_s`, `libssl`/`libcrypto` linkage; reporting `warden 0.1.0-rc.14 — eBPF object 2190632 bytes (fnv-1a 7cc7028511f5bce3)`; not a qualification artifact |
+| Embedded eBPF object | 2,190,632 bytes, SHA-256 `78e64fe579828bec8d1f9cd5fbe283073fd2b867591a6361247da8975a8a4f90`, FNV-1a `7cc7028511f5bce3` (rebuilt for verifier-compatible guard programs and `privileged.xdp_cgroup` verifier budget; 42 maps including new per-CPU array `egress_pkt_scratch`); 84 program sections / 90 program symbols / 75 logical programs (32 observational sensors, 6 `fexit`, thirty BPF-LSM, 4 cgroup, 2 `cgroup_skb`, 1 XDP; plus 6 ABI variants and 9 `fentry` trampolines); not requalified as a whole |
+| Provenance stamp | `bpf/.built-from` source digest `140beb3c2180e15e2c9e5528fea42fae9d34e85db5efb2ca953b8dd9cc0e5867` |
 | Qualification artifact | None recorded; no rc.14 tag, package or published artifact |
-| Privileged qualification rows | Five-kernel guest matrix executed on the Release Candidate 14 artifact/object: `FAIL` overall, 3 PASS / 2 FAIL (1,258 PASS / 2 FAIL / 0 BLOCKED) — Debian 12 and Ubuntu 22.04/24.04 `PASS` 252/0/0; Debian 13 and Rocky Linux 9.9 `FAIL` 251/1/0 solely on `privileged.xdp_cgroup` (verifier `ENOSPC`/`StorageFull`); evidence `evidence/rc14-kernel-matrix/`. Standalone exhaustive egress and kill-responder edge matrices, bare-host row, clean-host installer/operator row, campaign Phases 1–4, live production WardenCloud/SENTINEL delivery, E-09 forced insert refusal, official Phase 4 TP/FN/TN/FP adjudication, 24 h soak and 24 h real-environment false-positive/availability measurement remain `NOT_RUN` |
+| Privileged qualification rows | Focused validation on the rebuilt artifact/object passed `xdp_cgroup_privileged` and `preopened_fd_guard` (1/0 each) on Debian 13 and Rocky Linux 9.9 in fresh disposable VMs; evidence `evidence/rc14-verifier-fix-validation/`. The full five-kernel guest matrix is `NOT_RUN` on the rebuilt artifact/object; the earlier matrix on the superseded artifact `25208d21…` / object `aa3449fd…` failed 3 PASS / 2 FAIL (1,258 PASS / 2 FAIL / 0 BLOCKED) and is preserved at `evidence/rc14-kernel-matrix/` without transfer. Standalone exhaustive egress and kill-responder edge matrices, bare-host row, clean-host installer/operator row, campaign Phases 1–4, live production WardenCloud/SENTINEL delivery, E-09 forced insert refusal, official Phase 4 TP/FN/TN/FP adjudication, 24 h soak and 24 h real-environment false-positive/availability measurement remain `NOT_RUN` |
 | Tag / GitHub Release | None for `v0.1.0-rc.14`; `v0.1.0-rc.2` remains the last published pre-release |
 | Production qualification | Not achieved (`NOT QUALIFIED`) |
 
@@ -101,16 +107,24 @@ published pre-release remains `v0.1.0-rc.2`.
 - **Installer hardening.** Bootstrap and tarball installer path-handling,
   validation and privilege-boundary hardening.
 - **Rebuilt portable candidate identity.** The rc.14 portable binary was built
-  with Zig 0.14.1 targeting glibc 2.34: 11,544,880 bytes, SHA-256
-  `25208d21…`, reporting `warden 0.1.0-rc.14 — eBPF object 2181968 bytes
-  (fnv-1a 12a5b094ceea581b)`.
-- **Fresh five-kernel matrix failed; no qualification transferred.** The
-  rc.14 artifact/object was exercised in five fresh disposable guests:
-  Debian 12, Ubuntu 22.04 and Ubuntu 24.04 passed 252/0/0 each, while Debian 13
-  and Rocky Linux 9.9 failed 251/1/0 each solely on `privileged.xdp_cgroup`
-  (`xdp_cgroup_privileged` loading `warden_egress_pkt`, verifier
-  `ENOSPC`/`StorageFull`). All other qualification rows remain `NOT_RUN`; rc.14
-  is not qualified.
+  with Zig 0.14.1 targeting glibc 2.34: 11,553,136 bytes, SHA-256
+  `8d7a2ddc…`, reporting `warden 0.1.0-rc.14 — eBPF object 2190632 bytes
+  (fnv-1a 7cc7028511f5bce3)`.
+- **Verifier-budget fix for `privileged.xdp_cgroup`.** `warden_egress_pkt`
+  now parses once into a per-CPU array scratch map (`egress_pkt_scratch`) and
+  the noinline observe/exact/LPM phases reload the canonical packet tuple;
+  existing map names and key layouts are unchanged. Focused disposable-VM
+  validation passed `xdp_cgroup_privileged` and `preopened_fd_guard` on Debian
+  13 and Rocky Linux 9.9; full matrix rerun is `NOT_RUN`.
+- **Fresh five-kernel matrix failed on the superseded object; no qualification
+  transferred.** The earlier rc.14 artifact `25208d21…` / object `aa3449fd…`
+  was exercised in five fresh disposable guests: Debian 12, Ubuntu 22.04 and
+  Ubuntu 24.04 passed 252/0/0 each, while Debian 13 and Rocky Linux 9.9 failed
+  251/1/0 each solely on `privileged.xdp_cgroup` (`xdp_cgroup_privileged`
+  loading `warden_egress_pkt`, verifier `ENOSPC`/`StorageFull`). That record is
+  preserved under `evidence/rc14-kernel-matrix/`; all other qualification rows
+  and the full matrix remain `NOT_RUN` on the rebuilt object; rc.14 is not
+  qualified.
 
 ## Superseded — Release Candidate 13 (unpublished, historical record) (`v0.1.0-rc.13`)
 

@@ -4354,6 +4354,23 @@ struct {
 	__type(value, __u64);
 } wire_meta_stats SEC(".maps");
 
+/* Canonical per-CPU scratch tuple for the cgroup_skb/egress phase helpers.
+ * The packet-parse branches write one tuple; every later noinline phase
+ * reloads it, so the verifier enters the expensive LPM walk from a single
+ * canonical scalar state instead of re-verifying it per parse branch. */
+struct egress_pkt_scratch_val {
+	__u64 addr_lo;
+	__u64 addr_hi;
+	__u64 meta;
+};
+
+struct {
+	__uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
+	__uint(max_entries, 1);
+	__type(key, __u32);
+	__type(value, struct egress_pkt_scratch_val);
+} egress_pkt_scratch SEC(".maps");
+
 /* Bounded LRU table correlating outbound DNS questions `(cgroup, client_port,
  * server_addr, txid)` to inbound DNS responses so unsolicited UDP/53 spoofs
  * cannot reach wire_meta_ring or poison DNS pinning (H-1). */
@@ -5346,10 +5363,22 @@ int warden_egress_sendmsg6(struct bpf_sock_addr *ctx)
  * 5.14/5.15 verifiers do not preserve stack or BTF pointer argument types
  * across BPF-to-BPF calls, and Linux 6.1 exceeded its 1M processed-instruction
  * budget when wire-tap inspection was inlined into warden_wire_ingress. */
-static __attribute__((noinline)) void
-egress_pkt_observe(struct __sk_buff *skb, __u64 addr_lo, __u64 addr_hi,
-		   __u64 meta)
+static __always_inline struct egress_pkt_scratch_val *
+egress_pkt_scratch_get(void)
 {
+	__u32 key = 0;
+	return bpf_map_lookup_elem(&egress_pkt_scratch, &key);
+}
+
+static __attribute__((noinline)) void
+egress_pkt_observe(struct __sk_buff *skb)
+{
+	struct egress_pkt_scratch_val *sc = egress_pkt_scratch_get();
+	if (!sc)
+		return;
+	__u64 addr_lo = sc->addr_lo;
+	__u64 addr_hi = sc->addr_hi;
+	__u64 meta = sc->meta;
 	__u32 family = (__u32)((meta >> 1) & 0x0Fu);
 	__u32 proto = (__u32)((meta >> 5) & 0xFFu);
 	__u32 l4_off = (__u32)((meta >> 13) & 0xFFFFu);
@@ -5379,8 +5408,15 @@ egress_pkt_observe(struct __sk_buff *skb, __u64 addr_lo, __u64 addr_hi,
 }
 
 static __attribute__((noinline)) int
-egress_pkt_exact(__u64 addr_lo, __u64 addr_hi, __u64 meta)
+egress_pkt_exact(struct __sk_buff *skb)
 {
+	(void)skb;
+	struct egress_pkt_scratch_val *sc = egress_pkt_scratch_get();
+	if (!sc)
+		return egress_apply_deny_gate(true) ? EGRESS_PKT_ALLOW : EGRESS_PKT_DROP;
+	__u64 addr_lo = sc->addr_lo;
+	__u64 addr_hi = sc->addr_hi;
+	__u64 meta = sc->meta;
 	__u32 family = (__u32)((meta >> 1) & 0x0Fu);
 	__u32 proto = (__u32)((meta >> 5) & 0xFFu);
 	__u16 dport_be = (__u16)((meta >> 45) & 0xFFFFu);
@@ -5462,8 +5498,14 @@ egress_pkt_exact(__u64 addr_lo, __u64 addr_hi, __u64 meta)
 }
 
 static __attribute__((noinline)) int
-egress_pkt_lpm(struct __sk_buff *skb, __u64 addr_lo, __u64 addr_hi, __u64 meta)
+egress_pkt_lpm(struct __sk_buff *skb)
 {
+	struct egress_pkt_scratch_val *sc = egress_pkt_scratch_get();
+	if (!sc)
+		return egress_apply_deny_gate(true) ? EGRESS_PKT_ALLOW : EGRESS_PKT_DROP;
+	__u64 addr_lo = sc->addr_lo;
+	__u64 addr_hi = sc->addr_hi;
+	__u64 meta = sc->meta;
 	__u32 family = (__u32)((meta >> 1) & 0x0Fu);
 	__u32 proto = (__u32)((meta >> 5) & 0xFFu);
 	__u16 dport_be = (__u16)((meta >> 45) & 0xFFFFu);
@@ -5500,18 +5542,11 @@ egress_pkt_lpm(struct __sk_buff *skb, __u64 addr_lo, __u64 addr_hi, __u64 meta)
 	return EGRESS_PKT_ALLOW;
 }
 
-SEC("cgroup_skb/egress")
-int warden_egress_pkt(struct __sk_buff *skb)
+/* Parse one IPv4/IPv6 packet into the canonical per-CPU scratch tuple. */
+static __attribute__((noinline)) int
+egress_pkt_parse(struct __sk_buff *skb)
 {
 	__u16 eth_proto = bpf_ntohs((__u16)skb->protocol);
-	if (eth_proto != ETH_P_IP && eth_proto != ETH_P_IPV6) {
-		/* MH-04: non-IPv4/IPv6 Ethernet frames (e.g. ARP, LLDP, custom EtherTypes)
-		 * cannot be parsed by the L3/L4 policy engine. Fail closed through the
-		 * shared packet deny gate when both egress-arm switches are set; stay
-		 * shadow-safe (pass) when unarmed. */
-		return egress_apply_deny_gate(true);
-	}
-
 	__u32 family = 0;
 	__u32 proto = 0;
 	__u8 addr[16] = {};
@@ -5611,14 +5646,38 @@ int warden_egress_pkt(struct __sk_buff *skb)
 					dport_be, ext_overflow);
 	__u64 addr_lo = wire_pkt_addr_lo(addr);
 	__u64 addr_hi = wire_pkt_addr_hi(addr);
+	struct egress_pkt_scratch_val *sc = egress_pkt_scratch_get();
+	if (!sc)
+		return egress_apply_deny_gate(true) ? EGRESS_PKT_ALLOW : EGRESS_PKT_DROP;
+	sc->addr_lo = addr_lo;
+	sc->addr_hi = addr_hi;
+	sc->meta = meta;
+	return EGRESS_PKT_CONTINUE;
+}
 
-	egress_pkt_observe(skb, addr_lo, addr_hi, meta);
+SEC("cgroup_skb/egress")
+int warden_egress_pkt(struct __sk_buff *skb)
+{
+	__u16 eth_proto = bpf_ntohs((__u16)skb->protocol);
+	if (eth_proto != ETH_P_IP && eth_proto != ETH_P_IPV6) {
+		/* MH-04: non-IPv4/IPv6 Ethernet frames (e.g. ARP, LLDP, custom EtherTypes)
+		 * cannot be parsed by the L3/L4 policy engine. Fail closed through the
+		 * shared packet deny gate when both egress-arm switches are set; stay
+		 * shadow-safe (pass) when unarmed. */
+		return egress_apply_deny_gate(true);
+	}
 
-	int rc = egress_pkt_exact(addr_lo, addr_hi, meta);
+	int prc = egress_pkt_parse(skb);
+	if (prc != EGRESS_PKT_CONTINUE)
+		return prc;
+
+	egress_pkt_observe(skb);
+
+	int rc = egress_pkt_exact(skb);
 	if (rc != EGRESS_PKT_CONTINUE)
 		return rc == EGRESS_PKT_ALLOW ? 1 : 0;
 
-	return egress_pkt_lpm(skb, addr_lo, addr_hi, meta);
+	return egress_pkt_lpm(skb);
 }
 
 /* ── 24. cgroup_skb/ingress: DNS response metadata capture & cookie correlation ─ */

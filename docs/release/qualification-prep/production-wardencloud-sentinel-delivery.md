@@ -54,13 +54,13 @@ must redact them.
 ## 3. Pre-run preconditions (host-side, no network yet)
 
 1. Confirm candidate identity matches the recorded rc.14 values: binary
-   11,544,880 bytes / SHA-256
-   `25208d210e6592b3ea354b6eb3320e4da82c91767e41cc81185b9ac660dee4a1` (portable
+   11,553,136 bytes / SHA-256
+   `8d7a2ddc0f84d111df3c3dcefa32e29edc93d6a66f41eddb3c66561dfd234a1d` (portable
    build with Zig 0.14.1 targeting glibc 2.34; highest required symbol
-   `GLIBC_2.34`); object 2,181,968 bytes / SHA-256
-   `aa3449fdb4c269a7e8620a21f07ace659a955b204ae85580dc4bff1ba0c7a2de` /
-   FNV-1a `12a5b094ceea581b`; command output reports
-   `warden 0.1.0-rc.14 — eBPF object 2181968 bytes (fnv-1a 12a5b094ceea581b)`.
+   `GLIBC_2.34`); object 2,190,632 bytes / SHA-256
+   `78e64fe579828bec8d1f9cd5fbe283073fd2b867591a6361247da8975a8a4f90` /
+   FNV-1a `7cc7028511f5bce3`; command output reports
+   `warden 0.1.0-rc.14 — eBPF object 2190632 bytes (fnv-1a 7cc7028511f5bce3)`.
    Do not rebuild or run `make bpf`/`scripts/sync_provenance.py`; any mismatch
    blocks the run.
 2. Keep a default safe baseline: `mode = "observe"`, `arm = false`, all

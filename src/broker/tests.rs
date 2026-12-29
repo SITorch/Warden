@@ -42,7 +42,7 @@ fn embedded_object_matches_the_pinned_manifest() {
     assert_eq!(manifest.sha256, PINNED_OBJECT_SHA256);
     assert_eq!(
         hex_lower(&PINNED_OBJECT_SHA256),
-        "aa3449fdb4c269a7e8620a21f07ace659a955b204ae85580dc4bff1ba0c7a2de"
+        "78e64fe579828bec8d1f9cd5fbe283073fd2b867591a6361247da8975a8a4f90"
     );
     assert_eq!(
         verify_embedded_object().expect("verified manifest").len,

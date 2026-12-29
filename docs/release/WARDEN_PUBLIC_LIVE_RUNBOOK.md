@@ -13,43 +13,50 @@ not contain a raw host log, credential, hostname, account, PID, or private IP.
 > verifier-compatible guard programs for Linux 5.14/5.15 and 6.8 (restored
 > `guard_fd_inode` sequence-liveness sentinel and `WARDEN_ACCESS_NO_EMIT`
 > guard, guarded `warden_guard_file_ioctl` program, flattened bounded
-> single-walk `warden_netlink_msg_has_xdp`), adds the out-of-process plugin
-> system (`src/plugins/`) and installer hardening, and keeps the rc.13
+> single-walk `warden_netlink_msg_has_xdp`), fixes the
+> `privileged.xdp_cgroup` verifier budget by parsing once into a per-CPU array
+> scratch map (`egress_pkt_scratch`, 42 maps) reloaded by the noinline
+> observe/exact/LPM phases (existing map names/keys unchanged), adds the
+> out-of-process plugin system (`src/plugins/`) and installer hardening, and keeps the rc.13
 > one-command installer, the rc.12 Wave-19 fixes and `ProcessIdentityEngine`
 > tombstone-compaction fix.
 >
-> The current object is the rc.14 embedded eBPF object: 2,181,968 bytes, SHA-256
-> `aa3449fdb4c269a7e8620a21f07ace659a955b204ae85580dc4bff1ba0c7a2de`, FNV-1a
-> `12a5b094ceea581b` (`bpf/.built-from` source digest
-> `d1ba22297da49167024fad1f1a65036860bb317c11e2a2f24035bb1df2a251d4`; 84
+> The current object is the rc.14 embedded eBPF object: 2,190,632 bytes, SHA-256
+> `78e64fe579828bec8d1f9cd5fbe283073fd2b867591a6361247da8975a8a4f90`, FNV-1a
+> `7cc7028511f5bce3` (`bpf/.built-from` source digest
+> `140beb3c2180e15e2c9e5528fea42fae9d34e85db5efb2ca953b8dd9cc0e5867`; 84
 > program sections / 90 program symbols: 75 logical CO-RE eBPF programs
 > including 32 observational sensors, 6 `fexit` counters and thirty BPF-LSM
 > hooks, 4 cgroup egress gates, 2 `cgroup_skb` wire taps and 1 optional XDP
 > shield; plus 6 cross-kernel ABI variants and 9 `fentry` trampolines). An
 > unpublished, unqualified portable candidate binary was built once from this
 > tree with Zig 0.14.1 targeting glibc 2.34 (`target/release/warden`,
-> 11,544,880 bytes, SHA-256
-> `25208d210e6592b3ea354b6eb3320e4da82c91767e41cc81185b9ac660dee4a1`, highest
+> 11,553,136 bytes, SHA-256
+> `8d7a2ddc0f84d111df3c3dcefa32e29edc93d6a66f41eddb3c66561dfd234a1d`, highest
 > required symbol `GLIBC_2.34`, dynamically linked only to `libc.so.6` and
 > `libm.so.6`; no `libgcc_s`, `libssl`/`libcrypto` linkage; reporting
-> `warden 0.1.0-rc.14 — eBPF object 2181968 bytes (fnv-1a 12a5b094ceea581b)`);
+> `warden 0.1.0-rc.14 — eBPF object 2190632 bytes (fnv-1a 7cc7028511f5bce3)`);
 > it is not a qualification artifact.
 >
 > **This object/artifact has not been requalified as a whole**, and production
-> remains `NOT QUALIFIED`. A fresh five-kernel guest matrix ran on this exact
-> rc.14 artifact/object in disposable VMs on 2026-12-29 and failed overall
-> (3 PASS / 2 FAIL; 1,258 PASS / 2 FAIL / 0 BLOCKED): Debian 12, Ubuntu 22.04
-> and Ubuntu 24.04 passed 252/0/0 each; Debian 13 and Rocky Linux 9.9 failed
-> 251/1/0 each solely on `privileged.xdp_cgroup` (`xdp_cgroup_privileged`
-> loading `warden_egress_pkt`, verifier `ENOSPC`/`StorageFull`); evidence
-> `evidence/rc14-kernel-matrix/`. Standalone exhaustive egress and
+> remains `NOT QUALIFIED`. Focused validation in fresh disposable VMs (deleted
+> after the run) passed `xdp_cgroup_privileged` and `preopened_fd_guard` on
+> Debian 13 and Rocky Linux 9.9 (1 passed / 0 failed each; evidence
+> `evidence/rc14-verifier-fix-validation/`). The earlier five-kernel guest
+> matrix ran on the superseded rc.14 artifact `25208d21…` / object `aa3449fd…`
+> in disposable VMs on 2026-12-29 and failed overall (3 PASS / 2 FAIL; 1,258
+> PASS / 2 FAIL / 0 BLOCKED): Debian 12, Ubuntu 22.04 and Ubuntu 24.04 passed
+> 252/0/0 each; Debian 13 and Rocky Linux 9.9 failed 251/1/0 each solely on
+> `privileged.xdp_cgroup` (`xdp_cgroup_privileged` loading `warden_egress_pkt`,
+> verifier `ENOSPC`/`StorageFull`); evidence `evidence/rc14-kernel-matrix/`
+> preserved without transfer. The full five-kernel guest matrix is `NOT_RUN` on
+> the rebuilt artifact/object, and standalone exhaustive egress and
 > kill-responder edge matrices, bare-host row, clean-host installer/operator
 > row, qualification campaign Phases 1–4, live production
 > WardenCloud/SENTINEL delivery, E-09 forced insert refusal, official Phase 4
 > TP/FN/TN/FP adjudication, 24 h soak and 24 h real-environment
-> false-positive/availability measurement remain `NOT_RUN` on the current
-> Release Candidate 14 object. No rc.14 soak preregistration exists and no
-> rc.14 soak has started.
+> false-positive/availability measurement are also `NOT_RUN`. No rc.14 soak
+> preregistration exists and no rc.14 soak has started.
 >
 > **Historical evidence does not transfer.** The historical rc.13 candidate
 > (`3e90970e…` / object `45d1cd2f…`, 2,239,312 bytes) had every privileged row

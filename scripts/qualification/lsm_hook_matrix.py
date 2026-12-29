@@ -76,7 +76,7 @@ import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-EXPECTED_SHA = "25208d210e6592b3ea354b6eb3320e4da82c91767e41cc81185b9ac660dee4a1"
+EXPECTED_SHA = "8d7a2ddc0f84d111df3c3dcefa32e29edc93d6a66f41eddb3c66561dfd234a1d"
 AUTHORIZED_UID = 65534
 UNPROTECTED_UID = 12345
 

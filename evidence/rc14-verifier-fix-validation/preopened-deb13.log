@@ -1,0 +1,12 @@
+### w-fix-deb13 2026-12-29T14:09:43Z
+6.12.122+deb13-amd64
+8d7a2ddc0f84d111df3c3dcefa32e29edc93d6a66f41eddb3c66561dfd234a1d  /root/qual/warden
+96bc7c96c9722ca8049eae74665a258e7d30c6fa08662257c4f5a252ed4e8be3  /root/qual/tb/xdp_cgroup_privileged
+e062457080e39fb9f12b106379c881434a4923c0bd2f46b6ade28b6bceabaf3b  /root/qual/tb/preopened_fd_guard
+
+running 1 test
+test a_preopened_fd_loses_write_access_when_the_guard_is_armed ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.69s
+
+EXIT=0

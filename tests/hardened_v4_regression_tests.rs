@@ -1248,11 +1248,11 @@ fn wave17_r39_track3_artifact_env_daemon_pins_and_tarball_units() {
     // R39-T3-04: packaging/artifact.env matches rebuilt bpf/warden.bpf.o.
     let env_txt = std::fs::read_to_string("packaging/artifact.env").expect("read artifact.env");
     assert!(
-        env_txt.contains("WARDEN_OBJECT_SHA256=aa3449fdb4c269a7e8620a21f07ace659a955b204ae85580dc4bff1ba0c7a2de"),
+        env_txt.contains("WARDEN_OBJECT_SHA256=78e64fe579828bec8d1f9cd5fbe283073fd2b867591a6361247da8975a8a4f90"),
         "R39-T3-04: WARDEN_OBJECT_SHA256 must match rebuilt bpf/warden.bpf.o"
     );
     assert!(
-        env_txt.contains("WARDEN_OBJECT_FNV=12a5b094ceea581b"),
+        env_txt.contains("WARDEN_OBJECT_FNV=7cc7028511f5bce3"),
         "R39-T3-04: WARDEN_OBJECT_FNV must match rebuilt bpf/warden.bpf.o"
     );
 

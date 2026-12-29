@@ -42,9 +42,9 @@ GUESTS=("$@")
 [ -x "$ARTIFACT" ] || { echo "artifact $ARTIFACT is not executable" >&2; exit 2; }
 [ -d "$TESTBINS" ] || { echo "test binary dir $TESTBINS is missing" >&2; exit 2; }
 
-EXPECTED_SHA="25208d210e6592b3ea354b6eb3320e4da82c91767e41cc81185b9ac660dee4a1"
-EXPECTED_OBJECT_SHA="aa3449fdb4c269a7e8620a21f07ace659a955b204ae85580dc4bff1ba0c7a2de"
-EXPECTED_VERSION="warden 0.1.0-rc.14 — eBPF object 2181968 bytes (fnv-1a 12a5b094ceea581b)"
+EXPECTED_SHA="8d7a2ddc0f84d111df3c3dcefa32e29edc93d6a66f41eddb3c66561dfd234a1d"
+EXPECTED_OBJECT_SHA="78e64fe579828bec8d1f9cd5fbe283073fd2b867591a6361247da8975a8a4f90"
+EXPECTED_VERSION="warden 0.1.0-rc.14 — eBPF object 2190632 bytes (fnv-1a 7cc7028511f5bce3)"
 SHA="$(sha256sum "$ARTIFACT" | cut -d' ' -f1)"
 [ "$SHA" = "$EXPECTED_SHA" ] || {
     echo "ERROR: artifact SHA-256 mismatch: expected $EXPECTED_SHA, got $SHA" >&2

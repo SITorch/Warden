@@ -25,8 +25,11 @@ This is a release-candidate (0.1.0-rc.14) candidate package, not a public
 release. It installs the daemon, systemd units, a default observe-mode
 policy and documentation. The service is deliberately NOT enabled or
 started by the package. Production status is NOT QUALIFIED: the rc.14
-candidate has not been requalified and no rc.14 kernel matrix or soak has
-been run (historical rc.10 soak evidence applies only to rc.10).
+candidate has not been requalified; focused disposable-VM validation on the
+rebuilt object passed `xdp_cgroup_privileged` and `preopened_fd_guard` on
+Debian 13 and Rocky Linux 9.9, while the full five-kernel guest matrix and
+soak are NOT_RUN on the rebuilt object (historical rc.10 soak evidence applies
+only to rc.10).
 
 %install
 rm -rf %{buildroot}
@@ -34,7 +37,7 @@ mkdir -p %{buildroot}
 cp -a %{_sourcedir}/root/. %{buildroot}/
 
 %check
-echo "25208d210e6592b3ea354b6eb3320e4da82c91767e41cc81185b9ac660dee4a1  %{buildroot}/usr/sbin/warden" | sha256sum -c -
+echo "8d7a2ddc0f84d111df3c3dcefa32e29edc93d6a66f41eddb3c66561dfd234a1d  %{buildroot}/usr/sbin/warden" | sha256sum -c -
 
 %pre
 getent group warden >/dev/null 2>&1 || groupadd -r warden || {
@@ -154,10 +157,12 @@ exit 0
 %changelog
 * Tue Dec 29 2026 Warden Release Engineering <release@warden.invalid> - 0.1.0~rc.14-1
 - Release-candidate 14 candidate package (portable Zig GLIBC_2.34 binary
-  SHA-256 25208d210e6592b3ea354b6eb3320e4da82c91767e41cc81185b9ac660dee4a1;
-  rebuilt eBPF object aa3449fd... for Linux 5.14/5.15 and 6.8 verifier
-  compatibility, FNV-1a 12a5b094ceea581b; out-of-process plugin system and
-  installer hardening). Not requalified.
+  SHA-256 8d7a2ddc0f84d111df3c3dcefa32e29edc93d6a66f41eddb3c66561dfd234a1d;
+  rebuilt eBPF object 78e64fe5... for Linux 5.14/5.15 and 6.8 verifier
+  compatibility and privileged.xdp_cgroup verifier budget, FNV-1a
+  7cc7028511f5bce3; out-of-process plugin system and installer hardening).
+  Not requalified; focused validation passed on Debian 13 and Rocky Linux 9.9,
+  full five-kernel guest matrix and soak NOT_RUN.
 - Does not enable or start the service.
 
 * Mon Dec 28 2026 Warden Release Engineering <release@warden.invalid> - 0.1.0~rc.13-1

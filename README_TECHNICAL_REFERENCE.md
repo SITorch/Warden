@@ -6,8 +6,8 @@ Observe. Understand. Respond. Protect.
 
 > **Experimental, unpublished rc.14 source candidate.** `PROJECT_STATUS=EXPERIMENTAL_RC` · `RELEASE_VERSION=0.1.0-rc.14` · `QUALIFIED=NO`
 >
-> The current built object is 2,181,968 bytes, SHA-256 `aa3449fdb4c269a7e8620a21f07ace659a955b204ae85580dc4bff1ba0c7a2de`, FNV-1a `12a5b094ceea581b`.
-> `bpf/.built-from` records source digest `d1ba22297da49167024fad1f1a65036860bb317c11e2a2f24035bb1df2a251d4`. This rebuilt working-tree object has **not been requalified** as a whole: a fresh five-kernel guest matrix ran on the rc.14 artifact/object and failed overall (3 PASS / 2 FAIL; 1,258 PASS / 2 FAIL / 0 BLOCKED), with Debian 13 and Rocky Linux 9.9 failing solely on `privileged.xdp_cgroup` (verifier `ENOSPC`/`StorageFull`); remaining qualification rows and the soak are `NOT_RUN` on the current Release Candidate 14 object. See [`docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md`](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) and [`docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md`](docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md) for current boundaries/evidence and [`docs/release/RC10_TEST_EVIDENCE.md`](docs/release/RC10_TEST_EVIDENCE.md) for historical rc.10 evidence only.
+> The current built object is 2,190,632 bytes, SHA-256 `78e64fe579828bec8d1f9cd5fbe283073fd2b867591a6361247da8975a8a4f90`, FNV-1a `7cc7028511f5bce3`.
+> `bpf/.built-from` records source digest `140beb3c2180e15e2c9e5528fea42fae9d34e85db5efb2ca953b8dd9cc0e5867`. This rebuilt working-tree object has **not been requalified** as a whole: the earlier five-kernel guest matrix ran on the superseded rc.14 artifact `25208d21…` / object `aa3449fd…` and failed overall (3 PASS / 2 FAIL; 1,258 PASS / 2 FAIL / 0 BLOCKED), with Debian 13 and Rocky Linux 9.9 failing solely on `privileged.xdp_cgroup` (verifier `ENOSPC`/`StorageFull`); focused disposable-VM validation on this rebuilt object passed `xdp_cgroup_privileged` and `preopened_fd_guard` on Debian 13 and Rocky Linux 9.9 (`evidence/rc14-verifier-fix-validation/`); the full five-kernel guest matrix and remaining qualification rows/soak are `NOT_RUN` on the current Release Candidate 14 object. See [`docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md`](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) and [`docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md`](docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md) for current boundaries/evidence and [`docs/release/RC10_TEST_EVIDENCE.md`](docs/release/RC10_TEST_EVIDENCE.md) for historical rc.10 evidence only.
 
 WARDEN watches a Linux host from the kernel boundary: process execution,
 signals and ptrace against protected processes, connect/listen activity,
@@ -40,24 +40,32 @@ tombstone-debt compaction fix that addresses the root cause of the rc.10 24 h
 `soak.memory` growth. It rebuilds the eBPF object with verifier-compatible
 guard programs for Linux 5.14/5.15 and 6.8 (restored `guard_fd_inode` liveness
 sentinel, bounded single-walk netlink message scan, guarded `file_ioctl`
-program) and adds the out-of-process plugin system (`src/plugins/`, manifest,
-protocol, host supervisor, example plugins, webhook notifier) with installer
-hardening. The unpublished, unqualified portable candidate binary is
-`target/release/warden`, 11,544,880 bytes, SHA-256
-`25208d210e6592b3ea354b6eb3320e4da82c91767e41cc81185b9ac660dee4a1`,
-reporting `warden 0.1.0-rc.14 — eBPF object 2181968 bytes (fnv-1a
-12a5b094ceea581b)`. The embedded rebuilt object
-`aa3449fdb4c269a7e8620a21f07ace659a955b204ae85580dc4bff1ba0c7a2de` has
-**not been requalified as a whole**. A fresh five-kernel guest matrix ran on
-the exact rc.14 artifact/object and failed overall (3 PASS / 2 FAIL; 1,258
-PASS / 2 FAIL / 0 BLOCKED): Debian 12, Ubuntu 22.04 and Ubuntu 24.04 passed
-252/0/0 each; Debian 13 and Rocky Linux 9.9 failed 251/1/0 each solely on
-`privileged.xdp_cgroup` (`xdp_cgroup_privileged` loading `warden_egress_pkt`,
-verifier `ENOSPC`/`StorageFull`). Standalone exhaustive egress and
-kill-responder edge matrices, bare-host and clean-host rows, campaign phases,
-E-09, official Phase 4 adjudication, 24 h real-environment measurement and the
-24 h soak are `NOT_RUN` on the current Release Candidate 14 object. Evidence:
-`evidence/rc14-kernel-matrix/`.
+program), fixes the `privileged.xdp_cgroup` verifier budget by canonicalizing
+the parsed packet tuple through a per-CPU array scratch map
+(`egress_pkt_scratch`) across the noinline `warden_egress_pkt` phases (existing
+map names/keys unchanged), and adds the out-of-process plugin system
+(`src/plugins/`, manifest, protocol, host supervisor, example plugins, webhook
+notifier) with installer hardening. The unpublished, unqualified portable
+candidate binary is `target/release/warden`, 11,553,136 bytes, SHA-256
+`8d7a2ddc0f84d111df3c3dcefa32e29edc93d6a66f41eddb3c66561dfd234a1d`,
+reporting `warden 0.1.0-rc.14 — eBPF object 2190632 bytes (fnv-1a
+7cc7028511f5bce3)`. The embedded rebuilt object
+`78e64fe579828bec8d1f9cd5fbe283073fd2b867591a6361247da8975a8a4f90` has
+**not been requalified as a whole**. The earlier five-kernel guest matrix ran
+on the superseded rc.14 artifact `25208d21…` / object `aa3449fd…` and failed
+overall (3 PASS / 2 FAIL; 1,258 PASS / 2 FAIL / 0 BLOCKED): Debian 12, Ubuntu
+22.04 and Ubuntu 24.04 passed 252/0/0 each; Debian 13 and Rocky Linux 9.9
+failed 251/1/0 each solely on `privileged.xdp_cgroup`
+(`xdp_cgroup_privileged` loading `warden_egress_pkt`, verifier
+`ENOSPC`/`StorageFull`); that raw record is preserved under
+`evidence/rc14-kernel-matrix/` and does not transfer. Focused disposable-VM
+validation on this rebuilt object passed `xdp_cgroup_privileged` and
+`preopened_fd_guard` (1/0 each) on Debian 13 and Rocky Linux 9.9; evidence:
+`evidence/rc14-verifier-fix-validation/`. The full five-kernel guest matrix,
+standalone exhaustive egress and kill-responder edge matrices, bare-host and
+clean-host rows, campaign phases, E-09, official Phase 4 adjudication, 24 h
+real-environment measurement and the 24 h soak are `NOT_RUN` on the current
+Release Candidate 14 object.
 Historical rc.10 evidence — including the completed 24 h soak **`FAIL`** solely
 on `soak.memory` (+27.4% vs the unchanged ≤25% bound) — applies only to the
 rc.10 artifact/object and does not transfer. See
@@ -544,7 +552,7 @@ daemon; the line says so.
 
 | Command | What it answers | What it does NOT answer |
 |---|---|---|
-| `warden --version` | Which build this is, and the FNV-1a digest of the eBPF object compiled into it. The digest is the part that identifies the object: its **length** does not — a comment-only edit to `bpf/warden.bpf.c` changes the bytes. The current built object is 2,181,968 bytes, SHA-256 `aa3449fdb4c269a7e8620a21f07ace659a955b204ae85580dc4bff1ba0c7a2de`, FNV-1a `12a5b094ceea581b`. This rebuilt working-tree object has **not been requalified** as a whole: a fresh five-kernel guest matrix ran on the rc.14 artifact/object and failed overall (3 PASS / 2 FAIL; 1,258 PASS / 2 FAIL / 0 BLOCKED) with Debian 13 and Rocky Linux 9.9 failing solely on `privileged.xdp_cgroup` (verifier `ENOSPC`/`StorageFull`); remaining qualification rows and the soak are `NOT_RUN` on the current Release Candidate 14 object. See [`docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md`](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) and [`docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md`](docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md) for current boundaries/evidence and [`docs/release/RC10_TEST_EVIDENCE.md`](docs/release/RC10_TEST_EVIDENCE.md) for historical rc.10 evidence including the 24 h soak `FAIL` solely on `soak.memory` (+27.4% vs the unchanged ≤25% bound), which does not transfer. The object is built with debug path prefixes relativised via `-fdebug-prefix-map`, so no builder home path is published. `make bpf` refreshes the provenance stamp after a source change. | Whether the object loads or is compatible with an untested kernel. |
+| `warden --version` | Which build this is, and the FNV-1a digest of the eBPF object compiled into it. The digest is the part that identifies the object: its **length** does not — a comment-only edit to `bpf/warden.bpf.c` changes the bytes. The current built object is 2,190,632 bytes, SHA-256 `78e64fe579828bec8d1f9cd5fbe283073fd2b867591a6361247da8975a8a4f90`, FNV-1a `7cc7028511f5bce3`. This rebuilt working-tree object has **not been requalified** as a whole: the earlier five-kernel guest matrix ran on the superseded rc.14 artifact `25208d21…` / object `aa3449fd…` and failed overall (3 PASS / 2 FAIL; 1,258 PASS / 2 FAIL / 0 BLOCKED) with Debian 13 and Rocky Linux 9.9 failing solely on `privileged.xdp_cgroup` (verifier `ENOSPC`/`StorageFull`); focused disposable-VM validation on this rebuilt object passed `xdp_cgroup_privileged` and `preopened_fd_guard` on Debian 13 and Rocky Linux 9.9 (`evidence/rc14-verifier-fix-validation/`); the full five-kernel guest matrix and remaining qualification rows/soak are `NOT_RUN` on the current Release Candidate 14 object. See [`docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md`](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) and [`docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md`](docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md) for current boundaries/evidence and [`docs/release/RC10_TEST_EVIDENCE.md`](docs/release/RC10_TEST_EVIDENCE.md) for historical rc.10 evidence including the 24 h soak `FAIL` solely on `soak.memory` (+27.4% vs the unchanged ≤25% bound), which does not transfer. The object is built with debug path prefixes relativised via `-fdebug-prefix-map`, so no builder home path is published. `make bpf` refreshes the provenance stamp after a source change. | Whether the object loads or is compatible with an untested kernel. |
 | `warden --check` | What the **config** would cover: every coverage sentence the agent will run on, plus the warnings it refuses to keep to itself (unread keys, empty loader allowlist, a plaintext uplink, an empty app cgroup). Reads the file only — safe as `ExecStartPre`, safe in CI, safe unprivileged. | Anything about the kernel. `net_vol`'s line deliberately ends "the hooks and their totals are unknown here". |
 | `warden --check --strict` | The same config audit, but unread keys become a hard failure instead of a warning — for CI and the deploy gate. Names only key names, never values. Refused beside any mode other than `--check`/`--doctor`. | Anything about the kernel; normal startup still uses the non-fatal audit. |
 | `warden --profile-list --config-json` | M16: the five profile contracts (features, prerequisites, risks, enforcement and degradation behavior), machine-readable. | Whether a profile can attach on this kernel; that needs the privileged VM gate. |
