@@ -18,7 +18,7 @@
 **WARDEN** is an open-source Linux host security agent written in **Rust** and **CO-RE eBPF**. It monitors processes, privileges, files, network activity, and container boundaries from the kernel, and reports suspicious activity. It observes by default; enforcement is optional and disabled by default.
 
 > [!WARNING]
-> **Experimental, unpublished rc.14 source candidate — NOT QUALIFIED.** No rc.14 kernel matrix or soak has been run (`NOT_RUN`); see [known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) and [`PRQ_05`](docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md). Historical rc.10 24 h soak `FAIL` (solely `soak.memory`, +27.4% vs the unchanged ≤25% bound) applies only to the rc.10 artifact/object and does not transfer; rc.14 adds verifier-compatible guard programs for 5.14/5.15 and 6.8 kernels plus the out-of-process plugin system and installer hardening, and remains unqualified.
+> **Experimental, unpublished rc.14 source candidate — NOT QUALIFIED.** A fresh five-kernel guest matrix ran on the rc.14 artifact/object and failed overall (3 PASS / 2 FAIL; 1,258 PASS / 2 FAIL / 0 BLOCKED): Debian 12, Ubuntu 22.04 and Ubuntu 24.04 passed 252/0/0 each; Debian 13 and Rocky Linux 9.9 failed 251/1/0 each solely on `privileged.xdp_cgroup` (`xdp_cgroup_privileged` loading `warden_egress_pkt`, verifier `ENOSPC`/`StorageFull`). All other qualification rows and the soak remain `NOT_RUN`; see [known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) and [`PRQ_05`](docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md). Historical rc.10 24 h soak `FAIL` (solely `soak.memory`, +27.4% vs the unchanged ≤25% bound) applies only to the rc.10 artifact/object and does not transfer; rc.14 adds verifier-compatible guard programs for 5.14/5.15 and 6.8 kernels plus the out-of-process plugin system and installer hardening, and remains unqualified.
 
 <p align="center">
   <img src="docs/assets/warden-architecture.jpg" alt="WARDEN architecture diagram showing Linux CO-RE eBPF kernel sensors feeding the Rust agent, host and container-related telemetry, and optional Cloud, SIEM, and metrics integration paths." width="100%" />
@@ -136,7 +136,7 @@ See the sanitized `endpoint:access_denied` finding emitted by `src/detect.rs` wh
 
 ## Qualification evidence
 
-rc.14: no Release Candidate 14 kernel matrix, soak, or privileged qualification row has been executed — all are `NOT_RUN` on the current Release Candidate 14 object (rebuilt embedded object `aa3449fd…`, candidate binary `25208d21…`). The candidate adds 5.14/5.15 and 6.8 verifier-compatible guard programs, the out-of-process plugin system, and installer hardening; production remains `NOT QUALIFIED`; see [known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md).
+rc.14: a fresh five-kernel guest matrix ran on the exact rc.14 artifact/object in disposable VMs and failed overall — 3 PASS / 2 FAIL (1,258 PASS / 2 FAIL / 0 BLOCKED). Debian 12, Ubuntu 22.04 and Ubuntu 24.04 passed 252/0/0 each; Debian 13 and Rocky Linux 9.9 failed 251/1/0 each solely on `privileged.xdp_cgroup` (`xdp_cgroup_privileged` loading `warden_egress_pkt`, verifier `ENOSPC`/`StorageFull`). Standalone exhaustive egress and kill-responder edge matrices, bare-host and clean-host rows, campaign phases, E-09, official Phase 4 adjudication, real-environment measurement and the 24 h soak remain `NOT_RUN` on the current Release Candidate 14 object (rebuilt embedded object `aa3449fd…`, candidate binary `25208d21…`; evidence `evidence/rc14-kernel-matrix/`). The candidate adds 5.14/5.15 and 6.8 verifier-compatible guard programs, the out-of-process plugin system, and installer hardening; production remains `NOT QUALIFIED`; see [known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md).
 
 Historical rc.10 only: kernel tests passed on 5 guest VMs; the separate 24 h soak FAILED solely on `soak.memory` (+27.4% vs the unchanged ≤25% bound, other 14 criteria PASS). That evidence applies only to rc.10 (`9a08ad49…` / `c050b2e6…`), not to rc.14. [Historical rc.10 summary](docs/release/RC10_TEST_EVIDENCE.md)
 
@@ -145,7 +145,7 @@ Historical rc.10 only: kernel tests passed on 5 guest VMs; the separate 24 h soa
 | Document | Purpose |
 | :--- | :--- |
 | [`docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md`](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) | Release Candidate 14 authoritative proof boundaries and known limitations |
-| [`docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md`](docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md) | Current rc.14 matrix state (`NOT_RUN`) and historical rc.12/rc.11/rc.10 evidence |
+| [`docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md`](docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md) | Current rc.14 five-kernel matrix results (FAIL 3 PASS / 2 FAIL), remaining `NOT_RUN` rows, and historical evidence |
 | [`docs/release/RC10_TEST_EVIDENCE.md`](docs/release/RC10_TEST_EVIDENCE.md) | Historical rc.10 test, qualification, and 24 h soak summary (does not transfer) |
 | [`README_TECHNICAL_REFERENCE.md`](README_TECHNICAL_REFERENCE.md) | Architecture, sensors, configuration, and operations |
 | [`docs/release/WARDEN_PUBLIC_LIVE_RUNBOOK.md`](docs/release/WARDEN_PUBLIC_LIVE_RUNBOOK.md) | Live evaluation runbook and safety boundaries |

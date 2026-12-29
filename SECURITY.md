@@ -29,7 +29,7 @@ The repository administrator records all three checks here:
 
 | Version | Supported |
 |---|---|
-| `v0.1.0-rc.14` (current source candidate) | Unpublished and unqualified; security fixes on the current line on a best-effort basis, no stability guarantee. No rc.14 privileged qualification row, kernel matrix or soak has been executed (`NOT_RUN` on the current Release Candidate 14 object); the portable candidate binary (`25208d21…`, `GLIBC_2.34`) embeds the rebuilt object `aa3449fd…` (2,181,968 bytes). It adds verifier-compatible guard programs for Linux 5.14/5.15 and 6.8, the out-of-process plugin system, and installer hardening while keeping the rc.13 one-command installer and the rc.12 `ProcessIdentityEngine` tombstone-compaction fix for the rc.10 `soak.memory` growth; production remains `NOT QUALIFIED`. See [`docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md`](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) for current boundaries. |
+| `v0.1.0-rc.14` (current source candidate) | Unpublished and unqualified; security fixes on the current line on a best-effort basis, no stability guarantee. A fresh five-kernel guest matrix ran on the exact rc.14 artifact/object in disposable VMs and failed overall (3 PASS / 2 FAIL; 1,258 PASS / 2 FAIL / 0 BLOCKED): Debian 12, Ubuntu 22.04 and Ubuntu 24.04 passed 252/0/0 each; Debian 13 and Rocky Linux 9.9 failed 251/1/0 each solely on `privileged.xdp_cgroup` (`xdp_cgroup_privileged` loading `warden_egress_pkt`, verifier `ENOSPC`/`StorageFull`). Standalone exhaustive egress and kill-responder edge matrices, bare-host and clean-host rows, campaign phases, E-09, official Phase 4 adjudication, real-environment measurement and the soak remain `NOT_RUN` on the current Release Candidate 14 object; the portable candidate binary (`25208d21…`, `GLIBC_2.34`) embeds the rebuilt object `aa3449fd…` (2,181,968 bytes). It adds verifier-compatible guard programs for Linux 5.14/5.15 and 6.8, the out-of-process plugin system, and installer hardening while keeping the rc.13 one-command installer and the rc.12 `ProcessIdentityEngine` tombstone-compaction fix for the rc.10 `soak.memory` growth; production remains `NOT QUALIFIED`. See [`docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md`](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) for current boundaries. |
 | `v0.1.0-rc.13` (previous source candidate) | Historical only; unpublished and unqualified; superseded by `v0.1.0-rc.14`. No rc.13 privileged qualification row, kernel matrix or soak was executed; its candidate artifact `3e90970e…` / object `45d1cd2f…` (2,239,312 bytes), one-command installer and prior fixes apply only to rc.13 and do not transfer |
 | `v0.1.0-rc.12` (previous source candidate) | Historical only; unpublished and unqualified; superseded by `v0.1.0-rc.13`. No rc.12 privileged qualification row, kernel matrix or soak was executed; its candidate artifact `c71522d2…` / object `45d1cd2f…` and `ProcessIdentityEngine` tombstone-compaction fix apply only to rc.12 and do not transfer |
 | `v0.1.0-rc.11` (previous source candidate) | Historical only; unpublished and unqualified; superseded by `v0.1.0-rc.12`. No rc.11 privileged qualification row, kernel matrix or soak was executed; its candidate artifact `aff6aafa…` / object `45d1cd2f…` and Wave-19 changes apply only to rc.11 and do not transfer |
@@ -48,10 +48,15 @@ The repository administrator records all three checks here:
 The current portable candidate embeds the rebuilt working-tree object 2,181,968 bytes, SHA-256
 `aa3449fdb4c269a7e8620a21f07ace659a955b204ae85580dc4bff1ba0c7a2de`, FNV-1a
 `12a5b094ceea581b` (`bpf/.built-from` source digest
-`d1ba22297da49167024fad1f1a65036860bb317c11e2a2f24035bb1df2a251d4`). No
-Release Candidate 14 privileged qualification row, kernel matrix, campaign
-phase or soak has been executed (`NOT_RUN` on the current Release Candidate 14
-object); production remains `NOT QUALIFIED`. The rc.14 candidate binary
+`d1ba22297da49167024fad1f1a65036860bb317c11e2a2f24035bb1df2a251d4`). A fresh
+five-kernel guest matrix ran on the rc.14 artifact/object and failed overall
+(3 PASS / 2 FAIL; 1,258 PASS / 2 FAIL / 0 BLOCKED; Debian 13 and Rocky Linux
+9.9 failed solely on `privileged.xdp_cgroup`, verifier `ENOSPC`/`StorageFull`);
+standalone exhaustive egress and kill-responder edge matrices, bare-host and
+clean-host rows, campaign phases, E-09, official Phase 4 adjudication,
+real-environment measurement and the soak remain `NOT_RUN` on the current
+Release Candidate 14 object; production remains `NOT QUALIFIED`. The rc.14
+candidate binary
 (`25208d21…`, 11,544,880 bytes) adds verifier-compatible guard programs for
 Linux 5.14/5.15 and 6.8, the out-of-process plugin system, and installer
 hardening while keeping the rc.13 one-command installer and the rc.12

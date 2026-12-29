@@ -9,12 +9,17 @@
 > **Current candidate is not published.** `v0.1.0-rc.14` is an unpublished,
 > untagged, unqualified source candidate; no rc.14 tag, package, published
 > artifact or qualification record is claimed. There is no published rc.14
-> binary asset. No Release Candidate 14 privileged qualification row has been
-> executed: the kernel compatibility matrix, standalone egress and
-> kill-responder matrices, bare-host and clean-host rows, qualification campaign
-> Phases 1–4, live production WardenCloud/SENTINEL delivery, E-09 forced insert
-> refusal, official Phase 4 TP/FN/TN/FP adjudication and 24 h soak are all
-> `NOT_RUN` on the Release Candidate 14 object. Production remains
+> binary asset. A fresh five-kernel guest matrix was executed on the exact
+> rc.14 artifact/object in disposable VMs on 2026-12-29 and failed overall
+> (3 PASS / 2 FAIL; 1,258 PASS / 2 FAIL / 0 BLOCKED): Debian 12, Ubuntu 22.04
+> and Ubuntu 24.04 passed 252/0/0 each; Debian 13 and Rocky Linux 9.9 failed
+> 251/1/0 each solely on `privileged.xdp_cgroup` (`xdp_cgroup_privileged`
+> loading `warden_egress_pkt` with verifier `ENOSPC`/`StorageFull`). Standalone
+> exhaustive egress and kill-responder edge matrices, bare-host and clean-host
+> rows, qualification campaign Phases 1–4, live production
+> WardenCloud/SENTINEL delivery, E-09 forced insert refusal, official Phase 4
+> TP/FN/TN/FP adjudication, 24 h soak and 24 h real-environment measurement are
+> all `NOT_RUN` on the Release Candidate 14 object. Production remains
 > `NOT QUALIFIED`.
 
 The rc.14 working tree rebuilds the embedded eBPF object with
@@ -79,7 +84,7 @@ published pre-release remains `v0.1.0-rc.2`.
 | Embedded eBPF object | 2,181,968 bytes, SHA-256 `aa3449fdb4c269a7e8620a21f07ace659a955b204ae85580dc4bff1ba0c7a2de`, FNV-1a `12a5b094ceea581b` (rebuilt for verifier-compatible guard programs); 84 program sections / 90 program symbols / 75 logical programs (32 observational sensors, 6 `fexit`, thirty BPF-LSM, 4 cgroup, 2 `cgroup_skb`, 1 XDP; plus 6 ABI variants and 9 `fentry` trampolines); not requalified as a whole |
 | Provenance stamp | `bpf/.built-from` source digest `d1ba22297da49167024fad1f1a65036860bb317c11e2a2f24035bb1df2a251d4` |
 | Qualification artifact | None recorded; no rc.14 tag, package or published artifact |
-| Privileged qualification rows | All `NOT_RUN` on the Release Candidate 14 object: five guest-kernel rows, standalone egress and kill-responder matrices, bare-host row, clean-host installer/operator row, campaign Phases 1–4, live production WardenCloud/SENTINEL delivery, E-09 forced insert refusal, official Phase 4 TP/FN/TN/FP adjudication, 24 h soak and 24 h real-environment false-positive/availability measurement |
+| Privileged qualification rows | Five-kernel guest matrix executed on the Release Candidate 14 artifact/object: `FAIL` overall, 3 PASS / 2 FAIL (1,258 PASS / 2 FAIL / 0 BLOCKED) — Debian 12 and Ubuntu 22.04/24.04 `PASS` 252/0/0; Debian 13 and Rocky Linux 9.9 `FAIL` 251/1/0 solely on `privileged.xdp_cgroup` (verifier `ENOSPC`/`StorageFull`); evidence `evidence/rc14-kernel-matrix/`. Standalone exhaustive egress and kill-responder edge matrices, bare-host row, clean-host installer/operator row, campaign Phases 1–4, live production WardenCloud/SENTINEL delivery, E-09 forced insert refusal, official Phase 4 TP/FN/TN/FP adjudication, 24 h soak and 24 h real-environment false-positive/availability measurement remain `NOT_RUN` |
 | Tag / GitHub Release | None for `v0.1.0-rc.14`; `v0.1.0-rc.2` remains the last published pre-release |
 | Production qualification | Not achieved (`NOT QUALIFIED`) |
 
@@ -99,8 +104,13 @@ published pre-release remains `v0.1.0-rc.2`.
   with Zig 0.14.1 targeting glibc 2.34: 11,544,880 bytes, SHA-256
   `25208d21…`, reporting `warden 0.1.0-rc.14 — eBPF object 2181968 bytes
   (fnv-1a 12a5b094ceea581b)`.
-- **No qualification transferred.** All privileged rows remain `NOT_RUN` until
-  fresh evidence is produced on this exact rc.14 artifact/object.
+- **Fresh five-kernel matrix failed; no qualification transferred.** The
+  rc.14 artifact/object was exercised in five fresh disposable guests:
+  Debian 12, Ubuntu 22.04 and Ubuntu 24.04 passed 252/0/0 each, while Debian 13
+  and Rocky Linux 9.9 failed 251/1/0 each solely on `privileged.xdp_cgroup`
+  (`xdp_cgroup_privileged` loading `warden_egress_pkt`, verifier
+  `ENOSPC`/`StorageFull`). All other qualification rows remain `NOT_RUN`; rc.14
+  is not qualified.
 
 ## Superseded — Release Candidate 13 (unpublished, historical record) (`v0.1.0-rc.13`)
 

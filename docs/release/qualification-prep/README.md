@@ -16,7 +16,13 @@ started; its candidate artifact and statements apply only to rc.12 and do not
 transfer. The historical rc.11 candidate (`aff6aafa…` / object `45d1cd2f…`) had
 every privileged row `NOT_RUN`; its candidate artifact and statements apply
 only to rc.11 and do not transfer. The four items below remain `NOT_RUN` on
-rc.14.
+rc.14. Separately, a fresh five-kernel guest matrix was executed on the exact
+rc.14 artifact/object in disposable VMs and failed overall (3 PASS / 2 FAIL;
+1,258 PASS / 2 FAIL / 0 BLOCKED; Debian 13 and Rocky Linux 9.9 failed solely
+on `privileged.xdp_cgroup`, verifier `ENOSPC`/`StorageFull`), as recorded in
+[`PRQ_05`](../PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md) §1.2.1; that result does
+not change the four blocked preparation items below, which remain `NOT_RUN`,
+and production remains `NOT QUALIFIED`.
 
 > Nothing in this package authorizes a run. Each document has an explicit
 > authorization gate; a run may start only when every required input in that
@@ -31,7 +37,7 @@ rc.14.
 | Portable candidate binary | 11,544,880 bytes, SHA-256 `25208d210e6592b3ea354b6eb3320e4da82c91767e41cc81185b9ac660dee4a1` (portable build with Zig 0.14.1 targeting glibc 2.34; highest required symbol `GLIBC_2.34`) |
 | eBPF object | 2,181,968 bytes, SHA-256 `aa3449fdb4c269a7e8620a21f07ace659a955b204ae85580dc4bff1ba0c7a2de`, FNV-1a `12a5b094ceea581b` |
 | Source digest | `d1ba22297da49167024fad1f1a65036860bb317c11e2a2f24035bb1df2a251d4` |
-| SBOM | SHA-256 `08953db2eedc8cc2324ebb4a1d9796ecf1b63fb5f468cb923792e6095866ae25` |
+| SBOM | SHA-256 `8171e7477fb5e1f9b3ea0a8e1b96a351d751597017973a5de77c3cc72c4ba0b7` |
 | Synthetic 24 h soak | **`NOT_RUN`** on rc.14 — no rc.14 soak has been started and no rc.14 soak preregistration exists. Historical `RC13_SOAK_PLAN.md` is the rc.13 pre-registration only (no rc.13 soak was started); historical `RC12_SOAK_PLAN.md` and `RC11_SOAK_PLAN.md` are the rc.12/rc.11 pre-registrations (no rc.12/rc.11 soak was started). Historical rc.10 soak completed `FAIL` solely on `soak.memory` (+27.4% vs unchanged ≤25% bound; other 14 criteria `PASS`) and does not transfer |
 | Production decision | `NOT QUALIFIED` |
 

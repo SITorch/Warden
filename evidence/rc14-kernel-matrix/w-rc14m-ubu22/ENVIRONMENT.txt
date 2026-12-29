@@ -1,0 +1,34 @@
+Linux w-rc14m-ubu22 5.15.0-217-generic #227-Ubuntu SMP Mon Dec 7 20:28:08 UTC 2026 x86_64 x86_64 x86_64 GNU/Linux
+---
+PRETTY_NAME="Ubuntu 22.04.5 LTS"
+NAME="Ubuntu"
+VERSION_ID="22.04"
+VERSION="22.04.5 LTS (Jammy Jellyfish)"
+VERSION_CODENAME=jammy
+ID=ubuntu
+ID_LIKE=debian
+HOME_URL="https://www.ubuntu.com/"
+SUPPORT_URL="https://help.ubuntu.com/"
+BUG_REPORT_URL="https://bugs.launchpad.net/ubuntu/"
+PRIVACY_POLICY_URL="https://www.ubuntu.com/legal/terms-and-policies/privacy-policy"
+UBUNTU_CODENAME=jammy
+---
+BOOT_IMAGE=/boot/vmlinuz-5.15.0-217-generic root=UUID=c16d3883-6f1d-4f87-afae-a353f89c8002 ro quiet splash lsm=lockdown,capability,landlock,yama,apparmor,bpf console=tty1 console=ttyS0 vt.handoff=7
+
+---
+lockdown,capability,landlock,yama,apparmor,bpf
+---
+ldd (Ubuntu GLIBC 2.35-0ubuntu3.20) 2.35
+gcc (Ubuntu 11.4.0-1ubuntu1~22.04.5) 11.4.0
+Python 3.10.12
+2
+               total        used        free      shared  buff/cache   available
+Mem:            1327          86        1127          21         113        1102
+Swap:              0           0           0
+--- image ---
+image_fingerprint=cde91a8ac5b4
+image=Ubuntu jammy amd64 (20261228_07:42)
+vm=w-rc14m-ubu22
+limits=2 vCPU, 1536 MiB RAM
+profile=rc11-qual
+note=lsm=bpf enabled by adding lsm=lockdown,capability,landlock,yama,apparmor,bpf to GRUB_CMDLINE_LINUX_DEFAULT, regenerating grub.cfg and rebooting (CONFIG_BPF_LSM=y, CONFIG_LSM did not include bpf by default); gcc, libc6-dev, util-linux and iproute2 installed in disposable guest

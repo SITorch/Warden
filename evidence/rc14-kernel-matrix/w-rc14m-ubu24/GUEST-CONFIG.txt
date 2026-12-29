@@ -1,0 +1,30 @@
+architecture: x86_64
+config:
+  image.architecture: amd64
+  image.description: Ubuntu noble amd64 (20261227_07:42)
+  image.os: Ubuntu
+  image.release: noble
+  image.requirements.cgroup: v2
+  image.serial: "20261227_07:42"
+  image.type: disk-kvm.img
+  image.variant: default
+  limits.cpu: "2"
+  limits.memory: 1536MiB
+  volatile.base_image: b0a977cdaf1253b5419be52cc16edd5505e04d64a3a6d34615a1dbe681f1bdbf
+  volatile.cloud-init.instance-id: 4718cc0c-6529-4677-be2c-8b9abbf9ef3a
+  volatile.eth0.host_name: tap47bc8a44
+  volatile.eth0.hwaddr: 10:66:6a:05:49:8c
+  volatile.last_state.power: RUNNING
+  volatile.last_state.ready: "false"
+  volatile.uuid: 5331db40-efa7-455d-bd00-22ef3c844ac9
+  volatile.uuid.generation: 5331db40-efa7-455d-bd00-22ef3c844ac9
+  volatile.vm.definition: pc-q35-10.2
+  volatile.vm.rtc_adjustment: "0"
+  volatile.vm.rtc_offset: "-1"
+  volatile.vsock_id: "1952525277"
+devices: {}
+ephemeral: false
+profiles:
+- rc11-qual
+stateful: false
+description: ""

@@ -1035,13 +1035,18 @@ required symbol `GLIBC_2.34`, dynamically linked only to `libc.so.6` and
 `warden 0.1.0-rc.14 — eBPF object 2181968 bytes (fnv-1a 12a5b094ceea581b)`).
 It is not tagged, packaged, published or recorded as a qualification artifact.
 
-**No Release Candidate 14 privileged qualification row has been executed on
-this exact artifact/object:** the five guest-kernel compatibility rows, the
-standalone egress and kill-responder matrices, the bare-host row, the
-clean-host installer/operator row, qualification campaign Phases 1–4, live
-production WardenCloud/SENTINEL delivery, E-09 forced insert refusal, official
-Phase 4 TP/FN/TN/FP adjudication, the 24 h soak and the 24 h real-environment
-false-positive/availability measurement are all `NOT_RUN` on the current
+**A fresh five-kernel guest matrix has been executed on this exact
+artifact/object in disposable VMs on 2026-12-29 and failed overall (3 PASS /
+2 FAIL; 1,258 PASS / 2 FAIL / 0 BLOCKED):** Debian 12, Ubuntu 22.04 and
+Ubuntu 24.04 passed 252/0/0 each; Debian 13 and Rocky Linux 9.9 failed 251/1/0
+each solely on `privileged.xdp_cgroup` (`xdp_cgroup_privileged` loading
+`warden_egress_pkt`, verifier `ENOSPC`/`StorageFull`); evidence
+`evidence/rc14-kernel-matrix/`. The standalone egress and kill-responder edge
+matrices, the bare-host row, the clean-host installer/operator row,
+qualification campaign Phases 1–4, live production WardenCloud/SENTINEL
+delivery, E-09 forced insert refusal, official Phase 4 TP/FN/TN/FP
+adjudication, the 24 h soak and the 24 h real-environment
+false-positive/availability measurement remain `NOT_RUN` on the current
 Release Candidate 14 object. No rc.14 soak preregistration exists and no rc.14
 soak has been started.
 

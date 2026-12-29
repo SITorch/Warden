@@ -47,11 +47,18 @@ dynamically linked only to `libc` and `libm`; no `libgcc_s`,
 
 ### Verification
 
-No Release Candidate 14 privileged qualification row has been executed on
-this artifact/object: kernel compatibility matrix, privileged tests,
-live-connectivity and 24 h soak are `NOT_RUN`. Historical rc.13 and earlier
-evidence applies only to its own artifact/object and does not transfer.
-Production remains `NOT QUALIFIED`.
+A fresh five-kernel guest matrix was executed on this exact rc.14
+artifact/object in disposable VMs on 2026-12-29 and failed overall: 3 PASS /
+2 FAIL (1,258 PASS / 2 FAIL / 0 BLOCKED). Debian 12, Ubuntu 22.04 and Ubuntu
+24.04 passed 252/0/0 each; Debian 13 and Rocky Linux 9.9 failed 251/1/0 each
+solely on `privileged.xdp_cgroup` (`xdp_cgroup_privileged` loading
+`warden_egress_pkt`, verifier `ENOSPC`/`StorageFull`). Standalone exhaustive
+egress and kill-responder edge matrices, bare-host and clean-host rows,
+qualification campaign phases, E-09, official Phase 4 adjudication, live
+connectivity, 24 h real-environment measurement and the 24 h soak remain
+`NOT_RUN`. Evidence: `evidence/rc14-kernel-matrix/`. Historical rc.13 and
+earlier evidence applies only to its own artifact/object and does not
+transfer. Production remains `NOT QUALIFIED`.
 
 ## [0.1.0-rc.13] — 2026-12-28
 

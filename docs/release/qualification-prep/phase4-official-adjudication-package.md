@@ -30,7 +30,7 @@ conversion complete and does not resolve the row.
 | Candidate binary | 11,544,880 bytes, SHA-256 `25208d210e6592b3ea354b6eb3320e4da82c91767e41cc81185b9ac660dee4a1` (portable build with Zig 0.14.1 targeting glibc 2.34; highest required symbol `GLIBC_2.34`) |
 | eBPF object | 2,181,968 bytes, SHA-256 `aa3449fdb4c269a7e8620a21f07ace659a955b204ae85580dc4bff1ba0c7a2de`, FNV-1a `12a5b094ceea581b` |
 | Source digest | `d1ba22297da49167024fad1f1a65036860bb317c11e2a2f24035bb1df2a251d4` |
-| SBOM | SHA-256 `08953db2eedc8cc2324ebb4a1d9796ecf1b63fb5f468cb923792e6095866ae25` |
+| SBOM | SHA-256 `8171e7477fb5e1f9b3ea0a8e1b96a351d751597017973a5de77c3cc72c4ba0b7` |
 | Phase 4 campaign evidence | **None** — no rc.14 Phase 4 campaign phase has been executed; the row is `NOT_RUN` |
 
 Any authorized future rc.14 run must use these exact bytes and a fresh dated

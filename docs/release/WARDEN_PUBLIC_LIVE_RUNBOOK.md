@@ -36,13 +36,18 @@ not contain a raw host log, credential, hostname, account, PID, or private IP.
 > it is not a qualification artifact.
 >
 > **This object/artifact has not been requalified as a whole**, and production
-> remains `NOT QUALIFIED`. No Release Candidate 14 privileged qualification row
-> has been executed: the five guest-kernel compatibility rows, standalone
-> egress and kill-responder matrices, bare-host row, clean-host
-> installer/operator row, qualification campaign Phases 1–4, live production
+> remains `NOT QUALIFIED`. A fresh five-kernel guest matrix ran on this exact
+> rc.14 artifact/object in disposable VMs on 2026-12-29 and failed overall
+> (3 PASS / 2 FAIL; 1,258 PASS / 2 FAIL / 0 BLOCKED): Debian 12, Ubuntu 22.04
+> and Ubuntu 24.04 passed 252/0/0 each; Debian 13 and Rocky Linux 9.9 failed
+> 251/1/0 each solely on `privileged.xdp_cgroup` (`xdp_cgroup_privileged`
+> loading `warden_egress_pkt`, verifier `ENOSPC`/`StorageFull`); evidence
+> `evidence/rc14-kernel-matrix/`. Standalone exhaustive egress and
+> kill-responder edge matrices, bare-host row, clean-host installer/operator
+> row, qualification campaign Phases 1–4, live production
 > WardenCloud/SENTINEL delivery, E-09 forced insert refusal, official Phase 4
 > TP/FN/TN/FP adjudication, 24 h soak and 24 h real-environment
-> false-positive/availability measurement are all `NOT_RUN` on the current
+> false-positive/availability measurement remain `NOT_RUN` on the current
 > Release Candidate 14 object. No rc.14 soak preregistration exists and no
 > rc.14 soak has started.
 >

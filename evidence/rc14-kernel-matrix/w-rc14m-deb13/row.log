@@ -1,0 +1,26 @@
+# fact: kernel=6.12.122+deb13-amd64
+# fact: distribution=Debian GNU/Linux 13 (trixie)
+# fact: lsm=lockdown,capability,landlock,yama,apparmor,tomoyo,bpf,ipe,ima,evm
+# fact: glibc=glibc 2.41
+# fact: cgroup2=present
+# fact: io_uring_disabled=0
+# fact: warden_sha256=25208d210e6592b3ea354b6eb3320e4da82c91767e41cc81185b9ac660dee4a1
+CLASSIFICATION: EXECUTED AND PASSED | artifact.sha256 | 25208d210e6592b3ea354b6eb3320e4da82c91767e41cc81185b9ac660dee4a1
+CLASSIFICATION: EXECUTED AND PASSED | artifact.version | warden 0.1.0-rc.14 — eBPF object 2181968 bytes (fnv-1a 12a5b094ceea581b)
+CLASSIFICATION: EXECUTED AND PASSED | selftest.binary |  PASS: binary — current executable exists at /root/qual/warden
+CLASSIFICATION: EXECUTED AND PASSED | selftest.artifact_integrity |  PASS: artifact_integrity — embedded eBPF object: 2181968 bytes, fnv-1a 12a5b094ceea581b
+CLASSIFICATION: EXECUTED AND PASSED | selftest.btf |  PASS: btf — /sys/kernel/btf/vmlinux is readable by this process
+CLASSIFICATION: EXECUTED AND PASSED | selftest.volume_hook_prototypes |  PASS: volume_hook_prototypes — hook:tcp_sendmsg=VERIFIED, hook:tcp_cleanup_rbuf=VERIFIED, hook:udp_sendmsg=VERIFIED, hook:udp_recvmsg=VERIFIED, hook:udpv6_sendmsg=VERIFIED, hook:udpv6_recvmsg=VERIFIED
+CLASSIFICATION: EXECUTED AND PASSED | selftest.health_report |  PASS: health_report — warden --health rendered 12 claim lines from /proc (no maps read)
+CLASSIFICATION: EXECUTED AND PASSED | config.default_inert | --check accepts an empty config (nothing armed by default)
+CLASSIFICATION: EXECUTED AND PASSED | config.profile.essential | generated, --config-validate --strict and --check --strict all exit 0
+CLASSIFICATION: EXECUTED AND PASSED | config.profile.balanced | generated, --config-validate --strict and --check --strict all exit 0
+CLASSIFICATION: EXECUTED AND PASSED | config.profile.advanced | generated, --config-validate --strict and --check --strict all exit 0
+CLASSIFICATION: EXECUTED AND PASSED | config.profile.hardened | generated, --config-validate --strict and --check --strict all exit 0
+CLASSIFICATION: EXECUTED AND PASSED | runtime.observe_attach | attached (exec, task_kill, ptrace, connect, connect_result, accept_flow, commit_creds, module_load, inode_rename, inode_unlink, inode_create, socket_listen, bpf, sb_mount) and exited 0 on SIGTERM
+CLASSIFICATION: EXECUTED AND PASSED | sensor.persistence_live | a /etc/cron.d drop produced endpoint:persistence_chain
+CLASSIFICATION: EXECUTED AND PASSED | privileged.preopened_fd | 1 passed; 0 failed
+CLASSIFICATION: EXECUTED AND FAILED | privileged.xdp_cgroup | thread 'xdp_drv_attaches_to_veth_and_cgroup_skb_attaches_to_isolated_cgroup' (1247) panicked at tests/xdp_cgroup_privileged.rs:120:19: FAILED 
+CLASSIFICATION: EXECUTED AND PASSED | privileged.udp6_lsm | 1 passed; 0 failed
+CLASSIFICATION: EXECUTED AND PASSED | privileged.freeze_thaw | 1 passed; 0 failed
+RESULT row DONE failures=1 blocked=0
