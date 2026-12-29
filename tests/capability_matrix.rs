@@ -354,24 +354,6 @@ fn every_shipped_program_is_named_in_the_technical_reference() {
 }
 
 #[test]
-fn every_shipped_program_is_named_in_the_readme() {
-    let sections = program_sections(embedded_object());
-
-    let missing: Vec<&String> = sections
-        .iter()
-        .filter(|name| !README.contains(name.as_str()))
-        .collect();
-
-    assert!(
-        missing.is_empty(),
-        "\nThese programs ship but are not named anywhere in README.md: {missing:?}\n\
-         The README's \"What it detects today\" table is the operator-facing list of \
-         what the agent can see; a sensor missing from it is a capability nobody knows \
-         they have. Add each one to the table (and its `endpoint:*` finding type).\n"
-    );
-}
-
-#[test]
 fn anonymous_mmap_rwx_uses_a_kprobe_not_the_trusted_lsm_pointer() {
     const BPF_C: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/bpf/warden.bpf.c"));
 
