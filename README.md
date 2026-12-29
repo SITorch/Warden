@@ -18,7 +18,7 @@
 **WARDEN** is an open-source Linux host security agent written in **Rust** and **CO-RE eBPF**. It monitors processes, privileges, files, network activity, and container boundaries from the kernel, and reports suspicious activity. It observes by default; enforcement is optional and disabled by default.
 
 > [!WARNING]
-> **Experimental, unpublished rc.14 source candidate — NOT QUALIFIED.** The full five-kernel guest matrix on the rebuilt rc.14 artifact/object PASSed all five rows (Debian 12, Debian 13, Rocky Linux 9.9, Ubuntu 22.04, Ubuntu 24.04; 252 PASS / 0 FAIL / 0 BLOCKED each; 1,260 PASS / 0 FAIL / 0 BLOCKED total; `evidence/rc14-kernel-matrix-rebuilt/`). The earlier five-kernel matrix on the superseded rc.14 artifact `25208d21…` / object `aa3449fd…` failed overall (3 PASS / 2 FAIL; 1,258 PASS / 2 FAIL / 0 BLOCKED) and is preserved without transfer (`evidence/rc14-kernel-matrix/`). Standalone exhaustive egress and kill-responder edge matrices, bare-host and clean-host rows, campaign phases, E-09, official Phase 4 adjudication, real-environment measurement and the soak remain `NOT_RUN`; see [known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) and [`PRQ_05`](docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md). Historical rc.10 24 h soak `FAIL` (solely `soak.memory`, +27.4% vs the unchanged ≤25% bound) applies only to the rc.10 artifact/object and does not transfer; rc.14 adds verifier-compatible guard programs for 5.14/5.15 and 6.8 kernels plus the out-of-process plugin system and installer hardening, and remains unqualified.
+> **Experimental, unpublished rc.14 source candidate — NOT QUALIFIED.** The rebuilt artifact/object passed the full five-kernel guest matrix 5/5 (Debian 12/13, Rocky Linux 9.9, Ubuntu 22.04/24.04; 252 PASS / 0 FAIL / 0 BLOCKED each; 1,260 total; `evidence/rc14-kernel-matrix-rebuilt/`). The earlier matrix on the superseded rc.14 artifact/object failed 3 PASS / 2 FAIL and is preserved without transfer (`evidence/rc14-kernel-matrix/`). Remaining privileged, clean-host, real-environment and soak rows are `NOT_RUN`; see [known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) and [`PRQ_05`](docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md).
 
 <p align="center">
   <img src="docs/assets/warden-architecture.jpg" alt="WARDEN architecture diagram showing Linux CO-RE eBPF kernel sensors feeding the Rust agent, host and container-related telemetry, and optional Cloud, SIEM, and metrics integration paths." width="100%" />
@@ -29,7 +29,7 @@
 
 ## Why WARDEN
 
-- **Portable CO-RE eBPF, zero kernel modules.** One Rust agent embeds a single CO-RE eBPF object—no DKMS, kernel modules, or per-host header compilation. The rc.14 candidate binary is `11,553,136` bytes, built once with Zig 0.14.1 targeting glibc 2.34 (`GLIBC_2.34`) and dynamically linked only to `libc`/`libm` (no `libgcc_s`, `libssl`/`libcrypto`), with pinned `rustls`/`ring` and no custom crypto.
+- **Portable CO-RE eBPF, zero kernel modules.** One Rust agent embeds a single CO-RE eBPF object—no DKMS, kernel modules, or per-host header compilation. The rc.14 candidate binary is `11,553,136` bytes (Zig 0.14.1, glibc 2.34, linked only to `libc`/`libm`, pinned `rustls`/`ring`, no custom crypto).
 - **Kernel-level visibility without content reads.** Inode-keyed BPF-LSM file guards, process lineage, privilege transitions, kernel/eBPF tamper signals, and metadata-only ransomware correlation—zero file-content reads.
 - **Opt-in network controls.** Off-by-default XDP ingress controls (anti-lockout allowlist, CIDR shun, per-IP rate limiter, stateless IPv4 SYNPROXY) and cgroup egress gates.
 - **Tamper-evident telemetry.** Versioned `v2` hash-chained `audit_chain` log plus Prometheus and SIEM exports (Splunk, Elastic, Syslog/JSON).
@@ -38,42 +38,19 @@
 
 ### Option 1 — Easy installer and prebuilt packages (latest published: `v0.1.0-rc.2`, not rc.14)
 
-**The latest published pre-release packages are `v0.1.0-rc.2`, not rc.14.** rc.14 has no published package or tag. Unsigned `.deb`, `.rpm`, and portable `.tar.gz` packages for that published release—with `SHA256SUMS` and `PROVENANCE.txt`—are available on [GitHub Releases](https://github.com/SITorch/Warden/releases).
+**The latest published pre-release packages are `v0.1.0-rc.2`, not rc.14.** rc.14 has no published package or tag. Unsigned `.deb`, `.rpm`, and portable `.tar.gz` packages—with `SHA256SUMS` and `PROVENANCE.txt`—are available on [GitHub Releases](https://github.com/SITorch/Warden/releases).
 
-`install.sh` in this repository is the candidate easy-installer bootstrap. It
-checks the host (Linux/x86_64, glibc ≥ 2.34, kernel ≥ 5.14, BTF, cgroup v2,
-systemd, required tools, disk, existing installation, SELinux/AppArmor), then
-prompts for profile, mode, optional bridge/heartbeat and service choice from
-`/dev/tty` with safe defaults (`balanced`, `observe`, bridge off, heartbeat
-off, service not enabled or started). In a future published release the
-one-command form is:
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/SITorch/Warden/v0.1.0-rc.14/install.sh | sudo bash
-```
-
-Because rc.14 is unpublished, use the checkout or a local candidate tarball
-instead; the installer verifies the pinned tarball SHA-256 and the payload
-before any privileged write:
+`install.sh` is the candidate one-command bootstrapper. It validates Linux/x86_64, glibc ≥ 2.34, kernel ≥ 5.14, BTF, cgroup v2, systemd, required tools, disk, existing installation and SELinux/AppArmor, then prompts from `/dev/tty` with safe defaults (`balanced`, `observe`, bridge/heartbeat off, service not enabled or started). Because rc.14 is unpublished, use the checkout or a local candidate tarball; the installer verifies the pinned tarball SHA-256 and payload before any privileged write:
 
 ```sh
 ./install.sh --dry-run                 # read-only prerequisite preflight and plan
 sudo ./install.sh                      # interactive; safe defaults
 sudo ./install.sh --non-interactive --profile balanced --no-start
 sudo ./install.sh --tarball ./warden-0.1.0-rc.14-linux-x86_64.tar.gz
-sudo ./install.sh --rollback-config /etc/warden/warden.toml.bak.<stamp>.<suffix>
 sudo ./install.sh --uninstall          # keeps /etc/warden policy and state
 ```
 
-**The service is never enabled or started automatically.** Use
-`--enable-service` only when you deliberately want the installer to enable and
-start `warden.service`. An existing `/etc/warden/warden.toml` is preserved by
-default (the generated policy is written to `warden.toml.sample`); explicit
-`--replace-config` makes a verified atomic backup first. Bridge and heartbeat
-secrets can be read from `0600` files (or environment fallbacks) and are never
-printed; `https://` bridge/heartbeat endpoints require mTLS certificate files.
-See [`packaging/README.md`](packaging/README.md) for package details and the
-full option list (`./install.sh --help`).
+**The service is never enabled or started automatically**; opt in with `--enable-service`. An existing `/etc/warden/warden.toml` is preserved (the generated policy goes to `warden.toml.sample`), and `--replace-config` makes a verified backup first. Secrets are read from `0600` files or environment fallbacks and never printed; `https://` bridge/heartbeat endpoints require mTLS. See [`packaging/README.md`](packaging/README.md) and `./install.sh --help`.
 
 ### Option 2 — Build from source (read-only preflight)
 
@@ -136,16 +113,16 @@ See the sanitized `endpoint:access_denied` finding emitted by `src/detect.rs` wh
 
 ## Qualification evidence
 
-rc.14: the rebuilt object fixes the `privileged.xdp_cgroup` verifier budget; focused validation in fresh disposable VMs passed `xdp_cgroup_privileged` and `preopened_fd_guard` (1/0 each) on Debian 13 and Rocky Linux 9.9 (`evidence/rc14-verifier-fix-validation/`). The full five-kernel guest matrix on the rebuilt artifact/object (rebuilt embedded object `78e64fe5…`, candidate binary `8d7a2ddc…`) then PASSed 5/5 in five fresh disposable VMs (all deleted; no protected VM touched): Debian 12, Debian 13, Rocky Linux 9.9, Ubuntu 22.04 and Ubuntu 24.04, each 252 PASS / 0 FAIL / 0 BLOCKED (row 18, egress 14, inode_guard 16, kill_responder 9, lsm_hook 195 PASS + 1 explicit `NOT_RUN` containment-armed line; all harness rc=0), total 1,260 PASS / 0 FAIL / 0 BLOCKED; evidence `evidence/rc14-kernel-matrix-rebuilt/`. The earlier five-kernel guest matrix ran on the superseded rc.14 artifact `25208d21…` / object `aa3449fd…` and failed overall — 3 PASS / 2 FAIL (1,258 PASS / 2 FAIL / 0 BLOCKED), Debian 13 and Rocky Linux 9.9 failing solely on `privileged.xdp_cgroup` verifier `ENOSPC`/`StorageFull`; that record is preserved under `evidence/rc14-kernel-matrix/` and does not transfer. Standalone exhaustive egress and kill-responder edge matrices, bare-host and clean-host rows, campaign phases, E-09, official Phase 4 adjudication, real-environment measurement and the 24 h soak remain `NOT_RUN` on the rebuilt Release Candidate 14 object. The candidate adds 5.14/5.15 and 6.8 verifier-compatible guard programs, the `privileged.xdp_cgroup` verifier-budget fix (per-CPU `egress_pkt_scratch` map), the out-of-process plugin system, and installer hardening; production remains `NOT QUALIFIED`; see [known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md).
+rc.14: focused disposable-VM validation (`evidence/rc14-verifier-fix-validation/`, subsumed by the full matrix) and the full five-kernel guest matrix on the rebuilt artifact/object (object `78e64fe5…`, binary `8d7a2ddc…`) passed 5/5 in fresh disposable VMs (all deleted; no protected VM touched): Debian 12, Debian 13, Rocky Linux 9.9, Ubuntu 22.04 and Ubuntu 24.04, each 252 PASS / 0 FAIL / 0 BLOCKED, total 1,260 PASS / 0 FAIL / 0 BLOCKED; evidence `evidence/rc14-kernel-matrix-rebuilt/`. The earlier matrix on superseded artifact `25208d21…` / object `aa3449fd…` failed 3 PASS / 2 FAIL (`privileged.xdp_cgroup` verifier budget) and is preserved without transfer under `evidence/rc14-kernel-matrix/`. Remaining qualification rows and the 24 h soak are `NOT_RUN`; production is `NOT QUALIFIED` (see [known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md)).
 
-Historical rc.10 only: kernel tests passed on 5 guest VMs; the separate 24 h soak FAILED solely on `soak.memory` (+27.4% vs the unchanged ≤25% bound, other 14 criteria PASS). That evidence applies only to rc.10 (`9a08ad49…` / `c050b2e6…`), not to rc.14. [Historical rc.10 summary](docs/release/RC10_TEST_EVIDENCE.md)
+Historical rc.10 only: five guest kernels passed; the 24 h soak failed solely on `soak.memory` (+27.4% vs ≤25%) and applies only to rc.10 (`9a08ad49…` / `c050b2e6…`). [Historical rc.10 summary](docs/release/RC10_TEST_EVIDENCE.md)
 
 ## Documentation
 
 | Document | Purpose |
 | :--- | :--- |
 | [`docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md`](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) | Release Candidate 14 authoritative proof boundaries and known limitations |
-| [`docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md`](docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md) | Current rc.14 rebuilt-object identity, full five-kernel matrix PASS 5/5 (1,260/0/0; `evidence/rc14-kernel-matrix-rebuilt/`), earlier superseded-object matrix FAIL 3 PASS / 2 FAIL preserved without transfer, and historical evidence |
+| [`docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md`](docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md) | Current rc.14 identity, full five-kernel matrix PASS 5/5, and historical evidence |
 | [`docs/release/RC10_TEST_EVIDENCE.md`](docs/release/RC10_TEST_EVIDENCE.md) | Historical rc.10 test, qualification, and 24 h soak summary (does not transfer) |
 | [`README_TECHNICAL_REFERENCE.md`](README_TECHNICAL_REFERENCE.md) | Architecture, sensors, configuration, and operations |
 | [`docs/release/WARDEN_PUBLIC_LIVE_RUNBOOK.md`](docs/release/WARDEN_PUBLIC_LIVE_RUNBOOK.md) | Live evaluation runbook and safety boundaries |
