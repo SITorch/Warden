@@ -8,7 +8,9 @@ warden (0.1.0~rc.14-1) unstable; urgency=medium
     8d7a2ddc0f84d111df3c3dcefa32e29edc93d6a66f41eddb3c66561dfd234a1d).
     Adds the out-of-process plugin system and installer hardening.
   * Not requalified; focused validation passed on Debian 13 and Rocky Linux
-    9.9; full five-kernel guest matrix and soak NOT_RUN on the rebuilt object.
+    9.9; full five-kernel guest matrix PASS 5/5 (1,260 PASS / 0 FAIL / 0
+    BLOCKED; evidence/rc14-kernel-matrix-rebuilt/); standalone egress/kill
+    matrices, bare-host, clean-host and soak NOT_RUN on the rebuilt object.
 
  -- Warden Release Engineering <release@warden.invalid>  Tue, 29 Dec 2026 00:00:00 +0000
 

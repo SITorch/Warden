@@ -13,17 +13,22 @@
 > ENOSPC failure; focused validation in fresh disposable VMs on Debian 13 and
 > Rocky Linux 9.9 passed `xdp_cgroup_privileged` and `preopened_fd_guard`
 > (1 passed / 0 failed each; evidence `evidence/rc14-verifier-fix-validation/`).
-> The earlier five-kernel guest matrix on the since-superseded artifact
-> `25208d21…` / object `aa3449fd…` failed overall (3 PASS / 2 FAIL; 1,258 PASS /
-> 2 FAIL / 0 BLOCKED; Debian 13 and Rocky Linux 9.9 failed solely on
-> `privileged.xdp_cgroup`, verifier `ENOSPC`/`StorageFull`) and is preserved
-> under `evidence/rc14-kernel-matrix/`; it does not transfer. The full
-> five-kernel guest matrix is `NOT_RUN` on the rebuilt artifact/object, and
-> standalone exhaustive egress and kill-responder edge matrices, bare-host and
-> clean-host rows, qualification campaign Phases 1–4, live production
-> WardenCloud/SENTINEL delivery, E-09 forced insert refusal, official Phase 4
-> TP/FN/TN/FP adjudication, 24 h soak and 24 h real-environment measurement are
-> also `NOT_RUN`. Production remains `NOT QUALIFIED`.
+> The full five-kernel guest matrix was then executed on the rebuilt
+> artifact/object in five fresh disposable VMs (all deleted after the run; no
+> protected VM touched) and PASSed all five rows (Debian 12, Debian 13, Rocky
+> Linux 9.9, Ubuntu 22.04 and Ubuntu 24.04): 252 PASS / 0 FAIL / 0 BLOCKED per
+> guest, 1,260 PASS / 0 FAIL / 0 BLOCKED total; evidence
+> `evidence/rc14-kernel-matrix-rebuilt/`. The earlier five-kernel guest matrix
+> on the since-superseded artifact `25208d21…` / object `aa3449fd…` failed
+> overall (3 PASS / 2 FAIL; 1,258 PASS / 2 FAIL / 0 BLOCKED; Debian 13 and
+> Rocky Linux 9.9 failed solely on `privileged.xdp_cgroup`, verifier
+> `ENOSPC`/`StorageFull`) and is preserved under `evidence/rc14-kernel-matrix/`;
+> it does not transfer. Standalone exhaustive egress and kill-responder edge
+> matrices, bare-host and clean-host rows, qualification campaign Phases 1–4,
+> live production WardenCloud/SENTINEL delivery, E-09 forced insert refusal,
+> official Phase 4 TP/FN/TN/FP adjudication, 24 h soak and 24 h
+> real-environment measurement remain `NOT_RUN`. Production remains
+> `NOT QUALIFIED`.
 
 The rc.14 working tree rebuilds the embedded eBPF object with
 verifier-compatible guard programs for Linux 5.14/5.15 and 6.8 (restored
@@ -90,7 +95,7 @@ published pre-release remains `v0.1.0-rc.2`.
 | Embedded eBPF object | 2,190,632 bytes, SHA-256 `78e64fe579828bec8d1f9cd5fbe283073fd2b867591a6361247da8975a8a4f90`, FNV-1a `7cc7028511f5bce3` (rebuilt for verifier-compatible guard programs and `privileged.xdp_cgroup` verifier budget; 42 maps including new per-CPU array `egress_pkt_scratch`); 84 program sections / 90 program symbols / 75 logical programs (32 observational sensors, 6 `fexit`, thirty BPF-LSM, 4 cgroup, 2 `cgroup_skb`, 1 XDP; plus 6 ABI variants and 9 `fentry` trampolines); not requalified as a whole |
 | Provenance stamp | `bpf/.built-from` source digest `140beb3c2180e15e2c9e5528fea42fae9d34e85db5efb2ca953b8dd9cc0e5867` |
 | Qualification artifact | None recorded; no rc.14 tag, package or published artifact |
-| Privileged qualification rows | Focused validation on the rebuilt artifact/object passed `xdp_cgroup_privileged` and `preopened_fd_guard` (1/0 each) on Debian 13 and Rocky Linux 9.9 in fresh disposable VMs; evidence `evidence/rc14-verifier-fix-validation/`. The full five-kernel guest matrix is `NOT_RUN` on the rebuilt artifact/object; the earlier matrix on the superseded artifact `25208d21…` / object `aa3449fd…` failed 3 PASS / 2 FAIL (1,258 PASS / 2 FAIL / 0 BLOCKED) and is preserved at `evidence/rc14-kernel-matrix/` without transfer. Standalone exhaustive egress and kill-responder edge matrices, bare-host row, clean-host installer/operator row, campaign Phases 1–4, live production WardenCloud/SENTINEL delivery, E-09 forced insert refusal, official Phase 4 TP/FN/TN/FP adjudication, 24 h soak and 24 h real-environment false-positive/availability measurement remain `NOT_RUN` |
+| Privileged qualification rows | Full five-kernel guest matrix `PASS` 5/5 on the rebuilt artifact/object (executed 2026-12-29 in five fresh disposable VMs, all deleted after the run; Debian 12, Debian 13, Rocky Linux 9.9, Ubuntu 22.04, Ubuntu 24.04; 252 PASS / 0 FAIL / 0 BLOCKED each; 1,260 PASS / 0 FAIL / 0 BLOCKED total; `evidence/rc14-kernel-matrix-rebuilt/`). Focused validation on the rebuilt artifact/object passed `xdp_cgroup_privileged` and `preopened_fd_guard` (1/0 each) on Debian 13 and Rocky Linux 9.9 (`evidence/rc14-verifier-fix-validation/`, subsumed by the full matrix). The earlier matrix on the superseded artifact `25208d21…` / object `aa3449fd…` failed 3 PASS / 2 FAIL (1,258 PASS / 2 FAIL / 0 BLOCKED) and is preserved at `evidence/rc14-kernel-matrix/` without transfer. Standalone exhaustive egress and kill-responder edge matrices, bare-host row, clean-host installer/operator row, campaign Phases 1–4, live production WardenCloud/SENTINEL delivery, E-09 forced insert refusal, official Phase 4 TP/FN/TN/FP adjudication, 24 h soak and 24 h real-environment false-positive/availability measurement remain `NOT_RUN` |
 | Tag / GitHub Release | None for `v0.1.0-rc.14`; `v0.1.0-rc.2` remains the last published pre-release |
 | Production qualification | Not achieved (`NOT QUALIFIED`) |
 
@@ -115,16 +120,19 @@ published pre-release remains `v0.1.0-rc.2`.
   the noinline observe/exact/LPM phases reload the canonical packet tuple;
   existing map names and key layouts are unchanged. Focused disposable-VM
   validation passed `xdp_cgroup_privileged` and `preopened_fd_guard` on Debian
-  13 and Rocky Linux 9.9; full matrix rerun is `NOT_RUN`.
+  13 and Rocky Linux 9.9; the full five-kernel guest matrix then `PASS`ed 5/5
+  (252 PASS / 0 FAIL / 0 BLOCKED per guest; 1,260 / 0 / 0 total;
+  `evidence/rc14-kernel-matrix-rebuilt/`).
 - **Fresh five-kernel matrix failed on the superseded object; no qualification
   transferred.** The earlier rc.14 artifact `25208d21…` / object `aa3449fd…`
   was exercised in five fresh disposable guests: Debian 12, Ubuntu 22.04 and
   Ubuntu 24.04 passed 252/0/0 each, while Debian 13 and Rocky Linux 9.9 failed
   251/1/0 each solely on `privileged.xdp_cgroup` (`xdp_cgroup_privileged`
   loading `warden_egress_pkt`, verifier `ENOSPC`/`StorageFull`). That record is
-  preserved under `evidence/rc14-kernel-matrix/`; all other qualification rows
-  and the full matrix remain `NOT_RUN` on the rebuilt object; rc.14 is not
-  qualified.
+  preserved under `evidence/rc14-kernel-matrix/` and does not transfer; the
+  rebuilt artifact/object passed the full five-kernel matrix 5/5 in
+  `evidence/rc14-kernel-matrix-rebuilt/`; all other qualification rows remain
+  `NOT_RUN` on the rebuilt object; rc.14 is not qualified.
 
 ## Superseded — Release Candidate 13 (unpublished, historical record) (`v0.1.0-rc.13`)
 

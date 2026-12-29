@@ -1,0 +1,43 @@
+base=/root/warden-kill-2fxasO cgroup=/sys/fs/cgroup/warden-kill-wardenkill2fxasO started=2026-12-29T16:13:47+00:00
+kernel=6.12.122+deb13-amd64 lsm=lockdown,capability,landlock,yama,apparmor,tomoyo,bpf,ipe,ima,evm
+CLASSIFICATION: EXECUTED AND PASSED | kill.environment | root, cgroup v2, python3, /usr/bin/gcc, no competing agent
+check_exit=0
+CLASSIFICATION: EXECUTED AND PASSED | kill.config | warden --check --strict accepted the enforce profile
+CLASSIFICATION: EXECUTED AND PASSED | kill.cgroup_isolation | throwaway leaf /sys/fs/cgroup/warden-kill-wardenkill2fxasO
+victim_pid=1636 victim_uid=65534 victim_exe=/root/warden-kill-2fxasO/victim
+CLASSIFICATION: EXECUTED AND PASSED | kill.victim | anchored uid-65534 victim is live in /sys/fs/cgroup/warden-kill-wardenkill2fxasO
+warden_pid=1642
+CLASSIFICATION: EXECUTED AND PASSED | kill.ready | agent reports 1 immune pid and the takedown responder armed
+attacker_pid=1660
+/root/qual/kill_responder_live.sh: line 215:  1660 Killed                  "$@" >> "$BASE/processes.log" 2>&1
+CLASSIFICATION: EXECUTED AND PASSED | kill.victim_survived_signal | victim alive after the outside SIGTERM
+CLASSIFICATION: EXECUTED AND PASSED | kill.takedown_attacker | the signal sender was killed by the responder
+positive_attacker_wait_status=137
+CLASSIFICATION: EXECUTED AND PASSED | kill.control_attacker_alive | no takedown for an unprotected target
+CLASSIFICATION: EXECUTED AND PASSED | kill.control_victim | the unprotected control victim died from SIGTERM, as the kernel does
+=== enforcement evidence ===
+  2:[2026-12-29T16:13:47.788Z WARN  warden::daemon] ENFORCE mode: kill_reverse_shell=false, kill_takedown_attacker=true, kill_privilege_escalation=false, kill_ransomware=false, require_anchored_identity=true (a kill whose target the event cannot anchor is WITHHELD)
+  3:[2026-12-29T16:13:47.788Z INFO  warden::daemon] network policy: action=Allow, enforcement=DISABLED (0 deny rule(s)); traffic will NOT be blocked — findings only
+  1719:[2026-12-29T16:13:50.553Z WARN  warden::daemon] [app].cgroup_contains is empty — shell-in-app, egress, privilege-change, listener and file-burst findings cannot be attributed to the application and will NOT fire. Active detections are limited to deleted-exe executions, signal/ptrace at protected pids, module/BPF loads, watched mounts, and persistence creation. Set [app].cgroup_contains (e.g. ["app.service"]) to enable the app-scoped detectors.
+  1724:[2026-12-29T16:13:50.645Z INFO  warden::daemon] network policy: action=Allow, enforcement=DISABLED (0 deny rule(s)); traffic will NOT be blocked — findings only
+  1730:[2026-12-29T16:13:51.995Z WARN  warden::respond] ENFORCED: SIGKILL via pidfd_send_signal [event_id=pending] critical endpoint:self_tamper action=killed pid=1660
+  1731:[2026-12-29T16:13:51.995Z WARN  warden::daemon] [event_id=pending] critical endpoint:self_tamper action=killed pid=1660
+=== process states ===
+pid 1636 state=S
+pid 1660 state=GONE
+pid 1667 state=S
+=== summary ===
+check_exit=0
+victim_pid=1636
+attacker_pid=1660
+attacker_wait_status=137
+victim_survived=YES
+warden_pid=1642
+kernel=6.12.122+deb13-amd64
+lsm=lockdown,capability,landlock,yama,apparmor,tomoyo,bpf,ipe,ima,evm
+warden_sha256=8d7a2ddc0f84d111df3c3dcefa32e29edc93d6a66f41eddb3c66561dfd234a1d
+RESULT kill-test DONE
+/root/qual/kill_responder_live.sh: line 57:  1636 Killed                  "$@" >> "$BASE/processes.log" 2>&1
+=== leftover test processes ===
+none
+PUBLISHED=/root/qual/kill-evidence

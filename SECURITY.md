@@ -29,7 +29,7 @@ The repository administrator records all three checks here:
 
 | Version | Supported |
 |---|---|
-| `v0.1.0-rc.14` (current source candidate) | Unpublished and unqualified; security fixes on the current line on a best-effort basis, no stability guarantee. The rebuilt rc.14 object/artifact fixes the `privileged.xdp_cgroup` verifier budget; focused disposable-VM validation passed `xdp_cgroup_privileged` and `preopened_fd_guard` (1/0 each) on Debian 13 and Rocky Linux 9.9. The earlier five-kernel guest matrix on the superseded rc.14 artifact `25208d21…` / object `aa3449fd…` failed overall (3 PASS / 2 FAIL; 1,258 PASS / 2 FAIL / 0 BLOCKED; Debian 13 and Rocky Linux 9.9 failed solely on `privileged.xdp_cgroup`, verifier `ENOSPC`/`StorageFull`) and is preserved without transfer. The full five-kernel guest matrix and standalone exhaustive egress and kill-responder edge matrices, bare-host and clean-host rows, campaign phases, E-09, official Phase 4 adjudication, real-environment measurement and the soak remain `NOT_RUN` on the rebuilt Release Candidate 14 object; the portable candidate binary (`8d7a2ddc…`, `GLIBC_2.34`) embeds the rebuilt object `78e64fe5…` (2,190,632 bytes). It adds verifier-compatible guard programs for Linux 5.14/5.15 and 6.8, the `privileged.xdp_cgroup` verifier-budget fix (per-CPU `egress_pkt_scratch` map), the out-of-process plugin system, and installer hardening while keeping the rc.13 one-command installer and the rc.12 `ProcessIdentityEngine` tombstone-compaction fix for the rc.10 `soak.memory` growth; production remains `NOT QUALIFIED`. See [`docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md`](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) for current boundaries. |
+| `v0.1.0-rc.14` (current source candidate) | Unpublished and unqualified; security fixes on the current line on a best-effort basis, no stability guarantee. The rebuilt rc.14 object/artifact fixes the `privileged.xdp_cgroup` verifier budget; focused disposable-VM validation passed `xdp_cgroup_privileged` and `preopened_fd_guard` (1/0 each) on Debian 13 and Rocky Linux 9.9, and the full five-kernel guest matrix on the rebuilt artifact/object PASSed 5/5 (Debian 12, Debian 13, Rocky Linux 9.9, Ubuntu 22.04, Ubuntu 24.04; 252 PASS / 0 FAIL / 0 BLOCKED each; 1,260 PASS / 0 FAIL / 0 BLOCKED total; `evidence/rc14-kernel-matrix-rebuilt/`). The earlier five-kernel guest matrix on the superseded rc.14 artifact `25208d21…` / object `aa3449fd…` failed overall (3 PASS / 2 FAIL; 1,258 PASS / 2 FAIL / 0 BLOCKED; Debian 13 and Rocky Linux 9.9 failed solely on `privileged.xdp_cgroup`, verifier `ENOSPC`/`StorageFull`) and is preserved without transfer. Standalone exhaustive egress and kill-responder edge matrices, bare-host and clean-host rows, campaign phases, E-09, official Phase 4 adjudication, real-environment measurement and the soak remain `NOT_RUN` on the rebuilt Release Candidate 14 object; the portable candidate binary (`8d7a2ddc…`, `GLIBC_2.34`) embeds the rebuilt object `78e64fe5…` (2,190,632 bytes). It adds verifier-compatible guard programs for Linux 5.14/5.15 and 6.8, the `privileged.xdp_cgroup` verifier-budget fix (per-CPU `egress_pkt_scratch` map), the out-of-process plugin system, and installer hardening while keeping the rc.13 one-command installer and the rc.12 `ProcessIdentityEngine` tombstone-compaction fix for the rc.10 `soak.memory` growth; production remains `NOT QUALIFIED`. See [`docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md`](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) for current boundaries. |
 | `v0.1.0-rc.13` (previous source candidate) | Historical only; unpublished and unqualified; superseded by `v0.1.0-rc.14`. No rc.13 privileged qualification row, kernel matrix or soak was executed; its candidate artifact `3e90970e…` / object `45d1cd2f…` (2,239,312 bytes), one-command installer and prior fixes apply only to rc.13 and do not transfer |
 | `v0.1.0-rc.12` (previous source candidate) | Historical only; unpublished and unqualified; superseded by `v0.1.0-rc.13`. No rc.12 privileged qualification row, kernel matrix or soak was executed; its candidate artifact `c71522d2…` / object `45d1cd2f…` and `ProcessIdentityEngine` tombstone-compaction fix apply only to rc.12 and do not transfer |
 | `v0.1.0-rc.11` (previous source candidate) | Historical only; unpublished and unqualified; superseded by `v0.1.0-rc.12`. No rc.11 privileged qualification row, kernel matrix or soak was executed; its candidate artifact `aff6aafa…` / object `45d1cd2f…` and Wave-19 changes apply only to rc.11 and do not transfer |
@@ -52,15 +52,19 @@ The current portable candidate embeds the rebuilt working-tree object 2,190,632 
 validation in fresh disposable VMs on this rebuilt object/artifact passed
 `xdp_cgroup_privileged` and `preopened_fd_guard` (1 passed / 0 failed each) on
 Debian 13 and Rocky Linux 9.9 (`evidence/rc14-verifier-fix-validation/`). The
-earlier five-kernel guest matrix ran on the superseded artifact `25208d21…` /
-object `aa3449fd…` and failed overall (3 PASS / 2 FAIL; 1,258 PASS / 2 FAIL / 0
-BLOCKED; Debian 13 and Rocky Linux 9.9 failed solely on `privileged.xdp_cgroup`,
-verifier `ENOSPC`/`StorageFull`); it is preserved under
-`evidence/rc14-kernel-matrix/` and does not transfer. The full five-kernel
-guest matrix and standalone exhaustive egress and kill-responder edge matrices,
-bare-host and clean-host rows, campaign phases, E-09, official Phase 4
-adjudication, real-environment measurement and the soak remain `NOT_RUN` on the
-rebuilt Release Candidate 14 object; production remains `NOT QUALIFIED`. The
+full five-kernel guest matrix on the rebuilt artifact/object then PASSed all
+five rows in five fresh disposable VMs (all deleted after the run; no protected
+VM touched): Debian 12, Debian 13, Rocky Linux 9.9, Ubuntu 22.04 and Ubuntu
+24.04, each 252 PASS / 0 FAIL / 0 BLOCKED, total 1,260 PASS / 0 FAIL / 0
+BLOCKED (`evidence/rc14-kernel-matrix-rebuilt/`). The earlier five-kernel
+guest matrix ran on the superseded artifact `25208d21…` / object `aa3449fd…`
+and failed overall (3 PASS / 2 FAIL; 1,258 PASS / 2 FAIL / 0 BLOCKED; Debian
+13 and Rocky Linux 9.9 failed solely on `privileged.xdp_cgroup`, verifier
+`ENOSPC`/`StorageFull`); it is preserved under `evidence/rc14-kernel-matrix/`
+and does not transfer. Standalone exhaustive egress and kill-responder edge
+matrices, bare-host and clean-host rows, campaign phases, E-09, official Phase
+4 adjudication, real-environment measurement and the soak remain `NOT_RUN` on
+the rebuilt Release Candidate 14 object; production remains `NOT QUALIFIED`. The
 rc.14 candidate binary
 (`8d7a2ddc…`, 11,553,136 bytes) adds verifier-compatible guard programs for
 Linux 5.14/5.15 and 6.8, the `privileged.xdp_cgroup` verifier-budget fix

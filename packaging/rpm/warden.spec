@@ -27,9 +27,11 @@ policy and documentation. The service is deliberately NOT enabled or
 started by the package. Production status is NOT QUALIFIED: the rc.14
 candidate has not been requalified; focused disposable-VM validation on the
 rebuilt object passed `xdp_cgroup_privileged` and `preopened_fd_guard` on
-Debian 13 and Rocky Linux 9.9, while the full five-kernel guest matrix and
-soak are NOT_RUN on the rebuilt object (historical rc.10 soak evidence applies
-only to rc.10).
+Debian 13 and Rocky Linux 9.9, and the full five-kernel guest matrix PASSed 5/5
+on the rebuilt artifact/object (252 PASS / 0 FAIL / 0 BLOCKED per guest; 1,260
+PASS / 0 FAIL / 0 BLOCKED total), while standalone egress and kill-responder
+matrices, bare-host, clean-host and soak are NOT_RUN on the rebuilt object
+(historical rc.10 soak evidence applies only to rc.10).
 
 %install
 rm -rf %{buildroot}
@@ -161,8 +163,9 @@ exit 0
   rebuilt eBPF object 78e64fe5... for Linux 5.14/5.15 and 6.8 verifier
   compatibility and privileged.xdp_cgroup verifier budget, FNV-1a
   7cc7028511f5bce3; out-of-process plugin system and installer hardening).
-  Not requalified; focused validation passed on Debian 13 and Rocky Linux 9.9,
-  full five-kernel guest matrix and soak NOT_RUN.
+  Not requalified; focused validation passed on Debian 13 and Rocky Linux 9.9;
+  full five-kernel guest matrix PASS 5/5 (1,260 PASS / 0 FAIL / 0 BLOCKED);
+  standalone egress/kill matrices, bare-host, clean-host and soak NOT_RUN.
 - Does not enable or start the service.
 
 * Mon Dec 28 2026 Warden Release Engineering <release@warden.invalid> - 0.1.0~rc.13-1

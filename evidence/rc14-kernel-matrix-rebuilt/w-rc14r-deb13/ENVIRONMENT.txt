@@ -1,0 +1,32 @@
+Linux w-rc14r-deb13 6.12.122+deb13-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.12.122-1 (2026-12-15) x86_64 GNU/Linux
+---
+PRETTY_NAME="Debian GNU/Linux 13 (trixie)"
+NAME="Debian GNU/Linux"
+VERSION_ID="13"
+VERSION="13 (trixie)"
+VERSION_CODENAME=trixie
+DEBIAN_VERSION_FULL=13.8
+ID=debian
+HOME_URL="https://www.debian.org/"
+SUPPORT_URL="https://www.debian.org/support"
+BUG_REPORT_URL="https://bugs.debian.org/"
+---
+BOOT_IMAGE=/boot/vmlinuz-6.12.122+deb13-amd64 root=UUID=9ee24461-a8f7-4b84-a20c-13dbe24a2224 ro quiet console=tty1 console=ttyS0
+
+---
+lockdown,capability,landlock,yama,apparmor,tomoyo,bpf,ipe,ima,evm
+---
+ldd (Debian GLIBC 2.41-12+deb13u6) 2.41
+gcc (Debian 14.2.0-19) 14.2.0
+Python 3.13.5
+2
+               total        used        free      shared  buff/cache   available
+Mem:            1337         326         556          21         619        1010
+Swap:              0           0           0
+--- image ---
+image_fingerprint=1d21d5842992
+image=Debian trixie amd64 (20261228_05:24)
+vm=w-rc14r-deb13
+limits=2 vCPU, 1536 MiB RAM
+profile=rc11-qual
+note=lsm=bpf active by default (lockdown,capability,landlock,yama,apparmor,tomoyo,bpf,ipe,ima,evm); gcc, libc6-dev, util-linux and iproute2 installed in disposable guest

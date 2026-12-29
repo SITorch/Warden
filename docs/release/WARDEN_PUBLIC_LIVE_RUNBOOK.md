@@ -42,20 +42,23 @@ not contain a raw host log, credential, hostname, account, PID, or private IP.
 > remains `NOT QUALIFIED`. Focused validation in fresh disposable VMs (deleted
 > after the run) passed `xdp_cgroup_privileged` and `preopened_fd_guard` on
 > Debian 13 and Rocky Linux 9.9 (1 passed / 0 failed each; evidence
-> `evidence/rc14-verifier-fix-validation/`). The earlier five-kernel guest
-> matrix ran on the superseded rc.14 artifact `25208d21…` / object `aa3449fd…`
-> in disposable VMs on 2026-12-29 and failed overall (3 PASS / 2 FAIL; 1,258
-> PASS / 2 FAIL / 0 BLOCKED): Debian 12, Ubuntu 22.04 and Ubuntu 24.04 passed
-> 252/0/0 each; Debian 13 and Rocky Linux 9.9 failed 251/1/0 each solely on
-> `privileged.xdp_cgroup` (`xdp_cgroup_privileged` loading `warden_egress_pkt`,
-> verifier `ENOSPC`/`StorageFull`); evidence `evidence/rc14-kernel-matrix/`
-> preserved without transfer. The full five-kernel guest matrix is `NOT_RUN` on
-> the rebuilt artifact/object, and standalone exhaustive egress and
-> kill-responder edge matrices, bare-host row, clean-host installer/operator
-> row, qualification campaign Phases 1–4, live production
+> `evidence/rc14-verifier-fix-validation/`). The full five-kernel guest matrix
+> was then executed on the rebuilt artifact/object in five fresh disposable VMs
+> (each deleted after its row; all five deleted; no protected VM touched) on
+> 2026-12-29 and PASSed all five rows: Debian 12 (`6.1.0-59-amd64`), Debian 13
+> (`6.12.122+deb13-amd64`), Rocky Linux 9.9
+> (`5.14.0-741.38.1.el9_9.x86_64`), Ubuntu 22.04 (`5.15.0-217-generic`) and
+> Ubuntu 24.04 (`6.8.0-163-generic`), each 252 PASS / 0 FAIL / 0 BLOCKED, total
+> 1,260 PASS / 0 FAIL / 0 BLOCKED; evidence
+> `evidence/rc14-kernel-matrix-rebuilt/`. The earlier five-kernel guest matrix
+> ran on the superseded rc.14 artifact `25208d21…` / object `aa3449fd…` and
+> failed overall (3 PASS / 2 FAIL; 1,258 PASS / 2 FAIL / 0 BLOCKED); evidence
+> `evidence/rc14-kernel-matrix/` is preserved without transfer. Standalone
+> exhaustive egress and kill-responder edge matrices, bare-host row, clean-host
+> installer/operator row, qualification campaign Phases 1–4, live production
 > WardenCloud/SENTINEL delivery, E-09 forced insert refusal, official Phase 4
 > TP/FN/TN/FP adjudication, 24 h soak and 24 h real-environment
-> false-positive/availability measurement are also `NOT_RUN`. No rc.14 soak
+> false-positive/availability measurement remain `NOT_RUN`. No rc.14 soak
 > preregistration exists and no rc.14 soak has started.
 >
 > **Historical evidence does not transfer.** The historical rc.13 candidate

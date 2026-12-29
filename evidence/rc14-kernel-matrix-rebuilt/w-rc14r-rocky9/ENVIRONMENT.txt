@@ -1,0 +1,42 @@
+Linux w-rc14r-rocky9 5.14.0-741.38.1.el9_9.x86_64 #1 SMP PREEMPT_DYNAMIC Tue Dec 22 14:55:09 UTC 2026 x86_64 x86_64 x86_64 GNU/Linux
+---
+NAME="Rocky Linux"
+VERSION="9.9 (Blue Onyx)"
+RELEASE_TYPE="stable"
+ID="rocky"
+ID_LIKE="rhel centos fedora"
+VERSION_ID="9.9"
+PLATFORM_ID="platform:el9"
+PRETTY_NAME="Rocky Linux 9.9 (Blue Onyx)"
+ANSI_COLOR="0;32"
+LOGO="fedora-logo-icon"
+CPE_NAME="cpe:/o:rocky:rocky:9::baseos"
+HOME_URL="https://rockylinux.org/"
+VENDOR_NAME="RESF"
+VENDOR_URL="https://resf.org/"
+BUG_REPORT_URL="https://bugs.rockylinux.org/"
+SUPPORT_END="2032-05-31"
+ROCKY_SUPPORT_PRODUCT="Rocky-Linux-9"
+ROCKY_SUPPORT_PRODUCT_VERSION="9.9"
+REDHAT_SUPPORT_PRODUCT="Rocky Linux"
+REDHAT_SUPPORT_PRODUCT_VERSION="9.9"
+---
+BOOT_IMAGE=(hd0,gpt2)/boot/vmlinuz-5.14.0-741.38.1.el9_9.x86_64 swapaccount=1 iommu=pt intel_iommu=on quiet console=tty1 console=ttyS0 root=UUID=fb9d4aa4-7197-49de-86e9-9e81a665f433 ro
+
+---
+lockdown,capability,landlock,yama,selinux,bpf
+---
+ldd (GNU libc) 2.34
+gcc (GCC) 11.5.0 20240719 (Red Hat 11.5.0-17)
+Python 3.9.25
+2
+               total        used        free      shared  buff/cache   available
+Mem:            1324         341         714          24         435         982
+Swap:              0           0           0
+--- image ---
+image_fingerprint=f1de0aa6aaa0
+image=Rockylinux 9 amd64 (20261228_02:06)
+vm=w-rc14r-rocky9
+limits=2 vCPU, 1536 MiB RAM
+profile=rc11-qual
+note=lsm=bpf active by default (lockdown,capability,landlock,yama,selinux,bpf); agent disk source=agent:config added before start; gcc, glibc-devel, util-linux, iproute and python3 installed in disposable guest

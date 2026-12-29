@@ -22,11 +22,17 @@ VMs and failed overall (3 PASS / 2 FAIL; 1,258 PASS / 2 FAIL / 0 BLOCKED;
 Debian 13 and Rocky Linux 9.9 failed solely on `privileged.xdp_cgroup`,
 verifier `ENOSPC`/`StorageFull`), as recorded in
 [`PRQ_05`](../PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md) §1.2.1; that result does
-not transfer to the rebuilt object. Focused disposable-VM validation on the
-rebuilt artifact/object passed `xdp_cgroup_privileged` and
-`preopened_fd_guard` on Debian 13 and Rocky Linux 9.9; the full five-kernel
-guest matrix and the four blocked preparation items below remain `NOT_RUN`,
-and production remains `NOT QUALIFIED`.
+not transfer to the rebuilt object. On the rebuilt artifact/object, focused
+disposable-VM validation passed `xdp_cgroup_privileged` and `preopened_fd_guard`
+on Debian 13 and Rocky Linux 9.9 (subsumed by the full matrix), and the full
+five-kernel guest matrix PASSed all five rows in five fresh disposable VMs (all
+deleted after the run; no protected VM touched): Debian 12, Debian 13, Rocky
+Linux 9.9, Ubuntu 22.04 and Ubuntu 24.04, each 252 PASS / 0 FAIL / 0 BLOCKED,
+total 1,260 PASS / 0 FAIL / 0 BLOCKED (`evidence/rc14-kernel-matrix-rebuilt/`;
+[`PRQ_05`](../PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md) §1.2.2). The four blocked
+preparation items below, standalone exhaustive egress, standalone kill-responder
+edge matrix, bare-host, clean-host and soak rows remain `NOT_RUN`, and
+production remains `NOT QUALIFIED`.
 
 > Nothing in this package authorizes a run. Each document has an explicit
 > authorization gate; a run may start only when every required input in that

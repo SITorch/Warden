@@ -68,9 +68,20 @@ Focused validation on the rebuilt artifact/object in fresh disposable VMs
 (`6.12.122+deb13-amd64`) and Rocky Linux 9.9
 (`5.14.0-741.38.1.el9_9.x86_64`); evidence
 `evidence/rc14-verifier-fix-validation/`. The full five-kernel guest matrix
-and all other qualification rows remain `NOT_RUN` on the rebuilt artifact/object.
-Historical rc.13 and earlier evidence applies only to its own artifact/object
-and does not transfer. Production remains `NOT QUALIFIED`.
+was then executed on the rebuilt artifact/object in five fresh disposable VMs
+(all deleted after the run; no protected VM touched) and passed all five rows:
+Debian 12 (`6.1.0-59-amd64`), Debian 13 (`6.12.122+deb13-amd64`), Rocky Linux
+9.9 (`5.14.0-741.38.1.el9_9.x86_64`), Ubuntu 22.04 (`5.15.0-217-generic`) and
+Ubuntu 24.04 (`6.8.0-163-generic`), each 252 PASS / 0 FAIL / 0 BLOCKED (row 18,
+egress 14, inode_guard 16, kill_responder 9, lsm_hook 195 PASS + 1 explicit
+`NOT_RUN` containment-armed line; all harness rc=0), total 1,260 PASS / 0 FAIL
+/ 0 BLOCKED; evidence `evidence/rc14-kernel-matrix-rebuilt/`. Standalone
+exhaustive egress and kill-responder edge matrices, bare-host row, clean-host
+row, campaign Phases 1–4, live production delivery, E-09 forced insert refusal,
+official Phase 4 adjudication, 24 h soak and 24 h real-environment measurement
+remain `NOT_RUN` on the rebuilt artifact/object. Historical rc.13 and earlier
+evidence applies only to its own artifact/object and does not transfer.
+Production remains `NOT QUALIFIED`.
 
 ## [0.1.0-rc.13] — 2026-12-28
 

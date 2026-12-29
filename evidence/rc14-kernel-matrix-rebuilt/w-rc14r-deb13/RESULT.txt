@@ -1,0 +1,5 @@
+guest=w-rc14r-deb13
+pass=252
+fail=0
+blocked=0
+verdict=PASS

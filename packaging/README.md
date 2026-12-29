@@ -20,8 +20,13 @@ release, and none of it changes the production status: `v0.1.0-rc.14` is an
 unpublished source candidate that has **not been requalified**; focused
 disposable-VM validation on the rebuilt object/artifact passed
 `xdp_cgroup_privileged` and `preopened_fd_guard` on Debian 13 and Rocky Linux
-9.9, while the full five-kernel guest matrix and soak are `NOT_RUN` on the
-rebuilt Release Candidate 14 object and no rc.14 soak preregistration exists.
+9.9, and the full five-kernel guest matrix PASSed 5/5 on the rebuilt
+artifact/object (Debian 12, Debian 13, Rocky Linux 9.9, Ubuntu 22.04, Ubuntu
+24.04; 252 PASS / 0 FAIL / 0 BLOCKED each; 1,260 PASS / 0 FAIL / 0 BLOCKED
+total; `evidence/rc14-kernel-matrix-rebuilt/`), while standalone exhaustive
+egress and kill-responder edge matrices, bare-host and clean-host rows and the
+soak are `NOT_RUN` on the rebuilt Release Candidate 14 object and no rc.14
+soak preregistration exists.
 The candidate rebuilds the eBPF object with verifier-compatible guard programs
 for Linux 5.14/5.15 and 6.8, fixes the `privileged.xdp_cgroup` verifier budget
 with a per-CPU `egress_pkt_scratch` map, adds the out-of-process plugin system

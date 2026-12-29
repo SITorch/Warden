@@ -79,8 +79,11 @@ binary           $BIN
 
 These are release-candidate packages. They are not a public release.
 Production status is NOT QUALIFIED: the Release Candidate 14 candidate has
-not been requalified and no rc.14 kernel matrix or soak has been run.
-Historical rc.10 matrix/soak evidence applies only to the rc.10 artifact/object.
+not been requalified; the full five-kernel guest matrix PASSed 5/5 on the
+rebuilt artifact/object (1,260 PASS / 0 FAIL / 0 BLOCKED;
+evidence/rc14-kernel-matrix-rebuilt/), while standalone egress/kill matrices,
+bare-host, clean-host and soak remain NOT_RUN. Historical rc.10 matrix/soak
+evidence applies only to the rc.10 artifact/object.
 The service is not enabled or started by any package.
 EOF
 

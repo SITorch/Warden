@@ -1,7 +1,7 @@
 # Warden Build & Integrity Evidence Manifest (v18)
 
-- **Generated (UTC)**: `2026-12-29T14:12:40Z`
-- **Source Revision**: `d16822c3caea2fb31be6a7ef658d7919bd98f041`
+- **Generated (UTC)**: `2026-12-29T17:59:10Z`
+- **Source Revision**: `505602842b78a9c8d1fb994c390a8da957f18022`
 - **Rust modules (`src/**/*.rs`)**: `107`
 - **Qualification Notice**: Current artifact digest `8d7a2ddc0f84…` (`warden`) (full SHA-256: `8d7a2ddc0f84d111df3c3dcefa32e29edc93d6a66f41eddb3c66561dfd234a1d`). Multi-kernel qualification records live in `docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md` and apply only to matching digests.
 
@@ -34,7 +34,7 @@
 | `bpf/warden.bpf.c` | 277071 | `e31e50e37c0d92378ea56d32762087b783b23a186faa7bae52fe772244c883d6` |
 | `bpf/warden.bpf.o` | 2190632 | `78e64fe579828bec8d1f9cd5fbe283073fd2b867591a6361247da8975a8a4f90` |
 | `bpf/.built-from` | 130 | `640a06a8aacbd8f86a9a63d96f32fc8d6df62605bd63c056fe0e6ee990163bb5` |
-| `docs/release/warden_beta2.spdx.json` | 93996 | `9f4ef4be6af0638409693e3af499e0c50446cfc9d73888a3125876778b7d8225` |
+| `docs/release/warden_beta2.spdx.json` | 96836 | `1476b610be11e6c327ec2ba64e645054fcc5ada03cecfed0325a577843751993` |
 | `target/release/warden` | 11553136 | `8d7a2ddc0f84d111df3c3dcefa32e29edc93d6a66f41eddb3c66561dfd234a1d` |
 
 ## Userspace Source Modules (`src/**/*.rs`)
