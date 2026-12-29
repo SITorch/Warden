@@ -1,0 +1,36 @@
+=== clean-host rc.10 post-reboot row ===
+started=2026-12-23T17:33:42+00:00
+kernel=6.12.122+deb13-amd64
+boot_id=a7c837c5-787c-46cb-a0f4-c51cc0957472
+lsm=lockdown,capability,landlock,yama,apparmor,tomoyo,bpf,ipe,ima,evm
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.postboot.systemd | systemd reached running after reboot
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.postboot.reboot | boot id changed across the reboot: 06f2012f-e90d-441f-b633-90ad5df51720 -> a7c837c5-787c-46cb-a0f4-c51cc0957472
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.postboot.service | warden.service is enabled and active after reboot
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.postboot.tracefs_unit | warden-tracefs.service is active after reboot
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.postboot.tracefs_grant | the tracefs grant was re-applied after reboot: 0 989 750
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.postboot.tracefs_state | the grant state file exists after reboot
+CLASSIFICATION: EXECUTED AND FAILED | cleanhost.postboot.armed | the current boot journal never reported ARMED
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.postboot.denies_read | root read of the guarded file is denied after reboot
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.postboot.authorized_uid_allowed | authorized uid 65534 still reads the guarded file after reboot
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.postboot.content_unchanged | guarded file SHA-256 is unchanged after reboot: da9364cdfa99b7e41fa75642e578fbfba9e77a10e9d54939fc5afd87cb6840a7
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.postboot.no_deadman | no deadman alert was emitted on the post-reboot boot
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.postboot.result | warden.service Result=success
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.uninstall.exit | shipped uninstaller exited 0
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.uninstall.binary_helper | binary and tracefs helper were removed
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.uninstall.units | all five shipped unit files were removed
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.uninstall.broker_ids | broker-ids.env was removed
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.uninstall.keeps_policy | the operator policy was kept unchanged at /etc/warden/warden.toml
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.uninstall.tracefs_restored | uninstall restored tracefs to 700 root:root and removed the state file
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.uninstall.wants | the enablement links were removed
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.uninstall.inactive | warden.service is not active after uninstall
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.uninstall.brokers_inactive | the opt-in broker units were never started
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.uninstall.docs | the installed doc copy was removed
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.uninstall.accounts_kept | the system accounts were left in place (no uid recycling)
+guest=clean-host-rc10
+pass=83
+fail=1
+blocked=0
+skipped=0
+verdict=FAIL
+post-reboot row finished at 2026-12-23T17:33:51+00:00
+FAILED=1 BLOCKED=0

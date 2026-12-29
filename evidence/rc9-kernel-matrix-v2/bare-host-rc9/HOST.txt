@@ -1,0 +1,11 @@
+host=anonymous-System-Product-Name
+kernel=7.0.0-15-generic
+distribution=unknown
+lsm=lockdown,capability,landlock,yama,apparmor,bpf,ima,evm
+glibc=glibc 2.43
+cgroup2=present
+unprivileged_bpf_disabled=2
+host_config=/etc/warden/warden.toml
+host_config_sha256_before=ef393c7b5d569d3b0e8869b5fbb86a88909311315a12cbaad6f6dda906f33f83
+host_config_sha256_after=ef393c7b5d569d3b0e8869b5fbb86a88909311315a12cbaad6f6dda906f33f83
+host_config_unchanged=YES

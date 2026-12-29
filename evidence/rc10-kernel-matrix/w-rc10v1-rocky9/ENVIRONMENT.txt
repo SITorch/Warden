@@ -1,0 +1,14 @@
+## guest identity
+uname=Linux w-rc10v1-rocky9 5.14.0-741.37.1.el9_9.x86_64 #1 SMP PREEMPT_DYNAMIC Thu Dec 17 15:50:55 UTC 2026 x86_64 x86_64 x86_64 GNU/Linux
+PRETTY_NAME=Rocky Linux 9.9 (Blue Onyx)
+VERSION_ID=9.9
+lsm=lockdown,capability,landlock,yama,selinux,bpf
+cmdline=BOOT_IMAGE=(hd0,gpt2)/boot/vmlinuz-5.14.0-741.37.1.el9_9.x86_64 console=tty1 console=ttyS0 root=UUID=788b17ec-305d-479c-a4a2-87aa861ee9dc ro
+gcc=gcc (GCC) 11.5.0 20240719 (Red Hat 11.5.0-17)
+libc=glibc 2.34
+python3=Python 3.9.25
+artifact_sha256=9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596  /root/qual/warden
+version=warden 0.1.0-rc.10 — eBPF object 2249120 bytes (fnv-1a c05189a4cf75ef6d)
+object_sha256=c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6
+guest_name=w-rc10v1-rocky9
+image_fingerprint=15716ab41247f382e3ff89b9a617e3aa7df28f859c71d06c603448f3ae10e9de

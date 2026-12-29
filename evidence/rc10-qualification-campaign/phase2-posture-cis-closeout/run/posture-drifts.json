@@ -1,0 +1,18 @@
+{
+  "drifts": [
+    {
+      "control_id": "CIS-AGENT-1",
+      "detected_at": "2026-12-23T22:34:49.064893623Z",
+      "hostname": "posture-live-01",
+      "id": "dft_5babdf31a82cc993",
+      "new_actual": "mode=Enforce, egress_armed=true, xdp_armed=false, state_degraded=false",
+      "new_status": "pass",
+      "node_id": "157195d8-1ed6-4c12-9ea7-f777dbd14d1a",
+      "prev_actual": "mode=Observe, egress_armed=false, xdp_armed=false, state_degraded=false",
+      "prev_status": "warn",
+      "severity": "high",
+      "tenant_id": "default",
+      "title": "Warden eBPF enforce mode and kernel gates armed"
+    }
+  ]
+}

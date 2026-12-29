@@ -1,0 +1,1 @@
+warden-install: ERROR: --test-mode targets must all resolve under /tmp: /usr/local -> /usr/local

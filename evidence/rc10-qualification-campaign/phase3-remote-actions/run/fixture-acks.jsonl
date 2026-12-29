@@ -1,0 +1,1 @@
+{"ts": 1798032844.2667348, "path": "/api/v1/agent/commands/fixture-replay-0001/ack", "body": "{\"succeeded\":true,\"summary\":\"quarantined /root/warden-phase3-dpqs5r4d/fixture_replay.bin -> /root/warden-phase3-dpqs5r4d/fixture/state/quarantine/1798032843_967_0000_95090d67e2150e39.bin (sha256=95090d67e2150e39eb68e02e0f758adf8707ad24a17ee42b0a1985267165cca4, bytes=20)\"}"}

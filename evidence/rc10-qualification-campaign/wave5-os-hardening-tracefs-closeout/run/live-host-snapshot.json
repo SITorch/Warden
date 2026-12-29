@@ -1,0 +1,11 @@
+{
+  "kernel_release": "6.12.122+deb13-amd64",
+  "lockdown": "none [integrity] confidentiality",
+  "secureboot_efivar": "0600000001",
+  "setupmode_efivar": "0600000000",
+  "tracefs_root_stat": {
+    "gid": 0,
+    "mode": "700",
+    "uid": 0
+  }
+}

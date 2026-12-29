@@ -1,0 +1,5 @@
+  image.description: Debian bookworm amd64 (20261218_05:24)
+  image.serial: "20261218_05:24"
+  limits.cpu: "2"
+  limits.memory: 2GiB
+  volatile.base_image: be2fd1737c6cfadc8bbf6f2bc89b6397bbaddc06b2fb5673817d44d2dae4940b

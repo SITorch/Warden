@@ -1,0 +1,5 @@
+  image.description: Rockylinux 9 amd64 (20261219_02:06)
+  image.serial: "20261219_02:06"
+  limits.cpu: "2"
+  limits.memory: 2GiB
+  volatile.base_image: 15716ab41247f382e3ff89b9a617e3aa7df28f859c71d06c603448f3ae10e9de

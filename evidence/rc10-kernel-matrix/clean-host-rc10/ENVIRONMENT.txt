@@ -1,0 +1,16 @@
+Linux w-rc10v1-clean 6.12.122+deb13-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.12.122-1 (2026-12-15) x86_64 GNU/Linux
+w-rc10v1-clean
+PRETTY_NAME="Debian GNU/Linux 13 (trixie)"
+VERSION_ID="13"
+CMDLINE=BOOT_IMAGE=/boot/vmlinuz-6.12.122+deb13-amd64 root=UUID=a41de13f-3fc1-4ae1-9067-52b8aa341438 ro quiet console=tty1 console=ttyS0
+LSM=lockdown,capability,landlock,yama,apparmor,tomoyo,bpf,ipe,ima,evm
+NPROC=2
+ONLINE=0-1
+GCC=absent
+PY=Python 3.13.5
+LIBC=glibc 2.41
+WARDEN=9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596 /root/qual/warden
+VERSION=warden 0.1.0-rc.10 — eBPF object 2249120 bytes (fnv-1a c05189a4cf75ef6d)
+PREBOOT_BOOT_ID=0dc68e70-7e1f-416e-9c09-45f1a9ece01a
+POSTBOOT_BOOT_ID=2f773b37-1ff8-435f-b74f-51d449238642
+SECRET_SHA=da9364cdfa99b7e41fa75642e578fbfba9e77a10e9d54939fc5afd87cb6840a7

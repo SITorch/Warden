@@ -1,0 +1,2765 @@
+{
+  "nodes": [
+    {
+      "cis_checks": [
+        {
+          "actual": "PermitRootLogin=prohibit-password",
+          "category": "SSH",
+          "expected": "PermitRootLogin no",
+          "id": "CIS-SSH-1",
+          "remediation": "Set `PermitRootLogin no` in /etc/ssh/sshd_config and reload sshd.",
+          "severity": "high",
+          "status": "warn",
+          "title": "Disable root SSH login",
+          "weight": 10
+        },
+        {
+          "actual": "PasswordAuthentication=yes",
+          "category": "SSH",
+          "expected": "PasswordAuthentication no",
+          "id": "CIS-SSH-2",
+          "remediation": "Set `PasswordAuthentication no` in /etc/ssh/sshd_config.",
+          "severity": "high",
+          "status": "fail",
+          "title": "Enforce key-based SSH authentication",
+          "weight": 10
+        },
+        {
+          "actual": "PermitEmptyPasswords=no, MaxAuthTries=6",
+          "category": "SSH",
+          "expected": "PermitEmptyPasswords no, MaxAuthTries <= 4",
+          "id": "CIS-SSH-3",
+          "remediation": "Set `PermitEmptyPasswords no` and `MaxAuthTries 4` in sshd_config.",
+          "severity": "medium",
+          "status": "warn",
+          "title": "SSH empty passwords disabled and MaxAuthTries <= 4",
+          "weight": 6
+        },
+        {
+          "actual": "sshd_config absent",
+          "category": "SSH",
+          "expected": "regular file with mode 0600 or 0644 (no group/world write)",
+          "id": "CIS-SSH-4",
+          "remediation": "Run `chmod 0600 /etc/ssh/sshd_config && chown root:root /etc/ssh/sshd_config`.",
+          "severity": "medium",
+          "status": "warn",
+          "title": "Restrict /etc/ssh/sshd_config file permissions",
+          "weight": 5
+        },
+        {
+          "actual": "kptr_restrict=Some(0), dmesg_restrict=Some(1)",
+          "category": "Kernel",
+          "expected": "kptr_restrict >= 1, dmesg_restrict = 1",
+          "id": "CIS-SYSCTL-1",
+          "remediation": "Set `kernel.kptr_restrict=2` and `kernel.dmesg_restrict=1` via sysctl.",
+          "severity": "medium",
+          "status": "warn",
+          "title": "Restrict kernel pointer & dmesg exposure",
+          "weight": 7
+        },
+        {
+          "actual": "aslr=Some(2), protected_symlinks=Some(1), protected_hardlinks=Some(1), suid_dumpable=Some(0)",
+          "category": "Kernel",
+          "expected": "randomize_va_space=2, protected_symlinks=1, protected_hardlinks=1, suid_dumpable=0",
+          "id": "CIS-SYSCTL-2",
+          "remediation": "Apply sysctl `kernel.randomize_va_space=2 fs.protected_symlinks=1 fs.protected_hardlinks=1 fs.suid_dumpable=0`.",
+          "severity": "high",
+          "status": "pass",
+          "title": "Full ASLR and filesystem symlink/hardlink protections",
+          "weight": 9
+        },
+        {
+          "actual": "unprivileged_bpf_disabled=Some(2), accept_redirects=Some(1)",
+          "category": "Kernel",
+          "expected": "unprivileged_bpf_disabled>=1, accept_redirects=0",
+          "id": "CIS-SYSCTL-3",
+          "remediation": "Set `kernel.unprivileged_bpf_disabled=1` and `net.ipv4.conf.all.accept_redirects=0`.",
+          "severity": "high",
+          "status": "warn",
+          "title": "Disable unprivileged eBPF and ICMP redirects",
+          "weight": 8
+        },
+        {
+          "actual": "shadow_loose=false, uid0_accounts=1",
+          "category": "Identity",
+          "expected": "shadow_loose=false, uid0_accounts=1",
+          "id": "CIS-AUTH-1",
+          "remediation": "Ensure `chmod 0640 /etc/shadow` and remove non-root UID 0 entries from /etc/passwd.",
+          "severity": "critical",
+          "status": "pass",
+          "title": "Strict /etc/shadow permissions and sole UID 0 root",
+          "weight": 10
+        },
+        {
+          "actual": "nopasswd_all=false",
+          "category": "Identity",
+          "expected": "nopasswd_all=false",
+          "id": "CIS-AUTH-2",
+          "remediation": "Replace `NOPASSWD: ALL` in /etc/sudoers* with scoped command rules or password verification.",
+          "severity": "high",
+          "status": "pass",
+          "title": "No unrestricted NOPASSWD:ALL sudo rules",
+          "weight": 7
+        },
+        {
+          "actual": "keys=0, loose_files=0",
+          "category": "Identity",
+          "expected": "loose_files=0",
+          "id": "CIS-AUTH-3",
+          "remediation": "Run `chmod 0600 ~/.ssh/authorized_keys` and `chmod 0700 ~/.ssh` for all accounts.",
+          "severity": "medium",
+          "status": "pass",
+          "title": "SSH authorized_keys permissions strict (<= 0600)",
+          "weight": 5
+        },
+        {
+          "actual": "ld_so_preload_entries=0 (absent)",
+          "category": "Filesystem",
+          "expected": "ld_so_preload_entries=0",
+          "id": "CIS-FS-1",
+          "remediation": "Audit and remove unauthorized shared libraries from /etc/ld.so.preload.",
+          "severity": "high",
+          "status": "pass",
+          "title": "No unexpected /etc/ld.so.preload hooks",
+          "weight": 8
+        },
+        {
+          "actual": "tmp_hardened=false, dev_shm_hardened=false",
+          "category": "Filesystem",
+          "expected": "tmp_hardened=true, dev_shm_hardened=true",
+          "id": "CIS-FS-2",
+          "remediation": "Mount /tmp and /dev/shm with `noexec,nosuid,nodev` in /etc/fstab.",
+          "severity": "medium",
+          "status": "fail",
+          "title": "Mount /tmp and /dev/shm with noexec,nosuid,nodev",
+          "weight": 6
+        },
+        {
+          "actual": "staging_suid_count=0",
+          "category": "Filesystem",
+          "expected": "staging_suid_count=0",
+          "id": "CIS-FS-3",
+          "remediation": "Immediately investigate and remove SUID/SGID binaries from /tmp, /var/tmp, and /dev/shm.",
+          "severity": "critical",
+          "status": "pass",
+          "title": "Zero SUID/SGID files in world-writable staging directories",
+          "weight": 9
+        },
+        {
+          "actual": "mode=Enforce, egress_armed=true, xdp_armed=false, state_degraded=false",
+          "category": "Runtime",
+          "expected": "mode=Enforce with kernel egress/XDP active and healthy state",
+          "id": "CIS-AGENT-1",
+          "remediation": "Set `mode = \"enforce\"` in warden.toml and enable [egress] or [xdp].",
+          "severity": "high",
+          "status": "pass",
+          "title": "Warden eBPF enforce mode and kernel gates armed",
+          "weight": 10
+        },
+        {
+          "actual": "secure_boot=enabled",
+          "category": "Boot",
+          "expected": "SecureBoot=1 and SetupMode=0 (enabled)",
+          "id": "CIS-BOOT-1",
+          "remediation": "Enroll platform keys in firmware Setup Mode, then enable Secure Boot and disable Setup Mode.",
+          "severity": "high",
+          "status": "pass",
+          "title": "UEFI Secure Boot enabled with Setup Mode off",
+          "weight": 8
+        },
+        {
+          "actual": "lockdown_status=observed, active_mode=integrity, minimum=integrity",
+          "category": "Boot",
+          "expected": "lockdown integrity or stronger",
+          "id": "CIS-BOOT-2",
+          "remediation": "Boot with `lockdown=integrity` or stronger and `lsm=lockdown,...` per the hardening profile; Warden never edits boot arguments.",
+          "severity": "high",
+          "status": "pass",
+          "title": "Kernel lockdown at integrity or stronger",
+          "weight": 8
+        },
+        {
+          "actual": "ima_status=active, evidence_complete=true, count=Some(81), violations=Some(0), hash_algorithm=sha1",
+          "category": "Integrity",
+          "expected": "IMA active, count>1, evidence complete, violations=0",
+          "id": "CIS-IMA-1",
+          "remediation": "Enable IMA policy via kernel command line (ima_policy=...) and ensure the Warden reader can read the root-only measurement files; a stock kernel with only boot_aggregate (count<=1) is Warn/Fail, and unreadable evidence is reported Unknown, not Pass.",
+          "severity": "high",
+          "status": "pass",
+          "title": "IMA runtime measurements active with zero violations",
+          "weight": 6
+        },
+        {
+          "actual": "dm_verity_status=unsupported, dm_devices=0, verity_devices=[], verity_mounts=[], corrupted_devices=[]",
+          "category": "Integrity",
+          "expected": "active dm-verity target type `verity` with status `V`, module dm_verity present, and a verified read-only / or /usr mount when required",
+          "id": "CIS-VERITY-1",
+          "remediation": "For appliances/immutable hosts, configure dm-verity root/volume verification at image build time and mount read-only. Status is always reported; when `require_dm_verity = true` it gates the hardening tier, and absent/unmounted/unsupported is Standard while unknown evidence stays Unknown.",
+          "severity": "medium",
+          "status": "warn",
+          "title": "dm-verity verified block device present",
+          "weight": 6
+        }
+      ],
+      "cis_score": 73,
+      "hostname": "posture-live-01",
+      "inventory_hash": "d9ae96491ab5e4dd4a31e914817648efb1c60d9348c632a629426dc1243ec00a",
+      "node_id": "157195d8-1ed6-4c12-9ea7-f777dbd14d1a",
+      "os": {
+        "codename": "trixie",
+        "id": "debian",
+        "kernel_release": "6.12.122+deb13-amd64",
+        "pretty_name": "Debian GNU/Linux 13 (trixie)",
+        "version_id": "13"
+      },
+      "os_hardening": {
+        "dm_verity": {
+          "corrupted_devices": [],
+          "dm_devices_examined": 0,
+          "module_present": false,
+          "status": "unsupported",
+          "system_mount_verified": false,
+          "table_status_verified": true,
+          "verity_devices": [],
+          "verity_mounts": []
+        },
+        "ima": {
+          "ascii_runtime_measurements": "readable",
+          "binary_runtime_measurements": "readable",
+          "boot_cmdline_ima_appraise": null,
+          "boot_cmdline_ima_policy": null,
+          "evidence_complete": true,
+          "hash_algorithm": "sha1",
+          "measurement_count": 81,
+          "policy": "permission_denied",
+          "runtime_measurements_count": "readable",
+          "status": "active",
+          "violation_count": 0,
+          "violations": "readable"
+        },
+        "issues": [
+          {
+            "key": "ima_weak_hash_algorithm",
+            "severity": "medium",
+            "summary": "IMA uses weak hash algorithm sha1; configure ima_hash=sha256 or stronger"
+          }
+        ],
+        "lockdown": {
+          "active_mode": "integrity",
+          "meets_minimum": true,
+          "minimum_required": "integrity",
+          "status": "observed"
+        },
+        "secure_boot": "enabled",
+        "tier": "baseline"
+      },
+      "packages": [
+        {
+          "arch": "all",
+          "ecosystem": "dpkg",
+          "name": "adduser",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "3.152"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "apparmor",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "4.1.0-1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "apt",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "3.0.4"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "base-files",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "13.8+deb13u8"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "base-passwd",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "3.6.7"
+        },
+        {
+          "arch": "all",
+          "ecosystem": "dpkg",
+          "name": "bash-completion",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "1:2.16.0-7"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "bash",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "bash",
+          "version": "5.2.37-2+b10"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "binutils-common",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "binutils",
+          "version": "2.44-3"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "binutils-x86-64-linux-gnu",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "binutils",
+          "version": "2.44-3"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "binutils",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "2.44-3"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "bpftool",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "linux",
+          "version": "7.5.0+6.12.122-1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "bsdutils",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "util-linux",
+          "version": "1:2.41.5-0+deb13u1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "busybox",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "busybox",
+          "version": "1:1.37.0-6+b9"
+        },
+        {
+          "arch": "all",
+          "ecosystem": "dpkg",
+          "name": "ca-certificates",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "20250419+deb13u1"
+        },
+        {
+          "arch": "all",
+          "ecosystem": "dpkg",
+          "name": "cloud-guest-utils",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "cloud-utils",
+          "version": "0.33-1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "coreutils",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "9.7-3"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "cpio",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "2.15+dfsg-2"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "cpp-14-x86-64-linux-gnu",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "gcc-14",
+          "version": "14.2.0-19"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "cpp-14",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "gcc-14",
+          "version": "14.2.0-19"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "cpp-x86-64-linux-gnu",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "gcc-defaults",
+          "version": "4:14.2.0-1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "cpp",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "gcc-defaults",
+          "version": "4:14.2.0-1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "curl",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "8.14.1-2+deb13u7"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "dash",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "0.5.12-12"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "dbus-bin",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "dbus",
+          "version": "1.16.6-0+deb13u1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "dbus-daemon",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "dbus",
+          "version": "1.16.6-0+deb13u1"
+        },
+        {
+          "arch": "all",
+          "ecosystem": "dpkg",
+          "name": "dbus-session-bus-common",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "dbus",
+          "version": "1.16.6-0+deb13u1"
+        },
+        {
+          "arch": "all",
+          "ecosystem": "dpkg",
+          "name": "dbus-system-bus-common",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "dbus",
+          "version": "1.16.6-0+deb13u1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "dbus-user-session",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "dbus",
+          "version": "1.16.6-0+deb13u1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "dbus",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "1.16.6-0+deb13u1"
+        },
+        {
+          "arch": "all",
+          "ecosystem": "dpkg",
+          "name": "debconf",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "1.5.91"
+        },
+        {
+          "arch": "all",
+          "ecosystem": "dpkg",
+          "name": "debian-archive-keyring",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "2025.1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "debianutils",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "5.23.2"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "dialog",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "1.3-20250116-1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "diffutils",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "1:3.10-4"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "dmsetup",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "lvm2",
+          "version": "2:1.02.205-2"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "dpkg",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "1.22.22"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "dracut-install",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "dracut",
+          "version": "106-6"
+        },
+        {
+          "arch": "all",
+          "ecosystem": "dpkg",
+          "name": "e2fsprogs-l10n",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "e2fsprogs",
+          "version": "1.47.2-3"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "e2fsprogs",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "e2fsprogs",
+          "version": "1.47.2-3+b12"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "efibootmgr",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "18-2"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "fdisk",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "util-linux",
+          "version": "2.41.5-0+deb13u1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "findutils",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "4.10.0-3"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "gcc-14-base",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "gcc-14",
+          "version": "14.2.0-19"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "gcc-14-x86-64-linux-gnu",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "gcc-14",
+          "version": "14.2.0-19"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "gcc-14",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "14.2.0-19"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "gcc-x86-64-linux-gnu",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "gcc-defaults",
+          "version": "4:14.2.0-1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "gcc",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "gcc-defaults",
+          "version": "4:14.2.0-1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "gdisk",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "1.0.10-2"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "gettext-base",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "gettext",
+          "version": "0.23.1-2"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "grep",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "3.11-4"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "groff-base",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "groff",
+          "version": "1.23.0-9"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "grub-common",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "grub2",
+          "version": "2.12-9+deb13u4"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "grub-efi-amd64-bin",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "grub2",
+          "version": "2.12-9+deb13u4"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "grub-efi-amd64-signed",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "1+2.12+9+deb13u4"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "grub-efi-amd64-unsigned",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "grub2",
+          "version": "2.12-9+deb13u4"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "grub-efi-amd64",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "grub2",
+          "version": "2.12-9+deb13u4"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "grub-efi",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "grub2",
+          "version": "2.12-9+deb13u4"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "grub2-common",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "grub2",
+          "version": "2.12-9+deb13u4"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "gzip",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "1.13-1+deb13u1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "hostname",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "3.25"
+        },
+        {
+          "arch": "all",
+          "ecosystem": "dpkg",
+          "name": "init-system-helpers",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "1.69~deb13u1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "init",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "init-system-helpers",
+          "version": "1.69~deb13u1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "initramfs-tools-bin",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "initramfs-tools",
+          "version": "0.148.4"
+        },
+        {
+          "arch": "all",
+          "ecosystem": "dpkg",
+          "name": "initramfs-tools-core",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "initramfs-tools",
+          "version": "0.148.4"
+        },
+        {
+          "arch": "all",
+          "ecosystem": "dpkg",
+          "name": "initramfs-tools",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "0.148.4"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "iproute2",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "6.15.0-1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "iputils-ping",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "iputils",
+          "version": "3:20240905-3"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "isc-dhcp-client",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "isc-dhcp",
+          "version": "4.4.3-P1-8"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "isc-dhcp-common",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "isc-dhcp",
+          "version": "4.4.3-P1-8"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "klibc-utils",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "klibc",
+          "version": "2.0.14-1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "kmod",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "34.2-2"
+        },
+        {
+          "arch": "all",
+          "ecosystem": "dpkg",
+          "name": "krb5-locales",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "krb5",
+          "version": "1.21.3-5+deb13u2"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libacl1",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "acl",
+          "version": "2.3.2-2+b1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libapparmor1",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "apparmor",
+          "version": "4.1.0-1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libapt-pkg7.0",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "apt",
+          "version": "3.0.4"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libasan8",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "gcc-14",
+          "version": "14.2.0-19"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libatomic1",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "gcc-14",
+          "version": "14.2.0-19"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libattr1",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "attr",
+          "version": "1:2.5.2-3"
+        },
+        {
+          "arch": "all",
+          "ecosystem": "dpkg",
+          "name": "libaudit-common",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "audit",
+          "version": "1:4.0.2-2+deb13u1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libaudit1",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "audit",
+          "version": "1:4.0.2-2+deb13u1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libbinutils",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "binutils",
+          "version": "2.44-3"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libblkid1",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "util-linux",
+          "version": "2.41.5-0+deb13u1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libbpf1",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "libbpf",
+          "version": "1:1.5.0-3"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libbrotli1",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "brotli",
+          "version": "1.1.0-2+deb13u1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libbsd0",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "libbsd",
+          "version": "0.12.2-2"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libbz2-1.0",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "bzip2",
+          "version": "1.0.8-6"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libc-bin",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "glibc",
+          "version": "2.41-12+deb13u6"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libc-dev-bin",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "glibc",
+          "version": "2.41-12+deb13u6"
+        },
+        {
+          "arch": "all",
+          "ecosystem": "dpkg",
+          "name": "libc-l10n",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "glibc",
+          "version": "2.41-12+deb13u6"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libc6-dev",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "glibc",
+          "version": "2.41-12+deb13u6"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libc6",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "glibc",
+          "version": "2.41-12+deb13u6"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libcap-ng0",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "libcap-ng",
+          "version": "0.8.5-4+b1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libcap2-bin",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "libcap2",
+          "version": "1:2.75-10+deb13u1+b3"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libcap2",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "libcap2",
+          "version": "1:2.75-10+deb13u1+b3"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libcbor0.10",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "libcbor",
+          "version": "0.10.2-2"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libcc1-0",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "gcc-14",
+          "version": "14.2.0-19"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libcom-err2",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "e2fsprogs",
+          "version": "1.47.2-3+b12"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libcrypt-dev",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "libxcrypt",
+          "version": "1:4.4.38-1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libcrypt1",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "libxcrypt",
+          "version": "1:4.4.38-1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libctf-nobfd0",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "binutils",
+          "version": "2.44-3"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libctf0",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "binutils",
+          "version": "2.44-3"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libcurl4t64",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "curl",
+          "version": "8.14.1-2+deb13u7"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libdb5.3t64",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "db5.3",
+          "version": "5.3.28+dfsg2-9"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libdbus-1-3",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "dbus",
+          "version": "1.16.6-0+deb13u1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libdebconfclient0",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "cdebconf",
+          "version": "0.280"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libdevmapper1.02.1",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "lvm2",
+          "version": "2:1.02.205-2"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libdialog15",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "dialog",
+          "version": "1.3-20250116-1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libduktape207",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "duktape",
+          "version": "2.7.0-2+b2"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libedit2",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "libedit",
+          "version": "3.1-20250104-1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libefiboot1t64",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "efivar",
+          "version": "38-3.1+deb13u1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libefivar1t64",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "efivar",
+          "version": "38-3.1+deb13u1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libelf1t64",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "elfutils",
+          "version": "0.192-4"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libexpat1",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "expat",
+          "version": "2.9.0-1~deb13u1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libext2fs2t64",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "e2fsprogs",
+          "version": "1.47.2-3+b12"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libfdisk1",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "util-linux",
+          "version": "2.41.5-0+deb13u1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libffi8",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "libffi",
+          "version": "3.4.8-2"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libfido2-1",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "libfido2",
+          "version": "1.15.0-1+b1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libfreetype6",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "freetype",
+          "version": "2.13.3+dfsg-1+deb13u2"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libfuse3-4",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "fuse3",
+          "version": "3.17.2-3"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libgcc-14-dev",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "gcc-14",
+          "version": "14.2.0-19"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libgcc-s1",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "gcc-14",
+          "version": "14.2.0-19"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libglib2.0-0t64",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "glib2.0",
+          "version": "2.84.4-3~deb13u5"
+        },
+        {
+          "arch": "all",
+          "ecosystem": "dpkg",
+          "name": "libglib2.0-data",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "glib2.0",
+          "version": "2.84.4-3~deb13u5"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libgmp10",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "gmp",
+          "version": "2:6.3.0+dfsg-3"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libgnutls30t64",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "gnutls28",
+          "version": "3.8.9-3+deb13u4"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libgomp1",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "gcc-14",
+          "version": "14.2.0-19"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libgpm2",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "gpm",
+          "version": "1.20.7-11+b2"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libgprofng0",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "binutils",
+          "version": "2.44-3"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libgssapi-krb5-2",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "krb5",
+          "version": "1.21.3-5+deb13u2"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libhogweed6t64",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "nettle",
+          "version": "3.10.1-1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libhwasan0",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "gcc-14",
+          "version": "14.2.0-19"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libidn2-0",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "libidn2",
+          "version": "2.3.8-2"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libisl23",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "isl",
+          "version": "0.27-1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libitm1",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "gcc-14",
+          "version": "14.2.0-19"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libjansson4",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "jansson",
+          "version": "2.14-2+b3"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libk5crypto3",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "krb5",
+          "version": "1.21.3-5+deb13u2"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libkeyutils1",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "keyutils",
+          "version": "1.6.3-6"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libklibc",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "klibc",
+          "version": "2.0.14-1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libkmod2",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "kmod",
+          "version": "34.2-2"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libkrb5-3",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "krb5",
+          "version": "1.21.3-5+deb13u2"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libkrb5support0",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "krb5",
+          "version": "1.21.3-5+deb13u2"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "liblastlog2-2",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "util-linux",
+          "version": "2.41.5-0+deb13u1"
+        },
+        {
+          "arch": "all",
+          "ecosystem": "dpkg",
+          "name": "libldap-common",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "openldap",
+          "version": "2.6.10+dfsg-1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libldap2",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "openldap",
+          "version": "2.6.10+dfsg-1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "liblsan0",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "gcc-14",
+          "version": "14.2.0-19"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "liblz4-1",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "lz4",
+          "version": "1.10.0-4"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "liblzma5",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "xz-utils",
+          "version": "5.8.1-1+deb13u2"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libmd0",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "libmd",
+          "version": "1.1.0-2+b1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libmnl0",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "libmnl",
+          "version": "1.0.5-3"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libmount1",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "util-linux",
+          "version": "2.41.5-0+deb13u1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libmpc3",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "mpclib3",
+          "version": "1.3.1-1+b3"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libmpfr6",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "mpfr4",
+          "version": "4.2.2-1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libncursesw6",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "ncurses",
+          "version": "6.5+20250216-2"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libnettle8t64",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "nettle",
+          "version": "3.10.1-1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libnghttp2-14",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "nghttp2",
+          "version": "1.64.0-1.1+deb13u2"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libnghttp3-9",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "nghttp3",
+          "version": "1.8.0-1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libnss-systemd",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "systemd",
+          "version": "257.13-1~deb13u1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libp11-kit0",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "p11-kit",
+          "version": "0.25.5-3"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libpam-cap",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "libcap2",
+          "version": "1:2.75-10+deb13u1+b3"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libpam-modules-bin",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "pam",
+          "version": "1.7.0-5"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libpam-modules",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "pam",
+          "version": "1.7.0-5"
+        },
+        {
+          "arch": "all",
+          "ecosystem": "dpkg",
+          "name": "libpam-runtime",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "pam",
+          "version": "1.7.0-5"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libpam-systemd",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "systemd",
+          "version": "257.13-1~deb13u1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libpam0g",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "pam",
+          "version": "1.7.0-5"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libpcre2-8-0",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "pcre2",
+          "version": "10.46-1~deb13u3"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libpng16-16t64",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "libpng1.6",
+          "version": "1.6.48-1+deb13u6"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libpolkit-agent-1-0",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "policykit-1",
+          "version": "126-2"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libpolkit-gobject-1-0",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "policykit-1",
+          "version": "126-2"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libpopt0",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "popt",
+          "version": "1.19+dfsg-2"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libproc2-0",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "procps",
+          "version": "2:4.0.4-9"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libpsl5t64",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "libpsl",
+          "version": "0.21.2-1.1+b1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libpython3-stdlib",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "python3-defaults",
+          "version": "3.13.5-1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libpython3.13-minimal",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "python3.13",
+          "version": "3.13.5-2+deb13u5"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libpython3.13-stdlib",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "python3.13",
+          "version": "3.13.5-2+deb13u5"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libquadmath0",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "gcc-14",
+          "version": "14.2.0-19"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libreadline8t64",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "readline",
+          "version": "8.2-6"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "librtmp1",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "rtmpdump",
+          "version": "2.4+20151223.gitfa8646d.1-2+b5"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libsasl2-2",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "cyrus-sasl2",
+          "version": "2.1.28+dfsg1-9"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libsasl2-modules-db",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "cyrus-sasl2",
+          "version": "2.1.28+dfsg1-9"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libsasl2-modules",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "cyrus-sasl2",
+          "version": "2.1.28+dfsg1-9"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libseccomp2",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "libseccomp",
+          "version": "2.6.0-2"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libselinux1",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "libselinux",
+          "version": "3.8.1-1"
+        },
+        {
+          "arch": "all",
+          "ecosystem": "dpkg",
+          "name": "libsemanage-common",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "libsemanage",
+          "version": "3.8.1-1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libsemanage2",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "libsemanage",
+          "version": "3.8.1-1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libsepol2",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "libsepol",
+          "version": "3.8.1-1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libsframe1",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "binutils",
+          "version": "2.44-3"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libsmartcols1",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "util-linux",
+          "version": "2.41.5-0+deb13u1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libsodium23",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "libsodium",
+          "version": "1.0.18-1+deb13u1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libsqlite3-0",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "sqlite3",
+          "version": "3.46.1-7+deb13u2"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libss2",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "e2fsprogs",
+          "version": "1.47.2-3+b12"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libssh2-1t64",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "libssh2",
+          "version": "1.11.1-1+deb13u2"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libssl3t64",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "openssl",
+          "version": "3.5.10-1~deb13u1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libstdc++6",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "gcc-14",
+          "version": "14.2.0-19"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libsystemd-shared",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "systemd",
+          "version": "257.13-1~deb13u1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libsystemd0",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "systemd",
+          "version": "257.13-1~deb13u1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libtasn1-6",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "4.20.0-2+deb13u1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libtext-charwidth-perl",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "libtext-charwidth-perl",
+          "version": "0.04-11+b4"
+        },
+        {
+          "arch": "all",
+          "ecosystem": "dpkg",
+          "name": "libtext-wrapi18n-perl",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "0.06-10"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libtinfo6",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "ncurses",
+          "version": "6.5+20250216-2"
+        },
+        {
+          "arch": "all",
+          "ecosystem": "dpkg",
+          "name": "libtirpc-common",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "libtirpc",
+          "version": "1.3.6+ds-1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libtirpc3t64",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "libtirpc",
+          "version": "1.3.6+ds-1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libtsan2",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "gcc-14",
+          "version": "14.2.0-19"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libubsan1",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "gcc-14",
+          "version": "14.2.0-19"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libuchardet0",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "uchardet",
+          "version": "0.0.8-1+b2"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libudev1",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "systemd",
+          "version": "257.13-1~deb13u1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libunistring5",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "libunistring",
+          "version": "1.3-2"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libuuid1",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "util-linux",
+          "version": "2.41.5-0+deb13u1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libx11-6",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "libx11",
+          "version": "2:1.8.12-1"
+        },
+        {
+          "arch": "all",
+          "ecosystem": "dpkg",
+          "name": "libx11-data",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "libx11",
+          "version": "2:1.8.12-1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libxau6",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "libxau",
+          "version": "1:1.0.11-1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libxcb1",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "libxcb",
+          "version": "1.17.0-2+b1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libxdmcp6",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "libxdmcp",
+          "version": "1:1.1.5-1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libxext6",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "libxext",
+          "version": "2:1.3.4-1+b3"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libxml2",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "2.12.7+dfsg+really2.9.14-2.1+deb13u3"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libxmuu1",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "libxmu",
+          "version": "2:1.1.3-3+b4"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libxtables12",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "iptables",
+          "version": "1.8.11-2"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libxxhash0",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "xxhash",
+          "version": "0.8.3-2"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "libzstd1",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "libzstd",
+          "version": "1.5.7+dfsg-1+deb13u1"
+        },
+        {
+          "arch": "all",
+          "ecosystem": "dpkg",
+          "name": "linux-base",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "4.12.1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "linux-image-6.12.122+deb13-amd64",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "linux-signed-amd64",
+          "version": "6.12.122-1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "linux-image-amd64",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "linux-signed-amd64",
+          "version": "6.12.122-1"
+        },
+        {
+          "arch": "all",
+          "ecosystem": "dpkg",
+          "name": "linux-libc-dev",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "linux",
+          "version": "6.12.122-1"
+        },
+        {
+          "arch": "all",
+          "ecosystem": "dpkg",
+          "name": "linux-sysctl-defaults",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "linux-base",
+          "version": "4.12.1"
+        },
+        {
+          "arch": "all",
+          "ecosystem": "dpkg",
+          "name": "locales",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "glibc",
+          "version": "2.41-12+deb13u6"
+        },
+        {
+          "arch": "all",
+          "ecosystem": "dpkg",
+          "name": "login.defs",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "shadow",
+          "version": "1:4.17.5-0+deb13u1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "login",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "util-linux",
+          "version": "1:4.16.0-2+really2.41.5-0+deb13u1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "logsave",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "e2fsprogs",
+          "version": "1.47.2-3+b12"
+        },
+        {
+          "arch": "all",
+          "ecosystem": "dpkg",
+          "name": "manpages-dev",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "manpages",
+          "version": "6.9.1-1"
+        },
+        {
+          "arch": "all",
+          "ecosystem": "dpkg",
+          "name": "manpages",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "6.9.1-1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "mawk",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "1.3.4.20250131-1"
+        },
+        {
+          "arch": "all",
+          "ecosystem": "dpkg",
+          "name": "media-types",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "13.0.0"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "mokutil",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "0.7.2-1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "mount",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "util-linux",
+          "version": "2.41.5-0+deb13u1"
+        },
+        {
+          "arch": "all",
+          "ecosystem": "dpkg",
+          "name": "ncurses-base",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "ncurses",
+          "version": "6.5+20250216-2"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "ncurses-bin",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "ncurses",
+          "version": "6.5+20250216-2"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "net-tools",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "2.10-1.3"
+        },
+        {
+          "arch": "all",
+          "ecosystem": "dpkg",
+          "name": "netbase",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "6.5"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "openssh-client",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "openssh",
+          "version": "1:10.0p1-7+deb13u4"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "openssl-provider-legacy",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "openssl",
+          "version": "3.5.10-1~deb13u1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "openssl",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "3.5.10-1~deb13u1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "os-prober",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "1.83"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "passwd",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "shadow",
+          "version": "1:4.17.5-0+deb13u1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "perl-base",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "perl",
+          "version": "5.40.1-6+deb13u1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "pkexec",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "policykit-1",
+          "version": "126-2"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "polkitd",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "policykit-1",
+          "version": "126-2"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "procps",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "2:4.0.4-9"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "psmisc",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "23.7-2"
+        },
+        {
+          "arch": "all",
+          "ecosystem": "dpkg",
+          "name": "publicsuffix",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "20250328.1952-0.1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "python3-minimal",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "python3-defaults",
+          "version": "3.13.5-1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "python3.13-minimal",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "python3.13",
+          "version": "3.13.5-2+deb13u5"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "python3.13",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "3.13.5-2+deb13u5"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "python3",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "python3-defaults",
+          "version": "3.13.5-1"
+        },
+        {
+          "arch": "all",
+          "ecosystem": "dpkg",
+          "name": "readline-common",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "readline",
+          "version": "8.2-6"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "rpcsvc-proto",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "1.4.3-1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "sed",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "4.9-2+deb13u1"
+        },
+        {
+          "arch": "all",
+          "ecosystem": "dpkg",
+          "name": "sensible-utils",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "0.0.25"
+        },
+        {
+          "arch": "all",
+          "ecosystem": "dpkg",
+          "name": "sgml-base",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "1.31+nmu1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "shared-mime-info",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "shared-mime-info",
+          "version": "2.4-5+b2"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "shim-helpers-amd64-signed",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "1+16.1+2~deb13u1"
+        },
+        {
+          "arch": "all",
+          "ecosystem": "dpkg",
+          "name": "shim-signed-common",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "shim-signed",
+          "version": "1.51~1+deb13u1+16.1-2~deb13u1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "shim-signed",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "shim-signed",
+          "version": "1.51~1+deb13u1+16.1-2~deb13u1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "shim-unsigned",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "shim",
+          "version": "16.1-2~deb13u1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "sqv",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "rust-sequoia-sqv",
+          "version": "1.3.0-3+b2"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "sudo",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "1.9.16p2-3+deb13u5"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "systemd-resolved",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "systemd",
+          "version": "257.13-1~deb13u1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "systemd-sysv",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "systemd",
+          "version": "257.13-1~deb13u1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "systemd",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "version": "257.13-1~deb13u1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "sysvinit-utils",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "sysvinit",
+          "version": "3.14-4"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "tar",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "1.35+dfsg-3.1"
+        },
+        {
+          "arch": "all",
+          "ecosystem": "dpkg",
+          "name": "tzdata",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "2026f-0+deb13u1"
+        },
+        {
+          "arch": "all",
+          "ecosystem": "dpkg",
+          "name": "ucf",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "3.0052"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "udev",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "systemd",
+          "version": "257.13-1~deb13u1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "util-linux",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "version": "2.41.5-0+deb13u1"
+        },
+        {
+          "arch": "all",
+          "ecosystem": "dpkg",
+          "name": "vim-common",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "vim",
+          "version": "2:9.1.1230-2+deb13u2"
+        },
+        {
+          "arch": "all",
+          "ecosystem": "dpkg",
+          "name": "vim-runtime",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "vim",
+          "version": "2:9.1.1230-2+deb13u2"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "vim",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "2:9.1.1230-2+deb13u2"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "xauth",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "1:1.1.2-1.1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "xdg-user-dirs",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "0.18-2"
+        },
+        {
+          "arch": "all",
+          "ecosystem": "dpkg",
+          "name": "xml-core",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "version": "0.19"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "xxd",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "vim",
+          "version": "2:9.1.1230-2+deb13u2"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "zlib1g",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "zlib",
+          "version": "1:1.3.dfsg+really1.3.1-1+deb13u1"
+        },
+        {
+          "arch": "amd64",
+          "ecosystem": "dpkg",
+          "name": "zstd",
+          "network_exposed": false,
+          "runtime_loaded": false,
+          "source_name": "libzstd",
+          "version": "1.5.7+dfsg-1+deb13u1"
+        },
+        {
+          "ecosystem": "linux",
+          "name": "linux-kernel",
+          "network_exposed": false,
+          "runtime_loaded": true,
+          "source_name": "linux",
+          "version": "6.12.122+deb13-amd64"
+        }
+      ],
+      "tenant_id": "default",
+      "updated_at": "2026-12-23T22:34:49.064893623Z"
+    }
+  ],
+  "summary": {
+    "accepted_risk_cves": 0,
+    "advisory_count": 8,
+    "avg_cis_score": 73,
+    "by_severity": {
+      "critical": 0,
+      "high": 0,
+      "low": 0,
+      "medium": 0
+    },
+    "kev_active_cves": 0,
+    "kev_feed_size": 6,
+    "network_exposed_cves": 0,
+    "nodes_scanned": 1,
+    "open_cves": 0,
+    "packages_tracked": 283,
+    "recent_drifts": 1,
+    "runtime_active_cves": 0
+  }
+}

@@ -1,0 +1,412 @@
+{
+  "cases": [
+    {
+      "ack": null,
+      "action": "startup_posture_worker",
+      "category": "positive",
+      "checks": [
+        {
+          "detail": "hostname=posture-live-01 node_id=ff2abaa2-7749-49bb-8e8a-9e39e2725ec9",
+          "name": "node_present",
+          "ok": true
+        },
+        {
+          "detail": "count=283 summary_tracked=283 compared=4 mismatches=[]",
+          "name": "packages_uploaded",
+          "ok": true
+        },
+        {
+          "detail": "sha256=d9ae96491ab5e4dd4a31e914817648efb1c60d9348c632a629426dc1243ec00a",
+          "name": "inventory_hash",
+          "ok": true
+        },
+        {
+          "detail": "checks=18 score=70 avg=70 fields_ok=True",
+          "name": "cis_audit_uploaded",
+          "ok": true
+        },
+        {
+          "detail": "tier=baseline secure_boot=enabled lockdown=observed ima=active dm_verity=unsupported",
+          "name": "os_hardening_uploaded",
+          "ok": true
+        },
+        {
+          "detail": "os={'id': 'debian', 'version_id': '13', 'codename': 'trixie', 'pretty_name': 'Debian GNU/Linux 13 (trixie)', 'kernel_release': '6.12.122+deb13-amd64'}",
+          "name": "host_os_identity",
+          "ok": true
+        },
+        {
+          "detail": "base_url=https://127.0.0.1:38829",
+          "name": "loopback_boundary",
+          "ok": true
+        }
+      ],
+      "command_id": null,
+      "expected": "startup baseline posture upload carries real host packages, CIS audit and os_hardening",
+      "issue": {
+        "body": "",
+        "http_status": null
+      },
+      "name": "posture.baseline.startup_upload",
+      "notes": "loopback WardenCloud fixture only; no production endpoint or SENTINEL delivery",
+      "payload": {},
+      "verdict": "PASS"
+    },
+    {
+      "ack": {
+        "acked_at": "2026-12-23T22:32:13.560006391Z",
+        "action": "scan_posture",
+        "created_at": "2026-12-23T22:32:12.900354766Z",
+        "dispatched_at": "2026-12-23T22:32:12.999294939Z",
+        "expires_at": "2026-12-23T22:37:12.900354766Z",
+        "id": "9e2ca301-66ec-405d-993f-53faa9dfd0a6",
+        "issued_by": "bootstrap-owner",
+        "node_id": "ff2abaa2-7749-49bb-8e8a-9e39e2725ec9",
+        "payload": {
+          "full_inventory": true
+        },
+        "payload_sha256": "728ae37a83905c0241bc9fa4d7c7ad1562abb613a1251c825e8235081151c4eb",
+        "result_summary": "triggered posture & inventory scan (full=true)",
+        "sig_version": "v2",
+        "signature_ed25519": "7119155742b5a3c1a44b5c3ce4e0439ae1e518f83e34dc294e0768c1faba1785210cfeb71cb3df5dced31965d6fb3b35f343d2713a9032284666f0d57c1ee200",
+        "status": "ACKED",
+        "succeeded": true,
+        "tenant_id": "default"
+      },
+      "action": "scan_posture",
+      "category": "positive",
+      "checks": [
+        {
+          "detail": "http=201",
+          "name": "issue",
+          "ok": true
+        },
+        {
+          "detail": "ack={'id': '9e2ca301-66ec-405d-993f-53faa9dfd0a6', 'tenant_id': 'default', 'node_id': 'ff2abaa2-7749-49bb-8e8a-9e39e2725ec9', 'action': 'scan_posture', 'payload': {'full_inventory': True}, 'payload_sha256': '728ae37a83905c0241bc9fa4d7c7ad1562abb613a1251c825e8235081151c4eb', 'sig_version': 'v2', 'signature_ed25519': '7119155742b5a3c1a44b5c3ce4e0439ae1e518f83e34dc294e0768c1faba1785210cfeb71cb3df5dced31965d6fb3b35f343d2713a9032284666f0d57c1ee200', 'status': 'ACKED', 'result_summary': 'triggered posture & inventory scan (full=true)', 'issued_by': 'bootstrap-owner', 'expires_at': '2026-12-23T22:37:12.900354766Z', 'dispatched_at': '2026-12-23T22:32:12.999294939Z', 'acked_at': '2026-12-23T22:32:13.560006391Z', 'created_at': '2026-12-23T22:32:12.900354766Z', 'succeeded': True}",
+          "name": "ack",
+          "ok": true
+        },
+        {
+          "detail": "summary='triggered posture & inventory scan (full=true)'",
+          "name": "summary",
+          "ok": true
+        },
+        {
+          "detail": "id=9e2ca301-66ec-405d-993f-53faa9dfd0a6",
+          "name": "daemon_log",
+          "ok": true
+        },
+        {
+          "detail": "before=2026-12-23T22:32:12.653522223Z after=2026-12-23T22:32:13.322022688Z packages=283",
+          "name": "upload_refreshed",
+          "ok": true
+        }
+      ],
+      "command_id": "9e2ca301-66ec-405d-993f-53faa9dfd0a6",
+      "expected": "signed v2 full scan ACKed, logged, and refreshes cloud posture state",
+      "issue": {
+        "body": "{\"id\":\"9e2ca301-66ec-405d-993f-53faa9dfd0a6\",\"tenant_id\":\"default\",\"node_id\":\"ff2abaa2-7749-49bb-8e8a-9e39e2725ec9\",\"action\":\"scan_posture\",\"payload\":{\"full_inventory\":true},\"payload_sha256\":\"728ae37a83905c0241bc9fa4d7c7ad1562abb613a1251c825e8235081151c4eb\",\"sig_version\":\"v2\",\"signature_ed25519\":\"7119155742b5a3c1a44b5c3ce4e0439ae1e518f83e34dc294e0768c1faba1785210cfeb71cb3df5dced31965d6fb3b35f343d2713a9032284666f0d57c1ee200\",\"status\":\"PENDING\",\"issued_by\":\"bootstrap-owner\",\"expires_at\":\"2026-12-23T22:37:12.900354766Z\",\"created_at\":\"2026-12-23T22:32:12.900354766Z\"}\n",
+        "http_status": 201
+      },
+      "name": "posture.scan.full",
+      "notes": "",
+      "payload": {
+        "full_inventory": true
+      },
+      "verdict": "PASS"
+    },
+    {
+      "ack": {
+        "acked_at": "2026-12-23T22:32:14.463357839Z",
+        "action": "scan_posture",
+        "created_at": "2026-12-23T22:32:13.743029803Z",
+        "dispatched_at": "2026-12-23T22:32:13.871336495Z",
+        "expires_at": "2026-12-23T22:37:13.743029803Z",
+        "id": "823fb6ed-3025-4114-ace7-ae5836c233e8",
+        "issued_by": "bootstrap-owner",
+        "node_id": "ff2abaa2-7749-49bb-8e8a-9e39e2725ec9",
+        "payload": {
+          "full_inventory": false
+        },
+        "payload_sha256": "b7b047b9ca627dc89538d5a2547bdcc915b8d81b3afd8b09f2befa8a80db3913",
+        "result_summary": "triggered posture & inventory scan (full=false)",
+        "sig_version": "v2",
+        "signature_ed25519": "6cf632a10c02ed59b4411db09e73c575fcdc38be50d54df36f1b070e708baf3296cabb4a23aaf5b36547af1b420c5f66385b26e5e51404e6e856cecabb959c0f",
+        "status": "ACKED",
+        "succeeded": true,
+        "tenant_id": "default"
+      },
+      "action": "scan_posture",
+      "category": "positive",
+      "checks": [
+        {
+          "detail": "http=201",
+          "name": "issue",
+          "ok": true
+        },
+        {
+          "detail": "ack={'id': '823fb6ed-3025-4114-ace7-ae5836c233e8', 'tenant_id': 'default', 'node_id': 'ff2abaa2-7749-49bb-8e8a-9e39e2725ec9', 'action': 'scan_posture', 'payload': {'full_inventory': False}, 'payload_sha256': 'b7b047b9ca627dc89538d5a2547bdcc915b8d81b3afd8b09f2befa8a80db3913', 'sig_version': 'v2', 'signature_ed25519': '6cf632a10c02ed59b4411db09e73c575fcdc38be50d54df36f1b070e708baf3296cabb4a23aaf5b36547af1b420c5f66385b26e5e51404e6e856cecabb959c0f', 'status': 'ACKED', 'result_summary': 'triggered posture & inventory scan (full=false)', 'issued_by': 'bootstrap-owner', 'expires_at': '2026-12-23T22:37:13.743029803Z', 'dispatched_at': '2026-12-23T22:32:13.871336495Z', 'acked_at': '2026-12-23T22:32:14.463357839Z', 'created_at': '2026-12-23T22:32:13.743029803Z', 'succeeded': True}",
+          "name": "ack",
+          "ok": true
+        },
+        {
+          "detail": "summary='triggered posture & inventory scan (full=false)'",
+          "name": "summary",
+          "ok": true
+        },
+        {
+          "detail": "id=823fb6ed-3025-4114-ace7-ae5836c233e8",
+          "name": "daemon_log",
+          "ok": true
+        },
+        {
+          "detail": "packages=283 hash_same=True",
+          "name": "node_retained",
+          "ok": true
+        },
+        {
+          "detail": "poll=None",
+          "name": "daemon_alive",
+          "ok": true
+        }
+      ],
+      "command_id": "823fb6ed-3025-4114-ace7-ae5836c233e8",
+      "expected": "signed v2 delta scan ACKed, logged, and leaves cloud baseline intact",
+      "issue": {
+        "body": "{\"id\":\"823fb6ed-3025-4114-ace7-ae5836c233e8\",\"tenant_id\":\"default\",\"node_id\":\"ff2abaa2-7749-49bb-8e8a-9e39e2725ec9\",\"action\":\"scan_posture\",\"payload\":{\"full_inventory\":false},\"payload_sha256\":\"b7b047b9ca627dc89538d5a2547bdcc915b8d81b3afd8b09f2befa8a80db3913\",\"sig_version\":\"v2\",\"signature_ed25519\":\"6cf632a10c02ed59b4411db09e73c575fcdc38be50d54df36f1b070e708baf3296cabb4a23aaf5b36547af1b420c5f66385b26e5e51404e6e856cecabb959c0f\",\"status\":\"PENDING\",\"issued_by\":\"bootstrap-owner\",\"expires_at\":\"2026-12-23T22:37:13.743029803Z\",\"created_at\":\"2026-12-23T22:32:13.743029803Z\"}\n",
+        "http_status": 201
+      },
+      "name": "posture.scan.delta",
+      "notes": "",
+      "payload": {
+        "full_inventory": false
+      },
+      "verdict": "PASS"
+    },
+    {
+      "ack": {
+        "acked_at": "2026-12-23T22:32:16.231372138Z",
+        "action": "set_posture",
+        "created_at": "2026-12-23T22:32:15.574442122Z",
+        "dispatched_at": "2026-12-23T22:32:15.663372999Z",
+        "expires_at": "2026-12-23T22:37:15.574442122Z",
+        "id": "267d5c69-c5a1-4a43-8178-3bf3b5a15e60",
+        "issued_by": "bootstrap-owner",
+        "node_id": "ff2abaa2-7749-49bb-8e8a-9e39e2725ec9",
+        "payload": {
+          "profile": "balanced"
+        },
+        "payload_sha256": "cb4333d373e8c1d68a63ea508f154c0ff9fea69ad42810f9b2289809199fcde8",
+        "result_summary": "posture=balanced mode=Enforce lsm_arm=true egress_arm=true pkt_arm=false xdp=armed",
+        "sig_version": "v2",
+        "signature_ed25519": "062b26c9f79d26c6fe9034ce78257964dd0173d3a48698993518e5df47f2f6493e4f55eaa3ad77369b7e78178a3aaec703ebc258ab416d6ad1f3a62f64e23104",
+        "status": "ACKED",
+        "succeeded": true,
+        "tenant_id": "default"
+      },
+      "action": "set_posture+scan_posture",
+      "category": "positive",
+      "checks": [
+        {
+          "detail": "http=201",
+          "name": "set_posture_issue",
+          "ok": true
+        },
+        {
+          "detail": "ack={'id': '267d5c69-c5a1-4a43-8178-3bf3b5a15e60', 'tenant_id': 'default', 'node_id': 'ff2abaa2-7749-49bb-8e8a-9e39e2725ec9', 'action': 'set_posture', 'payload': {'profile': 'balanced'}, 'payload_sha256': 'cb4333d373e8c1d68a63ea508f154c0ff9fea69ad42810f9b2289809199fcde8', 'sig_version': 'v2', 'signature_ed25519': '062b26c9f79d26c6fe9034ce78257964dd0173d3a48698993518e5df47f2f6493e4f55eaa3ad77369b7e78178a3aaec703ebc258ab416d6ad1f3a62f64e23104', 'status': 'ACKED', 'result_summary': 'posture=balanced mode=Enforce lsm_arm=true egress_arm=true pkt_arm=false xdp=armed', 'issued_by': 'bootstrap-owner', 'expires_at': '2026-12-23T22:37:15.574442122Z', 'dispatched_at': '2026-12-23T22:32:15.663372999Z', 'acked_at': '2026-12-23T22:32:16.231372138Z', 'created_at': '2026-12-23T22:32:15.574442122Z', 'succeeded': True}",
+          "name": "set_posture_ack",
+          "ok": true
+        },
+        {
+          "detail": "summary='posture=balanced mode=Enforce lsm_arm=true egress_arm=true pkt_arm=false xdp=armed'",
+          "name": "set_posture_summary",
+          "ok": true
+        },
+        {
+          "detail": "id=267d5c69-c5a1-4a43-8178-3bf3b5a15e60",
+          "name": "set_posture_daemon_log",
+          "ok": true
+        },
+        {
+          "detail": "http=201",
+          "name": "scan_issue",
+          "ok": true
+        },
+        {
+          "detail": "ack={'id': 'd89ab5bc-a681-4f91-b8ba-4346077930cd', 'tenant_id': 'default', 'node_id': 'ff2abaa2-7749-49bb-8e8a-9e39e2725ec9', 'action': 'scan_posture', 'payload': {'full_inventory': True}, 'payload_sha256': '728ae37a83905c0241bc9fa4d7c7ad1562abb613a1251c825e8235081151c4eb', 'sig_version': 'v2', 'signature_ed25519': '05852dc096f964d4e13ad9a12520a68987428192a1539b09acb3b75fa8000ab25090ee8da7867a1af22b795582a0a7604699dc340aad786541c3e0f0a5d63c06', 'status': 'ACKED', 'result_summary': 'triggered posture & inventory scan (full=true)', 'issued_by': 'bootstrap-owner', 'expires_at': '2026-12-23T22:37:16.400863215Z', 'dispatched_at': '2026-12-23T22:32:16.519439045Z', 'acked_at': '2026-12-23T22:32:17.139358208Z', 'created_at': '2026-12-23T22:32:16.400863215Z', 'succeeded': True}",
+          "name": "scan_ack",
+          "ok": true
+        },
+        {
+          "detail": "id=d89ab5bc-a681-4f91-b8ba-4346077930cd",
+          "name": "scan_daemon_log",
+          "ok": true
+        },
+        {
+          "detail": "hits=[]",
+          "name": "cis_drift_persisted",
+          "ok": false
+        },
+        {
+          "detail": "recent_drifts=0",
+          "name": "recent_drifts",
+          "ok": false
+        },
+        {
+          "detail": "daemon log has CONFIG DRIFT CIS-AGENT-1",
+          "name": "daemon_drift_log",
+          "ok": false
+        }
+      ],
+      "command_id": "267d5c69-c5a1-4a43-8178-3bf3b5a15e60",
+      "expected": "accepted posture change produces a persisted CIS-AGENT-1 config drift and recent_drifts",
+      "issue": {
+        "body": "{\"id\":\"267d5c69-c5a1-4a43-8178-3bf3b5a15e60\",\"tenant_id\":\"default\",\"node_id\":\"ff2abaa2-7749-49bb-8e8a-9e39e2725ec9\",\"action\":\"set_posture\",\"payload\":{\"profile\":\"balanced\"},\"payload_sha256\":\"cb4333d373e8c1d68a63ea508f154c0ff9fea69ad42810f9b2289809199fcde8\",\"sig_version\":\"v2\",\"signature_ed25519\":\"062b26c9f79d26c6fe9034ce78257964dd0173d3a48698993518e5df47f2f6493e4f55eaa3ad77369b7e78178a3aaec703ebc258ab416d6ad1f3a62f64e23104\",\"status\":\"PENDING\",\"issued_by\":\"bootstrap-owner\",\"expires_at\":\"2026-12-23T22:37:15.574442122Z\",\"created_at\":\"2026-12-23T22:32:15.574442122Z\"}\n",
+        "http_status": 201
+      },
+      "name": "posture.cis.drift_detection",
+      "notes": "",
+      "payload": {
+        "profile": "balanced",
+        "scan_full": true
+      },
+      "verdict": "FAIL"
+    },
+    {
+      "ack": {
+        "acked_at": "2026-12-23T22:32:38.643439943Z",
+        "action": "set_posture",
+        "created_at": "2026-12-23T22:32:37.517637182Z",
+        "dispatched_at": "2026-12-23T22:32:37.61123216Z",
+        "expires_at": "2026-12-23T22:37:37.517637182Z",
+        "id": "b80a9626-6af6-4666-a9b3-4bc948bb31d5",
+        "issued_by": "bootstrap-owner",
+        "node_id": "ff2abaa2-7749-49bb-8e8a-9e39e2725ec9",
+        "payload": {
+          "profile": "observe"
+        },
+        "payload_sha256": "a654e4eab9848b55b2f8cf53e9011e0b93e8df6c319e5f46d4d5f83d080beb57",
+        "result_summary": "posture=observe mode=Observe lsm_arm=false egress_arm=false pkt_arm=false xdp=shadow",
+        "sig_version": "v2",
+        "signature_ed25519": "b8888d0291b333591297b935a0d05658977879508bd8dcd7764ec0c58a2944b64de841e7c3f29129673e2befa349b348e1299ead88207665f21bc05a1d1b710a",
+        "status": "ACKED",
+        "succeeded": true,
+        "tenant_id": "default"
+      },
+      "action": "set_posture+fetch_forensics",
+      "category": "refusal",
+      "checks": [
+        {
+          "detail": "http=201",
+          "name": "restore_issue",
+          "ok": true
+        },
+        {
+          "detail": "ack={'id': 'b80a9626-6af6-4666-a9b3-4bc948bb31d5', 'tenant_id': 'default', 'node_id': 'ff2abaa2-7749-49bb-8e8a-9e39e2725ec9', 'action': 'set_posture', 'payload': {'profile': 'observe'}, 'payload_sha256': 'a654e4eab9848b55b2f8cf53e9011e0b93e8df6c319e5f46d4d5f83d080beb57', 'sig_version': 'v2', 'signature_ed25519': 'b8888d0291b333591297b935a0d05658977879508bd8dcd7764ec0c58a2944b64de841e7c3f29129673e2befa349b348e1299ead88207665f21bc05a1d1b710a', 'status': 'ACKED', 'result_summary': 'posture=observe mode=Observe lsm_arm=false egress_arm=false pkt_arm=false xdp=shadow', 'issued_by': 'bootstrap-owner', 'expires_at': '2026-12-23T22:37:37.517637182Z', 'dispatched_at': '2026-12-23T22:32:37.61123216Z', 'acked_at': '2026-12-23T22:32:38.643439943Z', 'created_at': '2026-12-23T22:32:37.517637182Z', 'succeeded': True}",
+          "name": "restore_ack",
+          "ok": true
+        },
+        {
+          "detail": "summary='posture=observe mode=Observe lsm_arm=false egress_arm=false pkt_arm=false xdp=shadow'",
+          "name": "restore_summary",
+          "ok": true
+        },
+        {
+          "detail": "id=b80a9626-6af6-4666-a9b3-4bc948bb31d5",
+          "name": "restore_daemon_log",
+          "ok": true
+        },
+        {
+          "detail": "http=400 body={\"error\":\"set_posture requires profile in {observe, balanced, lockdown}\"}\n",
+          "name": "invalid_http_400",
+          "ok": true
+        },
+        {
+          "detail": "body={\"error\":\"set_posture requires profile in {observe, balanced, lockdown}\"}\n",
+          "name": "invalid_no_command",
+          "ok": true
+        },
+        {
+          "detail": "http=201",
+          "name": "forensics_issue",
+          "ok": true
+        },
+        {
+          "detail": "ack={'id': '92d86bb0-732c-42e5-b6e8-a2ef51f5e224', 'tenant_id': 'default', 'node_id': 'ff2abaa2-7749-49bb-8e8a-9e39e2725ec9', 'action': 'fetch_forensics', 'payload': {'include_sockets': False}, 'payload_sha256': 'e8524fed9b23c5f3c35f45ae6acabe52c5bf9d081e05dd342c9d3835324481d6', 'sig_version': 'v2', 'signature_ed25519': 'ce8ec59c2271839e5fb68c8dcc619eb0d09201177f8f83619514790af49da5aceef12a88a1c40adcdfd6dced0794d751399d27426f4bbfb1246f3c199e4d4c08', 'status': 'ACKED', 'result_summary': '{\"containment\":\"normal\",\"listening_sockets\":[],\"posture\":\"Observe\",\"process_count\":14,\"processes\":[{\"cgroup\":\"/system.slice/warden-posture-live.service\",\"comm\":\"warden\",\"exe\":\"/root/qual/warden\",\"pid\":1726,\"ppid\":1713,\"start_time\":237477,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/warden-posture-live.service\",\"comm\":\"warden-cloud\",\"exe\":\"/root/qual/bin/warden-cloud\",\"pid\":1718,\"ppid\":1713,\"start_time\":237450,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/warden-posture-live.service\",\"comm\":\"python3\",\"exe\":\"/usr/bin/python3.13\",\"pid\":1713,\"ppid\":1712,\"start_time\":237385,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/warden-posture-live.service\",\"comm\":\"run-posture.sh\",\"exe\":\"/usr/bin/bash\",\"pid\":1712,\"ppid\":1,\"start_time\":237381,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/polkit.service\",\"comm\":\"polkitd\",\"exe\":\"/usr/lib/polkit-1/polkitd\",\"pid\":568,\"ppid\":1,\"start_time\":1030,\"suspicious\":false,\"uid\":990},{\"cgroup\":\"/system.slice/system-serial\\\\\\\\x2dgetty.slice/serial-getty@ttyS0.service\",\"comm\":\"agetty\",\"exe\":\"/usr/sbin/agetty\",\"pid\":534,\"ppid\":1,\"start_time\":956,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/system-getty.slice/getty@tty1.service\",\"comm\":\"agetty\",\"exe\":\"/usr/sbin/agetty\",\"pid\":533,\"ppid\":1,\"start_time\":953,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/systemd-logind.service\",\"comm\":\"systemd-logind\",\"exe\":\"/usr/lib/systemd/systemd-logind\",\"pid\":520,\"ppid\":1,\"start_time\":937,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/dbus.service\",\"comm\":\"dbus-daemon\",\"exe\":\"/usr/bin/dbus-daemon\",\"pid\":516,\"ppid\":1,\"start_time\":928,\"suspicious\":false,\"uid\":997},{\"cgroup\":\"/system.slice/incus-agent.service\",\"comm\":\"incus-agent\",\"exe\":\"/run/incus_agent/incus-agent\",\"pid\":411,\"ppid\":1,\"start_time\":856,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/systemd-networkd.service\",\"comm\":\"systemd-network\",\"exe\":\"/usr/lib/systemd/systemd-networkd\",\"pid\":342,\"ppid\":1,\"start_time\":706,\"suspicious\":false,\"uid\":998},{\"cgroup\":\"/system.slice/systemd-udevd.service/udev\",\"comm\":\"systemd-udevd\",\"exe\":\"/usr/bin/udevadm\",\"pid\":333,\"ppid\":1,\"start_time\":629,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/systemd-resolved.service\",\"comm\":\"systemd-resolve\",\"exe\":\"/usr/lib/systemd/systemd-resolved\",\"pid\":307,\"ppid\":1,\"start_time\":625,\"suspicious\":false,\"uid\":996},{\"cgroup\":\"/system.slice/systemd-journald.service\",\"comm\":\"systemd-journal\",\"exe\":\"/usr/lib/systemd/systemd-journald\",\"pid\":287,\"ppid\":1,\"start_time\":564,\"suspicious\":false,\"uid\":0}]}', 'issued_by': 'bootstrap-owner', 'expires_at': '2026-12-23T22:37:38.695915845Z', 'dispatched_at': '2026-12-23T22:32:38.843356457Z', 'acked_at': '2026-12-23T22:32:39.496876143Z', 'created_at': '2026-12-23T22:32:38.695915845Z', 'succeeded': True}",
+          "name": "forensics_ack",
+          "ok": true
+        },
+        {
+          "detail": "id=92d86bb0-732c-42e5-b6e8-a2ef51f5e224",
+          "name": "forensics_daemon_log",
+          "ok": true
+        },
+        {
+          "detail": "posture=Observe",
+          "name": "posture_unchanged_observe",
+          "ok": true
+        }
+      ],
+      "command_id": "b80a9626-6af6-4666-a9b3-4bc948bb31d5",
+      "expected": "invalid profile rejected HTTP 400; valid restore to Observe is reflected and observed",
+      "issue": {
+        "body": "{\"error\":\"set_posture requires profile in {observe, balanced, lockdown}\"}\n",
+        "http_status": 400
+      },
+      "name": "posture.refusal.invalid_profile_and_restore",
+      "notes": "",
+      "payload": {
+        "profile": "bogus"
+      },
+      "verdict": "PASS"
+    }
+  ],
+  "summary": {
+    "artifact": {
+      "cloud_sha256": "cc63412976aa85c5b631a8e2985fd79e08a220ef94787a0e98b7780476a1a516",
+      "hostname": "w-rc10-closeout-deb13",
+      "kernel": "6.12.122+deb13-amd64",
+      "label": "QUALIFICATION \u2014 rc.10 default-config (v2 signature)",
+      "phase": "2-posture-cis",
+      "timestamp": "2026-12-23T22:32:08Z",
+      "warden_sha256": "9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596",
+      "warden_version": "warden 0.1.0-rc.10 \u2014 eBPF object 2249120 bytes (fnv-1a c05189a4cf75ef6d)"
+    },
+    "cleanup": {
+      "checks": [
+        {
+          "detail": "none",
+          "name": "no_warden_or_cloud_process",
+          "ok": true
+        },
+        {
+          "detail": "left=[]",
+          "name": "no_test_cgroups",
+          "ok": true
+        },
+        {
+          "detail": "exists=False",
+          "name": "workdir_removed",
+          "ok": true
+        },
+        {
+          "detail": "alive=[]",
+          "name": "no_test_processes",
+          "ok": true
+        }
+      ],
+      "label": "QUALIFICATION \u2014 rc.10 default-config (v2 signature)",
+      "timestamp": "2026-12-23T22:32:46Z",
+      "verdict": "PASS"
+    },
+    "label": "QUALIFICATION \u2014 rc.10 default-config (v2 signature)",
+    "overall": "FAIL",
+    "phase": "2-posture-cis",
+    "timestamp": "2026-12-23T22:32:46Z",
+    "total": 5,
+    "verdict_counts": {
+      "FAIL": 1,
+      "PASS": 4
+    }
+  }
+}

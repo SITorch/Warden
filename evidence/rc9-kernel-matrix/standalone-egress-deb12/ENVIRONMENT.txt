@@ -1,0 +1,11 @@
+## guest identity
+uname=Linux w-rc9-standalone 6.1.0-59-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.1.195-1 (2026-12-16) x86_64 GNU/Linux
+PRETTY_NAME="Debian GNU/Linux 12 (bookworm)"
+VERSION_ID="12"
+lsm=lockdown,capability,landlock,yama,apparmor,tomoyo,bpf
+cmdline=BOOT_IMAGE=/boot/vmlinuz-6.1.0-59-amd64 root=UUID=e163ad17-1554-43bb-9cf8-3ae25a3d76c9 ro quiet console=tty1 console=ttyS0
+gcc=gcc (Debian 12.2.0-14+deb12u1) 12.2.0
+python3=Python 3.11.2
+libc=glibc 2.36
+artifact=637b55a60e8a432024a67dc2abe436dbd2dfbaecbe346dbf0e8017f3c55b2227  /root/qual/warden
+version=warden 0.1.0-rc.9 — eBPF object 2398328 bytes (fnv-1a 696d745eedf04ddf)

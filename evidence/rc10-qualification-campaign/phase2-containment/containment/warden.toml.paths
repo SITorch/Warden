@@ -1,0 +1,5 @@
+cgroup=/sys/fs/cgroup/warden_contain_631
+veth=wcv0631
+netns=wcns631
+cloud=https://127.0.0.1:46167
+state_dir=/root/warden-containment-lqgxotve/state

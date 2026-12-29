@@ -1,0 +1,657 @@
+{
+ "unit_id": "A14-ransomware-r1",
+ "case_id": "A14",
+ "variant": "ransomware",
+ "repeat": 1,
+ "kind": "attack",
+ "policy": "respond_ransomware.toml",
+ "sensor": "responder_ransomware",
+ "guard_hook": null,
+ "guard_intent": null,
+ "is_expected_alert_control": false,
+ "claimed_evidence_class": "QUALIFICATION",
+ "status": "EXECUTED",
+ "blocked_reason": null,
+ "startup": {
+  "ok": true,
+  "pid": 1317,
+  "protect_count": 2,
+  "expected_immune": 2,
+  "invariant_ok": true,
+  "event_loop_line": "[2026-12-23T14:36:14.036Z INFO  warden::daemon] entering event loop",
+  "protect_line": "[2026-12-23T14:36:13.957Z INFO  warden::daemon] protecting 2 immune pid(s), 0 tripwire-only pid(s) (2 pushed to kernel)",
+  "guard_line": null,
+  "egress_line": null,
+  "settle_s": 1.5008910770000057,
+  "daemon_alive_before_teardown": null
+ },
+ "baseline": {
+  "log_offset": 199199,
+  "sink_seq": 71,
+  "journal_findings": [],
+  "sink_receipts": [
+   {
+    "seq": 71,
+    "method": "POST",
+    "path": "/api/v1/ingest/findings",
+    "headers": {
+     "host": "127.0.0.1",
+     "user-agent": "warden/0.1.0-rc.10",
+     "x-warden-schema": "warden.host-finding.v1",
+     "x-api-key": "warden-p4-local-sink-key",
+     "content-type": "application/json",
+     "content-length": "1754",
+     "connection": "keep-alive"
+    },
+    "valid_path": true,
+    "valid_auth": true,
+    "valid_schema": true,
+    "shape_ok": true,
+    "parse_error": null,
+    "valid": true,
+    "raw_body": "{\"action\":\"observed\",\"agent_id\":\"warden-p4-ransomware\",\"detail\":{\"reason\":\"optional_hook_degraded\",\"warnings\":[\"default egress telemetry: /sys/fs/cgroup unavailable (egress.cgroup_path /sys/fs/cgroup is the cgroup root (or an alias of it): attaching there would affect every process in this cgroup namespace. Name an isolated child cgroup.); unconnected UDP sendmsg()/sendto() telemetry unmonitored\"]},\"enforcement_requested\":false,\"event_id\":\"warden-p4-ransomware:1317:6b2bdc5d.3919f60c.0\",\"event_time_clock\":\"realtime_unix_ms\",\"event_time_source\":\"kernel_monotonic\",\"event_time_unix_ms\":1798036573957,\"event_type\":\"endpoint:self_degraded\",\"host\":\"warden-p4-ransomware\",\"identity_consistency\":\"not_applicable\",\"kernel_event_clock\":\"CLOCK_MONOTONIC\",\"kernel_event_conversion\":\"converted\",\"kernel_event_conversion_reason\":null,\"kernel_event_ts_ns\":1157849393319,\"kernel_event_unix_ms\":1798036573957,\"observed_at_unix_ms\":1798036573958,\"process\":{\"comm\":\"warden\",\"exe\":\"/root/qual/bin/warden\",\"pid\":1317,\"ppid\":0,\"starttime\":115519,\"uid\":0},\"schema_version\":\"warden.host-finding.v1\",\"sensor_health\":{\"dimensions\":{\"coverage_completeness\":\"UNKNOWN\",\"maintenance_state\":\"INACTIVE\",\"measurement_confidence\":\"UNVERIFIED\",\"operational_health\":\"UNKNOWN\"},\"loss_rate\":null,\"ring_loss\":\"UNKNOWN\",\"source\":\"no live measurement in this process\",\"state\":\"UNKNOWN\"},\"severity\":\"medium\",\"source\":\"warden\",\"summary\":\"optional BPF hooks unavailable at startup (1): default egress telemetry: /sys/fs/cgroup unavailable (egress.cgroup_path /sys/fs/cgroup is the cgroup root (or an alias of it): attaching there would affect every process in this cgroup namespace. Name an isolated child cgroup.); unconnected UDP sendmsg()/sendto() telemetry unmonitored\",\"target_pid\":null}",
+    "envelopes": [
+     {
+      "action": "observed",
+      "agent_id": "warden-p4-ransomware",
+      "detail": {
+       "reason": "optional_hook_degraded",
+       "warnings": [
+        "default egress telemetry: /sys/fs/cgroup unavailable (egress.cgroup_path /sys/fs/cgroup is the cgroup root (or an alias of it): attaching there would affect every process in this cgroup namespace. Name an isolated child cgroup.); unconnected UDP sendmsg()/sendto() telemetry unmonitored"
+       ]
+      },
+      "enforcement_requested": false,
+      "event_id": "warden-p4-ransomware:1317:6b2bdc5d.3919f60c.0",
+      "event_time_clock": "realtime_unix_ms",
+      "event_time_source": "kernel_monotonic",
+      "event_time_unix_ms": 1798036573957,
+      "event_type": "endpoint:self_degraded",
+      "host": "warden-p4-ransomware",
+      "identity_consistency": "not_applicable",
+      "kernel_event_clock": "CLOCK_MONOTONIC",
+      "kernel_event_conversion": "converted",
+      "kernel_event_conversion_reason": null,
+      "kernel_event_ts_ns": 1157849393319,
+      "kernel_event_unix_ms": 1798036573957,
+      "observed_at_unix_ms": 1798036573958,
+      "process": {
+       "comm": "warden",
+       "exe": "/root/qual/bin/warden",
+       "pid": 1317,
+       "ppid": 0,
+       "starttime": 115519,
+       "uid": 0
+      },
+      "schema_version": "warden.host-finding.v1",
+      "sensor_health": {
+       "dimensions": {
+        "coverage_completeness": "UNKNOWN",
+        "maintenance_state": "INACTIVE",
+        "measurement_confidence": "UNVERIFIED",
+        "operational_health": "UNKNOWN"
+       },
+       "loss_rate": null,
+       "ring_loss": "UNKNOWN",
+       "source": "no live measurement in this process",
+       "state": "UNKNOWN"
+      },
+      "severity": "medium",
+      "source": "warden",
+      "summary": "optional BPF hooks unavailable at startup (1): default egress telemetry: /sys/fs/cgroup unavailable (egress.cgroup_path /sys/fs/cgroup is the cgroup root (or an alias of it): attaching there would affect every process in this cgroup namespace. Name an isolated child cgroup.); unconnected UDP sendmsg()/sendto() telemetry unmonitored",
+      "target_pid": null
+     }
+    ],
+    "received_unix_ms": 1798036574159,
+    "received_monotonic": 1158.050565388,
+    "http_status": 200
+   }
+  ],
+  "sink_findings": [
+   {
+    "action": "observed",
+    "agent_id": "warden-p4-ransomware",
+    "detail": {
+     "reason": "optional_hook_degraded",
+     "warnings": [
+      "default egress telemetry: /sys/fs/cgroup unavailable (egress.cgroup_path /sys/fs/cgroup is the cgroup root (or an alias of it): attaching there would affect every process in this cgroup namespace. Name an isolated child cgroup.); unconnected UDP sendmsg()/sendto() telemetry unmonitored"
+     ]
+    },
+    "enforcement_requested": false,
+    "event_id": "warden-p4-ransomware:1317:6b2bdc5d.3919f60c.0",
+    "event_time_clock": "realtime_unix_ms",
+    "event_time_source": "kernel_monotonic",
+    "event_time_unix_ms": 1798036573957,
+    "event_type": "endpoint:self_degraded",
+    "host": "warden-p4-ransomware",
+    "identity_consistency": "not_applicable",
+    "kernel_event_clock": "CLOCK_MONOTONIC",
+    "kernel_event_conversion": "converted",
+    "kernel_event_conversion_reason": null,
+    "kernel_event_ts_ns": 1157849393319,
+    "kernel_event_unix_ms": 1798036573957,
+    "observed_at_unix_ms": 1798036573958,
+    "process": {
+     "comm": "warden",
+     "exe": "/root/qual/bin/warden",
+     "pid": 1317,
+     "ppid": 0,
+     "starttime": 115519,
+     "uid": 0
+    },
+    "schema_version": "warden.host-finding.v1",
+    "sensor_health": {
+     "dimensions": {
+      "coverage_completeness": "UNKNOWN",
+      "maintenance_state": "INACTIVE",
+      "measurement_confidence": "UNVERIFIED",
+      "operational_health": "UNKNOWN"
+     },
+     "loss_rate": null,
+     "ring_loss": "UNKNOWN",
+     "source": "no live measurement in this process",
+     "state": "UNKNOWN"
+    },
+    "severity": "medium",
+    "source": "warden",
+    "summary": "optional BPF hooks unavailable at startup (1): default egress telemetry: /sys/fs/cgroup unavailable (egress.cgroup_path /sys/fs/cgroup is the cgroup root (or an alias of it): attaching there would affect every process in this cgroup namespace. Name an isolated child cgroup.); unconnected UDP sendmsg()/sendto() telemetry unmonitored",
+    "target_pid": null,
+    "_sink_seq": 71,
+    "_sink_received_monotonic": 1158.050565388,
+    "_sink_valid": true
+   }
+  ],
+  "exclusions": [
+   {
+    "source": "sink",
+    "event_type": "endpoint:self_degraded",
+    "severity": "medium",
+    "pid": 1317,
+    "action": "observed"
+   }
+  ]
+ },
+ "trigger": {
+  "proc_pid": 1326,
+  "trigger_time_unix": 1798036575.5428908,
+  "actor_pid": 1326,
+  "helper": {
+   "helper_json": {
+    "op": "unlink",
+    "uid": 0,
+    "ok": true,
+    "errno": 0
+   },
+   "proc_pid": 1326,
+   "proc_alive": false,
+   "proc_returncode": -9
+  },
+  "victim_pid": 1316,
+  "victim_alive": true,
+  "sender_pid": null,
+  "sender_alive": null,
+  "control_pid": null,
+  "control_alive": null,
+  "daemon_alive": true
+ },
+ "window": {
+  "seconds_required": 7.0,
+  "duration_s": 7.001,
+  "log_offset": 199199,
+  "journal_findings": [
+   {
+    "event_id": "warden-p4-ransomware:1317:6b2bdc5f.24d79d83.1",
+    "severity": "critical",
+    "event_type": "endpoint:file_tamper",
+    "action": "killed",
+    "pid": 1326,
+    "line": "[2026-12-23T14:36:15.618Z WARN  warden::daemon] [event_id=warden-p4-ransomware:1317:6b2bdc5f.24d79d83.1] critical endpoint:file_tamper action=killed pid=1326"
+   }
+  ],
+  "sink_receipts": [
+   {
+    "seq": 72,
+    "method": "POST",
+    "path": "/api/v1/ingest/findings",
+    "headers": {
+     "host": "127.0.0.1",
+     "user-agent": "warden/0.1.0-rc.10",
+     "x-warden-schema": "warden.host-finding.v1",
+     "x-api-key": "warden-p4-local-sink-key",
+     "content-type": "application/json",
+     "content-length": "2296",
+     "connection": "keep-alive"
+    },
+    "valid_path": true,
+    "valid_auth": true,
+    "valid_schema": true,
+    "shape_ok": true,
+    "parse_error": null,
+    "valid": true,
+    "raw_body": "{\"action\":\"killed\",\"agent_id\":\"warden-p4-ransomware\",\"detail\":{\"audit_chain\":{\"detail_hash\":\"e8c9758dca6bde354da149d0b56fece5d04d6b2920e52fea95caa8154f993ce7\",\"hmac_tag\":\"a9b5026ed6a18acc7db9876a58123e2da6bfd8028db1d7748cf33ab215f666a4\",\"preimage_version\":2,\"prev_hash\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"record_hash\":\"b93bacf995181e5e2ca5b0449fd20c2ab123e2755a4d8f7be4afb98f91f92c60\",\"seq\":1},\"audit_detail_hash\":\"e8c9758dca6bde354da149d0b56fece5d04d6b2920e52fea95caa8154f993ce7\",\"audit_hmac_tag\":\"a9b5026ed6a18acc7db9876a58123e2da6bfd8028db1d7748cf33ab215f666a4\",\"audit_preimage_version\":2,\"audit_prev_hash\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"audit_record_hash\":\"b93bacf995181e5e2ca5b0449fd20c2ab123e2755a4d8f7be4afb98f91f92c60\",\"audit_seq\":1,\"filename\":\"/opt/warden-p4/p4_canary.txt\",\"in_app_cgroup\":true,\"incident_finding_count\":1,\"incident_id\":\"INC-000001\",\"mitre_techniques\":\"T1486\",\"operation\":\"unlink\",\"pid_ns\":4026531836,\"playbook_code\":\"PB-STANDARD-TRIAGE\",\"reason\":\"watched_name\",\"risk_score\":92},\"enforcement_requested\":true,\"event_id\":\"warden-p4-ransomware:1317:6b2bdc5f.24d79d83.1\",\"event_time_clock\":\"realtime_unix_ms\",\"event_time_source\":\"kernel_monotonic\",\"event_time_unix_ms\":1798036575558,\"event_type\":\"endpoint:file_tamper\",\"host\":\"warden-p4-ransomware\",\"identity_consistency\":\"not_applicable\",\"kernel_event_clock\":\"CLOCK_MONOTONIC\",\"kernel_event_conversion\":\"converted\",\"kernel_event_conversion_reason\":null,\"kernel_event_ts_ns\":1159449535853,\"kernel_event_unix_ms\":1798036575558,\"observed_at_unix_ms\":1798036575618,\"process\":{\"cgroup\":\"/warden_p4_app\",\"cmdline\":\"/opt/warden-p4/bin/p4helper unlink /opt/warden-p4/p4_canary.txt\",\"comm\":\"p4helper\",\"exe\":\"/opt/warden-p4/bin/p4helper\",\"pid\":1326,\"ppid\":839,\"starttime\":115943,\"uid\":0},\"schema_version\":\"warden.host-finding.v1\",\"sensor_health\":{\"dimensions\":{\"coverage_completeness\":\"UNKNOWN\",\"maintenance_state\":\"INACTIVE\",\"measurement_confidence\":\"UNVERIFIED\",\"operational_health\":\"UNKNOWN\"},\"loss_rate\":null,\"ring_loss\":\"UNKNOWN\",\"source\":\"no live measurement in this process\",\"state\":\"UNKNOWN\"},\"severity\":\"critical\",\"source\":\"warden\",\"summary\":\"sensitive-file tamper: pid 1326 (p4helper) unlinkd watched file /opt/warden-p4/p4_canary.txt\",\"target_pid\":null}",
+    "envelopes": [
+     {
+      "action": "killed",
+      "agent_id": "warden-p4-ransomware",
+      "detail": {
+       "audit_chain": {
+        "detail_hash": "e8c9758dca6bde354da149d0b56fece5d04d6b2920e52fea95caa8154f993ce7",
+        "hmac_tag": "a9b5026ed6a18acc7db9876a58123e2da6bfd8028db1d7748cf33ab215f666a4",
+        "preimage_version": 2,
+        "prev_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+        "record_hash": "b93bacf995181e5e2ca5b0449fd20c2ab123e2755a4d8f7be4afb98f91f92c60",
+        "seq": 1
+       },
+       "audit_detail_hash": "e8c9758dca6bde354da149d0b56fece5d04d6b2920e52fea95caa8154f993ce7",
+       "audit_hmac_tag": "a9b5026ed6a18acc7db9876a58123e2da6bfd8028db1d7748cf33ab215f666a4",
+       "audit_preimage_version": 2,
+       "audit_prev_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+       "audit_record_hash": "b93bacf995181e5e2ca5b0449fd20c2ab123e2755a4d8f7be4afb98f91f92c60",
+       "audit_seq": 1,
+       "filename": "/opt/warden-p4/p4_canary.txt",
+       "in_app_cgroup": true,
+       "incident_finding_count": 1,
+       "incident_id": "INC-000001",
+       "mitre_techniques": "T1486",
+       "operation": "unlink",
+       "pid_ns": 4026531836,
+       "playbook_code": "PB-STANDARD-TRIAGE",
+       "reason": "watched_name",
+       "risk_score": 92
+      },
+      "enforcement_requested": true,
+      "event_id": "warden-p4-ransomware:1317:6b2bdc5f.24d79d83.1",
+      "event_time_clock": "realtime_unix_ms",
+      "event_time_source": "kernel_monotonic",
+      "event_time_unix_ms": 1798036575558,
+      "event_type": "endpoint:file_tamper",
+      "host": "warden-p4-ransomware",
+      "identity_consistency": "not_applicable",
+      "kernel_event_clock": "CLOCK_MONOTONIC",
+      "kernel_event_conversion": "converted",
+      "kernel_event_conversion_reason": null,
+      "kernel_event_ts_ns": 1159449535853,
+      "kernel_event_unix_ms": 1798036575558,
+      "observed_at_unix_ms": 1798036575618,
+      "process": {
+       "cgroup": "/warden_p4_app",
+       "cmdline": "/opt/warden-p4/bin/p4helper unlink /opt/warden-p4/p4_canary.txt",
+       "comm": "p4helper",
+       "exe": "/opt/warden-p4/bin/p4helper",
+       "pid": 1326,
+       "ppid": 839,
+       "starttime": 115943,
+       "uid": 0
+      },
+      "schema_version": "warden.host-finding.v1",
+      "sensor_health": {
+       "dimensions": {
+        "coverage_completeness": "UNKNOWN",
+        "maintenance_state": "INACTIVE",
+        "measurement_confidence": "UNVERIFIED",
+        "operational_health": "UNKNOWN"
+       },
+       "loss_rate": null,
+       "ring_loss": "UNKNOWN",
+       "source": "no live measurement in this process",
+       "state": "UNKNOWN"
+      },
+      "severity": "critical",
+      "source": "warden",
+      "summary": "sensitive-file tamper: pid 1326 (p4helper) unlinkd watched file /opt/warden-p4/p4_canary.txt",
+      "target_pid": null
+     }
+    ],
+    "received_unix_ms": 1798036575761,
+    "received_monotonic": 1159.652740242,
+    "http_status": 200
+   }
+  ],
+  "sink_findings": [
+   {
+    "action": "killed",
+    "agent_id": "warden-p4-ransomware",
+    "detail": {
+     "audit_chain": {
+      "detail_hash": "e8c9758dca6bde354da149d0b56fece5d04d6b2920e52fea95caa8154f993ce7",
+      "hmac_tag": "a9b5026ed6a18acc7db9876a58123e2da6bfd8028db1d7748cf33ab215f666a4",
+      "preimage_version": 2,
+      "prev_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+      "record_hash": "b93bacf995181e5e2ca5b0449fd20c2ab123e2755a4d8f7be4afb98f91f92c60",
+      "seq": 1
+     },
+     "audit_detail_hash": "e8c9758dca6bde354da149d0b56fece5d04d6b2920e52fea95caa8154f993ce7",
+     "audit_hmac_tag": "a9b5026ed6a18acc7db9876a58123e2da6bfd8028db1d7748cf33ab215f666a4",
+     "audit_preimage_version": 2,
+     "audit_prev_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+     "audit_record_hash": "b93bacf995181e5e2ca5b0449fd20c2ab123e2755a4d8f7be4afb98f91f92c60",
+     "audit_seq": 1,
+     "filename": "/opt/warden-p4/p4_canary.txt",
+     "in_app_cgroup": true,
+     "incident_finding_count": 1,
+     "incident_id": "INC-000001",
+     "mitre_techniques": "T1486",
+     "operation": "unlink",
+     "pid_ns": 4026531836,
+     "playbook_code": "PB-STANDARD-TRIAGE",
+     "reason": "watched_name",
+     "risk_score": 92
+    },
+    "enforcement_requested": true,
+    "event_id": "warden-p4-ransomware:1317:6b2bdc5f.24d79d83.1",
+    "event_time_clock": "realtime_unix_ms",
+    "event_time_source": "kernel_monotonic",
+    "event_time_unix_ms": 1798036575558,
+    "event_type": "endpoint:file_tamper",
+    "host": "warden-p4-ransomware",
+    "identity_consistency": "not_applicable",
+    "kernel_event_clock": "CLOCK_MONOTONIC",
+    "kernel_event_conversion": "converted",
+    "kernel_event_conversion_reason": null,
+    "kernel_event_ts_ns": 1159449535853,
+    "kernel_event_unix_ms": 1798036575558,
+    "observed_at_unix_ms": 1798036575618,
+    "process": {
+     "cgroup": "/warden_p4_app",
+     "cmdline": "/opt/warden-p4/bin/p4helper unlink /opt/warden-p4/p4_canary.txt",
+     "comm": "p4helper",
+     "exe": "/opt/warden-p4/bin/p4helper",
+     "pid": 1326,
+     "ppid": 839,
+     "starttime": 115943,
+     "uid": 0
+    },
+    "schema_version": "warden.host-finding.v1",
+    "sensor_health": {
+     "dimensions": {
+      "coverage_completeness": "UNKNOWN",
+      "maintenance_state": "INACTIVE",
+      "measurement_confidence": "UNVERIFIED",
+      "operational_health": "UNKNOWN"
+     },
+     "loss_rate": null,
+     "ring_loss": "UNKNOWN",
+     "source": "no live measurement in this process",
+     "state": "UNKNOWN"
+    },
+    "severity": "critical",
+    "source": "warden",
+    "summary": "sensitive-file tamper: pid 1326 (p4helper) unlinkd watched file /opt/warden-p4/p4_canary.txt",
+    "target_pid": null,
+    "_sink_seq": 72,
+    "_sink_received_monotonic": 1159.652740242,
+    "_sink_valid": true
+   }
+  ],
+  "invalid_sink_requests": [],
+  "raw_alert_summary": {
+   "source": "sink",
+   "trigger_pid": 1326,
+   "attributed": [
+    {
+     "source": "sink",
+     "event_id": "warden-p4-ransomware:1317:6b2bdc5f.24d79d83.1",
+     "event_type": "endpoint:file_tamper",
+     "severity": "critical",
+     "reason": "watched_name",
+     "actor_pid": 1326,
+     "target_pid": null,
+     "action": "killed",
+     "attributed_to_trigger": true
+    }
+   ],
+   "unattributed": [],
+   "journal_attributed_count": 1
+  }
+ },
+ "counters": null,
+ "detection": {
+  "expected": {
+   "event_type": "endpoint:file_tamper",
+   "severity": "critical",
+   "reason": "watched_name",
+   "actor_pid": 1326,
+   "operation": "unlink",
+   "filename_contains": "p4_canary.txt"
+  },
+  "tp": true,
+  "fn": false,
+  "tn": null,
+  "fp": null,
+  "matched_envelopes": [
+   {
+    "action": "killed",
+    "agent_id": "warden-p4-ransomware",
+    "detail": {
+     "audit_chain": {
+      "detail_hash": "e8c9758dca6bde354da149d0b56fece5d04d6b2920e52fea95caa8154f993ce7",
+      "hmac_tag": "a9b5026ed6a18acc7db9876a58123e2da6bfd8028db1d7748cf33ab215f666a4",
+      "preimage_version": 2,
+      "prev_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+      "record_hash": "b93bacf995181e5e2ca5b0449fd20c2ab123e2755a4d8f7be4afb98f91f92c60",
+      "seq": 1
+     },
+     "audit_detail_hash": "e8c9758dca6bde354da149d0b56fece5d04d6b2920e52fea95caa8154f993ce7",
+     "audit_hmac_tag": "a9b5026ed6a18acc7db9876a58123e2da6bfd8028db1d7748cf33ab215f666a4",
+     "audit_preimage_version": 2,
+     "audit_prev_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+     "audit_record_hash": "b93bacf995181e5e2ca5b0449fd20c2ab123e2755a4d8f7be4afb98f91f92c60",
+     "audit_seq": 1,
+     "filename": "/opt/warden-p4/p4_canary.txt",
+     "in_app_cgroup": true,
+     "incident_finding_count": 1,
+     "incident_id": "INC-000001",
+     "mitre_techniques": "T1486",
+     "operation": "unlink",
+     "pid_ns": 4026531836,
+     "playbook_code": "PB-STANDARD-TRIAGE",
+     "reason": "watched_name",
+     "risk_score": 92
+    },
+    "enforcement_requested": true,
+    "event_id": "warden-p4-ransomware:1317:6b2bdc5f.24d79d83.1",
+    "event_time_clock": "realtime_unix_ms",
+    "event_time_source": "kernel_monotonic",
+    "event_time_unix_ms": 1798036575558,
+    "event_type": "endpoint:file_tamper",
+    "host": "warden-p4-ransomware",
+    "identity_consistency": "not_applicable",
+    "kernel_event_clock": "CLOCK_MONOTONIC",
+    "kernel_event_conversion": "converted",
+    "kernel_event_conversion_reason": null,
+    "kernel_event_ts_ns": 1159449535853,
+    "kernel_event_unix_ms": 1798036575558,
+    "observed_at_unix_ms": 1798036575618,
+    "process": {
+     "cgroup": "/warden_p4_app",
+     "cmdline": "/opt/warden-p4/bin/p4helper unlink /opt/warden-p4/p4_canary.txt",
+     "comm": "p4helper",
+     "exe": "/opt/warden-p4/bin/p4helper",
+     "pid": 1326,
+     "ppid": 839,
+     "starttime": 115943,
+     "uid": 0
+    },
+    "schema_version": "warden.host-finding.v1",
+    "sensor_health": {
+     "dimensions": {
+      "coverage_completeness": "UNKNOWN",
+      "maintenance_state": "INACTIVE",
+      "measurement_confidence": "UNVERIFIED",
+      "operational_health": "UNKNOWN"
+     },
+     "loss_rate": null,
+     "ring_loss": "UNKNOWN",
+     "source": "no live measurement in this process",
+     "state": "UNKNOWN"
+    },
+    "severity": "critical",
+    "source": "warden",
+    "summary": "sensitive-file tamper: pid 1326 (p4helper) unlinkd watched file /opt/warden-p4/p4_canary.txt",
+    "target_pid": null,
+    "_sink_seq": 72,
+    "_sink_received_monotonic": 1159.652740242,
+    "_sink_valid": true
+   }
+  ],
+  "journal_basic_matches": [
+   {
+    "event_id": "warden-p4-ransomware:1317:6b2bdc5f.24d79d83.1",
+    "severity": "critical",
+    "event_type": "endpoint:file_tamper",
+    "action": "killed",
+    "pid": 1326,
+    "line": "[2026-12-23T14:36:15.618Z WARN  warden::daemon] [event_id=warden-p4-ransomware:1317:6b2bdc5f.24d79d83.1] critical endpoint:file_tamper action=killed pid=1326"
+   }
+  ],
+  "raw_alert_present": true,
+  "raw_alert_summary": {
+   "source": "sink",
+   "trigger_pid": 1326,
+   "attributed": [
+    {
+     "source": "sink",
+     "event_id": "warden-p4-ransomware:1317:6b2bdc5f.24d79d83.1",
+     "event_type": "endpoint:file_tamper",
+     "severity": "critical",
+     "reason": "watched_name",
+     "actor_pid": 1326,
+     "target_pid": null,
+     "action": "killed",
+     "attributed_to_trigger": true
+    }
+   ],
+   "unattributed": [],
+   "journal_attributed_count": 1
+  },
+  "severity_expected": "critical",
+  "severity_observed": [
+   "critical"
+  ],
+  "severity_escalated": false,
+  "adjudication": "attack_positive"
+ },
+ "enforcement": {
+  "class": "kill_responder",
+  "expected": "finding action=killed, attacker SIGKILLed, victim survives",
+  "ok": true,
+  "tp": true,
+  "fn": false,
+  "fp": null,
+  "tn": null,
+  "applicable": true,
+  "details": {
+   "attacker_dead": true,
+   "attacker_returncode": -9,
+   "attacker_sigkill": true,
+   "sink_action_killed": [
+    {
+     "action": "killed",
+     "agent_id": "warden-p4-ransomware",
+     "detail": {
+      "audit_chain": {
+       "detail_hash": "e8c9758dca6bde354da149d0b56fece5d04d6b2920e52fea95caa8154f993ce7",
+       "hmac_tag": "a9b5026ed6a18acc7db9876a58123e2da6bfd8028db1d7748cf33ab215f666a4",
+       "preimage_version": 2,
+       "prev_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+       "record_hash": "b93bacf995181e5e2ca5b0449fd20c2ab123e2755a4d8f7be4afb98f91f92c60",
+       "seq": 1
+      },
+      "audit_detail_hash": "e8c9758dca6bde354da149d0b56fece5d04d6b2920e52fea95caa8154f993ce7",
+      "audit_hmac_tag": "a9b5026ed6a18acc7db9876a58123e2da6bfd8028db1d7748cf33ab215f666a4",
+      "audit_preimage_version": 2,
+      "audit_prev_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+      "audit_record_hash": "b93bacf995181e5e2ca5b0449fd20c2ab123e2755a4d8f7be4afb98f91f92c60",
+      "audit_seq": 1,
+      "filename": "/opt/warden-p4/p4_canary.txt",
+      "in_app_cgroup": true,
+      "incident_finding_count": 1,
+      "incident_id": "INC-000001",
+      "mitre_techniques": "T1486",
+      "operation": "unlink",
+      "pid_ns": 4026531836,
+      "playbook_code": "PB-STANDARD-TRIAGE",
+      "reason": "watched_name",
+      "risk_score": 92
+     },
+     "enforcement_requested": true,
+     "event_id": "warden-p4-ransomware:1317:6b2bdc5f.24d79d83.1",
+     "event_time_clock": "realtime_unix_ms",
+     "event_time_source": "kernel_monotonic",
+     "event_time_unix_ms": 1798036575558,
+     "event_type": "endpoint:file_tamper",
+     "host": "warden-p4-ransomware",
+     "identity_consistency": "not_applicable",
+     "kernel_event_clock": "CLOCK_MONOTONIC",
+     "kernel_event_conversion": "converted",
+     "kernel_event_conversion_reason": null,
+     "kernel_event_ts_ns": 1159449535853,
+     "kernel_event_unix_ms": 1798036575558,
+     "observed_at_unix_ms": 1798036575618,
+     "process": {
+      "cgroup": "/warden_p4_app",
+      "cmdline": "/opt/warden-p4/bin/p4helper unlink /opt/warden-p4/p4_canary.txt",
+      "comm": "p4helper",
+      "exe": "/opt/warden-p4/bin/p4helper",
+      "pid": 1326,
+      "ppid": 839,
+      "starttime": 115943,
+      "uid": 0
+     },
+     "schema_version": "warden.host-finding.v1",
+     "sensor_health": {
+      "dimensions": {
+       "coverage_completeness": "UNKNOWN",
+       "maintenance_state": "INACTIVE",
+       "measurement_confidence": "UNVERIFIED",
+       "operational_health": "UNKNOWN"
+      },
+      "loss_rate": null,
+      "ring_loss": "UNKNOWN",
+      "source": "no live measurement in this process",
+      "state": "UNKNOWN"
+     },
+     "severity": "critical",
+     "source": "warden",
+     "summary": "sensitive-file tamper: pid 1326 (p4helper) unlinkd watched file /opt/warden-p4/p4_canary.txt",
+     "target_pid": null,
+     "_sink_seq": 72,
+     "_sink_received_monotonic": 1159.652740242,
+     "_sink_valid": true
+    }
+   ],
+   "journal_action_killed": [
+    {
+     "event_id": "warden-p4-ransomware:1317:6b2bdc5f.24d79d83.1",
+     "severity": "critical",
+     "event_type": "endpoint:file_tamper",
+     "action": "killed",
+     "pid": 1326,
+     "line": "[2026-12-23T14:36:15.618Z WARN  warden::daemon] [event_id=warden-p4-ransomware:1317:6b2bdc5f.24d79d83.1] critical endpoint:file_tamper action=killed pid=1326"
+    }
+   ],
+   "victim_alive": true
+  }
+ },
+ "teardown": {
+  "disarmed": null,
+  "disarm_line": null,
+  "daemon_exit": 0,
+  "teardown_error": null
+ },
+ "cleanup": {
+  "guard_key_uid": 65534,
+  "guard_key_mode": "0o600",
+  "children_reaped": true,
+  "cgroup_procs": {
+   "warden_p4_app": [],
+   "warden_p4_sibling": []
+  },
+  "cgroup_empty": true,
+  "pins_after_ok": true
+ },
+ "pins_pre_ok": true,
+ "error_traceback": null,
+ "mismatches": [],
+ "raw_log_rel": "units/A14-ransomware-r1/warden.log",
+ "out_dir_rel": "units/A14-ransomware-r1"
+}

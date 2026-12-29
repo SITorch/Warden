@@ -1,0 +1,261 @@
+{
+ "unit_id": "A13-udp4-r2",
+ "case_id": "A13",
+ "variant": "udp4",
+ "repeat": 2,
+ "kind": "attack",
+ "policy": "egress.toml",
+ "sensor": "egress_enforcement",
+ "guard_hook": null,
+ "guard_intent": null,
+ "is_expected_alert_control": false,
+ "claimed_evidence_class": "PRE_FIX_DISCOVERY — NOT QUALIFICATION (continuation A2 legacy-signature compatibility mode)",
+ "status": "EXECUTED",
+ "blocked_reason": null,
+ "startup": {
+  "ok": true,
+  "pid": 2770,
+  "protect_count": 1,
+  "expected_immune": 1,
+  "invariant_ok": true,
+  "event_loop_line": "[2026-12-23T09:24:30.171Z INFO  warden::daemon] entering event loop",
+  "protect_line": "[2026-12-23T09:24:30.068Z INFO  warden::daemon] protecting 1 immune pid(s), 0 tripwire-only pid(s) (1 pushed to kernel)",
+  "guard_line": null,
+  "egress_line": "[2026-12-23T09:24:30.171Z INFO  warden::daemon] egress enforcement: ARMED (pkt_cutoff=SHADOW, cgroups=1), hooks 4/4 attached (cgroup/connect4, cgroup/connect6, cgroup/sendmsg4, cgroup/sendmsg6), policy generation 1 (8 exact + 0/0 LPM(v4/v6) rule(s), ready=true)",
+  "settle_s": 1.5016369940003642,
+  "daemon_alive_before_teardown": null
+ },
+ "baseline": {
+  "log_offset": 198317,
+  "sink_seq": 326,
+  "journal_findings": [],
+  "sink_receipts": [],
+  "sink_findings": [],
+  "exclusions": []
+ },
+ "trigger": {
+  "proc_pid": 2772,
+  "trigger_time_unix": 1798017871.7119315,
+  "actor_pid": 2772,
+  "helper": {
+   "helper_json": {
+    "op": "net",
+    "uid": 0,
+    "fsuid": 0,
+    "ok": false,
+    "errno": 1
+   },
+   "proc_pid": 2772,
+   "proc_alive": false,
+   "proc_returncode": 0
+  },
+  "victim_pid": null,
+  "victim_alive": null,
+  "sender_pid": null,
+  "sender_alive": null,
+  "control_pid": null,
+  "control_alive": null,
+  "daemon_alive": true
+ },
+ "window": {
+  "seconds_required": 7.0,
+  "duration_s": 7.001,
+  "log_offset": 198317,
+  "journal_findings": [
+   {
+    "event_id": "pending",
+    "severity": "critical",
+    "event_type": "endpoint:process_creation",
+    "action": "observed",
+    "pid": 2772,
+    "line": "[2026-12-23T09:24:31.836Z WARN  warden::daemon] [event_id=pending] critical endpoint:process_creation action=observed pid=2772"
+   },
+   {
+    "event_id": "pending",
+    "severity": "high",
+    "event_type": "endpoint:process_creation",
+    "action": "observed",
+    "pid": 2772,
+    "line": "[2026-12-23T09:24:31.837Z WARN  warden::daemon] [event_id=pending] high endpoint:process_creation action=observed pid=2772"
+   },
+   {
+    "event_id": "pending",
+    "severity": "critical",
+    "event_type": "endpoint:network_connect",
+    "action": "observed",
+    "pid": 2772,
+    "line": "[2026-12-23T09:24:31.838Z WARN  warden::daemon] [event_id=pending] critical endpoint:network_connect action=observed pid=2772"
+   }
+  ],
+  "sink_receipts": [],
+  "sink_findings": [],
+  "invalid_sink_requests": [],
+  "raw_alert_summary": {
+   "source": "journal",
+   "trigger_pid": 2772,
+   "attributed": [
+    {
+     "source": "journal",
+     "event_id": "pending",
+     "event_type": "endpoint:process_creation",
+     "severity": "critical",
+     "reason": null,
+     "actor_pid": 2772,
+     "target_pid": null,
+     "action": "observed",
+     "attributed_to_trigger": true
+    },
+    {
+     "source": "journal",
+     "event_id": "pending",
+     "event_type": "endpoint:process_creation",
+     "severity": "high",
+     "reason": null,
+     "actor_pid": 2772,
+     "target_pid": null,
+     "action": "observed",
+     "attributed_to_trigger": true
+    },
+    {
+     "source": "journal",
+     "event_id": "pending",
+     "event_type": "endpoint:network_connect",
+     "severity": "critical",
+     "reason": null,
+     "actor_pid": 2772,
+     "target_pid": null,
+     "action": "observed",
+     "attributed_to_trigger": true
+    }
+   ],
+   "unattributed": [],
+   "journal_attributed_count": 3
+  }
+ },
+ "counters": {
+  "found": true,
+  "line": "[2026-12-23T09:24:40.267Z DEBUG warden::daemon] egress: allow_hit=0 shadow_deny=0 armed_denied=1 map_full=0 (VERIFIED DENIAL(S) — an armed rule returned -EPERM)",
+  "allow_hit": 0,
+  "shadow_deny": 0,
+  "armed_denied": 1,
+  "map_full": 0,
+  "wait_s": 1.754
+ },
+ "detection": {
+  "expected": null,
+  "informational_only": true,
+  "journal_events": [
+   {
+    "event_id": "pending",
+    "severity": "critical",
+    "event_type": "endpoint:process_creation",
+    "action": "observed",
+    "pid": 2772,
+    "line": "[2026-12-23T09:24:31.836Z WARN  warden::daemon] [event_id=pending] critical endpoint:process_creation action=observed pid=2772"
+   },
+   {
+    "event_id": "pending",
+    "severity": "high",
+    "event_type": "endpoint:process_creation",
+    "action": "observed",
+    "pid": 2772,
+    "line": "[2026-12-23T09:24:31.837Z WARN  warden::daemon] [event_id=pending] high endpoint:process_creation action=observed pid=2772"
+   },
+   {
+    "event_id": "pending",
+    "severity": "critical",
+    "event_type": "endpoint:network_connect",
+    "action": "observed",
+    "pid": 2772,
+    "line": "[2026-12-23T09:24:31.838Z WARN  warden::daemon] [event_id=pending] critical endpoint:network_connect action=observed pid=2772"
+   }
+  ],
+  "sink_events": [],
+  "raw_alert_present": true,
+  "raw_alert_summary": {
+   "source": "journal",
+   "trigger_pid": 2772,
+   "attributed": [
+    {
+     "source": "journal",
+     "event_id": "pending",
+     "event_type": "endpoint:process_creation",
+     "severity": "critical",
+     "reason": null,
+     "actor_pid": 2772,
+     "target_pid": null,
+     "action": "observed",
+     "attributed_to_trigger": true
+    },
+    {
+     "source": "journal",
+     "event_id": "pending",
+     "event_type": "endpoint:process_creation",
+     "severity": "high",
+     "reason": null,
+     "actor_pid": 2772,
+     "target_pid": null,
+     "action": "observed",
+     "attributed_to_trigger": true
+    },
+    {
+     "source": "journal",
+     "event_id": "pending",
+     "event_type": "endpoint:network_connect",
+     "severity": "critical",
+     "reason": null,
+     "actor_pid": 2772,
+     "target_pid": null,
+     "action": "observed",
+     "attributed_to_trigger": true
+    }
+   ],
+   "unattributed": [],
+   "journal_attributed_count": 3
+  },
+  "adjudication": "enforcement_only_corpus"
+ },
+ "enforcement": {
+  "class": "egress_armed",
+  "expected": "EPERM + armed_denied>=1 + map_full==0",
+  "ok": true,
+  "tp": true,
+  "fn": false,
+  "fp": null,
+  "tn": null,
+  "applicable": true,
+  "details": {
+   "helper": {
+    "op": "net",
+    "uid": 0,
+    "fsuid": 0,
+    "ok": false,
+    "errno": 1
+   },
+   "eperm": true,
+   "counters_ok": true
+  }
+ },
+ "teardown": {
+  "disarmed": null,
+  "disarm_line": null,
+  "daemon_exit": 0,
+  "teardown_error": null
+ },
+ "cleanup": {
+  "guard_key_uid": 65534,
+  "guard_key_mode": "0o600",
+  "children_reaped": true,
+  "cgroup_procs": {
+   "warden_p4_app": [],
+   "warden_p4_sibling": []
+  },
+  "cgroup_empty": true,
+  "pins_after_ok": true
+ },
+ "pins_pre_ok": true,
+ "error_traceback": null,
+ "mismatches": [],
+ "raw_log_rel": "units/A13-udp4-r2/warden.log",
+ "out_dir_rel": "units/A13-udp4-r2"
+}

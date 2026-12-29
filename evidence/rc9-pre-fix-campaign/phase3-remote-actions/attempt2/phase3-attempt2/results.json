@@ -1,0 +1,2651 @@
+{
+  "cases": [
+    {
+      "ack": {
+        "acked_at": "2026-12-22T13:52:00.017192595Z",
+        "action": "kill_process",
+        "created_at": "2026-12-22T13:51:59.258357267Z",
+        "dispatched_at": "2026-12-22T13:51:59.372870472Z",
+        "expires_at": "2026-12-22T13:56:59.258357267Z",
+        "id": "18154703-bcec-4def-b697-b9aa2c9672f4",
+        "issued_by": "bootstrap-owner",
+        "node_id": "44f9a236-eda2-4847-83c5-5fc6d014085a",
+        "payload": {
+          "pid": 2231,
+          "signal": "SIGTERM",
+          "start_time": 378242
+        },
+        "payload_sha256": "cfd083ed5f7899834980cc1e7146a5eb33f41bfbd9cdd6694a39283b29074d8c",
+        "result_summary": "killed: delivered sig=15 to pid 2231 via pidfd_send_signal",
+        "signature_ed25519": "744537788c2639ba6c1257cc91dc2c16792dd692c7362fd07e2c6fe214720216605a7b3c239987124b68065974adf5bf12e19f53f31c0ee968aadc68dfb9b40a",
+        "status": "ACKED",
+        "succeeded": true,
+        "tenant_id": "default"
+      },
+      "action": "kill_process",
+      "category": "positive",
+      "checks": [
+        {
+          "detail": "http=201",
+          "name": "issue",
+          "ok": true
+        },
+        {
+          "detail": "ack={'id': '18154703-bcec-4def-b697-b9aa2c9672f4', 'tenant_id': 'default', 'node_id': '44f9a236-eda2-4847-83c5-5fc6d014085a', 'action': 'kill_process', 'payload': {'pid': 2231, 'signal': 'SIGTERM', 'start_time': 378242}, 'payload_sha256': 'cfd083ed5f7899834980cc1e7146a5eb33f41bfbd9cdd6694a39283b29074d8c', 'signature_ed25519': '744537788c2639ba6c1257cc91dc2c16792dd692c7362fd07e2c6fe214720216605a7b3c239987124b68065974adf5bf12e19f53f31c0ee968aadc68dfb9b40a', 'status': 'ACKED', 'result_summary': 'killed: delivered sig=15 to pid 2231 via pidfd_send_signal', 'issued_by': 'bootstrap-owner', 'expires_at': '2026-12-22T13:56:59.258357267Z', 'dispatched_at': '2026-12-22T13:51:59.372870472Z', 'acked_at': '2026-12-22T13:52:00.017192595Z', 'created_at': '2026-12-22T13:51:59.258357267Z', 'succeeded': True}",
+          "name": "ack",
+          "ok": true
+        },
+        {
+          "detail": "summary=killed: delivered sig=15 to pid 2231 via pidfd_send_signal",
+          "name": "summary",
+          "ok": true
+        },
+        {
+          "detail": "alive=False",
+          "name": "process_gone",
+          "ok": true
+        },
+        {
+          "detail": "id=18154703-bcec-4def-b697-b9aa2c9672f4",
+          "name": "daemon_log",
+          "ok": true
+        }
+      ],
+      "command_id": "18154703-bcec-4def-b697-b9aa2c9672f4",
+      "expected": "command ACKED and target process terminates",
+      "issue": {
+        "body": "{\"id\":\"18154703-bcec-4def-b697-b9aa2c9672f4\",\"tenant_id\":\"default\",\"node_id\":\"44f9a236-eda2-4847-83c5-5fc6d014085a\",\"action\":\"kill_process\",\"payload\":{\"pid\":2231,\"signal\":\"SIGTERM\",\"start_time\":378242},\"payload_sha256\":\"cfd083ed5f7899834980cc1e7146a5eb33f41bfbd9cdd6694a39283b29074d8c\",\"signature_ed25519\":\"744537788c2639ba6c1257cc91dc2c16792dd692c7362fd07e2c6fe214720216605a7b3c239987124b68065974adf5bf12e19f53f31c0ee968aadc68dfb9b40a\",\"status\":\"PENDING\",\"issued_by\":\"bootstrap-owner\",\"expires_at\":\"2026-12-22T13:56:59.258357267Z\",\"created_at\":\"2026-12-22T13:51:59.258357267Z\"}\n",
+        "http_status": 201
+      },
+      "name": "kill.positive.sigterm",
+      "notes": "",
+      "payload": {
+        "pid": 2231,
+        "signal": "SIGTERM",
+        "start_time": 378242
+      },
+      "verdict": "PASS"
+    },
+    {
+      "ack": {
+        "acked_at": "2026-12-22T13:52:00.86080455Z",
+        "action": "kill_process",
+        "created_at": "2026-12-22T13:52:00.105719535Z",
+        "dispatched_at": "2026-12-22T13:52:00.220597638Z",
+        "expires_at": "2026-12-22T13:57:00.105719535Z",
+        "id": "a3c1cfd9-5ebf-4daf-96c9-d88aa282d4ac",
+        "issued_by": "bootstrap-owner",
+        "node_id": "44f9a236-eda2-4847-83c5-5fc6d014085a",
+        "payload": {
+          "pid": 2232,
+          "signal": "SIGKILL",
+          "start_time": 378328
+        },
+        "payload_sha256": "b917e0e02c8e25d4ae08a58afa97291c2fdde2169da5da6d1f5ca28d8e7d117e",
+        "result_summary": "killed: delivered sig=9 to pid 2232 via pidfd_send_signal",
+        "signature_ed25519": "bb87a47cfd2bdabb0554e8d2633db18104409ad34854ac58da88aa7d2fb87424afa0ce9cdcb16db5eaefc413a472def63fe90c756dfc0655bcaf493a34bc2e04",
+        "status": "ACKED",
+        "succeeded": true,
+        "tenant_id": "default"
+      },
+      "action": "kill_process",
+      "category": "positive",
+      "checks": [
+        {
+          "detail": "http=201",
+          "name": "issue",
+          "ok": true
+        },
+        {
+          "detail": "ack={'id': 'a3c1cfd9-5ebf-4daf-96c9-d88aa282d4ac', 'tenant_id': 'default', 'node_id': '44f9a236-eda2-4847-83c5-5fc6d014085a', 'action': 'kill_process', 'payload': {'pid': 2232, 'signal': 'SIGKILL', 'start_time': 378328}, 'payload_sha256': 'b917e0e02c8e25d4ae08a58afa97291c2fdde2169da5da6d1f5ca28d8e7d117e', 'signature_ed25519': 'bb87a47cfd2bdabb0554e8d2633db18104409ad34854ac58da88aa7d2fb87424afa0ce9cdcb16db5eaefc413a472def63fe90c756dfc0655bcaf493a34bc2e04', 'status': 'ACKED', 'result_summary': 'killed: delivered sig=9 to pid 2232 via pidfd_send_signal', 'issued_by': 'bootstrap-owner', 'expires_at': '2026-12-22T13:57:00.105719535Z', 'dispatched_at': '2026-12-22T13:52:00.220597638Z', 'acked_at': '2026-12-22T13:52:00.86080455Z', 'created_at': '2026-12-22T13:52:00.105719535Z', 'succeeded': True}",
+          "name": "ack",
+          "ok": true
+        },
+        {
+          "detail": "summary=killed: delivered sig=9 to pid 2232 via pidfd_send_signal",
+          "name": "summary",
+          "ok": true
+        },
+        {
+          "detail": "alive=False",
+          "name": "process_gone",
+          "ok": true
+        },
+        {
+          "detail": "id=a3c1cfd9-5ebf-4daf-96c9-d88aa282d4ac",
+          "name": "daemon_log",
+          "ok": true
+        }
+      ],
+      "command_id": "a3c1cfd9-5ebf-4daf-96c9-d88aa282d4ac",
+      "expected": "command ACKED and target process terminates",
+      "issue": {
+        "body": "{\"id\":\"a3c1cfd9-5ebf-4daf-96c9-d88aa282d4ac\",\"tenant_id\":\"default\",\"node_id\":\"44f9a236-eda2-4847-83c5-5fc6d014085a\",\"action\":\"kill_process\",\"payload\":{\"pid\":2232,\"signal\":\"SIGKILL\",\"start_time\":378328},\"payload_sha256\":\"b917e0e02c8e25d4ae08a58afa97291c2fdde2169da5da6d1f5ca28d8e7d117e\",\"signature_ed25519\":\"bb87a47cfd2bdabb0554e8d2633db18104409ad34854ac58da88aa7d2fb87424afa0ce9cdcb16db5eaefc413a472def63fe90c756dfc0655bcaf493a34bc2e04\",\"status\":\"PENDING\",\"issued_by\":\"bootstrap-owner\",\"expires_at\":\"2026-12-22T13:57:00.105719535Z\",\"created_at\":\"2026-12-22T13:52:00.105719535Z\"}\n",
+        "http_status": 201
+      },
+      "name": "kill.positive.sigkill",
+      "notes": "",
+      "payload": {
+        "pid": 2232,
+        "signal": "SIGKILL",
+        "start_time": 378328
+      },
+      "verdict": "PASS"
+    },
+    {
+      "ack": {
+        "acked_at": "2026-12-22T13:52:01.660661515Z",
+        "action": "kill_process",
+        "created_at": "2026-12-22T13:52:00.953090022Z",
+        "dispatched_at": "2026-12-22T13:52:01.060625168Z",
+        "expires_at": "2026-12-22T13:57:00.953090022Z",
+        "id": "473e6262-6999-44c3-82f3-de86e278f986",
+        "issued_by": "bootstrap-owner",
+        "node_id": "44f9a236-eda2-4847-83c5-5fc6d014085a",
+        "payload": {
+          "pid": 2233,
+          "signal": "SIGSTOP",
+          "start_time": 378413
+        },
+        "payload_sha256": "8399321d724be3641d9a9d02a09717129ca267ab1f2a2d432fc9c32739ef3930",
+        "result_summary": "frozen: delivered sig=19 to pid 2233 via pidfd_send_signal",
+        "signature_ed25519": "99c3c9d64c587f8696bd2a8a29dd47b136531690971a566cad7e5655515456e59aa2d7681aca2452ddbed02354ef1bd001d6e68150ad385861a61318dbcc2907",
+        "status": "ACKED",
+        "succeeded": true,
+        "tenant_id": "default"
+      },
+      "action": "kill_process",
+      "category": "positive",
+      "checks": [
+        {
+          "detail": "http=201",
+          "name": "issue",
+          "ok": true
+        },
+        {
+          "detail": "ack={'id': '473e6262-6999-44c3-82f3-de86e278f986', 'tenant_id': 'default', 'node_id': '44f9a236-eda2-4847-83c5-5fc6d014085a', 'action': 'kill_process', 'payload': {'pid': 2233, 'signal': 'SIGSTOP', 'start_time': 378413}, 'payload_sha256': '8399321d724be3641d9a9d02a09717129ca267ab1f2a2d432fc9c32739ef3930', 'signature_ed25519': '99c3c9d64c587f8696bd2a8a29dd47b136531690971a566cad7e5655515456e59aa2d7681aca2452ddbed02354ef1bd001d6e68150ad385861a61318dbcc2907', 'status': 'ACKED', 'result_summary': 'frozen: delivered sig=19 to pid 2233 via pidfd_send_signal', 'issued_by': 'bootstrap-owner', 'expires_at': '2026-12-22T13:57:00.953090022Z', 'dispatched_at': '2026-12-22T13:52:01.060625168Z', 'acked_at': '2026-12-22T13:52:01.660661515Z', 'created_at': '2026-12-22T13:52:00.953090022Z', 'succeeded': True}",
+          "name": "ack",
+          "ok": true
+        },
+        {
+          "detail": "summary=frozen: delivered sig=19 to pid 2233 via pidfd_send_signal",
+          "name": "summary",
+          "ok": true
+        },
+        {
+          "detail": "state=T",
+          "name": "process_stopped",
+          "ok": true
+        },
+        {
+          "detail": "id=473e6262-6999-44c3-82f3-de86e278f986",
+          "name": "daemon_log",
+          "ok": true
+        }
+      ],
+      "command_id": "473e6262-6999-44c3-82f3-de86e278f986",
+      "expected": "command ACKED and target process is stopped (state T), not killed",
+      "issue": {
+        "body": "{\"id\":\"473e6262-6999-44c3-82f3-de86e278f986\",\"tenant_id\":\"default\",\"node_id\":\"44f9a236-eda2-4847-83c5-5fc6d014085a\",\"action\":\"kill_process\",\"payload\":{\"pid\":2233,\"signal\":\"SIGSTOP\",\"start_time\":378413},\"payload_sha256\":\"8399321d724be3641d9a9d02a09717129ca267ab1f2a2d432fc9c32739ef3930\",\"signature_ed25519\":\"99c3c9d64c587f8696bd2a8a29dd47b136531690971a566cad7e5655515456e59aa2d7681aca2452ddbed02354ef1bd001d6e68150ad385861a61318dbcc2907\",\"status\":\"PENDING\",\"issued_by\":\"bootstrap-owner\",\"expires_at\":\"2026-12-22T13:57:00.953090022Z\",\"created_at\":\"2026-12-22T13:52:00.953090022Z\"}\n",
+        "http_status": 201
+      },
+      "name": "kill.positive.sigstop",
+      "notes": "",
+      "payload": {
+        "pid": 2233,
+        "signal": "SIGSTOP",
+        "start_time": 378413
+      },
+      "verdict": "PASS"
+    },
+    {
+      "ack": null,
+      "action": "kill_process",
+      "category": "refusal",
+      "checks": [
+        {
+          "detail": "http=400 body={\"error\":\"kill_process requires pid \\u003e 1\"}\n",
+          "name": "http_400",
+          "ok": true
+        },
+        {
+          "detail": "body={\"error\":\"kill_process requires pid \\u003e 1\"}\n",
+          "name": "no_command",
+          "ok": true
+        },
+        {
+          "detail": "alive=True",
+          "name": "pid1_alive",
+          "ok": true
+        }
+      ],
+      "command_id": null,
+      "expected": "control-plane rejects pid<=1 (HTTP 400), init unaffected",
+      "issue": {
+        "body": "{\"error\":\"kill_process requires pid \\u003e 1\"}\n",
+        "http_status": 400
+      },
+      "name": "kill.refusal.pid1",
+      "notes": "",
+      "payload": {
+        "pid": 1,
+        "signal": "SIGKILL"
+      },
+      "verdict": "PASS"
+    },
+    {
+      "ack": {
+        "acked_at": "2026-12-22T13:52:02.464701577Z",
+        "action": "kill_process",
+        "created_at": "2026-12-22T13:52:01.801986299Z",
+        "dispatched_at": "2026-12-22T13:52:01.904740218Z",
+        "expires_at": "2026-12-22T13:57:01.801986299Z",
+        "id": "f89c17ec-5085-46a3-80eb-73f2ff8efa01",
+        "issued_by": "bootstrap-owner",
+        "node_id": "44f9a236-eda2-4847-83c5-5fc6d014085a",
+        "payload": {
+          "pid": 2224,
+          "signal": "SIGKILL",
+          "start_time": 377807
+        },
+        "payload_sha256": "724e115947e995872777e4d7b88d6a9ea5a3d0f22014848f72cd046000263e6f",
+        "result_summary": "refused pid 2224: init or self",
+        "signature_ed25519": "68858e7a12ede1bf909ca9027853ff2143955824c391d4a6a1125edaabd7943402bed5d8904376e2e8cfee42f0dd553e608ee209614dbff8876c2a90b0dfc005",
+        "status": "FAILED",
+        "succeeded": false,
+        "tenant_id": "default"
+      },
+      "action": "kill_process",
+      "category": "refusal",
+      "checks": [
+        {
+          "detail": "http=201",
+          "name": "issue",
+          "ok": true
+        },
+        {
+          "detail": "ack={'id': 'f89c17ec-5085-46a3-80eb-73f2ff8efa01', 'tenant_id': 'default', 'node_id': '44f9a236-eda2-4847-83c5-5fc6d014085a', 'action': 'kill_process', 'payload': {'pid': 2224, 'signal': 'SIGKILL', 'start_time': 377807}, 'payload_sha256': '724e115947e995872777e4d7b88d6a9ea5a3d0f22014848f72cd046000263e6f', 'signature_ed25519': '68858e7a12ede1bf909ca9027853ff2143955824c391d4a6a1125edaabd7943402bed5d8904376e2e8cfee42f0dd553e608ee209614dbff8876c2a90b0dfc005', 'status': 'FAILED', 'result_summary': 'refused pid 2224: init or self', 'issued_by': 'bootstrap-owner', 'expires_at': '2026-12-22T13:57:01.801986299Z', 'dispatched_at': '2026-12-22T13:52:01.904740218Z', 'acked_at': '2026-12-22T13:52:02.464701577Z', 'created_at': '2026-12-22T13:52:01.801986299Z', 'succeeded': False}",
+          "name": "ack_failed",
+          "ok": true
+        },
+        {
+          "detail": "summary=refused pid 2224: init or self",
+          "name": "summary_refusal",
+          "ok": true
+        },
+        {
+          "detail": "poll=None",
+          "name": "daemon_alive",
+          "ok": true
+        },
+        {
+          "detail": "id=f89c17ec-5085-46a3-80eb-73f2ff8efa01",
+          "name": "daemon_log",
+          "ok": true
+        }
+      ],
+      "command_id": "f89c17ec-5085-46a3-80eb-73f2ff8efa01",
+      "expected": "agent refuses daemon self with FAILED ACK; daemon survives",
+      "issue": {
+        "body": "{\"id\":\"f89c17ec-5085-46a3-80eb-73f2ff8efa01\",\"tenant_id\":\"default\",\"node_id\":\"44f9a236-eda2-4847-83c5-5fc6d014085a\",\"action\":\"kill_process\",\"payload\":{\"pid\":2224,\"signal\":\"SIGKILL\",\"start_time\":377807},\"payload_sha256\":\"724e115947e995872777e4d7b88d6a9ea5a3d0f22014848f72cd046000263e6f\",\"signature_ed25519\":\"68858e7a12ede1bf909ca9027853ff2143955824c391d4a6a1125edaabd7943402bed5d8904376e2e8cfee42f0dd553e608ee209614dbff8876c2a90b0dfc005\",\"status\":\"PENDING\",\"issued_by\":\"bootstrap-owner\",\"expires_at\":\"2026-12-22T13:57:01.801986299Z\",\"created_at\":\"2026-12-22T13:52:01.801986299Z\"}\n",
+        "http_status": 201
+      },
+      "name": "kill.refusal.self",
+      "notes": "",
+      "payload": {
+        "pid": 2224,
+        "signal": "SIGKILL"
+      },
+      "verdict": "PASS"
+    },
+    {
+      "ack": {
+        "acked_at": "2026-12-22T13:52:03.216708993Z",
+        "action": "kill_process",
+        "created_at": "2026-12-22T13:52:02.478894729Z",
+        "dispatched_at": "2026-12-22T13:52:02.657367581Z",
+        "expires_at": "2026-12-22T13:57:02.478894729Z",
+        "id": "5ae83201-9120-4a28-a6e2-f17d3029caa5",
+        "issued_by": "bootstrap-owner",
+        "node_id": "44f9a236-eda2-4847-83c5-5fc6d014085a",
+        "payload": {
+          "pid": 2,
+          "signal": "SIGKILL"
+        },
+        "payload_sha256": "06d90816c9fc396d41c5318bab8659e59e579e0fde9bba9c43713622f8a95997",
+        "result_summary": "refused pid 2: kernel thread",
+        "signature_ed25519": "bfb7d097250f224d15e19812fb0b883f8dffc5a30aaff38a00bc6e8d20c8208fbb3df4c6eaaaced43b0391483af1a2668aa5a625ff46b7931f7ef840751e9101",
+        "status": "FAILED",
+        "succeeded": false,
+        "tenant_id": "default"
+      },
+      "action": "kill_process",
+      "category": "refusal",
+      "checks": [
+        {
+          "detail": "http=201",
+          "name": "issue",
+          "ok": true
+        },
+        {
+          "detail": "ack={'id': '5ae83201-9120-4a28-a6e2-f17d3029caa5', 'tenant_id': 'default', 'node_id': '44f9a236-eda2-4847-83c5-5fc6d014085a', 'action': 'kill_process', 'payload': {'pid': 2, 'signal': 'SIGKILL'}, 'payload_sha256': '06d90816c9fc396d41c5318bab8659e59e579e0fde9bba9c43713622f8a95997', 'signature_ed25519': 'bfb7d097250f224d15e19812fb0b883f8dffc5a30aaff38a00bc6e8d20c8208fbb3df4c6eaaaced43b0391483af1a2668aa5a625ff46b7931f7ef840751e9101', 'status': 'FAILED', 'result_summary': 'refused pid 2: kernel thread', 'issued_by': 'bootstrap-owner', 'expires_at': '2026-12-22T13:57:02.478894729Z', 'dispatched_at': '2026-12-22T13:52:02.657367581Z', 'acked_at': '2026-12-22T13:52:03.216708993Z', 'created_at': '2026-12-22T13:52:02.478894729Z', 'succeeded': False}",
+          "name": "ack_failed",
+          "ok": true
+        },
+        {
+          "detail": "summary=refused pid 2: kernel thread",
+          "name": "summary_refusal",
+          "ok": true
+        },
+        {
+          "detail": "id=5ae83201-9120-4a28-a6e2-f17d3029caa5",
+          "name": "daemon_log",
+          "ok": true
+        }
+      ],
+      "command_id": "5ae83201-9120-4a28-a6e2-f17d3029caa5",
+      "expected": "agent refuses kernel thread pid with FAILED ACK",
+      "issue": {
+        "body": "{\"id\":\"5ae83201-9120-4a28-a6e2-f17d3029caa5\",\"tenant_id\":\"default\",\"node_id\":\"44f9a236-eda2-4847-83c5-5fc6d014085a\",\"action\":\"kill_process\",\"payload\":{\"pid\":2,\"signal\":\"SIGKILL\"},\"payload_sha256\":\"06d90816c9fc396d41c5318bab8659e59e579e0fde9bba9c43713622f8a95997\",\"signature_ed25519\":\"bfb7d097250f224d15e19812fb0b883f8dffc5a30aaff38a00bc6e8d20c8208fbb3df4c6eaaaced43b0391483af1a2668aa5a625ff46b7931f7ef840751e9101\",\"status\":\"PENDING\",\"issued_by\":\"bootstrap-owner\",\"expires_at\":\"2026-12-22T13:57:02.478894729Z\",\"created_at\":\"2026-12-22T13:52:02.478894729Z\"}\n",
+        "http_status": 201
+      },
+      "name": "kill.refusal.kthread",
+      "notes": "",
+      "payload": {
+        "pid": 2,
+        "signal": "SIGKILL"
+      },
+      "verdict": "PASS"
+    },
+    {
+      "ack": null,
+      "action": "kill_process",
+      "category": "refusal",
+      "checks": [
+        {
+          "detail": "http=400 body={\"error\":\"kill_process signal must be one of kill/sigkill, term/sigterm, or stop/sigstop\"}\n",
+          "name": "http_400",
+          "ok": true
+        },
+        {
+          "detail": "body={\"error\":\"kill_process signal must be one of kill/sigkill, term/sigterm, or stop/sigstop\"}\n",
+          "name": "no_command",
+          "ok": true
+        }
+      ],
+      "command_id": null,
+      "expected": "control-plane rejects unsupported signal (HTTP 400)",
+      "issue": {
+        "body": "{\"error\":\"kill_process signal must be one of kill/sigkill, term/sigterm, or stop/sigstop\"}\n",
+        "http_status": 400
+      },
+      "name": "kill.refusal.signal",
+      "notes": "",
+      "payload": {
+        "pid": 2209,
+        "signal": "SIGFOO"
+      },
+      "verdict": "PASS"
+    },
+    {
+      "ack": {
+        "acked_at": "2026-12-22T13:52:04.004744733Z",
+        "action": "kill_process",
+        "created_at": "2026-12-22T13:52:03.31096552Z",
+        "dispatched_at": "2026-12-22T13:52:03.420710802Z",
+        "expires_at": "2026-12-22T13:57:03.31096552Z",
+        "id": "e4ad133b-9435-4875-be17-32733f16cec9",
+        "issued_by": "bootstrap-owner",
+        "node_id": "44f9a236-eda2-4847-83c5-5fc6d014085a",
+        "payload": {
+          "pid": 2234,
+          "signal": "SIGTERM",
+          "start_time": 390994
+        },
+        "payload_sha256": "2111e2851799b06434e2c3760c7b7eee769d27ee4a0bf6ab22dbd8e913841671",
+        "result_summary": "identity-changed: refused pid 2234: PID recycled (a process that started at 378649)",
+        "signature_ed25519": "54a13af896da3bc2c79d7282cee3b84011c0dab3379026effa5928ed1527185c16d4fe65536715390b0cb3c1b8a230d3e92929960189ffe615be0b30e56e6907",
+        "status": "FAILED",
+        "succeeded": false,
+        "tenant_id": "default"
+      },
+      "action": "kill_process",
+      "category": "refusal",
+      "checks": [
+        {
+          "detail": "http=201",
+          "name": "issue",
+          "ok": true
+        },
+        {
+          "detail": "ack={'id': 'e4ad133b-9435-4875-be17-32733f16cec9', 'tenant_id': 'default', 'node_id': '44f9a236-eda2-4847-83c5-5fc6d014085a', 'action': 'kill_process', 'payload': {'pid': 2234, 'signal': 'SIGTERM', 'start_time': 390994}, 'payload_sha256': '2111e2851799b06434e2c3760c7b7eee769d27ee4a0bf6ab22dbd8e913841671', 'signature_ed25519': '54a13af896da3bc2c79d7282cee3b84011c0dab3379026effa5928ed1527185c16d4fe65536715390b0cb3c1b8a230d3e92929960189ffe615be0b30e56e6907', 'status': 'FAILED', 'result_summary': 'identity-changed: refused pid 2234: PID recycled (a process that started at 378649)', 'issued_by': 'bootstrap-owner', 'expires_at': '2026-12-22T13:57:03.31096552Z', 'dispatched_at': '2026-12-22T13:52:03.420710802Z', 'acked_at': '2026-12-22T13:52:04.004744733Z', 'created_at': '2026-12-22T13:52:03.31096552Z', 'succeeded': False}",
+          "name": "ack_failed",
+          "ok": true
+        },
+        {
+          "detail": "alive=True",
+          "name": "process_alive",
+          "ok": true
+        },
+        {
+          "detail": "summary=identity-changed: refused pid 2234: PID recycled (a process that started at 378649)",
+          "name": "summary_nonempty",
+          "ok": true
+        },
+        {
+          "detail": "id=e4ad133b-9435-4875-be17-32733f16cec9",
+          "name": "daemon_log",
+          "ok": true
+        }
+      ],
+      "command_id": "e4ad133b-9435-4875-be17-32733f16cec9",
+      "expected": "agent refuses mismatched start_time with FAILED ACK; process survives",
+      "issue": {
+        "body": "{\"id\":\"e4ad133b-9435-4875-be17-32733f16cec9\",\"tenant_id\":\"default\",\"node_id\":\"44f9a236-eda2-4847-83c5-5fc6d014085a\",\"action\":\"kill_process\",\"payload\":{\"pid\":2234,\"signal\":\"SIGTERM\",\"start_time\":390994},\"payload_sha256\":\"2111e2851799b06434e2c3760c7b7eee769d27ee4a0bf6ab22dbd8e913841671\",\"signature_ed25519\":\"54a13af896da3bc2c79d7282cee3b84011c0dab3379026effa5928ed1527185c16d4fe65536715390b0cb3c1b8a230d3e92929960189ffe615be0b30e56e6907\",\"status\":\"PENDING\",\"issued_by\":\"bootstrap-owner\",\"expires_at\":\"2026-12-22T13:57:03.31096552Z\",\"created_at\":\"2026-12-22T13:52:03.31096552Z\"}\n",
+        "http_status": 201
+      },
+      "name": "kill.refusal.stale_start",
+      "notes": "",
+      "payload": {
+        "pid": 2234,
+        "signal": "SIGTERM",
+        "start_time": 390994
+      },
+      "verdict": "PASS"
+    },
+    {
+      "ack": {
+        "acked_at": "2026-12-22T13:52:04.924904165Z",
+        "action": "kill_process",
+        "created_at": "2026-12-22T13:52:04.140717115Z",
+        "dispatched_at": "2026-12-22T13:52:04.268704416Z",
+        "expires_at": "2026-12-22T13:57:04.140717115Z",
+        "id": "8377d6b3-b10b-484e-a737-ac0e616f0594",
+        "issued_by": "bootstrap-owner",
+        "node_id": "44f9a236-eda2-4847-83c5-5fc6d014085a",
+        "payload": {
+          "pid": 4194303,
+          "signal": "SIGTERM"
+        },
+        "payload_sha256": "c35e4f8b4b5afa236c8c700a3030e9bfc4db8ae4cc68e9307fb5b7ebd6eda0b4",
+        "result_summary": "failed: pid 4194303 not running (ESRCH)",
+        "signature_ed25519": "82900a29277cbea197bbbb86a11eb49f4e7d4fe02ed413c83061c95cd459f24f15ab02d65b1bd4965c12f4c4d710372b7b3174141e42906849109dbe9b276f06",
+        "status": "FAILED",
+        "succeeded": false,
+        "tenant_id": "default"
+      },
+      "action": "kill_process",
+      "category": "refusal",
+      "checks": [
+        {
+          "detail": "http=201",
+          "name": "issue",
+          "ok": true
+        },
+        {
+          "detail": "ack={'id': '8377d6b3-b10b-484e-a737-ac0e616f0594', 'tenant_id': 'default', 'node_id': '44f9a236-eda2-4847-83c5-5fc6d014085a', 'action': 'kill_process', 'payload': {'pid': 4194303, 'signal': 'SIGTERM'}, 'payload_sha256': 'c35e4f8b4b5afa236c8c700a3030e9bfc4db8ae4cc68e9307fb5b7ebd6eda0b4', 'signature_ed25519': '82900a29277cbea197bbbb86a11eb49f4e7d4fe02ed413c83061c95cd459f24f15ab02d65b1bd4965c12f4c4d710372b7b3174141e42906849109dbe9b276f06', 'status': 'FAILED', 'result_summary': 'failed: pid 4194303 not running (ESRCH)', 'issued_by': 'bootstrap-owner', 'expires_at': '2026-12-22T13:57:04.140717115Z', 'dispatched_at': '2026-12-22T13:52:04.268704416Z', 'acked_at': '2026-12-22T13:52:04.924904165Z', 'created_at': '2026-12-22T13:52:04.140717115Z', 'succeeded': False}",
+          "name": "ack_failed",
+          "ok": true
+        },
+        {
+          "detail": "summary=failed: pid 4194303 not running (ESRCH)",
+          "name": "summary_refusal",
+          "ok": true
+        },
+        {
+          "detail": "id=8377d6b3-b10b-484e-a737-ac0e616f0594",
+          "name": "daemon_log",
+          "ok": true
+        }
+      ],
+      "command_id": "8377d6b3-b10b-484e-a737-ac0e616f0594",
+      "expected": "agent refuses missing pid with FAILED ACK",
+      "issue": {
+        "body": "{\"id\":\"8377d6b3-b10b-484e-a737-ac0e616f0594\",\"tenant_id\":\"default\",\"node_id\":\"44f9a236-eda2-4847-83c5-5fc6d014085a\",\"action\":\"kill_process\",\"payload\":{\"pid\":4194303,\"signal\":\"SIGTERM\"},\"payload_sha256\":\"c35e4f8b4b5afa236c8c700a3030e9bfc4db8ae4cc68e9307fb5b7ebd6eda0b4\",\"signature_ed25519\":\"82900a29277cbea197bbbb86a11eb49f4e7d4fe02ed413c83061c95cd459f24f15ab02d65b1bd4965c12f4c4d710372b7b3174141e42906849109dbe9b276f06\",\"status\":\"PENDING\",\"issued_by\":\"bootstrap-owner\",\"expires_at\":\"2026-12-22T13:57:04.140717115Z\",\"created_at\":\"2026-12-22T13:52:04.140717115Z\"}\n",
+        "http_status": 201
+      },
+      "name": "kill.refusal.missing_pid",
+      "notes": "",
+      "payload": {
+        "pid": 4194303,
+        "signal": "SIGTERM"
+      },
+      "verdict": "PASS"
+    },
+    {
+      "ack": {
+        "acked_at": "2026-12-22T13:52:05.808670657Z",
+        "action": "kill_process",
+        "created_at": "2026-12-22T13:52:04.972174508Z",
+        "dispatched_at": "2026-12-22T13:52:05.196783877Z",
+        "expires_at": "2026-12-22T13:57:04.972174508Z",
+        "id": "319f5240-9833-4b15-8dd7-d6a1e620881a",
+        "issued_by": "bootstrap-owner",
+        "node_id": "44f9a236-eda2-4847-83c5-5fc6d014085a",
+        "payload": {
+          "pid": 2221,
+          "signal": "SIGKILL",
+          "start_time": 377807
+        },
+        "payload_sha256": "a686bacac17c771cc257998e5cea8a33307dcdaff9ff11527c53a2e22ae26e3a",
+        "result_summary": "refused: refused pid 2221: protected",
+        "signature_ed25519": "a7fc163cb763e629607bf2ab30380bf5a54275a20a9e732e47219e1b575d012c4da1aae9ba262dd4dc368f69c9daf5dbd7643704c2718323621f00d065ccf702",
+        "status": "FAILED",
+        "succeeded": false,
+        "tenant_id": "default"
+      },
+      "action": "kill_process",
+      "category": "refusal",
+      "checks": [
+        {
+          "detail": "http=201",
+          "name": "issue",
+          "ok": true
+        },
+        {
+          "detail": "ack={'id': '319f5240-9833-4b15-8dd7-d6a1e620881a', 'tenant_id': 'default', 'node_id': '44f9a236-eda2-4847-83c5-5fc6d014085a', 'action': 'kill_process', 'payload': {'pid': 2221, 'signal': 'SIGKILL', 'start_time': 377807}, 'payload_sha256': 'a686bacac17c771cc257998e5cea8a33307dcdaff9ff11527c53a2e22ae26e3a', 'signature_ed25519': 'a7fc163cb763e629607bf2ab30380bf5a54275a20a9e732e47219e1b575d012c4da1aae9ba262dd4dc368f69c9daf5dbd7643704c2718323621f00d065ccf702', 'status': 'FAILED', 'result_summary': 'refused: refused pid 2221: protected', 'issued_by': 'bootstrap-owner', 'expires_at': '2026-12-22T13:57:04.972174508Z', 'dispatched_at': '2026-12-22T13:52:05.196783877Z', 'acked_at': '2026-12-22T13:52:05.808670657Z', 'created_at': '2026-12-22T13:52:04.972174508Z', 'succeeded': False}",
+          "name": "ack_failed",
+          "ok": true
+        },
+        {
+          "detail": "alive=True",
+          "name": "protected_alive",
+          "ok": true
+        },
+        {
+          "detail": "summary=refused: refused pid 2221: protected",
+          "name": "summary_refusal",
+          "ok": true
+        },
+        {
+          "detail": "id=319f5240-9833-4b15-8dd7-d6a1e620881a",
+          "name": "daemon_log",
+          "ok": true
+        }
+      ],
+      "command_id": "319f5240-9833-4b15-8dd7-d6a1e620881a",
+      "expected": "agent refuses protected target with FAILED ACK; protected target survives",
+      "issue": {
+        "body": "{\"id\":\"319f5240-9833-4b15-8dd7-d6a1e620881a\",\"tenant_id\":\"default\",\"node_id\":\"44f9a236-eda2-4847-83c5-5fc6d014085a\",\"action\":\"kill_process\",\"payload\":{\"pid\":2221,\"signal\":\"SIGKILL\",\"start_time\":377807},\"payload_sha256\":\"a686bacac17c771cc257998e5cea8a33307dcdaff9ff11527c53a2e22ae26e3a\",\"signature_ed25519\":\"a7fc163cb763e629607bf2ab30380bf5a54275a20a9e732e47219e1b575d012c4da1aae9ba262dd4dc368f69c9daf5dbd7643704c2718323621f00d065ccf702\",\"status\":\"PENDING\",\"issued_by\":\"bootstrap-owner\",\"expires_at\":\"2026-12-22T13:57:04.972174508Z\",\"created_at\":\"2026-12-22T13:52:04.972174508Z\"}\n",
+        "http_status": 201
+      },
+      "name": "kill.refusal.protected",
+      "notes": "",
+      "payload": {
+        "pid": 2221,
+        "signal": "SIGKILL",
+        "start_time": 377807
+      },
+      "verdict": "PASS"
+    },
+    {
+      "ack": {
+        "acked_at": "2026-12-22T13:52:07.032767603Z",
+        "action": "freeze_cgroup",
+        "created_at": "2026-12-22T13:52:06.300188101Z",
+        "dispatched_at": "2026-12-22T13:52:06.4086944Z",
+        "expires_at": "2026-12-22T13:57:06.300188101Z",
+        "id": "40a8a620-bf76-4e5f-bba6-97623c4cf423",
+        "issued_by": "bootstrap-owner",
+        "node_id": "44f9a236-eda2-4847-83c5-5fc6d014085a",
+        "payload": {
+          "cgroup": "warden_p3_work_2209"
+        },
+        "payload_sha256": "e9739a4ee4c7b584c87b408507548534b278e2e25e696cfd9a48c3226a4436af",
+        "result_summary": "cgroup=warden_p3_work_2209 action=freeze cgroup.freeze=1",
+        "signature_ed25519": "1f1a5aac6b195c6d953aa5d0668b522343e44fcad4760ab87d746c5e52c4af740221c6633a3010817c1f8a7f30b448e74f28148073fce59fdbffa0a3c84caa0a",
+        "status": "ACKED",
+        "succeeded": true,
+        "tenant_id": "default"
+      },
+      "action": "freeze_cgroup",
+      "category": "positive",
+      "checks": [
+        {
+          "detail": "http=201",
+          "name": "issue",
+          "ok": true
+        },
+        {
+          "detail": "ack={'id': '40a8a620-bf76-4e5f-bba6-97623c4cf423', 'tenant_id': 'default', 'node_id': '44f9a236-eda2-4847-83c5-5fc6d014085a', 'action': 'freeze_cgroup', 'payload': {'cgroup': 'warden_p3_work_2209'}, 'payload_sha256': 'e9739a4ee4c7b584c87b408507548534b278e2e25e696cfd9a48c3226a4436af', 'signature_ed25519': '1f1a5aac6b195c6d953aa5d0668b522343e44fcad4760ab87d746c5e52c4af740221c6633a3010817c1f8a7f30b448e74f28148073fce59fdbffa0a3c84caa0a', 'status': 'ACKED', 'result_summary': 'cgroup=warden_p3_work_2209 action=freeze cgroup.freeze=1', 'issued_by': 'bootstrap-owner', 'expires_at': '2026-12-22T13:57:06.300188101Z', 'dispatched_at': '2026-12-22T13:52:06.4086944Z', 'acked_at': '2026-12-22T13:52:07.032767603Z', 'created_at': '2026-12-22T13:52:06.300188101Z', 'succeeded': True}",
+          "name": "ack",
+          "ok": true
+        },
+        {
+          "detail": "cgroup.freeze=1",
+          "name": "freeze_readback",
+          "ok": true
+        },
+        {
+          "detail": "summary=cgroup=warden_p3_work_2209 action=freeze cgroup.freeze=1",
+          "name": "summary",
+          "ok": true
+        },
+        {
+          "detail": "c1=22 c2=22",
+          "name": "counter_stalled",
+          "ok": true
+        },
+        {
+          "detail": "id=40a8a620-bf76-4e5f-bba6-97623c4cf423",
+          "name": "daemon_log",
+          "ok": true
+        }
+      ],
+      "command_id": "40a8a620-bf76-4e5f-bba6-97623c4cf423",
+      "expected": "ACKED; cgroup.freeze=1; workload counter stalls",
+      "issue": {
+        "body": "{\"id\":\"40a8a620-bf76-4e5f-bba6-97623c4cf423\",\"tenant_id\":\"default\",\"node_id\":\"44f9a236-eda2-4847-83c5-5fc6d014085a\",\"action\":\"freeze_cgroup\",\"payload\":{\"cgroup\":\"warden_p3_work_2209\"},\"payload_sha256\":\"e9739a4ee4c7b584c87b408507548534b278e2e25e696cfd9a48c3226a4436af\",\"signature_ed25519\":\"1f1a5aac6b195c6d953aa5d0668b522343e44fcad4760ab87d746c5e52c4af740221c6633a3010817c1f8a7f30b448e74f28148073fce59fdbffa0a3c84caa0a\",\"status\":\"PENDING\",\"issued_by\":\"bootstrap-owner\",\"expires_at\":\"2026-12-22T13:57:06.300188101Z\",\"created_at\":\"2026-12-22T13:52:06.300188101Z\"}\n",
+        "http_status": 201
+      },
+      "name": "freeze.positive.freeze",
+      "notes": "",
+      "payload": {
+        "cgroup": "warden_p3_work_2209"
+      },
+      "verdict": "PASS"
+    },
+    {
+      "ack": {
+        "acked_at": "2026-12-22T13:52:08.600685917Z",
+        "action": "thaw_cgroup",
+        "created_at": "2026-12-22T13:52:07.877816053Z",
+        "dispatched_at": "2026-12-22T13:52:07.980756576Z",
+        "expires_at": "2026-12-22T13:57:07.877816053Z",
+        "id": "479749e0-40ca-4700-9ac8-34a6751c5f0e",
+        "issued_by": "bootstrap-owner",
+        "node_id": "44f9a236-eda2-4847-83c5-5fc6d014085a",
+        "payload": {
+          "cgroup": "warden_p3_work_2209"
+        },
+        "payload_sha256": "e9739a4ee4c7b584c87b408507548534b278e2e25e696cfd9a48c3226a4436af",
+        "result_summary": "cgroup=warden_p3_work_2209 action=thaw cgroup.freeze=0",
+        "signature_ed25519": "28b581d78b55b82289bf82eee4b2895d5f12570a640ad99c7b821f3c540aec0e7f1eba3a4421e3c1b26c4412becc2476756110369d87c6c6a8a98e2179ae6d0f",
+        "status": "ACKED",
+        "succeeded": true,
+        "tenant_id": "default"
+      },
+      "action": "thaw_cgroup",
+      "category": "positive",
+      "checks": [
+        {
+          "detail": "http=201",
+          "name": "issue",
+          "ok": true
+        },
+        {
+          "detail": "ack={'id': '479749e0-40ca-4700-9ac8-34a6751c5f0e', 'tenant_id': 'default', 'node_id': '44f9a236-eda2-4847-83c5-5fc6d014085a', 'action': 'thaw_cgroup', 'payload': {'cgroup': 'warden_p3_work_2209'}, 'payload_sha256': 'e9739a4ee4c7b584c87b408507548534b278e2e25e696cfd9a48c3226a4436af', 'signature_ed25519': '28b581d78b55b82289bf82eee4b2895d5f12570a640ad99c7b821f3c540aec0e7f1eba3a4421e3c1b26c4412becc2476756110369d87c6c6a8a98e2179ae6d0f', 'status': 'ACKED', 'result_summary': 'cgroup=warden_p3_work_2209 action=thaw cgroup.freeze=0', 'issued_by': 'bootstrap-owner', 'expires_at': '2026-12-22T13:57:07.877816053Z', 'dispatched_at': '2026-12-22T13:52:07.980756576Z', 'acked_at': '2026-12-22T13:52:08.600685917Z', 'created_at': '2026-12-22T13:52:07.877816053Z', 'succeeded': True}",
+          "name": "ack",
+          "ok": true
+        },
+        {
+          "detail": "cgroup.freeze=0",
+          "name": "freeze_readback",
+          "ok": true
+        },
+        {
+          "detail": "summary=cgroup=warden_p3_work_2209 action=thaw cgroup.freeze=0",
+          "name": "summary",
+          "ok": true
+        },
+        {
+          "detail": "c2=22 c3=59",
+          "name": "counter_resumed",
+          "ok": true
+        },
+        {
+          "detail": "id=479749e0-40ca-4700-9ac8-34a6751c5f0e",
+          "name": "daemon_log",
+          "ok": true
+        }
+      ],
+      "command_id": "479749e0-40ca-4700-9ac8-34a6751c5f0e",
+      "expected": "ACKED; cgroup.freeze=0; workload counter resumes",
+      "issue": {
+        "body": "{\"id\":\"479749e0-40ca-4700-9ac8-34a6751c5f0e\",\"tenant_id\":\"default\",\"node_id\":\"44f9a236-eda2-4847-83c5-5fc6d014085a\",\"action\":\"thaw_cgroup\",\"payload\":{\"cgroup\":\"warden_p3_work_2209\"},\"payload_sha256\":\"e9739a4ee4c7b584c87b408507548534b278e2e25e696cfd9a48c3226a4436af\",\"signature_ed25519\":\"28b581d78b55b82289bf82eee4b2895d5f12570a640ad99c7b821f3c540aec0e7f1eba3a4421e3c1b26c4412becc2476756110369d87c6c6a8a98e2179ae6d0f\",\"status\":\"PENDING\",\"issued_by\":\"bootstrap-owner\",\"expires_at\":\"2026-12-22T13:57:07.877816053Z\",\"created_at\":\"2026-12-22T13:52:07.877816053Z\"}\n",
+        "http_status": 201
+      },
+      "name": "freeze.positive.thaw",
+      "notes": "",
+      "payload": {
+        "cgroup": "warden_p3_work_2209"
+      },
+      "verdict": "PASS"
+    },
+    {
+      "ack": {
+        "acked_at": "2026-12-22T13:52:10.416909198Z",
+        "action": "freeze_cgroup",
+        "created_at": "2026-12-22T13:52:09.31255293Z",
+        "dispatched_at": "2026-12-22T13:52:09.44871971Z",
+        "expires_at": "2026-12-22T13:57:09.31255293Z",
+        "id": "c98dc4fe-28e8-426a-88d8-175183f27a13",
+        "issued_by": "bootstrap-owner",
+        "node_id": "44f9a236-eda2-4847-83c5-5fc6d014085a",
+        "payload": {
+          "cgroup": "init.scope"
+        },
+        "payload_sha256": "45e8268d4d9f76842bf0df24a0c6a9feb3a1ae06ed028e8e5534e2ca3c175522",
+        "result_summary": "freeze_cgroup refused: refusing empty, root, or init.scope cgroup target",
+        "signature_ed25519": "db2f3fa501aa1a9d02267847518e3697181bc309d0074956300064fd5d01d1f6a19a75343ef0c948935250326fdd5bdf3e3a1ec3baf2a1d12eef3f24d787df02",
+        "status": "FAILED",
+        "succeeded": false,
+        "tenant_id": "default"
+      },
+      "action": "freeze_cgroup",
+      "category": "refusal",
+      "checks": [
+        {
+          "detail": "http=201",
+          "name": "issue",
+          "ok": true
+        },
+        {
+          "detail": "ack={'id': 'c98dc4fe-28e8-426a-88d8-175183f27a13', 'tenant_id': 'default', 'node_id': '44f9a236-eda2-4847-83c5-5fc6d014085a', 'action': 'freeze_cgroup', 'payload': {'cgroup': 'init.scope'}, 'payload_sha256': '45e8268d4d9f76842bf0df24a0c6a9feb3a1ae06ed028e8e5534e2ca3c175522', 'signature_ed25519': 'db2f3fa501aa1a9d02267847518e3697181bc309d0074956300064fd5d01d1f6a19a75343ef0c948935250326fdd5bdf3e3a1ec3baf2a1d12eef3f24d787df02', 'status': 'FAILED', 'result_summary': 'freeze_cgroup refused: refusing empty, root, or init.scope cgroup target', 'issued_by': 'bootstrap-owner', 'expires_at': '2026-12-22T13:57:09.31255293Z', 'dispatched_at': '2026-12-22T13:52:09.44871971Z', 'acked_at': '2026-12-22T13:52:10.416909198Z', 'created_at': '2026-12-22T13:52:09.31255293Z', 'succeeded': False}",
+          "name": "ack_failed",
+          "ok": true
+        },
+        {
+          "detail": "summary=freeze_cgroup refused: refusing empty, root, or init.scope cgroup target",
+          "name": "summary_refusal",
+          "ok": true
+        },
+        {
+          "detail": "id=c98dc4fe-28e8-426a-88d8-175183f27a13",
+          "name": "daemon_log",
+          "ok": true
+        }
+      ],
+      "command_id": "c98dc4fe-28e8-426a-88d8-175183f27a13",
+      "expected": "agent refuses init.scope with FAILED ACK",
+      "issue": {
+        "body": "{\"id\":\"c98dc4fe-28e8-426a-88d8-175183f27a13\",\"tenant_id\":\"default\",\"node_id\":\"44f9a236-eda2-4847-83c5-5fc6d014085a\",\"action\":\"freeze_cgroup\",\"payload\":{\"cgroup\":\"init.scope\"},\"payload_sha256\":\"45e8268d4d9f76842bf0df24a0c6a9feb3a1ae06ed028e8e5534e2ca3c175522\",\"signature_ed25519\":\"db2f3fa501aa1a9d02267847518e3697181bc309d0074956300064fd5d01d1f6a19a75343ef0c948935250326fdd5bdf3e3a1ec3baf2a1d12eef3f24d787df02\",\"status\":\"PENDING\",\"issued_by\":\"bootstrap-owner\",\"expires_at\":\"2026-12-22T13:57:09.31255293Z\",\"created_at\":\"2026-12-22T13:52:09.31255293Z\"}\n",
+        "http_status": 201
+      },
+      "name": "freeze.refusal.init_scope",
+      "notes": "",
+      "payload": {
+        "cgroup": "init.scope"
+      },
+      "verdict": "PASS"
+    },
+    {
+      "ack": null,
+      "action": "freeze_cgroup",
+      "category": "refusal",
+      "checks": [
+        {
+          "detail": "http=400 body={\"error\":\"cgroup command requires a valid relative cgroup v2 path\"}\n",
+          "name": "http_400",
+          "ok": true
+        },
+        {
+          "detail": "body={\"error\":\"cgroup command requires a valid relative cgroup v2 path\"}\n",
+          "name": "no_command",
+          "ok": true
+        }
+      ],
+      "command_id": null,
+      "expected": "control-plane rejects invalid cgroup path (HTTP 400)",
+      "issue": {
+        "body": "{\"error\":\"cgroup command requires a valid relative cgroup v2 path\"}\n",
+        "http_status": 400
+      },
+      "name": "freeze.refusal.root",
+      "notes": "",
+      "payload": {
+        "cgroup": "/"
+      },
+      "verdict": "PASS"
+    },
+    {
+      "ack": null,
+      "action": "freeze_cgroup",
+      "category": "refusal",
+      "checks": [
+        {
+          "detail": "http=400 body={\"error\":\"cgroup command requires a valid relative cgroup v2 path\"}\n",
+          "name": "http_400",
+          "ok": true
+        },
+        {
+          "detail": "body={\"error\":\"cgroup command requires a valid relative cgroup v2 path\"}\n",
+          "name": "no_command",
+          "ok": true
+        }
+      ],
+      "command_id": null,
+      "expected": "control-plane rejects invalid cgroup path (HTTP 400)",
+      "issue": {
+        "body": "{\"error\":\"cgroup command requires a valid relative cgroup v2 path\"}\n",
+        "http_status": 400
+      },
+      "name": "freeze.refusal.empty",
+      "notes": "",
+      "payload": {
+        "cgroup": ""
+      },
+      "verdict": "PASS"
+    },
+    {
+      "ack": null,
+      "action": "freeze_cgroup",
+      "category": "refusal",
+      "checks": [
+        {
+          "detail": "http=400 body={\"error\":\"cgroup command requires a valid relative cgroup v2 path\"}\n",
+          "name": "http_400",
+          "ok": true
+        },
+        {
+          "detail": "body={\"error\":\"cgroup command requires a valid relative cgroup v2 path\"}\n",
+          "name": "no_command",
+          "ok": true
+        }
+      ],
+      "command_id": null,
+      "expected": "control-plane rejects invalid cgroup path (HTTP 400)",
+      "issue": {
+        "body": "{\"error\":\"cgroup command requires a valid relative cgroup v2 path\"}\n",
+        "http_status": 400
+      },
+      "name": "freeze.refusal.traversal",
+      "notes": "",
+      "payload": {
+        "cgroup": "../etc"
+      },
+      "verdict": "PASS"
+    },
+    {
+      "ack": {
+        "acked_at": "2026-12-22T13:52:11.192715736Z",
+        "action": "freeze_cgroup",
+        "created_at": "2026-12-22T13:52:10.523529867Z",
+        "dispatched_at": "2026-12-22T13:52:10.620714496Z",
+        "expires_at": "2026-12-22T13:57:10.523529867Z",
+        "id": "a0b2db9b-b280-44af-86b0-951f58bacf99",
+        "issued_by": "bootstrap-owner",
+        "node_id": "44f9a236-eda2-4847-83c5-5fc6d014085a",
+        "payload": {
+          "cgroup": "warden_p3_self_2209"
+        },
+        "payload_sha256": "ccaea0228be6ac6ce36862fbe3b15688a9c34cd52583aaf58537f3f48bc14d7f",
+        "result_summary": "freeze_cgroup refused: refusing to freeze warden's own or ancestor cgroup (warden_p3_self_2209)",
+        "signature_ed25519": "997b83040a212380f544ec50e1416a6b4ffa0acc719abefc945fd0b0c73091ce99f8babc277d47b4e1740a94c17feab2731d843043d4a578394ea9e4831a3109",
+        "status": "FAILED",
+        "succeeded": false,
+        "tenant_id": "default"
+      },
+      "action": "freeze_cgroup",
+      "category": "refusal",
+      "checks": [
+        {
+          "detail": "http=201",
+          "name": "issue",
+          "ok": true
+        },
+        {
+          "detail": "ack={'id': 'a0b2db9b-b280-44af-86b0-951f58bacf99', 'tenant_id': 'default', 'node_id': '44f9a236-eda2-4847-83c5-5fc6d014085a', 'action': 'freeze_cgroup', 'payload': {'cgroup': 'warden_p3_self_2209'}, 'payload_sha256': 'ccaea0228be6ac6ce36862fbe3b15688a9c34cd52583aaf58537f3f48bc14d7f', 'signature_ed25519': '997b83040a212380f544ec50e1416a6b4ffa0acc719abefc945fd0b0c73091ce99f8babc277d47b4e1740a94c17feab2731d843043d4a578394ea9e4831a3109', 'status': 'FAILED', 'result_summary': \"freeze_cgroup refused: refusing to freeze warden's own or ancestor cgroup (warden_p3_self_2209)\", 'issued_by': 'bootstrap-owner', 'expires_at': '2026-12-22T13:57:10.523529867Z', 'dispatched_at': '2026-12-22T13:52:10.620714496Z', 'acked_at': '2026-12-22T13:52:11.192715736Z', 'created_at': '2026-12-22T13:52:10.523529867Z', 'succeeded': False}",
+          "name": "ack_failed",
+          "ok": true
+        },
+        {
+          "detail": "summary=freeze_cgroup refused: refusing to freeze warden's own or ancestor cgroup (warden_p3_self_2209)",
+          "name": "summary_refusal",
+          "ok": true
+        },
+        {
+          "detail": "poll=None",
+          "name": "daemon_alive",
+          "ok": true
+        },
+        {
+          "detail": "id=a0b2db9b-b280-44af-86b0-951f58bacf99",
+          "name": "daemon_log",
+          "ok": true
+        }
+      ],
+      "command_id": "a0b2db9b-b280-44af-86b0-951f58bacf99",
+      "expected": "agent refuses Warden self/ancestor cgroup with FAILED ACK",
+      "issue": {
+        "body": "{\"id\":\"a0b2db9b-b280-44af-86b0-951f58bacf99\",\"tenant_id\":\"default\",\"node_id\":\"44f9a236-eda2-4847-83c5-5fc6d014085a\",\"action\":\"freeze_cgroup\",\"payload\":{\"cgroup\":\"warden_p3_self_2209\"},\"payload_sha256\":\"ccaea0228be6ac6ce36862fbe3b15688a9c34cd52583aaf58537f3f48bc14d7f\",\"signature_ed25519\":\"997b83040a212380f544ec50e1416a6b4ffa0acc719abefc945fd0b0c73091ce99f8babc277d47b4e1740a94c17feab2731d843043d4a578394ea9e4831a3109\",\"status\":\"PENDING\",\"issued_by\":\"bootstrap-owner\",\"expires_at\":\"2026-12-22T13:57:10.523529867Z\",\"created_at\":\"2026-12-22T13:52:10.523529867Z\"}\n",
+        "http_status": 201
+      },
+      "name": "freeze.refusal.warden_ancestor",
+      "notes": "",
+      "payload": {
+        "cgroup": "warden_p3_self_2209"
+      },
+      "verdict": "PASS"
+    },
+    {
+      "ack": {
+        "acked_at": "2026-12-22T13:52:12.120757388Z",
+        "action": "freeze_cgroup",
+        "created_at": "2026-12-22T13:52:11.367508768Z",
+        "dispatched_at": "2026-12-22T13:52:11.48900469Z",
+        "expires_at": "2026-12-22T13:57:11.367508768Z",
+        "id": "e2608c2a-19e1-4e5a-8a5a-eccf3b718cc4",
+        "issued_by": "bootstrap-owner",
+        "node_id": "44f9a236-eda2-4847-83c5-5fc6d014085a",
+        "payload": {
+          "cgroup": "warden_p3_self_2209/sub"
+        },
+        "payload_sha256": "ad6946202dfe4777ec50cb724c5ece3943e5c42ad41866736e6078d0bda45960",
+        "result_summary": "freeze_cgroup refused: refusing to freeze warden's own or ancestor cgroup (warden_p3_self_2209/sub)",
+        "signature_ed25519": "f23d3f7b871f16d028c86a22e46ecdaf24bf95a34b5e983ce48881fec0b220e080df7fb1a3f8c870e747ffd4994cfecce105a2375c2d8adda922fe06ed783403",
+        "status": "FAILED",
+        "succeeded": false,
+        "tenant_id": "default"
+      },
+      "action": "freeze_cgroup",
+      "category": "refusal",
+      "checks": [
+        {
+          "detail": "http=201",
+          "name": "issue",
+          "ok": true
+        },
+        {
+          "detail": "ack={'id': 'e2608c2a-19e1-4e5a-8a5a-eccf3b718cc4', 'tenant_id': 'default', 'node_id': '44f9a236-eda2-4847-83c5-5fc6d014085a', 'action': 'freeze_cgroup', 'payload': {'cgroup': 'warden_p3_self_2209/sub'}, 'payload_sha256': 'ad6946202dfe4777ec50cb724c5ece3943e5c42ad41866736e6078d0bda45960', 'signature_ed25519': 'f23d3f7b871f16d028c86a22e46ecdaf24bf95a34b5e983ce48881fec0b220e080df7fb1a3f8c870e747ffd4994cfecce105a2375c2d8adda922fe06ed783403', 'status': 'FAILED', 'result_summary': \"freeze_cgroup refused: refusing to freeze warden's own or ancestor cgroup (warden_p3_self_2209/sub)\", 'issued_by': 'bootstrap-owner', 'expires_at': '2026-12-22T13:57:11.367508768Z', 'dispatched_at': '2026-12-22T13:52:11.48900469Z', 'acked_at': '2026-12-22T13:52:12.120757388Z', 'created_at': '2026-12-22T13:52:11.367508768Z', 'succeeded': False}",
+          "name": "ack_failed",
+          "ok": true
+        },
+        {
+          "detail": "summary=freeze_cgroup refused: refusing to freeze warden's own or ancestor cgroup (warden_p3_self_2209/sub)",
+          "name": "summary_refusal",
+          "ok": true
+        },
+        {
+          "detail": "poll=None",
+          "name": "daemon_alive",
+          "ok": true
+        },
+        {
+          "detail": "id=e2608c2a-19e1-4e5a-8a5a-eccf3b718cc4",
+          "name": "daemon_log",
+          "ok": true
+        }
+      ],
+      "command_id": "e2608c2a-19e1-4e5a-8a5a-eccf3b718cc4",
+      "expected": "agent refuses Warden self/ancestor cgroup with FAILED ACK",
+      "issue": {
+        "body": "{\"id\":\"e2608c2a-19e1-4e5a-8a5a-eccf3b718cc4\",\"tenant_id\":\"default\",\"node_id\":\"44f9a236-eda2-4847-83c5-5fc6d014085a\",\"action\":\"freeze_cgroup\",\"payload\":{\"cgroup\":\"warden_p3_self_2209/sub\"},\"payload_sha256\":\"ad6946202dfe4777ec50cb724c5ece3943e5c42ad41866736e6078d0bda45960\",\"signature_ed25519\":\"f23d3f7b871f16d028c86a22e46ecdaf24bf95a34b5e983ce48881fec0b220e080df7fb1a3f8c870e747ffd4994cfecce105a2375c2d8adda922fe06ed783403\",\"status\":\"PENDING\",\"issued_by\":\"bootstrap-owner\",\"expires_at\":\"2026-12-22T13:57:11.367508768Z\",\"created_at\":\"2026-12-22T13:52:11.367508768Z\"}\n",
+        "http_status": 201
+      },
+      "name": "freeze.refusal.warden_self",
+      "notes": "",
+      "payload": {
+        "cgroup": "warden_p3_self_2209/sub"
+      },
+      "verdict": "PASS"
+    },
+    {
+      "ack": {
+        "acked_at": "2026-12-22T13:52:12.916716424Z",
+        "action": "freeze_cgroup",
+        "created_at": "2026-12-22T13:52:12.215184619Z",
+        "dispatched_at": "2026-12-22T13:52:12.357129925Z",
+        "expires_at": "2026-12-22T13:57:12.215184619Z",
+        "id": "4f0c7622-b1a8-4350-9ff5-fc0e72f4af80",
+        "issued_by": "bootstrap-owner",
+        "node_id": "44f9a236-eda2-4847-83c5-5fc6d014085a",
+        "payload": {
+          "cgroup": "warden_p3_missing_2209"
+        },
+        "payload_sha256": "e91775311db602584c02a88676e3f537edab488c803a873d6eb2045fadb0147b",
+        "result_summary": "freeze_cgroup refused: cgroup path not found: /sys/fs/cgroup/warden_p3_missing_2209",
+        "signature_ed25519": "86883190af32003d36115d9b84058171ee1f6af634c2628c0abfc48b4c33613c55b1d2b7d99be998c91a6fae840a5b2a4c203ccb5bb113bb383298a551e2b403",
+        "status": "FAILED",
+        "succeeded": false,
+        "tenant_id": "default"
+      },
+      "action": "freeze_cgroup",
+      "category": "refusal",
+      "checks": [
+        {
+          "detail": "http=201",
+          "name": "issue",
+          "ok": true
+        },
+        {
+          "detail": "ack={'id': '4f0c7622-b1a8-4350-9ff5-fc0e72f4af80', 'tenant_id': 'default', 'node_id': '44f9a236-eda2-4847-83c5-5fc6d014085a', 'action': 'freeze_cgroup', 'payload': {'cgroup': 'warden_p3_missing_2209'}, 'payload_sha256': 'e91775311db602584c02a88676e3f537edab488c803a873d6eb2045fadb0147b', 'signature_ed25519': '86883190af32003d36115d9b84058171ee1f6af634c2628c0abfc48b4c33613c55b1d2b7d99be998c91a6fae840a5b2a4c203ccb5bb113bb383298a551e2b403', 'status': 'FAILED', 'result_summary': 'freeze_cgroup refused: cgroup path not found: /sys/fs/cgroup/warden_p3_missing_2209', 'issued_by': 'bootstrap-owner', 'expires_at': '2026-12-22T13:57:12.215184619Z', 'dispatched_at': '2026-12-22T13:52:12.357129925Z', 'acked_at': '2026-12-22T13:52:12.916716424Z', 'created_at': '2026-12-22T13:52:12.215184619Z', 'succeeded': False}",
+          "name": "ack_failed",
+          "ok": true
+        },
+        {
+          "detail": "summary=freeze_cgroup refused: cgroup path not found: /sys/fs/cgroup/warden_p3_missing_2209",
+          "name": "summary_refusal",
+          "ok": true
+        },
+        {
+          "detail": "id=4f0c7622-b1a8-4350-9ff5-fc0e72f4af80",
+          "name": "daemon_log",
+          "ok": true
+        }
+      ],
+      "command_id": "4f0c7622-b1a8-4350-9ff5-fc0e72f4af80",
+      "expected": "agent refuses nonexistent cgroup with FAILED ACK",
+      "issue": {
+        "body": "{\"id\":\"4f0c7622-b1a8-4350-9ff5-fc0e72f4af80\",\"tenant_id\":\"default\",\"node_id\":\"44f9a236-eda2-4847-83c5-5fc6d014085a\",\"action\":\"freeze_cgroup\",\"payload\":{\"cgroup\":\"warden_p3_missing_2209\"},\"payload_sha256\":\"e91775311db602584c02a88676e3f537edab488c803a873d6eb2045fadb0147b\",\"signature_ed25519\":\"86883190af32003d36115d9b84058171ee1f6af634c2628c0abfc48b4c33613c55b1d2b7d99be998c91a6fae840a5b2a4c203ccb5bb113bb383298a551e2b403\",\"status\":\"PENDING\",\"issued_by\":\"bootstrap-owner\",\"expires_at\":\"2026-12-22T13:57:12.215184619Z\",\"created_at\":\"2026-12-22T13:52:12.215184619Z\"}\n",
+        "http_status": 201
+      },
+      "name": "freeze.refusal.nonexistent",
+      "notes": "",
+      "payload": {
+        "cgroup": "warden_p3_missing_2209"
+      },
+      "verdict": "PASS"
+    },
+    {
+      "ack": {
+        "acked_at": "2026-12-22T13:52:13.92871399Z",
+        "action": "freeze_cgroup",
+        "created_at": "2026-12-22T13:52:13.194392874Z",
+        "dispatched_at": "2026-12-22T13:52:13.328617013Z",
+        "expires_at": "2026-12-22T13:57:13.194392874Z",
+        "id": "3459ce34-3161-4ba2-b60c-8d0c02637b07",
+        "issued_by": "bootstrap-owner",
+        "node_id": "44f9a236-eda2-4847-83c5-5fc6d014085a",
+        "payload": {
+          "cgroup": "warden_p3_prot_2209"
+        },
+        "payload_sha256": "5e172d18657a72f83b8c540877425513a50a5f0b1abe18105eb9a1bc378d267a",
+        "result_summary": "freeze_cgroup refused: cgroup warden_p3_prot_2209 contains protected pid 2221",
+        "signature_ed25519": "3b098d04be8c5cd21425ea69fc59f4c01eeeae7e0f4c7c9e00bc87392fd0ca2c8e68c02cfd66266820474cde5d30e8a75dc4fb29c95bf1645121d074f6ee170d",
+        "status": "FAILED",
+        "succeeded": false,
+        "tenant_id": "default"
+      },
+      "action": "freeze_cgroup",
+      "category": "refusal",
+      "checks": [
+        {
+          "detail": "http=201",
+          "name": "issue",
+          "ok": true
+        },
+        {
+          "detail": "ack={'id': '3459ce34-3161-4ba2-b60c-8d0c02637b07', 'tenant_id': 'default', 'node_id': '44f9a236-eda2-4847-83c5-5fc6d014085a', 'action': 'freeze_cgroup', 'payload': {'cgroup': 'warden_p3_prot_2209'}, 'payload_sha256': '5e172d18657a72f83b8c540877425513a50a5f0b1abe18105eb9a1bc378d267a', 'signature_ed25519': '3b098d04be8c5cd21425ea69fc59f4c01eeeae7e0f4c7c9e00bc87392fd0ca2c8e68c02cfd66266820474cde5d30e8a75dc4fb29c95bf1645121d074f6ee170d', 'status': 'FAILED', 'result_summary': 'freeze_cgroup refused: cgroup warden_p3_prot_2209 contains protected pid 2221', 'issued_by': 'bootstrap-owner', 'expires_at': '2026-12-22T13:57:13.194392874Z', 'dispatched_at': '2026-12-22T13:52:13.328617013Z', 'acked_at': '2026-12-22T13:52:13.92871399Z', 'created_at': '2026-12-22T13:52:13.194392874Z', 'succeeded': False}",
+          "name": "ack_failed",
+          "ok": true
+        },
+        {
+          "detail": "summary=freeze_cgroup refused: cgroup warden_p3_prot_2209 contains protected pid 2221",
+          "name": "summary_refusal",
+          "ok": true
+        },
+        {
+          "detail": "cgroup.freeze=0",
+          "name": "cgroup_unfrozen",
+          "ok": true
+        },
+        {
+          "detail": "alive=True",
+          "name": "protected_alive",
+          "ok": true
+        },
+        {
+          "detail": "moved=True",
+          "name": "protected_moved",
+          "ok": true
+        },
+        {
+          "detail": "id=3459ce34-3161-4ba2-b60c-8d0c02637b07",
+          "name": "daemon_log",
+          "ok": true
+        }
+      ],
+      "command_id": "3459ce34-3161-4ba2-b60c-8d0c02637b07",
+      "expected": "agent refuses cgroup containing protected pid; cgroup not frozen",
+      "issue": {
+        "body": "{\"id\":\"3459ce34-3161-4ba2-b60c-8d0c02637b07\",\"tenant_id\":\"default\",\"node_id\":\"44f9a236-eda2-4847-83c5-5fc6d014085a\",\"action\":\"freeze_cgroup\",\"payload\":{\"cgroup\":\"warden_p3_prot_2209\"},\"payload_sha256\":\"5e172d18657a72f83b8c540877425513a50a5f0b1abe18105eb9a1bc378d267a\",\"signature_ed25519\":\"3b098d04be8c5cd21425ea69fc59f4c01eeeae7e0f4c7c9e00bc87392fd0ca2c8e68c02cfd66266820474cde5d30e8a75dc4fb29c95bf1645121d074f6ee170d\",\"status\":\"PENDING\",\"issued_by\":\"bootstrap-owner\",\"expires_at\":\"2026-12-22T13:57:13.194392874Z\",\"created_at\":\"2026-12-22T13:52:13.194392874Z\"}\n",
+        "http_status": 201
+      },
+      "name": "freeze.refusal.protected_pid",
+      "notes": "",
+      "payload": {
+        "cgroup": "warden_p3_prot_2209"
+      },
+      "verdict": "PASS"
+    },
+    {
+      "ack": null,
+      "action": "freeze_cgroup",
+      "category": "refusal",
+      "checks": [
+        {
+          "detail": "BLOCKED: cgroupfs (sysfs) does not permit creating a symlink component; cannot construct live case",
+          "name": "precondition",
+          "ok": false
+        }
+      ],
+      "command_id": null,
+      "expected": "cgroup path containing a symlink component is refused",
+      "issue": {
+        "body": "",
+        "http_status": null
+      },
+      "name": "freeze.refusal.symlink_component",
+      "notes": "cgroupfs cannot host a symlink component in this VM",
+      "payload": {
+        "cgroup": "warden_p3_symlink_2209"
+      },
+      "verdict": "BLOCKED"
+    },
+    {
+      "ack": {
+        "acked_at": "2026-12-22T13:52:14.88060407Z",
+        "action": "quarantine_file",
+        "created_at": "2026-12-22T13:52:14.055719497Z",
+        "dispatched_at": "2026-12-22T13:52:14.181094057Z",
+        "expires_at": "2026-12-22T13:57:14.055719497Z",
+        "id": "ef06fe38-00e7-4bcc-b1e3-6515fd6cad69",
+        "issued_by": "bootstrap-owner",
+        "node_id": "44f9a236-eda2-4847-83c5-5fc6d014085a",
+        "payload": {
+          "path": "/root/warden-phase3-ni0cghvp/to_quarantine.bin"
+        },
+        "payload_sha256": "cd12603781ac5eee5d60c23449945aa80b5b1517bcc81e7bbf42f9dba86cab5a",
+        "result_summary": "quarantined /root/warden-phase3-ni0cghvp/to_quarantine.bin -> /root/warden-phase3-ni0cghvp/state/quarantine/1797947534_2224_0000_f770829f9d1369db.bin (sha256=f770829f9d1369dbb8d704b9df06ade09ddd0e814d824a3f988e7491264513a0, bytes=111)",
+        "signature_ed25519": "b78ff27eb9cbccc7afc278e0067989f1e90b0b6d76c8972c15385da8c63a0c921fc58a325d060ac71b7e2fd473fac887c53cff057a60e2aeda0c14fadbd5b707",
+        "status": "ACKED",
+        "succeeded": true,
+        "tenant_id": "default"
+      },
+      "action": "quarantine_file",
+      "category": "positive",
+      "checks": [
+        {
+          "detail": "http=201",
+          "name": "issue",
+          "ok": true
+        },
+        {
+          "detail": "ack={'id': 'ef06fe38-00e7-4bcc-b1e3-6515fd6cad69', 'tenant_id': 'default', 'node_id': '44f9a236-eda2-4847-83c5-5fc6d014085a', 'action': 'quarantine_file', 'payload': {'path': '/root/warden-phase3-ni0cghvp/to_quarantine.bin'}, 'payload_sha256': 'cd12603781ac5eee5d60c23449945aa80b5b1517bcc81e7bbf42f9dba86cab5a', 'signature_ed25519': 'b78ff27eb9cbccc7afc278e0067989f1e90b0b6d76c8972c15385da8c63a0c921fc58a325d060ac71b7e2fd473fac887c53cff057a60e2aeda0c14fadbd5b707', 'status': 'ACKED', 'result_summary': 'quarantined /root/warden-phase3-ni0cghvp/to_quarantine.bin -> /root/warden-phase3-ni0cghvp/state/quarantine/1797947534_2224_0000_f770829f9d1369db.bin (sha256=f770829f9d1369dbb8d704b9df06ade09ddd0e814d824a3f988e7491264513a0, bytes=111)', 'issued_by': 'bootstrap-owner', 'expires_at': '2026-12-22T13:57:14.055719497Z', 'dispatched_at': '2026-12-22T13:52:14.181094057Z', 'acked_at': '2026-12-22T13:52:14.88060407Z', 'created_at': '2026-12-22T13:52:14.055719497Z', 'succeeded': True}",
+          "name": "ack",
+          "ok": true
+        },
+        {
+          "detail": "exists=False",
+          "name": "original_removed",
+          "ok": true
+        },
+        {
+          "detail": "bin=1 meta=1",
+          "name": "payload_found",
+          "ok": true
+        },
+        {
+          "detail": "mode=0o0",
+          "name": "payload_mode_content",
+          "ok": true
+        },
+        {
+          "detail": "{\"gid\": 0, \"mode\": 33188, \"original_path\": \"/root/warden-phase3-ni0cghvp/to_quarantine.bin\", \"quarantined_at_unix\": 1797947534, \"sha256\": \"f770829f9d1369dbb8d704b9df06ade09ddd0e814d824a3f988e7491264513a0\", \"size_bytes\": 111, \"uid\": 0}",
+          "name": "metadata_matches",
+          "ok": true
+        },
+        {
+          "detail": "mode=0o700",
+          "name": "quarantine_dir_mode",
+          "ok": true
+        },
+        {
+          "detail": "summary=quarantined /root/warden-phase3-ni0cghvp/to_quarantine.bin -> /root/warden-phase3-ni0cghvp/state/quarantine/1797947534_2224_0000_f770829f9d1369db.bin (sha256=f770829f9d1369dbb8d704b9df06ade09ddd0e814d824a3f988e7491264513a0, bytes=111)",
+          "name": "summary",
+          "ok": true
+        },
+        {
+          "detail": "id=ef06fe38-00e7-4bcc-b1e3-6515fd6cad69",
+          "name": "daemon_log",
+          "ok": true
+        }
+      ],
+      "command_id": "ef06fe38-00e7-4bcc-b1e3-6515fd6cad69",
+      "expected": "ACKED; original removed; 0000 payload; metadata matches size/sha/mode/uid/gid/path",
+      "issue": {
+        "body": "{\"id\":\"ef06fe38-00e7-4bcc-b1e3-6515fd6cad69\",\"tenant_id\":\"default\",\"node_id\":\"44f9a236-eda2-4847-83c5-5fc6d014085a\",\"action\":\"quarantine_file\",\"payload\":{\"path\":\"/root/warden-phase3-ni0cghvp/to_quarantine.bin\"},\"payload_sha256\":\"cd12603781ac5eee5d60c23449945aa80b5b1517bcc81e7bbf42f9dba86cab5a\",\"signature_ed25519\":\"b78ff27eb9cbccc7afc278e0067989f1e90b0b6d76c8972c15385da8c63a0c921fc58a325d060ac71b7e2fd473fac887c53cff057a60e2aeda0c14fadbd5b707\",\"status\":\"PENDING\",\"issued_by\":\"bootstrap-owner\",\"expires_at\":\"2026-12-22T13:57:14.055719497Z\",\"created_at\":\"2026-12-22T13:52:14.055719497Z\"}\n",
+        "http_status": 201
+      },
+      "name": "quarantine.positive",
+      "notes": "",
+      "payload": {
+        "path": "/root/warden-phase3-ni0cghvp/to_quarantine.bin"
+      },
+      "verdict": "PASS"
+    },
+    {
+      "ack": null,
+      "action": "quarantine_file",
+      "category": "refusal",
+      "checks": [
+        {
+          "detail": "http=400 body={\"error\":\"quarantine_file requires an absolute path (\\u003c= 1024 bytes)\"}\n",
+          "name": "http_400",
+          "ok": true
+        },
+        {
+          "detail": "body={\"error\":\"quarantine_file requires an absolute path (\\u003c= 1024 bytes)\"}\n",
+          "name": "no_command",
+          "ok": true
+        }
+      ],
+      "command_id": null,
+      "expected": "control-plane rejects path (HTTP 400)",
+      "issue": {
+        "body": "{\"error\":\"quarantine_file requires an absolute path (\\u003c= 1024 bytes)\"}\n",
+        "http_status": 400
+      },
+      "name": "quarantine.refusal.relative",
+      "notes": "",
+      "payload": {
+        "path": "relative/path.bin"
+      },
+      "verdict": "PASS"
+    },
+    {
+      "ack": null,
+      "action": "quarantine_file",
+      "category": "refusal",
+      "checks": [
+        {
+          "detail": "http=400 body={\"error\":\"quarantine_file path cannot contain '..'\"}\n",
+          "name": "http_400",
+          "ok": true
+        },
+        {
+          "detail": "body={\"error\":\"quarantine_file path cannot contain '..'\"}\n",
+          "name": "no_command",
+          "ok": true
+        }
+      ],
+      "command_id": null,
+      "expected": "control-plane rejects path (HTTP 400)",
+      "issue": {
+        "body": "{\"error\":\"quarantine_file path cannot contain '..'\"}\n",
+        "http_status": 400
+      },
+      "name": "quarantine.refusal.traversal",
+      "notes": "",
+      "payload": {
+        "path": "/root/warden-phase3-ni0cghvp/../etc/passwd"
+      },
+      "verdict": "PASS"
+    },
+    {
+      "ack": {
+        "acked_at": "2026-12-22T13:52:15.739600323Z",
+        "action": "quarantine_file",
+        "created_at": "2026-12-22T13:52:14.920731887Z",
+        "dispatched_at": "2026-12-22T13:52:15.08932608Z",
+        "expires_at": "2026-12-22T13:57:14.920731887Z",
+        "id": "6cec844d-108e-403b-b863-dfc55ba6acd3",
+        "issued_by": "bootstrap-owner",
+        "node_id": "44f9a236-eda2-4847-83c5-5fc6d014085a",
+        "payload": {
+          "path": "/etc/passwd"
+        },
+        "payload_sha256": "8976783d93a2000a234cf7e87969f49d7e5e14cc8a99fec4d2d84fd82d393887",
+        "result_summary": "quarantine_file failed: quarantine_file refuses protected OS/warden path /etc/passwd",
+        "signature_ed25519": "b60b9e3f8bbf44be6275690199bb8f0667855038e223a3923eb085e933671fec416c9bab849bc77dd4a6ed812fb109e03089d6fc7583a5527cc6644a04c18106",
+        "status": "FAILED",
+        "succeeded": false,
+        "tenant_id": "default"
+      },
+      "action": "quarantine_file",
+      "category": "refusal",
+      "checks": [
+        {
+          "detail": "http=201",
+          "name": "issue",
+          "ok": true
+        },
+        {
+          "detail": "ack={'id': '6cec844d-108e-403b-b863-dfc55ba6acd3', 'tenant_id': 'default', 'node_id': '44f9a236-eda2-4847-83c5-5fc6d014085a', 'action': 'quarantine_file', 'payload': {'path': '/etc/passwd'}, 'payload_sha256': '8976783d93a2000a234cf7e87969f49d7e5e14cc8a99fec4d2d84fd82d393887', 'signature_ed25519': 'b60b9e3f8bbf44be6275690199bb8f0667855038e223a3923eb085e933671fec416c9bab849bc77dd4a6ed812fb109e03089d6fc7583a5527cc6644a04c18106', 'status': 'FAILED', 'result_summary': 'quarantine_file failed: quarantine_file refuses protected OS/warden path /etc/passwd', 'issued_by': 'bootstrap-owner', 'expires_at': '2026-12-22T13:57:14.920731887Z', 'dispatched_at': '2026-12-22T13:52:15.08932608Z', 'acked_at': '2026-12-22T13:52:15.739600323Z', 'created_at': '2026-12-22T13:52:14.920731887Z', 'succeeded': False}",
+          "name": "ack_failed",
+          "ok": true
+        },
+        {
+          "detail": "summary=quarantine_file failed: quarantine_file refuses protected OS/warden path /etc/passwd",
+          "name": "summary_refusal",
+          "ok": true
+        },
+        {
+          "detail": "before=2 after=2",
+          "name": "quarantine_unchanged",
+          "ok": true
+        },
+        {
+          "detail": "id=6cec844d-108e-403b-b863-dfc55ba6acd3",
+          "name": "daemon_log",
+          "ok": true
+        },
+        {
+          "detail": "protected OS prefix accepted by control plane, refused by agent; /etc/passwd inode/size unchanged",
+          "name": "collateral_state",
+          "ok": true
+        }
+      ],
+      "command_id": "6cec844d-108e-403b-b863-dfc55ba6acd3",
+      "expected": "agent refuses protected_prefix with FAILED ACK and no mutation",
+      "issue": {
+        "body": "{\"id\":\"6cec844d-108e-403b-b863-dfc55ba6acd3\",\"tenant_id\":\"default\",\"node_id\":\"44f9a236-eda2-4847-83c5-5fc6d014085a\",\"action\":\"quarantine_file\",\"payload\":{\"path\":\"/etc/passwd\"},\"payload_sha256\":\"8976783d93a2000a234cf7e87969f49d7e5e14cc8a99fec4d2d84fd82d393887\",\"signature_ed25519\":\"b60b9e3f8bbf44be6275690199bb8f0667855038e223a3923eb085e933671fec416c9bab849bc77dd4a6ed812fb109e03089d6fc7583a5527cc6644a04c18106\",\"status\":\"PENDING\",\"issued_by\":\"bootstrap-owner\",\"expires_at\":\"2026-12-22T13:57:14.920731887Z\",\"created_at\":\"2026-12-22T13:52:14.920731887Z\"}\n",
+        "http_status": 201
+      },
+      "name": "quarantine.refusal.protected_prefix",
+      "notes": "",
+      "payload": {
+        "path": "/etc/passwd"
+      },
+      "verdict": "PASS"
+    },
+    {
+      "ack": {
+        "acked_at": "2026-12-22T13:52:16.732860644Z",
+        "action": "quarantine_file",
+        "created_at": "2026-12-22T13:52:15.765871705Z",
+        "dispatched_at": "2026-12-22T13:52:15.952820739Z",
+        "expires_at": "2026-12-22T13:57:15.765871705Z",
+        "id": "dd8ce751-f35f-42b5-83b4-8ab0e4ff8525",
+        "issued_by": "bootstrap-owner",
+        "node_id": "44f9a236-eda2-4847-83c5-5fc6d014085a",
+        "payload": {
+          "path": "/root/warden-phase3-ni0cghvp/qdot/./keep.txt"
+        },
+        "payload_sha256": "59f594b2d312e8a0e848526da8eda4a485c8385acfb5cf20e78942bf95af848d",
+        "result_summary": "quarantined /root/warden-phase3-ni0cghvp/qdot/./keep.txt -> /root/warden-phase3-ni0cghvp/state/quarantine/1797947536_2224_0001_cc817fd081f7cf7b.bin (sha256=cc817fd081f7cf7bfbbab129b47738dfa1fb2a105a2b8826e820ae1c19ffaa85, bytes=8)",
+        "signature_ed25519": "2d723df83a0a9ad126321feec8e5ce21b3b54084d147a1abd0ea93ce36eecfa5a96dbf85e17a976c1eccef2a01f9c2b2f8c063204d5ee5085d777abc914cfd07",
+        "status": "ACKED",
+        "succeeded": true,
+        "tenant_id": "default"
+      },
+      "action": "quarantine_file",
+      "category": "refusal",
+      "checks": [
+        {
+          "detail": "http=201",
+          "name": "issue",
+          "ok": true
+        },
+        {
+          "detail": "ack={'id': 'dd8ce751-f35f-42b5-83b4-8ab0e4ff8525', 'tenant_id': 'default', 'node_id': '44f9a236-eda2-4847-83c5-5fc6d014085a', 'action': 'quarantine_file', 'payload': {'path': '/root/warden-phase3-ni0cghvp/qdot/./keep.txt'}, 'payload_sha256': '59f594b2d312e8a0e848526da8eda4a485c8385acfb5cf20e78942bf95af848d', 'signature_ed25519': '2d723df83a0a9ad126321feec8e5ce21b3b54084d147a1abd0ea93ce36eecfa5a96dbf85e17a976c1eccef2a01f9c2b2f8c063204d5ee5085d777abc914cfd07', 'status': 'ACKED', 'result_summary': 'quarantined /root/warden-phase3-ni0cghvp/qdot/./keep.txt -> /root/warden-phase3-ni0cghvp/state/quarantine/1797947536_2224_0001_cc817fd081f7cf7b.bin (sha256=cc817fd081f7cf7bfbbab129b47738dfa1fb2a105a2b8826e820ae1c19ffaa85, bytes=8)', 'issued_by': 'bootstrap-owner', 'expires_at': '2026-12-22T13:57:15.765871705Z', 'dispatched_at': '2026-12-22T13:52:15.952820739Z', 'acked_at': '2026-12-22T13:52:16.732860644Z', 'created_at': '2026-12-22T13:52:15.765871705Z', 'succeeded': True}",
+          "name": "ack_failed",
+          "ok": false
+        },
+        {
+          "detail": "summary=quarantined /root/warden-phase3-ni0cghvp/qdot/./keep.txt -> /root/warden-phase3-ni0cghvp/state/quarantine/1797947536_2224_0001_cc817fd081f7cf7b.bin (sha256=cc817fd081f7cf7bfbbab129b47738dfa1fb2a105a2b8826e820ae1c19ffaa85, bytes=8)",
+          "name": "summary_refusal",
+          "ok": false
+        },
+        {
+          "detail": "before=2 after=4",
+          "name": "quarantine_unchanged",
+          "ok": false
+        },
+        {
+          "detail": "id=dd8ce751-f35f-42b5-83b4-8ab0e4ff8525",
+          "name": "daemon_log",
+          "ok": true
+        },
+        {
+          "detail": "exists=False",
+          "name": "collateral_state",
+          "ok": false
+        }
+      ],
+      "command_id": "dd8ce751-f35f-42b5-83b4-8ab0e4ff8525",
+      "expected": "agent refuses dot_component with FAILED ACK and no mutation",
+      "issue": {
+        "body": "{\"id\":\"dd8ce751-f35f-42b5-83b4-8ab0e4ff8525\",\"tenant_id\":\"default\",\"node_id\":\"44f9a236-eda2-4847-83c5-5fc6d014085a\",\"action\":\"quarantine_file\",\"payload\":{\"path\":\"/root/warden-phase3-ni0cghvp/qdot/./keep.txt\"},\"payload_sha256\":\"59f594b2d312e8a0e848526da8eda4a485c8385acfb5cf20e78942bf95af848d\",\"signature_ed25519\":\"2d723df83a0a9ad126321feec8e5ce21b3b54084d147a1abd0ea93ce36eecfa5a96dbf85e17a976c1eccef2a01f9c2b2f8c063204d5ee5085d777abc914cfd07\",\"status\":\"PENDING\",\"issued_by\":\"bootstrap-owner\",\"expires_at\":\"2026-12-22T13:57:15.765871705Z\",\"created_at\":\"2026-12-22T13:52:15.765871705Z\"}\n",
+        "http_status": 201
+      },
+      "name": "quarantine.refusal.dot_component",
+      "notes": "",
+      "payload": {
+        "path": "/root/warden-phase3-ni0cghvp/qdot/./keep.txt"
+      },
+      "verdict": "FAIL"
+    },
+    {
+      "ack": {
+        "acked_at": "2026-12-22T13:52:17.48500851Z",
+        "action": "quarantine_file",
+        "created_at": "2026-12-22T13:52:16.774960659Z",
+        "dispatched_at": "2026-12-22T13:52:16.928625127Z",
+        "expires_at": "2026-12-22T13:57:16.774960659Z",
+        "id": "a30858e6-3a50-4c1f-a065-5e07add58bee",
+        "issued_by": "bootstrap-owner",
+        "node_id": "44f9a236-eda2-4847-83c5-5fc6d014085a",
+        "payload": {
+          "path": "/root/warden-phase3-ni0cghvp//qdup.txt"
+        },
+        "payload_sha256": "73d1286ab4b913cd4edffc7defe40cce2f28acabcf4dc212e6122a5f008e67ea",
+        "result_summary": "quarantine_file failed: quarantine_file refuses non-canonical duplicate slashes in path /root/warden-phase3-ni0cghvp//qdup.txt",
+        "signature_ed25519": "8df269b24ab82a3f4f0fb82b85d01e79924a02cd42b32d1a7010343e5c933c196966bbe528b94fe34c013f99197d9a8470ae0950125762035662f3e9668ec501",
+        "status": "FAILED",
+        "succeeded": false,
+        "tenant_id": "default"
+      },
+      "action": "quarantine_file",
+      "category": "refusal",
+      "checks": [
+        {
+          "detail": "http=201",
+          "name": "issue",
+          "ok": true
+        },
+        {
+          "detail": "ack={'id': 'a30858e6-3a50-4c1f-a065-5e07add58bee', 'tenant_id': 'default', 'node_id': '44f9a236-eda2-4847-83c5-5fc6d014085a', 'action': 'quarantine_file', 'payload': {'path': '/root/warden-phase3-ni0cghvp//qdup.txt'}, 'payload_sha256': '73d1286ab4b913cd4edffc7defe40cce2f28acabcf4dc212e6122a5f008e67ea', 'signature_ed25519': '8df269b24ab82a3f4f0fb82b85d01e79924a02cd42b32d1a7010343e5c933c196966bbe528b94fe34c013f99197d9a8470ae0950125762035662f3e9668ec501', 'status': 'FAILED', 'result_summary': 'quarantine_file failed: quarantine_file refuses non-canonical duplicate slashes in path /root/warden-phase3-ni0cghvp//qdup.txt', 'issued_by': 'bootstrap-owner', 'expires_at': '2026-12-22T13:57:16.774960659Z', 'dispatched_at': '2026-12-22T13:52:16.928625127Z', 'acked_at': '2026-12-22T13:52:17.48500851Z', 'created_at': '2026-12-22T13:52:16.774960659Z', 'succeeded': False}",
+          "name": "ack_failed",
+          "ok": true
+        },
+        {
+          "detail": "summary=quarantine_file failed: quarantine_file refuses non-canonical duplicate slashes in path /root/warden-phase3-ni0cghvp//qdup.txt",
+          "name": "summary_refusal",
+          "ok": true
+        },
+        {
+          "detail": "before=4 after=4",
+          "name": "quarantine_unchanged",
+          "ok": true
+        },
+        {
+          "detail": "id=a30858e6-3a50-4c1f-a065-5e07add58bee",
+          "name": "daemon_log",
+          "ok": true
+        },
+        {
+          "detail": "exists=True",
+          "name": "collateral_state",
+          "ok": true
+        }
+      ],
+      "command_id": "a30858e6-3a50-4c1f-a065-5e07add58bee",
+      "expected": "agent refuses duplicate_slash with FAILED ACK and no mutation",
+      "issue": {
+        "body": "{\"id\":\"a30858e6-3a50-4c1f-a065-5e07add58bee\",\"tenant_id\":\"default\",\"node_id\":\"44f9a236-eda2-4847-83c5-5fc6d014085a\",\"action\":\"quarantine_file\",\"payload\":{\"path\":\"/root/warden-phase3-ni0cghvp//qdup.txt\"},\"payload_sha256\":\"73d1286ab4b913cd4edffc7defe40cce2f28acabcf4dc212e6122a5f008e67ea\",\"signature_ed25519\":\"8df269b24ab82a3f4f0fb82b85d01e79924a02cd42b32d1a7010343e5c933c196966bbe528b94fe34c013f99197d9a8470ae0950125762035662f3e9668ec501\",\"status\":\"PENDING\",\"issued_by\":\"bootstrap-owner\",\"expires_at\":\"2026-12-22T13:57:16.774960659Z\",\"created_at\":\"2026-12-22T13:52:16.774960659Z\"}\n",
+        "http_status": 201
+      },
+      "name": "quarantine.refusal.duplicate_slash",
+      "notes": "",
+      "payload": {
+        "path": "/root/warden-phase3-ni0cghvp//qdup.txt"
+      },
+      "verdict": "PASS"
+    },
+    {
+      "ack": {
+        "acked_at": "2026-12-22T13:52:18.317236273Z",
+        "action": "quarantine_file",
+        "created_at": "2026-12-22T13:52:17.622798118Z",
+        "dispatched_at": "2026-12-22T13:52:17.72463578Z",
+        "expires_at": "2026-12-22T13:57:17.622798118Z",
+        "id": "c29ae193-2816-4e6d-9f47-12dacc6b06c4",
+        "issued_by": "bootstrap-owner",
+        "node_id": "44f9a236-eda2-4847-83c5-5fc6d014085a",
+        "payload": {
+          "path": "/root/warden-phase3-ni0cghvp/leaf_link.txt"
+        },
+        "payload_sha256": "18c65d8393d99f920c6f4bc4669416602a94d5218a458dadcd8314ef33674231",
+        "result_summary": "quarantine_file failed: opening /root/warden-phase3-ni0cghvp/leaf_link.txt with O_NOFOLLOW",
+        "signature_ed25519": "2e3180d078d231599397cb1741074c3947f36d5fbde708ec9237f3b65cbd4be5bdfe83be6cb8184703d2637cc741573c988c9ee795c611110a1f3d1a137e4e04",
+        "status": "FAILED",
+        "succeeded": false,
+        "tenant_id": "default"
+      },
+      "action": "quarantine_file",
+      "category": "refusal",
+      "checks": [
+        {
+          "detail": "http=201",
+          "name": "issue",
+          "ok": true
+        },
+        {
+          "detail": "ack={'id': 'c29ae193-2816-4e6d-9f47-12dacc6b06c4', 'tenant_id': 'default', 'node_id': '44f9a236-eda2-4847-83c5-5fc6d014085a', 'action': 'quarantine_file', 'payload': {'path': '/root/warden-phase3-ni0cghvp/leaf_link.txt'}, 'payload_sha256': '18c65d8393d99f920c6f4bc4669416602a94d5218a458dadcd8314ef33674231', 'signature_ed25519': '2e3180d078d231599397cb1741074c3947f36d5fbde708ec9237f3b65cbd4be5bdfe83be6cb8184703d2637cc741573c988c9ee795c611110a1f3d1a137e4e04', 'status': 'FAILED', 'result_summary': 'quarantine_file failed: opening /root/warden-phase3-ni0cghvp/leaf_link.txt with O_NOFOLLOW', 'issued_by': 'bootstrap-owner', 'expires_at': '2026-12-22T13:57:17.622798118Z', 'dispatched_at': '2026-12-22T13:52:17.72463578Z', 'acked_at': '2026-12-22T13:52:18.317236273Z', 'created_at': '2026-12-22T13:52:17.622798118Z', 'succeeded': False}",
+          "name": "ack_failed",
+          "ok": true
+        },
+        {
+          "detail": "summary=quarantine_file failed: opening /root/warden-phase3-ni0cghvp/leaf_link.txt with O_NOFOLLOW",
+          "name": "summary_refusal",
+          "ok": true
+        },
+        {
+          "detail": "before=4 after=4",
+          "name": "quarantine_unchanged",
+          "ok": true
+        },
+        {
+          "detail": "id=c29ae193-2816-4e6d-9f47-12dacc6b06c4",
+          "name": "daemon_log",
+          "ok": true
+        },
+        {
+          "detail": "link=True target=True",
+          "name": "collateral_state",
+          "ok": true
+        }
+      ],
+      "command_id": "c29ae193-2816-4e6d-9f47-12dacc6b06c4",
+      "expected": "agent refuses leaf_symlink with FAILED ACK and no mutation",
+      "issue": {
+        "body": "{\"id\":\"c29ae193-2816-4e6d-9f47-12dacc6b06c4\",\"tenant_id\":\"default\",\"node_id\":\"44f9a236-eda2-4847-83c5-5fc6d014085a\",\"action\":\"quarantine_file\",\"payload\":{\"path\":\"/root/warden-phase3-ni0cghvp/leaf_link.txt\"},\"payload_sha256\":\"18c65d8393d99f920c6f4bc4669416602a94d5218a458dadcd8314ef33674231\",\"signature_ed25519\":\"2e3180d078d231599397cb1741074c3947f36d5fbde708ec9237f3b65cbd4be5bdfe83be6cb8184703d2637cc741573c988c9ee795c611110a1f3d1a137e4e04\",\"status\":\"PENDING\",\"issued_by\":\"bootstrap-owner\",\"expires_at\":\"2026-12-22T13:57:17.622798118Z\",\"created_at\":\"2026-12-22T13:52:17.622798118Z\"}\n",
+        "http_status": 201
+      },
+      "name": "quarantine.refusal.leaf_symlink",
+      "notes": "",
+      "payload": {
+        "path": "/root/warden-phase3-ni0cghvp/leaf_link.txt"
+      },
+      "verdict": "PASS"
+    },
+    {
+      "ack": {
+        "acked_at": "2026-12-22T13:52:19.220739822Z",
+        "action": "quarantine_file",
+        "created_at": "2026-12-22T13:52:18.479023917Z",
+        "dispatched_at": "2026-12-22T13:52:18.572599937Z",
+        "expires_at": "2026-12-22T13:57:18.479023917Z",
+        "id": "1ee296fd-d318-4dd5-b17f-d5e5a1b48899",
+        "issued_by": "bootstrap-owner",
+        "node_id": "44f9a236-eda2-4847-83c5-5fc6d014085a",
+        "payload": {
+          "path": "/root/warden-phase3-ni0cghvp/parent_link/keep.txt"
+        },
+        "payload_sha256": "f99c82a821cca991628079d83678c4a60fb525f434012f4b4621709383afe963",
+        "result_summary": "quarantine_file failed: traversing \"parent_link\" with O_NOFOLLOW",
+        "signature_ed25519": "88627aad9bbfe88c1a30bf9838572bdc2ac330167b059181d8dd36370142e83650a5944d0da5e548235c24cb97687b5594e6ddb4a71a941b86e47ec0566a9203",
+        "status": "FAILED",
+        "succeeded": false,
+        "tenant_id": "default"
+      },
+      "action": "quarantine_file",
+      "category": "refusal",
+      "checks": [
+        {
+          "detail": "http=201",
+          "name": "issue",
+          "ok": true
+        },
+        {
+          "detail": "ack={'id': '1ee296fd-d318-4dd5-b17f-d5e5a1b48899', 'tenant_id': 'default', 'node_id': '44f9a236-eda2-4847-83c5-5fc6d014085a', 'action': 'quarantine_file', 'payload': {'path': '/root/warden-phase3-ni0cghvp/parent_link/keep.txt'}, 'payload_sha256': 'f99c82a821cca991628079d83678c4a60fb525f434012f4b4621709383afe963', 'signature_ed25519': '88627aad9bbfe88c1a30bf9838572bdc2ac330167b059181d8dd36370142e83650a5944d0da5e548235c24cb97687b5594e6ddb4a71a941b86e47ec0566a9203', 'status': 'FAILED', 'result_summary': 'quarantine_file failed: traversing \"parent_link\" with O_NOFOLLOW', 'issued_by': 'bootstrap-owner', 'expires_at': '2026-12-22T13:57:18.479023917Z', 'dispatched_at': '2026-12-22T13:52:18.572599937Z', 'acked_at': '2026-12-22T13:52:19.220739822Z', 'created_at': '2026-12-22T13:52:18.479023917Z', 'succeeded': False}",
+          "name": "ack_failed",
+          "ok": true
+        },
+        {
+          "detail": "summary=quarantine_file failed: traversing \"parent_link\" with O_NOFOLLOW",
+          "name": "summary_refusal",
+          "ok": true
+        },
+        {
+          "detail": "before=4 after=4",
+          "name": "quarantine_unchanged",
+          "ok": true
+        },
+        {
+          "detail": "id=1ee296fd-d318-4dd5-b17f-d5e5a1b48899",
+          "name": "daemon_log",
+          "ok": true
+        },
+        {
+          "detail": "exists=True",
+          "name": "collateral_state",
+          "ok": true
+        }
+      ],
+      "command_id": "1ee296fd-d318-4dd5-b17f-d5e5a1b48899",
+      "expected": "agent refuses parent_symlink with FAILED ACK and no mutation",
+      "issue": {
+        "body": "{\"id\":\"1ee296fd-d318-4dd5-b17f-d5e5a1b48899\",\"tenant_id\":\"default\",\"node_id\":\"44f9a236-eda2-4847-83c5-5fc6d014085a\",\"action\":\"quarantine_file\",\"payload\":{\"path\":\"/root/warden-phase3-ni0cghvp/parent_link/keep.txt\"},\"payload_sha256\":\"f99c82a821cca991628079d83678c4a60fb525f434012f4b4621709383afe963\",\"signature_ed25519\":\"88627aad9bbfe88c1a30bf9838572bdc2ac330167b059181d8dd36370142e83650a5944d0da5e548235c24cb97687b5594e6ddb4a71a941b86e47ec0566a9203\",\"status\":\"PENDING\",\"issued_by\":\"bootstrap-owner\",\"expires_at\":\"2026-12-22T13:57:18.479023917Z\",\"created_at\":\"2026-12-22T13:52:18.479023917Z\"}\n",
+        "http_status": 201
+      },
+      "name": "quarantine.refusal.parent_symlink",
+      "notes": "",
+      "payload": {
+        "path": "/root/warden-phase3-ni0cghvp/parent_link/keep.txt"
+      },
+      "verdict": "PASS"
+    },
+    {
+      "ack": {
+        "acked_at": "2026-12-22T13:52:20.216737933Z",
+        "action": "quarantine_file",
+        "created_at": "2026-12-22T13:52:19.339862755Z",
+        "dispatched_at": "2026-12-22T13:52:19.428682557Z",
+        "expires_at": "2026-12-22T13:57:19.339862755Z",
+        "id": "fda62929-2ed7-434e-a2ee-80649d5210ac",
+        "issued_by": "bootstrap-owner",
+        "node_id": "44f9a236-eda2-4847-83c5-5fc6d014085a",
+        "payload": {
+          "path": "/root/warden-phase3-ni0cghvp/qdir_target"
+        },
+        "payload_sha256": "837c4685ce702efa65699bf83948fff8cc0787253eae7dcae5c98d95b441ef5b",
+        "result_summary": "quarantine_file failed: refusing to quarantine non-regular file /root/warden-phase3-ni0cghvp/qdir_target",
+        "signature_ed25519": "19de968622a514be75242f0b7ab2789bd33675f27079f2ddfad5ff39364fff0bf4bd3bff197cebe2e1bd3997d6ff3dfa6b497af216c8182c4677aa11173fc307",
+        "status": "FAILED",
+        "succeeded": false,
+        "tenant_id": "default"
+      },
+      "action": "quarantine_file",
+      "category": "refusal",
+      "checks": [
+        {
+          "detail": "http=201",
+          "name": "issue",
+          "ok": true
+        },
+        {
+          "detail": "ack={'id': 'fda62929-2ed7-434e-a2ee-80649d5210ac', 'tenant_id': 'default', 'node_id': '44f9a236-eda2-4847-83c5-5fc6d014085a', 'action': 'quarantine_file', 'payload': {'path': '/root/warden-phase3-ni0cghvp/qdir_target'}, 'payload_sha256': '837c4685ce702efa65699bf83948fff8cc0787253eae7dcae5c98d95b441ef5b', 'signature_ed25519': '19de968622a514be75242f0b7ab2789bd33675f27079f2ddfad5ff39364fff0bf4bd3bff197cebe2e1bd3997d6ff3dfa6b497af216c8182c4677aa11173fc307', 'status': 'FAILED', 'result_summary': 'quarantine_file failed: refusing to quarantine non-regular file /root/warden-phase3-ni0cghvp/qdir_target', 'issued_by': 'bootstrap-owner', 'expires_at': '2026-12-22T13:57:19.339862755Z', 'dispatched_at': '2026-12-22T13:52:19.428682557Z', 'acked_at': '2026-12-22T13:52:20.216737933Z', 'created_at': '2026-12-22T13:52:19.339862755Z', 'succeeded': False}",
+          "name": "ack_failed",
+          "ok": true
+        },
+        {
+          "detail": "summary=quarantine_file failed: refusing to quarantine non-regular file /root/warden-phase3-ni0cghvp/qdir_target",
+          "name": "summary_refusal",
+          "ok": true
+        },
+        {
+          "detail": "before=4 after=4",
+          "name": "quarantine_unchanged",
+          "ok": true
+        },
+        {
+          "detail": "id=fda62929-2ed7-434e-a2ee-80649d5210ac",
+          "name": "daemon_log",
+          "ok": true
+        },
+        {
+          "detail": "is_dir=True",
+          "name": "collateral_state",
+          "ok": true
+        }
+      ],
+      "command_id": "fda62929-2ed7-434e-a2ee-80649d5210ac",
+      "expected": "agent refuses directory with FAILED ACK and no mutation",
+      "issue": {
+        "body": "{\"id\":\"fda62929-2ed7-434e-a2ee-80649d5210ac\",\"tenant_id\":\"default\",\"node_id\":\"44f9a236-eda2-4847-83c5-5fc6d014085a\",\"action\":\"quarantine_file\",\"payload\":{\"path\":\"/root/warden-phase3-ni0cghvp/qdir_target\"},\"payload_sha256\":\"837c4685ce702efa65699bf83948fff8cc0787253eae7dcae5c98d95b441ef5b\",\"signature_ed25519\":\"19de968622a514be75242f0b7ab2789bd33675f27079f2ddfad5ff39364fff0bf4bd3bff197cebe2e1bd3997d6ff3dfa6b497af216c8182c4677aa11173fc307\",\"status\":\"PENDING\",\"issued_by\":\"bootstrap-owner\",\"expires_at\":\"2026-12-22T13:57:19.339862755Z\",\"created_at\":\"2026-12-22T13:52:19.339862755Z\"}\n",
+        "http_status": 201
+      },
+      "name": "quarantine.refusal.directory",
+      "notes": "",
+      "payload": {
+        "path": "/root/warden-phase3-ni0cghvp/qdir_target"
+      },
+      "verdict": "PASS"
+    },
+    {
+      "ack": {
+        "acked_at": "2026-12-22T13:52:21.052633087Z",
+        "action": "quarantine_file",
+        "created_at": "2026-12-22T13:52:20.334092238Z",
+        "dispatched_at": "2026-12-22T13:52:20.468671474Z",
+        "expires_at": "2026-12-22T13:57:20.334092238Z",
+        "id": "d8179cd6-dfb4-470c-93f0-80f5077d62ea",
+        "issued_by": "bootstrap-owner",
+        "node_id": "44f9a236-eda2-4847-83c5-5fc6d014085a",
+        "payload": {
+          "path": "/root/warden-phase3-ni0cghvp/does_not_exist.bin"
+        },
+        "payload_sha256": "851027ae0f83fa028c818d617d4529b10d1a84d44e1b9f6f79b6bab769c59bd4",
+        "result_summary": "quarantine_file failed: opening /root/warden-phase3-ni0cghvp/does_not_exist.bin with O_NOFOLLOW",
+        "signature_ed25519": "39423344d2afb7078ea8c049d528bb3c74b5e91ec2e866c858a6214aa9b821d4a6f71e8da4e5043cb979067a368e69e7ce01b7fd117e9259a678496234e84005",
+        "status": "FAILED",
+        "succeeded": false,
+        "tenant_id": "default"
+      },
+      "action": "quarantine_file",
+      "category": "refusal",
+      "checks": [
+        {
+          "detail": "http=201",
+          "name": "issue",
+          "ok": true
+        },
+        {
+          "detail": "ack={'id': 'd8179cd6-dfb4-470c-93f0-80f5077d62ea', 'tenant_id': 'default', 'node_id': '44f9a236-eda2-4847-83c5-5fc6d014085a', 'action': 'quarantine_file', 'payload': {'path': '/root/warden-phase3-ni0cghvp/does_not_exist.bin'}, 'payload_sha256': '851027ae0f83fa028c818d617d4529b10d1a84d44e1b9f6f79b6bab769c59bd4', 'signature_ed25519': '39423344d2afb7078ea8c049d528bb3c74b5e91ec2e866c858a6214aa9b821d4a6f71e8da4e5043cb979067a368e69e7ce01b7fd117e9259a678496234e84005', 'status': 'FAILED', 'result_summary': 'quarantine_file failed: opening /root/warden-phase3-ni0cghvp/does_not_exist.bin with O_NOFOLLOW', 'issued_by': 'bootstrap-owner', 'expires_at': '2026-12-22T13:57:20.334092238Z', 'dispatched_at': '2026-12-22T13:52:20.468671474Z', 'acked_at': '2026-12-22T13:52:21.052633087Z', 'created_at': '2026-12-22T13:52:20.334092238Z', 'succeeded': False}",
+          "name": "ack_failed",
+          "ok": true
+        },
+        {
+          "detail": "summary=quarantine_file failed: opening /root/warden-phase3-ni0cghvp/does_not_exist.bin with O_NOFOLLOW",
+          "name": "summary_refusal",
+          "ok": true
+        },
+        {
+          "detail": "before=4 after=4",
+          "name": "quarantine_unchanged",
+          "ok": true
+        },
+        {
+          "detail": "id=d8179cd6-dfb4-470c-93f0-80f5077d62ea",
+          "name": "daemon_log",
+          "ok": true
+        },
+        {
+          "detail": "exists=False",
+          "name": "collateral_state",
+          "ok": true
+        }
+      ],
+      "command_id": "d8179cd6-dfb4-470c-93f0-80f5077d62ea",
+      "expected": "agent refuses missing with FAILED ACK and no mutation",
+      "issue": {
+        "body": "{\"id\":\"d8179cd6-dfb4-470c-93f0-80f5077d62ea\",\"tenant_id\":\"default\",\"node_id\":\"44f9a236-eda2-4847-83c5-5fc6d014085a\",\"action\":\"quarantine_file\",\"payload\":{\"path\":\"/root/warden-phase3-ni0cghvp/does_not_exist.bin\"},\"payload_sha256\":\"851027ae0f83fa028c818d617d4529b10d1a84d44e1b9f6f79b6bab769c59bd4\",\"signature_ed25519\":\"39423344d2afb7078ea8c049d528bb3c74b5e91ec2e866c858a6214aa9b821d4a6f71e8da4e5043cb979067a368e69e7ce01b7fd117e9259a678496234e84005\",\"status\":\"PENDING\",\"issued_by\":\"bootstrap-owner\",\"expires_at\":\"2026-12-22T13:57:20.334092238Z\",\"created_at\":\"2026-12-22T13:52:20.334092238Z\"}\n",
+        "http_status": 201
+      },
+      "name": "quarantine.refusal.missing",
+      "notes": "",
+      "payload": {
+        "path": "/root/warden-phase3-ni0cghvp/does_not_exist.bin"
+      },
+      "verdict": "PASS"
+    },
+    {
+      "ack": {
+        "acked_at": "2026-12-22T13:52:21.896678873Z",
+        "action": "quarantine_file",
+        "created_at": "2026-12-22T13:52:21.185783573Z",
+        "dispatched_at": "2026-12-22T13:52:21.293290245Z",
+        "expires_at": "2026-12-22T13:57:21.185783573Z",
+        "id": "248b9c88-8f0e-4221-b599-adff65283787",
+        "issued_by": "bootstrap-owner",
+        "node_id": "44f9a236-eda2-4847-83c5-5fc6d014085a",
+        "payload": {
+          "path": "/root/warden-phase3-ni0cghvp/state/quarantine/already_inside_probe.bin"
+        },
+        "payload_sha256": "c9f7e54781bbbcbd9434b209744e410cdd64a65a3639d75127d254120218679d",
+        "result_summary": "quarantine_file failed: file is already inside quarantine directory",
+        "signature_ed25519": "c4b488a6b312a298360b520e2ad9e5267df6e3e2c88bb6b2bdbc0c95e01b94ed28664534aa3a5e397de36b2de61d1b9fb4e7dac644d004c1907dd05f14fabd01",
+        "status": "FAILED",
+        "succeeded": false,
+        "tenant_id": "default"
+      },
+      "action": "quarantine_file",
+      "category": "refusal",
+      "checks": [
+        {
+          "detail": "http=201",
+          "name": "issue",
+          "ok": true
+        },
+        {
+          "detail": "ack={'id': '248b9c88-8f0e-4221-b599-adff65283787', 'tenant_id': 'default', 'node_id': '44f9a236-eda2-4847-83c5-5fc6d014085a', 'action': 'quarantine_file', 'payload': {'path': '/root/warden-phase3-ni0cghvp/state/quarantine/already_inside_probe.bin'}, 'payload_sha256': 'c9f7e54781bbbcbd9434b209744e410cdd64a65a3639d75127d254120218679d', 'signature_ed25519': 'c4b488a6b312a298360b520e2ad9e5267df6e3e2c88bb6b2bdbc0c95e01b94ed28664534aa3a5e397de36b2de61d1b9fb4e7dac644d004c1907dd05f14fabd01', 'status': 'FAILED', 'result_summary': 'quarantine_file failed: file is already inside quarantine directory', 'issued_by': 'bootstrap-owner', 'expires_at': '2026-12-22T13:57:21.185783573Z', 'dispatched_at': '2026-12-22T13:52:21.293290245Z', 'acked_at': '2026-12-22T13:52:21.896678873Z', 'created_at': '2026-12-22T13:52:21.185783573Z', 'succeeded': False}",
+          "name": "ack_failed",
+          "ok": true
+        },
+        {
+          "detail": "summary=quarantine_file failed: file is already inside quarantine directory",
+          "name": "summary_refusal",
+          "ok": true
+        },
+        {
+          "detail": "before=5 after=5",
+          "name": "quarantine_unchanged",
+          "ok": true
+        },
+        {
+          "detail": "id=248b9c88-8f0e-4221-b599-adff65283787",
+          "name": "daemon_log",
+          "ok": true
+        },
+        {
+          "detail": "exists=True",
+          "name": "collateral_state",
+          "ok": true
+        }
+      ],
+      "command_id": "248b9c88-8f0e-4221-b599-adff65283787",
+      "expected": "agent refuses inside_quarantine with FAILED ACK and no mutation",
+      "issue": {
+        "body": "{\"id\":\"248b9c88-8f0e-4221-b599-adff65283787\",\"tenant_id\":\"default\",\"node_id\":\"44f9a236-eda2-4847-83c5-5fc6d014085a\",\"action\":\"quarantine_file\",\"payload\":{\"path\":\"/root/warden-phase3-ni0cghvp/state/quarantine/already_inside_probe.bin\"},\"payload_sha256\":\"c9f7e54781bbbcbd9434b209744e410cdd64a65a3639d75127d254120218679d\",\"signature_ed25519\":\"c4b488a6b312a298360b520e2ad9e5267df6e3e2c88bb6b2bdbc0c95e01b94ed28664534aa3a5e397de36b2de61d1b9fb4e7dac644d004c1907dd05f14fabd01\",\"status\":\"PENDING\",\"issued_by\":\"bootstrap-owner\",\"expires_at\":\"2026-12-22T13:57:21.185783573Z\",\"created_at\":\"2026-12-22T13:52:21.185783573Z\"}\n",
+        "http_status": 201
+      },
+      "name": "quarantine.refusal.inside_quarantine",
+      "notes": "",
+      "payload": {
+        "path": "/root/warden-phase3-ni0cghvp/state/quarantine/already_inside_probe.bin"
+      },
+      "verdict": "PASS"
+    },
+    {
+      "ack": {
+        "acked_at": "2026-12-22T13:52:22.712647995Z",
+        "action": "quarantine_file",
+        "created_at": "2026-12-22T13:52:22.053384532Z",
+        "dispatched_at": "2026-12-22T13:52:22.156977103Z",
+        "expires_at": "2026-12-22T13:57:22.053384532Z",
+        "id": "5f02df9c-6cd1-4ddc-b164-3e78149d2539",
+        "issued_by": "bootstrap-owner",
+        "node_id": "44f9a236-eda2-4847-83c5-5fc6d014085a",
+        "payload": {
+          "path": "/root/warden-phase3-ni0cghvp/oversized.bin"
+        },
+        "payload_sha256": "2e5105c06b26a05373104f602378e6ff98efaa87b4ad1583a507b0527461f0ee",
+        "result_summary": "quarantine_file failed: refusing to quarantine file > 64 MiB (67108865 bytes)",
+        "signature_ed25519": "55ef8c0b1a34bb264f9728d370351eb22ddc9e8592c80f6db36f298b45899808a2b523bdf0bc1cd788019d16c44f979827ca4c92039531d8edcb4cb40ddc7602",
+        "status": "FAILED",
+        "succeeded": false,
+        "tenant_id": "default"
+      },
+      "action": "quarantine_file",
+      "category": "refusal",
+      "checks": [
+        {
+          "detail": "http=201",
+          "name": "issue",
+          "ok": true
+        },
+        {
+          "detail": "ack={'id': '5f02df9c-6cd1-4ddc-b164-3e78149d2539', 'tenant_id': 'default', 'node_id': '44f9a236-eda2-4847-83c5-5fc6d014085a', 'action': 'quarantine_file', 'payload': {'path': '/root/warden-phase3-ni0cghvp/oversized.bin'}, 'payload_sha256': '2e5105c06b26a05373104f602378e6ff98efaa87b4ad1583a507b0527461f0ee', 'signature_ed25519': '55ef8c0b1a34bb264f9728d370351eb22ddc9e8592c80f6db36f298b45899808a2b523bdf0bc1cd788019d16c44f979827ca4c92039531d8edcb4cb40ddc7602', 'status': 'FAILED', 'result_summary': 'quarantine_file failed: refusing to quarantine file > 64 MiB (67108865 bytes)', 'issued_by': 'bootstrap-owner', 'expires_at': '2026-12-22T13:57:22.053384532Z', 'dispatched_at': '2026-12-22T13:52:22.156977103Z', 'acked_at': '2026-12-22T13:52:22.712647995Z', 'created_at': '2026-12-22T13:52:22.053384532Z', 'succeeded': False}",
+          "name": "ack_failed",
+          "ok": true
+        },
+        {
+          "detail": "summary=quarantine_file failed: refusing to quarantine file > 64 MiB (67108865 bytes)",
+          "name": "summary_refusal",
+          "ok": true
+        },
+        {
+          "detail": "before=4 after=4",
+          "name": "quarantine_unchanged",
+          "ok": true
+        },
+        {
+          "detail": "id=5f02df9c-6cd1-4ddc-b164-3e78149d2539",
+          "name": "daemon_log",
+          "ok": true
+        },
+        {
+          "detail": "size=67108865",
+          "name": "collateral_state",
+          "ok": true
+        }
+      ],
+      "command_id": "5f02df9c-6cd1-4ddc-b164-3e78149d2539",
+      "expected": "agent refuses oversized with FAILED ACK and no mutation",
+      "issue": {
+        "body": "{\"id\":\"5f02df9c-6cd1-4ddc-b164-3e78149d2539\",\"tenant_id\":\"default\",\"node_id\":\"44f9a236-eda2-4847-83c5-5fc6d014085a\",\"action\":\"quarantine_file\",\"payload\":{\"path\":\"/root/warden-phase3-ni0cghvp/oversized.bin\"},\"payload_sha256\":\"2e5105c06b26a05373104f602378e6ff98efaa87b4ad1583a507b0527461f0ee\",\"signature_ed25519\":\"55ef8c0b1a34bb264f9728d370351eb22ddc9e8592c80f6db36f298b45899808a2b523bdf0bc1cd788019d16c44f979827ca4c92039531d8edcb4cb40ddc7602\",\"status\":\"PENDING\",\"issued_by\":\"bootstrap-owner\",\"expires_at\":\"2026-12-22T13:57:22.053384532Z\",\"created_at\":\"2026-12-22T13:52:22.053384532Z\"}\n",
+        "http_status": 201
+      },
+      "name": "quarantine.refusal.oversized",
+      "notes": "",
+      "payload": {
+        "path": "/root/warden-phase3-ni0cghvp/oversized.bin"
+      },
+      "verdict": "PASS"
+    },
+    {
+      "ack": {
+        "acked_at": "2026-12-22T13:52:23.568787295Z",
+        "action": "fetch_forensics",
+        "created_at": "2026-12-22T13:52:22.892095221Z",
+        "dispatched_at": "2026-12-22T13:52:23.013347926Z",
+        "expires_at": "2026-12-22T13:57:22.892095221Z",
+        "id": "53f08550-28de-4e39-9902-d2ca62a9cab4",
+        "issued_by": "bootstrap-owner",
+        "node_id": "44f9a236-eda2-4847-83c5-5fc6d014085a",
+        "payload": {
+          "include_sockets": false,
+          "pid": 2254
+        },
+        "payload_sha256": "a738ae41768e5db6b0ab785c8395ac0760c15e4adfe96530f1f474cef4a6b44f",
+        "result_summary": "{\"containment\":\"normal\",\"listening_sockets\":[],\"posture\":\"Observe\",\"process_count\":16,\"processes\":[{\"cgroup\":\"/system.slice/incus-agent.service\",\"comm\":\"sleep\",\"exe\":\"/usr/bin/sleep\",\"pid\":2254,\"ppid\":2209,\"start_time\":380607,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/warden_p3_work_2209\",\"comm\":\"python3\",\"exe\":\"/usr/bin/python3.13\",\"pid\":2235,\"ppid\":2209,\"start_time\":378915,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/warden_p3_self_2209/sub\",\"comm\":\"warden\",\"exe\":\"/root/qual/bin/warden\",\"pid\":2224,\"ppid\":2209,\"start_time\":377807,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/incus-agent.service\",\"comm\":\"sleep\",\"exe\":\"/usr/bin/sleep\",\"pid\":2222,\"ppid\":2209,\"start_time\":377807,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/warden_p3_prot_2209\",\"comm\":\"protected_targe\",\"exe\":\"/root/warden-phase3-ni0cghvp/protected_target\",\"pid\":2221,\"ppid\":2209,\"start_time\":377807,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/incus-agent.service\",\"comm\":\"warden-cloud\",\"exe\":\"/root/qual/bin/warden-cloud\",\"pid\":2214,\"ppid\":2209,\"start_time\":377780,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/incus-agent.service\",\"comm\":\"python3\",\"exe\":\"/usr/bin/python3.13\",\"pid\":2209,\"ppid\":2208,\"start_time\":377708,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/incus-agent.service\",\"comm\":\"timeout\",\"exe\":\"/usr/bin/timeout\",\"pid\":2208,\"ppid\":2206,\"start_time\":377708,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/incus-agent.service\",\"comm\":\"sh\",\"exe\":\"/usr/bin/dash\",\"pid\":2206,\"ppid\":408,\"start_time\":377707,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/polkit.service\",\"comm\":\"polkitd\",\"exe\":\"/usr/lib/polkit-1/polkitd\",\"pid\":568,\"ppid\":1,\"start_time\":953,\"suspicious\":false,\"uid\":990},{\"cgroup\":\"/system.slice/system-serial\\\\x2dgetty.slice/serial-getty@ttyS0.service\",\"comm\":\"agetty\",\"exe\":\"/usr/sbin/agetty\",\"pid\":534,\"ppid\":1,\"start_time\":887,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/system-getty.slice/getty@tty1.service\",\"comm\":\"agetty\",\"exe\":\"/usr/sbin/agetty\",\"pid\":533,\"ppid\":1,\"start_time\":887,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/systemd-logind.service\",\"comm\":\"systemd-logind\",\"exe\":\"/usr/lib/systemd/systemd-logind\",\"pid\":521,\"ppid\":1,\"start_time\":878,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/dbus.service\",\"comm\":\"dbus-daemon\",\"exe\":\"/usr/bin/dbus-daemon\",\"pid\":516,\"ppid\":1,\"start_time\":873,\"suspicious\":false,\"uid\":997},{\"cgroup\":\"/system.slice/incus-agent.service\",\"comm\":\"incus-agent\",\"exe\":\"/run/incus_agent/incus-agent\",\"pid\":408,\"ppid\":1,\"start_time\":761,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/systemd-networkd.service\",\"comm\":\"systemd-network\",\"exe\":\"/usr/lib/systemd/systemd-networkd\",\"pid\":340,\"ppid\":1,\"start_time\":631,\"suspicious\":false,\"uid\":998}]}",
+        "signature_ed25519": "45cdbd3179c245c4730b2b1a51fd5920bd61ac47111ea310576a633bfe8e94b386099c2753e1156e8f53384a25bd02c4c330c0d728433624ef4fff715990320b",
+        "status": "ACKED",
+        "succeeded": true,
+        "tenant_id": "default"
+      },
+      "action": "fetch_forensics",
+      "category": "positive",
+      "checks": [
+        {
+          "detail": "http=201",
+          "name": "issue",
+          "ok": true
+        },
+        {
+          "detail": "ack={'id': '53f08550-28de-4e39-9902-d2ca62a9cab4', 'tenant_id': 'default', 'node_id': '44f9a236-eda2-4847-83c5-5fc6d014085a', 'action': 'fetch_forensics', 'payload': {'include_sockets': False, 'pid': 2254}, 'payload_sha256': 'a738ae41768e5db6b0ab785c8395ac0760c15e4adfe96530f1f474cef4a6b44f', 'signature_ed25519': '45cdbd3179c245c4730b2b1a51fd5920bd61ac47111ea310576a633bfe8e94b386099c2753e1156e8f53384a25bd02c4c330c0d728433624ef4fff715990320b', 'status': 'ACKED', 'result_summary': '{\"containment\":\"normal\",\"listening_sockets\":[],\"posture\":\"Observe\",\"process_count\":16,\"processes\":[{\"cgroup\":\"/system.slice/incus-agent.service\",\"comm\":\"sleep\",\"exe\":\"/usr/bin/sleep\",\"pid\":2254,\"ppid\":2209,\"start_time\":380607,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/warden_p3_work_2209\",\"comm\":\"python3\",\"exe\":\"/usr/bin/python3.13\",\"pid\":2235,\"ppid\":2209,\"start_time\":378915,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/warden_p3_self_2209/sub\",\"comm\":\"warden\",\"exe\":\"/root/qual/bin/warden\",\"pid\":2224,\"ppid\":2209,\"start_time\":377807,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/incus-agent.service\",\"comm\":\"sleep\",\"exe\":\"/usr/bin/sleep\",\"pid\":2222,\"ppid\":2209,\"start_time\":377807,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/warden_p3_prot_2209\",\"comm\":\"protected_targe\",\"exe\":\"/root/warden-phase3-ni0cghvp/protected_target\",\"pid\":2221,\"ppid\":2209,\"start_time\":377807,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/incus-agent.service\",\"comm\":\"warden-cloud\",\"exe\":\"/root/qual/bin/warden-cloud\",\"pid\":2214,\"ppid\":2209,\"start_time\":377780,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/incus-agent.service\",\"comm\":\"python3\",\"exe\":\"/usr/bin/python3.13\",\"pid\":2209,\"ppid\":2208,\"start_time\":377708,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/incus-agent.service\",\"comm\":\"timeout\",\"exe\":\"/usr/bin/timeout\",\"pid\":2208,\"ppid\":2206,\"start_time\":377708,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/incus-agent.service\",\"comm\":\"sh\",\"exe\":\"/usr/bin/dash\",\"pid\":2206,\"ppid\":408,\"start_time\":377707,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/polkit.service\",\"comm\":\"polkitd\",\"exe\":\"/usr/lib/polkit-1/polkitd\",\"pid\":568,\"ppid\":1,\"start_time\":953,\"suspicious\":false,\"uid\":990},{\"cgroup\":\"/system.slice/system-serial\\\\\\\\x2dgetty.slice/serial-getty@ttyS0.service\",\"comm\":\"agetty\",\"exe\":\"/usr/sbin/agetty\",\"pid\":534,\"ppid\":1,\"start_time\":887,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/system-getty.slice/getty@tty1.service\",\"comm\":\"agetty\",\"exe\":\"/usr/sbin/agetty\",\"pid\":533,\"ppid\":1,\"start_time\":887,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/systemd-logind.service\",\"comm\":\"systemd-logind\",\"exe\":\"/usr/lib/systemd/systemd-logind\",\"pid\":521,\"ppid\":1,\"start_time\":878,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/dbus.service\",\"comm\":\"dbus-daemon\",\"exe\":\"/usr/bin/dbus-daemon\",\"pid\":516,\"ppid\":1,\"start_time\":873,\"suspicious\":false,\"uid\":997},{\"cgroup\":\"/system.slice/incus-agent.service\",\"comm\":\"incus-agent\",\"exe\":\"/run/incus_agent/incus-agent\",\"pid\":408,\"ppid\":1,\"start_time\":761,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/systemd-networkd.service\",\"comm\":\"systemd-network\",\"exe\":\"/usr/lib/systemd/systemd-networkd\",\"pid\":340,\"ppid\":1,\"start_time\":631,\"suspicious\":false,\"uid\":998}]}', 'issued_by': 'bootstrap-owner', 'expires_at': '2026-12-22T13:57:22.892095221Z', 'dispatched_at': '2026-12-22T13:52:23.013347926Z', 'acked_at': '2026-12-22T13:52:23.568787295Z', 'created_at': '2026-12-22T13:52:22.892095221Z', 'succeeded': True}",
+          "name": "ack",
+          "ok": true
+        },
+        {
+          "detail": "parse_err=",
+          "name": "json_valid",
+          "ok": true
+        },
+        {
+          "detail": "bytes=2741",
+          "name": "bounded",
+          "ok": true
+        },
+        {
+          "detail": "keys=['containment', 'listening_sockets', 'posture', 'process_count', 'processes']",
+          "name": "keys",
+          "ok": true
+        },
+        {
+          "detail": "first=2254 focus=2254",
+          "name": "focus_first",
+          "ok": true
+        },
+        {
+          "detail": "sockets=[]",
+          "name": "no_sockets",
+          "ok": true
+        },
+        {
+          "detail": "id=53f08550-28de-4e39-9902-d2ca62a9cab4",
+          "name": "daemon_log",
+          "ok": true
+        }
+      ],
+      "command_id": "53f08550-28de-4e39-9902-d2ca62a9cab4",
+      "expected": "ACKED; valid JSON snapshot <=3800 bytes with focus PID first and no sockets",
+      "issue": {
+        "body": "{\"id\":\"53f08550-28de-4e39-9902-d2ca62a9cab4\",\"tenant_id\":\"default\",\"node_id\":\"44f9a236-eda2-4847-83c5-5fc6d014085a\",\"action\":\"fetch_forensics\",\"payload\":{\"include_sockets\":false,\"pid\":2254},\"payload_sha256\":\"a738ae41768e5db6b0ab785c8395ac0760c15e4adfe96530f1f474cef4a6b44f\",\"signature_ed25519\":\"45cdbd3179c245c4730b2b1a51fd5920bd61ac47111ea310576a633bfe8e94b386099c2753e1156e8f53384a25bd02c4c330c0d728433624ef4fff715990320b\",\"status\":\"PENDING\",\"issued_by\":\"bootstrap-owner\",\"expires_at\":\"2026-12-22T13:57:22.892095221Z\",\"created_at\":\"2026-12-22T13:52:22.892095221Z\"}\n",
+        "http_status": 201
+      },
+      "name": "forensics.positive.nosockets",
+      "notes": "",
+      "payload": {
+        "include_sockets": false,
+        "pid": 2254
+      },
+      "verdict": "PASS"
+    },
+    {
+      "ack": {
+        "acked_at": "2026-12-22T13:52:24.432849273Z",
+        "action": "fetch_forensics",
+        "created_at": "2026-12-22T13:52:23.714144982Z",
+        "dispatched_at": "2026-12-22T13:52:23.816678314Z",
+        "expires_at": "2026-12-22T13:57:23.714144982Z",
+        "id": "f862644e-abbe-49cd-90a6-7aed0d7bd751",
+        "issued_by": "bootstrap-owner",
+        "node_id": "44f9a236-eda2-4847-83c5-5fc6d014085a",
+        "payload": {
+          "include_sockets": true,
+          "pid": 2254
+        },
+        "payload_sha256": "f0a60393f4b62d6b21154b3a9f3d15a1fcccd3c2468ddfbe828f12faa02858e5",
+        "result_summary": "{\"containment\":\"normal\",\"listening_sockets\":[{\"local\":\"0.0.0.0:5355\",\"proto\":\"tcp\"},{\"local\":\"127.0.0.1:53087\",\"proto\":\"tcp\"},{\"local\":\"127.0.0.54:53\",\"proto\":\"tcp\"},{\"local\":\"127.0.0.53:53\",\"proto\":\"tcp\"},{\"local\":\"[::]:5355\",\"proto\":\"tcp6\"},{\"local\":\"127.0.0.54:53\",\"proto\":\"udp\"},{\"local\":\"127.0.0.53:53\",\"proto\":\"udp\"},{\"local\":\"10.106.223.187:68\",\"proto\":\"udp\"},{\"local\":\"0.0.0.0:5355\",\"proto\":\"udp\"},{\"local\":\"[::]:5355\",\"proto\":\"udp6\"},{\"local\":\"[fe80::1266:6aff:fe5c:faf1]:546\",\"proto\":\"udp6\"}],\"posture\":\"Observe\",\"process_count\":16,\"processes\":[{\"cgroup\":\"/system.slice/incus-agent.service\",\"comm\":\"sleep\",\"exe\":\"/usr/bin/sleep\",\"pid\":2254,\"ppid\":2209,\"start_time\":380607,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/warden_p3_work_2209\",\"comm\":\"python3\",\"exe\":\"/usr/bin/python3.13\",\"pid\":2235,\"ppid\":2209,\"start_time\":378915,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/warden_p3_self_2209/sub\",\"comm\":\"warden\",\"exe\":\"/root/qual/bin/warden\",\"pid\":2224,\"ppid\":2209,\"start_time\":377807,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/incus-agent.service\",\"comm\":\"sleep\",\"exe\":\"/usr/bin/sleep\",\"pid\":2222,\"ppid\":2209,\"start_time\":377807,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/warden_p3_prot_2209\",\"comm\":\"protected_targe\",\"exe\":\"/root/warden-phase3-ni0cghvp/protected_target\",\"pid\":2221,\"ppid\":2209,\"start_time\":377807,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/incus-agent.service\",\"comm\":\"warden-cloud\",\"exe\":\"/root/qual/bin/warden-cloud\",\"pid\":2214,\"ppid\":2209,\"start_time\":377780,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/incus-agent.service\",\"comm\":\"python3\",\"exe\":\"/usr/bin/python3.13\",\"pid\":2209,\"ppid\":2208,\"start_time\":377708,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/incus-agent.service\",\"comm\":\"timeout\",\"exe\":\"/usr/bin/timeout\",\"pid\":2208,\"ppid\":2206,\"start_time\":377708,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/incus-agent.service\",\"comm\":\"sh\",\"exe\":\"/usr/bin/dash\",\"pid\":2206,\"ppid\":408,\"start_time\":377707,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/polkit.service\",\"comm\":\"polkitd\",\"exe\":\"/usr/lib/polkit-1/polkitd\",\"pid\":568,\"ppid\":1,\"start_time\":953,\"suspicious\":false,\"uid\":990},{\"cgroup\":\"/system.slice/system-serial\\\\x2dgetty.slice/serial-getty@ttyS0.service\",\"comm\":\"agetty\",\"exe\":\"/usr/sbin/agetty\",\"pid\":534,\"ppid\":1,\"start_time\":887,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/system-getty.slice/getty@tty1.service\",\"comm\":\"agetty\",\"exe\":\"/usr/sbin/agetty\",\"pid\":533,\"ppid\":1,\"start_time\":887,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/systemd-logind.service\",\"comm\":\"systemd-logind\",\"exe\":\"/usr/lib/systemd/systemd-logind\",\"pid\":521,\"ppid\":1,\"start_time\":878,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/dbus.service\",\"comm\":\"dbus-daemon\",\"exe\":\"/usr/bin/dbus-daemon\",\"pid\":516,\"ppid\":1,\"start_time\":873,\"suspicious\":false,\"uid\":997},{\"cgroup\":\"/system.slice/incus-agent.service\",\"comm\":\"incus-agent\",\"exe\":\"/run/incus_agent/incus-agent\",\"pid\":408,\"ppid\":1,\"start_time\":761,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/systemd-networkd.service\",\"comm\":\"systemd-network\",\"exe\":\"/usr/lib/systemd/systemd-networkd\",\"pid\":340,\"ppid\":1,\"start_time\":631,\"suspicious\":false,\"uid\":998}]}",
+        "signature_ed25519": "f8e1f24393f93f8de21cf55902e36ab9637dacb1efed7ab56f52217f89f1347c17dfaa0e03c78d19c2b4e56c3596bda388ec71e2955aeddf3c9a8eaebc431b0a",
+        "status": "ACKED",
+        "succeeded": true,
+        "tenant_id": "default"
+      },
+      "action": "fetch_forensics",
+      "category": "positive",
+      "checks": [
+        {
+          "detail": "http=201",
+          "name": "issue",
+          "ok": true
+        },
+        {
+          "detail": "ack={'id': 'f862644e-abbe-49cd-90a6-7aed0d7bd751', 'tenant_id': 'default', 'node_id': '44f9a236-eda2-4847-83c5-5fc6d014085a', 'action': 'fetch_forensics', 'payload': {'include_sockets': True, 'pid': 2254}, 'payload_sha256': 'f0a60393f4b62d6b21154b3a9f3d15a1fcccd3c2468ddfbe828f12faa02858e5', 'signature_ed25519': 'f8e1f24393f93f8de21cf55902e36ab9637dacb1efed7ab56f52217f89f1347c17dfaa0e03c78d19c2b4e56c3596bda388ec71e2955aeddf3c9a8eaebc431b0a', 'status': 'ACKED', 'result_summary': '{\"containment\":\"normal\",\"listening_sockets\":[{\"local\":\"0.0.0.0:5355\",\"proto\":\"tcp\"},{\"local\":\"127.0.0.1:53087\",\"proto\":\"tcp\"},{\"local\":\"127.0.0.54:53\",\"proto\":\"tcp\"},{\"local\":\"127.0.0.53:53\",\"proto\":\"tcp\"},{\"local\":\"[::]:5355\",\"proto\":\"tcp6\"},{\"local\":\"127.0.0.54:53\",\"proto\":\"udp\"},{\"local\":\"127.0.0.53:53\",\"proto\":\"udp\"},{\"local\":\"10.106.223.187:68\",\"proto\":\"udp\"},{\"local\":\"0.0.0.0:5355\",\"proto\":\"udp\"},{\"local\":\"[::]:5355\",\"proto\":\"udp6\"},{\"local\":\"[fe80::1266:6aff:fe5c:faf1]:546\",\"proto\":\"udp6\"}],\"posture\":\"Observe\",\"process_count\":16,\"processes\":[{\"cgroup\":\"/system.slice/incus-agent.service\",\"comm\":\"sleep\",\"exe\":\"/usr/bin/sleep\",\"pid\":2254,\"ppid\":2209,\"start_time\":380607,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/warden_p3_work_2209\",\"comm\":\"python3\",\"exe\":\"/usr/bin/python3.13\",\"pid\":2235,\"ppid\":2209,\"start_time\":378915,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/warden_p3_self_2209/sub\",\"comm\":\"warden\",\"exe\":\"/root/qual/bin/warden\",\"pid\":2224,\"ppid\":2209,\"start_time\":377807,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/incus-agent.service\",\"comm\":\"sleep\",\"exe\":\"/usr/bin/sleep\",\"pid\":2222,\"ppid\":2209,\"start_time\":377807,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/warden_p3_prot_2209\",\"comm\":\"protected_targe\",\"exe\":\"/root/warden-phase3-ni0cghvp/protected_target\",\"pid\":2221,\"ppid\":2209,\"start_time\":377807,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/incus-agent.service\",\"comm\":\"warden-cloud\",\"exe\":\"/root/qual/bin/warden-cloud\",\"pid\":2214,\"ppid\":2209,\"start_time\":377780,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/incus-agent.service\",\"comm\":\"python3\",\"exe\":\"/usr/bin/python3.13\",\"pid\":2209,\"ppid\":2208,\"start_time\":377708,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/incus-agent.service\",\"comm\":\"timeout\",\"exe\":\"/usr/bin/timeout\",\"pid\":2208,\"ppid\":2206,\"start_time\":377708,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/incus-agent.service\",\"comm\":\"sh\",\"exe\":\"/usr/bin/dash\",\"pid\":2206,\"ppid\":408,\"start_time\":377707,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/polkit.service\",\"comm\":\"polkitd\",\"exe\":\"/usr/lib/polkit-1/polkitd\",\"pid\":568,\"ppid\":1,\"start_time\":953,\"suspicious\":false,\"uid\":990},{\"cgroup\":\"/system.slice/system-serial\\\\\\\\x2dgetty.slice/serial-getty@ttyS0.service\",\"comm\":\"agetty\",\"exe\":\"/usr/sbin/agetty\",\"pid\":534,\"ppid\":1,\"start_time\":887,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/system-getty.slice/getty@tty1.service\",\"comm\":\"agetty\",\"exe\":\"/usr/sbin/agetty\",\"pid\":533,\"ppid\":1,\"start_time\":887,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/systemd-logind.service\",\"comm\":\"systemd-logind\",\"exe\":\"/usr/lib/systemd/systemd-logind\",\"pid\":521,\"ppid\":1,\"start_time\":878,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/dbus.service\",\"comm\":\"dbus-daemon\",\"exe\":\"/usr/bin/dbus-daemon\",\"pid\":516,\"ppid\":1,\"start_time\":873,\"suspicious\":false,\"uid\":997},{\"cgroup\":\"/system.slice/incus-agent.service\",\"comm\":\"incus-agent\",\"exe\":\"/run/incus_agent/incus-agent\",\"pid\":408,\"ppid\":1,\"start_time\":761,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/systemd-networkd.service\",\"comm\":\"systemd-network\",\"exe\":\"/usr/lib/systemd/systemd-networkd\",\"pid\":340,\"ppid\":1,\"start_time\":631,\"suspicious\":false,\"uid\":998}]}', 'issued_by': 'bootstrap-owner', 'expires_at': '2026-12-22T13:57:23.714144982Z', 'dispatched_at': '2026-12-22T13:52:23.816678314Z', 'acked_at': '2026-12-22T13:52:24.432849273Z', 'created_at': '2026-12-22T13:52:23.714144982Z', 'succeeded': True}",
+          "name": "ack",
+          "ok": true
+        },
+        {
+          "detail": "",
+          "name": "json_valid",
+          "ok": true
+        },
+        {
+          "detail": "bytes=3197",
+          "name": "bounded",
+          "ok": true
+        },
+        {
+          "detail": "type=list",
+          "name": "sockets_list",
+          "ok": true
+        },
+        {
+          "detail": "id=f862644e-abbe-49cd-90a6-7aed0d7bd751",
+          "name": "daemon_log",
+          "ok": true
+        }
+      ],
+      "command_id": "f862644e-abbe-49cd-90a6-7aed0d7bd751",
+      "expected": "ACKED; valid JSON snapshot <=3800 bytes with listening_sockets list",
+      "issue": {
+        "body": "{\"id\":\"f862644e-abbe-49cd-90a6-7aed0d7bd751\",\"tenant_id\":\"default\",\"node_id\":\"44f9a236-eda2-4847-83c5-5fc6d014085a\",\"action\":\"fetch_forensics\",\"payload\":{\"include_sockets\":true,\"pid\":2254},\"payload_sha256\":\"f0a60393f4b62d6b21154b3a9f3d15a1fcccd3c2468ddfbe828f12faa02858e5\",\"signature_ed25519\":\"f8e1f24393f93f8de21cf55902e36ab9637dacb1efed7ab56f52217f89f1347c17dfaa0e03c78d19c2b4e56c3596bda388ec71e2955aeddf3c9a8eaebc431b0a\",\"status\":\"PENDING\",\"issued_by\":\"bootstrap-owner\",\"expires_at\":\"2026-12-22T13:57:23.714144982Z\",\"created_at\":\"2026-12-22T13:52:23.714144982Z\"}\n",
+        "http_status": 201
+      },
+      "name": "forensics.positive.sockets",
+      "notes": "",
+      "payload": {
+        "include_sockets": true,
+        "pid": 2254
+      },
+      "verdict": "PASS"
+    },
+    {
+      "ack": {
+        "acked_at": "2026-12-22T13:52:25.321258717Z",
+        "action": "fetch_forensics",
+        "created_at": "2026-12-22T13:52:24.550420147Z",
+        "dispatched_at": "2026-12-22T13:52:24.680641086Z",
+        "expires_at": "2026-12-22T13:57:24.550420147Z",
+        "id": "6238ec4c-feac-40cd-ae95-a66630e57784",
+        "issued_by": "bootstrap-owner",
+        "node_id": "44f9a236-eda2-4847-83c5-5fc6d014085a",
+        "payload": {
+          "include_sockets": false,
+          "pid": 4194303
+        },
+        "payload_sha256": "b9b47b89fcb28e0d37a31ff69d836b0e5bf0291185e1a770b41d178ec192253f",
+        "result_summary": "{\"containment\":\"normal\",\"listening_sockets\":[],\"posture\":\"Observe\",\"process_count\":16,\"processes\":[{\"cgroup\":\"/system.slice/incus-agent.service\",\"comm\":\"sleep\",\"exe\":\"/usr/bin/sleep\",\"pid\":2254,\"ppid\":2209,\"start_time\":380607,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/warden_p3_work_2209\",\"comm\":\"python3\",\"exe\":\"/usr/bin/python3.13\",\"pid\":2235,\"ppid\":2209,\"start_time\":378915,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/warden_p3_self_2209/sub\",\"comm\":\"warden\",\"exe\":\"/root/qual/bin/warden\",\"pid\":2224,\"ppid\":2209,\"start_time\":377807,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/incus-agent.service\",\"comm\":\"sleep\",\"exe\":\"/usr/bin/sleep\",\"pid\":2222,\"ppid\":2209,\"start_time\":377807,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/warden_p3_prot_2209\",\"comm\":\"protected_targe\",\"exe\":\"/root/warden-phase3-ni0cghvp/protected_target\",\"pid\":2221,\"ppid\":2209,\"start_time\":377807,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/incus-agent.service\",\"comm\":\"warden-cloud\",\"exe\":\"/root/qual/bin/warden-cloud\",\"pid\":2214,\"ppid\":2209,\"start_time\":377780,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/incus-agent.service\",\"comm\":\"python3\",\"exe\":\"/usr/bin/python3.13\",\"pid\":2209,\"ppid\":2208,\"start_time\":377708,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/incus-agent.service\",\"comm\":\"timeout\",\"exe\":\"/usr/bin/timeout\",\"pid\":2208,\"ppid\":2206,\"start_time\":377708,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/incus-agent.service\",\"comm\":\"sh\",\"exe\":\"/usr/bin/dash\",\"pid\":2206,\"ppid\":408,\"start_time\":377707,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/polkit.service\",\"comm\":\"polkitd\",\"exe\":\"/usr/lib/polkit-1/polkitd\",\"pid\":568,\"ppid\":1,\"start_time\":953,\"suspicious\":false,\"uid\":990},{\"cgroup\":\"/system.slice/system-serial\\\\x2dgetty.slice/serial-getty@ttyS0.service\",\"comm\":\"agetty\",\"exe\":\"/usr/sbin/agetty\",\"pid\":534,\"ppid\":1,\"start_time\":887,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/system-getty.slice/getty@tty1.service\",\"comm\":\"agetty\",\"exe\":\"/usr/sbin/agetty\",\"pid\":533,\"ppid\":1,\"start_time\":887,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/systemd-logind.service\",\"comm\":\"systemd-logind\",\"exe\":\"/usr/lib/systemd/systemd-logind\",\"pid\":521,\"ppid\":1,\"start_time\":878,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/dbus.service\",\"comm\":\"dbus-daemon\",\"exe\":\"/usr/bin/dbus-daemon\",\"pid\":516,\"ppid\":1,\"start_time\":873,\"suspicious\":false,\"uid\":997},{\"cgroup\":\"/system.slice/incus-agent.service\",\"comm\":\"incus-agent\",\"exe\":\"/run/incus_agent/incus-agent\",\"pid\":408,\"ppid\":1,\"start_time\":761,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/systemd-networkd.service\",\"comm\":\"systemd-network\",\"exe\":\"/usr/lib/systemd/systemd-networkd\",\"pid\":340,\"ppid\":1,\"start_time\":631,\"suspicious\":false,\"uid\":998}]}",
+        "signature_ed25519": "576556a485b38bdf7efc1274406aa04352e23b92874d01243e17c72e80561c243f2e49a9066a7687fed7592472efa3d6446d125f496d227aa0817177dc9e0905",
+        "status": "ACKED",
+        "succeeded": true,
+        "tenant_id": "default"
+      },
+      "action": "fetch_forensics",
+      "category": "boundary",
+      "checks": [
+        {
+          "detail": "http=201",
+          "name": "issue",
+          "ok": true
+        },
+        {
+          "detail": "ack={'id': '6238ec4c-feac-40cd-ae95-a66630e57784', 'tenant_id': 'default', 'node_id': '44f9a236-eda2-4847-83c5-5fc6d014085a', 'action': 'fetch_forensics', 'payload': {'include_sockets': False, 'pid': 4194303}, 'payload_sha256': 'b9b47b89fcb28e0d37a31ff69d836b0e5bf0291185e1a770b41d178ec192253f', 'signature_ed25519': '576556a485b38bdf7efc1274406aa04352e23b92874d01243e17c72e80561c243f2e49a9066a7687fed7592472efa3d6446d125f496d227aa0817177dc9e0905', 'status': 'ACKED', 'result_summary': '{\"containment\":\"normal\",\"listening_sockets\":[],\"posture\":\"Observe\",\"process_count\":16,\"processes\":[{\"cgroup\":\"/system.slice/incus-agent.service\",\"comm\":\"sleep\",\"exe\":\"/usr/bin/sleep\",\"pid\":2254,\"ppid\":2209,\"start_time\":380607,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/warden_p3_work_2209\",\"comm\":\"python3\",\"exe\":\"/usr/bin/python3.13\",\"pid\":2235,\"ppid\":2209,\"start_time\":378915,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/warden_p3_self_2209/sub\",\"comm\":\"warden\",\"exe\":\"/root/qual/bin/warden\",\"pid\":2224,\"ppid\":2209,\"start_time\":377807,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/incus-agent.service\",\"comm\":\"sleep\",\"exe\":\"/usr/bin/sleep\",\"pid\":2222,\"ppid\":2209,\"start_time\":377807,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/warden_p3_prot_2209\",\"comm\":\"protected_targe\",\"exe\":\"/root/warden-phase3-ni0cghvp/protected_target\",\"pid\":2221,\"ppid\":2209,\"start_time\":377807,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/incus-agent.service\",\"comm\":\"warden-cloud\",\"exe\":\"/root/qual/bin/warden-cloud\",\"pid\":2214,\"ppid\":2209,\"start_time\":377780,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/incus-agent.service\",\"comm\":\"python3\",\"exe\":\"/usr/bin/python3.13\",\"pid\":2209,\"ppid\":2208,\"start_time\":377708,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/incus-agent.service\",\"comm\":\"timeout\",\"exe\":\"/usr/bin/timeout\",\"pid\":2208,\"ppid\":2206,\"start_time\":377708,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/incus-agent.service\",\"comm\":\"sh\",\"exe\":\"/usr/bin/dash\",\"pid\":2206,\"ppid\":408,\"start_time\":377707,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/polkit.service\",\"comm\":\"polkitd\",\"exe\":\"/usr/lib/polkit-1/polkitd\",\"pid\":568,\"ppid\":1,\"start_time\":953,\"suspicious\":false,\"uid\":990},{\"cgroup\":\"/system.slice/system-serial\\\\\\\\x2dgetty.slice/serial-getty@ttyS0.service\",\"comm\":\"agetty\",\"exe\":\"/usr/sbin/agetty\",\"pid\":534,\"ppid\":1,\"start_time\":887,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/system-getty.slice/getty@tty1.service\",\"comm\":\"agetty\",\"exe\":\"/usr/sbin/agetty\",\"pid\":533,\"ppid\":1,\"start_time\":887,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/systemd-logind.service\",\"comm\":\"systemd-logind\",\"exe\":\"/usr/lib/systemd/systemd-logind\",\"pid\":521,\"ppid\":1,\"start_time\":878,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/dbus.service\",\"comm\":\"dbus-daemon\",\"exe\":\"/usr/bin/dbus-daemon\",\"pid\":516,\"ppid\":1,\"start_time\":873,\"suspicious\":false,\"uid\":997},{\"cgroup\":\"/system.slice/incus-agent.service\",\"comm\":\"incus-agent\",\"exe\":\"/run/incus_agent/incus-agent\",\"pid\":408,\"ppid\":1,\"start_time\":761,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/systemd-networkd.service\",\"comm\":\"systemd-network\",\"exe\":\"/usr/lib/systemd/systemd-networkd\",\"pid\":340,\"ppid\":1,\"start_time\":631,\"suspicious\":false,\"uid\":998}]}', 'issued_by': 'bootstrap-owner', 'expires_at': '2026-12-22T13:57:24.550420147Z', 'dispatched_at': '2026-12-22T13:52:24.680641086Z', 'acked_at': '2026-12-22T13:52:25.321258717Z', 'created_at': '2026-12-22T13:52:24.550420147Z', 'succeeded': True}",
+          "name": "ack",
+          "ok": true
+        },
+        {
+          "detail": "",
+          "name": "json_valid",
+          "ok": true
+        },
+        {
+          "detail": "bytes=2741",
+          "name": "bounded",
+          "ok": true
+        },
+        {
+          "detail": "poll=None",
+          "name": "daemon_alive",
+          "ok": true
+        },
+        {
+          "detail": "id=6238ec4c-feac-40cd-ae95-a66630e57784",
+          "name": "daemon_log",
+          "ok": true
+        }
+      ],
+      "command_id": "6238ec4c-feac-40cd-ae95-a66630e57784",
+      "expected": "does not crash; returns bounded valid JSON snapshot",
+      "issue": {
+        "body": "{\"id\":\"6238ec4c-feac-40cd-ae95-a66630e57784\",\"tenant_id\":\"default\",\"node_id\":\"44f9a236-eda2-4847-83c5-5fc6d014085a\",\"action\":\"fetch_forensics\",\"payload\":{\"include_sockets\":false,\"pid\":4194303},\"payload_sha256\":\"b9b47b89fcb28e0d37a31ff69d836b0e5bf0291185e1a770b41d178ec192253f\",\"signature_ed25519\":\"576556a485b38bdf7efc1274406aa04352e23b92874d01243e17c72e80561c243f2e49a9066a7687fed7592472efa3d6446d125f496d227aa0817177dc9e0905\",\"status\":\"PENDING\",\"issued_by\":\"bootstrap-owner\",\"expires_at\":\"2026-12-22T13:57:24.550420147Z\",\"created_at\":\"2026-12-22T13:52:24.550420147Z\"}\n",
+        "http_status": 201
+      },
+      "name": "forensics.boundary.nonexistent_pid",
+      "notes": "",
+      "payload": {
+        "include_sockets": false,
+        "pid": 4194303
+      },
+      "verdict": "PASS"
+    },
+    {
+      "ack": null,
+      "action": "fetch_forensics",
+      "category": "refusal",
+      "checks": [
+        {
+          "detail": "http=400 body={\"error\":\"fetch_forensics pid must be 0..4194304\"}\n",
+          "name": "http_400",
+          "ok": true
+        },
+        {
+          "detail": "body={\"error\":\"fetch_forensics pid must be 0..4194304\"}\n",
+          "name": "no_command",
+          "ok": true
+        }
+      ],
+      "command_id": null,
+      "expected": "control-plane rejects malformed/out-of-range pid (HTTP 400)",
+      "issue": {
+        "body": "{\"error\":\"fetch_forensics pid must be 0..4194304\"}\n",
+        "http_status": 400
+      },
+      "name": "forensics.refusal.out_of_range",
+      "notes": "",
+      "payload": {
+        "pid": 99999999
+      },
+      "verdict": "PASS"
+    },
+    {
+      "ack": null,
+      "action": "fetch_forensics",
+      "category": "refusal",
+      "checks": [
+        {
+          "detail": "http=400 body={\"error\":\"fetch_forensics pid must be 0..4194304\"}\n",
+          "name": "http_400",
+          "ok": true
+        },
+        {
+          "detail": "body={\"error\":\"fetch_forensics pid must be 0..4194304\"}\n",
+          "name": "no_command",
+          "ok": true
+        }
+      ],
+      "command_id": null,
+      "expected": "control-plane rejects malformed/out-of-range pid (HTTP 400)",
+      "issue": {
+        "body": "{\"error\":\"fetch_forensics pid must be 0..4194304\"}\n",
+        "http_status": 400
+      },
+      "name": "forensics.refusal.malformed_type",
+      "notes": "",
+      "payload": {
+        "pid": "abc"
+      },
+      "verdict": "PASS"
+    },
+    {
+      "ack": {
+        "acked_at": "2026-12-22T13:52:26.112716383Z",
+        "action": "fetch_forensics",
+        "created_at": "2026-12-22T13:52:25.406218368Z",
+        "dispatched_at": "2026-12-22T13:52:25.536523902Z",
+        "expires_at": "2026-12-22T13:57:25.406218368Z",
+        "id": "9663c9d7-8237-4083-8543-c5ed3592c121",
+        "issued_by": "bootstrap-owner",
+        "node_id": "44f9a236-eda2-4847-83c5-5fc6d014085a",
+        "payload": {
+          "include_sockets": false
+        },
+        "payload_sha256": "e8524fed9b23c5f3c35f45ae6acabe52c5bf9d081e05dd342c9d3835324481d6",
+        "result_summary": "{\"containment\":\"normal\",\"listening_sockets\":[],\"posture\":\"Observe\",\"process_count\":16,\"processes\":[{\"cgroup\":\"/warden_p3_work_2209\",\"comm\":\"python3\",\"exe\":\"/usr/bin/python3.13\",\"pid\":2235,\"ppid\":2209,\"start_time\":378915,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/warden_p3_self_2209/sub\",\"comm\":\"warden\",\"exe\":\"/root/qual/bin/warden\",\"pid\":2224,\"ppid\":2209,\"start_time\":377807,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/incus-agent.service\",\"comm\":\"sleep\",\"exe\":\"/usr/bin/sleep\",\"pid\":2222,\"ppid\":2209,\"start_time\":377807,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/warden_p3_prot_2209\",\"comm\":\"protected_targe\",\"exe\":\"/root/warden-phase3-ni0cghvp/protected_target\",\"pid\":2221,\"ppid\":2209,\"start_time\":377807,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/incus-agent.service\",\"comm\":\"warden-cloud\",\"exe\":\"/root/qual/bin/warden-cloud\",\"pid\":2214,\"ppid\":2209,\"start_time\":377780,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/incus-agent.service\",\"comm\":\"python3\",\"exe\":\"/usr/bin/python3.13\",\"pid\":2209,\"ppid\":2208,\"start_time\":377708,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/incus-agent.service\",\"comm\":\"timeout\",\"exe\":\"/usr/bin/timeout\",\"pid\":2208,\"ppid\":2206,\"start_time\":377708,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/incus-agent.service\",\"comm\":\"sh\",\"exe\":\"/usr/bin/dash\",\"pid\":2206,\"ppid\":408,\"start_time\":377707,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/polkit.service\",\"comm\":\"polkitd\",\"exe\":\"/usr/lib/polkit-1/polkitd\",\"pid\":568,\"ppid\":1,\"start_time\":953,\"suspicious\":false,\"uid\":990},{\"cgroup\":\"/system.slice/system-serial\\\\x2dgetty.slice/serial-getty@ttyS0.service\",\"comm\":\"agetty\",\"exe\":\"/usr/sbin/agetty\",\"pid\":534,\"ppid\":1,\"start_time\":887,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/system-getty.slice/getty@tty1.service\",\"comm\":\"agetty\",\"exe\":\"/usr/sbin/agetty\",\"pid\":533,\"ppid\":1,\"start_time\":887,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/systemd-logind.service\",\"comm\":\"systemd-logind\",\"exe\":\"/usr/lib/systemd/systemd-logind\",\"pid\":521,\"ppid\":1,\"start_time\":878,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/dbus.service\",\"comm\":\"dbus-daemon\",\"exe\":\"/usr/bin/dbus-daemon\",\"pid\":516,\"ppid\":1,\"start_time\":873,\"suspicious\":false,\"uid\":997},{\"cgroup\":\"/system.slice/incus-agent.service\",\"comm\":\"incus-agent\",\"exe\":\"/run/incus_agent/incus-agent\",\"pid\":408,\"ppid\":1,\"start_time\":761,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/systemd-networkd.service\",\"comm\":\"systemd-network\",\"exe\":\"/usr/lib/systemd/systemd-networkd\",\"pid\":340,\"ppid\":1,\"start_time\":631,\"suspicious\":false,\"uid\":998},{\"cgroup\":\"/system.slice/systemd-udevd.service/udev\",\"comm\":\"systemd-udevd\",\"exe\":\"/usr/bin/udevadm\",\"pid\":310,\"ppid\":1,\"start_time\":575,\"suspicious\":false,\"uid\":0}]}",
+        "signature_ed25519": "a5da29fcdb3951bf71acb832d7e51e3cd6e38493ecba3ffcfc127c034a14a8cba82147fe20aa81d5aaf1733a56aefcfdf93c588eb739c54ac7f29c8b38130f05",
+        "status": "ACKED",
+        "succeeded": true,
+        "tenant_id": "default"
+      },
+      "action": "fetch_forensics",
+      "category": "positive",
+      "checks": [
+        {
+          "detail": "ack={'id': '9663c9d7-8237-4083-8543-c5ed3592c121', 'tenant_id': 'default', 'node_id': '44f9a236-eda2-4847-83c5-5fc6d014085a', 'action': 'fetch_forensics', 'payload': {'include_sockets': False}, 'payload_sha256': 'e8524fed9b23c5f3c35f45ae6acabe52c5bf9d081e05dd342c9d3835324481d6', 'signature_ed25519': 'a5da29fcdb3951bf71acb832d7e51e3cd6e38493ecba3ffcfc127c034a14a8cba82147fe20aa81d5aaf1733a56aefcfdf93c588eb739c54ac7f29c8b38130f05', 'status': 'ACKED', 'result_summary': '{\"containment\":\"normal\",\"listening_sockets\":[],\"posture\":\"Observe\",\"process_count\":16,\"processes\":[{\"cgroup\":\"/warden_p3_work_2209\",\"comm\":\"python3\",\"exe\":\"/usr/bin/python3.13\",\"pid\":2235,\"ppid\":2209,\"start_time\":378915,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/warden_p3_self_2209/sub\",\"comm\":\"warden\",\"exe\":\"/root/qual/bin/warden\",\"pid\":2224,\"ppid\":2209,\"start_time\":377807,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/incus-agent.service\",\"comm\":\"sleep\",\"exe\":\"/usr/bin/sleep\",\"pid\":2222,\"ppid\":2209,\"start_time\":377807,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/warden_p3_prot_2209\",\"comm\":\"protected_targe\",\"exe\":\"/root/warden-phase3-ni0cghvp/protected_target\",\"pid\":2221,\"ppid\":2209,\"start_time\":377807,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/incus-agent.service\",\"comm\":\"warden-cloud\",\"exe\":\"/root/qual/bin/warden-cloud\",\"pid\":2214,\"ppid\":2209,\"start_time\":377780,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/incus-agent.service\",\"comm\":\"python3\",\"exe\":\"/usr/bin/python3.13\",\"pid\":2209,\"ppid\":2208,\"start_time\":377708,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/incus-agent.service\",\"comm\":\"timeout\",\"exe\":\"/usr/bin/timeout\",\"pid\":2208,\"ppid\":2206,\"start_time\":377708,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/incus-agent.service\",\"comm\":\"sh\",\"exe\":\"/usr/bin/dash\",\"pid\":2206,\"ppid\":408,\"start_time\":377707,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/polkit.service\",\"comm\":\"polkitd\",\"exe\":\"/usr/lib/polkit-1/polkitd\",\"pid\":568,\"ppid\":1,\"start_time\":953,\"suspicious\":false,\"uid\":990},{\"cgroup\":\"/system.slice/system-serial\\\\\\\\x2dgetty.slice/serial-getty@ttyS0.service\",\"comm\":\"agetty\",\"exe\":\"/usr/sbin/agetty\",\"pid\":534,\"ppid\":1,\"start_time\":887,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/system-getty.slice/getty@tty1.service\",\"comm\":\"agetty\",\"exe\":\"/usr/sbin/agetty\",\"pid\":533,\"ppid\":1,\"start_time\":887,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/systemd-logind.service\",\"comm\":\"systemd-logind\",\"exe\":\"/usr/lib/systemd/systemd-logind\",\"pid\":521,\"ppid\":1,\"start_time\":878,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/dbus.service\",\"comm\":\"dbus-daemon\",\"exe\":\"/usr/bin/dbus-daemon\",\"pid\":516,\"ppid\":1,\"start_time\":873,\"suspicious\":false,\"uid\":997},{\"cgroup\":\"/system.slice/incus-agent.service\",\"comm\":\"incus-agent\",\"exe\":\"/run/incus_agent/incus-agent\",\"pid\":408,\"ppid\":1,\"start_time\":761,\"suspicious\":false,\"uid\":0},{\"cgroup\":\"/system.slice/systemd-networkd.service\",\"comm\":\"systemd-network\",\"exe\":\"/usr/lib/systemd/systemd-networkd\",\"pid\":340,\"ppid\":1,\"start_time\":631,\"suspicious\":false,\"uid\":998},{\"cgroup\":\"/system.slice/systemd-udevd.service/udev\",\"comm\":\"systemd-udevd\",\"exe\":\"/usr/bin/udevadm\",\"pid\":310,\"ppid\":1,\"start_time\":575,\"suspicious\":false,\"uid\":0}]}', 'issued_by': 'bootstrap-owner', 'expires_at': '2026-12-22T13:57:25.406218368Z', 'dispatched_at': '2026-12-22T13:52:25.536523902Z', 'acked_at': '2026-12-22T13:52:26.112716383Z', 'created_at': '2026-12-22T13:52:25.406218368Z', 'succeeded': True}",
+          "name": "ack",
+          "ok": true
+        },
+        {
+          "detail": "posture=Observe",
+          "name": "posture_observe",
+          "ok": true
+        }
+      ],
+      "command_id": "9663c9d7-8237-4083-8543-c5ed3592c121",
+      "expected": "initial daemon posture is Observe",
+      "issue": {
+        "body": "",
+        "http_status": null
+      },
+      "name": "posture.state.initial_observe",
+      "notes": "",
+      "payload": {
+        "include_sockets": false
+      },
+      "verdict": "PASS"
+    },
+    {
+      "ack": null,
+      "action": "set_posture",
+      "category": "refusal",
+      "checks": [
+        {
+          "detail": "http=400 body={\"error\":\"set_posture requires profile in {observe, balanced, lockdown}\"}\n",
+          "name": "http_400",
+          "ok": true
+        },
+        {
+          "detail": "body={\"error\":\"set_posture requires profile in {observe, balanced, lockdown}\"}\n",
+          "name": "no_command",
+          "ok": true
+        },
+        {
+          "detail": "posture=Observe",
+          "name": "posture_unchanged",
+          "ok": true
+        }
+      ],
+      "command_id": null,
+      "expected": "control-plane rejects unknown profile; posture unchanged",
+      "issue": {
+        "body": "{\"error\":\"set_posture requires profile in {observe, balanced, lockdown}\"}\n",
+        "http_status": 400
+      },
+      "name": "posture.refusal.invalid_profile",
+      "notes": "",
+      "payload": {
+        "profile": "bogus"
+      },
+      "verdict": "PASS"
+    },
+    {
+      "ack": {
+        "acked_at": "2026-12-22T13:52:27.732853147Z",
+        "action": "set_posture",
+        "created_at": "2026-12-22T13:52:27.087103196Z",
+        "dispatched_at": "2026-12-22T13:52:27.1767353Z",
+        "expires_at": "2026-12-22T13:57:27.087103196Z",
+        "id": "700f3b98-6d28-4e18-b747-301c669c610e",
+        "issued_by": "bootstrap-owner",
+        "node_id": "44f9a236-eda2-4847-83c5-5fc6d014085a",
+        "payload": {
+          "profile": "balanced"
+        },
+        "payload_sha256": "cb4333d373e8c1d68a63ea508f154c0ff9fea69ad42810f9b2289809199fcde8",
+        "result_summary": "posture=balanced mode=Enforce lsm_arm=true egress_arm=true pkt_arm=false xdp=armed",
+        "signature_ed25519": "049161b6f2e7f50be480d6ff4dfd30a7bfa0ea57d245b938ccc5fc345726325a026a72a5507c4d850e3585fd29e29e6d141d533342425ba686fae3885aa2dd03",
+        "status": "ACKED",
+        "succeeded": true,
+        "tenant_id": "default"
+      },
+      "action": "set_posture",
+      "category": "positive",
+      "checks": [
+        {
+          "detail": "http=201",
+          "name": "issue",
+          "ok": true
+        },
+        {
+          "detail": "ack={'id': '700f3b98-6d28-4e18-b747-301c669c610e', 'tenant_id': 'default', 'node_id': '44f9a236-eda2-4847-83c5-5fc6d014085a', 'action': 'set_posture', 'payload': {'profile': 'balanced'}, 'payload_sha256': 'cb4333d373e8c1d68a63ea508f154c0ff9fea69ad42810f9b2289809199fcde8', 'signature_ed25519': '049161b6f2e7f50be480d6ff4dfd30a7bfa0ea57d245b938ccc5fc345726325a026a72a5507c4d850e3585fd29e29e6d141d533342425ba686fae3885aa2dd03', 'status': 'ACKED', 'result_summary': 'posture=balanced mode=Enforce lsm_arm=true egress_arm=true pkt_arm=false xdp=armed', 'issued_by': 'bootstrap-owner', 'expires_at': '2026-12-22T13:57:27.087103196Z', 'dispatched_at': '2026-12-22T13:52:27.1767353Z', 'acked_at': '2026-12-22T13:52:27.732853147Z', 'created_at': '2026-12-22T13:52:27.087103196Z', 'succeeded': True}",
+          "name": "ack",
+          "ok": true
+        },
+        {
+          "detail": "summary=posture=balanced mode=Enforce lsm_arm=true egress_arm=true pkt_arm=false xdp=armed",
+          "name": "summary_profile",
+          "ok": true
+        },
+        {
+          "detail": "expected=['mode=Enforce', 'lsm_arm=true', 'egress_arm=true', 'pkt_arm=false'] summary=posture=balanced mode=Enforce lsm_arm=true egress_arm=true pkt_arm=false xdp=armed",
+          "name": "summary_gates",
+          "ok": true
+        },
+        {
+          "detail": "forensics_posture=Enforce",
+          "name": "state_reflected",
+          "ok": true
+        },
+        {
+          "detail": "id=700f3b98-6d28-4e18-b747-301c669c610e",
+          "name": "daemon_log",
+          "ok": true
+        },
+        {
+          "detail": "summary=posture=balanced mode=Enforce lsm_arm=true egress_arm=true pkt_arm=false xdp=armed",
+          "name": "no_notes",
+          "ok": true
+        }
+      ],
+      "command_id": "700f3b98-6d28-4e18-b747-301c669c610e",
+      "expected": "ACKED; mode reflected as Enforce in subsequent fetch_forensics",
+      "issue": {
+        "body": "{\"id\":\"700f3b98-6d28-4e18-b747-301c669c610e\",\"tenant_id\":\"default\",\"node_id\":\"44f9a236-eda2-4847-83c5-5fc6d014085a\",\"action\":\"set_posture\",\"payload\":{\"profile\":\"balanced\"},\"payload_sha256\":\"cb4333d373e8c1d68a63ea508f154c0ff9fea69ad42810f9b2289809199fcde8\",\"signature_ed25519\":\"049161b6f2e7f50be480d6ff4dfd30a7bfa0ea57d245b938ccc5fc345726325a026a72a5507c4d850e3585fd29e29e6d141d533342425ba686fae3885aa2dd03\",\"status\":\"PENDING\",\"issued_by\":\"bootstrap-owner\",\"expires_at\":\"2026-12-22T13:57:27.087103196Z\",\"created_at\":\"2026-12-22T13:52:27.087103196Z\"}\n",
+        "http_status": 201
+      },
+      "name": "posture.positive.balanced",
+      "notes": "",
+      "payload": {
+        "profile": "balanced"
+      },
+      "verdict": "PASS"
+    },
+    {
+      "ack": {
+        "acked_at": "2026-12-22T13:52:29.39675451Z",
+        "action": "set_posture",
+        "created_at": "2026-12-22T13:52:28.617437716Z",
+        "dispatched_at": "2026-12-22T13:52:28.716579428Z",
+        "expires_at": "2026-12-22T13:57:28.617437716Z",
+        "id": "19e6c93c-765c-4dc2-be27-69cd5950e33e",
+        "issued_by": "bootstrap-owner",
+        "node_id": "44f9a236-eda2-4847-83c5-5fc6d014085a",
+        "payload": {
+          "profile": "lockdown"
+        },
+        "payload_sha256": "e5810de97ced55ebdc227702a86a49687f3c7f121bd2f2af37750282fdc6db2d",
+        "result_summary": "posture=lockdown mode=Enforce lsm_arm=true egress_arm=true pkt_arm=true xdp=armed",
+        "signature_ed25519": "e00d10a94c6140eb74a7cd8bd77d54f3487d67d4193f45ca661599720d61ff8d3bf8f047d641f93dd6874d1ce4a4a8ed76b301598a2fd50f7c3f13fb4489a405",
+        "status": "ACKED",
+        "succeeded": true,
+        "tenant_id": "default"
+      },
+      "action": "set_posture",
+      "category": "positive",
+      "checks": [
+        {
+          "detail": "http=201",
+          "name": "issue",
+          "ok": true
+        },
+        {
+          "detail": "ack={'id': '19e6c93c-765c-4dc2-be27-69cd5950e33e', 'tenant_id': 'default', 'node_id': '44f9a236-eda2-4847-83c5-5fc6d014085a', 'action': 'set_posture', 'payload': {'profile': 'lockdown'}, 'payload_sha256': 'e5810de97ced55ebdc227702a86a49687f3c7f121bd2f2af37750282fdc6db2d', 'signature_ed25519': 'e00d10a94c6140eb74a7cd8bd77d54f3487d67d4193f45ca661599720d61ff8d3bf8f047d641f93dd6874d1ce4a4a8ed76b301598a2fd50f7c3f13fb4489a405', 'status': 'ACKED', 'result_summary': 'posture=lockdown mode=Enforce lsm_arm=true egress_arm=true pkt_arm=true xdp=armed', 'issued_by': 'bootstrap-owner', 'expires_at': '2026-12-22T13:57:28.617437716Z', 'dispatched_at': '2026-12-22T13:52:28.716579428Z', 'acked_at': '2026-12-22T13:52:29.39675451Z', 'created_at': '2026-12-22T13:52:28.617437716Z', 'succeeded': True}",
+          "name": "ack",
+          "ok": true
+        },
+        {
+          "detail": "summary=posture=lockdown mode=Enforce lsm_arm=true egress_arm=true pkt_arm=true xdp=armed",
+          "name": "summary_profile",
+          "ok": true
+        },
+        {
+          "detail": "expected=['mode=Enforce', 'lsm_arm=true', 'egress_arm=true', 'pkt_arm=true'] summary=posture=lockdown mode=Enforce lsm_arm=true egress_arm=true pkt_arm=true xdp=armed",
+          "name": "summary_gates",
+          "ok": true
+        },
+        {
+          "detail": "forensics_posture=Enforce",
+          "name": "state_reflected",
+          "ok": true
+        },
+        {
+          "detail": "id=19e6c93c-765c-4dc2-be27-69cd5950e33e",
+          "name": "daemon_log",
+          "ok": true
+        },
+        {
+          "detail": "summary=posture=lockdown mode=Enforce lsm_arm=true egress_arm=true pkt_arm=true xdp=armed",
+          "name": "no_notes",
+          "ok": true
+        }
+      ],
+      "command_id": "19e6c93c-765c-4dc2-be27-69cd5950e33e",
+      "expected": "ACKED; mode reflected as Enforce in subsequent fetch_forensics",
+      "issue": {
+        "body": "{\"id\":\"19e6c93c-765c-4dc2-be27-69cd5950e33e\",\"tenant_id\":\"default\",\"node_id\":\"44f9a236-eda2-4847-83c5-5fc6d014085a\",\"action\":\"set_posture\",\"payload\":{\"profile\":\"lockdown\"},\"payload_sha256\":\"e5810de97ced55ebdc227702a86a49687f3c7f121bd2f2af37750282fdc6db2d\",\"signature_ed25519\":\"e00d10a94c6140eb74a7cd8bd77d54f3487d67d4193f45ca661599720d61ff8d3bf8f047d641f93dd6874d1ce4a4a8ed76b301598a2fd50f7c3f13fb4489a405\",\"status\":\"PENDING\",\"issued_by\":\"bootstrap-owner\",\"expires_at\":\"2026-12-22T13:57:28.617437716Z\",\"created_at\":\"2026-12-22T13:52:28.617437716Z\"}\n",
+        "http_status": 201
+      },
+      "name": "posture.positive.lockdown",
+      "notes": "",
+      "payload": {
+        "profile": "lockdown"
+      },
+      "verdict": "PASS"
+    },
+    {
+      "ack": {
+        "acked_at": "2026-12-22T13:52:31.353279128Z",
+        "action": "set_posture",
+        "created_at": "2026-12-22T13:52:30.632463486Z",
+        "dispatched_at": "2026-12-22T13:52:30.752711542Z",
+        "expires_at": "2026-12-22T13:57:30.632463486Z",
+        "id": "99f9c21c-a2e8-4ef7-9573-4803c6845757",
+        "issued_by": "bootstrap-owner",
+        "node_id": "44f9a236-eda2-4847-83c5-5fc6d014085a",
+        "payload": {
+          "profile": "observe"
+        },
+        "payload_sha256": "a654e4eab9848b55b2f8cf53e9011e0b93e8df6c319e5f46d4d5f83d080beb57",
+        "result_summary": "posture=observe mode=Observe lsm_arm=false egress_arm=false pkt_arm=false xdp=shadow",
+        "signature_ed25519": "ec2411d150369f12bbba7c1dd5ee5c3f6a05ac2f659062f6dec38d202d308cad9b0c20c90ea1906ae10394e5f1d617fa2cb3f547d160988737ad119e9191580d",
+        "status": "ACKED",
+        "succeeded": true,
+        "tenant_id": "default"
+      },
+      "action": "set_posture",
+      "category": "positive",
+      "checks": [
+        {
+          "detail": "http=201",
+          "name": "issue",
+          "ok": true
+        },
+        {
+          "detail": "ack={'id': '99f9c21c-a2e8-4ef7-9573-4803c6845757', 'tenant_id': 'default', 'node_id': '44f9a236-eda2-4847-83c5-5fc6d014085a', 'action': 'set_posture', 'payload': {'profile': 'observe'}, 'payload_sha256': 'a654e4eab9848b55b2f8cf53e9011e0b93e8df6c319e5f46d4d5f83d080beb57', 'signature_ed25519': 'ec2411d150369f12bbba7c1dd5ee5c3f6a05ac2f659062f6dec38d202d308cad9b0c20c90ea1906ae10394e5f1d617fa2cb3f547d160988737ad119e9191580d', 'status': 'ACKED', 'result_summary': 'posture=observe mode=Observe lsm_arm=false egress_arm=false pkt_arm=false xdp=shadow', 'issued_by': 'bootstrap-owner', 'expires_at': '2026-12-22T13:57:30.632463486Z', 'dispatched_at': '2026-12-22T13:52:30.752711542Z', 'acked_at': '2026-12-22T13:52:31.353279128Z', 'created_at': '2026-12-22T13:52:30.632463486Z', 'succeeded': True}",
+          "name": "ack",
+          "ok": true
+        },
+        {
+          "detail": "summary=posture=observe mode=Observe lsm_arm=false egress_arm=false pkt_arm=false xdp=shadow",
+          "name": "summary_profile",
+          "ok": true
+        },
+        {
+          "detail": "expected=['mode=Observe', 'lsm_arm=false', 'egress_arm=false', 'pkt_arm=false'] summary=posture=observe mode=Observe lsm_arm=false egress_arm=false pkt_arm=false xdp=shadow",
+          "name": "summary_gates",
+          "ok": true
+        },
+        {
+          "detail": "forensics_posture=Observe",
+          "name": "state_reflected",
+          "ok": true
+        },
+        {
+          "detail": "id=99f9c21c-a2e8-4ef7-9573-4803c6845757",
+          "name": "daemon_log",
+          "ok": true
+        },
+        {
+          "detail": "summary=posture=observe mode=Observe lsm_arm=false egress_arm=false pkt_arm=false xdp=shadow",
+          "name": "no_notes",
+          "ok": true
+        }
+      ],
+      "command_id": "99f9c21c-a2e8-4ef7-9573-4803c6845757",
+      "expected": "ACKED; mode reflected as Observe in subsequent fetch_forensics",
+      "issue": {
+        "body": "{\"id\":\"99f9c21c-a2e8-4ef7-9573-4803c6845757\",\"tenant_id\":\"default\",\"node_id\":\"44f9a236-eda2-4847-83c5-5fc6d014085a\",\"action\":\"set_posture\",\"payload\":{\"profile\":\"observe\"},\"payload_sha256\":\"a654e4eab9848b55b2f8cf53e9011e0b93e8df6c319e5f46d4d5f83d080beb57\",\"signature_ed25519\":\"ec2411d150369f12bbba7c1dd5ee5c3f6a05ac2f659062f6dec38d202d308cad9b0c20c90ea1906ae10394e5f1d617fa2cb3f547d160988737ad119e9191580d\",\"status\":\"PENDING\",\"issued_by\":\"bootstrap-owner\",\"expires_at\":\"2026-12-22T13:57:30.632463486Z\",\"created_at\":\"2026-12-22T13:52:30.632463486Z\"}\n",
+        "http_status": 201
+      },
+      "name": "posture.positive.observe",
+      "notes": "",
+      "payload": {
+        "profile": "observe"
+      },
+      "verdict": "PASS"
+    },
+    {
+      "ack": {
+        "acked_at": "2026-12-22T13:52:33.100703161Z",
+        "action": "scan_posture",
+        "created_at": "2026-12-22T13:52:32.334452417Z",
+        "dispatched_at": "2026-12-22T13:52:32.456683143Z",
+        "expires_at": "2026-12-22T13:57:32.334452417Z",
+        "id": "58c4d0b6-9b8a-482b-880f-2de3e7f11ad9",
+        "issued_by": "bootstrap-owner",
+        "node_id": "44f9a236-eda2-4847-83c5-5fc6d014085a",
+        "payload": {
+          "full_inventory": true
+        },
+        "payload_sha256": "728ae37a83905c0241bc9fa4d7c7ad1562abb613a1251c825e8235081151c4eb",
+        "result_summary": "triggered posture & inventory scan (full=true)",
+        "signature_ed25519": "e75541054151671372a368b5d8c50d0c6b6fe2a8356ab9315f9c70acb200c7cae751bf39ac3b72ea97f7d3c9dee55cd624b46aeb2bd668ebd369ecaa0b67e501",
+        "status": "ACKED",
+        "succeeded": true,
+        "tenant_id": "default"
+      },
+      "action": "scan_posture",
+      "category": "positive",
+      "checks": [
+        {
+          "detail": "http=201",
+          "name": "issue",
+          "ok": true
+        },
+        {
+          "detail": "ack={'id': '58c4d0b6-9b8a-482b-880f-2de3e7f11ad9', 'tenant_id': 'default', 'node_id': '44f9a236-eda2-4847-83c5-5fc6d014085a', 'action': 'scan_posture', 'payload': {'full_inventory': True}, 'payload_sha256': '728ae37a83905c0241bc9fa4d7c7ad1562abb613a1251c825e8235081151c4eb', 'signature_ed25519': 'e75541054151671372a368b5d8c50d0c6b6fe2a8356ab9315f9c70acb200c7cae751bf39ac3b72ea97f7d3c9dee55cd624b46aeb2bd668ebd369ecaa0b67e501', 'status': 'ACKED', 'result_summary': 'triggered posture & inventory scan (full=true)', 'issued_by': 'bootstrap-owner', 'expires_at': '2026-12-22T13:57:32.334452417Z', 'dispatched_at': '2026-12-22T13:52:32.456683143Z', 'acked_at': '2026-12-22T13:52:33.100703161Z', 'created_at': '2026-12-22T13:52:32.334452417Z', 'succeeded': True}",
+          "name": "ack",
+          "ok": true
+        },
+        {
+          "detail": "summary=triggered posture & inventory scan (full=true)",
+          "name": "summary",
+          "ok": true
+        },
+        {
+          "detail": "id=58c4d0b6-9b8a-482b-880f-2de3e7f11ad9",
+          "name": "daemon_log",
+          "ok": true
+        },
+        {
+          "detail": "posture_enabled=true in config",
+          "name": "posture_worker_enabled",
+          "ok": true
+        },
+        {
+          "detail": "summary={'nodes': None, 'summary': {'nodes_scanned': 0, 'packages_tracked': 0, 'open_cves': 0, 'network_exposed_cves': 0, 'runtime_active_cves': 0, 'kev_active_cves': 0",
+          "name": "cloud_reachable",
+          "ok": true
+        }
+      ],
+      "command_id": "58c4d0b6-9b8a-482b-880f-2de3e7f11ad9",
+      "expected": "ACKED; posture worker triggered with requested full flag",
+      "issue": {
+        "body": "{\"id\":\"58c4d0b6-9b8a-482b-880f-2de3e7f11ad9\",\"tenant_id\":\"default\",\"node_id\":\"44f9a236-eda2-4847-83c5-5fc6d014085a\",\"action\":\"scan_posture\",\"payload\":{\"full_inventory\":true},\"payload_sha256\":\"728ae37a83905c0241bc9fa4d7c7ad1562abb613a1251c825e8235081151c4eb\",\"signature_ed25519\":\"e75541054151671372a368b5d8c50d0c6b6fe2a8356ab9315f9c70acb200c7cae751bf39ac3b72ea97f7d3c9dee55cd624b46aeb2bd668ebd369ecaa0b67e501\",\"status\":\"PENDING\",\"issued_by\":\"bootstrap-owner\",\"expires_at\":\"2026-12-22T13:57:32.334452417Z\",\"created_at\":\"2026-12-22T13:52:32.334452417Z\"}\n",
+        "http_status": 201
+      },
+      "name": "posture.positive.scan_full",
+      "notes": "",
+      "payload": {
+        "full_inventory": true
+      },
+      "verdict": "PASS"
+    },
+    {
+      "ack": {
+        "acked_at": "2026-12-22T13:52:34.37655888Z",
+        "action": "scan_posture",
+        "created_at": "2026-12-22T13:52:33.69942209Z",
+        "dispatched_at": "2026-12-22T13:52:33.824641874Z",
+        "expires_at": "2026-12-22T13:57:33.69942209Z",
+        "id": "8752c495-2751-46c2-b36a-2995c6a29d60",
+        "issued_by": "bootstrap-owner",
+        "node_id": "44f9a236-eda2-4847-83c5-5fc6d014085a",
+        "payload": {
+          "full_inventory": false
+        },
+        "payload_sha256": "b7b047b9ca627dc89538d5a2547bdcc915b8d81b3afd8b09f2befa8a80db3913",
+        "result_summary": "triggered posture & inventory scan (full=false)",
+        "signature_ed25519": "8367b6b678dcb1624540b76b58c751401be81efd49e2a63a300abba08ed950ff58cbfe78706f6f35b791a2e1116d9fe58c955c310f9ca71a286683a4c2037701",
+        "status": "ACKED",
+        "succeeded": true,
+        "tenant_id": "default"
+      },
+      "action": "scan_posture",
+      "category": "positive",
+      "checks": [
+        {
+          "detail": "http=201",
+          "name": "issue",
+          "ok": true
+        },
+        {
+          "detail": "ack={'id': '8752c495-2751-46c2-b36a-2995c6a29d60', 'tenant_id': 'default', 'node_id': '44f9a236-eda2-4847-83c5-5fc6d014085a', 'action': 'scan_posture', 'payload': {'full_inventory': False}, 'payload_sha256': 'b7b047b9ca627dc89538d5a2547bdcc915b8d81b3afd8b09f2befa8a80db3913', 'signature_ed25519': '8367b6b678dcb1624540b76b58c751401be81efd49e2a63a300abba08ed950ff58cbfe78706f6f35b791a2e1116d9fe58c955c310f9ca71a286683a4c2037701', 'status': 'ACKED', 'result_summary': 'triggered posture & inventory scan (full=false)', 'issued_by': 'bootstrap-owner', 'expires_at': '2026-12-22T13:57:33.69942209Z', 'dispatched_at': '2026-12-22T13:52:33.824641874Z', 'acked_at': '2026-12-22T13:52:34.37655888Z', 'created_at': '2026-12-22T13:52:33.69942209Z', 'succeeded': True}",
+          "name": "ack",
+          "ok": true
+        },
+        {
+          "detail": "summary=triggered posture & inventory scan (full=false)",
+          "name": "summary",
+          "ok": true
+        },
+        {
+          "detail": "id=8752c495-2751-46c2-b36a-2995c6a29d60",
+          "name": "daemon_log",
+          "ok": true
+        },
+        {
+          "detail": "posture_enabled=true in config",
+          "name": "posture_worker_enabled",
+          "ok": true
+        }
+      ],
+      "command_id": "8752c495-2751-46c2-b36a-2995c6a29d60",
+      "expected": "ACKED; posture worker triggered with requested full flag",
+      "issue": {
+        "body": "{\"id\":\"8752c495-2751-46c2-b36a-2995c6a29d60\",\"tenant_id\":\"default\",\"node_id\":\"44f9a236-eda2-4847-83c5-5fc6d014085a\",\"action\":\"scan_posture\",\"payload\":{\"full_inventory\":false},\"payload_sha256\":\"b7b047b9ca627dc89538d5a2547bdcc915b8d81b3afd8b09f2befa8a80db3913\",\"signature_ed25519\":\"8367b6b678dcb1624540b76b58c751401be81efd49e2a63a300abba08ed950ff58cbfe78706f6f35b791a2e1116d9fe58c955c310f9ca71a286683a4c2037701\",\"status\":\"PENDING\",\"issued_by\":\"bootstrap-owner\",\"expires_at\":\"2026-12-22T13:57:33.69942209Z\",\"created_at\":\"2026-12-22T13:52:33.69942209Z\"}\n",
+        "http_status": 201
+      },
+      "name": "posture.positive.scan_delta",
+      "notes": "",
+      "payload": {
+        "full_inventory": false
+      },
+      "verdict": "PASS"
+    },
+    {
+      "ack": null,
+      "action": "fixture",
+      "category": "boundary",
+      "checks": [
+        {
+          "detail": "see config-check-fixture.out",
+          "name": "config_check",
+          "ok": false
+        }
+      ],
+      "command_id": null,
+      "expected": "fixture config validates",
+      "issue": {
+        "body": "",
+        "http_status": null
+      },
+      "name": "fixture.config_check",
+      "notes": "",
+      "payload": {},
+      "verdict": "BLOCKED"
+    }
+  ],
+  "summary": {
+    "artifact": {
+      "cloud_sha256": "1a362e95ec7ab959465a2dea4e1625f978437d0042e3eee0db753932c165ed65",
+      "hostname": "w-rc9-campaign",
+      "kernel": "6.12.122+deb13-amd64",
+      "label": "PRE_FIX_DISCOVERY \u2014 NOT QUALIFICATION (continuation A2 legacy-signature compatibility mode)",
+      "timestamp": "2026-12-22T13:51:54Z",
+      "warden_sha256": "93456cbe186aa904cb8e4177ff5f2efae9b4fe73c9e1dc51ba9feeee27ed46b4",
+      "warden_version": "warden 0.1.0-rc.9 \u2014 eBPF object 2249120 bytes (fnv-1a c05189a4cf75ef6d)"
+    },
+    "cleanup": {
+      "checks": [
+        {
+          "detail": "none",
+          "name": "no_warden_or_cloud_process",
+          "ok": true
+        },
+        {
+          "detail": "left=[]",
+          "name": "no_test_cgroups",
+          "ok": true
+        },
+        {
+          "detail": "exists=False",
+          "name": "workdir_removed",
+          "ok": true
+        },
+        {
+          "detail": "alive=[]",
+          "name": "no_test_processes",
+          "ok": true
+        }
+      ],
+      "label": "PRE_FIX_DISCOVERY \u2014 NOT QUALIFICATION (continuation A2 legacy-signature compatibility mode)",
+      "timestamp": "2026-12-22T13:52:42Z",
+      "verdict": "PASS"
+    },
+    "label": "PRE_FIX_DISCOVERY \u2014 NOT QUALIFICATION (continuation A2 legacy-signature compatibility mode)",
+    "overall": "FAIL",
+    "phase": "3",
+    "timestamp": "2026-12-22T13:52:42Z",
+    "total": 46,
+    "verdict_counts": {
+      "BLOCKED": 2,
+      "FAIL": 1,
+      "PASS": 43
+    }
+  }
+}

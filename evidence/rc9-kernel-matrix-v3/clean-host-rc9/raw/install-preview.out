@@ -1,0 +1,18 @@
+warden-install: assessment: os=Debian GNU/Linux 13 (trixie) arch=x86_64 kernel=6.12.122+deb13-amd64
+warden-install: assessment: BTF=VERIFIED cgroup_v2=VERIFIED bpf_lsm=VERIFIED perf_event_paranoid=3
+warden-install: assessment: cpus=2 mem_available_kib=1620308 euid=0
+warden-install: profile: selected=custom (recommended=balanced)
+warden-install: validation: intended configuration PASS (see generated profile notes above)
+warden-install: preview: binary /root/qual/warden -> /usr/local/sbin/warden (0755)
+warden-install: preview: config /tmp/warden-install.b8Fgfbmy/warden.generated.toml -> /etc/warden/warden.toml (0600; existing config is preserved)
+warden-install: preview: sample -> /etc/warden/warden.toml.sample (0600)
+warden-install: preview: unit /root/qual/shipped/systemd/warden.service -> /etc/systemd/system/warden.service (0644)
+warden-install: preview: unit /root/qual/shipped/systemd/warden-tracefs.service -> /etc/systemd/system/warden-tracefs.service (0644)
+warden-install: preview: opt-in broker unit /root/qual/shipped/systemd/warden-bpf.service -> /etc/systemd/system/warden-bpf.service (0644; not enabled)
+warden-install: preview: opt-in responder broker unit /root/qual/shipped/systemd/warden-priv.service -> /etc/systemd/system/warden-priv.service (0644; not enabled)
+warden-install: preview: broker account ids -> /etc/warden/broker-ids.env (0640 root:warden; required only when opting into a broker split)
+warden-install: preview: helper /root/qual/shipped/scripts/warden-tracefs-grant.sh -> /usr/local/libexec/warden/warden-tracefs-grant (0755)
+warden-install: preview: docs -> /usr/local/share/doc/warden/README.md (0644)
+warden-install: preview: service enable/start = no
+warden-install: preview: uninstall removes only /usr/local/sbin/warden, the tracefs grant helper, the installed units and installed docs; keeps /etc/warden/warden.toml
+warden-install: ERROR: authorization not given; nothing changed

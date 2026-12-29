@@ -1,0 +1,5 @@
+cgroup=/sys/fs/cgroup/warden_contain_945
+veth=wcv0945
+netns=wcns945
+cloud=https://127.0.0.1:56127
+state_dir=/root/warden-containment-tkod4pux/state

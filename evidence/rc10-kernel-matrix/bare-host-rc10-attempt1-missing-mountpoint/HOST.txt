@@ -1,0 +1,11 @@
+host=w-rc10v1-bare
+kernel=6.12.122+deb13-amd64
+distribution=unknown
+lsm=lockdown,capability,landlock,yama,apparmor,tomoyo,bpf,ipe,ima,evm
+glibc=glibc 2.41
+cgroup2=present
+unprivileged_bpf_disabled=2
+host_config=/etc/warden/warden.toml
+host_config_sha256_before=absent
+host_config_sha256_after=absent
+host_config_unchanged=YES

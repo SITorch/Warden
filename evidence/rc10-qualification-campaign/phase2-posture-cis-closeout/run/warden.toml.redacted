@@ -1,0 +1,46 @@
+schema_version = 1
+mode = "observe"
+
+[runtime]
+ring_size_kib = 4096
+enrich_cache_ms = 100
+
+[protect]
+protect_self = true
+
+[egress]
+enabled = true
+arm = false
+cgroup_path = "/sys/fs/cgroup/warden_posture_1772"
+
+[[egress.deny]]
+address = "203.0.113.9"
+port = 9
+protocol = "tcp"
+
+[xdp]
+enabled = false
+mode = "disabled"
+
+[bridge]
+url = "https://127.0.0.1:48837/api/v1/ingest/findings"
+api_key = "<redacted>"
+signing_secret = "<redacted>"
+host = "posture-live-01"
+spool_path = "/root/warden-posture-qnkc4ded/state/bridge_spool.jsonl"
+tls_ca_file = "/root/warden-posture-qnkc4ded/ca.crt"
+tls_cert_file = "/root/warden-posture-qnkc4ded/agent.crt"
+tls_key_file = "/root/warden-posture-qnkc4ded/agent.key"
+tls_sni = "localhost"
+
+[cloud_control]
+enabled = true
+poll_interval_secs = 60
+node_id = "157195d8-1ed6-4c12-9ea7-f777dbd14d1a"
+tenant_id = "default"
+replay_state_path = "/root/warden-posture-qnkc4ded/state/replay_ledger.txt"
+apply_signed_bundles = false
+apply_signed_shuns = false
+allow_remote_commands = true
+stream_enabled = true
+posture_enabled = true

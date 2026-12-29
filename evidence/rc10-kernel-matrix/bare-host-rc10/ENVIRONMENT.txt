@@ -1,0 +1,13 @@
+Linux w-rc10v1-bare 6.12.122+deb13-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.12.122-1 (2026-12-15) x86_64 GNU/Linux
+w-rc10v1-bare
+PRETTY_NAME="Debian GNU/Linux 13 (trixie)"
+VERSION_ID="13"
+CMDLINE=BOOT_IMAGE=/boot/vmlinuz-6.12.122+deb13-amd64 root=UUID=a41de13f-3fc1-4ae1-9067-52b8aa341438 ro quiet console=tty1 console=ttyS0
+LSM=lockdown,capability,landlock,yama,apparmor,tomoyo,bpf,ipe,ima,evm
+NPROC=2
+ONLINE=0-1
+GCC=gcc (Debian 14.2.0-19) 14.2.0
+PY=Python 3.13.5
+LIBC=glibc 2.41
+WARDEN=9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596 /root/qual/bare/target/release/warden
+VERSION=warden 0.1.0-rc.10 — eBPF object 2249120 bytes (fnv-1a c05189a4cf75ef6d)
