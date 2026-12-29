@@ -233,11 +233,12 @@ fn the_shipped_program_set_is_exactly_the_documented_set() {
     assert_eq!(
         actual, expected,
         "\n\nThe set of eBPF programs in the embedded object changed.\n\
-         If you ADDED a program, add it to SHIPPED here AND to the README capability \
-         matrix AND to DESIGN §4 — an undocumented capability is the W-R1 bug.\n\
-         If you REMOVED one, remove it from all three, and say so in the commit \
+         If you ADDED a program, add it to SHIPPED here AND to the technical-reference \
+         inventory AND to DESIGN §4; update README.md only if the user-facing capability \
+         summary changes.\n\
+         If you REMOVED one, update the inventory and DESIGN, and say so in the commit \
          message: a sensor that stops shipping is a detection gap, not a tidy-up.\n\
-         If the change is only a rename, update SHIPPED and both docs.\n"
+         If the change is only a rename, update SHIPPED and the technical reference.\n"
     );
 }
 
