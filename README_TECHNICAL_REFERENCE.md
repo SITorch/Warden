@@ -106,6 +106,120 @@ when `[egress] enabled = true` names an isolated cgroup (or `[xdp] enabled = tru
 and deny only when `arm = true` and an exact rule matches. Program names are the
 ELF section names they attach under:
 
+
+### Exact ELF program-section inventory
+
+The following names are the section-level inventory extracted from the embedded BPF object. This is the canonical documentation target for the structural test; the top-level README intentionally describes capabilities by category rather than repeating this low-level list.
+
+**Tracepoints, kprobes and kretprobes**
+
+```text
+kprobe/commit_creds
+kprobe/__inet_stream_connect
+kprobe/inet_accept
+kprobe/security_bpf
+kprobe/security_inode_create
+kprobe/security_inode_rename
+kprobe/security_inode_unlink
+kprobe/security_ptrace_access_check
+kprobe/security_sb_mount
+kprobe/security_move_mount
+kprobe/security_sb_pivotroot
+kprobe/security_sb_umount
+kprobe/security_socket_connect
+kprobe/security_socket_listen
+kprobe/security_task_kill
+kretprobe/__inet_stream_connect
+kretprobe/inet_accept
+tp/module/module_load
+tp/io_uring/io_uring_create
+kprobe/security_file_mprotect
+kprobe/security_mmap_file
+kprobe/security_task_fix_setuid
+kretprobe/security_task_fix_setuid
+kprobe/security_task_fix_setgid
+kretprobe/security_task_fix_setgid
+kprobe/security_task_fix_setgroups
+kretprobe/security_task_fix_setgroups
+tp/sched/sched_process_exec
+tp/sched/sched_process_exit
+kprobe/wake_up_new_task
+kprobe/security_inode_link
+kprobe/security_inode_symlink
+```
+
+**fentry trampolines**
+
+```text
+fentry/commit_creds
+fentry/security_file_mprotect
+fentry/security_inode_create
+fentry/security_inode_rename
+fentry/security_inode_unlink
+fentry/security_ptrace_access_check
+fentry/security_socket_connect
+fentry/security_task_kill
+fentry/wake_up_new_task
+```
+
+**fexit volume counters**
+
+```text
+fexit/tcp_cleanup_rbuf
+fexit/tcp_sendmsg
+fexit/udp_recvmsg
+fexit/udp_sendmsg
+fexit/udpv6_recvmsg
+fexit/udpv6_sendmsg
+```
+
+**BPF-LSM hooks**
+
+```text
+lsm/bpf
+lsm/bpf_map
+lsm/bprm_check_security
+lsm/bprm_committing_creds
+lsm/file_ioctl
+lsm/file_mprotect
+lsm/file_open
+lsm/file_permission
+lsm/file_receive
+lsm/inode_getattr
+lsm/inode_link
+lsm/netlink_send
+lsm/inode_removexattr
+lsm/inode_rename
+lsm/inode_rmdir
+lsm/inode_setattr
+lsm/inode_setxattr
+lsm/inode_unlink
+lsm/mmap_file
+lsm/move_mount
+lsm/ptrace_access_check
+lsm/ptrace_traceme
+lsm/sb_mount
+lsm/sb_pivotroot
+lsm/sb_umount
+lsm/socket_create
+lsm/socket_sendmsg
+lsm/task_alloc
+lsm/task_kill
+lsm/task_prctl
+```
+
+**Optional cgroup and XDP programs**
+
+```text
+cgroup/connect4
+cgroup/connect6
+cgroup/sendmsg4
+cgroup/sendmsg6
+cgroup_skb/egress
+cgroup_skb/ingress
+xdp
+```
+
 | Sensor (eBPF program)                 | Catches                                              | Finding                     |
 |---------------------------------------|------------------------------------------------------|-----------------------------|
 | `tp/sched/sched_process_exec`         | shell spawned inside the app cgroup; a renamed binary staged in a world-writable directory; deleted-on-disk (fileless) binary | `endpoint:process_creation` |
