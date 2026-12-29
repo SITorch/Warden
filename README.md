@@ -70,12 +70,14 @@ These are monitoring and analysis capabilities, not a promise that every attack 
 
 WARDEN separates telemetry collection, analysis, policy, and optional response:
 
-1. **Kernel telemetry:** CO-RE eBPF programs use supported Linux tracepoints, kprobes, and security hooks to observe selected events close to their source.
+1. **Kernel telemetry:** CO-RE eBPF programs use supported Linux tracepoints, kprobes/kretprobes, fentry/fexit trampolines, and BPF-LSM hooks to observe selected events close to their source.
 2. **Rust host agent:** The userspace agent receives sensor events, maintains context, correlates related activity, and produces structured security findings.
 3. **Policy and response:** Configured policy and response components are kept distinct from passive observation. Enforcement requires explicit configuration and is limited to the controls and conditions documented for that feature.
 4. **External integrations:** An out-of-process plugin architecture provides an extension point for integrations without placing plugin code inside the trusted core agent.
 
 This design aims to make telemetry easier to interpret, keep optional components separated, and make the security state of individual sensors visible. A sensor that cannot attach or is unsupported should be treated as unavailable or degraded—not assumed to be protecting the host.
+
+Optional egress blocking is **disabled by default**. It remains in **shadow mode** until explicitly armed with `arm = true`, and is scoped to a named, isolated cgroup; it is not a host-wide firewall. Other optional controls have their own prerequisites and activation boundaries. The [technical reference](README_TECHNICAL_REFERENCE.md) documents their exact behavior.
 
 ## Security model
 
