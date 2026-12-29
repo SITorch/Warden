@@ -33,8 +33,8 @@
 //!      share sections with their primary probes);
 //!   2. the cgroup egress set is exactly the four Phase 7 programs — neither a
 //!      fifth hook nor a missing v6/sendmsg half may slip in;
-//!   3. every shipped section is named in `README.md`, and the README and DESIGN
-//!      say the cgroup hooks are optional and shadow-by-default.
+//!   3. every shipped section is named in `README_TECHNICAL_REFERENCE.md`; the
+//!      README summarizes the egress caveat, while DESIGN retains the policy contract.
 //!
 //! It runs unprivileged: it reads the ELF and source text, it does not load
 //! programs or touch a kernel map. The empirical half — that an armed rule
@@ -51,9 +51,10 @@ fn embedded_object() -> &'static [u8] {
     include_bytes_aligned!(concat!(env!("CARGO_MANIFEST_DIR"), "/bpf/warden.bpf.o"))
 }
 
-/// The README as compiled into this test, so the cross-check cannot read a
-/// different file than the one the repository ships.
+/// The public README stays concise; the technical reference owns the full inventory.
 const README: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/README.md"));
+const TECHNICAL_REFERENCE: &str =
+    include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/README_TECHNICAL_REFERENCE.md"));
 const DESIGN: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/DESIGN.md"));
 
 fn u16le(b: &[u8], o: usize) -> usize {
@@ -304,27 +305,51 @@ fn the_only_cgroup_hooks_are_the_four_documented_phase7_egress_programs() {
 
 #[test]
 fn the_docs_say_the_cgroup_egress_hooks_are_optional_and_shadow_by_default() {
-    // W-R1's lesson: adding a program without rewriting the prose is exactly how
-    // a "would deny" becomes a false "traffic blocked" claim. Pin the three
-    // sentences an operator reads before trusting the feature.
+    // The README communicates the operator-facing boundary without becoming
+    // an implementation inventory. Exact arming and scope semantics live in
+    // the technical reference; DESIGN remains the policy-level source.
     let readme = README.to_ascii_lowercase();
     for phrase in [
-        "egress blocking",
+        "optional egress blocking",
         "disabled by default",
-        "arm = true",
-        "shadow",
+        "shadow mode",
         "isolated cgroup",
     ] {
         assert!(
             readme.contains(phrase),
-            "README lost the Phase 7 egress caveat {phrase:?}; a shipped cgroup hook \
-             must never be described as an always-on blocker"
+            "README lost the concise egress safety caveat {phrase:?}"
         );
     }
+
+    let technical = TECHNICAL_REFERENCE.to_ascii_lowercase();
+    for phrase in ["arm = true", "exact rule", "isolated cgroup", "disabled by default"] {
+        assert!(
+            technical.contains(phrase),
+            "Technical reference lost the egress behavior contract {phrase:?}"
+        );
+    }
+
     let design = DESIGN.to_ascii_lowercase();
     assert!(
         design.contains("phase 7") && design.contains("shadow by default"),
         "DESIGN must describe the Phase 7 cgroup hooks as optional and shadow-by-default"
+    );
+}
+
+#[test]
+fn every_shipped_program_is_named_in_the_technical_reference() {
+    let sections = program_sections(embedded_object());
+
+    let missing: Vec<&String> = sections
+        .iter()
+        .filter(|name| !TECHNICAL_REFERENCE.contains(name.as_str()))
+        .collect();
+
+    assert!(
+        missing.is_empty(),
+        "\\nThese programs ship but are not named in README_TECHNICAL_REFERENCE.md: {missing:?}\\n\\
+         The technical reference is the canonical section-level inventory. Keep README.md \\
+         focused on user-facing capabilities rather than repeating every ELF section.\\n"
     );
 }
 
