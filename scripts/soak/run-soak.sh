@@ -3,12 +3,12 @@
 # a synthetic workload, samples it every minute, performs one planned bridge
 # outage, one SIGHUP and one graceful restart, then writes RESULT.txt.
 #
-# The plan and every acceptance criterion are fixed in a plan document under
-# docs/release/ before this script is started (no rc.14 soak preregistration exists; RC13_SOAK_PLAN.md is the
-# historical rc.13 pre-registration only; RC12_SOAK_PLAN.md, RC10_SOAK_PLAN.md,
-# RC8_SOAK_PLAN.md, RC6_SOAK_PLAN.md, RC2_SOAK_PLAN.md and
-# RC3_SHORT_SOAK_DEVIATION.md are the historical rc.12/rc.10/rc.8/rc.6/rc.2/rc.3
-# records). No rc.14 soak has been started.
+# The plan and every acceptance criterion are fixed in
+# docs/release/RC14_SOAK_PLAN.md before this script is started. RC13_SOAK_PLAN.md
+# is the historical rc.13 pre-registration only; RC12_SOAK_PLAN.md,
+# RC10_SOAK_PLAN.md, RC8_SOAK_PLAN.md, RC6_SOAK_PLAN.md, RC2_SOAK_PLAN.md and
+# RC3_SHORT_SOAK_DEVIATION.md are the historical records. The rc.14 soak is
+# NOT_RUN until RC14_SOAK_PLAN.md's run is started on the disposable guest.
 #
 # Usage (on the disposable guest, as root):
 #   nohup bash run-soak.sh --duration 86400 >out/nohup.log 2>&1 &
@@ -22,10 +22,10 @@ CONFIG=${CONFIG:-/etc/warden-soak/soak.toml}
 # 0.1.0-rc.14 unpublished, unqualified portable candidate binary built from this
 # tree with Zig targeting glibc 2.34 (highest required symbol GLIBC_2.34),
 # embedding the rebuilt eBPF object 78e64fe5... / FNV-1a 7cc7028511f5bce3
-# (2,190,632 bytes; source digest 140beb3c...; 30 BPF-LSM hooks). No rc.14 soak
-# preregistration exists and the rc.14 24 h soak is NOT_RUN. Historical
-# rc.8/rc.10/rc.12/rc.13 soak plans/results are historical only; no soak has run
-# on rc.14.
+# (2,190,632 bytes; source digest 140beb3c...; 30 BPF-LSM hooks). The rc.14 24 h
+# soak is pre-registered in docs/release/RC14_SOAK_PLAN.md and is NOT_RUN until
+# that plan's run starts. Historical rc.8/rc.10/rc.12/rc.13 soak plans/results
+# are historical only; no soak has run on rc.14.
 EXPECTED_SHA=8d7a2ddc0f84d111df3c3dcefa32e29edc93d6a66f41eddb3c66561dfd234a1d
 SINK_PORT=18080
 
