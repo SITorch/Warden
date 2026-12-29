@@ -3005,15 +3005,15 @@ mod tests {
     fn wave1_strict_http_framing_and_separate_caps() {
         const { assert!(MAX_ERROR_BODY > MAX_RESPONSE_HEADERS) };
         // Conflicting Content-Length rejected
-        assert!(
-            parse_http_framing("HTTP/1.1 400 Bad Request\r\nContent-Length: 10\r\nContent-Length: 20")
-                .is_none()
-        );
+        assert!(parse_http_framing(
+            "HTTP/1.1 400 Bad Request\r\nContent-Length: 10\r\nContent-Length: 20"
+        )
+        .is_none());
         // Transfer-Encoding + Content-Length smuggling ambiguity rejected
-        assert!(
-            parse_http_framing("HTTP/1.1 400 Bad Request\r\nTransfer-Encoding: chunked\r\nContent-Length: 5")
-                .is_none()
-        );
+        assert!(parse_http_framing(
+            "HTTP/1.1 400 Bad Request\r\nTransfer-Encoding: chunked\r\nContent-Length: 5"
+        )
+        .is_none());
         // Non-chunked Transfer-Encoding rejected
         assert!(
             parse_http_framing("HTTP/1.1 400 Bad Request\r\nTransfer-Encoding: gzip").is_none()
@@ -3027,7 +3027,10 @@ mod tests {
 
     #[test]
     fn r17_t2_04_decode_chunked_bytes_rejects_bare_lf() {
-        assert_eq!(decode_chunked_bytes(b"5\r\nhello\r\n0\r\n\r\n"), Some(b"hello".to_vec()));
+        assert_eq!(
+            decode_chunked_bytes(b"5\r\nhello\r\n0\r\n\r\n"),
+            Some(b"hello".to_vec())
+        );
         assert!(
             decode_chunked_bytes(b"5\nhello\n0\n\n").is_none(),
             "bare LF chunk framing must be rejected"

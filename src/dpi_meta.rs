@@ -312,7 +312,8 @@ pub fn parse_tls_client_hello(buf: &[u8]) -> Option<TlsClientHelloMeta> {
                 0x000d if ext_data.len() >= 2 => {
                     // R36-T2-10: Capture wire-order signature_algorithms (skipping GREASE) for JA4_c.
                     let list_len = u16::from_be_bytes([ext_data[0], ext_data[1]]) as usize;
-                    if list_len >= 2 && list_len % 2 == 0 && 2 + list_len <= ext_data.len() {
+                    if list_len >= 2 && list_len.is_multiple_of(2) && 2 + list_len <= ext_data.len()
+                    {
                         for pair in ext_data[2..2 + list_len].as_chunks::<2>().0 {
                             let alg = u16::from_be_bytes(*pair);
                             if !is_grease(alg) {
@@ -342,7 +343,7 @@ pub fn parse_tls_client_hello(buf: &[u8]) -> Option<TlsClientHelloMeta> {
                 0x002b if !ext_data.is_empty() => {
                     let list_len = ext_data[0] as usize;
                     // R19-T3-04: RFC 8446 requires even byte count (list_len % 2 == 0).
-                    if list_len >= 2 && list_len % 2 == 0 && 1 + list_len <= ext_data.len() {
+                    if list_len >= 2 && list_len.is_multiple_of(2) && list_len < ext_data.len() {
                         // W8-L19: Only promote `highest_ver` for known TLS 1.0–1.3
                         // versions (0x0301..=0x0304) so unknown/draft values never
                         // clobber a known TLS version into "00".
@@ -787,7 +788,8 @@ pub fn parse_dns_message(buf: &[u8]) -> Option<DnsMessageMeta> {
             }
             break;
         }
-        let qtype = u16::from_be_bytes([*buf.get(next_after_name)?, *buf.get(next_after_name + 1)?]);
+        let qtype =
+            u16::from_be_bytes([*buf.get(next_after_name)?, *buf.get(next_after_name + 1)?]);
         parsed_questions.push((labels.join("."), qtype));
         cursor = next_after_name + 4;
     }
@@ -1149,8 +1151,8 @@ impl DpiIntelligenceEngine {
         if self.conn_bindings.len() >= MAX_DOMAIN_BINDINGS {
             self.prune_bindings(ts_ns);
         }
-        let dest_key = crate::net_canon::canonicalize_ip_str(dest_ip)
-            .unwrap_or_else(|| dest_ip.to_string());
+        let dest_key =
+            crate::net_canon::canonicalize_ip_str(dest_ip).unwrap_or_else(|| dest_ip.to_string());
         let entry = self
             .conn_bindings
             .entry((pid, starttime, dest_key))
@@ -1184,8 +1186,8 @@ impl DpiIntelligenceEngine {
         dest_ip: &str,
         now_ns: u64,
     ) -> Option<ConnectionDpiContext> {
-        let dest_key = crate::net_canon::canonicalize_ip_str(dest_ip)
-            .unwrap_or_else(|| dest_ip.to_string());
+        let dest_key =
+            crate::net_canon::canonicalize_ip_str(dest_ip).unwrap_or_else(|| dest_ip.to_string());
         let lookup_binding = |st: Option<u64>| {
             self.conn_bindings
                 .get(&(pid, st, dest_key.clone()))
@@ -1203,18 +1205,18 @@ impl DpiIntelligenceEngine {
         }
         if starttime.is_none() {
             if let Some(b) = self
-            .conn_bindings
-            .iter()
-            .filter(|((p, _, ip), b)| {
-                *p == pid
-                    && *ip == dest_key
-                    && (b.ts_ns == 0
-                        || now_ns == 0
-                        || now_ns.saturating_sub(b.ts_ns) <= BINDING_TTL_NS)
-            })
-            .max_by_key(|(_, b)| b.ts_ns)
-            .map(|(_, b)| b)
-        {
+                .conn_bindings
+                .iter()
+                .filter(|((p, _, ip), b)| {
+                    *p == pid
+                        && *ip == dest_key
+                        && (b.ts_ns == 0
+                            || now_ns == 0
+                            || now_ns.saturating_sub(b.ts_ns) <= BINDING_TTL_NS)
+                })
+                .max_by_key(|(_, b)| b.ts_ns)
+                .map(|(_, b)| b)
+            {
                 return Some(ConnectionDpiContext {
                     domain: b.domain.clone(),
                     ja4: b.ja4.clone(),
@@ -1306,7 +1308,11 @@ impl DpiIntelligenceEngine {
         if let Some(dns_meta) = parse_dns_message(&p.payload) {
             // R36-T2-02 + R36-T2-09: Evaluate every question in `all_questions()` and
             // gate actor-domain binding and NXDOMAIN rcode strictly on `dns_meta.is_response`.
-            let eff_rcode = if dns_meta.is_response { dns_meta.rcode } else { 0 };
+            let eff_rcode = if dns_meta.is_response {
+                dns_meta.rcode
+            } else {
+                0
+            };
             let mut best_alert: Option<DpiIntelAlert> = None;
             for (qname, qtype) in dns_meta.all_questions() {
                 if qname.is_empty() {
@@ -1315,14 +1321,9 @@ impl DpiIntelligenceEngine {
                 if dns_meta.is_response && dns_meta.rcode == 0 {
                     self.record_actor_domain(p.pid, p.starttime, qname.to_string(), p.ts_ns);
                 }
-                if let Some(a) = self.record_dns_query(
-                    p.pid,
-                    p.starttime,
-                    qname,
-                    eff_rcode,
-                    qtype,
-                    p.ts_ns,
-                ) {
+                if let Some(a) =
+                    self.record_dns_query(p.pid, p.starttime, qname, eff_rcode, qtype, p.ts_ns)
+                {
                     if best_alert
                         .as_ref()
                         .is_none_or(|cur| a.severity > cur.severity)
@@ -2149,7 +2150,12 @@ mod tests {
         let mut eng = DpiIntelligenceEngine::new();
         // R8-H-01: 5,000-entry churn must retain the most recent active actors via LRU, never wipe all.
         for i in 0..5_000u32 {
-            eng.record_actor_domain(10_000 + i, Some(i as u64), format!("d{i}.example"), 1_000 + i as u64);
+            eng.record_actor_domain(
+                10_000 + i,
+                Some(i as u64),
+                format!("d{i}.example"),
+                1_000 + i as u64,
+            );
         }
         assert_eq!(eng.actor_last_domain.len(), MAX_DOMAIN_BINDINGS);
         assert!(eng.actor_last_domain.peek(&(14_999, Some(4_999))).is_some());

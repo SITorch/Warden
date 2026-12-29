@@ -123,8 +123,8 @@ pub(super) fn broker_map_data(
     name: &str,
     expected_identity: Option<&super::inspection::MapIdentitySnapshot>,
 ) -> anyhow::Result<MapData> {
-    let data =
-        MapData::from_fd(fd).with_context(|| format!("reconstructing map {name} from broker fd"))?;
+    let data = MapData::from_fd(fd)
+        .with_context(|| format!("reconstructing map {name} from broker fd"))?;
     let info = data
         .info()
         .with_context(|| format!("reading BPF_OBJ_GET_INFO_BY_FD for broker map {name}"))?;

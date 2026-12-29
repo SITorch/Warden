@@ -36,7 +36,8 @@ impl Detector {
         let is_pivot_root = e.aux & crate::events::WARDEN_MOUNT_PIVOT_ROOT != 0;
         let is_umount = e.aux & crate::events::WARDEN_MOUNT_UMOUNT != 0;
         let is_bind = !is_pivot_root && !is_umount && (e.aux & MS_BIND != 0);
-        let is_move_mount = !is_pivot_root && !is_umount && (e.aux & crate::events::WARDEN_MOUNT_MOVE_MOUNT != 0);
+        let is_move_mount =
+            !is_pivot_root && !is_umount && (e.aux & crate::events::WARDEN_MOUNT_MOVE_MOUNT != 0);
         // RASA-069: Evaluate procfs PID-hiding mountpoint on kernel-captured target
         // (falling back to filename only for synthetic tests without mount_info),
         // regardless of MS_BIND or move_mount.
@@ -222,9 +223,7 @@ impl Detector {
         }
         // R45-T1-01: Evaluate container-escape filesystems (devtmpfs/proc/sysfs)
         // and block-device sources for move_mount(2) as well as mount(2).
-        if !is_bind
-            && (is_block_dev_source || (is_container_escape_fs && in_app_or_container))
-        {
+        if !is_bind && (is_block_dev_source || (is_container_escape_fs && in_app_or_container)) {
             let fname_canon = canonicalize_lexical_path(&e.filename);
             let source_allowed = rules
                 .allow_sources
@@ -297,7 +296,8 @@ impl Detector {
         const MS_REMOUNT: u32 = 32;
         let is_remount = (e.aux & MS_REMOUNT) != 0;
         let target_root = e.mount_info.as_ref().map(|m| m.target_root).unwrap_or(true);
-        let target_canon_l = crate::detect::canonicalize_lexical_path(&target_path).to_ascii_lowercase();
+        let target_canon_l =
+            crate::detect::canonicalize_lexical_path(target_path).to_ascii_lowercase();
         let target_rel = target_canon_l.trim_start_matches('/');
         let remount_sensitive_target = is_remount
             && !target_canon_l.is_empty()
@@ -328,7 +328,11 @@ impl Detector {
                     "ssh",
                 ]
                 .iter()
-                .any(|s| target_rel == *s || target_rel.ends_with(&format!("/{s}")) || target_rel.starts_with(&format!("{s}/")))));
+                .any(|s| {
+                    target_rel == *s
+                        || target_rel.ends_with(&format!("/{s}"))
+                        || target_rel.starts_with(&format!("{s}/"))
+                })));
         if rules.bind_only
             && !is_bind
             && !is_move_mount

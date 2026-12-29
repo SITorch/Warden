@@ -968,20 +968,11 @@ fn h04_private_container_procfs_nstgid_never_becomes_host_tgid() {
 
     // Even if the procfs superblock is in the init PID namespace, a single
     // NStgid field proves no ancestor namespace and must be rejected.
-    assert!(
-        root_pid_namespace_tgid_from_status("NStgid:\t42\n", 42, false, true)
-            .is_err()
-    );
+    assert!(root_pid_namespace_tgid_from_status("NStgid:\t42\n", 42, false, true).is_err());
     // The rightmost field must match this process's own TGID.
-    assert!(
-        root_pid_namespace_tgid_from_status("NStgid:\t9001\t99\n", 42, false, true)
-            .is_err()
-    );
+    assert!(root_pid_namespace_tgid_from_status("NStgid:\t9001\t99\n", 42, false, true).is_err());
     // A zero leftmost field is an unresolvable host identity.
-    assert!(
-        root_pid_namespace_tgid_from_status("NStgid:\t0\t42\n", 42, false, true)
-            .is_err()
-    );
+    assert!(root_pid_namespace_tgid_from_status("NStgid:\t0\t42\n", 42, false, true).is_err());
 }
 
 #[test]

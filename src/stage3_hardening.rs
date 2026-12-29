@@ -875,7 +875,11 @@ impl FleetIdentityState {
         // R22-T3-01 / R32-T3-03: Enforce tenant scope on rotation envelopes so
         // unscoped (`None`) or cross-tenant envelopes cannot hijack this tenant's keys.
         let local_tenant = self.tenant_id.trim();
-        let env_tenant = env.tenant_id.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        let env_tenant = env
+            .tenant_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
         if !local_tenant.is_empty() {
             match env_tenant {
                 Some(env_t) if env_t == local_tenant => {}
@@ -920,7 +924,11 @@ impl FleetIdentityState {
     pub fn apply_verified_revocation(&mut self, env: &RevocationEnvelope) {
         // R22-T3-01 / R32-T3-03: Defensively ignore missing or cross-tenant revocation envelopes.
         let local_tenant = self.tenant_id.trim();
-        let env_tenant = env.tenant_id.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        let env_tenant = env
+            .tenant_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
         if !local_tenant.is_empty() {
             match env_tenant {
                 Some(env_t) if env_t == local_tenant => {}

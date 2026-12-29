@@ -153,16 +153,34 @@ pub fn destination_matches_rule_entry(
     };
     match (target_ip, net_ip) {
         (IpAddr::V4(t), IpAddr::V4(n)) => {
-            let mask = if prefix == 0 { 0u32 } else if prefix >= 32 { u32::MAX } else { u32::MAX << (32 - prefix) };
+            let mask = if prefix == 0 {
+                0u32
+            } else if prefix >= 32 {
+                u32::MAX
+            } else {
+                u32::MAX << (32 - prefix)
+            };
             (u32::from(t) & mask) == (u32::from(n) & mask)
         }
         (IpAddr::V6(t), IpAddr::V6(n)) => {
-            let mask = if prefix == 0 { 0u128 } else if prefix >= 128 { u128::MAX } else { u128::MAX << (128 - prefix) };
+            let mask = if prefix == 0 {
+                0u128
+            } else if prefix >= 128 {
+                u128::MAX
+            } else {
+                u128::MAX << (128 - prefix)
+            };
             (u128::from(t) & mask) == (u128::from(n) & mask)
         }
         // R36-T2-06: Match canonical IPv4 target against IPv6-mapped CIDRs (e.g. ::ffff:10.0.0.0/104).
         (IpAddr::V4(t), IpAddr::V6(n)) => {
-            let mask = if prefix == 0 { 0u128 } else if prefix >= 128 { u128::MAX } else { u128::MAX << (128 - prefix) };
+            let mask = if prefix == 0 {
+                0u128
+            } else if prefix >= 128 {
+                u128::MAX
+            } else {
+                u128::MAX << (128 - prefix)
+            };
             (u128::from(t.to_ipv6_mapped()) & mask) == (u128::from(n) & mask)
         }
         _ => false,

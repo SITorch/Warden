@@ -40,7 +40,9 @@ fn r27_t3_02_self_cgroup_guards_cover_leaf_and_non_root_ancestors() {
     let paths = cgroup_control_paths_for_rel("/system.slice/warden.service");
     assert!(paths.contains(&"/sys/fs/cgroup/system.slice/warden.service/cgroup.kill".to_string()));
     assert!(paths.contains(&"/sys/fs/cgroup/system.slice/warden.service/cgroup.freeze".to_string()));
-    assert!(paths.contains(&"/sys/fs/cgroup/system.slice/warden.service/cgroup.threads".to_string()));
+    assert!(
+        paths.contains(&"/sys/fs/cgroup/system.slice/warden.service/cgroup.threads".to_string())
+    );
     assert!(paths.contains(&"/sys/fs/cgroup/system.slice/warden.service/pids.max".to_string()));
     assert!(paths.contains(&"/sys/fs/cgroup/system.slice/warden.service/memory.max".to_string()));
     assert!(paths.contains(&"/sys/fs/cgroup/system.slice/cgroup.kill".to_string()));
@@ -52,33 +54,37 @@ fn r27_t3_02_self_cgroup_guards_cover_leaf_and_non_root_ancestors() {
 
 #[test]
 fn r28_t1_03_and_02_bpf_lsm_drift_independent_of_lsm_file_and_backfills_baseline() {
-    let mut base = KernelStateSnapshot::default();
-    base.completeness = SnapshotCompleteness {
-        modules_complete: false,
-        ftrace_complete: true,
-        bpf_programs_complete: true,
-        bpf_maps_complete: true,
-        bpf_links_complete: true,
-        lsm_complete: false,
+    let base = KernelStateSnapshot {
+        completeness: SnapshotCompleteness {
+            modules_complete: false,
+            ftrace_complete: true,
+            bpf_programs_complete: true,
+            bpf_maps_complete: true,
+            bpf_links_complete: true,
+            lsm_complete: false,
+            ..Default::default()
+        },
+        lsm_bpf_prog_ids: BTreeSet::from([10]),
         ..Default::default()
     };
-    base.lsm_bpf_prog_ids = BTreeSet::from([10]);
 
     let mut mon = KernelIntegrityMonitor::new();
     mon.set_baseline(base);
     assert!(!mon.baseline_complete());
 
-    let mut cur = KernelStateSnapshot::default();
-    cur.completeness = SnapshotCompleteness {
-        modules_complete: true,
-        ftrace_complete: true,
-        bpf_programs_complete: true,
-        bpf_maps_complete: true,
-        bpf_links_complete: true,
-        lsm_complete: false,
+    let mut cur = KernelStateSnapshot {
+        completeness: SnapshotCompleteness {
+            modules_complete: true,
+            ftrace_complete: true,
+            bpf_programs_complete: true,
+            bpf_maps_complete: true,
+            bpf_links_complete: true,
+            lsm_complete: false,
+            ..Default::default()
+        },
+        lsm_bpf_prog_ids: BTreeSet::from([10, 99]),
         ..Default::default()
     };
-    cur.lsm_bpf_prog_ids = BTreeSet::from([10, 99]);
     cur.bpf_programs.insert(
         99,
         BpfProgramRecord {
@@ -221,16 +227,15 @@ fn r30_t3_02_taint_tracker_evicts_same_origin_descendant_instead_of_dropping_new
     );
     for i in 0..600u32 {
         let child = 2000 + i;
-        tr.on_fork_anchored(100, Some(1), child, Some(10 + u64::from(i)), 2_000 + u64::from(i));
+        tr.on_fork_anchored(
+            100,
+            Some(1),
+            child,
+            Some(10 + u64::from(i)),
+            2_000 + u64::from(i),
+        );
     }
-    tr.on_connect_anchored(
-        2599,
-        Some(609),
-        0,
-        "sh",
-        "203.0.113.99:443",
-        10_000,
-    );
+    tr.on_connect_anchored(2599, Some(609), 0, "sh", "203.0.113.99:443", 10_000);
     let alerts = tr.drain();
     assert!(
         !alerts.is_empty(),
@@ -296,8 +301,12 @@ fn r29_t3_01_02_03_blind_spots_doh_spray_privacy_and_corrupt_spool() {
         Some(EncryptedDnsKind::SuspectedCustomDoHBypass)
     );
 
-    assert!(!is_privacy_refused_path("/etc/systemd/system/secrets.service"));
-    assert!(is_persistence_artifact_path("/etc/systemd/system/secrets.service"));
+    assert!(!is_privacy_refused_path(
+        "/etc/systemd/system/secrets.service"
+    ));
+    assert!(is_persistence_artifact_path(
+        "/etc/systemd/system/secrets.service"
+    ));
     assert!(!is_privacy_refused_path("/etc/cron.d/shadow-sync"));
     assert!(is_persistence_artifact_path("/etc/cron.d/shadow-sync"));
     assert!(is_privacy_refused_path("/etc/shadow"));
@@ -316,7 +325,12 @@ fn r29_t3_01_02_03_blind_spots_doh_spray_privacy_and_corrupt_spool() {
 #[test]
 fn r31_t1_01_anomaly_engine_resists_sub_threshold_welford_poisoning() {
     let mut eng = BehavioralAnomalyEngine::new();
-    let p = dummy_proc(500, "api", Some("/usr/bin/api"), Some("/system.slice/api.service"));
+    let p = dummy_proc(
+        500,
+        "api",
+        Some("/usr/bin/api"),
+        Some("/system.slice/api.service"),
+    );
     for bucket in 1..=13u64 {
         let base_ns = bucket * 60 * 1_000_000_000;
         for j in 0..2u64 {
@@ -332,12 +346,18 @@ fn r31_t1_01_anomaly_engine_resists_sub_threshold_welford_poisoning() {
     let mut fired = false;
     let burst_base = 65 * 60 * 1_000_000_000;
     for j in 0..25u64 {
-        if eng.observe_event(&p, false, burst_base + j * 1_000).is_some() {
+        if eng
+            .observe_event(&p, false, burst_base + j * 1_000)
+            .is_some()
+        {
             fired = true;
             break;
         }
     }
-    assert!(fired, "R31-T1-01: sub-threshold sustained load must not poison Welford baseline");
+    assert!(
+        fired,
+        "R31-T1-01: sub-threshold sustained load must not poison Welford baseline"
+    );
 }
 
 #[test]
@@ -371,12 +391,18 @@ fn r31_t2_07_fleet_context_rejects_spoofed_non_kubepods_and_hyphen_only_pod_uids
     let spoof1 = parse_container_context(
         "/user.slice/pod12345678-1234-1234-1234-1234567890ab.slice/docker-abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789.scope",
     );
-    assert!(spoof1.as_ref().and_then(|c| c.k8s_pod_uid.as_ref()).is_none());
+    assert!(spoof1
+        .as_ref()
+        .and_then(|c| c.k8s_pod_uid.as_ref())
+        .is_none());
 
     let spoof2 = parse_container_context(
         "/kubepods.slice/kubepods-burstable.slice/kubepods-burstable-pod------------------------------------.slice/cri-containerd-abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789.scope",
     );
-    assert!(spoof2.as_ref().and_then(|c| c.k8s_pod_uid.as_ref()).is_none());
+    assert!(spoof2
+        .as_ref()
+        .and_then(|c| c.k8s_pod_uid.as_ref())
+        .is_none());
 
     let valid = parse_container_context(
         "/kubepods.slice/kubepods-burstable.slice/kubepods-burstable-pod12345678_1234_1234_1234_1234567890ab.slice/cri-containerd-abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789.scope",
@@ -386,9 +412,8 @@ fn r31_t2_07_fleet_context_rejects_spoofed_non_kubepods_and_hyphen_only_pod_uids
         valid.k8s_pod_uid.as_deref(),
         Some("12345678-1234-1234-1234-1234567890ab")
     );
-    assert_eq!(valid.k8s_qos_class.as_deref(), Some("burstable"));
+    assert_eq!(valid.k8s_qos_class, Some("burstable"));
 }
-
 
 // ── Wave 14 Regression Tests (Rounds 32, 33, 34: 4 High + 14 Medium) ────────
 
@@ -437,7 +462,10 @@ fn r32_t3_03_rotation_and_revocation_reject_missing_tenant_id() {
         tenant_id: None,
     };
     state.apply_verified_revocation(&rev_none);
-    assert!(!state.node_revoked, "unscoped revocation must be ignored on tenant-scoped node");
+    assert!(
+        !state.node_revoked,
+        "unscoped revocation must be ignored on tenant-scoped node"
+    );
     assert!(!state.revoked_key_ids.contains("k1"));
 }
 
@@ -468,9 +496,18 @@ fn r32_t2_03_alert_budget_hashes_target_and_caps_per_process_buckets() {
     };
 
     let t0 = 10_000_000_000u64;
-    assert!(matches!(ctrl.admit(&mk(100, "victim-a".into(), t0)), BudgetDecision::Emit { .. }));
-    assert!(matches!(ctrl.admit(&mk(100, "victim-a".into(), t0 + 1)), BudgetDecision::Emit { .. }));
-    assert_eq!(ctrl.admit(&mk(100, "victim-a".into(), t0 + 2)), BudgetDecision::Suppress);
+    assert!(matches!(
+        ctrl.admit(&mk(100, "victim-a".into(), t0)),
+        BudgetDecision::Emit { .. }
+    ));
+    assert!(matches!(
+        ctrl.admit(&mk(100, "victim-a".into(), t0 + 1)),
+        BudgetDecision::Emit { .. }
+    ));
+    assert_eq!(
+        ctrl.admit(&mk(100, "victim-a".into(), t0 + 2)),
+        BudgetDecision::Suppress
+    );
 
     // Noisy process sprays 2500 distinct long targets: per-process cap must fold
     // them into an overflow bucket instead of triggering global eviction of victim's bucket.
@@ -479,7 +516,10 @@ fn r32_t2_03_alert_budget_hashes_target_and_caps_per_process_buckets() {
         let _ = ctrl.admit(&mk(200, long_target, t0 + 10 + u64::from(i)));
     }
 
-    assert_eq!(ctrl.admit(&mk(100, "victim-a".into(), t0 + 3000)), BudgetDecision::Suppress);
+    assert_eq!(
+        ctrl.admit(&mk(100, "victim-a".into(), t0 + 3000)),
+        BudgetDecision::Suppress
+    );
 }
 
 #[test]
@@ -516,9 +556,17 @@ fn r33_t3_01_and_02_cis_audit_catches_tab_include_and_noncanonical_uid0() {
     let mut auditor = CisAuditEngine::new();
     let eval = auditor.evaluate_from_roots(&tmp, &proc, &AgentRuntimeContext::default());
     let auth1 = eval.checks.iter().find(|c| c.id == "CIS-AUTH-1").unwrap();
-    assert_eq!(auth1.status, CisStatus::Fail, "non-canonical 00 UID-0 must fail CIS-AUTH-1");
+    assert_eq!(
+        auth1.status,
+        CisStatus::Fail,
+        "non-canonical 00 UID-0 must fail CIS-AUTH-1"
+    );
     let auth2 = eval.checks.iter().find(|c| c.id == "CIS-AUTH-2").unwrap();
-    assert_eq!(auth2.status, CisStatus::Unknown, "tab-delimited #include must fail closed to Unknown");
+    assert_eq!(
+        auth2.status,
+        CisStatus::Unknown,
+        "tab-delimited #include must fail closed to Unknown"
+    );
 
     let _ = std::fs::remove_dir_all(&tmp);
 }
@@ -586,7 +634,8 @@ fn r34_t2_01_cloud_ai_defense_canonicalizes_k8s_and_checks_exe_basename() {
 fn wave14_source_and_script_contracts() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let insp = std::fs::read_to_string(root.join("src/loader/inspection.rs")).unwrap();
-    assert!(!insp.contains("} else if is_warden {\n                        out.programs_omitted_at_least"));
+    assert!(!insp
+        .contains("} else if is_warden {\n                        out.programs_omitted_at_least"));
     let daemon = std::fs::read_to_string(root.join("src/daemon.rs")).unwrap();
     assert!(daemon.contains("let prev_xdp_mode = loaded.xdp_mode_applied();"));
     assert!(daemon.contains("if mutated_xdp_mode {"));
@@ -597,7 +646,9 @@ fn wave14_source_and_script_contracts() {
     assert!(rc.contains("struct TempPayloadGuard"));
     let wt = std::fs::read_to_string(root.join("src/wire_tap.rs")).unwrap();
     assert!(wt.contains("self.active_pin_meta.clear();"));
-    assert!(wt.contains("self.active_pin_meta\n                .retain(|k, _| self.active_pins.contains_key(k));"));
+    assert!(wt.contains(
+        "self.active_pin_meta\n                .retain(|k, _| self.active_pins.contains_key(k));"
+    ));
     let deliv = std::fs::read_to_string(root.join("src/deliver.rs")).unwrap();
     assert!(deliv.contains("\"non_object_payload\": true"));
     let bpf = std::fs::read_to_string(root.join("bpf/warden.bpf.c")).unwrap();
@@ -642,7 +693,8 @@ fn r32_t2_06_and_07_rule_engine_dedup_and_unix_socket_spacing() {
         starttime: Some(1),
     };
     assert!(
-        eng.evaluate(FindingType::ProcessCreation, &proc_curl, None).is_none(),
+        eng.evaluate(FindingType::ProcessCreation, &proc_curl, None)
+            .is_none(),
         "empty rule id must be rejected"
     );
 
@@ -677,7 +729,8 @@ fn r32_t2_06_and_07_rule_engine_dedup_and_unix_socket_spacing() {
         starttime: Some(2),
     };
     assert!(
-        eng.evaluate(FindingType::ProcessCreation, &proc_bash, None).is_none(),
+        eng.evaluate(FindingType::ProcessCreation, &proc_bash, None)
+            .is_none(),
         "duplicate rule id must be rejected and not added"
     );
 
@@ -773,29 +826,58 @@ fn r34_t1_02_degraded_required_claim_reduces_coverage_completeness() {
 #[test]
 fn wave15_source_and_script_contracts() {
     let bpf_c = std::fs::read_to_string("bpf/warden.bpf.c").expect("read bpf/warden.bpf.c");
-    assert!(bpf_c.contains("R33-T1-01"), "XDP IPv4 options TCP check must be present");
-    assert!(bpf_c.contains("R33-T1-02"), "XDP IPv6 >128B TCP drop must be present");
-    assert!(bpf_c.contains("R33-T1-03"), "XDP IPv4 tot_len truncation check must be present");
+    assert!(
+        bpf_c.contains("R33-T1-01"),
+        "XDP IPv4 options TCP check must be present"
+    );
+    assert!(
+        bpf_c.contains("R33-T1-02"),
+        "XDP IPv6 >128B TCP drop must be present"
+    );
+    assert!(
+        bpf_c.contains("R33-T1-03"),
+        "XDP IPv4 tot_len truncation check must be present"
+    );
 
     let bpf_h = std::fs::read_to_string("bpf/warden.h").expect("read bpf/warden.h");
-    assert!(bpf_h.contains("R32-T1-06"), "warden.h e->aux comment fix must be present");
+    assert!(
+        bpf_h.contains("R32-T1-06"),
+        "warden.h e->aux comment fix must be present"
+    );
 
-    let control_in = std::fs::read_to_string("packaging/debian/control.in").expect("read control.in");
-    assert!(!control_in.contains("libssl3"), "stale OpenSSL dep must be removed from control.in");
+    let control_in =
+        std::fs::read_to_string("packaging/debian/control.in").expect("read control.in");
+    assert!(
+        !control_in.contains("libssl3"),
+        "stale OpenSSL dep must be removed from control.in"
+    );
 
     let rpm_spec = std::fs::read_to_string("packaging/rpm/warden.spec").expect("read warden.spec");
-    assert!(!rpm_spec.contains("openssl-libs"), "stale openssl-libs dep must be removed from warden.spec");
-    assert!(rpm_spec.contains("warden-bpf.service"), "warden-bpf.service must be listed in %files");
-    assert!(rpm_spec.contains("warden-priv.service"), "warden-priv.service must be listed in %files");
+    assert!(
+        !rpm_spec.contains("openssl-libs"),
+        "stale openssl-libs dep must be removed from warden.spec"
+    );
+    assert!(
+        rpm_spec.contains("warden-bpf.service"),
+        "warden-bpf.service must be listed in %files"
+    );
+    assert!(
+        rpm_spec.contains("warden-priv.service"),
+        "warden-priv.service must be listed in %files"
+    );
 
-    let wizard = std::fs::read_to_string("scripts/install_wizard.sh").expect("read install_wizard.sh");
-    assert!(wizard.contains("check_no_symlink_ancestors"), "unconditional ancestor symlink guard must be present");
+    let wizard =
+        std::fs::read_to_string("scripts/install_wizard.sh").expect("read install_wizard.sh");
+    assert!(
+        wizard.contains("check_no_symlink_ancestors"),
+        "unconditional ancestor symlink guard must be present"
+    );
 }
 
 #[test]
 fn wave16_phase2_ioc_idna_and_malformed_expiry_regression() {
-    use warden::ioc_engine::{IocEngine, IocMeta};
     use warden::detect::Severity;
+    use warden::ioc_engine::{IocEngine, IocMeta};
 
     let mut eng = IocEngine::new();
     // R37-T2-04: Non-empty unparseable expiry timestamp must be skipped as malformed.
@@ -806,8 +888,14 @@ domain,zero-exp.example,apt1,T1071,0\n\
 domain,münchen.de,apt2,T1071,9999999999\n";
     let rep = eng.load_feed_lines_at("test_feed", feed, 1_700_000_000);
     assert_eq!(rep.loaded, 3, "good, zero-exp, and IDN domain should load");
-    assert_eq!(rep.skipped_malformed, 1, "malformed expiry must increment skipped_malformed");
-    assert!(eng.match_domain("bad-exp.example").is_none(), "malformed expiry line must not load");
+    assert_eq!(
+        rep.skipped_malformed, 1,
+        "malformed expiry must increment skipped_malformed"
+    );
+    assert!(
+        eng.match_domain("bad-exp.example").is_none(),
+        "malformed expiry line must not load"
+    );
 
     // R38-T2-01: Unicode IoC must match wire-format Punycode and vice versa.
     assert!(
@@ -863,42 +951,87 @@ fn wave16_phase2_config_validation_bounds_and_patterns() {
 
     // R38-T3-01: c2_rules min_dials < 3, window_secs < 60, max_interval_secs == 0 rejected.
     let bad_dials: Config = toml::from_str("[c2_rules]\nmin_dials = 2\n").unwrap();
-    assert!(bad_dials.validate().is_err(), "min_dials < 3 must fail validation");
+    assert!(
+        bad_dials.validate().is_err(),
+        "min_dials < 3 must fail validation"
+    );
     let bad_win: Config = toml::from_str("[c2_rules]\nwindow_secs = 30\n").unwrap();
-    assert!(bad_win.validate().is_err(), "window_secs < 60 must fail validation");
-    let bad_max_int: Config = toml::from_str("[c2_rules]\nmin_interval_secs = 0\nmax_interval_secs = 0\n").unwrap();
-    assert!(bad_max_int.validate().is_err(), "max_interval_secs == 0 must fail validation");
+    assert!(
+        bad_win.validate().is_err(),
+        "window_secs < 60 must fail validation"
+    );
+    let bad_max_int: Config =
+        toml::from_str("[c2_rules]\nmin_interval_secs = 0\nmax_interval_secs = 0\n").unwrap();
+    assert!(
+        bad_max_int.validate().is_err(),
+        "max_interval_secs == 0 must fail validation"
+    );
 
     // R38-T3-02: Traversal (`..`) and surrounding whitespace rejected across policy path lists.
-    let bad_loader: Config = toml::from_str("[bpf_rules]\nallow_loader_exes = [\"/usr/sbin/../bin/bpftool\"]\n").unwrap();
-    assert!(bad_loader.validate().is_err(), "'..' in allow_loader_exes must fail validation");
-    let bad_cred_exe: Config = toml::from_str("[cred_rules]\nexpected_privilege_exes = [\" /usr/bin/sudo \"]\n").unwrap();
-    assert!(bad_cred_exe.validate().is_err(), "whitespace in expected_privilege_exes must fail validation");
+    let bad_loader: Config =
+        toml::from_str("[bpf_rules]\nallow_loader_exes = [\"/usr/sbin/../bin/bpftool\"]\n")
+            .unwrap();
+    assert!(
+        bad_loader.validate().is_err(),
+        "'..' in allow_loader_exes must fail validation"
+    );
+    let bad_cred_exe: Config =
+        toml::from_str("[cred_rules]\nexpected_privilege_exes = [\" /usr/bin/sudo \"]\n").unwrap();
+    assert!(
+        bad_cred_exe.validate().is_err(),
+        "whitespace in expected_privilege_exes must fail validation"
+    );
 
     // R38-T3-03: credential_detection zero correlation window or max_threads rejected when enabled.
-    let bad_cred_win: Config = toml::from_str("[credential_detection]\nenabled = true\nattempt_correlation_window_secs = 0\n").unwrap();
-    assert!(bad_cred_win.validate().is_err(), "attempt_correlation_window_secs == 0 must fail");
-    let bad_cred_thr: Config = toml::from_str("[credential_detection]\nenabled = true\nattempt_max_threads = 0\n").unwrap();
-    assert!(bad_cred_thr.validate().is_err(), "attempt_max_threads == 0 must fail");
+    let bad_cred_win: Config = toml::from_str(
+        "[credential_detection]\nenabled = true\nattempt_correlation_window_secs = 0\n",
+    )
+    .unwrap();
+    assert!(
+        bad_cred_win.validate().is_err(),
+        "attempt_correlation_window_secs == 0 must fail"
+    );
+    let bad_cred_thr: Config =
+        toml::from_str("[credential_detection]\nenabled = true\nattempt_max_threads = 0\n")
+            .unwrap();
+    assert!(
+        bad_cred_thr.validate().is_err(),
+        "attempt_max_threads == 0 must fail"
+    );
 
     // R38-T3-04: Invalid dpi.dns_pin_deny / dns_pin_allow patterns rejected; valid wildcards accepted.
-    let bad_pin: Config = toml::from_str("[dpi]\ndns_pin_deny = [\"evil.*.example.com\"]\n").unwrap();
-    assert!(bad_pin.validate().is_err(), "mid-label wildcard in dns_pin_deny must fail");
-    let bad_pin_ws: Config = toml::from_str("[dpi]\ndns_pin_allow = [\" good.example \"]\n").unwrap();
-    assert!(bad_pin_ws.validate().is_err(), "untrimmed dns_pin_allow must fail");
-    let ok_pin: Config = toml::from_str("[dpi]\ndns_pin_deny = [\"*.evil.example\", \"c2.bad.org\"]\n").unwrap();
-    assert!(ok_pin.validate().is_ok(), "valid dns_pin_deny patterns must pass");
+    let bad_pin: Config =
+        toml::from_str("[dpi]\ndns_pin_deny = [\"evil.*.example.com\"]\n").unwrap();
+    assert!(
+        bad_pin.validate().is_err(),
+        "mid-label wildcard in dns_pin_deny must fail"
+    );
+    let bad_pin_ws: Config =
+        toml::from_str("[dpi]\ndns_pin_allow = [\" good.example \"]\n").unwrap();
+    assert!(
+        bad_pin_ws.validate().is_err(),
+        "untrimmed dns_pin_allow must fail"
+    );
+    let ok_pin: Config =
+        toml::from_str("[dpi]\ndns_pin_deny = [\"*.evil.example\", \"c2.bad.org\"]\n").unwrap();
+    assert!(
+        ok_pin.validate().is_ok(),
+        "valid dns_pin_deny patterns must pass"
+    );
 }
 
 #[test]
 fn wave16_phase2_dpi_rule_engine_and_cis_sudoers_regression() {
+    use warden::detect::{FindingType, ProcessInfo};
     use warden::dpi_meta::analyze_dns_domain;
     use warden::rule_engine::{CustomRule, CustomRuleEngine};
-    use warden::detect::{FindingType, ProcessInfo};
 
     // R36-T2-08: Multi-part public suffix (.co.uk) evaluates registrable SLD label.
     let sig = analyze_dns_domain("xk9q2z7m4p1w8v3r.co.uk");
-    assert!(sig.is_some(), "high-entropy registrable SLD under .co.uk must trigger DGA");
+    assert!(
+        sig.is_some(),
+        "high-entropy registrable SLD under .co.uk must trigger DGA"
+    );
 
     // R37-T2-06: Combined short-flag cluster (`-FX`) + vertical tab whitespace + exe_base corroboration.
     let mut re = CustomRuleEngine::with_builtin_pack();
@@ -928,7 +1061,8 @@ fn wave16_phase2_dpi_rule_engine_and_cis_sudoers_regression() {
         starttime: Some(100),
     };
     assert!(
-        re.evaluate(FindingType::ProcessCreation, &proc, None).is_some(),
+        re.evaluate(FindingType::ProcessCreation, &proc, None)
+            .is_some(),
         "R37-T2-06: exe_base corroboration + combined short-flag -FX + \\x0b whitespace must match"
     );
 
@@ -941,8 +1075,16 @@ fn wave16_phase2_dpi_rule_engine_and_cis_sudoers_regression() {
         "Cmnd_Alias STEP1 = ALL\nCmnd_Alias STEP2 = STEP1\n#1000 ALL=(ALL) NOPASSWD: STEP2\n",
     )
     .unwrap();
-    let rep = warden::cis_audit::CisAuditEngine::new().evaluate_from_roots(&tmp, &tmp, &warden::cis_audit::AgentRuntimeContext::default());
-    let auth2 = rep.checks.iter().find(|c| c.id == "CIS-AUTH-2").expect("CIS-AUTH-2");
+    let rep = warden::cis_audit::CisAuditEngine::new().evaluate_from_roots(
+        &tmp,
+        &tmp,
+        &warden::cis_audit::AgentRuntimeContext::default(),
+    );
+    let auth2 = rep
+        .checks
+        .iter()
+        .find(|c| c.id == "CIS-AUTH-2")
+        .expect("CIS-AUTH-2");
     assert_eq!(
         auth2.actual, "nopasswd_all=true",
         "R36-T3-01 + R36-T3-02: numeric UID + transitive Cmnd_Alias=ALL must be flagged"
@@ -954,7 +1096,11 @@ fn wave16_phase2_dpi_rule_engine_and_cis_sudoers_regression() {
 fn wave16_phase2_quarantine_protected_paths_and_self_exe() {
     let qdir = std::env::temp_dir().join(format!("warden_w16p2_q_{}", std::process::id()));
     let _ = std::fs::create_dir_all(&qdir);
-    for p in ["/usr/local/bin/foo", "/etc/selinux/config", "/var/lib/dpkg/status"] {
+    for p in [
+        "/usr/local/bin/foo",
+        "/etc/selinux/config",
+        "/var/lib/dpkg/status",
+    ] {
         assert!(
             warden::remote_control::execute_quarantine_file(p, &qdir).is_err(),
             "R36-T3-03: quarantine_file must refuse protected path {p}"
@@ -962,7 +1108,8 @@ fn wave16_phase2_quarantine_protected_paths_and_self_exe() {
     }
     if let Ok(self_exe) = std::env::current_exe() {
         assert!(
-            warden::remote_control::execute_quarantine_file(&self_exe.to_string_lossy(), &qdir).is_err(),
+            warden::remote_control::execute_quarantine_file(&self_exe.to_string_lossy(), &qdir)
+                .is_err(),
             "R36-T3-03: quarantine_file must refuse running binary"
         );
     }
@@ -993,18 +1140,30 @@ fn wave16_phase2_ebpf_packaging_and_daemon_source_contracts() {
     let prerm = std::fs::read_to_string("packaging/debian/prerm").expect("prerm");
     assert!(prerm.contains("warden-bpf.service") && prerm.contains("warden-priv.service"));
     let spec = std::fs::read_to_string("packaging/rpm/warden.spec").expect("warden.spec");
-    assert!(spec.contains("systemctl stop warden.service warden-bpf.socket warden-priv.socket") && spec.contains("warden-bpf.service warden-priv.service warden-tracefs.service"));
+    assert!(
+        spec.contains("systemctl stop warden.service warden-bpf.socket warden-priv.socket")
+            && spec.contains("warden-bpf.service warden-priv.service warden-tracefs.service")
+    );
     // R38-T1-01..05 + R38-T2-02 + R37-T3-04
     let deliver = std::fs::read_to_string("src/deliver.rs").expect("deliver.rs");
     assert!(deliver.contains("fn acquire_spool_lock") && deliver.contains("queued_priority"));
     let bridge = std::fs::read_to_string("src/bridge.rs").expect("bridge.rs");
-    assert!(bridge.contains("is_authenticated_or_loopback") && !bridge.contains(r#"buf.windows(2).position(|w| w == b"\n\n")"#));
+    assert!(
+        bridge.contains("is_authenticated_or_loopback")
+            && !bridge.contains(r#"buf.windows(2).position(|w| w == b"\n\n")"#)
+    );
     let daemon = std::fs::read_to_string("src/daemon.rs").expect("daemon.rs");
-    assert!(daemon.contains("MAX_ROLLBACK_BYTES") && daemon.contains("R38-T1-04") && daemon.contains("R38-T1-05"));
+    assert!(
+        daemon.contains("MAX_ROLLBACK_BYTES")
+            && daemon.contains("R38-T1-04")
+            && daemon.contains("R38-T1-05")
+    );
     // R38-T3-05 + R38-T3-06
-    let gate = std::fs::read_to_string("scripts/check_release_security.py").expect("check_release_security.py");
+    let gate = std::fs::read_to_string("scripts/check_release_security.py")
+        .expect("check_release_security.py");
     assert!(gate.contains("R38-T3-05"));
-    let export_sh = std::fs::read_to_string("scripts/export_clean_release.sh").expect("export_clean_release.sh");
+    let export_sh = std::fs::read_to_string("scripts/export_clean_release.sh")
+        .expect("export_clean_release.sh");
     assert!(export_sh.contains("STAGE_ESC") && export_sh.contains("github_pat_"));
 }
 
@@ -1039,9 +1198,18 @@ fn wave16_phase3_ioc_canonical_ip_cidr_classification_and_audit_chain_version() 
     let feed = "ip,::ffff:203.0.113.7,c2\ncidr,not-a-cidr,bad\ncidr,198.51.100.0/24,good\n";
     let stats = eng.load_feed_lines_at("wave16-p3-feed", feed, 1_700_000_000);
     assert_eq!(stats.loaded, 2);
-    assert_eq!(stats.skipped_malformed, 1, "malformed CIDR must increment skipped_malformed");
-    assert_eq!(stats.skipped_capacity, 0, "malformed CIDR must not increment skipped_capacity");
-    assert!(eng.match_ip("203.0.113.7").is_some(), "IPv4-mapped IPv6 IOC must match canonical IPv4");
+    assert_eq!(
+        stats.skipped_malformed, 1,
+        "malformed CIDR must increment skipped_malformed"
+    );
+    assert_eq!(
+        stats.skipped_capacity, 0,
+        "malformed CIDR must not increment skipped_capacity"
+    );
+    assert!(
+        eng.match_ip("203.0.113.7").is_some(),
+        "IPv4-mapped IPv6 IOC must match canonical IPv4"
+    );
 
     // Audit chain unknown preimage_version must fail closed before mutating max_seen_version.
     let bad_record = warden::audit_chain::VerifiableRecord {
@@ -1070,7 +1238,10 @@ fn wave16_phase3_ioc_canonical_ip_cidr_classification_and_audit_chain_version() 
         detail_hash: String::new(),
     };
     let verify_res = warden::audit_chain::verify_chain(&[bad_record], None);
-    assert!(verify_res.is_err(), "unknown preimage_version=99 must be rejected");
+    assert!(
+        verify_res.is_err(),
+        "unknown preimage_version=99 must be rejected"
+    );
 }
 
 #[test]
@@ -1132,8 +1303,13 @@ fn wave16_phase3_packaging_systemd_and_ebpf_source_contracts() {
         bpf_src.contains("R35-T1-02"),
         "XDP IPv4/IPv6 total/payload length checks must be present"
     );
-    let bpf_unit = std::fs::read_to_string("systemd/warden-bpf.service").expect("read warden-bpf.service");
-    assert!(bpf_unit.contains("MemoryMax=") && bpf_unit.contains("CPUQuota=") && bpf_unit.contains("TasksMax="));
+    let bpf_unit =
+        std::fs::read_to_string("systemd/warden-bpf.service").expect("read warden-bpf.service");
+    assert!(
+        bpf_unit.contains("MemoryMax=")
+            && bpf_unit.contains("CPUQuota=")
+            && bpf_unit.contains("TasksMax=")
+    );
     assert!(
         bpf_unit.contains("AmbientCapabilities=CAP_BPF CAP_PERFMON CAP_SYS_ADMIN CAP_NET_ADMIN"),
         "broker ambient capabilities must match the attach-only bounding set"
@@ -1144,11 +1320,18 @@ fn wave16_phase3_packaging_systemd_and_ebpf_source_contracts() {
             && !bpf_unit.contains("AmbientCapabilities=CAP_KILL"),
         "broker ambient capabilities must never grant DAC override, ptrace or kill"
     );
-    let priv_unit = std::fs::read_to_string("systemd/warden-priv.service").expect("read warden-priv.service");
-    assert!(priv_unit.contains("MemoryMax=") && priv_unit.contains("CPUQuota=") && priv_unit.contains("TasksMax="));
-    let tarball_sh = std::fs::read_to_string("packaging/tarball/install.sh").expect("read install.sh");
+    let priv_unit =
+        std::fs::read_to_string("systemd/warden-priv.service").expect("read warden-priv.service");
+    assert!(
+        priv_unit.contains("MemoryMax=")
+            && priv_unit.contains("CPUQuota=")
+            && priv_unit.contains("TasksMax=")
+    );
+    let tarball_sh =
+        std::fs::read_to_string("packaging/tarball/install.sh").expect("read install.sh");
     assert!(tarball_sh.contains("\"$DOCDIR\" \"$DOCDIR/security\" \"$UNITDIR\" \"$SYSUSERSDIR\""));
-    let wizard_sh = std::fs::read_to_string("scripts/install_wizard.sh").expect("read install_wizard.sh");
+    let wizard_sh =
+        std::fs::read_to_string("scripts/install_wizard.sh").expect("read install_wizard.sh");
     assert!(wizard_sh.contains("/usr/lib/sysusers.d/warden.conf"));
     let build_sh = std::fs::read_to_string("packaging/build-all.sh").expect("read build-all.sh");
     assert!(build_sh.contains("RUN_STAGE="));
@@ -1176,15 +1359,13 @@ fn wave17_r39_track1_broker_and_containment_contracts() {
         broker.contains("cmsg_err"),
         "R39-T1-03: broker recv_fd_msg must drain remaining SCM_RIGHTS FDs before returning Err"
     );
-    let priv_broker =
-        std::fs::read_to_string("src/priv_broker.rs").expect("read priv_broker.rs");
+    let priv_broker = std::fs::read_to_string("src/priv_broker.rs").expect("read priv_broker.rs");
     assert!(
         priv_broker.contains("cmsg_err"),
         "R39-T1-03: priv_broker recv_fd_msg must drain remaining SCM_RIGHTS FDs before returning Err"
     );
 
-    let containment =
-        std::fs::read_to_string("src/containment.rs").expect("read containment.rs");
+    let containment = std::fs::read_to_string("src/containment.rs").expect("read containment.rs");
     assert!(
         containment.contains("partial_lift:"),
         "R39-T1-04: partial containment lift must set degraded_reason"
@@ -1210,7 +1391,8 @@ fn wave17_r39_track2_detection_evasion_and_hygiene_regressions() {
     );
     // Fullwidth "ｅｖｉｌ.example" (U+FF45 U+FF56 U+FF49 U+FF4C)
     assert!(
-        ioc.match_domain("\u{FF45}\u{FF56}\u{FF49}\u{FF4C}.example").is_some(),
+        ioc.match_domain("\u{FF45}\u{FF56}\u{FF49}\u{FF4C}.example")
+            .is_some(),
         "R39-T2-03: fullwidth ASCII domain must fold to ASCII and match IOC"
     );
     // Non-NFC combining acute accent (e + U+0301) must fail closed.
@@ -1248,7 +1430,9 @@ fn wave17_r39_track3_artifact_env_daemon_pins_and_tarball_units() {
     // R39-T3-04: packaging/artifact.env matches rebuilt bpf/warden.bpf.o.
     let env_txt = std::fs::read_to_string("packaging/artifact.env").expect("read artifact.env");
     assert!(
-        env_txt.contains("WARDEN_OBJECT_SHA256=78e64fe579828bec8d1f9cd5fbe283073fd2b867591a6361247da8975a8a4f90"),
+        env_txt.contains(
+            "WARDEN_OBJECT_SHA256=78e64fe579828bec8d1f9cd5fbe283073fd2b867591a6361247da8975a8a4f90"
+        ),
         "R39-T3-04: WARDEN_OBJECT_SHA256 must match rebuilt bpf/warden.bpf.o"
     );
     assert!(
@@ -1278,7 +1462,6 @@ fn wave17_r39_track3_artifact_env_daemon_pins_and_tarball_units() {
         "R39-T3-06: tarball install.sh must install and uninstall broker systemd units"
     );
 }
-
 
 #[test]
 fn wave18_group_a_ebpf_and_mount_regressions() {
@@ -1314,7 +1497,8 @@ fn wave18_group_a_ebpf_and_mount_regressions() {
     // R43-T1-03: guard_inode_decide checks uid, euid, and fsuid.
     assert!(
         bpf_c.contains("euid.val")
-            && bpf_c.contains("R43-T1-03") && bpf_c.contains("pol->authorized_uid")
+            && bpf_c.contains("R43-T1-03")
+            && bpf_c.contains("pol->authorized_uid")
             && bpf_c.contains("uid == 0 && euid == 0 && fsuid == 0"),
         "R43-T1-03: guard_inode_decide must verify uid, euid, and fsuid"
     );
@@ -1332,7 +1516,8 @@ fn wave18_group_a_ebpf_and_mount_regressions() {
         bpf_c.contains("R45-T1-01") && bpf_c.contains("classify_mount_fstype"),
         "R45-T1-01: warden_on_move_mount must populate aux2 via classify_mount_fstype"
     );
-    let mount_rs = std::fs::read_to_string("src/detect/mount.rs").expect("read src/detect/mount.rs");
+    let mount_rs =
+        std::fs::read_to_string("src/detect/mount.rs").expect("read src/detect/mount.rs");
     assert!(
         !mount_rs.contains("!is_move_mount && (e.aux2"),
         "R45-T1-01: detect/mount.rs must not exempt move_mount from kernel-FS or block-device checks"
@@ -1607,7 +1792,6 @@ fn wave18_group_d_bridge_cloud_sync_daemon_regressions() {
     );
 }
 
-
 #[test]
 fn wave19_group1_ebpf_lpm_and_wiretap_regressions() {
     let bpf_c = std::fs::read_to_string("bpf/warden.bpf.c").expect("read bpf/warden.bpf.c");
@@ -1695,12 +1879,20 @@ fn wave19_group3_detection_evasion_rules_and_net_regressions() {
         cgroup: None,
         starttime: Some(1),
     };
-    let m1 = engine.evaluate(warden::detect::FindingType::ProcessCreation, &mk_ipt("iptables -vF"), None);
+    let m1 = engine.evaluate(
+        warden::detect::FindingType::ProcessCreation,
+        &mk_ipt("iptables -vF"),
+        None,
+    );
     assert!(
         m1.as_ref().is_some_and(|m| m.rule_id == "WRD-101"),
         "R42-T2-01: WRD-101 must match `iptables -vF`, got {m1:?}"
     );
-    let m2 = engine.evaluate(warden::detect::FindingType::ProcessCreation, &mk_ipt("iptables -FX"), None);
+    let m2 = engine.evaluate(
+        warden::detect::FindingType::ProcessCreation,
+        &mk_ipt("iptables -FX"),
+        None,
+    );
     assert!(
         m2.as_ref().is_some_and(|m| m.rule_id == "WRD-101"),
         "R42-T2-01: WRD-101 must match `iptables -FX`, got {m2:?}"
@@ -1756,7 +1948,8 @@ fn wave19_group3_detection_evasion_rules_and_net_regressions() {
         cis.contains("R40-T2-05") && cis.contains("b'='"),
         "R40-T2-05: strip_sudoers_comment must allow '=' before #uid and scope UID context"
     );
-    let bp = std::fs::read_to_string("src/binary_provenance.rs").expect("read binary_provenance.rs");
+    let bp =
+        std::fs::read_to_string("src/binary_provenance.rs").expect("read binary_provenance.rs");
     assert!(
         bp.contains("R41-T2-02") && bp.contains("etc_ld_so_preload_unreadable"),
         "R41-T2-02 & R41-T2-07: mntns read must be starttime-bracketed and unreadable ld.so.preload must alert"
@@ -1766,7 +1959,8 @@ fn wave19_group3_detection_evasion_rules_and_net_regressions() {
         cai.contains("R41-T2-03") && cai.contains("canonicalize_cmd_paths"),
         "R41-T2-03 & R41-T2-04: cloud_ai_defense must reuse has_pipe_to_shell and canonicalize paths"
     );
-    let rd = std::fs::read_to_string("src/ransomware_defense.rs").expect("read ransomware_defense.rs");
+    let rd =
+        std::fs::read_to_string("src/ransomware_defense.rs").expect("read ransomware_defense.rs");
     assert!(
         rd.contains("R41-T2-06"),
         "R41-T2-06: analyze_recovery_inhibition must canonicalize backup paths"
@@ -1817,13 +2011,14 @@ fn wave19_group4_cloud_heartbeat_config_siem_explain_regressions() {
 
 #[test]
 fn wave19_group5_release_ledger_and_sbom_script_regressions() {
-    let ledger =
-        std::fs::read_to_string("scripts/check_release_ledger.py").expect("read check_release_ledger.py");
+    let ledger = std::fs::read_to_string("scripts/check_release_ledger.py")
+        .expect("read check_release_ledger.py");
     assert!(
         ledger.contains("R42-T3-01") && ledger.contains("if prq_artifact is None:"),
         "R42-T3-01: check_release_ledger.py must fail closed on missing PRQ_05 fields"
     );
-    let sp = std::fs::read_to_string("scripts/sync_provenance.py").expect("read sync_provenance.py");
+    let sp =
+        std::fs::read_to_string("scripts/sync_provenance.py").expect("read sync_provenance.py");
     assert!(
         sp.contains("R42-T3-02") && sp.contains("\"--binary\", str(args.binary)"),
         "R42-T3-02: sync_provenance.py must forward --binary to generate_evidence_manifest.py"
@@ -1834,8 +2029,8 @@ fn wave19_group5_release_ledger_and_sbom_script_regressions() {
         gem.contains("R42-T3-03") && gem.contains("release_bin_size"),
         "R42-T3-03: generate_evidence_manifest.py must hash release_bin once and emit dynamic label"
     );
-    let sbom =
-        std::fs::read_to_string("scripts/check_sbom_identity.py").expect("read check_sbom_identity.py");
+    let sbom = std::fs::read_to_string("scripts/check_sbom_identity.py")
+        .expect("read check_sbom_identity.py");
     assert!(
         sbom.contains("R42-T3-04")
             && sbom.contains("R42-T3-05")

@@ -2381,8 +2381,8 @@ fn w8_m03_cross_user_ns_capability_grant_downgraded_to_low_no_kill() {
         cap_old: 0,
         cap_new: 0x3ffffffffff,
         user_ns_changed: true,
-            any_id_to_root: false,
-            non_eff_cap_gain: false,
+        any_id_to_root: false,
+        non_eff_cap_gain: false,
     });
     let finding = det
         .judge(&ev)
@@ -3539,8 +3539,8 @@ fn w8_m69_pinned_exes_are_authoritative_and_reject_deleted_suffix() {
         cap_old: 0,
         cap_new: 0,
         user_ns_changed: false,
-            any_id_to_root: false,
-            non_eff_cap_gain: false,
+        any_id_to_root: false,
+        non_eff_cap_gain: false,
     });
     let findings = det.judge_and_drain(&ev);
     assert!(
@@ -4793,7 +4793,10 @@ fn w8_l20_k8s_env_metadata_marked_untrusted_and_preserved_across_upsert() {
         b"POD_NAMESPACE=prod\0POD_NAME=api-0\0CONTAINER_NAME=web\0",
     );
     assert_eq!(ctx.k8s_container_name.as_deref(), Some("web"));
-    assert_eq!(ctx.k8s_metadata_source, Some("cgroup_and_proc_environ_untrusted"));
+    assert_eq!(
+        ctx.k8s_metadata_source,
+        Some("cgroup_and_proc_environ_untrusted")
+    );
 
     let det_src = source_scan::module_source("src/detect.rs");
     assert!(det_src.contains("\"k8s_container_name\""));

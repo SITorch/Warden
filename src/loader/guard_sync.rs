@@ -235,32 +235,36 @@ impl Loaded {
                         }
                         Err(_) => {}
                         Ok((fd, meta)) => {
-                        let key = (crate::guard::to_kernel_dev(meta.dev()), meta.ino());
-                        let pol = resolved.get(&key).copied().unwrap_or(fallback_pol);
-                        if let Err(e) = bpf_inode_storage_update_pod(map_fd, fd.as_raw_fd(), &pol) {
-                            storage_errors.push(format!("update {}: {e}", g.path));
-                        }
-                        if crate::guard::fd_is_overlayfs(&fd) {
-                            for back in crate::guard::overlay_backing_paths(&g.path, &mountinfo) {
-                                current_paths.insert(back.clone());
-                                match crate::guard::open_regular_nofollow_fd(&back) {
-                                    Ok((bfd, _)) => {
-                                        if let Err(e) = bpf_inode_storage_update_pod(
-                                            map_fd,
-                                            bfd.as_raw_fd(),
-                                            &pol,
-                                        ) {
-                                            storage_errors
-                                                .push(format!("update backing {back}: {e}"));
+                            let key = (crate::guard::to_kernel_dev(meta.dev()), meta.ino());
+                            let pol = resolved.get(&key).copied().unwrap_or(fallback_pol);
+                            if let Err(e) =
+                                bpf_inode_storage_update_pod(map_fd, fd.as_raw_fd(), &pol)
+                            {
+                                storage_errors.push(format!("update {}: {e}", g.path));
+                            }
+                            if crate::guard::fd_is_overlayfs(&fd) {
+                                for back in crate::guard::overlay_backing_paths(&g.path, &mountinfo)
+                                {
+                                    current_paths.insert(back.clone());
+                                    match crate::guard::open_regular_nofollow_fd(&back) {
+                                        Ok((bfd, _)) => {
+                                            if let Err(e) = bpf_inode_storage_update_pod(
+                                                map_fd,
+                                                bfd.as_raw_fd(),
+                                                &pol,
+                                            ) {
+                                                storage_errors
+                                                    .push(format!("update backing {back}: {e}"));
+                                            }
                                         }
+                                        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                                            storage_errors
+                                                .push(format!("open backing {back}: {e}"));
+                                        }
+                                        Err(_) => {}
                                     }
-                                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                                        storage_errors.push(format!("open backing {back}: {e}"));
-                                    }
-                                    Err(_) => {}
                                 }
                             }
-                        }
                         }
                     }
                     // R19-T1-01 & R19-T1-02: Apply each ancestor's policy ONLY to that
@@ -274,10 +278,8 @@ impl Loaded {
                             if let Err(e) =
                                 bpf_inode_storage_update_pod(map_fd, anc_fd.as_raw_fd(), pol)
                             {
-                                storage_errors.push(format!(
-                                    "update ancestor {anc_path} of {}: {e}",
-                                    g.path
-                                ));
+                                storage_errors
+                                    .push(format!("update ancestor {anc_path} of {}: {e}", g.path));
                             }
                             if crate::guard::fd_is_overlayfs(&anc_fd) {
                                 for back in
@@ -349,7 +351,9 @@ impl Loaded {
                         Ok((fd, meta)) => {
                             let key = (crate::guard::to_kernel_dev(meta.dev()), meta.ino());
                             let pol = resolved.get(&key).copied().unwrap_or(fallback_cg_pol);
-                            if let Err(e) = bpf_inode_storage_update_pod(map_fd, fd.as_raw_fd(), &pol) {
+                            if let Err(e) =
+                                bpf_inode_storage_update_pod(map_fd, fd.as_raw_fd(), &pol)
+                            {
                                 storage_errors.push(format!("update cgroup {cg_path}: {e}"));
                             }
                         }
@@ -503,9 +507,9 @@ impl Loaded {
                     for id in ids {
                         match hm.insert(id, 1u32, 0) {
                             Ok(()) => inserted += 1,
-                            Err(e) => log::warn!(
-                                "warden_owned_maps: failed to register map id {id}: {e}"
-                            ),
+                            Err(e) => {
+                                log::warn!("warden_owned_maps: failed to register map id {id}: {e}")
+                            }
                         }
                     }
                 }

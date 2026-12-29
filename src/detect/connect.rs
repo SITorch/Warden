@@ -587,7 +587,11 @@ impl Detector {
         }
         // R26-T3-07: Merge MITRE techniques instead of overwriting, and retain the
         // longest-TTL containment proposal across co-occurring IoC / recon / high-risk hits.
-        let mut best_ttl: u64 = if detail.get("containment_proposal").is_some() { 3600 } else { 0 };
+        let mut best_ttl: u64 = if detail.get("containment_proposal").is_some() {
+            3600
+        } else {
+            0
+        };
         if let Some(ref recon) = recon_signal {
             detail["recon_signal"] = serde_json::json!(recon);
             if let Some(obj) = detail.as_object_mut() {

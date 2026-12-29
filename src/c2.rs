@@ -533,7 +533,8 @@ impl C2Tracker {
         let min_gap_ns = min_interval.as_nanos().min(u64::MAX as u128) as u64;
         let excess = rings.len() - cap;
         let batch = excess.max(cap / 16).max(1).min(rings.len());
-        let mut ranked: Vec<((bool, usize, u64), (String, Option<u16>))> = rings
+        type RankedDest = ((bool, usize, u64), (String, Option<u16>));
+        let mut ranked: Vec<RankedDest> = rings
             .iter()
             .map(|(k, q)| {
                 let last = q.back().copied().unwrap_or(0);
@@ -583,10 +584,8 @@ impl C2Tracker {
         }
         let excess = reported.len() - cap;
         let batch = excess.max(cap / 16).max(1).min(reported.len());
-        let mut ranked: Vec<(u64, (String, Option<u16>))> = reported
-            .iter()
-            .map(|(k, &ts)| (ts, k.clone()))
-            .collect();
+        let mut ranked: Vec<(u64, (String, Option<u16>))> =
+            reported.iter().map(|(k, &ts)| (ts, k.clone())).collect();
         if batch < ranked.len() {
             ranked.select_nth_unstable_by_key(batch - 1, |(ts, _)| *ts);
         }
@@ -669,12 +668,9 @@ impl C2Tracker {
                 .or_insert_with(|| ActorState::new(sample.ts_ns));
             state.last_seen_ns = sample.ts_ns;
             let novelty = state.remember_destination(&canon_dest, self.max_destinations);
-            state.observations.push_back((
-                sample.ts_ns,
-                canon_dest.clone(),
-                novelty,
-                sample.port,
-            ));
+            state
+                .observations
+                .push_back((sample.ts_ns, canon_dest.clone(), novelty, sample.port));
             while state.observations.len() > self.max_history {
                 state.observations.pop_front();
             }
@@ -685,7 +681,9 @@ impl C2Tracker {
             if !state.dest_rings.contains_key(&canon_dest)
                 && state.dest_rings.len() >= self.max_destinations
             {
-                let win_cutoff = sample.ts_ns.saturating_sub(self.window.as_nanos().min(u64::MAX as u128) as u64);
+                let win_cutoff = sample
+                    .ts_ns
+                    .saturating_sub(self.window.as_nanos().min(u64::MAX as u128) as u64);
                 let min_gap = self.min_interval.as_nanos().min(u64::MAX as u128) as u64;
                 let distinct_dest_cycles = |q: &VecDeque<(u64, bool, Option<u16>)>| -> usize {
                     let mut count = 0usize;
@@ -711,10 +709,7 @@ impl C2Tracker {
                     state.dest_rings.remove(&victim_d);
                 }
             }
-            let dring = state
-                .dest_rings
-                .entry(canon_dest.clone())
-                .or_default();
+            let dring = state.dest_rings.entry(canon_dest.clone()).or_default();
             dring.push_back((sample.ts_ns, novelty, sample.port));
             // RASA-054: Retain enough raw samples so sub-floor multi-tap bursts
             // (e.g. double/triple retry per wake cycle) do not evict prior cycles
@@ -725,7 +720,9 @@ impl C2Tracker {
             }
 
             // Record host-wide convergence for this destination (bounded inner map).
-            let cutoff = sample.ts_ns.saturating_sub(self.window.as_nanos().min(u64::MAX as u128) as u64);
+            let cutoff = sample
+                .ts_ns
+                .saturating_sub(self.window.as_nanos().min(u64::MAX as u128) as u64);
             // R26-T1-03 / R32-T2-04: Enforce 1024-entry dest_actors cap on insert using
             // amortized 10% batch eviction (after reaping expired entries) to avoid
             // O(1024) per-insert linear scans when pinned at capacity.
@@ -734,7 +731,7 @@ impl C2Tracker {
                 self.dest_actors
                     .retain(|k, _| self.dest_last_activity_ns.contains_key(k));
                 if self.dest_actors.len() >= 1024 {
-                    let target_evict = (1024usize / 10).max(1);
+                    let target_evict = 1024usize / 10;
                     let mut by_age: Vec<(String, u64)> = self
                         .dest_last_activity_ns
                         .iter()
@@ -748,10 +745,7 @@ impl C2Tracker {
                 }
             }
             let convergent_actors = {
-                let entry = self
-                    .dest_actors
-                    .entry(canon_dest.clone())
-                    .or_default();
+                let entry = self.dest_actors.entry(canon_dest.clone()).or_default();
                 entry.insert(key, sample.ts_ns);
                 self.dest_last_activity_ns
                     .entry(canon_dest.clone())
@@ -905,17 +899,13 @@ impl C2Tracker {
             // R26-T1-04: Evaluate trailing in-band `run` whenever `in_band >= self.min_dials`
             // and `!fixed_ok`, so pre-gap outliers do not dilute RITA scores on genuine
             // sleep-masked beacons while requiring symmetric `in_band >= self.min_dials` gating.
-            let use_run = jittered_ok || (!fixed_ok && in_band >= self.min_dials && in_band < intervals_ns.len());
+            let use_run = jittered_ok
+                || (!fixed_ok && in_band >= self.min_dials && in_band < intervals_ns.len());
             let eval_pop: &[u64] = if use_run { run } else { &intervals_ns };
             let (q1, q2, q3) = quartiles(eval_pop);
             let entropy = normalized_interval_entropy(eval_pop);
-            let (rita_score, bowley_skew, iqr_ns) = compute_rita_score(
-                q1,
-                q2,
-                q3,
-                if use_run { run_mad } else { mad_ns },
-                entropy,
-            );
+            let (rita_score, bowley_skew, iqr_ns) =
+                compute_rita_score(q1, q2, q3, if use_run { run_mad } else { mad_ns }, entropy);
             let (harmonic_ratio, harmonic_base, skipped_beats) =
                 harmonic_periodicity_ratio(&intervals_ns, min_ns, max_ns);
 
@@ -1106,7 +1096,9 @@ impl C2Tracker {
             if fork_per_beacon_mode {
                 let fkey = (canon_dest.clone(), None);
                 if let Some(&last) = self.comm_reported.get(&fkey) {
-                    if sample.ts_ns.saturating_sub(last) < self.cooldown.as_nanos().min(u64::MAX as u128) as u64 {
+                    if sample.ts_ns.saturating_sub(last)
+                        < self.cooldown.as_nanos().min(u64::MAX as u128) as u64
+                    {
                         break 'evaluate None;
                     }
                 }
@@ -1123,7 +1115,9 @@ impl C2Tracker {
                 self.comm_reported.insert(fkey, sample.ts_ns);
             }
             if let Some(&last) = state.reported.get(&cooldown_key) {
-                if sample.ts_ns.saturating_sub(last) < self.cooldown.as_nanos().min(u64::MAX as u128) as u64 {
+                if sample.ts_ns.saturating_sub(last)
+                    < self.cooldown.as_nanos().min(u64::MAX as u128) as u64
+                {
                     break 'evaluate None;
                 }
             }

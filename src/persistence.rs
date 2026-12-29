@@ -523,7 +523,8 @@ pub(crate) fn classify_artifact(path: &str) -> Option<ArtifactClass> {
         });
     }
     // R44-T2-02: Include /modules-load.d/ (boot-time kernel module autoloading).
-    if p.contains("/udev/rules.d/") || p.contains("/modprobe.d/") || p.contains("/modules-load.d/") {
+    if p.contains("/udev/rules.d/") || p.contains("/modprobe.d/") || p.contains("/modules-load.d/")
+    {
         return Some(ArtifactClass {
             mechanism: Mechanism::InitScript,
             role: ArtifactRole::StartupScript,
@@ -1828,13 +1829,7 @@ mod tests {
         }
         assert_eq!(engine.artifacts.len(), MAX_ARTIFACTS);
         let evicted_before = engine.evicted_artifacts;
-        let existing_path = engine
-            .artifacts
-            .values()
-            .next()
-            .unwrap()
-            .path
-            .clone();
+        let existing_path = engine.artifacts.values().next().unwrap().path.clone();
         let o_update = file_op(&existing_path, "create", 99_999);
         engine.upsert(&o_update, classify_artifact(&existing_path).unwrap());
         assert_eq!(engine.evicted_artifacts, evicted_before);

@@ -182,18 +182,22 @@ impl Detector {
             ino: id.ino,
         });
         if is_lifecycle_cmd {
-            let exe_authorised = !in_app_or_container && proc.exe.as_deref().is_some_and(|raw| {
-                let path = canonicalize_lexical_path(exe_identity(raw));
-                is_verified_host_root_binary(&path, bpf_k_ino, self.fabricated.is_some())
-                    && actor_exe_matches_host_binding(
-                        raw,
-                        proc.pid,
-                        proc.cgroup.as_deref(),
-                        bpf_k_ino,
-                        self.fabricated.is_some(),
-                    )
-                    && rules.allow_loader_exes.iter().any(|a| canonicalize_lexical_path(a) == path)
-            });
+            let exe_authorised = !in_app_or_container
+                && proc.exe.as_deref().is_some_and(|raw| {
+                    let path = canonicalize_lexical_path(exe_identity(raw));
+                    is_verified_host_root_binary(&path, bpf_k_ino, self.fabricated.is_some())
+                        && actor_exe_matches_host_binding(
+                            raw,
+                            proc.pid,
+                            proc.cgroup.as_deref(),
+                            bpf_k_ino,
+                            self.fabricated.is_some(),
+                        )
+                        && rules
+                            .allow_loader_exes
+                            .iter()
+                            .any(|a| canonicalize_lexical_path(a) == path)
+                });
             // RC7-REG-02 / RC7-187: Trusted system/runtime identities and Warden
             // itself are verified from host root ownership and kernel `(dev, ino)`
             // matching `/proc/<pid>/exe`. Non-systemd helpers cannot detach/update

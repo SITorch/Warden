@@ -62,7 +62,10 @@ pub fn analyze_cloud_ai_threat(
                 &cmd_l,
                 "/var/run/secrets/kubernetes.io/serviceaccount",
             )
-            || cmdline_has_canonical_path_substr(&cmd_l, "/run/secrets/kubernetes.io/serviceaccount")
+            || cmdline_has_canonical_path_substr(
+                &cmd_l,
+                "/run/secrets/kubernetes.io/serviceaccount",
+            )
             || (cmd_l.contains("kubectl")
                 && cmd_l.contains("secret")
                 && (cmd_l.contains("get ") || cmd_l.contains("describe ")))
@@ -163,7 +166,9 @@ fn is_pkg_manager_name(name_l: &str) -> bool {
 }
 
 fn cmdline_has_canonical_path_substr(cmd_l: &str, needle: &str) -> bool {
-    for tok in cmd_l.split(|c: char| c.is_whitespace() || matches!(c, '=' | ':' | '\'' | '\"' | ';' | '|' | '&')) {
+    for tok in cmd_l.split(|c: char| {
+        c.is_whitespace() || matches!(c, '=' | ':' | '\'' | '\"' | ';' | '|' | '&')
+    }) {
         if tok.contains('/') {
             let canon = crate::detect::canonicalize_lexical_path(tok);
             if canon.contains(needle) {
@@ -177,7 +182,6 @@ fn cmdline_has_canonical_path_substr(cmd_l: &str, needle: &str) -> bool {
 fn has_pipe_to_shell(cmd_l: &str) -> bool {
     for part in cmd_l.split('|').skip(1) {
         let first = part
-            .trim_start()
             .split_whitespace()
             .next()
             .unwrap_or("")
@@ -241,8 +245,11 @@ fn is_sensitive_agent_action(comm_l: &str, exe_base_l: &str, cmd_l: &str) -> boo
             || has_pipe_to_shell(cmd_l));
     let is_shell = matches!(comm_l, "sh" | "bash" | "zsh" | "dash")
         || matches!(exe_base_l, "sh" | "bash" | "zsh" | "dash");
-    let interactive_shell =
-        is_shell && (cmd_l.contains("/dev/tcp/") || canon_cmd.contains("/dev/tcp/") || cmd_l.contains(" -i ") || secret_read);
+    let interactive_shell = is_shell
+        && (cmd_l.contains("/dev/tcp/")
+            || canon_cmd.contains("/dev/tcp/")
+            || cmd_l.contains(" -i ")
+            || secret_read);
     secret_read || net_exfil || interactive_shell
 }
 
@@ -393,8 +400,7 @@ pub fn analyze_cloud_imds_connect(
         || ancestors.iter().any(|h| {
             h.verified_name().is_some_and(|name| {
                 let hn = name.to_ascii_lowercase();
-                AI_AGENT_RUNTIMES.iter().any(|rt| hn.contains(rt))
-                    || is_pkg_manager_name(&hn)
+                AI_AGENT_RUNTIMES.iter().any(|rt| hn.contains(rt)) || is_pkg_manager_name(&hn)
             })
         });
 
@@ -553,7 +559,8 @@ fn classify_recon_domain(proc: &ProcessInfo) -> u8 {
         .and_then(|e| e.rsplit('/').next())
         .unwrap_or("")
         .to_ascii_lowercase();
-    let is_tool = |names: &[&str]| names.contains(&comm.as_str()) || names.contains(&exe_base.as_str());
+    let is_tool =
+        |names: &[&str]| names.contains(&comm.as_str()) || names.contains(&exe_base.as_str());
     let cmd = proc.cmdline.as_deref().unwrap_or("").to_ascii_lowercase();
     let canon_cmd = canonicalize_cmd_paths(&cmd);
     let mut mask = 0u8;

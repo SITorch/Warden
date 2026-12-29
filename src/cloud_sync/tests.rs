@@ -1392,28 +1392,48 @@ fn l4_03_origin_target_rejects_userinfo_unbracketed_ipv6_and_malformed_authority
         toml::from_str(&format!("url = \"{url}\"\napi_key = \"test\"\n")).expect("parse bridge")
     };
     for (url, needle) in [
-        ("https://user:pass@proxy.example.com/api/v1/ingest/findings", "userinfo"),
-        ("https://user@proxy.example.com/api/v1/ingest/findings", "userinfo"),
+        (
+            "https://user:pass@proxy.example.com/api/v1/ingest/findings",
+            "userinfo",
+        ),
+        (
+            "https://user@proxy.example.com/api/v1/ingest/findings",
+            "userinfo",
+        ),
         ("https://::1/api/v1/ingest/findings", "unbracketed IPv6"),
         ("https://[::1/api/v1/ingest/findings", "malformed IPv6"),
-        ("https://[::1]garbage/api/v1/ingest/findings", "malformed IPv6"),
-        ("https://[::1]:abc/api/v1/ingest/findings", "invalid origin port"),
-        ("https://proxy.example.com:/api/v1/ingest/findings", "invalid origin port"),
-        ("https://[fe80::1%bad!zone]:443/api/v1/ingest/findings", "invalid bracketed IPv6"),
+        (
+            "https://[::1]garbage/api/v1/ingest/findings",
+            "malformed IPv6",
+        ),
+        (
+            "https://[::1]:abc/api/v1/ingest/findings",
+            "invalid origin port",
+        ),
+        (
+            "https://proxy.example.com:/api/v1/ingest/findings",
+            "invalid origin port",
+        ),
+        (
+            "https://[fe80::1%bad!zone]:443/api/v1/ingest/findings",
+            "invalid bracketed IPv6",
+        ),
     ] {
         let err = OriginTarget::from_bridge(&mk_bridge(url))
             .expect_err("malformed origin authority must fail closed")
             .to_string();
         assert!(err.contains(needle), "{url}: {err}");
     }
-    let canonical =
-        OriginTarget::from_bridge(&mk_bridge("https://[2001:0db8::1]:443/api/v1/ingest/findings"))
-            .expect("canonical bracketed IPv6 origin");
+    let canonical = OriginTarget::from_bridge(&mk_bridge(
+        "https://[2001:0db8::1]:443/api/v1/ingest/findings",
+    ))
+    .expect("canonical bracketed IPv6 origin");
     assert_eq!(canonical.host, "2001:db8::1");
     assert_eq!(canonical.host_header, "[2001:db8::1]");
-    let mapped =
-        OriginTarget::from_bridge(&mk_bridge("https://[::ffff:203.0.113.5]:8443/api/v1/ingest/findings"))
-            .expect("mapped IPv4 origin canonicalizes");
+    let mapped = OriginTarget::from_bridge(&mk_bridge(
+        "https://[::ffff:203.0.113.5]:8443/api/v1/ingest/findings",
+    ))
+    .expect("mapped IPv4 origin canonicalizes");
     assert_eq!(mapped.host, "203.0.113.5");
     assert_eq!(mapped.host_header, "203.0.113.5:8443");
 }
@@ -2012,9 +2032,7 @@ fn mh02_bundle_shun_and_commands_require_v2_by_default() {
         ("node|injected", "reload_policy"),
         ("node-mh02", "reload|policy"),
     ] {
-        let preimage = format!(
-            "cmd-pipe|{bad_node}|{bad_action}|{payload_sha}|{exp_unix}"
-        );
+        let preimage = format!("cmd-pipe|{bad_node}|{bad_action}|{payload_sha}|{exp_unix}");
         let sig = sign_msg_hex(&key_pem, preimage.as_bytes());
         let body_pipe = wrap(serde_json::json!({
             "id": "cmd-pipe",
@@ -2046,10 +2064,7 @@ fn mh02_bundle_shun_and_commands_require_v2_by_default() {
 
 #[test]
 fn wave2_replay_ledger_strict_fails_closed_at_unexpired_capacity() {
-    let dir = std::env::temp_dir().join(format!(
-        "warden-wave2-replay-cap-{}",
-        std::process::id()
-    ));
+    let dir = std::env::temp_dir().join(format!("warden-wave2-replay-cap-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let ledger = dir.join("replay.txt");
@@ -2152,7 +2167,10 @@ fn wave2_bootstrap_requires_active_authority_key_and_rejects_self_revocation() {
         err.contains("unverified_bootstrap_old_key_id"),
         "expected unverified_bootstrap_old_key_id error, got: {err}"
     );
-    assert!(fleet_id.is_none(), "failed bootstrap must not persist fleet_identity");
+    assert!(
+        fleet_id.is_none(),
+        "failed bootstrap must not persist fleet_identity"
+    );
     assert_eq!(trusted_pub.as_deref(), Some("11".repeat(32).as_str()));
 
     let _ = std::fs::remove_dir_all(&dir);
@@ -2183,7 +2201,10 @@ fn wave17_r39_t3_02_and_t3_03_strict_rfc9112_http_and_sse_framing() {
         "bare LF inside chunked trailer block must be rejected"
     );
     let valid_trailer = b"2\r\nhi\r\n0\r\nX-Tr: 1\r\n\r\n";
-    assert_eq!(decode_chunked_bytes(valid_trailer).as_deref(), Some(&b"hi"[..]));
+    assert_eq!(
+        decode_chunked_bytes(valid_trailer).as_deref(),
+        Some(&b"hi"[..])
+    );
 
     // R39-T3-02: SSE rejects bare LF in headers, CL+TE ambiguity, and truncated 0-chunk.
     let running = Arc::new(AtomicBool::new(true));
@@ -2193,14 +2214,16 @@ fn wave17_r39_t3_02_and_t3_03_strict_rfc9112_http_and_sse_framing() {
         consume_sse_http_stream(&mut Cursor::new(&sse_bare_lf[..]), None, &running, &wake).is_err(),
         "SSE must reject bare LF in response headers"
     );
-    let sse_cl_te = b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n";
+    let sse_cl_te =
+        b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n";
     assert!(
         consume_sse_http_stream(&mut Cursor::new(&sse_cl_te[..]), None, &running, &wake).is_err(),
         "SSE must reject combined Content-Length and Transfer-Encoding: chunked"
     );
     let sse_trunc_zero = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n";
     assert!(
-        consume_sse_http_stream(&mut Cursor::new(&sse_trunc_zero[..]), None, &running, &wake).is_err(),
+        consume_sse_http_stream(&mut Cursor::new(&sse_trunc_zero[..]), None, &running, &wake)
+            .is_err(),
         "SSE must reject truncated 0-chunk missing terminating CRLF"
     );
     let sse_valid = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n10\r\nevent:sync_wake\n\r\n0\r\n\r\n";

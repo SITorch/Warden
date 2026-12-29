@@ -440,7 +440,8 @@ fn walk_cgroup_tree(dir: &Path, relative: &str, budget: usize, out: &mut BTreeMa
             .collect();
         names.sort();
 
-        let mut children: Vec<(std::path::PathBuf, String, usize)> = Vec::with_capacity(names.len());
+        let mut children: Vec<(std::path::PathBuf, String, usize)> =
+            Vec::with_capacity(names.len());
         for name in names {
             if out.len() >= budget {
                 break;

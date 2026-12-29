@@ -1286,7 +1286,8 @@ pub fn recv_priv_message(
                     ));
                 }
                 let count = data_len / std::mem::size_of::<RawFd>();
-                if fds.len().saturating_add(count) > PRIV_MAX_FDS_PER_MESSAGE && cmsg_err.is_none() {
+                if fds.len().saturating_add(count) > PRIV_MAX_FDS_PER_MESSAGE && cmsg_err.is_none()
+                {
                     cmsg_err = Some(anyhow::anyhow!(
                         "received more than {PRIV_MAX_FDS_PER_MESSAGE} file descriptors"
                     ));
@@ -1403,7 +1404,8 @@ pub fn handle_priv_session<B: PrivBackend>(
     let session_deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     let mut handled_requests: u32 = 0;
     loop {
-        if handled_requests >= MAX_SESSION_REQUESTS || std::time::Instant::now() >= session_deadline {
+        if handled_requests >= MAX_SESSION_REQUESTS || std::time::Instant::now() >= session_deadline
+        {
             return Ok(PrivSessionEnd::PeerClosed);
         }
         handled_requests += 1;
@@ -1588,11 +1590,8 @@ pub fn run_priv_broker_with_options_and_protected(
     socket_gid: Option<u32>,
     protected_pids: &[u32],
 ) -> anyhow::Result<()> {
-    let (listener, acquisition) = crate::broker::acquire_seqpacket_listener_restricted(
-        socket_path,
-        socket_mode,
-        socket_gid,
-    )?;
+    let (listener, acquisition) =
+        crate::broker::acquire_seqpacket_listener_restricted(socket_path, socket_mode, socket_gid)?;
     log::info!(
         "warden priv broker listener ready: socket={} source={:?}",
         socket_path.display(),

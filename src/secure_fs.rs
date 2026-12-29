@@ -1595,10 +1595,7 @@ pub fn remove_file_strict(path: &Path, policy: TrustPolicy) -> Result<()> {
 /// R38-T1-01: Open `<lock_path>` safely under `policy` and acquire a non-blocking
 /// exclusive advisory lock (`flock(LOCK_EX | LOCK_NB)`). Returns the open `File`
 /// holding the lock for its lifetime, or an error if another process holds it.
-pub(crate) fn acquire_exclusive_lock(
-    lock_path: &Path,
-    policy: TrustPolicy,
-) -> Result<File> {
+pub(crate) fn acquire_exclusive_lock(lock_path: &Path, policy: TrustPolicy) -> Result<File> {
     let dir = ensure_secure_parent_dir(lock_path, policy)?;
     let lock_file = open_trusted_append_in(&dir, lock_path, policy)?;
     let rc = unsafe { libc::flock(lock_file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };

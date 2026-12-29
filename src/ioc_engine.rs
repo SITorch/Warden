@@ -185,7 +185,10 @@ impl IocEngine {
 
     #[allow(dead_code)]
     pub fn add_cidr(&mut self, cidr: &str, meta: IocMeta) -> bool {
-        matches!(self.add_cidr_checked(cidr, meta), CidrInsertResult::Inserted)
+        matches!(
+            self.add_cidr_checked(cidr, meta),
+            CidrInsertResult::Inserted
+        )
     }
 
     /// W8-HI-16: Canonicalize domain IOC entries from feeds and API callers:

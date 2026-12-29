@@ -39,9 +39,8 @@ pub use manifest::{
     load_manifests_from_dir, open_and_verify_binary_fd, verify_binary_sha256,
     verify_no_symlink_ancestors, verify_socket_path, PluginManifest, PluginTrustStore,
     DEFAULT_CIRCUIT_COOLDOWN_SECS, DEFAULT_CIRCUIT_THRESHOLD, DEFAULT_MAX_PROPOSALS_PER_MIN,
-    DEFAULT_MAX_QUEUE_LEN, DEFAULT_TIMEOUT_MS, MANIFEST_SIGNING_DOMAIN,
-    MAX_CIRCUIT_COOLDOWN_SECS, MAX_PROPOSALS_PER_MIN, MAX_QUEUE_LEN, MAX_TIMEOUT_MS,
-    MIN_TIMEOUT_MS,
+    DEFAULT_MAX_QUEUE_LEN, DEFAULT_TIMEOUT_MS, MANIFEST_SIGNING_DOMAIN, MAX_CIRCUIT_COOLDOWN_SECS,
+    MAX_PROPOSALS_PER_MIN, MAX_QUEUE_LEN, MAX_TIMEOUT_MS, MIN_TIMEOUT_MS,
 };
 pub use protocol::{
     is_disallowed_quarantine_ip, is_valid_plugin_id, read_frame, validate_proposal, write_frame,

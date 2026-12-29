@@ -113,8 +113,7 @@ where
             return;
         }
         let map = &self.map;
-        self.order.retain(|(k, g)| {
-            map.get(k).is_some_and(|(_, live_g)| *live_g == *g)
-        });
+        self.order
+            .retain(|(k, g)| map.get(k).is_some_and(|(_, live_g)| *live_g == *g));
     }
 }

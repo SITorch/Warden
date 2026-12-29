@@ -247,7 +247,10 @@ impl PluginHandle {
         // Authenticate the kernel-verified peer process credentials.
         let cred = peer_credentials(stream.as_fd()).with_context(|| {
             self.metrics.peer_cred_rejections += 1;
-            format!("failed to read SO_PEERCRED for plugin '{}'", self.manifest.id)
+            format!(
+                "failed to read SO_PEERCRED for plugin '{}'",
+                self.manifest.id
+            )
         })?;
         if cred.uid != self.manifest.expected_uid || cred.gid != self.manifest.expected_gid {
             self.metrics.peer_cred_rejections += 1;
@@ -475,7 +478,9 @@ impl PluginHandle {
                 plugin_id,
                 event_id,
                 delivered: false,
-                error: resp.error.or_else(|| Some("plugin returned ok=false".to_string())),
+                error: resp
+                    .error
+                    .or_else(|| Some("plugin returned ok=false".to_string())),
                 ..Default::default()
             });
         }
@@ -614,7 +619,10 @@ impl PluginHost {
     /// Register a plugin handle; rejects duplicate plugin IDs.
     pub fn register(&mut self, manifest: PluginManifest) -> Result<()> {
         let id = manifest.id.clone();
-        ensure!(!self.plugins.contains_key(&id), "duplicate plugin id '{id}'");
+        ensure!(
+            !self.plugins.contains_key(&id),
+            "duplicate plugin id '{id}'"
+        );
         let handle = PluginHandle::new(manifest)?;
         self.plugins.insert(id, handle);
         Ok(())
@@ -664,7 +672,10 @@ impl PluginHost {
     }
 
     pub fn health_snapshots(&self) -> Vec<PluginHealthSnapshot> {
-        self.plugins.values().map(PluginHandle::health_snapshot).collect()
+        self.plugins
+            .values()
+            .map(PluginHandle::health_snapshot)
+            .collect()
     }
 
     pub fn get(&self, id: &str) -> Option<&PluginHandle> {

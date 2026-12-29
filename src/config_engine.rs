@@ -809,8 +809,9 @@ pub fn declared_schema_version(text: &str) -> anyhow::Result<u32> {
         .map_err(|e| crate::config::toml_parse_error(Path::new("<config>"), text, &e))?;
     match value.get("schema_version") {
         None => Ok(LEGACY_SCHEMA_VERSION),
-        Some(toml::Value::Integer(v)) => u32::try_from(*v)
-            .map_err(|_| anyhow!("schema_version {v} is out of range for u32")),
+        Some(toml::Value::Integer(v)) => {
+            u32::try_from(*v).map_err(|_| anyhow!("schema_version {v} is out of range for u32"))
+        }
         Some(other) => bail!("schema_version must be an integer, found {other:?}"),
     }
 }
@@ -1719,7 +1720,7 @@ pub fn self_test(config_path: Option<&Path>) -> SelfTestReport {
             let parsed_cfg = text_opt.and_then(|txt| toml::from_str::<Config>(txt).ok());
             // R29-T2-06: Fail closed to the stricter credential-bearing permission
             // mask (0o027) whenever TOML parsing fails so secrets are never rated PASS on 0o644.
-            let has_credentials = parsed_cfg.as_ref().map_or(true, |c| {
+            let has_credentials = parsed_cfg.as_ref().is_none_or(|c| {
                 c.bridge.is_some() || c.heartbeat.is_some() || c.cloud_control.enabled
             });
             parsed_self_test_cfg = parsed_cfg;
@@ -2244,13 +2245,8 @@ mod tests {
     fn wave2_validate_text_with_mode_uses_supplied_mode() {
         let path = PathBuf::from("/tmp/nonexistent-warden-test-config.toml");
         let text = "schema_version = 1\nmode = \"observe\"\n[bridge]\nurl = \"https://127.0.0.1:8443\"\napi_key = \"secret-key-0123456789\"\n";
-        let report = validate_text_with_mode(
-            &path,
-            text,
-            0o666,
-            &HostCapabilities::detect(),
-            false,
-        );
+        let report =
+            validate_text_with_mode(&path, text, 0o666, &HostCapabilities::detect(), false);
         assert_eq!(report.status, "FAIL");
         assert!(report
             .diagnostics

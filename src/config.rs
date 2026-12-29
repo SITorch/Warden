@@ -3233,60 +3233,60 @@ impl Config {
     ///
     /// SIGHUP reload keeps the previous config on error (main.rs), so a bad
     /// edit cannot silently disable a running guard.
-/// R38-T3-02: Validate that a configured policy path is non-empty, trimmed,
-/// absolute, deeper than `/`, contains no NUL bytes, and has no `..` traversal.
-fn validate_clean_abs_path(field: &str, raw: &str) -> anyhow::Result<()> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty()
-        || trimmed != raw
-        || !raw.starts_with('/')
-        || raw == "/"
-        || raw.contains('\0')
-        || std::path::Path::new(raw)
-            .components()
-            .any(|c| matches!(c, std::path::Component::ParentDir))
-    {
-        anyhow::bail!(
-            "{field} ({raw:?}) must be a clean absolute path deeper than '/' with no surrounding whitespace, NUL bytes, or '..' segments"
-        );
-    }
-    Ok(())
-}
-
-/// R38-T3-04: Validate a DNS pin policy entry (`example.com` or `*.example.com`).
-fn validate_dns_pin_pattern(field: &str, raw: &str) -> anyhow::Result<()> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty()
-        || trimmed != raw
-        || raw.len() > 253
-        || raw.bytes().any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
-    {
-        anyhow::bail!(
-            "{field} ({raw:?}) must be a non-empty trimmed ASCII hostname or '*.domain' wildcard with no whitespace or control bytes"
-        );
-    }
-    let host = raw.strip_prefix("*.").unwrap_or(raw);
-    if host.is_empty() || host.contains('*') || host.starts_with('.') || host.ends_with('.') {
-        anyhow::bail!(
-            "{field} ({raw:?}) has invalid wildcard or dot placement (only a single leading '*.' is allowed)"
-        );
-    }
-    for label in host.split('.') {
-        if label.is_empty()
-            || label.len() > 63
-            || label.starts_with('-')
-            || label.ends_with('-')
-            || !label
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    /// R38-T3-02: Validate that a configured policy path is non-empty, trimmed,
+    /// absolute, deeper than `/`, contains no NUL bytes, and has no `..` traversal.
+    fn validate_clean_abs_path(field: &str, raw: &str) -> anyhow::Result<()> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty()
+            || trimmed != raw
+            || !raw.starts_with('/')
+            || raw == "/"
+            || raw.contains('\0')
+            || std::path::Path::new(raw)
+                .components()
+                .any(|c| matches!(c, std::path::Component::ParentDir))
         {
             anyhow::bail!(
-                "{field} ({raw:?}) contains invalid DNS label {label:?}"
-            );
+            "{field} ({raw:?}) must be a clean absolute path deeper than '/' with no surrounding whitespace, NUL bytes, or '..' segments"
+        );
         }
+        Ok(())
     }
-    Ok(())
-}
+
+    /// R38-T3-04: Validate a DNS pin policy entry (`example.com` or `*.example.com`).
+    fn validate_dns_pin_pattern(field: &str, raw: &str) -> anyhow::Result<()> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty()
+            || trimmed != raw
+            || raw.len() > 253
+            || raw
+                .bytes()
+                .any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
+        {
+            anyhow::bail!(
+            "{field} ({raw:?}) must be a non-empty trimmed ASCII hostname or '*.domain' wildcard with no whitespace or control bytes"
+        );
+        }
+        let host = raw.strip_prefix("*.").unwrap_or(raw);
+        if host.is_empty() || host.contains('*') || host.starts_with('.') || host.ends_with('.') {
+            anyhow::bail!(
+            "{field} ({raw:?}) has invalid wildcard or dot placement (only a single leading '*.' is allowed)"
+        );
+        }
+        for label in host.split('.') {
+            if label.is_empty()
+                || label.len() > 63
+                || label.starts_with('-')
+                || label.ends_with('-')
+                || !label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            {
+                anyhow::bail!("{field} ({raw:?}) contains invalid DNS label {label:?}");
+            }
+        }
+        Ok(())
+    }
 
     pub fn validate(&self) -> anyhow::Result<()> {
         if self.schema_version != CURRENT_SCHEMA_VERSION {
@@ -3475,7 +3475,10 @@ fn validate_dns_pin_pattern(field: &str, raw: &str) -> anyhow::Result<()> {
         // valid intent. The kernel map has no permission to read file contents:
         // only the mask and the (dev, ino) identity are ever sent to BPF.
         for (index, s) in self.sensitive_files.files.iter().enumerate() {
-            Self::validate_clean_abs_path(&format!("sensitive_files.files[{index}].path"), &s.path)?;
+            Self::validate_clean_abs_path(
+                &format!("sensitive_files.files[{index}].path"),
+                &s.path,
+            )?;
             if s.intents.is_empty() {
                 anyhow::bail!(
                     "sensitive_files.files[{index}].intents is empty: the rule would install a \
@@ -3513,7 +3516,10 @@ fn validate_dns_pin_pattern(field: &str, raw: &str) -> anyhow::Result<()> {
         // paths, so a relative one matches nothing and "/" would make every
         // exec on the host look staged — a flooded spool, not a defence.
         for (index, prefix) in self.exec_rules.untrusted_exe_prefixes.iter().enumerate() {
-            Self::validate_clean_abs_path(&format!("exec_rules.untrusted_exe_prefixes[{index}] directory prefix"), prefix)?;
+            Self::validate_clean_abs_path(
+                &format!("exec_rules.untrusted_exe_prefixes[{index}] directory prefix"),
+                prefix,
+            )?;
         }
 
         // W2K-18: this list is the authorization, so an entry that can never equal a
@@ -3528,7 +3534,10 @@ fn validate_dns_pin_pattern(field: &str, raw: &str) -> anyhow::Result<()> {
         // equal a `/proc/<pid>/exe` target does not narrow the rule — it retires it
         // while still reading as pinned identity.
         for (index, exe) in self.cred_rules.expected_privilege_exes.iter().enumerate() {
-            Self::validate_clean_abs_path(&format!("cred_rules.expected_privilege_exes[{index}]"), exe)?;
+            Self::validate_clean_abs_path(
+                &format!("cred_rules.expected_privilege_exes[{index}]"),
+                exe,
+            )?;
         }
 
         // A target that names nothing (or names only a blank string) can never

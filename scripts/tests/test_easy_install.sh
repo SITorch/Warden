@@ -26,7 +26,6 @@ command -v script >/dev/null 2>&1 || { echo "FAIL: util-linux script(1) is requi
 # shellcheck disable=SC1091
 . "$REPO/packaging/artifact.env"
 
-TOKEN="warden-easy-install"
 WORK="$(mktemp -d "/tmp/warden-easy-install.XXXXXXXX")"
 HTTP_PID=""
 cleanup() {
@@ -94,9 +93,9 @@ SHA2=$(sha256sum "$DIST2/$TARBALL_NAME" | awk '{print $1}')
 [ "$SHA1" = "$SHA2" ] || fail "tarball build is not reproducible: $SHA1 != $SHA2"
 mkdir -m 700 "$WORK/mtime"
 tar -xzf "$TARBALL" -C "$WORK/mtime"
-[ "$(stat -c '%Y' "$WORK/mtime/$ARCHIVE_DIR/warden")" = "1798416000" ] \
-    || fail "tarball members do not use SOURCE_DATE_EPOCH=1798416000"
-pass "reproducible tarball at epoch 1798416000"
+[ "$(stat -c '%Y' "$WORK/mtime/$ARCHIVE_DIR/warden")" = "1798502400" ] \
+    || fail "tarball members do not use SOURCE_DATE_EPOCH=1798502400"
+pass "reproducible tarball at epoch 1798502400"
 
 "$INSTALLER" --version >"$WORK/version.log" 2>&1 || fail "install.sh --version failed"
 assert_contains "$WORK/version.log" "warden-installer ${WARDEN_VERSION}" "--version identity"
@@ -229,7 +228,7 @@ reject_grep "test-mode service enable" "cannot enable or start services" \
 reject_grep "override dirs outside test-mode" "require --test-mode" \
     --config-dir "$WORK/x" --dry-run
 reject_grep "test-mode path outside /tmp" "must all resolve under /tmp" \
-    --test-mode --prefix /home/warden-test --dry-run
+    --test-mode --prefix /opt/warden-test --dry-run
 reject_grep "rollback with uninstall" "cannot be combined" \
     --rollback-config "$TARBALL" --uninstall --dry-run
 reject_grep "uninstall with config" "cannot be combined with installation" \

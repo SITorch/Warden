@@ -1005,8 +1005,7 @@ fn strip_sudoers_comment(line: &str) -> &str {
             b'(' => paren_depth = paren_depth.saturating_add(1),
             b')' => paren_depth = paren_depth.saturating_sub(1),
             b'#' => {
-                let uid_context_ok =
-                    is_user_or_runas_alias || !seen_eq || paren_depth > 0;
+                let uid_context_ok = is_user_or_runas_alias || !seen_eq || paren_depth > 0;
                 let prev_ok = i == 0
                     || matches!(
                         bytes[i - 1],
@@ -1045,7 +1044,8 @@ fn has_wildcard_nopasswd_sudoers_checked(sys_root: &Path) -> Option<bool> {
     }
     let mut any_readable = false;
     let mut any_error = false;
-    let mut cmnd_aliases: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
+    let mut cmnd_aliases: std::collections::HashMap<String, Vec<String>> =
+        std::collections::HashMap::new();
     let mut nopasswd_candidates: Vec<String> = Vec::new();
     match fs::read_dir(sys_root.join("etc/sudoers.d")) {
         Ok(rd) => {
@@ -1099,9 +1099,22 @@ fn has_wildcard_nopasswd_sudoers_checked(sys_root: &Path) -> Option<bool> {
             logical_lines.push(cur);
         }
         const SUDO_TAGS: &[&str] = &[
-            "NOPASSWD:", "PASSWD:", "NOEXEC:", "EXEC:", "SETENV:", "NOSETENV:",
-            "LOG_INPUT:", "NOLOG_INPUT:", "LOG_OUTPUT:", "NOLOG_OUTPUT:",
-            "MAIL:", "NOMAIL:", "FOLLOW:", "NOFOLLOW:", "INTERCEPT:", "NOINTERCEPT:",
+            "NOPASSWD:",
+            "PASSWD:",
+            "NOEXEC:",
+            "EXEC:",
+            "SETENV:",
+            "NOSETENV:",
+            "LOG_INPUT:",
+            "NOLOG_INPUT:",
+            "LOG_OUTPUT:",
+            "NOLOG_OUTPUT:",
+            "MAIL:",
+            "NOMAIL:",
+            "FOLLOW:",
+            "NOFOLLOW:",
+            "INTERCEPT:",
+            "NOINTERCEPT:",
         ];
         for raw in &logical_lines {
             let trimmed = raw.trim();
@@ -1504,10 +1517,7 @@ mod tests {
 
     #[test]
     fn wave7_cis_fail_closed_passwd_sudoers_preload_sshd_authkeys() {
-        let root = std::env::temp_dir().join(format!(
-            "warden_wave7_cis_{}",
-            std::process::id()
-        ));
+        let root = std::env::temp_dir().join(format!("warden_wave7_cis_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("etc/sudoers.d")).unwrap();
         std::fs::create_dir_all(root.join("etc/ssh/sshd_config.d")).unwrap();
@@ -1573,7 +1583,10 @@ mod tests {
         .unwrap();
         std::fs::write(root.join("etc/ssh/sshd_config.d/50-bad.conf"), b"\xff\xfe").unwrap();
         let (_map, sshd_unreadable) = load_sshd_directives_checked(&root);
-        assert!(sshd_unreadable, "unreadable/invalid-UTF-8 Include must fail closed");
+        assert!(
+            sshd_unreadable,
+            "unreadable/invalid-UTF-8 Include must fail closed"
+        );
 
         // 6. authorized_keys with invalid UTF-8 -> CisStatus::Unknown.
         let ak = root.join("root/.ssh/authorized_keys");
@@ -1592,7 +1605,8 @@ mod tests {
 
     #[test]
     fn r17_t3_03_staging_suid_budget_exhaustion_reports_unknown() {
-        let root = std::env::temp_dir().join(format!("warden-cis-r17-t3-03-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("warden-cis-r17-t3-03-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("tmp")).unwrap();
         for i in 0..520 {
@@ -1609,7 +1623,8 @@ mod tests {
 
     #[test]
     fn r17_t3_04_sudoers_truncation_reports_unknown() {
-        let root = std::env::temp_dir().join(format!("warden-cis-r17-t3-04-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("warden-cis-r17-t3-04-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("etc/sudoers.d")).unwrap();
         fs::write(root.join("etc/sudoers"), b"root ALL=(ALL:ALL) ALL\n").unwrap();

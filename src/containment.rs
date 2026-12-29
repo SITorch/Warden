@@ -512,7 +512,11 @@ impl ContainmentController {
 
         // R37-T1-04: Prune only stale handles from the previous engagement that are
         // not part of the newly installed containment rule set.
-        if let (Some(pol), Some(m4), Some(m6)) = (egress_pol.as_deref_mut(), lpm_v4.as_deref_mut(), lpm_v6.as_deref_mut()) {
+        if let (Some(pol), Some(m4), Some(m6)) = (
+            egress_pol.as_deref_mut(),
+            lpm_v4.as_deref_mut(),
+            lpm_v6.as_deref_mut(),
+        ) {
             let new_exact: std::collections::BTreeSet<EgressKey> =
                 exact_keys.iter().map(|(k, _)| *k).collect();
             let new_v4: std::collections::BTreeSet<LpmV4KeySpec> =
@@ -966,7 +970,8 @@ impl ContainmentController {
     }
 
     pub fn lift_loaded(&mut self, loaded: &mut Loaded, force_disarm: bool) -> bool {
-        self.lift_loaded_checked(loaded, force_disarm).unwrap_or(false)
+        self.lift_loaded_checked(loaded, force_disarm)
+            .unwrap_or(false)
     }
 
     /// R19-T2-03: Checked containment lift that propagates both kernel disarm
@@ -1057,9 +1062,7 @@ impl ContainmentController {
             // R39-T1-04: Surface partial-lift degraded state so health checks distinguish
             // a partial lift awaiting retry from normal active containment.
             self.degraded_reason = Some(format!("partial_lift: {err_summary}"));
-            anyhow::bail!(
-                "containment lift encountered kernel restoration errors: {err_summary}"
-            );
+            anyhow::bail!("containment lift encountered kernel restoration errors: {err_summary}");
         }
         self.state = None;
         self.auto_lift_deadline = None;

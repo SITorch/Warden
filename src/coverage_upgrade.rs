@@ -714,8 +714,8 @@ pub fn parse_quic_deep(pkt: &[u8], dport: u16) -> Option<QuicDeepMeta> {
     // R42-T1-03: Validate QUIC long-header packet type before decoding Initial-only
     // token_len/payload_len fields (Initial is type 0 in v1, type 1 in v2 0x6b3343cf).
     let pkt_type = (pkt[0] & 0x30) >> 4;
-    let is_initial = (version == 0x6b33_43cf && pkt_type == 1)
-        || (version != 0x6b33_43cf && pkt_type == 0);
+    let is_initial =
+        (version == 0x6b33_43cf && pkt_type == 1) || (version != 0x6b33_43cf && pkt_type == 0);
     if !is_initial {
         return None;
     }
@@ -735,9 +735,7 @@ pub fn parse_quic_deep(pkt: &[u8], dport: u16) -> Option<QuicDeepMeta> {
         });
     };
     let token_len_usize = usize::try_from(token_len).unwrap_or(usize::MAX);
-    let after_tok = pos
-        .saturating_add(tok_used)
-        .saturating_add(token_len_usize);
+    let after_tok = pos.saturating_add(tok_used).saturating_add(token_len_usize);
     let payload_len = if after_tok < pkt.len() {
         decode_quic_varint(&pkt[after_tok..])
             .map(|(v, _)| v)

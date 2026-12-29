@@ -463,7 +463,9 @@ impl SiemFileExporter {
             }) {
             Ok(h) => h,
             Err(e) => {
-                log::warn!("siem_export: failed to spawn background worker ({e}); staying synchronous");
+                log::warn!(
+                    "siem_export: failed to spawn background worker ({e}); staying synchronous"
+                );
                 return;
             }
         };

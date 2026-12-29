@@ -959,7 +959,12 @@ fn execute_quarantine_file_inner(
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
         .open(&tmp_payload)
-        .with_context(|| format!("creating temporary quarantine file {}", tmp_payload.display()))?;
+        .with_context(|| {
+            format!(
+                "creating temporary quarantine file {}",
+                tmp_payload.display()
+            )
+        })?;
     // R32-T1-02: Ensure `.qtmp_*.bin` is always unlinked on any early error path
     // (including staging/fstatat/inode-mismatch failures) and disarmed only after rename.
     let mut tmp_payload_guard = TempPayloadGuard(Some(tmp_payload.clone()));
@@ -988,7 +993,8 @@ fn execute_quarantine_file_inner(
         if let Err(e) = std::io::Write::write_all(&mut tmp_file, &buf[..n]) {
             drop(tmp_file);
             let _ = fs::remove_file(&tmp_payload);
-            return Err(e).with_context(|| format!("writing quarantine temp payload for {trimmed}"));
+            return Err(e)
+                .with_context(|| format!("writing quarantine temp payload for {trimmed}"));
         }
     }
     if let Err(e) = tmp_file.sync_all() {
@@ -1007,7 +1013,8 @@ fn execute_quarantine_file_inner(
         let e = std::io::Error::last_os_error();
         drop(tmp_file);
         let _ = fs::remove_file(&tmp_payload);
-        return Err(e).with_context(|| format!("fchmod 0000 quarantine temp payload for {trimmed}"));
+        return Err(e)
+            .with_context(|| format!("fchmod 0000 quarantine temp payload for {trimmed}"));
     }
     drop(tmp_file);
 

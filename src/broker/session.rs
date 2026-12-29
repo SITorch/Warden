@@ -308,7 +308,9 @@ pub fn handle_broker_session<B: BrokerBackend>(
                                 // R27-T1-01 / R32-T1-07: Clear receive timeout once attached so the
                                 // idle lifetime connection waits cleanly for Shutdown/EOF.
                                 super::set_receive_timeout(peer.as_fd(), std::time::Duration::ZERO)
-                                    .context("clearing broker session receive timeout after attach")?;
+                                    .context(
+                                        "clearing broker session receive timeout after attach",
+                                    )?;
                             }
                             Err(e) => {
                                 log::warn!("broker failed to hand off map descriptors: {e}");

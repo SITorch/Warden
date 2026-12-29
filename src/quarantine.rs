@@ -491,7 +491,10 @@ impl QuarantineController {
         // cannot starve IoC/C2/exfil proposals.
         if now_ns > 0 {
             let (window, limit) = if is_critical_prio {
-                (&mut self.recent_critical_admissions_ns, MAX_CRITICAL_ADMISSIONS_PER_MIN)
+                (
+                    &mut self.recent_critical_admissions_ns,
+                    MAX_CRITICAL_ADMISSIONS_PER_MIN,
+                )
             } else {
                 (&mut self.recent_admissions_ns, MAX_ADMISSIONS_PER_MIN)
             };
@@ -978,74 +981,74 @@ impl QuarantineController {
         }
         let mut count = 0usize;
         if let Some(ref existing_v4) = existing_v4_opt {
-        for (k, mut rule) in agg_v4 {
-            let covered = existing_v4.iter().any(|(ek, ev)| {
-                ev.expires_ns == 0
-                    && lpm_v4_key_covers(ek, &k, false)
-                    && (ev.deny == 0
-                        || (ev.deny == 1
-                            && (ev.proto == 0 || ev.proto == rule.proto)
-                            && (ev.port == 0 || ev.port == rule.port)))
-            });
-            if covered {
-                continue;
-            }
-            for (ek, ev) in existing_v4 {
-                if ev.deny == 1 && lpm_v4_key_covers(ek, &k, false) {
-                    if ev.expires_ns == 0 && ek.prefix_len == k.prefix_len {
-                        rule.expires_ns = 0;
-                    } else if rule.expires_ns != 0 && ev.expires_ns != 0 {
-                        rule.expires_ns = rule.expires_ns.max(ev.expires_ns);
+            for (k, mut rule) in agg_v4 {
+                let covered = existing_v4.iter().any(|(ek, ev)| {
+                    ev.expires_ns == 0
+                        && lpm_v4_key_covers(ek, &k, false)
+                        && (ev.deny == 0
+                            || (ev.deny == 1
+                                && (ev.proto == 0 || ev.proto == rule.proto)
+                                && (ev.port == 0 || ev.port == rule.port)))
+                });
+                if covered {
+                    continue;
+                }
+                for (ek, ev) in existing_v4 {
+                    if ev.deny == 1 && lpm_v4_key_covers(ek, &k, false) {
+                        if ev.expires_ns == 0 && ek.prefix_len == k.prefix_len {
+                            rule.expires_ns = 0;
+                        } else if rule.expires_ns != 0 && ev.expires_ns != 0 {
+                            rule.expires_ns = rule.expires_ns.max(ev.expires_ns);
+                        }
+                        if ev.port == 0 || rule.port == 0 || ev.port != rule.port {
+                            rule.port = 0;
+                        }
+                        if ev.proto == 0 || rule.proto == 0 || ev.proto != rule.proto {
+                            rule.proto = 0;
+                        }
+                        // R44-T1-01: Preserve higher-precedence DNS-pin / containment generation.
+                        rule.generation = rule.generation.max(ev.generation);
                     }
-                    if ev.port == 0 || rule.port == 0 || ev.port != rule.port {
-                        rule.port = 0;
-                    }
-                    if ev.proto == 0 || rule.proto == 0 || ev.proto != rule.proto {
-                        rule.proto = 0;
-                    }
-                    // R44-T1-01: Preserve higher-precedence DNS-pin / containment generation.
-                    rule.generation = rule.generation.max(ev.generation);
+                }
+                if map4.insert(&k, &rule).is_ok() {
+                    count += 1;
                 }
             }
-            if map4.insert(&k, &rule).is_ok() {
-                count += 1;
-            }
-        }
         }
         if let Some(ref existing_v6) = existing_v6_opt {
-        for (k, mut rule) in agg_v6 {
-            let covered = existing_v6.iter().any(|(ek, ev)| {
-                ev.expires_ns == 0
-                    && lpm_v6_key_covers(ek, &k, false)
-                    && (ev.deny == 0
-                        || (ev.deny == 1
-                            && (ev.proto == 0 || ev.proto == rule.proto)
-                            && (ev.port == 0 || ev.port == rule.port)))
-            });
-            if covered {
-                continue;
-            }
-            for (ek, ev) in existing_v6 {
-                if ev.deny == 1 && lpm_v6_key_covers(ek, &k, false) {
-                    if ev.expires_ns == 0 && ek.prefix_len == k.prefix_len {
-                        rule.expires_ns = 0;
-                    } else if rule.expires_ns != 0 && ev.expires_ns != 0 {
-                        rule.expires_ns = rule.expires_ns.max(ev.expires_ns);
+            for (k, mut rule) in agg_v6 {
+                let covered = existing_v6.iter().any(|(ek, ev)| {
+                    ev.expires_ns == 0
+                        && lpm_v6_key_covers(ek, &k, false)
+                        && (ev.deny == 0
+                            || (ev.deny == 1
+                                && (ev.proto == 0 || ev.proto == rule.proto)
+                                && (ev.port == 0 || ev.port == rule.port)))
+                });
+                if covered {
+                    continue;
+                }
+                for (ek, ev) in existing_v6 {
+                    if ev.deny == 1 && lpm_v6_key_covers(ek, &k, false) {
+                        if ev.expires_ns == 0 && ek.prefix_len == k.prefix_len {
+                            rule.expires_ns = 0;
+                        } else if rule.expires_ns != 0 && ev.expires_ns != 0 {
+                            rule.expires_ns = rule.expires_ns.max(ev.expires_ns);
+                        }
+                        if ev.port == 0 || rule.port == 0 || ev.port != rule.port {
+                            rule.port = 0;
+                        }
+                        if ev.proto == 0 || rule.proto == 0 || ev.proto != rule.proto {
+                            rule.proto = 0;
+                        }
+                        // R44-T1-01: Preserve higher-precedence DNS-pin / containment generation.
+                        rule.generation = rule.generation.max(ev.generation);
                     }
-                    if ev.port == 0 || rule.port == 0 || ev.port != rule.port {
-                        rule.port = 0;
-                    }
-                    if ev.proto == 0 || rule.proto == 0 || ev.proto != rule.proto {
-                        rule.proto = 0;
-                    }
-                    // R44-T1-01: Preserve higher-precedence DNS-pin / containment generation.
-                    rule.generation = rule.generation.max(ev.generation);
+                }
+                if map6.insert(&k, &rule).is_ok() {
+                    count += 1;
                 }
             }
-            if map6.insert(&k, &rule).is_ok() {
-                count += 1;
-            }
-        }
         }
         count
     }
@@ -1069,12 +1072,16 @@ impl QuarantineController {
                     if v.expires_ns > 0 && now_ns >= v.expires_ns {
                         match map4.remove(&k) {
                             Ok(()) => removed += 1,
-                            Err(e) => log::warn!("quarantine: failed to remove expired IPv4 LPM entry: {e}"),
+                            Err(e) => log::warn!(
+                                "quarantine: failed to remove expired IPv4 LPM entry: {e}"
+                            ),
                         }
                     }
                 }
             }
-            Err(e) => log::warn!("quarantine: failed to iterate IPv4 LPM map during expiry purge: {e}"),
+            Err(e) => {
+                log::warn!("quarantine: failed to iterate IPv4 LPM map during expiry purge: {e}")
+            }
         }
         match map6.entries() {
             Ok(entries6) => {
@@ -1082,12 +1089,16 @@ impl QuarantineController {
                     if v.expires_ns > 0 && now_ns >= v.expires_ns {
                         match map6.remove(&k) {
                             Ok(()) => removed += 1,
-                            Err(e) => log::warn!("quarantine: failed to remove expired IPv6 LPM entry: {e}"),
+                            Err(e) => log::warn!(
+                                "quarantine: failed to remove expired IPv6 LPM entry: {e}"
+                            ),
                         }
                     }
                 }
             }
-            Err(e) => log::warn!("quarantine: failed to iterate IPv6 LPM map during expiry purge: {e}"),
+            Err(e) => {
+                log::warn!("quarantine: failed to iterate IPv6 LPM map during expiry purge: {e}")
+            }
         }
         removed
     }
@@ -1198,7 +1209,9 @@ impl QuarantineController {
                     if pred(&v) {
                         match map4.remove(&k) {
                             Ok(()) => flushed += 1,
-                            Err(e) => log::error!("quarantine: failed to flush IPv4 LPM entry: {e}"),
+                            Err(e) => {
+                                log::error!("quarantine: failed to flush IPv4 LPM entry: {e}")
+                            }
                         }
                     }
                 }
@@ -1211,7 +1224,9 @@ impl QuarantineController {
                     if pred(&v) {
                         match map6.remove(&k) {
                             Ok(()) => flushed += 1,
-                            Err(e) => log::error!("quarantine: failed to flush IPv6 LPM entry: {e}"),
+                            Err(e) => {
+                                log::error!("quarantine: failed to flush IPv6 LPM entry: {e}")
+                            }
                         }
                     }
                 }

@@ -1514,7 +1514,8 @@ pub fn parse_cgroup_proc_content(raw: &str) -> Option<String> {
         let path = parts.next();
         if let (Some(ctrls), Some(p)) = (controllers, path) {
             let p_trim = p.trim();
-            if ctrls.split(',').any(|c| c == "name=systemd") && !p_trim.is_empty() && p_trim != "/" {
+            if ctrls.split(',').any(|c| c == "name=systemd") && !p_trim.is_empty() && p_trim != "/"
+            {
                 return Some(p_trim.to_string());
             }
             // R46-T2-02: Prefer non-root v1 controller hierarchies over bare "/"

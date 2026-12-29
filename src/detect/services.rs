@@ -80,11 +80,12 @@ impl Detector {
         // attacker who names their rogue unit `/etc/systemd/system/snap.evil.service`
         // would be silently allowlisted — snapd must be quieted by writer
         // provenance, never by a forgeable filename substring.
-        if rules
-            .allow_paths
-            .iter()
-            .any(|p| has_path_prefix(&path_canon, &canonicalize_lexical_path(&p.to_ascii_lowercase())))
-        {
+        if rules.allow_paths.iter().any(|p| {
+            has_path_prefix(
+                &path_canon,
+                &canonicalize_lexical_path(&p.to_ascii_lowercase()),
+            )
+        }) {
             return None;
         }
 

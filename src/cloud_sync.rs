@@ -237,9 +237,7 @@ struct WireShunEntry {
 /// JSON deserialization (before heap amplification, hashing, or Ed25519 work).
 const MAX_WIRE_SHUN_ENTRIES: usize = 256;
 
-fn deserialize_bounded_shun_entries<'de, D>(
-    deserializer: D,
-) -> Result<Vec<WireShunEntry>, D::Error>
+fn deserialize_bounded_shun_entries<'de, D>(deserializer: D) -> Result<Vec<WireShunEntry>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
@@ -247,7 +245,10 @@ where
     impl<'de> serde::de::Visitor<'de> for BoundedVecVisitor {
         type Value = Vec<WireShunEntry>;
         fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-            write!(f, "a sequence of at most {MAX_WIRE_SHUN_ENTRIES} shun entries")
+            write!(
+                f,
+                "a sequence of at most {MAX_WIRE_SHUN_ENTRIES} shun entries"
+            )
         }
         fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
         where
@@ -1049,7 +1050,10 @@ fn consume_sse_http_stream<R: Read>(
                     anyhow::bail!("post-chunked Transfer-Encoding in SSE response");
                 }
                 if chunked_count == 1 {
-                    if !codings.last().is_some_and(|c| c.eq_ignore_ascii_case("chunked")) {
+                    if !codings
+                        .last()
+                        .is_some_and(|c| c.eq_ignore_ascii_case("chunked"))
+                    {
                         anyhow::bail!("non-final chunked Transfer-Encoding in SSE response");
                     }
                     is_chunked = true;
@@ -1335,7 +1339,10 @@ fn parse_http_response(raw: &[u8]) -> anyhow::Result<(u16, Vec<u8>)> {
                     anyhow::bail!("Transfer-Encoding coding after chunked rejected");
                 }
                 if chunked_count == 1 {
-                    if !codings.last().is_some_and(|c| c.eq_ignore_ascii_case("chunked")) {
+                    if !codings
+                        .last()
+                        .is_some_and(|c| c.eq_ignore_ascii_case("chunked"))
+                    {
                         anyhow::bail!("non-final chunked Transfer-Encoding rejected");
                     }
                     is_chunked = true;
@@ -2104,9 +2111,10 @@ pub fn apply_signed_fleet_security_update(
             }
             let auth_key = cand.active_authority_key();
             let rot_msg = first.canonical_sign_payload();
-            if !auth_key.as_deref().is_some_and(|pk| {
-                verify_ed25519_hex(pk, rot_msg.as_bytes(), &first.signature_hex)
-            }) {
+            if !auth_key
+                .as_deref()
+                .is_some_and(|pk| verify_ed25519_hex(pk, rot_msg.as_bytes(), &first.signature_hex))
+            {
                 return Err("rotation_rejected:unverified_bootstrap_old_key_id".to_string());
             }
             // R36-T3-04: Validate fields and enforce tenant scope BEFORE adopting
@@ -2146,7 +2154,12 @@ pub fn apply_signed_fleet_security_update(
         // R22-T3-01 / R32-T3-03: Reject missing or cross-tenant revocation envelopes
         // whenever this node is tenant-scoped.
         if let Some(want_t) = expected_tenant.as_deref() {
-            match rev.tenant_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            match rev
+                .tenant_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
                 Some(got_t) if got_t == want_t => {}
                 Some(_) => return Err("revocation_rejected:tenant_id_mismatch".to_string()),
                 None => return Err("revocation_rejected:tenant_id_missing".to_string()),
@@ -2230,7 +2243,12 @@ pub fn apply_signed_fleet_security_update(
                 // R22-T3-01 / R32-T3-03: Reject missing or cross-tenant rotation envelopes
                 // whenever this node is tenant-scoped.
                 if let Some(want_t) = expected_tenant.as_deref() {
-                    match rot.tenant_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                    match rot
+                        .tenant_id
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
                         Some(got_t) if got_t == want_t => {}
                         Some(_) => return Err("rotation_rejected:tenant_id_mismatch".to_string()),
                         None => return Err("rotation_rejected:tenant_id_missing".to_string()),
@@ -2598,7 +2616,8 @@ pub fn process_apply_receipt(
                                 );
                                 *pending_bundle_raw = None;
                                 pending_apply.pending_bundle_version = None;
-                                let _ = persist_pending_apply_state(pending_apply_path, pending_apply);
+                                let _ =
+                                    persist_pending_apply_state(pending_apply_path, pending_apply);
                             } else {
                                 log::error!(
                                     "cloud_control: failed to persist active signed bundle cache v{version} ({msg}); queueing deferred cache+anti-rollback retry"
@@ -2646,7 +2665,8 @@ pub fn process_apply_receipt(
                                 );
                                 *pending_shun_raw = None;
                                 pending_apply.pending_shun_version = None;
-                                let _ = persist_pending_apply_state(pending_apply_path, pending_apply);
+                                let _ =
+                                    persist_pending_apply_state(pending_apply_path, pending_apply);
                             } else {
                                 log::error!(
                                     "cloud_control: failed to persist active signed shun cache v{version} ({msg}); queueing deferred cache+anti-rollback retry"
@@ -2771,10 +2791,10 @@ pub fn write_state_degraded_lock(state_dir: &Path, reason: &str) -> io::Result<P
 /// cannot be stated (fail-closed on EACCES/ELOOP/symlink/I/O errors; only
 /// genuine `NotFound` unlocks).
 pub fn is_state_degraded_locked(state_dir: &Path) -> bool {
-    match std::fs::symlink_metadata(state_dir.join(STATE_DEGRADED_LOCK_FILE)) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => false,
-        _ => true,
-    }
+    !matches!(
+        std::fs::symlink_metadata(state_dir.join(STATE_DEGRADED_LOCK_FILE)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -5310,10 +5330,7 @@ fn hydrate_cached_bundle_with_policy(
     require_sig_v2: bool,
 ) -> anyhow::Result<Option<VerifiedBundle>> {
     let path = state_dir.join(CLOUD_ACTIVE_BUNDLE_FILE);
-    let raw = match crate::blind_spots::read_state_file_strict(
-        &path,
-        MAX_CONTROL_BODY_BYTES,
-    ) {
+    let raw = match crate::blind_spots::read_state_file_strict(&path, MAX_CONTROL_BODY_BYTES) {
         Ok(b) => b,
         Err(crate::blind_spots::StateLoadError::NotFoundFirstRun) => return Ok(None),
         Err(e) => return Err(anyhow::anyhow!("reading {}: {e}", path.display())),

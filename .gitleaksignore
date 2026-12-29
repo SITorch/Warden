@@ -43,3 +43,18 @@ b7d636c6aa142d9818032a9adcade96d0b76aed3:tests/rasa_wrd_regression_tests.rs:curl
 # rc.10 commit. Fake test inputs asserted to be redacted; not live credentials.
 c5efb5bc2b841b618047a292cd61cca08ff7a120:tests/rasa_wave2_p1_regression_tests.rs:generic-api-key:670
 c5efb5bc2b841b618047a292cd61cca08ff7a120:tests/rasa_wave2_p1_regression_tests.rs:curl-auth-header:678
+# False positives: the same fake fixture values in historical rc.10/rc.11
+# merge commits. The clean-host ENVIRONMENT.txt entry records only the SHA-256
+# digest of a fake fixture secret; the test values are fake inputs asserted
+# never to be printed or persisted in logs. The raw evidence is frozen.
+446597c39a2103d67632edc2f6008cff4916f256:evidence/rc10-kernel-matrix/clean-host-rc10/ENVIRONMENT.txt:generic-api-key:16
+446597c39a2103d67632edc2f6008cff4916f256:scripts/tests/test_easy_install.sh:generic-api-key:314
+9b0cbbe6f51dc1232b836ef11257a409a0e1237d:scripts/tests/test_easy_install.sh:generic-api-key:314
+e196c52a0ee1b99f8e6087b93f6fe8dca5bcf464:evidence/rc10-kernel-matrix/clean-host-rc10/ENVIRONMENT.txt:generic-api-key:16
+5872cc7959c39204f9ddffb561e5a448bf6b6a5d:evidence/rc10-kernel-matrix/clean-host-rc10/ENVIRONMENT.txt:generic-api-key:16
+5872cc7959c39204f9ddffb561e5a448bf6b6a5d:tests/hardened_v3_regression_tests.rs:stripe-access-token:128
+5872cc7959c39204f9ddffb561e5a448bf6b6a5d:tests/hardened_v3_regression_tests.rs:stripe-access-token:131
+5872cc7959c39204f9ddffb561e5a448bf6b6a5d:tests/hardened_v4_regression_tests.rs:generic-api-key:947
+7690e04167c1c1a417d476d908702b3cf3b0d74b:tests/hardened_v3_regression_tests.rs:stripe-access-token:128
+7690e04167c1c1a417d476d908702b3cf3b0d74b:tests/hardened_v3_regression_tests.rs:stripe-access-token:131
+7690e04167c1c1a417d476d908702b3cf3b0d74b:tests/hardened_v4_regression_tests.rs:generic-api-key:947

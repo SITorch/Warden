@@ -264,8 +264,7 @@ impl BehavioralAnomalyEngine {
                     prof.active_buckets = prof.active_buckets.saturating_add(1);
                     if prof.active_buckets == MIN_WARMUP_BUCKETS {
                         prof.frozen_baseline_mean = Some(prof.event_rate_stats.mean());
-                        prof.frozen_baseline_stddev =
-                            Some(prof.event_rate_stats.stddev().max(1.0));
+                        prof.frozen_baseline_stddev = Some(prof.event_rate_stats.stddev().max(1.0));
                     }
                 }
             }

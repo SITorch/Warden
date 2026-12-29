@@ -479,7 +479,10 @@ pub fn verify_chain(
 
     for rec in records {
         // R37-T3-03: Fail closed on unknown preimage versions before updating max_seen_version.
-        if !matches!(rec.seal.preimage_version, PREIMAGE_VERSION_V1 | PREIMAGE_VERSION_V2) {
+        if !matches!(
+            rec.seal.preimage_version,
+            PREIMAGE_VERSION_V1 | PREIMAGE_VERSION_V2
+        ) {
             return Err(format!(
                 "audit chain unknown preimage_version {} at seq {}",
                 rec.seal.preimage_version, rec.seal.seq

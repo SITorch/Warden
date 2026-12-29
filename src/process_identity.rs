@@ -588,8 +588,7 @@ impl ProcessIdentityEngine {
                         }
                         rec.container = parsed;
                     }
-                    if let Some(ino) = kernel_inode.or_else(|| stat_proc_exe_inode(pid))
-                    {
+                    if let Some(ino) = kernel_inode.or_else(|| stat_proc_exe_inode(pid)) {
                         rec.exe_inode = Some(ino);
                     }
                     if rec.pid_ns.is_none() {
@@ -639,10 +638,11 @@ impl ProcessIdentityEngine {
                                 (rec.exe_inode, kernel_inode),
                                 (Some(a), Some(b)) if a != b
                             );
-                            let exec_comm_mismatch = matches!(transition, LifecycleTransition::Exec)
-                                && !proc.comm.is_empty()
-                                && !rec.comm.is_empty()
-                                && rec.comm != proc.comm;
+                            let exec_comm_mismatch =
+                                matches!(transition, LifecycleTransition::Exec)
+                                    && !proc.comm.is_empty()
+                                    && !rec.comm.is_empty()
+                                    && rec.comm != proc.comm;
                             !inode_mismatch && !exec_comm_mismatch
                         });
                         if same_occupant {
@@ -1101,7 +1101,8 @@ mod tests {
     fn wave5_ancestry_stops_on_missing_anchored_parent() {
         let mut eng = ProcessIdentityEngine::new();
         let old_parent = mk_proc(3000, 1, "sshd", 100, None);
-        let old_parent_rec = eng.upsert_process(&old_parent, LifecycleTransition::Exec, None, 1_000);
+        let old_parent_rec =
+            eng.upsert_process(&old_parent, LifecycleTransition::Exec, None, 1_000);
         let child = mk_proc(3001, 3000, "bash", 200, None);
         let _child_rec = eng.upsert_process(&child, LifecycleTransition::Fork, None, 2_000);
 
@@ -1116,7 +1117,10 @@ mod tests {
             hops.is_empty(),
             "ancestry must stop on evicted anchored parent instead of crossing into reused PID: {hops:?}"
         );
-        assert!(pids.is_empty(), "must not emit unanchored reused PID: {pids:?}");
+        assert!(
+            pids.is_empty(),
+            "must not emit unanchored reused PID: {pids:?}"
+        );
     }
 
     fn mk_record(key: ProcessKey, now_ns: u64) -> CanonicalProcessIdentity {

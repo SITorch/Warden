@@ -262,18 +262,14 @@ pub fn validate_proposal(proposal: &PluginProposal, expected_event_id: u64) -> R
                 .parse()
                 .with_context(|| format!("invalid quarantine IP '{ip}'"))?;
             if is_disallowed_quarantine_ip(parsed) {
-                bail!(
-                    "refusing quarantine proposal for reserved/non-public IP '{ip}'"
-                );
+                bail!("refusing quarantine proposal for reserved/non-public IP '{ip}'");
             }
             ensure!(
                 (*ttl_secs >= MIN_QUARANTINE_TTL_SECS) && (*ttl_secs <= MAX_QUARANTINE_TTL_SECS),
                 "quarantine ttl_secs {ttl_secs} outside [{MIN_QUARANTINE_TTL_SECS}, {MAX_QUARANTINE_TTL_SECS}]"
             );
             ensure!(
-                !reason.is_empty()
-                    && reason.len() <= MAX_REASON_LEN
-                    && !has_control_chars(reason),
+                !reason.is_empty() && reason.len() <= MAX_REASON_LEN && !has_control_chars(reason),
                 "invalid quarantine reason"
             );
         }
@@ -282,7 +278,10 @@ pub fn validate_proposal(proposal: &PluginProposal, expected_event_id: u64) -> R
                 *event_id == expected_event_id,
                 "enrich_metadata event_id {event_id} does not match delivered event_id {expected_event_id}"
             );
-            ensure!(!entries.is_empty(), "enrich_metadata entries cannot be empty");
+            ensure!(
+                !entries.is_empty(),
+                "enrich_metadata entries cannot be empty"
+            );
             validate_metadata_map(entries)?;
         }
     }

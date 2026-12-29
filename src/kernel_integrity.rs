@@ -306,14 +306,17 @@ impl KernelIntegrityMonitor {
                 base.kernel_tainted = current.kernel_tainted;
             }
             // R37-T2-08: Backfill sysfs_loadable_modules, lockdown_mode, and hardening_sysctls.
-            if base.sysfs_loadable_modules.is_empty() && !current.sysfs_loadable_modules.is_empty() {
+            if base.sysfs_loadable_modules.is_empty() && !current.sysfs_loadable_modules.is_empty()
+            {
                 base.sysfs_loadable_modules = current.sysfs_loadable_modules.clone();
             }
             if base.lockdown_mode.is_none() && current.lockdown_mode.is_some() {
                 base.lockdown_mode = current.lockdown_mode.clone();
             }
             for (k, v) in &current.hardening_sysctls {
-                base.hardening_sysctls.entry(k.clone()).or_insert_with(|| v.clone());
+                base.hardening_sysctls
+                    .entry(k.clone())
+                    .or_insert_with(|| v.clone());
             }
         }
         let Some(base) = &self.baseline else {
@@ -661,21 +664,22 @@ impl KernelIntegrityMonitor {
         }
 
         // 5. LSM Hooks & Kernel Taint State Changes
-        if base.completeness.lsm_complete && current.completeness.lsm_complete {
-            if base.lsm_stack != current.lsm_stack {
-                drifts.push(KernelDriftEvent {
-                    domain: "lsm_hooks",
-                    change: DriftChange::Changed,
-                    object_key: "sys_kernel_security_lsm".to_string(),
-                    mitre_technique: "T1562.001",
-                    severity: Severity::Critical,
-                    summary: format!(
-                        "active LSM hook stack changed ({} -> {})",
-                        base.lsm_stack.join(","),
-                        current.lsm_stack.join(",")
-                    ),
-                });
-            }
+        if base.completeness.lsm_complete
+            && current.completeness.lsm_complete
+            && base.lsm_stack != current.lsm_stack
+        {
+            drifts.push(KernelDriftEvent {
+                domain: "lsm_hooks",
+                change: DriftChange::Changed,
+                object_key: "sys_kernel_security_lsm".to_string(),
+                mitre_technique: "T1562.001",
+                severity: Severity::Critical,
+                summary: format!(
+                    "active LSM hook stack changed ({} -> {})",
+                    base.lsm_stack.join(","),
+                    current.lsm_stack.join(",")
+                ),
+            });
         }
         // R28-T1-03: Evaluate BPF-LSM program set drift independently of
         // `/sys/kernel/security/lsm` readability (`lsm_complete`).
@@ -1324,7 +1328,9 @@ pub fn collect_live_kernel_snapshot() -> KernelStateSnapshot {
             let mut walked = 0usize;
             for entry in entries {
                 walked += 1;
-                if walked > MAX_SYSFS_MODULE_WALK || snap.sysfs_loadable_modules.len() >= MAX_SCAN_ITEMS {
+                if walked > MAX_SYSFS_MODULE_WALK
+                    || snap.sysfs_loadable_modules.len() >= MAX_SCAN_ITEMS
+                {
                     ok = false;
                     break;
                 }

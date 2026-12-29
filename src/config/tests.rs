@@ -2096,10 +2096,7 @@ api_key = "test-token-1234567890abcdef"
 
 #[test]
 fn wave2_bridge_and_heartbeat_tls_reject_symlinks() {
-    let dir = std::env::temp_dir().join(format!(
-        "warden-wave2-tls-symlink-{}",
-        std::process::id()
-    ));
+    let dir = std::env::temp_dir().join(format!("warden-wave2-tls-symlink-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     #[cfg(unix)]
@@ -2133,8 +2130,9 @@ fn wave2_bridge_and_heartbeat_tls_reject_symlinks() {
     let bcfg: Config = toml::from_str(&bridge_toml).unwrap();
     let berr = format!(
         "{:#}",
-        bcfg.validate()
-            .expect_err("R9-H-02: bridge.tls_ca_file symlink must be rejected via dirfd O_NOFOLLOW")
+        bcfg.validate().expect_err(
+            "R9-H-02: bridge.tls_ca_file symlink must be rejected via dirfd O_NOFOLLOW"
+        )
     );
     assert!(
         berr.contains("bridge.tls_ca_file")

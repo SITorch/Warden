@@ -155,7 +155,8 @@ impl Detector {
         // operator opted into capability-gain flagging. The case is named rather
         // than inlined: clippy's nonminimal_bool rule (gated in CI) rejects the
         // negated-conjunction spelling of this same test.
-        let cap_gain_flagged = (gained != 0 || change.non_eff_cap_gain) && rules.flag_capability_gain;
+        let cap_gain_flagged =
+            (gained != 0 || change.non_eff_cap_gain) && rules.flag_capability_gain;
         if !became_root && !cap_gain_flagged && !init_userns_escape {
             return None;
         }

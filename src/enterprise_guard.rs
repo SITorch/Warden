@@ -505,16 +505,9 @@ impl ExceptionEngine {
             return None;
         }
         // RC7-089 / R26-T3-05: Fileless (`memfd:`) or deleted executables can never be exempted.
-        if finding
-            .process
-            .exe
-            .as_deref()
-            .is_some_and(|e| {
-                e.ends_with(" (deleted)")
-                    || e.starts_with("/memfd:")
-                    || e.starts_with("memfd:")
-            })
-        {
+        if finding.process.exe.as_deref().is_some_and(|e| {
+            e.ends_with(" (deleted)") || e.starts_with("/memfd:") || e.starts_with("memfd:")
+        }) {
             return None;
         }
         let reason = finding

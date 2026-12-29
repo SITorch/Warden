@@ -627,7 +627,9 @@ fn beat_with_auth(
     let ts = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
-        .map_err(|e| anyhow::anyhow!("heartbeat: system clock precedes UNIX_EPOCH ({e}); refusing ts=0"))?;
+        .map_err(|e| {
+            anyhow::anyhow!("heartbeat: system clock precedes UNIX_EPOCH ({e}); refusing ts=0")
+        })?;
     // The MAC covers exactly the fields the collector re-derives: host|seq|ts.
     let mac = secret
         .map(|s| {
@@ -749,9 +751,7 @@ fn persist_seq(path: &str, seq: u64) -> Result<(), String> {
     } else {
         p.to_path_buf()
     };
-    let dir = target
-        .parent()
-        .unwrap_or_else(|| std::path::Path::new("."));
+    let dir = target.parent().unwrap_or_else(|| std::path::Path::new("."));
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
@@ -773,7 +773,10 @@ fn persist_seq(path: &str, seq: u64) -> Result<(), String> {
         Ok(crate::secure_fs::WriteOutcome::NotPublished) => {
             Err(format!("cannot publish seq_file {}", target.display()))
         }
-        Err(e) => Err(format!("cannot persist seq_file {}: {e:#}", target.display())),
+        Err(e) => Err(format!(
+            "cannot persist seq_file {}: {e:#}",
+            target.display()
+        )),
     }
 }
 

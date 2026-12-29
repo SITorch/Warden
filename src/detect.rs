@@ -335,9 +335,7 @@ pub(crate) fn canonicalize_lexical_path(path: &str) -> String {
             continue;
         }
         if seg == ".." {
-            if abs {
-                parts.pop();
-            } else if parts.last().is_some_and(|p| *p != "..") {
+            if abs || parts.last().is_some_and(|p| *p != "..") {
                 parts.pop();
             } else {
                 parts.push("..");
@@ -2551,12 +2549,8 @@ impl Detector {
         kernel_inode: Option<ExeIdentity>,
     ) -> bool {
         if let Some(path) = proc.exe.as_deref() {
-            if !self.verify_trusted_host_actor(
-                path,
-                proc.pid,
-                proc.cgroup.as_deref(),
-                kernel_inode,
-            ) {
+            if !self.verify_trusted_host_actor(path, proc.pid, proc.cgroup.as_deref(), kernel_inode)
+            {
                 return false;
             }
         }
@@ -3046,27 +3040,26 @@ impl Detector {
         let (ip, port) = split_ip_port(e.dest.as_deref().unwrap_or(""));
         // W8-M22: Never apply outbound [network_rules].allow_ports / egress_allow to
         // inbound Kind::Listen events; gate listeners strictly on [listen_rules].allow_ports.
-        let (port_allowlisted, dest_allowlisted) =
-            if e.kind == Kind::Listen {
-                (
-                    port.is_some_and(|p| self.cfg.listen_rules.allow_ports.contains(&p)),
-                    false,
-                )
-            } else {
-                (
-                    port.is_some_and(|p| self.cfg.network_rules.allow_ports.contains(&p)),
-                    e.dest.as_ref().is_some_and(|d| {
-                        self.cfg.network_rules.egress_allow.iter().any(|allowed| {
-                            crate::net_canon::endpoint_matches_rule_entry(
-                                allowed,
-                                Some(d.as_str()),
-                                ip.as_deref(),
-                                port,
-                            )
-                        })
-                    }),
-                )
-            };
+        let (port_allowlisted, dest_allowlisted) = if e.kind == Kind::Listen {
+            (
+                port.is_some_and(|p| self.cfg.listen_rules.allow_ports.contains(&p)),
+                false,
+            )
+        } else {
+            (
+                port.is_some_and(|p| self.cfg.network_rules.allow_ports.contains(&p)),
+                e.dest.as_ref().is_some_and(|d| {
+                    self.cfg.network_rules.egress_allow.iter().any(|allowed| {
+                        crate::net_canon::endpoint_matches_rule_entry(
+                            allowed,
+                            Some(d.as_str()),
+                            ip.as_deref(),
+                            port,
+                        )
+                    })
+                }),
+            )
+        };
         let obs = NetworkObservation {
             ts_ns: e.ts_ns,
             source,

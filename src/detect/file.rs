@@ -93,7 +93,11 @@ impl Detector {
             ino: i.ino,
         });
         let proc = self.enrich(e);
-        let actor_starttime = self.process_engine.borrow().starttime_of_pid(e.actor_pid).or(proc.starttime);
+        let actor_starttime = self
+            .process_engine
+            .borrow()
+            .starttime_of_pid(e.actor_pid)
+            .or(proc.starttime);
         let in_app_cgroup = self.actor_in_app_cgroup(&proc);
         let in_app_scope =
             !rules.app_files_only || (!self.cfg.app.cgroup_contains.is_empty() && in_app_cgroup);
@@ -103,15 +107,15 @@ impl Detector {
         // double-counting, and persistence-destination classification on that source record.
         let is_rename_src =
             op == Some(FileOp::Rename) && (e.aux & crate::events::WARDEN_FILE_F_SRC_PATH) != 0;
-        let matched_ransom_ext =
-            if op == Some(FileOp::Rename) && !is_rename_src && !name.is_empty() {
-                rules
-                    .ransom_extensions
-                    .iter()
-                    .find(|ext| name_l.ends_with(&ext.to_ascii_lowercase()))
-            } else {
-                None
-            };
+        let matched_ransom_ext = if op == Some(FileOp::Rename) && !is_rename_src && !name.is_empty()
+        {
+            rules
+                .ransom_extensions
+                .iter()
+                .find(|ext| name_l.ends_with(&ext.to_ascii_lowercase()))
+        } else {
+            None
+        };
         let burst_count = if !is_rename_src && in_app_scope && rules.burst_threshold > 0 {
             self.record_and_count_burst_for(
                 e.actor_pid,

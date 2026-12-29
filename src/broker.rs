@@ -61,10 +61,8 @@ const PAGE_BYTES: u32 = 4096;
 pub const PINNED_OBJECT_LEN: usize = 2190632;
 pub const PINNED_OBJECT_FNV1A64: u64 = 0x7cc7028511f5bce3;
 pub const PINNED_OBJECT_SHA256: [u8; 32] = [
-    0x78, 0xe6, 0x4f, 0xe5, 0x79, 0x82, 0x8b, 0xec,
-    0x8d, 0x1f, 0x9c, 0xd5, 0xfb, 0xe2, 0x83, 0x07,
-    0x3f, 0xd2, 0xb8, 0x67, 0x59, 0x1a, 0x63, 0x61,
-    0x24, 0x7d, 0xa8, 0x97, 0x5a, 0x8a, 0x4f, 0x90,
+    0x78, 0xe6, 0x4f, 0xe5, 0x79, 0x82, 0x8b, 0xec, 0x8d, 0x1f, 0x9c, 0xd5, 0xfb, 0xe2, 0x83, 0x07,
+    0x3f, 0xd2, 0xb8, 0x67, 0x59, 0x1a, 0x63, 0x61, 0x24, 0x7d, 0xa8, 0x97, 0x5a, 0x8a, 0x4f, 0x90,
 ];
 
 /// Identity of an eBPF object, computed locally. The broker never accepts this
@@ -1193,12 +1191,9 @@ fn parse_listen_env_u32(name: &str, raw: &std::ffi::OsStr) -> anyhow::Result<u32
 /// Open and validate the directory that will hold (or already holds) a broker
 /// Unix socket. The returned descriptor is pinned with `O_NOFOLLOW` so callers
 /// can use `fstatat`/`unlinkat`/`fchownat`/`fchmodat` without path races.
-fn open_trusted_socket_parent(
-    parent_path: &Path,
-    allowed_gid: u32,
-) -> anyhow::Result<OwnedFd> {
-    let parent_c = std::ffi::CString::new(parent_path.as_os_str().as_bytes())
-        .with_context(|| {
+fn open_trusted_socket_parent(parent_path: &Path, allowed_gid: u32) -> anyhow::Result<OwnedFd> {
+    let parent_c =
+        std::ffi::CString::new(parent_path.as_os_str().as_bytes()).with_context(|| {
             format!(
                 "broker socket parent path {} contains NUL",
                 parent_path.display()
@@ -1211,16 +1206,21 @@ fn open_trusted_socket_parent(
         )
     };
     if parent_fd_raw < 0 {
-        return Err(io::Error::last_os_error())
-            .with_context(|| format!("opening broker socket parent dir {}", parent_path.display()));
+        return Err(io::Error::last_os_error()).with_context(|| {
+            format!("opening broker socket parent dir {}", parent_path.display())
+        });
     }
     let parent_fd = unsafe { OwnedFd::from_raw_fd(parent_fd_raw) };
     // R32-T1-05: Validate parent_fd ownership and permissions via fstat before
     // trusting any bind/unlink/fstatat/fchmodat operation inside the directory.
     let mut pst: libc::stat = unsafe { std::mem::zeroed() };
     if unsafe { libc::fstat(parent_fd.as_raw_fd(), &mut pst) } != 0 {
-        return Err(io::Error::last_os_error())
-            .with_context(|| format!("fstat on broker socket parent dir {}", parent_path.display()));
+        return Err(io::Error::last_os_error()).with_context(|| {
+            format!(
+                "fstat on broker socket parent dir {}",
+                parent_path.display()
+            )
+        });
     }
     let euid = unsafe { libc::geteuid() };
     if pst.st_uid != 0 && pst.st_uid != euid {
@@ -1256,7 +1256,10 @@ fn open_trusted_socket_parent(
     }
     // R35-T1-03: Verify parent path still resolves to the exact validated (st_dev, st_ino).
     let parent_meta = std::fs::symlink_metadata(parent_path).with_context(|| {
-        format!("re-statting broker socket parent dir {}", parent_path.display())
+        format!(
+            "re-statting broker socket parent dir {}",
+            parent_path.display()
+        )
     })?;
     use std::os::unix::fs::MetadataExt as _;
     if parent_meta.dev() != pst.st_dev || parent_meta.ino() != pst.st_ino {
@@ -1283,13 +1286,17 @@ fn verify_bound_socket_entry(
     display_path: &Path,
 ) -> anyhow::Result<()> {
     let mut st: libc::stat = unsafe { std::mem::zeroed() };
-    let rc = unsafe { libc::fstatat(parent_fd, name_c.as_ptr(), &mut st, libc::AT_SYMLINK_NOFOLLOW) };
+    let rc = unsafe {
+        libc::fstatat(
+            parent_fd,
+            name_c.as_ptr(),
+            &mut st,
+            libc::AT_SYMLINK_NOFOLLOW,
+        )
+    };
     if rc != 0 {
         return Err(io::Error::last_os_error()).with_context(|| {
-            format!(
-                "fstatat on broker socket {} failed",
-                display_path.display()
-            )
+            format!("fstatat on broker socket {} failed", display_path.display())
         });
     }
     if (st.st_mode & libc::S_IFMT) != libc::S_IFSOCK {
@@ -1364,9 +1371,7 @@ fn validate_activated_seqpacket_listener(
             .context("reading SO_TYPE from systemd listener descriptor failed");
     }
     if sock_type != libc::SOCK_SEQPACKET {
-        bail!(
-            "systemd listener descriptor has socket type {sock_type}, expected SOCK_SEQPACKET"
-        );
+        bail!("systemd listener descriptor has socket type {sock_type}, expected SOCK_SEQPACKET");
     }
 
     let mut sock_domain: libc::c_int = 0;
@@ -1385,9 +1390,7 @@ fn validate_activated_seqpacket_listener(
             .context("reading SO_DOMAIN from systemd listener descriptor failed");
     }
     if sock_domain != libc::AF_UNIX {
-        bail!(
-            "systemd listener descriptor has socket domain {sock_domain}, expected AF_UNIX"
-        );
+        bail!("systemd listener descriptor has socket domain {sock_domain}, expected AF_UNIX");
     }
 
     let mut accepting: libc::c_int = 0;
@@ -1809,7 +1812,14 @@ pub fn bind_seqpacket_listener_restricted(
             cleanup();
             return Err(err);
         }
-        chmod_rc = unsafe { libc::fchmodat(parent_fd.as_raw_fd(), name_c.as_ptr(), mode as libc::mode_t, 0) };
+        chmod_rc = unsafe {
+            libc::fchmodat(
+                parent_fd.as_raw_fd(),
+                name_c.as_ptr(),
+                mode as libc::mode_t,
+                0,
+            )
+        };
     }
     if chmod_rc != 0 {
         let err = io::Error::last_os_error();

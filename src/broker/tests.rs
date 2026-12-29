@@ -1328,23 +1328,25 @@ fn systemd_fdnames_validation_matches_derived_socket_unit_name() {
     let sock = Path::new("/run/warden-bpf/bpf.sock");
     assert!(validate_listen_fdnames(sock, None).is_ok());
     assert!(validate_listen_fdnames(sock, Some(std::ffi::OsStr::new(""))).is_ok());
-    assert!(
-        validate_listen_fdnames(sock, Some(std::ffi::OsStr::new("warden-bpf.socket"))).is_ok()
-    );
-    for bad in ["warden-priv.socket", "warden-bpf.socket:other.socket", "warden-bpf"] {
+    assert!(validate_listen_fdnames(sock, Some(std::ffi::OsStr::new("warden-bpf.socket"))).is_ok());
+    for bad in [
+        "warden-priv.socket",
+        "warden-bpf.socket:other.socket",
+        "warden-bpf",
+    ] {
         let err = validate_listen_fdnames(sock, Some(std::ffi::OsStr::new(bad)))
             .expect_err("mismatched LISTEN_FDNAMES must be refused");
         assert!(
-            err.to_string().contains("do not match expected socket unit"),
+            err.to_string()
+                .contains("do not match expected socket unit"),
             "{err}"
         );
     }
     let priv_sock = Path::new("/run/warden-priv/priv.sock");
-    assert!(validate_listen_fdnames(
-        priv_sock,
-        Some(std::ffi::OsStr::new("warden-priv.socket"))
-    )
-    .is_ok());
+    assert!(
+        validate_listen_fdnames(priv_sock, Some(std::ffi::OsStr::new("warden-priv.socket")))
+            .is_ok()
+    );
 }
 
 #[test]
@@ -1374,7 +1376,10 @@ fn activated_listener_validation_checks_domain_entry_and_path_identity() {
     std::fs::remove_file(&path).expect("unlink original socket path");
     let err = validate_activated_seqpacket_listener(listener.as_raw_fd(), &path)
         .expect_err("missing on-disk socket entry must be refused");
-    assert!(err.to_string().contains("fstatat on broker socket"), "{err}");
+    assert!(
+        err.to_string().contains("fstatat on broker socket"),
+        "{err}"
+    );
     let replacement = bind_seqpacket_listener_restricted(&path, 0o660, Some(egid))
         .expect("bind replacement listener");
     validate_activated_seqpacket_listener(replacement.as_raw_fd(), &path)

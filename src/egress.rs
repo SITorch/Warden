@@ -1213,7 +1213,10 @@ impl LpmPolicyState {
         let mut v6 = BTreeMap::new();
         // R29-T1-01: Merge or reject same-prefix LPM collisions instead of silently
         // overwriting an earlier broader DENY with a narrower DENY or ALLOW.
-        let merge_same_prefix = |prev: LpmRule, next: LpmRule, label: &str| -> anyhow::Result<LpmRule> {
+        let merge_same_prefix = |prev: LpmRule,
+                                 next: LpmRule,
+                                 label: &str|
+         -> anyhow::Result<LpmRule> {
             if prev.deny == next.deny
                 && prev.port == next.port
                 && prev.proto == next.proto
@@ -1484,7 +1487,7 @@ impl LpmPolicyState {
         if fail.is_none() {
             if let Ok(cur_v4) = map4.entries() {
                 let cur_v4_keys: std::collections::BTreeSet<LpmV4KeySpec> =
-                    cur_v4.iter().map(|(ck, _)| *ck).collect();
+                    cur_v4.keys().copied().collect();
                 let new_needed = desired_v4
                     .keys()
                     .filter(|dk| !cur_v4_keys.contains(*dk))
@@ -1510,7 +1513,7 @@ impl LpmPolicyState {
             }
             if let Ok(cur_v6) = map6.entries() {
                 let cur_v6_keys: std::collections::BTreeSet<LpmV6KeySpec> =
-                    cur_v6.iter().map(|(ck, _)| *ck).collect();
+                    cur_v6.keys().copied().collect();
                 let new_needed = desired_v6
                     .keys()
                     .filter(|dk| !cur_v6_keys.contains(*dk))
@@ -3433,7 +3436,7 @@ mod tests {
         // Inserted directly into kernel map (out-of-band, absent from LpmPolicyState.v4)
         map4.0.insert(lifeline_key, lifeline_rule);
         let mut map6 = FakeLpm6(BTreeMap::new());
-        let mut stats = FakeStats::default();
+        let mut stats = FakeStats;
         let mut state = LpmPolicyState::new();
         let no_cg = |_: &Path| -> anyhow::Result<u64> { Ok(0) };
 
@@ -3458,18 +3461,36 @@ mod tests {
 
         // 1) Rollback path: colliding key visited BEFORE fail_key must remain untouched.
         assert!(state
-            .sync_with_stats(&mut map4, &mut map6, &colliding_then_fail, &no_cg, &mut stats)
+            .sync_with_stats(
+                &mut map4,
+                &mut map6,
+                &colliding_then_fail,
+                &no_cg,
+                &mut stats
+            )
             .is_err());
-        let after_rb = map4.0.get(&lifeline_key).expect("u32::MAX rule deleted on rollback");
+        let after_rb = map4
+            .0
+            .get(&lifeline_key)
+            .expect("u32::MAX rule deleted on rollback");
         assert_eq!(after_rb.deny, 0);
         assert_eq!(after_rb.generation, u32::MAX);
 
         // 2) Success path: colliding SIGHUP reload must NOT overwrite u32::MAX rule.
         map4.1 = None;
         assert!(state
-            .sync_with_stats(&mut map4, &mut map6, &colliding_then_fail, &no_cg, &mut stats)
+            .sync_with_stats(
+                &mut map4,
+                &mut map6,
+                &colliding_then_fail,
+                &no_cg,
+                &mut stats
+            )
             .is_ok());
-        let after_ok = map4.0.get(&lifeline_key).expect("u32::MAX rule missing after sync");
+        let after_ok = map4
+            .0
+            .get(&lifeline_key)
+            .expect("u32::MAX rule missing after sync");
         assert_eq!(after_ok.deny, 0);
         assert_eq!(after_ok.generation, u32::MAX);
     }

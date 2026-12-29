@@ -873,7 +873,8 @@ impl DnsPinnedPolicyEngine {
                 return true;
             }
             let prev = *slot;
-            if prev == 0 || now_ns < prev || now_ns.saturating_sub(prev) >= DNS_PIN_WARN_INTERVAL_NS {
+            if prev == 0 || now_ns < prev || now_ns.saturating_sub(prev) >= DNS_PIN_WARN_INTERVAL_NS
+            {
                 *slot = now_ns;
                 true
             } else {
@@ -927,8 +928,12 @@ impl DnsPinnedPolicyEngine {
         // R17-T3-02: Snapshot kernel LPM maps ONCE per DNS response (instead of
         // per RR) and fail closed per IP family if `entries()` returns an error
         // so a transient BPF map read failure can never bypass `preserves_static`.
-        let mut cached_v4: Option<std::collections::BTreeMap<crate::egress::LpmV4KeySpec, LpmRule>> = None;
-        let mut cached_v6: Option<std::collections::BTreeMap<crate::egress::LpmV6KeySpec, LpmRule>> = None;
+        let mut cached_v4: Option<
+            std::collections::BTreeMap<crate::egress::LpmV4KeySpec, LpmRule>,
+        > = None;
+        let mut cached_v6: Option<
+            std::collections::BTreeMap<crate::egress::LpmV6KeySpec, LpmRule>,
+        > = None;
         if self.enforce {
             if let Some((ref map4, ref map6)) = maps {
                 match map4.entries() {
@@ -972,7 +977,10 @@ impl DnsPinnedPolicyEngine {
                 if active_pins.contains_key(&pin_key) {
                     return None;
                 }
-                let cg_count = active_pins.keys().filter(|(cg, _)| *cg == cgroup_id).count();
+                let cg_count = active_pins
+                    .keys()
+                    .filter(|(cg, _)| *cg == cgroup_id)
+                    .count();
                 // 1. Per-(cgroup, domain) cap first so one noisy domain cannot crowd out others.
                 let dom_pins: Vec<((u64, IpAddr), u64)> = active_pins
                     .keys()
@@ -1062,7 +1070,9 @@ impl DnsPinnedPolicyEngine {
 
                         // W8-H08: Enforce per-cgroup quota (512) and global MAX_PINNED_IPS via
                         // soonest-expiring eviction only after static-preservation check passes.
-                        if let Some((ev_cg, ev_ip, cg_count)) = evict_victim(&self.active_pins, &self.active_pin_meta) {
+                        if let Some((ev_cg, ev_ip, cg_count)) =
+                            evict_victim(&self.active_pins, &self.active_pin_meta)
+                        {
                             self.active_pins.remove(&(ev_cg, ev_ip));
                             self.active_pin_meta.remove(&(ev_cg, ev_ip));
                             let ev_cidr = match ev_ip {
@@ -1078,19 +1088,19 @@ impl DnsPinnedPolicyEngine {
                                 match compiled_ev {
                                     CompiledLpmKey::V4(k) => {
                                         if let Some(ref mut existing_v4) = cached_v4 {
-                                            if existing_v4.get(&k).is_some_and(is_dns_pin) {
-                                                if map4.remove(&k).is_ok() {
-                                                    existing_v4.remove(&k);
-                                                }
+                                            if existing_v4.get(&k).is_some_and(is_dns_pin)
+                                                && map4.remove(&k).is_ok()
+                                            {
+                                                existing_v4.remove(&k);
                                             }
                                         }
                                     }
                                     CompiledLpmKey::V6(k) => {
                                         if let Some(ref mut existing_v6) = cached_v6 {
-                                            if existing_v6.get(&k).is_some_and(is_dns_pin) {
-                                                if map6.remove(&k).is_ok() {
-                                                    existing_v6.remove(&k);
-                                                }
+                                            if existing_v6.get(&k).is_some_and(is_dns_pin)
+                                                && map6.remove(&k).is_ok()
+                                            {
+                                                existing_v6.remove(&k);
                                             }
                                         }
                                     }
@@ -1136,20 +1146,24 @@ impl DnsPinnedPolicyEngine {
                         };
                         if ok {
                             self.pin_seq = self.pin_seq.wrapping_add(1);
-                        self.active_pins.insert(pin_key, expires_ns);
-                        self.active_pin_meta.insert(pin_key, (dom_bucket.clone(), self.pin_seq));
+                            self.active_pins.insert(pin_key, expires_ns);
+                            self.active_pin_meta
+                                .insert(pin_key, (dom_bucket.clone(), self.pin_seq));
                             pinned_ips.push(ans.ip);
                         }
                     }
                 }
             } else {
-                if let Some((ev_cg, ev_ip, _)) = evict_victim(&self.active_pins, &self.active_pin_meta) {
+                if let Some((ev_cg, ev_ip, _)) =
+                    evict_victim(&self.active_pins, &self.active_pin_meta)
+                {
                     self.active_pins.remove(&(ev_cg, ev_ip));
-                            self.active_pin_meta.remove(&(ev_cg, ev_ip));
+                    self.active_pin_meta.remove(&(ev_cg, ev_ip));
                 }
                 self.pin_seq = self.pin_seq.wrapping_add(1);
-                        self.active_pins.insert(pin_key, expires_ns);
-                        self.active_pin_meta.insert(pin_key, (dom_bucket.clone(), self.pin_seq));
+                self.active_pins.insert(pin_key, expires_ns);
+                self.active_pin_meta
+                    .insert(pin_key, (dom_bucket.clone(), self.pin_seq));
                 pinned_ips.push(ans.ip);
             }
         }
@@ -1630,16 +1644,12 @@ mod tests {
             0x00, 0x02, // ancount = 2
             0x00, 0x00, 0x00, 0x00, // nscount, arcount
             // Question: a.example
-            1, b'a', 7, b'e', b'x', b'a', b'm', b'p', b'l', b'e', 0,
-            0x00, 0x01, 0x00, 0x01, // QTYPE=A, QCLASS=IN
+            1, b'a', 7, b'e', b'x', b'a', b'm', b'p', b'l', b'e', 0, 0x00, 0x01, 0x00,
+            0x01, // QTYPE=A, QCLASS=IN
             // Answer 1: owner = ptr to 12, TYPE=CNAME(5), CLASS=IN(1), TTL=60, RDLEN=3
-            0xc0, 0x0c,
-            0x00, 0x05, 0x00, 0x01,
-            0x00, 0x00, 0x00, 0x3c,
-            0x00, 0x03,
+            0xc0, 0x0c, 0x00, 0x05, 0x00, 0x01, 0x00, 0x00, 0x00, 0x3c, 0x00, 0x03,
             // Truncated RDATA: claims label len 5 but only 2 bytes follow inside rdata_end
-            5, b'e', b'v',
-            // Answer 2: trailing bytes (not belonging to CNAME)
+            5, b'e', b'v', // Answer 2: trailing bytes (not belonging to CNAME)
             b'i', b'l', 0,
         ];
         let parsed = parse_dns_answers(&pkt, libc::IPPROTO_UDP as u8).expect("valid dns header");

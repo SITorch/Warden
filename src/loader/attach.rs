@@ -659,7 +659,8 @@ impl Loaded {
                         match cached_raw_btf
                             .as_ref()
                             .map_err(|e| e.clone())
-                            .and_then(crate::btf_compat::select_inode_setattr_variant) {
+                            .and_then(crate::btf_compat::select_inode_setattr_variant)
+                        {
                             Ok(variant) => {
                                 log::info!(
                                     "enforce: BTF selected {} for lsm/inode_setattr ({})",
@@ -704,7 +705,8 @@ impl Loaded {
                             match cached_raw_btf
                                 .as_ref()
                                 .map_err(|e| e.clone())
-                                .and_then(crate::btf_compat::select_inode_setxattr_variant) {
+                                .and_then(crate::btf_compat::select_inode_setxattr_variant)
+                            {
                                 Ok(variant) => {
                                     log::info!(
                                         "enforce: BTF selected {} for lsm/inode_setxattr ({})",
@@ -727,7 +729,8 @@ impl Loaded {
                             match cached_raw_btf
                                 .as_ref()
                                 .map_err(|e| e.clone())
-                                .and_then(crate::btf_compat::select_inode_removexattr_variant) {
+                                .and_then(crate::btf_compat::select_inode_removexattr_variant)
+                            {
                                 Ok(variant) => {
                                     log::info!(
                                         "enforce: BTF selected {} for lsm/inode_removexattr ({})",
@@ -750,7 +753,8 @@ impl Loaded {
                             match cached_raw_btf
                                 .as_ref()
                                 .map_err(|e| e.clone())
-                                .and_then(crate::btf_compat::select_bpf_variant) {
+                                .and_then(crate::btf_compat::select_bpf_variant)
+                            {
                                 Ok(variant) => {
                                     log::info!(
                                         "enforce: BTF selected {} for lsm/bpf ({})",
@@ -1282,7 +1286,7 @@ impl Loaded {
                 synced_authorized_storage_paths: std::collections::BTreeSet::new(),
                 guarded_path_identities: BTreeMap::new(),
                 overmount_retained_keys: BTreeSet::new(),
-            last_guarded_inodes_overflow: 0,
+                last_guarded_inodes_overflow: 0,
                 net_volume_emit_applied: false,
                 cred_state_emit_applied: false,
                 cred_attempt_emit_applied: false,

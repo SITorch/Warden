@@ -626,13 +626,21 @@ impl NetworkIntelTracker {
         // anchored correlation findings from self.pending.
         if self.pending.len() >= MAX_PENDING {
             if ev.actor.starttime.is_none() {
-                if let Some(pos) = self.pending.iter().position(|p| p.actor.starttime.is_none()) {
+                if let Some(pos) = self
+                    .pending
+                    .iter()
+                    .position(|p| p.actor.starttime.is_none())
+                {
                     self.pending.remove(pos);
                 } else {
                     self.loss.pending_dropped = self.loss.pending_dropped.saturating_add(1);
                     return;
                 }
-            } else if let Some(pos) = self.pending.iter().position(|p| p.actor.starttime.is_none()) {
+            } else if let Some(pos) = self
+                .pending
+                .iter()
+                .position(|p| p.actor.starttime.is_none())
+            {
                 self.pending.remove(pos);
             } else {
                 self.pending.pop_front();

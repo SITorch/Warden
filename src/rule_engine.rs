@@ -87,9 +87,7 @@ impl CustomRuleEngine {
     pub fn load_toml(&mut self, toml_str: &str) -> anyhow::Result<usize> {
         let mut pack: RulePackToml = toml::from_str(toml_str)?;
         if self.rules.len().saturating_add(pack.rules.len()) > MAX_CUSTOM_RULES {
-            anyhow::bail!(
-                "rule pack exceeds maximum rule count ({MAX_CUSTOM_RULES})"
-            );
+            anyhow::bail!("rule pack exceeds maximum rule count ({MAX_CUSTOM_RULES})");
         }
         let mut seen_ids: std::collections::HashSet<&str> =
             self.rules.iter().map(|r| r.id.as_str()).collect();
@@ -118,9 +116,7 @@ impl CustomRuleEngine {
             anyhow::bail!("rule pack JSON must be an array or an object with 'rules'");
         };
         if self.rules.len().saturating_add(rules.len()) > MAX_CUSTOM_RULES {
-            anyhow::bail!(
-                "rule pack exceeds maximum rule count ({MAX_CUSTOM_RULES})"
-            );
+            anyhow::bail!("rule pack exceeds maximum rule count ({MAX_CUSTOM_RULES})");
         }
         let mut seen_ids: std::collections::HashSet<&str> =
             self.rules.iter().map(|r| r.id.as_str()).collect();
@@ -150,7 +146,10 @@ impl CustomRuleEngine {
             return;
         }
         if self.rules.len() >= MAX_CUSTOM_RULES {
-            log::warn!("rule_engine: refusing add_rule '{}': rule cap ({MAX_CUSTOM_RULES}) reached", rule.id);
+            log::warn!(
+                "rule_engine: refusing add_rule '{}': rule cap ({MAX_CUSTOM_RULES}) reached",
+                rule.id
+            );
             return;
         }
         if let Err(e) = validate_custom_rule(&rule) {
@@ -430,20 +429,31 @@ fn validate_custom_rule(rule: &CustomRule) -> anyhow::Result<()> {
     if rule.comm_in.iter().any(|c| c.trim().is_empty()) {
         anyhow::bail!("rule '{}' has an empty element in comm_in", rule.id);
     }
-    if rule.cmdline_contains_all.iter().any(|c| c.trim().is_empty()) {
+    if rule
+        .cmdline_contains_all
+        .iter()
+        .any(|c| c.trim().is_empty())
+    {
         anyhow::bail!(
             "rule '{}' has an empty element in cmdline_contains_all",
             rule.id
         );
     }
-    if rule.cmdline_contains_any.iter().any(|c| c.trim().is_empty()) {
+    if rule
+        .cmdline_contains_any
+        .iter()
+        .any(|c| c.trim().is_empty())
+    {
         anyhow::bail!(
             "rule '{}' has an empty element in cmdline_contains_any",
             rule.id
         );
     }
     let has_predicate = !rule.comm_in.is_empty()
-        || rule.exe_prefix.as_deref().is_some_and(|s| !s.trim().is_empty())
+        || rule
+            .exe_prefix
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty())
         || rule
             .cgroup_contains
             .as_deref()

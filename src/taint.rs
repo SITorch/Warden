@@ -273,11 +273,10 @@ impl TaintTracker {
                 return;
             }
         }
-        self.mark_tainted_anchored_with_origin(
-            pid, starttime, pid, comm, source, detail, ts_ns,
-        );
+        self.mark_tainted_anchored_with_origin(pid, starttime, pid, comm, source, detail, ts_ns);
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn mark_tainted_anchored_with_origin(
         &mut self,
         pid: u32,
@@ -768,15 +767,35 @@ mod tests {
         let t0 = 1_000_000_000u64;
         // R15-M-02: Single ptrace injector actor cannot taint more than MAX_TAINTED_PER_ORIGIN targets.
         for i in 0..(MAX_TAINTED_PER_ORIGIN as u32 + 50) {
-            t.on_ptrace_attach(777, 10_000 + i, Some(i as u64 + 1), "injector", t0 + i as u64);
+            t.on_ptrace_attach(
+                777,
+                10_000 + i,
+                Some(i as u64 + 1),
+                "injector",
+                t0 + i as u64,
+            );
         }
         let injected_count = t.entries.values().filter(|r| r.origin_pid == 777).count();
         assert_eq!(injected_count, MAX_TAINTED_PER_ORIGIN);
 
         // R8-M-05: Fork from lower-priority parent must not overwrite higher-priority child taint.
         let mut t2 = TaintTracker::new();
-        t2.mark_tainted_anchored(200, Some(10), "sh", TaintSource::InMemoryRwxStaging, "low".into(), t0);
-        t2.mark_tainted_anchored(201, Some(20), "vault", TaintSource::PtraceInjection, "high".into(), t0);
+        t2.mark_tainted_anchored(
+            200,
+            Some(10),
+            "sh",
+            TaintSource::InMemoryRwxStaging,
+            "low".into(),
+            t0,
+        );
+        t2.mark_tainted_anchored(
+            201,
+            Some(20),
+            "vault",
+            TaintSource::PtraceInjection,
+            "high".into(),
+            t0,
+        );
         t2.on_fork_anchored(200, Some(10), 201, Some(20), t0 + 100);
         assert_eq!(t2.entries[&201].source, TaintSource::PtraceInjection);
         assert_eq!(t2.entries[&201].origin_detail, "high");

@@ -24,17 +24,16 @@ use aya::programs::{
 use aya::{Btf, Ebpf, EbpfLoader};
 
 use crate::xdp::{
-    MirroredXdpShunV4, MirroredXdpShunV6, XdpShunV4HashKey, XdpShunV6HashKey,
-    attach_xdp_interface, build_allow_sets, CidrNet, XdpAllowState, XdpAttachKind,
-    XdpAttachModePref, XdpMode, XdpPolicyCfg, XdpShunState, XdpShunVal, XdpStats, CFG_XDP_MODE,
-    CFG_XDP_SYNPROXY_ARM,
+    attach_xdp_interface, build_allow_sets, CidrNet, MirroredXdpShunV4, MirroredXdpShunV6,
+    XdpAllowState, XdpAttachKind, XdpAttachModePref, XdpMode, XdpPolicyCfg, XdpShunState,
+    XdpShunV4HashKey, XdpShunV6HashKey, XdpShunVal, XdpStats, CFG_XDP_MODE, CFG_XDP_SYNPROXY_ARM,
 };
 
 use crate::egress::{
-    LpmV4HashKey, LpmV6HashKey, MirroredEgressLpmV4, MirroredEgressLpmV6,
     apply_egress_reload_with_stats as apply_egress_reload_facts, EgressCidrRule, EgressDeny,
     EgressHook, EgressHooks, EgressKey, EgressLpmV4Map, EgressLpmV6Map, EgressReloadReport,
-    EgressReloadTransition, EgressRule, EgressRuntime, EgressStats, LpmRule, LpmV4Data, LpmV6Data,
+    EgressReloadTransition, EgressRule, EgressRuntime, EgressStats, LpmRule, LpmV4Data,
+    LpmV4HashKey, LpmV6Data, LpmV6HashKey, MirroredEgressLpmV4, MirroredEgressLpmV6,
     CFG_EGRESS_ARM, CFG_EGRESS_PKT_ARM, EGRESS_PKT_PROGRAM_NAME, EGRESS_POLICY_MAX,
 };
 use crate::guard::{GuardPolicy, InodeKey};
@@ -291,13 +290,11 @@ pub(crate) fn root_pid_namespace_tgid_from_status(
         .find_map(|line| line.strip_prefix("NStgid:"))
         .map(|rest| rest.split_whitespace().collect())
         .unwrap_or_default();
-    let parsed: Option<Vec<u32>> = fields
-        .iter()
-        .map(|raw| raw.parse::<u32>().ok())
-        .collect();
+    let parsed: Option<Vec<u32>> = fields.iter().map(|raw| raw.parse::<u32>().ok()).collect();
     if procfs_in_init_pid_ns {
         if let Some(ids) = parsed {
-            if ids.len() >= 2 && ids.first().copied().is_some_and(|tgid| tgid != 0)
+            if ids.len() >= 2
+                && ids.first().copied().is_some_and(|tgid| tgid != 0)
                 && ids.last().copied() == Some(process_id)
             {
                 return Ok(ids[0]);
@@ -464,9 +461,7 @@ pub const CRITICAL_ADDITIVE_LSM_PROGRAMS: &[(&str, &str)] = &[
 ];
 
 /// Truly optional observe-only additive LSM hooks.
-pub const OPTIONAL_LSM_PROGRAMS: &[(&str, &str)] = &[
-    ("warden_on_file_receive", "file_receive"),
-];
+pub const OPTIONAL_LSM_PROGRAMS: &[(&str, &str)] = &[("warden_on_file_receive", "file_receive")];
 
 /// Per-hook lifecycle state. An earlier implementation attached these seven
 /// programs in sequence and flipped one boolean only after all of them succeeded;

@@ -4,7 +4,7 @@ use std::fs::{self, Permissions};
 use std::io::{Cursor, Write};
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::os::unix::net::UnixListener;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -78,7 +78,7 @@ fn sample_event(event_id: u64, kind: PluginEventKind) -> EventEnvelope {
     }
 }
 
-fn copy_real_sleep_elf(dir: &PathBuf) -> (PathBuf, String) {
+fn copy_real_sleep_elf(dir: &Path) -> (PathBuf, String) {
     let sleep_src = ["/usr/bin/sleep", "/bin/sleep"]
         .into_iter()
         .map(PathBuf::from)
@@ -367,9 +367,18 @@ fn end_to_end_unix_socket_handshake_proposals_and_rate_limit() {
     let now = Instant::now();
     host.get_mut("test-plugin").unwrap().ping(7, now).unwrap();
 
-    assert_eq!(host.enqueue_event(&sample_event(1, PluginEventKind::OnFinding), now), 1);
-    assert_eq!(host.enqueue_event(&sample_event(2, PluginEventKind::OnFinding), now), 1);
-    assert_eq!(host.enqueue_event(&sample_event(3, PluginEventKind::OnFinding), now), 0);
+    assert_eq!(
+        host.enqueue_event(&sample_event(1, PluginEventKind::OnFinding), now),
+        1
+    );
+    assert_eq!(
+        host.enqueue_event(&sample_event(2, PluginEventKind::OnFinding), now),
+        1
+    );
+    assert_eq!(
+        host.enqueue_event(&sample_event(3, PluginEventKind::OnFinding), now),
+        0
+    );
 
     let outcomes = host.flush_all(4, now);
     assert_eq!(outcomes.len(), 2);
@@ -473,17 +482,23 @@ fn ed25519_trust_store_rejects_self_signed_and_bound_tampering() {
     // WRD-P-05: Tampering with rate-limit/timeout bounds MUST invalidate signature!
     let mut tampered_rate = m.clone();
     tampered_rate.max_proposals_per_min = 600;
-    assert!(tampered_rate.verify_signature_with_trust(&trust, true).is_err());
+    assert!(tampered_rate
+        .verify_signature_with_trust(&trust, true)
+        .is_err());
 
     let mut tampered_timeout = m.clone();
     tampered_timeout.timeout_ms = 5_000;
-    assert!(tampered_timeout.verify_signature_with_trust(&trust, true).is_err());
+    assert!(tampered_timeout
+        .verify_signature_with_trust(&trust, true)
+        .is_err());
 
     let mut tampered_cap = m.clone();
     tampered_cap
         .allowed_capabilities
         .push(PluginCapability::ProposeQuarantineIp);
-    assert!(tampered_cap.verify_signature_with_trust(&trust, true).is_err());
+    assert!(tampered_cap
+        .verify_signature_with_trust(&trust, true)
+        .is_err());
 }
 
 #[test]

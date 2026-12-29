@@ -481,8 +481,8 @@ impl Spool {
                         if !cap_reached && (queued.is_empty() || next_bytes <= max_bytes) {
                             hydrated_bytes = next_bytes;
                             let prio = record_is_priority(&rec);
-                queued.push_back(rec);
-                queued_priority.push_back(prio);
+                            queued.push_back(rec);
+                            queued_priority.push_back(prio);
                             // R33-T3-04: Only repair an unterminated tail if it was actually hydrated.
                             last_line_valid_unterminated = !terminated;
                         } else {
@@ -1086,16 +1086,10 @@ fn quarantine_event_ids(text: &str) -> anyhow::Result<std::collections::HashSet<
             .get("finding")
             .ok_or_else(|| anyhow!("quarantine line {} has no finding payload", index + 1))?;
         if !finding.is_object() {
-            anyhow::bail!(
-                "quarantine line {} finding is not a JSON object",
-                index + 1
-            );
+            anyhow::bail!("quarantine line {} finding is not a JSON object", index + 1);
         }
         if !seen.insert(event_id.to_string()) {
-            anyhow::bail!(
-                "quarantine line {} repeats event_id {event_id}",
-                index + 1
-            );
+            anyhow::bail!("quarantine line {} repeats event_id {event_id}", index + 1);
         }
     }
     Ok(seen)
@@ -1160,8 +1154,8 @@ fn quarantine_records(
         use std::os::unix::fs::MetadataExt;
         match q.file.metadata() {
             Ok(append_meta)
-                if append_meta.dev() == read_meta.dev()
-                    && append_meta.ino() == read_meta.ino() => {}
+                if append_meta.dev() == read_meta.dev() && append_meta.ino() == read_meta.ino() => {
+            }
             Ok(_) => {
                 log::error!(
                     "bridge: dead-letter file {} changed inode between open and dedupe read;                      {} refused finding(s) are retained in the spool and were not counted LOST",
@@ -3671,9 +3665,11 @@ mod tests {
         // used to make WardenCloud answer 400, Warden classify the batch Permanent
         // and drop all three. Now the server names index 1, that one goes to
         // the dead-letter file and the other two go through on retry.
-        const BAD0: &str = "HTTP/1.1 400 Bad Request\r\nContent-Length: 37\r\nConnection: close\r\n\r\n\
+        const BAD0: &str =
+            "HTTP/1.1 400 Bad Request\r\nContent-Length: 37\r\nConnection: close\r\n\r\n\
                            {\"errors\":[{\"index\":0,\"reason\":\"x\"}]}";
-        const BAD1: &str = "HTTP/1.1 400 Bad Request\r\nContent-Length: 37\r\nConnection: close\r\n\r\n\
+        const BAD1: &str =
+            "HTTP/1.1 400 Bad Request\r\nContent-Length: 37\r\nConnection: close\r\n\r\n\
                            {\"errors\":[{\"index\":1,\"reason\":\"x\"}]}";
         const GOOD: &str = "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{\"accepted\":true}";
         // Tie the refusal to the *row*, not to connection order: the worker may
@@ -5090,37 +5086,44 @@ mod tests {
         assert!(quarantine_event_ids(dup).is_err());
         let non_obj = "{\"event_id\":\"e1\",\"finding\":\"bad\"}\n";
         assert!(quarantine_event_ids(non_obj).is_err());
-        let ok = "{\"event_id\":\"e1\",\"finding\":{\"a\":1}}\n{\"event_id\":\"e2\",\"finding\":{}}\n";
+        let ok =
+            "{\"event_id\":\"e1\",\"finding\":{\"a\":1}}\n{\"event_id\":\"e2\",\"finding\":{}}\n";
         assert_eq!(quarantine_event_ids(ok).unwrap().len(), 2);
     }
 
     #[test]
     fn wave17_r39_t3_01_drop_front_indices_syncs_queued_priority() {
-        let dir = std::env::temp_dir().join(format!(
-            "warden_w17_drop_front_{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("warden_w17_drop_front_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("spool.jsonl");
         let mut spool = Spool::open(&path, 1 << 20).unwrap();
 
-        spool.append(Record {
-            event_id: "e0".into(),
-            body: br#"{"event_id":"e0","finding":{"severity":"low"}}"#.to_vec(),
-        }).unwrap();
-        spool.append(Record {
-            event_id: "e1".into(),
-            body: br#"{"event_id":"e1","finding":{"severity":"critical"}}"#.to_vec(),
-        }).unwrap();
-        spool.append(Record {
-            event_id: "e2".into(),
-            body: br#"{"event_id":"e2","finding":{"severity":"low"}}"#.to_vec(),
-        }).unwrap();
-        spool.append(Record {
-            event_id: "e3".into(),
-            body: br#"{"event_id":"e3","finding":{"severity":"high"}}"#.to_vec(),
-        }).unwrap();
+        spool
+            .append(Record {
+                event_id: "e0".into(),
+                body: br#"{"event_id":"e0","finding":{"severity":"low"}}"#.to_vec(),
+            })
+            .unwrap();
+        spool
+            .append(Record {
+                event_id: "e1".into(),
+                body: br#"{"event_id":"e1","finding":{"severity":"critical"}}"#.to_vec(),
+            })
+            .unwrap();
+        spool
+            .append(Record {
+                event_id: "e2".into(),
+                body: br#"{"event_id":"e2","finding":{"severity":"low"}}"#.to_vec(),
+            })
+            .unwrap();
+        spool
+            .append(Record {
+                event_id: "e3".into(),
+                body: br#"{"event_id":"e3","finding":{"severity":"high"}}"#.to_vec(),
+            })
+            .unwrap();
         assert_eq!(spool.queued.len(), 4);
         assert_eq!(spool.queued_priority.len(), 4);
         let expected_after = vec![spool.queued_priority[1], spool.queued_priority[3]];

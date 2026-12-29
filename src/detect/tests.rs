@@ -693,7 +693,10 @@ fn l3_01_unspecified_destination_with_nonzero_port_is_judged() {
             .judge(&connect_event(dest))
             .expect("non-zero-port unspecified destination must not be suppressed");
         assert_eq!(f.detail["reason"], "egress_not_allowlisted", "{dest}");
-        assert_eq!(f.detail["dest_port"], if dest.ends_with(":4444") { 4444 } else { 443 });
+        assert_eq!(
+            f.detail["dest_port"],
+            if dest.ends_with(":4444") { 4444 } else { 443 }
+        );
     }
     for dest in ["0.0.0.0:0", "[::]:0", "0.0.0.0", "[::]"] {
         assert!(
@@ -5695,7 +5698,6 @@ fn wave5_benign_reader_jit_and_path_traversal_tests() {
     ));
 }
 
-
 #[test]
 fn reg01_cred_attempts_order_compacts_under_repeated_same_thread_updates() {
     let mut cfg = Config::safe_default();
@@ -5720,7 +5722,11 @@ fn reg01_cred_attempts_order_compacts_under_repeated_same_thread_updates() {
     let mut commit_ev = cred_state_event(root_snapshot(), 4242);
     commit_ev.ts_ns = base_ns + 5_000 * 1_000;
     let matched = det.correlated_credential_attempts(&commit_ev, 777);
-    assert_eq!(matched.len(), 1, "latest attempt must still correlate after compaction");
+    assert_eq!(
+        matched.len(),
+        1,
+        "latest attempt must still correlate after compaction"
+    );
 }
 
 #[test]

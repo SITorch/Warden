@@ -1158,7 +1158,7 @@ pub fn inspect_persistence_content_safe(
             if key == "execstart" || key == "execstartpre" || key == "execstartpost" {
                 let cmd = rhs
                     .trim_start()
-                    .trim_start_matches(|c: char| matches!(c, '-' | '@' | '+' | '!' | ':'))
+                    .trim_start_matches(['-', '@', '+', '!', ':'])
                     .trim_start();
                 let staging_tag = if cmd.starts_with("/tmp/") {
                     Some("systemd_exec_from_tmp")
@@ -1185,7 +1185,6 @@ pub fn inspect_persistence_content_safe(
     // R41-T2-05: Detect pipe-to-shell variants (`|sh`, `|  /bin/bash`, `| dash`, `| zsh`).
     for part in text.split('|').skip(1) {
         let first = part
-            .trim_start()
             .split_whitespace()
             .next()
             .unwrap_or("")
@@ -1473,11 +1472,9 @@ pub fn quarantine_corrupted_state(path: &Path) -> Option<PathBuf> {
         Some(p) if !p.as_os_str().is_empty() => p,
         _ => Path::new("."),
     };
-    let parent_fd = crate::secure_fs::open_secure_directory(
-        parent,
-        crate::secure_fs::TrustPolicy::spool(),
-    )
-    .ok()?;
+    let parent_fd =
+        crate::secure_fs::open_secure_directory(parent, crate::secure_fs::TrustPolicy::spool())
+            .ok()?;
     let seq = SEQ.fetch_add(1, Ordering::Relaxed);
     let dest_name = format!("{fname}.corrupt.{ts}.{seq}");
     let dest = parent.join(&dest_name);

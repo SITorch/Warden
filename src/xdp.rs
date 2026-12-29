@@ -919,7 +919,10 @@ impl MirroredXdpShunV4 {
         Ok(())
     }
 
-    pub fn remove(&mut self, key: &LpmKey<[u8; 4]>) -> std::result::Result<(), aya::maps::MapError> {
+    pub fn remove(
+        &mut self,
+        key: &LpmKey<[u8; 4]>,
+    ) -> std::result::Result<(), aya::maps::MapError> {
         let hk = XdpShunV4HashKey {
             prefix_len: key.prefix_len(),
             addr: key.data(),
@@ -968,7 +971,10 @@ impl MirroredXdpShunV6 {
         Ok(())
     }
 
-    pub fn remove(&mut self, key: &LpmKey<[u8; 16]>) -> std::result::Result<(), aya::maps::MapError> {
+    pub fn remove(
+        &mut self,
+        key: &LpmKey<[u8; 16]>,
+    ) -> std::result::Result<(), aya::maps::MapError> {
         let hk = XdpShunV6HashKey {
             prefix_len: key.prefix_len(),
             addr: key.data(),
@@ -1132,7 +1138,10 @@ impl XdpShunState {
                     }
                 }
                 Err(e) => {
-                    log::warn!("xdp_shun_v4: keeping userspace mirror for {:?} after remove error: {e}", k);
+                    log::warn!(
+                        "xdp_shun_v4: keeping userspace mirror for {:?} after remove error: {e}",
+                        k
+                    );
                 }
             }
         }
@@ -1144,7 +1153,10 @@ impl XdpShunState {
                     }
                 }
                 Err(e) => {
-                    log::warn!("xdp_shun_v6: keeping userspace mirror for {:?} after remove error: {e}", k);
+                    log::warn!(
+                        "xdp_shun_v6: keeping userspace mirror for {:?} after remove error: {e}",
+                        k
+                    );
                 }
             }
         }
@@ -1196,9 +1208,16 @@ impl XdpShunState {
             if let Some(prev) = self.v4.get(k).copied() {
                 if let Err(e) = v4_map.insert(&LpmKey::new(k.1, k.0), static_val, 0) {
                     rollback(
-                        v4_map, v6_map, &mut self.v4, &mut self.v6,
-                        &added_v4, &added_v6, &overwritten_v4, &overwritten_v6,
-                        &removed_v4, &removed_v6,
+                        v4_map,
+                        v6_map,
+                        &mut self.v4,
+                        &mut self.v6,
+                        &added_v4,
+                        &added_v6,
+                        &overwritten_v4,
+                        &overwritten_v6,
+                        &removed_v4,
+                        &removed_v6,
                     );
                     return Err(e).context("updating static xdp_shun_v4");
                 }
@@ -1206,9 +1225,16 @@ impl XdpShunState {
             } else {
                 if let Err(e) = v4_map.insert(&LpmKey::new(k.1, k.0), static_val, 0) {
                     rollback(
-                        v4_map, v6_map, &mut self.v4, &mut self.v6,
-                        &added_v4, &added_v6, &overwritten_v4, &overwritten_v6,
-                        &removed_v4, &removed_v6,
+                        v4_map,
+                        v6_map,
+                        &mut self.v4,
+                        &mut self.v6,
+                        &added_v4,
+                        &added_v6,
+                        &overwritten_v4,
+                        &overwritten_v6,
+                        &removed_v4,
+                        &removed_v6,
                     );
                     return Err(e).context("inserting static xdp_shun_v4");
                 }
@@ -1223,9 +1249,16 @@ impl XdpShunState {
             if let Some(prev) = self.v6.get(k).copied() {
                 if let Err(e) = v6_map.insert(&LpmKey::new(k.1, k.0), static_val, 0) {
                     rollback(
-                        v4_map, v6_map, &mut self.v4, &mut self.v6,
-                        &added_v4, &added_v6, &overwritten_v4, &overwritten_v6,
-                        &removed_v4, &removed_v6,
+                        v4_map,
+                        v6_map,
+                        &mut self.v4,
+                        &mut self.v6,
+                        &added_v4,
+                        &added_v6,
+                        &overwritten_v4,
+                        &overwritten_v6,
+                        &removed_v4,
+                        &removed_v6,
                     );
                     return Err(e).context("updating static xdp_shun_v6");
                 }
@@ -1233,9 +1266,16 @@ impl XdpShunState {
             } else {
                 if let Err(e) = v6_map.insert(&LpmKey::new(k.1, k.0), static_val, 0) {
                     rollback(
-                        v4_map, v6_map, &mut self.v4, &mut self.v6,
-                        &added_v4, &added_v6, &overwritten_v4, &overwritten_v6,
-                        &removed_v4, &removed_v6,
+                        v4_map,
+                        v6_map,
+                        &mut self.v4,
+                        &mut self.v6,
+                        &added_v4,
+                        &added_v6,
+                        &overwritten_v4,
+                        &overwritten_v6,
+                        &removed_v4,
+                        &removed_v6,
                     );
                     return Err(e).context("inserting static xdp_shun_v6");
                 }
@@ -1567,7 +1607,9 @@ impl XdpShunState {
                             self.v4.remove(&k);
                         }
                         Err(e) => {
-                            log::warn!("xdp_shun_v4: remove_ip({v4}) failed, retaining mirror: {e}");
+                            log::warn!(
+                                "xdp_shun_v4: remove_ip({v4}) failed, retaining mirror: {e}"
+                            );
                         }
                     }
                 }
@@ -1584,7 +1626,9 @@ impl XdpShunState {
                             self.v6.remove(&k);
                         }
                         Err(e) => {
-                            log::warn!("xdp_shun_v6: remove_ip({v6}) failed, retaining mirror: {e}");
+                            log::warn!(
+                                "xdp_shun_v6: remove_ip({v6}) failed, retaining mirror: {e}"
+                            );
                         }
                     }
                 }
@@ -1594,9 +1638,7 @@ impl XdpShunState {
 
     #[inline]
     fn is_evictable_timed(v: &XdpShunVal) -> bool {
-        v.expires_ns != 0
-            && v.reason != SHUN_REASON_CONFIG
-            && v.reason != SHUN_REASON_CONTAINMENT
+        v.expires_ns != 0 && v.reason != SHUN_REASON_CONFIG && v.reason != SHUN_REASON_CONTAINMENT
     }
 
     fn evict_timed_v4(&mut self, v4_map: &mut MirroredXdpShunV4, needed: usize) -> usize {
@@ -1677,7 +1719,10 @@ impl XdpShunState {
                     purged += 1;
                 }
                 Err(e) => {
-                    log::warn!("xdp_shun_v4: retaining expired mirror {:?} after remove error: {e}", k);
+                    log::warn!(
+                        "xdp_shun_v4: retaining expired mirror {:?} after remove error: {e}",
+                        k
+                    );
                 }
             }
         }
@@ -1694,7 +1739,10 @@ impl XdpShunState {
                     purged += 1;
                 }
                 Err(e) => {
-                    log::warn!("xdp_shun_v6: retaining expired mirror {:?} after remove error: {e}", k);
+                    log::warn!(
+                        "xdp_shun_v6: retaining expired mirror {:?} after remove error: {e}",
+                        k
+                    );
                 }
             }
         }
@@ -1743,7 +1791,10 @@ impl XdpShunState {
                     cleared += 1;
                 }
                 Err(e) => {
-                    log::warn!("xdp_shun_v4: clear_matching failed for {:?}, retaining mirror: {e}", k);
+                    log::warn!(
+                        "xdp_shun_v4: clear_matching failed for {:?}, retaining mirror: {e}",
+                        k
+                    );
                 }
             }
         }
@@ -1760,7 +1811,10 @@ impl XdpShunState {
                     cleared += 1;
                 }
                 Err(e) => {
-                    log::warn!("xdp_shun_v6: clear_matching failed for {:?}, retaining mirror: {e}", k);
+                    log::warn!(
+                        "xdp_shun_v6: clear_matching failed for {:?}, retaining mirror: {e}",
+                        k
+                    );
                 }
             }
         }

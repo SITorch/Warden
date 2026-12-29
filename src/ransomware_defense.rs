@@ -322,9 +322,7 @@ impl RansomwareGuard {
         if self.canaries.is_empty() {
             return None;
         }
-        let path_l = path.map(|p| {
-            crate::detect::canonicalize_lexical_path(p).to_ascii_lowercase()
-        });
+        let path_l = path.map(|p| crate::detect::canonicalize_lexical_path(p).to_ascii_lowercase());
         for c in &self.canaries {
             if let (Some(fid), Some(cfid)) = (file_id, c.file_id) {
                 if fid == cfid {
@@ -487,10 +485,13 @@ impl RansomwareGuard {
                 }
             }
         }
-        let lc = state.files.entry(file_key).or_insert_with(|| FileLifecycle {
-            stages: Vec::new(),
-            last_ts_ns: ts_ns,
-        });
+        let lc = state
+            .files
+            .entry(file_key)
+            .or_insert_with(|| FileLifecycle {
+                stages: Vec::new(),
+                last_ts_ns: ts_ns,
+            });
         let was_chain = lc.is_encryption_or_wipe_chain();
         lc.record(stage, ts_ns);
         if !was_chain && lc.is_encryption_or_wipe_chain() {
@@ -777,8 +778,6 @@ fn extract_trailing_extension(leaf: &str) -> Option<String> {
     Some(format!(".{ext}"))
 }
 
-
-
 /// Detect backup / snapshot / recovery inhibition commands (MITRE `T1490`)
 /// frequently executed right before ransomware encryption starts.
 pub fn analyze_recovery_inhibition(proc: &ProcessInfo) -> Option<RansomwareAssessment> {
@@ -797,7 +796,9 @@ pub fn analyze_recovery_inhibition(proc: &ProcessInfo) -> Option<RansomwareAsses
         // R35-T2-02: Strip shell quotes/separators so `sh -c "rm -rf /var/backups"` is matched.
         let toks: Vec<&str> = cmd_l
             .split_whitespace()
-            .map(|t| t.trim_matches(|c: char| matches!(c, '\'' | '"' | ';' | '(' | ')' | '&' | '|')))
+            .map(|t| {
+                t.trim_matches(|c: char| matches!(c, '\'' | '"' | ';' | '(' | ')' | '&' | '|'))
+            })
             .filter(|t| !t.is_empty())
             .collect();
         let has_rm = toks.iter().any(|t| *t == "rm" || t.ends_with("/rm"));

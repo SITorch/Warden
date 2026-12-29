@@ -356,8 +356,14 @@ pub fn classify_socket_fd_sharing(
         let known_uids: BTreeSet<u32> = holders.iter().filter_map(|h| h.uid).collect();
         let cross_uid = known_uids.len() > 1;
         // R38-T2-06: Order-independent cross-namespace detection via BTreeSet of known inodes.
-        let known_pidns: BTreeSet<u64> = holders.iter().filter_map(|h| h.namespaces.pidns_ino).collect();
-        let known_netns: BTreeSet<u64> = holders.iter().filter_map(|h| h.namespaces.netns_ino).collect();
+        let known_pidns: BTreeSet<u64> = holders
+            .iter()
+            .filter_map(|h| h.namespaces.pidns_ino)
+            .collect();
+        let known_netns: BTreeSet<u64> = holders
+            .iter()
+            .filter_map(|h| h.namespaces.netns_ino)
+            .collect();
         let cross_pidns = known_pidns.len() > 1;
         let cross_netns = known_netns.len() > 1;
 
@@ -748,7 +754,8 @@ pub fn collect_live_socket_coverage() -> SocketCoverageSnapshot {
     let Ok(proc_dir) = std::fs::read_dir("/proc") else {
         // R41-T2-08: Fail visibly on /proc enumeration error instead of returning a clean empty snapshot.
         snap.coverage_truncated = true;
-        snap.truncated_reasons.push("proc_read_dir_failed".to_string());
+        snap.truncated_reasons
+            .push("proc_read_dir_failed".to_string());
         return snap;
     };
 
@@ -864,17 +871,16 @@ pub fn collect_live_socket_coverage() -> SocketCoverageSnapshot {
             .unwrap_or_else(|| "unknown".to_string());
         let status = read_proc_bounded(&format!("/proc/{pid}/status")).unwrap_or_default();
         let (uid, ppid) = parse_status_uid_ppid(&status);
-        let starttime = read_proc_bounded(&format!("/proc/{pid}/stat"))
-            .and_then(|s| parse_starttime(&s));
+        let starttime =
+            read_proc_bounded(&format!("/proc/{pid}/stat")).and_then(|s| parse_starttime(&s));
         let exe = std::fs::read_link(format!("/proc/{pid}/exe"))
             .ok()
             .and_then(|p| p.to_str().map(|s| bound_str(s.to_string(), 512)));
-        let cgroup = read_proc_bounded(&format!("/proc/{pid}/cgroup"))
-            .and_then(|s| {
-                s.lines()
-                    .next()
-                    .map(|l| bound_str(l.trim().to_string(), 512))
-            });
+        let cgroup = read_proc_bounded(&format!("/proc/{pid}/cgroup")).and_then(|s| {
+            s.lines()
+                .next()
+                .map(|l| bound_str(l.trim().to_string(), 512))
+        });
 
         for (ino, fd_count) in sock_counts {
             if !inode_holders.contains_key(&ino) && inode_holders.len() >= MAX_TRACKED_SOCKET_INODES

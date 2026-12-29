@@ -160,16 +160,13 @@ impl PluginSupervisor {
             );
         }
 
-        let bin = self
-            .manifest
-            .binary_path
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("plugin '{}': missing binary_path", self.manifest.id))?;
-        let expected_sha = self
-            .manifest
-            .binary_sha256
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("plugin '{}': missing binary_sha256", self.manifest.id))?;
+        let bin =
+            self.manifest.binary_path.as_ref().ok_or_else(|| {
+                anyhow::anyhow!("plugin '{}': missing binary_path", self.manifest.id)
+            })?;
+        let expected_sha = self.manifest.binary_sha256.as_ref().ok_or_else(|| {
+            anyhow::anyhow!("plugin '{}': missing binary_sha256", self.manifest.id)
+        })?;
         let verified_file =
             open_and_verify_binary_fd(bin, expected_sha, Some(self.manifest.expected_uid))?;
         let verified_fd = verified_file.as_raw_fd();
@@ -184,8 +181,7 @@ impl PluginSupervisor {
         for arg in &self.policy.args {
             argv_c.push(CString::new(arg.as_bytes()).context("plugin arg contains NUL byte")?);
         }
-        let mut argv_ptrs: Vec<*const libc::c_char> =
-            argv_c.iter().map(|s| s.as_ptr()).collect();
+        let mut argv_ptrs: Vec<*const libc::c_char> = argv_c.iter().map(|s| s.as_ptr()).collect();
         argv_ptrs.push(ptr::null());
 
         let mut envp_c: Vec<CString> = Vec::with_capacity(self.policy.allow_env.len());
@@ -198,8 +194,7 @@ impl PluginSupervisor {
                 CString::new(format!("{k}={v}")).context("allow_env entry contains NUL byte")?,
             );
         }
-        let mut envp_ptrs: Vec<*const libc::c_char> =
-            envp_c.iter().map(|s| s.as_ptr()).collect();
+        let mut envp_ptrs: Vec<*const libc::c_char> = envp_c.iter().map(|s| s.as_ptr()).collect();
         envp_ptrs.push(ptr::null());
 
         let argv_addr = argv_ptrs.as_ptr() as usize;

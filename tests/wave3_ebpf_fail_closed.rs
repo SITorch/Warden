@@ -21,9 +21,7 @@ fn wave3_guard_fd_inode_fails_closed_when_lookup_fails() {
 #[test]
 fn wave3_file_ioctl_fails_closed_on_probe_read_user_errors() {
     let body = fn_body(BPF_C, "else if (cmd == WARDEN_FICLONERANGE)");
-    let count = body
-        .matches("return enforce_armed() ? -EPERM : 0;")
-        .count();
+    let count = body.matches("return enforce_armed() ? -EPERM : 0;").count();
     assert!(
         count >= 3,
         "R11-H-01: FICLONERANGE src_fd, FIDEDUPERANGE hdr, and dest_fd loop must all fail closed (found {count})"
@@ -73,7 +71,9 @@ fn wave3_lpm_probe_walks_multiple_prefix_steps() {
 #[test]
 fn wave3_umount_uses_core_field_offset_and_l4_parse_fails_closed() {
     let umount = fn_body(BPF_C, "BPF_PROG(warden_guard_sb_umount,");
-    let end = umount.find(r#"SEC("lsm/sb_pivotroot")"#).unwrap_or(umount.len());
+    let end = umount
+        .find(r#"SEC("lsm/sb_pivotroot")"#)
+        .unwrap_or(umount.len());
     assert!(
         umount[..end].contains("bpf_core_field_offset(struct mount, mnt)"),
         "REG-04: warden_guard_sb_umount must use CO-RE bpf_core_field_offset"
@@ -106,7 +106,8 @@ fn wave3_ext_overflow_walks_ancestors_and_wildcard_proto() {
     assert!(
         BPF_C.contains("R12-H-02:")
             && BPF_C.contains("wm = lpm_o32(ext & den & not_exp);")
-            && BPF_C.contains("__u64 proto_ext = (((__u64)ext_overflow) << 32) | (__u64)proto_port;"),
+            && BPF_C
+                .contains("__u64 proto_ext = (((__u64)ext_overflow) << 32) | (__u64)proto_port;"),
         "R12-H-02: ext_overflow must enable wildcard DENY matching for unexpired rules"
     );
     let exact = fn_body(BPF_C, "egress_pkt_exact(");
@@ -136,7 +137,9 @@ fn wave3_mount_walk_truncation_and_umount_mountpoint_guarded() {
         "R13-M-01: guard_mount_dentry must fail closed when 16-level walk truncates"
     );
     let umount = fn_body(BPF_C, "BPF_PROG(warden_guard_sb_umount,");
-    let end = umount.find("SEC(\"lsm/sb_pivotroot\")").unwrap_or(umount.len());
+    let end = umount
+        .find("SEC(\"lsm/sb_pivotroot\")")
+        .unwrap_or(umount.len());
     assert!(
         umount[..end].contains("mnt_mountpoint"),
         "R16-M-05: warden_guard_sb_umount must inspect mnt_mountpoint as well as mnt_root"

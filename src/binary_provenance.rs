@@ -1199,20 +1199,22 @@ fn is_staging_or_writable_path(path: &str) -> bool {
 /// cmdline fallback tokens (colon/space splitting, relative/`..`, bare staging
 /// dirs, and symlink resolution into staging dirs).
 fn is_untrusted_linker_value(trimmed: &str) -> bool {
-    trimmed.split(|c: char| c == ':' || c.is_ascii_whitespace()).any(|tok| {
-        if tok.is_empty() || !tok.starts_with('/') || tok.contains("..") {
-            return true;
-        }
-        if is_staging_or_writable_path(tok) {
-            return true;
-        }
-        if let Ok(canon) = fs::canonicalize(tok) {
-            if let Some(cs) = canon.to_str() {
-                return is_staging_or_writable_path(cs);
+    trimmed
+        .split(|c: char| c == ':' || c.is_ascii_whitespace())
+        .any(|tok| {
+            if tok.is_empty() || !tok.starts_with('/') || tok.contains("..") {
+                return true;
             }
-        }
-        false
-    })
+            if is_staging_or_writable_path(tok) {
+                return true;
+            }
+            if let Ok(canon) = fs::canonicalize(tok) {
+                if let Some(cs) = canon.to_str() {
+                    return is_staging_or_writable_path(cs);
+                }
+            }
+            false
+        })
 }
 
 // ── 5. Linker Abuse (`LD_PRELOAD`/`LD_AUDIT`) & Library Loading Anomalies ───

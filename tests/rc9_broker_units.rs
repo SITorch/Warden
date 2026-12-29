@@ -309,12 +309,19 @@ fn sysusers_provisions_distinct_priv_broker_account() {
     );
 }
 
-
 #[test]
 fn socket_units_provision_listeners_without_chown_capability() {
     for (socket_name, listen_path, service_name) in [
-        ("systemd/warden-bpf.socket", "/run/warden-bpf/bpf.sock", "warden-bpf.service"),
-        ("systemd/warden-priv.socket", "/run/warden-priv/priv.sock", "warden-priv.service"),
+        (
+            "systemd/warden-bpf.socket",
+            "/run/warden-bpf/bpf.sock",
+            "warden-bpf.service",
+        ),
+        (
+            "systemd/warden-priv.socket",
+            "/run/warden-priv/priv.sock",
+            "warden-priv.service",
+        ),
     ] {
         let socket = fs::read_to_string(socket_name).expect("socket unit");
         let directives = active_directives(&socket);
@@ -333,7 +340,10 @@ fn socket_units_provision_listeners_without_chown_capability() {
 
         let service = fs::read_to_string(format!("systemd/{service_name}")).expect("service unit");
         let svc = active_directives(&service);
-        assert_eq!(last(&svc, "Requires"), Some(socket_name.rsplit('/').next().unwrap()));
+        assert_eq!(
+            last(&svc, "Requires"),
+            Some(socket_name.rsplit('/').next().unwrap())
+        );
         assert_eq!(
             last(&svc, "Sockets"),
             Some(socket_name.rsplit('/').next().unwrap())

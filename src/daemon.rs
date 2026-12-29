@@ -579,7 +579,8 @@ pub fn main() -> anyhow::Result<()> {
                  the spool open and an external append would desync its in-memory image"
             );
         }
-        let outcome = deliver::replay_quarantine_with_cap(&bridge.spool_path, &dead, bridge.spool_max_bytes)?;
+        let outcome =
+            deliver::replay_quarantine_with_cap(&bridge.spool_path, &dead, bridge.spool_max_bytes)?;
         println!(
             "warden: replay queued {} finding(s) for delivery on next start; {} pending; \
              archive durability {}; dead-letter file archived with a .replayed.<ts> suffix",
@@ -1859,13 +1860,8 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                 false
             }
         };
-        let synproxy_arm = sync_xdp_synproxy_arm(
-            &mut loaded,
-            &cfg,
-            is_contained_boot,
-            false,
-            cfg.xdp.mode,
-        )?;
+        let synproxy_arm =
+            sync_xdp_synproxy_arm(&mut loaded, &cfg, is_contained_boot, false, cfg.xdp.mode)?;
         loaded.set_xdp_mode(cfg.xdp.mode)?;
         let attached_summary: Vec<String> = loaded
             .xdp_attached
@@ -2167,8 +2163,7 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                             raw_transition,
                             egress::EgressReloadTransition::EnabledToDisabled
                                 | egress::EgressReloadTransition::CgroupPathChanged
-                        )
-                    {
+                        ) {
                         log::warn!(
                             "SIGHUP: refusing egress disarm/purge ({raw_transition:?}) while host containment is active; keeping containment engaged (restart_required)"
                         );
@@ -2196,7 +2191,8 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                             // WRD-02 / R38-T1-04: Refresh protected static egress_policy keys ONLY
                             // when the kernel egress reload actually applied in EnabledToEnabled.
                             if report.applied
-                                && egress_transition == egress::EgressReloadTransition::EnabledToEnabled
+                                && egress_transition
+                                    == egress::EgressReloadTransition::EnabledToEnabled
                             {
                                 if let Ok(static_map) =
                                     egress::EgressPolicy::plan(&fresh_egress_denies, 1)
@@ -2295,16 +2291,17 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                     // R25-T1-02 / R38-T1-05 / R39-T3-05: Sync guarded_inodes and guarded_inode_storage;
                     // if sync_guarded_inodes fails, restore pre-reload authorized_exe pins and
                     // do NOT re-arm enforce_arm — surface explicit degraded/restart-required status.
-                    let (g, guarded_sync_ok) =
-                        match loaded.sync_guarded_inodes(&guarded, &tracked_guard_paths) {
-                            Ok(n) => (n, true),
-                            Err(e) => {
-                                log::error!(
+                    let (g, guarded_sync_ok) = match loaded
+                        .sync_guarded_inodes(&guarded, &tracked_guard_paths)
+                    {
+                        Ok(n) => (n, true),
+                        Err(e) => {
+                            log::error!(
                                     "SIGHUP: sync_guarded_inodes failed (degraded, restart_required; restoring authorized_exe pins and skipping enforce_arm re-arm): {e}"
                                 );
-                                (0, false)
-                            }
-                        };
+                            (0, false)
+                        }
+                    };
                     if !guarded_sync_ok {
                         guard::restore_authorized_exe_pins(prev_exe_pins);
                     }
@@ -3106,10 +3103,7 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                     loader::CFG_NET_VOLUME_EMIT,
                     u32::from(loaded.net_volume_emit_applied()),
                 ),
-                (
-                    egress::CFG_EGRESS_ARM,
-                    u32::from(eff_arms.egress_arm),
-                ),
+                (egress::CFG_EGRESS_ARM, u32::from(eff_arms.egress_arm)),
                 (
                     loader::CFG_CRED_STATE_EMIT,
                     u32::from(loaded.cred_state_emit_applied()),
@@ -3869,11 +3863,20 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                     p == raw_name
                         || p == leaf
                         || (p.ends_with(leaf)
-                            && p.as_bytes().get(p.len().saturating_sub(leaf.len() + 1)) == Some(&b'/'))
+                            && p.as_bytes().get(p.len().saturating_sub(leaf.len() + 1))
+                                == Some(&b'/'))
                 };
                 let cfg_ref = detector.config();
-                cfg_ref.enforce.guarded_files.iter().any(|g| path_matches(&g.path))
-                    || cfg_ref.sensitive_files.files.iter().any(|s| path_matches(&s.path))
+                cfg_ref
+                    .enforce
+                    .guarded_files
+                    .iter()
+                    .any(|g| path_matches(&g.path))
+                    || cfg_ref
+                        .sensitive_files
+                        .files
+                        .iter()
+                        .any(|s| path_matches(&s.path))
             };
             let triggers_guard_refresh =
                 if event.kind == events::Kind::File && !event.filename.is_empty() {
@@ -5926,7 +5929,9 @@ fn apply_posture_profile(
     // userspace enforcement mode from kernel state.
     // R22-T1-04: Snapshot prior enforcement gates so a partial failure rolls
     // back any gates already mutated in this call instead of leaving split-brain.
-    let prev_lsm = !*cloud_emergency_disarmed && detector.config().mode == Mode::Enforce && detector.config().enforce.arm;
+    let prev_lsm = !*cloud_emergency_disarmed
+        && detector.config().mode == Mode::Enforce
+        && detector.config().enforce.arm;
     let prev_egress = loaded.egress_runtime().armed;
     let prev_pkt = loaded.egress_runtime().pkt_armed;
     let prev_xdp_mode = loaded.xdp_mode_applied();
@@ -6021,7 +6026,9 @@ fn apply_posture_profile(
         }
         if mutated_pkt {
             if let Err(e) = loaded.set_egress_pkt_arm(prev_pkt) {
-                log::error!("apply_posture_profile rollback egress_pkt_arm({prev_pkt}) failed: {e}");
+                log::error!(
+                    "apply_posture_profile rollback egress_pkt_arm({prev_pkt}) failed: {e}"
+                );
             }
         }
         if mutated_xdp_synproxy {
@@ -6033,9 +6040,7 @@ fn apply_posture_profile(
         }
         if mutated_xdp_mode {
             if let Err(e) = loaded.set_xdp_mode(prev_xdp_mode) {
-                log::error!(
-                    "apply_posture_profile rollback xdp_mode({prev_xdp_mode}) failed: {e}"
-                );
+                log::error!("apply_posture_profile rollback xdp_mode({prev_xdp_mode}) failed: {e}");
             }
         }
     }

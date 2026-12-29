@@ -386,7 +386,14 @@ fn is_secret_json_key(key: &str) -> bool {
     if segments.iter().any(|s| {
         matches!(
             *s,
-            "password" | "passwd" | "secret" | "token" | "cookie" | "jwt" | "credential" | "credentials"
+            "password"
+                | "passwd"
+                | "secret"
+                | "token"
+                | "cookie"
+                | "jwt"
+                | "credential"
+                | "credentials"
         )
     }) {
         return true;
@@ -716,15 +723,20 @@ mod tests {
         assert!(!clean.contains('\u{202e}'), "{clean:?}");
         assert!(clean.contains("a\\r\\nb\\tc"), "{clean:?}");
         assert!(clean.contains("RED"), "{clean:?}");
-        assert!(!clean.contains("title"), "OSC sequence must be stripped: {clean:?}");
-        assert!(clean.contains("\\u{202e}rtl"), "bidi override must be visible: {clean:?}");
+        assert!(
+            !clean.contains("title"),
+            "OSC sequence must be stripped: {clean:?}"
+        );
+        assert!(
+            clean.contains("\\u{202e}rtl"),
+            "bidi override must be visible: {clean:?}"
+        );
         assert_eq!(sanitize_log_field("abcdefghij", 4), "abcd");
         assert_eq!(sanitize_log_field("\n\n\n\n", 5), "\\n\\n");
         assert_eq!(sanitize_log_field("ignored", 0), "");
 
-        let url = redact_url_for_display(
-            "https://user:pass@host.example/p?token=secret#frag\u{1b}[31m",
-        );
+        let url =
+            redact_url_for_display("https://user:pass@host.example/p?token=secret#frag\u{1b}[31m");
         assert!(!url.chars().any(|c| c.is_control()), "{url:?}");
         assert!(!url.contains("user:pass"), "{url:?}");
         assert!(!url.contains("token="), "{url:?}");
