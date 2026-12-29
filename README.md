@@ -1,89 +1,100 @@
+# WARDEN — Open-Source Linux Host Security Agent
+
 <p align="center">
   <a href="https://github.com/SITorch/Warden">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/warden-readme-dark.svg" />
       <source media="(prefers-color-scheme: light)" srcset="docs/assets/brand/warden-readme-light.svg" />
-      <img alt="WARDEN" src="docs/assets/brand/warden-readme-fallback.svg" height="58" />
+      <img alt="WARDEN Linux host security agent logo" src="docs/assets/brand/warden-readme-fallback.svg" height="58" />
     </picture>
   </a>
 </p>
 
 <p align="center">
   <a href="https://github.com/SITorch/Warden/releases"><img alt="Pre-release" src="https://img.shields.io/badge/status-pre--release-orange" /></a>
-  <a href="https://www.rust-lang.org/"><img alt="Rust" src="https://img.shields.io/badge/Rust-eBPF-181717?logo=rust" /></a>
-  <a href="#compatibility"><img alt="Platform" src="https://img.shields.io/badge/platform-Linux-informational" /></a>
-  <a href="LICENSE"><img alt="License: GPL-2.0-only" src="https://img.shields.io/badge/License-GPL--2.0--only-blue" /></a>
+  <a href="https://www.rust-lang.org/"><img alt="Built with Rust" src="https://img.shields.io/badge/Rust-eBPF-181717?logo=rust" /></a>
+  <a href="#compatibility"><img alt="Linux platform" src="https://img.shields.io/badge/platform-Linux-informational" /></a>
+  <a href="LICENSE"><img alt="GPL-2.0-only license" src="https://img.shields.io/badge/License-GPL--2.0--only-blue" /></a>
 </p>
 
-<h3 align="center">Deeper visibility. Stronger security for Linux hosts.</h3>
+<p align="center"><strong>Deeper visibility. Stronger security for Linux hosts.</strong></p>
 
-WARDEN is an open-source Linux host security agent built with **Rust** and **CO-RE eBPF**. It observes activity across the kernel and userspace, correlates security-relevant events, and helps identify suspicious behavior involving processes, files, privileges, persistence, and network activity.
+WARDEN is an open-source **Linux host security agent** built with **Rust and CO-RE eBPF**. It collects security-relevant telemetry from the Linux kernel and userspace, correlates activity, and surfaces suspicious behavior involving processes, privileges, files, persistence, network connections, and kernel operations.
 
-Rather than relying on a single source of telemetry, WARDEN combines multiple kernel-level sensors with userspace analysis to build a more useful picture of what is happening on a host. Its design follows an **observe-first** model: monitoring is the default, while response and enforcement features are explicitly opt-in.
+WARDEN is designed for **host-level security monitoring and Linux runtime visibility**. Its observe-first operating model makes passive monitoring the default; selected response and enforcement mechanisms are separate, explicitly configured capabilities—not an assumption that every detection is automatically blocked.
 
 <p align="center">
-  <img src="docs/assets/warden-architecture.jpg" alt="WARDEN architecture showing eBPF sensors, the Rust agent, and external integrations." width="100%" />
+  <img src="docs/assets/warden-architecture.jpg" alt="WARDEN Linux security architecture: eBPF kernel sensors feed the Rust host agent, which analyzes events and connects to optional external integrations." width="100%" />
 </p>
 
-## Why WARDEN
+## WARDEN at a glance
 
-Linux hosts run workloads with very different security needs, from individual servers to containerized environments. Understanding suspicious activity often requires connecting events that appear unrelated when viewed in isolation.
-
-WARDEN aims to provide that host-level context through a modular security agent:
-
-- **Kernel-aware visibility** into process, file, credential, and network activity.
-- **Contextual detection** that correlates related signals instead of treating every event independently.
-- **A cautious response model** that keeps observation separate from optional enforcement.
-- **A modular architecture** designed to support additional integrations without placing them inside the trusted core.
-
-WARDEN is intended to complement existing security operations and monitoring systems. It is not a replacement for a complete endpoint, network, or cloud security program.
-
-## Core capabilities
-
-| Capability | Description |
+| | |
 | --- | --- |
-| **Process monitoring** | Tracks process execution and lineage, with visibility into suspicious execution patterns and activity involving protected processes. |
-| **Privilege monitoring** | Observes credential and privilege transitions that may indicate unexpected privilege escalation. |
-| **File and integrity signals** | Monitors selected file operations and integrity-related activity, including indicators associated with destructive or ransomware-like behavior. |
-| **Network visibility** | Collects host network activity and selected connection metadata to help identify unusual communication patterns. |
-| **Persistence monitoring** | Observes selected service, boot, and login-related locations commonly used to maintain access. |
-| **Kernel security telemetry** | Tracks selected module, BPF, and other kernel-level security events. |
-| **Container awareness** | Includes visibility into selected mount and namespace-related activity. |
-| **Event correlation and reporting** | Processes sensor events in userspace and produces structured security findings and operational diagnostics. |
-| **Plugin integrations** | Provides an out-of-process plugin foundation for extending the agent with external integrations. |
+| **Project** | WARDEN (SITorch/Warden) |
+| **Category** | Open-source Linux host security agent |
+| **Primary platform** | Linux |
+| **Implementation** | Rust, C, and CO-RE eBPF |
+| **Security focus** | Host monitoring, kernel telemetry, behavior analysis, and selected opt-in controls |
+| **Operating model** | Observe first; enforcement is explicitly configured |
+| **License** | GPL-2.0-only |
+| **Status** | Pre-release; not production-qualified |
 
-Actual coverage depends on the running kernel, available kernel features, configuration, and successful attachment of the relevant sensors. Some capabilities are optional or best-effort; consult the technical reference for precise coverage and limitations.
+## Why WARDEN?
 
-## Architecture
+A Linux host produces security signals across many layers. Process execution, credential changes, file activity, network behavior, and kernel operations can look unrelated when each event is viewed on its own.
 
-WARDEN separates low-level event collection from security analysis and optional response.
+WARDEN brings selected signals together in one host-level view. Its purpose is to help operators understand what is happening on a Linux system, investigate suspicious behavior with more context, and integrate host telemetry into wider security workflows.
 
-1. **Kernel sensors** use eBPF hooks and supported Linux interfaces to observe selected events close to where they occur.
-2. **The Rust agent** receives and processes telemetry, maintains context, correlates related activity, and generates findings.
-3. **Policy and response components** handle configured actions separately from observation. Enforcement-related features remain disabled unless explicitly enabled.
-4. **External integrations** can extend reporting and workflows through the plugin architecture without becoming part of the trusted core process.
+WARDEN is intended to complement—not replace—a complete endpoint detection and response (EDR), network security, cloud security, or security operations program. It does not claim complete attack prevention or full-host protection.
 
-This separation is intended to keep the collection path focused, make security decisions easier to reason about, and reduce the impact of failures in optional components.
+## Linux host security capabilities
+
+WARDEN combines kernel-level event collection with analysis in its Rust userspace agent. The exact sensors available on a host depend on its kernel, configuration, privileges, and successful attachment.
+
+| Security area | What WARDEN observes |
+| --- | --- |
+| **Process activity** | Process execution and lifecycle context, including signals and selected interactions with protected processes. |
+| **Privilege and credentials** | Credential transitions and activity that may indicate an unexpected privilege change or escalation attempt. |
+| **File activity and integrity signals** | Selected file operations, guarded-file access, renames, deletions, and patterns associated with destructive or ransomware-like behavior. |
+| **Network activity** | Selected outbound connection attempts, listeners, connection outcomes, and network activity associated with configured workloads. |
+| **Persistence** | Writes to selected service, boot, and login-related locations commonly used to maintain access. |
+| **Kernel security** | Selected kernel module loads, eBPF program loads, and other security-relevant kernel events. |
+| **Containers and mounts** | Selected mount, namespace, and container-related activity that can provide context around host changes. |
+| **Event analysis** | Userspace processing, event correlation, structured findings, and operational diagnostics. |
+| **Extensibility** | An out-of-process plugin foundation for optional integrations and external workflows. |
+
+These are monitoring and analysis capabilities, not a promise that every attack technique is detected. Some sensors are best-effort or kernel-dependent. Optional controls—including selected BPF-LSM file protections and cgroup-scoped egress controls—have specific prerequisites and are not enabled as universal, full-host defenses. Consult the technical reference and known limitations before relying on any individual capability.
+
+## How the architecture works
+
+WARDEN separates telemetry collection, analysis, policy, and optional response:
+
+1. **Kernel telemetry:** CO-RE eBPF programs use supported Linux tracepoints, kprobes, and security hooks to observe selected events close to their source.
+2. **Rust host agent:** The userspace agent receives sensor events, maintains context, correlates related activity, and produces structured security findings.
+3. **Policy and response:** Configured policy and response components are kept distinct from passive observation. Enforcement requires explicit configuration and is limited to the controls and conditions documented for that feature.
+4. **External integrations:** An out-of-process plugin architecture provides an extension point for integrations without placing plugin code inside the trusted core agent.
+
+This design aims to make telemetry easier to interpret, keep optional components separated, and make the security state of individual sensors visible. A sensor that cannot attach or is unsupported should be treated as unavailable or degraded—not assumed to be protecting the host.
 
 ## Security model
 
-WARDEN is designed around a few operational principles:
+- **Observe first:** passive monitoring is the default behavior.
+- **No implied blocking:** a detection or finding does not mean the underlying action was prevented.
+- **Explicit controls:** enable response or enforcement only after reviewing its scope, prerequisites, and recovery procedure.
+- **Least privilege:** keep privileged operations and service permissions as narrow as practical.
+- **Visible limitations:** evaluate actual sensor attachment and coverage on the target kernel.
+- **Extension isolation:** plugins run out of process; their permissions and operating-system isolation must be assessed separately.
 
-- **Observe first:** passive monitoring is the default. Do not assume that detection automatically blocks an action.
-- **Explicit enforcement:** response and enforcement features require deliberate configuration and should be tested in an isolated environment first.
-- **Least privilege:** privileged operations and capabilities should remain narrowly scoped.
-- **Fail visibly:** unavailable sensors and unsupported kernel capabilities should be reported as degraded or unavailable, not silently presented as active.
-- **Isolation of extensions:** plugins run out of process. Their permissions and the operating-system isolation available to them must be evaluated separately.
-
-No single agent can guarantee prevention of every attack. WARDEN should be deployed as one layer in a broader security strategy.
+WARDEN is one layer in a broader Linux security strategy. It cannot guarantee detection or prevention of every attack.
 
 ## Getting started
 
-### Download a release
+### Download
 
-Visit [GitHub Releases](https://github.com/SITorch/Warden/releases) for currently available packages and release-specific installation instructions. Choose the package that matches your distribution and architecture, and review the release notes before installing.
+Visit [GitHub Releases](https://github.com/SITorch/Warden/releases) for published release assets and version-specific instructions. Check the release notes and compatibility information before installing. Do not treat development candidates or source snapshots as production-ready packages.
 
-For package-specific details and supported installation options, see the [packaging guide](packaging/README.md).
+For package formats and installation options, see the [packaging guide](packaging/README.md).
 
 ### Build from source
 
@@ -101,39 +112,61 @@ make test
 ./target/release/warden --doctor
 ```
 
-The commands above build and check the project. They do not install a system service, attach eBPF programs, or enable enforcement. The `--doctor` command reports host capability information; it does not by itself confirm that sensors are attached and collecting events.
+These commands build and check the project. They do not install a system service, guarantee that every eBPF sensor can attach, or enable enforcement. The `--doctor` command reports host capability information; verify sensor status and coverage separately.
 
-For a complete build, configuration, and operational reference, start with the [technical documentation](README_TECHNICAL_REFERENCE.md).
+For build details, configuration, sensor behavior, and operational guidance, start with the [technical reference](README_TECHNICAL_REFERENCE.md).
 
 ## Compatibility
 
 - **Operating system:** Linux.
+- **Kernel baseline:** Linux 5.14 or newer; individual sensors and controls have their own kernel and configuration requirements.
 - **Published package architecture:** x86_64.
-- **Kernel target:** Linux 5.14 or newer, with individual features depending on kernel capabilities and configuration.
 
-Kernel version alone does not guarantee that every sensor or feature is available. Review the [kernel compatibility matrix](docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md) and [known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) before evaluating WARDEN on a host.
+A kernel version by itself does not guarantee complete feature availability. Review the [kernel compatibility matrix](docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md) and [known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) for the documented boundaries.
 
-## Documentation
+## Documentation and project resources
 
-| Resource | Description |
-| --- | --- |
-| [Technical reference](README_TECHNICAL_REFERENCE.md) | Architecture, sensor coverage, configuration, and operational details. |
-| [Packaging guide](packaging/README.md) | Available package formats and installation options. |
-| [Evaluation runbook](docs/release/WARDEN_PUBLIC_LIVE_RUNBOOK.md) | Guidance for controlled evaluation and validation. |
-| [Kernel compatibility matrix](docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md) | Kernel and distribution compatibility evidence. |
-| [Known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) | Current limitations and feature boundaries. |
-| [Security policy](SECURITY.md) | How to report security vulnerabilities. |
-| [Contributing guide](CONTRIBUTING.md) | Development setup and contribution guidelines. |
+- [Technical reference](README_TECHNICAL_REFERENCE.md) — architecture, sensor behavior, configuration, and operational details.
+- [Packaging guide](packaging/README.md) — package formats and installation options.
+- [Evaluation runbook](docs/release/WARDEN_PUBLIC_LIVE_RUNBOOK.md) — controlled evaluation and validation guidance.
+- [Kernel compatibility matrix](docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md) — documented kernel and distribution coverage.
+- [Known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) — current feature boundaries and limitations.
+- [Security policy](SECURITY.md) — responsible vulnerability reporting.
+- [Contributing guide](CONTRIBUTING.md) — development setup and contribution guidelines.
+
+## Frequently asked questions
+
+### What is WARDEN?
+
+WARDEN is an open-source Linux host security agent that uses Rust and CO-RE eBPF to collect kernel and userspace security telemetry, analyze host activity, and surface suspicious behavior.
+
+### Which operating systems does WARDEN support?
+
+WARDEN targets Linux. It is not a Windows or macOS endpoint agent. Sensor availability varies by Linux kernel version, configuration, and host capabilities.
+
+### Does WARDEN automatically block attacks?
+
+No. WARDEN follows an observe-first model. Monitoring and findings do not automatically block activity. Selected enforcement controls exist, but they are opt-in, scoped, and subject to documented prerequisites.
+
+### Is WARDEN a complete EDR or host firewall?
+
+No. WARDEN provides Linux host telemetry, behavior analysis, and selected security controls. It should not be represented as a complete EDR, full-host firewall, or universal intrusion-prevention system.
+
+### Does WARDEN require a cloud service?
+
+The agent supports local operation for its supported checks. Optional external integrations can be configured separately; consult the technical reference for the current status and limitations of each integration.
+
+### Is WARDEN ready for production?
+
+No. WARDEN is pre-release software and is **not production-qualified**. Evaluate it in a controlled, disposable environment and verify the actual sensor coverage before considering broader use.
+
+### What license does WARDEN use?
+
+WARDEN is distributed under the [GPL-2.0-only](LICENSE) license. Third-party notices are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Project status
 
-WARDEN is pre-release software and is **not production-qualified**. Features, kernel coverage, and operational behavior may change between releases. Evaluate it in a controlled environment before considering broader deployment.
-
-Keep the observe-first defaults during initial evaluation. Test any response or enforcement capability only on an isolated system with a reliable recovery path, and verify the actual sensor status and coverage on the target host.
-
-## License
-
-WARDEN is licensed under [GPL-2.0-only](LICENSE). Third-party notices are available in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+WARDEN is pre-release software and is **not production-qualified**. Features, kernel coverage, and operational behavior may change. Use a controlled evaluation environment, keep observe-first defaults during initial testing, and test any response or enforcement capability only on an isolated system with a reliable recovery path.
 
 ---
 
