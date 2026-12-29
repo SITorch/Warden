@@ -347,9 +347,9 @@ fn every_shipped_program_is_named_in_the_technical_reference() {
 
     assert!(
         missing.is_empty(),
-        "\\nThese programs ship but are not named in README_TECHNICAL_REFERENCE.md: {missing:?}\\n\\
+        "\nThese programs ship but are not named in README_TECHNICAL_REFERENCE.md: {missing:?}\n\\
          The technical reference is the canonical section-level inventory. Keep README.md \\
-         focused on user-facing capabilities rather than repeating every ELF section.\\n"
+         focused on user-facing capabilities rather than repeating every ELF section.\n"
     );
 }
 
