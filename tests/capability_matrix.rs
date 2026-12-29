@@ -53,8 +53,10 @@ fn embedded_object() -> &'static [u8] {
 
 /// The public README stays concise; the technical reference owns the full inventory.
 const README: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/README.md"));
-const TECHNICAL_REFERENCE: &str =
-    include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/README_TECHNICAL_REFERENCE.md"));
+const TECHNICAL_REFERENCE: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/README_TECHNICAL_REFERENCE.md"
+));
 const DESIGN: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/DESIGN.md"));
 
 fn u16le(b: &[u8], o: usize) -> usize {
@@ -323,7 +325,12 @@ fn the_docs_say_the_cgroup_egress_hooks_are_optional_and_shadow_by_default() {
     }
 
     let technical = TECHNICAL_REFERENCE.to_ascii_lowercase();
-    for phrase in ["arm = true", "exact rule", "isolated cgroup", "disabled by default"] {
+    for phrase in [
+        "arm = true",
+        "exact rule",
+        "isolated cgroup",
+        "disabled by default",
+    ] {
         assert!(
             technical.contains(phrase),
             "Technical reference lost the egress behavior contract {phrase:?}"
